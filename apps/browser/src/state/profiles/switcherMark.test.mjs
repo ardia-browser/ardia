@@ -86,9 +86,10 @@ test("a kept dot gives way when the icon is chosen again, changed by sync or imp
   assert.equal("switcherDot" in S().profiles.home && S().profiles.home.switcherDot !== undefined, false);
 });
 
-test("icons that don't fit the sidebar fall back to dots for every profile", () => {
-  assert.deepEqual(switcherIcons(["🔥", null], 1000), ["🔥", null]);
-  assert.deepEqual(switcherIcons(["🔥", "🌊"], 10), [null, null]);
+test("icons that don't fit the sidebar fall back to dots, except the active profile's when it has room", () => {
+  assert.deepEqual(switcherIcons(["🔥", null], 1000, 0), ["🔥", null]);
+  assert.deepEqual(switcherIcons(["🔥", "🌊"], 40, 1), [null, "🌊"]);
+  assert.deepEqual(switcherIcons(["🔥", "🌊"], 10, 1), [null, null]);
 });
 
 test("a config file that still names the old setting raises no problem", () => {

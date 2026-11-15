@@ -5,7 +5,7 @@ import { switchProfile } from "../../state/browser/actions";
 import { noteSwitcherPress } from "../../state/telemetry/switcherPresses";
 import { layout, useTheme } from "../ui/theme";
 import { useIsIncognito, useProfile, useSettings } from "../../state/browser/hooks";
-import { useProfileOrder, useProfileRecords } from "../../state/profiles/hooks";
+import { useProfileOrder, useProfileRecords, useWindowProfileValue } from "../../state/profiles/hooks";
 import { useNativePagerPosition, usePagerPages, type PagerPage } from "../../state/windows/profilePager";
 import { ContextMenuArea, useHover } from "../ui";
 import { TooltipAbove } from "../ui/TooltipAbove";
@@ -36,7 +36,8 @@ export function useProfileDotsShown() {
 export function ProfileDots({ windowId, width, besideDownloads }: { windowId: string; width: number; besideDownloads: boolean }) {
   const ids = useProfileOrder(useShallow((o) => o));
   const saved = useProfileRecords(useShallow((profiles) => ids.map((id) => switcherIconOf(profiles[id]))));
-  const icons = switcherIcons(saved, width - 2 * (besideDownloads ? SIDE_ROOM_BESIDE_DOWNLOADS : SIDE_ROOM));
+  const activeId = useWindowProfileValue(windowId, (profile) => profile?.id ?? "");
+  const icons = switcherIcons(saved, width - 2 * (besideDownloads ? SIDE_ROOM_BESIDE_DOWNLOADS : SIDE_ROOM), ids.indexOf(activeId));
   const { pages, pager } = usePagerPages(windowId);
   const cells = ids.map((_, i) => switcherCellWidth(icons[i] ?? null));
   const reorder = useDotReorder(ids, cells);

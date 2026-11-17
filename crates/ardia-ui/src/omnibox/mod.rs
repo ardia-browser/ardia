@@ -1001,6 +1001,9 @@ impl CommandPanel {
         );
         match key {
             Some(SiteSearchKey::Enter { scope, from }) => {
+                if scope.keyword.is_some() && !self.shown_completion().is_empty() {
+                    ardia_telemetry::counts::count("command_bar_keyword_tabs_over_completion");
+                }
                 self.enter_scope(state, window, scope, from, now, cx)
             }
             Some(SiteSearchKey::Accept { text }) => {

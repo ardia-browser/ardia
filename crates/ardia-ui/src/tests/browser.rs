@@ -2052,6 +2052,7 @@ fn a_provider_or_history_scope_asks_no_engine_for_suggestions(cx: &mut TestAppCo
                     url: String::new(),
                     engine_id: None,
                     provider_id: Some("notes".into()),
+                    keyword: None,
                 });
                 let state = std::sync::Arc::clone(&view.state);
                 view.panel.remote_request(&state, &view.window_id).is_some()

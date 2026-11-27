@@ -861,6 +861,7 @@ export class NotionRecordsImport {
       case "transclusion_reference": {
         const source = f.transclusion_reference_pointer?.id;
         const target = source ? this.blocks.get(source) : undefined;
+        if (!target && source && this.unreadBlocks.has(source)) this.bodyIncomplete = true;
         return target ? this.convertList(target.content ?? [], depth, new Set(seen)) : [];
       }
       case "table_of_contents":

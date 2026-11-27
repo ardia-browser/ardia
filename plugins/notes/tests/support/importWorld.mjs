@@ -110,8 +110,6 @@ export function merge(a, b) {
     const mine = a.docs.get(id) ?? a.sink.newDoc(id);
     Y.applyUpdate(mine, Y.encodeStateAsUpdate(doc));
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(mine));
-    M.reconcileSeeds(mine);
-    M.reconcileSeeds(doc);
     Y.applyUpdate(mine, Y.encodeStateAsUpdate(doc));
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(mine));
     assert.deepEqual(doc.getXmlFragment("blocks").toJSON(), mine.getXmlFragment("blocks").toJSON(), `page ${id} converges`);

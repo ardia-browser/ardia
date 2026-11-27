@@ -206,6 +206,7 @@ export class WorkspaceStore {
   private pathTimer: unknown = null;
   private placeholders = new Map<string, number>();
   private readonly unread = new Set<string>();
+  private readonly damagedLogs = new Set<string>();
   private presenceFiles = new Map<string, PresenceFile>();
   private presenceMine: { name: string; color: string; page: string | null } | null = null;
   private presenceTimer: unknown = null;
@@ -265,9 +266,7 @@ export class WorkspaceStore {
     }
     for (const [sha, state] of out) {
       if (state !== "damaged") continue;
-      const name = this.fileNames.get(sha);
-      const probe = name ? await this.fs.read(`files/${name}`, { length: 1 }).then(() => null, (error: unknown) => errorCode(error)) : null;
-      if (probe === "unavailable") out.set(sha, "downloading");
+      if ((await this.fileReadState(sha)) === "downloading") out.set(sha, "downloading");
     }
     return out;
   }
@@ -502,6 +501,17 @@ export class WorkspaceStore {
     return !!name && (await blobMatches(this.fs, `files/${name}`, sha, size).catch(() => false));
   }
 
+  private async fileReadState(sha: string): Promise<"ok" | "downloading" | "damaged"> {
+    const name = (await this.fileName(sha)) ?? this.fileNames.get(sha);
+    if (!name) return "damaged";
+    try {
+      const res = await readBlob(this.fs, `files/${name}`, { maxBytes: FILE_BYTES_MAX });
+      return res.found && !("tooLarge" in res) && sha256Hex(res.data) === sha ? "ok" : "damaged";
+    } catch (error) {
+      return errorCode(error) === "unavailable" ? "downloading" : "damaged";
+    }
+  }
+
   async getFile(sha: string): Promise<{ name: string; data: Uint8Array } | null> {
     const clean = sha.replace(/\.[a-z0-9]+$/i, "");
     if (!/^[0-9a-f]{64}$/.test(clean)) return null;
@@ -667,6 +677,8 @@ export class WorkspaceStore {
     }
     if (device === this.deviceId) entry.ownSnap = res.pointer;
     this.unread.delete(path);
+    const log = this.logPath(entry.name, device);
+    if (this.damagedLogs.delete(log)) this.unread.delete(log);
     entry.snaps.set(device, { mtimeMs: res.mtimeMs, size: res.size });
     const reader = entry.logs.get(device);
     if (reader) {
@@ -794,7 +806,7 @@ export class WorkspaceStore {
         if (!res || !res.found) return;
       }
       this.placeholders.delete(path);
-      this.unread.delete(path);
+      const fromStart = reader.offset === 0;
       let start = reader.offset;
       let body = res.data;
       if (start === 0) {
@@ -820,7 +832,14 @@ export class WorkspaceStore {
         entry.ownLogSize = res.size;
         if (reader.legacy || damaged || failed || (atEnd && consumed < body.length) || (!atEnd && consumed === 0)) entry.needsCompaction = true;
       }
-      if (damaged || failed) this.report(new Error(`The log of ${entry.name} from ${device} has ${damaged ? `${damaged} damaged records` : `${failed} updates that didn't apply`}.`), "log");
+      if (damaged || failed) {
+        this.damagedLogs.add(path);
+        this.unread.add(path);
+        this.report(new Error(`The log of ${entry.name} from ${device} has ${damaged ? `${damaged} damaged records` : `${failed} updates that didn't apply`}.`), "log");
+      } else if (atEnd && (fromStart || !this.damagedLogs.has(path))) {
+        this.damagedLogs.delete(path);
+        this.unread.delete(path);
+      }
       if (atEnd) return;
       if (consumed === 0) {
         const need = !reader.legacy && body.length >= RECORD_HEADER && magicAt(body, 0) ? RECORD_HEADER + new DataView(body.buffer, body.byteOffset).getUint32(4) : 0;

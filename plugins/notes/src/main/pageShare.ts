@@ -24,7 +24,7 @@ export function parseWorkspaceJson(text: string | null): WorkspaceJson | null {
 }
 
 const FILE_URL = /^file:([0-9a-f]{64})(?:\.[a-z0-9]{1,10})?$/;
-const URL_KEYS = new Set(["url", "icon", "cover", "src"]);
+const URL_KEYS = new Set(["url", "icon", "cover", "src", "ref", "href"]);
 
 export type Attachments = Map<string, string>;
 
@@ -46,21 +46,21 @@ function scanValue(value: unknown, out: Attachments, depth = 0) {
   for (const item of Object.values(record)) if (item && typeof item === "object") scanValue(item, out, depth + 1);
 }
 
-export function attachmentsOfState(state: Uint8Array, out: Attachments = new Map()): Attachments {
-  const byParent = new Map<string, { urls: unknown[]; name: unknown }>();
-  for (const struct of Y.decodeUpdate(state).structs) {
-    const item = struct as { parent?: unknown; parentSub?: string | null; content?: { arr?: unknown[] }; id?: { client: number; clock: number } };
-    const key = item.parentSub;
-    const value = item.content?.arr?.[0];
-    if (!key || value === undefined) continue;
-    const parent = typeof item.parent === "string" ? item.parent : item.parent && typeof item.parent === "object" ? `${(item.parent as { client: number }).client}:${(item.parent as { clock: number }).clock}` : "";
-    const slot = byParent.get(parent) ?? { urls: [], name: undefined };
-    if (URL_KEYS.has(key)) slot.urls.push(value);
-    else if (key === "name") slot.name = value;
-    else if (value && typeof value === "object") scanValue(value, out);
-    byParent.set(parent, slot);
+function walkXml(node: unknown, out: Attachments, depth = 0) {
+  if (depth > 64) return;
+  if (node instanceof Y.XmlElement) {
+    const attrs = node.getAttributes() as Record<string, unknown>;
+    for (const key of URL_KEYS) note(out, attrs[key], attrs.name);
   }
-  for (const slot of byParent.values()) for (const url of slot.urls) note(out, url, slot.name);
+  if (node instanceof Y.XmlText) for (const op of node.toDelta() as { attributes?: Record<string, unknown> }[]) if (op.attributes) scanValue(op.attributes, out);
+  if (node instanceof Y.XmlElement || node instanceof Y.XmlFragment) for (const child of node.toArray()) walkXml(child, out, depth + 1);
+}
+
+export function attachmentsOfDoc(doc: Y.Doc, out: Attachments = new Map()): Attachments {
+  for (const [name, type] of doc.share) {
+    if (type instanceof Y.XmlFragment) walkXml(doc.getXmlFragment(name), out);
+    else if (type instanceof Y.Map) scanValue(doc.getMap(name).toJSON(), out);
+  }
   return out;
 }
 

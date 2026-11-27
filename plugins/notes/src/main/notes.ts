@@ -61,11 +61,10 @@ import { instantiateTemplate, templateById } from "../shared/templates";
 import { templateUseCount } from "../shared/templates/counts";
 import { Imports, type PickedFile } from "./import/jobs";
 import { ImportError } from "./import/limits";
-import { IMPORT_SEEDS, reconcileSeeds } from "./import/rebase";
 import { NotionLive, type SitesApi } from "./import/sources/notionLive";
 import { AgentDemos } from "./agentDemo";
 import { makeHandlers } from "./tools";
-import { WORKSPACE_JSON_MAX, attachmentsOfEntry, attachmentsOfState, parseWorkspaceJson, type Attachments } from "./pageShare";
+import { WORKSPACE_JSON_MAX, attachmentsOfDoc, attachmentsOfEntry, parseWorkspaceJson, type Attachments } from "./pageShare";
 
 export type Host = {
   files: FilesApi;
@@ -527,13 +526,6 @@ export class Notes {
       }
     });
     if (page) {
-      const settle = () => {
-        if (!space.closed && !doc.isDestroyed) reconcileSeeds(doc);
-      };
-      doc.on("afterTransaction", (tr: Y.Transaction) => {
-        if (!tr.local && doc.share.has(IMPORT_SEEDS)) queueMicrotask(settle);
-      });
-      settle();
       this.scheduleText(space, page, doc, 0);
     }
     if (name === "ws") this.scheduleTree(space);
@@ -1870,7 +1862,7 @@ export class Notes {
     const refs: Attachments = new Map();
     for (const id of ids) {
       attachmentsOfEntry(pagesOf(tree).get(id), refs);
-      attachmentsOfState(fullState(await this.docOf(from, `p-${id}`)), refs);
+      attachmentsOfDoc(await this.docOf(from, `p-${id}`), refs);
     }
     const absent: string[] = [];
     const copies: { data: Uint8Array; ext: string }[] = [];

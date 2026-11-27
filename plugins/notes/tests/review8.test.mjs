@@ -102,7 +102,7 @@ test("3: two Macs importing different first versions whose text looks alike conv
   assert.equal(json, JSON.stringify(b.docs.get(home.id).getXmlFragment("blocks").toJSON()));
 });
 
-test("3: two Macs importing the same first version at once keep one copy, and a copy edited here is never dropped", async () => {
+test("3: two Macs importing the same first version at once keep both copies, edited or not, and converge", async () => {
   const a = memorySink();
   const b = memorySink();
   await recordsImport(a, makeRecords());
@@ -119,7 +119,9 @@ test("3: two Macs importing the same first version at once keep one copy, and a 
   await recordsImport(c, makeRecords());
   await recordsImport(d, makeRecords());
   merge(c, d);
-  assert.equal(textOf(c.docs.get(pageTitled(c.tree, "Home").id)).match(/hello from notion/g)?.length, 1);
+  const merged = c.docs.get(pageTitled(c.tree, "Home").id);
+  assert.equal(textOf(merged).match(/hello from notion/g)?.length, 2, "both copies stay for the person to remove");
+  assert.equal(M.importedCopies(merged), 2);
 });
 
 test("7: a page with no import base keeps local values that differ from Notion and counts a conflict, then records the base", async () => {

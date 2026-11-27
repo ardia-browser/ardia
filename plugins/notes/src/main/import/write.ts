@@ -447,6 +447,7 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
     return order;
   };
   const counts = { pages: 0, databases: 0, attachments: 0, skipped: plan.warnings ?? 0 };
+  let readFailed = false;
   const rebase = new Rebase();
   const bodyTarget = (page: string): BodyTarget | null => (syncing ? { tree: sink.tree, page, entry: pagesMap.get(page), rebase } : null);
   const total = ordered.length;
@@ -548,6 +549,7 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
       blocks = n.blocks ?? (n.load ? await n.load() : []);
     } catch {
       counts.skipped++;
+      readFailed = true;
     }
     if (n.title !== before.title || n.icon !== before.icon) {
       const entry = pagesMap.get(id);
@@ -638,7 +640,7 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
   }
   if (top.length) writeBody(rootDoc, top.slice(0, 2000).map((n): Block => ({ type: "pageRef", target: `key:${n.key}`, props: { subpage: true } })), { page: (t) => ids.get(t.slice(4)) ?? null, asset: () => null }, !!reusedRoot, bodyTarget(rootId));
   const kept = new Set(ids.values());
-  const whole = plan.nodes.length <= IMPORT_LIMITS.pages && plan.complete !== false;
+  const whole = plan.nodes.length <= IMPORT_LIMITS.pages && plan.complete !== false && !readFailed;
   const missing = (previous?.pages ?? []).filter((id) => !kept.has(id) && id !== rootId);
   const gone = whole ? missing : [];
   let archived = 0;

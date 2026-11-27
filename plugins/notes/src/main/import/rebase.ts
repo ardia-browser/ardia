@@ -81,30 +81,14 @@ export function writeFirstBody(doc: Y.Doc, print: string, fill: (fragment: Y.Xml
   });
 }
 
-export function reconcileSeeds(doc: Y.Doc): boolean {
-  if (!doc.share.has(IMPORT_SEEDS)) return false;
-  const seeds = doc.getMap<Seed>(IMPORT_SEEDS);
-  if (seeds.size < 2) return false;
-  const fragment = blocksOf(doc);
-  const top = fragment.toArray();
-  if (top.length < 2) return false;
-  const byItem = new Map(top.map((node) => [itemKey(node), node]));
-  const pristine = new Map<string, { seed: string; node: unknown }[]>();
-  seeds.forEach((seed, id) => {
-    const node = seed && typeof seed === "object" ? byItem.get(`${seed.client}:${seed.clock}`) : undefined;
-    if (!node || printOf(topPart(node)) !== seed.print) return;
-    (pristine.get(seed.print) ?? pristine.set(seed.print, []).get(seed.print)!).push({ seed: id, node });
+export function importedCopies(doc: Y.Doc): number {
+  if (!doc.share.has(IMPORT_SEEDS)) return 0;
+  const present = new Set(blocksOf(doc).toArray().map(itemKey));
+  let copies = 0;
+  doc.getMap<Seed>(IMPORT_SEEDS).forEach((seed) => {
+    if (seed && typeof seed === "object" && present.has(`${seed.client}:${seed.clock}`)) copies++;
   });
-  const extra = [...pristine.values()].flatMap((copies) => copies.sort((a, b) => (a.seed < b.seed ? -1 : 1)).slice(1));
-  if (!extra.length) return false;
-  doc.transact(() => {
-    for (const copy of extra) {
-      const at = fragment.toArray().indexOf(copy.node as Y.XmlElement);
-      if (at >= 0) fragment.delete(at, 1);
-      seeds.delete(copy.seed);
-    }
-  });
-  return true;
+  return copies;
 }
 
 function baseOf(entry: Y.Map<unknown>): Y.Map<unknown> {

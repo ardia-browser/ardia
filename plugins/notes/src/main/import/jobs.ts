@@ -104,6 +104,12 @@ export const RUNNING_IMPORT_KEY = "importRunning";
 
 type RunningRecord = { id: string; source: ImportSourceId; workspace: string; root: string | null; roots?: string[]; title: string; startedAt: number };
 
+const ROOTS_PER_CHUNK = 500;
+const rootsKey = (n: number) => `${RUNNING_IMPORT_KEY}.roots.${n}`;
+const ROOT_ID = /^[0-9a-f]{12}$/;
+
+export const JOURNAL_FAILED = "Notes couldn't save its note of what this import makes, so it stopped before making anything. Check there's room on this Mac and start it again.";
+
 export const INTERRUPTED_IMPORT = "The import stopped when Notes did, so what it had made so far went to the trash. Start it again.";
 
 function runningRecord(value: unknown): RunningRecord | null {
@@ -116,7 +122,7 @@ function runningRecord(value: unknown): RunningRecord | null {
     source: r.source as ImportSourceId,
     workspace: r.workspace,
     root: typeof r.root === "string" ? r.root : null,
-    roots: Array.isArray(r.roots) ? r.roots.filter((x): x is string => typeof x === "string" && /^[0-9a-f]{12}$/.test(x)).slice(0, 2000) : [],
+    roots: Array.isArray(r.roots) ? r.roots.filter((x): x is string => typeof x === "string" && ROOT_ID.test(x)) : [],
     title: typeof r.title === "string" ? r.title : "",
     startedAt: r.startedAt,
   };
@@ -205,8 +211,15 @@ export class Imports {
   }
 
   private async archiveInterrupted() {
-    const record = runningRecord(await this.deps.host.storage.get(RUNNING_IMPORT_KEY));
+    const raw = await this.deps.host.storage.get<Record<string, unknown>>(RUNNING_IMPORT_KEY);
+    const record = runningRecord(raw);
     if (!record) return;
+    const chunks = typeof raw?.rootChunks === "number" && Number.isInteger(raw.rootChunks) ? Math.max(0, Math.min(100_000, raw.rootChunks)) : 0;
+    for (let n = 0; n < chunks; n++) {
+      const part = await this.deps.host.storage.get<unknown[]>(rootsKey(n));
+      if (Array.isArray(part)) record.roots = [...(record.roots ?? []), ...part.filter((x): x is string => typeof x === "string" && ROOT_ID.test(x))];
+    }
+    this.journalChunks = chunks;
     const now = this.deps.now();
     let cleaned = true;
     const job: ImportJob = { id: record.id, source: record.source, workspace: record.workspace, state: "failed", files: 0, filesDone: 0, pages: 0, databases: 0, attachments: 0, skipped: 0, current: "", error: INTERRUPTED_IMPORT, startedAt: record.startedAt, finishedAt: now };
@@ -229,7 +242,7 @@ export class Imports {
         this.jobs.set(record.id, { job, cancelled: false });
         this.latest ??= record.id;
       }
-      if (cleaned) await this.deps.host.storage.set(RUNNING_IMPORT_KEY, null);
+      if (cleaned) await this.remember(null).catch(() => undefined);
       await this.count(job).catch(() => undefined);
     }
   }
@@ -246,10 +259,27 @@ export class Imports {
     return made.length === 1 ? [made[0]!.id] : [];
   }
 
+  private journalChunks = 0;
+
   private remember(record: RunningRecord | null): Promise<void> {
     const storage = this.deps.host.storage;
-    this.recordWrites = this.recordWrites.then(() => storage.set(RUNNING_IMPORT_KEY, record)).catch(() => undefined);
-    return this.recordWrites;
+    const write = async () => {
+      if (!record) {
+        await storage.set(RUNNING_IMPORT_KEY, null);
+        for (let n = 0; n < this.journalChunks; n++) await storage.set(rootsKey(n), null).catch(() => undefined);
+        this.journalChunks = 0;
+        return;
+      }
+      const roots = record.roots ?? [];
+      const chunks = Math.ceil(roots.length / ROOTS_PER_CHUNK);
+      for (let n = 0; n < chunks; n++) await storage.set(rootsKey(n), roots.slice(n * ROOTS_PER_CHUNK, (n + 1) * ROOTS_PER_CHUNK));
+      const { roots: _roots, ...head } = record;
+      await storage.set(RUNNING_IMPORT_KEY, { ...head, rootChunks: chunks });
+      this.journalChunks = Math.max(this.journalChunks, chunks);
+    };
+    const done = this.recordWrites.then(write, write);
+    this.recordWrites = done.catch(() => undefined);
+    return done;
   }
 
   status(id?: string): ImportJob | null {
@@ -420,7 +450,13 @@ export class Imports {
     this.jobs.set(id, running);
     this.latest = id;
     for (const [key, r] of this.jobs) if (key !== id && this.jobs.size > 8 && r.job.state !== "reading" && r.job.state !== "writing") this.jobs.delete(key);
-    await this.remember({ id, source, workspace, root: null, title: `${info.title} import`, startedAt: job.startedAt });
+    try {
+      await this.remember({ id, source, workspace, root: null, title: `${info.title} import`, startedAt: job.startedAt });
+    } catch {
+      this.jobs.delete(id);
+      await input.release().catch(() => undefined);
+      throw new ImportError(JOURNAL_FAILED);
+    }
     running.done = this.run(running, input, info.title).catch((error) => this.deps.log("warn", `import: ${String(error)}`));
     return { job: id };
   }
@@ -434,7 +470,12 @@ export class Imports {
     const journal = async (made: string[]) => {
       roots = [...new Set([...roots, ...made])];
       if (!made.length) return;
-      await this.remember({ id: job.id, source: job.source, workspace: job.workspace, root: null, roots, title: `${title} import`, startedAt: job.startedAt });
+      try {
+        await this.remember({ id: job.id, source: job.source, workspace: job.workspace, root: null, roots, title: `${title} import`, startedAt: job.startedAt });
+      } catch {
+        keepRecovery = true;
+        throw new ImportError(JOURNAL_FAILED);
+      }
     };
     try {
       if (input.records || (job.source === "notion" && recordsFileIn(input.vfs) === RECORDS_FILE)) {
@@ -456,6 +497,7 @@ export class Imports {
         return;
       }
       const plan = input.notesApp ? await appleNotesPlan(input.notesApp) : await planFor(job.source, vfs);
+      if (vfs.refused) plan.complete = false;
       if (running.cancelled) throw new ImportCancelled();
       job.state = "writing";
       job.files = Math.min(plan.nodes.length, IMPORT_LIMITS.pages);
@@ -514,7 +556,7 @@ export class Imports {
     } finally {
       job.finishedAt = this.deps.now();
       await (sink as Sink | null)?.settle?.().catch(() => undefined);
-      if (!keepRecovery) await this.remember(null);
+      if (!keepRecovery) await this.remember(null).catch(() => undefined);
       await spool.clear().catch(() => undefined);
       await input.release().catch(() => undefined);
       await this.count(job).catch(() => undefined);

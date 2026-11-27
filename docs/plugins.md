@@ -583,7 +583,10 @@ background test instance never sends the event. Counted as `plugin_apple_notes_a
 makes the hidden page, nor runs its preflight. The hidden page's first load carries your cookies, and on that Chromium
 path nothing refuses a redirect to another host before the engine follows it. The switch turns back on once a
 NavigationThrottle in engine/ardiacore cancels any navigation or redirect of the hidden page to an origin the
-manifest doesn't list, before it's dispatched. The rest of this section describes the transport as it works when on.
+manifest doesn't list, before it's dispatched. The checks that don't need the transport still come first, so a plugin
+without `permissions.sites` gets `refused`, and one whose sign-in switch is off in Settings › Plugins gets `refused`,
+before anything answers `unavailable`. Settings › Plugins shows the switch's row with "Not in use in this version of
+Ardia" while the transport is off. The rest of this section describes the transport as it works when on.
 
 `permissions.sites` lets a plugin act on a site as you, with the sign-in you already have in Ardia, so it can read
 your own data there (the Notes plugin imports a whole Notion workspace this way). For now only Ardia's own built-in

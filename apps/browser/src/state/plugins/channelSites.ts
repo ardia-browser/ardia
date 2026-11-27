@@ -17,7 +17,7 @@ import { cleanHeaders, decodedBytes, fileFailure, siteHeadersOf, siteTarget, sta
 import { activeManifest, currentPlugins, NO_RECORD, recordOf } from "./store";
 import { isOfficialFolder } from "./appChecks";
 import { folderIdentityOf } from "./folderGrants";
-import { hiddenPageTransport } from "./siteContexts";
+import { dropWindowContexts, hiddenPageTransport } from "./siteContexts";
 import { admit, SITES_LIMITS, takeToken } from "./siteBudget";
 import { SITES_TRANSPORT_OFF_REASON, sitesTransportOn } from "./siteSwitch";
 
@@ -375,4 +375,7 @@ export function startSiteChannels() {
   listening = true;
   transport ??= hiddenPageTransport;
   onProcessStopped(stopPluginSites);
+  useBrowser.subscribeTo(["windows"], (s, prev) => {
+    for (const [id, w] of Object.entries(prev.windows)) if (s.windows[id]?.profileId !== w.profileId) dropWindowContexts(id);
+  });
 }

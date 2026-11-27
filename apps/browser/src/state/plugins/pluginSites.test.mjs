@@ -720,6 +720,9 @@ test("owner B1: the sites transport is off by default, and off it never makes a 
   assert.equal(Object.keys(useSiteContexts.getState().contexts).length, 0);
   assert.equal(page.evaluations.length, 0);
   assert.equal(host.fetches.length, 0, "not even the preflight runs");
+  assert.ok(setPluginSignIn("notes", false));
+  assert.equal((await ask("notes", "sites.fetch", { url: "https://app.notion.com/x" }, run)).error.code, "refused", "codex round 3: a switched-off sign-in is refused before unavailable");
+  assert.ok(setPluginSignIn("notes", true));
   switchModule.enableSitesTransportForTests(true);
   assert.deepEqual((await ask("notes", "sites.available", {}, run)).result, { available: true }, "positive control: the code path still works when on");
 });
@@ -756,4 +759,17 @@ test("owner B1: an open still waiting on its preflight is dropped when the plugi
   });
   assert.equal(Object.keys(useSiteContexts.getState().contexts).length, 0, "window closed: nothing mounted");
   assert.ok(!reply || reply.error);
+});
+
+test("owner B1: a profile change during the preflight drops the open, even when the window comes back to the first profile", async () => {
+  const { useBrowser: store } = await import("../browser/store.ts");
+  const reply = await pendingOpen(() => {
+    const w = Object.keys(S().windows)[0];
+    const first = S().windows[w].profileId;
+    const other = Object.keys(S().profiles).find((p) => p !== first) ?? S().createProfile?.({ name: "Other" });
+    store.setState((st) => ({ windows: { ...st.windows, [w]: { ...st.windows[w], profileId: other } } }));
+    store.setState((st) => ({ windows: { ...st.windows, [w]: { ...st.windows[w], profileId: first } } }));
+  });
+  assert.ok(reply?.error, "A → B → A still ends the pending open");
+  assert.equal(Object.keys(useSiteContexts.getState().contexts).length, 0);
 });

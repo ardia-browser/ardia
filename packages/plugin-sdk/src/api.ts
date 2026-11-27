@@ -301,9 +301,13 @@ export function createArdia(rpc: Rpc, registry: Registry, state: ApiState) {
         const folders = unwrap(await rpc.request(M.appleNotesFolders), "folders");
         return Array.isArray(folders) ? (folders as AppleNotesFolder[]) : [];
       },
-      async notes(folder: string, options: { offset?: number; limit?: number } = {}): Promise<{ total: number; notes: AppleNotesNote[] }> {
-        const res = await rpc.request<{ total?: number; notes?: AppleNotesNote[] }>(M.appleNotesNotes, { folder, ...options });
-        return { total: typeof res?.total === "number" ? res.total : 0, notes: Array.isArray(res?.notes) ? res.notes : [] };
+      async notes(folder: string, options: { offset?: number; limit?: number } = {}): Promise<{ total: number; notes: AppleNotesNote[]; next: number | null }> {
+        const res = await rpc.request<{ total?: number; notes?: AppleNotesNote[]; next?: number | null }>(M.appleNotesNotes, { folder, ...options });
+        return {
+          total: typeof res?.total === "number" ? res.total : 0,
+          notes: Array.isArray(res?.notes) ? res.notes : [],
+          next: typeof res?.next === "number" && Number.isSafeInteger(res.next) && res.next > 0 ? res.next : null,
+        };
       },
     },
     programs: {

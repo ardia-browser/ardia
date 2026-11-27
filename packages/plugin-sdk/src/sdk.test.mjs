@@ -1847,7 +1847,7 @@ describe("files and folders", () => {
     assert.equal(await runtime.ardia.app.icon("/Applications/X.app"), null);
     assert.equal(await runtime.ardia.appleNotes.request(), true);
     assert.deepEqual(await runtime.ardia.appleNotes.folders(), [{ id: "f1" }]);
-    assert.deepEqual(await runtime.ardia.appleNotes.notes("f1", { offset: 4, limit: 2 }), { total: 9, notes: [{ id: "f1-4" }] });
+    assert.deepEqual(await runtime.ardia.appleNotes.notes("f1", { offset: 4, limit: 2 }), { total: 9, notes: [{ id: "f1-4" }], next: null });
     assert.deepEqual(host.calls("appleNotes.notes").at(-1).params, { folder: "f1", offset: 4, limit: 2 });
   });
 

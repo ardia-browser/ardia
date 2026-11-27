@@ -805,7 +805,11 @@
         },
         async notes(folder, options = {}) {
           const res = await rpc.request(HOST_METHODS.appleNotesNotes, { folder, ...options });
-          return { total: typeof res?.total === "number" ? res.total : 0, notes: Array.isArray(res?.notes) ? res.notes : [] };
+          return {
+            total: typeof res?.total === "number" ? res.total : 0,
+            notes: Array.isArray(res?.notes) ? res.notes : [],
+            next: typeof res?.next === "number" && Number.isSafeInteger(res.next) && res.next > 0 ? res.next : null
+          };
         }
       },
       programs: {

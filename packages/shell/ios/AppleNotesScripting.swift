@@ -34,6 +34,8 @@ enum AppleNotesScripting {
   })()
   """
 
+  static let replyBudget = 6 << 20
+
   static func notesSource(folder: String, offset: Int, limit: Int) -> String? {
     guard let data = try? JSONSerialization.data(withJSONObject: [folder], options: [.fragmentsAllowed]),
           let literal = String(data: data, encoding: .utf8) else { return nil }
@@ -44,20 +46,27 @@ enum AppleNotesScripting {
       const notes = folder.notes;
       const total = notes.length;
       const ids = notes.id();
+      const budget = \(replyBudget);
+      const bytesOf = (text) => { let n = 0; for (let k = 0; k < text.length; k++) { const c = text.charCodeAt(k); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c >= 0xd800 && c <= 0xdbff ? (k++, 4) : 3; } return n; };
       const out = [];
+      let used = 64;
+      let next = null;
       const end = Math.min(total, \(max(0, offset)) + \(max(0, min(limit, 200))));
       for (let i = \(max(0, offset)); i < end; i++) {
         const id = ids[i];
-        const note = app.notes.byId(id);
-        try { if (note.id() !== id) continue; } catch (e) { continue; }
-        let locked = true;
-        try { locked = note.passwordProtected() !== false; } catch (e) { locked = true; }
-        const entry = { id, name: "", created: 0, modified: 0, locked, body: "" };
-        try { entry.name = note.name(); entry.created = +note.creationDate(); entry.modified = +note.modificationDate(); } catch (e) {}
-        if (!locked) { try { entry.body = note.body(); } catch (e) { entry.body = ""; } }
+        let props = null;
+        try { props = app.notes.byId(id).properties(); } catch (e) { props = null; }
+        if (!props || props.id !== id) continue;
+        const locked = props.passwordProtected !== false;
+        const entry = { id, name: String(props.name ?? ""), created: +props.creationDate || 0, modified: +props.modificationDate || 0, locked, body: locked ? "" : String(props.body ?? "") };
+        let size = bytesOf(JSON.stringify(entry)) + 1;
+        if (size > budget - 64) { entry.body = ""; entry.tooLarge = true; size = bytesOf(JSON.stringify(entry)) + 1; }
+        if (used + size > budget && out.length) { next = i; break; }
+        used += size;
         out.push(entry);
       }
-      return JSON.stringify({ total, notes: out });
+      if (next === null && end < total) next = end;
+      return JSON.stringify({ total, notes: out, next });
     })()
     """
   }

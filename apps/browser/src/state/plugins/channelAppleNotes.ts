@@ -8,10 +8,11 @@ import { useBrowser } from "../browser/store";
 import { consentToken } from "../telemetry/choice";
 import { notePlugin } from "../telemetry/pluginCounts";
 import { acceptsRun, onProcessStopped } from "./process";
+import { transportFor } from "./channelSites";
 
 export const APPLE_NOTES_METHODS = ["appleNotes.request", "appleNotes.folders", "appleNotes.notes"] as const;
 
-export const APPLE_NOTES_LIMITS = { notesPerCall: 200, folders: 2000, bodyChars: 8 * 1024 * 1024, nameChars: 2000, idChars: 512 } as const;
+export const APPLE_NOTES_LIMITS = { notesPerCall: 200, folders: 2000, bodyChars: 6 * 1024 * 1024, nameChars: 2000, idChars: 512 } as const;
 
 const NOT_ALLOWED = -1743;
 const granted = new Map<string, number>();
@@ -21,7 +22,7 @@ let listening = false;
 type Caller = { name: string; run: number };
 
 export type AppleNotesFolder = { id: string; name: string; account: string; parent: string; count: number };
-export type AppleNotesNote = { id: string; name: string; created: number; modified: number; locked: boolean; body: string };
+export type AppleNotesNote = { id: string; name: string; created: number; modified: number; locked: boolean; body: string; tooLarge?: true };
 
 const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 const time = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
@@ -40,8 +41,8 @@ export function cleanFolders(raw: unknown): AppleNotesFolder[] {
   return out;
 }
 
-export function cleanNotes(raw: unknown): { total: number; notes: AppleNotesNote[] } {
-  if (typeof raw !== "object" || raw === null) return { total: 0, notes: [] };
+export function cleanNotes(raw: unknown): { total: number; notes: AppleNotesNote[]; next: number | null } {
+  if (typeof raw !== "object" || raw === null) return { total: 0, notes: [], next: null };
   const r = raw as Record<string, unknown>;
   const notes: AppleNotesNote[] = [];
   for (const n of Array.isArray(r.notes) ? r.notes.slice(0, APPLE_NOTES_LIMITS.notesPerCall) : []) {
@@ -50,9 +51,12 @@ export function cleanNotes(raw: unknown): { total: number; notes: AppleNotesNote
     const id = text(x.id, APPLE_NOTES_LIMITS.idChars);
     if (!id) continue;
     const locked = x.locked !== false;
-    notes.push({ id, name: text(x.name, APPLE_NOTES_LIMITS.nameChars), created: time(x.created), modified: time(x.modified), locked, body: locked ? "" : text(x.body, APPLE_NOTES_LIMITS.bodyChars) });
+    const tooLarge = x.tooLarge === true;
+    notes.push({ id, name: text(x.name, APPLE_NOTES_LIMITS.nameChars), created: time(x.created), modified: time(x.modified), locked, body: locked || tooLarge ? "" : text(x.body, APPLE_NOTES_LIMITS.bodyChars), ...(tooLarge ? { tooLarge: true as const } : {}) });
   }
-  return { total: count(r.total), notes };
+  const total = count(r.total);
+  const next = typeof r.next === "number" && Number.isSafeInteger(r.next) && r.next > 0 && r.next < total ? r.next : null;
+  return { total, notes, next };
 }
 
 function listen() {
@@ -78,7 +82,8 @@ export function appleNotesChannels(m: PluginManifest): string[] {
   const channels: string[] = [];
   if (p.network === "*") channels.push(m.sidecar ? "the internet, from Ardia and from its own program" : "the internet");
   else if (p.network) channels.push(p.network.join(", "));
-  if (p.sites.length) channels.push(`your accounts on ${p.sites.join(", ")}`);
+  if (p.sites.length && transportFor(m.name)) channels.push(`your accounts on ${p.sites.join(", ")}`);
+  if (p.files && p.folders) channels.push("folders you let it use, which can sync to other devices or be shared with other people, like a folder in iCloud Drive or Dropbox");
   if (p.tabs === "write" || p.commands || p.control) channels.push("web pages it opens in your tabs");
   if (m.contributes.programs.length) channels.push("the programs it adds to your Mac, which run with your access");
   return channels;

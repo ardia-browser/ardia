@@ -374,6 +374,17 @@
       return res && res.found === true ? { found: true, data: res.data, size: res.size, mtimeMs: res.mtimeMs } : { found: false };
     };
     const write = (path, data, options = {}) => rpc.request(HOST_METHODS.filesWrite, { path, data, ...rootOf(options), ...options.exclusive ? { exclusive: true } : {} });
+    const unwatch = async (watch2) => {
+      for (let wait = 50; ; wait = Math.min(wait * 2, 2e3)) {
+        try {
+          await rpc.request(HOST_METHODS.filesUnwatch, { watch: watch2 }, { protocol: true });
+          return;
+        } catch (error) {
+          if (!(error instanceof PluginError) || error.code !== "busy") return report(error);
+        }
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+    };
     const watch = (listener, options = {}) => {
       let id = null;
       let disposed = false;
@@ -381,7 +392,7 @@
       void rpc.request(HOST_METHODS.filesWatch, rootOf(options)).then((res) => {
         const given = unwrap(res, "watch");
         if (typeof given !== "string") throw new PluginError("failed", "files.watch didn't answer a watch id.");
-        if (disposed) return void rpc.request(HOST_METHODS.filesUnwatch, { watch: given }).catch(report);
+        if (disposed) return void unwatch(given);
         id = given;
         watches.listeners.set(id, listener);
         const early = watches.early.get(id) ?? [];
@@ -396,7 +407,7 @@
           if (disposed) return;
           disposed = true;
           if (id === null || !watches.listeners.delete(id)) return;
-          void rpc.request(HOST_METHODS.filesUnwatch, { watch: id }).catch(report);
+          void unwatch(id);
         }
       };
     };

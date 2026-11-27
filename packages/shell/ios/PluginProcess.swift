@@ -217,7 +217,7 @@ final class PluginProcess: PluginRun {
         guard let self, !self.answeredPageLine(line) else { return }
         onLine(self, line)
       },
-      onClose: { _ in }, onWritten: { _ in }, lineLimit: Self.channelLineLimit, paced: true,
+      onClose: { [weak self] _ in self?.channelClosed() }, onWritten: { _ in }, lineLimit: Self.channelLineLimit, paced: true,
       onRetire: { [weak self] connection, reason in self?.retired(connection, reason) })
     self.connection = connection
     connection.open()
@@ -234,6 +234,11 @@ final class PluginProcess: PluginRun {
     family.start()
     self.family = family
     queue.async { [weak self] in self?.reapIfGone(onExit) }
+  }
+
+  private func channelClosed() {
+    PluginFileCalls.stopWatches(name)
+    PluginHost.shared.emit("onChannelClosed", ["name": name, "run": run])
   }
 
   private func retired(_ connection: ControlConnection, _ reason: ControlConnection.RetireReason) {

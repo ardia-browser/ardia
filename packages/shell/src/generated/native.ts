@@ -446,6 +446,7 @@ export type PluginsNative = {
   addListener(name: "onExit", listener: (event: PluginsNativeEvents["onExit"]) => void): { remove(): void };
   addListener(name: "onOfficialFetch", listener: (event: PluginsNativeEvents["onOfficialFetch"]) => void): { remove(): void };
   addListener(name: "onFilesChange", listener: (event: PluginsNativeEvents["onFilesChange"]) => void): { remove(): void };
+  addListener(name: "onChannelClosed", listener: (event: PluginsNativeEvents["onChannelClosed"]) => void): { remove(): void };
 };
 
 export type PluginsNativeEvents = {
@@ -453,6 +454,7 @@ export type PluginsNativeEvents = {
   onExit: PluginExit;
   onOfficialFetch: OfficialFetchProgress;
   onFilesChange: { id: string; paths: string[]; gone?: boolean };
+  onChannelClosed: { name: string; run: number };
 };
 
 export type SystemSignalsNative = {

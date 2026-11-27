@@ -47,6 +47,17 @@ export function filesApi(rpc: Rpc, registry: Registry, report: (error: unknown) 
   };
   const write = (path: string, data: string, options: RootOption & { exclusive?: boolean } = {}) =>
     rpc.request<FileWriteResult>(M.filesWrite, { path, data, ...rootOf(options), ...(options.exclusive ? { exclusive: true } : {}) });
+  const unwatch = async (watch: string): Promise<void> => {
+    for (let wait = 50; ; wait = Math.min(wait * 2, 2000)) {
+      try {
+        await rpc.request(M.filesUnwatch, { watch }, { protocol: true });
+        return;
+      } catch (error) {
+        if (!(error instanceof PluginError) || error.code !== "busy") return report(error);
+      }
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  };
   const watch = (listener: FilesListener, options: RootOption = {}): Disposable => {
     let id: string | null = null;
     let disposed = false;
@@ -56,7 +67,7 @@ export function filesApi(rpc: Rpc, registry: Registry, report: (error: unknown) 
       .then((res) => {
         const given = unwrap(res, "watch");
         if (typeof given !== "string") throw new PluginError("failed", "files.watch didn't answer a watch id.");
-        if (disposed) return void rpc.request(M.filesUnwatch, { watch: given }).catch(report);
+        if (disposed) return void unwatch(given);
         id = given;
         watches.listeners.set(id, listener);
         const early = watches.early.get(id) ?? [];
@@ -73,7 +84,7 @@ export function filesApi(rpc: Rpc, registry: Registry, report: (error: unknown) 
         if (disposed) return;
         disposed = true;
         if (id === null || !watches.listeners.delete(id)) return;
-        void rpc.request(M.filesUnwatch, { watch: id }).catch(report);
+        void unwatch(id);
       },
     };
   };

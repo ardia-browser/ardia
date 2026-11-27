@@ -483,6 +483,7 @@ export const shell = defineModuleDomain({
         onExit: { payload: "PluginExit", mac: "custom", desktop: "absent", windows: "absent" },
         onOfficialFetch: { payload: "OfficialFetchProgress", mac: "custom", desktop: "absent", windows: "absent" },
         onFilesChange: { payload: "{ id: string; paths: string[]; gone?: boolean }", mac: "custom", desktop: "absent", windows: "absent" },
+        onChannelClosed: { payload: "{ name: string; run: number }", mac: "custom", desktop: "absent", windows: "absent" },
       },
     },
     ArdiaSystemSignals: {

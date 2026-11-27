@@ -1,4 +1,4 @@
-import { noticeToPlugin, releaseNotice, reserveNotice, filesCall, filesRevoke, filesTicket, filesUnwatch, filesWatch, onPluginFilesChange, pluginFolderInfo, sendToPlugin, type PluginFilesResult, type PluginFilesSpec, type PluginFolderIdentity } from "../../platform/plugins";
+import { noticeToPlugin, onPluginChannelClosed, releaseNotice, reserveNotice, filesCall, filesRevoke, filesTicket, filesUnwatch, filesWatch, onPluginFilesChange, pluginFolderInfo, sendToPlugin, type PluginFilesResult, type PluginFilesSpec, type PluginFolderIdentity } from "../../platform/plugins";
 import { errorText } from "../../lib/errors";
 import { pickFiles, pickFilesIdentified } from "../../platform/dialogs";
 import { useBrowser } from "../browser/store";
@@ -34,6 +34,7 @@ type PickedFile = { name: string; run: number; dir: string; identity: PluginFold
 const PICK_ID = /^p[0-9a-f]{10}$/;
 const picked = new Map<string, Map<string, PickedFile>>();
 const admitting = new Map<string, number>();
+const closedRuns = new Set<string>();
 const picking = new Set<string>();
 
 export const isPickId = (value: unknown): value is string => typeof value === "string" && PICK_ID.test(value);
@@ -217,6 +218,17 @@ export function dropFileWatches(name: string, grant?: string) {
 
 export const fileWatchCount = (name: string) => [...watches.values()].filter((w) => w.name === name).length;
 
+function rootStillHolds(c: Caller, root: RootRef): boolean {
+  const m = activeManifest(currentPlugins(), c.name);
+  if (!m?.permissions.files) return false;
+  if (root.path === null) return true;
+  if (!m.permissions.folders) return false;
+  const grant = grantOf(c.name, root.label);
+  if (!grant || grant.path !== root.path) return false;
+  const now = grantIdentity(grant);
+  return now === null ? root.identity === null : !!root.identity && now.device === root.identity.device && now.inode === root.identity.inode;
+}
+
 async function watch(c: Caller, root: RootRef): Promise<Body> {
   const mine = () => [...watches.values()].filter((w) => w.name === c.name && w.run === c.run).length + (admitting.get(c.name) ?? 0);
   if (mine() >= FILES_LIMITS.watchesPerRun) return failure("refused", `A plugin keeps at most ${FILES_LIMITS.watchesPerRun} watches at a time; dispose one first.`);
@@ -228,7 +240,10 @@ async function watch(c: Caller, root: RootRef): Promise<Body> {
     admitting.set(c.name, (admitting.get(c.name) ?? 1) - 1);
   }
   if (!reserved) return failure("refused", "Too many ended watches are still waiting for the plugin to read them; read your events first.");
-  if (!acceptsRun(c.name, c.run)) return failure("refused", "The plugin stopped while the watch started.");
+  if (!acceptsRun(c.name, c.run) || closedRuns.has(`${c.name}\u0000${c.run}`) || !rootStillHolds(c, root)) {
+    releaseNotice(c.name, c.run);
+    return failure("refused", "The plugin stopped, or lost the folder or its permission, while the watch started.");
+  }
   const id = randomWatchId();
   let started = false;
   try {
@@ -274,9 +289,14 @@ export function startFileWatches() {
   if (listening) return;
   listening = true;
   onPluginFilesChange(deliverChange);
+  onPluginChannelClosed(({ name, run }) => {
+    closedRuns.add(`${name}\u0000${run}`);
+    for (const [id, w] of [...watches]) if (w.name === name && w.run === run) dropWatch(id);
+  });
   onProcessStopped((name) => {
     dropFileWatches(name);
     dropPickedFiles(name);
+    for (const key of [...closedRuns]) if (key.startsWith(`${name}\u0000`)) closedRuns.delete(key);
     void filesRevoke(name, null);
   });
 }

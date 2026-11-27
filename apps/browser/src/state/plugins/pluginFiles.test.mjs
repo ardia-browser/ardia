@@ -913,3 +913,39 @@ test("codex round 4 S1: a forget whose drain misses the deadline says so, and th
   assert.equal(P().records.notes.folders?.[folder.id], undefined, "the revocation and the forgetting stay");
   files.revokeDrains = true;
 });
+
+test("codex round 4 S6: a grant forgotten while the watch waited for its slot gives the slot back and refuses", async () => {
+  await enable(NOTES);
+  S().createWindow({ url: "https://a.example/" });
+  const run = await activated("notes");
+  files.folders["/Users/me/Watched"] = { exists: true, realPath: "/Users/me/Watched", location: "other", protected: false, device: 1, inode: 601 };
+  files.identities["/Users/me/Watched"] = { device: 1, inode: 601 };
+  dialog.pickAnswer = "/Users/me/Watched";
+  const folder = (await askLong("notes", "folders.pick", {}, run)).result.folder;
+  let grant;
+  const reserving = new Promise((resolve) => (grant = resolve));
+  const before = host.noticeReleases.length;
+  host.noticeReserveAnswer = reserving;
+  const replied = host.replies.length;
+  stub.emitPluginLine({ name: "notes", run, line: JSON.stringify({ id: 950, method: "files.watch", params: { root: folder.id } }) });
+  await settle();
+  host.noticeReserveAnswer = true;
+  await askLong("notes", "folders.forget", { id: folder.id }, run);
+  grant(true);
+  await settle();
+  const answer = host.replies.slice(replied).map((r) => JSON.parse(r.line)).find((r) => r.id === 950);
+  assert.equal(answer?.error?.code, "refused");
+  assert.equal(host.noticeReleases.length, before + 1, "the reserved slot is given back");
+  assert.equal(files.watches.size, 0);
+});
+
+test("codex round 4 S6: a closed channel ends that run's watches even while its process lives", async () => {
+  await enable(NOTES);
+  const run = await activated("notes");
+  const watched = (await ask("notes", "files.watch", {}, run)).result.watch;
+  assert.ok(files.watches.has(watched));
+  stub.emitPluginChannelClosed("notes", run);
+  await settle();
+  assert.equal(files.watches.has(watched), false, "the watch is torn down");
+  assert.equal(fileWatchCount("notes"), 0);
+});

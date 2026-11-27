@@ -109,4 +109,5 @@ export const pluginFolderCreate = (parent: string, parentIdentity: PluginFolderI
   Plugins().pluginFolderCreate(parent, parentIdentity, name, grandparentIdentity);
 export const filesUnwatch = (id: string) => Plugins().filesUnwatch(id);
 export const pluginFolderInfo = (path: string) => Plugins().pluginFolderInfo(path);
+export const onPluginChannelClosed = (listener: (e: { name: string; run: number }) => void) => Plugins().addListener("onChannelClosed", listener);
 export const onPluginFilesChange = (listener: (e: { id: string; paths: string[]; gone?: boolean }) => void) => Plugins().addListener("onFilesChange", listener);

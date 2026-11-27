@@ -1510,8 +1510,8 @@
       "types": "packages/shell/src/generated/native.ts",
       "swift": "packages/shell/ios/ShellNative.swift",
       "sha256": {
-        "types": "2d277acc5ff6004cdbda04e265be9a7f479208dd13408ace396dfe229d9ac71a",
-        "swift": "997dd6c5875655c2dd7bb51b9f5a0defd5220f6eb34378c9314a6eecfc0a3738"
+        "types": "8931118443b3789677a6cf6aab0318689565e1dd26f6cb6fff7dbe1f2604be55",
+        "swift": "e414c4fb94ab42b50bbd06af7b48536ae6ba430c779c3875cbc8acd51efe8b90"
       },
       "modules": {
         "ArdiaShell": {
@@ -4257,6 +4257,11 @@
               "windows": "absent"
             },
             "onFilesChange": {
+              "mac": "custom",
+              "desktop": "absent",
+              "windows": "absent"
+            },
+            "onChannelClosed": {
               "mac": "custom",
               "desktop": "absent",
               "windows": "absent"

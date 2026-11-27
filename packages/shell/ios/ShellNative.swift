@@ -1481,7 +1481,7 @@ extension PluginsNative {
   static var moduleName: String { "ArdiaPlugins" }
 
   static var eventsDefinition: AnyDefinition {
-    Events("onLine", "onExit", "onOfficialFetch", "onFilesChange")
+    Events("onLine", "onExit", "onOfficialFetch", "onFilesChange", "onChannelClosed")
   }
 
   static var folderFunction: AnyDefinition {
@@ -1642,6 +1642,7 @@ extension PluginsNative where Self: Module {
   func sendOnExit(_ payload: [String: Any?]) { sendEvent("onExit", payload) }
   func sendOnOfficialFetch(_ payload: [String: Any?]) { sendEvent("onOfficialFetch", payload) }
   func sendOnFilesChange(_ payload: [String: Any?]) { sendEvent("onFilesChange", payload) }
+  func sendOnChannelClosed(_ payload: [String: Any?]) { sendEvent("onChannelClosed", payload) }
 }
 
 protocol SystemSignalsNative {

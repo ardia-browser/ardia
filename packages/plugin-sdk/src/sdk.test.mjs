@@ -1902,6 +1902,24 @@ describe("files and folders", () => {
     assert.deepEqual(host.calls("files.unwatch").map((c) => c.params.watch), ["w1", "w2", "w3"], "a watch disposed before its id came back is unwatched once it does");
   });
 
+  test("codex round 4: an unwatch that meets busy is tried again until Ardia takes it", async () => {
+    let tries = 0;
+    const { host, runtime } = await started({}, {
+      "files.watch": () => ({ watch: "wb" }),
+      "files.unwatch": () => {
+        tries++;
+        if (tries < 3) throw Object.assign(new Error("busy"), { code: "busy" });
+        return { ok: true };
+      },
+    });
+    const watch = runtime.ardia.files.watch(() => {});
+    await settle();
+    watch.dispose();
+    for (let i = 0; i < 40 && tries < 3; i++) await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(tries, 3, "it kept trying past busy");
+    assert.equal(host.calls("files.unwatch").length, 3);
+  });
+
   test("a watch whose root went away hears gone once, then nothing, and disposing it sends nothing", async () => {
     const { host, runtime } = await started({}, { "files.watch": { watch: "w1" }, "files.unwatch": { ok: true } });
     const seen = [];

@@ -1004,6 +1004,7 @@ async function filesCallFake(spec: PluginFilesSpecFake) {
   }
   return filesFail("refused", "that isn't a files call Ardia knows");
 }
+export const emitPluginChannelClosed = (name: string, run: number) => pluginEvents.emit("onChannelClosed", { name, run });
 export const emitPluginLine = (line: { name: string; run: number; line: string }) => pluginEvents.emit("onLine", line);
 export const emitPluginExit = (exit: { name: string; run: number; status: number | null; signal: number | null; overMemory: boolean }) => pluginEvents.emit("onExit", exit);
 const plugins: Modules["ArdiaPlugins"] = {

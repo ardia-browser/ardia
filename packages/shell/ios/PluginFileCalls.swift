@@ -117,6 +117,15 @@ enum PluginFileCalls {
     dropped.forEach { $0.stop() }
   }
 
+  static func stopWatches(_ plugin: String) {
+    let dropped = lock.withLock { () -> [PluginFileWatcher] in
+      let matching = watchers.filter { $0.value.plugin == plugin }
+      for id in matching.keys { watchers[id] = nil }
+      return matching.values.map(\.watcher)
+    }
+    dropped.forEach { $0.stop() }
+  }
+
   static func forget(_ plugin: String) {
     let dropped = lock.withLock { () -> [PluginFileWatcher] in
       let matching = watchers.filter { $0.value.plugin == plugin }

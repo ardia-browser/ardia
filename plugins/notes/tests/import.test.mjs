@@ -685,6 +685,7 @@ test("Apple Notes straight from the app: consent first, folders nest, notes page
   const work = Array.from({ length: 63 }, (_, i) => ({ id: `w${i}`, name: `Work ${i}`, created: Date.UTC(2026, 0, 1 + (i % 28)), modified: 0, locked: false, body: `<div><h1>Work ${i}</h1></div><div>Body <b>${i}</b></div>` }));
   work[0] = { ...work[0], body: `<div><h1>Work 0</h1></div><div>See the map</div><div><img src="data:image/png;base64,${png.toString("base64")}"></div><ul><li>one</li><li>two</li></ul><script>alert(1)</script>` };
   work[1] = { ...work[1], locked: true, body: "" };
+  work[2] = { ...work[2], body: "", tooLarge: true };
   const folders = [
     { id: "F-work", name: "Work", account: "iCloud", parent: "", count: work.length },
     { id: "F-ideas", name: "Ideas", account: "iCloud", parent: "F-work", count: 1 },
@@ -700,7 +701,8 @@ test("Apple Notes straight from the app: consent first, folders nest, notes page
       calls.push(`notes ${folder} ${offset} ${limit}`);
       assert.ok(limit <= 200);
       const all = byFolder[folder] ?? [];
-      return { total: all.length, notes: all.slice(offset, offset + limit) };
+      const page = all.slice(offset, offset + Math.min(limit, 20));
+      return { total: all.length, notes: page, next: offset + page.length < all.length ? offset + page.length : null };
     },
   };
   const d = device({ appleNotes });
@@ -717,7 +719,7 @@ test("Apple Notes straight from the app: consent first, folders nest, notes page
   assert.equal(done.state, "done", done.error);
   assert.equal(done.attachments, 1);
   assert.ok(!calls.some((c) => c.includes("F-trash") && c.startsWith("notes")), "Recently Deleted isn't read");
-  assert.ok(calls.filter((c) => c.startsWith("notes F-work")).length <= 4, `notes are read in windows: ${calls.join(", ")}`);
+  assert.ok(calls.filter((c) => c.startsWith("notes F-work")).length <= 6, `notes are read in windows that end early: ${calls.join(", ")}`);
   const tree = d.notes.treeOf(ws.id);
   const root = model.getPage(tree, done.root);
   assert.equal(root.title, "Apple Notes import");
@@ -737,6 +739,7 @@ test("Apple Notes straight from the app: consent first, folders nest, notes page
   assert.match(first, /bulletlistitem/i);
   assert.doesNotMatch(first, /Work 0<\/heading>|alert|script/, "the repeated title and scripts are gone");
   assert.match(await docOf(kids.find((p) => p.title === "Work 1").id), /locked in Apple Notes/);
+  assert.match(await docOf(kids.find((p) => p.title === "Work 2").id), /too large to import/, "a note Ardia held back as too large says so instead of importing empty");
   const late = model.getPage(tree, kids.find((p) => p.title === "Work 27").id);
   assert.equal(late.createdAt, Date.UTC(2026, 0, 28));
 });

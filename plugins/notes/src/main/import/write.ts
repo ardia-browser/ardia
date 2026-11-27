@@ -622,7 +622,7 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
         });
     }
     let blocks: Block[] | null = null;
-    const before = { title: n.title, icon: n.icon };
+    const before = { title: n.title, icon: n.icon, createdAt: n.createdAt };
     try {
       blocks = n.blocks ?? (n.load ? await n.load() : []);
     } catch {
@@ -642,6 +642,11 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
           if (n.title !== before.title) merge("title", title);
           if (n.icon !== before.icon) merge("icon", icon);
         });
+    }
+    const loadedCreatedAt = n.createdAt;
+    if (loadedCreatedAt !== before.createdAt && loadedCreatedAt && Number.isFinite(loadedCreatedAt) && !existed.has(id)) {
+      const entry = pagesMap.get(id);
+      if (entry) sink.tree.transact(() => entry.set("createdAt", loadedCreatedAt));
     }
     if (blocks === null) {
       done++;

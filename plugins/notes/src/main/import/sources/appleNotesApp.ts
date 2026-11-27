@@ -5,7 +5,7 @@ import { IMPORT_LIMITS, ImportError } from "../limits";
 import type { Plan } from "../write";
 
 export type AppleNotesFolder = { id: string; name: string; account: string; parent: string; count: number };
-export type AppleNotesNote = { id: string; name: string; created: number; modified: number; locked: boolean; body: string };
+export type AppleNotesNote = { id: string; name: string; created: number; modified: number; locked: boolean; body: string; tooLarge?: boolean };
 
 export type AppleNotesApi = {
   folders(): Promise<AppleNotesFolder[]>;
@@ -62,6 +62,10 @@ export async function appleNotesPlan(api: AppleNotesApi): Promise<Plan & { total
         if (note.locked) {
           warnings++;
           return [{ type: "callout", props: { icon: "🔒" }, content: [{ t: "text", text: "This note is locked in Apple Notes, so its text wasn't imported." }] }];
+        }
+        if (note.tooLarge) {
+          warnings++;
+          return [{ type: "callout", props: { icon: "📦" }, content: [{ t: "text", text: "This note is too large to import from Apple Notes, so its text wasn't imported." }] }];
         }
         const blocks = parseHtml(note.body);
         const first = blocks[0];

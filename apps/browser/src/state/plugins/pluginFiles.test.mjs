@@ -873,3 +873,23 @@ test("codex round 2 S2: a pick is bound to the identity the panel saw when you c
   assert.ok(one, "positive control: an unchanged file is given");
   dialog.fileAnswer = [];
 });
+
+test("codex round 3 S6: a watch is admitted only with a terminal slot reserved, and gives it back when it ends without a gone", async () => {
+  await enable(NOTES);
+  const run = await activated("notes");
+  host.noticeReserves.length = 0;
+  host.noticeReleases.length = 0;
+  host.noticeReserveAnswer = false;
+  assert.equal((await ask("notes", "files.watch", {}, run)).error.code, "refused", "no slot, no watch");
+  assert.equal(files.watches.size, 0, "nothing was started");
+  host.noticeReserveAnswer = true;
+  const watched = (await ask("notes", "files.watch", {}, run)).result.watch;
+  assert.equal(host.noticeReserves.length, 2);
+  await ask("notes", "files.unwatch", { watch: watched }, run);
+  assert.equal(host.noticeReleases.length, 1, "an unwatched watch gives its slot back");
+  const other = (await ask("notes", "files.watch", {}, run)).result.watch;
+  stub.pluginFiles.watches.delete(other);
+  stubEmitGone(other);
+  await settle();
+  assert.equal(host.noticeReleases.length, 1, "a delivered gone uses its slot instead of giving it back");
+});

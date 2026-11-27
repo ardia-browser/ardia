@@ -447,6 +447,8 @@ export const shell = defineModuleDomain({
         event: { args: [["name", "string"], ["run", "number", "Int"], ["line", "string"]], result: "void", async: false, mac: "custom", desktop: "custom", windows: "absent" },
         call: { args: [["name", "string"], ["run", "number", "Int"], ["line", "string"]], result: "void", async: false, mac: "custom", desktop: "custom", windows: "absent" },
         notice: { args: [["name", "string"], ["run", "number", "Int"], ["line", "string"]], result: "void", async: false, optional: true, mac: "custom", desktop: "absent", windows: "absent" },
+        noticeReserve: { args: [["name", "string"], ["run", "number", "Int"]], result: "boolean", async: true, promise: true, optional: true, mac: "custom", desktop: "absent", windows: "absent" },
+        noticeRelease: { args: [["name", "string"], ["run", "number", "Int"]], result: "void", async: false, optional: true, mac: "custom", desktop: "absent", windows: "absent" },
         linkPrograms: { args: [["spec", "PluginProgramsSpec", "[String: Any]"]], result: "PluginProgramsResult", async: true, promise: true, mac: "custom", desktop: "custom", windows: "absent" },
         takeAfterUpdateQuitStops: { args: [], result: "PluginAfterUpdateQuitStops", async: true, promise: true, mac: "custom", desktop: "custom", windows: "absent" },
         setAfterUpdateQuitConsent: { args: [["consent", "string"]], result: "void", async: false, mac: "custom", desktop: "custom", windows: "absent" },

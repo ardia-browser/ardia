@@ -412,6 +412,8 @@ export type PluginsNative = {
   event(name: string, run: number, line: string): void;
   call(name: string, run: number, line: string): void;
   notice?(name: string, run: number, line: string): void;
+  noticeReserve?(name: string, run: number): Promise<boolean>;
+  noticeRelease?(name: string, run: number): void;
   linkPrograms(spec: PluginProgramsSpec): Promise<PluginProgramsResult>;
   takeAfterUpdateQuitStops(): Promise<PluginAfterUpdateQuitStops>;
   setAfterUpdateQuitConsent(consent: string): void;

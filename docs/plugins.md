@@ -456,8 +456,10 @@ A watch reports changes under its root, coalesced, as `{root, paths}`; it ends w
 (the plugin stops, restarts or turns off) and when its grant is forgotten. When its root goes away (the folder moved
 or deleted) the listener hears `{root, paths: [], gone: true}` once and the watch is over: it no longer counts against
 the 8, and disposing it does nothing. Change events may be dropped when the plugin falls behind; the `gone` never is:
-it goes in the channel's notice reserve (256 KB, 4 KB a notice, in order with the lines queued before it), which
-takes it even when the output is full, so it neither drops nor closes the channel.
+each watch holds one of the channel's 64 notice slots (4 KB each) from the moment it is admitted until its `gone`
+has been written, so the `gone` always fits, in order with the lines queued before it, and never takes room from
+replies or closes the channel. A watch that ends another way gives its slot back; with every slot held (gones the
+plugin hasn't read yet), `files.watch` is `refused`.
 
 How Ardia writes them: every call runs off the main thread on a queue of the plugin's own, so one plugin's calls land
 in order. Ardia opens the root by its real path and walks the path one part at a time with `openat` and `O_NOFOLLOW`; a

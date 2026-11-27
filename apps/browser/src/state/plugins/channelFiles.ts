@@ -1,4 +1,4 @@
-import { noticeToPlugin, filesCall, filesRevoke, filesTicket, filesUnwatch, filesWatch, onPluginFilesChange, pluginFolderInfo, sendToPlugin, type PluginFilesResult, type PluginFilesSpec, type PluginFolderIdentity } from "../../platform/plugins";
+import { noticeToPlugin, releaseNotice, reserveNotice, filesCall, filesRevoke, filesTicket, filesUnwatch, filesWatch, onPluginFilesChange, pluginFolderInfo, sendToPlugin, type PluginFilesResult, type PluginFilesSpec, type PluginFolderIdentity } from "../../platform/plugins";
 import { errorText } from "../../lib/errors";
 import { isFields } from "../../lib/decode";
 import { pickFiles, pickFilesIdentified } from "../../platform/dialogs";
@@ -33,6 +33,7 @@ type PickedFile = { name: string; run: number; dir: string; identity: PluginFold
 
 const PICK_ID = /^p[0-9a-f]{10}$/;
 const picked = new Map<string, Map<string, PickedFile>>();
+const admitting = new Map<string, number>();
 const picking = new Set<string>();
 
 export const isPickId = (value: unknown): value is string => typeof value === "string" && PICK_ID.test(value);
@@ -197,8 +198,10 @@ const watches = new Map<string, FilesWatch>();
 const randomWatchId = () => `w${secureRandomHex(16)}`;
 
 function dropWatch(id: string) {
-  if (!watches.delete(id)) return;
+  const w = watches.get(id);
+  if (!w || !watches.delete(id)) return;
   filesUnwatch(id);
+  releaseNotice(w.name, w.run);
 }
 
 const watchLive = (w: FilesWatch): boolean => {
@@ -214,17 +217,30 @@ export function dropFileWatches(name: string, grant?: string) {
 
 export const fileWatchCount = (name: string) => [...watches.values()].filter((w) => w.name === name).length;
 
-function watch(c: Caller, root: RootRef): Body {
-  const mine = [...watches.values()].filter((w) => w.name === c.name && w.run === c.run).length;
-  if (mine >= FILES_LIMITS.watchesPerRun) return failure("refused", `A plugin keeps at most ${FILES_LIMITS.watchesPerRun} watches at a time; dispose one first.`);
+async function watch(c: Caller, root: RootRef): Promise<Body> {
+  const mine = () => [...watches.values()].filter((w) => w.name === c.name && w.run === c.run).length + (admitting.get(c.name) ?? 0);
+  if (mine() >= FILES_LIMITS.watchesPerRun) return failure("refused", `A plugin keeps at most ${FILES_LIMITS.watchesPerRun} watches at a time; dispose one first.`);
+  admitting.set(c.name, (admitting.get(c.name) ?? 0) + 1);
+  let reserved = false;
+  try {
+    reserved = await reserveNotice(c.name, c.run);
+  } finally {
+    admitting.set(c.name, (admitting.get(c.name) ?? 1) - 1);
+  }
+  if (!reserved) return failure("refused", "Too many ended watches are still waiting for the plugin to read them; read your events first.");
+  if (!acceptsRun(c.name, c.run)) return failure("refused", "The plugin stopped while the watch started.");
   const id = randomWatchId();
   let started = false;
   try {
     started = filesWatch(id, c.name, root.path, root.identity) === true;
   } catch (error) {
+    releaseNotice(c.name, c.run);
     return failure("failed", errorText(error));
   }
-  if (!started) return failure("unavailable", "That folder can't be watched now.");
+  if (!started) {
+    releaseNotice(c.name, c.run);
+    return failure("unavailable", "That folder can't be watched now.");
+  }
   watches.set(id, { name: c.name, run: c.run, label: root.label, grant: root.path === null ? null : root.label });
   return { result: { watch: id } };
 }

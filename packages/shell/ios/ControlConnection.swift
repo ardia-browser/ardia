@@ -150,9 +150,16 @@ final class ControlConnection {
     if !writeArmed { flush() }
   }
 
-  func notice(_ data: Data) {
+  func reserveNotice() -> Bool {
+    guard !closed, !finishingLine, !draining else { return false }
+    return output.reserveNotice()
+  }
+
+  func releaseNotice() { output.releaseNotice() }
+
+  func notice(_ data: Data, reserved: Bool) {
     guard !closed, !finishingLine, !draining else { return }
-    guard output.addNotice(data) else { return retire(.sendBacklog) }
+    guard output.addNotice(data, reserved: reserved) else { return reserved ? output.releaseNotice() : retire(.sendBacklog) }
     if !writeArmed { flush() }
   }
 

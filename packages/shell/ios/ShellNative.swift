@@ -1445,6 +1445,8 @@ protocol PluginsNative {
   static func event(_ name: String, _ run: Int, _ line: String)
   static func call(_ name: String, _ run: Int, _ line: String)
   static func notice(_ name: String, _ run: Int, _ line: String)
+  static func noticeReserve(_ name: String, _ run: Int, _ promise: Promise)
+  static func noticeRelease(_ name: String, _ run: Int)
   static func linkPrograms(_ spec: [String: Any], _ promise: Promise)
   static func takeAfterUpdateQuitStops(_ promise: Promise)
   static func setAfterUpdateQuitConsent(_ consent: String)
@@ -1512,6 +1514,14 @@ extension PluginsNative {
 
   static var noticeFunction: AnyDefinition {
     Function("notice") { (name: String, run: Int, line: String) in Self.notice(name, run, line) }
+  }
+
+  static var noticeReserveFunction: AnyDefinition {
+    AsyncFunction("noticeReserve") { (name: String, run: Int, promise: Promise) in Self.noticeReserve(name, run, promise) }
+  }
+
+  static var noticeReleaseFunction: AnyDefinition {
+    Function("noticeRelease") { (name: String, run: Int) in Self.noticeRelease(name, run) }
   }
 
   static var linkProgramsFunction: AnyDefinition {

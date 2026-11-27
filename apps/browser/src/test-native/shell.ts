@@ -733,6 +733,9 @@ export const pluginHost = {
   promoteResult: null as null | { ok: false; reason: string },
   starts: [] as { name: string; run: string[]; memoryMB: number; network: boolean; folderId: string; approved: string; page: boolean; runtime?: "js" | "process"; entry?: string }[],
   fetches: [] as { url: string; method: string; headers: Record<string, string>; body?: string; timeoutMs: number; allowedHosts: string[] }[],
+  noticeReserves: [] as { name: string; run: number }[],
+  noticeReleases: [] as { name: string; run: number }[],
+  noticeReserveAnswer: true,
   fetchResult: null as null | { ok: true; status: number; statusText: string; url: string; headers: Record<string, string>; body: string } | { ok: false; reason: string },
   storage: {} as Record<string, string>,
   storageWrites: [] as { name: string; text: string }[],
@@ -1020,6 +1023,11 @@ const plugins: Modules["ArdiaPlugins"] = {
   event: (name, run, line) => void pluginHost.events.push({ name, run, line }),
   call: (name, run, line) => void pluginHost.events.push({ name, run, line, kept: true }),
   notice: (name, run, line) => void pluginHost.events.push({ name, run, line, kept: true, notice: true }),
+  noticeReserve: async (name, run) => {
+    pluginHost.noticeReserves.push({ name, run });
+    return pluginHost.noticeReserveAnswer;
+  },
+  noticeRelease: (name, run) => void pluginHost.noticeReleases.push({ name, run }),
   remove: async (name, official, folderId) => (await pluginHost.removeGate, pluginHost.removeFolderIds.push(folderId), pluginHost.removed.push(official ? `official:${name}` : name), (pluginHost.folders = pluginHost.folders.filter((f) => f.name !== name)), { ok: true }),
   linkPrograms: async (spec) => {
     pluginHost.links.push({ ...spec, programs: spec.programs.map((p) => ({ ...p })) });

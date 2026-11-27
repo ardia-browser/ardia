@@ -59,6 +59,11 @@ export const stopPluginProcess = (name: string, run: number, graceMs: number) =>
 export const replyToPlugin = (name: string, run: number, line: string) => Plugins().reply(name, run, line);
 export const sendToPlugin = (name: string, run: number, line: string) => Plugins().event(name, run, line);
 export const callPlugin = (name: string, run: number, line: string) => Plugins().call(name, run, line);
+export const reserveNotice = (name: string, run: number): Promise<boolean> => {
+  const plugins = Plugins();
+  return plugins.noticeReserve ? plugins.noticeReserve(name, run).catch(() => false) : Promise.resolve(true);
+};
+export const releaseNotice = (name: string, run: number) => Plugins().noticeRelease?.(name, run);
 export const noticeToPlugin = (name: string, run: number, line: string) => {
   const plugins = Plugins();
   if (plugins.notice) plugins.notice(name, run, line);

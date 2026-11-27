@@ -169,7 +169,21 @@ final class PluginHost {
     let data = Self.framed(line)
     queue.async { [self] in
       guard let process = runs.current[name], process.run == run else { return }
-      process.connection?.notice(data)
+      process.connection?.notice(data, reserved: true)
+    }
+  }
+
+  func reserveNotice(_ name: String, run: Int, _ done: @escaping (Bool) -> Void) {
+    queue.async { [self] in
+      guard let process = runs.current[name], process.run == run, let connection = process.connection else { return done(false) }
+      done(connection.reserveNotice())
+    }
+  }
+
+  func releaseNotice(_ name: String, run: Int) {
+    queue.async { [self] in
+      guard let process = runs.current[name], process.run == run else { return }
+      process.connection?.releaseNotice()
     }
   }
 

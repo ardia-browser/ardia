@@ -17,6 +17,10 @@ public class PluginsModule: Module, PluginsNative {
 
   static func notice(_ name: String, _ run: Int, _ line: String) { PluginHost.shared.notice(name, run: run, line) }
 
+  static func noticeReserve(_ name: String, _ run: Int, _ promise: Promise) { PluginHost.shared.reserveNotice(name, run: run) { promise.resolve($0) } }
+
+  static func noticeRelease(_ name: String, _ run: Int) { PluginHost.shared.releaseNotice(name, run: run) }
+
   static func linkPrograms(_ spec: [String: Any], _ promise: Promise) { PluginProgramLinks.link(spec) { promise.resolve($0) } }
 
   static func takeAfterUpdateQuitStops(_ promise: Promise) { PluginProgramLinks.takeQuitStops { promise.resolve($0) } }

@@ -11,6 +11,7 @@ struct ControlOutput {
   static let releaseWrittenBytes = 65_536
   static let noticeReserve = 256 << 10
   static let maxNotice = 4096
+  static let noticeSlots = noticeReserve / maxNotice
 
   enum WriteResult { case drained, lineDone, blocked, failed }
   enum Kind { case reply, kept, event, notice }
@@ -34,6 +35,8 @@ struct ControlOutput {
   private(set) var waitingEvents = 0
   private(set) var dropped = 0
   private(set) var noticeBytes = 0
+  private(set) var reservedNotices = 0
+  private(set) var queuedNotices = 0
   private var finished: [Int] = []
 
   init(lineLimit: Int = ControlOutput.maxLine, ceiling: Int = ControlOutput.maxBytes) {
@@ -60,10 +63,25 @@ struct ControlOutput {
     return addKept(Chunk(data: data, kind: .kept))
   }
 
-  mutating func addNotice(_ data: Data) -> Bool {
+  mutating func reserveNotice() -> Bool {
+    guard reservedNotices + queuedNotices < Self.noticeSlots else { return false }
+    reservedNotices += 1
+    return true
+  }
+
+  mutating func releaseNotice() {
+    reservedNotices = max(0, reservedNotices - 1)
+  }
+
+  mutating func addNotice(_ data: Data, reserved: Bool) -> Bool {
+    if reserved {
+      guard reservedNotices > 0 else { return false }
+      reservedNotices -= 1
+    } else {
+      guard reservedNotices + queuedNotices < Self.noticeSlots else { return false }
+    }
     guard data.count <= Self.maxNotice else { return false }
-    guard hasRoom(data.count) || noticeBytes + data.count <= Self.noticeReserve else { return false }
-    bytes += data.count
+    queuedNotices += 1
     noticeBytes += data.count
     chunks.append(Chunk(data: data, kind: .notice))
     return true
@@ -94,8 +112,12 @@ struct ControlOutput {
         kept.append(chunk)
         continue
       }
+      if chunk.kind == .notice {
+        noticeBytes -= chunk.data.count
+        queuedNotices -= 1
+        continue
+      }
       bytes -= chunk.data.count
-      if chunk.kind == .notice { noticeBytes -= chunk.data.count }
       if chunk.kind == .event {
         eventBytes -= chunk.data.count
         waitingEvents -= 1
@@ -114,8 +136,12 @@ struct ControlOutput {
     let rest = chunks.dropFirst()
     let unwritten = rest.map(\.ticket).filter { $0 > 0 }
     for chunk in rest {
+      if chunk.kind == .notice {
+        noticeBytes -= chunk.data.count
+        queuedNotices -= 1
+        continue
+      }
       bytes -= chunk.data.count
-      if chunk.kind == .notice { noticeBytes -= chunk.data.count }
       if chunk.kind == .event {
         eventBytes -= chunk.data.count
         waitingEvents -= 1
@@ -140,11 +166,11 @@ struct ControlOutput {
       if headWritten == 0 && chunks[0].kind == .event { waitingEvents -= 1 }
       offset += written
       headWritten += written
-      bytes -= written
+      if chunks[0].kind == .notice { noticeBytes -= written } else { bytes -= written }
       if chunks[0].kind == .event { eventBytes -= written }
-      if chunks[0].kind == .notice { noticeBytes -= written }
       if offset == data.count {
         if chunks[0].ticket > 0 { finished.append(chunks[0].ticket) }
+        if chunks[0].kind == .notice { queuedNotices -= 1 }
         chunks.removeFirst()
         offset = 0
         headWritten = 0

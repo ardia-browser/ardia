@@ -99,7 +99,11 @@ export const onPluginLine = (listener: (e: PluginLine) => void) => Plugins().add
 export const onPluginExit = (listener: (e: PluginExit) => void) => Plugins().addListener("onExit", listener);
 export const filesCall = (spec: PluginFilesSpec) => Plugins().filesCall(spec);
 export const filesWatch = (id: string, plugin: string, root: string | null, rootIdentity: PluginFolderIdentity | null = null) => Plugins().filesWatch(id, plugin, root, rootIdentity);
-export const filesRevoke = (plugin: string, root: string | null): Promise<void> => Promise.resolve(Plugins().filesRevoke(plugin, root)).catch(() => {});
+export const filesRevoke = (plugin: string, root: string | null): Promise<boolean> =>
+  Promise.resolve(Plugins().filesRevoke(plugin, root)).then(
+    (drained) => drained !== false,
+    () => false,
+  );
 export const filesTicket = () => Plugins().filesTicket();
 export const pluginFolderCreate = (parent: string, parentIdentity: PluginFolderIdentity | null, name: string, grandparentIdentity: PluginFolderIdentity | null = null) =>
   Plugins().pluginFolderCreate(parent, parentIdentity, name, grandparentIdentity);

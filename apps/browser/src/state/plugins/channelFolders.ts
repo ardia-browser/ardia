@@ -233,12 +233,25 @@ async function share(c: Caller, params: Record<string, unknown>, consent: Consen
   return { result: { ok: true } };
 }
 
+const forgetting = new Map<string, Promise<boolean>>();
+
+const DRAIN_TIMEOUT = "The folder is forgotten and no new change can reach it, but a change already under way didn't finish within 30 seconds.";
+
 async function forget(c: Caller, params: Record<string, unknown>, consent: ConsentToken | null): Promise<Body> {
   const id = params.id;
   if (!isGrantId(id)) return failure("bad_request", "forget needs a folder's id from ardia.folders.");
-  if (!Object.hasOwn(grantsOf(c.name), id)) return { result: { ok: true } };
+  const key = `${c.name}\u0000${id}`;
+  const pending = forgetting.get(key);
+  if (!Object.hasOwn(grantsOf(c.name), id)) {
+    if (pending && !(await pending)) return failure("timeout", DRAIN_TIMEOUT);
+    return { result: { ok: true } };
+  }
   dropFileWatches(c.name, id);
   const revoked = filesRevoke(c.name, grantsOf(c.name)[id]!.path);
+  forgetting.set(key, revoked);
+  void revoked.finally(() => {
+    if (forgetting.get(key) === revoked) forgetting.delete(key);
+  });
   const saved = updateRecord(
     c.name,
     (r) => {
@@ -249,8 +262,9 @@ async function forget(c: Caller, params: Record<string, unknown>, consent: Conse
     },
     consent,
   );
-  await revoked;
-  return saved ? { result: { ok: true } } : failure("failed", "plugins.json couldn't be saved, so the folder is still listed.");
+  const drained = await revoked;
+  if (!saved) return failure("failed", "plugins.json couldn't be saved, so the folder is still listed.");
+  return drained ? { result: { ok: true } } : failure("timeout", DRAIN_TIMEOUT);
 }
 
 export function foldersMethod(c: Caller, m: PluginManifest, method: string, params: Record<string, unknown>): Body | Promise<Body> {

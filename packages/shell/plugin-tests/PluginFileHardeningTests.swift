@@ -192,7 +192,7 @@ final class PluginFileHardeningTests: XCTestCase {
     let acknowledged = expectation(description: "acknowledged")
     PluginFileStore.mutationPoint = { label in
       guard label == "rename" else { return }
-      access.revoke(plugin: "p", root: nil) { _ in
+      access.revoke(plugin: "p", root: nil) { _, _ in
         let landed = FileManager.default.fileExists(atPath: "\(self.root)/racing.md")
         order.withLock { landedAtAck = landed }
         acknowledged.fulfill()
@@ -221,7 +221,7 @@ final class PluginFileHardeningTests: XCTestCase {
     let access = PluginFileAccess()
     let acknowledged = expectation(description: "acknowledged")
     var revocation: PluginFileAccess.Revocation?
-    access.revoke(plugin: "p", root: PluginFileAccess.operationPrefix + UUID().uuidString) { done in
+    access.revoke(plugin: "p", root: PluginFileAccess.operationPrefix + UUID().uuidString) { done, _ in
       revocation = done
       acknowledged.fulfill()
     }
@@ -232,6 +232,35 @@ final class PluginFileHardeningTests: XCTestCase {
     let grant = access.revoke(plugin: "p", root: "/a/grant")
     access.retire(grant)
     XCTAssertEqual(access.revokedCount, 1, "a grant's revocation is never retired")
+  }
+
+  func testADrainWaitsOnlyForThatPluginsAdmittedWorkAndGivesUpAtItsDeadline() throws {
+    let access = PluginFileAccess()
+    let release = DispatchSemaphore(value: 0)
+    let started = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      _ = access.commit(ticket: access.ticket(), plugin: "other", root: nil, operation: nil) {
+        started.signal()
+        release.wait()
+      }
+    }
+    started.wait()
+    let fast = expectation(description: "p drained")
+    access.revoke(plugin: "p", root: nil, deadline: 5) { _, drained in
+      XCTAssertTrue(drained, "another plugin's stuck change doesn't hold up this plugin's revoke")
+      fast.fulfill()
+    }
+    wait(for: [fast], timeout: 2)
+    let slow = expectation(description: "other gave up")
+    let begun = Date()
+    access.revoke(plugin: "other", root: nil, deadline: 0.3) { _, drained in
+      XCTAssertFalse(drained, "a change still stuck after the deadline is reported")
+      XCTAssertLessThan(Date().timeIntervalSince(begun), 2)
+      slow.fulfill()
+    }
+    wait(for: [slow], timeout: 3)
+    XCTAssertFalse(access.allows(access.ticket() - 1, plugin: "other", root: nil), "the revocation stays recorded")
+    release.signal()
   }
 
   func testRemovingAFolderHappensInPlaceAndANonEmptyOneStaysVisible() throws {

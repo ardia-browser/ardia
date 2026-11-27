@@ -438,7 +438,7 @@ export type PluginsNative = {
   filesCall(spec: PluginFilesSpec): Promise<PluginFilesResult>;
   filesWatch(id: string, plugin: string, root: string | null, rootIdentity: PluginFolderIdentity | null): boolean;
   filesUnwatch(id: string): void;
-  filesRevoke(plugin: string, root: string | null): Promise<void>;
+  filesRevoke(plugin: string, root: string | null): Promise<boolean>;
   filesTicket(): number;
   pluginFolderCreate(parent: string, parentIdentity: PluginFolderIdentity | null, name: string, grandparentIdentity: PluginFolderIdentity | null): Promise<PluginFolderCreateResult>;
   pluginFolderInfo(path: string): Promise<PluginFolderInfo>;

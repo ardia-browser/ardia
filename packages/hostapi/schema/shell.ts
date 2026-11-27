@@ -473,7 +473,7 @@ export const shell = defineModuleDomain({
         filesCall: { args: [["spec", "PluginFilesSpec", "[String: Any]"]], result: "PluginFilesResult", async: true, promise: true, mac: "custom", desktop: "custom", windows: "absent" },
         filesWatch: { args: [["id", "string"], ["plugin", "string"], ["root", "string | null", "String?"], ["rootIdentity", "PluginFolderIdentity | null", "[String: Any]?"]], result: "boolean", async: false, mac: "custom", desktop: "custom", windows: "absent" },
         filesUnwatch: { args: [["id", "string"]], result: "void", async: false, mac: "custom", desktop: "custom", windows: "absent" },
-        filesRevoke: { args: [["plugin", "string"], ["root", "string | null", "String?"]], result: "void", async: true, promise: true, mac: "custom", desktop: "custom", windows: "absent" },
+        filesRevoke: { args: [["plugin", "string"], ["root", "string | null", "String?"]], result: "boolean", async: true, promise: true, mac: "custom", desktop: "custom", windows: "absent" },
         filesTicket: { args: [], result: "number", swiftResult: "Int", async: false, mac: "custom", desktop: "custom", windows: "absent" },
         pluginFolderCreate: { args: [["parent", "string"], ["parentIdentity", "PluginFolderIdentity | null", "[String: Any]?"], ["name", "string"], ["grandparentIdentity", "PluginFolderIdentity | null", "[String: Any]?"]], result: "PluginFolderCreateResult", async: true, promise: true, mac: "custom", desktop: "custom", windows: "absent" },
         pluginFolderInfo: { args: [["path", "string"]], result: "PluginFolderInfo", async: true, promise: true, mac: "custom", desktop: "custom", windows: "absent" },

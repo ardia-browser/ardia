@@ -71,7 +71,7 @@ public class PluginsModule: Module, PluginsNative {
 
   static func filesUnwatch(_ id: String) { PluginFileCalls.unwatch(id) }
 
-  static func filesRevoke(_ plugin: String, _ root: String?, _ promise: Promise) { PluginFileCalls.revoke(plugin, root: root) { promise.resolve(nil) } }
+  static func filesRevoke(_ plugin: String, _ root: String?, _ promise: Promise) { PluginFileCalls.revoke(plugin, root: root) { promise.resolve($0) } }
 
   static func filesTicket() -> Int { PluginFileCalls.access.ticket() }
 

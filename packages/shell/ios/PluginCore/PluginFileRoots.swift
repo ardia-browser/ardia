@@ -42,64 +42,91 @@ protocol PluginCommitGate {
 
 final class PluginFileAccess {
   static let operationPrefix = "operation:"
-  private let lock = NSLock()
-  private var commits = pthread_rwlock_t()
+  static let drainDeadline: TimeInterval = 30
+  private let admission = NSCondition()
   private var generation = 0
   private var revokedAt: [String: Int] = [:]
-
-  init() { pthread_rwlock_init(&commits, nil) }
-  deinit { pthread_rwlock_destroy(&commits) }
+  private var active: [String: Int] = [:]
 
   private static func key(_ plugin: String, _ root: String?) -> String { root.map { "\(plugin)\u{0}\($0)" } ?? plugin }
 
-  func ticket() -> Int { lock.withLock { generation } }
+  private func locked<T>(_ body: () -> T) -> T {
+    admission.lock()
+    defer { admission.unlock() }
+    return body()
+  }
 
-  private let drains = DispatchQueue(label: "ardia.plugins.files.revoke", qos: .userInitiated)
+  func ticket() -> Int { locked { generation } }
+
+  private let drains = DispatchQueue(label: "ardia.plugins.files.revoke", qos: .userInitiated, attributes: .concurrent)
 
   struct Revocation {
     let key: String
+    let plugin: String
     let generation: Int
     let isOperation: Bool
   }
 
   @discardableResult
-  func revoke(plugin: String, root: String?, drained: ((Revocation) -> Void)? = nil) -> Revocation {
+  func revoke(plugin: String, root: String?, deadline: TimeInterval = PluginFileAccess.drainDeadline, drained: ((Revocation, Bool) -> Void)? = nil) -> Revocation {
     let key = Self.key(plugin, root)
-    let revokedGeneration = lock.withLock { () -> Int in
+    let revokedGeneration = locked { () -> Int in
       generation += 1
       revokedAt[key] = generation
       return generation
     }
-    let revocation = Revocation(key: key, generation: revokedGeneration, isOperation: root?.hasPrefix(Self.operationPrefix) == true)
+    let revocation = Revocation(key: key, plugin: plugin, generation: revokedGeneration, isOperation: root?.hasPrefix(Self.operationPrefix) == true)
     drains.async { [self] in
-      pthread_rwlock_wrlock(&commits)
-      pthread_rwlock_unlock(&commits)
-      drained?(revocation)
+      let until = Date().addingTimeInterval(deadline)
+      admission.lock()
+      var clear = true
+      while active[plugin, default: 0] > 0 {
+        guard admission.wait(until: until) else {
+          clear = active[plugin, default: 0] == 0
+          break
+        }
+      }
+      admission.unlock()
+      drained?(revocation, clear)
     }
     return revocation
   }
 
   func retire(_ revocation: Revocation) {
     guard revocation.isOperation else { return }
-    lock.withLock { if revokedAt[revocation.key] == revocation.generation { revokedAt[revocation.key] = nil } }
+    locked { if revokedAt[revocation.key] == revocation.generation { revokedAt[revocation.key] = nil } }
   }
 
-  var revokedCount: Int { lock.withLock { revokedAt.count } }
+  var revokedCount: Int { locked { revokedAt.count } }
+
+  func activeCount(_ plugin: String) -> Int { locked { active[plugin, default: 0] } }
+
+  private func allowsLocked(_ ticket: Int?, plugin: String, root: String?, operation: String?) -> Bool {
+    guard let ticket, ticket >= 0 else { return false }
+    guard revokedAt[plugin, default: 0] <= ticket else { return false }
+    if let operation, revokedAt[Self.key(plugin, Self.operationPrefix + operation), default: 0] > ticket { return false }
+    guard let root else { return true }
+    return revokedAt[Self.key(plugin, root), default: 0] <= ticket
+  }
 
   func allows(_ ticket: Int?, plugin: String, root: String?, operation: String? = nil) -> Bool {
-    guard let ticket, ticket >= 0 else { return false }
-    return lock.withLock {
-      guard revokedAt[plugin, default: 0] <= ticket else { return false }
-      if let operation, revokedAt[Self.key(plugin, Self.operationPrefix + operation), default: 0] > ticket { return false }
-      guard let root else { return true }
-      return revokedAt[Self.key(plugin, root), default: 0] <= ticket
-    }
+    locked { allowsLocked(ticket, plugin: plugin, root: root, operation: operation) }
   }
 
   func commit<T>(ticket: Int?, plugin: String, root: String?, operation: String?, _ body: () -> T) -> T? {
-    pthread_rwlock_rdlock(&commits)
-    defer { pthread_rwlock_unlock(&commits) }
-    guard allows(ticket, plugin: plugin, root: root, operation: operation) else { return nil }
+    let admitted = locked { () -> Bool in
+      guard allowsLocked(ticket, plugin: plugin, root: root, operation: operation) else { return false }
+      active[plugin, default: 0] += 1
+      return true
+    }
+    guard admitted else { return nil }
+    defer {
+      admission.lock()
+      active[plugin, default: 1] -= 1
+      if active[plugin] == 0 { active[plugin] = nil }
+      admission.broadcast()
+      admission.unlock()
+    }
     return body()
   }
 

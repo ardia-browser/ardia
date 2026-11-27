@@ -306,10 +306,14 @@ test("folders list, share and forget; forgetting drops the grant's watches", asy
   stub.emitPluginLine({ name: "notes", run, line: JSON.stringify({ id, method: "folders.forget", params: { id: folder.id } }) });
   await settle(20);
   assert.equal(host.replies.slice(before).filter((r) => JSON.parse(r.line).id === id).length, 0, "codex round 3 S1: forget doesn't answer before native acknowledges the revoke");
+  stub.emitPluginLine({ name: "notes", run, line: JSON.stringify({ id: 901, method: "folders.forget", params: { id: folder.id } }) });
+  await settle(20);
+  assert.equal(host.replies.slice(before).filter((r) => JSON.parse(r.line).id === 901).length, 0, "codex round 4: a repeated forget waits for the same drain before it answers");
   acknowledge();
   files.revokeHold = null;
   await settle(20);
   assert.deepEqual(host.replies.slice(before).map((r) => JSON.parse(r.line)).find((r) => r.id === id).result, { ok: true });
+  assert.deepEqual(host.replies.slice(before).map((r) => JSON.parse(r.line)).find((r) => r.id === 901).result, { ok: true });
   assert.equal(files.watches.has(watched), false, "its watch stopped");
   assert.equal(P().records.notes.folders, undefined);
   assert.equal((await ask("notes", "files.read", { path: "a", root: folder.id }, run)).error.code, "refused", "a forgotten grant reaches nothing");
@@ -892,4 +896,20 @@ test("codex round 3 S6: a watch is admitted only with a terminal slot reserved, 
   stubEmitGone(other);
   await settle();
   assert.equal(host.noticeReleases.length, 1, "a delivered gone uses its slot instead of giving it back");
+});
+
+test("codex round 4 S1: a forget whose drain misses the deadline says so, and the folder stays forgotten", async () => {
+  await enable(NOTES);
+  S().createWindow({ url: "https://a.example/" });
+  const run = await activated("notes");
+  files.folders["/Users/me/Stuck"] = { exists: true, realPath: "/Users/me/Stuck", location: "other", protected: false, device: 1, inode: 501 };
+  files.identities["/Users/me/Stuck"] = { device: 1, inode: 501 };
+  dialog.pickAnswer = "/Users/me/Stuck";
+  const folder = (await askLong("notes", "folders.pick", {}, run)).result?.folder;
+  assert.ok(folder, "the folder was granted");
+  files.revokeDrains = false;
+  const answer = await askLong("notes", "folders.forget", { id: folder.id }, run);
+  assert.equal(answer.error.code, "timeout");
+  assert.equal(P().records.notes.folders?.[folder.id], undefined, "the revocation and the forgetting stay");
+  files.revokeDrains = true;
 });

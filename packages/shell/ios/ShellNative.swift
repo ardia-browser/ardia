@@ -1469,7 +1469,7 @@ protocol PluginsNative {
   static func filesCall(_ spec: [String: Any], _ promise: Promise)
   static func filesWatch(_ id: String, _ plugin: String, _ root: String?, _ rootIdentity: [String: Any]?) -> Bool
   static func filesUnwatch(_ id: String)
-  static func filesRevoke(_ plugin: String, _ root: String?)
+  static func filesRevoke(_ plugin: String, _ root: String?, _ promise: Promise)
   static func filesTicket() -> Int
   static func pluginFolderCreate(_ parent: String, _ parentIdentity: [String: Any]?, _ name: String, _ grandparentIdentity: [String: Any]?, _ promise: Promise)
   static func pluginFolderInfo(_ path: String, _ promise: Promise)
@@ -1611,7 +1611,7 @@ extension PluginsNative {
   }
 
   static var filesRevokeFunction: AnyDefinition {
-    Function("filesRevoke") { (plugin: String, root: String?) in Self.filesRevoke(plugin, root) }
+    AsyncFunction("filesRevoke") { (plugin: String, root: String?, promise: Promise) in Self.filesRevoke(plugin, root, promise) }
   }
 
   static var filesTicketFunction: AnyDefinition {

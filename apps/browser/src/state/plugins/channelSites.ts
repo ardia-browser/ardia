@@ -300,7 +300,7 @@ function siteDownload(t: SiteTransport, c: Caller, m: PluginManifest, params: Re
 
 function cancelDownload(d: Download) {
   d.cancelled = true;
-  filesRevoke(d.caller.name, `${DOWNLOAD_OPERATION}${d.stage}`);
+  void filesRevoke(d.caller.name, `${DOWNLOAD_OPERATION}${d.stage}`);
   d.halt();
 }
 

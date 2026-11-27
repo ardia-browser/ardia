@@ -103,8 +103,13 @@ enum PluginFileCalls {
     removed?.watcher.stop()
   }
 
-  static func revoke(_ plugin: String, root: String?) {
-    access.revoke(plugin: plugin, root: root)
+  static func revoke(_ plugin: String, root: String?, acknowledged: @escaping () -> Void = {}) {
+    access.revoke(plugin: plugin, root: root) { revocation in
+      queue(for: plugin).async {
+        access.retire(revocation)
+        acknowledged()
+      }
+    }
     let dropped = lock.withLock { () -> [PluginFileWatcher] in
       let matching = watchers.filter { $0.value.plugin == plugin && (root == nil || $0.value.root == root) }
       for id in matching.keys { watchers[id] = nil }

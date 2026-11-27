@@ -803,6 +803,7 @@ export const pluginFiles = {
   identities: {} as Record<string, { device: number; inode: number }>,
   generation: 0,
   revokedAt: {} as Record<string, number>,
+  revokeHold: null as null | Promise<void>,
   folderCreates: [] as { parent: string; parentIdentity: { device: number; inode: number } | null; name: string; grandparentIdentity?: { device: number; inode: number } }[],
   nextInode: 1000,
   folders: {} as Record<string, { exists: boolean; realPath: string; location: "icloud" | "other"; protected: boolean; device?: number; inode?: number }>,
@@ -840,6 +841,7 @@ export const pluginFiles = {
     pluginFiles.identities = {};
     pluginFiles.generation = 0;
     pluginFiles.revokedAt = {};
+    pluginFiles.revokeHold = null;
     pluginFiles.folderCreates = [];
     pluginFiles.folders = {};
     pluginFiles.failNext = null;
@@ -1123,11 +1125,13 @@ const plugins: Modules["ArdiaPlugins"] = {
     pluginFiles.folders[path] = { exists: true, realPath: path, location, protected: false, ...identity };
     return { ok: true as const, path, realPath: path, location, ...identity };
   },
-  filesRevoke: (plugin, root) => {
+  filesRevoke: async (plugin, root) => {
     pluginFiles.revokes.push({ plugin, root });
+    const acknowledged = pluginFiles.revokeHold;
     pluginFiles.generation += 1;
     pluginFiles.revokedAt[root === null ? plugin : `${plugin}\u0000${root}`] = pluginFiles.generation;
     for (const [id, watch] of pluginFiles.watches) if (watch.plugin === plugin && (root === null || watch.root === root)) pluginFiles.watches.delete(id);
+    await acknowledged;
   },
   filesUnwatch: (id) => void pluginFiles.watches.delete(id),
   pluginFolderInfo: async (path) =>

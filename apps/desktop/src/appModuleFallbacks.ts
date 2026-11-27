@@ -110,7 +110,7 @@ const MODULE_FALLBACKS: Record<string, Record<string, Fallback>> = {
     readPluginFile: answer({ ok: false, reason: "plugins aren't available on Linux yet" }),
     filesCall: answer({ ok: false, code: "unavailable", message: "plugins aren't available on Linux yet" }),
     filesWatch: now(false),
-    filesRevoke: now(undefined),
+    filesRevoke: answer(undefined),
     filesTicket: now(0),
     pluginFolderCreate: answer({ ok: false, code: "unavailable", message: "plugins aren't available on Linux yet" }),
     filesUnwatch: now(undefined),

@@ -184,48 +184,113 @@ final class PluginFileHardeningTests: XCTestCase {
     return gated
   }
 
-  func testARevokeAfterTheTicketCheckStopsTheWriteAtItsCommit() throws {
-    let access = PluginFileAccess()
-    let gated = gatedStore(access)
-    PluginFileStore.commitPoint = { label in if label == "write" { access.revoke(plugin: "p", root: nil) } }
-    XCTAssertEqual(code(write("late.md", "x", on: gated)), "refused")
-    PluginFileStore.commitPoint = nil
-    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root).filter { !$0.hasPrefix(".") || $0.contains(".ardia-") }, [])
-    XCTAssertEqual(write("fresh.md", "x", on: gatedStore(access))["ok"] as? Bool, true, "positive control: a ticket taken after the revoke works")
-  }
-
-  func testARevokeReturnsAtOnceAndDrainsOnceACommitUnderWayLands() throws {
+  func testNoWriteLandsAfterARevokeIsAcknowledged() throws {
     let access = PluginFileAccess()
     let gated = gatedStore(access)
     let order = NSLock()
-    var events: [String] = []
-    let drained = expectation(description: "drained")
+    var landedAtAck: Bool?
+    let acknowledged = expectation(description: "acknowledged")
     PluginFileStore.mutationPoint = { label in
-      guard label == "write" else { return }
-      let started = Date()
-      access.revoke(plugin: "p", root: nil) {
+      guard label == "rename" else { return }
+      access.revoke(plugin: "p", root: nil) { _ in
         let landed = FileManager.default.fileExists(atPath: "\(self.root)/racing.md")
-        order.withLock { events.append(landed ? "drained after the commit" : "drained mid-commit") }
-        drained.fulfill()
+        order.withLock { landedAtAck = landed }
+        acknowledged.fulfill()
       }
-      order.withLock { events.append(Date().timeIntervalSince(started) < 0.05 ? "revoke returned at once" : "revoke blocked") }
       Thread.sleep(forTimeInterval: 0.2)
     }
-    XCTAssertEqual(write("racing.md", "x", on: gated)["ok"] as? Bool, true, "a commit already past its check lands")
+    XCTAssertEqual(write("racing.md", "x", on: gated)["ok"] as? Bool, true, "a write admitted before the revoke finishes inside the gate")
     PluginFileStore.mutationPoint = nil
-    wait(for: [drained], timeout: 5)
-    XCTAssertEqual(order.withLock { events }, ["revoke returned at once", "drained after the commit"])
-    XCTAssertEqual(code(write("after.md", "x", on: gated)), "refused")
+    wait(for: [acknowledged], timeout: 5)
+    XCTAssertEqual(order.withLock { landedAtAck }, true, "the revoke is acknowledged only once the admitted write has fully landed")
+    XCTAssertEqual(code(write("after.md", "x", on: gated)), "refused", "nothing is admitted after the revoke")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: "\(root)/after.md"))
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root).filter { $0.contains(".ardia-") }, [], "no temporary file of a refused write is left")
   }
 
-  func testOperationRevocationsRetireOnceDrained() throws {
+  func testARevokeRecordedBeforeAdmissionRefusesTheWriteEvenBeforeItsAck() throws {
     let access = PluginFileAccess()
-    let drained = expectation(description: "drained")
-    access.revoke(plugin: "p", root: PluginFileAccess.operationPrefix + UUID().uuidString) { drained.fulfill() }
-    wait(for: [drained], timeout: 5)
-    XCTAssertEqual(access.revokedCount, 1)
-    access.retireDrainedOperationsNow()
+    let gated = gatedStore(access)
+    PluginFileStore.commitPoint = { label in if label == "temporary" { access.revoke(plugin: "p", root: nil) } }
+    XCTAssertEqual(code(write("late.md", "x", on: gated)), "refused")
+    PluginFileStore.commitPoint = nil
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root).filter { $0 == "late.md" || $0.contains(".ardia-") }, [])
+  }
+
+  func testAnOperationRevocationIsRetiredOnlyByTheMarkerAfterItsAck() throws {
+    let access = PluginFileAccess()
+    let acknowledged = expectation(description: "acknowledged")
+    var revocation: PluginFileAccess.Revocation?
+    access.revoke(plugin: "p", root: PluginFileAccess.operationPrefix + UUID().uuidString) { done in
+      revocation = done
+      acknowledged.fulfill()
+    }
+    wait(for: [acknowledged], timeout: 5)
+    XCTAssertEqual(access.revokedCount, 1, "the drain alone retires nothing")
+    access.retire(revocation!)
     XCTAssertEqual(access.revokedCount, 0)
+    let grant = access.revoke(plugin: "p", root: "/a/grant")
+    access.retire(grant)
+    XCTAssertEqual(access.revokedCount, 1, "a grant's revocation is never retired")
+  }
+
+  func testRemovingAFolderHappensInPlaceAndANonEmptyOneStaysVisible() throws {
+    XCTAssertEqual(write("box/inside.md", "kept")["ok"] as? Bool, true)
+    XCTAssertEqual(code(store.perform(["op": "remove", "path": "box"])), "refused")
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root).sorted(), ["box"], "the folder keeps its own name; nothing is renamed away")
+    XCTAssertEqual(try String(contentsOfFile: "\(root)/box/inside.md", encoding: .utf8), "kept")
+    XCTAssertEqual(store.perform(["op": "remove", "path": "box/inside.md"])["removed"] as? Bool, true)
+    XCTAssertEqual(store.perform(["op": "remove", "path": "box"])["removed"] as? Bool, true, "positive control: an empty folder goes")
+  }
+
+  func testAFileThatCantGoBackUnderItsNameIsKeptUnderAVisibleRecoveryName() throws {
+    XCTAssertEqual(write("a/keep.md", "user data")["ok"] as? Bool, true)
+    PluginFileStore.mutationPoint = { label in
+      guard label == "removing" else { return }
+      try? FileManager.default.moveItem(atPath: "\(self.root)/a", toPath: "\(self.base)/outside-a")
+      try? "squatter".write(toFile: "\(self.base)/outside-a/keep.md", atomically: false, encoding: .utf8)
+    }
+    let reply = store.perform(["op": "remove", "path": "a/keep.md"])
+    PluginFileStore.mutationPoint = nil
+    XCTAssertEqual(code(reply), "refused")
+    let kept = try outside("a").filter { $0.hasPrefix("keep.md (kept by Ardia ") }
+    XCTAssertEqual(kept.count, 1, "the user's file sits under a visible name, not a hidden temporary one")
+    XCTAssertEqual(try String(contentsOfFile: "\(base)/outside-a/\(kept[0])", encoding: .utf8), "user data")
+    XCTAssertTrue((reply["message"] as? String ?? "").contains(kept[0]), "the error names where it went")
+    XCTAssertTrue(try outside("a").allSatisfy { !$0.hasPrefix(".") }, "nothing hidden is left")
+  }
+
+  func testAnOverwriteInAGrantKeepsTheFilesModeAndNeverWidensIt() throws {
+    let grant = "\(base)/grant"
+    try FileManager.default.createDirectory(atPath: grant, withIntermediateDirectories: true)
+    let granted = PluginFileStore(root: grant, isData: false, identity: try identity(grant))
+    XCTAssertEqual(write("private.md", "v1", on: granted)["ok"] as? Bool, true)
+    XCTAssertEqual(chmod("\(grant)/private.md", 0o600), 0)
+    var seen: [mode_t] = []
+    PluginFileStore.mutationPoint = { label in
+      guard label == "rename" else { return }
+      for name in (try? FileManager.default.contentsOfDirectory(atPath: grant)) ?? [] where name.contains(".ardia-") {
+        var info = stat()
+        if lstat("\(grant)/\(name)", &info) == 0 { seen.append(info.st_mode & 0o7777) }
+      }
+    }
+    XCTAssertEqual(write("private.md", "v2", on: granted)["ok"] as? Bool, true)
+    PluginFileStore.mutationPoint = nil
+    var info = stat()
+    XCTAssertEqual(stat("\(grant)/private.md", &info), 0)
+    XCTAssertEqual(info.st_mode & 0o7777, 0o600, "the replacement has the file's own mode")
+    XCTAssertEqual(seen, [0o600], "the temporary file is never wider than the file it replaces")
+    XCTAssertEqual(write("new.md", "n", on: granted)["ok"] as? Bool, true)
+    XCTAssertEqual(stat("\(grant)/new.md", &info), 0)
+    XCTAssertEqual(info.st_mode & 0o7777, 0o644, "a new file in a grant gets the grant's usual mode")
+  }
+
+  func testAnAppendThatLandsAfterTheFolderMovedIsReportedNotTruncated() throws {
+    XCTAssertEqual(write("a/log", "theirs")["ok"] as? Bool, true)
+    PluginFileStore.mutationPoint = moveOutAt("appended", "a")
+    XCTAssertEqual(code(store.perform(["op": "append", "path": "a/log", "data": b64("+mine")])), "refused")
+    PluginFileStore.mutationPoint = nil
+    XCTAssertEqual(try String(contentsOfFile: "\(base)/outside-a/log", encoding: .utf8), "theirs+mine", "what was written stays; nothing is truncated")
   }
 
   func testAnOperationRevokedEndsOnlyThatOperationsCommits() throws {

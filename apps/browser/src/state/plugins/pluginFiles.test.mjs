@@ -299,7 +299,17 @@ test("folders list, share and forget; forgetting drops the grant's watches", asy
   assert.equal((await ask("notes", "folders.share", { id: "f9999999999" }, run)).error.code, "refused");
   const watched = (await ask("notes", "files.watch", { root: folder.id }, run)).result.watch;
   assert.deepEqual({ ...files.watches.get(watched), rootIdentity: undefined }, { plugin: "notes", root: path, rootIdentity: undefined });
-  assert.deepEqual((await ask("notes", "folders.forget", { id: folder.id }, run)).result, { ok: true });
+  let acknowledge;
+  files.revokeHold = new Promise((resolve) => (acknowledge = resolve));
+  const id = 900;
+  const before = host.replies.length;
+  stub.emitPluginLine({ name: "notes", run, line: JSON.stringify({ id, method: "folders.forget", params: { id: folder.id } }) });
+  await settle(20);
+  assert.equal(host.replies.slice(before).filter((r) => JSON.parse(r.line).id === id).length, 0, "codex round 3 S1: forget doesn't answer before native acknowledges the revoke");
+  acknowledge();
+  files.revokeHold = null;
+  await settle(20);
+  assert.deepEqual(host.replies.slice(before).map((r) => JSON.parse(r.line)).find((r) => r.id === id).result, { ok: true });
   assert.equal(files.watches.has(watched), false, "its watch stopped");
   assert.equal(P().records.notes.folders, undefined);
   assert.equal((await ask("notes", "files.read", { path: "a", root: folder.id }, run)).error.code, "refused", "a forgotten grant reaches nothing");

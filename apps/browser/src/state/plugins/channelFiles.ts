@@ -261,7 +261,7 @@ export function startFileWatches() {
   onProcessStopped((name) => {
     dropFileWatches(name);
     dropPickedFiles(name);
-    filesRevoke(name, null);
+    void filesRevoke(name, null);
   });
 }
 

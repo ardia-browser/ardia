@@ -31,7 +31,7 @@ extension PluginFileStore {
     case .failure(let failure): return .failure(failure)
     case .success(let root): opened = root
     }
-    return coordinate(path, deleting: false) {
+    return coordinate(path, deleting: false, always: !isData && !exclusive) {
       let directory: Directory
       switch walk(opened, parts.dropLast(), create: true) {
       case .failure(let failure): return .failure(failure)
@@ -39,11 +39,11 @@ extension PluginFileStore {
       }
       let name = parts.last!
       var existing = stat()
-      var oldSize: Int64 = 0
+      var replacing: stat?
       if fstatat(directory.fd, name, &existing, AT_SYMLINK_NOFOLLOW) == 0 {
         switch existing.st_mode & S_IFMT {
         case S_IFREG where existing.st_nlink > 1: return .failure(Self.hardLinkRefusal)
-        case S_IFREG: oldSize = Int64(existing.st_size)
+        case S_IFREG: replacing = existing
         case S_IFLNK: return .failure(PluginFileFailure(.refused, "the file is a link"))
         case S_IFDIR: return .failure(PluginFileFailure(.refused, "that's a folder, not a file"))
         default: return .failure(PluginFileFailure(.refused, "that isn't a plain file"))
@@ -52,52 +52,56 @@ extension PluginFileStore {
       } else if exclusive, Self.hasPlaceholder(in: directory, name) != nil {
         return .failure(PluginFileFailure(.exists, "the file already exists"))
       }
+      let oldSize = replacing.map { Int64($0.st_size) } ?? 0
       if isData, let quota, usage(opened) - oldSize + Int64(data.count) > quota.cap {
         return .failure(PluginFileFailure(.tooLarge, "the plugin's files would pass \(quota.cap >> 20) MiB"))
       }
       if let failure = committed(directory, in: opened, "temporary") { return .failure(failure) }
-      let temporary = Self.temporaryName(for: name)
-      let fd = openat(directory.fd, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, fileMode)
-      guard fd >= 0 else { return .failure(PluginFileFailure(.unavailable, "the file couldn't be written (\(Self.errnoText(errno)))")) }
-      let made = PluginFileIdentity(fd: fd)
-      let complete = Self.writeAll(fd, data) && fsync(fd) == 0
-      Darwin.close(fd)
-      let dropTemporary = { self.unlinkOwn(directory, temporary, made) }
-      guard complete, made != nil else {
-        dropTemporary()
-        return .failure(PluginFileFailure(.unavailable, "the file couldn't be written"))
-      }
-      if let failure = committed(directory, in: opened, "write") {
-        dropTemporary()
-        return .failure(failure)
-      }
       let placed: Result<Void, PluginFileFailure> = gated {
         mutating("write")
         guard intact(directory, in: opened) else { return .failure(Self.movedOut) }
+        let temporary = Self.temporaryName(for: name)
+        let fd = openat(directory.fd, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return .failure(PluginFileFailure(.unavailable, "the file couldn't be written (\(Self.errnoText(errno)))")) }
+        let made = PluginFileIdentity(fd: fd)
+        let mode = replacing.map { $0.st_mode & 0o7777 } ?? fileMode
+        var matched = fchmod(fd, mode) == 0
+        if let replacing, replacing.st_uid != geteuid() || replacing.st_gid != getegid() {
+          if fchown(fd, replacing.st_uid, replacing.st_gid) != 0, errno != EPERM { matched = false }
+        }
+        let complete = matched && Self.writeAll(fd, data) && fsync(fd) == 0
+        Darwin.close(fd)
+        let fail = { (failure: PluginFileFailure) -> Result<Void, PluginFileFailure> in
+          .failure(self.unlinkOwn(directory, temporary, made) ? failure : failure.leaving(temporary))
+        }
+        guard complete, made != nil else { return fail(PluginFileFailure(.unavailable, "the file couldn't be written")) }
+        mutating("rename")
+        guard intact(directory, in: opened) else { return fail(Self.movedOut) }
+        guard entryIdentity(directory, temporary) == made else { return fail(PluginFileFailure(.refused, "Ardia's temporary file was replaced before it was saved")) }
         let moved = exclusive ? renameatx_np(directory.fd, temporary, directory.fd, name, UInt32(RENAME_EXCL)) : renameat(directory.fd, temporary, directory.fd, name)
         guard moved == 0 else {
           let code = errno
-          if code == EEXIST { return .failure(PluginFileFailure(.exists, "the file already exists")) }
-          if code == EISDIR || code == ENOTDIR || code == ENOTEMPTY { return .failure(PluginFileFailure(.refused, "that's a folder, not a file")) }
-          return .failure(PluginFileFailure(.unavailable, "the file couldn't be saved (\(Self.errnoText(code)))"))
+          if code == EEXIST { return fail(PluginFileFailure(.exists, "the file already exists")) }
+          if code == EISDIR || code == ENOTDIR || code == ENOTEMPTY { return fail(PluginFileFailure(.refused, "that's a folder, not a file")) }
+          return fail(PluginFileFailure(.unavailable, "the file couldn't be saved (\(Self.errnoText(code)))"))
         }
-        return .success(())
+        mutating("placed")
+        return intact(directory, in: opened) ? .success(()) : .failure(Self.movedOut)
       }
-      if case .failure(let failure) = placed {
-        dropTemporary()
-        return .failure(failure)
-      }
-      mutating("placed")
-      guard intact(directory, in: opened) else { return .failure(Self.movedOut) }
+      if case .failure(let failure) = placed { return .failure(failure) }
       let answer = result(directory, name)
       if isData, case .success(let values) = answer, let size = values["size"] as? Int64 { quota?.adjust(root, by: size - oldSize) }
       return answer
     }
   }
 
-  func unlinkOwn(_ directory: Directory, _ name: String, _ made: PluginFileIdentity?) {
-    guard let made, entryIdentity(directory, name) == made else { return }
-    unlinkat(directory.fd, name, 0)
+  @discardableResult
+  func unlinkOwn(_ directory: Directory, _ name: String, _ made: PluginFileIdentity?) -> Bool {
+    guard let made else { return true }
+    var info = stat()
+    guard fstatat(directory.fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { return errno == ENOENT }
+    guard PluginFileIdentity(info) == made else { return true }
+    return unlinkat(directory.fd, name, 0) == 0 || errno == ENOENT
   }
 
   func append(_ path: String, data: Data) -> Result<[String: Any], PluginFileFailure> {
@@ -136,7 +140,7 @@ extension PluginFileStore {
         return .failure(PluginFileFailure(.unavailable, "the file isn't downloaded yet"))
       }
       if let failure = committed(directory, in: opened, "append") { return .failure(failure) }
-      let appended: Result<(Int32, off_t), PluginFileFailure> = gated {
+      return gated {
         mutating("append")
         guard intact(directory, in: opened) else { return .failure(Self.movedOut) }
         let flags = O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
@@ -154,37 +158,27 @@ extension PluginFileStore {
           if code == ENXIO { return .failure(PluginFileFailure(.refused, "that isn't a plain file")) }
           return .failure(PluginFileFailure(.unavailable, "the file couldn't be opened (\(Self.errnoText(code)))"))
         }
+        defer { Darwin.close(fd) }
         let made = createdHere ? PluginFileIdentity(fd: fd) : nil
         var info = stat()
-        let refuse = { (failure: PluginFileFailure) -> Result<(Int32, off_t), PluginFileFailure> in
-          self.unlinkOwn(directory, name, made)
-          Darwin.close(fd)
-          return .failure(failure)
+        let refuse = { (failure: PluginFileFailure) -> Result<[String: Any], PluginFileFailure> in
+          .failure(self.unlinkOwn(directory, name, made) ? failure : failure.leaving(name))
         }
         guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return refuse(PluginFileFailure(.refused, "that isn't a plain file")) }
         guard info.st_nlink <= 1 else { return refuse(Self.hardLinkRefusal) }
         guard intact(directory, in: opened), confinedFile(fd, in: opened) else { return refuse(PluginFileFailure(.refused, "the file moved out of the root")) }
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK)
         let before = info.st_size
-        guard Self.writeAll(fd, data) else {
-          var after = stat()
-          if isData, fstat(fd, &after) == 0 { quota?.adjust(root, by: Int64(after.st_size - before)) }
-          Darwin.close(fd)
-          return .failure(PluginFileFailure(.unavailable, "the file couldn't be written"))
-        }
-        return .success((fd, before))
+        let written = Self.writeAll(fd, data)
+        let synced = written && fsync(fd) == 0
+        let after = fstat(fd, &info) == 0 ? info.st_size : before
+        if isData { quota?.adjust(root, by: Int64(after - before)) }
+        mutating("appended")
+        guard intact(directory, in: opened), confinedFile(fd, in: opened) else { return .failure(PluginFileFailure(.refused, "the file moved out of the root while Ardia appended; what was written stays in it")) }
+        guard written else { return .failure(PluginFileFailure(.unavailable, "the file couldn't be written")) }
+        guard synced else { return .failure(PluginFileFailure(.unavailable, "the file couldn't be saved")) }
+        return .success(["size": Int64(after), "mtimeMs": Self.mtimeMs(info)])
       }
-      guard case .success(let (fd, before)) = appended else {
-        if case .failure(let failure) = appended { return .failure(failure) }
-        return .failure(PluginFileFailure(.unavailable, "the file couldn't be written"))
-      }
-      defer { Darwin.close(fd) }
-      let synced = fsync(fd) == 0
-      var info = stat()
-      guard fstat(fd, &info) == 0 else { return .failure(PluginFileFailure(.unavailable, "the file couldn't be read back")) }
-      if isData { quota?.adjust(root, by: Int64(info.st_size - before)) }
-      guard synced else { return .failure(PluginFileFailure(.unavailable, "the file couldn't be saved")) }
-      return .success(["size": Int64(info.st_size), "mtimeMs": Self.mtimeMs(info)])
     }
   }
 }

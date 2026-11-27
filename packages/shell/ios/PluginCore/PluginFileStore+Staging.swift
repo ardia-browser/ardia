@@ -60,13 +60,15 @@ extension PluginFileStore {
       let complete = Self.writeAll(fd, data)
       let after = fstat(fd, &info) == 0 ? info.st_size : before
       if isData { quota?.adjust(root, by: Int64(after - before)) }
-      guard complete else {
-        if first, before == 0 {
-          unlinkOwn(directory, staging, made)
-          if isData { quota?.adjust(root, by: -Int64(after)) }
-        }
-        return .failure(PluginFileFailure(.unavailable, "the download couldn't be written"))
+      let dropFirst = { (failure: PluginFileFailure) -> Result<[String: Any], PluginFileFailure> in
+        guard first, before == 0 else { return .failure(failure) }
+        guard self.unlinkOwn(directory, staging, made) else { return .failure(failure.leaving(staging)) }
+        if self.isData { self.quota?.adjust(self.root, by: -Int64(after)) }
+        return .failure(failure)
       }
+      mutating("staged")
+      guard intact(directory, in: opened) else { return dropFirst(Self.movedOut) }
+      guard complete else { return dropFirst(PluginFileFailure(.unavailable, "the download couldn't be written")) }
       return .success(["size": Int64(after)].merging(PluginFileIdentity(info).reply) { $1 })
     }
   }

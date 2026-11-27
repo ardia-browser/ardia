@@ -54,30 +54,34 @@ final class PluginFileAccess {
 
   func ticket() -> Int { lock.withLock { generation } }
 
-  static let operationRetireDelay: TimeInterval = 60
-  private let drains = DispatchQueue(label: "ardia.plugins.files.revoke", qos: .utility)
+  private let drains = DispatchQueue(label: "ardia.plugins.files.revoke", qos: .userInitiated)
 
-  func revoke(plugin: String, root: String?, drained: (() -> Void)? = nil) {
+  struct Revocation {
+    let key: String
+    let generation: Int
+    let isOperation: Bool
+  }
+
+  @discardableResult
+  func revoke(plugin: String, root: String?, drained: ((Revocation) -> Void)? = nil) -> Revocation {
     let key = Self.key(plugin, root)
     let revokedGeneration = lock.withLock { () -> Int in
       generation += 1
       revokedAt[key] = generation
       return generation
     }
-    let isOperation = root?.hasPrefix(Self.operationPrefix) == true
+    let revocation = Revocation(key: key, generation: revokedGeneration, isOperation: root?.hasPrefix(Self.operationPrefix) == true)
     drains.async { [self] in
       pthread_rwlock_wrlock(&commits)
       pthread_rwlock_unlock(&commits)
-      drained?()
-      guard isOperation else { return }
-      drains.asyncAfter(deadline: .now() + Self.operationRetireDelay) { [self] in
-        lock.withLock { if revokedAt[key] == revokedGeneration { revokedAt[key] = nil } }
-      }
+      drained?(revocation)
     }
+    return revocation
   }
 
-  func retireDrainedOperationsNow() {
-    lock.withLock { revokedAt = revokedAt.filter { !$0.key.contains("\u{0}\(Self.operationPrefix)") } }
+  func retire(_ revocation: Revocation) {
+    guard revocation.isOperation else { return }
+    lock.withLock { if revokedAt[revocation.key] == revocation.generation { revokedAt[revocation.key] = nil } }
   }
 
   var revokedCount: Int { lock.withLock { revokedAt.count } }

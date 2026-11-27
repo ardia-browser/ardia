@@ -86,7 +86,7 @@ function grant(c: Caller, info: PluginFolderInfo, consent: ConsentToken | null):
     const saved = updateRecord(name, (r) => (r.folders && Object.hasOwn(r.folders, id) ? { ...r, folders: { ...r.folders, [id]: regranted } } : r), consent);
     if (!saved) return failure("failed", UNSAVED);
     dropFileWatches(name, id);
-    filesRevoke(name, kept.path);
+    void filesRevoke(name, kept.path);
     return { result: { folder: viewOf(id, regranted, true) } };
   }
   if (Object.keys(grantsOf(name)).length >= MAX_FOLDER_GRANTS) return failure("refused", `A plugin may use at most ${MAX_FOLDER_GRANTS} folders; forget one first.`);
@@ -233,12 +233,12 @@ async function share(c: Caller, params: Record<string, unknown>, consent: Consen
   return { result: { ok: true } };
 }
 
-function forget(c: Caller, params: Record<string, unknown>, consent: ConsentToken | null): Body {
+async function forget(c: Caller, params: Record<string, unknown>, consent: ConsentToken | null): Promise<Body> {
   const id = params.id;
   if (!isGrantId(id)) return failure("bad_request", "forget needs a folder's id from ardia.folders.");
   if (!Object.hasOwn(grantsOf(c.name), id)) return { result: { ok: true } };
   dropFileWatches(c.name, id);
-  filesRevoke(c.name, grantsOf(c.name)[id]!.path);
+  const revoked = filesRevoke(c.name, grantsOf(c.name)[id]!.path);
   const saved = updateRecord(
     c.name,
     (r) => {
@@ -249,6 +249,7 @@ function forget(c: Caller, params: Record<string, unknown>, consent: ConsentToke
     },
     consent,
   );
+  await revoked;
   return saved ? { result: { ok: true } } : failure("failed", "plugins.json couldn't be saved, so the folder is still listed.");
 }
 

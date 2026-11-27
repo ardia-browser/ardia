@@ -21,6 +21,10 @@ struct PluginFileFailure: Error, Equatable {
   }
 
   var reply: [String: Any] { ["ok": false, "code": code.rawValue, "message": message] }
+
+  func leaving(_ name: String) -> PluginFileFailure {
+    PluginFileFailure(code, "\(message); Ardia couldn't remove its temporary file “\(name)”, so it is still there")
+  }
 }
 
 struct PluginFileEntry: Equatable {
@@ -279,8 +283,8 @@ struct PluginFileStore {
     return .success(current)
   }
 
-  func coordinate<T>(_ relative: String, deleting: Bool, _ body: () -> Result<T, PluginFileFailure>) -> Result<T, PluginFileFailure> {
-    guard coordinated else { return body() }
+  func coordinate<T>(_ relative: String, deleting: Bool, always: Bool = false, _ body: () -> Result<T, PluginFileFailure>) -> Result<T, PluginFileFailure> {
+    guard coordinated || always else { return body() }
     let url = URL(fileURLWithPath: root, isDirectory: true).appendingPathComponent(relative)
     return Self.coordinate(writing: url, options: deleting ? .forDeleting : .forReplacing, timeout: Self.coordinationTimeout, body)
   }

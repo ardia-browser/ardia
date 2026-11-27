@@ -1,6 +1,5 @@
 import { noticeToPlugin, releaseNotice, reserveNotice, filesCall, filesRevoke, filesTicket, filesUnwatch, filesWatch, onPluginFilesChange, pluginFolderInfo, sendToPlugin, type PluginFilesResult, type PluginFilesSpec, type PluginFolderIdentity } from "../../platform/plugins";
 import { errorText } from "../../lib/errors";
-import { isFields } from "../../lib/decode";
 import { pickFiles, pickFilesIdentified } from "../../platform/dialogs";
 import { useBrowser } from "../browser/store";
 import { lastFocusedEligibleWindow } from "../automation/automationWindows";
@@ -12,6 +11,7 @@ import type { Body } from "../automation/controlSocket";
 import { consentToken, type ConsentToken } from "../telemetry/choice";
 import { notePlugin, notePluginTimes } from "../telemetry/pluginCounts";
 import { folderIdentityOf, grantIdentity, isGrantId } from "./folderGrants";
+import { fileUrlPath, panelAnswers, sameIdentity, type PanelIdentity } from "./filePanel";
 import { updateRecord } from "./lifecycle";
 import { acceptsRun, onProcessStopped } from "./process";
 import { activeManifest, currentPlugins, recordOf } from "./store";
@@ -281,24 +281,6 @@ export function startFileWatches() {
   });
 }
 
-const FILE_URL = /^file:\/\/(?:localhost)?(\/[^?#]*)$/i;
-
-const fileUrlPath = (url: string): string | null => {
-  if (url.startsWith("/")) return url;
-  const m = FILE_URL.exec(url);
-  if (!m) return null;
-  try {
-    const path = decodeURIComponent(m[1]!);
-    return path.includes("\u0000") ? null : path;
-  } catch {
-    return null;
-  }
-};
-
-type PanelIdentity = { file: PluginFolderIdentity; parent: PluginFolderIdentity } | null;
-
-const sameIdentity = (a: PluginFolderIdentity | null, b: PluginFolderIdentity | null) => !!a && !!b && a.device === b.device && a.inode === b.inode;
-
 async function pickedEntry(c: Caller, path: string, panel: PanelIdentity): Promise<{ id: string; name: string; size: number } | null> {
   const cut = path.lastIndexOf("/");
   const dir = path.slice(0, cut) || "/";
@@ -320,16 +302,6 @@ async function pickedEntry(c: Caller, path: string, panel: PanelIdentity): Promi
   mine.set(id, { name: c.name, run: c.run, dir: info.realPath, identity, file, fileIdentity });
   while (mine.size > FILES_LIMITS.picksKept) mine.delete(mine.keys().next().value!);
   return { id, name: file, size: sizeAndTime(probe.value).size };
-}
-
-function panelAnswers(raw: unknown): { url: string; panel: PanelIdentity | "unknown" }[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((entry) => {
-    if (!isFields(entry) || typeof entry.url !== "string") return [];
-    const file = folderIdentityOf(entry);
-    const parent = folderIdentityOf({ device: entry.parentDevice, inode: entry.parentInode });
-    return [{ url: entry.url, panel: file && parent ? { file, parent } : ("unknown" as const) }];
-  });
 }
 
 async function pick(c: Caller, params: Record<string, unknown>, consent: ConsentToken | null): Promise<Body> {

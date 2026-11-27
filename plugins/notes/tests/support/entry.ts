@@ -40,3 +40,4 @@ export { recordImport, readImports, undoImport } from "../../src/main/import/wri
 export { bodyPrint, importedCopies } from "../../src/main/import/rebase";
 export { RECORDS_FILE } from "../../src/main/import/jobs";
 export { readDoc } from "../../src/main/tools/blocks";
+export { appleNotesPlan } from "../../src/main/import/sources/appleNotesApp";

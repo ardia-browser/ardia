@@ -5,17 +5,24 @@ import { IMPORT_LIMITS, ImportError } from "../limits";
 import type { Plan } from "../write";
 
 export type AppleNotesFolder = { id: string; name: string; account: string; parent: string; count: number };
-export type AppleNotesNote = { id: string; name: string; created: number; modified: number; locked: boolean; body: string; tooLarge?: boolean };
+export type AppleNotesNote = { id: string; name: string; created: number; modified: number; locked: boolean; body: string; tooLarge?: boolean } | { id: string; unread: true };
+
+type ReadNote = Exclude<AppleNotesNote, { unread: true }>;
 
 export type AppleNotesApi = {
   folders(): Promise<AppleNotesFolder[]>;
-  notes(folder: string, options: { offset: number; limit: number }): Promise<{ total: number; notes: AppleNotesNote[] }>;
+  notes(folder: string, options: { offset: number; limit: number }): Promise<{ total: number; notes: AppleNotesNote[]; next?: number | null }>;
 };
 
 const WINDOW = 50;
+const KEPT_BODY_BYTES = 24 * 1024 * 1024;
 const DATA_IMAGE = /^data:image\/(png|jpe?g|gif|webp|heic|tiff|bmp);base64,/i;
 
 const RECENTLY_DELETED = new Set(["recently deleted", "zuletzt gelöscht", "supprimés récemment", "eliminados recientemente", "eliminati di recente"]);
+
+const isUnread = (note: AppleNotesNote): note is { id: string; unread: true } => (note as { unread?: unknown }).unread === true;
+
+type Listed = { id: string; index: number; name: string; created: number };
 
 export async function appleNotesPlan(api: AppleNotesApi): Promise<Plan & { total: number }> {
   const folders = (await api.folders()).filter((f) => !RECENTLY_DELETED.has(f.name.trim().toLowerCase()));
@@ -23,18 +30,51 @@ export async function appleNotesPlan(api: AppleNotesApi): Promise<Plan & { total
   const nodes: ImportNode[] = [];
   const known = new Set(folders.map((f) => f.id));
   if (accounts.length > 1) for (const account of accounts) nodes.push({ key: `account:${account}`, parent: null, title: account || "Notes", icon: "🗂️", kind: "page", blocks: [] });
-  const cache = new Map<string, { offset: number; notes: AppleNotesNote[] }>();
+  const kept = new Map<string, ReadNote>();
+  let keptBytes = 0;
   let total = 0;
   let warnings = 0;
-  const noteAt = async (folder: string, index: number): Promise<AppleNotesNote | null> => {
-    let window = cache.get(folder);
-    if (!window || index < window.offset || index >= window.offset + window.notes.length) {
-      cache.clear();
-      const page = await api.notes(folder, { offset: index, limit: WINDOW });
-      window = { offset: index, notes: page.notes };
-      cache.set(folder, window);
+  const keep = (note: ReadNote) => {
+    const size = note.body.length * 2;
+    if (keptBytes + size > KEPT_BODY_BYTES) return;
+    kept.set(note.id, note);
+    keptBytes += size;
+  };
+  const list = async (folder: string, count: number): Promise<Listed[]> => {
+    const out: Listed[] = [];
+    for (let offset = 0; offset < count; ) {
+      const page = await api.notes(folder, { offset, limit: WINDOW });
+      if (!page.notes.length) break;
+      page.notes.forEach((note, i) => {
+        if (offset + i >= count) return;
+        if (isUnread(note)) {
+          warnings++;
+          return;
+        }
+        out.push({ id: note.id, index: offset + i, name: note.name, created: note.created });
+        keep(note);
+      });
+      const next = typeof page.next === "number" && page.next > offset ? page.next : offset + page.notes.length;
+      if (next >= Math.min(count, page.total)) break;
+      offset = next;
     }
-    return window.notes[index - window.offset] ?? null;
+    return out;
+  };
+  const fetchNote = async (folder: string, wanted: Listed): Promise<ReadNote | null> => {
+    const hit = kept.get(wanted.id);
+    if (hit) {
+      kept.delete(wanted.id);
+      keptBytes -= hit.body.length * 2;
+      return hit;
+    }
+    const page = await api.notes(folder, { offset: wanted.index, limit: WINDOW });
+    let found: ReadNote | null = null;
+    for (const note of page.notes) {
+      if (isUnread(note)) continue;
+      if (note.id === wanted.id) found = note;
+      else keep(note);
+    }
+    return found;
   };
   for (const folder of folders) {
     const folderKey = `folder:${folder.id}`;
@@ -42,21 +82,13 @@ export async function appleNotesPlan(api: AppleNotesApi): Promise<Plan & { total
     nodes.push({ key: folderKey, parent, title: folder.name || "Notes", icon: "📁", kind: "page", blocks: [] });
     const count = Math.min(folder.count, IMPORT_LIMITS.pages);
     if (count === 0) continue;
-    const head = await api.notes(folder.id, { offset: 0, limit: WINDOW });
-    cache.set(folder.id, { offset: 0, notes: head.notes });
-    const titles: { name: string; created: number; locked: boolean }[] = [];
-    for (let i = 0; i < Math.min(head.total, count); i++) {
-      const n = i < head.notes.length ? head.notes[i]! : null;
-      titles.push({ name: n?.name ?? "", created: n?.created ?? 0, locked: n?.locked ?? false });
-    }
-    for (let i = 0; i < titles.length; i++) {
+    for (const listed of await list(folder.id, count)) {
       if (total >= IMPORT_LIMITS.pages) throw new ImportError(`Notes holds more than ${IMPORT_LIMITS.pages.toLocaleString("en-US")} notes; import a folder at a time.`);
       total++;
-      const index = i;
-      const node: ImportNode = { key: `note:${folder.id}:${index}`, parent: folderKey, title: titles[i]!.name || "Untitled", kind: "page", path: `${folder.name}/${titles[i]!.name}`, createdAt: titles[i]!.created || undefined };
+      const node: ImportNode = { key: `note:${folder.id}:${listed.id}`, parent: folderKey, title: listed.name || "Untitled", kind: "page", path: `${folder.name}/${listed.name}`, createdAt: listed.created || undefined };
       node.load = async (): Promise<Block[]> => {
-        const note = await noteAt(folder.id, index);
-        if (!note) return [];
+        const note = await fetchNote(folder.id, listed);
+        if (!note) throw new ImportError(`${listed.name || "A note"} moved or changed in Apple Notes while it was being imported.`);
         if (note.name) node.title = note.name;
         if (note.created) node.createdAt = note.created;
         if (note.locked) {

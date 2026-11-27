@@ -263,6 +263,67 @@ final class PluginFileHardeningTests: XCTestCase {
     release.signal()
   }
 
+  func aclText(_ path: String) -> String? {
+    guard let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) else { return nil }
+    defer { acl_free(UnsafeMutableRawPointer(acl)) }
+    guard let text = acl_to_text(acl, nil) else { return nil }
+    defer { acl_free(UnsafeMutableRawPointer(text)) }
+    return String(cString: text)
+  }
+
+  func testAnOverwriteKeepsTheFilesAccessList() throws {
+    let grant = "\(base)/grant"
+    try FileManager.default.createDirectory(atPath: grant, withIntermediateDirectories: true)
+    let granted = PluginFileStore(root: grant, isData: false, identity: try identity(grant))
+    XCTAssertEqual(write("shared.md", "v1", on: granted)["ok"] as? Bool, true)
+    let chmod = Process()
+    chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
+    chmod.arguments = ["+a", "everyone allow read,readattr,readextattr,readsecurity", "\(grant)/shared.md"]
+    try chmod.run()
+    chmod.waitUntilExit()
+    let before = try XCTUnwrap(aclText("\(grant)/shared.md"), "the test file has an access list")
+    XCTAssertEqual(write("shared.md", "v2", on: granted)["ok"] as? Bool, true)
+    XCTAssertEqual(try String(contentsOfFile: "\(grant)/shared.md", encoding: .utf8), "v2")
+    XCTAssertEqual(aclText("\(grant)/shared.md"), before, "the replacement carries the same access list")
+    let deny = Process()
+    deny.executableURL = URL(fileURLWithPath: "/bin/chmod")
+    deny.arguments = ["+a", "everyone deny delete", "\(grant)/shared.md"]
+    try deny.run()
+    deny.waitUntilExit()
+    XCTAssertEqual(code(write("shared.md", "v3", on: granted)), "unavailable", "a file whose access list forbids replacing it isn't replaced")
+    XCTAssertEqual(try String(contentsOfFile: "\(grant)/shared.md", encoding: .utf8), "v2")
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: grant).filter { $0.contains(".ardia-") }, [])
+    let clear = Process()
+    clear.executableURL = URL(fileURLWithPath: "/bin/chmod")
+    clear.arguments = ["-N", "\(grant)/shared.md"]
+    try clear.run()
+    clear.waitUntilExit()
+  }
+
+  func testADestinationThatChangesBeforeTheRenameIsLeftAlone() throws {
+    XCTAssertEqual(write("doc.md", "old")["ok"] as? Bool, true)
+    PluginFileStore.mutationPoint = { label in if label == "rename" { chmod("\(self.root)/doc.md", 0o640) } }
+    XCTAssertEqual(code(write("doc.md", "new")), "refused")
+    PluginFileStore.mutationPoint = { label in
+      guard label == "rename" else { return }
+      try? FileManager.default.removeItem(atPath: "\(self.root)/doc.md")
+      try? "swapped".write(toFile: "\(self.root)/doc.md", atomically: false, encoding: .utf8)
+    }
+    XCTAssertEqual(code(write("doc.md", "new")), "refused", "a different file at the name isn't given the old one's metadata or replaced")
+    PluginFileStore.mutationPoint = nil
+    XCTAssertEqual(try String(contentsOfFile: "\(root)/doc.md", encoding: .utf8), "swapped")
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root).filter { $0.contains(".ardia-") }, [])
+  }
+
+  func testARecoveryNameIsVisibleAndNeverReused() {
+    let first = PluginFileStore.recoveryName(for: ".hidden.md")
+    let second = PluginFileStore.recoveryName(for: ".hidden.md")
+    XCTAssertFalse(first.hasPrefix("."), "a dot file is kept under a visible name")
+    XCTAssertTrue(first.hasPrefix("hidden.md (kept by Ardia "))
+    XCTAssertNotEqual(first, second)
+    XCTAssertLessThanOrEqual(PluginFileStore.recoveryName(for: String(repeating: "x", count: 255)).utf8.count, PluginFileStore.maxSegmentBytes)
+  }
+
   func testRemovingAFolderHappensInPlaceAndANonEmptyOneStaysVisible() throws {
     XCTAssertEqual(write("box/inside.md", "kept")["ok"] as? Bool, true)
     XCTAssertEqual(code(store.perform(["op": "remove", "path": "box"])), "refused")

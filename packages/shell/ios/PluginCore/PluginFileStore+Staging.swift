@@ -52,9 +52,9 @@ extension PluginFileStore {
       defer { Darwin.close(fd) }
       let made = first ? PluginFileIdentity(fd: fd) : nil
       var info = stat()
-      guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink == 1, first || PluginFileIdentity(info) == expecting else {
-        unlinkOwn(directory, staging, made)
-        return .failure(PluginFileFailure(.refused, "the download's file isn't Ardia's own"))
+      guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink == 1, first || PluginFileIdentity(info) == expecting, confinedFile(fd, in: opened) else {
+        let failure = PluginFileFailure(.refused, "the download's file isn't Ardia's own")
+        return .failure(unlinkOwn(directory, staging, made) ? failure : failure.leaving(staging))
       }
       let before = info.st_size
       let complete = Self.writeAll(fd, data)
@@ -67,7 +67,7 @@ extension PluginFileStore {
         return .failure(failure)
       }
       mutating("staged")
-      guard intact(directory, in: opened) else { return dropFirst(Self.movedOut) }
+      guard intact(directory, in: opened), confinedFile(fd, in: opened) else { return dropFirst(Self.movedOut) }
       guard complete else { return dropFirst(PluginFileFailure(.unavailable, "the download couldn't be written")) }
       return .success(["size": Int64(after)].merging(PluginFileIdentity(info).reply) { $1 })
     }

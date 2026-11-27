@@ -64,18 +64,41 @@ extension PluginFileStore {
         let fd = openat(directory.fd, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return .failure(PluginFileFailure(.unavailable, "the file couldn't be written (\(Self.errnoText(errno)))")) }
         let made = PluginFileIdentity(fd: fd)
-        let mode = replacing.map { $0.st_mode & 0o7777 } ?? fileMode
-        var matched = fchmod(fd, mode) == 0
-        if let replacing, replacing.st_uid != geteuid() || replacing.st_gid != getegid() {
-          if fchown(fd, replacing.st_uid, replacing.st_gid) != 0, errno != EPERM { matched = false }
-        }
-        let complete = matched && Self.writeAll(fd, data) && fsync(fd) == 0
-        Darwin.close(fd)
         let fail = { (failure: PluginFileFailure) -> Result<Void, PluginFileFailure> in
           .failure(self.unlinkOwn(directory, temporary, made) ? failure : failure.leaving(temporary))
         }
+        var copied: PluginFileMetadata?
+        if replacing != nil {
+          switch PluginFileMetadata.read(directory.fd, name) {
+          case .failure(let failure):
+            Darwin.close(fd)
+            return fail(failure)
+          case .success(let found):
+            copied = found
+          }
+          guard let replacing, copied!.identity == PluginFileIdentity(replacing) else {
+            Darwin.close(fd)
+            return fail(PluginFileFailure(.refused, "the file changed while Ardia saved over it, so it was left alone"))
+          }
+          if let problem = copied!.apply(to: fd) {
+            Darwin.close(fd)
+            return fail(problem)
+          }
+        } else if fchmod(fd, fileMode) != 0 {
+          Darwin.close(fd)
+          return fail(PluginFileFailure(.unavailable, "the new file's permissions couldn't be set"))
+        }
+        let complete = Self.writeAll(fd, data) && fsync(fd) == 0
+        Darwin.close(fd)
         guard complete, made != nil else { return fail(PluginFileFailure(.unavailable, "the file couldn't be written")) }
         mutating("rename")
+        if let copied {
+          guard case .success(let now) = PluginFileMetadata.read(directory.fd, name), now == copied else {
+            return fail(PluginFileFailure(.refused, "the file changed while Ardia saved over it, so it was left alone"))
+          }
+        } else if entryIdentity(directory, name) != nil, !exclusive {
+          return fail(PluginFileFailure(.refused, "a file appeared at that name while Ardia saved, so it was left alone"))
+        }
         guard intact(directory, in: opened) else { return fail(Self.movedOut) }
         guard entryIdentity(directory, temporary) == made else { return fail(PluginFileFailure(.refused, "Ardia's temporary file was replaced before it was saved")) }
         let moved = exclusive ? renameatx_np(directory.fd, temporary, directory.fd, name, UInt32(RENAME_EXCL)) : renameat(directory.fd, temporary, directory.fd, name)
@@ -101,6 +124,14 @@ extension PluginFileStore {
     var info = stat()
     guard fstatat(directory.fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { return errno == ENOENT }
     guard PluginFileIdentity(info) == made else { return true }
+    if unlinkat(directory.fd, name, 0) == 0 || errno == ENOENT { return true }
+    guard errno == EPERM || errno == EACCES else { return false }
+    let fd = openat(directory.fd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard fd >= 0 else { return false }
+    defer { Darwin.close(fd) }
+    guard PluginFileIdentity(fd: fd) == made, let empty = acl_init(0) else { return false }
+    defer { acl_free(UnsafeMutableRawPointer(empty)) }
+    guard acl_set_fd_np(fd, empty, ACL_TYPE_EXTENDED) == 0, entryIdentity(directory, name) == made else { return false }
     return unlinkat(directory.fd, name, 0) == 0 || errno == ENOENT
   }
 
@@ -180,5 +211,48 @@ extension PluginFileStore {
         return .success(["size": Int64(after), "mtimeMs": Self.mtimeMs(info)])
       }
     }
+  }
+}
+
+struct PluginFileMetadata: Equatable {
+  let identity: PluginFileIdentity
+  let mode: mode_t
+  let owner: uid_t
+  let group: gid_t
+  let acl: String?
+
+  static func read(_ directory: Int32, _ name: String) -> Result<PluginFileMetadata, PluginFileFailure> {
+    let fd = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard fd >= 0 else { return .failure(PluginFileFailure(.refused, "the file it replaces couldn't be opened to keep its permissions")) }
+    defer { Darwin.close(fd) }
+    var info = stat()
+    guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return .failure(PluginFileFailure(.refused, "that isn't a plain file")) }
+    errno = 0
+    var text: String?
+    if let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) {
+      defer { acl_free(UnsafeMutableRawPointer(acl)) }
+      guard let rendered = acl_to_text(acl, nil) else { return .failure(PluginFileFailure(.refused, "the file's access list couldn't be read, so it wasn't replaced")) }
+      text = String(cString: rendered)
+      acl_free(UnsafeMutableRawPointer(rendered))
+    } else if errno != ENOENT && errno != 0 {
+      return .failure(PluginFileFailure(.refused, "the file's access list couldn't be read, so it wasn't replaced"))
+    }
+    return .success(PluginFileMetadata(identity: PluginFileIdentity(info), mode: info.st_mode & 0o7777, owner: info.st_uid, group: info.st_gid, acl: text))
+  }
+
+  func apply(to fd: Int32) -> PluginFileFailure? {
+    let refused = PluginFileFailure(.refused, "the file's owner, permissions or access list couldn't be kept, so it wasn't replaced")
+    var info = stat()
+    guard fstat(fd, &info) == 0 else { return refused }
+    if info.st_uid != owner || info.st_gid != group {
+      guard fchown(fd, owner, group) == 0 else { return refused }
+    }
+    guard fchmod(fd, mode) == 0 else { return refused }
+    if let acl {
+      guard let parsed = acl_from_text(acl) else { return refused }
+      defer { acl_free(UnsafeMutableRawPointer(parsed)) }
+      guard acl_set_fd_np(fd, parsed, ACL_TYPE_EXTENDED) == 0 else { return refused }
+    }
+    return nil
   }
 }

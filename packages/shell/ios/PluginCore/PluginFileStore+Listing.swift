@@ -134,9 +134,11 @@ extension PluginFileStore {
 
   static func recoveryName(for name: String) -> String {
     let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: ".")
-    let suffix = " (kept by Ardia \(stamp))"
+    let suffix = " (kept by Ardia \(stamp)-\(UUID().uuidString.prefix(8).lowercased()))"
+    var visible = Substring(name)
+    while visible.hasPrefix(".") { visible = visible.dropFirst() }
     var stem = ""
-    for character in name {
+    for character in visible.isEmpty ? "file" : String(visible) {
       guard stem.utf8.count + String(character).utf8.count + suffix.utf8.count <= maxSegmentBytes else { break }
       stem.append(character)
     }
@@ -145,9 +147,12 @@ extension PluginFileStore {
 
   func restore(_ directory: Directory, _ doomed: String, as target: String, _ failure: PluginFileFailure) -> PluginFileFailure {
     if renameatx_np(directory.fd, doomed, directory.fd, target, UInt32(RENAME_EXCL)) == 0 { return failure }
-    let visible = Self.recoveryName(for: target)
-    if renameatx_np(directory.fd, doomed, directory.fd, visible, UInt32(RENAME_EXCL)) == 0 {
-      return PluginFileFailure(failure.code, "\(failure.message); something else now has its name, so the file was kept as “\(visible)” beside it")
+    for _ in 0..<16 {
+      let visible = Self.recoveryName(for: target)
+      if renameatx_np(directory.fd, doomed, directory.fd, visible, UInt32(RENAME_EXCL)) == 0 {
+        return PluginFileFailure(failure.code, "\(failure.message); something else now has its name, so the file was kept as “\(visible)” beside it")
+      }
+      guard errno == EEXIST else { break }
     }
     return PluginFileFailure(failure.code, "\(failure.message); the file couldn't be put back and is kept as “\(doomed)”")
   }

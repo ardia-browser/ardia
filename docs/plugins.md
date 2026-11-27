@@ -473,8 +473,11 @@ after it; a folder moved out of the root in between is `refused`. What Ardia enf
 - **New folder** (`mkdirat`): one Ardia just made is removed again (only if empty and still the one it made) when its
   parent moved out.
 - **Write**: the bytes go to a new temporary file Ardia creates `O_EXCL` with mode 0600 in the held folder; before
-  it is renamed into place its mode (and owner, where Ardia may set it) is set to the file it replaces (0644 for a
-  new file in a grant, 0600 in the plugin's own folder), and Ardia checks it is still its own temporary file. Then one
+  it is renamed into place it gets the replaced file's owner, mode and access list (ACL) (0644 for a new file in a
+  grant, 0600 in the plugin's own folder); if any of them can't be kept, the write is `refused`. Right before the
+  rename Ardia checks the temporary file is still its own and the file it replaces is still the same file (device and
+  inode) with the same owner, mode and access list; otherwise it is `refused` and left alone. An access list that
+  forbids replacing the file (deny delete) makes the write fail and leaves the file as it was. Then one
   `renameat` puts it in place (`RENAME_EXCL` for `exclusive`). **An overwrite replaces the file**, rename semantics:
   a program that still has the old file open keeps writing to the old copy, which is gone from the folder. A
   non-exclusive overwrite in a granted folder runs under file coordination (`NSFileCoordinator`), so apps that
@@ -488,7 +491,8 @@ after it; a folder moved out of the root in between is `refused`. What Ardia enf
 - **Remove**: a folder is removed in place (`unlinkat` with `AT_REMOVEDIR`), so one that isn't empty is `refused` and
   stays exactly where it was. A file is renamed to an Ardia temporary name, checked, and unlinked only if it is still
   the entry Ardia saw (device and inode); otherwise it goes back under its name, and if something else took the name
-  meanwhile it is kept beside it as `<name> (kept by Ardia <time>)`, which the error names. It is never left hidden.
+  meanwhile it is kept beside it as `<name> (kept by Ardia <time>-<random>)` (with any leading dot dropped, so it shows
+  in Finder), tried again under a new name if that one is taken, which the error names. It is never left hidden.
 - **Rollback only ever unlinks what Ardia created**, matched by the device and inode it recorded, compared with
   `fstatat` (no link following) on the held folder right before the `unlinkat`: its temporary files, a stage file a
   download's first part made, an empty folder it just made. A cleanup that fails says so in the error, with the name

@@ -87,17 +87,11 @@ static ArdiaCoreTab *StartParkedPage(NSString *url, NSString *profileName, NSStr
   return tab;
 }
 
-static NSString *ArdiaWithoutFragment(NSString *url) {
-  NSRange hash = [url rangeOfString:@"#"];
-  NSString *bare = hash.location == NSNotFound ? url : [url substringToIndex:hash.location];
-  return [bare hasSuffix:@"/"] ? [bare substringToIndex:bare.length - 1] : bare;
-}
-
 static BOOL ArdiaRestoredShows(ArdiaCoreTab *tab, NSString *expected) {
   for (NSDictionary<NSString *, id> *entry in tab.navigationEntries) {
     if (![entry[@"current"] boolValue]) continue;
     NSString *shown = [entry[@"url"] isKindOfClass:NSString.class] ? entry[@"url"] : nil;
-    return shown.length && [ArdiaWithoutFragment(shown) isEqualToString:ArdiaWithoutFragment(expected)];
+    return shown.length && expected.length && [shown isEqualToString:expected];
   }
   return NO;
 }

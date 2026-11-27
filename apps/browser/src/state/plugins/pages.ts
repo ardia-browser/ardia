@@ -24,8 +24,11 @@ export const usePluginPages = create<{ contexts: Record<string, HandedContext> }
 
 function isLive(handed: HandedContext, tabId: string): boolean {
   const plugins = currentPlugins();
+  const tab = useBrowser.getState().tabs[tabId];
   return (
-    useBrowser.getState().tabs[tabId]?.url === handed.pageUrl &&
+    !!tab &&
+    tab.url === handed.pageUrl &&
+    tabDestination(tab) === handed.pageUrl &&
     !!activeManifest(plugins, handed.plugin)?.permissions.tabs &&
     plugins.records[handed.plugin]?.approved === handed.approved
   );
@@ -186,7 +189,8 @@ export function openPluginPage(windowId: string, name: string, how: { split?: bo
   wakeForFilePage(name, path);
   notePlugin("plugin_page_opens", how.consent);
   const approved = currentPlugins().records[name]?.approved ?? "";
-  const pageUrl = useBrowser.getState().tabs[tabId]?.url ?? url;
+  const opened = useBrowser.getState().tabs[tabId];
+  const pageUrl = opened ? tabDestination(opened) : url;
   usePluginPages.setState((p) => {
     const contexts = { ...p.contexts };
     if (context) contexts[tabId] = { plugin: name, approved, pageUrl, context };

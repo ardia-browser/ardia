@@ -435,6 +435,8 @@ test("a page's context belongs to the plugin, the address and the approval it wa
   S().activate(reading);
   await runPluginAction("plugin:example/beside", w);
   assert.ok(pageContextOf(page));
+  S().navigate(page, "ardia://other", { userInitiated: true });
+  assert.equal(pageContextOf(page), null, "codex round 3 S9: a page already on its way to another address loses it, before the tab's own address moves");
   S().updateTab(page, { url: "ardia://other" });
   assert.equal(pageContextOf(page), null, "a page that leaves for another address loses it");
   S().updateTab(page, { url: "ardia://example" });

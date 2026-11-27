@@ -55,7 +55,9 @@ export function filesApi(rpc: Rpc, registry: Registry, report: (error: unknown) 
       } catch (error) {
         if (!(error instanceof PluginError) || error.code !== "busy") return report(error);
       }
-      await new Promise((resolve) => setTimeout(resolve, wait));
+      const later = (globalThis as { setTimeout?: (task: () => void, ms: number) => unknown }).setTimeout;
+      if (!later) return report(new PluginError("busy", "files.unwatch stayed busy and this runtime has no timer to try again."));
+      await new Promise<void>((resolve) => later(resolve, wait));
     }
   };
   const watch = (listener: FilesListener, options: RootOption = {}): Disposable => {

@@ -50,6 +50,8 @@ import {
   type ViewComponent,
 } from "./types";
 
+
+const APPLE_NOTES_REPLY_BYTES = 8 << 20;
 export type PluginResponse = FetchResponseData & { text(): string; json<T = unknown>(): T };
 
 export type PluginInfo = { name: string; app: string; version: string; protocol: number };
@@ -302,7 +304,7 @@ export function createArdia(rpc: Rpc, registry: Registry, state: ApiState) {
         return Array.isArray(folders) ? (folders as AppleNotesFolder[]) : [];
       },
       async notes(folder: string, options: { offset?: number; limit?: number } = {}): Promise<{ total: number; notes: AppleNotesNote[]; next: number | null }> {
-        const res = await rpc.request<{ total?: number; notes?: AppleNotesNote[]; next?: number | null }>(M.appleNotesNotes, { folder, ...options });
+        const res = await rpc.request<{ total?: number; notes?: AppleNotesNote[]; next?: number | null }>(M.appleNotesNotes, { folder, ...options }, { replyBytes: APPLE_NOTES_REPLY_BYTES });
         return {
           total: typeof res?.total === "number" ? res.total : 0,
           notes: Array.isArray(res?.notes) ? res.notes : [],

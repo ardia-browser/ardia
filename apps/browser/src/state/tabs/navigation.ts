@@ -220,12 +220,17 @@ export async function goToHistoryItem(tabId: string, item: HistoryItem): Promise
   }
   if (page.newTabShown) {
     hideNewTab(tabId);
-    if (item.offset) void webviews.get(tabId)?.goToOffset(item.offset);
+    if (item.offset) traverseBy(tabId, item.offset);
     return;
   }
   if (item.offset === -1) return goBack(tabId);
   if (item.offset === 1) return goForward(tabId);
-  if (item.offset) void webviews.get(tabId)?.goToOffset(item.offset);
+  if (item.offset) traverseBy(tabId, item.offset);
+}
+
+function traverseBy(tabId: string, offset: number) {
+  if (store().tabs[tabId]?.appHistory) noteWebTraversal(tabId);
+  void webviews.get(tabId)?.goToOffset(offset);
 }
 
 type HistoryMenu = { tabId: string; direction: -1 | 1; items: HistoryItem[] };

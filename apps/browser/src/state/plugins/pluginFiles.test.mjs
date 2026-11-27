@@ -808,6 +808,10 @@ test("appleNotes reads only after Ardia's own consent sheet, for that run, with 
   const paged = (await askLong("notes", "appleNotes.notes", { folder: "x" }, run)).result;
   assert.equal(paged.next, 120, "codex round 3 S3: a page cut short by the byte budget says where to go on");
   assert.deepEqual(paged.notes[0], { id: "big", name: "Huge", created: 0, modified: 0, locked: false, body: "", tooLarge: true }, "a note over the budget comes without its body, marked");
+  appleNotesFake.raw = JSON.stringify({ total: 3, notes: [{ id: "n0", name: "A", locked: false, body: "x" }, { id: "n1", unread: true, body: "should not pass" }, { id: "n2", name: "C", locked: false, body: "y" }] });
+  const withUnread = (await askLong("notes", "appleNotes.notes", { folder: "x" }, run)).result.notes;
+  assert.deepEqual(withUnread[1], { id: "n1", unread: true }, "codex round 4: a note that couldn't be read keeps its place as an explicit unread entry");
+  assert.equal(withUnread.length, 3, "offsets stay correct");
   appleNotesFake.raw = JSON.stringify({ total: 3, next: 7, notes: [] });
   assert.equal((await askLong("notes", "appleNotes.notes", { folder: "x" }, run)).result.next, null, "a next past the end is dropped");
   appleNotesFake.raw = "not json";

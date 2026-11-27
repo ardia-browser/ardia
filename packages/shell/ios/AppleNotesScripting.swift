@@ -54,11 +54,20 @@ enum AppleNotesScripting {
       const end = Math.min(total, \(max(0, offset)) + \(max(0, min(limit, 200))));
       for (let i = \(max(0, offset)); i < end; i++) {
         const id = ids[i];
-        let props = null;
-        try { props = app.notes.byId(id).properties(); } catch (e) { props = null; }
-        if (!props || props.id !== id) continue;
-        const locked = props.passwordProtected !== false;
-        const entry = { id, name: String(props.name ?? ""), created: +props.creationDate || 0, modified: +props.modificationDate || 0, locked, body: locked ? "" : String(props.body ?? "") };
+        let entry;
+        try {
+          const note = app.notes.byId(id);
+          if (note.id() !== id) throw new Error("moved");
+          if (note.passwordProtected() !== false) {
+            entry = { id, name: String(note.name() ?? ""), created: +note.creationDate() || 0, modified: +note.modificationDate() || 0, locked: true, body: "" };
+          } else {
+            const props = note.properties();
+            if (props.id !== id || props.passwordProtected !== false) throw new Error("changed");
+            entry = { id, name: String(props.name ?? ""), created: +props.creationDate || 0, modified: +props.modificationDate || 0, locked: false, body: String(props.body ?? "") };
+          }
+        } catch (e) {
+          entry = { id: String(id), unread: true };
+        }
         let size = bytesOf(JSON.stringify(entry)) + 1;
         if (size > budget - 64) { entry.body = ""; entry.tooLarge = true; size = bytesOf(JSON.stringify(entry)) + 1; }
         if (used + size > budget && out.length) { next = i; break; }

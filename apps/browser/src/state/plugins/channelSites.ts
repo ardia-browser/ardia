@@ -376,6 +376,11 @@ export function startSiteChannels() {
   transport ??= hiddenPageTransport;
   onProcessStopped(stopPluginSites);
   useBrowser.subscribeTo(["windows"], (s, prev) => {
-    for (const [id, w] of Object.entries(prev.windows)) if (s.windows[id]?.profileId !== w.profileId) dropWindowContexts(id);
+    for (const [id, w] of Object.entries(prev.windows)) {
+      const now = s.windows[id];
+      if (now?.profileId === w.profileId) continue;
+      dropWindowContexts(id);
+      if (now) for (const [key, session] of [...sessions]) if (session.windowId === id) sessions.delete(key);
+    }
   });
 }

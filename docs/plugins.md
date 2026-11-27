@@ -556,7 +556,7 @@ A plugin can read the person's Apple Notes, with two consents first, so an impor
 ```ts
 ardia.appleNotes.request()                          // Ardia's sheet; true once allowed (for this run of the plugin)
 ardia.appleNotes.folders()                          // [{ id, name, account, parent, count }]
-ardia.appleNotes.notes(folder, { offset?, limit? }) // { total, notes: [{ id, name, created, modified, locked, body, tooLarge? }], next }
+ardia.appleNotes.notes(folder, { offset?, limit? }) // { total, notes: [{ id, name, created, modified, locked, body, tooLarge? } | { id, unread: true }], next }
 ```
 
 It needs `permissions.appleNotes` (without it each call is `refused`). `request` shows Ardia's sheet in a normal
@@ -568,8 +568,10 @@ its network hosts (and its own program, for a sidecar with network), its sites w
 you let it use (files and folders), which can sync or be shared through iCloud Drive or Dropbox, web pages it opens in
 your tabs (tabs write, commands or control) and programs it adds to your Mac (appleNotesChannels). Each note is read by its id: Ardia
 checks the note it got is that id, then reads its locked flag and body from that same note; a note whose locked flag
-Notes doesn't answer counts as locked, so its body is never read. Each note is one Apple Event (`properties()`:
-id, name, dates, locked flag and body together). A page is held to 6 MB of answer: when the next note wouldn't fit,
+Notes doesn't answer counts as locked, so its body is never read. For each note Ardia asks the locked flag first and asks for the body (one
+`properties()` event, checked again for the same id and an unlocked flag) only for a note that isn't locked; a
+locked one gets its name and dates, never its body. A note Notes can't read at that moment comes as
+`{ id, unread: true }` at its own place in the page, so offsets stay right: try it again later or report it. A page is held to 6 MB of answer: when the next note wouldn't fit,
 the page ends early and `next` is the offset to ask for next (`null` once the folder is done), and a note over the
 budget alone comes with an empty body and `tooLarge: true`. Read a folder by calling `notes(folder, { offset: next })`
 until `next` is `null`. Allowed, it lasts until the

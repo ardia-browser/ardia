@@ -261,7 +261,7 @@ export type PickedFile = { id: string; name: string; size: number };
 export type ControlStatus = { command: boolean; control: boolean };
 export type ArdiaSettingsPane = "plugins" | "advanced";
 export type AppleNotesFolder = { id: string; name: string; account: string; parent: string; count: number };
-export type AppleNotesNote = { id: string; name: string; created: number; modified: number; locked: boolean; body: string; tooLarge?: true };
+export type AppleNotesNote = { id: string; name: string; created: number; modified: number; locked: boolean; body: string; tooLarge?: true } | { id: string; unread: true };
 
 export type SiteRequest = { method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; headers?: Record<string, string>; body?: string; timeoutMs?: number; session?: string };
 export type SiteResponseData = { ok: boolean; status: number; headers: Record<string, string>; body: string };

@@ -382,7 +382,9 @@
         } catch (error) {
           if (!(error instanceof PluginError) || error.code !== "busy") return report(error);
         }
-        await new Promise((resolve) => setTimeout(resolve, wait));
+        const later = globalThis.setTimeout;
+        if (!later) return report(new PluginError("busy", "files.unwatch stayed busy and this runtime has no timer to try again."));
+        await new Promise((resolve) => later(resolve, wait));
       }
     };
     const watch = (listener, options = {}) => {
@@ -608,6 +610,7 @@
     return disposable(() => set.delete(value));
   }
 
+  var APPLE_NOTES_REPLY_BYTES = 8 << 20;
   function pickedIds(result) {
     const picked = unwrap(result, "picked");
     if (typeof picked === "string") return [picked];
@@ -826,7 +829,7 @@
           return Array.isArray(folders) ? folders : [];
         },
         async notes(folder, options = {}) {
-          const res = await rpc.request(HOST_METHODS.appleNotesNotes, { folder, ...options });
+          const res = await rpc.request(HOST_METHODS.appleNotesNotes, { folder, ...options }, { replyBytes: APPLE_NOTES_REPLY_BYTES });
           return {
             total: typeof res?.total === "number" ? res.total : 0,
             notes: Array.isArray(res?.notes) ? res.notes : [],

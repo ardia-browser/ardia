@@ -207,3 +207,14 @@ test("an app page opened straight in a new tab is the first stop of its history"
   goBack(id);
   assert.equal(at(id), HISTORY);
 });
+
+test("codex round 4: a jump through the history menu inside the web view is a traversal, so the app entries ahead stay", async () => {
+  const { id } = webTab();
+  S().navigate(id, HISTORY);
+  goBack(id);
+  S().updateTab(id, { url: "https://a.com/1", page: { kind: "loaded", nav: { url: "https://a.com/1", seq: 119 } } }, { canGoBack: true });
+  assert.deepEqual(urls(id), ["https://a.com/1", HISTORY], "the back itself was the traversal it noted");
+  await goToHistoryItem(id, { key: "0", title: "A0", url: "https://a.com/0", offset: -2 });
+  S().updateTab(id, { url: "https://a.com/0", page: { kind: "loaded", nav: { url: "https://a.com/0", seq: 120 } } }, { canGoBack: false });
+  assert.deepEqual(urls(id), ["https://a.com/0", HISTORY], "the entries ahead survive a menu jump of more than one step");
+});

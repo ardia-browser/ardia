@@ -22,7 +22,7 @@ let listening = false;
 type Caller = { name: string; run: number };
 
 export type AppleNotesFolder = { id: string; name: string; account: string; parent: string; count: number };
-export type AppleNotesNote = { id: string; name: string; created: number; modified: number; locked: boolean; body: string; tooLarge?: true };
+export type AppleNotesNote = { id: string; name: string; created: number; modified: number; locked: boolean; body: string; tooLarge?: true } | { id: string; unread: true };
 
 const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 const time = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
@@ -50,6 +50,10 @@ export function cleanNotes(raw: unknown): { total: number; notes: AppleNotesNote
     const x = n as Record<string, unknown>;
     const id = text(x.id, APPLE_NOTES_LIMITS.idChars);
     if (!id) continue;
+    if (x.unread === true) {
+      notes.push({ id, unread: true });
+      continue;
+    }
     const locked = x.locked !== false;
     const tooLarge = x.tooLarge === true;
     notes.push({ id, name: text(x.name, APPLE_NOTES_LIMITS.nameChars), created: time(x.created), modified: time(x.modified), locked, body: locked || tooLarge ? "" : text(x.body, APPLE_NOTES_LIMITS.bodyChars), ...(tooLarge ? { tooLarge: true as const } : {}) });

@@ -773,3 +773,16 @@ test("owner B1: a profile change during the preflight drops the open, even when 
   assert.ok(reply?.error, "A → B → A still ends the pending open");
   assert.equal(Object.keys(useSiteContexts.getState().contexts).length, 0);
 });
+
+test("codex round 4: a sites session ends when its window changes profile, even back to the first", async () => {
+  const { useBrowser: store } = await import("../browser/store.ts");
+  await enable(NOTES);
+  const run = await activated("notes");
+  const session = (await ask("notes", "sites.session", {}, run)).result.session;
+  assert.equal((await ask("notes", "sites.fetch", { url: "https://app.notion.com/x", session }, run)).result.status, 200, "positive control");
+  const w = Object.keys(S().windows)[0];
+  const first = S().windows[w].profileId;
+  store.setState((st) => ({ windows: { ...st.windows, [w]: { ...st.windows[w], profileId: "elsewhere" } } }));
+  store.setState((st) => ({ windows: { ...st.windows, [w]: { ...st.windows[w], profileId: first } } }));
+  assert.ok((await ask("notes", "sites.fetch", { url: "https://app.notion.com/x", session }, run)).error, "the session is gone");
+});

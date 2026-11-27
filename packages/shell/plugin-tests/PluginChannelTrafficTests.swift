@@ -265,4 +265,23 @@ final class PluginChannelTrafficTests: XCTestCase {
     close(pair[0])
     close(pair[1])
   }
+
+  func testAResultOvertakesABulkLineThatHasntStarted() {
+    var pair: [Int32] = [0, 0]
+    precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+    _ = fcntl(pair[0], F_SETFL, fcntl(pair[0], F_GETFL) | O_NONBLOCK)
+    let filler = [UInt8](repeating: 0x20, count: 4096)
+    while filler.withUnsafeBytes({ write(pair[0], $0.baseAddress, $0.count) }) > 0 {}
+    let queue = DispatchQueue(label: "host-overtake")
+    let channel = HostChannel(fd: pair[0], queue: queue, onLine: { _ in }, onClose: {})
+    queue.sync { channel.open() }
+    queue.sync {
+      XCTAssertNil(channel.send("{\"id\":1,\"method\":\"files.write\"}"))
+      XCTAssertNil(channel.send("{\"id\":2,\"method\":\"result\"}", urgent: true))
+    }
+    XCTAssertEqual(queue.sync { channel.queuedOrder }, ["{\"id\":2,\"method\":\"result\"}", "{\"id\":1,\"method\":\"files.write\"}"], "the bulk line hadn't written a byte, so the result goes first")
+    queue.sync { channel.close() }
+    close(pair[0])
+    close(pair[1])
+  }
 }

@@ -105,6 +105,8 @@
   var MAX_IN_FLIGHT_BYTES = 12 << 20;
   var PROTOCOL_IN_FLIGHT = 8;
   var PROTOCOL_IN_FLIGHT_BYTES = 8 << 20;
+  var MAX_QUEUED = { bulk: 512, protocol: 128 };
+  var MAX_QUEUED_BYTES = { bulk: 64 << 20, protocol: 32 << 20 };
   var SMALL_REPLY_BYTES = 4096;
   var MAX_READ_BYTES = 4 << 20;
   var readReplyBytes = (length) => {
@@ -130,8 +132,8 @@
     let next = 0;
     let closedBy = null;
     const send = (message) => transport.send(JSON.stringify(message));
-    const bulk = { queued: [], inFlight: new Set(), bytes: 0, slots: MAX_IN_FLIGHT, budget: MAX_IN_FLIGHT_BYTES };
-    const protocol = { queued: [], inFlight: new Set(), bytes: 0, slots: PROTOCOL_IN_FLIGHT, budget: PROTOCOL_IN_FLIGHT_BYTES };
+    const bulk = { name: "bulk", queued: [], queuedBytes: 0, inFlight: new Set(), bytes: 0, slots: MAX_IN_FLIGHT, budget: MAX_IN_FLIGHT_BYTES };
+    const protocol = { name: "protocol", queued: [], queuedBytes: 0, inFlight: new Set(), bytes: 0, slots: PROTOCOL_IN_FLIGHT, budget: PROTOCOL_IN_FLIGHT_BYTES };
     const costs = new Map();
     const settle = (id) => {
       const spent = costs.get(id);
@@ -145,7 +147,8 @@
     const fits = (lane, cost) => lane.inFlight.size === 0 || lane.inFlight.size < lane.slots && lane.bytes + cost <= lane.budget;
     const pumpLane = (lane) => {
       while (lane.queued.length && !closedBy && fits(lane, lane.queued[0].cost)) {
-        const { id, line, cost, waiter, dropIf } = lane.queued.shift();
+        const { id, line, size, cost, waiter, dropIf } = lane.queued.shift();
+        lane.queuedBytes -= size;
         if (dropIf?.()) {
           waiter.resolve(void 0);
           continue;
@@ -179,7 +182,14 @@
         }
         return new Promise((resolve, reject) => {
           const lane = options.protocol ? protocol : bulk;
-          lane.queued.push({ id, line, cost: utf8Length(line) + replyCost(options), waiter: { resolve, reject }, ...options.dropIf ? { dropIf: options.dropIf } : {} });
+          const size = utf8Length(line);
+          const cost = size + replyCost(options);
+          if (lane.queued.length >= MAX_QUEUED[lane.name] || lane.queued.length > 0 && lane.queuedBytes + size > MAX_QUEUED_BYTES[lane.name]) {
+            reject(new PluginError("busy", `Too many ${lane.name === "bulk" ? "requests" : "replies"} are waiting to go to Ardia (${lane.queued.length}, ${lane.queuedBytes} bytes); wait for some to finish.`));
+            return;
+          }
+          lane.queuedBytes += size;
+          lane.queued.push({ id, line, size, cost, waiter: { resolve, reject }, ...options.dropIf ? { dropIf: options.dropIf } : {} });
           pump();
         });
       },
@@ -206,6 +216,7 @@
         costs.clear();
         for (const lane of [bulk, protocol]) {
           lane.bytes = 0;
+          lane.queuedBytes = 0;
           lane.inFlight.clear();
         }
         for (const waiter of waiters) waiter.reject(reason);

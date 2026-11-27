@@ -15,6 +15,8 @@ final class HostChannel {
   private var writeSuspended = true
   private var incoming: [UInt8] = []
   private var head = Data()
+  private var headUrgent = false
+  private var headStarted = false
   private var urgent: [Data] = []
   private var bulk: [Data] = []
   private var urgentBytes = 0
@@ -112,15 +114,23 @@ final class HostChannel {
   }
 
   private func nextLine() -> Bool {
+    if !head.isEmpty, !headUrgent, !headStarted, !urgent.isEmpty {
+      bulk.insert(head, at: 0)
+      bulkBytes += head.count
+      head = Data()
+    }
     guard head.isEmpty else { return true }
+    headStarted = false
     if !urgent.isEmpty {
       head = urgent.removeFirst()
       urgentBytes -= head.count
+      headUrgent = true
       return true
     }
     if !bulk.isEmpty {
       head = bulk.removeFirst()
       bulkBytes -= head.count
+      headUrgent = false
       return true
     }
     return false
@@ -131,6 +141,7 @@ final class HostChannel {
       let count = head.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
       if count > 0 {
         head.removeFirst(count)
+        headStarted = !head.isEmpty
         continue
       }
       if count < 0 && errno == EINTR { continue }

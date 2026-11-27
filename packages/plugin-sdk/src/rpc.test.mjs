@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createRpc, MAX_IN_FLIGHT, MAX_IN_FLIGHT_BYTES, readReplyBytes, utf8Length } from "./rpc.ts";
+import { createRpc, MAX_IN_FLIGHT, MAX_IN_FLIGHT_BYTES, MAX_QUEUED, PluginError, readReplyBytes, utf8Length } from "./rpc.ts";
 
 test("rpc keeps at most MAX_IN_FLIGHT requests unanswered and sends the rest as replies come back", async () => {
   const sent = [];
@@ -132,4 +132,14 @@ test("codex round 2 S4: a protocol reply asks the native channel to send it ahea
   assert.ok(bulkOnly.inFlightBytes() >= 3 << 20, "a megabyte of € counts as 3 MiB, not 1");
   rpc.close(new Error("done"));
   bulkOnly.close(new Error("done"));
+});
+
+test("codex round 3 S4: a lane's queue is bounded; past it a call fails clearly instead of buffering", async () => {
+  const rpc = createRpc({ send: () => {}, onLine: () => {} });
+  const held = Array.from({ length: MAX_IN_FLIGHT + MAX_QUEUED.bulk }, (_, i) => rpc.request("files.read", { i }).catch(() => {}));
+  await assert.rejects(rpc.request("files.read", {}), (error) => error instanceof PluginError && error.code === "busy");
+  const reply = rpc.request("result", { call: "c" }, { protocol: true });
+  assert.equal(rpc.pendingCount(), held.length + 1, "the protocol lane still takes a reply");
+  rpc.close(new Error("done"));
+  await Promise.allSettled([...held, reply]);
 });

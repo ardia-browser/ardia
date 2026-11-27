@@ -57,6 +57,8 @@ export const MAX_IN_FLIGHT = 16;
 export const MAX_IN_FLIGHT_BYTES = 12 << 20;
 export const PROTOCOL_IN_FLIGHT = 8;
 export const PROTOCOL_IN_FLIGHT_BYTES = 8 << 20;
+export const MAX_QUEUED = { bulk: 512, protocol: 128 } as const;
+export const MAX_QUEUED_BYTES = { bulk: 64 << 20, protocol: 32 << 20 } as const;
 export const SMALL_REPLY_BYTES = 4096;
 
 export const MAX_READ_BYTES = 4 << 20;
@@ -89,9 +91,17 @@ export function createRpc(transport: Transport): Rpc {
   let closedBy: Error | null = null;
 
   const send = (message: Record<string, unknown>) => transport.send(JSON.stringify(message));
-  type Lane = { queued: { id: number; line: string; cost: number; waiter: Waiter; dropIf?: () => boolean }[]; inFlight: Set<number>; bytes: number; slots: number; budget: number };
-  const bulk: Lane = { queued: [], inFlight: new Set(), bytes: 0, slots: MAX_IN_FLIGHT, budget: MAX_IN_FLIGHT_BYTES };
-  const protocol: Lane = { queued: [], inFlight: new Set(), bytes: 0, slots: PROTOCOL_IN_FLIGHT, budget: PROTOCOL_IN_FLIGHT_BYTES };
+  type Lane = {
+    name: "bulk" | "protocol";
+    queued: { id: number; line: string; size: number; cost: number; waiter: Waiter; dropIf?: () => boolean }[];
+    queuedBytes: number;
+    inFlight: Set<number>;
+    bytes: number;
+    slots: number;
+    budget: number;
+  };
+  const bulk: Lane = { name: "bulk", queued: [], queuedBytes: 0, inFlight: new Set(), bytes: 0, slots: MAX_IN_FLIGHT, budget: MAX_IN_FLIGHT_BYTES };
+  const protocol: Lane = { name: "protocol", queued: [], queuedBytes: 0, inFlight: new Set(), bytes: 0, slots: PROTOCOL_IN_FLIGHT, budget: PROTOCOL_IN_FLIGHT_BYTES };
   const costs = new Map<number, { lane: Lane; cost: number }>();
   const settle = (id: number) => {
     const spent = costs.get(id);
@@ -105,7 +115,8 @@ export function createRpc(transport: Transport): Rpc {
   const fits = (lane: Lane, cost: number) => lane.inFlight.size === 0 || (lane.inFlight.size < lane.slots && lane.bytes + cost <= lane.budget);
   const pumpLane = (lane: Lane) => {
     while (lane.queued.length && !closedBy && fits(lane, lane.queued[0]!.cost)) {
-      const { id, line, cost, waiter, dropIf } = lane.queued.shift()!;
+      const { id, line, size, cost, waiter, dropIf } = lane.queued.shift()!;
+      lane.queuedBytes -= size;
       if (dropIf?.()) {
         waiter.resolve(undefined);
         continue;
@@ -140,7 +151,14 @@ export function createRpc(transport: Transport): Rpc {
       }
       return new Promise<T>((resolve, reject) => {
         const lane = options.protocol ? protocol : bulk;
-        lane.queued.push({ id, line, cost: utf8Length(line) + replyCost(options), waiter: { resolve: resolve as (value: unknown) => void, reject }, ...(options.dropIf ? { dropIf: options.dropIf } : {}) });
+        const size = utf8Length(line);
+        const cost = size + replyCost(options);
+        if (lane.queued.length >= MAX_QUEUED[lane.name] || (lane.queued.length > 0 && lane.queuedBytes + size > MAX_QUEUED_BYTES[lane.name])) {
+          reject(new PluginError("busy", `Too many ${lane.name === "bulk" ? "requests" : "replies"} are waiting to go to Ardia (${lane.queued.length}, ${lane.queuedBytes} bytes); wait for some to finish.`));
+          return;
+        }
+        lane.queuedBytes += size;
+        lane.queued.push({ id, line, size, cost, waiter: { resolve: resolve as (value: unknown) => void, reject }, ...(options.dropIf ? { dropIf: options.dropIf } : {}) });
         pump();
       });
     },
@@ -167,6 +185,7 @@ export function createRpc(transport: Transport): Rpc {
       costs.clear();
       for (const lane of [bulk, protocol]) {
         lane.bytes = 0;
+        lane.queuedBytes = 0;
         lane.inFlight.clear();
       }
       for (const waiter of waiters) waiter.reject(reason);

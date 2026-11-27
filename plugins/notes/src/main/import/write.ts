@@ -4,6 +4,7 @@ import { blocksOf, childrenOf, createPage, newId, orderBetween } from "../../sha
 import { IMPORT_LIMITS, ImportCancelled } from "./limits";
 import { exportPageId, notionPageFamilies, pickPageId } from "./notionIds";
 import { bodyPrint, EMPTY_BODY, printOf, Rebase, writeFirstBody } from "./rebase";
+import { compatibleTypes } from "./mergeDatabase";
 import { safeUrl, textOf, type Block, type Column, type ImportNode, type Inline, type Marks } from "./ir";
 
 export type Sink = {
@@ -263,7 +264,15 @@ function columnType(column: Column): PropType {
 
 type SchemaProp = { id: string; type: PropType; options: Map<string, string> };
 
-function writeDatabase(doc: Y.Doc, node: ImportNode, rows: ImportNode[], stable?: (key: string) => string): Map<string, SchemaProp> {
+type ColumnMerge = { rebase: Rebase; entry: Y.Map<unknown>; page: string };
+
+function writeDatabase(doc: Y.Doc, node: ImportNode, rows: ImportNode[], stable?: (key: string) => string, merge?: ColumnMerge): Map<string, SchemaProp> {
+  const live = (id: string) => {
+    const col = schemaOf(doc).get(id);
+    return col instanceof Y.Map && col.get("deleted") !== true ? col : null;
+  };
+  const used = new Set(merge ? merge.rebase.markedKeys(merge.entry, "colmap:zip:").values() : []);
+  const ownIds = new Set(stable ? (node.columns ?? []).map((c) => stable(`prop:${c.name}`)) : []);
   initDatabase(doc, { title: "Table" });
   const columns = (node.columns ?? []).slice(0, IMPORT_LIMITS.columns);
   const props = new Map<string, SchemaProp>();
@@ -271,22 +280,31 @@ function writeDatabase(doc: Y.Doc, node: ImportNode, rows: ImportNode[], stable?
   if (!hasTags && schemaOf(doc).get(DEFAULT_TAGS)?.get("deleted") !== true) deleteProperty(doc, DEFAULT_TAGS);
   columns.forEach((column, index) => {
     if (index === 0) return;
-    const type = columnType(column);
+    let type = columnType(column);
     const name = column.name.slice(0, 200) || `Column ${index + 1}`;
     const isTags = hasTags && column.name.trim().toLowerCase() === "tags" && column.type === "multi_select";
     let id: string;
     if (isTags) id = DEFAULT_TAGS;
     else if (stable) {
-      id = stable(`prop:${column.name}`);
-      let entry = schemaOf(doc).get(id);
-      const adopted = !entry ? readSchema(doc).find((p) => p.id !== TITLE && p.name.trim().toLowerCase() === name.trim().toLowerCase()) : undefined;
-      if (adopted) {
-        id = adopted.id;
-        entry = schemaOf(doc).get(id);
+      const source = stable(`prop:${column.name}`);
+      let local = merge?.rebase.marked(merge.entry, `colmap:zip:${source}`);
+      if (local && !live(local)) local = undefined;
+      if (!local && schemaOf(doc).get(source)?.get("deleted") === true) return;
+      if (!local && live(source)) local = source;
+      if (!local && merge) {
+        const wanted = name.trim().toLowerCase();
+        const candidates = readSchema(doc).filter((p) => p.id !== TITLE && !ownIds.has(p.id) && !used.has(p.id) && p.name.trim().toLowerCase() === wanted && compatibleTypes(p.type, type));
+        if (candidates.length === 1) local = candidates[0]!.id;
       }
-      if (entry?.get("deleted") === true) return;
+      id = local ?? source;
+      used.add(id);
+      if (merge) merge.rebase.mark(merge.entry, `colmap:zip:${source}`, id);
+      const entry = live(id);
       if (!entry) addProperty(doc, { type, name }, { id });
-      else if (!adopted && (entry.get("name") !== name || entry.get("type") !== type)) updateProperty(doc, id, { name, type });
+      else if (id !== source) type = (entry.get("type") as PropType) ?? type;
+      else if (merge) merge.rebase.field(merge.page, merge.entry, `zipcol:${id}`, { name: entry.get("name"), type: entry.get("type") }, { name, type }, () => updateProperty(doc, id, { name, type }));
+      else if (entry.get("name") !== name || entry.get("type") !== type) updateProperty(doc, id, { name, type });
+      if (!entry && merge) merge.rebase.remember(merge.entry, `zipcol:${id}`, { name, type });
     } else id = addProperty(doc, { type, name });
     const options = new Map<string, string>();
     if (type === "select" || type === "multi_select" || type === "status") {
@@ -400,14 +418,67 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
     const entry = pagesMap.get(id);
     return entry instanceof Y.Map && entry.get("deleted") !== true ? entry : null;
   };
+  const rebase = new Rebase();
   const taken = new Set<string>();
   const keyOf = (n: ImportNode) => plan.stableKey?.(n) ?? `key:${n.key}`;
+  const isRow = (n: ImportNode) => !!(syncing && n.row && n.parent && byKey.get(n.parent)?.kind === "database");
   for (const n of nodes) {
+    if (isRow(n)) continue;
     let id: string | null = null;
     if (syncing) id = pickPageId(pagesMap, (c) => taken.has(c), notionPageFamilies(syncing.workspace, keyOf(n)));
     id ??= newId();
     taken.add(id);
     ids.set(n.key, id);
+  }
+  const rowKeys = new Map<string, string>();
+  if (syncing) {
+    const tables = new Map<string, ImportNode[]>();
+    for (const n of nodes) if (isRow(n)) (tables.get(n.parent!) ?? tables.set(n.parent!, []).get(n.parent!)!).push(n);
+    for (const [table, rows] of tables) {
+      const dbId = ids.get(table)!;
+      const tableKey = keyOf(byKey.get(table)!);
+      const established = new Map<string, string>();
+      pagesMap.forEach((entry, id) => {
+        if (entry.get("parent") !== dbId || entry.get("deleted") === true) return;
+        const key = rebase.marked(entry, "rowkey");
+        if (key && !established.has(key)) established.set(key, id);
+      });
+      const titles = new Map<string, number>();
+      for (const n of rows) titles.set(n.row!.title, (titles.get(n.row!.title) ?? 0) + 1);
+      const free = (id: string | undefined) => (id && !taken.has(id) && pagesMap.get(id)?.get("deleted") !== true && pagesMap.has(id) ? id : undefined);
+      const existing = (family: (k: number) => string) => {
+        for (let k = 0; k < 4; k++) {
+          const id = free(family(k));
+          if (id) return id;
+        }
+        return undefined;
+      };
+      const legacyByTitle = new Map<string, string[]>();
+      for (let position = 0; position < rows.length + 64; position++)
+        for (let k = 0; k < 2; k++) {
+          const id = free(syncedId(syncing.workspace, `${tableKey}:row${position}${k ? `#${k}` : ""}`));
+          const entry = id ? pagesMap.get(id) : undefined;
+          if (!id || !entry || rebase.marked(entry, "rowkey")) continue;
+          for (const title of titles.keys()) if (rebase.importedTitleIs(entry, title)) (legacyByTitle.get(title) ?? legacyByTitle.set(title, []).get(title)!).push(id);
+        }
+      const suffix = (key: string) => (k: number) => syncedId(syncing.workspace, `${tableKey}:row:${key}${k ? `#${k}` : ""}`);
+      for (const n of rows) {
+        const row = n.row!;
+        const unique = titles.get(row.title) === 1;
+        const titleKey = `t-${printOf(row.title)}`;
+        const contentKey = `c-${row.content}`;
+        let id = free(established.get(contentKey)) ?? free(established.get(titleKey));
+        const legacy = legacyByTitle.get(row.title) ?? [];
+        if (!id && unique && legacy.length === 1) id = free(legacy[0]);
+        if (!id && unique) id = existing(suffix(row.earlier));
+        if (!id && !unique) id = existing(suffix(row.earlier));
+        const key = unique ? titleKey : contentKey;
+        id ??= pickPageId(pagesMap, (c) => taken.has(c), [suffix(key)]) ?? newId();
+        taken.add(id);
+        ids.set(n.key, id);
+        rowKeys.set(id, key);
+      }
+    }
   }
   const depthOf = (n: ImportNode) => {
     let d = 0;
@@ -448,7 +519,6 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
   };
   const counts = { pages: 0, databases: 0, attachments: 0, skipped: plan.warnings ?? 0 };
   let readFailed = false;
-  const rebase = new Rebase();
   const bodyTarget = (page: string): BodyTarget | null => (syncing ? { tree: sink.tree, page, entry: pagesMap.get(page), rebase } : null);
   const total = ordered.length;
   const parentOf = (n: ImportNode) => (n.parent && byKey.has(n.parent) && n.parent !== n.key ? ids.get(n.parent)! : rootId);
@@ -489,6 +559,13 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
     });
     await yieldNow();
   }
+  if (rowKeys.size)
+    sink.tree.transact(() => {
+      for (const [id, key] of rowKeys) {
+        const entry = pagesMap.get(id);
+        if (entry && !rebase.marked(entry, "rowkey")) rebase.mark(entry, "rowkey", key);
+      }
+    });
   const rowsOf = new Map<string, ImportNode[]>();
   for (const n of nodes) if (n.parent && byKey.get(n.parent)?.kind === "database") (rowsOf.get(n.parent) ?? rowsOf.set(n.parent, []).get(n.parent)!).push(n);
   const schemas = new Map<string, Map<string, SchemaProp>>();
@@ -518,7 +595,8 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
     const had = existed.has(id);
     const doc = had && sink.doc ? await sink.doc(id) : sink.newDoc(id);
     if (n.kind === "database") {
-      schemas.set(n.key, writeDatabase(doc, n, rowsOf.get(n.key) ?? [], syncing ? (key) => syncedId(syncing.workspace, `${id}:${key}`) : undefined));
+      const dbEntry = syncing ? pagesMap.get(id) : undefined;
+      schemas.set(n.key, writeDatabase(doc, n, rowsOf.get(n.key) ?? [], syncing ? (key) => syncedId(syncing.workspace, `${id}:${key}`) : undefined, dbEntry ? { rebase, entry: dbEntry, page: id } : undefined));
       counts.databases++;
     } else counts.pages++;
     const parent = n.parent ? byKey.get(n.parent) : undefined;
@@ -642,7 +720,21 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
   const kept = new Set(ids.values());
   const whole = plan.nodes.length <= IMPORT_LIMITS.pages && plan.complete !== false && !readFailed;
   const missing = (previous?.pages ?? []).filter((id) => !kept.has(id) && id !== rootId);
-  const gone = whole ? missing : [];
+  const gone: string[] = [];
+  if (whole)
+    for (const id of missing) {
+      const entry = live(id);
+      const parent = entry ? pagesMap.get(String(entry.get("parent") ?? "")) : undefined;
+      if (entry && syncing && parent?.get("kind") === "database") {
+        const doc = sink.doc ? await sink.doc(id) : null;
+        if (rebase.editedSince(entry, doc && blocksOf(doc).length ? bodyPrint(blocksOf(doc)) : doc ? EMPTY_BODY : null)) {
+          rebase.conflicts.add(id);
+          kept.add(id);
+          continue;
+        }
+      }
+      gone.push(id);
+    }
   let archived = 0;
   if (gone.length)
     sink.tree.transact(() => {

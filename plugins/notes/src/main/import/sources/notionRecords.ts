@@ -40,7 +40,7 @@ import { Sha256 } from "../../sha256";
 import { READ_AHEAD_COUNT, ReadAhead } from "../readAhead";
 import { isNotionUuid, knownPageIds, notionPageFamilies, pickPageId, recordsOnlyFamily } from "../notionIds";
 import { bodyPrint, EMPTY_BODY, Rebase, writeFirstBody } from "../rebase";
-import { mergeDatabase } from "../mergeDatabase";
+import { mapColumns, mergeDatabase } from "../mergeDatabase";
 
 type Rec = Record<string, any>;
 type Seg = [string, any[]?];
@@ -1516,7 +1516,7 @@ export class NotionRecordsImport {
                 if (old.get(k) !== v) old.set(k, v);
                 continue;
               }
-              rebase.field(n.id, old, k, old.get(k) ?? null, v, () => old.set(k, v));
+              rebase.field(n.id, old, k, old.get(k) ?? FIELD_DEFAULTS[k] ?? null, v, () => old.set(k, v));
             }
             rebase.field(n.id, old, "place", [old.get("parent") ?? "", old.get("order") ?? ""], [n.parent, n.order], () => {
               if (old.get("parent") !== n.parent) old.set("parent", n.parent);
@@ -1564,6 +1564,15 @@ export class NotionRecordsImport {
       if (n.collection && !n.linked) this.buildSchema(n.collection, n.id, doc);
     }
     this.linkRelations();
+    const targets = new Map<string, Y.Doc>();
+    for (const n of dbNodes) {
+      this.check();
+      const target = await docFor(n.id);
+      targets.set(n.id, target);
+      const c = n.collection && !n.linked ? this.colls.get(n.collection) : undefined;
+      const entry = pagesOf(tree).get(n.id);
+      if (c && entry && c.owner === n.id) mapColumns(c, target, [...docs.values()], docs.get(n.id)!, entry, rebase);
+    }
     for (const n of dbNodes) {
       const doc = docs.get(n.id)!;
       const c = n.collection ? this.colls.get(n.collection) : undefined;
@@ -1584,7 +1593,7 @@ export class NotionRecordsImport {
     for (const n of dbNodes) {
       this.check();
       const scratch = docs.get(n.id)!;
-      const doc = await docFor(n.id);
+      const doc = targets.get(n.id) ?? (await docFor(n.id));
       mergeDatabase(doc, scratch, tree, n.id, rebase);
       docs.set(n.id, doc);
       scratch.destroy();
@@ -1727,6 +1736,7 @@ export class NotionRecordsImport {
 }
 
 const MERGED_FIELDS = new Set(["title", "icon", "cover", "coverY", "fullWidth", "smallText", "font", "locked", "archivedAt"]);
+const FIELD_DEFAULTS: Record<string, unknown> = { title: "", icon: "", cover: "", coverY: 50, fullWidth: false, smallText: false, font: "default", locked: false, archivedAt: 0 };
 
 export function sniffExt(bytes: Uint8Array): string | null {
   const b = (i: number) => bytes[i] ?? -1;

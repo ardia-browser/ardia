@@ -117,6 +117,42 @@ export class Rebase {
     return peekBase(entry, `f:${key}`) !== undefined;
   }
 
+  editedSince(entry: Y.Map<unknown>, body: string | null): boolean {
+    const found = entry.get(BASE_KEY);
+    if (!(found instanceof Y.Map)) return false;
+    const props = entry.get("props");
+    let edited = false;
+    found.forEach((base, key) => {
+      if (edited || typeof base !== "string") return;
+      if (key === "body") edited = body !== null && body !== base;
+      else if (key === "f:title" || key === "f:icon") edited = valuePrint(entry.get(key.slice(2)) ?? "") !== base;
+      else if (key.startsWith("f:prop:")) edited = valuePrint(props instanceof Y.Map && props.has(key.slice(7)) ? props.get(key.slice(7)) : null) !== base;
+    });
+    return edited;
+  }
+
+  importedTitleIs(entry: Y.Map<unknown>, title: string): boolean {
+    const base = peekBase(entry, "f:title");
+    return base !== undefined ? base === valuePrint(title) : entry.get("title") === title;
+  }
+
+  marked(entry: Y.Map<unknown>, key: string): string | undefined {
+    return peekBase(entry, `k:${key}`);
+  }
+
+  mark(entry: Y.Map<unknown>, key: string, value: string) {
+    if (peekBase(entry, `k:${key}`) !== value) baseOf(entry).set(`k:${key}`, value);
+  }
+
+  markedKeys(entry: Y.Map<unknown>, prefix: string): Map<string, string> {
+    const out = new Map<string, string>();
+    const found = entry.get(BASE_KEY);
+    if (found instanceof Y.Map) found.forEach((v, k) => {
+      if (k.startsWith(`k:${prefix}`) && typeof v === "string") out.set(k.slice(2 + prefix.length), v);
+    });
+    return out;
+  }
+
   remember(entry: Y.Map<unknown>, key: string, value: unknown) {
     const print = valuePrint(value);
     if (peekBase(entry, `f:${key}`) !== print) baseOf(entry).set(`f:${key}`, print);
@@ -131,6 +167,10 @@ export class Rebase {
     };
     if (inc === cur) return keep();
     if (this.born.has(page)) {
+      apply();
+      return keep();
+    }
+    if (base === undefined && (current === null || current === undefined)) {
       apply();
       return keep();
     }

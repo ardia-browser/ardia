@@ -147,9 +147,11 @@ private pages.
 
 **Stop sharing** (`stopSharingPage`, `stopSharingNow`) takes both locks, needs a rescan whose listing succeeds, loads
 the whole share, and refuses while someone's latest document files are unread: an iCloud placeholder, or a snapshot or
-log whose pointer reads but whose pieces don't yet (the store keeps these as unread until one whole read). Attachments
-come from structured fields only (`url`, `icon`, `cover`, `src` attributes and file properties, `pageShare.ts`), never
-text that looks like `file:<sha>`. One still downloading refuses with a "still downloading" error; one missing or
+log whose pointer reads but whose pieces don't yet or a log whose records fail their check or don't apply (the store keeps these unread until a clean read from
+the log's start, or a snapshot from that Mac covers it). Attachments
+come from the live document only: element `url`, `icon`, `cover` and `src` attributes, link marks, and file cells'
+`ref` (`pageShare.ts`), never text that looks like `file:<sha>`; a file whose pieces are still in iCloud counts as
+downloading, not damaged. One still downloading refuses with a "still downloading" error; one missing or
 damaged answers `{ stopped: false, missing: [names] }` with the share left in place, and the popover's toast offers
 **Stop sharing anyway** (`anyway: true`), which detaches with everything else and lists what didn't come back. It also
 refuses when part of it was set aside for size, when the private copy of a page has anything the shared one lacks (the merged result is
@@ -227,7 +229,8 @@ pages so the workspace stays responsive; a cancelled or failed import moves its 
 done only once every page it wrote is on disk (`flushDurable` of the docs it touched, within `durableTimeoutMs`);
 otherwise it fails and keeps its recovery record. The `flushDurable` deadline starts before its writes do. Before an
 import makes a page whose parent isn't new (its root on a first import, a new page under the kept root on a re-import),
-it writes that id into the recovery record (`importRunning.roots`) and waits for it; a failure or cancel trashes those,
+it writes that id into the recovery record and waits for it (ids in chunks of 500 under
+`importRunning.roots.<n>`, no cap; a failed write stops the import before it makes anything); a failure or cancel trashes those,
 and the record is cleared only once that cleanup is on disk. Quitting cancels the import and returns at once (the
 plugin host gives a plugin 1 s in all); the next start trashes everything the record lists. Notion also imports
 straight from the account (`sources/notionLive.ts`, the `NotionDetail` panel in `page/import/NotionSource.tsx`) by
@@ -261,12 +264,13 @@ record that holds it.
 (`notion-export:<workspace>:<32-hex id>`, `src/main/import/notionIds.ts`), and an older records id
 (`notion:<workspace>:<dashed id>`) is recognised and kept, so a records import then a zip (or the reverse) updates one
 page. A zip's first import gets a root id from its top pages. A first body is written with the Mac's own Yjs client
-and recorded in the doc's `importSeeds` map (the new group's item id and its print); after a merge, untouched copies
-with the same print keep the lowest seed id and the rest are deleted (`reconcileSeeds`, run when a page loads and after
-every remote update), so two Macs importing the same version at once end with one body, and an edited copy is never
-dropped. Database views are stored by id in `viewsById` (the old `views` array is still read), so concurrent first
-imports can't make two entries for one view. Table rows without a Notion id are keyed by their title, or by their title
-and cells when titles repeat, never by position. Each imported page keeps, in its tree entry's `imported` map, prints of what the
+and recorded in the doc's `importSeeds` map (the new group's item id and its print); nothing deletes a copy, because another Mac
+could still be editing it: two Macs importing the same page for the first time at once show its body twice, and
+`importedCopies(doc)` counts the copies so a tool or the UI can offer a cleanup the person confirms. Database views are stored by id in `viewsById` (the old `views` array is still read), so concurrent first
+imports can't make two entries for one view. Table rows without a Notion id are matched at write time: first by the key
+each row page keeps once it's made (`rowkey` in `imported`: its title, or its title and cells when titles repeat), then,
+for a title that's unique, by an older position-keyed page with that title; a new duplicate title never moves an
+existing row's key. A row missing from the export that was edited here stays and counts a conflict. Each imported page keeps, in its tree entry's `imported` map, prints of what the
 import last wrote: its body (`bodyPrint`, ignoring block ids, default attributes and trailing empty paragraphs), its
 title, icon, cover and other page settings, its place, its trash state and each row property (`src/main/import/rebase.ts`).
 On the next import a value the source didn't change is left as it is here; a source change applies when the value here
@@ -276,9 +280,11 @@ file fails to read is skipped and keeps its body, as does a page whose blocks a 
 here is a local edit like any other. A value with no print yet (a page from an earlier import, or a setting another
 format never wrote) keeps the local value when it differs and counts a conflict once, then records the source's print.
 A records database is rebuilt in a scratch doc and merged column by column, view by view and setting by setting with
-the same rule (`mergeDatabase.ts`): columns and views added here stay, and a column of the same name from the other
-format is adopted rather than duplicated. Pages missing from an export are trashed only when the result is complete:
-not past the 20,000-page limit, no table or page that failed to read, and for a crawl not under a row of a collection
+the same rule (`mergeDatabase.ts`): columns and views added here stay, and one new in Notion is added. Each database
+keeps a source-column to local-column map (`colmap:rec:` and `colmap:zip:` in `imported`); a column from the other
+format is adopted only when it's the one unused column with that name and a compatible type (for options, every
+Notion option name already there), otherwise a new column appears beside it. Local renames survive both formats. Pages missing from an export are trashed only when the result is complete:
+not past the 20,000-page limit, no table or page that failed to read, no entry the zip reader refused, and for a crawl not under a row of a collection
 whose rows stopped early or under a record it skipped. Attachments are looked up by the path they resolve to, and a records file is
 reused without reading only when its `version` matches the last import. Tests: `tests/review6.test.mjs`,
 `tests/review8.test.mjs`.

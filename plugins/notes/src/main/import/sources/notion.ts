@@ -139,8 +139,8 @@ export async function notionPlan(vfs: Vfs): Promise<Plan> {
     body.forEach((_r, n) => {
       const { title, cells } = csvRows[n]!;
       const file = matched[n] ?? null;
-      const rowKey = file ? keyOf(file) : `${key}/#row:${csvIds[n]}`;
-      const row: ImportNode = { key: rowKey, parent: key, title, kind: "page", cells, path: file ?? csv.path, blocks: file ? undefined : [] };
+      const rowKey = file ? keyOf(file) : `${key}/#row${n}`;
+      const row: ImportNode = { key: rowKey, parent: key, title, kind: "page", cells, path: file ?? csv.path, blocks: file ? undefined : [], ...(file ? {} : { row: rowIdentity(title, cells, n, csvIds[n]!) }) };
       nodes.set(rowKey, row);
       if (file) index.addPage(row, [file, rowKey]);
     });
@@ -193,8 +193,8 @@ export async function notionPlan(vfs: Vfs): Promise<Plan> {
     const htmlIds = rowIdentities(htmlRows.map((row) => (row.file ? null : row)));
     htmlRows.forEach(({ file: linked, title, cells: values, link }, n) => {
       const file = link;
-      const rowKey = linked ? keyOf(linked) : `${key}/#row:${htmlIds[n]}`;
-      const row: ImportNode = { key: rowKey, parent: key, title, kind: "page", cells: values, path: file ?? f.path, blocks: rowKey.includes("/#row") ? [] : undefined };
+      const rowKey = linked ? keyOf(linked) : `${key}/#row${n}`;
+      const row: ImportNode = { key: rowKey, parent: key, title, kind: "page", cells: values, path: file ?? f.path, blocks: rowKey.includes("/#row") ? [] : undefined, ...(linked ? {} : { row: rowIdentity(title, values, n, htmlIds[n]!) }) };
       nodes.set(rowKey, row);
       if (file) index.addPage(row, [file, rowKey]);
     });
@@ -243,6 +243,10 @@ export async function notionPlan(vfs: Vfs): Promise<Plan> {
 const EXPORT_FOLDER = /^Export-[0-9a-f-]{8,}\//i;
 
 const exportRelative = (path: string) => path.replace(EXPORT_FOLDER, "");
+
+const sortedCells = (cells: Record<string, string>) => Object.entries(cells).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
+const rowIdentity = (title: string, cells: Record<string, string>, position: number, earlier: string) => ({ title, content: printOf(JSON.stringify([title, sortedCells(cells)])), position, earlier });
 
 export function rowIdentities(rows: ({ title: string; cells: Record<string, string> } | null)[]): string[] {
   const titles = new Map<string, number>();

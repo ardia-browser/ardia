@@ -326,3 +326,112 @@ test("10: a page showing a synced block whose source a partial crawl didn't read
   await recordsImport(s, partial);
   assert.match(textOf(s.docs.get(home.id)), /synced words/, "the synced block isn't cleared");
 });
+
+const withSchema = (extra = {}, rows = [u(301), u(302)], rowProps = {}) => {
+  const r = makeRecords({ rows });
+  Object.assign(r.collections[u(100)].value.value.schema, { stat: { name: "Status", type: "select", options: [{ id: "o1", value: "Todo", color: "gray" }, { id: "o2", value: "Done", color: "green" }] } }, extra);
+  for (const id of rows) Object.assign(r.blocks[id].value.value.properties, { stat: [["Todo"]] }, rowProps[id] ?? {});
+  return r;
+};
+const dbOf = (s) => s.docs.get(pageTitled(s.tree, "Tasks").id);
+
+test("6: a records re-import adds columns, views and row values that are new in Notion", async () => {
+  const s = memorySink();
+  await recordsImport(s, withSchema());
+  await recordsImport(s, withSchema());
+  const later = withSchema({ prio: { name: "Priority", type: "text" } }, [u(301), u(302)], { [u(301)]: { prio: [["High"]] } });
+  later.views[u(201)] = { value: { value: { id: u(201), alive: true, type: "board", name: "By status", format: { board_columns_by: { type: "select", property: "stat" } } }, role: "editor" } };
+  later.blocks[u(60)].value.value.view_ids = [u(200), u(201)];
+  const res = await recordsImport(s, later);
+  const doc = dbOf(s);
+  const prio = D.readSchema(doc).find((p) => p.name === "Priority");
+  assert.ok(prio, "the new column is added");
+  assert.ok(D.readViews(doc).some((v) => v.name === "By status"), "the new view is added");
+  const row = pageTitled(s.tree, "Row 301");
+  assert.equal(model.getPage(s.tree, row.id).props[prio.id], "High", "the new value lands on the existing row");
+  assert.equal(res.conflicts, 0);
+  const mine = D.readSchema(doc).find((p) => p.name === "Priority").id;
+  D.deleteProperty(doc, mine);
+  await recordsImport(s, later);
+  assert.ok(!D.readSchema(doc).some((p) => p.id === mine), "a column deleted here stays deleted");
+});
+
+test("7: zip and records columns are matched once, by a unique compatible column, and a local rename survives", async () => {
+  const csv = (header, row) => ({ [`Tasks ${hex(u(60))}.csv`]: `${header}\n${row}\n` });
+  const s = memorySink();
+  await zipImport(s, csv("Name,Notes,Status", "Row 301,hello,maybe"));
+  const doc = dbOf(s);
+  const notesCol = D.readSchema(doc).find((p) => p.name === "Notes");
+  await recordsImport(s, withSchema({ notes: { name: "Notes", type: "text" } }, [u(301)], { [u(301)]: { notes: [["hello"]] } }));
+  const after = D.readSchema(doc);
+  assert.equal(after.filter((p) => p.name === "Notes").length, 1, "a unique, compatible column is adopted");
+  assert.ok(after.some((p) => p.id === notesCol.id), "the adopted column keeps its id");
+  D.renameProperty(doc, notesCol.id, "My notes");
+  await recordsImport(s, withSchema({ notes: { name: "Notes", type: "text" } }, [u(301)], { [u(301)]: { notes: [["hello"]] } }));
+  assert.equal(D.readSchema(doc).find((p) => p.id === notesCol.id).name, "My notes", "a records re-import keeps the local rename");
+  await zipImport(s, csv("Name,Notes,Status", "Row 301,hello,maybe"));
+  assert.equal(D.readSchema(doc).find((p) => p.id === notesCol.id).name, "My notes", "a zip re-import keeps it too");
+
+  const t = memorySink();
+  await zipImport(t, csv("Name,Score,Status", "Row 301,abc,maybe"));
+  const zipCols = D.readSchema(dbOf(t));
+  const zipScore = zipCols.find((p) => p.name === "Score");
+  const zipStatus = zipCols.find((p) => p.name === "Status");
+  await recordsImport(t, withSchema({ score: { name: "Score", type: "number" } }, [u(301)], { [u(301)]: { score: [["7"]] } }));
+  const cols = D.readSchema(dbOf(t));
+  assert.equal(cols.filter((p) => p.name === "Score").length, 2, "a column of another type isn't taken over");
+  assert.ok(cols.some((p) => p.id === zipScore.id && p.type === zipScore.type));
+  assert.ok(cols.some((p) => p.id === zipStatus.id), "a select whose options don't match stays, beside Notion's");
+  const row = model.allPages(t.tree).find((p) => p.title === "Row 301" && !p.archivedAt);
+  assert.equal(row.props[zipScore.id], "abc", "the zip's value isn't lost");
+});
+
+const TABLE = `Tasks ${hex(u(60))}.csv`;
+const table = (lines) => ({ [TABLE]: `Name,Note\n${lines.join("\n")}\n` });
+const rowsOf = (s) => model.allPages(s.tree).filter((p) => !p.deleted && !p.archivedAt && model.getPage(s.tree, p.parent)?.kind === "database");
+
+test("8: a row from before stable row keys keeps its page when its title is unique", async () => {
+  const s = memorySink();
+  await zipImport(s, table(["Apples,red", "Bread,brown"]));
+  const db = pageTitled(s.tree, "Tasks");
+  const bread = pageTitled(s.tree, "Bread");
+  const legacy = M.syncedId("ws0000000001", `${hex(u(60))}:row1`);
+  const pages = s.tree.getMap("pages");
+  s.tree.transact(() => {
+    const old = pages.get(bread.id).toJSON();
+    const entry = new Y.Map();
+    for (const [k, v] of Object.entries(old)) if (k !== "props" && k !== "imported") entry.set(k, v);
+    entry.set("props", new Y.Map());
+    entry.set("title", "Bread");
+    pages.set(legacy, entry);
+    pages.get(bread.id).set("deleted", true);
+    const imports = s.tree.getMap("imports");
+    for (const [key, rec] of imports) rec.set("pages", [...rec.get("pages"), legacy]);
+  });
+  s.tree.transact(() => pages.get(legacy).set("icon", "🥖"));
+  await zipImport(s, table(["Bread,brown", "Apples,red"]));
+  assert.equal(model.getPage(s.tree, legacy).archivedAt, 0, "the legacy row isn't trashed");
+  assert.equal(model.getPage(s.tree, legacy).icon, "🥖", "its local edit stays");
+  assert.equal(rowsOf(s).filter((p) => p.title === "Bread").length, 1, "and no second Bread appears");
+  assert.equal(rowsOf(s).length, 2);
+  assert.ok(db);
+});
+
+test("8: a second row with the same title doesn't move the first row's identity, and an edited ambiguous row is never trashed", async () => {
+  const s = memorySink();
+  await zipImport(s, table(["Apples,red", "Bread,brown"]));
+  const bread = pageTitled(s.tree, "Bread");
+  s.tree.transact(() => s.tree.getMap("pages").get(bread.id).set("icon", "🍞"));
+  const breadDoc = s.docs.get(bread.id) ?? s.sink.newDoc(bread.id);
+  if (!breadDoc.getXmlFragment("blocks").length) breadDoc.getXmlFragment("blocks").insert(0, [new Y.XmlElement("blockGroup")]);
+  addParagraph(breadDoc, "my bread notes");
+  await zipImport(s, table(["Apples,red", "Bread,brown", "Bread,white"]));
+  const breads = rowsOf(s).filter((p) => p.title === "Bread");
+  assert.equal(breads.length, 2);
+  assert.ok(breads.some((p) => p.id === bread.id), "the first Bread keeps its page");
+  assert.equal(model.getPage(s.tree, bread.id).icon, "🍞");
+
+  await zipImport(s, table(["Apples,red", "Bread,rye", "Bread,spelt"]));
+  assert.equal(model.getPage(s.tree, bread.id).archivedAt, 0, "an edited row whose identity is now ambiguous stays");
+  assert.match(textOf(s.docs.get(bread.id)), /my bread notes/);
+});

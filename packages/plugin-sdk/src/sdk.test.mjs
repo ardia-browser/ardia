@@ -1944,6 +1944,23 @@ describe("files and folders", () => {
     UNWATCH_LIMITS.deadlineMs = kept;
   });
 
+  test("codex round 6: an unwatch Ardia never answers ends at the overall deadline, not later", async () => {
+    const { UNWATCH_LIMITS } = await import("./files.ts");
+    const kept = UNWATCH_LIMITS.deadlineMs;
+    UNWATCH_LIMITS.deadlineMs = 20;
+    const { host, runtime, errors } = await started({}, { "files.watch": () => ({ watch: "wn" }), "files.unwatch": () => new Promise(() => {}) });
+    try {
+      const watch = runtime.ardia.files.watch(() => {});
+      await settle();
+      watch.dispose();
+      for (let i = 0; i < 4 && !errors.some((e) => e?.code === "timeout"); i++) await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(host.calls("files.unwatch").length, 1);
+      assert.ok(errors.some((e) => e?.code === "timeout"), "by 100 ms the unwatch has given up and said so");
+    } finally {
+      UNWATCH_LIMITS.deadlineMs = kept;
+    }
+  });
+
   test("a watch whose root went away hears gone once, then nothing, and disposing it sends nothing", async () => {
     const { host, runtime } = await started({}, { "files.watch": { watch: "w1" }, "files.unwatch": { ok: true } });
     const seen = [];

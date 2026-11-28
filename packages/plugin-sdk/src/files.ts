@@ -54,14 +54,15 @@ export function filesApi(rpc: Rpc, registry: Registry, report: (error: unknown) 
     for (let wait = 50; ; wait = Math.min(wait * 2, 2000)) {
       if (Date.now() >= until) return report(new PluginError("timeout", `files.unwatch for ${watch} stayed busy for ${Math.round(UNWATCH_LIMITS.deadlineMs / 1000)} s, so it was given up; Ardia ends the watch when the channel closes.`));
       try {
-        await rpc.request(M.filesUnwatch, { watch }, { protocol: true });
+        await rpc.request(M.filesUnwatch, { watch }, { protocol: true, deadlineMs: Math.max(0, until - Date.now()) });
         return;
       } catch (error) {
+        if (error instanceof PluginError && error.code === "timeout") return report(new PluginError("timeout", `files.unwatch for ${watch} had no answer within ${Math.round(UNWATCH_LIMITS.deadlineMs / 1000)} s, so it was given up; Ardia ends the watch when the channel closes.`));
         if (!(error instanceof PluginError) || error.code !== "busy") return report(error);
       }
       const later = (globalThis as { setTimeout?: (task: () => void, ms: number) => unknown }).setTimeout;
       if (!later) return report(new PluginError("busy", "files.unwatch stayed busy and this runtime has no timer to try again."));
-      await new Promise<void>((resolve) => later(resolve, wait));
+      await new Promise<void>((resolve) => later(resolve, Math.max(0, Math.min(wait, until - Date.now()))));
     }
   };
   const watch = (listener: FilesListener, options: RootOption = {}): Disposable => {

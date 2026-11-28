@@ -144,6 +144,20 @@
       costs.delete(id);
       waiting.delete(id);
     };
+    const expire = (id, lane, method, ms) => {
+      const timeout = new PluginError("timeout", `${method} had no answer from Ardia within ${ms} ms, so it was given up.`);
+      const at = lane.queued.findIndex((q) => q.id === id);
+      if (at >= 0) {
+        const [dropped] = lane.queued.splice(at, 1);
+        lane.queuedBytes -= dropped.size;
+        return dropped.waiter.reject(timeout);
+      }
+      const waiter = waiting.get(id);
+      if (!waiter) return;
+      settle(id);
+      waiter.reject(timeout);
+      pump();
+    };
     const fits = (lane, cost) => lane.inFlight.size === 0 || lane.inFlight.size < lane.slots && lane.bytes + cost <= lane.budget;
     const pumpLane = (lane) => {
       while (lane.queued.length && !closedBy && fits(lane, lane.queued[0].cost)) {
@@ -180,8 +194,16 @@
         } catch (error) {
           return Promise.reject(new LocalEncodingError("unencodable", `The ${method} request couldn't be encoded: ${errorMessage(error)}`));
         }
-        return new Promise((resolve, reject) => {
+        return new Promise((resolved, rejected) => {
           const lane = options.protocol ? protocol : bulk;
+          const timers2 = globalThis;
+          let timer = null;
+          const stop = () => {
+            if (timer !== null) timers2.clearTimeout?.(timer);
+            timer = null;
+          };
+          const resolve = (value) => (stop(), resolved(value));
+          const reject = (error) => (stop(), rejected(error));
           const size = utf8Length(line);
           const cost = size + replyCost(options);
           if (lane.queued.length >= MAX_QUEUED[lane.name] || lane.queued.length > 0 && lane.queuedBytes + size > MAX_QUEUED_BYTES[lane.name]) {
@@ -190,6 +212,8 @@
           }
           lane.queuedBytes += size;
           lane.queued.push({ id, line, size, cost, waiter: { resolve, reject }, ...options.dropIf ? { dropIf: options.dropIf } : {} });
+          const ms = options.deadlineMs;
+          if (ms !== void 0 && timers2.setTimeout) timer = timers2.setTimeout(() => expire(id, lane, method, ms), Math.max(0, ms));
           pump();
         });
       },
@@ -380,14 +404,15 @@
       for (let wait = 50; ; wait = Math.min(wait * 2, 2e3)) {
         if (Date.now() >= until) return report(new PluginError("timeout", `files.unwatch for ${watch2} stayed busy for ${Math.round(UNWATCH_LIMITS.deadlineMs / 1e3)} s, so it was given up; Ardia ends the watch when the channel closes.`));
         try {
-          await rpc.request(HOST_METHODS.filesUnwatch, { watch: watch2 }, { protocol: true });
+          await rpc.request(HOST_METHODS.filesUnwatch, { watch: watch2 }, { protocol: true, deadlineMs: Math.max(0, until - Date.now()) });
           return;
         } catch (error) {
+          if (error instanceof PluginError && error.code === "timeout") return report(new PluginError("timeout", `files.unwatch for ${watch2} had no answer within ${Math.round(UNWATCH_LIMITS.deadlineMs / 1e3)} s, so it was given up; Ardia ends the watch when the channel closes.`));
           if (!(error instanceof PluginError) || error.code !== "busy") return report(error);
         }
         const later = globalThis.setTimeout;
         if (!later) return report(new PluginError("busy", "files.unwatch stayed busy and this runtime has no timer to try again."));
-        await new Promise((resolve) => later(resolve, wait));
+        await new Promise((resolve) => later(resolve, Math.max(0, Math.min(wait, until - Date.now()))));
       }
     };
     const watch = (listener, options = {}) => {

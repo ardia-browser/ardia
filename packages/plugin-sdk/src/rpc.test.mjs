@@ -143,3 +143,24 @@ test("codex round 3 S4: a lane's queue is bounded; past it a call fails clearly 
   rpc.close(new Error("done"));
   await Promise.allSettled([...held, reply]);
 });
+
+test("codex round 6: a request with a deadline that Ardia never answers ends at the deadline, in flight or queued, and frees its slot", async () => {
+  const sent = [];
+  const rpc = createRpc({ send: (line) => sent.push(JSON.parse(line)), onLine: () => {} });
+  const fillers = Array.from({ length: MAX_IN_FLIGHT }, () => rpc.request("files.read", {}));
+  const queued = rpc.request("files.unwatch", { watch: "q" }, { deadlineMs: 20 });
+  const inFlight = rpc.request("files.unwatch", { watch: "w" }, { protocol: true, deadlineMs: 20 });
+  assert.equal(rpc.pendingCount(), MAX_IN_FLIGHT + 2);
+  const outcomes = await Promise.allSettled([queued, inFlight]);
+  for (const o of outcomes) {
+    assert.equal(o.status, "rejected");
+    assert.equal(o.reason.code, "timeout");
+  }
+  assert.equal(rpc.pendingCount(), MAX_IN_FLIGHT, "neither stays pending");
+  assert.equal(sent.some((m) => m.params?.watch === "q"), false, "a queued request past its deadline is never sent");
+  const late = sent.find((m) => m.params?.watch === "w");
+  assert.equal(rpc.takeReply({ id: late.id, result: { ok: true } }), true, "a late reply is taken and dropped");
+  for (const m of sent.filter((m) => m.method === "files.read")) rpc.takeReply({ id: m.id, result: null });
+  await Promise.all(fillers);
+  assert.equal(rpc.pendingCount(), 0);
+});

@@ -12,7 +12,9 @@ export class PluginError extends Error {
   }
 }
 
-export type RequestOptions = { replyBytes?: number; protocol?: boolean; dropIf?: () => boolean };
+export type RequestOptions = { replyBytes?: number; protocol?: boolean; dropIf?: () => boolean; deadlineMs?: number };
+
+type Timers = { setTimeout?: (task: () => void, ms: number) => unknown; clearTimeout?: (handle: unknown) => void };
 
 export type Rpc = {
   request<T = unknown>(method: string, params?: Record<string, unknown>, options?: RequestOptions): Promise<T>;
@@ -112,6 +114,20 @@ export function createRpc(transport: Transport): Rpc {
     costs.delete(id);
     waiting.delete(id);
   };
+  const expire = (id: number, lane: Lane, method: string, ms: number) => {
+    const timeout = new PluginError("timeout", `${method} had no answer from Ardia within ${ms} ms, so it was given up.`);
+    const at = lane.queued.findIndex((q) => q.id === id);
+    if (at >= 0) {
+      const [dropped] = lane.queued.splice(at, 1);
+      lane.queuedBytes -= dropped!.size;
+      return dropped!.waiter.reject(timeout);
+    }
+    const waiter = waiting.get(id);
+    if (!waiter) return;
+    settle(id);
+    waiter.reject(timeout);
+    pump();
+  };
   const fits = (lane: Lane, cost: number) => lane.inFlight.size === 0 || (lane.inFlight.size < lane.slots && lane.bytes + cost <= lane.budget);
   const pumpLane = (lane: Lane) => {
     while (lane.queued.length && !closedBy && fits(lane, lane.queued[0]!.cost)) {
@@ -149,8 +165,16 @@ export function createRpc(transport: Transport): Rpc {
       } catch (error) {
         return Promise.reject(new LocalEncodingError("unencodable", `The ${method} request couldn't be encoded: ${errorMessage(error)}`));
       }
-      return new Promise<T>((resolve, reject) => {
+      return new Promise<T>((resolved, rejected) => {
         const lane = options.protocol ? protocol : bulk;
+        const timers = globalThis as Timers;
+        let timer: unknown = null;
+        const stop = () => {
+          if (timer !== null) timers.clearTimeout?.(timer);
+          timer = null;
+        };
+        const resolve = (value: T) => (stop(), resolved(value));
+        const reject = (error: unknown) => (stop(), rejected(error));
         const size = utf8Length(line);
         const cost = size + replyCost(options);
         if (lane.queued.length >= MAX_QUEUED[lane.name] || (lane.queued.length > 0 && lane.queuedBytes + size > MAX_QUEUED_BYTES[lane.name])) {
@@ -159,6 +183,8 @@ export function createRpc(transport: Transport): Rpc {
         }
         lane.queuedBytes += size;
         lane.queued.push({ id, line, size, cost, waiter: { resolve: resolve as (value: unknown) => void, reject }, ...(options.dropIf ? { dropIf: options.dropIf } : {}) });
+        const ms = options.deadlineMs;
+        if (ms !== undefined && timers.setTimeout) timer = timers.setTimeout(() => expire(id, lane, method, ms), Math.max(0, ms));
         pump();
       });
     },

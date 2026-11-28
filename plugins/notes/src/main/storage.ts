@@ -770,6 +770,11 @@ export class WorkspaceStore {
       reader = { offset: 0, head: null, legacy: null };
       entry.logs.set(device, reader);
     }
+    if (this.damagedLogs.has(path)) {
+      reader.offset = 0;
+      reader.head = null;
+      reader.legacy = null;
+    }
     if (reader.offset > 0 && reader.head) {
       const head = await this.readOrWait(path, { offset: 0, length: HEAD });
       if (!head) return;
@@ -821,6 +826,7 @@ export class WorkspaceStore {
         const { format, skip } = logFormat(res.data);
         if (format === "wait") {
           if (device === this.deviceId && res.size > 0) entry.needsCompaction = true;
+          else if (res.size > 0) this.unread.add(path);
           return;
         }
         reader.head = res.data.slice(0, Math.min(HEAD, res.data.length));

@@ -142,3 +142,54 @@ test("7: an extra group with no known owner is moved too, to the same page which
   assert.equal(fromB.length, 1);
   assert.equal(fromA[0].key, fromB[0].key, "both Macs name the same group, so they make the same page");
 });
+
+function storeAt(dir, deviceId, extra = {}) {
+  const files = M.nodeFiles({ data: dir });
+  const store = new M.WorkspaceStore({ fs: M.ardiaFileStore(files, "data", "ws1"), deviceId, debounceMs: 2, rescanMs: 0, ...extra });
+  return { files, store };
+}
+const DOC = "p-aaaaaaaaaaaa";
+
+test("logs: a torn record header is waited on, and a repaired damaged log is read again in full", async () => {
+  const { readFileSync, appendFileSync, writeFileSync } = await import("node:fs");
+  const dir = mkdtempSync(join(tmpdir(), "notes-review11-log-"));
+  const bob = storeAt(dir, "bobdevice01", { compactAt: 1e9 });
+  await bob.store.open();
+  const bobDoc = await bob.store.get(DOC);
+  bobDoc.getXmlFragment("blocks").insert(0, [new Y.XmlText("one")]);
+  await bob.store.whenIdle();
+  const log = join(dir, "ws1", "docs", DOC, "bobdevice01.log");
+  const clean = readFileSync(log);
+  appendFileSync(log, Buffer.from([0xa5, 0x4e, 0x4c, 0x52, 0, 0]));
+  const alice = storeAt(dir, "alicedevice1");
+  await alice.store.open();
+  await alice.store.get(DOC);
+  assert.equal(await alice.store.rescan(), true);
+  assert.notDeepEqual([...alice.store.waitingFor([DOC]), ...alice.store.damagedFor([DOC])], [], "a 6-byte torn header isn't a whole read");
+  writeFileSync(log, clean);
+  const big = new Uint8Array(1_500_000);
+  for (let i = 0; i < big.length; i++) big[i] = (i * 7919) & 255;
+  bobDoc.getMap("bulk").set("a", big);
+  bobDoc.getXmlFragment("blocks").insert(1, [new Y.XmlText(" two")]);
+  await bob.store.whenIdle();
+  const good = readFileSync(log);
+  const broken = Buffer.from(good);
+  broken[clean.length + 40] ^= 0xff;
+  writeFileSync(log, broken);
+  const carol = storeAt(dir, "caroldevice1");
+  await carol.store.open();
+  const carolDoc = await carol.store.get(DOC);
+  assert.equal(await carol.store.rescan(), true);
+  assert.notDeepEqual(carol.store.damagedFor([DOC]), [], "a damaged middle record is reported");
+  writeFileSync(log, good);
+  assert.equal(await carol.store.rescan(), true);
+  assert.deepEqual([...carol.store.waitingFor([DOC]), ...carol.store.damagedFor([DOC])], [], "once repaired, a rescan reads it whole and clears it");
+  assert.match(carolDoc.getXmlFragment("blocks").toString(), /two/);
+  writeFileSync(join(dir, "ws1", "docs", DOC, "davedevice01.log"), Buffer.from(M.LOG_HEADER).subarray(0, 6));
+  assert.equal(await carol.store.rescan(), true);
+  assert.notDeepEqual([...carol.store.waitingFor([DOC]), ...carol.store.damagedFor([DOC])], [], "a log whose own 6-byte header is cut short is waited on");
+  for (const s of [alice, bob, carol]) {
+    await s.store.close();
+    s.files.detach();
+  }
+});

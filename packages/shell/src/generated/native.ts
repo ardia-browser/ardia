@@ -437,10 +437,11 @@ export type PluginsNative = {
   devEvalPage(target: string, body: string): Promise<string>;
   focusPage(tabId: string): Promise<boolean>;
   filesCall(spec: PluginFilesSpec): Promise<PluginFilesResult>;
-  filesWatch(id: string, plugin: string, root: string | null, rootIdentity: PluginFolderIdentity | null): boolean;
+  filesWatch(id: string, plugin: string, root: string | null, access: string | null, rootIdentity: PluginFolderIdentity | null): boolean;
   filesUnwatch(id: string): void;
   filesRevoke(plugin: string, root: string | null): Promise<boolean>;
   filesTicket(): number;
+  setPlatformPreview(on: boolean): void;
   pluginFolderCreate(parent: string, parentIdentity: PluginFolderIdentity | null, name: string, grandparentIdentity: PluginFolderIdentity | null): Promise<PluginFolderCreateResult>;
   pluginFolderInfo(path: string): Promise<PluginFolderInfo>;
   addListener(name: "onLine", listener: (event: PluginsNativeEvents["onLine"]) => void): { remove(): void };

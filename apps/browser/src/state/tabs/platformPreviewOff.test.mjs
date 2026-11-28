@@ -64,3 +64,10 @@ test("preview off by default: a saved app history from a preview run is carried 
   S().hydrate(session);
   assert.equal(canGoBack("t1", live("t1")), false, "the saved app history isn't walked");
 });
+
+test("preview off by default: starting plugins tells native nothing", async () => {
+  const { pluginHost } = await import("../../test-native/shell.ts");
+  const { startPlugins } = await import("../plugins/start.ts");
+  startPlugins();
+  assert.deepEqual(pluginHost.platformPreview, []);
+});

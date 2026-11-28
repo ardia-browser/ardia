@@ -63,8 +63,8 @@ public class PluginsModule: Module, PluginsNative {
 
   static func filesCall(_ spec: [String: Any], _ promise: Promise) { PluginFileCalls.call(spec) { promise.resolve($0) } }
 
-  static func filesWatch(_ id: String, _ plugin: String, _ root: String?, _ rootIdentity: [String: Any]?) -> Bool {
-    PluginFileCalls.watch(id, plugin: plugin, root: root, identity: PluginFileIdentity(spec: rootIdentity)) { id, paths, gone in
+  static func filesWatch(_ id: String, _ plugin: String, _ root: String?, _ access: String?, _ rootIdentity: [String: Any]?) -> Bool {
+    PluginFileCalls.watch(id, plugin: plugin, root: root, access: access, identity: PluginFileIdentity(spec: rootIdentity)) { id, paths, gone in
       PluginHost.shared.emit("onFilesChange", gone ? ["id": id, "paths": paths, "gone": true] : ["id": id, "paths": paths])
     }
   }
@@ -74,6 +74,8 @@ public class PluginsModule: Module, PluginsNative {
   static func filesRevoke(_ plugin: String, _ root: String?, _ promise: Promise) { PluginFileCalls.revoke(plugin, root: root) { promise.resolve($0) } }
 
   static func filesTicket() -> Int { PluginFileCalls.access.ticket() }
+
+  static func setPlatformPreview(_ on: Bool) { PluginFiles.platformPreview = on }
 
   static func pluginFolderCreate(_ parent: String, _ parentIdentity: [String: Any]?, _ name: String, _ grandparentIdentity: [String: Any]?, _ promise: Promise) {
     DispatchQueue.global(qos: .userInitiated).async {
@@ -160,6 +162,8 @@ public class PluginsModule: Module, PluginsNative {
     Self.filesRevokeFunction
 
     Self.filesTicketFunction
+
+    Self.setPlatformPreviewFunction
 
     Self.pluginFolderCreateFunction
 

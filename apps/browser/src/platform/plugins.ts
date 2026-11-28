@@ -98,13 +98,14 @@ export const readPluginFile = (name: string, folderId: string, approved: string,
 export const onPluginLine = (listener: (e: PluginLine) => void) => Plugins().addListener("onLine", listener);
 export const onPluginExit = (listener: (e: PluginExit) => void) => Plugins().addListener("onExit", listener);
 export const filesCall = (spec: PluginFilesSpec) => Plugins().filesCall(spec);
-export const filesWatch = (id: string, plugin: string, root: string | null, rootIdentity: PluginFolderIdentity | null = null) => Plugins().filesWatch(id, plugin, root, rootIdentity);
+export const filesWatch = (id: string, plugin: string, root: string | null, access: string | null = null, rootIdentity: PluginFolderIdentity | null = null) => Plugins().filesWatch(id, plugin, root, access, rootIdentity);
 export const filesRevoke = (plugin: string, root: string | null): Promise<boolean> =>
   Promise.resolve(Plugins().filesRevoke(plugin, root)).then(
     (drained) => drained !== false,
     () => false,
   );
 export const filesTicket = () => Plugins().filesTicket();
+export const setPlatformPreview = (on: boolean) => Plugins().setPlatformPreview(on);
 export const pluginFolderCreate = (parent: string, parentIdentity: PluginFolderIdentity | null, name: string, grandparentIdentity: PluginFolderIdentity | null = null) =>
   Plugins().pluginFolderCreate(parent, parentIdentity, name, grandparentIdentity);
 export const filesUnwatch = (id: string) => Plugins().filesUnwatch(id);

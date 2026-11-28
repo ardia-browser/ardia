@@ -75,6 +75,7 @@ export type PluginFilesSpec = {
   fileIdentity?: PluginFolderIdentity;
   stageIdentity?: PluginFolderIdentity;
   ticket: number;
+  access?: string;
 };
 export type PluginFolderIdentity = { device: number; inode: number };
 export type PluginFolderCreateResult =

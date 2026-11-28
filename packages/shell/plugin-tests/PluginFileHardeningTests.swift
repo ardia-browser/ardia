@@ -406,7 +406,9 @@ final class PluginFileHardeningTests: XCTestCase {
       guard label == "rename" else { return }
       for name in (try? FileManager.default.contentsOfDirectory(atPath: grant)) ?? [] where name.contains(".ardia-") {
         var info = stat()
-        if lstat("\(grant)/\(name)", &info) == 0 { seen.append(info.st_mode & 0o7777) }
+        guard lstat("\(grant)/\(name)", &info) == 0 else { continue }
+        XCTAssertEqual(info.st_mode & 0o7777, 0o700, "codex round 6: Ardia saves through a folder only it can use")
+        if lstat("\(grant)/\(name)/\(PrivateStage.entry)", &info) == 0 { seen.append(info.st_mode & 0o7777) }
       }
     }
     XCTAssertEqual(write("private.md", "v2", on: granted)["ok"] as? Bool, true)
@@ -538,4 +540,74 @@ final class PluginFileHardeningTests: XCTestCase {
     XCTAssertFalse(access.allows(-1, plugin: "other", root: nil))
   }
 
+
+  func shared(_ dir: String) throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: dir).filter { $0.contains(".ardia-") || $0.contains("kept by Ardia") } }
+
+  func testCodexRound6CleanupNeverDeletesAFileThatTookTheTemporaryName() throws {
+    XCTAssertEqual(write("doc.md", "old")["ok"] as? Bool, true)
+    var theirs: String?
+    PluginFileStore.mutationPoint = { label in
+      if label == "rename" { chmod("\(self.root)/doc.md", 0o640) }
+      guard label == "unlink", theirs == nil else { return }
+      for name in (try? FileManager.default.contentsOfDirectory(atPath: self.root)) ?? [] where name.hasPrefix(".doc.md.ardia-") {
+        var info = stat()
+        guard lstat("\(self.root)/\(name)", &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { continue }
+        unlink("\(self.root)/\(name)")
+        try? "theirs".write(toFile: "\(self.root)/\(name)", atomically: false, encoding: .utf8)
+        theirs = name
+      }
+    }
+    XCTAssertEqual(code(write("doc.md", "new")), "refused")
+    PluginFileStore.mutationPoint = nil
+    if let theirs { XCTAssertEqual(try? String(contentsOfFile: "\(root)/\(theirs)", encoding: .utf8), "theirs", "a file that took the temporary name is never deleted") }
+    XCTAssertEqual(try String(contentsOfFile: "\(root)/doc.md", encoding: .utf8), "old")
+    XCTAssertEqual(try shared(root).filter { $0 != theirs }, [], "Ardia leaves nothing of its own in the folder")
+  }
+
+  func testCodexRound6AFileWrittenDuringTheSwapBackIsNeitherHiddenNorReportedAsLeftAlone() throws {
+    XCTAssertEqual(write("doc.md", "original")["ok"] as? Bool, true)
+    PluginFileStore.mutationPoint = { label in
+      if label == "publish" {
+        try? FileManager.default.removeItem(atPath: "\(self.root)/doc.md")
+        try? "competitor".write(toFile: "\(self.root)/doc.md", atomically: false, encoding: .utf8)
+      }
+      if label == "swapped" {
+        try? FileManager.default.removeItem(atPath: "\(self.root)/doc.md")
+        try? "newest".write(toFile: "\(self.root)/doc.md", atomically: false, encoding: .utf8)
+      }
+    }
+    let reply = write("doc.md", "mine")
+    PluginFileStore.mutationPoint = nil
+    XCTAssertEqual(code(reply), "refused")
+    let names = try FileManager.default.contentsOfDirectory(atPath: root)
+    let texts = Dictionary(uniqueKeysWithValues: names.compactMap { name in (try? String(contentsOfFile: "\(root)/\(name)", encoding: .utf8)).map { (name, $0) } })
+    XCTAssertTrue(texts.values.contains("newest"), "the newest file is still there: \(texts)")
+    XCTAssertTrue(texts.values.contains("competitor"), "and so is the one swapped out: \(texts)")
+    XCTAssertFalse(texts.values.contains("mine"), "Ardia's copy is gone")
+    let message = reply["message"] as? String ?? ""
+    for (name, text) in texts where name != "doc.md" && ["newest", "competitor"].contains(text) {
+      XCTAssertFalse(name.hasPrefix("."), "a file Ardia moved aside is never hidden: \(name)")
+      XCTAssertTrue(message.contains(name), "the answer says where it is: \(message)")
+    }
+    XCTAssertFalse(message.contains("left alone") && texts["doc.md"] != "newest", "it doesn't claim to have left alone what it moved: \(message)")
+  }
+
+  func testCodexRound6AReplacementKeepsSetuidAndSetgid() throws {
+    XCTAssertEqual(write("tool", "v1")["ok"] as? Bool, true)
+    XCTAssertEqual(chmod("\(root)/tool", 0o6755), 0)
+    var info = stat()
+    XCTAssertEqual(stat("\(root)/tool", &info), 0)
+    guard info.st_mode & 0o7777 == 0o6755 else { throw XCTSkip("this volume doesn't keep setuid and setgid") }
+    let reply = write("tool", "v2")
+    XCTAssertEqual(stat("\(root)/tool", &info), 0)
+    if reply["ok"] as? Bool == true {
+      XCTAssertEqual(info.st_mode & 0o7777, 0o6755, "the replacement has the original's mode")
+      XCTAssertEqual(try String(contentsOfFile: "\(root)/tool", encoding: .utf8), "v2")
+    } else {
+      XCTAssertEqual(code(reply), "refused", "a mode that can't be kept is refused, never dropped")
+      XCTAssertEqual(try String(contentsOfFile: "\(root)/tool", encoding: .utf8), "v1")
+      XCTAssertEqual(info.st_mode & 0o7777, 0o6755)
+    }
+    XCTAssertEqual(try shared(root), [])
+  }
 }

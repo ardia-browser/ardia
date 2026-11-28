@@ -12,6 +12,7 @@ import { watchOfficialUpdates } from "./official";
 import { watchPageBarCommits } from "./pageBarCommits";
 import { watchTestApprovals } from "./testApproval";
 import { pluginPlatformPreview } from "./preview";
+import { setPlatformPreview } from "../../platform/plugins";
 
 let started = false;
 
@@ -20,6 +21,7 @@ export const registerPluginSocketMethods = () => handlePluginSocketMethods(plugi
 export function startPlugins() {
   if (started || !PLATFORM_FEATURES.plugins) return;
   started = true;
+  if (pluginPlatformPreview()) setPlatformPreview(true);
   loadPluginRecords();
   startChannels();
   watchActivation();

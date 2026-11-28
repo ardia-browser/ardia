@@ -138,14 +138,27 @@ enum PluginFiles {
     return .text(text)
   }
 
-  static let previewApproval = "plugin-platform-preview-on"
+  static let previewApproval = "ardia-plugin-preview-approval"
+  private static let previewLock = NSLock()
+  private static var previewOn = false
+
+  static var platformPreview: Bool {
+    get { previewLock.withLock { previewOn } }
+    set { previewLock.withLock { previewOn = newValue } }
+  }
 
   static func approvalHash(text: String, folderId: String) -> String {
     SHA256.hash(data: Data("\(text)\u{0}\(folderId)".utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
-  static func approves(text: String, folderId: String, approved: String) -> Bool {
-    approvalHash(text: text, folderId: folderId) == approved || approvalHash(text: "\(text)\u{0}\(previewApproval)", folderId: folderId) == approved
+  static func previewApprovalHash(text: String, folderId: String) -> String {
+    SHA256.hash(data: Data("\(previewApproval)\u{0}\(text)\u{0}\(folderId)".utf8)).map { String(format: "%02x", $0) }.joined()
+  }
+
+  static func approves(text: String, folderId: String, approved: String, preview: Bool = PluginFiles.platformPreview) -> Bool {
+    guard preview else { return approvalHash(text: text, folderId: folderId) == approved }
+    guard !text.contains("\u{0}"), !folderId.contains("\u{0}") else { return false }
+    return approvalHash(text: text, folderId: folderId) == approved || previewApprovalHash(text: text, folderId: folderId) == approved
   }
 
   static func approvedFolder(_ path: String, folderId: String, approved: String, identity: String? = nil) -> Result<OpenedFolder, FolderRefusal> {

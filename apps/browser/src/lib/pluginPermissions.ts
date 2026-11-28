@@ -34,6 +34,8 @@ export type PluginPermissions = {
 export const NO_PERMISSIONS: PluginPermissions = { tabs: false, fullUrls: false, activePage: false, workspace: false, commands: false, storage: false, files: false, folders: false, secrets: false, appleNotes: false, app: false, network: false, sites: [], siteHeaders: [], control: false, state: false };
 
 const BOOLEAN_KEYS = ["fullUrls", "activePage", "workspace", "commands", "storage", "files", "folders", "secrets", "appleNotes", "app", "control"] as const;
+const MAIN_PERMISSION_KEYS = ["tabs", "fullUrls", "activePage", "workspace", "commands", "storage", "secrets", "network", "control", "state"] as const;
+const MAIN_BOOLEAN_KEYS = ["fullUrls", "activePage", "workspace", "commands", "storage", "secrets", "control"] as const;
 
 export function legacyPermissions(given: unknown): unknown {
   if (!Array.isArray(given)) return given;
@@ -129,17 +131,19 @@ function siteHeadersPermissionOf(c: Check, value: unknown, sites: string[]): str
 
 export function permissionsOf(c: Check, value: unknown): PluginPermissions {
   if (value === undefined) return { ...NO_PERMISSIONS };
+  const preview = c.preview !== false;
+  const keys: readonly string[] = preview ? PERMISSION_KEYS : MAIN_PERMISSION_KEYS;
   if (!isFields(value)) {
-    c.problems.push(`permissions must be an object of ${PERMISSION_KEYS.join(", ")}`);
+    c.problems.push(`permissions must be an object of ${keys.join(", ")}`);
     return { ...NO_PERMISSIONS };
   }
-  only(c, "permissions", value, PERMISSION_KEYS);
+  only(c, "permissions", value, keys);
   const out: PluginPermissions = { ...NO_PERMISSIONS };
   if (value.tabs !== undefined && value.tabs !== false) {
     if ((TAB_ACCESS as readonly unknown[]).includes(value.tabs)) out.tabs = value.tabs as TabAccess;
     else c.problems.push("permissions.tabs must be read, write or false");
   }
-  for (const key of BOOLEAN_KEYS) {
+  for (const key of preview ? BOOLEAN_KEYS : MAIN_BOOLEAN_KEYS) {
     const given = value[key];
     if (given === undefined) continue;
     if (typeof given === "boolean") out[key] = given;
@@ -147,8 +151,10 @@ export function permissionsOf(c: Check, value: unknown): PluginPermissions {
   }
   out.network = networkOf(c, value.network);
   out.state = stateAccessOf(c, value.state, out.tabs);
-  out.sites = sitesOf(c, value.sites);
-  out.siteHeaders = siteHeadersPermissionOf(c, value.siteHeaders, out.sites);
+  if (preview) {
+    out.sites = sitesOf(c, value.sites);
+    out.siteHeaders = siteHeadersPermissionOf(c, value.siteHeaders, out.sites);
+  }
   if (out.fullUrls && !out.tabs) c.problems.push("permissions: fullUrls needs tabs");
   if (out.workspace && (out.tabs !== "write" || !out.fullUrls)) c.problems.push("permissions: workspace needs tabs: write and fullUrls, since it sees and moves every tab");
   return out;

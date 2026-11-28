@@ -1,4 +1,4 @@
-import { experimentOn } from "../../platform/killSwitches";
+import { switchOverride } from "../../platform/launchConfig";
 import { readDocument, writeDocument } from "../../platform/documents";
 
 export const PREVIEW_DOC = "plugin-platform-preview.json";
@@ -18,7 +18,7 @@ function storedOn(): boolean {
 }
 
 export function pluginPlatformPreview(): boolean {
-  if (decided === null) decided = experimentOn("pluginPlatformPreview") || storedOn();
+  if (decided === null) decided = switchOverride("pluginPlatformPreview") ?? storedOn();
   return decided;
 }
 

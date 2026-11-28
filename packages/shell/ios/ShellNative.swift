@@ -1474,10 +1474,11 @@ protocol PluginsNative {
   static func devEvalPage(_ target: String, _ body: String, _ promise: Promise)
   static func focusPage(_ tabId: String, _ promise: Promise)
   static func filesCall(_ spec: [String: Any], _ promise: Promise)
-  static func filesWatch(_ id: String, _ plugin: String, _ root: String?, _ rootIdentity: [String: Any]?) -> Bool
+  static func filesWatch(_ id: String, _ plugin: String, _ root: String?, _ access: String?, _ rootIdentity: [String: Any]?) -> Bool
   static func filesUnwatch(_ id: String)
   static func filesRevoke(_ plugin: String, _ root: String?, _ promise: Promise)
   static func filesTicket() -> Int
+  static func setPlatformPreview(_ on: Bool)
   static func pluginFolderCreate(_ parent: String, _ parentIdentity: [String: Any]?, _ name: String, _ grandparentIdentity: [String: Any]?, _ promise: Promise)
   static func pluginFolderInfo(_ path: String, _ promise: Promise)
 }
@@ -1618,7 +1619,7 @@ extension PluginsNative {
   }
 
   static var filesWatchFunction: AnyDefinition {
-    Function("filesWatch") { (id: String, plugin: String, root: String?, rootIdentity: [String: Any]?) -> Bool in Self.filesWatch(id, plugin, root, rootIdentity) }
+    Function("filesWatch") { (id: String, plugin: String, root: String?, access: String?, rootIdentity: [String: Any]?) -> Bool in Self.filesWatch(id, plugin, root, access, rootIdentity) }
   }
 
   static var filesUnwatchFunction: AnyDefinition {
@@ -1631,6 +1632,10 @@ extension PluginsNative {
 
   static var filesTicketFunction: AnyDefinition {
     Function("filesTicket") { () -> Int in Self.filesTicket() }
+  }
+
+  static var setPlatformPreviewFunction: AnyDefinition {
+    Function("setPlatformPreview") { (on: Bool) in Self.setPlatformPreview(on) }
   }
 
   static var pluginFolderCreateFunction: AnyDefinition {

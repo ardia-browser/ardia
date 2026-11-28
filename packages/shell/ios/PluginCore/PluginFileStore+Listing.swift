@@ -114,18 +114,25 @@ extension PluginFileStore {
           }
           return .success(["removed": true])
         }
-        let doomed = Self.temporaryName(for: name)
-        guard renameatx_np(directory.fd, target, directory.fd, doomed, UInt32(RENAME_EXCL)) == 0 else {
-          if errno == ENOENT { return .success(["removed": false]) }
-          return .failure(PluginFileFailure(.unavailable, "it couldn't be removed (\(Self.errnoText(errno)))"))
+        let stage: PrivateStage
+        switch makePrivateStage(in: directory) {
+        case .failure(let failure): return .failure(failure)
+        case .success(let made): stage = made
+        }
+        guard renameatx_np(directory.fd, target, stage.fd, PrivateStage.entry, UInt32(RENAME_EXCL)) == 0 else {
+          let code = errno
+          discard(stage, in: directory)
+          if code == ENOENT { return .success(["removed": false]) }
+          return .failure(PluginFileFailure(.unavailable, "it couldn't be removed (\(Self.errnoText(code)))"))
         }
         mutating("removing")
         let keep = { (failure: PluginFileFailure) -> Result<[String: Any], PluginFileFailure> in
-          .failure(self.restore(directory, doomed, as: target, failure))
+          .failure(self.putBack(stage, as: target, in: directory, failure))
         }
         guard intact(directory, in: opened) else { return keep(Self.movedOut) }
-        guard entryIdentity(directory, doomed) == expected else { return keep(PluginFileFailure(.refused, "it changed while Ardia removed it, so it was left alone")) }
-        guard unlinkat(directory.fd, doomed, 0) == 0 else { return keep(PluginFileFailure(.unavailable, "the file couldn't be removed (\(Self.errnoText(errno)))")) }
+        guard stagedIdentity(stage) == expected else { return keep(PluginFileFailure(.refused, "it changed while Ardia removed it, so it was left alone")) }
+        guard removeInside(stage) else { return keep(PluginFileFailure(.unavailable, "the file couldn't be removed (\(Self.errnoText(errno)))")) }
+        discard(stage, in: directory)
         if isData, target == name { quota?.adjust(root, by: -Int64(info.st_size)) }
         return .success(["removed": true])
       }
@@ -143,18 +150,6 @@ extension PluginFileStore {
       stem.append(character)
     }
     return stem + suffix
-  }
-
-  func restore(_ directory: Directory, _ doomed: String, as target: String, _ failure: PluginFileFailure) -> PluginFileFailure {
-    if renameatx_np(directory.fd, doomed, directory.fd, target, UInt32(RENAME_EXCL)) == 0 { return failure }
-    for _ in 0..<16 {
-      let visible = Self.recoveryName(for: target)
-      if renameatx_np(directory.fd, doomed, directory.fd, visible, UInt32(RENAME_EXCL)) == 0 {
-        return PluginFileFailure(failure.code, "\(failure.message); something else now has its name, so the file was kept as “\(visible)” beside it")
-      }
-      guard errno == EEXIST else { break }
-    }
-    return PluginFileFailure(failure.code, "\(failure.message); the file couldn't be put back and is kept as “\(doomed)”")
   }
 
   func inspect(_ path: String) -> Result<[String: Any], PluginFileFailure> {

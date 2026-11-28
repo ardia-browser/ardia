@@ -60,13 +60,17 @@ extension PluginFileStore {
       let placed: Result<Void, PluginFileFailure> = gated {
         mutating("write")
         guard intact(directory, in: opened) else { return .failure(Self.movedOut) }
-        let temporary = Self.temporaryName(for: name)
-        let fd = openat(directory.fd, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { return .failure(PluginFileFailure(.unavailable, "the file couldn't be written (\(Self.errnoText(errno)))")) }
-        let made = PluginFileIdentity(fd: fd)
-        let fail = { (failure: PluginFileFailure) -> Result<Void, PluginFileFailure> in
-          .failure(self.unlinkOwn(directory, temporary, made) ? failure : failure.leaving(temporary))
+        let stage: PrivateStage
+        switch makePrivateStage(in: directory) {
+        case .failure(let failure): return .failure(failure)
+        case .success(let made): stage = made
         }
+        let fail = { (failure: PluginFileFailure) -> Result<Void, PluginFileFailure> in
+          .failure(self.discard(stage, in: directory) ? failure : failure.leaving(stage.name))
+        }
+        let fd = openat(stage.fd, PrivateStage.entry, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return fail(PluginFileFailure(.unavailable, "the file couldn't be written (\(Self.errnoText(errno)))")) }
+        let made = PluginFileIdentity(fd: fd)
         var copied: PluginFileMetadata?
         if replacing != nil {
           switch PluginFileMetadata.read(directory.fd, name) {
@@ -80,7 +84,14 @@ extension PluginFileStore {
             Darwin.close(fd)
             return fail(PluginFileFailure(.refused, "the file changed while Ardia saved over it, so it was left alone"))
           }
-          if let problem = copied!.apply(to: fd) {
+        }
+        let complete = Self.writeAll(fd, data) && fsync(fd) == 0
+        guard complete, made != nil else {
+          Darwin.close(fd)
+          return fail(PluginFileFailure(.unavailable, "the file couldn't be written"))
+        }
+        if let copied {
+          if let problem = copied.apply(to: fd) {
             Darwin.close(fd)
             return fail(problem)
           }
@@ -88,9 +99,7 @@ extension PluginFileStore {
           Darwin.close(fd)
           return fail(PluginFileFailure(.unavailable, "the new file's permissions couldn't be set"))
         }
-        let complete = Self.writeAll(fd, data) && fsync(fd) == 0
         Darwin.close(fd)
-        guard complete, made != nil else { return fail(PluginFileFailure(.unavailable, "the file couldn't be written")) }
         mutating("rename")
         if let copied {
           guard case .success(let now) = PluginFileMetadata.read(directory.fd, name), now == copied else {
@@ -100,35 +109,34 @@ extension PluginFileStore {
           return fail(PluginFileFailure(.refused, "a file appeared at that name while Ardia saved, so it was left alone"))
         }
         guard intact(directory, in: opened) else { return fail(Self.movedOut) }
-        guard entryIdentity(directory, temporary) == made else { return fail(PluginFileFailure(.refused, "Ardia's temporary file was replaced before it was saved")) }
+        guard stagedIdentity(stage) == made else { return fail(PluginFileFailure(.refused, "Ardia's copy was replaced before it was saved")) }
         mutating("publish")
         guard let copied else {
-          guard renameatx_np(directory.fd, temporary, directory.fd, name, UInt32(RENAME_EXCL)) == 0 else {
+          guard renameatx_np(stage.fd, PrivateStage.entry, directory.fd, name, UInt32(RENAME_EXCL)) == 0 else {
             let code = errno
             if code == EEXIST { return fail(exclusive ? PluginFileFailure(.exists, "the file already exists") : PluginFileFailure(.refused, "a file appeared at that name while Ardia saved, so it was left alone")) }
             if code == EISDIR || code == ENOTDIR || code == ENOTEMPTY { return fail(PluginFileFailure(.refused, "that's a folder, not a file")) }
             return fail(PluginFileFailure(.unavailable, "the file couldn't be saved (\(Self.errnoText(code)))"))
           }
           mutating("placed")
+          discard(stage, in: directory)
           return intact(directory, in: opened) ? .success(()) : .failure(Self.movedOut)
         }
-        guard renameatx_np(directory.fd, temporary, directory.fd, name, UInt32(RENAME_SWAP)) == 0 else {
+        guard renameatx_np(stage.fd, PrivateStage.entry, directory.fd, name, UInt32(RENAME_SWAP)) == 0 else {
           let code = errno
           if code == ENOENT { return fail(PluginFileFailure(.refused, "the file went away while Ardia saved over it, so nothing was saved")) }
           if code == EISDIR || code == ENOTDIR || code == ENOTEMPTY { return fail(PluginFileFailure(.refused, "that's a folder, not a file")) }
           return fail(PluginFileFailure(.unavailable, "the file couldn't be saved (\(Self.errnoText(code)))"))
         }
-        guard case .success(let swappedOut) = PluginFileMetadata.read(directory.fd, temporary), swappedOut == copied else {
-          guard renameatx_np(directory.fd, temporary, directory.fd, name, UInt32(RENAME_SWAP)) == 0 else {
-            return .failure(PluginFileFailure(.refused, "another file took that name while Ardia saved; it is kept as “\(temporary)” and Ardia's copy is at the name"))
+        mutating("swapped")
+        if case .success(let swappedOut) = PluginFileMetadata.read(stage.fd, PrivateStage.entry), swappedOut == copied {
+          guard discard(stage, in: directory) else {
+            return .failure(PluginFileFailure(.unavailable, "the file was saved, but its old copy couldn't be removed and is still in “\(stage.name)”"))
           }
-          return fail(PluginFileFailure(.refused, "another file took that name while Ardia saved, so it was left alone"))
+          mutating("placed")
+          return intact(directory, in: opened) ? .success(()) : .failure(Self.movedOut)
         }
-        guard unlinkOwn(directory, temporary, copied.identity) else {
-          return .failure(PluginFileFailure(.unavailable, "the file was saved, but its old copy couldn't be removed and is still there as “\(temporary)”"))
-        }
-        mutating("placed")
-        return intact(directory, in: opened) ? .success(()) : .failure(Self.movedOut)
+        return .failure(undoSwap(stage, name, made, in: directory))
       }
       if case .failure(let failure) = placed { return .failure(failure) }
       let answer = result(directory, name)
@@ -137,21 +145,29 @@ extension PluginFileStore {
     }
   }
 
-  @discardableResult
-  func unlinkOwn(_ directory: Directory, _ name: String, _ made: PluginFileIdentity?) -> Bool {
-    guard let made else { return true }
-    var info = stat()
-    guard fstatat(directory.fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { return errno == ENOENT }
-    guard PluginFileIdentity(info) == made else { return true }
-    if unlinkat(directory.fd, name, 0) == 0 || errno == ENOENT { return true }
-    guard errno == EPERM || errno == EACCES else { return false }
-    let fd = openat(directory.fd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-    guard fd >= 0 else { return false }
-    defer { Darwin.close(fd) }
-    guard PluginFileIdentity(fd: fd) == made, let empty = acl_init(0) else { return false }
-    defer { acl_free(UnsafeMutableRawPointer(empty)) }
-    guard acl_set_fd_np(fd, empty, ACL_TYPE_EXTENDED) == 0, entryIdentity(directory, name) == made else { return false }
-    return unlinkat(directory.fd, name, 0) == 0 || errno == ENOENT
+  func undoSwap(_ stage: PrivateStage, _ name: String, _ made: PluginFileIdentity?, in directory: Directory) -> PluginFileFailure {
+    let taken = "another file took that name while Ardia saved"
+    guard renameatx_np(stage.fd, PrivateStage.entry, directory.fd, name, UInt32(RENAME_SWAP)) == 0 else {
+      guard let visible = bringOut(stage, beside: name, in: directory) else {
+        let kept = stage.name
+        Darwin.close(stage.fd)
+        return PluginFileFailure(.refused, "\(taken); Ardia's copy is at the name and the other file is kept in “\(kept)”")
+      }
+      discard(stage, in: directory)
+      return PluginFileFailure(.refused, "\(taken); Ardia's copy is at the name and the other file is kept as “\(visible)”")
+    }
+    mutating("swappedBack")
+    if let made, stagedIdentity(stage) == made {
+      discard(stage, in: directory)
+      return PluginFileFailure(.refused, "\(taken), so it was left alone")
+    }
+    guard let visible = bringOut(stage, beside: name, in: directory) else {
+      let kept = stage.name
+      Darwin.close(stage.fd)
+      return PluginFileFailure(.refused, "\(taken), and a newer one came while Ardia put it back; the first is at the name and the newer one is kept in “\(kept)”")
+    }
+    discard(stage, in: directory)
+    return PluginFileFailure(.refused, "\(taken), and a newer one came while Ardia put it back; the first is at the name and the newer one is kept as “\(visible)”")
   }
 
   func append(_ path: String, data: Data) -> Result<[String: Any], PluginFileFailure> {

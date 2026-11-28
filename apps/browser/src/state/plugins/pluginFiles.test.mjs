@@ -310,7 +310,7 @@ test("folders list, share and forget; forgetting drops the grant's watches", asy
   assert.deepEqual(shares.at(-1), { url: "file:///icloud/Ardia%20Shared/Team/", title: "Team", windowId });
   assert.equal((await ask("notes", "folders.share", { id: "f9999999999" }, run)).error.code, "refused");
   const watched = (await ask("notes", "files.watch", { root: folder.id }, run)).result.watch;
-  assert.deepEqual({ ...files.watches.get(watched), rootIdentity: undefined }, { plugin: "notes", root: path, rootIdentity: undefined });
+  assert.deepEqual({ ...files.watches.get(watched), rootIdentity: undefined }, { plugin: "notes", root: path, access: `grant:${folder.id}`, rootIdentity: undefined });
   let acknowledge;
   files.revokeHold = new Promise((resolve) => (acknowledge = resolve));
   const id = 900;
@@ -429,7 +429,7 @@ test("forgetting a grant revokes that root's queued work, and a run ending revok
   const run = await activated("notes");
   const folder = (await ask("notes", "folders.create", { name: "Team" }, run)).result.folder;
   await ask("notes", "folders.forget", { id: folder.id }, run);
-  assert.deepEqual(files.revokes.at(-1), { plugin: "notes", root: "/icloud/Ardia Shared/Team" });
+  assert.deepEqual(files.revokes.at(-1), { plugin: "notes", root: `grant:${folder.id}` }, "codex round 6: by the grant, not its path");
   stub.emitPluginExit({ name: "notes", run, status: 0, signal: null, overMemory: false });
   await settle();
   assert.deepEqual(files.revokes.at(-1), { plugin: "notes", root: null });
@@ -540,7 +540,7 @@ test("F5: every file call carries the ticket taken when it arrived, so a revoke 
   const waiting = send("notes", "files.read", { path: "a", root: "f00000000bb" }, run);
   await settle();
   const ticketBefore = files.generation;
-  stub.pluginFiles.revokedAt["notes\u0000/elsewhere/Old"] = ++files.generation;
+  stub.pluginFiles.revokedAt["notes\u0000grant:f00000000bb"] = ++files.generation;
   release();
   await settle();
   const sent = files.calls.at(-1);
@@ -990,16 +990,15 @@ test("codex round 5: a folder swapped in after Choose isn't granted; the one you
   dialog.pickAnswer = null;
 });
 
-test("with the plugin platform preview off, its APIs are refused before anything is asked, and its permissions are held back", async (t) => {
+test("with the plugin platform preview off, its APIs are refused before anything is asked, and a manifest that asks for them is refused as before", async (t) => {
   setPluginPlatformPreviewForTests(false);
   t.after(() => setPluginPlatformPreviewForTests(true));
-  await enable(NOTES, APP);
-  const texts = consentLines(P().listings.notes.manifest).map((l) => l.text);
-  assert.ok(!texts.includes("Keeps its own files on this Mac"), "no files line");
-  assert.ok(!texts.includes("Reads and writes folders you choose, like a shared folder in iCloud Drive"), "no folders line");
-  assert.ok(!texts.some((line) => /Apple Notes/.test(line)), "no Apple Notes line");
-  assert.equal(P().listings.notes.manifest.permissions.files, false);
-  const run = await activated("notes");
+  await enable(NOTHING);
+  host.folders.push({ name: "notes", status: "ok", text: JSON.stringify(NOTES) });
+  await lifecycle.rescanPlugins(consentToken());
+  assert.equal(P().listings.notes.manifest, null, "Notes asks for the preview's permissions, so it doesn't load");
+  assert.deepEqual(P().listings.notes.problems, ["plugin.json: permissions.files isn't a key of permissions", "plugin.json: permissions.folders isn't a key of permissions", "plugin.json: permissions.appleNotes isn't a key of permissions"]);
+  const run = await activated("bare");
   assert.equal(host.starts.at(-1).preview, undefined, "the helper isn't told to run the preview channel");
   for (const [method, params] of [
     ["files.read", { path: "a" }],
@@ -1010,30 +1009,31 @@ test("with the plugin platform preview off, its APIs are refused before anything
     ["folders.create", { name: "Shared" }],
     ["folders.pick", {}],
     ["appleNotes.folders", {}],
+    ["app.controlStatus", {}],
+    ["app.openSettings", {}],
+    ["sites.fetch", {}],
   ]) {
-    const reply = await ask("notes", method, params, run);
+    const reply = await ask("bare", method, params, run);
     assert.equal(reply.error.code, "unavailable", method);
     assert.match(reply.error.message, /plugin platform preview, which is off/, method);
   }
-  const appRun = await activated("appy");
-  for (const method of ["app.controlStatus", "app.openSettings", "app.icon"]) assert.equal((await ask("appy", method, {}, appRun)).error.code, "unavailable", method);
   assert.equal(dialog.confirms.length, 0, "no permission prompt");
   assert.equal(dialog.picks.length + dialog.filePicks, 0, "no folder or file panel");
   assert.equal(files.calls.length, 0, "nothing reached the file host");
   assert.equal(files.watches.size, 0);
 });
 
-test("turning the preview off asks again before a plugin that used it runs, and back on its first approval fits again", async (t) => {
+test("turning the preview off unloads a plugin that needs it, and back on its approval fits again", async (t) => {
   t.after(() => setPluginPlatformPreviewForTests(true));
   setPluginPlatformPreviewForTests(true);
   await enable(NOTES);
   const onHash = P().listings.notes.hash;
   assert.equal(P().records.notes.approved, onHash);
+  assert.deepEqual(host.platformPreview, [true], "native is told once, at start, that this launch runs the preview");
   setPluginPlatformPreviewForTests(false);
   await lifecycle.rescanPlugins(consentToken());
-  const offHash = P().listings.notes.hash;
-  assert.notEqual(offHash, onHash, "the approval covers what the plugin gets, so it changes");
-  assert.notEqual(P().records.notes.approved, offHash, "the old approval doesn't carry over");
+  assert.equal(P().listings.notes.manifest, null);
+  assert.equal(P().records.notes.approved, onHash, "its record is left as it was");
   setPluginPlatformPreviewForTests(true);
   await lifecycle.rescanPlugins(consentToken());
   assert.equal(P().listings.notes.hash, onHash, "back on, the first approval fits again");
@@ -1047,4 +1047,51 @@ test("a plugin that uses nothing from the preview keeps its approval either way"
   await lifecycle.rescanPlugins(consentToken());
   assert.equal(P().listings.bare.hash, onHash);
   assert.equal(P().records.bare.approved, onHash);
+});
+
+test("codex round 6: retrying an old forget never reaches a new grant of the same folder", async () => {
+  await enable(NOTES);
+  S().createWindow({ url: "https://a.example/" });
+  const run = await activated("notes");
+  files.folders["/Users/me/Same"] = { exists: true, realPath: "/Users/me/Same", location: "other", protected: false, device: 1, inode: 701 };
+  files.identities["/Users/me/Same"] = { device: 1, inode: 701 };
+  dialog.pickAnswer = "/Users/me/Same";
+  const first = (await askLong("notes", "folders.pick", {}, run)).result.folder;
+  files.revokeDrains = false;
+  assert.equal((await askLong("notes", "folders.forget", { id: first.id }, run)).error.code, "timeout");
+  const second = (await askLong("notes", "folders.pick", {}, run)).result.folder;
+  assert.notEqual(second.id, first.id, "a new grant");
+  const watch = (await ask("notes", "files.watch", { root: second.id }, run)).result.watch;
+  assert.ok(files.watches.has(watch));
+  files.revokeDrains = true;
+  assert.deepEqual((await askLong("notes", "folders.forget", { id: first.id }, run)).result, { ok: true });
+  assert.ok(files.watches.has(watch), "the new grant's watch stays");
+  assert.equal(files.revokes.some((r) => r.root === "/Users/me/Same"), false, "revocation names the grant, never the path");
+  assert.deepEqual((await ask("notes", "files.write", { root: second.id, path: "a.txt", data: b64("x") }, run)).result?.size, 1, "the new grant still works");
+});
+
+test("codex round 6: without the picker that reports what you chose, folder and file picking are refused, never done blind", async () => {
+  await enable(NOTES);
+  S().createWindow({ url: "https://a.example/" });
+  const run = await activated("notes");
+  const dialogs = globalThis.acTestNativeModules.ArdiaDialogs;
+  const kept = { folder: dialogs.pickFolderIdentified, files: dialogs.pickFilesIdentified };
+  delete dialogs.pickFolderIdentified;
+  delete dialogs.pickFilesIdentified;
+  try {
+    files.folders["/Users/me/Blind"] = { exists: true, realPath: "/Users/me/Blind", location: "other", protected: false, device: 1, inode: 801 };
+    dialog.pickAnswer = "/Users/me/Blind";
+    const picks = dialog.picks.length;
+    const filePicks = dialog.filePicks;
+    const folder = await askLong("notes", "folders.pick", {}, run);
+    assert.equal(folder.error?.code, "unavailable", JSON.stringify(folder));
+    const file = await askLong("notes", "files.pick", {}, run);
+    assert.equal(file.error?.code, "unavailable", JSON.stringify(file));
+    assert.equal(dialog.picks.length, picks, "no folder panel opened");
+    assert.equal(dialog.filePicks, filePicks, "no file panel opened");
+    assert.equal(Object.keys(P().records.notes.folders ?? {}).length, 0, "nothing granted");
+  } finally {
+    dialogs.pickFolderIdentified = kept.folder;
+    dialogs.pickFilesIdentified = kept.files;
+  }
 });

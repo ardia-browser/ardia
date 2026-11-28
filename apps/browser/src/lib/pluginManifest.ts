@@ -126,8 +126,8 @@ function pageOf(k: PluginContributions): PageSpec | null {
   return panel?.file ? { title: panel.title, icon: panel.icon, source: { file: panel.file } } : null;
 }
 
-function checkManifest(raw: Fields, declaredManifest = MANIFEST_VERSION): { manifest: PluginManifest | null; problems: string[] } {
-  const c: Check = { problems: [] };
+function checkManifest(raw: Fields, declaredManifest = MANIFEST_VERSION, preview = true): { manifest: PluginManifest | null; problems: string[] } {
+  const c: Check = { problems: [], preview };
   only(c, "", raw, TOP_KEYS);
   const name = matching(c, "name", raw.name, NAME, NAME_RULE);
   const title = text(c, "title", raw.title ?? raw.name, LIMITS.title);
@@ -165,7 +165,7 @@ function checkManifest(raw: Fields, declaredManifest = MANIFEST_VERSION): { mani
   };
 }
 
-export function readManifest(text: string): ManifestRead {
+export function readManifest(text: string, { preview = true }: { preview?: boolean } = {}): ManifestRead {
   let doc: unknown;
   try {
     doc = JSON.parse(text);
@@ -182,7 +182,7 @@ export function readManifest(text: string): ManifestRead {
   if (!current) return { manifest: null, problems: [`${MANIFEST_FILE} couldn't be read`], newer: false };
   const declared = typeof given === "number" ? given : 0;
   const legacy = declared < MANIFEST_VERSION;
-  const { manifest, problems } = checkManifest(current, declared);
+  const { manifest, problems } = checkManifest(current, declared, preview);
   return { manifest, problems: problems.map((p) => `${MANIFEST_FILE}: ${legacy ? v1Problem(p) : p}`), newer: false };
 }
 
@@ -220,11 +220,4 @@ export function defaultValues(m: PluginManifest): Record<string, RowValue> {
 export function usesPreview(m: PluginManifest): boolean {
   const p = m.permissions;
   return p.files || p.folders || p.appleNotes || p.app || p.sites.length > 0 || p.siteHeaders.length > 0 || m.contributes.panels.some((panel) => panel.routes || panel.surface);
-}
-
-export function withoutPreview(m: PluginManifest): PluginManifest {
-  if (!usesPreview(m)) return m;
-  const permissions = { ...m.permissions, files: false, folders: false, appleNotes: false, app: false, sites: [], siteHeaders: [] };
-  const panels = m.contributes.panels.map(({ routes: _routes, surface: _surface, ...panel }) => panel);
-  return { ...m, permissions, contributes: { ...m.contributes, panels } };
 }

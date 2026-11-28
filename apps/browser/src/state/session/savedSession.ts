@@ -60,15 +60,16 @@ function windowsAgainstAutoHideTabs(settings: HydrateData["settings"], windows: 
   return windows.filter((w) => typeof w.autoHideTabs !== "boolean" && typeof w.sidebarOpen === "boolean" && w.sidebarOpen === hidden).length;
 }
 
-function withAppHistoryFromDisk<T extends { appHistory?: unknown }>(t: T): T {
+function withAppHistoryFromDisk<T extends { appHistory?: unknown; url?: unknown }>(t: T): T {
   if (t.appHistory === undefined || !pluginPlatformPreview()) return t;
-  const appHistory = appHistoryFromDisk(t.appHistory);
+  const read = appHistoryFromDisk(t.appHistory);
+  const appHistory = read && read.entries[read.index]?.url === t.url ? read : undefined;
   const { appHistory: _, ...rest } = t;
   return (appHistory ? { ...rest, appHistory } : rest) as T;
 }
 
-const withCheckedTab = <T extends { tab: { appHistory?: unknown } }>(c: T): T => ({ ...c, tab: withAppHistoryFromDisk(c.tab) });
-const withCheckedTabs = <T extends { tabs: { appHistory?: unknown }[] }>(c: T): T => ({ ...c, tabs: c.tabs.map(withAppHistoryFromDisk) });
+const withCheckedTab = <T extends { tab: { appHistory?: unknown; url?: unknown } }>(c: T): T => ({ ...c, tab: withAppHistoryFromDisk(c.tab) });
+const withCheckedTabs = <T extends { tabs: { appHistory?: unknown; url?: unknown }[] }>(c: T): T => ({ ...c, tabs: c.tabs.map(withAppHistoryFromDisk) });
 
 const notInherited = (id: string) => !(id in Object.prototype);
 const ownId = (value: unknown) => (isString(value) && notInherited(value) ? value : null);

@@ -112,6 +112,7 @@ const MODULE_FALLBACKS: Record<string, Record<string, Fallback>> = {
     filesWatch: now(false),
     filesRevoke: answer(true),
     filesTicket: now(0),
+    setPlatformPreview: now(undefined),
     pluginFolderCreate: answer({ ok: false, code: "unavailable", message: "plugins aren't available on Linux yet" }),
     filesUnwatch: now(undefined),
     pluginFolderInfo: answer({ exists: false, realPath: "", location: "other", protected: true }),

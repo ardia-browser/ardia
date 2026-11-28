@@ -50,18 +50,29 @@ enum PluginFileCalls {
     return .success(PluginFileStore(root: path, isData: false, coordinated: PluginFileStore.isInICloud(path), identity: identity))
   }
 
+  static let grantAccessPrefix = "grant:"
+
+  static func accessKey(root: String?, access: Any?) -> String? {
+    guard let root else { return nil }
+    guard let given = access as? String, given.hasPrefix(grantAccessPrefix), given.utf8.count <= 64,
+      given.dropFirst(grantAccessPrefix.count).allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) })
+    else { return root }
+    return given
+  }
+
   static func call(_ spec: [String: Any], done: @escaping ([String: Any]) -> Void) {
     let plugin = spec["plugin"] as? String ?? ""
     guard PluginFolders.isName(plugin) else { return done(PluginFileFailure(.refused, "that isn't a plugin's name").reply) }
     let root = spec["root"] as? String
+    let key = accessKey(root: root, access: spec["access"])
     let ticket = PluginFileStore.integer(spec["ticket"])
     let operation = (spec["operation"] as? String).flatMap { UUID(uuidString: $0)?.uuidString }
     queue(for: plugin).async {
-      guard access.allows(ticket, plugin: plugin, root: root, operation: operation) else { return done(PluginFileStore.accessEnded.reply) }
+      guard access.allows(ticket, plugin: plugin, root: key, operation: operation) else { return done(PluginFileStore.accessEnded.reply) }
       switch store(plugin, root: root, identity: PluginFileIdentity(spec: spec["rootIdentity"])) {
       case .failure(let failure): done(failure.reply)
       case .success(var store):
-        store.gate = access.gate(ticket: ticket, plugin: plugin, root: root, operation: operation)
+        store.gate = access.gate(ticket: ticket, plugin: plugin, root: key, operation: operation)
         done(store.perform(spec))
       }
     }
@@ -71,7 +82,7 @@ enum PluginFileCalls {
     weak var watcher: PluginFileWatcher?
   }
 
-  static func watch(_ id: String, plugin: String, root: String?, identity: PluginFileIdentity?, emit: @escaping (String, [String], Bool) -> Void) -> Bool {
+  static func watch(_ id: String, plugin: String, root: String?, access given: String? = nil, identity: PluginFileIdentity?, emit: @escaping (String, [String], Bool) -> Void) -> Bool {
     guard !id.isEmpty, id.utf8.count <= 128, case .success(let store) = store(plugin, root: root, identity: identity) else { return false }
     let slot = WatcherSlot()
     let made = PluginFileWatcher.verified(
@@ -86,7 +97,7 @@ enum PluginFileCalls {
     let (admitted, previous) = lock.withLock { () -> (Bool, PluginFileWatcher?) in
       let previous = watchers[id]?.watcher
       guard previous != nil || watchers.count < maxWatches else { return (false, nil) }
-      watchers[id] = (plugin, root, watcher)
+      watchers[id] = (plugin, accessKey(root: root, access: given), watcher)
       return (true, previous)
     }
     previous?.stop()

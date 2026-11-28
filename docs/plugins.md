@@ -421,13 +421,16 @@ plugin that isn't needed yet costs nothing: no host process, no memory. The firs
 `files`, `folders`, `appleNotes`, `app`, `sites` and `siteHeaders`, and a panel's `routes` and `surface`, are a
 preview behind one switch, `pluginPlatformPreview` (`state/plugins/preview.ts`), off by default. Testers turn it on with
 Settings › Plugins › Developer › Plugin platform preview or by launching with `ARDIA_SWITCHES=pluginPlatformPreview=on`;
-it is read once at launch, so the toggle takes effect after a restart. Off, Ardia runs what it ran before them: those
-permissions are held back from the manifest (the consent sheet doesn't list them and the approval is a different one,
-so switching asks again), every `files.*`, `folders.*`, `appleNotes.*`, `app.*` and `sites.*` call answers
+it is read once at launch, so the toggle takes effect after a restart, and a launch switch (on or off) beats the toggle.
+Off, Ardia runs what it ran before them: a manifest that names them is refused with the same problems as before, and
+every `files.*`, `folders.*`, `appleNotes.*`, `app.*` and `sites.*` call answers
 `unavailable` without a prompt, plugin pages are single cards without routes, History, back and forward and the
 omnibox leave plugin and app pages alone, the helper runs the old channel (1 MB lines, one queue, exit 0) and no preview
 counters go into usage stats. Nothing is written for it until someone flips the toggle
-(`plugin-platform-preview.json`). Notes needs the preview, so it isn't in `official-plugins.json`.
+(`plugin-platform-preview.json`). Notes needs the preview, so it isn't in `official-plugins.json`. With it on, a
+manifest that uses the preview is approved under its own hash (`ardia-plugin-preview-approval`, NUL, the text, NUL,
+the folder id), which native accepts only while the preview is on and only for text without a NUL, so the two forms
+never meet. Turning the preview off unloads such a plugin and keeps its record; back on, its approval fits again.
 
 The old list form (`["tabs", "network"]`) still reads, as above. Contributions grant their own reach and are shown on
 the consent sheet too: a toolbar button, a sidebar view, a context-menu item, a theme, a decide hook, site switches in

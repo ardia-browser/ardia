@@ -221,3 +221,22 @@ test("codex round 4: a jump through the history menu inside the web view is a tr
   S().updateTab(id, { url: "https://a.com/0", page: { kind: "loaded", nav: { url: "https://a.com/0", seq: 120 } } }, { canGoBack: false });
   assert.deepEqual(urls(id), ["https://a.com/0", HISTORY], "the entries ahead survive a menu jump of more than one step");
 });
+
+test("codex round 6: a saved app history whose current entry isn't what the tab shows any more is dropped, so Back never jumps to a stale index", () => {
+  const stale = { entries: [{ url: "https://a.com/", title: "A" }, { url: HISTORY, title: "H" }], index: 1 };
+  const raw = {
+    windows: [{ id: "w1", profileId: "default", tabIds: ["moved", "same"], activeTabIds: { default: "moved" } }],
+    tabs: [
+      { id: "moved", windowId: "w1", profileId: "default", url: "https://b.com/", appHistory: stale },
+      { id: "same", windowId: "w1", profileId: "default", url: HISTORY, appHistory: stale },
+    ],
+    closedTabs: [{ id: "c1", tab: { url: "https://c.com/", profileId: "default", appHistory: stale } }],
+  };
+  const session = sessionFromSaved(raw);
+  assert.equal("appHistory" in session.tabs.moved, false, "the tab moved on while the preview was off");
+  assert.deepEqual(session.tabs.same.appHistory, stale, "a tab still on its current entry keeps its history");
+  assert.equal("appHistory" in session.closedTabs[0].tab, false);
+  S().hydrate(session);
+  assert.equal(canGoBack("moved", live("moved")), false);
+  assert.equal(canGoBack("same", live("same")), true);
+});

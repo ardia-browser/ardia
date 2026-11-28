@@ -1,5 +1,7 @@
 import { cleanLinkTitle, cleanUrl } from "@ardia/core";
-import { confirm, pickFolderIdentified } from "../../platform/dialogs";
+import { confirm, IDENTIFIED_PICKER_MISSING, pickFolderIdentified } from "../../platform/dialogs";
+
+const NO_IDENTIFIED_PICKER = "This version of Ardia can't tell which folder you chose, so it won't hand one to a plugin.";
 import { configDirectory } from "../../platform/launchConfig";
 import { filesRevoke, pluginFolderCreate, pluginFolderInfo, pluginsFolder, type PluginFolderCreateResult, type PluginFolderInfo } from "../../platform/plugins";
 import { secureRandomHex } from "../../platform/secureRandom";
@@ -15,7 +17,7 @@ import type { Body } from "../automation/controlSocket";
 import { consentToken, type ConsentToken } from "../telemetry/choice";
 import { notePlugin } from "../telemetry/pluginCounts";
 import { fileUrlOf } from "../sharedFolders/actions";
-import { dropFileWatches } from "./channelFiles";
+import { dropFileWatches, grantAccess } from "./channelFiles";
 import { folderIdentityOf, folderNameProblem, grantIdentity, isGrantId, MAX_FOLDER_GRANTS } from "./folderGrants";
 import { updateRecord } from "./lifecycle";
 import { acceptsRun } from "./process";
@@ -86,7 +88,7 @@ function grant(c: Caller, info: PluginFolderInfo, consent: ConsentToken | null):
     const saved = updateRecord(name, (r) => (r.folders && Object.hasOwn(r.folders, id) ? { ...r, folders: { ...r.folders, [id]: regranted } } : r), consent);
     if (!saved) return failure("failed", UNSAVED);
     dropFileWatches(name, id);
-    void filesRevoke(name, kept.path);
+    void filesRevoke(name, grantAccess(id));
     return { result: { folder: viewOf(id, regranted, true) } };
   }
   if (Object.keys(grantsOf(name)).length >= MAX_FOLDER_GRANTS) return failure("refused", `A plugin may use at most ${MAX_FOLDER_GRANTS} folders; forget one first.`);
@@ -175,9 +177,10 @@ async function parentFor(m: PluginManifest, name: string, windowId: string): Pro
   if (answer.unavailable === true) return failure("no_window", "No visible window to show the dialog.");
   if (answer.confirmed !== true) return null;
   const picked = await pickFolderIdentified(null, "Use Folder");
+  if (picked === IDENTIFIED_PICKER_MISSING) return failure("unavailable", NO_IDENTIFIED_PICKER);
   if (!picked) return null;
   const parent = await capturedParent(picked.path);
-  if (isBody(parent) || !picked.identified) return parent;
+  if (isBody(parent)) return parent;
   return picked.identity && parent.identity && samePanelIdentity(parent.identity, picked.identity) ? parent : failure("refused", SWAPPED_AFTER_CHOOSING);
 }
 
@@ -211,16 +214,15 @@ async function pick(c: Caller, params: Record<string, unknown>, consent: Consent
   return asked(c, async (): Promise<Body> => {
     const start = sharedFoldersAvailable() ? sharedLocation().path : null;
     const chosen = await pickFolderIdentified(start, (prompt as string | undefined) ?? "Choose");
+    if (chosen === IDENTIFIED_PICKER_MISSING) return failure("unavailable", NO_IDENTIFIED_PICKER);
     if (!chosen) return { result: { folder: null } };
     const picked = chosen.path;
     if (!stillAllowed(c)) return failure("refused", "The plugin stopped or lost the folders permission while you were choosing.");
     const info = await folderInfo(picked);
     if (!info.exists) return failure("unavailable", "That folder can't be found.");
     if (isProtected(info) || isArdiaOwnFolder(picked)) return failure("refused", "That folder holds Ardia's own data or your whole home or Library, so a plugin can't use it.");
-    if (chosen.identified) {
-      const now = folderIdentityOf(info);
-      if (!chosen.identity || !now || !samePanelIdentity(now, chosen.identity)) return failure("refused", SWAPPED_AFTER_CHOOSING);
-    }
+    const now = folderIdentityOf(info);
+    if (!chosen.identity || !now || !samePanelIdentity(now, chosen.identity)) return failure("refused", SWAPPED_AFTER_CHOOSING);
     return grant(c, info, consent);
   });
 }
@@ -245,14 +247,14 @@ async function share(c: Caller, params: Record<string, unknown>, consent: Consen
   return { result: { ok: true } };
 }
 
-type Forgetting = { path: string; drain: Promise<boolean>; drained: boolean | null };
+type Forgetting = { access: string; drain: Promise<boolean>; drained: boolean | null };
 
 const forgetting = new Map<string, Forgetting>();
 
 const DRAIN_TIMEOUT = "The folder is forgotten and no new change can reach it, but a change already under way didn't finish within 30 seconds; forget it again to keep waiting.";
 
-function drainFor(key: string, plugin: string, path: string): Promise<boolean> {
-  const entry: Forgetting = { path, drain: filesRevoke(plugin, path), drained: null };
+function drainFor(key: string, plugin: string, access: string): Promise<boolean> {
+  const entry: Forgetting = { access, drain: filesRevoke(plugin, access), drained: null };
   forgetting.set(key, entry);
   void entry.drain.then((drained) => {
     entry.drained = drained;
@@ -268,11 +270,11 @@ async function forget(c: Caller, params: Record<string, unknown>, consent: Conse
   const pending = forgetting.get(key);
   if (!Object.hasOwn(grantsOf(c.name), id)) {
     if (!pending) return { result: { ok: true } };
-    const drained = pending.drained === false ? await drainFor(key, c.name, pending.path) : await pending.drain;
+    const drained = pending.drained === false ? await drainFor(key, c.name, pending.access) : await pending.drain;
     return drained ? { result: { ok: true } } : failure("timeout", DRAIN_TIMEOUT);
   }
   dropFileWatches(c.name, id);
-  const revoked = drainFor(key, c.name, grantsOf(c.name)[id]!.path);
+  const revoked = drainFor(key, c.name, grantAccess(id));
   const saved = updateRecord(
     c.name,
     (r) => {

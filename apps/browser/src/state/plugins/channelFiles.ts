@@ -1,6 +1,6 @@
 import { noticeToPlugin, onPluginChannelClosed, releaseNotice, reserveNotice, filesCall, filesRevoke, filesTicket, filesUnwatch, filesWatch, onPluginFilesChange, pluginFolderInfo, sendToPlugin, type PluginFilesResult, type PluginFilesSpec, type PluginFolderIdentity } from "../../platform/plugins";
 import { errorText } from "../../lib/errors";
-import { pickFiles, pickFilesIdentified } from "../../platform/dialogs";
+import { pickFilesIdentified } from "../../platform/dialogs";
 import { useBrowser } from "../browser/store";
 import { lastFocusedEligibleWindow } from "../automation/automationWindows";
 import { isArdiaOwnFolder } from "./channelFolders";
@@ -28,7 +28,9 @@ const UNSAFE_CHARACTER = /[\u0000-\u001f\u007f-\u009f؜‎‏‪-‮⁦-⁩﻿]/
 const ARDIA_TEMP_NAME = /^\..+\.ardia-/;
 
 type Caller = { name: string; run: number };
-type RootRef = { path: string | null; label: string; identity: PluginFolderIdentity | null; ticket: number; onlyFile?: string; fileIdentity?: PluginFolderIdentity };
+type RootRef = { path: string | null; label: string; identity: PluginFolderIdentity | null; ticket: number; access?: string; onlyFile?: string; fileIdentity?: PluginFolderIdentity };
+
+export const grantAccess = (id: string) => `grant:${id}`;
 type PickedFile = { name: string; run: number; dir: string; identity: PluginFolderIdentity; file: string; fileIdentity: PluginFolderIdentity };
 
 const PICK_ID = /^p[0-9a-f]{10}$/;
@@ -103,7 +105,7 @@ export function rootFor(c: Caller, m: PluginManifest, raw: unknown): Root {
   if (!m.permissions.folders) return { ok: false, body: failure("refused", "A folder root needs the folders permission.") };
   const grant = isGrantId(raw) ? grantOf(c.name, raw) : null;
   if (!grant) return { ok: false, body: failure("refused", "That folder isn't one you let this plugin use.") };
-  return { ok: true, path: grant.path, label: raw, identity: grantIdentity(grant), ticket: filesTicket() };
+  return { ok: true, path: grant.path, label: raw, identity: grantIdentity(grant), ticket: filesTicket(), access: grantAccess(raw) };
 }
 
 async function learnedIdentity(name: string, id: string, path: string): Promise<PluginFolderIdentity | null> {
@@ -121,7 +123,7 @@ async function learnedIdentity(name: string, id: string, path: string): Promise<
   return identity;
 }
 
-const rootSpec = (root: RootRef) => ({ root: root.path, ticket: root.ticket, ...(root.identity ? { rootIdentity: root.identity } : {}), ...(root.fileIdentity ? { fileIdentity: root.fileIdentity } : {}) });
+const rootSpec = (root: RootRef) => ({ root: root.path, ticket: root.ticket, ...(root.access ? { access: root.access } : {}), ...(root.identity ? { rootIdentity: root.identity } : {}), ...(root.fileIdentity ? { fileIdentity: root.fileIdentity } : {}) });
 
 function refusalCounted(body: Body, consent: ConsentToken | null): Body {
   const code = "error" in body && typeof body.error === "object" && body.error !== null ? (body.error as { code?: unknown }).code : null;
@@ -247,7 +249,7 @@ async function watch(c: Caller, root: RootRef): Promise<Body> {
   const id = randomWatchId();
   let started = false;
   try {
-    started = filesWatch(id, c.name, root.path, root.identity) === true;
+    started = filesWatch(id, c.name, root.path, root.access ?? null, root.identity) === true;
   } catch (error) {
     releaseNotice(c.name, c.run);
     return failure("failed", errorText(error));
@@ -333,7 +335,8 @@ async function pick(c: Caller, params: Record<string, unknown>, consent: Consent
     let answered: { url: string; panel: PanelIdentity | "unknown" }[];
     try {
       const identified = pickFilesIdentified();
-      answered = identified ? panelAnswers(await identified) : (await pickFiles()).filter((u): u is string => typeof u === "string").map((url) => ({ url, panel: null }));
+      if (!identified) return failure("unavailable", "This version of Ardia can't tell which file you chose, so it won't hand one to a plugin.");
+      answered = panelAnswers(await identified);
     } catch (error) {
       return failure("failed", errorText(error));
     }

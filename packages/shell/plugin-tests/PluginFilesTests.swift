@@ -232,13 +232,22 @@ final class PluginReadAllTests: XCTestCase {
     }
   }
 
-  func testAPreviewApprovalIsTheSameHashJSMakesAndStillBindsTheFileText() {
+  func testAPreviewApprovalIsTheSameHashJSMakesAndOnlyCountsWithThePreviewOn() {
     let text = "{\"name\":\"n\"}"
-    XCTAssertEqual(PluginFiles.approvalHash(text: text, folderId: "F1"), "a9111ea0776a7a0ae12dadb0c4f55adbcf187eac691564ee2ecde2e7ab85c14a")
-    let preview = "ecf39faee744ea5236e1540849443585aa21618f4b73752c5dbd00ff0389fc44"
-    XCTAssertTrue(PluginFiles.approves(text: text, folderId: "F1", approved: preview), "the hash appChecks.ts makes with the preview on")
-    XCTAssertTrue(PluginFiles.approves(text: text, folderId: "F1", approved: "a9111ea0776a7a0ae12dadb0c4f55adbcf187eac691564ee2ecde2e7ab85c14a"))
-    XCTAssertFalse(PluginFiles.approves(text: text + " ", folderId: "F1", approved: preview), "an edited manifest matches neither")
-    XCTAssertFalse(PluginFiles.approves(text: text, folderId: "F2", approved: preview), "nor another folder")
+    let plain = "a9111ea0776a7a0ae12dadb0c4f55adbcf187eac691564ee2ecde2e7ab85c14a"
+    let preview = "c5dc55e6729a84277876ed865cf8843b3b635c5c85259b3c678b84ca183004a6"
+    XCTAssertEqual(PluginFiles.approvalHash(text: text, folderId: "F1"), plain)
+    XCTAssertEqual(PluginFiles.previewApprovalHash(text: text, folderId: "F1"), preview, "the hash appChecks.ts makes with the preview on")
+    XCTAssertTrue(PluginFiles.approves(text: text, folderId: "F1", approved: plain, preview: false))
+    XCTAssertFalse(PluginFiles.approves(text: text, folderId: "F1", approved: preview, preview: false), "with the preview off only the plain form counts")
+    XCTAssertTrue(PluginFiles.approves(text: text, folderId: "F1", approved: preview, preview: true))
+    XCTAssertTrue(PluginFiles.approves(text: text, folderId: "F1", approved: plain, preview: true), "a plugin that uses nothing from the preview keeps its plain approval")
+    XCTAssertFalse(PluginFiles.approves(text: text + " ", folderId: "F1", approved: preview, preview: true), "an edited manifest matches neither")
+    XCTAssertFalse(PluginFiles.approves(text: text, folderId: "F2", approved: preview, preview: true), "nor another folder")
+    let forged = "\(PluginFiles.previewApproval)\u{0}\(text)"
+    XCTAssertEqual(PluginFiles.approvalHash(text: forged, folderId: "F1"), preview, "the layouts meet only through a NUL in the text")
+    XCTAssertFalse(PluginFiles.approves(text: forged, folderId: "F1", approved: preview, preview: true), "so with the preview on, text with a NUL is never approved")
+    XCTAssertFalse(PluginFiles.approves(text: "\(text)\u{0}plugin-platform-preview-on", folderId: "F1", approved: PluginFiles.approvalHash(text: "\(text)\u{0}plugin-platform-preview-on", folderId: "F1"), preview: true))
   }
+
 }

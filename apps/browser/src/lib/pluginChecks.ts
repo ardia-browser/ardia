@@ -55,7 +55,7 @@ export const NAME_RULE = "1 to 40 lowercase letters, digits and dashes, starting
 export const KEY_RULE = "1 to 40 letters, digits, - and _";
 export const SYMBOL_RULE = "an SF Symbol name";
 
-export type Check = { problems: string[] };
+export type Check = { problems: string[]; preview?: boolean };
 
 export const at = (path: string, key: string | number) => (typeof key === "number" ? `${path}[${key}]` : path ? `${path}.${key}` : key);
 

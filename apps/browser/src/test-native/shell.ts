@@ -731,6 +731,7 @@ export const pluginHost = {
   officialCancels: [] as string[],
   promotes: [] as { name: string; folderId: string; approved: string }[],
   promoteResult: null as null | { ok: false; reason: string },
+  platformPreview: [] as boolean[],
   starts: [] as { name: string; run: string[]; memoryMB: number; network: boolean; folderId: string; approved: string; page: boolean; runtime?: "js" | "process"; entry?: string; preview?: boolean }[],
   fetches: [] as { url: string; method: string; headers: Record<string, string>; body?: string; timeoutMs: number; allowedHosts: string[] }[],
   noticeReserves: [] as { name: string; run: number }[],
@@ -789,7 +790,7 @@ export function officialPinnedFromPin(): { name: string; version: string; folder
 }
 const pinnedNow = () => (pluginHost.pinned === undefined ? officialPinnedFromPin() : pluginHost.pinned);
 const pluginEvents = nativeEvents();
-type PluginFilesSpecFake = { op: string; plugin: string; root: string | null; path: string; data?: string; offset?: number; length?: number; exclusive?: boolean; recursive?: boolean; rootIdentity?: { device: number; inode: number }; fileIdentity?: { device: number; inode: number }; ticket?: number; stage?: string; first?: boolean; operation?: string; stageIdentity?: { device: number; inode: number } };
+type PluginFilesSpecFake = { op: string; plugin: string; root: string | null; path: string; data?: string; offset?: number; length?: number; exclusive?: boolean; recursive?: boolean; rootIdentity?: { device: number; inode: number }; fileIdentity?: { device: number; inode: number }; ticket?: number; access?: string; stage?: string; first?: boolean; operation?: string; stageIdentity?: { device: number; inode: number } };
 type PluginFilesFailureFake = { ok: false; code: "not_found" | "exists" | "too_large" | "bad_path" | "refused" | "unavailable"; message: string };
 type PluginFileFake = { data: Uint8Array; mtimeMs: number; placeholder?: boolean };
 const FILES_MAX_DATA = 4 << 20;
@@ -801,7 +802,7 @@ export const pluginFiles = {
   quotaBytes: Infinity,
   roots: {} as Record<string, { files: Map<string, PluginFileFake>; dirs: Set<string> }>,
   calls: [] as PluginFilesSpecFake[],
-  watches: new Map<string, { plugin: string; root: string | null; rootIdentity: { device: number; inode: number } | null }>(),
+  watches: new Map<string, { plugin: string; root: string | null; access: string | null; rootIdentity: { device: number; inode: number } | null }>(),
   revokes: [] as { plugin: string; root: string | null }[],
   identities: {} as Record<string, { device: number; inode: number }>,
   generation: 0,
@@ -925,7 +926,7 @@ async function filesCallFake(spec: PluginFilesSpecFake) {
     typeof ticket !== "number" ||
     ticket < 0 ||
     revokedSince(spec.plugin) ||
-    (spec.root !== null && revokedSince(`${spec.plugin}\u0000${spec.root}`)) ||
+    (spec.root !== null && revokedSince(`${spec.plugin}\u0000${spec.access ?? spec.root}`)) ||
     (spec.operation !== undefined && revokedSince(`${spec.plugin}\u0000operation:${spec.operation}`))
   )
     return filesFail("refused", "the plugin's access ended");
@@ -1102,14 +1103,15 @@ const plugins: Modules["ArdiaPlugins"] = {
     return text === undefined ? { ok: false, reason: "the file wasn't found" } : { ok: true, text };
   },
   filesCall: (spec) => filesCallFake(spec),
-  filesWatch: (id, plugin, root, rootIdentity) => {
+  filesWatch: (id, plugin, root, access, rootIdentity) => {
     if (root !== null && (pluginFiles.missingRoots.has(root) || pluginFiles.protectedRoots.has(root))) return false;
     const known = root === null ? undefined : pluginFiles.identities[root];
     if (known && rootIdentity && (known.device !== rootIdentity.device || known.inode !== rootIdentity.inode)) return false;
-    pluginFiles.watches.set(id, { plugin, root, rootIdentity });
+    pluginFiles.watches.set(id, { plugin, root, access: root === null ? null : (access ?? root), rootIdentity });
     return true;
   },
   filesTicket: () => pluginFiles.generation,
+  setPlatformPreview: (on) => void pluginHost.platformPreview.push(on),
   pluginFolderCreate: async (parent, parentIdentity, name, grandparentIdentity) => {
     pluginFiles.folderCreates.push(grandparentIdentity ? { parent, parentIdentity, name, grandparentIdentity } : { parent, parentIdentity, name });
     const sameAs = (path: string, identity: { device: number; inode: number }) => {
@@ -1141,7 +1143,7 @@ const plugins: Modules["ArdiaPlugins"] = {
     const acknowledged = pluginFiles.revokeHold;
     pluginFiles.generation += 1;
     pluginFiles.revokedAt[root === null ? plugin : `${plugin}\u0000${root}`] = pluginFiles.generation;
-    for (const [id, watch] of pluginFiles.watches) if (watch.plugin === plugin && (root === null || watch.root === root)) pluginFiles.watches.delete(id);
+    for (const [id, watch] of pluginFiles.watches) if (watch.plugin === plugin && (root === null || watch.access === root)) pluginFiles.watches.delete(id);
     await acknowledged;
     return pluginFiles.revokeDrains;
   },

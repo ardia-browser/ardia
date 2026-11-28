@@ -1510,8 +1510,8 @@
       "types": "packages/shell/src/generated/native.ts",
       "swift": "packages/shell/ios/ShellNative.swift",
       "sha256": {
-        "types": "8931118443b3789677a6cf6aab0318689565e1dd26f6cb6fff7dbe1f2604be55",
-        "swift": "e414c4fb94ab42b50bbd06af7b48536ae6ba430c779c3875cbc8acd51efe8b90"
+        "types": "dd6bdfd9e7ea369a3cfd05c7734a65f247907e9c94cb7183bc772d752571c602",
+        "swift": "33810ec449c0ac680010a3616b389bd072ef34c10471da4850e5e83c91e9630d"
       },
       "modules": {
         "ArdiaShell": {
@@ -2173,6 +2173,16 @@
               "mac": "custom",
               "desktop": "absent",
               "windows": "custom"
+            },
+            "pickFolderIdentified": {
+              "args": [
+                "current",
+                "prompt"
+              ],
+              "async": true,
+              "mac": "custom",
+              "desktop": "absent",
+              "windows": "absent"
             },
             "pickFilesIdentified": {
               "args": [],

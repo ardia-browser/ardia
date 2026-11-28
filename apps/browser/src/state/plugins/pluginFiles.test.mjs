@@ -12,6 +12,15 @@ globalThis.acTestNativeModules = {
     ...shellNativeModules.ArdiaDialogs,
     confirm: async (options) => (dialog.confirms.push(options), await dialog.confirmGate, dialog.confirmAnswer),
     pickFolder: async (current, prompt) => (dialog.picks.push({ current, prompt }), dialog.pickAnswer),
+    pickFolderIdentified: async (current, prompt) => {
+      dialog.picks.push({ current, prompt });
+      const path = dialog.pickAnswer;
+      if (!path) return null;
+      const known = stub.pluginFiles.folders[path] ?? stub.pluginFiles.identities[path];
+      const answer = known && known.exists !== false && known.device !== undefined ? { path, device: known.device, inode: known.inode } : { path, device: 1, inode: 4242 };
+      await dialog.afterFolderPanel?.(path);
+      return answer;
+    },
     pickFiles: async () => (dialog.filePicks++, dialog.fileAnswer),
     pickFilesIdentified: async () => {
       dialog.filePicks++;
@@ -952,4 +961,25 @@ test("codex round 4 S6: a closed channel ends that run's watches even while its 
   await settle();
   assert.equal(files.watches.has(watched), false, "the watch is torn down");
   assert.equal(fileWatchCount("notes"), 0);
+});
+
+test("codex round 5: a folder swapped in after Choose isn't granted; the one you chose is", async () => {
+  await enable(NOTES);
+  S().createWindow({ url: "https://a.example/" });
+  const run = await activated("notes");
+  files.folders["/Users/me/Chosen"] = { exists: true, realPath: "/Users/me/Chosen", location: "other", protected: false, device: 1, inode: 701 };
+  files.identities["/Users/me/Chosen"] = { device: 1, inode: 701 };
+  dialog.pickAnswer = "/Users/me/Chosen";
+  dialog.afterFolderPanel = (path) => {
+    files.folders[path] = { ...files.folders[path], inode: 702 };
+    files.identities[path] = { device: 1, inode: 702 };
+  };
+  const swapped = await askLong("notes", "folders.pick", {}, run);
+  assert.equal(swapped.error?.code, "refused", "the directory now at that path isn't the one the panel saw");
+  assert.equal(Object.keys(P().records.notes?.folders ?? {}).length, 0, "nothing was granted");
+  dialog.afterFolderPanel = null;
+  const kept = await askLong("notes", "folders.pick", {}, run);
+  assert.ok(kept.result.folder, "positive control: an unchanged folder is granted");
+  assert.equal(P().records.notes.folders[kept.result.folder.id].inode, 702);
+  dialog.pickAnswer = null;
 });

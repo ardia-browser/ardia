@@ -35,4 +35,6 @@ export type PromptOptions = {
 
 export type { DialogsNative };
 
+export type PickedFolderIdentity = { path: string; device?: number; inode?: number };
+
 export type PickedFileIdentity = { url: string; device?: number; inode?: number; parentDevice?: number; parentInode?: number };

@@ -1,5 +1,5 @@
 import { cleanLinkTitle, cleanUrl } from "@ardia/core";
-import { confirm, pickFolder } from "../../platform/dialogs";
+import { confirm, pickFolderIdentified } from "../../platform/dialogs";
 import { configDirectory } from "../../platform/launchConfig";
 import { filesRevoke, pluginFolderCreate, pluginFolderInfo, pluginsFolder, type PluginFolderCreateResult, type PluginFolderInfo } from "../../platform/plugins";
 import { secureRandomHex } from "../../platform/secureRandom";
@@ -136,6 +136,10 @@ async function checkedFolder(path: string): Promise<{ realPath: string; identity
   return { realPath: info.realPath, identity };
 }
 
+const SWAPPED_AFTER_CHOOSING = "The folder at that place isn't the one you chose (it was moved or replaced after you clicked), so nothing was granted; choose it again.";
+
+const samePanelIdentity = (a: { device: number; inode: number }, b: { device: number; inode: number }) => a.device === b.device && a.inode === b.inode;
+
 async function capturedParent(path: string): Promise<CapturedParent | Body> {
   const parent = await checkedFolder(path);
   if (isBody(parent)) return parent;
@@ -170,8 +174,11 @@ async function parentFor(m: PluginManifest, name: string, windowId: string): Pro
   });
   if (answer.unavailable === true) return failure("no_window", "No visible window to show the dialog.");
   if (answer.confirmed !== true) return null;
-  const picked = await pickFolder(null, "Use Folder");
-  return picked ? capturedParent(picked) : null;
+  const picked = await pickFolderIdentified(null, "Use Folder");
+  if (!picked) return null;
+  const parent = await capturedParent(picked.path);
+  if (isBody(parent) || !picked.identified) return parent;
+  return picked.identity && parent.identity && samePanelIdentity(parent.identity, picked.identity) ? parent : failure("refused", SWAPPED_AFTER_CHOOSING);
 }
 
 async function create(c: Caller, m: PluginManifest, params: Record<string, unknown>, consent: ConsentToken | null): Promise<Body> {
@@ -203,12 +210,17 @@ async function pick(c: Caller, params: Record<string, unknown>, consent: Consent
     return failure("bad_request", `prompt is the button's title, 1 to ${PROMPT_MAX} characters on one line.`);
   return asked(c, async (): Promise<Body> => {
     const start = sharedFoldersAvailable() ? sharedLocation().path : null;
-    const picked = await pickFolder(start, (prompt as string | undefined) ?? "Choose");
-    if (!picked) return { result: { folder: null } };
+    const chosen = await pickFolderIdentified(start, (prompt as string | undefined) ?? "Choose");
+    if (!chosen) return { result: { folder: null } };
+    const picked = chosen.path;
     if (!stillAllowed(c)) return failure("refused", "The plugin stopped or lost the folders permission while you were choosing.");
     const info = await folderInfo(picked);
     if (!info.exists) return failure("unavailable", "That folder can't be found.");
     if (isProtected(info) || isArdiaOwnFolder(picked)) return failure("refused", "That folder holds Ardia's own data or your whole home or Library, so a plugin can't use it.");
+    if (chosen.identified) {
+      const now = folderIdentityOf(info);
+      if (!chosen.identity || !now || !samePanelIdentity(now, chosen.identity)) return failure("refused", SWAPPED_AFTER_CHOOSING);
+    }
     return grant(c, info, consent);
   });
 }

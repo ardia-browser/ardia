@@ -378,6 +378,7 @@ protocol DialogsNative {
   static func choose(_ options: ChooseOptions, _ promise: Promise)
   static func prompt(_ options: PromptOptions, _ promise: Promise)
   static func pickFiles(_ promise: Promise)
+  static func pickFolderIdentified(_ current: String?, _ prompt: String?, _ promise: Promise)
   static func pickFilesIdentified(_ promise: Promise)
   static func pickFolder(_ current: String?, _ prompt: String?, _ promise: Promise)
 }
@@ -407,6 +408,10 @@ extension DialogsNative {
 
   static var pickFilesFunction: AnyDefinition {
     AsyncFunction("pickFiles") { (promise: Promise) in Self.pickFiles(promise) }.runOnQueue(.main)
+  }
+
+  static var pickFolderIdentifiedFunction: AnyDefinition {
+    AsyncFunction("pickFolderIdentified") { (current: String?, prompt: String?, promise: Promise) in Self.pickFolderIdentified(current, prompt, promise) }.runOnQueue(.main)
   }
 
   static var pickFilesIdentifiedFunction: AnyDefinition {

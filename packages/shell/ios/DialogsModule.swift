@@ -141,6 +141,26 @@ public class DialogsModule: Module, DialogsNative {
     return entry
   }
 
+  static func pickFolderIdentified(_ current: String?, _ prompt: String?, _ promise: Promise) {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.canCreateDirectories = true
+    panel.allowsMultipleSelection = false
+    if let prompt { panel.prompt = prompt }
+    if let current { panel.directoryURL = URL(fileURLWithPath: current, isDirectory: true) }
+    panel.begin { response in
+      guard response == .OK, let url = panel.url else { return promise.resolve(nil) }
+      var entry: [String: Any] = ["path": url.path]
+      var info = stat()
+      if lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR {
+        entry["device"] = Int64(info.st_dev)
+        entry["inode"] = Int64(info.st_ino)
+      }
+      promise.resolve(entry)
+    }
+  }
+
   static func pickFolder(_ current: String?, _ prompt: String?, _ promise: Promise) {
     let panel = NSOpenPanel()
     panel.canChooseFiles = false
@@ -163,6 +183,7 @@ public class DialogsModule: Module, DialogsNative {
     Self.promptFunction
     Self.pickFilesFunction
     Self.pickFilesIdentifiedFunction
+    Self.pickFolderIdentifiedFunction
     Self.pickFolderFunction
   }
 

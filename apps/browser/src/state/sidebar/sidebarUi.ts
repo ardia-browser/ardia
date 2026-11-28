@@ -49,6 +49,12 @@ export function registerRow(windowId: string, id: string, view: View | null) {
   else byId.delete(id);
 }
 
+export function unregisterRow(windowId: string, id: string, view: View | null) {
+  if (!view) return;
+  const byId = rows.get(windowId);
+  if (byId?.get(id) === view) byId.delete(id);
+}
+
 export const rowIds = (windowId: string): string[] => [...(rows.get(windowId)?.keys() ?? [])];
 
 export function rowView(windowId: string, id: string): View | undefined {

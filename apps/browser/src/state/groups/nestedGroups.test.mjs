@@ -473,7 +473,7 @@ test("⌘1–⌘9 count a collapsed group as one row, plus the tabs kept under i
   S().updateGroup(outer, { collapsed: true });
   assert.deepEqual(hosts(numberedTabs(S(), w)), ["d", "a", "e"], "the collapsed group is one number, and the shown tab kept under it another");
   S().activate(b);
-  assert.deepEqual(hosts(numberedTabs(S(), w)), ["d", "a", "c", "b", "e"], "the outer header, the tabs and inner header kept under it, then e");
+  assert.deepEqual(hosts(numberedTabs(S(), w)), ["d", "a", "b", "e"], "the outer header, the tabs kept flat under it, then e");
   S().updateGroup(outer, { collapsed: false });
   S().updateGroup(inner, { collapsed: false });
   assert.deepEqual(hosts(numberedTabs(S(), w)), ["a", "b", "c", "d", "e"], "expanded groups number every tab again");

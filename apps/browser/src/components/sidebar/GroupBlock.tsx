@@ -7,7 +7,7 @@ import { noteGroupHeaderHide } from "../../state/telemetry/usage";
 import { useGroupLabel } from "../../state/groups/hooks";
 import { useSelectionInGroup } from "../../state/pins/hooks";
 import { newCapture } from "../../state/sidebar/listCapture";
-import { useCapturedGroupEntries, useGroupTabIds, useKeptEntries, useShowsExtraTabs } from "../../state/sidebar/hooks";
+import { useCapturedGroupEntries, useGroupFoldEntries, useGroupTabIds, useKeptEntries, useShowsExtraInKept } from "../../state/sidebar/hooks";
 import { MeetingTimeLabel, useMeetingCountdown } from "../live/MeetingCountdown";
 import { HoverSlot } from "../ui/HoverSlot";
 import { Button, colorRoles, ContextMenuArea, clippedContinuousCorners, ink, Symbol, weight, withAlpha } from "../ui";
@@ -18,13 +18,13 @@ import { Fold, useFold } from "./Fold";
 import { GROUP_BORDER, GROUP_INNER_RADIUS, GROUP_INDENT, GROUP_INSET, GROUP_RADIUS, groupMembersPadBottom } from "./geometry";
 import { entryHeightNow, foldedGroupHeight, headGap } from "../../state/sidebar/geometry";
 import { dismissHover } from "../../state/sidebar/hover";
-import { useGroupHover, useRowHover } from "./hoverController";
+import { useGroupHover, useRowHover, useShownRowRef, useShownWhile } from "./hoverController";
 import { useHoverFade } from "./hoverMotion";
 import { Squish, useSquish } from "../ui/Squish";
 import { GhostSlot, ListMotionContext, useGroupMotion } from "./ListMotion";
 import { pressGroupClose, useGroupCloseControlWhile } from "../../state/sidebar/closeControl";
 import { openGroupMenu } from "../../state/sidebar/menus";
-import { registerRow, useSidebarUi } from "../../state/sidebar/sidebarUi";
+import { useSidebarUi } from "../../state/sidebar/sidebarUi";
 import { FolderOrIcon } from "./AnimatedFolder";
 import { RenameField, SplitRowItem, TabRowItem } from "./TabRow";
 import { groupBoxAtRest, groupSurface, useSidebarTokens } from "./tokens";
@@ -36,6 +36,7 @@ import { SharedFolderMark } from "./SharedFolderMark";
 import { FolderHeaderTitle } from "./FolderHeaderTitle";
 
 const NO_GROUPS: ReadonlySet<string> = new Set();
+const NO_ENTRIES: string[] = [];
 
 type ReportInnerHover = (groupId: string, hovered: boolean) => void;
 const InnerGroupHover = createContext<ReportInnerHover | null>(null);
@@ -62,6 +63,13 @@ function useInnermostHover(groupId: string, hovered: boolean) {
 }
 
 type EntryNode = { motion: EntryMotion | null; section: string; node: ReactNode };
+
+function useFoldHandoff(collapsed: boolean, moving: boolean, flattened: string[]): string[] {
+  const last = useRef(NO_ENTRIES);
+  if (collapsed) last.current = flattened;
+  else if (!moving) last.current = NO_ENTRIES;
+  return moving ? last.current : NO_ENTRIES;
+}
 
 function useEntryNodes(entries: string[]) {
   const cache = useRef(new Map<string, EntryNode>()).current;
@@ -102,12 +110,20 @@ export const GroupBlock = memo(function GroupBlock({
   const selectedInside = useSelectionInGroup(windowId, groupId);
   const profileId = usePageProfileId();
   const keptEntries = useKeptEntries(windowId, profileId, groupId);
+  const showsExtra = useShowsExtraInKept(windowId, profileId, keptEntries);
+  const fold = useFold(collapsed);
+  const flattened = useMemo(() => {
+    const direct = new Set(entries);
+    return keptEntries.filter((e) => !direct.has(e));
+  }, [entries, keptEntries]);
+  const handoff = useFoldHandoff(collapsed, fold.moving, flattened);
+  const flat = collapsed || handoff.length > 0;
+  const foldEntries = useGroupFoldEntries(entries, collapsed ? keptEntries : handoff);
   const foldedHeight = () => foldedGroupHeight(windowId, profileId, groupId);
   const { wrapper, handle, headerRef } = useDragItem(entryKey("group", groupId), { kind: "group", tabIds, section, groupId, collapsed: stored, foldedHeight, parentGroup }, own?.clip);
   const tail = useDragItem(tailKey({ group: groupId }), { kind: "tail", tabIds: [], section, parentGroup: groupId });
 
-  const fold = useFold(collapsed);
-  const nodes = useEntryNodes(entries);
+  const nodes = useEntryNodes(foldEntries);
   const scope = useContext(ListMotionContext);
   const onShownPage = useWindowProfileId() === profileId;
   const motion = useGroupMotion(windowId, profileId, groupId, entries, captured, section === "list" && !parentGroup ? scope : NO_SLIDE_BELOW, onShownPage && !collapsed);
@@ -127,18 +143,19 @@ export const GroupBlock = memo(function GroupBlock({
           style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, ...clippedContinuousCorners(GROUP_RADIUS), backgroundColor: fill, borderWidth: GROUP_BORDER, borderColor: stroke, opacity: boxOpacity }}
         />
         <View ref={headerRef} {...handle}>
-          <GroupHeader groupId={groupId} windowId={windowId} collapsed={collapsed} open={fold.open} />
+          <GroupHeader groupId={groupId} windowId={windowId} collapsed={collapsed} open={fold.open} showsExtra={showsExtra} />
         </View>
         <InnerGroupHover.Provider value={nested.reportInside}>
           <Fold
             fold={fold}
             collapsed={collapsed}
-            entries={motion.slots(entries).map((slot) =>
+            entries={(flat ? foldEntries.map((entry) => ({ entry })) : motion.slots(entries)).map((slot) =>
               "ghost" in slot
                 ? { key: slot.ghost.key, ghost: true, node: <GhostSlot snapshot={slot.ghost.snapshot} top={slot.top} opacity={slot.ghost.opacity} /> }
                 : { key: slot.entry, node: nodes(slot.entry, section, motion.motion(slot.entry), (m) => <SidebarEntry entry={slot.entry} section={section} parentGroup={groupId} motion={m} />) },
             )}
             keep={keptEntries}
+            handoff={handoff}
             rowHeight={(key) => entryHeightNow(windowId, profileId, key)}
             padTop={headGap(collapsed && keptEntries.length ? keptEntries[0] : entries[0])}
             padBottom={groupMembersPadBottom(collapsed ? keptEntries.length : entries.length)}
@@ -177,25 +194,24 @@ export const SidebarEntry = memo(function SidebarEntry({
 
 const CHEVRON_BOX = { width: 10, height: 10, alignItems: "center", justifyContent: "center" } as const;
 
-const GroupHeader = memo(function GroupHeader({ groupId, windowId, collapsed, open }: { groupId: string; windowId: string; collapsed: boolean; open: Animated.Value }) {
+const GroupHeader = memo(function GroupHeader({ groupId, windowId, collapsed, open, showsExtra }: { groupId: string; windowId: string; collapsed: boolean; open: Animated.Value; showsExtra: boolean }) {
   const theme = useTheme();
   const tokens = useSidebarTokens();
   const group = useGroup(groupId, (g) => g);
   const label = useGroupLabel(groupId);
-  const renaming = useSidebarUi((u) => u.renaming?.kind === "group" && u.renaming.id === groupId);
+  const renaming = useShownWhile(useSidebarUi((u) => u.renaming?.kind === "group" && u.renaming.id === groupId));
+  const rowRef = useShownRowRef(windowId, groupId);
   const dropInto = useDropInto(groupId);
   const { hovered, hoverProps } = useRowHover(windowId, collapsed && !renaming ? { kind: "group", id: groupId } : null);
   const countdown = useMeetingCountdown(groupId);
   const closeControl = useGroupCloseControlWhile(groupId, hovered && !renaming);
-  const profileId = usePageProfileId();
-  const showsExtra = useShowsExtraTabs(windowId, profileId, groupId);
   const squish = useSquish(renaming ? null : "row");
   const chevronTurn = useMemo(() => ({ ...CHEVRON_BOX, transform: [{ rotate: open.interpolate({ inputRange: [0, 1], outputRange: ["-90deg", "0deg"] }) }] }), [open]);
   if (!group) return null;
   const target = { kind: "group" as const, id: groupId };
 
   return (
-    <View ref={(v) => registerRow(windowId, groupId, v)} {...hoverProps}>
+    <View ref={rowRef} {...hoverProps}>
       <ContextMenuArea
         onContextMenu={() => {
           dismissHover();

@@ -21,6 +21,11 @@ const UNMEASURED_WINDOW_HEIGHT = 1200;
 const FIRST_REVEAL = 0.3;
 const REVEAL_AHEAD = 0.25;
 
+const fadeStyles = (opacity: Animated.Value | Animated.AnimatedInterpolation<number>, gap: number) => ({
+  full: { overflow: "hidden" as const, opacity },
+  shut: { height: GLIDE_SHUT, marginBottom: -gap - GLIDE_SHUT, overflow: "hidden" as const, opacity },
+});
+
 type FoldState = { open: Animated.Value; moving: boolean; finish: () => void };
 
 export const FoldSettling = createContext(false);
@@ -103,6 +108,7 @@ export function Fold({
   collapsed,
   entries,
   keep,
+  handoff,
   rowHeight,
   estimate,
   padTop = 0,
@@ -116,6 +122,7 @@ export function Fold({
   collapsed: boolean;
   entries: FoldEntry[];
   keep?: string | string[] | null;
+  handoff?: string | string[] | null;
   rowHeight?: number | ((key: string) => number);
   estimate?: (key: string) => number;
   padTop?: number;
@@ -132,9 +139,11 @@ export function Fold({
   const windowId = useWindowId();
   const measuring = rowHeight === undefined;
   const [measured, setMeasured] = useState<Record<string, number>>({});
-  const styles = useRef(new Map<number, object>()).current;
-  const kept = new Set([keep ?? []].flat().filter((key) => entries.some((e) => e.key === key)));
-  const folding = kept.size > 0 && (collapsed || moving);
+  const styles = useRef(new Map<string, object>()).current;
+  const entryKeys = new Set(entries.map((e) => e.key));
+  const handoffSet = new Set([handoff ?? []].flat().filter((key) => entryKeys.has(key)));
+  const kept = new Set([keep ?? []].flat().filter((key) => entryKeys.has(key) && !handoffSet.has(key)));
+  const folding = (kept.size > 0 || handoffSet.size > 0) && (collapsed || moving);
   const state = useRef({ moving, folding, kept });
   state.current = { moving, folding, kept };
   const heightOf = (key: string) => (typeof rowHeight === "function" ? rowHeight(key) : (rowHeight ?? measured[key] ?? estimate?.(key) ?? 0));
@@ -178,27 +187,36 @@ export function Fold({
   const away = useAwaySources(parentAway, hiddenKey, entries.map((e) => e.key));
   const keptKeys = [...kept].join("\n");
   useEffect(() => away.changed(), [collapsed, moving, keptKeys, away]);
-  const foldingStyle = (height: number) => {
-    let style = styles.get(height);
+  const closing = useMemo(() => open.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }), [open]);
+  const glideStyle = (height: number, opening: boolean) => {
+    const cacheKey = `${opening}:${height}`;
+    let style = styles.get(cacheKey);
     if (!style) {
-      style = {
-        height: open.interpolate({ inputRange: [0, 1], outputRange: [0, height] }),
-        marginBottom: open.interpolate({ inputRange: [0, 1], outputRange: [-gap, 0] }),
-        opacity: open,
-        overflow: "hidden",
-      };
-      styles.set(height, style);
+      const range = (shut: number, full: number) => open.interpolate({ inputRange: [0, 1], outputRange: opening ? [shut, full] : [full, shut] });
+      style = { height: range(0, height), marginBottom: range(-gap, 0), opacity: opening ? open : closing, overflow: "hidden" };
+      styles.set(cacheKey, style);
     }
     return style;
   };
   const closed = useMemo(() => ({ height: 0, marginBottom: -gap, opacity: 0, overflow: "hidden" as const }), [gap]);
-  const fading = useMemo(() => ({ overflow: "hidden" as const, opacity: open }), [open]);
-  const fadingShut = useMemo(() => ({ height: GLIDE_SHUT, marginBottom: -gap - GLIDE_SHUT, overflow: "hidden" as const, opacity: open }), [open, gap]);
+  const opening = useMemo(() => fadeStyles(open, gap), [open, gap]);
+  const handing = useMemo(() => fadeStyles(closing, gap), [closing, gap]);
+  const handoffInReach = new Set<string>();
+  if (handoffSet.size) {
+    let collapsedTop = 0;
+    for (const e of entries) {
+      if (e.ghost) continue;
+      if (!kept.has(e.key) && !handoffSet.has(e.key)) continue;
+      if (handoffSet.has(e.key) && collapsedTop < reach) handoffInReach.add(e.key);
+      collapsedTop += heightOf(e.key) + gap;
+    }
+  }
   const mountAll = !partial && (!collapsed || moving || mountClosed || (measuring && !estimate));
   const shownOpen = !collapsed || moving;
+  const mountedKept = handoffSet.size ? new Set([...kept, ...handoffSet]) : kept;
   const plan = foldRows(entries, {
     shown: partial ? now.shown : mountAll ? Infinity : 0,
-    kept,
+    kept: mountedKept,
     spacers: partial && shownOpen,
     ghosts: partial ? shownOpen : mountAll,
     heightOf,
@@ -206,7 +224,7 @@ export function Fold({
     reach,
   });
   const [motion, setMotion] = useState<FoldMotion>(() => ({ collapsed, step: "rest" }));
-  const outOfReach = folding ? plan.some((slot) => slot.kind === "spacer" || (!slot.inReach && !kept.has(entries[slot.index]!.key))) : total > reach;
+  const outOfReach = folding ? plan.some((slot) => slot.kind === "spacer" || (!slot.inReach && !mountedKept.has(entries[slot.index]!.key))) : total > reach;
   const step: FoldMotion =
     motion.collapsed !== collapsed ? { collapsed, step: collapsed && outOfReach ? "snap" : "move" } : !moving && motion.step !== "rest" ? { collapsed, step: "rest" } : motion;
   if (step !== motion) setMotion(step);
@@ -234,10 +252,16 @@ export function Fold({
           : null;
   const slotStyle = (key: string, stays: boolean, inReach: boolean) => {
     if (!folding || stays) return null;
+    if (handoffSet.has(key)) {
+      if (!handoffInReach.has(key)) return collapsed ? null : HIDDEN;
+      if (compositor === null) return moving ? glideStyle(heightOf(key), false) : collapsed ? null : closed;
+      if (compositor === "rest") return collapsed ? null : closed;
+      return collapsed && compositor === "move" ? handing.full : handing.shut;
+    }
     if (!inReach) return collapsed ? HIDDEN : null;
-    if (compositor === null) return moving ? foldingStyle(heightOf(key)) : closed;
+    if (compositor === null) return moving ? glideStyle(heightOf(key), true) : closed;
     if (compositor === "rest") return closed;
-    return collapsed && compositor === "move" ? fadingShut : fading;
+    return collapsed && compositor === "move" ? opening.shut : opening.full;
   };
 
   return (

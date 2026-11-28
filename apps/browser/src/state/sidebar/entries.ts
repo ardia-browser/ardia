@@ -7,7 +7,7 @@ import { hasPage } from "../tabs/pageSession";
 import { splitRowPanes, splitTabIds, splitTabIdsOf } from "../splits/splits";
 import { groupIndex, splitIndex, stableList } from "../browser/structure";
 import { tileCells } from "../pins/tileFolders";
-import { entryKey, parseEntry } from "./entryKey";
+import { entryId, entryKey, parseEntry } from "./entryKey";
 import { sameList } from "../../lib/lists";
 
 type SidebarEntries = { tiles: string[]; cells: string[]; pinned: string[]; list: string[] };
@@ -158,20 +158,80 @@ export function keptEntry(s: BrowserState, windowId: string, profileId: string, 
   return entries.find((e) => holdsTab(s, e, active)) ?? null;
 }
 
-export function keptEntries(s: BrowserState, windowId: string, profileId: string, groupId: string): string[] {
-  const shown = s.groups[groupId]?.shownTabIds ?? [];
-  const active = activeTabId(s, windowId, profileId);
-  const held = active ? [active, ...shown] : shown;
-  return groupEntries(s, groupId).filter((e) => held.some((id) => holdsTab(s, e, id)));
+const EMPTY_ENTRIES: string[] = [];
+const tabSetCache = new WeakMap<string[], ReadonlySet<string>>();
+
+function groupTabSet(tabIds: string[]): ReadonlySet<string> {
+  let set = tabSetCache.get(tabIds);
+  if (!set) tabSetCache.set(tabIds, (set = new Set(tabIds)));
+  return set;
 }
 
-export function showsExtraTabs(s: BrowserState, windowId: string, profileId: string, groupId: string): boolean {
+export function keptEntries(s: BrowserState, windowId: string, profileId: string, groupId: string): string[] {
+  const g = s.groups[groupId];
+  if (!g) return EMPTY_ENTRIES;
+  const shown = g.shownTabIds ?? EMPTY_ENTRIES;
   const active = activeTabId(s, windowId, profileId);
-  return keptEntries(s, windowId, profileId, groupId).some((entry) => {
-    if (!active || !holdsTab(s, entry, active)) return true;
+  if (!shown.length && (!active || !groupTabSet(g.tabIds).has(active))) return EMPTY_ENTRIES;
+  const held = new Set<string>(shown);
+  if (active) held.add(active);
+  const splits = splitIndex(s.splits);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of g.tabIds) {
+    if (!held.has(id) && !splits.has(id)) continue;
+    const entry = splitEntry(s, id, splits);
+    if (seen.has(entry)) continue;
+    const splitId = entryId(entry, "split");
+    if (splitId === null ? !held.has(id) : !splitRowPanes(s, s.splits[splitId]).some((pane) => held.has(pane))) continue;
+    seen.add(entry);
+    out.push(entry);
+  }
+  return out.length ? out : EMPTY_ENTRIES;
+}
+
+export function groupFoldEntries(s: BrowserState, entries: string[], kept: string[]): string[] {
+  if (!kept.length) return entries;
+  const keptSet = new Set(kept);
+  let matched = 0;
+  for (const e of entries) if (kept[matched] === e) matched++;
+  if (matched === kept.length) return entries;
+  const indexOfEntry = new Map<string, number>();
+  const ownerIndexOfTab = new Map<string, number>();
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i]!;
+    indexOfEntry.set(e, i);
+    const childId = entryId(e, "group");
+    if (childId === null) continue;
+    for (const tabId of s.groups[childId]?.tabIds ?? EMPTY_ENTRIES) ownerIndexOfTab.set(tabId, i);
+  }
+  const after = new Map<number, string[]>();
+  let floor = 0;
+  for (const entry of kept) {
     const { kind, id } = parseEntry(entry);
-    return kind === "group" && !!s.groups[id]?.collapsed && showsExtraTabs(s, windowId, profileId, id);
-  });
+    const tabs = kind === "split" ? splitRowPanes(s, s.splits[id]) : [id];
+    const owner = tabs.map((tabId) => ownerIndexOfTab.get(tabId)).find((i) => i !== undefined);
+    floor = Math.max(floor, owner ?? indexOfEntry.get(entry) ?? entries.length);
+    const list = after.get(floor);
+    if (list) list.push(entry);
+    else after.set(floor, [entry]);
+  }
+  const out: string[] = [];
+  for (let i = 0; i <= entries.length; i++) {
+    const e = entries[i];
+    if (e !== undefined && !keptSet.has(e)) out.push(e);
+    const placed = after.get(i);
+    if (placed) out.push(...placed);
+  }
+  return out;
+}
+
+export function showsExtraInKept(s: BrowserState, windowId: string, profileId: string, kept: readonly string[]): boolean {
+  if (kept.length !== 1) return kept.length > 1;
+  const active = activeTabId(s, windowId, profileId);
+  if (!active) return true;
+  const { kind, id } = parseEntry(kept[0]!);
+  return kind === "split" ? !splitRowPanes(s, s.splits[id]).includes(active) : id !== active;
 }
 
 function entryTabIds(s: BrowserState, entry: string): string[] {

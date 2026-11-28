@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useReducer, useRef, useState } from "react";
-import type { LayoutChangeEvent } from "react-native";
+import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState } from "react";
+import type { LayoutChangeEvent, View } from "react-native";
 import { markHoverProps } from "../../lib/hoverMarks";
 import { currentWindow } from "../../state/browser/current";
 import { PageProfileContext, useSettings, useWindow } from "../../state/browser/hooks";
@@ -19,7 +19,7 @@ import {
   watchCovered,
   type HoverPointerEvent,
 } from "../../state/sidebar/hover";
-import type { Target } from "../../state/sidebar/sidebarUi";
+import { registerRow, unregisterRow, type Target } from "../../state/sidebar/sidebarUi";
 import { useShowsMiniPlayer } from "../../state/media/media";
 
 export type AwaySource = { away: () => boolean; subscribe: (changed: () => void) => () => void };
@@ -27,6 +27,45 @@ export type AwaySource = { away: () => boolean; subscribe: (changed: () => void)
 const NEVER_AWAY: AwaySource = { away: () => false, subscribe: () => () => {} };
 
 export const FoldedAway = createContext<AwaySource>(NEVER_AWAY);
+
+export function useShownWhile(active: boolean): boolean {
+  const away = useContext(FoldedAway);
+  const [, refresh] = useReducer((n: number) => n + 1, 0);
+  const shown = active && !away.away();
+  const rendered = useRef(shown);
+  rendered.current = shown;
+  useEffect(() => {
+    if (!active) return;
+    const check = () => {
+      if (!away.away() !== rendered.current) refresh();
+    };
+    check();
+    return away.subscribe(check);
+  }, [active, away]);
+  return shown;
+}
+
+export function useShownRowRef(windowId: string, id: string) {
+  const away = useContext(FoldedAway);
+  const view = useRef<View | null>(null);
+  const sync = useCallback(() => {
+    if (!view.current) return;
+    if (away.away()) unregisterRow(windowId, id, view.current);
+    else registerRow(windowId, id, view.current);
+  }, [away, windowId, id]);
+  useEffect(() => {
+    sync();
+    return away.subscribe(sync);
+  }, [away, sync]);
+  return useCallback(
+    (next: View | null) => {
+      if (view.current && view.current !== next) unregisterRow(windowId, id, view.current);
+      view.current = next;
+      sync();
+    },
+    [windowId, id, sync],
+  );
+}
 
 function useAwayChanges(source: AwaySource, changed: (away: boolean) => void) {
   const latest = useRef(changed);

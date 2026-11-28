@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Animated, Pressable, TextInput, View, type GestureResponderEvent, type Insets, type TextStyle } from "react-native";
 import { toggleMute } from "../../state/browser/actions";
 import { caretColorOnRow, hex, layout, useTheme } from "../ui/theme";
@@ -21,13 +21,13 @@ import { PreviewFade, previewFade, SplitPreview, useSplitPreview } from "./Split
 import { profileSurfaces } from "./profileSurfaces";
 import { SPLIT_PANE, splitPaneShape } from "./splitPaneGeometry";
 import { useShift, type EntryMotion } from "./EntryMotion";
-import { useRowHover, useRowHoverCell } from "./hoverController";
+import { useRowHover, useRowHoverCell, useShownRowRef, useShownWhile } from "./hoverController";
 import { RowCloseSlot, RowHoverFill } from "./RowHoverParts";
 import { RowCloseButton } from "./RowCloseButton";
 import { pressPaneClose, useTabCloseControlWhile } from "../../state/sidebar/closeControl";
 import { modifiersOf } from "../../lib/keys";
 import { ACTIVE, ICON_MARKS, IN_SPLIT, LOADING, mutedBy, PLAYING, SELECTED, SLEEPING, STRUCK, useRowState, useStruckTitle } from "../../state/sidebar/rowState";
-import { registerRow, useSidebarUi } from "../../state/sidebar/sidebarUi";
+import { useSidebarUi } from "../../state/sidebar/sidebarUi";
 import { RowTabIcon, TabIcon } from "./TabIcon";
 import { TabBadges } from "../media/TabBadges";
 import { UnreadCount } from "../unread/UnreadBadge";
@@ -83,9 +83,9 @@ export const TabRow = memo(function TabRow({
   const mute = mutedBy(flags);
   const loading = !!(flags & LOADING);
   const [pip, togglePip] = usePictureInPicture(tabId);
-  const renaming = useSidebarUi((u) => u.renaming?.kind === "tab" && u.renaming.id === tabId);
+  const renaming = useShownWhile(useSidebarUi((u) => u.renaming?.kind === "tab" && u.renaming.id === tabId));
   const { cell, hoverProps } = useRowHoverCell(windowId, renaming ? null : { kind: "tab", id: tabId });
-  const [moved, movedRef] = useShift(shift, useCallback((v: View | null) => registerRow(windowId, tabId, v), [windowId, tabId]));
+  const [moved, movedRef] = useShift(shift, useShownRowRef(windowId, tabId));
   const backToPin = useHover();
   const { backToPinHint, quiet, plainTooltip } = useSidebarRowLook();
   const press = useRef<TabPress | null>(null);
@@ -304,7 +304,7 @@ export const SplitRowItem = memo(function SplitRowItem({
   const profileId = usePageProfileId();
   const active = useWindow(windowId, (w) => tabIds.includes(w?.activeTabIds[profileId] ?? ""));
   const { hovered, hoverProps } = useRowHover(windowId, null);
-  const [moved, movedRef] = useShift(motion?.shift ?? null, useCallback((v: View | null) => registerRow(windowId, entryKey("split", splitId), v), [windowId, splitId]));
+  const [moved, movedRef] = useShift(motion?.shift ?? null, useShownRowRef(windowId, entryKey("split", splitId)));
   if (tabIds.length < 2) return null;
   const splitBorder = active ? 1 : 0;
   return (

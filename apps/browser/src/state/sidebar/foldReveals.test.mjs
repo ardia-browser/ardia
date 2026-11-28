@@ -101,29 +101,30 @@ test("in a pinned group, unloading a kept tab takes it off the header", () => {
   assert.deepEqual(kept(), ["t:t5"]);
 });
 
-test("a collapsed group inside a collapsed group keeps its own opened tabs, and the outer one shows the group", () => {
+test("a collapsed outer group shows opened tabs from a nested group directly under its own header", () => {
   hydrate({ nested: ["t4", "t5"] });
   S().activate("t3");
   S().activate("t4");
   S().activate("t5");
   S().activate("t0");
-  assert.deepEqual(kept("g"), ["t:t3", "g:n"]);
+  assert.deepEqual(kept("g"), ["t:t3", "t:t4", "t:t5"]);
   assert.deepEqual(kept("n"), ["t:t4", "t:t5"]);
   S().updateGroup("n", { shownTabIds: [] });
   assert.deepEqual(kept("n"), []);
-  assert.deepEqual(kept("g"), ["t:t3", "g:n"]);
+  assert.deepEqual(kept("g"), ["t:t3", "t:t4", "t:t5"]);
 });
 
-const shows = (groupId = "g") => entries.showsExtraTabs(S(), "w", "default", groupId);
+const shows = (groupId = "g") => entries.showsExtraInKept(S(), "w", "default", kept(groupId));
 
-test("an outer header sees the extra tabs a collapsed group inside it reveals, and one click hides them", () => {
+test("an outer header sees the extra tabs from a nested group under it, and one click hides them", () => {
   hydrate({ nested: ["t4", "t5"] });
   S().activate("t4");
   S().activate("t5");
-  assert.deepEqual(kept("g"), ["g:n"]);
+  assert.deepEqual(kept("g"), ["t:t4", "t:t5"]);
   assert.deepEqual(kept("n"), ["t:t4", "t:t5"]);
   assert.equal(shows("g"), true);
   S().updateGroup("g", { shownTabIds: [] });
+  assert.deepEqual(kept("g"), ["t:t5"]);
   assert.deepEqual(kept("n"), ["t:t5"]);
   assert.equal(shows("g"), false);
   assert.equal(S().groups.g.collapsed, true);
@@ -216,7 +217,7 @@ test("a tab moved into a collapsed group inside it stays under the parent while 
   hydrate({ nested: ["t4", "t5"] });
   S().activate("t3");
   S().placeTabs(["t3"], { pinned: false, groupId: "n" });
-  assert.deepEqual(kept("g"), ["g:n"]);
+  assert.deepEqual(kept("g"), ["t:t3"]);
   assert.deepEqual(kept("n"), ["t:t3"]);
   S().activate("t0");
   assert.deepEqual(kept("g"), []);
@@ -239,8 +240,8 @@ test("telemetry counts each tab newly kept under a collapsed header once, howeve
   const before = S().groups;
   S().activate("t3");
   S().activate("t5");
-  assert.equal(keptTabsAdded(S().groups, before), 2);
-  assert.equal(keptTabsAdded(S().groups, S().groups), 0);
+  assert.deepEqual(keptTabsAdded(S().groups, before), { kept: 2, nested: 1 });
+  assert.deepEqual(keptTabsAdded(S().groups, S().groups), { kept: 0, nested: 0 });
 });
 
 test("expanding and collapsing the outer group starts the group inside it over too", () => {
@@ -258,7 +259,7 @@ test("expanding and collapsing the outer group starts the group inside it over t
   S().updateGroup("g", { collapsed: true });
   S().activate("t0");
   assert.deepEqual(kept("n"), ["t:t5"]);
-  assert.deepEqual(kept(), ["g:n"]);
+  assert.deepEqual(kept(), ["t:t5"]);
 });
 
 test("a tab of a collapsed group reopened after closing stays under its header", () => {
@@ -283,4 +284,79 @@ test("an outer group expanded and collapsed by the Chrome-side sync starts the g
   set(true);
   assert.deepEqual(kept("n"), []);
   assert.deepEqual(kept(), []);
+});
+
+test("deeply nested folders and expanded subfolders inside a collapsed folder flatten directly under the top collapsed folder", () => {
+  hydrate({ nested: ["t3", "t4", "t5"] });
+  useBrowser.setState((s) => ({
+    groups: {
+      ...s.groups,
+      n: { ...s.groups.n, collapsed: false },
+      deep: group("deep", ["t4", "t5"], { parentId: "n", collapsed: true }),
+    },
+  }));
+  S().activate("t2");
+  S().activate("t5");
+  S().activate("t6");
+  S().activate("t0");
+  assert.deepEqual(kept("g"), ["t:t2", "t:t5", "t:t6"]);
+  assert.deepEqual(entries.groupFoldEntries(S(), entries.groupEntries(S(), "g"), kept("g")), ["t:t2", "g:n", "t:t5", "t:t6"]);
+  assert.deepEqual(entries.groupFoldEntries(S(), entries.groupEntries(S(), "g"), []), ["t:t2", "g:n", "t:t6"]);
+});
+
+test("a split inside a nested folder flattens as one split row under the collapsed outer folder", () => {
+  hydrate({ nested: ["t4", "t5"] });
+  const splitId = S().createSplit(["t4", "t5"]);
+  S().activate("t5");
+  assert.deepEqual(kept("g"), [`s:${splitId}`]);
+  assert.equal(shows("g"), false);
+  assert.deepEqual(entries.groupFoldEntries(S(), entries.groupEntries(S(), "g"), kept("g")), ["t:t2", "t:t3", "g:n", `s:${splitId}`, "t:t6"]);
+});
+
+test("when the outer folder is expanded and a middle folder is collapsed, deep tabs flatten under the middle folder", () => {
+  hydrate({ nested: ["t3", "t4", "t5"] });
+  useBrowser.setState((s) => ({
+    groups: {
+      ...s.groups,
+      g: { ...s.groups.g, collapsed: false },
+      n: { ...s.groups.n, collapsed: true },
+      deep: group("deep", ["t4", "t5"], { parentId: "n", collapsed: true }),
+    },
+  }));
+  S().activate("t5");
+  assert.deepEqual(entries.groupEntries(S(), "g"), ["t:t2", "g:n", "t:t6"]);
+  assert.deepEqual(kept("n"), ["t:t5"]);
+  assert.deepEqual(entries.groupFoldEntries(S(), entries.groupEntries(S(), "n"), kept("n")), ["t:t3", "g:deep", "t:t5"]);
+});
+
+test("a mixed split with a pinned tile and nested unpinned panes keeps tab order and ignores the outside tile as active", () => {
+  hydrate({ nested: ["t2", "t3"] });
+  S().pinTabs(["t0"], true);
+  const splitId = S().createSplit(["t0", "t2", "t3"]);
+  S().activate("t2");
+  S().activate("t6");
+  S().activate("t0");
+  assert.deepEqual(kept("g"), [`s:${splitId}`, "t:t6"]);
+  assert.deepEqual(entries.groupFoldEntries(S(), entries.groupEntries(S(), "g"), kept("g")), ["g:n", `s:${splitId}`, "t:t4", "t:t5", "t:t6"]);
+  assert.equal(shows("g"), true);
+  S().updateGroup("g", { shownTabIds: [] });
+  assert.deepEqual(kept("g"), []);
+  assert.equal(shows("g"), false);
+  S().activate("t2");
+  S().activate("t0");
+  assert.deepEqual(kept("g"), [`s:${splitId}`]);
+  assert.equal(shows("g"), true);
+});
+
+test("a split spanning a child folder and a direct parent tab stays in keptEntries order when collapsed", () => {
+  hydrate({ nested: ["t2", "t3"] });
+  S().pinTabs(["t0"], true);
+  const splitId = S().createSplit(["t0", "t2", "t6"]);
+  S().activate("t2");
+  S().activate("t5");
+  S().activate("t0");
+  const k = kept("g");
+  assert.deepEqual(k, [`s:${splitId}`, "t:t5"]);
+  const folded = entries.groupFoldEntries(S(), entries.groupEntries(S(), "g"), k);
+  assert.deepEqual(folded.filter((e) => k.includes(e)), k);
 });

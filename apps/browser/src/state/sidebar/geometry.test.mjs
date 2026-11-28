@@ -85,12 +85,12 @@ test("a nested group first in its parent sits a row gap below the parent's heade
   }
 });
 
-test("a collapsed group keeps its active nested group a row gap below its header", () => {
+test("a collapsed group places an active tab from a nested group directly under its own header", () => {
   hydrate({ collapsed: true, nested: ["t2", "t3"], active: "t3" });
   const s = S();
   assert.equal(entryHeight(s, "w", "default", "g:n"), 1 + 34 + 34 + PAD);
-  assert.equal(entryHeight(s, "w", "default", "g:g"), 1 + 34 + 3 + entryHeight(s, "w", "default", "g:n") + PAD);
-  assert.equal(rowSpan(s, "w", "default", "t3", false).top, 2 * 37 + 0.5 + 34 + 3 + 0.5 + 34);
+  assert.equal(entryHeight(s, "w", "default", "g:g"), 1 + 34 + 34 + PAD);
+  assert.equal(rowSpan(s, "w", "default", "t3", false).top, 2 * 37 + 0.5 + 34);
 });
 
 test("the sidebar, group and strip entries stay the same lists through title and icon changes, and change on a pin, a first URL or a closed tab", async () => {

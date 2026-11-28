@@ -13,7 +13,7 @@ import { ownIcon } from "../pins/rowIcons";
 import { useStoreWhile } from "../tabs/tabWatch";
 import { splitRowPanes } from "../splits/splits";
 import { downloadsIn } from "../downloads/downloadsSlice";
-import { groupEntries, keptEntries, showsExtraTabs, sidebarEntries } from "./entries";
+import { groupEntries, groupFoldEntries, keptEntries, showsExtraInKept, sidebarEntries } from "./entries";
 import { groupTabIds } from "./groupPanelRows";
 import { capture, type Capture } from "./listCapture";
 import { pinnedCollapsed, pinnedKept } from "./pinnedFold";
@@ -57,7 +57,10 @@ export const useCapturedSidebarEntries = (windowId: string, profileId: string, c
 
 export const useKeptEntries = (windowId: string, profileId: string, groupId: string) => useBrowser(useShallow((s) => keptEntries(s, windowId, profileId, groupId)));
 
-export const useShowsExtraTabs = (windowId: string, profileId: string, groupId: string) => useBrowser((s) => showsExtraTabs(s, windowId, profileId, groupId));
+export const useGroupFoldEntries = (entries: string[], kept: string[]) => useBrowser(useShallow((s) => groupFoldEntries(s, entries, kept)));
+
+export const useShowsExtraInKept = (windowId: string, profileId: string, kept: readonly string[]) =>
+  useBrowser((s) => showsExtraInKept(s, windowId, profileId, kept));
 
 export const usePinnedCollapsed = (profileId: string) => useBrowser((s) => pinnedCollapsed(s, profileId));
 

@@ -60,7 +60,8 @@ import { instantiateTemplate, templateById } from "../shared/templates";
 import { templateUseCount } from "../shared/templates/counts";
 import { Imports, type PickedFile } from "./import/jobs";
 import { ImportError } from "./import/limits";
-import { fillSeparatedPage, IMPORT_SEEDS, printOf, takeExtraCopies } from "./import/rebase";
+import { listReview, resolveReview } from "../shared/importReview";
+import { fillSeparatedPage, IMPORT_SEEDS, printOf, removesTopGroup, takeExtraCopies } from "./import/rebase";
 import { NotionLive, type SitesApi } from "./import/sources/notionLive";
 import { AgentDemos } from "./agentDemo";
 import { makeHandlers } from "./tools";
@@ -476,6 +477,9 @@ export class Notes {
         if (space.tree) void this.docOf(space, name).catch(() => undefined);
       },
       onDocLoaded: (name, doc) => this.attach(space, name, doc),
+      beforeRemote: (name, doc, updates) => {
+        if (name.startsWith("p-") && removesTopGroup(doc, updates)) void this.history.snapshot(record.id, name.slice(2), doc).catch(() => undefined);
+      },
       onState: () => this.workspacesChanged(),
       onPresence: () => this.presenceChanged(),
       onCursorFile: (device, mtimeMs) => space.cursors?.remoteChanged(device, mtimeMs),
@@ -1635,6 +1639,30 @@ export class Notes {
     importCancel: async ({ job }) => {
       this.imports.cancel(job);
       return null;
+    },
+    importReview: async ({ workspace }) => ({ items: listReview(await this.tree(this.space(workspace))) }),
+    importResolve: async ({ workspace, items }) => {
+      const space = this.space(workspace);
+      const tree = await this.tree(space);
+      const host = {
+        tree,
+        by: this.deviceId,
+        now: this.timers.now(),
+        doc: (page: string) => this.docOf(space, `p-${page}`),
+        newDoc: (page: string) => this.freshDoc(space, page),
+        keepVersion: (page: string, doc: Y.Doc) => this.history.snapshot(workspace, page, doc),
+      };
+      const counted: Record<string, number> = {};
+      let done = 0;
+      for (const { id, choice, version } of items) {
+        const result = await resolveReview(host, id, choice, version);
+        if (!result) continue;
+        done++;
+        const key = result === "kept" ? "removed_kept" : result === "trashed" ? "removed_trashed" : result;
+        counted[key] = (counted[key] ?? 0) + 1;
+      }
+      await this.imports.countChoices(counted).catch(() => undefined);
+      return { done };
     },
     notionAccount: async ({ fresh }) => this.notion.account(fresh === true),
     notionImport: async ({ space }) => this.notion.start(space),

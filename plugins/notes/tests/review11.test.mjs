@@ -240,9 +240,10 @@ test("a first zip import's landing page links to its top pages and reports no co
   const landing = s.docs.get(res.root);
   const links = JSON.stringify(landing.getXmlFragment("blocks").toJSON());
   for (const title of ["Home", "Other"]) assert.match(links, new RegExp(`pageId=\\\\"${pageTitled(s.tree, title).id}\\\\"`), `links to ${title}`);
-  assert.equal(res.conflicts, undefined);
+  assert.equal(res.conflicts, 0, "its own landing page isn't a conflict");
   assert.equal(res.complete, true);
-  const again = await zipImport(s, { [`Home ${hex(u(1))}.md`]: "# Home\n\nbody\n" });
-  assert.equal(model.getPage(s.tree, again.root).title, "Notion import (2)");
-  assert.equal(JSON.stringify(s.docs.get(res.root).getXmlFragment("blocks").toJSON()), links, "the first landing page is untouched");
+  const again = await zipImport(s, { [`Home ${hex(u(1))}.md`]: "# Home\n\nbody\n", [`Other ${hex(u(2))}.md`]: "# Other\n\nmore\n" });
+  assert.equal(again.root, res.root);
+  assert.equal(again.conflicts, 0);
+  assert.equal(JSON.stringify(s.docs.get(res.root).getXmlFragment("blocks").toJSON()), links, "re-importing the same export keeps the landing page");
 });

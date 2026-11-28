@@ -630,7 +630,8 @@ export class Imports {
       }
       await forgetJournal();
       job.root = result.root;
-      if (!result.complete) job.incomplete = true;
+      job.conflicts = result.conflicts;
+      job.removed = result.removed;
       job.state = "done";
       job.current = "";
       this.deps.opened(job.workspace, result.root);
@@ -677,12 +678,11 @@ export class Imports {
     job.files = Object.keys(records.records.blocks).length;
     const sink = await this.deps.target(job.workspace);
     onSink(sink);
-    const base = notionRecordId(records.records.spaceId);
-    const earlier = readImports(sink.tree).filter((r) => r.id === base || r.id.startsWith(`${base}:`));
-    const files = Object.assign({}, ...[...earlier].reverse().map((r) => r.files ?? {})) as Record<string, string>;
+    const recordId = notionRecordId(records.records.spaceId);
+    const previous = readImports(sink.tree).find((r) => r.id === recordId);
     const result = await importNotionRecords(records.records, sink, records.reader, {
       workspace: job.workspace,
-      files,
+      files: previous?.files,
       now: this.deps.now(),
       cancelled: () => running.cancelled,
       progress: (p) => {
@@ -696,20 +696,27 @@ export class Imports {
       },
       journal,
     });
-    const recordId = earlier.length ? `${base}:${result.roots[0] ?? job.id}` : base;
     recordImport(sink.tree, { id: recordId, source: job.source, at: this.deps.now(), roots: result.roots, pages: result.pageIds, by: sink.by, files: result.files });
     await sink.flush();
     job.pages = result.pages;
     job.databases = result.databases;
     job.attachments = result.attachments;
     job.skipped = result.skipped;
-    if (!result.complete) job.incomplete = true;
+    job.conflicts = result.conflicts;
+    job.removed = result.removed;
     if (result.roots[0]) job.root = result.roots[0];
     job.roots = result.roots;
     job.state = "done";
     job.current = "";
     if (result.roots[0]) this.deps.opened(job.workspace, result.roots[0]);
     return result.roots;
+  }
+
+  async countChoices(counted: Record<string, number>) {
+    const storage = this.deps.host.storage;
+    const stats = ((await storage.get<Record<string, number>>("importStats")) ?? {}) as Record<string, number>;
+    for (const [key, by] of Object.entries(counted)) if (by) stats[`review.${key}`] = (typeof stats[`review.${key}`] === "number" ? stats[`review.${key}`]! : 0) + by;
+    await storage.set("importStats", stats);
   }
 
   private async count(job: ImportJob) {
@@ -722,7 +729,8 @@ export class Imports {
     bump(`${job.source}.pages`, job.pages);
     bump(`${job.source}.databases`, job.databases);
     bump(`${job.source}.attachments`, job.attachments);
-    if (job.incomplete) bump(`${job.source}.incomplete`);
+    if (job.conflicts) bump(`${job.source}.conflicts_found`, job.conflicts);
+    if (job.removed) bump(`${job.source}.removed_found`, job.removed);
     await storage.set("importStats", stats);
   }
 }

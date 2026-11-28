@@ -26,8 +26,9 @@ function untouched(a, b, ids) {
   }
 }
 
-test("1: a ZIP import never reuses or rewrites a page that synced in while it saved its journal", async () => {
+test("1: a ZIP import treats a page that synced in while it saved its journal as one already here, and never makes it again", async () => {
   const b = memorySink();
+  b.sink.by = "mac-b";
   await zipImport(b, FILES);
   const home = editOnB(b, "Home, edited", "edited on B");
   const before = new Set(model.allPages(b.tree).map((p) => p.id));
@@ -37,13 +38,14 @@ test("1: a ZIP import never reuses or rewrites a page that synced in while it sa
   untouched(a, b, before);
   assert.equal(model.getPage(a.tree, home).title, "Home, edited");
   assert.match(textOf(a.docs.get(home)), /edited on B/);
-  assert.ok(!before.has(result.root), "the new landing page is its own page");
-  for (const id of result.pageIds) assert.ok(!before.has(id), "every imported page is new");
-  assert.equal(livePages(a.tree).filter((p) => p.parent === "").length, 2, "two landing pages, side by side");
+  for (const id of before) assert.equal(model.getPage(a.tree, id).createdBy, "mac-b", `page ${id} isn't made again`);
+  assert.equal(livePages(a.tree).filter((p) => p.parent === "").length, 1, "the landing page that synced in is the one used");
+  assert.ok(before.has(result.root));
 });
 
-test("1: a records import never reuses or rewrites a page that synced in while it saved its journal", async () => {
+test("1: a records import treats a page that synced in while it saved its journal as one already here, and never makes it again", async () => {
   const b = memorySink();
+  b.sink.by = "mac-b";
   await recordsImport(b, makeRecords());
   const home = editOnB(b, "Home, edited", "edited on B");
   const before = new Set(model.allPages(b.tree).map((p) => p.id));
@@ -51,7 +53,8 @@ test("1: a records import never reuses or rewrites a page that synced in while i
   const result = await M.importNotionRecords(makeRecords(), a.sink, recordsReader(new Map()), { workspace: WS, now: 1_800_000_000_000, journal: async () => merge(a, b) });
   untouched(a, b, before);
   assert.equal(model.getPage(a.tree, home).title, "Home, edited");
-  for (const id of result.pageIds) assert.ok(!before.has(id), "every imported page is new");
+  for (const id of before) assert.equal(model.getPage(a.tree, id).createdBy, "mac-b", `page ${id} isn't made again`);
+  assert.ok(result.pageIds.length > 0);
 });
 
 function journalWorld(failing) {

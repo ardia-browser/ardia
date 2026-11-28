@@ -1,3 +1,4 @@
+import { ImportConflictBanner } from "../import/ImportReview";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Awareness } from "y-protocols/awareness";
 import type * as Y from "yjs";
@@ -191,6 +192,7 @@ export function PageBody({
     <DatabaseHost value={host}>
     <article className={`n-page font-${meta.font}${meta.fullWidth ? " is-full" : ""}${meta.smallText ? " is-small" : ""}${meta.cover ? " has-cover" : ""}${meta.icon ? " has-icon" : ""}`} data-testid="page" data-page-id={page}>
       <Cover meta={meta} tree={tree} client={app.client} workspace={workspace} readOnly={readOnly} by={by} />
+      {embedded ? null : <ImportConflictBanner workspace={workspace} page={page} />}
       {meta.kind !== "database" ? (
       <div className="n-page-column">
         <header className="n-page-header">

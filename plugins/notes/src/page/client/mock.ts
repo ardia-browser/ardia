@@ -1,3 +1,4 @@
+import { listReview, resolveReview, reviewOf } from "../../shared/importReview";
 import * as Y from "yjs";
 import { createMockNotion } from "./mockNotion";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness";
@@ -496,6 +497,23 @@ export function createMockClient(options: MockOptions = {}): NotesClient & { int
       }
       return root;
     },
+    review: (workspace, root) => {
+      const t = tree(workspace);
+      const [notes, ideas] = childrenOf(t, root);
+      if (!notes || !ideas) return { conflicts: 0, removed: 0 };
+      const body = new Y.Doc();
+      writeBlocks(blocksOf(body), [{ type: "paragraph", content: "Notion's meeting notes." }]);
+      t.transact(() => {
+        const conflict = new Y.Map<unknown>();
+        for (const [k, v] of Object.entries({ kind: "page", page: notes.id, title: "Meeting notes", at: Date.now(), source: "notion", fields: { title: "Meeting notes (Notion)" }, props: {}, fp: "mock", fpkeys: "[]" })) conflict.set(k, v);
+        conflict.set("body", Y.encodeStateAsUpdate(body));
+        reviewOf(t).set(`page:${notes.id}`, conflict);
+        const removed = new Y.Map<unknown>();
+        for (const [k, v] of Object.entries({ kind: "removed", page: ideas.id, title: "Ideas", at: Date.now(), source: "notion" })) removed.set(k, v);
+        reviewOf(t).set(`removed:${ideas.id}`, removed);
+      });
+      return { conflicts: 1, removed: 1 };
+    },
   });
 
   const counts: Record<string, number> = {};
@@ -743,6 +761,13 @@ export function createMockClient(options: MockOptions = {}): NotesClient & { int
     agentDemo: ({ workspace }) => mockAgents.start(workspace),
     agentDemoStatus: ({ job }) => mockAgents.demoStatus(job),
     importCancel: ({ job }) => mockImports.cancel(job),
+    importReview: ({ workspace }) => ({ items: listReview(tree(workspace)) }),
+    importResolve: async ({ workspace, items }) => {
+      const host = { tree: tree(workspace), by: me.deviceId, now: Date.now(), doc: async (page: PageId) => pageDoc(workspace, page), newDoc: (page: PageId) => pageDoc(workspace, page) };
+      let done = 0;
+      for (const { id, choice, version } of items) if (await resolveReview(host, id, choice, version)) done++;
+      return { done };
+    },
     notionAccount: () => mockNotion.account(),
     notionImport: ({ space }) => mockNotion.start(space),
     notionImportStatus: () => mockNotion.status(),

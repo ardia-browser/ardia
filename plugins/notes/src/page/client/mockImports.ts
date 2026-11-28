@@ -12,7 +12,7 @@ export const mockGettingStarted = [
   { type: "paragraph", content: "" },
 ];
 
-export function createMockImports({ finish }: { finish: (workspace: WorkspaceId, title: string) => PageId }) {
+export function createMockImports({ finish, review }: { finish: (workspace: WorkspaceId, title: string) => PageId; review?: (workspace: WorkspaceId, root: PageId) => { conflicts: number; removed: number } }) {
   const jobs = new Map<string, ImportJob>();
   const timers = new Map<string, ReturnType<typeof setInterval>>();
   let latest: string | null = null;
@@ -53,7 +53,8 @@ export function createMockImports({ finish }: { finish: (workspace: WorkspaceId,
           }
           if (done >= FILES.length) {
             const root = finish(workspace, `${importSource(source)?.title ?? "Notes"} import`);
-            jobs.set(id, { ...next, filesDone: FILES.length, current: "", state: "done", root, finishedAt: Date.now() });
+            const found = params().has("importReview") && review ? review(workspace, root) : { conflicts: 0, removed: 0 };
+            jobs.set(id, { ...next, filesDone: FILES.length, current: "", state: "done", root, finishedAt: Date.now(), ...(found.conflicts ? { conflicts: found.conflicts } : {}), ...(found.removed ? { removed: found.removed } : {}) });
             return stop(id);
           }
           jobs.set(id, next);

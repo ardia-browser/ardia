@@ -100,7 +100,7 @@ test("Notion zip pages take ids from the Notion ids in their file names, with th
   assert.match(M.syncedId("ws0000000001", "abc"), /^[0-9a-f]{12}$/);
 });
 
-test("importing the same Notion zip again brings it in as a separate set of pages and never touches the first", async () => {
+test("importing the same Notion zip again updates its pages in place instead of making a second tree", async () => {
   const n = await notesWith();
   const warned = [];
   const original = console.warn;
@@ -123,19 +123,64 @@ test("importing the same Notion zip again brings it in as a separate set of page
   assert.equal(imports.length, 1);
   assert.ok(imports[0][0].startsWith(M.SYNCED_EXPORT_PREFIX));
 
-  const specDoc = await n.doc(spec.id);
-  const changes = [];
-  specDoc.on("update", () => changes.push("spec"));
   const second = await n.run(zipOf(exportFiles("Export-bbbbbbbb-0000-4000-8000-000000000002")), "Export again.zip");
   const t2 = await n.tree();
-  assert.notEqual(second.root, first.root, "the second import gets its own top page");
-  assert.equal(model.getPage(t2, second.root).title, "Notion import (2)");
-  assert.equal(model.getPage(t2, first.root).title, root.title, "the first import's top page is untouched");
-  for (const p of before) assert.deepEqual(model.getPage(t2, p.id), p, `${p.title} is untouched`);
-  assert.deepEqual(changes, [], "the first import's pages get no edits");
-  assert.deepEqual(D.readSchema(await n.doc(tasks.id)).map((p) => p.id), propIds);
-  assert.equal(Object.keys(t2.getMap("imports").toJSON()).length, 2);
-  const seconds = model.allPages(t2).filter((p) => p.title === "Write spec" && !p.archivedAt);
-  assert.equal(seconds.length, 2, "the second import brings its own copy");
+  assert.equal(second.root, first.root, "the import's top page is reused");
+  assert.equal(live(t2).length, before.length, "no page is added twice");
+  assert.deepEqual(new Set(live(t2).map((p) => p.id)), new Set(before.map((p) => p.id)));
+  assert.equal(Object.keys(t2.getMap("imports").toJSON()).length, 1);
+  assert.deepEqual(D.readSchema(await n.doc(tasks.id)).map((p) => p.id), propIds, "database properties keep their ids");
+  assert.equal(byTitle(t2, "Write spec").id, spec.id);
+  assert.equal(root.title, model.getPage(t2, first.root).title);
 });
 
+test("a changed Notion export updates pages untouched here, adds new ones and lists pages gone from Notion for review", async () => {
+  const n = await notesWith();
+  const prefix = "Export-cccccccc-0000-4000-8000-000000000003";
+  const files = exportFiles(prefix);
+  await n.run(zipOf(files));
+  const t1 = await n.tree();
+  const projects = byTitle(t1, "Projects");
+  const spec = byTitle(t1, "Write spec");
+  const specDoc = await n.doc(spec.id);
+  const projectsPath = Object.keys(files).find((p) => p.endsWith("Projects 11111111111111111111111111111111.md"));
+  const specPath = Object.keys(files).find((p) => p.endsWith("Write spec 33333333333333333333333333333333.md"));
+  const changed = { ...files };
+  delete changed[projectsPath];
+  changed[specPath] = new TextEncoder().encode("# Write spec\n\nRewritten in Notion.\n");
+  changed[`${prefix}/Fresh idea 44444444444444444444444444444444.md`] = new TextEncoder().encode("# Fresh idea\n\nNew since last time.\n");
+  const before = n.reads.length;
+  await n.run(zipOf(changed), "Export changed.zip");
+  const t2 = await n.tree();
+  assert.equal(model.getPage(t2, projects.id).archivedAt, 0, "a page gone from the export isn't trashed by itself");
+  assert.ok(t2.getMap("importReview").has(`removed:${projects.id}`), "it's listed as removed in Notion");
+  assert.equal(byTitle(t2, "Write spec").id, spec.id);
+  assert.equal(await n.doc(spec.id), specDoc, "the open page's doc is updated, not replaced");
+  const text = JSON.stringify(model.blocksOf(specDoc).toJSON());
+  assert.match(text, /Rewritten in Notion/);
+  const fresh = byTitle(t2, "Fresh idea");
+  assert.equal(fresh.id, M.syncedId(n.ws, "44444444444444444444444444444444"));
+  assert.ok(n.reads.length > before);
+});
+
+test("re-importing an unchanged zip leaves page content and attachments alone", async () => {
+  const n = await notesWith();
+  const zip = zipOf(exportFiles("Export-dddddddd-0000-4000-8000-000000000004"));
+  await n.run(zip);
+  const t1 = await n.tree();
+  const spec = byTitle(t1, "Write spec");
+  const workspace = byTitle(t1, "Workspace");
+  const specDoc = await n.doc(spec.id);
+  const workspaceDoc = await n.doc(workspace.id);
+  const updates = [];
+  specDoc.on("update", () => updates.push("spec"));
+  workspaceDoc.on("update", () => updates.push("workspace"));
+  const record = Object.values(t1.getMap("imports").toJSON())[0];
+  assert.ok(Object.keys(record.files ?? {}).length >= 1, "the image's mark is kept");
+  await n.run(zip, "Export same.zip");
+  assert.deepEqual(updates, [], "unchanged pages get no edits");
+  const t2 = await n.tree();
+  const image = JSON.stringify(model.blocksOf(workspaceDoc).toJSON()).match(/file:[0-9a-f]{64}/);
+  assert.ok(image, "the image still points at the stored file");
+  assert.equal(live(t2).length, live(t1).length);
+});

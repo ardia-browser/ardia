@@ -539,7 +539,7 @@ test("pages in Notion's trash, or under a page in it, are left out", async () =>
   assert.ok(!r.flat(r.blocksOf("Home")).some((b) => b.type === "subpage" && !model.getPage(r.tree, b.props.pageId)));
 });
 
-test("importing the same workspace again brings a separate set under its own page and never touches the first", async () => {
+test("importing the same workspace again keeps every page's id and updates it in place, like a sync", async () => {
   const records = makeRecords();
   const dir = withFiles(records);
   const { readFileSync } = await import("node:fs");
@@ -559,21 +559,21 @@ test("importing the same workspace again brings a separate set under its own pag
   again.blocks[u(2)].value.value.properties.title = [["Bigger"]];
   again.blocks[u(1)].value.value.content = again.blocks[u(1)].value.value.content.filter((c) => c !== u(36));
   delete again.blocks[u(36)];
-  const snapshot = JSON.stringify(model.allPages(s.tree));
-  const homeBody = JSON.stringify(model.blocksOf(homeDoc).toJSON());
   const second = await M.importNotionRecords(again, s.sink, reader, { workspace: "ws0000000001" });
-  assert.equal(second.roots.length, 1, "the second import sits under one page of its own");
-  const wrapper = model.getPage(s.tree, second.roots[0]);
-  assert.equal(wrapper.title, "Notion import (2)");
-  assert.equal(wrapper.parent, "");
-  for (const p of JSON.parse(snapshot)) assert.deepEqual(model.getPage(s.tree, p.id), p, `${p.title} from the first import is untouched`);
-  assert.equal(JSON.stringify(model.blocksOf(homeDoc).toJSON()), homeBody);
+  assert.deepEqual(second.roots, first.roots);
+  const home = model.getPage(s.tree, before.get("Home"));
+  assert.equal(home.title, "Home, renamed");
+  assert.equal(s.docs.get(home.id), homeDoc, "the open page's doc is updated, not replaced");
+  assert.equal(M.readDoc(model.blocksOf(homeDoc)).find((b) => b.id === u(2).replace(/-/g, "") || b.id === u(2))?.content[0].text, "Bigger");
+  assert.equal(model.getPage(s.tree, before.get("Child A")).archivedAt, 0);
+  assert.equal(model.getPage(s.tree, before.get("Child B")).archivedAt, 0, "a page gone from Notion isn't trashed by itself");
+  assert.equal(second.removed, 1, "it's listed for review instead");
+  assert.equal(second.archived, 0);
   assert.deepEqual(D.readViews(s.docs.get(db.id)).map((v) => v.id), viewIds);
   assert.deepEqual(D.readSchema(s.docs.get(db.id)).map((p) => p.id), propIds);
-  const renamed = model.allPages(s.tree).find((p) => p.title === "Home, renamed");
-  assert.equal(renamed.parent, wrapper.id);
-  assert.notEqual(renamed.id, before.get("Home"));
-  assert.equal(model.allPages(s.tree).filter((p) => p.title === "Row one").length, 2, "each import has its own rows");
+  const rows = D.databaseRows(s.tree, db.id);
+  assert.deepEqual(rows.map((p) => p.title), ["Row two", "Row one", "Row three"]);
+  assert.equal(model.allPages(s.tree).filter((p) => p.title === "Row one").length, 1);
   const other = await M.importNotionRecords(makeRecords(), sinkFor().sink, reader, { workspace: "ws0000000002" });
   assert.notEqual(other.roots[0], first.roots[0], "ids are scoped to the workspace");
 });

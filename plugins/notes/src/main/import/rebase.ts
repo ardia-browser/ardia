@@ -5,6 +5,7 @@ import { Sha256 } from "../sha256";
 
 const BASE_KEY = "imported";
 const QUIET_VALUES = new Set(["default", "left", "false", ""]);
+const QUIET_DEFAULTS: Record<string, unknown> = { showPreview: true, previewWidth: 512, isToggleable: false, level: 1 };
 
 export const printOf = (text: string): string => hex(new Sha256().update(new TextEncoder().encode(text)).digest().subarray(0, 8));
 
@@ -22,7 +23,7 @@ function canonical(node: unknown): string {
   if (node instanceof Y.XmlText) return stableJson(node.toDelta());
   if (!(node instanceof Y.XmlElement)) return "";
   const attrs = Object.entries(node.getAttributes() as Record<string, unknown>)
-    .filter(([k, v]) => k !== "id" && v !== null && v !== undefined && !QUIET_VALUES.has(String(v)))
+    .filter(([k, v]) => k !== "id" && v !== null && v !== undefined && !QUIET_VALUES.has(String(v)) && !(QUIET_DEFAULTS[k] !== undefined && String(QUIET_DEFAULTS[k]) === String(v)))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([k, v]) => `${k}=${stableJson(v)}`)
     .join(" ");
@@ -77,6 +78,23 @@ export function writeFirstBody(doc: Y.Doc, print: string, fill: (fragment: Y.Xml
     const seed: Seed = { print, client: Number(key[0]), clock: Number(key[1]), ...(by ? { by } : {}) };
     doc.getMap<Seed>(IMPORT_SEEDS).set(randomSeedId(), seed);
   });
+}
+
+export function removesTopGroup(doc: Y.Doc, updates: Uint8Array[]): boolean {
+  const fragment = blocksOf(doc);
+  if (!fragment.length) return false;
+  const tops = fragment.toArray().map((node) => (node as { _item?: { id?: { client: number; clock: number } } })._item?.id).filter((id): id is { client: number; clock: number } => !!id);
+  if (!tops.length) return false;
+  for (const update of updates) {
+    let deletes: Map<number, { clock: number; len: number }[]>;
+    try {
+      deletes = Y.decodeUpdate(update).ds.clients as Map<number, { clock: number; len: number }[]>;
+    } catch {
+      continue;
+    }
+    for (const id of tops) for (const range of deletes.get(id.client) ?? []) if (id.clock >= range.clock && id.clock < range.clock + range.len) return true;
+  }
+  return false;
 }
 
 export type ExtraCopy = { key: string; copy: Y.XmlElement; shared: boolean };

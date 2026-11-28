@@ -450,6 +450,38 @@ for (const name of BROWSERS) {
       });
     }
 
+    test("after a re-import, the review lists what changed in both places and what Notion removed, and each choice clears it", async () => {
+      const { context, page } = await open("importReview");
+      await page.waitForSelector(".bn-editor", { timeout: 30_000 });
+      await page.getByTestId("nav-import").click();
+      await page.getByTestId("import-sheet").waitFor();
+      await page.getByTestId("import-show-others").click();
+      await page.getByTestId("import-source-markdown").click();
+      await page.getByTestId("import-choose-other").click();
+      await page.getByTestId("import-review-line").waitFor({ timeout: 15_000 });
+      assert.equal(await page.getByTestId("import-review-line").locator("span").innerText(), "1 page changed in both Notion and Notes · 1 page removed in Notion");
+      await page.getByTestId("import-review-open").click();
+      await page.getByTestId("import-review").waitFor();
+      assert.equal(await page.getByTestId("import-review-item").count(), 2);
+      const conflict = page.locator('[data-testid="import-review-item"][data-kind="page"]');
+      assert.deepEqual(await conflict.locator("button").allInnerTexts(), ["Keep mine", "Use Notion’s", "Keep both"]);
+      const removed = page.locator('[data-testid="import-review-item"][data-kind="removed"]');
+      assert.deepEqual(await removed.locator("button").allInnerTexts(), ["Keep", "Move to Trash"]);
+      await conflict.getByTestId("import-review-both").click();
+      await until(async () => (await page.getByTestId("import-review-item").count()) === 1, "the conflict is resolved");
+      await page.getByTestId("import-review-all-keep").click();
+      await page.getByTestId("import-review-empty").waitFor();
+      const titles = await page.evaluate(() => {
+        const docs = window.notesClient.internals.docs;
+        const tree = docs.get([...docs.keys()].find((k) => k.endsWith("|ws")));
+        return [...tree.getMap("pages").values()].map((e) => [e.get("title"), e.get("archivedAt")]);
+      });
+      assert.ok(titles.some(([t]) => t === "Meeting notes (Notion) (Notion)"), "Keep both made Notion's copy beside the page");
+      assert.ok(titles.some(([t, a]) => t === "Ideas" && !a), "Keep left the removed page where it is");
+      assert.deepEqual(page.errors, []);
+      await context.close();
+    });
+
     for (const scheme of ["light", "dark"]) {
       test(`Apple Notes imports from the app in one click (${scheme})`, async () => {
         const { context, page } = await open(scheme === "dark" ? "noAppIcon" : "", scheme);

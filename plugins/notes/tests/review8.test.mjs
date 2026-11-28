@@ -63,6 +63,37 @@ function clearBody(doc) {
   doc.transact(() => fragment.delete(0, fragment.length));
 }
 
+test("1: a body cleared here stays cleared when Notion didn't change it, and counts a conflict when it did", async () => {
+  const s = memorySink();
+  await recordsImport(s, makeRecords());
+  const home = pageTitled(s.tree, "Home");
+  clearBody(s.docs.get(home.id));
+  const same = await recordsImport(s, makeRecords());
+  assert.equal(textOf(s.docs.get(home.id)), "", "the cleared body stays cleared");
+  assert.equal(same.conflicts, 0);
+  const changed = await recordsImport(s, makeRecords({ body: "rewritten in notion" }));
+  assert.equal(textOf(s.docs.get(home.id)), "");
+  assert.equal(changed.conflicts, 1);
+
+  const z = memorySink();
+  const files = { [`Home ${hex(u(1))}.md`]: "# Home\n\nzip body\n" };
+  await zipImport(z, files);
+  const zhome = pageTitled(z.tree, "Home");
+  clearBody(z.docs.get(zhome.id));
+  await zipImport(z, files);
+  assert.equal(textOf(z.docs.get(zhome.id)), "");
+});
+
+test("3: a body that goes A, empty, then A again in Notion comes back", async () => {
+  const s = memorySink();
+  await recordsImport(s, makeRecords());
+  const home = pageTitled(s.tree, "Home");
+  await recordsImport(s, makeRecords({ homeContent: [u(60)] }));
+  assert.equal(textOf(s.docs.get(home.id)), "");
+  await recordsImport(s, makeRecords());
+  assert.match(textOf(s.docs.get(home.id)), /hello from notion/);
+});
+
 const boldOrLiteral = (bold) => makeRecords({ homeContent: [u(5), u(60)], extraBlocks: [block(u(5), "text", { properties: { title: bold ? [["x", [["b"]]]] : [["<bold>x</bold>"]] } })] });
 
 test("3: two Macs importing different first versions whose text looks alike converge to the same document", async () => {
@@ -98,6 +129,50 @@ test("3: two Macs importing the same first version at once keep both copies, edi
   assert.equal(M.importedCopies(merged), 2);
 });
 
+test("7: a page with no import base keeps local values that differ from Notion and counts a conflict, then records the base", async () => {
+  const s = memorySink();
+  await recordsImport(s, makeRecords());
+  const home = pageTitled(s.tree, "Home");
+  const entry = s.tree.getMap("pages").get(home.id);
+  s.tree.transact(() => {
+    entry.delete("imported");
+    entry.set("title", "Mine");
+    entry.set("fullWidth", true);
+    entry.set("locked", true);
+  });
+  const renamed = makeRecords();
+  renamed.blocks[u(1)].value.value.properties.title = [["Home v2"]];
+  const first = await recordsImport(s, renamed);
+  const after = model.getPage(s.tree, home.id);
+  assert.deepEqual([after.title, after.fullWidth, after.locked], ["Mine", true, true]);
+  assert.ok(first.conflicts >= 1);
+  const again = await recordsImport(s, renamed);
+  assert.equal(model.getPage(s.tree, home.id).title, "Mine");
+  assert.equal(again.conflicts, 1, "an unresolved conflict stays listed until it's resolved");
+  assert.equal(s.tree.getMap("importReview").size, 1, "listed once, not twice");
+
+  const z = memorySink();
+  await zipImport(z, { [`Home ${hex(u(1))}.md`]: "# Home\n\nzip body\n" });
+  const zipped = pageTitled(z.tree, "Home");
+  const wide = makeRecords();
+  wide.blocks[u(1)].value.value.format = { page_full_width: true };
+  await recordsImport(z, wide);
+  assert.equal(model.getPage(z.tree, zipped.id).fullWidth, true, "a setting only the records import knows is added to a page untouched on what both know, without a conflict");
+});
+
+test("2: a page whose blocks a partial crawl didn't read keeps its body and base", async () => {
+  const s = memorySink();
+  await recordsImport(s, makeRecords());
+  const home = pageTitled(s.tree, "Home");
+  const partial = makeRecords();
+  delete partial.blocks[u(2)];
+  partial.incomplete = { collections: [], blocks: [u(2)] };
+  await recordsImport(s, partial);
+  assert.match(textOf(s.docs.get(home.id)), /hello from notion/, "the unread body isn't erased");
+  await recordsImport(s, makeRecords({ body: "complete again" }));
+  assert.match(textOf(s.docs.get(home.id)), /complete again/, "a later complete crawl still updates it, so the base was kept");
+});
+
 test("12: built-in Notion asset paths take no percent escapes at all, and signed queries stay as they are", () => {
   const origin = "https://www.notion.so";
   assert.equal(M.assetUrl("/icons/%41bc.svg", origin), null);
@@ -123,7 +198,45 @@ test("13: an ordinary zip read refuses an entry that inflates past its declared 
   await assert.rejects(reader.read(reader.entries[0], 1 << 20), /more than the zip says|isn't the size/);
 });
 
-test("9: each zip import journals its own root before it appears in the tree", async () => {
+test("8: a page under a row a partial crawl left out stays, and a zip whose table couldn't be read trashes nothing of it", async () => {
+  const s = memorySink();
+  const child = block(u(400), "page", { parent_table: "block", parent_id: u(302), properties: { title: [["Under the row"]] } });
+  const first = makeRecords({ rows: [u(301), u(302)], extraBlocks: [child] });
+  first.blocks[u(302)].value.value.content = [u(400)];
+  await recordsImport(s, first);
+  const under = pageTitled(s.tree, "Under the row");
+  const partial = makeRecords({ rows: [u(301)] });
+  partial.incomplete = { collections: [u(100)], blocks: [] };
+  await recordsImport(s, partial);
+  assert.equal(model.getPage(s.tree, under.id).archivedAt, 0, "the omitted row's subpage stays");
+
+  const z = memorySink();
+  const files = { [`Tasks ${hex(u(500))}.csv`]: "Name,Status\nWrite,Done\n", [`Home ${hex(u(1))}.md`]: "# Home\n\nbody\n" };
+  await zipImport(z, files);
+  const tasks = pageTitled(z.tree, "Tasks");
+  await zipImport(z, files, { fail: (path) => path.endsWith(".csv") });
+  assert.equal(model.getPage(z.tree, tasks.id).archivedAt, 0, "an unreadable table isn't taken as deleted");
+  assert.equal(model.getPage(z.tree, pageTitled(z.tree, "Write").id).archivedAt, 0);
+});
+
+test("6: table rows without a Notion id follow their own identity when the export reorders them", async () => {
+  const z = memorySink();
+  const csv = (rows) => ({ [`Tasks ${hex(u(500))}.csv`]: `Name,Status\n${rows.join("\n")}\n` });
+  await zipImport(z, csv(["Apples,Todo", "Bread,Todo", "Same,Todo", "Same,Todo"]));
+  const bread = pageTitled(z.tree, "Bread");
+  z.tree.transact(() => z.tree.getMap("pages").get(bread.id).set("title", "Bread, mine"));
+  await zipImport(z, csv(["Bread,Todo", "Same,Todo", "Apples,Todo", "Same,Todo"]));
+  assert.equal(model.getPage(z.tree, bread.id).title, "Bread, mine", "the edited row keeps its edit");
+  const apples = pageTitled(z.tree, "Apples");
+  assert.notEqual(apples.id, bread.id);
+  const same = z.tree.getMap("pages");
+  const live = model.allPages(z.tree).filter((p) => !p.deleted && !p.archivedAt);
+  assert.equal(live.filter((p) => p.title === "Same").length, 2);
+  assert.equal(live.filter((p) => p.title === "Bread").length, 0, "no row takes another row's identity");
+  assert.ok(same.size > 0);
+});
+
+test("9: a zip import journals each new subtree root before it appears in the tree", async () => {
   const z = memorySink();
   const one = { [`Home ${hex(u(1))}.md`]: "# Home\n\nbody\n" };
   const seen = [];
@@ -139,9 +252,9 @@ test("9: each zip import journals its own root before it appears in the tree", a
   const plan2 = await M.planFor("notion", { files: Object.keys(two).map((path) => ({ path, size: 10 })), read: async (p) => new TextEncoder().encode(two[p]) });
   let checks = 0;
   await assert.rejects(M.writePlan(plan2, z.sink, { title: "Notion import", icon: "📥" }, () => {}, () => ++checks > 2, 2, { sync: { workspace: "ws0000000001", candidates: M.readImports(z.tree) }, journal }));
-  assert.equal(seen.length, 1, "the second import's own root is journaled");
-  assert.equal(seen[0].present, false, "before it exists");
-  assert.notEqual(seen[0].id, first.root);
+  assert.equal(seen.length, 1, "the new page under the kept root is journaled");
+  assert.equal(seen[0].present, false);
+  assert.equal(seen[0].id, M.syncedId("ws0000000001", hex(u(2))));
 });
 
 test("9: flushDurable's deadline counts from the start, not from when its writes finish", async () => {
@@ -221,7 +334,7 @@ const finished = async (n, job) =>
     return terminal(j) ? j : null;
   }, 20_000, "import ends");
 
-test("9: a cancelled second import leaves nothing of it live, and the first stays as it was", async () => {
+test("9: a cancelled re-import leaves no new page live under the kept root", async () => {
   const w = notesWorld();
   const n = w.boot();
   const ws = await n.start();
@@ -231,13 +344,13 @@ test("9: a cancelled second import leaves nothing of it live, and the first stay
   await until(async () => {
     const j = await n.status(job);
     return terminal(j) || (j.state === "writing" && j.filesDone > 4);
-  }, 20_000, "second import underway");
+  }, 20_000, "re-import underway");
   await n.notes.call("importCancel", { job });
   const end = await finished(n, job);
   assert.equal(end.state, "cancelled");
   const tree = n.notes.treeOf(ws);
-  const live = model.allPages(tree).filter((p) => !p.deleted && !model.isArchivedDeep(tree, p.id) && /^Page \d+$/.test(p.title));
-  assert.deepEqual(live.map((p) => p.title).sort(), ["Page 0", "Page 1", "Page 2"], "only the first import's pages are live");
+  const live = model.allPages(tree).filter((p) => !p.deleted && !p.archivedAt && /^Page \d+$/.test(p.title));
+  assert.deepEqual(live.map((p) => p.title).sort(), ["Page 0", "Page 1", "Page 2"]);
   await n.stop();
 });
 
@@ -277,6 +390,26 @@ const withStatus = (rows = [u(301), u(302)]) => {
 };
 const dbPage = (tree) => pageTitled(tree, "Tasks");
 
+test("5: a records re-import keeps columns and views added or edited here, and still applies Notion's changes", async () => {
+  const s = memorySink();
+  await recordsImport(s, withStatus());
+  const db = dbPage(s.tree);
+  const doc = s.docs.get(db.id);
+  const mineCol = D.addProperty(doc, { type: "text", name: "My notes" });
+  const mineView = D.addView(doc, "board", { name: "My board" });
+  const imported = D.readViews(doc).find((v) => v.id !== mineView);
+  D.updateView(doc, imported.id, { name: "Renamed here" });
+  await recordsImport(s, withStatus());
+  assert.ok(D.readSchema(doc).some((p) => p.id === mineCol), "a local column stays");
+  assert.ok(D.readViews(doc).some((v) => v.id === mineView), "a local view stays");
+  assert.equal(D.readViews(doc).find((v) => v.id === imported.id).name, "Renamed here", "a local edit to an imported view stays");
+  const renamed = withStatus();
+  renamed.collections[u(100)].value.value.schema.stat.name = "Stage";
+  await recordsImport(s, renamed);
+  assert.ok(D.readSchema(doc).some((p) => p.name === "Stage"), "Notion's rename of a column untouched here applies");
+  assert.ok(D.readSchema(doc).some((p) => p.id === mineCol));
+});
+
 const entriesWithId = (doc, id) => {
   let n = D.viewMapOf(doc).has(id) ? 1 : 0;
   D.viewsOf(doc).forEach((e) => (n += e.get("id") === id ? 1 : 0));
@@ -293,6 +426,23 @@ test("11: two Macs importing the same database for the first time end with one e
   const views = D.readViews(doc);
   assert.ok(views.length >= 1);
   for (const v of views) assert.equal(entriesWithId(doc, v.id), 1, `view ${v.id} is stored once`);
+});
+
+test("11: a database imported from records then a zip, or a zip then records, has each column once", async () => {
+  const csv = { [`Tasks ${hex(u(60))}.csv`]: "Name,Status\nRow 301,Todo\nRow 302,Done\n" };
+  const r = memorySink();
+  await recordsImport(r, withStatus());
+  await zipImport(r, csv);
+  const names = D.readSchema(r.docs.get(dbPage(r.tree).id)).map((p) => p.name);
+  assert.equal(names.filter((n) => n === "Status").length, 1, `records then zip: ${names}`);
+
+  const z = memorySink();
+  await zipImport(z, csv);
+  const zdb = dbPage(z.tree);
+  await recordsImport(z, withStatus());
+  const after = D.readSchema(z.docs.get(zdb.id));
+  assert.equal(after.filter((p) => p.name === "Status").length, 1, `zip then records: ${after.map((p) => p.name)}`);
+  assert.equal(dbPage(z.tree).id, zdb.id);
 });
 
 function shareDevice() {

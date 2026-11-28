@@ -1920,6 +1920,30 @@ describe("files and folders", () => {
     assert.equal(host.calls("files.unwatch").length, 3);
   });
 
+  test("codex round 5: an unwatch that stays busy gives up at its deadline and says so", async () => {
+    const { UNWATCH_LIMITS } = await import("./files.ts");
+    const kept = UNWATCH_LIMITS.deadlineMs;
+    UNWATCH_LIMITS.deadlineMs = 300;
+    let tries = 0;
+    const { runtime, errors } = await started({}, {
+      "files.watch": () => ({ watch: "wd" }),
+      "files.unwatch": () => {
+        tries++;
+        throw Object.assign(new Error("busy"), { code: "busy" });
+      },
+    });
+    const watch = runtime.ardia.files.watch(() => {});
+    await settle();
+    watch.dispose();
+    for (let i = 0; i < 60; i++) await new Promise((resolve) => setTimeout(resolve, 25));
+    const settled = tries;
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(tries, settled, "it stops trying after the deadline");
+    assert.ok(tries >= 2 && tries < 12);
+    assert.ok(errors.some((e) => e?.code === "timeout"), "the give-up is reported");
+    UNWATCH_LIMITS.deadlineMs = kept;
+  });
+
   test("a watch whose root went away hears gone once, then nothing, and disposing it sends nothing", async () => {
     const { host, runtime } = await started({}, { "files.watch": { watch: "w1" }, "files.unwatch": { ok: true } });
     const seen = [];

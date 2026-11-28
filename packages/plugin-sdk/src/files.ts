@@ -30,6 +30,8 @@ export function deliverFilesChange(registry: Registry, data: Record<string, unkn
   }
 }
 
+export const UNWATCH_LIMITS = { deadlineMs: 60_000 };
+
 export function filesApi(rpc: Rpc, registry: Registry, report: (error: unknown) => void) {
   const watches = registry.files;
   const read = async (path: string, options: RootOption & { offset?: number; length?: number } = {}): Promise<FileReadResult> => {
@@ -48,7 +50,9 @@ export function filesApi(rpc: Rpc, registry: Registry, report: (error: unknown) 
   const write = (path: string, data: string, options: RootOption & { exclusive?: boolean } = {}) =>
     rpc.request<FileWriteResult>(M.filesWrite, { path, data, ...rootOf(options), ...(options.exclusive ? { exclusive: true } : {}) });
   const unwatch = async (watch: string): Promise<void> => {
+    const until = Date.now() + UNWATCH_LIMITS.deadlineMs;
     for (let wait = 50; ; wait = Math.min(wait * 2, 2000)) {
+      if (Date.now() >= until) return report(new PluginError("timeout", `files.unwatch for ${watch} stayed busy for ${Math.round(UNWATCH_LIMITS.deadlineMs / 1000)} s, so it was given up; Ardia ends the watch when the channel closes.`));
       try {
         await rpc.request(M.filesUnwatch, { watch }, { protocol: true });
         return;

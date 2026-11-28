@@ -358,6 +358,7 @@
       report(error);
     }
   }
+  var UNWATCH_LIMITS = { deadlineMs: 6e4 };
   function filesApi(rpc, registry, report) {
     const watches = registry.files;
     const read = async (path, options = {}) => {
@@ -375,7 +376,9 @@
     };
     const write = (path, data, options = {}) => rpc.request(HOST_METHODS.filesWrite, { path, data, ...rootOf(options), ...options.exclusive ? { exclusive: true } : {} });
     const unwatch = async (watch2) => {
+      const until = Date.now() + UNWATCH_LIMITS.deadlineMs;
       for (let wait = 50; ; wait = Math.min(wait * 2, 2e3)) {
+        if (Date.now() >= until) return report(new PluginError("timeout", `files.unwatch for ${watch2} stayed busy for ${Math.round(UNWATCH_LIMITS.deadlineMs / 1e3)} s, so it was given up; Ardia ends the watch when the channel closes.`));
         try {
           await rpc.request(HOST_METHODS.filesUnwatch, { watch: watch2 }, { protocol: true });
           return;

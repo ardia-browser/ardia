@@ -15,3 +15,9 @@ export function keptTabsAdded(groups: BrowserState["groups"], prev: BrowserState
   }
   return { kept: added.size, nested: nested.size };
 }
+
+export function countKeptTabs(counts: { groupTabsKept: number; groupTabsKeptNested: number }, groups: BrowserState["groups"], prev: BrowserState["groups"]) {
+  const added = keptTabsAdded(groups, prev);
+  counts.groupTabsKept += added.kept;
+  counts.groupTabsKeptNested += added.nested;
+}

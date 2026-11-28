@@ -122,7 +122,6 @@ test("importing the same Notion zip again brings it in as a separate set of page
   const imports = Object.entries(t1.getMap("imports").toJSON());
   assert.equal(imports.length, 1);
   assert.ok(imports[0][0].startsWith(M.SYNCED_EXPORT_PREFIX));
-  assert.equal(workspace.id, M.syncedId(n.ws, "0123456789abcdef0123456789abcdef"));
 
   const specDoc = await n.doc(spec.id);
   const changes = [];

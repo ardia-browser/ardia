@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { load, until } from "./support/build.mjs";
-import { addParagraph, block, hex, makeRecords, memorySink, pageTitled, recordsImport, textOf, u, zipImport } from "./support/importWorld.mjs";
+import { addParagraph, asOneOlderPage, block, hex, makeRecords, memorySink, pageTitled, recordsImport, textOf, u, zipImport } from "./support/importWorld.mjs";
 
 const M = await load();
 const { Y, model } = M;
@@ -24,10 +24,7 @@ test("1: two first imports of one page keep every copy, so an offline edit to ei
   const b = memorySink();
   await recordsImport(a, makeRecords());
   await recordsImport(b, makeRecords());
-  Y.applyUpdate(a.tree, Y.encodeStateAsUpdate(b.tree));
-  const id = pageTitled(a.tree, "Home").id;
-  const docA = a.docs.get(id);
-  const docB = b.docs.get(id);
+  const { docA, docB } = asOneOlderPage(a, b, "Home");
   Y.applyUpdate(docA, Y.encodeStateAsUpdate(docB));
   addParagraph(docB, "offline edit on this Mac");
   const fragment = docB.getXmlFragment("blocks");

@@ -4,7 +4,12 @@ import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { load, until } from "./support/build.mjs";
-import { block, makeRecords, memorySink, merge, pageTitled, recordsImport, textOf, u, zipImport, hex, addParagraph } from "./support/importWorld.mjs";
+import { block, makeRecords, memorySink, merge, pageTitled, recordsImport, textOf, u, zipImport, hex, addParagraph, asOneOlderPage } from "./support/importWorld.mjs";
+
+const syncDocs = (x, y) => {
+  M.Y.applyUpdate(x, M.Y.encodeStateAsUpdate(y));
+  M.Y.applyUpdate(y, M.Y.encodeStateAsUpdate(x));
+};
 
 const M = await load();
 const { Y, model } = M;
@@ -65,10 +70,9 @@ test("3: two Macs importing different first versions whose text looks alike conv
   const b = memorySink();
   await recordsImport(a, boldOrLiteral(true));
   await recordsImport(b, boldOrLiteral(false));
-  merge(a, b);
-  const home = pageTitled(a.tree, "Home");
-  const json = JSON.stringify(a.docs.get(home.id).getXmlFragment("blocks").toJSON());
-  assert.equal(json, JSON.stringify(b.docs.get(home.id).getXmlFragment("blocks").toJSON()));
+  const { docA, docB } = asOneOlderPage(a, b, "Home");
+  syncDocs(docA, docB);
+  assert.equal(JSON.stringify(docA.getXmlFragment("blocks").toJSON()), JSON.stringify(docB.getXmlFragment("blocks").toJSON()));
 });
 
 test("3: two Macs importing the same first version at once keep both copies, edited or not, and converge", async () => {
@@ -76,10 +80,10 @@ test("3: two Macs importing the same first version at once keep both copies, edi
   const b = memorySink();
   await recordsImport(a, makeRecords());
   await recordsImport(b, makeRecords());
-  const home = pageTitled(a.tree, "Home");
-  addParagraph(b.docs.get(home.id), "edited before the merge");
-  merge(a, b);
-  const text = textOf(a.docs.get(home.id));
+  const one = asOneOlderPage(a, b, "Home");
+  addParagraph(one.docB, "edited before the merge");
+  syncDocs(one.docA, one.docB);
+  const text = textOf(one.docA);
   assert.match(text, /edited before the merge/);
   assert.equal(text.match(/hello from notion/g)?.length, 2, "an edited copy isn't treated as a duplicate");
 
@@ -87,8 +91,9 @@ test("3: two Macs importing the same first version at once keep both copies, edi
   const d = memorySink();
   await recordsImport(c, makeRecords());
   await recordsImport(d, makeRecords());
-  merge(c, d);
-  const merged = c.docs.get(pageTitled(c.tree, "Home").id);
+  const two = asOneOlderPage(c, d, "Home");
+  syncDocs(two.docA, two.docB);
+  const merged = two.docA;
   assert.equal(textOf(merged).match(/hello from notion/g)?.length, 2, "both copies stay for the person to remove");
   assert.equal(M.importedCopies(merged), 2);
 });
@@ -283,8 +288,8 @@ test("11: two Macs importing the same database for the first time end with one e
   const b = memorySink();
   await recordsImport(a, withStatus());
   await recordsImport(b, withStatus());
-  merge(a, b);
   const doc = a.docs.get(dbPage(a.tree).id);
+  syncDocs(doc, b.docs.get(dbPage(b.tree).id));
   const views = D.readViews(doc);
   assert.ok(views.length >= 1);
   for (const v of views) assert.equal(entriesWithId(doc, v.id), 1, `view ${v.id} is stored once`);

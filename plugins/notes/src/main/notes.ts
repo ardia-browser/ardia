@@ -61,7 +61,7 @@ import { instantiateTemplate, templateById } from "../shared/templates";
 import { templateUseCount } from "../shared/templates/counts";
 import { Imports, type PickedFile } from "./import/jobs";
 import { ImportError } from "./import/limits";
-import { IMPORT_SEEDS, printOf, takeExtraCopies } from "./import/rebase";
+import { fillSeparatedPage, IMPORT_SEEDS, printOf, takeExtraCopies } from "./import/rebase";
 import { NotionLive, type SitesApi } from "./import/sources/notionLive";
 import { AgentDemos } from "./agentDemo";
 import { makeHandlers } from "./tools";
@@ -549,8 +549,7 @@ export class Notes {
       const id = shared ? printOf(`separated:${page}:${key}`).slice(0, 12) : newId();
       if (shared && pagesOf(tree).has(id)) continue;
       createPage(tree, { id, parent: meta?.parent ?? "", kind: meta?.kind ?? "page", title: `${displayTitle(meta)} (imported again)`, icon: meta?.icon ?? "", after: page, by: this.deviceId, now: this.timers.now() });
-      const target = this.freshDoc(space, id);
-      target.transact(() => blocksOf(target).insert(0, [copy]));
+      fillSeparatedPage(this.freshDoc(space, id), page, copy);
     }
   }
 

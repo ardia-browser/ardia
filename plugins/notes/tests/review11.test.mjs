@@ -83,7 +83,7 @@ test("6b: an earlier import's cleanup never erases the journal of the next one s
   assert.deepEqual(w.storage.get("importRunning.index"), []);
 });
 
-import { addParagraph, makeRecords, pageTitled, recordsImport, textOf } from "./support/importWorld.mjs";
+import { addParagraph, asOneOlderPage, makeRecords, pageTitled, recordsImport, textOf } from "./support/importWorld.mjs";
 
 const groups = (doc) => doc.getXmlFragment("blocks").toArray().filter((n) => n instanceof Y.XmlElement && n.nodeName === "blockGroup").length;
 const sync = (a, b) => {
@@ -98,8 +98,7 @@ async function twoFirstImports() {
   b.sink.by = "mac-b";
   await recordsImport(a, makeRecords());
   await recordsImport(b, makeRecords());
-  const id = pageTitled(a.tree, "Home").id;
-  return { a, b, id, docA: a.docs.get(id), docB: b.docs.get(id) };
+  return { a, b, ...asOneOlderPage(a, b, "Home") };
 }
 
 test("7: an edited second import copy still moves to its own page, keeping the edit, so no page keeps two groups", async () => {

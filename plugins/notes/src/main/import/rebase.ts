@@ -81,11 +81,45 @@ export function writeFirstBody(doc: Y.Doc, print: string, fill: (fragment: Y.Xml
 
 export type ExtraCopy = { key: string; copy: Y.XmlElement; shared: boolean };
 
+export const SEPARATED_FROM = "separatedFrom";
+
+export function fillSeparatedPage(target: Y.Doc, from: string, copy: Y.XmlElement) {
+  target.transact(() => {
+    target.getMap<string>(SEPARATED_FROM).set("page", from);
+    blocksOf(target).insert(0, [copy]);
+  });
+}
+
+function dropSameClones(doc: Y.Doc, groups: Y.XmlElement[]): Y.XmlElement[] {
+  if (!doc.share.has(SEPARATED_FROM)) return groups;
+  const seen = new Set<string>();
+  const keep: Y.XmlElement[] = [];
+  const clones: Y.XmlElement[] = [];
+  for (const group of groups) {
+    const print = topPart(group);
+    if (seen.has(print)) clones.push(group);
+    else {
+      seen.add(print);
+      keep.push(group);
+    }
+  }
+  if (clones.length) {
+    const fragment = blocksOf(doc);
+    doc.transact(() => {
+      for (const clone of clones) {
+        const at = fragment.toArray().indexOf(clone);
+        if (at >= 0) fragment.delete(at, 1);
+      }
+    });
+  }
+  return keep;
+}
+
 export function takeExtraCopies(doc: Y.Doc, by: string): ExtraCopy[] {
   const fragment = blocksOf(doc);
   if (fragment.length < 2) return [];
   const tops = fragment.toArray();
-  const groups = tops.filter((node): node is Y.XmlElement => node instanceof Y.XmlElement && node.nodeName === "blockGroup");
+  const groups = dropSameClones(doc, tops.filter((node): node is Y.XmlElement => node instanceof Y.XmlElement && node.nodeName === "blockGroup"));
   if (groups.length < 2) return [];
   const owners = new Map<string, { id: string; by: string }>();
   if (doc.share.has(IMPORT_SEEDS))

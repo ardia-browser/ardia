@@ -90,6 +90,13 @@ export const pageTitled = (tree, title) => {
   assert.equal(found.length, 1, `one live page titled ${title}, found ${found.length}`);
   return found[0];
 };
+export function asOneOlderPage(a, b, title) {
+  const id = pageTitled(a.tree, title).id;
+  const other = pageTitled(b.tree, title).id;
+  if (other !== id) b.docs.set(id, b.docs.get(other));
+  return { id, docA: a.docs.get(id), docB: b.docs.get(id) };
+}
+
 export const textOf = (doc) => model.plainText(model.blocksOf(doc));
 
 export function addParagraph(doc, text) {

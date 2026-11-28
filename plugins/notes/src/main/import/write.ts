@@ -2,8 +2,8 @@ import * as Y from "yjs";
 import { addOption, addProperty, deleteProperty, DEFAULT_TAGS, initDatabase, readSchema, schemaOf, TITLE, type PropType } from "../../shared/database";
 import { blocksOf, childrenOf, createPage, newId, orderBetween } from "../../shared/model";
 import { IMPORT_LIMITS, ImportCancelled } from "./limits";
-import { exportPageId, notionPageFamilies } from "./notionIds";
-import { bodyPrint, EMPTY_BODY, printOf, writeFirstBody } from "./rebase";
+import { exportPageId } from "./notionIds";
+import { bodyPrint, EMPTY_BODY, writeFirstBody } from "./rebase";
 import { safeUrl, textOf, type Block, type Column, type ImportNode, type Inline, type Marks } from "./ir";
 
 export type Sink = {
@@ -347,16 +347,14 @@ function sequence(prefix: string): () => string {
   return () => `${prefix}-${(n++).toString(36)}`;
 }
 
-function buildBody(blocks: Block[], resolved: Resolved, page: string, syncing: boolean, by = ""): { print: string; update: () => Uint8Array; write: (doc: Y.Doc) => void } {
+function buildBody(blocks: Block[], resolved: Resolved, page: string, syncing: boolean, by = ""): { print: string; write: (doc: Y.Doc) => void } {
   const ids = () => (syncing ? sequence(page) : newId);
   const fresh = new Y.Doc();
   writeImportedBlocks(fresh, blocks, resolved, ids());
   const print = blocksOf(fresh).length ? bodyPrint(blocksOf(fresh)) : EMPTY_BODY;
-  const update = Y.encodeStateAsUpdate(fresh);
   fresh.destroy();
   return {
     print,
-    update: () => update,
     write: (doc) => {
       const fragment = blocksOf(doc);
       if (fragment.length) doc.transact(() => fragment.delete(0, fragment.length));
@@ -374,21 +372,8 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
   const ids = new Map<string, string>();
   const pagesMap = sink.tree.getMap<Y.Map<unknown>>("pages");
   const syncing = sync && plan.stableKey ? sync : null;
-  const taken = new Set<string>();
-  const keyOf = (n: ImportNode) => plan.stableKey?.(n) ?? `key:${n.key}`;
-  const freshId = (families: ((k: number) => string)[]) => {
-    for (let k = 0; k < 32; k++)
-      for (const family of families) {
-        const id = family(k);
-        if (!taken.has(id) && !pagesMap.has(id)) return id;
-      }
-    return newId();
-  };
-  for (const n of nodes) {
-    const id = syncing ? freshId(notionPageFamilies(syncing.workspace, keyOf(n))) : newId();
-    taken.add(id);
-    ids.set(n.key, id);
-  }
+  const made = new Set<string>();
+  for (const n of nodes) ids.set(n.key, newId());
   const depthOf = (n: ImportNode) => {
     let d = 0;
     let cur: ImportNode | undefined = n;
@@ -402,11 +387,15 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
   };
   const ordered = nodes.map((n, i) => ({ n, i, d: depthOf(n) })).sort((a, b) => a.d - b.d || a.i - b.i);
   const top = nodes.filter((n) => !n.parent || !byKey.has(n.parent));
-  const rootId = syncing ? freshId([(k) => syncedId(syncing.workspace, `root:${printOf(top.map(keyOf).sort().join("\n"))}${k ? `#${k}` : ""}`)]) : newId();
-  taken.add(rootId);
+  const rootId = newId();
   await options.journal?.([rootId]);
-  createPage(sink.tree, { id: rootId, parent: "", kind: "page", title: uniqueTitle(sink.tree, root.title), icon: root.icon, by: sink.by, now });
-  const rootDoc = sink.newDoc(rootId);
+  const createOnce = (page: Parameters<typeof createPage>[1] & { id: string }) => {
+    if (pagesMap.has(page.id)) return;
+    createPage(sink.tree, page);
+    made.add(page.id);
+  };
+  sink.tree.transact(() => createOnce({ id: rootId, parent: "", kind: "page", title: uniqueTitle(sink.tree, root.title), icon: root.icon, by: sink.by, now }));
+  const rootDoc = made.has(rootId) ? sink.newDoc(rootId) : null;
   const lastOrder = new Map<string, string | null>();
   const orderAfter = (parent: string) => {
     if (!lastOrder.has(parent)) lastOrder.set(parent, null);
@@ -425,7 +414,7 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
         const id = ids.get(n.key)!;
         const parent = parentOf(n);
         const title = n.title.slice(0, 2000);
-        createPage(sink.tree, { id, parent, kind: n.kind, title, icon: n.icon, order: orderAfter(parent), by: sink.by, now: n.createdAt && Number.isFinite(n.createdAt) ? n.createdAt : now });
+        createOnce({ id, parent, kind: n.kind, title, icon: n.icon, order: orderAfter(parent), by: sink.by, now: n.createdAt && Number.isFinite(n.createdAt) ? n.createdAt : now });
       }
     });
     await yieldNow();
@@ -454,7 +443,7 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
   };
   const writePage = (id: string, doc: Y.Doc, fields: Record<string, unknown>, props: Record<string, unknown>, body: ReturnType<typeof buildBody>) => {
     const entry = pagesMap.get(id);
-    if (!entry) return;
+    if (!entry || !made.has(id)) return;
     sink.tree.transact(() => {
       for (const [k, v] of Object.entries(fields)) if (entry.get(k) !== v) entry.set(k, v);
       let map = entry.get("props");
@@ -471,6 +460,12 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
     loadAhead(index + 1);
     report(n.path ?? n.title);
     const id = ids.get(n.key)!;
+    if (!made.has(id)) {
+      counts.skipped++;
+      readFailed = true;
+      done++;
+      continue;
+    }
     const doc = sink.newDoc(id);
     if (n.kind === "database") {
       schemas.set(n.key, writeDatabase(doc, n, rowsOf.get(n.key) ?? [], syncing ? (key) => syncedId(syncing.workspace, `${id}:${key}`) : undefined));
@@ -498,10 +493,10 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
     const loadedCreatedAt = n.createdAt;
     if (loadedCreatedAt && Number.isFinite(loadedCreatedAt)) {
       const entry = pagesMap.get(id);
-      if (entry && entry.get("createdAt") !== loadedCreatedAt) sink.tree.transact(() => entry.set("createdAt", loadedCreatedAt));
+      if (entry && made.has(id) && entry.get("createdAt") !== loadedCreatedAt) sink.tree.transact(() => entry.set("createdAt", loadedCreatedAt));
     }
     if (blocks === null) {
-      if (!hasChildren.has(n.key)) sink.tree.transact(() => pagesMap.delete(id));
+      if (!hasChildren.has(n.key) && made.has(id)) sink.tree.transact(() => pagesMap.delete(id));
       done++;
       continue;
     }
@@ -581,7 +576,7 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
     done++;
     if (done % 25 === 0) await yieldNow();
   }
-  if (top.length) writePage(rootId, rootDoc, {}, {}, buildBody(top.slice(0, 2000).map((n): Block => ({ type: "pageRef", target: `key:${n.key}`, props: { subpage: true } })), { page: (t) => ids.get(t.slice(4)) ?? null, asset: () => null }, rootId, !!syncing, sink.by));
+  if (top.length && rootDoc) writePage(rootId, rootDoc, {}, {}, buildBody(top.slice(0, 2000).map((n): Block => ({ type: "pageRef", target: `key:${n.key}`, props: { subpage: true } })), { page: (t) => ids.get(t.slice(4)) ?? null, asset: () => null }, rootId, !!syncing, sink.by));
   const complete = plan.nodes.length < IMPORT_LIMITS.pages && plan.complete !== false && !readFailed;
   report("");
   await sink.flush();

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { load, until } from "./support/build.mjs";
-import { addParagraph, block, hex, makeRecords, memorySink, pageTitled, recordsImport, textOf, u, zipImport } from "./support/importWorld.mjs";
+import { addParagraph, asOneOlderPage, block, hex, makeRecords, memorySink, pageTitled, recordsImport, textOf, u, zipImport } from "./support/importWorld.mjs";
 
 const M = await load();
 const { Y, model } = M;
@@ -161,9 +161,7 @@ test("a second first-import copy moves to its own page with one blockGroup, by t
   a.sink.by = "mac-a";
   await recordsImport(a, makeRecords());
   await recordsImport(b, makeRecords());
-  const id = pageTitled(a.tree, "Home").id;
-  const docA = a.docs.get(id);
-  const docB = b.docs.get(id);
+  const { docA, docB } = asOneOlderPage(a, b, "Home");
   Y.applyUpdate(docA, Y.encodeStateAsUpdate(docB));
   Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA));
   assert.equal(docA.getXmlFragment("blocks").length, 2);

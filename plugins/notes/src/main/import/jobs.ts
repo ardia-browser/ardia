@@ -116,6 +116,16 @@ export const JOURNAL_FAILED = "Notes couldn't save its note of what this import 
 
 export const INTERRUPTED_IMPORT = "The import stopped when Notes did, so what it had made so far went to the trash. Start it again.";
 
+type Stored<T> = { ok: true; value: T | undefined } | { ok: false };
+
+async function readStored<T>(storage: { get<V>(key: string): Promise<V | undefined> }, key: string): Promise<Stored<T>> {
+  try {
+    return { ok: true, value: await storage.get<T>(key) };
+  } catch {
+    return { ok: false };
+  }
+}
+
 function runningRecord(value: unknown): RunningRecord | null {
   if (!value || typeof value !== "object") return null;
   const r = value as Record<string, unknown>;
@@ -210,42 +220,61 @@ export class Imports {
   constructor(private readonly deps: ImportDeps) {}
 
   recover(): Promise<void> {
-    this.recovery ??= this.archiveInterrupted().catch((error) => this.deps.log("warn", `import: the interrupted import couldn't be cleaned up: ${String(error)}`));
+    this.recovery ??= this.archiveInterrupted()
+      .catch((error) => {
+        this.deps.log("warn", `import: the interrupted import couldn't be cleaned up: ${String(error)}`);
+        return false;
+      })
+      .then((settled) => {
+        if (!settled) this.recovery = null;
+      });
     return this.recovery;
   }
 
-  private async archiveInterrupted() {
+  private async archiveInterrupted(): Promise<boolean> {
     const storage = this.deps.host.storage;
-    const [legacy, index] = await Promise.all([storage.get<Record<string, unknown>>(RUNNING_IMPORT_KEY).catch(() => undefined), storage.get<unknown>(JOURNAL_INDEX_KEY).catch(() => undefined)]);
-    const ids = Array.isArray(index) ? index.filter((x): x is string => typeof x === "string" && ROOT_ID.test(x)) : [];
+    const [legacy, index] = await Promise.all([readStored<Record<string, unknown>>(storage, RUNNING_IMPORT_KEY), readStored<unknown>(storage, JOURNAL_INDEX_KEY)]);
+    let settled = legacy.ok && index.ok;
+    const ids = index.ok && Array.isArray(index.value) ? index.value.filter((x): x is string => typeof x === "string" && ROOT_ID.test(x)) : [];
     for (const id of ids) {
-      const raw = await storage.get<Record<string, unknown>>(journalKey(id)).catch(() => undefined);
-      const record = runningRecord(raw);
-      if (!record) {
-        await this.forget(id, raw);
+      const raw = await readStored<Record<string, unknown>>(storage, journalKey(id));
+      if (!raw.ok) {
+        settled = false;
         continue;
       }
-      await this.readRoots(record, raw, (n) => journalRootsKey(id, n));
-      if (await this.archiveOne(record)) await this.forget(id, raw);
+      const record = runningRecord(raw.value);
+      if (!record) {
+        await this.forget(id, raw.value);
+        continue;
+      }
+      if (!(await this.readRoots(record, raw.value, (n) => journalRootsKey(id, n))) || !(await this.archiveOne(record))) {
+        settled = false;
+        continue;
+      }
+      await this.forget(id, raw.value);
     }
-    const record = runningRecord(legacy);
+    if (!legacy.ok) return false;
+    const record = runningRecord(legacy.value);
     if (record) {
-      await this.readRoots(record, legacy, legacyRootsKey);
-      if (!(await this.archiveOne(record))) return;
+      if (!(await this.readRoots(record, legacy.value, legacyRootsKey)) || !(await this.archiveOne(record))) return false;
       await storage.set(RUNNING_IMPORT_KEY, null);
     }
-    const written = await storage.get<number>(LEGACY_CHUNK_COUNT_KEY).catch(() => undefined);
-    const count = typeof written === "number" && Number.isInteger(written) ? Math.max(0, Math.min(100_000, written)) : 0;
+    const written = await readStored<number>(storage, LEGACY_CHUNK_COUNT_KEY);
+    if (!written.ok) return false;
+    const count = typeof written.value === "number" && Number.isInteger(written.value) ? Math.max(0, Math.min(100_000, written.value)) : 0;
     for (let n = 0; n < count; n++) await storage.set(legacyRootsKey(n), null).catch(() => undefined);
     if (count) await storage.set(LEGACY_CHUNK_COUNT_KEY, 0).catch(() => undefined);
+    return settled;
   }
 
-  private async readRoots(record: RunningRecord, raw: Record<string, unknown> | undefined, key: (n: number) => string) {
+  private async readRoots(record: RunningRecord, raw: Record<string, unknown> | undefined, key: (n: number) => string): Promise<boolean> {
     const chunks = typeof raw?.rootChunks === "number" && Number.isInteger(raw.rootChunks) ? Math.max(0, Math.min(100_000, raw.rootChunks)) : 0;
     for (let n = 0; n < chunks; n++) {
-      const part = await this.deps.host.storage.get<unknown[]>(key(n)).catch(() => undefined);
-      if (Array.isArray(part)) record.roots = [...(record.roots ?? []), ...part.filter((x): x is string => typeof x === "string" && ROOT_ID.test(x))];
+      const part = await readStored<unknown[]>(this.deps.host.storage, key(n));
+      if (!part.ok) return false;
+      if (Array.isArray(part.value)) record.roots = [...(record.roots ?? []), ...part.value.filter((x): x is string => typeof x === "string" && ROOT_ID.test(x))];
     }
+    return true;
   }
 
   private async archiveOne(record: RunningRecord): Promise<boolean> {

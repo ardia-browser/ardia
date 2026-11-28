@@ -38,7 +38,6 @@ import { IMPORT_LIMITS, ImportCancelled } from "../limits";
 import { readImports, uniqueTitle, type Sink, type WriteProgress } from "../write";
 import { Sha256 } from "../../sha256";
 import { READ_AHEAD_COUNT, ReadAhead } from "../readAhead";
-import { isNotionUuid, notionPageFamilies, recordsOnlyFamily } from "../notionIds";
 import { bodyPrint, EMPTY_BODY, writeFirstBody } from "../rebase";
 
 type Rec = Record<string, any>;
@@ -457,19 +456,18 @@ export class NotionRecordsImport {
     return Array.from(new Sha256().update(bytes).digest().subarray(0, 6), (b) => b.toString(16).padStart(2, "0")).join("");
   }
 
-  private pageId(notion: string): string {
-    const families = isNotionUuid(notion) ? notionPageFamilies(this.workspace, notion) : recordsOnlyFamily(this.workspace, notion);
+  private pageId(): string {
     const pages = pagesOf(this.sink.tree);
-    for (let k = 0; k < 32; k++)
-      for (const family of families) {
-        const id = family(k);
-        if (!this.byId.has(id) && !pages.has(id)) return id;
-      }
-    return newHex();
+    for (;;) {
+      const id = newHex();
+      if (!this.byId.has(id) && !pages.has(id)) return id;
+    }
   }
 
+  private readonly made = new Set<string>();
+
   private addNode(notion: string, parent: string, kind: "page" | "database", title: string, extra: Partial<Node> = {}): Node {
-    const node: Node = { notion, id: this.pageId(notion), parent, kind, order: this.nextOrder(parent), title, ...extra };
+    const node: Node = { notion, id: this.pageId(), parent, kind, order: this.nextOrder(parent), title, ...extra };
     this.nodes.set(notion, node);
     this.byId.set(node.id, node);
     return node;
@@ -1490,11 +1488,14 @@ export class NotionRecordsImport {
       meta.set(n.notion, { icon, cover });
     }
     await this.options.journal?.(wrapper ? [wrapper] : roots);
-    if (wrapper) createPage(tree, { id: wrapper, parent: "", kind: "page", title: uniqueTitle(tree, `Notion import (${earlier + 1})`), icon: "📥", order: orderBetween(topOrder, null), by: this.sink.by, now: this.now });
+    if (wrapper && !pagesOf(tree).has(wrapper)) this.made.add(wrapper);
+    if (wrapper && this.made.has(wrapper)) createPage(tree, { id: wrapper, parent: "", kind: "page", title: uniqueTitle(tree, `Notion import (${earlier + 1})`), icon: "📥", order: orderBetween(topOrder, null), by: this.sink.by, now: this.now });
     for (let at = 0; at < nodes.length; at += 250) {
       this.check();
       tree.transact(() => {
         for (const n of nodes.slice(at, at + 250)) {
+          if (pagesOf(tree).has(n.id)) continue;
+          this.made.add(n.id);
           const rec = this.blocks.get(n.notion.split(":")[0]!);
           const f: Rec = rec?.format ?? {};
           const m = meta.get(n.notion)!;
@@ -1566,13 +1567,18 @@ export class NotionRecordsImport {
     for (const n of dbNodes) {
       this.check();
       const scratch = docs.get(n.id)!;
+      if (!this.made.has(n.id)) {
+        scratch.destroy();
+        docs.delete(n.id);
+        continue;
+      }
       const doc = await docFor(n.id);
       Y.applyUpdate(doc, Y.encodeStateAsUpdate(scratch));
       docs.set(n.id, doc);
       scratch.destroy();
     }
     for (const n of nodes) {
-      if (n.kind !== "page") continue;
+      if (n.kind !== "page" || !this.made.has(n.id)) continue;
       this.check();
       this.progress(n.title, ++done, total);
       const rec = this.blocks.get(n.notion);
@@ -1603,7 +1609,7 @@ export class NotionRecordsImport {
   private writePage(page: string, doc: Y.Doc, props: Record<string, unknown>, blocks: Block[]) {
     const tree = this.sink.tree;
     const entry = pagesOf(tree).get(page);
-    if (!entry) return;
+    if (!entry || !this.made.has(page)) return;
     tree.transact(() => {
       let map = entry.get("props");
       if (!(map instanceof Y.Map)) {

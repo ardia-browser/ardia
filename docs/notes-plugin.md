@@ -263,17 +263,23 @@ record that holds it.
 **Importing again.** An import never touches pages that are already there. Importing a source into a workspace that
 already holds an import of it brings the new copy in as a separate set: a zip gets its own top page ("Notion import
 (2)", and so on), and a second import of the same Notion workspace's records is gathered under one ("Notion import
-(2)"). Page ids come from the Notion ids (`src/main/import/notionIds.ts`) but never reuse an id the tree already has,
-so two Macs importing the same thing for the first time at once share ids. A first body is written with the Mac's own
-Yjs client and recorded in the doc's `importSeeds` map (the new group's item id, its print and the Mac that wrote it);
-when such a merge leaves a page with more than one top-level block group, the Mac that wrote the later copy moves it
-to a page of its own beside it ("(imported again)"), edited or not, so each page keeps a single block group. Database
+(2)"). Every import run gives its pages fresh random ids, and the writer only sets the title, props and body of a
+page it created in this run, so a page that syncs in mid-import is never reused or rewritten; two Macs importing the
+same thing at once each bring their own set. Pages from older builds, whose ids came from the Notion ids, can still hold
+two first bodies: a first body is written with the Mac's own Yjs client and recorded in the doc's `importSeeds` map (the
+new group's item id, its print and the Mac that wrote it), and when a merge leaves a page with more than one top-level
+block group, the Mac that wrote the later copy moves it to a page of its own beside it ("(imported again)"), edited or
+not, so each page keeps a single block group. A group no Mac owns moves to a page whose id comes from the page and the
+group, marked in its `separatedFrom` map; when two Macs move it at once, that page drops a clone whose content matches
+an earlier group, so it ends with the group once. Recovery treats a journal it couldn't read as unknown: it keeps the
+journal and tries again on the next import, and clears it only after a read that shows the import's pages are in the
+trash. Database
 views are stored by id in `viewsById` (the old `views` array is still read). An import is marked incomplete
 (`job.incomplete`, counted as `<source>.incomplete` in `importStats`) when it stops at the 20,000-page limit, a table,
 page or attachment failed to read, the zip reader refused an entry, or a Notion crawl couldn't read everything; a
 failed attachment keeps its place with its name. Attachments are looked up by the path they resolve to, and a records file is
 reused without reading only when its `version` matches the last import. Tests: `tests/review6.test.mjs`,
-`tests/review8.test.mjs`.
+`tests/review8.test.mjs`, `tests/review13.test.mjs`.
 
 Tests: `tests/notionLive.test.mjs` (a fake
 Notion host: pagination, 429, cancel, the budget, both origins, the read-only allowlist). Fixtures and tests:

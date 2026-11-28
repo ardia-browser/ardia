@@ -433,6 +433,7 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
   const rowsOf = new Map<string, ImportNode[]>();
   for (const n of nodes) if (n.parent && byKey.get(n.parent)?.kind === "database") (rowsOf.get(n.parent) ?? rowsOf.set(n.parent, []).get(n.parent)!).push(n);
   const schemas = new Map<string, Map<string, SchemaProp>>();
+  const hasChildren = new Set(nodes.map((n) => n.parent).filter((p): p is string => !!p));
   const assetCache = new Map<string, { url: string; name: string } | null>();
   const externalAsset = (src: string) => {
     const external = safeUrl(src);
@@ -500,6 +501,7 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
       if (entry && entry.get("createdAt") !== loadedCreatedAt) sink.tree.transact(() => entry.set("createdAt", loadedCreatedAt));
     }
     if (blocks === null) {
+      if (!hasChildren.has(n.key)) sink.tree.transact(() => pagesMap.delete(id));
       done++;
       continue;
     }

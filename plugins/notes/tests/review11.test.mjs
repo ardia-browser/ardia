@@ -193,3 +193,57 @@ test("logs: a torn record header is waited on, and a repaired damaged log is rea
     s.files.detach();
   }
 });
+
+test("apple notes: a note that can't be read when its body is fetched isn't left as a blank page, and counts as skipped", async () => {
+  const big = "x".repeat(13_000_000);
+  let listing = true;
+  const api = {
+    folders: async () => [{ id: "f1", name: "Notes", account: "iCloud", parent: "", count: 2 }],
+    notes: async (_folder, { offset }) => {
+      const all = [{ id: "a", name: "Kept", created: 1, modified: 1, locked: false, body: "<div>kept body</div>" }, listing ? { id: "b", name: "Gone", created: 1, modified: 1, locked: false, body: `<div>${big}</div>` } : { id: "b", unread: true }];
+      const page = all.slice(offset);
+      if (offset + page.length >= all.length) listing = false;
+      return { total: all.length, notes: page, next: null };
+    },
+  };
+  const plan = await M.appleNotesPlan(api);
+  const s = memorySink();
+  const res = await M.writePlan(plan, s.sink, { title: "Apple Notes import", icon: "📥" }, () => {}, () => false, 1);
+  const titles = model.allPages(s.tree).filter((p) => !p.deleted).map((p) => p.title);
+  assert.ok(titles.includes("Kept"));
+  assert.ok(!titles.includes("Gone"), "no blank page for the note that couldn't be read");
+  assert.ok(res.skipped >= 1);
+  assert.equal(res.complete, false);
+});
+
+import { block, recordsReader, u } from "./support/importWorld.mjs";
+
+test("records: an attachment that fails to read keeps a placeholder with its name and marks the import incomplete", async () => {
+  const key = "attachment:aaaaaaaa-0000-4000-8000-000000000001:pic.png";
+  const r = makeRecords({ homeContent: [u(2), u(3), u(60)], extraBlocks: [block(u(3), "image", { properties: { source: [[key]], title: [["pic.png"]] } })] });
+  r.files[key] = { path: "files/pic.png", name: "pic.png", size: 10 };
+  const s = memorySink();
+  const reader = { read: async () => Promise.reject(new Error("the file went away")), size: () => 10 };
+  const res = await recordsImport(s, r, reader);
+  const home = pageTitled(s.tree, "Home");
+  const body = JSON.stringify(s.docs.get(home.id).getXmlFragment("blocks").toJSON());
+  assert.doesNotMatch(body, /url=\\\\"\\\\"/, "no image with an empty address");
+  assert.match(textOf(s.docs.get(home.id)), /\[pic\.png\]/, "its place is kept with its name");
+  assert.equal(res.complete, false);
+  assert.ok(res.skipped >= 1);
+});
+
+import { hex, zipImport } from "./support/importWorld.mjs";
+
+test("a first zip import's landing page links to its top pages and reports no conflict", async () => {
+  const s = memorySink();
+  const res = await zipImport(s, { [`Home ${hex(u(1))}.md`]: "# Home\n\nbody\n", [`Other ${hex(u(2))}.md`]: "# Other\n\nmore\n" });
+  const landing = s.docs.get(res.root);
+  const links = JSON.stringify(landing.getXmlFragment("blocks").toJSON());
+  for (const title of ["Home", "Other"]) assert.match(links, new RegExp(`pageId=\\\\"${pageTitled(s.tree, title).id}\\\\"`), `links to ${title}`);
+  assert.equal(res.conflicts, undefined);
+  assert.equal(res.complete, true);
+  const again = await zipImport(s, { [`Home ${hex(u(1))}.md`]: "# Home\n\nbody\n" });
+  assert.equal(model.getPage(s.tree, again.root).title, "Notion import (2)");
+  assert.equal(JSON.stringify(s.docs.get(res.root).getXmlFragment("blocks").toJSON()), links, "the first landing page is untouched");
+});

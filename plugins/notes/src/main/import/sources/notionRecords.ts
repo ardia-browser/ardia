@@ -626,6 +626,8 @@ export class NotionRecordsImport {
       } catch (error) {
         if (error instanceof ImportCancelled) throw error;
         this.counts.skipped++;
+        this.assetFailed = true;
+        return done(null);
       }
     }
     const data = /^data:([a-z]+\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(raw);
@@ -734,6 +736,17 @@ export class NotionRecordsImport {
     return notionCoverFallback(raw);
   }
 
+  private mediaSource(rec: Rec): string {
+    const source = segsOf(rec.properties?.source)[0]?.[0] ?? rec.format?.display_source;
+    return typeof source === "string" ? source : "";
+  }
+
+  private placeholder(rec: Rec): Block {
+    const source = this.mediaSource(rec);
+    const label = this.plain(rec.properties?.title) || source.replace(/^[a-z]+:/i, "").split(/[/:]/).pop() || "file";
+    return { id: blockIdOf(rec.id), type: "paragraph", props: {}, content: [{ type: "text", text: `[${label}]`, styles: { italic: true } }], children: [] };
+  }
+
   private async media(rec: Rec): Promise<Asset> {
     const source = segsOf(rec.properties?.source)[0]?.[0] ?? rec.format?.display_source;
     const name = this.plain(rec.properties?.title);
@@ -799,6 +812,7 @@ export class NotionRecordsImport {
       case "video":
       case "audio": {
         const asset = await this.media(rec);
+        if (!asset && this.mediaSource(rec)) return [this.placeholder(rec)];
         const caption = this.plain(rec.properties?.caption);
         const width = Number(f.block_width);
         const sized = rec.type !== "audio" && Number.isFinite(width) && width >= 16 && !f.block_full_width && !f.block_page_width;
@@ -807,6 +821,7 @@ export class NotionRecordsImport {
       case "pdf":
       case "file": {
         const asset = await this.media(rec);
+        if (!asset && this.mediaSource(rec)) return [this.placeholder(rec)];
         const caption = this.plain(rec.properties?.caption);
         return [block("file", { url: asset?.url ?? "", name: asset?.name ?? this.plain(rec.properties?.title), ...(caption ? { caption } : {}) })];
       }

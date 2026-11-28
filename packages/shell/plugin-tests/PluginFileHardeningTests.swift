@@ -315,6 +315,51 @@ final class PluginFileHardeningTests: XCTestCase {
     XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root).filter { $0.contains(".ardia-") }, [])
   }
 
+  func testAFilePublishedAtANewNameRightBeforeTheRenameIsNeverReplaced() throws {
+    PluginFileStore.mutationPoint = { label in
+      guard label == "publish" else { return }
+      try? "theirs".write(toFile: "\(self.root)/fresh.md", atomically: false, encoding: .utf8)
+    }
+    XCTAssertNotEqual(write("fresh.md", "mine")["ok"] as? Bool, true, "the write doesn't claim success over a file it didn't target")
+    PluginFileStore.mutationPoint = nil
+    XCTAssertEqual(try String(contentsOfFile: "\(root)/fresh.md", encoding: .utf8), "theirs")
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root).filter { $0.contains(".ardia-") }, [])
+  }
+
+  func testAFileSwappedInRightBeforeTheRenameIsKeptAndTheWriteRefused() throws {
+    XCTAssertEqual(write("doc.md", "original")["ok"] as? Bool, true)
+    PluginFileStore.mutationPoint = { label in
+      guard label == "publish" else { return }
+      try? FileManager.default.removeItem(atPath: "\(self.root)/doc.md")
+      try? "theirs".write(toFile: "\(self.root)/doc.md", atomically: false, encoding: .utf8)
+    }
+    XCTAssertEqual(code(write("doc.md", "mine")), "refused")
+    PluginFileStore.mutationPoint = nil
+    XCTAssertEqual(try String(contentsOfFile: "\(root)/doc.md", encoding: .utf8), "theirs", "the competing file is never destroyed")
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root).filter { $0.contains(".ardia-") || $0.contains("kept by Ardia") }, [])
+  }
+
+  func testAReplacementNeverGetsAnAccessListTheOriginalDidntHave() throws {
+    let grant = "\(base)/inherit"
+    try FileManager.default.createDirectory(atPath: grant, withIntermediateDirectories: true)
+    let granted = PluginFileStore(root: grant, isData: false, identity: try identity(grant))
+    XCTAssertEqual(write("plain.md", "v1", on: granted)["ok"] as? Bool, true)
+    let inherit = Process()
+    inherit.executableURL = URL(fileURLWithPath: "/bin/chmod")
+    inherit.arguments = ["+a", "everyone allow read,write,file_inherit", grant]
+    try inherit.run()
+    inherit.waitUntilExit()
+    XCTAssertNil(aclText("\(grant)/plain.md"), "the original has no access list")
+    XCTAssertEqual(write("plain.md", "v2", on: granted)["ok"] as? Bool, true)
+    XCTAssertEqual(try String(contentsOfFile: "\(grant)/plain.md", encoding: .utf8), "v2")
+    XCTAssertNil(aclText("\(grant)/plain.md"), "the inherited access list is stripped, so the replacement has no more access than the original")
+    let clear = Process()
+    clear.executableURL = URL(fileURLWithPath: "/bin/chmod")
+    clear.arguments = ["-N", grant]
+    try clear.run()
+    clear.waitUntilExit()
+  }
+
   func testARecoveryNameIsVisibleAndNeverReused() {
     let first = PluginFileStore.recoveryName(for: ".hidden.md")
     let second = PluginFileStore.recoveryName(for: ".hidden.md")
@@ -437,7 +482,6 @@ final class PluginFileHardeningTests: XCTestCase {
     let source = try String(contentsOfFile: #filePath.replacingOccurrences(of: "plugin-tests/PluginFileHardeningTests.swift", with: "ios/PluginCore/PluginFileStore+Writing.swift"), encoding: .utf8)
       + (try String(contentsOfFile: #filePath.replacingOccurrences(of: "plugin-tests/PluginFileHardeningTests.swift", with: "ios/PluginCore/PluginFileStore+Staging.swift"), encoding: .utf8))
     XCTAssertFalse(source.contains("ftruncate"), "no rollback truncates a file")
-    XCTAssertFalse(source.contains("RENAME_SWAP"), "no rollback swaps an entry back")
   }
 
   func testRecursiveListSkipsAFolderMovedOutMidway() throws {

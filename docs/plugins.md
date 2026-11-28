@@ -477,8 +477,13 @@ after it; a folder moved out of the root in between is `refused`. What Ardia enf
   grant, 0600 in the plugin's own folder); if any of them can't be kept, the write is `refused`. Right before the
   rename Ardia checks the temporary file is still its own and the file it replaces is still the same file (device and
   inode) with the same owner, mode and access list; otherwise it is `refused` and left alone. An access list that
-  forbids replacing the file (deny delete) makes the write fail and leaves the file as it was. Then one
-  `renameat` puts it in place (`RENAME_EXCL` for `exclusive`). **An overwrite replaces the file**, rename semantics:
+  forbids replacing the file (deny delete) makes the write fail and leaves the file as it was. A new file goes in with
+  `RENAME_EXCL`, so one published at the name meanwhile is never replaced (the write is `refused`, or `exists` for
+  `exclusive`). A replacement goes in with `RENAME_SWAP`, and Ardia then checks that what came out is the file it
+  meant to replace (device, inode, owner, mode, access list); if another file took the name in between, it is swapped
+  straight back and the write is `refused`, so a file the write didn't target is never destroyed. The replacement's
+  access list is exactly the original's, including none: one inherited from the folder is stripped, and the result is
+  checked before it is published. **An overwrite replaces the file**, rename semantics:
   a program that still has the old file open keeps writing to the old copy, which is gone from the folder. A
   non-exclusive overwrite in a granted folder runs under file coordination (`NSFileCoordinator`), so apps that
   coordinate (iCloud Drive, Dropbox, most Mac apps) finish their own save first; a plugin that needs to merge with

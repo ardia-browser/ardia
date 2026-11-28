@@ -101,12 +101,31 @@ extension PluginFileStore {
         }
         guard intact(directory, in: opened) else { return fail(Self.movedOut) }
         guard entryIdentity(directory, temporary) == made else { return fail(PluginFileFailure(.refused, "Ardia's temporary file was replaced before it was saved")) }
-        let moved = exclusive ? renameatx_np(directory.fd, temporary, directory.fd, name, UInt32(RENAME_EXCL)) : renameat(directory.fd, temporary, directory.fd, name)
-        guard moved == 0 else {
+        mutating("publish")
+        guard let copied else {
+          guard renameatx_np(directory.fd, temporary, directory.fd, name, UInt32(RENAME_EXCL)) == 0 else {
+            let code = errno
+            if code == EEXIST { return fail(exclusive ? PluginFileFailure(.exists, "the file already exists") : PluginFileFailure(.refused, "a file appeared at that name while Ardia saved, so it was left alone")) }
+            if code == EISDIR || code == ENOTDIR || code == ENOTEMPTY { return fail(PluginFileFailure(.refused, "that's a folder, not a file")) }
+            return fail(PluginFileFailure(.unavailable, "the file couldn't be saved (\(Self.errnoText(code)))"))
+          }
+          mutating("placed")
+          return intact(directory, in: opened) ? .success(()) : .failure(Self.movedOut)
+        }
+        guard renameatx_np(directory.fd, temporary, directory.fd, name, UInt32(RENAME_SWAP)) == 0 else {
           let code = errno
-          if code == EEXIST { return fail(PluginFileFailure(.exists, "the file already exists")) }
+          if code == ENOENT { return fail(PluginFileFailure(.refused, "the file went away while Ardia saved over it, so nothing was saved")) }
           if code == EISDIR || code == ENOTDIR || code == ENOTEMPTY { return fail(PluginFileFailure(.refused, "that's a folder, not a file")) }
           return fail(PluginFileFailure(.unavailable, "the file couldn't be saved (\(Self.errnoText(code)))"))
+        }
+        guard case .success(let swappedOut) = PluginFileMetadata.read(directory.fd, temporary), swappedOut == copied else {
+          guard renameatx_np(directory.fd, temporary, directory.fd, name, UInt32(RENAME_SWAP)) == 0 else {
+            return .failure(PluginFileFailure(.refused, "another file took that name while Ardia saved; it is kept as “\(temporary)” and Ardia's copy is at the name"))
+          }
+          return fail(PluginFileFailure(.refused, "another file took that name while Ardia saved, so it was left alone"))
+        }
+        guard unlinkOwn(directory, temporary, copied.identity) else {
+          return .failure(PluginFileFailure(.unavailable, "the file was saved, but its old copy couldn't be removed and is still there as “\(temporary)”"))
         }
         mutating("placed")
         return intact(directory, in: opened) ? .success(()) : .failure(Self.movedOut)
@@ -225,6 +244,10 @@ struct PluginFileMetadata: Equatable {
     let fd = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     guard fd >= 0 else { return .failure(PluginFileFailure(.refused, "the file it replaces couldn't be opened to keep its permissions")) }
     defer { Darwin.close(fd) }
+    return of(fd)
+  }
+
+  static func of(_ fd: Int32) -> Result<PluginFileMetadata, PluginFileFailure> {
     var info = stat()
     guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return .failure(PluginFileFailure(.refused, "that isn't a plain file")) }
     errno = 0
@@ -248,11 +271,11 @@ struct PluginFileMetadata: Equatable {
       guard fchown(fd, owner, group) == 0 else { return refused }
     }
     guard fchmod(fd, mode) == 0 else { return refused }
-    if let acl {
-      guard let parsed = acl_from_text(acl) else { return refused }
-      defer { acl_free(UnsafeMutableRawPointer(parsed)) }
-      guard acl_set_fd_np(fd, parsed, ACL_TYPE_EXTENDED) == 0 else { return refused }
-    }
+    guard let wanted = acl.map({ acl_from_text($0) }) ?? acl_init(0) else { return refused }
+    defer { acl_free(UnsafeMutableRawPointer(wanted)) }
+    guard acl_set_fd_np(fd, wanted, ACL_TYPE_EXTENDED) == 0 else { return refused }
+    guard case .success(let now) = Self.of(fd), now.mode == mode, now.owner == owner, now.group == group, now.acl == acl else { return refused }
     return nil
   }
+
 }

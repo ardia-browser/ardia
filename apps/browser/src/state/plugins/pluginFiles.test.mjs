@@ -924,7 +924,10 @@ test("codex round 4 S1: a forget whose drain misses the deadline says so, and th
   const answer = await askLong("notes", "folders.forget", { id: folder.id }, run);
   assert.equal(answer.error.code, "timeout");
   assert.equal(P().records.notes.folders?.[folder.id], undefined, "the revocation and the forgetting stay");
+  assert.equal((await askLong("notes", "folders.forget", { id: folder.id }, run)).error?.code, "timeout", "codex round 5: a retry while the change is still stuck says so, not ok");
   files.revokeDrains = true;
+  assert.deepEqual((await askLong("notes", "folders.forget", { id: folder.id }, run)).result, { ok: true }, "once it drains, a retry is ok");
+  assert.deepEqual((await askLong("notes", "folders.forget", { id: folder.id }, run)).result, { ok: true });
 });
 
 test("codex round 4 S6: a grant forgotten while the watch waited for its slot gives the slot back and refuses", async () => {

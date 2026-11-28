@@ -245,9 +245,21 @@ async function share(c: Caller, params: Record<string, unknown>, consent: Consen
   return { result: { ok: true } };
 }
 
-const forgetting = new Map<string, Promise<boolean>>();
+type Forgetting = { path: string; drain: Promise<boolean>; drained: boolean | null };
 
-const DRAIN_TIMEOUT = "The folder is forgotten and no new change can reach it, but a change already under way didn't finish within 30 seconds.";
+const forgetting = new Map<string, Forgetting>();
+
+const DRAIN_TIMEOUT = "The folder is forgotten and no new change can reach it, but a change already under way didn't finish within 30 seconds; forget it again to keep waiting.";
+
+function drainFor(key: string, plugin: string, path: string): Promise<boolean> {
+  const entry: Forgetting = { path, drain: filesRevoke(plugin, path), drained: null };
+  forgetting.set(key, entry);
+  void entry.drain.then((drained) => {
+    entry.drained = drained;
+    if (drained && forgetting.get(key) === entry) forgetting.delete(key);
+  });
+  return entry.drain;
+}
 
 async function forget(c: Caller, params: Record<string, unknown>, consent: ConsentToken | null): Promise<Body> {
   const id = params.id;
@@ -255,15 +267,12 @@ async function forget(c: Caller, params: Record<string, unknown>, consent: Conse
   const key = `${c.name}\u0000${id}`;
   const pending = forgetting.get(key);
   if (!Object.hasOwn(grantsOf(c.name), id)) {
-    if (pending && !(await pending)) return failure("timeout", DRAIN_TIMEOUT);
-    return { result: { ok: true } };
+    if (!pending) return { result: { ok: true } };
+    const drained = pending.drained === false ? await drainFor(key, c.name, pending.path) : await pending.drain;
+    return drained ? { result: { ok: true } } : failure("timeout", DRAIN_TIMEOUT);
   }
   dropFileWatches(c.name, id);
-  const revoked = filesRevoke(c.name, grantsOf(c.name)[id]!.path);
-  forgetting.set(key, revoked);
-  void revoked.finally(() => {
-    if (forgetting.get(key) === revoked) forgetting.delete(key);
-  });
+  const revoked = drainFor(key, c.name, grantsOf(c.name)[id]!.path);
   const saved = updateRecord(
     c.name,
     (r) => {

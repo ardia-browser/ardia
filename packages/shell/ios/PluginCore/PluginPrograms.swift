@@ -474,7 +474,7 @@ enum PluginPrograms {
   private static func checkCopy(_ staged: String, folderId: String, approved: String, programs: [PluginProgram]) -> String? {
     guard let copy = PluginFiles.openFolder(staged) else { return "its copy couldn't be opened" }
     defer { copy.close() }
-    guard case .text(let text) = PluginFiles.readManifest(in: copy), PluginFiles.approvalHash(text: text, folderId: folderId) == approved else {
+    guard case .text(let text) = PluginFiles.readManifest(in: copy), PluginFiles.approves(text: text, folderId: folderId, approved: approved) else {
       return "its plugin.json changed since you approved it"
     }
     for program in programs where PluginFiles.localProgram(program.path, in: copy) == nil {
@@ -512,7 +512,7 @@ enum PluginPrograms {
   static func holdsApproved(_ folder: String, folderId: String, approved: String, programs: [PluginProgram] = [], expectedDigest: String? = nil) -> Bool {
     guard isRealFolder(folder), let opened = PluginFiles.openFolder(folder) else { return false }
     defer { opened.close() }
-    guard case .text(let text) = PluginFiles.readManifest(in: opened), PluginFiles.approvalHash(text: text, folderId: folderId) == approved else { return false }
+    guard case .text(let text) = PluginFiles.readManifest(in: opened), PluginFiles.approves(text: text, folderId: folderId, approved: approved) else { return false }
     guard checkTree(opened.fd) == nil, programs.allSatisfy({ PluginFiles.localProgram($0.path, in: opened) != nil }) else { return false }
     guard let expectedDigest else { return true }
     return isSealed(folder, keepingRootWritable: true) && payloadDigest(folder, keepingCaches: true) == expectedDigest

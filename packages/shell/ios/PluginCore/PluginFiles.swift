@@ -138,8 +138,14 @@ enum PluginFiles {
     return .text(text)
   }
 
+  static let previewApproval = "plugin-platform-preview-on"
+
   static func approvalHash(text: String, folderId: String) -> String {
     SHA256.hash(data: Data("\(text)\u{0}\(folderId)".utf8)).map { String(format: "%02x", $0) }.joined()
+  }
+
+  static func approves(text: String, folderId: String, approved: String) -> Bool {
+    approvalHash(text: text, folderId: folderId) == approved || approvalHash(text: "\(text)\u{0}\(previewApproval)", folderId: folderId) == approved
   }
 
   static func approvedFolder(_ path: String, folderId: String, approved: String, identity: String? = nil) -> Result<OpenedFolder, FolderRefusal> {
@@ -149,7 +155,7 @@ enum PluginFiles {
       folder.close()
       return .failure(FolderRefusal(reason: "its folder was replaced since you approved it"))
     }
-    guard case .text(let text) = readManifest(in: folder), approvalHash(text: text, folderId: folder.id) == approved else {
+    guard case .text(let text) = readManifest(in: folder), approves(text: text, folderId: folder.id, approved: approved) else {
       folder.close()
       return .failure(FolderRefusal(reason: "its plugin.json changed since you approved it"))
     }

@@ -6,6 +6,7 @@ await import("../../test-native/index.ts");
 const { pluginPlatformPreview, pluginPlatformPreviewChosen, choosePluginPlatformPreview, setPluginPlatformPreviewForTests, PREVIEW_DOC } = await import("./preview.ts");
 const { experimentOn, EXPERIMENTS } = await import("../../platform/killSwitches.ts");
 const { readDocument } = await import("../../platform/documents.ts");
+const { manifestHash, PREVIEW_APPROVAL } = await import("./appChecks.ts");
 
 const official = JSON.parse(readFileSync(new URL("../../../official-plugins.json", import.meta.url), "utf8"));
 
@@ -29,4 +30,10 @@ test("the plugin platform preview is off unless asked for, and is decided once p
   assert.equal(choosePluginPlatformPreview(false), true);
   setPluginPlatformPreviewForTests(null);
   assert.equal(pluginPlatformPreview(), false);
+});
+
+test("the approval hashes match the native side's: plain with the preview off, salted with it on", () => {
+  const text = '{"name":"n"}';
+  assert.equal(manifestHash(text, "F1"), "a9111ea0776a7a0ae12dadb0c4f55adbcf187eac691564ee2ecde2e7ab85c14a");
+  assert.equal(manifestHash(`${text}\u0000${PREVIEW_APPROVAL}`, "F1"), "ecf39faee744ea5236e1540849443585aa21618f4b73752c5dbd00ff0389fc44", "PluginFilesTests checks the same value");
 });

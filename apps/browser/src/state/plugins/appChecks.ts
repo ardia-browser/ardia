@@ -62,14 +62,15 @@ export function appProblems(m: PluginManifest, settings: Settings, appVersion: s
   return problems;
 }
 
-const PREVIEW_HELD = "plugin-platform-preview-off";
+export const PREVIEW_APPROVAL = "plugin-platform-preview-on";
 
 export function listingOf(name: string, text: string | null, readProblem: string | null, settings: Settings, appVersion: string, folderId = "", registry: ProgramClaims = NO_CLAIMS): PluginListing {
   if (text === null) return { name, manifest: null, problems: [readProblem ?? "plugin.json couldn't be read"], hash: null, folderId };
   const read = readManifest(text);
   const preview = pluginPlatformPreview();
-  const held = !!read.manifest && !preview && usesPreview(read.manifest);
-  const hash = manifestHash(held ? `${text}\u0000${PREVIEW_HELD}` : text, folderId);
+  const usedPreview = !!read.manifest && usesPreview(read.manifest);
+  const held = usedPreview && !preview;
+  const hash = manifestHash(usedPreview && preview ? `${text}\u0000${PREVIEW_APPROVAL}` : text, folderId);
   if (!read.manifest) return { name, manifest: null, problems: read.problems, hash, folderId };
   const manifest = held ? withoutPreview(read.manifest) : read.manifest;
   const problems = appProblems(manifest, settings, appVersion, folderId, registry);

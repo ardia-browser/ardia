@@ -424,29 +424,32 @@ final class PluginSandboxEscapeTests: XCTestCase {
     let host = "\(root)/host/Contents/Helpers/ArdiaPluginHost"
     try "__ardiaBridge.send(JSON.stringify({ id: 1, method: \"hello\", params: { protocol: 2 } }));\n".write(toFile: "\(plugin)/main.js", atomically: true, encoding: .utf8)
     let box = PluginSandbox(home: home, appData: data, configFolder: config, pluginFolder: plugin, pluginData: pluginData, program: host, network: false, kind: .script)
-    let launcher = """
-      import os, socket, subprocess, sys
-      reserved = os.open("/dev/null", os.O_RDONLY)
-      ours, theirs = socket.socketpair()
-      os.dup2(theirs.fileno(), 3)
-      os.set_inheritable(3, True)
-      child = subprocess.Popen(["/usr/bin/sandbox-exec"] + sys.argv[1:], pass_fds=(3,), stdin=subprocess.DEVNULL, env={"ARDIA_PLUGIN_FD": "3", "ARDIA_PLUGIN_NAME": "example"})
-      os.close(3)
-      theirs.close()
-      ours.settimeout(10)
-      line = b""
-      while not line.endswith(b"\\n"):
-          piece = ours.recv(4096)
-          if not piece:
-              break
-          line += piece
-      ours.close()
-      print(line.decode().strip())
-      print("exit", child.wait(timeout=10))
-      """
-    let ran = try Self.run("/usr/bin/python3", ["-I", "-c", launcher] + (try box.arguments()) + [host, "--entry", "main.js"], in: plugin)
-    XCTAssertTrue(ran.output.contains("\"method\":\"hello\""), "the host started and spoke on descriptor 3: \(ran.output)")
-    XCTAssertTrue(ran.output.contains("exit 3"), "it left when its channel closed, with the status that says so: \(ran.output)")
+    for (preview, status) in [(true, 3), (false, 0)] {
+      let previewEnv = preview ? ", \"ARDIA_PLUGIN_PREVIEW\": \"1\"" : ""
+      let launcher = """
+        import os, socket, subprocess, sys
+        reserved = os.open("/dev/null", os.O_RDONLY)
+        ours, theirs = socket.socketpair()
+        os.dup2(theirs.fileno(), 3)
+        os.set_inheritable(3, True)
+        child = subprocess.Popen(["/usr/bin/sandbox-exec"] + sys.argv[1:], pass_fds=(3,), stdin=subprocess.DEVNULL, env={"ARDIA_PLUGIN_FD": "3", "ARDIA_PLUGIN_NAME": "example"\(previewEnv)})
+        os.close(3)
+        theirs.close()
+        ours.settimeout(10)
+        line = b""
+        while not line.endswith(b"\\n"):
+            piece = ours.recv(4096)
+            if not piece:
+                break
+            line += piece
+        ours.close()
+        print(line.decode().strip())
+        print("exit", child.wait(timeout=10))
+        """
+      let ran = try Self.run("/usr/bin/python3", ["-I", "-c", launcher] + (try box.arguments()) + [host, "--entry", "main.js"], in: plugin)
+      XCTAssertTrue(ran.output.contains("\"method\":\"hello\""), "the host started and spoke on descriptor 3: \(ran.output)")
+      XCTAssertTrue(ran.output.contains("exit \(status)"), "it left when its channel closed, with exit 3 in the preview and 0 as before without it: \(ran.output)")
+    }
   }
 
   func testTheControlTokenIsUnreadableFromInside() throws {

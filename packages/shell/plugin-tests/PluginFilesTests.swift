@@ -231,4 +231,14 @@ final class PluginReadAllTests: XCTestCase {
       XCTAssertEqual(PluginFiles.readAll(fd, limit: limit)?.count, expected)
     }
   }
+
+  func testAPreviewApprovalIsTheSameHashJSMakesAndStillBindsTheFileText() {
+    let text = "{\"name\":\"n\"}"
+    XCTAssertEqual(PluginFiles.approvalHash(text: text, folderId: "F1"), "a9111ea0776a7a0ae12dadb0c4f55adbcf187eac691564ee2ecde2e7ab85c14a")
+    let preview = "ecf39faee744ea5236e1540849443585aa21618f4b73752c5dbd00ff0389fc44"
+    XCTAssertTrue(PluginFiles.approves(text: text, folderId: "F1", approved: preview), "the hash appChecks.ts makes with the preview on")
+    XCTAssertTrue(PluginFiles.approves(text: text, folderId: "F1", approved: "a9111ea0776a7a0ae12dadb0c4f55adbcf187eac691564ee2ecde2e7ab85c14a"))
+    XCTAssertFalse(PluginFiles.approves(text: text + " ", folderId: "F1", approved: preview), "an edited manifest matches neither")
+    XCTAssertFalse(PluginFiles.approves(text: text, folderId: "F2", approved: preview), "nor another folder")
+  }
 }

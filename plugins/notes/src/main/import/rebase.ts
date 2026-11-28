@@ -79,27 +79,34 @@ export function writeFirstBody(doc: Y.Doc, print: string, fill: (fragment: Y.Xml
   });
 }
 
-export function takeExtraCopies(doc: Y.Doc, by: string): Y.XmlElement[] {
-  if (!by || !doc.share.has(IMPORT_SEEDS)) return [];
+export type ExtraCopy = { key: string; copy: Y.XmlElement; shared: boolean };
+
+export function takeExtraCopies(doc: Y.Doc, by: string): ExtraCopy[] {
   const fragment = blocksOf(doc);
   if (fragment.length < 2) return [];
-  const present = new Map(fragment.toArray().map((node) => [itemKey(node), node]));
-  const seeds = doc.getMap<Seed>(IMPORT_SEEDS);
-  const seeded: { id: string; seed: Seed; node: Y.XmlElement }[] = [];
-  seeds.forEach((seed, id) => {
-    const node = seed && typeof seed === "object" ? present.get(`${seed.client}:${seed.clock}`) : undefined;
-    if (node instanceof Y.XmlElement && node.nodeName === "blockGroup") seeded.push({ id, seed, node });
-  });
-  if (seeded.length < 2) return [];
-  seeded.sort((a, b) => (a.id < b.id ? -1 : 1));
-  const moving = seeded.slice(1).filter((s) => s.seed.by === by && printOf(topPart(s.node)) === s.seed.print);
+  const tops = fragment.toArray();
+  const groups = tops.filter((node): node is Y.XmlElement => node instanceof Y.XmlElement && node.nodeName === "blockGroup");
+  if (groups.length < 2) return [];
+  const owners = new Map<string, { id: string; by: string }>();
+  if (doc.share.has(IMPORT_SEEDS))
+    doc.getMap<Seed>(IMPORT_SEEDS).forEach((seed, id) => {
+      if (seed && typeof seed === "object") owners.set(`${seed.client}:${seed.clock}`, { id, by: seed.by ?? "" });
+    });
+  const moving: { node: Y.XmlElement; key: string; seed: string | null; shared: boolean }[] = [];
+  for (const node of groups.slice(1)) {
+    const key = itemKey(node);
+    const owner = owners.get(key);
+    const shared = !owner || !owner.by;
+    if (!shared && owner!.by !== by) continue;
+    moving.push({ node, key, seed: owner?.id ?? null, shared });
+  }
   if (!moving.length) return [];
-  const copies = moving.map((s) => s.node.clone());
+  const copies = moving.map((m) => ({ key: m.key, copy: m.node.clone(), shared: m.shared }));
   doc.transact(() => {
-    for (const s of moving) {
-      const at = fragment.toArray().indexOf(s.node);
+    for (const m of moving) {
+      const at = fragment.toArray().indexOf(m.node);
       if (at >= 0) fragment.delete(at, 1);
-      seeds.delete(s.id);
+      if (m.seed) doc.getMap<Seed>(IMPORT_SEEDS).delete(m.seed);
     }
   });
   return copies;

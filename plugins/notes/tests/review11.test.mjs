@@ -82,3 +82,63 @@ test("6b: an earlier import's cleanup never erases the journal of the next one s
   await until(() => w.storage.get(`importRunning.${second}`) === null, 5000, "the second cleans up its own");
   assert.deepEqual(w.storage.get("importRunning.index"), []);
 });
+
+import { addParagraph, makeRecords, pageTitled, recordsImport, textOf } from "./support/importWorld.mjs";
+
+const groups = (doc) => doc.getXmlFragment("blocks").toArray().filter((n) => n instanceof Y.XmlElement && n.nodeName === "blockGroup").length;
+const sync = (a, b) => {
+  Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+  Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+};
+
+async function twoFirstImports() {
+  const a = memorySink();
+  const b = memorySink();
+  a.sink.by = "mac-a";
+  b.sink.by = "mac-b";
+  await recordsImport(a, makeRecords());
+  await recordsImport(b, makeRecords());
+  const id = pageTitled(a.tree, "Home").id;
+  return { a, b, id, docA: a.docs.get(id), docB: b.docs.get(id) };
+}
+
+test("7: an edited second import copy still moves to its own page, keeping the edit, so no page keeps two groups", async () => {
+  const { docA, docB } = await twoFirstImports();
+  addParagraph(docA, "edited on A");
+  addParagraph(docB, "edited on B");
+  sync(docA, docB);
+  assert.equal(groups(docA), 2);
+  const moved = [...M.takeExtraCopies(docA, "mac-a"), ...M.takeExtraCopies(docB, "mac-b")];
+  sync(docA, docB);
+  assert.equal(groups(docA), 1, "one group on A");
+  assert.equal(groups(docB), 1, "one group on B");
+  assert.equal(moved.length, 1);
+  const page = new Y.Doc();
+  page.getXmlFragment("blocks").insert(0, moved.map((m) => m.copy));
+  const kept = textOf(docA);
+  const out = textOf(page);
+  assert.ok(/edited on A/.test(kept + out) && /edited on B/.test(kept + out), "both edits survive, one in the page and one in the moved copy");
+});
+
+test("7: an extra group with no known owner is moved too, to the same page whichever Mac does it", async () => {
+  const docA = new Y.Doc();
+  const docB = new Y.Doc();
+  for (const [doc, text] of [[docA, "first"], [docB, "second"]]) {
+    const g = new Y.XmlElement("blockGroup");
+    const box = new Y.XmlElement("blockContainer");
+    const p = new Y.XmlElement("paragraph");
+    p.insert(0, [new Y.XmlText(text)]);
+    box.insert(0, [p]);
+    g.insert(0, [box]);
+    doc.getXmlFragment("blocks").insert(0, [g]);
+  }
+  sync(docA, docB);
+  const fromA = M.takeExtraCopies(docA, "mac-a");
+  const fromB = M.takeExtraCopies(docB, "mac-b");
+  sync(docA, docB);
+  assert.equal(groups(docA), 1);
+  assert.equal(groups(docB), 1);
+  assert.equal(fromA.length, 1);
+  assert.equal(fromB.length, 1);
+  assert.equal(fromA[0].key, fromB[0].key, "both Macs name the same group, so they make the same page");
+});

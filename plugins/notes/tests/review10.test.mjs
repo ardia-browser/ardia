@@ -175,7 +175,7 @@ test("a second first-import copy moves to its own page with one blockGroup, by t
   Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA));
   assert.equal(docA.getXmlFragment("blocks").length, 1, "the page keeps a single blockGroup");
   const page = new Y.Doc();
-  page.getXmlFragment("blocks").insert(0, moved);
+  page.getXmlFragment("blocks").insert(0, moved.map((m) => m.copy));
   assert.equal(page.getXmlFragment("blocks").length, 1);
   assert.equal(page.getXmlFragment("blocks").get(0).nodeName, "blockGroup");
   assert.match(model.plainText(page.getXmlFragment("blocks")), /hello from notion/);

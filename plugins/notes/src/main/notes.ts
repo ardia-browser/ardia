@@ -61,7 +61,7 @@ import { instantiateTemplate, templateById } from "../shared/templates";
 import { templateUseCount } from "../shared/templates/counts";
 import { Imports, type PickedFile } from "./import/jobs";
 import { ImportError } from "./import/limits";
-import { IMPORT_SEEDS, takeExtraCopies } from "./import/rebase";
+import { IMPORT_SEEDS, printOf, takeExtraCopies } from "./import/rebase";
 import { NotionLive, type SitesApi } from "./import/sources/notionLive";
 import { AgentDemos } from "./agentDemo";
 import { makeHandlers } from "./tools";
@@ -531,7 +531,7 @@ export class Notes {
         if (!space.closed && !doc.isDestroyed) void this.separateCopies(space, page, doc).catch((error) => this.log("warn", `import copies of ${page}: ${message(error)}`));
       };
       doc.on("afterTransaction", (tr: Y.Transaction) => {
-        if (!tr.local && doc.share.has(IMPORT_SEEDS)) queueMicrotask(separate);
+        if (!tr.local && (doc.share.has(IMPORT_SEEDS) || blocksOf(doc).length > 1)) queueMicrotask(separate);
       });
       separate();
       this.scheduleText(space, page, doc, 0);
@@ -545,12 +545,15 @@ export class Notes {
     const copies = takeExtraCopies(doc, this.deviceId);
     if (!copies.length) return;
     const meta = getPage(tree, page);
-    for (const copy of copies) {
-      const id = createPage(tree, { parent: meta?.parent ?? "", kind: meta?.kind ?? "page", title: `${displayTitle(meta)} (imported again)`, icon: meta?.icon ?? "", after: page, by: this.deviceId, now: this.timers.now() });
+    for (const { key, copy, shared } of copies) {
+      const id = shared ? printOf(`separated:${page}:${key}`).slice(0, 12) : newId();
+      if (shared && pagesOf(tree).has(id)) continue;
+      createPage(tree, { id, parent: meta?.parent ?? "", kind: meta?.kind ?? "page", title: `${displayTitle(meta)} (imported again)`, icon: meta?.icon ?? "", after: page, by: this.deviceId, now: this.timers.now() });
       const target = this.freshDoc(space, id);
       target.transact(() => blocksOf(target).insert(0, [copy]));
     }
   }
+
 
   private async docOf(space: Space, name: string): Promise<Y.Doc> {
     const doc = await space.store.get(name);

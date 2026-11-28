@@ -10,10 +10,11 @@ import { eligibleKind } from "../automation/automationWindows";
 import { valuesOf } from "./values";
 import { consentVerbOf } from "./consentWords";
 import { fullControlLine } from "./consent";
+import { pluginPlatformPreview } from "./preview";
 import { ownValue } from "../../lib/decode";
 
 export const usePluginOrder = () => usePlugins((s) => s.order);
-export const usePluginPageSymbol = (url: string) => usePlugins((s) => pluginPageSymbol(s, url));
+export const usePluginPageSymbol = (url: string) => usePlugins((s) => (pluginPlatformPreview() ? pluginPageSymbol(s, url) : null));
 export { useOfficialPlugins } from "./official";
 export const usePluginListing = (name: string) => usePlugins((s) => s.listings[name]);
 export const usePluginFullControl = (name: string) =>

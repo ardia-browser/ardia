@@ -36,6 +36,7 @@ import { useNeverChosenCount } from "../../../state/site/passwordManager";
 import { PasswordManagerDetails } from "./PasswordManagerPlugin";
 import { PluginSignInRow } from "./PluginSignInRow";
 import { autoUpdateNote } from "../../../state/plugins/officialView";
+import { choosePluginPlatformPreview, pluginPlatformPreview, pluginPlatformPreviewChosen } from "../../../state/plugins/preview";
 
 export function PluginsPane({ detail }: SettingsPlace) {
   if (!PLATFORM_FEATURES.plugins) return <UnavailablePage />;
@@ -69,7 +70,24 @@ function PluginList() {
           </Row>
         )}
       </Group>
+      <DeveloperSection />
     </View>
+  );
+}
+
+function DeveloperSection() {
+  const [chosen, setChosen] = useState(pluginPlatformPreviewChosen);
+  const running = pluginPlatformPreview();
+  const note = chosen === running ? (running ? "On." : "Off.") : "Takes effect when you restart Ardia.";
+  return (
+    <>
+      <SectionHeader title="Developer" />
+      <Group>
+        <Row anchor="plugins.platformPreview" description={`Lets plugins in development use files, folders, Apple Notes and pages with their own addresses. ${note}`}>
+          <Toggle value={chosen} accessibilityLabel="Plugin platform preview" onChange={(on) => void (choosePluginPlatformPreview(on) && setChosen(on))} />
+        </Row>
+      </Group>
+    </>
   );
 }
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { embedded, FILTER_SYNTAX, HOSTILE_STRINGS, HOSTILE_VALUES, LINE_BREAKS, LINE_TERMINATORS, PROTOTYPE_KEYS, UBLOCK_LINE_BREAK, URL_SCHEMES } from "../../../scripts/security/hostile-inputs.mjs";
+import { setPluginPlatformPreviewForTests } from "./state/plugins/preview.ts";
 
 globalThis.__DEV__ = false;
 const stub = await import("./test-native/index.ts");
@@ -1256,7 +1257,9 @@ test("a folder name a plugin asks for is one plain name, never a path, a dot fil
   assert.equal(folderNameProblem("Team Notes"), null, "positive control");
 });
 
-test("a plugin page's navigate request only ever moves its tab to one of that plugin's own page addresses", () => {
+test("a plugin page's navigate request only ever moves its tab to one of that plugin's own page addresses", (t) => {
+  setPluginPlatformPreviewForTests(true);
+  t.after(() => setPluginPlatformPreviewForTests(null));
   const manifest = readManifest(JSON.stringify({ manifest: 2, name: "rt", title: "Routes", contributes: { panels: [{ id: "default", title: "Routes", mode: "tab", file: "page/index.html", routes: true }] } })).manifest;
   usePlugins.setState({ loaded: true, listings: { rt: { name: "rt", manifest, problems: [], hash: "h1", folderId: "" } }, records: { rt: { enabled: true, approved: "h1", values: {}, applied: {} } } });
   S().hydrate({});

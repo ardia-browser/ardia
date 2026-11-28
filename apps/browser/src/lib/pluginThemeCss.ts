@@ -28,7 +28,7 @@ function pluginThemeVariables(roles: Readonly<Record<string, unknown>>): [string
 
 const fallback = (role: string, system: string) => `var(${cssRoleName(role)}, ${system})`;
 
-export function buildPluginThemeCss(theme: PluginThemeRoles): string {
+export function buildPluginThemeCss(theme: PluginThemeRoles, options: { looks?: boolean } = {}): string {
   const scheme = theme.scheme === "dark" ? "dark" : "light";
   const variables = pluginThemeVariables(theme.roles).map(([name, value]) => `  ${name}: ${value};`);
   return [
@@ -38,8 +38,12 @@ export function buildPluginThemeCss(theme: PluginThemeRoles): string {
     "}",
     "*, *::before, *::after { box-sizing: border-box; }",
     `html, body { margin: 0; padding: 0; background: ${fallback("background", "Canvas")}; color: ${fallback("text", "CanvasText")}; }`,
-    `body { font: 13px/1.4 ${fallback("font", "-apple-system")}, BlinkMacSystemFont, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }`,
-    `code, kbd, pre, samp { font-family: ${fallback("fontMono", "ui-monospace")}, ui-monospace, Menlo, monospace; }`,
+    ...(options.looks
+      ? [
+          `body { font: 13px/1.4 ${fallback("font", "-apple-system")}, BlinkMacSystemFont, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }`,
+          `code, kbd, pre, samp { font-family: ${fallback("fontMono", "ui-monospace")}, ui-monospace, Menlo, monospace; }`,
+        ]
+      : ["body { font: 13px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }"]),
     `a { color: ${fallback("accent", "LinkText")}; }`,
     `::selection { background: ${fallback("selection", "Highlight")}; }`,
     "",

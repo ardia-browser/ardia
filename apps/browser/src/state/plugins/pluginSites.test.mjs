@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { HOSTILE_VALUES } from "../../../../../scripts/security/hostile-inputs.mjs";
 import { shellNativeModules } from "../../test-native/shell.ts";
+import { setPluginPlatformPreviewForTests } from "./preview.ts";
+
+setPluginPlatformPreviewForTests(true);
 
 const gate = { write: null, publish: null, afterPublish: null, preflight: null };
 globalThis.acTestNativeModules = {

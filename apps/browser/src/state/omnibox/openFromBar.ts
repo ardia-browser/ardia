@@ -13,6 +13,7 @@ import { navigateTyped, noteTypedOpen } from "../plugins/typedAddresses";
 import { pluginPageOf, pluginPagePath, showsPluginPage } from "../plugins/pageNames";
 import { tabDestination } from "../pages/urls";
 import { notePlugin } from "../telemetry/pluginCounts";
+import { pluginPlatformPreview } from "../plugins/preview";
 
 export type Disposition = "current" | "newTab" | "newWindow" | "split";
 
@@ -66,7 +67,7 @@ export function pluginRowTab(providerId: string, url: string, windowId: string, 
 }
 
 export function shownTabOf(s: Suggestion, windowId: string, disposition: Disposition, opensTab: boolean): string | null {
-  const shown = s.kind === "page" ? (s.tabId ?? null) : s.kind === "provider" ? pluginRowTab(s.providerId, s.url, windowId, disposition) : null;
+  const shown = s.kind === "page" ? (s.tabId ?? null) : s.kind === "provider" && pluginPlatformPreview() ? pluginRowTab(s.providerId, s.url, windowId, disposition) : null;
   return opensTab && disposition === "newTab" ? null : shown;
 }
 

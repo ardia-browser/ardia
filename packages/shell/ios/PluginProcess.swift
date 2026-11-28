@@ -28,6 +28,7 @@ final class PluginProcess: PluginRun {
   private var family: PluginFamily?
   private var log: Int32
   private(set) var channelRetired: String?
+  let preview: Bool
 
   struct Spec {
     let name: String
@@ -40,6 +41,7 @@ final class PluginProcess: PluginRun {
     let launch: Int
     var runtime = "process"
     var entry: String?
+    var preview = false
 
     var isScript: Bool { runtime == "js" }
     var sandboxNetwork: Bool { isScript ? false : network }
@@ -78,7 +80,8 @@ final class PluginProcess: PluginRun {
     }
   }
 
-  private init(name: String, run: Int, pid: pid_t, queue: DispatchQueue, memoryLimit: UInt64, log: Int32, approved: String, hasPage: Bool, launch: Int) {
+  private init(name: String, run: Int, pid: pid_t, queue: DispatchQueue, memoryLimit: UInt64, log: Int32, approved: String, hasPage: Bool, launch: Int, preview: Bool) {
+    self.preview = preview
     self.approved = approved
     self.hasPage = hasPage
     self.launch = launch
@@ -99,13 +102,13 @@ final class PluginProcess: PluginRun {
     certificateCache.prepare(for: LaunchConfig.shared.environmentForChildProcesses, deliverOn: queue, then: then)
   }
 
-  static func environment(name: String, data: OpenedFolder, network: Bool, certificates: PluginSandbox.PreparedCertificates) -> [String] {
+  static func environment(name: String, data: OpenedFolder, network: Bool, certificates: PluginSandbox.PreparedCertificates, preview: Bool = false) -> [String] {
     let built = PluginSandbox.helperEnvironment(
       name: name, data: data, channelFd: channelFd, network: network, given: LaunchConfig.shared.environmentForChildProcesses, certificates: certificates)
     if !built.droppedProxies.isEmpty {
       NSLog("[plugins] %@: %@ carries a user name or password, so its helper doesn't get it", name, built.droppedProxies.joined(separator: ", "))
     }
-    return built.variables
+    return preview ? built.variables + ["ARDIA_PLUGIN_PREVIEW=1"] : built.variables
   }
 
   static func spawn(
@@ -190,7 +193,7 @@ final class PluginProcess: PluginRun {
       NSLog("[plugins] %@: macOS's responsibility calls aren't available, so its processes are tracked by group and descendants only", spec.name)
     }
     let argv = ["/usr/bin/sandbox-exec"] + sandboxArguments + [launched] + arguments
-    let env = environment(name: spec.name, data: dataFolder, network: spec.sandboxNetwork, certificates: certificates)
+    let env = environment(name: spec.name, data: dataFolder, network: spec.sandboxNetwork, certificates: certificates, preview: spec.preview)
     var pid: pid_t = 0
     let result = withCStrings(argv) { cArgv in withCStrings(env) { cEnv in posix_spawn(&pid, "/usr/bin/sandbox-exec", &actions, &attributes, cArgv, cEnv) } }
     guard result == 0 else {
@@ -199,7 +202,7 @@ final class PluginProcess: PluginRun {
       return .failure(.refused("it couldn't start (\(errnoText(result)))"))
     }
     let limit = UInt64(max(64, spec.memoryMB)) << 20
-    let process = PluginProcess(name: spec.name, run: run, pid: pid, queue: queue, memoryLimit: limit, log: log, approved: spec.approved, hasPage: spec.hasPage, launch: spec.launch)
+    let process = PluginProcess(name: spec.name, run: run, pid: pid, queue: queue, memoryLimit: limit, log: log, approved: spec.approved, hasPage: spec.hasPage, launch: spec.launch, preview: spec.preview)
     process.watch(channel: pair[0], onLine: onLine, onExit: onExit)
     return .success(process)
   }
@@ -211,14 +214,17 @@ final class PluginProcess: PluginRun {
   }
 
   private func watch(channel: Int32, onLine: @escaping (PluginProcess, String) -> Void, onExit: @escaping (PluginProcess, Int32?, Int32?, Bool) -> Void) {
-    let connection = ControlConnection(
-      id: run, fd: channel, queue: queue,
-      onLine: { [weak self] _, line in
-        guard let self, !self.answeredPageLine(line) else { return }
-        onLine(self, line)
-      },
-      onClose: { [weak self] _ in self?.channelClosed() }, onWritten: { _ in }, lineLimit: Self.channelLineLimit, paced: true,
-      onRetire: { [weak self] connection, reason in self?.retired(connection, reason) })
+    let delivered: (ControlConnection, String) -> Void = { [weak self] _, line in
+      guard let self, !self.answeredPageLine(line) else { return }
+      onLine(self, line)
+    }
+    let connection =
+      preview
+      ? ControlConnection(
+        id: run, fd: channel, queue: queue, onLine: delivered,
+        onClose: { [weak self] _ in self?.channelClosed() }, onWritten: { _ in }, lineLimit: Self.channelLineLimit, paced: true,
+        onRetire: { [weak self] connection, reason in self?.retired(connection, reason) })
+      : ControlConnection(id: run, fd: channel, queue: queue, onLine: delivered, onClose: { _ in }, onWritten: { _ in })
     self.connection = connection
     connection.open()
     let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)

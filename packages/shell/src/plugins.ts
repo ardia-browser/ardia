@@ -46,6 +46,7 @@ export type PluginStartSpec = {
   launch: number;
   runtime?: "js" | "process";
   entry?: string;
+  preview?: boolean;
 };
 export type PluginStartResult = { ok: true; run: number; pid: number } | { ok: false; reason: string };
 export type PluginExit = { name: string; run: number; status: number | null; signal: number | null; overMemory: boolean; channelRetired?: string | null };
@@ -99,6 +100,7 @@ export type PluginPageProps = ViewProps & {
   run: number;
   context: string;
   themeCss?: string;
+  preview?: boolean;
   routes?: boolean;
   routePath?: string;
   tabId?: string;

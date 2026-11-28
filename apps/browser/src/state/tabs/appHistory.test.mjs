@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setPluginPlatformPreviewForTests } from "../plugins/preview.ts";
+
+setPluginPlatformPreviewForTests(true);
 const { useBrowser } = await import("../browser/store.ts");
 const { liveOf: live } = await import("./tabLive.ts");
 const { canGoBack, canGoForward, goBack, goForward, historyItems, goToHistoryItem } = await import("./navigation.ts");

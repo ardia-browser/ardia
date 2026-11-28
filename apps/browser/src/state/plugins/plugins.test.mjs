@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, beforeEach, test } from "node:test";
+import { setPluginPlatformPreviewForTests } from "./preview.ts";
 const stub = await import("../../test-native/index.ts");
 const { useBrowser } = await import("../browser/store.ts");
 const { startPlugins } = await import("./start.ts");
@@ -205,7 +206,9 @@ test("a crashing helper restarts with backoff, then stays stopped", async () => 
   lifecycle.disablePlugin("example");
 });
 
-test("a helper whose channel Ardia closed restarts, and the reason is counted by name only", async () => {
+test("a helper whose channel Ardia closed restarts, and the reason is counted by name only", async (t) => {
+  setPluginPlatformPreviewForTests(true);
+  t.after(() => setPluginPlatformPreviewForTests(null));
   const run = await enabled();
   processExited({ name: "example", run, status: 3, signal: null, overMemory: false, channelRetired: "reply_backlog" }, 0);
   assert.equal(P().processes.example.state, "waiting", "the non-zero exit counts as a crash and restarts");
@@ -418,7 +421,9 @@ test("plugin commands stay out of private windows and never hand a private tab t
   lifecycle.disablePlugin("example");
 });
 
-test("a page's context belongs to the plugin, the address and the approval it was handed to", async () => {
+test("a page's context belongs to the plugin, the address and the approval it was handed to", async (t) => {
+  setPluginPlatformPreviewForTests(true);
+  t.after(() => setPluginPlatformPreviewForTests(null));
   const full = JSON.parse(FIXTURE);
   full.permissions = ["tabs", "fullUrls", "commands"];
   await install(JSON.stringify(full));

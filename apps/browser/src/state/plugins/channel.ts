@@ -16,6 +16,7 @@ import { answerMethod } from "./channelApi";
 import { dropStateSubscriptions } from "./stateEvents";
 import { startFileWatches } from "./channelFiles";
 import { startSiteChannels } from "./channelSites";
+import { pluginPlatformPreview } from "./preview";
 
 export { pluginWebUrl } from "../../lib/pluginWebUrl";
 
@@ -137,8 +138,10 @@ export function startChannels() {
   onProcessStopped(dropCalls);
   onProcessStopped(dropHiddenRetainedSidePanels);
   onProcessStopped(dropStateSubscriptions);
-  startFileWatches();
-  startSiteChannels();
+  if (pluginPlatformPreview()) {
+    startFileWatches();
+    startSiteChannels();
+  }
   setFeedConsumer("plugins", { subscriptions: () => [...connections.values()].flatMap((c) => (c.sub ? [c.sub] : [])), deliver });
 }
 

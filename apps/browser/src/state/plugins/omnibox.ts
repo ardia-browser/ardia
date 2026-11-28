@@ -4,6 +4,7 @@ import { isPagePath } from "../../lib/pluginNames";
 import { MAX_OPEN_URL_LENGTH, pluginWebUrl } from "../../lib/pluginWebUrl";
 import { registerOmniboxProvider, type OmniboxProvider, type ProviderRow } from "../omnibox/providers";
 import { notePlugin } from "../telemetry/pluginCounts";
+import { pluginPlatformPreview } from "./preview";
 import { consentToken, type ConsentToken } from "../telemetry/choice";
 import { warnFor } from "../telemetry/consoleConsent";
 import { activeManifest, currentPlugins, usePlugins } from "./store";
@@ -34,7 +35,8 @@ export function ownPageUrl(plugin: string, raw: unknown): string | null {
 
 function rowUrl(plugin: string, raw: unknown): string | null {
   const checked = pluginWebUrl(raw);
-  return "problem" in checked ? ownPageUrl(plugin, raw) : checked.url;
+  if (!("problem" in checked)) return checked.url;
+  return pluginPlatformPreview() ? ownPageUrl(plugin, raw) : null;
 }
 
 export function pluginOmniboxRows(plugin: string, result: unknown): ProviderRow[] {
@@ -64,7 +66,7 @@ function providerFor(plugin: string, spec: OmniboxSpec): OmniboxProvider & { glo
     ...(spec.keyword ? { keyword: spec.keyword } : {}),
     global: spec.global,
     plugin,
-    pageOrigin: pluginPageOrigin(plugin),
+    ...(pluginPlatformPreview() ? { pageOrigin: pluginPageOrigin(plugin) } : {}),
     async query(text, signal) {
       if (signal.aborted || !activeManifest(currentPlugins(), plugin)) return [];
       notePlugin("plugin_omnibox_queries");

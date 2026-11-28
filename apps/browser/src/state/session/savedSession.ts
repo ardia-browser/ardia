@@ -11,6 +11,7 @@ import { profilesKeepingLegacyDots } from "../profiles/switcherMark";
 import { profilesWithOwnLooks } from "../../lib/presetLook";
 import { layoutDrops } from "../browser/hydratedLayout";
 import { appHistoryFromDisk } from "../tabs/appHistory";
+import { pluginPlatformPreview } from "../plugins/preview";
 
 export const SESSION_VERSION = 11;
 const onListedRows = (migrations: Migrations): Migrations =>
@@ -60,7 +61,7 @@ function windowsAgainstAutoHideTabs(settings: HydrateData["settings"], windows: 
 }
 
 function withAppHistoryFromDisk<T extends { appHistory?: unknown }>(t: T): T {
-  if (t.appHistory === undefined) return t;
+  if (t.appHistory === undefined || !pluginPlatformPreview()) return t;
   const appHistory = appHistoryFromDisk(t.appHistory);
   const { appHistory: _, ...rest } = t;
   return (appHistory ? { ...rest, appHistory } : rest) as T;

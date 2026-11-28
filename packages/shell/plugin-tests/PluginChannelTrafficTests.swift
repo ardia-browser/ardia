@@ -278,4 +278,29 @@ final class PluginChannelTrafficTests: XCTestCase {
     close(pair[0])
     close(pair[1])
   }
+
+  func testWithThePreviewOffTheHelperChannelKeepsItsOldLimitsAndOrder() {
+    var pair: [Int32] = [0, 0]
+    precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+    _ = fcntl(pair[0], F_SETFL, fcntl(pair[0], F_GETFL) | O_NONBLOCK)
+    let filler = [UInt8](repeating: 0x20, count: 4096)
+    while filler.withUnsafeBytes({ write(pair[0], $0.baseAddress, $0.count) }) > 0 {}
+    let queue = DispatchQueue(label: "host-main-limits")
+    let channel = HostChannel(fd: pair[0], queue: queue, onLine: { _ in }, onClose: {}, preview: false)
+    queue.sync { channel.open() }
+    queue.sync {
+      XCTAssertEqual(channel.send(String(repeating: "a", count: 1 << 20))?.message, "a line to Ardia is at most 1 MB")
+      XCTAssertNil(channel.send(String(repeating: "a", count: (1 << 20) - 1)))
+      XCTAssertNil(channel.send("{\"id\":1,\"method\":\"files.write\"}"))
+      XCTAssertNil(channel.send("{\"id\":2,\"method\":\"result\"}", urgent: true))
+    }
+    XCTAssertEqual(Array(queue.sync { channel.queuedOrder }.suffix(2)), ["{\"id\":1,\"method\":\"files.write\"}", "{\"id\":2,\"method\":\"result\"}"], "one queue, in the order sent")
+    let line = String(repeating: "c", count: (1 << 20) - 1)
+    var accepted = 0
+    queue.sync { while channel.send(line) == nil { accepted += 1 } }
+    XCTAssertEqual(accepted, 14, "the old 16 MB of pending output")
+    queue.sync { channel.close() }
+    close(pair[0])
+    close(pair[1])
+  }
 }

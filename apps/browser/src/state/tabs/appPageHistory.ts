@@ -4,6 +4,7 @@ import type { AppHistory, Tab, TabLive } from "../browser/types";
 import { isAppPage, tabDestination } from "../pages/urls";
 import { adoptedPage, hasPage, loadedPage } from "./pageSession";
 import { pendingRestore, segmentId } from "./adoptIds";
+import { pluginPlatformPreview } from "../plugins/preview";
 import { appHistoryStep, currentAppEntry, keptAt, movedTo, pushedEntry, takenKept, withCurrentEntry, withoutForward } from "./appHistory";
 
 const store = () => useBrowser.getState();
@@ -72,7 +73,7 @@ export function watchAppPageHistory() {
   if (watching) return;
   watching = true;
   useBrowser.subscribeTo(["tabs"], (s, prev) => {
-    if (s.tabs === prev.tabs) return;
+    if (s.tabs === prev.tabs || !pluginPlatformPreview()) return;
     for (const id of traversals.keys()) if (!s.tabs[id]) traversals.delete(id);
     for (const id of changedIds(s.tabs, prev.tabs)) {
       const tab = s.tabs[id];

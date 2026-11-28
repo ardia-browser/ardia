@@ -11,10 +11,11 @@ final class PluginPageMessageBridge: NSObject, WKScriptMessageHandler {
   weak var webView: WKWebView?
   var delivered: ((String) -> Void)?
   private(set) var revoked = false
-  private let limit = PluginPageMessages.Limit()
+  private let limit: PluginPageMessages.Limit
 
-  init(_ binding: PageBinding) {
+  init(_ binding: PageBinding, preview: Bool) {
     self.binding = binding
+    limit = preview ? PluginPageMessages.Limit() : PluginPageMessages.Limit.mainWindow()
     super.init()
     Self.live.add(self)
     if binding.run > 0 { PluginHost.shared.bindPage(binding) }
@@ -77,6 +78,7 @@ final class PluginPageView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   var run = 0 { didSet { if run != oldValue { rebuild() } } }
   var context = "" { didSet { if context != oldValue { handOver() } } }
   var themeCss = "" { didSet { if themeCss != oldValue { applyTheme() } } }
+  var preview = false { didSet { if preview != oldValue { rebuild() } } }
   var routes = false
   var routePath = "" { didSet { if routePath != oldValue { routeMoved() } } }
   var tabId = "" { didSet { if tabId != oldValue, !tabId.isEmpty { Self.liveByTab[tabId] = self } } }
@@ -116,7 +118,7 @@ final class PluginPageView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     bridge?.revoke()
     let controller = web.configuration.userContentController
     controller.removeScriptMessageHandler(forName: "ardia", contentWorld: .page)
-    let bridge = PluginPageMessageBridge(PageBinding.fresh(plugin: plugin, approved: approved, run: run))
+    let bridge = PluginPageMessageBridge(PageBinding.fresh(plugin: plugin, approved: approved, run: run), preview: preview)
     bridge.webView = web
     bridge.delivered = { [weak self] body in self?.onMessage(["body": body]) }
     controller.add(bridge, contentWorld: .page, name: "ardia")
@@ -151,18 +153,21 @@ final class PluginPageView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: Self.storeIdentifier(plugin))
     configuration.setURLSchemeHandler(
-      PluginSchemeHandler(plugin: plugin, folderId: folderId, approved: approved, policy: network ? nil : Self.offlinePolicy), forURLScheme: PluginSchemeHandler.scheme)
+      PluginSchemeHandler(plugin: plugin, folderId: folderId, approved: approved, policy: network ? nil : Self.offlinePolicy, symbols: preview),
+      forURLScheme: PluginSchemeHandler.scheme)
     configuration.userContentController.addUserScript(pageScript())
     configuration.userContentController.addUserScript(themeScript())
-    navigateHandler.page = self
-    configuration.userContentController.add(navigateHandler, contentWorld: .page, name: "ardiaNavigate")
+    if preview {
+      navigateHandler.page = self
+      configuration.userContentController.add(navigateHandler, contentWorld: .page, name: "ardiaNavigate")
+    }
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     if !network && !PluginPageOffline.hold(preferences: configuration.preferences, configuration: configuration) {
       NSLog("[plugins] %@'s page isn't shown: this macOS can't hold a page without network offline", plugin)
       return
     }
     configuration.mediaTypesRequiringUserActionForPlayback = .all
-    let view = PluginWebView(frame: bounds, configuration: configuration)
+    let view = preview ? PluginWebView(frame: bounds, configuration: configuration) : WKWebView(frame: bounds, configuration: configuration)
     if !network && !PluginPageOffline.isHeld(preferences: view.configuration.preferences, configuration: view.configuration) {
       NSLog("[plugins] %@'s page isn't shown: its web view didn't keep the offline settings", plugin)
       return
@@ -205,6 +210,7 @@ final class PluginPageView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   private var contextLiteral: String { context.isEmpty ? "null" : "JSON.parse(\(Self.jsString(context)))" }
 
   private func pageScript() -> WKUserScript {
+    guard preview else { return mainPageScript() }
     let source = """
       (() => { const ardia = new EventTarget(); ardia.context = \(contextLiteral); \
       const bucket = { tokens: \(PluginPageMessages.pageBurst), at: performance.now() }; \
@@ -215,6 +221,15 @@ final class PluginPageView: ExpoView, WKNavigationDelegate, WKUIDelegate {
       if (bucket.tokens < 1) return false; bucket.tokens -= 1; handler.postMessage(text); return true; }; \
       ardia.path = \(Self.jsString(routePath)); \
       ardia.navigate = (path, options) => window.webkit.messageHandlers.ardiaNavigate.postMessage(JSON.stringify({ path: String(path), replace: !!(options && options.replace) })); \
+      Object.defineProperty(window, "ardia", { value: ardia, writable: false, configurable: false }); })();
+      """
+    return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
+  }
+
+  private func mainPageScript() -> WKUserScript {
+    let source = """
+      (() => { const ardia = new EventTarget(); ardia.context = \(contextLiteral); \
+      ardia.send = (message) => window.webkit.messageHandlers.ardia.postMessage(JSON.stringify(message)); \
       Object.defineProperty(window, "ardia", { value: ardia, writable: false, configurable: false }); })();
       """
     return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
@@ -277,7 +292,7 @@ final class PluginPageView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   }
 
   private func routeMoved() {
-    guard let web else { return }
+    guard preview, let web else { return }
     reinstallScripts(on: web)
     guard routes else { return }
     let update = "if (window.ardia) { window.ardia.path = \(Self.jsString(routePath)); window.ardia.dispatchEvent(new Event(\"navigate\")); }"
@@ -353,7 +368,7 @@ final class PluginPageView: ExpoView, WKNavigationDelegate, WKUIDelegate {
 
   func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
                completionHandler: @escaping ([URL]?) -> Void) {
-    guard webView === web, let window = webView.window else { return completionHandler(nil) }
+    guard preview, webView === web, let window = webView.window else { return completionHandler(nil) }
     let panel = NSOpenPanel()
     panel.allowsMultipleSelection = parameters.allowsMultipleSelection
     panel.canChooseDirectories = parameters.allowsDirectories

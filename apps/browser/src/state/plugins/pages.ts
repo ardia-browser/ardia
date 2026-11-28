@@ -14,6 +14,7 @@ import { ensurePluginActivated, pluginReadyRun } from "./activation";
 import { routeAppPage } from "../tabs/appPageHistory";
 import { replacePluginPageVisit } from "./pageVisits";
 import { isFields, ownValue } from "../../lib/decode";
+import { pluginPlatformPreview } from "./preview";
 
 export { isPagePath, pluginPageOf, pluginPagePath, pluginPageUrl };
 
@@ -28,7 +29,7 @@ function isLive(handed: HandedContext, tabId: string): boolean {
   return (
     !!tab &&
     tab.url === handed.pageUrl &&
-    tabDestination(tab) === handed.pageUrl &&
+    (!pluginPlatformPreview() || tabDestination(tab) === handed.pageUrl) &&
     !!activeManifest(plugins, handed.plugin)?.permissions.tabs &&
     plugins.records[handed.plugin]?.approved === handed.approved
   );
@@ -88,6 +89,7 @@ function pageFileOf(m: PluginManifest, path: string): string | null {
 export const PLUGIN_PAGE_SYMBOL = "puzzlepiece.extension";
 
 export function pluginPageSymbol(s: Pick<PluginsStore, "listings">, url: string | null | undefined): string | null {
+  if (!pluginPlatformPreview()) return null;
   const name = pluginPageOf(url);
   if (!name) return null;
   const m = ownValue(s.listings, name)?.manifest;
@@ -97,6 +99,7 @@ export function pluginPageSymbol(s: Pick<PluginsStore, "listings">, url: string 
 }
 
 export function pluginPageSurface(s: Pick<PluginsStore, "listings">, url: string | null | undefined): "card" | "glass" {
+  if (!pluginPlatformPreview()) return "card";
   const name = pluginPageOf(url);
   const m = name ? ownValue(s.listings, name)?.manifest : null;
   return m && pagePanelAt(m, pluginPagePath(url ?? ""))?.surface === "glass" ? "glass" : "card";
@@ -116,6 +119,7 @@ function routeRequest(body: string): { path: string; replace: boolean } | null {
 }
 
 export function routePluginPage(tabId: string, name: string, body: string): boolean {
+  if (!pluginPlatformPreview()) return false;
   const s = useBrowser.getState();
   const tab = s.tabs[tabId];
   const request = routeRequest(body);
@@ -173,7 +177,13 @@ export function openPluginPage(windowId: string, name: string, how: { split?: bo
   if (!eligibleKind(s, windowId)) return null;
   const url = pluginPageUrl(name, path);
   const anchor = activeTabId(s, windowId);
-  const existing = viewTabIds(s, windowId).find((id) => { const t = s.tabs[id]; return !!t && showsPluginPage(tabDestination(t), name, path); }) ?? null;
+  const preview = pluginPlatformPreview();
+  const existing =
+    viewTabIds(s, windowId).find((id) => {
+      const t = s.tabs[id];
+      if (!preview) return pluginPageOf(t?.url ?? "") === name && pluginPagePath(t?.url ?? "") === path;
+      return !!t && showsPluginPage(tabDestination(t), name, path);
+    }) ?? null;
   const context = how.context ? contextOf(name, anchor ?? null) : null;
   let tabId: string | null;
   if (how.split && anchor && anchor !== existing) {
@@ -190,7 +200,7 @@ export function openPluginPage(windowId: string, name: string, how: { split?: bo
   notePlugin("plugin_page_opens", how.consent);
   const approved = currentPlugins().records[name]?.approved ?? "";
   const opened = useBrowser.getState().tabs[tabId];
-  const pageUrl = opened ? tabDestination(opened) : url;
+  const pageUrl = !preview ? (opened?.url ?? url) : opened ? tabDestination(opened) : url;
   usePluginPages.setState((p) => {
     const contexts = { ...p.contexts };
     if (context) contexts[tabId] = { plugin: name, approved, pageUrl, context };

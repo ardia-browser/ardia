@@ -5,8 +5,13 @@ final class HostChannel {
   static let maxIncomingLine = 32 << 20
   static let maxOutgoingLine = 8 << 20
   static let maxPendingOutput = 32 << 20
+  static let mainMaxOutgoingLine = (1 << 20) - 1
+  static let mainMaxPendingOutput = 16 << 20
   static let urgentReserve = 16 << 20
   static let closedStatus: Int32 = 3
+  static let previewFromEnvironment = ProcessInfo.processInfo.environment["ARDIA_PLUGIN_PREVIEW"] == "1"
+
+  let preview: Bool
 
   private let fd: Int32
   private let queue: DispatchQueue
@@ -24,7 +29,8 @@ final class HostChannel {
   private let onLine: (String) -> Void
   private let onClose: () -> Void
 
-  init(fd: Int32, queue: DispatchQueue, onLine: @escaping (String) -> Void, onClose: @escaping () -> Void) {
+  init(fd: Int32, queue: DispatchQueue, onLine: @escaping (String) -> Void, onClose: @escaping () -> Void, preview: Bool = true) {
+    self.preview = preview
     self.fd = fd
     self.queue = queue
     self.onLine = onLine
@@ -55,7 +61,7 @@ final class HostChannel {
         let scanFrom = incoming.count
         incoming.append(contentsOf: buffer[0..<count])
         deliverLines(scanningFrom: scanFrom)
-        guard readSource != nil else { return }
+        guard !preview || readSource != nil else { return }
         continue
       }
       if count < 0 && errno == EINTR { continue }
@@ -71,7 +77,7 @@ final class HostChannel {
       if newline > lineStart { onLine(String(decoding: incoming[lineStart..<newline], as: UTF8.self)) }
       lineStart = newline + 1
       index = lineStart
-      guard readSource != nil else { return }
+      guard !preview || readSource != nil else { return }
     }
     if lineStart > 0 { incoming.removeFirst(lineStart) }
     if incoming.count > Self.maxIncomingLine {
@@ -81,10 +87,11 @@ final class HostChannel {
   }
 
   enum SendRefusal: Error {
-    case tooLong, hasNewline, backedUp, closed
+    case tooLong, tooLongForMain, hasNewline, backedUp, closed
     var message: String {
       switch self {
       case .tooLong: return "a line to Ardia is at most 8 MiB"
+      case .tooLongForMain: return "a line to Ardia is at most 1 MB"
       case .hasNewline: return "a line to Ardia can't contain a newline"
       case .backedUp: return "Ardia isn't reading, so the line was dropped"
       case .closed: return "the channel to Ardia is closed"
@@ -97,15 +104,16 @@ final class HostChannel {
   func send(_ line: String, urgent isUrgent: Bool = false) -> SendRefusal? {
     guard readSource != nil else { return .closed }
     var bytes = Data(line.utf8)
-    guard bytes.count <= Self.maxOutgoingLine else { return .tooLong }
+    guard bytes.count <= (preview ? Self.maxOutgoingLine : Self.mainMaxOutgoingLine) else { return preview ? .tooLong : .tooLongForMain }
     guard !bytes.contains(10) && !bytes.contains(13) else { return .hasNewline }
     bytes.append(10)
-    if isUrgent {
+    if isUrgent && preview {
       guard urgentBytes + bytes.count < Self.urgentReserve else { return .backedUp }
       urgent.append(bytes)
       urgentBytes += bytes.count
     } else {
-      guard head.count + bulkBytes + bytes.count < Self.maxPendingOutput else { return .backedUp }
+      let pendingLimit = preview ? Self.maxPendingOutput : Self.mainMaxPendingOutput + 1
+      guard head.count + bulkBytes + bytes.count < pendingLimit else { return .backedUp }
       bulk.append(bytes)
       bulkBytes += bytes.count
     }

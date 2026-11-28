@@ -43,5 +43,15 @@ export const pluginRows = {
         },
       },
     },
+    {
+      section: "Developer",
+      rows: {
+        platformPreview: {
+          title: "Plugin platform preview",
+          description: "Lets plugins in development use files, folders, Apple Notes and pages with their own addresses.",
+          keywords: ["plugin preview", "developer", "plugin platform", "files", "folders", "apple notes", "experimental"],
+        },
+      },
+    },
   ],
 } satisfies Pick<Record<SettingsPane, SettingSection[]>, "plugins">;

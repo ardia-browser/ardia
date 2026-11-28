@@ -30,6 +30,7 @@ import { PluginPageBar } from "../plugins/PluginPageBar";
 import type { PageBarMatch } from "../../state/plugins/pageBar";
 import { usePlugins } from "../../state/plugins/store";
 import { pluginPageSurface } from "../../state/plugins/pages";
+import { pluginPlatformPreview } from "../../state/plugins/preview";
 import { PageOverlays } from "./PageOverlays";
 import { useProfileTheme } from "./ThemeScope";
 import { markNewTabPane } from "../../state/omnibox/newTabMarks";
@@ -98,7 +99,7 @@ export const TabPane = memo(function TabPane({
   const isNewTab = !own.url;
   const emptyCard = isNewTab && newTabCard;
   const newTabShown = useStoreWhile(usePages, live, (s) => !!s.pages[tabId]?.newTabShown);
-  const onGlass = usePlugins((s) => own.appPage && pluginPageSurface(s, own.url) === "glass");
+  const onGlass = usePlugins((s) => pluginPlatformPreview() && own.appPage && pluginPageSurface(s, own.url) === "glass");
   const inSomeSplit = useBrowserWhile(!!warm, (s) => !!warm && !!splitOf(s, tabId));
   const inSplit = visible ? inActiveSplit : inSomeSplit;
   const frame = rect ?? warm ?? { x: 0, y: 0, width: fullWidth, height: fullHeight };

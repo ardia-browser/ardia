@@ -5,6 +5,7 @@ import { useBasePalette } from "../../state/config/basePalette";
 import { buildPluginThemeCss } from "../../lib/pluginThemeCss";
 import { useTheme } from "../ui";
 import { opaqueCard } from "../ui/opaqueCard";
+import { pluginPlatformPreview } from "../../state/plugins/preview";
 import { font, radius, webGlass, weight } from "../ui/tokens";
 
 const px = (value: number) => `${value}px`;
@@ -42,7 +43,10 @@ export function usePluginThemeCss(): string {
   const theme = useTheme();
   const look = useBasePalette((s) => s.look) ?? activeLook();
   return useMemo(
-    () => buildPluginThemeCss({ scheme: theme.dark ? "dark" : "light", roles: { ...theme, ...lookRoles(look, theme.dark, theme.windowTint), background: theme.card, backgroundSolid: opaqueCard(theme), text: theme.textPrimary } }),
+    () =>
+      pluginPlatformPreview()
+        ? buildPluginThemeCss({ scheme: theme.dark ? "dark" : "light", roles: { ...theme, ...lookRoles(look, theme.dark, theme.windowTint), background: theme.card, backgroundSolid: opaqueCard(theme), text: theme.textPrimary } }, { looks: true })
+        : buildPluginThemeCss({ scheme: theme.dark ? "dark" : "light", roles: { ...theme, background: theme.card, text: theme.textPrimary } }),
     [theme, look],
   );
 }

@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { adoptKind, cloneId, pendingRestore, restoreId } from "./adoptIds.ts";
+import { setPluginPlatformPreviewForTests } from "../plugins/preview.ts";
 
 const NATIVE = new URL("../../../../../packages/ardiacore/ios/", import.meta.url);
 
-test("each kind the native side builds or reads is one the JS parser knows", () => {
+test("each kind the native side builds or reads is one the JS parser knows", (t) => {
+  setPluginPlatformPreviewForTests(true);
+  t.after(() => setPluginPlatformPreviewForTests(null));
   const found = new Set();
   for (const name of readdirSync(NATIVE).filter((f) => /\.(mm|swift)$/.test(f))) {
     const source = readFileSync(new URL(name, NATIVE), "utf8");

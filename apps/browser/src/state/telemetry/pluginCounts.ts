@@ -2,6 +2,7 @@ import { contributionsOf, CONTRIBUTIONS, type PluginManifest } from "../../lib/p
 import { activeManifest, usePlugins } from "../plugins/store";
 import type { ConsentToken } from "./choice";
 import { consentOrNow, countFor } from "./countFor";
+import { pluginPlatformPreview } from "../plugins/preview";
 
 const NONE = {
   plugin_enables: 0,
@@ -140,10 +141,40 @@ export const notePluginTimes = (what: PluginCount, times: number, consent?: Cons
   if (Number.isSafeInteger(times) && times > 0) countFor(consentOrNow(consent), () => void (counts[what] += times));
 };
 
-export function takePluginCounts() {
+const PREVIEW_COUNTS: ReadonlySet<string> = new Set([
+  "plugin_channel_retired_line_too_long",
+  "plugin_channel_retired_too_many_requests",
+  "plugin_channel_retired_reply_backlog",
+  "plugin_channel_retired_send_backlog",
+  "plugin_channel_retired_line_deadline",
+  "plugin_channel_retired_stalled",
+  "plugin_page_navigations",
+  "plugin_page_navigation_refusals",
+  "plugin_omnibox_picks",
+  "plugin_file_reads",
+  "plugin_file_writes",
+  "plugin_file_refusals",
+  "plugin_folder_grants",
+  "plugin_file_picks",
+  "plugin_settings_opens",
+  "plugin_apple_notes_asks",
+  "plugin_apple_notes_allowed",
+  "plugin_apple_notes_reads",
+  "plugin_folder_shares",
+  "plugin_site_fetches",
+  "plugin_site_fetch_failures",
+  "plugin_site_refusals",
+  "plugin_site_downloads",
+  "plugin_site_download_failures",
+  "plugin_site_download_cancels",
+  "plugin_site_signin_revokes",
+]);
+
+export function takePluginCounts(): Partial<typeof NONE> {
   const taken = counts;
   counts = { ...NONE };
-  return taken;
+  if (pluginPlatformPreview()) return taken;
+  return Object.fromEntries(Object.entries(taken).filter(([key]) => !PREVIEW_COUNTS.has(key))) as Partial<typeof NONE>;
 }
 
 function pluginsSetting(installed: number, active: readonly PluginManifest[]): Record<string, string> {

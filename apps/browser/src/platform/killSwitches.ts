@@ -89,6 +89,11 @@ export const EXPERIMENTS = {
     owner: "window",
     removeBy: "2026-12-31",
   },
+  pluginPlatformPreview: {
+    about: "The plugin platform preview: ardia.files, folders, appleNotes and app with their permissions, routed and glass plugin pages, plugin pages in History and the back list, plugin omnibox page rows and the paced plugin channel (state/plugins/preview.ts). Off, Ardia runs what it ran before them.",
+    owner: "plugins",
+    removeBy: "2027-03-31",
+  },
   officialPluginsAi: {
     about: "Lists the AI plugin as coming soon among the official plugins (state/plugins/official.ts), for Settings and onboarding.",
     owner: "plugins",

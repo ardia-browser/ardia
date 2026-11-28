@@ -22,6 +22,9 @@ import { programsStatus, relinkOwnPrograms } from "./programs";
 import { subscribeState } from "./stateEvents";
 import { runIntent } from "./stateIntents";
 import { FILES_METHODS, filesMethod } from "./channelFiles";
+import { pluginPlatformPreview, PREVIEW_UNAVAILABLE } from "./preview";
+
+const PREVIEW_PREFIXES = ["files.", "folders.", "app.", "appleNotes.", "sites."];
 import { APP_METHODS, appMethod } from "./channelApp";
 import { APPLE_NOTES_METHODS, appleNotesMethod } from "./channelAppleNotes";
 import { FOLDERS_METHODS, foldersMethod } from "./channelFolders";
@@ -151,6 +154,7 @@ export function answerMethod(c: ChannelCaller, m: PluginManifest, method: string
   if (method.startsWith("storage.") && ["storage.get", "storage.set", "storage.delete", "storage.keys"].includes(method)) return storageMethod(c, m, method, params);
   if (["secrets.get", "secrets.set", "secrets.delete"].includes(method)) return secretsMethod(c, m, method, params);
   if ((UI_METHODS as readonly string[]).includes(method)) return uiMethod(c, m, method, params);
+  if (PREVIEW_PREFIXES.some((prefix) => method.startsWith(prefix)) && !pluginPlatformPreview()) return failure("unavailable", `${method} ${PREVIEW_UNAVAILABLE}`);
   if ((FILES_METHODS as readonly string[]).includes(method)) return filesMethod(c, m, method, params);
   if ((APP_METHODS as readonly string[]).includes(method)) return appMethod(c, m, method, params);
   if ((APPLE_NOTES_METHODS as readonly string[]).includes(method)) return appleNotesMethod(c, m, method, params);

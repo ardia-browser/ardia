@@ -416,6 +416,19 @@ plugin that isn't needed yet costs nothing: no host process, no memory. The firs
 | `siteHeaders` | 1 to 16 header names | The sites' own request headers the plugin may send with `ardia.sites` (like `x-notion-active-user-header`); needs `sites`. Never `Authorization`, `Cookie`, CSRF, `sec-*`, `proxy-*` or forwarding headers |
 | `control` | `true` | Turning it on turns on `cliControl`, unless you turned control off yourself: an Off you chose wins, and the consent sheet points to the switch, Settings › Advanced › Let programs control Ardia. While control is on, any program you run has the `ardia` command's reach: the control socket and the engine's token connection, a full DevTools client of the browser (every tab and page, signed-in sites and their cookies, downloads and uploads; `docs/cli.md`). So the consent sheet and the plugin's page in Settings › Plugins put that first ("Turns on control in Settings › Advanced. While it's on, any program you run can fully control Ardia: every tab and page, your signed-in sites and their cookies, and uploads and downloads of any file on this Mac"; "While control is on …" when you turned control off yourself, and naming the commands Ardia runs for it after updates when it has any), and its row in the list, the official ones' included (also while an update has failed), says "Can fully control Ardia" (`fullControlLine`, `FULL_CONTROL_SUMMARY` in `state/plugins/consent.ts`) |
 
+#### The plugin platform preview
+
+`files`, `folders`, `appleNotes`, `app`, `sites` and `siteHeaders`, and a panel's `routes` and `surface`, are a
+preview behind one switch, `pluginPlatformPreview` (`state/plugins/preview.ts`), off by default. Testers turn it on with
+Settings › Plugins › Developer › Plugin platform preview or by launching with `ARDIA_SWITCHES=pluginPlatformPreview=on`;
+it is read once at launch, so the toggle takes effect after a restart. Off, Ardia runs what it ran before them: those
+permissions are held back from the manifest (the consent sheet doesn't list them and the approval is a different one,
+so switching asks again), every `files.*`, `folders.*`, `appleNotes.*`, `app.*` and `sites.*` call answers
+`unavailable` without a prompt, plugin pages are single cards without routes, History, back and forward and the
+omnibox leave plugin and app pages alone, the helper runs the old channel (1 MB lines, one queue, exit 0) and no preview
+counters go into usage stats. Nothing is written for it until someone flips the toggle
+(`plugin-platform-preview.json`). Notes needs the preview, so it isn't in `official-plugins.json`.
+
 The old list form (`["tabs", "network"]`) still reads, as above. Contributions grant their own reach and are shown on
 the consent sheet too: a toolbar button, a sidebar view, a context-menu item, a theme, a decide hook, site switches in
 Site Controls and a page bar with the actions it names.

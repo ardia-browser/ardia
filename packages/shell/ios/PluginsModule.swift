@@ -175,6 +175,7 @@ public class PluginsModule: Module, PluginsNative {
       Prop("run") { (view: PluginPageView, value: Int) in view.run = value }
       Prop("context") { (view: PluginPageView, value: String) in view.context = value }
       Prop("themeCss") { (view: PluginPageView, value: String?) in view.themeCss = value ?? "" }
+      Prop("preview") { (view: PluginPageView, value: Bool?) in view.preview = value ?? false }
       Prop("routes") { (view: PluginPageView, value: Bool?) in view.routes = value ?? false }
       Prop("routePath") { (view: PluginPageView, value: String?) in view.routePath = value ?? "" }
       Prop("tabId") { (view: PluginPageView, value: String?) in view.tabId = value ?? "" }
@@ -209,6 +210,7 @@ public class PluginsModule: Module, PluginsNative {
     var process = PluginProcess.Spec(name: name, run: run, memoryMB: memoryMB, network: network, folderId: folderId, approved: approved, hasPage: hasPage, launch: launch)
     process.runtime = runtime
     process.entry = entry
+    process.preview = spec["preview"] as? Bool ?? false
     PluginHost.shared.start(process) { reply in promise.resolve(reply) }
   }
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
+import { setPluginPlatformPreviewForTests } from "./preview.ts";
 
 const keychain = new Map();
 const keychainRefuses = new Set();
@@ -349,7 +350,22 @@ test("omnibox providers register for active plugins and only return safe rows", 
   assert.equal(useRegisteredProviders.getState().list.some((p) => p.id === "plugin:reader:notes"), false, "turning it off unregisters it");
 });
 
-test("an omnibox provider may answer with its own ardia:// page addresses, never another plugin's or Ardia's", async () => {
+test("with the plugin platform preview off, an omnibox provider gets what it got before: web rows only, and no page origin", async () => {
+  await enable(READER);
+  const provider = useRegisteredProviders.getState().list.find((p) => p.id === "plugin:reader:notes");
+  assert.equal(provider.pageOrigin, undefined);
+  const run = await activated();
+  const rows = provider.query("x", new AbortController().signal);
+  await settle();
+  const call = lines().findLast((e) => e.kind === "omnibox");
+  const urls = ["ardia://reader/Page-0123456789ab", "ardia://reader", "ardia://settings", "javascript:alert(1)", "https://ok.example/", "http://plain.example/a"];
+  await ask("reader", "result", { call: call.call, result: urls.map((url, i) => ({ title: `Row ${i}`, url })) }, run);
+  assert.deepEqual((await rows).map((r) => r.url), ["https://ok.example/", "http://plain.example/a"]);
+});
+
+test("an omnibox provider may answer with its own ardia:// page addresses, never another plugin's or Ardia's", async (t) => {
+  setPluginPlatformPreviewForTests(true);
+  t.after(() => setPluginPlatformPreviewForTests(null));
   await enable(READER);
   const provider = useRegisteredProviders.getState().list.find((p) => p.id === "plugin:reader:notes");
   assert.equal(provider.pageOrigin, "ardia://reader");

@@ -12,6 +12,7 @@ import { tabDestination } from "../../state/pages/urls";
 import { updateTab } from "../../state/tabs/actions";
 import { endPluginPageVisit, notePluginPageVisit } from "../../state/plugins/pageVisits";
 import { openSettings } from "../../state/settings/settingsWindows";
+import { pluginPlatformPreview } from "../../state/plugins/preview";
 import { PluginFileView } from "./PluginFileView";
 import { PluginSurface } from "./PluginSurface";
 
@@ -56,7 +57,7 @@ function usePageTitle(tabId: string, name: string, path: string, fallback: strin
   useEffect(() => () => endPluginPageVisit(tabId), [tabId]);
 }
 
-export function PluginPage({ tabId, name }: { tabId: string; name: string }) {
+function PreviewPluginPage({ tabId, name }: { tabId: string; name: string }) {
   const windowId = useWindowId();
   const eligible = usePluginWindowEligible(windowId);
   const path = useTab(tabId, (t) => pluginPagePath(t ? tabDestination(t) : ""));
@@ -102,4 +103,46 @@ export function PluginPage({ tabId, name }: { tabId: string; name: string }) {
 }
 
 const CENTER = { flex: 1, alignItems: "center", justifyContent: "center" } as const;
+
+function MainPluginPage({ tabId, name }: { tabId: string; name: string }) {
+  const windowId = useWindowId();
+  const eligible = usePluginWindowEligible(windowId);
+  const path = useTab(tabId, (t) => pluginPagePath(t?.url ?? ""));
+  const spec = usePluginPageSpec(name);
+  const manifest = usePluginManifest(name);
+  const active = usePluginActive(name);
+  const context = usePluginPageContext(tabId, name);
+  const url = usePluginPageUrl(name, path);
+  const process = usePluginProcess(name);
+  const viewPanel = manifest ? viewPanelOf(manifest.contributes.panels, path) : null;
+  const title = spec?.title ?? viewPanel?.title ?? manifest?.title ?? name;
+  useEffect(() => {
+    if (eligible && active && url) wakeForFilePage(name, path);
+  }, [eligible, active, url, name, path]);
+  if (!eligible) return <Notice name={name} title="Plugins aren't available in private windows" detail="Open this plugin in a regular window." />;
+  if (!active || (!spec && !viewPanel)) return <Notice name={name} title={`${title} is off`} detail="Turn the plugin on in Settings › Plugins to use its page." />;
+  if (viewPanel?.view && !url) {
+    return (
+      <View style={StyleSheet.absoluteFill}>
+        <Box pad="m" style={FILL}>
+          <PluginSurface plugin={name} surfaceId={`${viewPanel.view}@${tabId}`} viewId={viewPanel.view} kind="panel" windowId={windowId} context={{ tabId, panelId: viewPanel.id }} />
+        </Box>
+      </View>
+    );
+  }
+  if (!url) {
+    const failed = process?.state === "crashed" || process?.state === "failed";
+    return <Notice name={name} title={failed ? `${title} stopped` : `${title} is starting…`} detail={failed ? "Its program isn't running. Restart it from Settings › Plugins." : "Its program is getting the page ready."} />;
+  }
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      <PluginFileView plugin={name} url={url} context={context} />
+    </View>
+  );
+}
+
+export function PluginPage({ tabId, name }: { tabId: string; name: string }) {
+  return pluginPlatformPreview() ? <PreviewPluginPage tabId={tabId} name={name} /> : <MainPluginPage tabId={tabId} name={name} />;
+}
+
 const FILL = { flex: 1 } as const;

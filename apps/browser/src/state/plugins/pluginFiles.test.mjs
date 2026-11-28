@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { shellNativeModules } from "../../test-native/shell.ts";
 import { HOSTILE_VALUES } from "../../../../../scripts/security/hostile-inputs.mjs";
+import { setPluginPlatformPreviewForTests } from "./preview.ts";
+
+setPluginPlatformPreviewForTests(true);
 
 const dialog = { confirms: [], confirmAnswer: { confirmed: true, suppressed: false }, picks: [], pickAnswer: null, fileAnswer: [], filePicks: 0 };
 const shares = [];
@@ -985,4 +988,63 @@ test("codex round 5: a folder swapped in after Choose isn't granted; the one you
   assert.ok(kept.result.folder, "positive control: an unchanged folder is granted");
   assert.equal(P().records.notes.folders[kept.result.folder.id].inode, 702);
   dialog.pickAnswer = null;
+});
+
+test("with the plugin platform preview off, its APIs are refused before anything is asked, and its permissions are held back", async (t) => {
+  setPluginPlatformPreviewForTests(false);
+  t.after(() => setPluginPlatformPreviewForTests(true));
+  await enable(NOTES, APP);
+  const texts = consentLines(P().listings.notes.manifest).map((l) => l.text);
+  assert.ok(!texts.includes("Keeps its own files on this Mac"), "no files line");
+  assert.ok(!texts.includes("Reads and writes folders you choose, like a shared folder in iCloud Drive"), "no folders line");
+  assert.ok(!texts.some((line) => /Apple Notes/.test(line)), "no Apple Notes line");
+  assert.equal(P().listings.notes.manifest.permissions.files, false);
+  const run = await activated("notes");
+  assert.equal(host.starts.at(-1).preview, undefined, "the helper isn't told to run the preview channel");
+  for (const [method, params] of [
+    ["files.read", { path: "a" }],
+    ["files.write", { path: "a", data: b64("x") }],
+    ["files.watch", {}],
+    ["files.pick", {}],
+    ["folders.list", {}],
+    ["folders.create", { name: "Shared" }],
+    ["folders.pick", {}],
+    ["appleNotes.folders", {}],
+  ]) {
+    const reply = await ask("notes", method, params, run);
+    assert.equal(reply.error.code, "unavailable", method);
+    assert.match(reply.error.message, /plugin platform preview, which is off/, method);
+  }
+  const appRun = await activated("appy");
+  for (const method of ["app.controlStatus", "app.openSettings", "app.icon"]) assert.equal((await ask("appy", method, {}, appRun)).error.code, "unavailable", method);
+  assert.equal(dialog.confirms.length, 0, "no permission prompt");
+  assert.equal(dialog.picks.length + dialog.filePicks, 0, "no folder or file panel");
+  assert.equal(files.calls.length, 0, "nothing reached the file host");
+  assert.equal(files.watches.size, 0);
+});
+
+test("turning the preview off asks again before a plugin that used it runs, and back on its first approval fits again", async (t) => {
+  t.after(() => setPluginPlatformPreviewForTests(true));
+  setPluginPlatformPreviewForTests(true);
+  await enable(NOTES);
+  const onHash = P().listings.notes.hash;
+  assert.equal(P().records.notes.approved, onHash);
+  setPluginPlatformPreviewForTests(false);
+  await lifecycle.rescanPlugins(consentToken());
+  const offHash = P().listings.notes.hash;
+  assert.notEqual(offHash, onHash, "the approval covers what the plugin gets, so it changes");
+  assert.notEqual(P().records.notes.approved, offHash, "the old approval doesn't carry over");
+  setPluginPlatformPreviewForTests(true);
+  await lifecycle.rescanPlugins(consentToken());
+  assert.equal(P().listings.notes.hash, onHash, "back on, the first approval fits again");
+});
+
+test("a plugin that uses nothing from the preview keeps its approval either way", async (t) => {
+  t.after(() => setPluginPlatformPreviewForTests(true));
+  await enable(NOTHING);
+  const onHash = P().listings.bare.hash;
+  setPluginPlatformPreviewForTests(false);
+  await lifecycle.rescanPlugins(consentToken());
+  assert.equal(P().listings.bare.hash, onHash);
+  assert.equal(P().records.bare.approved, onHash);
 });

@@ -731,7 +731,7 @@ export const pluginHost = {
   officialCancels: [] as string[],
   promotes: [] as { name: string; folderId: string; approved: string }[],
   promoteResult: null as null | { ok: false; reason: string },
-  starts: [] as { name: string; run: string[]; memoryMB: number; network: boolean; folderId: string; approved: string; page: boolean; runtime?: "js" | "process"; entry?: string }[],
+  starts: [] as { name: string; run: string[]; memoryMB: number; network: boolean; folderId: string; approved: string; page: boolean; runtime?: "js" | "process"; entry?: string; preview?: boolean }[],
   fetches: [] as { url: string; method: string; headers: Record<string, string>; body?: string; timeoutMs: number; allowedHosts: string[] }[],
   noticeReserves: [] as { name: string; run: number }[],
   noticeReleases: [] as { name: string; run: number }[],

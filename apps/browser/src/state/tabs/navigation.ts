@@ -19,8 +19,13 @@ import { dismissPeek } from "../peek/actions";
 import { liveOf } from "./tabLive";
 import { appStep, goToAppEntry, noteWebTraversal, showsAppPage, watchAppPageHistory } from "./appPageHistory";
 import { appHistoryStep } from "./appHistory";
+import { pluginPlatformPreview } from "../plugins/preview";
+
+const preview = pluginPlatformPreview;
 
 watchAppPageHistory();
+
+const appStepOf = (h: Parameters<typeof appHistoryStep>[0], direction: -1 | 1) => (preview() ? appHistoryStep(h, direction) : null);
 
 const store = () => useBrowser.getState();
 
@@ -36,14 +41,14 @@ function backClosesTab(s: BrowserState, tabId: string): boolean {
 
 export function canGoBack(tabId: string, live: Pick<TabLive, "canGoBack">, s: BrowserState = store()): boolean {
   const page = pageOf(tabId);
-  return !page.newTabShown && (live.canGoBack || appHistoryStep(s.tabs[tabId]?.appHistory, -1) !== null || page.backToNewTab || !!page.engineBack || backClosesTab(s, tabId));
+  return !page.newTabShown && (live.canGoBack || appStepOf(s.tabs[tabId]?.appHistory, -1) !== null || page.backToNewTab || !!page.engineBack || backClosesTab(s, tabId));
 }
 
 export function canGoForward(tabId: string, live: Pick<TabLive, "canGoForward">, s: BrowserState = store()): boolean {
-  return !!pageOf(tabId).newTabShown || live.canGoForward || appHistoryStep(s.tabs[tabId]?.appHistory, 1) !== null;
+  return !!pageOf(tabId).newTabShown || live.canGoForward || appStepOf(s.tabs[tabId]?.appHistory, 1) !== null;
 }
 
-const appMoves = (t: { appHistory?: Parameters<typeof appHistoryStep>[0] } | undefined) => (appHistoryStep(t?.appHistory, -1) !== null ? 1 : 0) | (appHistoryStep(t?.appHistory, 1) !== null ? 2 : 0);
+const appMoves = (t: { appHistory?: Parameters<typeof appHistoryStep>[0] } | undefined) => (appStepOf(t?.appHistory, -1) !== null ? 1 : 0) | (appStepOf(t?.appHistory, 1) !== null ? 2 : 0);
 
 export function useHistoryAvailability(tabId: string) {
   const moves = useTabLive(tabId, (l) => (l.canGoBack ? 1 : 0) | (l.canGoForward ? 2 : 0));
@@ -69,18 +74,19 @@ export async function goBackAsking(tabId: string, mayAct: () => boolean = () => 
     return acted ? went : false;
   }
   if (pageOf(tabId).newTabShown) return true;
-  if (pageOf(tabId).engineBack && !liveOf(tabId).canGoBack && !showsAppPage(store().tabs[tabId])) return goBackAcrossEngines(tabId, mayAct, ask);
+  if (pageOf(tabId).engineBack && !liveOf(tabId).canGoBack && !(preview() && showsAppPage(store().tabs[tabId]))) return goBackAcrossEngines(tabId, mayAct, ask);
   goBackHere(tabId);
   return true;
 }
 
 function goBackHere(tabId: string) {
   const tab = store().tabs[tabId];
+  if (!preview() && liveOf(tabId).canGoBack) return void webviews.get(tabId)?.goBack();
   if (liveOf(tabId).canGoBack && !showsAppPage(tab)) {
     if (tab?.appHistory) noteWebTraversal(tabId);
     return void webviews.get(tabId)?.goBack();
   }
-  const step = appStep(tab, liveOf(tabId), -1);
+  const step = preview() ? appStep(tab, liveOf(tabId), -1) : null;
   if (step !== null) return void goToAppEntry(tabId, step);
   if (pageOf(tabId).backToNewTab) return showNewTab(tabId);
   if (backClosesTab(store(), tabId)) {
@@ -113,11 +119,11 @@ function goForwardHere(tabId: string): boolean {
     return true;
   }
   const tab = store().tabs[tabId];
-  const step = appStep(tab, liveOf(tabId), 1);
+  const step = preview() ? appStep(tab, liveOf(tabId), 1) : null;
   if (step !== null) return goToAppEntry(tabId, step);
   const page = webviews.get(tabId);
-  if (!page || showsAppPage(tab)) return false;
-  if (tab?.appHistory) noteWebTraversal(tabId);
+  if (!page || (preview() && showsAppPage(tab))) return false;
+  if (preview() && tab?.appHistory) noteWebTraversal(tabId);
   void page.goForward();
   return true;
 }
@@ -174,7 +180,7 @@ function appItems(tabId: string, direction: -1 | 1, max: number): HistoryItem[] 
 export async function historyItems(asked: string, direction: -1 | 1, max = 15): Promise<HistoryItem[]> {
   const tabId = livePageId(asked);
   const page = pageOf(tabId);
-  const onApp = showsAppPage(store().tabs[tabId]);
+  const onApp = preview() && showsAppPage(store().tabs[tabId]);
   const list = (onApp ? null : await webviews.get(tabId)?.navigationEntries()) ?? [];
   const current = list.findIndex((e) => e.current);
   if (page.newTabShown) {
@@ -194,7 +200,7 @@ export async function historyItems(asked: string, direction: -1 | 1, max = 15): 
       items.push({ key: String(i), title: e.title || e.url, url: e.url, offset: i - current });
     }
   }
-  items.push(...appItems(tabId, direction, max - items.length));
+  if (preview()) items.push(...appItems(tabId, direction, max - items.length));
   if (direction < 0 && page.backToNewTab && items.length < max) items.push({ key: "newTab", title: "New Tab", url: "", offset: "newTab" });
   return items;
 }
@@ -203,12 +209,13 @@ export async function goToHistoryItem(tabId: string, item: HistoryItem): Promise
   if (livePageId(tabId) !== tabId) return void (await withLivePage(tabId, (_, id) => void goToHistoryItem(id, item)));
   const page = pageOf(tabId);
   if (typeof item.offset === "object") {
+    if (!preview()) return;
     if (page.newTabShown) hideNewTab(tabId);
     return void goToAppEntry(tabId, item.offset.app);
   }
   if (item.offset === "newTab") {
     const shown = store().tabs[tabId];
-    const first = shown?.appHistory?.entries[0];
+    const first = preview() ? shown?.appHistory?.entries[0] : undefined;
     if (showsAppPage(shown) && first && shown!.appHistory!.index > 0) {
       goToAppEntry(tabId, 0);
       return showNewTab(tabId, first);
@@ -229,7 +236,7 @@ export async function goToHistoryItem(tabId: string, item: HistoryItem): Promise
 }
 
 function traverseBy(tabId: string, offset: number) {
-  if (store().tabs[tabId]?.appHistory) noteWebTraversal(tabId);
+  if (preview() && store().tabs[tabId]?.appHistory) noteWebTraversal(tabId);
   void webviews.get(tabId)?.goToOffset(offset);
 }
 

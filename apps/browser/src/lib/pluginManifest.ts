@@ -216,3 +216,15 @@ export function contributionsOf(m: PluginManifest): Contribution[] {
 export function defaultValues(m: PluginManifest): Record<string, RowValue> {
   return Object.fromEntries(storedRows(m.settings).map((r) => [r.key, r.default]));
 }
+
+export function usesPreview(m: PluginManifest): boolean {
+  const p = m.permissions;
+  return p.files || p.folders || p.appleNotes || p.app || p.sites.length > 0 || p.siteHeaders.length > 0 || m.contributes.panels.some((panel) => panel.routes || panel.surface);
+}
+
+export function withoutPreview(m: PluginManifest): PluginManifest {
+  if (!usesPreview(m)) return m;
+  const permissions = { ...m.permissions, files: false, folders: false, appleNotes: false, app: false, sites: [], siteHeaders: [] };
+  const panels = m.contributes.panels.map(({ routes: _routes, surface: _surface, ...panel }) => panel);
+  return { ...m, permissions, contributes: { ...m.contributes, panels } };
+}

@@ -10,8 +10,10 @@ final class PluginSchemeHandler: NSObject, WKURLSchemeHandler {
   let folderId: String
   let approved: String
   let policy: String?
+  let symbols: Bool
 
-  init(plugin: String, folderId: String, approved: String, policy: String?) {
+  init(plugin: String, folderId: String, approved: String, policy: String?, symbols: Bool = true) {
+    self.symbols = symbols
     self.plugin = plugin
     self.folderId = folderId
     self.approved = approved
@@ -57,7 +59,7 @@ final class PluginSchemeHandler: NSObject, WKURLSchemeHandler {
 
   func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
     guard let url = task.request.url else { return task.didFailWithError(URLError(.badURL)) }
-    if url.scheme == Self.scheme, url.host == plugin, url.user == nil, url.port == nil, url.path.hasPrefix(PluginSymbols.prefix) {
+    if symbols, url.scheme == Self.scheme, url.host == plugin, url.user == nil, url.port == nil, url.path.hasPrefix(PluginSymbols.prefix) {
       guard let request = PluginSymbols.request(of: url) else { return respond(task, url, 400, "Bad symbol request") }
       guard let png = PluginSymbols.png(request) else { return respond(task, url, 404, "No such symbol") }
       let given = ["content-type": "image/png", "content-length": String(png.count), "cache-control": "max-age=86400"]

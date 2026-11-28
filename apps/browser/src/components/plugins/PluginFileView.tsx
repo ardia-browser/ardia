@@ -2,6 +2,7 @@ import { StyleSheet, type StyleProp, type ViewStyle } from "react-native";
 import { PluginPageView } from "../ui";
 import { usePluginApproval, usePluginFolderId, usePluginNetwork, usePluginPageRun } from "../../state/plugins/hooks";
 import { usePluginThemeCss } from "./pluginThemeCss";
+import { pluginPlatformPreview } from "../../state/plugins/preview";
 
 type PluginFileViewProps = {
   plugin: string;
@@ -38,6 +39,7 @@ export function PluginFileView({ plugin, url, context = "", themed = true, style
       run={run}
       context={context}
       themeCss={themed ? themeCss : undefined}
+      preview={pluginPlatformPreview() || undefined}
       routes={route?.routes}
       routePath={route?.path}
       tabId={route?.tabId}

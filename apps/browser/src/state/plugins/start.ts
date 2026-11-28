@@ -11,6 +11,7 @@ import { watchSurfaceRemounts } from "./surfaces";
 import { watchOfficialUpdates } from "./official";
 import { watchPageBarCommits } from "./pageBarCommits";
 import { watchTestApprovals } from "./testApproval";
+import { pluginPlatformPreview } from "./preview";
 
 let started = false;
 
@@ -28,7 +29,7 @@ export function startPlugins() {
   watchPluginFolder();
   watchOfficialUpdates();
   watchPageBarCommits();
-  watchTestApprovals();
+  if (pluginPlatformPreview()) watchTestApprovals();
   void rescanPlugins(consentToken());
   watchPluginOmnibox();
 }

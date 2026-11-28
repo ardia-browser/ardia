@@ -64,14 +64,35 @@ enum PluginPageMessages {
     private let perSecond: Double
     private var tokens: Double
     private var last: TimeInterval?
+    private let fixedWindow: Bool
+    private var windowStart: TimeInterval = -.infinity
+    private var count = 0
 
     init(burst: Int = PluginPageMessages.nativeBurst, perSecond: Int = PluginPageMessages.perSecond) {
       self.burst = Double(burst)
       self.perSecond = Double(perSecond)
       tokens = Double(burst)
+      fixedWindow = false
     }
 
+    private init(fixedWindowOf perSecond: Int) {
+      burst = Double(perSecond)
+      self.perSecond = Double(perSecond)
+      tokens = 0
+      fixedWindow = true
+    }
+
+    static func mainWindow() -> Limit { Limit(fixedWindowOf: PluginPageMessages.perSecond) }
+
     func allow(now: TimeInterval) -> Bool {
+      if fixedWindow {
+        if now - windowStart >= 1 {
+          windowStart = now
+          count = 0
+        }
+        count += 1
+        return Double(count) <= perSecond
+      }
       if let last, now > last { tokens = min(burst, tokens + (now - last) * perSecond) }
       last = max(last ?? now, now)
       guard tokens >= 1 else { return false }

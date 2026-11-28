@@ -36,6 +36,13 @@ final class PluginPageMessagesTests: XCTestCase {
     XCTAssertEqual((0..<150).filter { _ in page.allow(now: 20) }.count, 100, "a bucket never holds more than its burst")
   }
 
+  func testWithThePreviewOffAPageGetsTheOldHundredInEachSecond() {
+    let limit = PluginPageMessages.Limit.mainWindow()
+    XCTAssertEqual((0..<150).filter { _ in limit.allow(now: 10) }.count, 100)
+    XCTAssertFalse(limit.allow(now: 10.99))
+    XCTAssertEqual((0..<150).filter { _ in limit.allow(now: 11) }.count, 100, "a fresh second starts a fresh hundred")
+  }
+
   func testArdiaAcceptsEverythingThePageMirrorAllowsWithHeadroomForDeliveryJitter() {
     let page = PluginPageMessages.Limit(burst: PluginPageMessages.pageBurst, perSecond: PluginPageMessages.perSecond)
     let native = PluginPageMessages.Limit()

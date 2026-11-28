@@ -1,4 +1,5 @@
-import { compareVersions, readManifest, type PluginManifest } from "../../lib/pluginManifest";
+import { compareVersions, readManifest, usesPreview, withoutPreview, type PluginManifest } from "../../lib/pluginManifest";
+import { pluginPlatformPreview } from "./preview";
 import { hexOf, sha256 } from "../../lib/sha256";
 import { DECIDE_EVENTS, PLUGIN_EVENTS } from "../automation/eventNames";
 import { checkedSettings } from "../config/configSettings";
@@ -61,12 +62,17 @@ export function appProblems(m: PluginManifest, settings: Settings, appVersion: s
   return problems;
 }
 
+const PREVIEW_HELD = "plugin-platform-preview-off";
+
 export function listingOf(name: string, text: string | null, readProblem: string | null, settings: Settings, appVersion: string, folderId = "", registry: ProgramClaims = NO_CLAIMS): PluginListing {
   if (text === null) return { name, manifest: null, problems: [readProblem ?? "plugin.json couldn't be read"], hash: null, folderId };
-  const hash = manifestHash(text, folderId);
   const read = readManifest(text);
+  const preview = pluginPlatformPreview();
+  const held = !!read.manifest && !preview && usesPreview(read.manifest);
+  const hash = manifestHash(held ? `${text}\u0000${PREVIEW_HELD}` : text, folderId);
   if (!read.manifest) return { name, manifest: null, problems: read.problems, hash, folderId };
-  const problems = appProblems(read.manifest, settings, appVersion, folderId, registry);
-  if (read.manifest.name !== name) problems.push(`plugin.json: name is ${read.manifest.name}, but its folder is ${name}`);
-  return problems.length ? { name, manifest: null, problems, hash, folderId } : { name, manifest: read.manifest, problems: [], hash, folderId };
+  const manifest = held ? withoutPreview(read.manifest) : read.manifest;
+  const problems = appProblems(manifest, settings, appVersion, folderId, registry);
+  if (manifest.name !== name) problems.push(`plugin.json: name is ${manifest.name}, but its folder is ${name}`);
+  return problems.length ? { name, manifest: null, problems, hash, folderId } : { name, manifest, problems: [], hash, folderId };
 }

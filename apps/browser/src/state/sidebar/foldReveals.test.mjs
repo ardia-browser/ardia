@@ -240,8 +240,8 @@ test("telemetry counts each tab newly kept under a collapsed header once, howeve
   const before = S().groups;
   S().activate("t3");
   S().activate("t5");
-  assert.deepEqual(keptTabsAdded(S().groups, before), { kept: 2, nested: 1 });
-  assert.deepEqual(keptTabsAdded(S().groups, S().groups), { kept: 0, nested: 0 });
+  assert.deepEqual(keptTabsAdded(S().groups, before), { groupTabsKept: 2, groupTabsKeptNested: 1 });
+  assert.deepEqual(keptTabsAdded(S().groups, S().groups), { groupTabsKept: 0, groupTabsKeptNested: 0 });
 });
 
 test("expanding and collapsing the outer group starts the group inside it over too", () => {

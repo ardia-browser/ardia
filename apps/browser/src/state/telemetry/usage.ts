@@ -56,7 +56,7 @@ import { passwordManagerSnapshot } from "../site/passwordManager";
 import { isAutoPipMiss, noteAutoPipMiss, type AutoPipMiss } from "./autoPipMisses";
 import { processCpuFields } from "./processCpu";
 import { ctrlTabKeys } from "../commands/commandShortcuts";
-import { countKeptTabs } from "./keptTabs";
+import { keptTabsAdded } from "./keptTabs";
 import { takeTabStripCounts } from "./tabStripCounts";
 import { takeFocusFeatureCounts } from "./focusFeatureCounts";
 import { takeWindowPlacementCounts } from "./windowPlacementCounts";
@@ -264,7 +264,7 @@ function watchStore() {
         if (before && before.profileId !== w.profileId && w.kind !== "private") profileSwitched(id, before.profileId, w.profileId, size(s.profiles), switcherSwitchProperties(id, w.profileId));
       }
     }
-    if (s.groups !== prev.groups) countKeptTabs(counts, s.groups, prev.groups);
+    if (s.groups !== prev.groups) bump(null, keptTabsAdded(s.groups, prev.groups));
     if (s.splits !== prev.splits) {
       for (const id in s.splits) if (!prev.splits[id]) capture("split_view_opened", { panes: splitTabIds(s.splits[id]!).length, orientation: s.splits[id]!.orientation }, consentNow());
     }

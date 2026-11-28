@@ -1,7 +1,7 @@
 import type { BrowserState } from "../browser/store";
 import { innermostGroupOf } from "../groups/groupNesting";
 
-export function keptTabsAdded(groups: BrowserState["groups"], prev: BrowserState["groups"]): { kept: number; nested: number } {
+export function keptTabsAdded(groups: BrowserState["groups"], prev: BrowserState["groups"]): { groupTabsKept: number; groupTabsKeptNested: number } {
   const added = new Set<string>();
   const nested = new Set<string>();
   for (const id in groups) {
@@ -13,11 +13,5 @@ export function keptTabsAdded(groups: BrowserState["groups"], prev: BrowserState
       if (innermostGroupOf(groups, tabId)?.id !== id) nested.add(tabId);
     }
   }
-  return { kept: added.size, nested: nested.size };
-}
-
-export function countKeptTabs(counts: { groupTabsKept: number; groupTabsKeptNested: number }, groups: BrowserState["groups"], prev: BrowserState["groups"]) {
-  const added = keptTabsAdded(groups, prev);
-  counts.groupTabsKept += added.kept;
-  counts.groupTabsKeptNested += added.nested;
+  return { groupTabsKept: added.size, groupTabsKeptNested: nested.size };
 }

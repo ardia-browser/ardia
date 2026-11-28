@@ -56,10 +56,17 @@ function walkXml(node: unknown, out: Attachments, depth = 0) {
   if (node instanceof Y.XmlElement || node instanceof Y.XmlFragment) for (const child of node.toArray()) walkXml(child, out, depth + 1);
 }
 
+const KNOWN_FRAGMENTS = ["blocks"];
+const KNOWN_MAPS = ["comments"];
+
 export function attachmentsOfDoc(doc: Y.Doc, out: Attachments = new Map()): Attachments {
-  for (const [name, type] of doc.share) {
-    if (type instanceof Y.XmlFragment) walkXml(doc.getXmlFragment(name), out);
-    else if (type instanceof Y.Map) scanValue(doc.getMap(name).toJSON(), out);
+  const copy = new Y.Doc();
+  try {
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+    for (const name of new Set([...KNOWN_FRAGMENTS, ...[...doc.share].filter(([, t]) => t instanceof Y.XmlFragment).map(([n]) => n)])) walkXml(copy.getXmlFragment(name), out);
+    for (const name of new Set([...KNOWN_MAPS, ...[...doc.share].filter(([, t]) => t instanceof Y.Map).map(([n]) => n)])) scanValue(copy.getMap(name).toJSON(), out);
+  } finally {
+    copy.destroy();
   }
   return out;
 }

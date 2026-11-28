@@ -176,9 +176,10 @@ test("3: a log whose records fail their check stays unread, through rescans, unt
   await alice.store.open();
   const doc = await alice.store.get(DOC);
   assert.doesNotMatch(doc.getXmlFragment("blocks").toString(), /bob's words/);
-  assert.notDeepEqual(alice.store.waitingFor([DOC]), [], "a damaged log isn't treated as read");
+  assert.notDeepEqual([...alice.store.waitingFor([DOC]), ...alice.store.damagedFor([DOC])], [], "a damaged log isn't treated as read");
+  assert.notDeepEqual(alice.store.damagedFor([DOC]), [], "and it's reported as damaged, so Stop sharing can offer to stop anyway");
   assert.equal(await alice.store.rescan(), true);
-  assert.notDeepEqual(alice.store.waitingFor([DOC]), [], "a rescan doesn't clear it");
+  assert.notDeepEqual([...alice.store.waitingFor([DOC]), ...alice.store.damagedFor([DOC])], [], "a rescan doesn't clear it");
   const again = storeAt(dir, "bobdevice01", { compactAt: 1 });
   await again.store.open();
   const bobDoc = await again.store.get(DOC);
@@ -186,7 +187,7 @@ test("3: a log whose records fail their check stays unread, through rescans, unt
   await again.store.whenIdle();
   assert.equal(await alice.store.rescan(), true);
   assert.match(doc.getXmlFragment("blocks").toString(), /bob again/);
-  assert.deepEqual(alice.store.waitingFor([DOC]), [], "a snapshot from that Mac covers the log");
+  assert.deepEqual([...alice.store.waitingFor([DOC]), ...alice.store.damagedFor([DOC])], [], "a snapshot from that Mac covers the log");
   await alice.store.close();
   await again.store.close();
   alice.files.detach();
@@ -390,7 +391,7 @@ const TABLE = `Tasks ${hex(u(60))}.csv`;
 const table = (lines) => ({ [TABLE]: `Name,Note\n${lines.join("\n")}\n` });
 const rowsOf = (s) => model.allPages(s.tree).filter((p) => !p.deleted && !p.archivedAt && model.getPage(s.tree, p.parent)?.kind === "database");
 
-test("8: a row from before stable row keys keeps its page when its title is unique", async () => {
+test("8: a row from before stable row keys is never matched by its title: it stays, and is listed as removed", async () => {
   const s = memorySink();
   await zipImport(s, table(["Apples,red", "Bread,brown"]));
   const db = pageTitled(s.tree, "Tasks");
@@ -412,8 +413,8 @@ test("8: a row from before stable row keys keeps its page when its title is uniq
   await zipImport(s, table(["Bread,brown", "Apples,red"]));
   assert.equal(model.getPage(s.tree, legacy).archivedAt, 0, "the legacy row isn't trashed");
   assert.equal(model.getPage(s.tree, legacy).icon, "🥖", "its local edit stays");
-  assert.equal(rowsOf(s).filter((p) => p.title === "Bread").length, 1, "and no second Bread appears");
-  assert.equal(rowsOf(s).length, 2);
+  assert.ok(s.tree.getMap("importReview").has(`removed:${legacy}`), "the unmatched legacy row is listed for review");
+  assert.equal(rowsOf(s).filter((p) => p.title === "Bread").length, 2, "Notion's Bread arrives as its own row");
   assert.ok(db);
 });
 

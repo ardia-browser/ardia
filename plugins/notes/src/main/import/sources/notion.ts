@@ -210,7 +210,10 @@ export async function notionPlan(vfs: Vfs): Promise<Plan> {
       }
       continue;
     }
-    if (nodes.size >= IMPORT_LIMITS.pages) break;
+    if (nodes.size >= IMPORT_LIMITS.pages) {
+      complete = false;
+      break;
+    }
     const node: ImportNode = { key, parent: null, title: notionTitle(stemOf(f.path)), kind: "page", path: f.path };
     node.load = loader(vfs, index, f.path, node, []);
     nodes.set(key, node);

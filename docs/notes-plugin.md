@@ -8,6 +8,10 @@ any page, and the command bar (new tab included) finds notes by their full text 
 It is a plugin (`plugins/notes`), not part of the base browser: everything it needs from Ardia is a public extension
 point any plugin can use (below). Mac only for now, as every plugin (`PLATFORM_FEATURES.plugins`).
 
+Notes needs the plugin platform preview on (`pluginPlatformPreview`, off by default): turn on Settings › Plugins ›
+Developer › Plugin platform preview, or launch with `ARDIA_SWITCHES=pluginPlatformPreview=on` (for a test instance,
+`scripts/agent/plugin-instance launch plugins/notes --env ARDIA_SWITCHES=pluginPlatformPreview=on`).
+
 ## Parts
 
 ```

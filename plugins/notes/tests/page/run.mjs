@@ -997,34 +997,6 @@ const scenarios = {
     await expect(picked).toHaveCount(0);
   },
 
-  async importBanner(page) {
-    await newPage(page, "Banner page");
-    await page.keyboard.type("my words");
-    const id = await page.evaluate(() => {
-      const docs = window.notesClient.internals.docs;
-      const key = [...docs.keys()].find((k) => k.endsWith("|ws"));
-      const tree = docs.get(key);
-      let found = "";
-      tree.getMap("pages").forEach((e, pid) => {
-        if (e.get("title") === "Banner page") found = pid;
-      });
-      const YMap = tree.getMap("pages").constructor;
-      const item = new YMap();
-      tree.transact(() => {
-        for (const [k, v] of Object.entries({ kind: "page", page: found, title: "Banner page", at: Date.now(), source: "notion", fields: { title: "Banner page from Notion" }, props: {}, fp: "x", fpkeys: "[]" })) item.set(k, v);
-        tree.getMap("importReview").set(`page:${found}`, item);
-      });
-      return found;
-    });
-    const banner = page.getByTestId("import-banner");
-    await expect(banner).toBeVisible();
-    await expect(banner.locator("button")).toHaveText(["Keep mine", "Use Notion’s", "Keep both"]);
-    await page.getByTestId("import-banner-notion").click();
-    await expect(banner).toHaveCount(0);
-    await expect(page.getByTestId("tree-row").filter({ hasText: "Banner page from Notion" })).toHaveCount(1);
-    expect(id).toMatch(/^[0-9a-f]{12}$/);
-  },
-
   async partialBlockDrag(page) {
     await newPage(page, "Drag");
     await page.keyboard.type("alpha beta gamma");

@@ -79,23 +79,6 @@ export function writeFirstBody(doc: Y.Doc, print: string, fill: (fragment: Y.Xml
   });
 }
 
-export function removesTopGroup(doc: Y.Doc, updates: Uint8Array[]): boolean {
-  const fragment = blocksOf(doc);
-  if (!fragment.length) return false;
-  const tops = fragment.toArray().map((node) => (node as { _item?: { id?: { client: number; clock: number } } })._item?.id).filter((id): id is { client: number; clock: number } => !!id);
-  if (!tops.length) return false;
-  for (const update of updates) {
-    let deletes: Map<number, { clock: number; len: number }[]>;
-    try {
-      deletes = Y.decodeUpdate(update).ds.clients as Map<number, { clock: number; len: number }[]>;
-    } catch {
-      continue;
-    }
-    for (const id of tops) for (const range of deletes.get(id.client) ?? []) if (id.clock >= range.clock && id.clock < range.clock + range.len) return true;
-  }
-  return false;
-}
-
 export function takeExtraCopies(doc: Y.Doc, by: string): Y.XmlElement[] {
   if (!by || !doc.share.has(IMPORT_SEEDS)) return [];
   const fragment = blocksOf(doc);

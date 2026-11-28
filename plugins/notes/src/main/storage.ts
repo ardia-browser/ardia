@@ -46,7 +46,6 @@ export type StoreOptions = {
   timers?: Timers;
   onDocAdded?: (name: string) => void;
   onDocLoaded?: (name: string, doc: Y.Doc) => void;
-  beforeRemote?: (name: string, doc: Y.Doc, updates: Uint8Array[]) => void;
   onState?: () => void;
   onPresence?: (list: PresenceFile[]) => void;
   onCursorFile?: (device: string, mtimeMs: number | null) => void;
@@ -673,7 +672,6 @@ export class WorkspaceStore {
     if ("tooLarge" in res) return this.reject(entry.name, `a snapshot from ${device} is ${res.size} bytes`);
     if (!this.admit(entry, device, res.size, 0)) return;
     if (res.data.length > 0) {
-      if (entry.loaded) this.options.beforeRemote?.(entry.name, entry.doc, [res.data]);
       const failed = applyUpdates(entry.doc, [res.data], DISK_ORIGIN);
       if (failed) {
         this.unread.add(path);
@@ -834,7 +832,6 @@ export class WorkspaceStore {
       }
       const { records, consumed, damaged } = reader.legacy ? decodeLegacyRecords(body) : decodeRecords(body);
       if (!this.admit(entry, device, null, res.size)) return;
-      if (entry.loaded && records.length) this.options.beforeRemote?.(entry.name, entry.doc, records);
       const failed = applyUpdates(entry.doc, records, DISK_ORIGIN);
       reader.offset = start + consumed;
       reader.mtimeMs = res.mtimeMs;

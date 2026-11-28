@@ -40,8 +40,6 @@ export type ColumnType = "text" | "number" | "select" | "multi_select" | "status
 
 export type Column = { name: string; type: ColumnType };
 
-export type RowIdentity = { title: string; content: string; position: number; earlier: string };
-
 export type ImportNode = {
   key: string;
   parent: string | null;
@@ -56,7 +54,6 @@ export type ImportNode = {
   blocks?: Block[];
   columns?: Column[];
   cells?: Record<string, string>;
-  row?: RowIdentity;
 };
 
 export const textOf = (inlines: Inline[] | undefined): string =>

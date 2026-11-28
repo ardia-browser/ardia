@@ -42,5 +42,4 @@ export { RECORDS_FILE } from "../../src/main/import/jobs";
 export { readDoc } from "../../src/main/tools/blocks";
 export { appleNotesPlan } from "../../src/main/import/sources/appleNotesApp";
 export { attachmentsOfDoc } from "../../src/main/pageShare";
-export { takeExtraCopies, removesTopGroup } from "../../src/main/import/rebase";
-export { listReview, resolveReview } from "../../src/shared/importReview";
+export { takeExtraCopies } from "../../src/main/import/rebase";

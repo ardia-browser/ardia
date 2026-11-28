@@ -45,8 +45,7 @@ export type ImportJob = {
   databases: number;
   attachments: number;
   skipped: number;
-  conflicts?: number;
-  removed?: number;
+  incomplete?: boolean;
   current: string;
   error?: string;
   root?: string;

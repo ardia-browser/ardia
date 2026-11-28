@@ -5,7 +5,6 @@ import { parseMarkdown } from "../markdown";
 import { dirOf, joinPath, LinkIndex, stemOf } from "../resolve";
 import { decodeText, extOf, type Vfs } from "../vfs";
 import { parseDate, type Plan } from "../write";
-import { printOf } from "../rebase";
 import { parseCsv } from "./csv";
 
 const NOTION_ID = /\s+([0-9a-f]{32})$/i;
@@ -135,12 +134,11 @@ export async function notionPlan(vfs: Vfs): Promise<Plan> {
       });
       return { title: (r[0] ?? "").trim() || "Untitled", cells };
     });
-    const csvIds = rowIdentities(csvRows.map((row, n) => (matched[n] ? null : row)));
     body.forEach((_r, n) => {
       const { title, cells } = csvRows[n]!;
       const file = matched[n] ?? null;
       const rowKey = file ? keyOf(file) : `${key}/#row${n}`;
-      const row: ImportNode = { key: rowKey, parent: key, title, kind: "page", cells, path: file ?? csv.path, blocks: file ? undefined : [], ...(file ? {} : { row: rowIdentity(title, cells, n, csvIds[n]!) }) };
+      const row: ImportNode = { key: rowKey, parent: key, title, kind: "page", cells, path: file ?? csv.path, blocks: file ? undefined : [] };
       nodes.set(rowKey, row);
       if (file) index.addPage(row, [file, rowKey]);
     });
@@ -190,11 +188,10 @@ export async function notionPlan(vfs: Vfs): Promise<Plan> {
       });
       return { file: file && index.hasFile(file) ? file : null, title, cells: values, link: file };
     });
-    const htmlIds = rowIdentities(htmlRows.map((row) => (row.file ? null : row)));
     htmlRows.forEach(({ file: linked, title, cells: values, link }, n) => {
       const file = link;
       const rowKey = linked ? keyOf(linked) : `${key}/#row${n}`;
-      const row: ImportNode = { key: rowKey, parent: key, title, kind: "page", cells: values, path: file ?? f.path, blocks: rowKey.includes("/#row") ? [] : undefined, ...(linked ? {} : { row: rowIdentity(title, values, n, htmlIds[n]!) }) };
+      const row: ImportNode = { key: rowKey, parent: key, title, kind: "page", cells: values, path: file ?? f.path, blocks: rowKey.includes("/#row") ? [] : undefined };
       nodes.set(rowKey, row);
       if (file) index.addPage(row, [file, rowKey]);
     });
@@ -246,24 +243,6 @@ export async function notionPlan(vfs: Vfs): Promise<Plan> {
 const EXPORT_FOLDER = /^Export-[0-9a-f-]{8,}\//i;
 
 const exportRelative = (path: string) => path.replace(EXPORT_FOLDER, "");
-
-const sortedCells = (cells: Record<string, string>) => Object.entries(cells).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-
-const rowIdentity = (title: string, cells: Record<string, string>, position: number, earlier: string) => ({ title, content: printOf(JSON.stringify([title, sortedCells(cells)])), position, earlier });
-
-export function rowIdentities(rows: ({ title: string; cells: Record<string, string> } | null)[]): string[] {
-  const titles = new Map<string, number>();
-  for (const row of rows) if (row) titles.set(row.title, (titles.get(row.title) ?? 0) + 1);
-  const seen = new Map<string, number>();
-  return rows.map((row) => {
-    if (!row) return "";
-    if (titles.get(row.title) === 1) return `t-${printOf(row.title)}`;
-    const content = `c-${printOf(JSON.stringify([row.title, Object.entries(row.cells).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))]))}`;
-    const n = seen.get(content) ?? 0;
-    seen.set(content, n + 1);
-    return n ? `${content}-${n}` : content;
-  });
-}
 
 export function notionStableKey(key: string): string | null {
   if (key === "empty") return null;

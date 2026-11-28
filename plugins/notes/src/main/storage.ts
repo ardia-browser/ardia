@@ -46,6 +46,7 @@ export type StoreOptions = {
   timers?: Timers;
   onDocAdded?: (name: string) => void;
   onDocLoaded?: (name: string, doc: Y.Doc) => void;
+  beforeRemote?: (name: string, doc: Y.Doc, updates: Uint8Array[]) => void;
   onState?: () => void;
   onPresence?: (list: PresenceFile[]) => void;
   onCursorFile?: (device: string, mtimeMs: number | null) => void;
@@ -251,7 +252,12 @@ export class WorkspaceStore {
 
   waitingFor(names: string[]): string[] {
     const wanted = new Set(names);
-    return [...new Set([...this.placeholders.keys(), ...this.unread])].filter((path) => path.startsWith("docs/") && wanted.has(path.split("/")[1]!));
+    return [...new Set([...this.placeholders.keys(), ...this.unread])].filter((path) => path.startsWith("docs/") && wanted.has(path.split("/")[1]!) && !this.damagedLogs.has(path));
+  }
+
+  damagedFor(names: string[]): string[] {
+    const wanted = new Set(names);
+    return [...this.damagedLogs].filter((path) => wanted.has(path.split("/")[1]!));
   }
 
   async fileStates(shas: string[]): Promise<Map<string, "downloading" | "damaged" | "missing">> {
@@ -667,6 +673,7 @@ export class WorkspaceStore {
     if ("tooLarge" in res) return this.reject(entry.name, `a snapshot from ${device} is ${res.size} bytes`);
     if (!this.admit(entry, device, res.size, 0)) return;
     if (res.data.length > 0) {
+      if (entry.loaded) this.options.beforeRemote?.(entry.name, entry.doc, [res.data]);
       const failed = applyUpdates(entry.doc, [res.data], DISK_ORIGIN);
       if (failed) {
         this.unread.add(path);
@@ -786,6 +793,8 @@ export class WorkspaceStore {
     const chunk = Math.min(LOG_CHUNK, limit);
     let want = chunk;
     let total = chunk;
+    let passFromStart = reader.offset === 0;
+    let passClean = true;
     for (let rounds = 0; rounds < 4 + Math.ceil(total / chunk); rounds++) {
       let res = await this.readOrWait(path, { offset: reader.offset, length: want });
       if (!res) return;
@@ -802,11 +811,12 @@ export class WorkspaceStore {
         reader.offset = 0;
         reader.head = null;
         reader.legacy = null;
+        passFromStart = true;
+        passClean = true;
         res = await this.readOrWait(path, { offset: 0, length: want });
         if (!res || !res.found) return;
       }
       this.placeholders.delete(path);
-      const fromStart = reader.offset === 0;
       let start = reader.offset;
       let body = res.data;
       if (start === 0) {
@@ -824,6 +834,7 @@ export class WorkspaceStore {
       }
       const { records, consumed, damaged } = reader.legacy ? decodeLegacyRecords(body) : decodeRecords(body);
       if (!this.admit(entry, device, null, res.size)) return;
+      if (entry.loaded && records.length) this.options.beforeRemote?.(entry.name, entry.doc, records);
       const failed = applyUpdates(entry.doc, records, DISK_ORIGIN);
       reader.offset = start + consumed;
       reader.mtimeMs = res.mtimeMs;
@@ -833,23 +844,28 @@ export class WorkspaceStore {
         if (reader.legacy || damaged || failed || (atEnd && consumed < body.length) || (!atEnd && consumed === 0)) entry.needsCompaction = true;
       }
       if (damaged || failed) {
+        passClean = false;
         this.damagedLogs.add(path);
         this.unread.add(path);
         this.report(new Error(`The log of ${entry.name} from ${device} has ${damaged ? `${damaged} damaged records` : `${failed} updates that didn't apply`}.`), "log");
-      } else if (atEnd && (fromStart || !this.damagedLogs.has(path))) {
+      } else if (atEnd && passClean && (passFromStart || !this.damagedLogs.has(path))) {
         this.damagedLogs.delete(path);
         this.unread.delete(path);
       }
       if (atEnd) return;
       if (consumed === 0) {
         const need = !reader.legacy && body.length >= RECORD_HEADER && magicAt(body, 0) ? RECORD_HEADER + new DataView(body.buffer, body.byteOffset).getUint32(4) : 0;
-        if (need <= want || need > limit) return;
+        if (need <= want || need > limit) {
+          this.unread.add(path);
+          return;
+        }
         want = need;
         continue;
       }
       want = chunk;
       await this.yieldNow();
     }
+    this.unread.add(path);
   }
 
   private schedule(entry: DocEntry, ms = this.debounceMs) {

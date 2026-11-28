@@ -264,28 +264,30 @@ record that holds it.
 (`notion-export:<workspace>:<32-hex id>`, `src/main/import/notionIds.ts`), and an older records id
 (`notion:<workspace>:<dashed id>`) is recognised and kept, so a records import then a zip (or the reverse) updates one
 page. A zip's first import gets a root id from its top pages. A first body is written with the Mac's own Yjs client
-and recorded in the doc's `importSeeds` map (the new group's item id and its print); nothing deletes a copy, because another Mac
-could still be editing it: two Macs importing the same page for the first time at once show its body twice, and
-`importedCopies(doc)` counts the copies so a tool or the UI can offer a cleanup the person confirms. Database views are stored by id in `viewsById` (the old `views` array is still read), so concurrent first
-imports can't make two entries for one view. Table rows without a Notion id are matched at write time: first by the key
-each row page keeps once it's made (`rowkey` in `imported`: its title, or its title and cells when titles repeat), then,
-for a title that's unique, by an older position-keyed page with that title; a new duplicate title never moves an
-existing row's key. A row missing from the export that was edited here stays and counts a conflict. Each imported page keeps, in its tree entry's `imported` map, prints of what the
-import last wrote: its body (`bodyPrint`, ignoring block ids, default attributes and trailing empty paragraphs), its
-title, icon, cover and other page settings, its place, its trash state and each row property (`src/main/import/rebase.ts`).
-On the next import a value the source didn't change is left as it is here; a source change applies when the value here
-is still what was imported, and when both changed the local value stays and the page counts as a conflict
-(`job.conflicts`, shown as "N pages kept your edits", counted as `<source>.conflicts` in `importStats`). A page whose
-file fails to read is skipped and keeps its body, as does a page whose blocks a partial crawl didn't read. A body cleared
-here is a local edit like any other. A value with no print yet (a page from an earlier import, or a setting another
-format never wrote) keeps the local value when it differs and counts a conflict once, then records the source's print.
-A records database is rebuilt in a scratch doc and merged column by column, view by view and setting by setting with
-the same rule (`mergeDatabase.ts`): columns and views added here stay, and one new in Notion is added. Each database
-keeps a source-column to local-column map (`colmap:rec:` and `colmap:zip:` in `imported`); a column from the other
-format is adopted only when it's the one unused column with that name and a compatible type (for options, every
-Notion option name already there), otherwise a new column appears beside it. Local renames survive both formats. Pages missing from an export are trashed only when the result is complete:
-not past the 20,000-page limit, no table or page that failed to read, no entry the zip reader refused, and for a crawl not under a row of a collection
-whose rows stopped early or under a record it skipped. Attachments are looked up by the path they resolve to, and a records file is
+and recorded in the doc's `importSeeds` map (the new group's item id and its print); when two Macs import the same page for the first time at once,
+the Mac whose copy came second moves its copy, while it's still untouched, to a page of its own beside it ("(imported
+again)"), so each page keeps one block group; an edited copy is never moved. Database views are stored by id in `viewsById` (the old `views` array is still read), so concurrent first
+imports can't make two entries for one view. Table rows without a Notion id are matched only by the key each row page keeps once
+it's made (`rowkey` in `imported`), never by title; a new duplicate title never moves an existing row's key, and a row
+from before row keys arrives as a new row while the old one is listed as removed. Re-importing works as "import once, then you decide" (`src/main/import/review.ts`, `src/shared/importReview.ts`).
+Each imported page and row keeps a fingerprint of what the import last wrote (its title, icon and page settings, its
+row values and its body, `fp` in the tree entry's `imported` map), and each column keeps one too. On the next import
+Notes compares that with the page here and with Notion's new copy: something new in Notion is added; something Notion
+changed that's untouched here is updated; something changed only here is left alone; something changed in both places
+isn't touched at all. It becomes an entry in the tree's `importReview` map, holding Notion's version (fields, values
+and body as a Yjs update). The import ends with "N pages changed in both Notion and Notes · Review", whose list (and
+a banner on each such page) offers **Keep mine**, **Use Notion's** and **Keep both**, one at a time or for all.
+**Use Notion's** saves the page to its history, puts a copy of it in the Trash ("(before Notion's version)"), and only
+then replaces it. **Keep both** puts Notion's version beside it as "(Notion)". A page or row Notion no longer has is
+never trashed by an import: it's listed as "Removed in Notion" with **Keep** (it isn't asked about again) or **Move to
+Trash**, which trashes that page alone and moves its subpages up. Columns are added, never deleted, and local column
+options and settings aren't overwritten; a column changed in both places is reviewed the same way. Views and settings
+follow Notion only while they're untouched here. Rows are matched by their Notion id or the row key they keep, never by
+title. A page whose blocks a partial crawl didn't read, or whose image failed to read, is left as it is. When another
+Mac applies a change that replaces a page's top-level block group, Notes saves the page to history first, so an edit
+made offline is never lost. Counts kept on the Mac in `importStats`: `<source>.conflicts_found`,
+`<source>.removed_found`, and `review.mine`, `review.notion`, `review.both`, `review.removed_kept`,
+`review.removed_trashed` (counts only; Notes sends none of this anywhere). Attachments are looked up by the path they resolve to, and a records file is
 reused without reading only when its `version` matches the last import. Tests: `tests/review6.test.mjs`,
 `tests/review8.test.mjs`.
 

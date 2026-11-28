@@ -39,7 +39,8 @@ import { readImports, type Sink, type WriteProgress } from "../write";
 import { Sha256 } from "../../sha256";
 import { READ_AHEAD_COUNT, ReadAhead } from "../readAhead";
 import { isNotionUuid, knownPageIds, notionPageFamilies, pickPageId, recordsOnlyFamily } from "../notionIds";
-import { bodyPrint, EMPTY_BODY, Rebase, writeFirstBody } from "../rebase";
+import { bodyPrint, EMPTY_BODY, writeFirstBody } from "../rebase";
+import { Reimport, type Incoming } from "../review";
 import { mapColumns, mergeDatabase } from "../mergeDatabase";
 
 type Rec = Record<string, any>;
@@ -49,7 +50,7 @@ export const notionRecordId = (spaceId: string) => `notion-${(spaceId || "worksp
 
 export type RecordsReader = { read(path: string): Promise<Uint8Array>; size?(path: string): number };
 
-export type RecordsResult = { roots: string[]; pageIds: string[]; archived: number; pages: number; databases: number; attachments: number; skipped: number; conflicts: number; ids: Map<string, string>; files: Record<string, string> };
+export type RecordsResult = { roots: string[]; pageIds: string[]; archived: number; pages: number; databases: number; attachments: number; skipped: number; conflicts: number; removed: number; ids: Map<string, string>; files: Record<string, string> };
 
 export type RecordsOptions = { workspace?: string; progress?: (p: WriteProgress) => void; cancelled?: () => boolean; now?: number; journal?: (ids: string[]) => Promise<void>; files?: Record<string, string> };
 
@@ -1473,7 +1474,8 @@ export class NotionRecordsImport {
       meta.set(n.notion, { icon, cover });
     }
     const existed = new Set<string>();
-    const rebase = this.rebase;
+    const review = this.review;
+    const pending = new Map<string, Record<string, unknown>>();
     const isFresh = (id: string) => {
       const entry = pagesOf(tree).get(id);
       return !entry || entry.get("deleted") === true;
@@ -1509,19 +1511,8 @@ export class NotionRecordsImport {
           };
           if (m.cover && Number.isFinite(Number(f.page_cover_position))) fields.coverY = Math.max(0, Math.min(100, Math.round((1 - Number(f.page_cover_position)) * 100)));
           const dbProps: Record<string, unknown> = n.kind === "database" ? { importedFrom: "notion", ...(n.inline ? { inline: true } : {}), ...(n.linked ? { linkedSource: n.linked } : {}) } : {};
+          pending.set(n.id, { ...Object.fromEntries(Object.entries(fields).filter(([k]) => MERGED_FIELDS.has(k))), parent: n.parent, order: n.order });
           if (old) {
-            for (const [k, v] of Object.entries(fields)) {
-              if (k === "parent" || k === "order") continue;
-              if (!MERGED_FIELDS.has(k)) {
-                if (old.get(k) !== v) old.set(k, v);
-                continue;
-              }
-              rebase.field(n.id, old, k, old.get(k) ?? FIELD_DEFAULTS[k] ?? null, v, () => old.set(k, v));
-            }
-            rebase.field(n.id, old, "place", [old.get("parent") ?? "", old.get("order") ?? ""], [n.parent, n.order], () => {
-              if (old.get("parent") !== n.parent) old.set("parent", n.parent);
-              if (old.get("order") !== n.order) old.set("order", n.order);
-            });
             let props = old.get("props");
             if (!(props instanceof Y.Map)) {
               props = new Y.Map<unknown>();
@@ -1540,9 +1531,7 @@ export class NotionRecordsImport {
             for (const [k, v] of Object.entries(dbProps)) props.set(k, v);
             entry.set("props", props);
             pagesOf(tree).set(n.id, entry);
-            rebase.created(n.id);
-            for (const k of MERGED_FIELDS) rebase.remember(entry, k, fields[k] ?? null);
-            rebase.remember(entry, "place", [n.parent, n.order]);
+            review.created(n.id);
           }
         }
       });
@@ -1571,7 +1560,7 @@ export class NotionRecordsImport {
       targets.set(n.id, target);
       const c = n.collection && !n.linked ? this.colls.get(n.collection) : undefined;
       const entry = pagesOf(tree).get(n.id);
-      if (c && entry && c.owner === n.id) mapColumns(c, target, [...docs.values()], docs.get(n.id)!, entry, rebase);
+      if (c && entry && c.owner === n.id) mapColumns(c, target, [...docs.values()], docs.get(n.id)!, entry, review);
     }
     for (const n of dbNodes) {
       const doc = docs.get(n.id)!;
@@ -1594,7 +1583,7 @@ export class NotionRecordsImport {
       this.check();
       const scratch = docs.get(n.id)!;
       const doc = targets.get(n.id) ?? (await docFor(n.id));
-      mergeDatabase(doc, scratch, tree, n.id, rebase);
+      mergeDatabase(doc, scratch, tree, n.id, review);
       docs.set(n.id, doc);
       scratch.destroy();
     }
@@ -1604,17 +1593,18 @@ export class NotionRecordsImport {
       this.progress(n.title, ++done, total);
       const rec = this.blocks.get(n.notion);
       const parent = this.byId.get(n.parent);
+      let values: Record<string, unknown> = {};
       if (n.row && parent?.collection) {
         const c = this.colls.get(parent.collection);
         const dbDoc = docs.get(c?.owner ?? "") ?? docs.get(parent.id);
-        if (c && dbDoc) await this.writeRow(n, rec!, c, dbDoc);
+        if (c && dbDoc) values = await this.rowValues(n, rec!, c, dbDoc);
       }
       const doc = await docFor(n.id);
       usedBlockIds = new Set();
       this.bodyIncomplete = false;
       const blocks = rec ? await this.convertList(rec.content ?? [], 0, new Set([rec.id])) : [];
       const limited = capBlocks(blocks, IMPORT_LIMITS.blocksPerPage);
-      if (!(this.bodyIncomplete && existed.has(n.id))) this.writeBody(n.id, doc, limited, existed.has(n.id));
+      this.decideAndWrite(n.id, doc, pending.get(n.id) ?? {}, values, limited, this.bodyIncomplete);
       this.counts.pages++;
       if (done % 25 === 0) await yieldNow();
     }
@@ -1622,24 +1612,30 @@ export class NotionRecordsImport {
     const previous = readImports(tree).find((r) => r.id === notionRecordId(this.records.spaceId));
     const missing = (previous?.pages ?? []).filter((id) => !kept.has(id));
     const gone = this.provablyGone(missing, nodes);
-    const goneSet = new Set(gone);
-    const still = missing.filter((id) => !goneSet.has(id));
-    if (gone.length) tree.transact(() => {
-      for (const id of gone) {
-        const entry = pagesOf(tree).get(id);
-        if (!entry || entry.get("deleted") === true || Number(entry.get("archivedAt") ?? 0) > 0) continue;
-        entry.set("archivedAt", this.now);
-        entry.set("updatedBy", this.sink.by);
-        rebase.remember(entry, "archivedAt", this.now);
-      }
-    });
+    for (const n of nodes) {
+      if (n.kind !== "database") continue;
+      this.decideAndWrite(n.id, null, pending.get(n.id)!, {}, [], false);
+    }
+    for (const id of kept) {
+      const entry = pagesOf(tree).get(id);
+      if (entry) review.back(id, entry);
+    }
+    for (const id of gone) {
+      const entry = pagesOf(tree).get(id);
+      if (entry && entry.get("deleted") !== true && Number(entry.get("archivedAt") ?? 0) === 0) review.goneFromNotion(id, entry);
+    }
     this.ahead.drop();
     this.progress("", done, total);
     await this.sink.flush();
-    return { roots, pageIds: [...kept, ...still], archived: gone.length, ...this.counts, conflicts: rebase.conflicts.size, ids: new Map(nodes.map((n) => [n.notion, n.id])), files: { ...this.fileMarks } };
+    return { roots, pageIds: [...kept, ...missing], archived: 0, ...this.counts, conflicts: review.conflicts.length, removed: review.removed.length, ids: new Map(nodes.map((n) => [n.notion, n.id])), files: { ...this.fileMarks } };
   }
 
-  private readonly rebase = new Rebase();
+  private reviewSet: Reimport | null = null;
+
+  private get review(): Reimport {
+    this.reviewSet ??= new Reimport(this.sink.tree, "notion", this.now);
+    return this.reviewSet;
+  }
   private bodyIncomplete = false;
   private unreadBlocksSet: Set<string> | null = null;
 
@@ -1648,25 +1644,41 @@ export class NotionRecordsImport {
     return this.unreadBlocksSet;
   }
 
-  private writeBody(page: string, doc: Y.Doc, blocks: Block[], existed: boolean) {
+  private decideAndWrite(page: string, doc: Y.Doc | null, fields: Record<string, unknown>, props: Record<string, unknown>, blocks: Block[], partial: boolean) {
+    const tree = this.sink.tree;
+    const entry = pagesOf(tree).get(page);
+    if (!entry) return;
     const fresh = new Y.Doc();
     if (blocks.length) blocksOf(fresh).insert(0, [buildGroup(blocks)]);
-    const incoming = bodyPrint(blocksOf(fresh));
+    const body = doc ? (blocksOf(fresh).length ? bodyPrint(blocksOf(fresh)) : EMPTY_BODY) : EMPTY_BODY;
+    const update = Y.encodeStateAsUpdate(fresh);
     fresh.destroy();
-    const fragment = blocksOf(doc);
-    const current = fragment.length ? bodyPrint(fragment) : EMPTY_BODY;
-    const entry = pagesOf(this.sink.tree).get(page);
-    let write = false;
-    this.sink.tree.transact(() => (write = this.rebase.body(page, entry, current, incoming, existed)));
-    if (!write) return;
-    if (!fragment.length) {
-      if (blocks.length) writeFirstBody(doc, incoming, (target) => target.insert(0, [buildGroup(blocks)]));
-      return;
-    }
-    doc.transact(() => {
-      fragment.delete(0, fragment.length);
-      if (blocks.length) fragment.insert(0, [buildGroup(blocks)]);
+    const { parent, order, ...tracked } = fields;
+    const incoming: Incoming = { fields: tracked, props, body, bodyUpdate: () => update };
+    const born = this.review.isNew(page);
+    if (partial && !born) return;
+    const decision = this.review.decide(page, entry, incoming, doc, FIELD_DEFAULTS);
+    if (decision === "leave" || decision === "conflict") return;
+    tree.transact(() => {
+      for (const [k, v] of Object.entries(tracked)) if (entry.get(k) !== v) entry.set(k, v);
+      if (typeof parent === "string" && entry.get("parent") !== parent) entry.set("parent", parent);
+      if (typeof order === "string" && entry.get("order") !== order) entry.set("order", order);
+      let map = entry.get("props");
+      if (!(map instanceof Y.Map)) {
+        map = new Y.Map<unknown>();
+        entry.set("props", map);
+      }
+      for (const [k, v] of Object.entries(props)) {
+        if (v === null) (map as Y.Map<unknown>).delete(k);
+        else if (JSON.stringify((map as Y.Map<unknown>).get(k)) !== JSON.stringify(v)) (map as Y.Map<unknown>).set(k, v);
+      }
     });
+    if (doc) {
+      const fragment = blocksOf(doc);
+      if (fragment.length) doc.transact(() => fragment.delete(0, fragment.length));
+      if (blocks.length) writeFirstBody(doc, body, (target) => target.insert(0, [buildGroup(blocks)]), this.sink.by);
+    }
+    if (!partial) this.review.applied(entry, incoming);
   }
 
   private provablyGone(candidates: string[], nodes: Node[]): string[] {
@@ -1700,7 +1712,7 @@ export class NotionRecordsImport {
     return candidates.filter((id) => !isShielded(id));
   }
 
-  private async writeRow(n: Node, rec: Rec, c: Collection, dbDoc: Y.Doc) {
+  private async rowValues(n: Node, rec: Rec, c: Collection, dbDoc: Y.Doc): Promise<Record<string, unknown>> {
     const values: Record<string, unknown> = {};
     for (const [key, raw] of Object.entries(rec.properties ?? {})) {
       const pid = c.props.get(key);
@@ -1719,23 +1731,13 @@ export class NotionRecordsImport {
       if (user) rememberPerson(dbDoc, { id: personId(user), name: this.userName(user), color: hashColor(personId(user)) });
       void key;
     }
-    const entry = pagesOf(this.sink.tree).get(n.id);
-    const props = entry?.get("props");
-    if (props instanceof Y.Map && entry) this.sink.tree.transact(() => {
-      for (const pid of c.props.values()) {
-        if (pid === TITLE) continue;
-        const incoming = pid in values ? values[pid] : null;
-        const current = props.has(pid) ? props.get(pid) : null;
-        this.rebase.field(n.id, entry, `prop:${pid}`, current, incoming, () => {
-          if (incoming === null) props.delete(pid);
-          else if (JSON.stringify(current) !== JSON.stringify(incoming)) props.set(pid, incoming);
-        });
-      }
-    });
+    const out: Record<string, unknown> = {};
+    for (const pid of c.props.values()) if (pid !== TITLE) out[pid] = pid in values ? values[pid] : null;
+    return out;
   }
 }
 
-const MERGED_FIELDS = new Set(["title", "icon", "cover", "coverY", "fullWidth", "smallText", "font", "locked", "archivedAt"]);
+const MERGED_FIELDS = new Set(["title", "icon", "cover", "coverY", "fullWidth", "smallText", "font", "locked"]);
 const FIELD_DEFAULTS: Record<string, unknown> = { title: "", icon: "", cover: "", coverY: 50, fullWidth: false, smallText: false, font: "default", locked: false, archivedAt: 0 };
 
 export function sniffExt(bytes: Uint8Array): string | null {

@@ -61,6 +61,8 @@ import { instantiateTemplate, templateById } from "../shared/templates";
 import { templateUseCount } from "../shared/templates/counts";
 import { Imports, type PickedFile } from "./import/jobs";
 import { ImportError } from "./import/limits";
+import { listReview, resolveReview } from "../shared/importReview";
+import { IMPORT_SEEDS, removesTopGroup, takeExtraCopies } from "./import/rebase";
 import { NotionLive, type SitesApi } from "./import/sources/notionLive";
 import { AgentDemos } from "./agentDemo";
 import { makeHandlers } from "./tools";
@@ -475,6 +477,9 @@ export class Notes {
         if (space.tree) void this.docOf(space, name).catch(() => undefined);
       },
       onDocLoaded: (name, doc) => this.attach(space, name, doc),
+      beforeRemote: (name, doc, updates) => {
+        if (name.startsWith("p-") && removesTopGroup(doc, updates)) void this.history.snapshot(record.id, name.slice(2), doc).catch(() => undefined);
+      },
       onState: () => this.workspacesChanged(),
       onPresence: () => this.presenceChanged(),
       onCursorFile: (device, mtimeMs) => space.cursors?.remoteChanged(device, mtimeMs),
@@ -526,9 +531,29 @@ export class Notes {
       }
     });
     if (page) {
+      const separate = () => {
+        if (!space.closed && !doc.isDestroyed) void this.separateCopies(space, page, doc).catch((error) => this.log("warn", `import copies of ${page}: ${message(error)}`));
+      };
+      doc.on("afterTransaction", (tr: Y.Transaction) => {
+        if (!tr.local && doc.share.has(IMPORT_SEEDS)) queueMicrotask(separate);
+      });
+      separate();
       this.scheduleText(space, page, doc, 0);
     }
     if (name === "ws") this.scheduleTree(space);
+  }
+
+  private async separateCopies(space: Space, page: string, doc: Y.Doc) {
+    const tree = space.tree;
+    if (!tree) return;
+    const copies = takeExtraCopies(doc, this.deviceId);
+    if (!copies.length) return;
+    const meta = getPage(tree, page);
+    for (const copy of copies) {
+      const id = createPage(tree, { parent: meta?.parent ?? "", kind: meta?.kind ?? "page", title: `${displayTitle(meta)} (imported again)`, icon: meta?.icon ?? "", after: page, by: this.deviceId, now: this.timers.now() });
+      const target = this.freshDoc(space, id);
+      target.transact(() => blocksOf(target).insert(0, [copy]));
+    }
   }
 
   private async docOf(space: Space, name: string): Promise<Y.Doc> {
@@ -1613,6 +1638,30 @@ export class Notes {
       this.imports.cancel(job);
       return null;
     },
+    importReview: async ({ workspace }) => ({ items: listReview(await this.tree(this.space(workspace))) }),
+    importResolve: async ({ workspace, items }) => {
+      const space = this.space(workspace);
+      const tree = await this.tree(space);
+      const host = {
+        tree,
+        by: this.deviceId,
+        now: this.timers.now(),
+        doc: (page: string) => this.docOf(space, `p-${page}`),
+        newDoc: (page: string) => this.freshDoc(space, page),
+        keepVersion: (page: string, doc: Y.Doc) => this.history.snapshot(workspace, page, doc),
+      };
+      const counted: Record<string, number> = {};
+      let done = 0;
+      for (const { id, choice } of items) {
+        const result = await resolveReview(host, id, choice);
+        if (!result) continue;
+        done++;
+        const key = result === "kept" ? "removed_kept" : result === "trashed" ? "removed_trashed" : result;
+        counted[key] = (counted[key] ?? 0) + 1;
+      }
+      await this.imports.countChoices(counted).catch(() => undefined);
+      return { done };
+    },
     notionAccount: async ({ fresh }) => this.notion.account(fresh === true),
     notionImport: async ({ space }) => this.notion.start(space),
     notionImportStatus: async () => this.notion.status(),
@@ -1982,7 +2031,9 @@ export class Notes {
     const rejected = new Set(share.store.rejected());
     if (ids.some((id) => rejected.has(`p-${id}`))) throw new Error("Part of the shared page couldn't be read, so sharing didn't stop.");
     if (share.store.waitingFor(["ws", ...ids.map((id) => `p-${id}`)]).length) throw new Error("Someone's latest edits to the shared page are still downloading from iCloud, so sharing didn't stop. Try again once they're down.");
-    const missing = await this.copyPageFiles(share, home, shareTree, ids, { complete: true });
+    const damagedDocs = share.store.damagedFor(["ws", ...ids.map((id) => `p-${id}`)]);
+    const damagedNames = [...new Set(damagedDocs.map((path) => path.split("/")[1]!))].map((name) => (name === "ws" ? "the page list" : `edits to “${displayTitle(getPage(shareTree, name.slice(2)))}”`));
+    const missing = [...damagedNames, ...(await this.copyPageFiles(share, home, shareTree, ids, { complete: true }))];
     if (missing.length && !anyway) return { stopped: false, page: root, missing };
     const incoming = new Map<string, Uint8Array>();
     for (const id of ids) {

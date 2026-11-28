@@ -1,3 +1,4 @@
+import type { ReviewChoice, ReviewItem } from "./importReview";
 import type { ImportJob, ImportPick, ImportSourceId, StarterId } from "./importSources";
 import type { CountEvent } from "./templates/counts";
 import type { NotionAccount, NotionCrawl } from "./notionLive";
@@ -74,6 +75,8 @@ export type Ops = {
   importUpload: { args: { uploadId: string; i: number; name: string; data: string }; value: { uploadId: string; parts: number; size: number } };
   importStatus: { args: { job?: string }; value: ImportJob | null };
   importCancel: { args: { job: string }; value: null };
+  importReview: { args: { workspace: WorkspaceId }; value: { items: ReviewItem[] } };
+  importResolve: { args: { workspace: WorkspaceId; items: { id: string; choice: ReviewChoice }[] }; value: { done: number } };
   notionAccount: { args: { fresh?: boolean }; value: NotionAccount };
   notionImport: { args: { space: string }; value: NotionCrawl };
   notionImportStatus: { args: Record<string, never>; value: NotionCrawl | null };

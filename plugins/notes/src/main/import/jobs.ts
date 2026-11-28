@@ -106,6 +106,7 @@ type RunningRecord = { id: string; source: ImportSourceId; workspace: string; ro
 
 const ROOTS_PER_CHUNK = 500;
 const rootsKey = (n: number) => `${RUNNING_IMPORT_KEY}.roots.${n}`;
+const CHUNK_COUNT_KEY = `${RUNNING_IMPORT_KEY}.chunks`;
 const ROOT_ID = /^[0-9a-f]{12}$/;
 
 export const JOURNAL_FAILED = "Notes couldn't save its note of what this import makes, so it stopped before making anything. Check there's room on this Mac and start it again.";
@@ -213,7 +214,10 @@ export class Imports {
   private async archiveInterrupted() {
     const raw = await this.deps.host.storage.get<Record<string, unknown>>(RUNNING_IMPORT_KEY);
     const record = runningRecord(raw);
-    if (!record) return;
+    if (!record) {
+      await this.clearOrphanChunks();
+      return;
+    }
     const chunks = typeof raw?.rootChunks === "number" && Number.isInteger(raw.rootChunks) ? Math.max(0, Math.min(100_000, raw.rootChunks)) : 0;
     for (let n = 0; n < chunks; n++) {
       const part = await this.deps.host.storage.get<unknown[]>(rootsKey(n));
@@ -221,21 +225,17 @@ export class Imports {
     }
     this.journalChunks = chunks;
     const now = this.deps.now();
-    let cleaned = true;
+    let cleaned = false;
     const job: ImportJob = { id: record.id, source: record.source, workspace: record.workspace, state: "failed", files: 0, filesDone: 0, pages: 0, databases: 0, attachments: 0, skipped: 0, current: "", error: INTERRUPTED_IMPORT, startedAt: record.startedAt, finishedAt: now };
     try {
       const sink = await this.deps.target(record.workspace);
       const made = this.interruptedRoots(sink.tree, record);
       for (const root of made) archivePage(sink.tree, root, sink.by, now);
       if (made.length) {
-        try {
-          await sink.flush();
-        } catch (error) {
-          cleaned = false;
-          throw error;
-        }
+        await sink.flush();
         job.root = made[0];
       }
+      cleaned = true;
       this.deps.log("info", `import ${record.source}: an import that stopped with Notes was ${made.length ? "moved to the trash" : "marked failed"}`);
     } finally {
       if (!this.jobs.has(record.id)) {
@@ -260,6 +260,16 @@ export class Imports {
   }
 
   private journalChunks = 0;
+  private starting = false;
+
+  private async clearOrphanChunks() {
+    const storage = this.deps.host.storage;
+    const written = await storage.get<number>(CHUNK_COUNT_KEY).catch(() => undefined);
+    const count = typeof written === "number" && Number.isInteger(written) ? Math.max(0, Math.min(100_000, written)) : 0;
+    if (!count) return;
+    for (let n = 0; n < count; n++) await storage.set(rootsKey(n), null).catch(() => undefined);
+    await storage.set(CHUNK_COUNT_KEY, 0).catch(() => undefined);
+  }
 
   private remember(record: RunningRecord | null): Promise<void> {
     const storage = this.deps.host.storage;
@@ -268,10 +278,12 @@ export class Imports {
         await storage.set(RUNNING_IMPORT_KEY, null);
         for (let n = 0; n < this.journalChunks; n++) await storage.set(rootsKey(n), null).catch(() => undefined);
         this.journalChunks = 0;
+        await storage.set(CHUNK_COUNT_KEY, 0).catch(() => undefined);
         return;
       }
       const roots = record.roots ?? [];
       const chunks = Math.ceil(roots.length / ROOTS_PER_CHUNK);
+      if (chunks > this.journalChunks) await storage.set(CHUNK_COUNT_KEY, chunks);
       for (let n = 0; n < chunks; n++) await storage.set(rootsKey(n), roots.slice(n * ROOTS_PER_CHUNK, (n + 1) * ROOTS_PER_CHUNK));
       const { roots: _roots, ...head } = record;
       await storage.set(RUNNING_IMPORT_KEY, { ...head, rootChunks: chunks });
@@ -440,6 +452,16 @@ export class Imports {
     const info = importSource(source);
     if (!info) throw new ImportError("Notes can't import from there.");
     if (this.stopping) throw new ImportError("Notes is closing, so the import didn't start.");
+    if (this.starting || this.busy()) throw new ImportError("An import is already running. Wait for it to finish or cancel it.");
+    this.starting = true;
+    try {
+      return await this.startOne(workspace, source, pick, uploadId, info);
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  private async startOne(workspace: string, source: ImportSourceId, pick: ImportPick, uploadId: string | undefined, info: NonNullable<ReturnType<typeof importSource>>): Promise<{ job: string } | null> {
     await this.recover();
     if (this.busy()) throw new ImportError("An import is already running. Wait for it to finish or cancel it.");
     const input = uploadId ? this.stagedInput(uploadId) : pick === "app" ? await this.appInput(source) : pick === "account" ? this.accountInput(source) : await this.input(pick);
@@ -529,6 +551,7 @@ export class Imports {
       }
       job.root = result.root;
       job.conflicts = result.conflicts;
+      job.removed = result.removed;
       job.state = "done";
       job.current = "";
       this.deps.opened(job.workspace, result.root);
@@ -599,12 +622,20 @@ export class Imports {
     job.attachments = result.attachments;
     job.skipped = result.skipped;
     job.conflicts = result.conflicts;
+    job.removed = result.removed;
     if (result.roots[0]) job.root = result.roots[0];
     job.roots = result.roots;
     job.state = "done";
     job.current = "";
     if (result.roots[0]) this.deps.opened(job.workspace, result.roots[0]);
     return result.roots;
+  }
+
+  async countChoices(counted: Record<string, number>) {
+    const storage = this.deps.host.storage;
+    const stats = ((await storage.get<Record<string, number>>("importStats")) ?? {}) as Record<string, number>;
+    for (const [key, by] of Object.entries(counted)) if (by) stats[`review.${key}`] = (typeof stats[`review.${key}`] === "number" ? stats[`review.${key}`]! : 0) + by;
+    await storage.set("importStats", stats);
   }
 
   private async count(job: ImportJob) {
@@ -617,7 +648,8 @@ export class Imports {
     bump(`${job.source}.pages`, job.pages);
     bump(`${job.source}.databases`, job.databases);
     bump(`${job.source}.attachments`, job.attachments);
-    if (job.conflicts) bump(`${job.source}.conflicts`, job.conflicts);
+    if (job.conflicts) bump(`${job.source}.conflicts_found`, job.conflicts);
+    if (job.removed) bump(`${job.source}.removed_found`, job.removed);
     await storage.set("importStats", stats);
   }
 }

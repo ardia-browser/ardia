@@ -566,8 +566,9 @@ test("importing the same workspace again keeps every page's id and updates it in
   assert.equal(s.docs.get(home.id), homeDoc, "the open page's doc is updated, not replaced");
   assert.equal(M.readDoc(model.blocksOf(homeDoc)).find((b) => b.id === u(2).replace(/-/g, "") || b.id === u(2))?.content[0].text, "Bigger");
   assert.equal(model.getPage(s.tree, before.get("Child A")).archivedAt, 0);
-  assert.ok(model.getPage(s.tree, before.get("Child B")).archivedAt > 0, "a page gone from Notion moves to the trash");
-  assert.equal(second.archived, 1);
+  assert.equal(model.getPage(s.tree, before.get("Child B")).archivedAt, 0, "a page gone from Notion isn't trashed by itself");
+  assert.equal(second.removed, 1, "it's listed for review instead");
+  assert.equal(second.archived, 0);
   assert.deepEqual(D.readViews(s.docs.get(db.id)).map((v) => v.id), viewIds);
   assert.deepEqual(D.readSchema(s.docs.get(db.id)).map((p) => p.id), propIds);
   const rows = D.databaseRows(s.tree, db.id);

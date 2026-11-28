@@ -59,6 +59,7 @@ function ImportSheet({ initial, leaving }: { initial: ImportSourceId | null; lea
   const { run, start, resume, cancel, reset } = useImportJob(app.client, workspace, {
     onDone: (job) => {
       countStat("import.done");
+      if (job.conflicts || job.removed) return;
       setTimeout(() => {
         if (job.root) app.openPage(job.root, { workspace: job.workspace });
         closeImportSheet();

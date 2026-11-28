@@ -143,7 +143,8 @@ test("7: a page with no import base keeps local values that differ from Notion a
   assert.ok(first.conflicts >= 1);
   const again = await recordsImport(s, renamed);
   assert.equal(model.getPage(s.tree, home.id).title, "Mine");
-  assert.equal(again.conflicts, 0, "once the base is recorded an unchanged source is quiet");
+  assert.equal(again.conflicts, 1, "an unresolved conflict stays listed until it's resolved");
+  assert.equal(s.tree.getMap("importReview").size, 1, "listed once, not twice");
 
   const z = memorySink();
   await zipImport(z, { [`Home ${hex(u(1))}.md`]: "# Home\n\nzip body\n" });

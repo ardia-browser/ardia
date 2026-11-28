@@ -3,7 +3,8 @@ import { addOption, addProperty, deleteProperty, DEFAULT_TAGS, initDatabase, rea
 import { blocksOf, childrenOf, createPage, newId, orderBetween } from "../../shared/model";
 import { IMPORT_LIMITS, ImportCancelled } from "./limits";
 import { exportPageId, notionPageFamilies, pickPageId } from "./notionIds";
-import { bodyPrint, EMPTY_BODY, printOf, Rebase, writeFirstBody } from "./rebase";
+import { bodyPrint, EMPTY_BODY, printOf, writeFirstBody } from "./rebase";
+import { Reimport, type Incoming } from "./review";
 import { compatibleTypes } from "./mergeDatabase";
 import { safeUrl, textOf, type Block, type Column, type ImportNode, type Inline, type Marks } from "./ir";
 
@@ -39,7 +40,7 @@ export const SYNCED_EXPORT_PREFIX = "notion-export-";
 
 export type WriteProgress = { pages: number; databases: number; attachments: number; skipped: number; current: string; done: number; total: number };
 
-export type WriteResult = { root: string; pages: number; databases: number; attachments: number; skipped: number; conflicts: number; ids: Map<string, string>; pageIds: string[]; archived: number; files: Record<string, string>; recordId: string | null };
+export type WriteResult = { root: string; pages: number; databases: number; attachments: number; skipped: number; conflicts: number; removed: number; ids: Map<string, string>; pageIds: string[]; archived: number; files: Record<string, string>; recordId: string | null };
 
 type Resolved = { page: (target: string) => string | null; asset: (src: string) => { url: string; name: string } | null };
 
@@ -264,14 +265,14 @@ function columnType(column: Column): PropType {
 
 type SchemaProp = { id: string; type: PropType; options: Map<string, string> };
 
-type ColumnMerge = { rebase: Rebase; entry: Y.Map<unknown>; page: string };
+type ColumnMerge = { review: Reimport; entry: Y.Map<unknown>; page: string };
 
 function writeDatabase(doc: Y.Doc, node: ImportNode, rows: ImportNode[], stable?: (key: string) => string, merge?: ColumnMerge): Map<string, SchemaProp> {
   const live = (id: string) => {
     const col = schemaOf(doc).get(id);
     return col instanceof Y.Map && col.get("deleted") !== true ? col : null;
   };
-  const used = new Set(merge ? merge.rebase.markedKeys(merge.entry, "colmap:zip:").values() : []);
+  const used = new Set(merge ? merge.review.markedKeys(merge.entry, "colmap:zip:").values() : []);
   const ownIds = new Set(stable ? (node.columns ?? []).map((c) => stable(`prop:${c.name}`)) : []);
   initDatabase(doc, { title: "Table" });
   const columns = (node.columns ?? []).slice(0, IMPORT_LIMITS.columns);
@@ -287,7 +288,7 @@ function writeDatabase(doc: Y.Doc, node: ImportNode, rows: ImportNode[], stable?
     if (isTags) id = DEFAULT_TAGS;
     else if (stable) {
       const source = stable(`prop:${column.name}`);
-      let local = merge?.rebase.marked(merge.entry, `colmap:zip:${source}`);
+      let local = merge?.review.marked(merge.entry, `colmap:zip:${source}`);
       if (local && !live(local)) local = undefined;
       if (!local && schemaOf(doc).get(source)?.get("deleted") === true) return;
       if (!local && live(source)) local = source;
@@ -298,13 +299,13 @@ function writeDatabase(doc: Y.Doc, node: ImportNode, rows: ImportNode[], stable?
       }
       id = local ?? source;
       used.add(id);
-      if (merge) merge.rebase.mark(merge.entry, `colmap:zip:${source}`, id);
+      if (merge) merge.review.mark(merge.entry, `colmap:zip:${source}`, id);
       const entry = live(id);
       if (!entry) addProperty(doc, { type, name }, { id });
       else if (id !== source) type = (entry.get("type") as PropType) ?? type;
-      else if (merge) merge.rebase.field(merge.page, merge.entry, `zipcol:${id}`, { name: entry.get("name"), type: entry.get("type") }, { name, type }, () => updateProperty(doc, id, { name, type }));
+      else if (merge) merge.review.column(merge.page, id, merge.entry, { name: entry.get("name"), type: entry.get("type") }, { name, type }, () => updateProperty(doc, id, { name, type }), { key: `zipcol:${id}`, patch: true });
       else if (entry.get("name") !== name || entry.get("type") !== type) updateProperty(doc, id, { name, type });
-      if (!entry && merge) merge.rebase.remember(merge.entry, `zipcol:${id}`, { name, type });
+      if (!entry && merge) merge.review.remember(merge.entry, `zipcol:${id}`, { name, type });
     } else id = addProperty(doc, { type, name });
     const options = new Map<string, string>();
     if (type === "select" || type === "multi_select" || type === "status") {
@@ -373,23 +374,24 @@ function sequence(prefix: string): () => string {
   return () => `${prefix}-${(n++).toString(36)}`;
 }
 
-type BodyTarget = { tree: Y.Doc; page: string; entry: Y.Map<unknown> | undefined; rebase: Rebase };
-
-function writeBody(doc: Y.Doc, blocks: Block[], resolved: Resolved, existed: boolean, target: BodyTarget | null) {
-  if (!target) return writeImportedBlocks(doc, blocks, resolved);
-  const ids = () => sequence(target.page);
+function buildBody(blocks: Block[], resolved: Resolved, page: string, syncing: boolean, by = ""): { print: string; update: () => Uint8Array; write: (doc: Y.Doc) => void } {
+  const ids = () => (syncing ? sequence(page) : newId);
   const fresh = new Y.Doc();
   writeImportedBlocks(fresh, blocks, resolved, ids());
-  const incoming = bodyPrint(blocksOf(fresh));
+  const print = blocksOf(fresh).length ? bodyPrint(blocksOf(fresh)) : EMPTY_BODY;
+  const update = Y.encodeStateAsUpdate(fresh);
   fresh.destroy();
-  const fragment = blocksOf(doc);
-  const current = fragment.length ? bodyPrint(fragment) : EMPTY_BODY;
-  let write = false;
-  target.tree.transact(() => (write = target.rebase.body(target.page, target.entry, current, incoming, existed)));
-  if (!write) return;
-  if (!fragment.length) return writeFirstBody(doc, incoming, () => writeImportedBlocks(doc, blocks, resolved, ids()));
-  doc.transact(() => fragment.delete(0, fragment.length));
-  writeImportedBlocks(doc, blocks, resolved, ids());
+  return {
+    print,
+    update: () => update,
+    write: (doc) => {
+      const fragment = blocksOf(doc);
+      if (fragment.length) doc.transact(() => fragment.delete(0, fragment.length));
+      if (!blocks.length) return;
+      if (syncing) writeFirstBody(doc, print, () => writeImportedBlocks(doc, blocks, resolved, ids()), by);
+      else writeImportedBlocks(doc, blocks, resolved, ids());
+    },
+  };
 }
 
 function previousExport(candidates: ImportRecord[], ids: Set<string>): ImportRecord | null {
@@ -418,7 +420,7 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
     const entry = pagesMap.get(id);
     return entry instanceof Y.Map && entry.get("deleted") !== true ? entry : null;
   };
-  const rebase = new Rebase();
+  const review = new Reimport(sink.tree, "notion", now);
   const taken = new Set<string>();
   const keyOf = (n: ImportNode) => plan.stableKey?.(n) ?? `key:${n.key}`;
   const isRow = (n: ImportNode) => !!(syncing && n.row && n.parent && byKey.get(n.parent)?.kind === "database");
@@ -440,39 +442,20 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
       const established = new Map<string, string>();
       pagesMap.forEach((entry, id) => {
         if (entry.get("parent") !== dbId || entry.get("deleted") === true) return;
-        const key = rebase.marked(entry, "rowkey");
+        const key = review.marked(entry, "rowkey");
         if (key && !established.has(key)) established.set(key, id);
       });
       const titles = new Map<string, number>();
       for (const n of rows) titles.set(n.row!.title, (titles.get(n.row!.title) ?? 0) + 1);
       const free = (id: string | undefined) => (id && !taken.has(id) && pagesMap.get(id)?.get("deleted") !== true && pagesMap.has(id) ? id : undefined);
-      const existing = (family: (k: number) => string) => {
-        for (let k = 0; k < 4; k++) {
-          const id = free(family(k));
-          if (id) return id;
-        }
-        return undefined;
-      };
-      const legacyByTitle = new Map<string, string[]>();
-      for (let position = 0; position < rows.length + 64; position++)
-        for (let k = 0; k < 2; k++) {
-          const id = free(syncedId(syncing.workspace, `${tableKey}:row${position}${k ? `#${k}` : ""}`));
-          const entry = id ? pagesMap.get(id) : undefined;
-          if (!id || !entry || rebase.marked(entry, "rowkey")) continue;
-          for (const title of titles.keys()) if (rebase.importedTitleIs(entry, title)) (legacyByTitle.get(title) ?? legacyByTitle.set(title, []).get(title)!).push(id);
-        }
       const suffix = (key: string) => (k: number) => syncedId(syncing.workspace, `${tableKey}:row:${key}${k ? `#${k}` : ""}`);
       for (const n of rows) {
         const row = n.row!;
         const unique = titles.get(row.title) === 1;
         const titleKey = `t-${printOf(row.title)}`;
         const contentKey = `c-${row.content}`;
-        let id = free(established.get(contentKey)) ?? free(established.get(titleKey));
-        const legacy = legacyByTitle.get(row.title) ?? [];
-        if (!id && unique && legacy.length === 1) id = free(legacy[0]);
-        if (!id && unique) id = existing(suffix(row.earlier));
-        if (!id && !unique) id = existing(suffix(row.earlier));
         const key = unique ? titleKey : contentKey;
+        let id = free(established.get(contentKey)) ?? free(established.get(titleKey));
         id ??= pickPageId(pagesMap, (c) => taken.has(c), [suffix(key)]) ?? newId();
         taken.add(id);
         ids.set(n.key, id);
@@ -519,7 +502,6 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
   };
   const counts = { pages: 0, databases: 0, attachments: 0, skipped: plan.warnings ?? 0 };
   let readFailed = false;
-  const bodyTarget = (page: string): BodyTarget | null => (syncing ? { tree: sink.tree, page, entry: pagesMap.get(page), rebase } : null);
   const total = ordered.length;
   const parentOf = (n: ImportNode) => (n.parent && byKey.has(n.parent) && n.parent !== n.key ? ids.get(n.parent)! : rootId);
   for (let at = 0; at < ordered.length; at += 250) {
@@ -529,32 +511,9 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
         const id = ids.get(n.key)!;
         const parent = parentOf(n);
         const title = n.title.slice(0, 2000);
-        const entry = existed.has(id) ? live(id) : null;
-        if (entry) {
-          let changed = false;
-          const set = (k: string, v: unknown) => {
-            if (entry.get(k) === v) return;
-            entry.set(k, v);
-            changed = true;
-          };
-          set("kind", n.kind);
-          rebase.field(id, entry, "title", entry.get("title") ?? "", title, () => set("title", title));
-          rebase.field(id, entry, "icon", entry.get("icon") ?? "", n.icon ?? "", () => set("icon", n.icon ?? ""));
-          rebase.field(id, entry, "archivedAt", Number(entry.get("archivedAt") ?? 0), 0, () => set("archivedAt", 0));
-          rebase.field(id, entry, "parent", entry.get("parent") ?? "", parent, () => {
-            set("parent", parent);
-            set("order", orderAfter(parent));
-          });
-          if (changed) {
-            entry.set("updatedAt", now);
-            entry.set("updatedBy", sink.by);
-          }
-          continue;
-        }
+        if (existed.has(id)) continue;
         createPage(sink.tree, { id, parent, kind: n.kind, title, icon: n.icon, order: orderAfter(parent), by: sink.by, now: n.createdAt && Number.isFinite(n.createdAt) ? n.createdAt : now });
-        rebase.created(id);
-        const made = syncing ? pagesMap.get(id) : undefined;
-        if (made) for (const [k, v] of [["title", title], ["icon", n.icon ?? ""], ["archivedAt", 0], ["parent", parent]] as const) rebase.remember(made, k, v);
+        review.created(id);
       }
     });
     await yieldNow();
@@ -563,7 +522,7 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
     sink.tree.transact(() => {
       for (const [id, key] of rowKeys) {
         const entry = pagesMap.get(id);
-        if (entry && !rebase.marked(entry, "rowkey")) rebase.mark(entry, "rowkey", key);
+        if (entry && !review.marked(entry, "rowkey")) review.mark(entry, "rowkey", key);
       }
     });
   const rowsOf = new Map<string, ImportNode[]>();
@@ -587,6 +546,47 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
     }
     plan.prefetch(paths);
   };
+  const decideAndWrite = (id: string, doc: Y.Doc, fields: Record<string, unknown>, props: Record<string, unknown>, body: ReturnType<typeof buildBody>, partial: boolean, place: string | null) => {
+    const entry = pagesMap.get(id);
+    if (!entry) return;
+    const writeProps = () => {
+      let map = entry.get("props");
+      if (!(map instanceof Y.Map)) {
+        map = new Y.Map<unknown>();
+        entry.set("props", map);
+      }
+      for (const [k, v] of Object.entries(props)) {
+        if (v === null) (map as Y.Map<unknown>).delete(k);
+        else if (!sameValue((map as Y.Map<unknown>).get(k), v)) (map as Y.Map<unknown>).set(k, v);
+      }
+    };
+    const incoming: Incoming = { fields, props, body: body.print, bodyUpdate: body.update };
+    if (!syncing) {
+      sink.tree.transact(() => {
+        for (const [k, v] of Object.entries(fields)) if (entry.get(k) !== v) entry.set(k, v);
+        writeProps();
+      });
+      body.write(doc);
+      return;
+    }
+    if (partial && !review.isNew(id)) return;
+    const decision = review.decide(id, entry, incoming, doc, { title: "", icon: "" });
+    if (decision === "leave" || decision === "conflict") return;
+    sink.tree.transact(() => {
+      for (const [k, v] of Object.entries(fields)) if (entry.get(k) !== v) entry.set(k, v);
+      if (place !== null && entry.get("parent") !== place) {
+        entry.set("parent", place);
+        entry.set("order", orderAfter(place));
+      }
+      writeProps();
+      if (decision === "apply") {
+        entry.set("updatedAt", now);
+        entry.set("updatedBy", sink.by);
+      }
+    });
+    body.write(doc);
+    if (!partial) review.applied(entry, incoming);
+  };
   for (const [index, { n }] of ordered.entries()) {
     if (cancelled() || !sink.alive()) throw new ImportCancelled();
     loadAhead(index + 1);
@@ -596,62 +596,38 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
     const doc = had && sink.doc ? await sink.doc(id) : sink.newDoc(id);
     if (n.kind === "database") {
       const dbEntry = syncing ? pagesMap.get(id) : undefined;
-      schemas.set(n.key, writeDatabase(doc, n, rowsOf.get(n.key) ?? [], syncing ? (key) => syncedId(syncing.workspace, `${id}:${key}`) : undefined, dbEntry ? { rebase, entry: dbEntry, page: id } : undefined));
+      schemas.set(n.key, writeDatabase(doc, n, rowsOf.get(n.key) ?? [], syncing ? (key) => syncedId(syncing.workspace, `${id}:${key}`) : undefined, dbEntry ? { review, entry: dbEntry, page: id } : undefined));
       counts.databases++;
     } else counts.pages++;
     const parent = n.parent ? byKey.get(n.parent) : undefined;
+    const props: Record<string, unknown> = {};
     if (parent?.kind === "database" && n.cells) {
       const schema = schemas.get(parent.key);
-      const entry = pagesMap.get(id);
-      const propsMap = entry?.get("props");
-      if (schema && propsMap instanceof Y.Map && entry)
-        sink.tree.transact(() => {
-          for (const [name, raw] of Object.entries(n.cells!)) {
-            const prop = schema.get(name);
-            if (!prop || prop.id === TITLE) continue;
-            const value = cellValue(raw, prop);
-            const incoming = value !== undefined && !(Array.isArray(value) && !value.length) ? value : null;
-            const current = propsMap.has(prop.id) ? propsMap.get(prop.id) : null;
-            const apply = () => {
-              if (incoming === null) propsMap.delete(prop.id);
-              else if (!sameValue(current, incoming)) propsMap.set(prop.id, incoming);
-            };
-            if (syncing) rebase.field(id, entry, `prop:${prop.id}`, current, incoming, apply);
-            else if (incoming !== null || had) apply();
-          }
-        });
+      if (schema)
+        for (const [name, raw] of Object.entries(n.cells)) {
+          const prop = schema.get(name);
+          if (!prop || prop.id === TITLE) continue;
+          const value = cellValue(raw, prop);
+          props[prop.id] = value !== undefined && !(Array.isArray(value) && !value.length) ? value : null;
+        }
     }
     let blocks: Block[] | null = null;
-    const before = { title: n.title, icon: n.icon, createdAt: n.createdAt };
     try {
       blocks = n.blocks ?? (n.load ? await n.load() : []);
     } catch {
       counts.skipped++;
       readFailed = true;
     }
-    if (n.title !== before.title || n.icon !== before.icon) {
-      const entry = pagesMap.get(id);
-      const title = n.title.slice(0, 2000);
-      const icon = (n.icon ?? "").slice(0, 16);
-      if (entry)
-        sink.tree.transact(() => {
-          const merge = (key: string, value: string) => {
-            if (syncing) rebase.field(id, entry, key, entry.get(key) ?? "", value, () => entry.set(key, value));
-            else if (entry.get(key) !== value) entry.set(key, value);
-          };
-          if (n.title !== before.title) merge("title", title);
-          if (n.icon !== before.icon) merge("icon", icon);
-        });
-    }
     const loadedCreatedAt = n.createdAt;
-    if (loadedCreatedAt !== before.createdAt && loadedCreatedAt && Number.isFinite(loadedCreatedAt) && !existed.has(id)) {
+    if (loadedCreatedAt && Number.isFinite(loadedCreatedAt) && !existed.has(id)) {
       const entry = pagesMap.get(id);
-      if (entry) sink.tree.transact(() => entry.set("createdAt", loadedCreatedAt));
+      if (entry && entry.get("createdAt") !== loadedCreatedAt) sink.tree.transact(() => entry.set("createdAt", loadedCreatedAt));
     }
     if (blocks === null) {
       done++;
       continue;
     }
+    let assetFailed = false;
     const srcs = new Set<string>();
     collectSrcs(blocks, srcs);
     if (plan.prefetch && srcs.size) {
@@ -677,10 +653,13 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
       if (!path) {
         pageAssets.set(src, null);
         counts.skipped++;
+        assetFailed = true;
         continue;
       }
       if (assetCache.has(path)) {
-        pageAssets.set(src, assetCache.get(path)!);
+        const cached = assetCache.get(path)!;
+        if (!cached) assetFailed = true;
+        pageAssets.set(src, cached);
         continue;
       }
       try {
@@ -708,6 +687,7 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
         assetCache.set(path, null);
         pageAssets.set(src, null);
         counts.skipped++;
+        assetFailed = true;
       }
     }
     const resolved: Resolved = {
@@ -717,44 +697,30 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
       },
       asset: (src) => pageAssets.get(src) ?? null,
     };
-    writeBody(doc, blocks, resolved, had, bodyTarget(id));
+    if (assetFailed) readFailed = true;
+    const fields = { title: n.title.slice(0, 2000), icon: (n.icon ?? "").slice(0, 16) };
+    decideAndWrite(id, doc, fields, props, buildBody(blocks, resolved, id, !!syncing, sink.by), assetFailed, parentOf(n));
     done++;
     if (done % 25 === 0) await yieldNow();
   }
-  if (top.length) writeBody(rootDoc, top.slice(0, 2000).map((n): Block => ({ type: "pageRef", target: `key:${n.key}`, props: { subpage: true } })), { page: (t) => ids.get(t.slice(4)) ?? null, asset: () => null }, !!reusedRoot, bodyTarget(rootId));
+  if (top.length) decideAndWrite(rootId, rootDoc, {}, {}, buildBody(top.slice(0, 2000).map((n): Block => ({ type: "pageRef", target: `key:${n.key}`, props: { subpage: true } })), { page: (t) => ids.get(t.slice(4)) ?? null, asset: () => null }, rootId, !!syncing, sink.by), false, null);
   const kept = new Set(ids.values());
-  const whole = plan.nodes.length <= IMPORT_LIMITS.pages && plan.complete !== false && !readFailed;
+  const whole = plan.nodes.length < IMPORT_LIMITS.pages && plan.complete !== false && !readFailed;
   const missing = (previous?.pages ?? []).filter((id) => !kept.has(id) && id !== rootId);
-  const gone: string[] = [];
-  if (whole)
-    for (const id of missing) {
-      const entry = live(id);
-      const parent = entry ? pagesMap.get(String(entry.get("parent") ?? "")) : undefined;
-      if (entry && syncing && parent?.get("kind") === "database") {
-        const doc = sink.doc ? await sink.doc(id) : null;
-        if (rebase.editedSince(entry, doc && blocksOf(doc).length ? bodyPrint(blocksOf(doc)) : doc ? EMPTY_BODY : null)) {
-          rebase.conflicts.add(id);
-          kept.add(id);
-          continue;
-        }
-      }
-      gone.push(id);
+  if (syncing) {
+    for (const id of kept) {
+      const entry = pagesMap.get(id);
+      if (entry) review.back(id, entry);
     }
-  let archived = 0;
-  if (gone.length)
-    sink.tree.transact(() => {
-      for (const id of gone) {
+    if (whole)
+      for (const id of missing) {
         const entry = live(id);
-        if (!entry || Number(entry.get("archivedAt") ?? 0) > 0) continue;
-        entry.set("archivedAt", now);
-        entry.set("updatedBy", sink.by);
-        rebase.remember(entry, "archivedAt", now);
-        archived++;
+        if (entry && Number(entry.get("archivedAt") ?? 0) === 0) review.goneFromNotion(id, entry);
       }
-    });
+  }
   report("");
   await sink.flush();
-  return { root: rootId, ...counts, conflicts: rebase.conflicts.size, ids, pageIds: whole ? [...kept] : [...kept, ...missing], archived, files: fileMarks, recordId: syncing ? (previous?.id ?? `${SYNCED_EXPORT_PREFIX}${rootId}`) : null };
+  return { root: rootId, ...counts, conflicts: review.conflicts.length, removed: review.removed.length, ids, pageIds: [...kept, ...missing], archived: 0, files: fileMarks, recordId: syncing ? (previous?.id ?? `${SYNCED_EXPORT_PREFIX}${rootId}`) : null };
 }
 
 export type ImportRecord = { id: string; source: string; at: number; roots: string[]; by: string; pages?: string[]; files?: Record<string, string> };

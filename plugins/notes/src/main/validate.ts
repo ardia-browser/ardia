@@ -41,6 +41,15 @@ const nullable =
   (check: Check): Check =>
   (v, f) =>
     v === null ? null : check(v, f);
+const reviewChoices: Check = (v, f) => {
+  if (!Array.isArray(v) || v.length > 50_000) return fail(f, "a list of { id, choice }");
+  return v.map((item, i) => {
+    if (!item || typeof item !== "object") return fail(`${f}[${i}]`, "{ id, choice }");
+    const { id, choice } = item as Record<string, unknown>;
+    if (typeof id !== "string" || !/^(page|column|removed):[0-9a-f]{12}(:[A-Za-z0-9_-]{1,64})?$/.test(id)) return fail(`${f}[${i}].id`, "a review item id");
+    return { id, choice: oneOf("mine", "notion", "both", "keep", "trash")(choice, `${f}[${i}].choice`) };
+  });
+};
 const json =
   (maxBytes: number): Check =>
   (v, f) => {
@@ -92,6 +101,8 @@ const SHAPES: Record<OpName | ExtraOpName, Shape> = {
   importUpload: { uploadId: matching(/^[A-Za-z0-9_-]{8,64}$/, "an upload id"), i: int(0, 100_000), name: text(200), data: (v, f) => (typeof v === "string" && v.length <= 1_400_000 && v.length % 4 === 0 && BASE64.test(v) ? v : fail(f, "padded base64 of at most 1,400,000 characters")) },
   importStatus: { job: optional(matching(/^[0-9a-f]{12}$/, "an import id")) },
   importCancel: { job: matching(/^[0-9a-f]{12}$/, "an import id") },
+  importReview: { workspace },
+  importResolve: { workspace, items: reviewChoices },
   notionAccount: { fresh: optional(bool) },
   notionImport: { space: matching(/^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i, "a Notion workspace id") },
   notionImportStatus: {},

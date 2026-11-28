@@ -1,6 +1,8 @@
 import { importSource } from "../../shared/importSources";
 import { Monogram, SourceIcon } from "./ImportSources";
 import { importFraction, type ImportRun } from "./useImportJob";
+import { useState } from "react";
+import { ImportReviewList, reviewLine } from "./ImportReview";
 import "./import.css";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -20,6 +22,7 @@ export function ImportProgress({
   openLabel?: string;
   onBack?: () => void;
 }) {
+  const [reviewing, setReviewing] = useState(false);
   const source = run.source ? importSource(run.source) : null;
   const job = run.job;
   const fraction = importFraction(job);
@@ -76,7 +79,7 @@ export function ImportProgress({
           <div className="n-imp-meta">
             <span className="n-imp-files">{job && job.files ? `${job.filesDone.toLocaleString()} of ${plural(job.files, "file")}` : run.phase === "done" ? "All files read" : "Counting files…"}</span>
             <span className="n-imp-current" title={job?.current ?? ""} data-testid="import-current">
-              {run.phase === "running" ? job?.current ?? "" : [job?.skipped ? `${plural(job.skipped, "file")} skipped` : "", job?.conflicts ? `${plural(job.conflicts, "page")} kept your edits` : ""].filter(Boolean).join(" · ")}
+              {run.phase === "running" ? job?.current ?? "" : job && job.skipped ? `${plural(job.skipped, "file")} skipped` : ""}
             </span>
           </div>
           <dl className="n-imp-counts">
@@ -89,6 +92,15 @@ export function ImportProgress({
           </dl>
         </>
       )}
+      {run.phase === "done" && job && (job.conflicts || job.removed) ? (
+        <div className="n-imp-review-line" data-testid="import-review-line">
+          <span>{reviewLine(job.conflicts ?? 0, job.removed ?? 0)}</span>
+          <button type="button" className="n-ob-link" onClick={() => setReviewing((v) => !v)} data-testid="import-review-open">
+            Review
+          </button>
+        </div>
+      ) : null}
+      {reviewing && job ? <ImportReviewList workspace={job.workspace} onDone={() => setReviewing(false)} /> : null}
       <div className="n-imp-progress-actions">
         {run.phase === "running" || run.phase === "picking" ? (
           <button type="button" className="n-ob-secondary" onClick={onCancel} data-testid="import-cancel">

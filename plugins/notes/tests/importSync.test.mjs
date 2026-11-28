@@ -135,7 +135,7 @@ test("importing the same Notion zip again updates its pages in place instead of 
   assert.equal(root.title, model.getPage(t2, first.root).title);
 });
 
-test("a changed Notion export updates edited pages, adds new ones and moves pages gone from Notion to the trash", async () => {
+test("a changed Notion export updates pages untouched here, adds new ones and lists pages gone from Notion for review", async () => {
   const n = await notesWith();
   const prefix = "Export-cccccccc-0000-4000-8000-000000000003";
   const files = exportFiles(prefix);
@@ -153,7 +153,8 @@ test("a changed Notion export updates edited pages, adds new ones and moves page
   const before = n.reads.length;
   await n.run(zipOf(changed), "Export changed.zip");
   const t2 = await n.tree();
-  assert.ok(model.getPage(t2, projects.id).archivedAt > 0, "a page gone from the export moves to the trash");
+  assert.equal(model.getPage(t2, projects.id).archivedAt, 0, "a page gone from the export isn't trashed by itself");
+  assert.ok(t2.getMap("importReview").has(`removed:${projects.id}`), "it's listed as removed in Notion");
   assert.equal(byTitle(t2, "Write spec").id, spec.id);
   assert.equal(await n.doc(spec.id), specDoc, "the open page's doc is updated, not replaced");
   const text = JSON.stringify(model.blocksOf(specDoc).toJSON());

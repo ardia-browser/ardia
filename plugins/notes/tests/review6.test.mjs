@@ -67,7 +67,8 @@ test("5: a partial Notion crawl doesn't trash rows or pages it didn't read", asy
 
   const complete = makeRecords({ rows: [u(301), u(303)], homeContent: [u(2), u(60)] });
   await recordsImport(s, complete);
-  assert.ok(model.getPage(s.tree, row.id).archivedAt > 0, "a complete crawl still trashes what's gone");
+  assert.equal(model.getPage(s.tree, row.id).archivedAt, 0, "even a complete crawl doesn't trash it");
+  assert.ok(s.tree.getMap("importReview").has(`removed:${row.id}`), "a complete crawl lists what's gone for review");
 });
 
 test("6: the same Notion page imported from a zip and from records is one page", async () => {

@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import { schemaOf, settingsOf, TITLE, viewMapOf, viewsOf } from "../../shared/database";
 import { pagesOf } from "../../shared/model";
-import type { Rebase } from "./rebase";
+import type { Reimport } from "./review";
 
 function cloneY(value: unknown): unknown {
   if (value instanceof Y.Map) {
@@ -82,20 +82,20 @@ function rewriteStrings(value: unknown, from: string, to: string): unknown {
 
 type SourceColumns = { props: Map<string, string>; names: Map<string, string>; options: Map<string, Map<string, string>> };
 
-export function mapColumns(c: SourceColumns, target: Y.Doc, scratches: Y.Doc[], scratch: Y.Doc, entry: Y.Map<unknown>, rebase: Rebase) {
+export function mapColumns(c: SourceColumns, target: Y.Doc, scratches: Y.Doc[], scratch: Y.Doc, entry: Y.Map<unknown>, review: Reimport) {
   const mine = schemaOf(target);
   const theirs = schemaOf(scratch);
   const live = (id: string) => {
     const col = mine.get(id);
     return col instanceof Y.Map && col.get("deleted") !== true ? col : null;
   };
-  const used = new Set(rebase.markedKeys(entry, "colmap:rec:").values());
+  const used = new Set(review.markedKeys(entry, "colmap:rec:").values());
   const incoming = new Set(c.props.values());
   for (const [key, source] of c.props) {
     if (source === TITLE) continue;
     const scratchCol = theirs.get(source);
     if (!(scratchCol instanceof Y.Map)) continue;
-    let local = rebase.marked(entry, `colmap:rec:${source}`);
+    let local = review.marked(entry, `colmap:rec:${source}`);
     if (local && !live(local)) local = undefined;
     if (!local && live(source)) local = source;
     if (!local) {
@@ -103,15 +103,15 @@ export function mapColumns(c: SourceColumns, target: Y.Doc, scratches: Y.Doc[], 
       const wanted = [...optionNames(scratchCol).keys()];
       const candidates: string[] = [];
       mine.forEach((col, id) => {
-        if (id === TITLE || incoming.has(id) || used.has(id) || !live(id) || rebase.knows(entry, `col:${id}`)) return;
+        if (id === TITLE || incoming.has(id) || used.has(id) || !live(id) || review.knows(entry, `col:${id}`)) return;
         if (nameOf(col) !== name || !compatibleTypes(col.get("type"), scratchCol.get("type"))) return;
         if (OPTION_TYPES.has(String(scratchCol.get("type"))) && wanted.some((n) => !optionNames(col).has(n))) return;
         candidates.push(id);
       });
       local = candidates.length === 1 ? candidates[0]! : source;
-      if (local !== source) rebase.remember(entry, `col:${local}`, plain(mine.get(local)));
+      if (local !== source) review.remember(entry, `col:${local}`, plain(mine.get(local)));
     }
-    rebase.mark(entry, `colmap:rec:${source}`, local);
+    review.mark(entry, `colmap:rec:${source}`, local);
     used.add(local);
     if (local === source) continue;
     for (const doc of scratches) {
@@ -144,29 +144,33 @@ export function mapColumns(c: SourceColumns, target: Y.Doc, scratches: Y.Doc[], 
   }
 }
 
-export function mergeDatabase(target: Y.Doc, scratch: Y.Doc, tree: Y.Doc, page: string, rebase: Rebase) {
+export function mergeDatabase(target: Y.Doc, scratch: Y.Doc, tree: Y.Doc, page: string, review: Reimport) {
   const entry = pagesOf(tree).get(page);
   if (!entry) return;
-  const merge = (key: string, current: unknown, incoming: unknown, apply: () => void) => tree.transact(() => rebase.field(page, entry, key, plain(current), plain(incoming), () => target.transact(apply)));
+  const born = review.isNew(page);
+  const follow = (key: string, current: unknown, incoming: unknown, apply: () => void) => {
+    const now = plain(current);
+    if (now === null) {
+      if (born || !review.knows(entry, key)) target.transact(apply);
+      else return;
+    } else if (born || review.untouched(entry, key, now)) target.transact(apply);
+    else return;
+    review.seenOnly(entry, key, plain(incoming));
+  };
   const mine = schemaOf(target);
-  const theirs = schemaOf(scratch);
-  theirs.forEach((col, id) => merge(`col:${id}`, mine.get(id), col, () => mine.set(id, cloneY(col) as Y.Map<unknown>)));
-  for (const id of [...mine.keys()]) if (!theirs.has(id) && rebase.knows(entry, `col:${id}`)) merge(`col:${id}`, mine.get(id), null, () => mine.delete(id));
-  const incomingViews = viewIds(scratch);
+  schemaOf(scratch).forEach((col, id) => {
+    const apply = () => mine.set(id, cloneY(col) as Y.Map<unknown>);
+    if (born) {
+      target.transact(apply);
+      review.seenOnly(entry, `col:${id}`, plain(col));
+    } else review.column(page, id, entry, plain(mine.get(id)), plain(col), () => target.transact(apply));
+  });
   const currentView = (doc: Y.Doc, id: string) => viewMapOf(doc).get(id) ?? legacyView(doc, id);
-  for (const id of incomingViews)
-    merge(`view:${id}`, currentView(target, id), currentView(scratch, id), () => {
+  for (const id of viewIds(scratch))
+    follow(`view:${id}`, currentView(target, id), currentView(scratch, id), () => {
       dropLegacyView(target, id);
       viewMapOf(target).set(id, cloneY(currentView(scratch, id)) as Y.Map<unknown>);
     });
-  for (const id of viewIds(target))
-    if (!incomingViews.has(id) && rebase.knows(entry, `view:${id}`))
-      merge(`view:${id}`, currentView(target, id), null, () => {
-        dropLegacyView(target, id);
-        viewMapOf(target).delete(id);
-      });
   const settings = settingsOf(target);
-  const incomingSettings = settingsOf(scratch);
-  incomingSettings.forEach((value, key) => merge(`set:${key}`, settings.get(key), value, () => settings.set(key, cloneY(value))));
-  for (const key of [...settings.keys()]) if (!incomingSettings.has(key) && rebase.knows(entry, `set:${key}`)) merge(`set:${key}`, settings.get(key), null, () => settings.delete(key));
+  settingsOf(scratch).forEach((value, key) => follow(`set:${key}`, settings.get(key), value, () => settings.set(key, cloneY(value))));
 }

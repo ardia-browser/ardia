@@ -4,7 +4,7 @@ import { blocksOf, childrenOf, createPage, newId, orderBetween } from "../../sha
 import { IMPORT_LIMITS, ImportCancelled } from "./limits";
 import { exportPageId, notionPageFamilies, pickPageId } from "./notionIds";
 import { bodyPrint, EMPTY_BODY, printOf, writeFirstBody } from "./rebase";
-import { Reimport, type Incoming } from "./review";
+import { makesCycle, Reimport, valuePrint, type Incoming } from "./review";
 import { compatibleTypes } from "./mergeDatabase";
 import { safeUrl, textOf, type Block, type Column, type ImportNode, type Inline, type Marks } from "./ir";
 
@@ -302,6 +302,8 @@ function writeDatabase(doc: Y.Doc, node: ImportNode, rows: ImportNode[], stable?
       used.add(id);
       if (merge) merge.review.mark(merge.entry, `colmap:zip:${source}`, id);
       const entry = live(id);
+      const had = entry ? ((entry.get("type") as PropType | undefined) ?? type) : null;
+      if (had && had !== type && column.filled !== undefined && (column.filled === 0 || type === "text")) type = had;
       if (!entry) addProperty(doc, { type, name }, { id });
       else if (id !== source) type = (entry.get("type") as PropType) ?? type;
       else if (merge) merge.review.column(merge.page, id, merge.entry, { name: entry.get("name"), type: entry.get("type") }, { name, type }, () => updateProperty(doc, id, { name, type }), { key: `zipcol:${id}`, patch: true });
@@ -580,6 +582,10 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
     if (partial && !review.isNew(id)) return;
     const decision = review.decide(id, entry, incoming, doc, { title: "", icon: "" });
     if (decision === "leave" || decision === "conflict") return;
+    if (place !== null && entry.get("parent") !== place && makesCycle(sink.tree, id, place)) {
+      review.hold(id, entry, incoming);
+      return;
+    }
     sink.tree.transact(() => {
       for (const [k, v] of Object.entries(fields)) if (entry.get(k) !== v) entry.set(k, v);
       if (place !== null && entry.get("parent") !== place) {
@@ -708,7 +714,8 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
     };
     if (assetFailed) readFailed = true;
     const fields = { title: n.title.slice(0, 2000), icon: (n.icon ?? "").slice(0, 16) };
-    decideAndWrite(id, doc, fields, props, buildBody(blocks, resolved, id, !!syncing, sink.by), assetFailed, parentOf(n));
+    const inExport = !!(n.parent && byKey.has(n.parent) && n.parent !== n.key);
+    decideAndWrite(id, doc, fields, props, buildBody(blocks, resolved, id, !!syncing, sink.by), assetFailed, inExport || !syncing || review.isNew(id) ? parentOf(n) : null);
     done++;
     if (done % 25 === 0) await yieldNow();
   }
@@ -721,12 +728,16 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
       const entry = pagesMap.get(id);
       if (entry) review.back(id, entry);
     }
-    if (whole)
+    if (whole && missing.length) {
+      const keptByPrint = new Map([...kept].map((id) => [valuePrint(id), id]));
       for (const id of missing) {
         const entry = live(id);
-        const parent = String(entry?.get("parent") ?? "");
-        if (entry && Number(entry.get("archivedAt") ?? 0) === 0 && parent !== rootId && kept.has(parent)) review.goneFromNotion(id, entry);
+        if (!entry || Number(entry.get("archivedAt") ?? 0) !== 0) continue;
+        const stored = review.parentPrint(entry);
+        const parent = stored !== undefined ? keptByPrint.get(stored) : String(entry.get("parent") ?? "");
+        if (parent && parent !== rootId && kept.has(parent)) review.goneFromNotion(id, entry);
       }
+    }
   }
   report("");
   await sink.flush();

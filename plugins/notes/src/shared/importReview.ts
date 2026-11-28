@@ -87,11 +87,24 @@ function setProps(entry: Y.Map<unknown>, values: Record<string, unknown>) {
   }
 }
 
+export function makesCycle(tree: Y.Doc, page: string, parent: unknown): boolean {
+  if (typeof parent !== "string" || !parent) return false;
+  const pages = pagesOf(tree);
+  const seen = new Set<string>();
+  for (let at = parent; at && !seen.has(at); at = String(pages.get(at)?.get("parent") ?? "")) {
+    if (at === page) return true;
+    seen.add(at);
+  }
+  return false;
+}
+
 export async function resolveReview(host: ResolveHost, id: string, choice: ReviewChoice, version?: string): Promise<string | null> {
   const { tree } = host;
   const item = reviewOf(tree).get(id);
   if (!(item instanceof Y.Map)) return null;
-  if (version !== undefined && String(item.get("version") ?? "") !== version) return null;
+  const itemVersion = String(item.get("version") ?? "");
+  if (version !== undefined && itemVersion !== version) return null;
+  const current = () => reviewOf(tree).get(id) === item && String(item.get("version") ?? "") === itemVersion && pagesOf(tree).get(page) === entry && entry?.get("deleted") !== true;
   const kind = item.get("kind");
   const page = String(item.get("page") ?? "");
   const entry = pagesOf(tree).get(page);
@@ -149,9 +162,10 @@ export async function resolveReview(host: ResolveHost, id: string, choice: Revie
       }
       return col;
     };
-    const current = schema.get(column);
-    if (choice === "notion" && item.get("patch") === true && current instanceof Y.Map) doc.transact(() => {
-      for (const [k, v] of Object.entries(config)) current.set(k, v);
+    if (!current()) return null;
+    const existing = schema.get(column);
+    if (choice === "notion" && item.get("patch") === true && existing instanceof Y.Map) doc.transact(() => {
+      for (const [k, v] of Object.entries(config)) existing.set(k, v);
     });
     else if (choice === "notion") doc.transact(() => schema.set(column, build(String(config.name ?? column))));
     if (choice === "both") doc.transact(() => schema.set(newId(), build(`${String(config.name ?? column)} (Notion)`)));
@@ -166,17 +180,20 @@ export async function resolveReview(host: ResolveHost, id: string, choice: Revie
   const body = item.get("body");
   if (choice === "notion") {
     const doc = await host.doc(page);
+    if (!current()) return null;
     await host.keepVersion?.(page, doc);
-    const keep = copyEntry(tree, entry, { title: `${String(entry.get("title") ?? "")} (before Notion's version)`, archivedAt: host.now, updatedAt: host.now, updatedBy: host.by, order: orderAfter(tree, String(entry.get("parent") ?? ""), page) });
-    Y.applyUpdate(host.newDoc(keep), Y.encodeStateAsUpdate(doc));
+    if (!current()) return null;
+    let keep = "";
     tree.transact(() => {
-      for (const [k, v] of Object.entries(fields)) entry.set(k, v);
+      keep = copyEntry(tree, entry, { title: `${String(entry.get("title") ?? "")} (before Notion's version)`, archivedAt: host.now, updatedAt: host.now, updatedBy: host.by, order: orderAfter(tree, String(entry.get("parent") ?? ""), page) });
+      for (const [k, v] of Object.entries(fields)) if (k !== "parent" || !makesCycle(tree, page, v)) entry.set(k, v);
       setProps(entry, props);
       entry.set("updatedAt", host.now);
       entry.set("updatedBy", host.by);
       markSeen();
       reviewOf(tree).delete(id);
     });
+    Y.applyUpdate(host.newDoc(keep), Y.encodeStateAsUpdate(doc));
     const fragment = blocksOf(doc);
     doc.transact(() => {
       if (fragment.length) fragment.delete(0, fragment.length);

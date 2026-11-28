@@ -38,7 +38,7 @@ export type Block = {
 
 export type ColumnType = "text" | "number" | "select" | "multi_select" | "status" | "date" | "checkbox" | "url" | "email" | "phone" | "person" | "files";
 
-export type Column = { name: string; type: ColumnType };
+export type Column = { name: string; type: ColumnType; filled?: number };
 
 export type RowIdentity = { title: string; content: string; position: number; earlier: string };
 

@@ -56,7 +56,7 @@ export class History {
       this.last.set(key, now - this.every + 60_000);
       return;
     }
-    this.snapshot(workspace, page, doc);
+    this.snapshot(workspace, page, doc).catch(() => undefined);
   }
 
   snapshot(workspace: string, page: string, doc: Y.Doc): Promise<void> {
@@ -74,9 +74,14 @@ export class History {
           if (errorCode(error) !== "exists") throw error;
         }
       }
+      throw new Error("Notes couldn't name a new version of this page.");
     };
-    this.writes = this.writes.then(save, save);
-    return this.writes.catch(() => undefined);
+    const written = this.writes.then(save, save);
+    this.writes = written.catch(() => undefined);
+    return written.catch((error) => {
+      if (this.last.get(key) === now) this.last.delete(key);
+      throw error;
+    });
   }
 
   async list(workspace: string, page: string): Promise<VersionInfo[]> {

@@ -23,7 +23,7 @@ function canonical(node: unknown): string {
   if (node instanceof Y.XmlText) return stableJson(node.toDelta());
   if (!(node instanceof Y.XmlElement)) return "";
   const attrs = Object.entries(node.getAttributes() as Record<string, unknown>)
-    .filter(([k, v]) => k !== "id" && v !== null && v !== undefined && !QUIET_VALUES.has(String(v)) && !(QUIET_DEFAULTS[k] !== undefined && String(QUIET_DEFAULTS[k]) === String(v)))
+    .filter(([k, v]) => k !== "id" && v !== null && v !== undefined && (k in QUIET_DEFAULTS ? String(QUIET_DEFAULTS[k]) !== String(v) : !QUIET_VALUES.has(String(v))))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([k, v]) => `${k}=${stableJson(v)}`)
     .join(" ");

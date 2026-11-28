@@ -40,7 +40,7 @@ import { Sha256 } from "../../sha256";
 import { READ_AHEAD_COUNT, ReadAhead } from "../readAhead";
 import { isNotionUuid, knownPageIds, notionPageFamilies, pickPageId, recordsOnlyFamily } from "../notionIds";
 import { bodyPrint, EMPTY_BODY, writeFirstBody } from "../rebase";
-import { Reimport, type Incoming } from "../review";
+import { makesCycle, Reimport, type Incoming } from "../review";
 import { mapColumns, mergeDatabase } from "../mergeDatabase";
 
 type Rec = Record<string, any>;
@@ -595,7 +595,11 @@ export class NotionRecordsImport {
 
   private async asset(raw: string | undefined, nameHint = ""): Promise<Asset> {
     if (!raw) return null;
-    if (this.assets.has(raw)) return this.assets.get(raw)!;
+    if (this.assets.has(raw)) {
+      const cached = this.assets.get(raw)!;
+      if (!cached && this.failedAssets.has(raw)) this.pageAssetFailed = true;
+      return cached;
+    }
     const done = (value: Asset) => {
       this.assets.set(raw, value);
       return value;
@@ -624,6 +628,7 @@ export class NotionRecordsImport {
         this.counts.skipped++;
         this.assetFailed = true;
         this.pageAssetFailed = true;
+        this.failedAssets.add(raw);
         return done(null);
       }
     }
@@ -1657,6 +1662,7 @@ export class NotionRecordsImport {
   private bodyIncomplete = false;
   private assetFailed = false;
   private pageAssetFailed = false;
+  private readonly failedAssets = new Set<string>();
   private unreadBlocksSet: Set<string> | null = null;
 
   private get unreadBlocks(): Set<string> {
@@ -1680,6 +1686,10 @@ export class NotionRecordsImport {
     if (partial && !born) return;
     const decision = this.review.decide(page, entry, incoming, doc, FIELD_DEFAULTS);
     if (decision === "leave" || decision === "conflict") return;
+    if (typeof parent === "string" && entry.get("parent") !== parent && makesCycle(tree, page, parent)) {
+      this.review.hold(page, entry, incoming);
+      return;
+    }
     tree.transact(() => {
       for (const [k, v] of Object.entries(tracked)) if (k !== "parent" && entry.get(k) !== v) entry.set(k, v);
       if (typeof parent === "string" && entry.get("parent") !== parent) entry.set("parent", parent);

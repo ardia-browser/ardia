@@ -5,7 +5,7 @@ import { bodyPrint, EMPTY_BODY, printOf, stableJson } from "./rebase";
 
 const IMPORTED = "imported";
 
-export { REVIEW_KEY, listReview, resolveReview, reviewOf, type ReviewChoice, type ReviewItem, type ResolveHost } from "../../shared/importReview";
+export { REVIEW_KEY, listReview, makesCycle, resolveReview, reviewOf, type ReviewChoice, type ReviewItem, type ResolveHost } from "../../shared/importReview";
 
 export type Incoming = { fields: Record<string, unknown>; props: Record<string, unknown>; body: string; bodyUpdate: () => Uint8Array };
 
@@ -30,7 +30,7 @@ const write = (entry: Y.Map<unknown>, key: string, value: string) => {
   if (map.get(key) !== value) map.set(key, value);
 };
 
-const valuePrint = (value: unknown) => printOf(stableJson(value ?? null));
+export const valuePrint = (value: unknown) => printOf(stableJson(value ?? null));
 
 type Prints = Record<string, string>;
 
@@ -112,7 +112,10 @@ export class Reimport {
       const added = Object.keys(mine).some((k) => !(k in stored) && local[k] !== mine[k]);
       return added && !localChanged ? "apply" : "leave";
     }
-    if (!localChanged) return "apply";
+    if (!localChanged) {
+      this.dropStale(`page:${page}`);
+      return "apply";
+    }
     this.conflict(page, entry, incoming, mine);
     return "conflict";
   }
@@ -125,7 +128,11 @@ export class Reimport {
     this.tree.transact(() => write(entry, "fpmap", stableJson(prints)));
   }
 
-  private dropStale(id: string) {
+  hold(page: string, entry: Y.Map<unknown>, incoming: Incoming) {
+    this.conflict(page, entry, incoming, printsOf(incoming.fields, incoming.props, incoming.body));
+  }
+
+  dropStale(id: string) {
     const item = reviewOf(this.tree).get(id);
     if (item instanceof Y.Map && item.get("version") !== this.version) this.tree.transact(() => reviewOf(this.tree).delete(id));
   }
@@ -155,6 +162,7 @@ export class Reimport {
     if (current === null || current === undefined) {
       if (stored !== undefined) return;
       apply();
+      this.dropStale(`column:${page}:${column}`);
       return this.tree.transact(() => write(entry, key, incomingPrint));
     }
     const id = `column:${page}:${column}`;
@@ -214,6 +222,10 @@ export class Reimport {
       reviewOf(this.tree).delete(`removed:${page}`);
       if (read(entry, "kept") === "1") write(entry, "kept", "0");
     });
+  }
+
+  parentPrint(entry: Y.Map<unknown>): string | undefined {
+    return parsePrints(read(entry, "fpmap"))?.["f:parent"];
   }
 
   marked(entry: Y.Map<unknown>, key: string): string | undefined {

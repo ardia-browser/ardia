@@ -35,6 +35,11 @@ function guessType(name: string, values: string[]): ColumnType {
   return "text";
 }
 
+function guessed(name: string, index: number, values: string[]): Column {
+  if (index === 0) return { name, type: "text" };
+  return { name, type: guessType(name, values), filled: values.filter((v) => v.trim()).length };
+}
+
 function stripLeadingTitle(blocks: Block[], title: string): Block[] {
   const first = blocks[0];
   if (first?.type === "heading" && Number(first.props?.level) === 1) {
@@ -116,7 +121,7 @@ export async function notionPlan(vfs: Vfs): Promise<Plan> {
     if (!header.length) continue;
     const body = rows.slice(1).filter((r) => r.some((c) => c.trim()));
     const names = header.map((h, i) => h.trim() || `Column ${i + 1}`);
-    const columns: Column[] = names.map((name, i) => ({ name, type: i === 0 ? "text" : guessType(name, body.map((r) => r[i] ?? "")) }));
+    const columns: Column[] = names.map((name, i) => guessed(name, i, body.map((r) => r[i] ?? "")));
     dbColumns.set(key, names);
     const db: ImportNode = { key, parent: null, title: notionTitle(stemOf(key)), kind: "database", icon: "", columns, path: csv.path, blocks: [] };
     nodes.set(key, db);
@@ -169,7 +174,7 @@ export async function notionPlan(vfs: Vfs): Promise<Plan> {
     const names = (head ? findAll(head, (n) => n.tag === "th") : []).map((th, i) => textContent(th).trim() || `Column ${i + 1}`).slice(0, IMPORT_LIMITS.columns);
     const bodyRows = findAll(find(table, (n) => n.tag === "tbody") ?? table, (n) => n.tag === "tr").slice(0, IMPORT_LIMITS.rows);
     const cellsOf = bodyRows.map((tr) => findAll(tr, (n) => n.tag === "td"));
-    const columns: Column[] = names.map((name, i) => ({ name, type: i === 0 ? "text" : guessType(name, cellsOf.map((c) => (c[i] ? textContent(c[i]!).trim() : ""))) }));
+    const columns: Column[] = names.map((name, i) => guessed(name, i, cellsOf.map((c) => (c[i] ? textContent(c[i]!).trim() : ""))));
     const db: ImportNode = { key, parent: null, title: notionTitle(stemOf(key)), kind: "database", columns, path: f.path, blocks: [] };
     db.load = loader(vfs, index, f.path, db, []);
     db.blocks = undefined;

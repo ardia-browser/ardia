@@ -278,30 +278,36 @@ imports can't make two entries for one view. Table rows without a Notion id are 
 it's made (`rowkey` in `imported`), never by title; a new duplicate title never moves an existing row's key, and a row
 from before row keys arrives as a new row while the old one is listed as removed. Re-importing works as "import once, then you decide" (`src/main/import/review.ts`, `src/shared/importReview.ts`).
 Each imported page and row keeps a print of each thing the import last wrote (its title, icon, page settings and
-parent, each row value, and its body, `fpmap` in the tree entry's `imported` map; BlockNote defaults like `showPreview`
-are left out), and each column keeps one too. A re-import compares only what both prints have, so a field one side
+parent, each row value, and its body, `fpmap` in the tree entry's `imported` map; a BlockNote setting that's missing
+counts as its default, like `showPreview` true, while one set to anything else counts), and each column keeps one too. A re-import compares only what both prints have, so a field one side
 never recorded can't make a conflict. Every review entry carries the version of the import that made it: a newer
-import replaces it, or drops it once Notion goes back or the page matches again, and a choice made on an older version
-isn't applied. On the next import
+import replaces it, or drops it once Notion goes back, the page matches again or the import applies Notion's change, and a
+choice is applied only while its entry is still the one it was made on, checked again after the history write and in
+the same transaction that applies it. On the next import
 Notes compares that with the page here and with Notion's new copy: something new in Notion is added; something Notion
 changed that's untouched here is updated; something changed only here is left alone; something changed in both places
 isn't touched at all. It becomes an entry in the tree's `importReview` map, holding Notion's version (fields, values
 and body as a Yjs update). The import ends with "N pages changed in both Notion and Notes · Review", whose list (and
 a banner on each such page) offers **Keep mine**, **Use Notion's** and **Keep both**, one at a time or for all.
 **Use Notion's** saves the page to its history, puts a copy of it in the Trash ("(before Notion's version)"), and only
-then replaces it. **Keep both** puts Notion's version beside it as "(Notion)". A page or row Notion no longer has is
+then replaces it; when the history version can't be written (`History.snapshot` rejects), nothing is replaced. A Notion
+move that would put a page under itself is never applied: it becomes a review entry, and **Use Notion's** on it keeps
+the page where it is. **Keep both** puts Notion's version beside it as "(Notion)". A page or row Notion no longer has is
 never trashed by an import: it's listed as "Removed in Notion" with **Keep** (it isn't asked about again) or **Move to
 Trash**, which trashes that page alone and moves its subpages up. Columns are added, never deleted, and local column
 options and settings aren't overwritten; a column changed in both places is reviewed the same way. Views and settings
-follow Notion only while they're untouched here. A zip lists as removed only pages under a page the new export contains. Rows are matched by their Notion id or, for a
+follow Notion only while they're untouched here. A zip lists as removed only pages whose parent in Notion, from the last import's print, is a page the new export
+contains, and a page whose parent isn't in the export keeps the parent it has here. A zip column whose cells are all
+blank, or whose cells only read as text, keeps the type and options it has here. Rows are matched by their Notion id or, for a
 row without one, the content key it keeps, never by
-title. A page whose blocks a partial crawl didn't read, or whose image failed to read, is left as it is. When another
+title. A page whose blocks a partial crawl didn't read, or whose image failed to read (also when another page already failed
+to read the same file), is left as it is. When another
 Mac applies a change that replaces a page's top-level block group, Notes saves the page to history first, so an edit
 made offline is never lost. Counts kept on the Mac in `importStats`: `<source>.conflicts_found`,
 `<source>.removed_found`, and `review.mine`, `review.notion`, `review.both`, `review.removed_kept`,
 `review.removed_trashed` (counts only; Notes sends none of this anywhere). Attachments are looked up by the path they resolve to, and a records file is
 reused without reading only when its `version` matches the last import. Tests: `tests/review6.test.mjs`,
-`tests/review8.test.mjs`, `tests/review13.test.mjs`.
+`tests/review8.test.mjs`, `tests/review13.test.mjs`, `tests/review15.test.mjs`.
 
 Tests: `tests/notionLive.test.mjs` (a fake
 Notion host: pagination, 429, cancel, the budget, both origins, the read-only allowlist). Fixtures and tests:

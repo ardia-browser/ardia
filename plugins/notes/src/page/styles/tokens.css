@@ -108,7 +108,7 @@
   --n-ntp-bar: var(--ardia-ntp-bar-solid, light-dark(#feffff, #2d2d2d));
   --n-ntp-bar-border: var(--ardia-ntp-bar-border, light-dark(rgba(0, 0, 0, 0.07), rgba(120, 125, 134, 0.32)));
   --n-ntp-bar-shadow: 0 0.5px 2px rgba(0, 0, 0, 0.08), 0 2px 1px rgba(0, 0, 0, 0.04);
-  --n-glass-sheet-filter: blur(40px) saturate(1.8);
+  --n-glass-sheet-filter: blur(100px) saturate(1.8);
   --n-peek-fill: linear-gradient(var(--n-glass-panel), var(--n-glass-panel)), color-mix(in srgb, var(--n-card) 55%, transparent);
   --n-glass-toast: var(--ardia-toast-fill, light-dark(rgba(255, 255, 255, 0.92), rgba(44, 42, 43, 0.9)));
   --n-glass-edge: 0 0 0 0.5px var(--n-panel-border), inset 0 0.5px 0 var(--n-glass-rim);

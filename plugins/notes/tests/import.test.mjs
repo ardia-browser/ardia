@@ -629,8 +629,8 @@ test("a running import keeps a record of its root until it ends, and the record 
   const chunks = [];
   const set = d.host.storage.set;
   d.host.storage.set = async (k, v) => {
-    if (k === "importRunning") seen.push(v);
-    if (k.startsWith("importRunning.roots.") && Array.isArray(v)) chunks.push(...v);
+    if (/^importRunning\.[0-9a-f]{12}$/.test(k)) seen.push(v);
+    if (/^importRunning\.[0-9a-f]{12}\.roots\./.test(k) && Array.isArray(v)) chunks.push(...v);
     return set(k, v);
   };
   const { job } = await d.notes.call("importStart", { workspace: ws.id, source: "notion", pick: "file" });
@@ -639,7 +639,8 @@ test("a running import keeps a record of its root until it ends, and the record 
     return j.state === "done" || j.state === "failed" ? j : null;
   }, 10_000, "import done");
   assert.equal(done.state, "done", done.error);
-  await until(() => d.storage.get("importRunning") === null, 5000, "cleared");
+  await until(() => d.storage.get(`importRunning.${job}`) === null, 5000, "cleared");
+  assert.deepEqual(d.storage.get("importRunning.index"), [], "and its entry leaves the journal index");
   assert.equal(seen[0].id, job);
   assert.equal(seen[0].root, null);
   assert.ok(seen.some((r) => r && r.rootChunks >= 1) && chunks.includes(done.root), "the root is journaled before it is made");

@@ -122,7 +122,7 @@ const finished = (n, job) =>
   }, 20_000, "import ends");
 
 test("2: an import whose recovery journal can't be saved fails before it makes any page", async () => {
-  const w = notesWorld({ failSet: (k, v) => k.startsWith("importRunning") && !!v && (Array.isArray(v.roots) ? v.roots.length > 0 : Array.isArray(v)) });
+  const w = notesWorld({ failSet: (k, v) => /^importRunning\.[0-9a-f]{12}\.roots\./.test(k) && Array.isArray(v) });
   const n = w.boot();
   const ws = await n.start();
   const before = model.allPages(n.notes.treeOf(ws)).length;

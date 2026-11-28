@@ -5,12 +5,13 @@ import ExpoModulesCore
 public class MenusModule: Module, MenusNative {
   private let lifetime = ModuleLifetime()
   private static weak var openMenu: NSMenu?
+  static var isMenuOpen: Bool { openMenu != nil }
 
   static func setMenuState(_ state: MenuStateUpdate) {
     let shortcutWasGlobal = MenuState.current.littleArdiaShortcutFromAnyApp
     MenuState.current = MenuState(state)
     MainMenu.refresh()
-    MouseShortcuts.shared.update(MenuState.current.mouseShortcuts)
+    MouseShortcuts.shared.update(MenuState.current.mouseShortcuts, sidebarSpaceNavigation: MenuState.current.sidebarMouseNavigation)
     if MenuState.current.littleArdiaShortcutFromAnyApp != shortcutWasGlobal { LittleArdiaHotKey.shared.shortcutsChanged() }
   }
 

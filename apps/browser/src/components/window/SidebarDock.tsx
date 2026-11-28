@@ -390,7 +390,7 @@ function SidebarDock({
               )}
             </Animated.View>
           )}
-          <View style={[{ flex: 1, paddingTop: controlsRow }, peeking ? { borderRadius: peekAt.radius, overflow: "hidden" } : null]}>{sidebar}</View>
+          <View testID="ardia.sidebar" style={[{ flex: 1, paddingTop: controlsRow }, peeking ? { borderRadius: peekAt.radius, overflow: "hidden" } : null]}>{sidebar}</View>
           {strip.current && peeking ? <PeekEdge side={edgeSide} bleed={bleed} right={right} radius={peekAt.radius} shown={panelOn} /> : null}
           <ResizeHandle windowId={windowId} />
         </Animated.View>

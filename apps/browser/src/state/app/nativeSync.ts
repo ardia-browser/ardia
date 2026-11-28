@@ -1,5 +1,5 @@
 import { lastTabClosesWindow, onWindowRequest } from "../../platform/tabs";
-import { noteMouseShortcutRun } from "../telemetry/mouseShortcutCounts";
+import { noteMouseShortcutRun, noteSidebarMouseNavigation } from "../telemetry/mouseShortcutCounts";
 import { menuSyncTotals } from "./menuSyncTotals";
 import { nativeConsent } from "../telemetry/nativeConsent";
 import { onDownload } from "../../platform/downloads";
@@ -68,6 +68,7 @@ export function startNativeSync() {
   cancelAbandonedFocusMoves();
   onCommand((e) => {
     if (e.mouseButton) noteMouseShortcutRun(e.mouseButton, nativeConsent(e));
+    if (e.sidebarMouseButton) noteSidebarMouseNavigation(e.sidebarMouseButton, nativeConsent(e));
     const user = { consent: nativeConsent(e) };
     settlingCommandFocus(e, (event) => runCommand(event, { user }));
   });

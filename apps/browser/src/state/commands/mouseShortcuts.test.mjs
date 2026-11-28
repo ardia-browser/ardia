@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, test } from "node:test";
 const { formatShortcut, parseShortcut, resolveShortcuts } = await import("./shortcuts.ts");
 const { useBrowser } = await import("../browser/store.ts");
 const { menuState } = await import("./menuState.ts");
+const { runCommand } = await import("./commands.ts");
 const { setMouseShortcut, setShortcutOverride } = await import("../settings/actions.ts");
+const { DEFAULT_SETTINGS } = await import("../settings/settings.ts");
 const { settingsSnapshot } = await import("../telemetry/settingsSnapshot.ts");
-const { noteMouseShortcutRun, takeMouseShortcutCounts } = await import("../telemetry/mouseShortcutCounts.ts");
+const { noteMouseShortcutRun, noteSidebarMouseNavigation, takeMouseShortcutCounts } = await import("../telemetry/mouseShortcutCounts.ts");
 await import("../../test-native/index.ts");
 const client = await import("../telemetry/client.ts");
 after(() => client.setSharing(false, "settings"));
@@ -83,16 +86,96 @@ test("only the first of two commands on one button reaches the native table, and
 });
 
 test("the daily snapshot counts commands with a mouse button, and the hourly count is by button only, with consent", async () => {
-  assert.equal(settingsSnapshot({ shortcuts: {}, mouseShortcuts: {} }).custom_mouse_shortcuts, "0");
-  assert.equal(settingsSnapshot({ shortcuts: {}, mouseShortcuts: { closeTab: ["mouse:middle"], goBack: ["mouse:4", "command"] } }).custom_mouse_shortcuts, "2");
+  assert.equal(settingsSnapshot({ ...DEFAULT_SETTINGS, shortcuts: {}, mouseShortcuts: {} }).custom_mouse_shortcuts, "0");
+  assert.equal(settingsSnapshot({ ...DEFAULT_SETTINGS, shortcuts: {}, mouseShortcuts: { closeTab: ["mouse:middle"], goBack: ["mouse:4", "command"] } }).custom_mouse_shortcuts, "2");
+  assert.equal(settingsSnapshot({ ...DEFAULT_SETTINGS, sidebarMouseNavigation: true }).setting_sidebarMouseNavigation, "true");
+  assert.equal(settingsSnapshot({ ...DEFAULT_SETTINGS, sidebarMouseNavigation: true }).default_sidebarMouseNavigation, "false");
   noteMouseShortcutRun("middle", null);
+  noteSidebarMouseNavigation("back", null);
   assert.equal(takeMouseShortcutCounts().mouse_shortcut_runs_middle, 0, "not counted without a consent token");
+  assert.equal(takeMouseShortcutCounts().sidebar_mouse_navigation_back, 0, "sidebar mouse navigation not counted without consent");
   await client.setSharing(true, "onboarding");
   const consent = client.consentToken();
   noteMouseShortcutRun("middle", consent);
   noteMouseShortcutRun("middle", consent);
   noteMouseShortcutRun("button5", consent);
   noteMouseShortcutRun("closeTab", consent);
-  assert.deepEqual(takeMouseShortcutCounts(), { mouse_shortcut_runs_middle: 2, mouse_shortcut_runs_button4: 0, mouse_shortcut_runs_button5: 1 });
-  assert.deepEqual(takeMouseShortcutCounts(), { mouse_shortcut_runs_middle: 0, mouse_shortcut_runs_button4: 0, mouse_shortcut_runs_button5: 0 });
+  noteSidebarMouseNavigation("back", consent);
+  noteSidebarMouseNavigation("forward", consent);
+  noteSidebarMouseNavigation("forward", consent);
+  noteSidebarMouseNavigation("middle", consent);
+  assert.deepEqual(takeMouseShortcutCounts(), {
+    mouse_shortcut_runs_middle: 2,
+    mouse_shortcut_runs_button4: 0,
+    mouse_shortcut_runs_button5: 1,
+    sidebar_mouse_navigation_back: 1,
+    sidebar_mouse_navigation_forward: 2,
+  });
+  assert.deepEqual(takeMouseShortcutCounts(), {
+    mouse_shortcut_runs_middle: 0,
+    mouse_shortcut_runs_button4: 0,
+    mouse_shortcut_runs_button5: 0,
+    sidebar_mouse_navigation_back: 0,
+    sidebar_mouse_navigation_forward: 0,
+  });
+});
+
+test("sidebarMouseNavigation defaults off and propagates into menuState when toggled", () => {
+  S().hydrate({});
+  S().createWindow({ url: "https://a.com/" });
+  assert.equal(DEFAULT_SETTINGS.sidebarMouseNavigation, false);
+  assert.equal(menuState(S()).sidebarMouseNavigation, false);
+  S().updateSettings({ sidebarMouseNavigation: true });
+  assert.equal(menuState(S()).sidebarMouseNavigation, true);
+  S().updateSettings({ sidebarMouseNavigation: false });
+  assert.equal(menuState(S()).sidebarMouseNavigation, false);
+});
+
+test("nextProfile and previousProfile wrap around across spaces, respect single-profile and private windows, and target the event window rather than focus", async () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  S().hydrate({});
+  const firstWindow = S().createWindow({ url: "https://a.com/" });
+  assert.equal(S().profileOrder.length, 1);
+  runCommand({ command: "nextProfile", arg: null, windowId: firstWindow });
+  await flush();
+  assert.equal(S().windows[firstWindow].profileId, S().profileOrder[0]);
+
+  const work = S().createProfile({ name: "Work" });
+  const personal = S().createProfile({ name: "Personal" });
+  const secondWindow = S().createWindow({ url: "https://b.com/" });
+  assert.equal(S().ui.focusOrder[0], secondWindow);
+
+  const order = S().profileOrder;
+  assert.equal(order.length, 3);
+  assert.equal(S().windows[firstWindow].profileId, order[0]);
+  assert.equal(S().windows[secondWindow].profileId, order[0]);
+
+  runCommand({ command: "previousProfile", arg: null, windowId: firstWindow });
+  await flush();
+  assert.equal(S().windows[firstWindow].profileId, personal, "previousProfile wraps from first space to last space on the targeted unfocused window");
+  assert.equal(S().windows[secondWindow].profileId, order[0], "focused window stays unchanged when event targets another window");
+
+  runCommand({ command: "nextProfile", arg: null, windowId: firstWindow });
+  await flush();
+  assert.equal(S().windows[firstWindow].profileId, order[0], "nextProfile wraps from last space back to first space");
+
+  runCommand({ command: "nextProfile", arg: null, windowId: firstWindow });
+  await flush();
+  assert.equal(S().windows[firstWindow].profileId, work);
+
+  const priv = S().createWindow({ kind: "private", url: "https://private.example/" });
+  const privProfile = S().windows[priv].profileId;
+  runCommand({ command: "nextProfile", arg: null, windowId: priv });
+  await flush();
+  assert.equal(S().windows[priv].profileId, privProfile);
+});
+
+test("sidebar container marker and native MouseShortcuts hit-test stay aligned", () => {
+  const dock = readFileSync(new URL("../../components/window/SidebarDock.tsx", import.meta.url), "utf8");
+  const swift = readFileSync(new URL("../../../../../packages/shell/ios/MouseShortcuts.swift", import.meta.url), "utf8");
+  assert.match(dock, /testID="ardia\.sidebar"/);
+  assert.match(swift, /static let sidebarIdentifier = "ardia\.sidebar"/);
+  assert.match(swift, /OutsidePressArea \|\| view is NSText \|\| view is NSTextField/);
+  assert.match(swift, /NSApp\.modalWindow == nil, window\.attachedSheet == nil, !MenusModule\.isMenuOpen/);
+  assert.match(swift, /heldButtons\.insert\(button\)/);
 });

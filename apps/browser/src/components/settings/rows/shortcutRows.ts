@@ -1,5 +1,6 @@
 import { type SettingSection } from "./types";
 import type { SettingsPane } from "../../../state/settings/settingsWindows";
+import { PLATFORM_FEATURES } from "../../../lib/platformFeatures";
 import { keyText } from "../../../state/commands/keyText";
 import { splitViewAvailable } from "../../../state/splits/splits";
 
@@ -50,6 +51,13 @@ export const shortcutRows = {
           explained: true,
           description: "Opens the tab in a group with the current tab.",
           keywords: ["option shift click", "split"],
+        },
+        sidebarMouseNavigation: {
+          title: "Side mouse buttons switch profiles over the sidebar",
+          explained: true,
+          description: "Use mouse Back and Forward buttons to switch profiles when hovering over the sidebar, while keeping normal page navigation elsewhere.",
+          keywords: ["mouse", "side button", "mouse 4", "mouse 5", "back", "forward", "space", "spaces", "switch profiles", "zen", "arc", "context-aware"],
+          shown: () => PLATFORM_FEATURES.mouseShortcuts,
         },
       },
     },

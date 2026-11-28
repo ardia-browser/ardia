@@ -111,6 +111,12 @@ public class PluginsModule: Module, PluginsNative {
 
     Self.callFunction
 
+    Self.noticeFunction
+
+    Self.noticeReserveFunction
+
+    Self.noticeReleaseFunction
+
     Self.linkProgramsFunction
 
     Self.takeAfterUpdateQuitStopsFunction

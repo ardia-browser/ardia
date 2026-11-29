@@ -7,7 +7,7 @@ import { tabEngine } from "../engines/engines";
 import { holderOf } from "../pins/pinShare";
 import { consentToken } from "../telemetry/client";
 import type { ConsentToken } from "../telemetry/choice";
-import { noteHoverWakePutBack, noteHoverWokenTabOpened, noteTabWokenOnHover } from "../telemetry/tabSleepCounts";
+import { noteHoverWakePutBack, noteHoverWokenTabOpened, noteHoverWokenTabSleptAgain, noteTabWokenOnHover } from "../telemetry/tabSleepCounts";
 import { heldByCli } from "./cliHolds";
 import { inUse } from "./loadedTabBudget";
 import { hasPage, restoredLazily, wokenPage } from "./pageSession";
@@ -122,11 +122,15 @@ export function noteHoverWakesShown(shown: ReadonlySet<string>, now = Date.now()
   for (const id of [...woken.keys()]) if (shown.has(id)) noteHoverWakeOpened(id, now);
 }
 
-function watchOpens() {
+function watchWokenTabs() {
   if (watching) return;
   watching = true;
   useBrowser.subscribeTo(["windows", "splits", "peeks", "tabs"], (s) => {
     if (woken.size) noteHoverWakesShown(shownTabIds(s));
+  });
+  useLifecycle.subscribe((l, prev) => {
+    if (!woken.size || l.discarded === prev.discarded) return;
+    for (const [id, wake] of [...woken]) if (l.discarded[id] && !prev.discarded[id] && forgetWake(id, wake)) noteHoverWokenTabSleptAgain(wake.consent);
   });
 }
 
@@ -142,7 +146,7 @@ export async function wakeOnHover(id: string, consent: ConsentToken | null, now 
   if (!kind) return null;
   const wake: Wake = { at: now, consent, kind, inFlight: true };
   woken.set(id, wake);
-  watchOpens();
+  watchWokenTabs();
   if (kind === "discarded") {
     const woke = await Promise.resolve(webviews.get(id)?.wakeIfSleeping?.()).catch(() => false);
     wake.inFlight = false;

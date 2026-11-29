@@ -5,7 +5,10 @@ globalThis.__DEV__ = false;
 
 const { useBrowser } = await import("../browser/store.ts");
 const { webviews } = await import("../../platform/webviews.ts");
-const { useLifecycle, noteSleptByHand, forgetSleptByHand } = await import("./sleepingTabs.ts");
+const { useLifecycle, isSleeping, noteSleptByHand, forgetSleptByHand } = await import("./sleepingTabs.ts");
+const { noteDiscarded, noteReady } = await import("./tabLifecycle.ts");
+const { sleepTabsOverBudget } = await import("./loadedTabBudget.ts");
+const { RECENTLY_SEEN_MS } = await import("./sleepPolicy.ts");
 const { setConsentPeriod, consentToken } = await import("../telemetry/consentPeriod.ts");
 const { takeTabSleepCounts } = await import("../telemetry/tabSleepCounts.ts");
 const { HOVER_WAKE_KEPT_MS, HOVER_WAKE_MS, HOVER_WAKE_OPENED_WITHIN_MS, armHoverWake, cancelHoverWake, forgetHoverWakes, hoverWakeOf, noteHoverWakeOpened, putBackHoverWake, wakeOnHover } = await import("./hoverWake.ts");
@@ -282,3 +285,38 @@ test("a second hover while the first wake is still on its way keeps the first wa
   assert.equal(takeTabSleepCounts().tabs_woken_on_hover, 1);
   webviews.clear();
 });
+
+const sleepsAgain = {
+  "Chromium's Memory Saver": async (id) => noteDiscarded(id, "proactive"),
+  "the loaded-tab budget": async (id) => assert.deepEqual(await sleepTabsOverBudget({ tabs: 0, hiddenMs: 0 }, Date.now() + 2 * RECENTLY_SEEN_MS), [id]),
+};
+
+for (const [by, sleepAgain] of Object.entries(sleepsAgain)) {
+  test(`a hover-woken tab that ${by} puts back to sleep before its two minutes are up wakes on the next hover`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let wakes = 0;
+    const { hidden, asked } = sleepingTab(async () => (wakes++, true));
+    takeTabSleepCounts();
+    assert.equal(await wakeOnHover(hidden, consentToken()), "discarded");
+    assert.equal(await wakeOnHover(hidden, consentToken()), null, "a hover before the woken page is ready starts nothing new");
+    noteReady(hidden);
+    t.mock.timers.tick(HOVER_WAKE_KEPT_MS / 2);
+    await sleepAgain(hidden);
+    assert.equal(isSleeping(hidden), true);
+    asked.length = 0;
+    assert.equal(await wakeOnHover(hidden, consentToken()), "discarded", "the next hover wakes it again");
+    assert.equal(wakes, 2);
+    noteReady(hidden);
+    t.mock.timers.tick(HOVER_WAKE_KEPT_MS - 1);
+    await settle();
+    assert.deepEqual(asked, [], "nothing is put back before the new wake's own two minutes");
+    t.mock.timers.tick(1);
+    await settle();
+    assert.deepEqual(asked, [0], "the new wake is put back two minutes after its own hover");
+    const counts = takeTabSleepCounts();
+    assert.equal(counts.tabs_woken_on_hover, 2);
+    assert.equal(counts.hover_woken_tabs_slept_again, 1);
+    assert.equal(counts.hover_wakes_put_back, 1);
+    webviews.clear();
+  });
+}

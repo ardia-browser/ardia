@@ -397,7 +397,7 @@ void SetWindowButtonsHidden(NSWindow *window, BOOL hidden) {
   if (!window) return;
   objc_setAssociatedObject(window, kButtonsHiddenKey, hidden ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   if (window.styleMask & NSWindowStyleMaskFullScreen) {
-    if (hidden) for (NSButton *button in TrafficLightButtons(window)) button.hidden = YES;
+    for (NSButton *button in TrafficLightButtons(window)) button.hidden = hidden;
     return;
   }
   TuckTrafficLightsOutsideWindow(window);

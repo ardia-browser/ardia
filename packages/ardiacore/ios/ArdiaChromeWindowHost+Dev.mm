@@ -529,7 +529,9 @@ NSDictionary<NSString *, DevHandler> *DevHandlers() {
       id r = w.firstResponder;
       return [r isKindOfClass:NSView.class] ? Describe(r) : NSStringFromClass([r class]);
     },
-    @"lights" : ^NSString *(NSWindow *w, NSString *) {
+    @"lights" : ^NSString *(NSWindow *w, NSString *argument) {
+      NSArray<NSButton *> *buttons = TrafficLightButtons(w);
+      if ([argument isEqualToString:@"visibility"]) return JSONText([buttons valueForKey:@"hidden"], @"[]");
       NSButton *close = [w standardWindowButton:NSWindowCloseButton];
       if (!close) return (NSString *)nil;
       NSRect r = [close convertRect:close.bounds toView:nil];

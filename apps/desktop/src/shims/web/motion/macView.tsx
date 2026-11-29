@@ -1,8 +1,9 @@
-import { forwardRef, useEffect, useLayoutEffect, useRef, type ComponentType, type ForwardedRef, type ReactNode } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ForwardedRef, type ReactNode } from "react";
 import { Animated as WebAnimated, Pressable as WebPressable, StyleSheet, View as WebView } from "react-native-web";
 import "./sidebarEdge";
 import { borderBoxClip } from "./borderClip";
 import { watchLayout } from "../mountLayout";
+import { hoverEntry } from "./hoverEntry";
 import { macEvent, trackHover, type MouseHandler } from "./hover";
 
 export type { MacMouseEvent } from "./hover";
@@ -37,8 +38,11 @@ function assign<T>(ref: ForwardedRef<T>, value: T | null) {
 
 const GEOMETRIC = new Set(["none", "box-none"]);
 
+type HoverEvent = { nativeEvent: MouseEvent; target: EventTarget };
+
 function useMacBehaviour(props: MacProps) {
   const node = useRef<HTMLElement | null>(null);
+  const [hover] = useState(hoverEntry);
   const latest = useRef(props);
   latest.current = props;
   const geometric = GEOMETRIC.has(props.pointerEvents ?? "") && !!(props.onMouseEnter || props.onMouseLeave);
@@ -68,11 +72,19 @@ function useMacBehaviour(props: MacProps) {
     return trackHover({ node: () => node.current, enter: () => latest.current.onMouseEnter, leave: () => latest.current.onMouseLeave, inside: false });
   }, [geometric]);
 
+  if (!props.onMouseEnter) hover.left();
+  const enter = (e: HoverEvent) => {
+    if (node.current) latest.current.onMouseEnter?.(macEvent(node.current, e.nativeEvent));
+  };
   const domHover = geometric
     ? {}
     : {
-        onMouseEnter: props.onMouseEnter && ((e: { nativeEvent: MouseEvent }) => node.current && latest.current.onMouseEnter?.(macEvent(node.current, e.nativeEvent))),
-        onMouseLeave: props.onMouseLeave && ((e: { nativeEvent: MouseEvent }) => node.current && latest.current.onMouseLeave?.(macEvent(node.current, e.nativeEvent))),
+        onMouseEnter: props.onMouseEnter && ((e: HoverEvent) => hover.enters(e.nativeEvent) && enter(e)),
+        onMouseOver: props.onMouseEnter && ((e: HoverEvent) => hover.entersByOver(e, node.current) && enter(e)),
+        onMouseLeave: (props.onMouseEnter || props.onMouseLeave) && ((e: HoverEvent) => {
+          hover.left();
+          if (node.current) latest.current.onMouseLeave?.(macEvent(node.current, e.nativeEvent));
+        }),
       };
   return { node, domHover };
 }

@@ -23,8 +23,6 @@ import { heldBySwap, watchFirstPaint } from "../../state/engines/engineSwap";
 import { useRetiringEngine } from "../../state/engines/hooks";
 import { noteProtectedVideoRefusal } from "../../state/telemetry/protectedVideoCounts";
 import { consentToken } from "../../state/telemetry/client";
-import { PLATFORM_IDS } from "../../lib/platformTerms";
-import { recoverTerminatedRenderer } from "../../state/tabs/rendererRecovery";
 import { webviewRef, webviews } from "../../state/tabs/webviewHandles";
 import { noteIssued, takeStartedNavigation } from "../../state/tabs/earlyNavigate";
 import { currentEngineProfile, currentTab, isTabSilenced } from "../../state/browser/current";
@@ -42,7 +40,7 @@ import { fieldProviderHint, fieldProviderOpened, verificationCodeFound, type Fie
 import { verificationCodeDocument, verificationCodeTabGone } from "../../state/site/verificationCodes";
 import { hoverStatus } from "../../state/tabs/hoverStatus";
 import { endPageDocument, forgetPageDocument, notePageDocument } from "../../state/plugins/pageBarDocuments";
-import { arrivedOnFirstPage, leftPage, pageAskedToClose, pageEnded } from "../../state/tabs/pageEvents";
+import { arrivedOnFirstPage, leftPage, pageAskedToClose, pageEnded, rendererGone } from "../../state/tabs/pageEvents";
 import { copyLinkToSelection, searchSelection, setPageSelection } from "../../state/site/selection";
 import { shareFromPage } from "../../state/site/share";
 import { navigateFromPage } from "../../state/tabs/pageCommands";
@@ -57,8 +55,7 @@ import { adoptOf, loadedPage, navigationOf } from "../../state/tabs/pageSession"
 import { noteCommit } from "../../state/automation/automationEvents";
 import { notePluginStateCommit } from "../../state/plugins/stateCommits";
 import { forgetUnreadIfGone, noteAppBadge, noteUnreadFavicon, noteUnreadLoading, noteUnreadPageEnded } from "../../state/tabs/unread";
-import { trackPageProcessGone } from "../../state/telemetry/diagnostics";
-import { defaultTarget, languageName, releaseTranslation, revertPage, translateCrashContext, translatePage, translation, useTranslatePageMenu } from "../../state/site/translate";
+import { defaultTarget, languageName, releaseTranslation, revertPage, translatePage, translation, useTranslatePageMenu } from "../../state/site/translate";
 import { translatePageMenuItems } from "../../state/site/translateMenu";
 import { notePagePress, notePagePressRefused } from "../../state/telemetry/tabPresses";
 import { noteWebKitFocusRestore } from "../../state/telemetry/pageFocusReturns";
@@ -322,17 +319,8 @@ function EngineWebView({ tabId, visible, selected = true, warm, peekOf, engine, 
         patchPage(tabId, status ? { status: hoverStatus(status), statusAtTop } : { status });
       }}
       onCrashed={(crashed) => {
-        if (crashed) endPageDocument(tabId, documentReporter);
-        if (!isQuitting()) {
-          pageEnded(tabId);
-          patchPage(tabId, { crashed, unresponsive: false, fullscreen: false, status: "" });
-          trackPageProcessGone(crashed, visible, translateCrashContext(tabId));
-          releaseTranslation(tabId);
-          if (PLATFORM_IDS.otel === "darwin" && engine === "chromium" && visible && !retired && !handedToTab() && !arriving && /^https?:\/\//i.test(tab()?.url ?? "")) {
-            lastRendererRecovery.current = recoverTerminatedRenderer(crashed, webviews.get(tabId), lastRendererRecovery.current, Date.now());
-          }
-        }
-        noteUnreadPageEnded(tabId);
+        lastRendererRecovery.current = rendererGone(tabId, crashed, documentReporter, visible,
+          engine === "chromium" && visible && !retired && !arriving && !handedToTab(), lastRendererRecovery.current);
       }}
       onUnresponsive={() => {
         noteRendererUnresponsive(tabId);

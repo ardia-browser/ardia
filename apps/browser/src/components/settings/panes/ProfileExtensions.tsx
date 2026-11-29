@@ -59,6 +59,13 @@ async function openMoreMenu(profile: string) {
   else if (choice === "unpacked") void loadUnpacked(SETTINGS_WINDOW_ID, profile).then((chosen) => chosen && showInstall());
 }
 
+function ExtensionRunControl({ ext, profile }: { ext: InstalledExtension; profile: string }) {
+  if (ext.state === "TERMINATED") {
+    return <Button title="Reload" disabled={!ext.mayModify || ext.blockedByPolicy} onPress={() => void reload(profile, ext.id)} />;
+  }
+  return <Toggle value={ext.enabled} onChange={(on) => void setEnabled(profile, ext.id, on)} />;
+}
+
 export function ExtensionsSection({ profileId }: { profileId: string }) {
   const profile = currentEngineProfile(profileId);
   const list = useExtensionList(profile);
@@ -82,10 +89,10 @@ export function ExtensionsSection({ profileId }: { profileId: string }) {
                 <Text tone="textTertiary">{`  ${ext.version}${ext.fromWebStore ? "" : " · Developer"}`}</Text>
               </Text>
             }
-            description={ext.errors.length && !ext.enabled ? ext.errors[0] : ext.description}
+            description={ext.state === "TERMINATED" ? "This extension stopped running." : ext.errors.length && !ext.enabled ? ext.errors[0] : ext.description}
             onPress={() => openExtensionDetails(profileId, ext.id)}
           >
-            <Toggle value={ext.enabled} onChange={(on) => void setEnabled(profile, ext.id, on)} />
+            <ExtensionRunControl ext={ext} profile={profile} />
           </Row>
         ))}
         <Row anchor="profiles.webStore">
@@ -128,7 +135,7 @@ function ExtensionDetails({ ext, profile }: { ext: InstalledExtension; profile: 
             }
             description={`Version ${ext.version}${ext.fromWebStore ? " · Chrome Web Store" : " · Unpacked"}`}
           >
-            <Toggle value={ext.enabled} onChange={(on) => void setEnabled(profile, ext.id, on)} />
+            <ExtensionRunControl ext={ext} profile={profile} />
           </Row>
         </Group>
       </Box>
@@ -175,7 +182,7 @@ function ExtensionDetails({ ext, profile }: { ext: InstalledExtension; profile: 
             <Button title="Open" onPress={() => openTab(ext.webStoreUrl!)} />
           </Row>
         ) : null}
-        {!ext.fromWebStore ? (
+        {!ext.fromWebStore && ext.state !== "TERMINATED" ? (
           <Row title="Reload" description={ext.path ?? undefined}>
             <Button title="Reload" onPress={() => void reload(profile, ext.id)} />
           </Row>

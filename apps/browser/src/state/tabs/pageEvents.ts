@@ -1,5 +1,12 @@
+import { PLATFORM_IDS } from "../../lib/platformTerms";
+import { endPageDocument } from "../plugins/pageBarDocuments";
+import { releaseTranslation, translateCrashContext } from "../site/translate";
+import { trackPageProcessGone } from "../telemetry/diagnostics";
+import { recoverTerminatedRenderer } from "./rendererRecovery";
+import { noteUnreadPageEnded } from "./unread";
+import { webviews } from "./webviewHandles";
 import { hostOf } from "@ardia/core";
-import type { PageEngine } from "../../platform/tabs";
+import type { CrashInfo, PageEngine } from "../../platform/tabs";
 import { dismissPermissions } from "../site/permissions";
 import { answerExternalApp } from "../site/prompts";
 import { setPageSelection } from "../site/selection";
@@ -55,4 +62,20 @@ export function pageEnded(tabId: string) {
 
 export function pageAskedToClose(tabId: string) {
   if (!isQuitting() && !closedByUnload(tabId)) closeTabNow(tabId);
+}
+
+export function rendererGone(tabId: string, crash: CrashInfo, reporter: object, visible: boolean, canRecover: boolean, lastAttempt: number | null) {
+  if (crash) endPageDocument(tabId, reporter);
+  if (!isQuitting()) {
+    pageEnded(tabId);
+    patchPage(tabId, { crashed: crash, unresponsive: false, fullscreen: false, status: "" });
+    trackPageProcessGone(crash, visible, translateCrashContext(tabId));
+    releaseTranslation(tabId);
+    const tab = useBrowser.getState().tabs[tabId];
+    if (crash && canRecover && PLATFORM_IDS.otel === "darwin" && /^https?:\/\//i.test(tab?.url ?? "")) {
+      lastAttempt = recoverTerminatedRenderer(crash, webviews.get(tabId), lastAttempt, Date.now());
+    }
+  }
+  noteUnreadPageEnded(tabId);
+  return lastAttempt;
 }

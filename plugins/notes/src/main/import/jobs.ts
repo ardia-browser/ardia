@@ -1,6 +1,6 @@
 import { fromBase64, randomHex } from "../../shared/bytes";
 import { importSource, type ImportJob, type ImportPick, type ImportSourceId } from "../../shared/importSources";
-import { allPages, archivePage, getPage } from "../../shared/model";
+import { allPages, getPage, pagesOf } from "../../shared/model";
 import { ardiaFileStore, type FilesApi, type FoldersApi, type FileStore } from "../files";
 import { IMPORT_LIMITS, ImportCancelled, ImportError } from "./limits";
 import { LayeredVfs, singleVfs, storeAccess, storeVfs, type Spool, type VFile, type Vfs } from "./vfs";
@@ -14,6 +14,7 @@ import { appleNotesPlan, type AppleNotesApi } from "./sources/appleNotesApp";
 import { importNotionRecords, notionRecordId, readRecordsJson, type RecordsReader } from "./sources/notionRecords";
 import type { NotionRecords } from "../../shared/notionRecords";
 import { readImports, recordImport } from "./write";
+import { trashByImport } from "./review";
 
 export type PickedFile = { id: string; name: string; size: number };
 
@@ -284,7 +285,10 @@ export class Imports {
     try {
       const sink = await this.deps.target(record.workspace);
       const made = this.interruptedRoots(sink.tree, record);
-      for (const root of made) archivePage(sink.tree, root, sink.by, now);
+      for (const root of made) {
+        const entry = pagesOf(sink.tree).get(root);
+        if (entry) trashByImport(sink.tree, entry, sink.by, now);
+      }
       if (made.length) {
         await sink.flush();
         job.root = made[0];
@@ -650,7 +654,10 @@ export class Imports {
       const target = sink as Sink | null;
       if (made.length && target && !running.quit) {
         try {
-          for (const id of made) archivePage(target.tree, id, target.by, this.deps.now());
+          for (const id of made) {
+            const entry = pagesOf(target.tree).get(id);
+            if (entry) trashByImport(target.tree, entry, target.by, this.deps.now());
+          }
           await target.flush();
         } catch {
           keepRecovery = true;

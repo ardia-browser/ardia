@@ -4,7 +4,7 @@ import { blocksOf, childrenOf, createPage, newId, orderBetween } from "../../sha
 import { IMPORT_LIMITS, ImportCancelled } from "./limits";
 import { exportPageId, notionPageFamilies, pickPageId } from "./notionIds";
 import { bodyPrint, EMPTY_BODY, printOf, writeFirstBody } from "./rebase";
-import { makesCycle, Reimport, valuePrint, type Incoming } from "./review";
+import { makesCycle, Reimport, trashByImport, untrashIfImportTrashed, valuePrint, type Incoming } from "./review";
 import { compatibleTypes } from "./mergeDatabase";
 import { safeUrl, textOf, type Block, type Column, type ImportNode, type Inline, type Marks } from "./ir";
 
@@ -501,7 +501,13 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
   }
   const rootDoc = rootExists && sink.doc ? await sink.doc(rootId) : sink.newDoc(rootId);
   const existed = new Set<string>();
-  if (syncing) for (const n of nodes) if (live(ids.get(n.key)!)) existed.add(ids.get(n.key)!);
+  if (syncing)
+    for (const n of nodes) {
+      const entry = live(ids.get(n.key)!);
+      if (!entry) continue;
+      existed.add(ids.get(n.key)!);
+      untrashIfImportTrashed(sink.tree, entry);
+    }
   const lastOrder = new Map<string, string | null>();
   const orderAfter = (parent: string) => {
     if (!lastOrder.has(parent)) lastOrder.set(parent, syncing ? (childrenOf(sink.tree, parent).at(-1)?.order ?? null) : null);
@@ -599,7 +605,7 @@ export async function writePlan(plan: Plan, sink: Sink, root: { title: string; i
       }
     });
     body.write(doc);
-    if (!partial) review.applied(entry, incoming);
+    if (!partial || review.isNew(id)) review.applied(entry, incoming);
   };
   for (const [index, { n }] of ordered.entries()) {
     if (cancelled() || !sink.alive()) throw new ImportCancelled();
@@ -797,11 +803,7 @@ export function undoImport(tree: Y.Doc, id: string, by: string, now = Date.now()
   tree.transact(() => {
     for (const root of record.roots) {
       const entry = pages.get(root);
-      if (!entry || entry.get("deleted") === true || Number(entry.get("archivedAt") ?? 0) > 0) continue;
-      entry.set("archivedAt", now);
-      entry.set("updatedAt", now);
-      entry.set("updatedBy", by);
-      archived.push(root);
+      if (entry && trashByImport(tree, entry, by, now)) archived.push(root);
     }
     importsOf(tree).delete(id);
   });

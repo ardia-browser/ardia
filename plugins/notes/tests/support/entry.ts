@@ -47,3 +47,4 @@ export { attachmentsOfDoc } from "../../src/main/pageShare";
 export { fillSeparatedPage, takeExtraCopies, removesTopGroup } from "../../src/main/import/rebase";
 export { fileObjectUrl, inertType } from "../../src/page/client/fileBlob";
 export { listReview, resolveReview } from "../../src/shared/importReview";
+export { trashByImport } from "../../src/main/import/review";

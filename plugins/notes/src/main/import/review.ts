@@ -30,6 +30,29 @@ const write = (entry: Y.Map<unknown>, key: string, value: string) => {
   if (map.get(key) !== value) map.set(key, value);
 };
 
+const TRASHED_BY_IMPORT = "trashed";
+
+export function trashByImport(tree: Y.Doc, entry: Y.Map<unknown>, by: string, now: number): boolean {
+  if (entry.get("deleted") === true || Number(entry.get("archivedAt") ?? 0) > 0) return false;
+  tree.transact(() => {
+    entry.set("archivedAt", now);
+    entry.set("updatedAt", now);
+    entry.set("updatedBy", by);
+    write(entry, TRASHED_BY_IMPORT, String(now));
+  });
+  return true;
+}
+
+export function untrashIfImportTrashed(tree: Y.Doc, entry: Y.Map<unknown>): boolean {
+  const at = Number(entry.get("archivedAt") ?? 0);
+  if (!(at > 0) || entry.get("deleted") === true || read(entry, TRASHED_BY_IMPORT) !== String(at)) return false;
+  tree.transact(() => {
+    entry.set("archivedAt", 0);
+    importedOf(entry, false)?.delete(TRASHED_BY_IMPORT);
+  });
+  return true;
+}
+
 export const valuePrint = (value: unknown) => printOf(stableJson(value ?? null));
 
 type Prints = Record<string, string>;

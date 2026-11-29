@@ -40,7 +40,7 @@ import { Sha256 } from "../../sha256";
 import { READ_AHEAD_COUNT, ReadAhead } from "../readAhead";
 import { isNotionUuid, knownPageIds, notionPageFamilies, pickPageId, recordsOnlyFamily } from "../notionIds";
 import { bodyPrint, EMPTY_BODY, writeFirstBody } from "../rebase";
-import { makesCycle, Reimport, type Incoming } from "../review";
+import { makesCycle, Reimport, untrashIfImportTrashed, type Incoming } from "../review";
 import { mapColumns, mergeDatabase } from "../mergeDatabase";
 
 type Rec = Record<string, any>;
@@ -1545,6 +1545,7 @@ export class NotionRecordsImport {
               for (const [k, v] of Object.entries(dbProps)) if (map.get(k) !== v) map.set(k, v);
             }
             existed.add(n.id);
+            untrashIfImportTrashed(tree, old);
           } else {
             const entry = new Y.Map<unknown>();
             for (const [k, v] of Object.entries(fields)) entry.set(k, v);
@@ -1709,7 +1710,7 @@ export class NotionRecordsImport {
       if (fragment.length) doc.transact(() => fragment.delete(0, fragment.length));
       if (blocks.length) writeFirstBody(doc, body, (target) => target.insert(0, [buildGroup(blocks)]), this.sink.by);
     }
-    if (!partial) this.review.applied(entry, incoming);
+    if (!partial || born) this.review.applied(entry, incoming);
   }
 
   private provablyGone(candidates: string[], nodes: Node[]): string[] {

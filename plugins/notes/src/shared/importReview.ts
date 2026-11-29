@@ -87,6 +87,13 @@ function setProps(entry: Y.Map<unknown>, values: Record<string, unknown>) {
   }
 }
 
+function keepBefore(host: ResolveHost, entry: Y.Map<unknown>, page: string, doc: Y.Doc): string {
+  const { tree } = host;
+  const keep = copyEntry(tree, entry, { title: `${String(entry.get("title") ?? "")} (before Notion's version)`, archivedAt: host.now, updatedAt: host.now, updatedBy: host.by, order: orderAfter(tree, String(entry.get("parent") ?? ""), page) });
+  Y.applyUpdate(host.newDoc(keep), Y.encodeStateAsUpdate(doc));
+  return keep;
+}
+
 export function makesCycle(tree: Y.Doc, page: string, parent: unknown): boolean {
   if (typeof parent !== "string" || !parent) return false;
   const pages = pagesOf(tree);
@@ -163,6 +170,11 @@ export async function resolveReview(host: ResolveHost, id: string, choice: Revie
       return col;
     };
     if (!current()) return null;
+    if (choice === "notion") {
+      await host.keepVersion?.(page, doc);
+      if (!current()) return null;
+      keepBefore(host, entry, page, doc);
+    }
     const existing = schema.get(column);
     if (choice === "notion" && item.get("patch") === true && existing instanceof Y.Map) doc.transact(() => {
       for (const [k, v] of Object.entries(config)) existing.set(k, v);
@@ -183,9 +195,8 @@ export async function resolveReview(host: ResolveHost, id: string, choice: Revie
     if (!current()) return null;
     await host.keepVersion?.(page, doc);
     if (!current()) return null;
-    let keep = "";
     tree.transact(() => {
-      keep = copyEntry(tree, entry, { title: `${String(entry.get("title") ?? "")} (before Notion's version)`, archivedAt: host.now, updatedAt: host.now, updatedBy: host.by, order: orderAfter(tree, String(entry.get("parent") ?? ""), page) });
+      keepBefore(host, entry, page, doc);
       for (const [k, v] of Object.entries(fields)) if (k !== "parent" || !makesCycle(tree, page, v)) entry.set(k, v);
       setProps(entry, props);
       entry.set("updatedAt", host.now);
@@ -193,7 +204,6 @@ export async function resolveReview(host: ResolveHost, id: string, choice: Revie
       markSeen();
       reviewOf(tree).delete(id);
     });
-    Y.applyUpdate(host.newDoc(keep), Y.encodeStateAsUpdate(doc));
     const fragment = blocksOf(doc);
     doc.transact(() => {
       if (fragment.length) fragment.delete(0, fragment.length);

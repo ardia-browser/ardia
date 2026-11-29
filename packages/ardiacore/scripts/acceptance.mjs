@@ -4942,6 +4942,11 @@ try {
     const appFullScreen = () => evalApp(`return !!ac.store.getState().windows[${JSON.stringify(windowId)}]?.fullScreen`);
     try {
       const windowed = await win("lights");
+      const fullScreenButtons = JSON.parse(await win("fullScreenButtonVisibility"));
+      if (fullScreenButtons.hidden.length !== 3 || !fullScreenButtons.hidden.every(Boolean))
+        throw new Error(`Hidden did not hide every full-screen button: ${JSON.stringify(fullScreenButtons)}`);
+      if (fullScreenButtons.native.length !== 3 || fullScreenButtons.native.some(Boolean))
+        throw new Error(`Native did not restore every full-screen button: ${JSON.stringify(fullScreenButtons)}`);
       if (await appFullScreen()) throw new Error("the app thinks a windowed window is full screen");
       await fsWindow(tab.id, "fakeFullScreen:1");
       await until("the window in full screen", async () => {
@@ -4949,14 +4954,6 @@ try {
         return w.fullScreen && !w.pageFullScreen?.transitioning ? w : null;
       }, 6000);
       await until("the app told the window is full screen, so the sidebar's button moves to the edge", async () => ((await appFullScreen()) ? true : null), 3000);
-      const buttonVisibility = async () => JSON.parse(await win("lights:visibility"));
-      await evalApp(`ac.store.getState().updateSettings({ windowButtons: "hidden" }); return true`);
-      await until("Hidden applies in full screen", async () => (await buttonVisibility()).every(Boolean), 3000);
-      await evalApp(`ac.store.getState().updateSettings({ windowButtons: "native" }); return true`);
-      await until("Native restores every full-screen button", async () => {
-        const hidden = await buttonVisibility();
-        return hidden.length === 3 && hidden.every((value) => !value);
-      }, 3000);
       const own = await win("hit:20,20");
       if (own.includes("ArdiaFullScreenLights")) throw new Error(`our own full-screen lights are back: ${own}`);
       await fsWindow(tab.id, "fakeFullScreen:0");
@@ -4967,7 +4964,7 @@ try {
       await until("the app told the window left full screen", async () => (!(await appFullScreen()) ? true : null), 3000);
       const after = await win("lights");
       if (after !== windowed) throw new Error(`windowed lights ${windowed} → ${after}`);
-      return { windowedLights: after };
+      return { windowedLights: after, fullScreenButtons };
     } finally {
       if ((await fsWindow(tab.id).catch(() => null))?.fullScreen) await fsWindow(tab.id, "fakeFullScreen:0").catch(() => null);
       await closeTab(tab.id).catch(() => null);

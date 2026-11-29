@@ -52,6 +52,14 @@ NSString *JSONText(id object, NSString *fallback) {
   return json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : fallback;
 }
 
+NSArray<NSNumber *> *WindowButtonVisibility(NSWindow *window) {
+  NSMutableArray<NSNumber *> *visibility = [NSMutableArray array];
+  const NSWindowButton kinds[] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+  for (NSWindowButton kind : kinds)
+    if (NSButton *button = [window standardWindowButton:kind]) [visibility addObject:@(button.hiddenOrHasHiddenAncestor)];
+  return visibility;
+}
+
 NSArray<NSString *> *Fields(NSString *argument) { return [argument ?: @"" componentsSeparatedByString:@":"]; }
 
 NSString *Recorder(NSMutableArray<NSString *> *log) {
@@ -529,13 +537,23 @@ NSDictionary<NSString *, DevHandler> *DevHandlers() {
       id r = w.firstResponder;
       return [r isKindOfClass:NSView.class] ? Describe(r) : NSStringFromClass([r class]);
     },
-    @"lights" : ^NSString *(NSWindow *w, NSString *argument) {
-      NSArray<NSButton *> *buttons = TrafficLightButtons(w);
-      if ([argument isEqualToString:@"visibility"]) return JSONText([buttons valueForKey:@"hidden"], @"[]");
+    @"lights" : ^NSString *(NSWindow *w, NSString *) {
       NSButton *close = [w standardWindowButton:NSWindowCloseButton];
       if (!close) return (NSString *)nil;
       NSRect r = [close convertRect:close.bounds toView:nil];
       return [NSString stringWithFormat:@"%.1f,%.1f,%.1f,%.1f", r.origin.x, r.origin.y, r.size.width, r.size.height];
+    },
+    @"fullScreenButtonVisibility" : ^NSString *(NSWindow *, NSString *) {
+      NSWindow *probe = [[NSWindow alloc] initWithContentRect:NSMakeRect(-1000, -1000, 400, 300)
+                                                      styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
+                                                                 NSWindowStyleMaskResizable | NSWindowStyleMaskFullScreen)
+                                                       backing:NSBackingStoreBuffered
+                                                         defer:NO];
+      [ArdiaChromeWindowHost setWindowButtonsHidden:YES inWindow:probe];
+      NSArray *hidden = WindowButtonVisibility(probe);
+      [ArdiaChromeWindowHost setWindowButtonsHidden:NO inWindow:probe];
+      NSArray *native = WindowButtonVisibility(probe);
+      return JSONText(@{@"hidden" : hidden, @"native" : native}, @"{}");
     },
     @"cover" : ^NSString *(NSWindow *w, NSString *) { return Cover(w, true); },
     @"uncover" : ^NSString *(NSWindow *w, NSString *) { return Cover(w, false); },

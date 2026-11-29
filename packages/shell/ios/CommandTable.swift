@@ -15,6 +15,7 @@ enum CommandTable {
     case closeTab
     case closeAllTabs
     case closeDuplicateTabs
+    case sleepBackgroundTabs
     case print
     case copyUrl
     case copyUrlAsMarkdown
@@ -140,6 +141,7 @@ enum CommandTable {
     "closeTab": "Close Tab",
     "closeAllTabs": "Close All Tabs",
     "closeDuplicateTabs": "Close Duplicate Tabs",
+    "sleepBackgroundTabs": "Sleep Background Tabs",
     "print": "Print…",
     "copyUrl": "Copy URL",
     "copyUrlAsMarkdown": "Copy URL as Markdown",

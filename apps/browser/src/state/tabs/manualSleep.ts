@@ -1,11 +1,12 @@
 import { webviews } from "../../platform/webviews";
 import { useBrowser, type BrowserState } from "../browser/store";
-import { inPinnedContainer } from "../browser/model";
+import { inPinnedContainer, plural, viewTabIds } from "../browser/model";
+import { showToast } from "../app/toasts";
 import { tabEngine } from "../engines/engines";
 import { withSharedFamily } from "../pins/pinShare";
-import { noteTabsSleptFromMenu } from "../telemetry/tabSleepCounts";
+import { noteTabsSleptFromMenu, type MenuSleepSource } from "../telemetry/tabSleepCounts";
 import { keptAwakeReason, onlyAutomaticProtections, type KeptAwakeReason } from "./sleepRefusals";
-import { consentToken } from "../telemetry/client";
+import type { ConsentToken } from "../telemetry/choice";
 import { splitOf, splitTabIdsOf, withPinnedPanes } from "../splits/splits";
 import { inUse } from "./loadedTabBudget";
 import { hasLoadedPage } from "./pageSession";
@@ -67,8 +68,29 @@ export async function sleepTab(id: string, { mayWrite }: { mayWrite?: () => bool
   return outcome === "discarded" ? "asleep" : outcome;
 }
 
-export async function sleepTabsFromMenu(ids: string[], from: "tab" | "group") {
-  const consent = consentToken();
+export function sleepableBackgroundTabIds(s: BrowserState, windowId: string, exceptTabId?: string): string[] {
+  return viewTabIds(s, windowId).filter((id) => id !== exceptTabId && canSleep(s, id));
+}
+
+export async function sleepTabsFromMenu(ids: string[], from: MenuSleepSource, consent: ConsentToken | null) {
   const results = await Promise.all(ids.map((id) => sleepAsked(id)));
   noteTabsSleptFromMenu(from, results, consent);
+  return results;
+}
+
+export async function sleepBackgroundTabs(
+  windowId: string,
+  { exceptTabId, consent = null }: { exceptTabId?: string; from?: "command" | "menu"; consent?: ConsentToken | null } = {},
+) {
+  const s = useBrowser.getState();
+  const ids = sleepableBackgroundTabIds(s, windowId, exceptTabId);
+  if (!ids.length) return { slept: 0, kept: 0 };
+  const results = await sleepTabsFromMenu(ids, "background", consent);
+  const slept = results.filter((r) => r.outcome === "asleep").length;
+  const kept = results.filter((r) => r.outcome === "kept").length;
+  if (useBrowser.getState().windows[windowId]) {
+    if (slept > 0) showToast(windowId, `Slept ${plural(slept, "Tab")}`, kept > 0 ? `${kept} kept awake` : undefined, { icon: "moon.zzz" });
+    else if (kept > 0) showToast(windowId, `${plural(kept, "Tab")} stayed awake`, undefined, { icon: "moon.zzz" });
+  }
+  return { slept, kept };
 }

@@ -9,6 +9,7 @@ import { awayFromPin, selectedTabIds } from "../pins/organize";
 import { groupOf } from "../pins/tabGrouping";
 import { newGroupWithSelection, openIconPicker, startRename } from "./actions";
 import { cleanUpWithUndo, closeAllTabs, closeDuplicateTabs } from "./clearTabs";
+import { sleepBackgroundTabs } from "../tabs/manualSleep";
 import { toggleNewTabBar } from "../omnibox/newTabBar";
 import { hiddenEmptyCard, newTabOpensBar } from "../omnibox/newTabBarPolicy";
 import { movePinnedTitle, togglePinnedRows } from "./movePinned";
@@ -58,6 +59,9 @@ export function runSidebarCommand(command: BrowserCommand, arg: string | null, w
       return true;
     case "closeDuplicateTabs":
       closeDuplicateTabs(windowId, user);
+      return true;
+    case "sleepBackgroundTabs":
+      void sleepBackgroundTabs(windowId, { from: "command", consent: user?.consent });
       return true;
     case "tidyPins":
       tidy(windowId, "pins");

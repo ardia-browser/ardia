@@ -5,7 +5,7 @@ import { consentOrNow, countFor } from "./countFor";
 import type { KeptAwakeReason } from "../tabs/sleepRefusals";
 import type { MemoryPressure, SleepVeto } from "../tabs/sleepPolicy";
 
-const none = () => ({ captureIndicatorsCleared: 0, mediaCardsCleared: 0, pinnedTabsSleptByMemorySaver: 0, tabsSleptOverBudget: 0, tabsSleptOverBudgetReopened: 0, tabsOverBudgetSkippedLoading: 0, tabsOverBudgetAsksPassedOn: 0, topAppsKeptRunning: 0, pinnedClosesBackToPinnedUrl: 0, pinnedClosesKeptLastPage: 0, pinnedReopenChoicesChanged: 0, topAppWindowsClosedFromNewTab: 0, topAppsUnloadedFromMenu: 0, tabsSleptFromMenu: 0, groupsSleptFromMenu: 0, menuSleepsKeptAwake: 0, menuSleepsPastAutomatic: 0, menuSleepKeptReason: null as KeptAwakeReason | null, closesWokeSleepingTab: 0, sleepVetoes: {} as Partial<Record<SleepVeto, number>>, cliTabsHeld: 0, cliTabsHeldLive: 0, cliTabsHeldUntilDisconnect: 0, cliHoldsReleasedOnDisconnect: 0, profilesKeptForCli: 0, chromeDiscardsKeptForCli: 0, tabsSleptUnderWarning: 0, tabsSleptUnderCritical: 0, memoryWarnings: 0, memoryCriticals: 0, tabsSleptUnused: 0, pinnedTabsSleptUnused: 0, tabsSleptUnusedPastSoftKeeps: 0, tabsWokenOnHover: 0, hoverWokenTabsOpened: 0, hoverWakesPutBack: 0 });
+const none = () => ({ captureIndicatorsCleared: 0, mediaCardsCleared: 0, pinnedTabsSleptByMemorySaver: 0, tabsSleptOverBudget: 0, tabsSleptOverBudgetReopened: 0, tabsOverBudgetSkippedLoading: 0, tabsOverBudgetAsksPassedOn: 0, topAppsKeptRunning: 0, pinnedClosesBackToPinnedUrl: 0, pinnedClosesKeptLastPage: 0, pinnedReopenChoicesChanged: 0, topAppWindowsClosedFromNewTab: 0, topAppsUnloadedFromMenu: 0, tabsSleptFromMenu: 0, groupsSleptFromMenu: 0, selectionSleepsFromMenu: 0, backgroundSleepsFromMenu: 0, menuSleepsKeptAwake: 0, menuSleepsPastAutomatic: 0, menuSleepKeptReason: null as KeptAwakeReason | null, closesWokeSleepingTab: 0, sleepVetoes: {} as Partial<Record<SleepVeto, number>>, cliTabsHeld: 0, cliTabsHeldLive: 0, cliTabsHeldUntilDisconnect: 0, cliHoldsReleasedOnDisconnect: 0, profilesKeptForCli: 0, chromeDiscardsKeptForCli: 0, tabsSleptUnderWarning: 0, tabsSleptUnderCritical: 0, memoryWarnings: 0, memoryCriticals: 0, tabsSleptUnused: 0, pinnedTabsSleptUnused: 0, tabsSleptUnusedPastSoftKeeps: 0, tabsWokenOnHover: 0, hoverWokenTabsOpened: 0, hoverWakesPutBack: 0 });
 
 let pending = none();
 
@@ -156,11 +156,20 @@ export function noteTopAppUnloadedFromMenu() {
   pending.topAppsUnloadedFromMenu++;
 }
 
-export function noteTabsSleptFromMenu(from: "tab" | "group", results: { outcome: string; keptBy?: KeptAwakeReason; pastAutomatic?: boolean }[], consent?: ConsentToken | null) {
+export type MenuSleepSource = "tab" | "group" | "selection" | "background";
+
+const MENU_SLEEP_KEYS: Record<MenuSleepSource, "tabsSleptFromMenu" | "groupsSleptFromMenu" | "selectionSleepsFromMenu" | "backgroundSleepsFromMenu"> = {
+  tab: "tabsSleptFromMenu",
+  group: "groupsSleptFromMenu",
+  selection: "selectionSleepsFromMenu",
+  background: "backgroundSleepsFromMenu",
+};
+
+export function noteTabsSleptFromMenu(from: MenuSleepSource, results: { outcome: string; keptBy?: KeptAwakeReason; pastAutomatic?: boolean }[], consent?: ConsentToken | null) {
   const keptAwake = results.filter((r) => r.outcome === "kept").length;
   const pastAutomatic = results.filter((r) => r.pastAutomatic).length;
   const keptReason = [...results].reverse().find((r) => r.keptBy)?.keptBy;
-  const key = from === "tab" ? "tabsSleptFromMenu" : "groupsSleptFromMenu";
+  const key = MENU_SLEEP_KEYS[from];
   countFor(consentOrNow(consent), () => {
     pending[key]++;
     pending.menuSleepsKeptAwake += keptAwake;
@@ -184,6 +193,8 @@ export function takeTabSleepCounts() {
     top_apps_unloaded_from_menu: taken.topAppsUnloadedFromMenu,
     tabs_slept_from_menu: taken.tabsSleptFromMenu,
     groups_slept_from_menu: taken.groupsSleptFromMenu,
+    selection_sleeps_from_menu: taken.selectionSleepsFromMenu,
+    background_sleeps_from_menu: taken.backgroundSleepsFromMenu,
     menu_sleeps_kept_awake: taken.menuSleepsKeptAwake,
     menu_sleeps_past_automatic: taken.menuSleepsPastAutomatic,
     ...(taken.menuSleepKeptReason ? { menu_sleep_kept_reason: taken.menuSleepKeptReason } : {}),

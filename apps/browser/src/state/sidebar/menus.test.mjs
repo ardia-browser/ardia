@@ -13,6 +13,8 @@ const { addToTileFolder } = await import("../pins/tileFolders.ts");
 const { openTabMenu } = await import("./tabMenu.ts");
 const { openMultiMenu } = await import("./multiTabMenu.ts");
 const { openGroupMenu } = await import("./groupMenu.ts");
+const { openOverflowMenu } = await import("./menus.ts");
+const { useToasts } = await import("../app/toasts.ts");
 const { shellNativeModules } = await import("../../test-native/shell.ts");
 const { splitTabIdsOf } = await import("../splits/splits.ts");
 const { useMedia } = await import("../media/media.ts");
@@ -333,6 +335,7 @@ test("the sidebar background menu: new things, Browser Layout, then Close Duplic
     "  Minimalism Mode [rectangle.leftthird.inset.filled] ⌃⌘M",
     "  Bookmarks Bar [bookmark] ⇧⌘B",
     "---",
+    "Sleep Background Tabs [moon.zzz] (off)",
     "Close Duplicate Tabs [square.on.square] (off)",
     "Close All Tabs [xmark] ⇧⌘K",
   ]);
@@ -640,5 +643,81 @@ test("Sleep Tabs on a group asks Chrome about its hidden loaded tabs, nested gro
   for (const id of [a, b, c]) lifecycle.noteDiscarded(id);
   assert.ok(top(groupMenuItems(S(), w, inner)).includes("Sleep Tabs [moon.zzz] (off)"), "nothing left to sleep");
   for (const id of [a, b, c]) lifecycle.noteReady(id);
+  webviews.clear();
+});
+
+test("Sleep Background Tabs enables in the sidebar and overflow menus when background tabs can sleep and puts them to sleep", async () => {
+  const { w, ids } = windowWith("a", "b", "c");
+  const [a, b, c] = ids;
+  S().activate(c);
+  assert.ok(top(sidebarMenuItems(S(), w)).includes("Sleep Background Tabs [moon.zzz] (off)"));
+  const asked = sleepableViews(ids);
+  assert.ok(top(sidebarMenuItems(S(), w)).includes("Sleep Background Tabs [moon.zzz]"));
+  takeTabSleepCounts();
+  useToasts.setState({ toasts: {} });
+  await whileMenuIsUp(() => openSidebarMenu(w), () => {}, "sleepBackground");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(asked.map(([id]) => id).sort(), [a, b].sort());
+  assert.equal(takeTabSleepCounts().background_sleeps_from_menu, 1);
+  assert.equal(useToasts.getState().toasts[w]?.title, "Slept 2 Tabs");
+
+  const overflowAsked = sleepableViews(ids);
+  let shownItems = null;
+  const shell = shellNativeModules.ArdiaMenus;
+  const real = shell.showMenu;
+  shell.showMenu = (items) => {
+    shownItems = items;
+    return Promise.resolve("sleepBackground");
+  };
+  try {
+    await openOverflowMenu(w);
+  } finally {
+    shell.showMenu = real;
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+  const item = shownItems.find((it) => it.id === "sleepBackground");
+  assert.equal(item?.title, "Sleep Background Tabs");
+  assert.equal(item?.enabled, true);
+  assert.deepEqual(overflowAsked.map(([id]) => id).sort(), [a, b].sort());
+  webviews.clear();
+});
+
+test("tab context menu offers Sleep Other Tabs and excludes the clicked tab and active tab", async () => {
+  const { w, ids } = windowWith("a", "b", "c");
+  const [a, b, c] = ids;
+  S().activate(c);
+  const asked = sleepableViews(ids);
+  const activeMenu = top(tabMenuItems(S(), w, S().tabs[c]));
+  assert.ok(!activeMenu.includes("Sleep Tab [moon.zzz]"), "active tab cannot sleep itself");
+  assert.ok(activeMenu.includes("Sleep Other Tabs [moon.zzz]"), "active tab offers Sleep Other Tabs");
+  const bgMenu = top(tabMenuItems(S(), w, S().tabs[b]));
+  assert.ok(bgMenu.includes("Sleep Tab [moon.zzz]"));
+  assert.ok(bgMenu.includes("Sleep Other Tabs [moon.zzz]"));
+  takeTabSleepCounts();
+  await whileMenuIsUp(() => openTabMenu(w, S().tabs[b]), () => {}, "sleepOthers");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(asked.map(([id]) => id), [a], "b (clicked) and c (active) stay awake");
+  assert.equal(takeTabSleepCounts().background_sleeps_from_menu, 1);
+  lifecycle.noteDiscarded(a);
+  assert.ok(!top(tabMenuItems(S(), w, S().tabs[b])).includes("Sleep Other Tabs [moon.zzz]"), "no other sleepable tabs left");
+  lifecycle.noteReady(a);
+  webviews.clear();
+});
+
+test("multi-select tab menu offers Sleep N Tabs for sleepable selected tabs, sleeps them, clears selection, and records selection_sleeps_from_menu", async () => {
+  const { w, ids } = windowWith("a", "b", "c", "d");
+  const [a, b, c, d] = ids;
+  S().activate(d);
+  assert.ok(!multiTabMenuItems(S(), w, [a, b, d]).some((it) => it.id === "sleep"), "hidden when no selected tab can sleep");
+  const asked = sleepableViews([a, b, c, d]);
+  const lines = top(multiTabMenuItems(S(), w, [a, b, d]));
+  assert.ok(lines.includes("Sleep 2 Tabs [moon.zzz]"), "counts only the 2 sleepable tabs, excluding active d");
+  S().setSelection(w, [a, b, d]);
+  takeTabSleepCounts();
+  await whileMenuIsUp(() => openMultiMenu(w, [a, b, d]), () => {}, "sleep");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(asked.map(([id]) => id).sort(), [a, b].sort(), "c was not selected and d is active");
+  assert.deepEqual(S().selection[w], [], "selection clears after sleeping");
+  assert.equal(takeTabSleepCounts().selection_sleeps_from_menu, 1);
   webviews.clear();
 });

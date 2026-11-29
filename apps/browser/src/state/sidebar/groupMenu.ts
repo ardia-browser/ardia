@@ -154,7 +154,7 @@ function runGroupChoice(windowId: string, groupId: string, choice: string | Grou
   else if (choice === "copyMd") copyUrls(g.tabIds, true);
   else if (choice === "ungroup") s.ungroup(groupId);
   else if (choice === "bookmarkBar") s.moveGroupToBookmarksBar(groupId, closes);
-  else if (choice === "sleep") void sleepTabsFromMenu(groupTabIds(s.groups, groupId).filter((id) => canSleep(s, id)), "group");
+  else if (choice === "sleep") void sleepTabsFromMenu(groupTabIds(s.groups, groupId).filter((id) => canSleep(s, id)), "group", consent);
   else if (choice === "close") void closeGroup(groupId, { user: { consent } });
   else if (choice === "delete") s.deleteGroup(groupId, closes);
 }

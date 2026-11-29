@@ -1,7 +1,7 @@
 import { chooseFromMenu, type ChoiceItem } from "../app/menuChoice";
 import { moveTabsToProfile, switchToTab } from "../browser/actions";
 import { useBrowser, type BrowserState } from "../browser/store";
-import { inPinnedContainer, isIncognitoProfile, isPinnedRow, pinnedSectionTitle, pinSection, viewTabIds } from "../browser/model";
+import { inPinnedContainer, isIncognitoProfile, isPinnedRow, pinnedSectionTitle, pinSection, plural, viewTabIds } from "../browser/model";
 import { groupOf } from "../pins/tabGrouping";
 import { innermostGroupOf } from "../groups/groupNesting";
 import { withSplitRows } from "../splits/splits";
@@ -11,6 +11,7 @@ import { bookmarksShown } from "../bookmarks/visibility";
 import { bookmarkFolderItems, groupItems, hintWhen, profileItems, sections, windowItems, withAlternate, type Destination } from "./menuParts";
 import { userClose, type ByUser } from "../tabs/closeActivation";
 import { selectedTabIds } from "../pins/organize";
+import { canSleep, sleepTabsFromMenu } from "../tabs/manualSleep";
 import { consentToken } from "../telemetry/client";
 
 const store = () => useBrowser.getState();
@@ -32,6 +33,7 @@ function multiTabMenuFacts(s: BrowserState, windowId: string, ids: string[]) {
     allPinned: tabs.every((t) => t.pin),
     allTiles: tabs.every((t) => pinSection(t) === "tile"),
     incognito: tabs.some((t) => isIncognitoProfile(t.profileId)),
+    sleepable: ids.filter((id) => canSleep(s, id)),
     others: viewTabIds(s, windowId).filter((id) => !chosen.has(id) && !inPinnedContainer(s, id)),
   };
 }
@@ -71,6 +73,7 @@ export function multiTabMenuItems(s: BrowserState, windowId: string, ids: string
       { id: "newGroup", title: `New Group with ${n} Tabs`, symbol: "folder.badge.plus", enabled: !f.allTiles, ...hintWhen(!f.allTiles, "newGroupWithTabs", s) },
       moveTo,
     ],
+    f.sleepable.length > 0 ? [{ id: "sleep", title: `Sleep ${plural(f.sleepable.length, "Tab")}`, symbol: "moon.zzz" }] : [],
     [
       { id: "close", title: `Close ${n} Tabs`, symbol: "xmark" },
       { id: "closeOthers", title: "Close Other Tabs", symbol: "xmark.square", enabled: f.others.length > 0 },
@@ -107,7 +110,10 @@ export async function openMultiMenu(windowId: string, shown: string[]) {
     noteSelectionRemovedFromGroups(leaving, consent);
   } else if (choice === "copy") copyUrls(ids, false);
   else if (choice === "copyMd") copyUrls(ids, true);
-  else if (choice === "close") s.closeTabs(ids, userClose(ids, { consent }));
+  else if (choice === "sleep") {
+    const targets = ids.filter((id) => canSleep(s, id));
+    if (targets.length) void sleepTabsFromMenu(targets, "selection", consent);
+  } else if (choice === "close") s.closeTabs(ids, userClose(ids, { consent }));
   else if (choice === "closeOthers") s.closeTabs(here(f.others), userClose(here(f.others), { consent }));
   if (choice !== "copy" && choice !== "copyMd") store().setSelection(windowId, []);
 }

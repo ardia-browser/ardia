@@ -29,7 +29,7 @@ import { sendTabFromMenu, sendTabMenuItem } from "../sync/menu";
 import { pageUnread } from "../tabs/unread";
 import { closeIntent, openPages } from "../tabs/tabs";
 import { notePinnedReopenChoiceChanged, noteTopAppUnloadedFromMenu } from "../telemetry/tabSleepCounts";
-import { canSleep, sleepTabsFromMenu } from "../tabs/manualSleep";
+import { canSleep, sleepableBackgroundTabIds, sleepBackgroundTabs, sleepTabsFromMenu } from "../tabs/manualSleep";
 import { isPluginMenuChoice, pluginMenuItems, runPluginMenuChoice, type PluginMenuContext } from "../plugins/menus";
 import { urlParts } from "../../lib/urlParts";
 import { ALL_UNREAD_TITLE, canChooseSiteUnread, isUnreadSiteHidden, showUnreadCounts, toggleSiteUnread, unreadSiteTitle } from "../tabs/unreadSites";
@@ -195,9 +195,15 @@ function unloadTopApp(tabId: string, consent: ConsentToken | null) {
   s.closeTabs(ids, userClose(ids, { consent }, { keepTopApps: false }));
 }
 
-function sleepItems(s: BrowserState, tab: Tab, f: Facts): MenuItem[] {
-  if (f.housed && f.section === "tile" && s.settings.keepTopAppsRunning && openPages(s, tab.id).length > 0) return [{ id: "unloadTopApp", title: "Unload", symbol: "moon.zzz" }];
-  return canSleep(s, tab.id) ? [{ id: "sleep", title: "Sleep Tab", symbol: "moon.zzz" }] : [];
+function sleepItems(s: BrowserState, windowId: string, tab: Tab, f: Facts): MenuItem[] {
+  const self: MenuItem[] =
+    f.housed && f.section === "tile" && s.settings.keepTopAppsRunning && openPages(s, tab.id).length > 0
+      ? [{ id: "unloadTopApp", title: "Unload", symbol: "moon.zzz" }]
+      : canSleep(s, tab.id)
+        ? [{ id: "sleep", title: "Sleep Tab", symbol: "moon.zzz" }]
+        : [];
+  const others: MenuItem[] = sleepableBackgroundTabIds(s, windowId, tab.id).length > 0 ? [{ id: "sleepOthers", title: "Sleep Other Tabs", symbol: "moon.zzz" }] : [];
+  return [...self, ...others];
 }
 
 function closeItems(f: Facts): MenuItem[] {
@@ -240,7 +246,7 @@ export function tabMenuItems(s: BrowserState, windowId: string, tab: Tab, f: Fac
     quickItems(s, tab, f),
     [...pinItems(s, tab, f), moveToItem(s, windowId, tab, f), ...bookmarkItems(s, windowId, tab, f), ...sendItems(tab, f), ...calendarItems(tab)],
     pluginItems(s, windowId, tab, f),
-    [customizeItem(s, tab, f), ...sleepItems(s, tab, f)],
+    [customizeItem(s, tab, f), ...sleepItems(s, windowId, tab, f)],
     closeItems(f),
   );
 }
@@ -319,7 +325,8 @@ function runTabChoice(windowId: string, tab: Tab, f: Facts, choice: string | Des
   else if (choice === "bookmark") bookmarkTab(windowId, tab.id);
   else if (choice === "close") void closeTab(tab.id, { user: { consent } });
   else if (choice === "unloadTopApp") unloadTopApp(tab.id, consent);
-  else if (choice === "sleep") void sleepTabsFromMenu([tab.id], "tab");
+  else if (choice === "sleep") void sleepTabsFromMenu([tab.id], "tab", consent);
+  else if (choice === "sleepOthers") void sleepBackgroundTabs(windowId, { exceptTabId: tab.id, from: "menu", consent });
   else if (choice === "closeSplit" && f.split) closeSplitView(f.split.id, { consent });
   else if (choice === "closeOthers") s.closeTabs(f.others, userClose(f.others, { consent }));
   else if (choice === "closeAbove") s.closeTabs(f.above, userClose(f.above, { consent }));

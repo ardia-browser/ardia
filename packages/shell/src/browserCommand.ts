@@ -12,6 +12,7 @@ export type BrowserCommand =
   | "closeTab"
   | "closeAllTabs"
   | "closeDuplicateTabs"
+  | "sleepBackgroundTabs"
   | "print"
   | "copyUrl"
   | "copyUrlAsMarkdown"

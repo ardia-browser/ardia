@@ -112,6 +112,7 @@ export function appMenuItems(state: MenuState, shortcuts: AppMenuShortcuts = new
       cmd("closeTab"),
       cmd("closeAllTabs"),
       cmd("closeDuplicateTabs"),
+      cmd("sleepBackgroundTabs"),
       cmd("cleanUpTabs"),
       separator,
       cmd("savePage"),

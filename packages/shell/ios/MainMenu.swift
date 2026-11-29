@@ -111,6 +111,7 @@ enum MainMenu {
       cmd(.closeTab),
       cmd(.closeAllTabs),
       cmd(.closeDuplicateTabs),
+      cmd(.sleepBackgroundTabs),
       cmd(.cleanUpTabs),
       .separator(),
       cmd(.savePage),

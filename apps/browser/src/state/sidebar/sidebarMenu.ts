@@ -9,6 +9,7 @@ import { splitViewAvailable } from "../splits/splits";
 import { newGroupWithSelection } from "./actions";
 import { closeAllTabs, closeDuplicateTabs } from "./clearTabs";
 import { hasDuplicateTabs } from "../pins/duplicateTabs";
+import { sleepableBackgroundTabIds, sleepBackgroundTabs } from "../tabs/manualSleep";
 import { lastClosedEntry } from "../windows/reopenClosed";
 import { consentToken } from "../telemetry/client";
 import type { ConsentToken } from "../telemetry/choice";
@@ -96,6 +97,7 @@ export function sidebarMenuItems(s: BrowserState, windowId: string): MenuItem[] 
     ],
     [browserLayoutMenuItem(s, windowId)],
     [
+      { id: "sleepBackground", title: "Sleep Background Tabs", symbol: "moon.zzz", enabled: sleepableBackgroundTabIds(s, windowId).length > 0, ...menuShortcut("sleepBackgroundTabs", s) },
       { id: "closeDuplicates", title: "Close Duplicate Tabs", symbol: "square.on.square", enabled: hasDuplicateTabs(s, windowId), ...menuShortcut("closeDuplicateTabs", s) },
       { id: "closeAll", title: "Close All Tabs", symbol: "xmark", ...menuShortcut("closeAllTabs", s) },
     ],
@@ -117,6 +119,7 @@ export async function openSidebarMenu(windowId: string) {
     const id = s.newTab(windowId);
     if (id) newGroupWithSelection(windowId, [id]);
   } else if (choice === "addShared") void addSharedFolder(windowId);
+  else if (choice === "sleepBackground") void sleepBackgroundTabs(windowId, { from: "menu", consent });
   else if (choice === "closeDuplicates") closeDuplicateTabs(windowId, { consent });
   else if (choice === "closeAll") closeAllTabs(windowId, { consent });
 }

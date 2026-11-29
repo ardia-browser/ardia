@@ -8,6 +8,7 @@ import { openSyncedTab, syncedDevicesMenuItem } from "../sync/menu";
 import { setSidebarUi } from "./sidebarUi";
 import { cleanUpWithUndo, closeAllTabs, closeDuplicateTabs } from "./clearTabs";
 import { hasDuplicateTabs } from "../pins/duplicateTabs";
+import { sleepableBackgroundTabIds, sleepBackgroundTabs } from "../tabs/manualSleep";
 import { sections, sep } from "./menuParts";
 import { clearableRecentlyClosed, closedWindowTitle } from "../windows/recentlyClosedList";
 import { consentToken } from "../telemetry/client";
@@ -69,6 +70,7 @@ export async function openOverflowMenu(windowId: string, onOpenTabPicked?: () =>
     { id: "closed", title: "Recently Closed", symbol: "clock.arrow.circlepath", enabled: history.length > 0, children: history.length ? history : [{ id: "none", title: "Empty", enabled: false }] },
     sep,
     { id: "clean", title: "Clean Up Tabs", symbol: "wand.and.stars", ...menuShortcut("cleanUpTabs") },
+    { id: "sleepBackground", title: "Sleep Background Tabs", symbol: "moon.zzz", enabled: sleepableBackgroundTabIds(s, windowId).length > 0, ...menuShortcut("sleepBackgroundTabs") },
     { id: "closeDuplicates", title: "Close Duplicate Tabs", symbol: "square.on.square", enabled: hasDuplicateTabs(s, windowId), ...menuShortcut("closeDuplicateTabs") },
     { id: "closeAll", title: "Close All Tabs", symbol: "xmark", ...menuShortcut("closeAllTabs") },
   ]);
@@ -85,6 +87,7 @@ export async function openOverflowMenu(windowId: string, onOpenTabPicked?: () =>
   else if (choice === "restoreAll") s.restoreCleaned(undefined, windowId);
   else if (choice === "clearClosed") s.clearRecentlyClosed(windowId);
   else if (choice === "clean") cleanUpWithUndo(windowId);
+  else if (choice === "sleepBackground") void sleepBackgroundTabs(windowId, { from: "menu", consent });
   else if (choice === "closeDuplicates") closeDuplicateTabs(windowId, { consent });
   else if (choice === "closeAll") closeAllTabs(windowId, { consent });
 }

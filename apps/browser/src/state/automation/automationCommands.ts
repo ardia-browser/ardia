@@ -18,6 +18,7 @@ export const AUTOMATION: Readonly<Record<BrowserCommand, AutomationDecision>> = 
   closeTab: "run",
   closeAllTabs: "run",
   closeDuplicateTabs: "run",
+  sleepBackgroundTabs: "run",
   print: "needsPerson",
   copyUrl: "run",
   copyUrlAsMarkdown: "run",

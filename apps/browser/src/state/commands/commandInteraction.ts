@@ -16,6 +16,7 @@ export const COMMAND_INTERACTION: Readonly<Record<BrowserCommand, CommandInterac
   closeTab: "asksWhen",
   closeAllTabs: "quiet",
   closeDuplicateTabs: "quiet",
+  sleepBackgroundTabs: "quiet",
   print: "interactive",
   copyUrl: "quiet",
   copyUrlAsMarkdown: "quiet",

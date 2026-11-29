@@ -1,0 +1,1 @@
+export { setWindowButtonsHidden } from "./windows";

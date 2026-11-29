@@ -11,6 +11,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
   var managed: [String: ManagedWindow] = [:]
   private var pending: [PendingOpen] = []
   private var lightsCenters: [String: (center: NSPoint, trailing: Bool)] = [:]
+  private var windowButtonsHidden = false
   private var hostFitSizes: [String: CGSize] = [:]
   private var landingFits: [String: LittleLandingFit] = [:]
   private var unreportedFrames = Set<ObjectIdentifier>()
@@ -142,6 +143,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
     behind: String? = nil, display: String? = nil
   ) {
     let window = entry.window, id = entry.id
+    applyWindowButtonsHidden(to: window)
     entry.display = display
     if let lights = lightsCenters[id] { ChromeWindows.setTrafficLightsCenter(lights.center, trailing: lights.trailing, in: window) }
     window.title = title
@@ -271,11 +273,21 @@ final class WindowManager: NSObject, NSWindowDelegate {
     guard let window = window(id) else { return }
     ChromeWindows.setTrafficLightsCenter(center, trailing: trailing, in: window)
   }
+
+  func setWindowButtonsHidden(_ hidden: Bool) {
+    windowButtonsHidden = hidden
+    for entry in managed.values { applyWindowButtonsHidden(to: entry.window) }
+  }
+
+  func applyWindowButtonsHidden(to window: NSWindow) {
+    ChromeWindows.setWindowButtonsHidden(windowButtonsHidden, in: window)
+  }
   private func adopt(from: NSWindow, to: NSWindow) {
     guard let id = id(of: from), let entry = managed[id] else { return }
     SavedKeyResponders.shared.windowReplaced(from)
     NotificationCenter.default.removeObserver(self, name: nil, object: from)
     entry.window = to
+    applyWindowButtonsHidden(to: to)
     if !from.title.isEmpty { to.title = from.title }
     if entry.kind == .small { configureSmall(to) }
     Self.identify(to, id: id, kind: entry.kind)

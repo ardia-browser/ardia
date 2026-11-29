@@ -24,7 +24,7 @@ export const setDesktopButtonLayout = (raw: string | null, tiling = false) => {
 export const desktopButtonLayout = (desktop: DesktopButtons = useDesktopButtons.getState()): WindowButtonLayout => parseButtonLayout(desktop.tiling ? NO_WINDOW_BUTTONS : desktop.raw);
 
 export const windowButtonStyleIn = (s: Pick<BrowserState, "settings">, styles: readonly WindowButtonStyle[] = WINDOW_BUTTON_STYLES): WindowButtonStyle =>
-  styles.includes(s.settings.windowButtons) ? s.settings.windowButtons : windowControlsDrawn() ? "native" : "trafficLights";
+  styles.includes(s.settings.windowButtons) ? s.settings.windowButtons : styles.includes("native") ? "native" : styles[0] ?? (windowControlsDrawn() ? "native" : "trafficLights");
 
 const windowButtonStyleOf = (s: Pick<BrowserState, "settings">) => windowButtonStyleIn(s);
 

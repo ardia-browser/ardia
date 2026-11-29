@@ -9,6 +9,22 @@ test("the Mac reserves the traffic lights' 78 points at the leading top and noth
   for (const row of [0, 28, 41]) assert.equal(captionClearTop(9, row, 9), 9);
 });
 
+test("the Mac offers Native and Hidden, and Hidden keeps no traffic-light room while Native restores the original chrome", async () => {
+  const mac = await import("./platformChrome.ts");
+  const { trafficLightsDrawn, windowControlsDrawn } = await import("./windowChrome.ts");
+  const native = { ...mac.WINDOW_CHROME };
+  assert.deepEqual(mac.WINDOW_BUTTON_STYLES, ["native", "hidden"]);
+  assert.equal(mac.applyWindowButtonStyle("native"), false);
+  assert.equal(mac.applyWindowButtonStyle("hidden"), true);
+  assert.deepEqual(mac.WINDOW_CHROME, { leadingWidth: 0, trailingWidth: 0, titleBarHeight: 0, leadingButtons: [], trailingButtons: [] });
+  assert.equal(trafficLightsDrawn(mac.WINDOW_CHROME), false);
+  assert.equal(windowControlsDrawn(mac.WINDOW_CHROME), false);
+  assert.equal(mac.applyWindowButtonStyle("hidden"), false);
+  assert.equal(mac.applyWindowButtonStyle("native"), true);
+  assert.deepEqual(mac.WINDOW_CHROME, native);
+  assert.equal(trafficLightsDrawn(mac.WINDOW_CHROME), true);
+});
+
 test("Windows reserves the caption buttons' 171 by 32 at the trailing top and nothing at the leading top", () => {
   assert.deepEqual(windows, { leadingWidth: 0, trailingWidth: 171, titleBarHeight: 32, leadingButtons: [], trailingButtons: ["menu", "minimize", "maximize", "close"] });
   assert.equal(captionRoom(0, 0, windows), 171);
@@ -59,14 +75,15 @@ test("Linux with the window buttons hidden draws no caption buttons and keeps no
   assert.deepEqual(linux.WINDOW_CHROME, windows);
 });
 
-test("the Mac, Windows and the web demo offer no choice of window buttons", async () => {
+test("Windows and the web demo offer no choice of window buttons", async () => {
   const mac = await import("./platformChrome.ts");
   const win = await import("./platformChrome.windows.ts");
   const web = await import("./platformChrome.web.ts");
-  for (const platform of [mac, win, web]) {
+  for (const platform of [win, web]) {
     assert.deepEqual(platform.WINDOW_BUTTON_STYLES, []);
     assert.equal(platform.applyWindowButtonStyle("trafficLights"), false);
     assert.equal(platform.applyWindowButtonStyle("native"), false);
+    assert.equal(platform.applyWindowButtonStyle("hidden"), false);
   }
   assert.deepEqual(mac.WINDOW_CHROME, { leadingWidth: 78, trailingWidth: 0, titleBarHeight: 0, leadingButtons: [], trailingButtons: [] });
   assert.deepEqual(win.WINDOW_CHROME, { leadingWidth: 0, trailingWidth: 171, titleBarHeight: 32, leadingButtons: [], trailingButtons: ["menu", "minimize", "maximize", "close"] });

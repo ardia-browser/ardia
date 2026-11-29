@@ -35,6 +35,10 @@ enum ChromeWindows {
     }
   }
 
+  static func setWindowButtonsHidden(_ hidden: Bool, in window: NSWindow) {
+    ArdiaChromeWindowHost.setWindowButtonsHidden(hidden, in: window)
+  }
+
   private static var swapHandlerInstalled = false
   static func onSwap(_ handler: @escaping (NSWindow, NSWindow) -> Void) {
     guard !swapHandlerInstalled else { return }

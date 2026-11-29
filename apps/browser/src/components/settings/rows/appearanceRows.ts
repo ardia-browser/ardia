@@ -5,6 +5,7 @@ import { PLATFORM_FEATURES } from "../../../lib/platformFeatures";
 import { PLATFORM_TERMS } from "../../../lib/platformTerms";
 import { interfaceScaleAdjustable } from "../../../state/settings/interfaceScale";
 import { windowButtonsChoosable } from "../../../lib/windowChrome";
+import { windowButtonSearchDescription } from "../windowButtonCopy";
 
 const inSidebar = (_: unknown, env: SettingsEnv) => !env.top;
 
@@ -65,7 +66,7 @@ export const appearanceRows = {
       rows: {
         windowButtons: {
           title: "Window buttons",
-          description: "Native, traffic lights, or none.",
+          description: windowButtonSearchDescription(),
           keywords: ["window controls", "title bar", "titlebar", "close button", "minimize", "maximize", "traffic lights", "gnome", "kde", "native", "decorations", "linux", "hidden", "none", "tiling", "i3", "sway", "hyprland", "button layout", "desktop", "top left", "mac", "full screen", "menu button", "header"],
           shown: () => windowButtonsChoosable,
         },

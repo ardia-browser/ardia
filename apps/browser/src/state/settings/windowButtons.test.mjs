@@ -21,12 +21,12 @@ test("window buttons default to native, stay on this device, sit in config files
   assert.equal(snap.default_windowButtons, "native");
 });
 
-test("a platform without the choice keeps its own buttons whatever was saved", () => {
+test("the Mac's saved choice is shown in Settings and search, and unsupported values keep Native", () => {
   const lights = { settings: { ...DEFAULT_SETTINGS, windowButtons: "trafficLights" } };
-  assert.equal(windowButtonStyleIn({ settings: DEFAULT_SETTINGS }, []), "trafficLights", "the Mac's are the traffic lights");
+  assert.equal(windowButtonStyleIn(lights), "native");
   assert.equal(windowButtonStyleIn(lights, linux.WINDOW_BUTTON_STYLES), "trafficLights");
   assert.equal(windowButtonStyleIn({ settings: DEFAULT_SETTINGS }, linux.WINDOW_BUTTON_STYLES), "native");
-  assert.ok(unshownSettings(DEFAULT_SETTINGS, { top: false }).split("\n").includes("appearance.windowButtons"), "the Mac's Settings don't show the row");
+  assert.ok(!unshownSettings(DEFAULT_SETTINGS, { top: false }).split("\n").includes("appearance.windowButtons"));
 });
 
 test("on Linux the window chrome follows the setting live, before anything that reads it on the same change", () => {
@@ -80,11 +80,31 @@ test("a saved choice of traffic lights applies before the first window draws", (
   linux.applyWindowButtonStyle("native");
 });
 
-test("on the Mac starting the sync changes nothing", () => {
-  let subscribed = false;
-  const store = { getState: () => ({ settings: { ...DEFAULT_SETTINGS, windowButtons: "native" } }), subscribe: () => ((subscribed = true), () => {}) };
-  startWindowButtonStyle(store);
-  assert.equal(subscribed, false);
+test("on the Mac the window chrome follows Native and Hidden live and applies a saved choice before the first window draws", async () => {
+  const mac = await import("../../lib/platformChrome.ts");
+  const { onWindowChromeChange } = await import("../../lib/windowChrome.ts");
+  const native = { ...mac.WINDOW_CHROME };
+  let changes = 0;
+  const stopWatching = onWindowChromeChange(() => changes++);
+  let state = { settings: { ...DEFAULT_SETTINGS, windowButtons: "hidden" } };
+  const listeners = [];
+  const store = { getState: () => state, subscribe: (listener) => (listeners.push(listener), () => listeners.splice(listeners.indexOf(listener), 1)) };
+  const stop = startWindowButtonStyle(store);
+  assert.deepEqual(mac.WINDOW_CHROME, { leadingWidth: 0, trailingWidth: 0, titleBarHeight: 0, leadingButtons: [], trailingButtons: [] });
+  const set = (windowButtons) => {
+    state = { settings: { ...state.settings, windowButtons } };
+    for (const listener of [...listeners]) listener(state);
+  };
+  set("native");
+  assert.deepEqual(mac.WINDOW_CHROME, native);
+  set("hidden");
+  assert.equal(mac.WINDOW_CHROME.leadingWidth, 0);
+  assert.equal(changes, 3, "the saved choice and both live switches reach every layout watcher");
+  stop();
+  stopWatching();
+  set("native");
+  assert.equal(mac.WINDOW_CHROME.leadingWidth, 0, "a stopped sync leaves the chrome alone");
+  mac.applyWindowButtonStyle("native");
 });
 
 test("on Linux the native buttons follow the desktop's layout live, and a layout change while another style is chosen waits for native", async () => {

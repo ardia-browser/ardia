@@ -15,11 +15,19 @@ export type PopUpChrome = {
   growsToItsTitle: boolean;
 };
 
-export const WINDOW_CHROME: WindowChrome = { leadingWidth: TRAFFIC_LIGHTS_WIDTH, trailingWidth: 0, titleBarHeight: 0, leadingButtons: [], trailingButtons: [] };
+const NATIVE_WINDOW_CHROME: WindowChrome = { leadingWidth: TRAFFIC_LIGHTS_WIDTH, trailingWidth: 0, titleBarHeight: 0, leadingButtons: [], trailingButtons: [] };
+const HIDDEN_WINDOW_CHROME: WindowChrome = { leadingWidth: 0, trailingWidth: 0, titleBarHeight: 0, leadingButtons: [], trailingButtons: [] };
 
-export const WINDOW_BUTTON_STYLES: readonly WindowButtonStyle[] = [];
+export const WINDOW_CHROME: WindowChrome = { ...NATIVE_WINDOW_CHROME };
 
-export const applyWindowButtonStyle = (_style: WindowButtonStyle, _layout?: WindowButtonLayout): boolean => false;
+export const WINDOW_BUTTON_STYLES: readonly WindowButtonStyle[] = ["native", "hidden"];
+
+export function applyWindowButtonStyle(style: WindowButtonStyle, _layout?: WindowButtonLayout): boolean {
+  const next = style === "native" ? NATIVE_WINDOW_CHROME : style === "hidden" ? HIDDEN_WINDOW_CHROME : null;
+  if (!next || (WINDOW_CHROME.leadingWidth === next.leadingWidth && WINDOW_CHROME.trailingWidth === next.trailingWidth && WINDOW_CHROME.titleBarHeight === next.titleBarHeight)) return false;
+  Object.assign(WINDOW_CHROME, next);
+  return true;
+}
 
 export const POP_UP_CHROME: PopUpChrome = { indicator: "accentUpDown", growsToItsTitle: false };
 

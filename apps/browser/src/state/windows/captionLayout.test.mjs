@@ -4,7 +4,8 @@ const { cardCaptionRoom, cardTopInset, sidebarCaptionRoom, captionRegions, windo
 const { toolbarRowOf } = await import("../../lib/toolbarRow.ts");
 const { SMALL_BAR_HEIGHT, SMALL_WINDOW_BAR_HEIGHT } = await import("./small.ts");
 const windows = (await import("../../lib/platformChrome.windows.ts")).WINDOW_CHROME;
-const mac = (await import("../../lib/platformChrome.ts")).WINDOW_CHROME;
+const macPlatform = await import("../../lib/platformChrome.ts");
+const mac = macPlatform.WINDOW_CHROME;
 const { littleArdiaBarLayout } = await import("../../components/littleArdia/barLayout.ts");
 const { SMALL_FIELD_HEIGHT, SMALL_BAR_BUTTON } = await import("../../components/littleArdia/tokens.ts");
 const { trailingClearance, WINDOW_CONTROLS, windowControlsWidth } = await import("../../lib/windowChrome.ts");
@@ -328,6 +329,37 @@ test("on Linux with the window buttons hidden no layout keeps room or a place fo
   assert.equal(bar.height, SMALL_BAR_HEIGHT);
   assert.equal(bar.trailingRoom, 0);
   assert.ok(bar.navLeft < littleArdiaBarLayout(linux.TRAFFIC_LIGHTS_CHROME).navLeft, "Little Ardia's back button starts at the edge, not after lights");
+});
+
+test("on the Mac with Hidden every layout keeps no button room or traffic-light gap, and Native restores the existing layout", async () => {
+  const { stripLeadingInset } = await import("../../components/tabstrip/stripGroups.ts");
+  const { trafficLightsDrawn } = await import("../../lib/windowChrome.ts");
+  const native = { ...mac };
+  assert.equal(macPlatform.applyWindowButtonStyle("hidden"), true);
+  try {
+    assert.equal(mac.leadingWidth, 0);
+    assert.equal(trafficLightsDrawn(mac), false);
+    for (const [settings, window] of LAYOUTS) {
+      const s = state(settings, window);
+      assert.equal(windowControlsPlace(s, "w", 9, mac), null);
+      assert.equal(cardCaptionRoom(s, "w", 9, mac), 0);
+      assert.equal(cardTopInset(s, "w", 9, mac), 9);
+      assert.equal(sidebarCaptionRoom(s, "w", mac), 0);
+      assert.equal(sidebarControlsRow(s, "w", mac), 0);
+      assert.deepEqual(captionRegions(s, "w", false, mac), []);
+    }
+    assert.equal(stripLeadingInset(false, false, mac), 0);
+    assert.equal(stripLeadingInset(false, false, windows), 8, "Windows keeps its existing inset");
+    assert.equal(stripLeadingInset(false, true, mac), 8, "full screen keeps its existing inset");
+    const bar = littleArdiaBarLayout(mac);
+    assert.equal(bar.height, SMALL_BAR_HEIGHT);
+    assert.equal(bar.navLeft, 9);
+    assert.equal(bar.trailingRoom, 0);
+  } finally {
+    macPlatform.applyWindowButtonStyle("native");
+  }
+  assert.deepEqual(mac, native);
+  assert.equal(stripLeadingInset(false, false, mac), 86);
 });
 
 test("on Linux with native buttons every layout places them where the Windows build does", () => {

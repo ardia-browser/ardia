@@ -1510,8 +1510,8 @@
       "types": "packages/shell/src/generated/native.ts",
       "swift": "packages/shell/ios/ShellNative.swift",
       "sha256": {
-        "types": "06503bc68a8671906f150d0d1be7518834ce298287002970a5db2ae16b4eb4f3",
-        "swift": "1b0f1f7827a5f96df5bb21b9bb6725cc0e33419e7e003532f1c8d4492be92645"
+        "types": "9676d02da86a2f125b34adb4a3115feb5d467d43b407fe42616fefb8756d3195",
+        "swift": "a4f09e2f0c1e774052541d116b303f53d394af683b1db5cb6c2feecac6efd0b8"
       },
       "modules": {
         "ArdiaShell": {
@@ -1661,6 +1661,15 @@
               "mac": "custom",
               "desktop": "absent",
               "windows": "custom"
+            },
+            "setWindowButtonsHidden": {
+              "args": [
+                "hidden"
+              ],
+              "async": true,
+              "mac": "custom",
+              "desktop": "absent",
+              "windows": "absent"
             },
             "watchSidebarEdge": {
               "args": [

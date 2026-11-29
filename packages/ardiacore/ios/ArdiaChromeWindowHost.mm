@@ -283,6 +283,10 @@ NSView *ArdiaWindowRootView(NSWindow *window) {
   if (window) InsetUtilityTrafficLights(window);
 }
 
++ (void)setWindowButtonsHidden:(BOOL)hidden inWindow:(NSWindow *)window {
+  SetWindowButtonsHidden(window, hidden);
+}
+
 + (NSSize)windowSizeFromInterfaceSize:(NSSize)size forWindow:(NSWindow *)window {
   return InterfaceSize(size, window);
 }

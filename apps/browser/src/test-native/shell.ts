@@ -80,6 +80,7 @@ export const windows = {
   closed: [] as string[],
   focused: null as string | null,
   shown: new Map<string, boolean>(),
+  buttonsHidden: false,
   emit: (event: WindowEvent) => shellEvents.emit("onWindowEvent", event),
   geometry: windowGeometries,
 };
@@ -128,6 +129,10 @@ const windowsModule: Modules["ArdiaAppWindows"] & { requestClose(id: string): Pr
   setTrafficLightsCenter: (id, center, trailing) => {
     const window = windows.open.get(id);
     if (window) Object.assign(window, { trafficLightsCenter: center, trafficLightsTrailing: trailing });
+    return Promise.resolve();
+  },
+  setWindowButtonsHidden: (hidden) => {
+    windows.buttonsHidden = hidden;
     return Promise.resolve();
   },
   setWindowTitle: (id, title) => {

@@ -67,6 +67,8 @@ constexpr CGFloat kTrafficLightTop = 20;
 
 const void *kInsetLightsKey = &kInsetLightsKey;
 
+const void *kButtonsHiddenKey = &kButtonsHiddenKey;
+
 const void *kLoggedKey = &kLoggedKey;
 
 NSFileHandle *gLightsLog;
@@ -386,9 +388,19 @@ bool TrafficLightsOutsideWindow(NSWindow *window, NSArray<NSButton *> *buttons) 
 
 void TuckTrafficLightsOutsideWindow(NSWindow *window) {
   NSArray<NSButton *> *buttons = TrafficLightButtons(window);
-  const BOOL tucked = TrafficLightsOutsideWindow(window, buttons);
+  const BOOL tucked = objc_getAssociatedObject(window, kButtonsHiddenKey) != nil || TrafficLightsOutsideWindow(window, buttons);
   for (NSButton *button in buttons)
     if (button.hidden != tucked) button.hidden = tucked;
+}
+
+void SetWindowButtonsHidden(NSWindow *window, BOOL hidden) {
+  if (!window) return;
+  objc_setAssociatedObject(window, kButtonsHiddenKey, hidden ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (window.styleMask & NSWindowStyleMaskFullScreen) {
+    if (hidden) for (NSButton *button in TrafficLightButtons(window)) button.hidden = YES;
+    return;
+  }
+  TuckTrafficLightsOutsideWindow(window);
 }
 
 }

@@ -1,7 +1,7 @@
 import type { StripDock, StripEntry, StripGroupEntry, StripMember } from "../../state/tabs/topStrip";
 import type { Dock } from "./model";
-import { COMPACT_CHIP, DOCK_GAP, GAP, MAX_CHIP, NEW_TAB_ROOM, PEEK_BORDER, PEEK_LEFT, PINNED_CELL, PINNED_SPACING, SELECTED_MIN_CHIP, SELECTED_STEPS, TITLE_MIN_CHIP, TITLED_CHIP, GROUP_TITLE_MAX, GROUP_TITLE_TIGHT } from "./tokens";
-import { captionRoom, WINDOW_CHROME, type WindowChrome } from "../../lib/windowChrome";
+import { COMPACT_CHIP, DOCK_GAP, GAP, LIGHTS_GAP, MAX_CHIP, NEW_TAB_ROOM, PEEK_BORDER, PEEK_LEFT, PINNED_CELL, PINNED_SPACING, SELECTED_MIN_CHIP, SELECTED_STEPS, TITLE_MIN_CHIP, TITLED_CHIP, GROUP_TITLE_MAX, GROUP_TITLE_TIGHT } from "./tokens";
+import { captionRoom, WINDOW_CHROME, windowControlsDrawn, type WindowChrome } from "../../lib/windowChrome";
 
 export const GROUP_MARGIN_LEFT = 3.5;
 export const GROUP_MARGIN_RIGHT = 4;
@@ -290,6 +290,12 @@ export function heldWideTab(entries: StripEntry[], wide: { tabId: string; slot: 
   const row = rows[Math.min(wide.slot, rows.length - 1)];
   if (!row || row.kind === "group") return { tabId: wide.tabId, atEnd: false };
   return { tabId: tabsOf(row)[0]!, atEnd };
+}
+
+export function stripLeadingInset(floating: boolean, fullScreen: boolean, chrome: WindowChrome = WINDOW_CHROME): number {
+  if (floating || fullScreen) return 8;
+  if (!chrome.leadingWidth && !windowControlsDrawn(chrome)) return 0;
+  return chrome.leadingWidth + LIGHTS_GAP;
 }
 
 export function stripCaptionRoom(floating: boolean, fullScreen: boolean, chrome: WindowChrome = WINDOW_CHROME): number {

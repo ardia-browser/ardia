@@ -28,7 +28,6 @@ import {
   FLARE,
   ITEM_HEIGHT,
   ITEM_TOP,
-  LIGHTS_GAP,
   MID,
   PEEK_BORDER,
   PEEK_HEIGHT,
@@ -42,7 +41,7 @@ import {
 } from "./tokens";
 import { WindowDropGlow } from "./WindowDropGlow";
 import { captionRoom } from "../../lib/windowChrome";
-import { stripCaptionRoom } from "./stripGroups";
+import { stripCaptionRoom, stripLeadingInset } from "./stripGroups";
 
 export { TOP_STRIP_HEIGHT } from "./tokens";
 
@@ -55,7 +54,7 @@ export function TopTabStrip({ width, floating = false, hidden = false, swipe = t
   const profileChip = useProfileIndicatorWidth(PROFILE_ROOM, !minimal);
   const controls = minimal ? profileChip : (profileChip ? profileChip + CONTROLS_GAP : 0) + DOWNLOADS_BOX;
   const fullScreen = useWindowFullScreen(windowId);
-  const left = floating || fullScreen ? 8 : layout.trafficLightsWidth + LIGHTS_GAP;
+  const left = stripLeadingInset(floating, fullScreen);
   const room = stripCaptionRoom(floating, fullScreen);
   const right = Math.max(84, controls + 8 + 6) + room;
   const pageWidth = Math.max(0, width - left - right);

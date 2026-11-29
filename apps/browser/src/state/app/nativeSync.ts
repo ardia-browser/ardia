@@ -5,13 +5,14 @@ import { nativeConsent } from "../telemetry/nativeConsent";
 import { onDownload } from "../../platform/downloads";
 import { releaseProfile } from "../../platform/profiles";
 import { closeWindow, onWindowEvent, openWindow, restoreFullScreen, setWindowTitle, windowIds } from "../../platform/windows";
+import { setWindowButtonsHidden } from "../../platform/windowButtonVisibility";
 import { setTrafficLightsCenter } from "../windows/nativeWindow";
 import { isDarkAppearance, onAppEvent, onOpenURLs, replyToTerminate } from "../../platform/app";
 import { startNativeSettings } from "../settings/nativeSettings";
 import { startInterfaceScaleRefresh } from "./interfaceScaleRefresh";
 import { menuShortcuts, onCommand, setMenuStateParts } from "../../platform/commands";
 import { Appearance } from "react-native";
-import { useBrowser } from "../browser/store";
+import { useBrowser, type BrowserState } from "../browser/store";
 import { setLastTabKeepsWindow } from "../omnibox/newTabBarPolicy";
 import { isUtilityWindowId } from "../settings/settingsWindows";
 import { INTRO_WINDOW_ID } from "../onboarding/introWindow";
@@ -44,6 +45,7 @@ import { onLiveChange } from "../tabs/tabLive";
 import { usePages } from "../tabs/pageState";
 import { openFromWindowlessPage } from "../tabs/openFromWindowlessPage";
 import { startCaptionRegionSync } from "../windows/captionRegions";
+import { windowButtonStyleIn } from "../windows/windowButtons";
 
 const QUIT_SAVES_WAIT_MS = 3_000;
 
@@ -63,6 +65,8 @@ const shellWindowPort: WindowPort = {
 
 export function startNativeSync() {
   const store = useBrowser;
+  const syncWindowButtons = (s: BrowserState) => void setWindowButtonsHidden(windowButtonStyleIn(s) === "hidden");
+  syncWindowButtons(store.getState());
   if (!store.getState().windowOrder.length) openLastWindowOrNew("launch");
 
   cancelAbandonedFocusMoves();
@@ -162,6 +166,7 @@ export function startNativeSync() {
   windows.restoreFullScreen(store.getState());
   store.subscribe((s, prev) => {
     windows.sync(s, prev);
+    if (s.settings.windowButtons !== prev.settings.windowButtons) syncWindowButtons(s);
     if (!menuReads || menuInputsChanged(menuReads, s, prev)) menuTimer ??= setTimeout(syncMenu, 120);
   });
   onLiveChange((tabId) => {

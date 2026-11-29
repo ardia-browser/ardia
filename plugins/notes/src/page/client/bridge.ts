@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness";
 import { fromBase64, randomHex, toBase64 } from "../../shared/bytes";
+import { fileObjectUrl } from "./fileBlob";
 import {
   PAGE_TO_MAIN_MAX,
   PAGE_TO_MAIN_RATE,
@@ -663,7 +664,7 @@ export function createBridgeClient(options: BridgeOptions = {}): NotesClient & {
       const key = `${workspace}\u0000${ref}`;
       let url = fileUrls.get(key);
       if (!url) {
-        url = call("file", { workspace, ref }).then(({ type, data }) => URL.createObjectURL(new Blob([fromBase64(data) as BlobPart], { type })));
+        url = call("file", { workspace, ref }).then(({ type, data }) => fileObjectUrl(fromBase64(data), type));
         url.catch(() => fileUrls.delete(key));
         fileUrls.set(key, url);
       }

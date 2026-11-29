@@ -43,6 +43,7 @@ import {
 import type { DatabaseModel } from "./data";
 import type { Actions } from "./actions";
 import { Icon } from "./icons";
+import { openStoredFile } from "../client/fileBlob";
 import { Avatar, Menu, MenuItem, MenuLabel, MenuSeparator, Popover, StatusDot, Tag, Toggle, usePopover, type Anchor } from "./ui";
 
 export function useFileUrl(m: Pick<DatabaseModel, "client" | "workspace">, ref: string | null): string | null {
@@ -789,8 +790,8 @@ function FilesEditor({ m, actions, row, prop, anchor, onClose }: EditorProps) {
               <Icon name="trash" size={14} />
             </button>
           } onSelect={async () => {
-            const url = /^https?:/.test(f.ref) ? f.ref : await m.client.fileUrl(m.workspace, f.ref);
-            window.open(url, "_blank", "noopener");
+            if (/^https?:/.test(f.ref)) window.open(f.ref, "_blank", "noopener");
+            else openStoredFile(await m.client.fileUrl(m.workspace, f.ref), f.name);
           }} />
         ))}
         {files.length > 0 && <MenuSeparator />}

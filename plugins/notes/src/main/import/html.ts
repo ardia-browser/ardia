@@ -104,7 +104,7 @@ export function textContent(node: HNode | string): string {
 
 const hasClass = (n: HNode, name: string) => (n.attrs.class ?? "").split(/\s+/).includes(name);
 
-export type HtmlOptions = { markdownInside?: boolean; wikilinks?: boolean; raw?: string };
+export type HtmlOptions = { markdownInside?: boolean; wikilinks?: boolean; raw?: string; depth?: number };
 
 function styleMarks(n: HNode): Marks {
   const style = (n.attrs.style ?? "").toLowerCase();
@@ -246,9 +246,9 @@ class HtmlConverter {
     return out;
   }
 
-  private markdownOf(n: HNode, from = n.start): Block[] {
+  private markdownOf(n: HNode, depth: number, from = n.start): Block[] {
     const raw = this.html.slice(from, Math.min(n.end, this.html.length));
-    return parseMarkdown(raw, { wikilinks: this.options.wikilinks });
+    return parseMarkdown(raw, { wikilinks: this.options.wikilinks, depth: depth + 1 });
   }
 
   private block(n: HNode, out: Block[], depth: number) {
@@ -300,12 +300,12 @@ class HtmlConverter {
     } else if (tag === "details") {
       const summary = n.children.find((c): c is HNode => typeof c !== "string" && c.tag === "summary");
       const rest = n.children.filter((c) => c !== summary);
-      const children = this.options.markdownInside && summary ? this.markdownOf(n, summary.end + "</summary>".length) : this.blocks(rest, [], depth + 1);
+      const children = this.options.markdownInside && summary ? this.markdownOf(n, depth, summary.end + "</summary>".length) : this.blocks(rest, [], depth + 1);
       out.push({ type: "toggleListItem", content: summary ? inlineOf(summary.children) : [], children });
     } else if (tag === "aside" || (tag === "figure" && hasClass(n, "callout"))) {
       const iconNode = find(n, (x) => hasClass(x, "icon"));
       const icon = iconNode ? textContent(iconNode).trim() : "";
-      const body = this.options.markdownInside ? this.markdownOf(n) : this.blocks(n.children.filter((c) => c !== iconNode && !(typeof c !== "string" && iconNode && findAll(c, (x) => x === iconNode).length)), [], depth + 1);
+      const body = this.options.markdownInside ? this.markdownOf(n, depth) : this.blocks(n.children.filter((c) => c !== iconNode && !(typeof c !== "string" && iconNode && findAll(c, (x) => x === iconNode).length)), [], depth + 1);
       const leading = /^(\p{Extended_Pictographic}️?)\s*/u.exec(body[0]?.content?.[0]?.t === "text" ? body[0].content[0].text : "");
       const first = body[0];
       if (leading && first?.content?.[0]?.t === "text") first.content[0].text = first.content[0].text.slice(leading[0].length);
@@ -355,7 +355,7 @@ class HtmlConverter {
 export function parseHtml(html: string, options: HtmlOptions = {}): Block[] {
   const dom = parseDom(html);
   const body = find(dom, (n) => n.tag === "body" || n.tag === "en-note") ?? dom;
-  return new HtmlConverter(options, html).blocks(body.children, []);
+  return new HtmlConverter(options, html).blocks(body.children, [], options.depth ?? 0);
 }
 
 export function htmlTitle(dom: HNode): string {
@@ -366,5 +366,5 @@ export function htmlTitle(dom: HNode): string {
 export function htmlBlocks(dom: HNode, html: string, options: HtmlOptions = {}): Block[] {
   const body = find(dom, (n) => n.tag === "article" && hasClass(n, "page")) ?? find(dom, (n) => n.tag === "body" || n.tag === "en-note") ?? dom;
   const inner = find(body, (n) => hasClass(n, "page-body"));
-  return new HtmlConverter(options, html).blocks((inner ?? body).children, []);
+  return new HtmlConverter(options, html).blocks((inner ?? body).children, [], options.depth ?? 0);
 }

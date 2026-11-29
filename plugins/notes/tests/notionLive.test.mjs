@@ -498,3 +498,35 @@ test("when Ardia reports sites unsupported, Notion live import says so once, nev
   const answers = { available: async () => true, session: async () => "s1", fetch: async () => Promise.reject(unsupported()), download: async () => Promise.reject(unsupported()) };
   assert.deepEqual(await live(answers, null).notion.account(true), { state: "unsupported" }, "a fetch refused as unsupported reads the same");
 });
+
+test("a cancel that lands while start is still clearing old crawl files stops before the crawl begins", async () => {
+  const { files } = dataFiles();
+  const n = fakeNotion(files);
+  let entered;
+  const inSweep = new Promise((r) => (entered = r));
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const notion = new M.NotionLive({
+    sites: n.sites,
+    removeFile: async (path) => files.remove(path),
+    listFiles: async (dir) => {
+      entered();
+      await gate;
+      return files.list(dir, { recursive: true });
+    },
+    now: () => 1_800_000_000_000,
+    sleep: () => new Promise((resolve) => setTimeout(resolve, 1)),
+    log: () => {},
+    limits: { minGapMs: 0 },
+  });
+  const started = notion.start(ACME);
+  await inSweep;
+  const calls = n.state.calls.length;
+  await notion.cancel();
+  release();
+  assert.equal((await started).stage, "cancelled");
+  for (let tick = 0; tick < 20; tick++) await new Promise((r) => setTimeout(r, 0));
+  assert.equal(n.state.calls.length, calls, "the crawl never starts");
+  assert.equal(notion.status()?.stage, "cancelled");
+  assert.equal(notion.busy(), false);
+});

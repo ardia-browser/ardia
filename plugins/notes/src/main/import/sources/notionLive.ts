@@ -1010,7 +1010,9 @@ export class NotionLive {
       if (!space) throw new ImportError("That workspace isn't one your Notion account can see.");
       if (!space.canImport) throw new ImportError(space.reason ?? "Notes can't bring in that workspace.");
       await this.discard();
+      if (cancelledEarly) throw new Stop();
       await this.sweep();
+      if (cancelledEarly) throw new Stop();
       job.spaceName = space.name;
       const crawl = new Crawl(this.deps, this.limits, sites, { origin: found.origin, userId: account.user.id, session }, job);
       this.current = crawl;

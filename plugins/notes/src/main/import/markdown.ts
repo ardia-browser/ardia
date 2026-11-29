@@ -1,7 +1,7 @@
 import { parseHtml } from "./html";
 import { isExternal, safeUrl, type Block, type Inline, type Marks } from "./ir";
 
-export type MarkdownOptions = { wikilinks?: boolean; hardBreaks?: boolean; fileLink?: (url: string) => boolean };
+export type MarkdownOptions = { wikilinks?: boolean; hardBreaks?: boolean; fileLink?: (url: string) => boolean; depth?: number };
 
 const CALLOUT_ICONS: Record<string, string> = {
   note: "📝",
@@ -372,7 +372,7 @@ export function parseMarkdown(source: string, options: MarkdownOptions = {}): Bl
     .replace(/\r\n?/g, "\n")
     .split("\n")
     .map((l) => l.replace(/^[\t ]+/, (ws) => ws.replace(/\t/g, "    ")));
-  return new BlockParser(lines, options).blocks(0, lines.length, 0);
+  return new BlockParser(lines, options).blocks(0, lines.length, options.depth ?? 0);
 }
 
 class BlockParser {
@@ -513,7 +513,7 @@ class BlockParser {
             }
           }
         }
-        for (const b of parseHtml(this.lines.slice(i, end).join("\n"), { markdownInside: true, wikilinks: this.options.wikilinks })) out.push(b);
+        for (const b of parseHtml(this.lines.slice(i, end).join("\n"), { markdownInside: true, wikilinks: this.options.wikilinks, depth: depth + 1 })) out.push(b);
         i = Math.max(end, i + 1);
         continue;
       }

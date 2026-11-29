@@ -304,14 +304,15 @@ export class Imports {
   }
 
   private interruptedRoots(tree: Sink["tree"], record: RunningRecord): string[] {
+    const finished = new Set(readImports(tree).flatMap((r) => r.roots));
     const known = [...(record.root ? [record.root] : []), ...(record.roots ?? [])];
     if (known.length)
       return known.filter((id) => {
         const page = getPage(tree, id);
-        return !!page && !page.deleted && page.archivedAt === 0;
+        return !!page && !page.deleted && page.archivedAt === 0 && !finished.has(id);
       });
     if (!record.title) return [];
-    const made = allPages(tree).filter((p) => p.parent === "" && !p.deleted && p.archivedAt === 0 && p.title === record.title && p.createdAt >= record.startedAt);
+    const made = allPages(tree).filter((p) => p.parent === "" && !p.deleted && p.archivedAt === 0 && p.title === record.title && p.createdAt >= record.startedAt && !finished.has(p.id));
     return made.length === 1 ? [made[0]!.id] : [];
   }
 
@@ -555,6 +556,16 @@ export class Imports {
     let roots: string[] = [];
     let sink: Sink | null = null;
     let keepRecovery = false;
+    let forgotten = false;
+    const forgetJournal = async () => {
+      if (forgotten || keepRecovery) return;
+      try {
+        await this.forget(job.id);
+        forgotten = true;
+      } catch (error) {
+        this.deps.log("warn", `import ${job.source}: its journal couldn't be cleared: ${String(error)}`);
+      }
+    };
     const journal = async (made: string[]) => {
       roots = [...new Set([...roots, ...made])];
       if (!made.length) return;
@@ -568,6 +579,7 @@ export class Imports {
     try {
       if (input.records || (job.source === "notion" && recordsFileIn(input.vfs) === RECORDS_FILE)) {
         await this.runRecords(running, input, (s) => (sink = s), journal);
+        await forgetJournal();
         return;
       }
       const vfs = await LayeredVfs.build(input.vfs, input.access, spool, (path) => {
@@ -582,6 +594,7 @@ export class Imports {
         const base = recordsPath.slice(0, Math.max(0, recordsPath.length - RECORDS_FILE.length - 1));
         const text = new TextDecoder().decode(await vfs.read(recordsPath, IMPORT_LIMITS.jsonBytes));
         await this.runRecords(running, { ...input, records: { records: readRecordsJson(text), reader: vfsReader(vfs, base) } }, (s) => (sink = s), journal);
+        await forgetJournal();
         return;
       }
       const plan = input.notesApp ? await appleNotesPlan(input.notesApp) : await planFor(job.source, vfs);
@@ -615,6 +628,7 @@ export class Imports {
         recordImport(target.tree, { id: result.recordId, source: job.source, at: this.deps.now(), roots: [result.root], pages: result.pageIds, by: target.by, files: result.files });
         await target.flush();
       }
+      await forgetJournal();
       job.root = result.root;
       if (!result.complete) job.incomplete = true;
       job.state = "done";
@@ -643,8 +657,9 @@ export class Imports {
       }
     } finally {
       job.finishedAt = this.deps.now();
+      await forgetJournal();
       await (sink as Sink | null)?.settle?.().catch(() => undefined);
-      if (!keepRecovery) await this.forget(job.id).catch(() => undefined);
+      await forgetJournal();
       await spool.clear().catch(() => undefined);
       await input.release().catch(() => undefined);
       await this.count(job).catch(() => undefined);

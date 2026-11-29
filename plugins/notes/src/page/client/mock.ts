@@ -24,6 +24,7 @@ import {
   updatePage,
 } from "../../shared/model";
 import type { NotesClient, OpenDoc, Unsubscribe } from "./types";
+import { fileObjectUrl } from "./fileBlob";
 import { fromBase64, sha256Hex, toBase64 } from "./encoding";
 import { createMockImports, mockAppIcon, mockGettingStarted } from "./mockImports";
 import { createMockAgents } from "./mockAgents";
@@ -834,7 +835,7 @@ export function createMockClient(options: MockOptions = {}): NotesClient & { int
       if (cached) return cached;
       const file = files.get(ref);
       if (!file) throw new Error("No such file");
-      const url = URL.createObjectURL(new Blob([fromBase64(file.data) as BlobPart], { type: file.type }));
+      const url = fileObjectUrl(fromBase64(file.data), file.type);
       fileUrls.set(ref, url);
       return url;
     },

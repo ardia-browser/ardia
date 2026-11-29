@@ -87,6 +87,7 @@
 #include "ardia/linux/ac_linux_link_tabs.h"
 #include "ardia/linux/ac_linux_page_commits.h"
 #include "ardia/linux/ac_linux_open_urls.h"
+#include "ardia/linux/ac_linux_omarchy_glass.h"
 #include "ardia/linux/ac_linux_page_state.h"
 #include "ardia/linux/ac_linux_pip_player.h"
 #include "ardia/linux/ac_linux_private_services.h"
@@ -338,6 +339,7 @@ extern bool (*g_ardia_linux_automation_window)(const BrowserWindowInterface*);
 extern int (*g_ardia_linux_window_tab_count)(const BrowserWindowInterface*);
 extern bool (*g_ardia_linux_frameless_app)(const std::string& app_name);
 extern bool (*g_ardia_linux_borderless_frame)(const BrowserWindowInterface*);
+extern bool (*g_ardia_linux_omarchy_glass)(const BrowserWindowInterface*);
 extern void (*g_ardia_linux_compositor_decoration_changed)(gfx::AcceleratedWidget widget);
 extern bool (*g_ardia_linux_shell_passes_point)(gfx::NativeView child, const gfx::Point& location);
 extern void (*g_ardia_linux_tiled_edges_changed)(views::Widget* widget);
@@ -1726,6 +1728,11 @@ class ShellHostView : public views::View,
   void FollowDecorations();
   desktop_window_corners::FrameInsets FramedRestoredInsets();
   bool HasWaylandToplevel() const;
+  bool OmarchyGlassSupported() const;
+  bool OmarchyGlassActive() const;
+  void StartOmarchyGlass();
+  void OmarchyGlassChanged(const LinuxOmarchyGlassStatus& status);
+  void ApplyOmarchyGlass();
   void KeepDefaultVisibleSize();
   bool HostsAcceleratedWidget(gfx::AcceleratedWidget widget) const;
   PrefService* WindowOutputPrefs() const;
@@ -2027,6 +2034,8 @@ class ShellHostView : public views::View,
   std::vector<std::unique_ptr<views::ViewTracker>> under_glass_;
   std::vector<gfx::Rect> shell_pass_;
   std::unique_ptr<ShellTransparency> shell_transparency_;
+  base::CallbackListSubscription omarchy_glass_subscription_;
+  bool omarchy_glass_active_ = false;
   std::unique_ptr<ShellRecovery> shell_recovery_;
   raw_ptr<views::View> curtain_ = nullptr;
   std::optional<desktop_window_corners::Corners> window_corners_;
@@ -3108,6 +3117,7 @@ void ShellHostView::Initialize() {
     }
     if (startup_ && !small_ && private_window_.empty() && unclaimed_.empty()) StartStartupTab();
   }
+  StartOmarchyGlass();
   shell_->LoadInitialURL(GURL(desktop_webui_process::kShellUrl));
   shell_transparency_ = std::make_unique<ShellTransparency>(shell());
   StartShellRecovery();
@@ -3698,6 +3708,7 @@ base::DictValue ShellHostView::Bootstrap() const {
   capabilities.Append("pip.viewport");
   capabilities.Append("pip.command");
   capabilities.Append("shell.glassRegions");
+  if (OmarchyGlassSupported()) capabilities.Append("shell.glassBehindWindow");
   AppendLinuxSyncCapabilities(capabilities);
   AppendLinuxLiveCapabilities(capabilities);
   AppendLinuxCalendarCapabilities(capabilities);
@@ -3749,7 +3760,8 @@ base::DictValue ShellHostView::Bootstrap() const {
       .Set("nativeModules", std::move(native_modules))
       .Set("launchConfig", ardiacore::LinuxLaunchConfig(DocumentDirectory(profile()), user_data_directory))
       .Set("capabilities", std::move(capabilities))
-      .Set("glassPanels", glass_ && glass_->available());
+      .Set("glassPanels", glass_ && glass_->available())
+      .Set("glassBehindWindow", omarchy_glass_active_);
   if (is_utility()) bootstrap.Set("utility", utility_.Clone());
   bootstrap.Set("pageProfile", page_profile_);
   if (!private_window_.empty()) bootstrap.Set("privateWindow", private_window_.Clone());
@@ -3823,7 +3835,8 @@ void ShellHostView::ApplyWindowCorners(const desktop_window_corners::Corners& co
     browser_view_->layer()->SetRoundedCornerRadius(rounded);
     browser_view_->layer()->SetIsFastRoundedCorner(true);
   }
-  if (is_utility()) SetBackground(views::CreateRoundedRectBackground(kColorWebContentsBackground, rounded));
+  if (is_utility() && !omarchy_glass_active_) SetBackground(views::CreateRoundedRectBackground(kColorWebContentsBackground, rounded));
+  if (is_utility() && omarchy_glass_active_) SetBackground(std::unique_ptr<views::Background>());
   shell_->holder()->SetNativeViewCornerRadii(rounded);
   if (curtain_) {
     curtain_->layer()->SetRoundedCornerRadius(rounded);
@@ -5149,6 +5162,47 @@ desktop_window_corners::DecorationAnswer ShellHostView::DecorationAnswer() const
 
 bool ShellHostView::HasWaylandToplevel() const {
   return WaylandToplevelOf(GetWidget()) != nullptr;
+}
+
+bool ShellHostView::OmarchyGlassSupported() const {
+  return LinuxOmarchyGlass().supported && HasWaylandToplevel();
+}
+
+bool ShellHostView::OmarchyGlassActive() const {
+  return omarchy_glass_active_;
+}
+
+void ShellHostView::StartOmarchyGlass() {
+  const LinuxOmarchyGlassStatus status = LinuxOmarchyGlass();
+  omarchy_glass_active_ = status.supported && status.active && HasWaylandToplevel();
+  ApplyOmarchyGlass();
+  omarchy_glass_subscription_ = SubscribeLinuxOmarchyGlass(base::BindRepeating(
+      [](base::WeakPtr<ShellHostView> host, const LinuxOmarchyGlassStatus& status) {
+        if (host) host->OmarchyGlassChanged(status);
+      }, GetWeakPtr()));
+}
+
+void ShellHostView::OmarchyGlassChanged(const LinuxOmarchyGlassStatus& status) {
+  const bool active = status.supported && status.active && HasWaylandToplevel();
+  if (active == omarchy_glass_active_) return;
+  omarchy_glass_active_ = active;
+  ApplyOmarchyGlass();
+  RefreshEngineFrame();
+  Event("ArdiaGlass", "behindWindow", base::Value(base::DictValue()
+      .Set("supported", OmarchyGlassSupported())
+      .Set("active", active)
+      .Set("value", active)));
+}
+
+void ShellHostView::ApplyOmarchyGlass() {
+  if (omarchy_glass_active_) {
+    SetBackground(std::unique_ptr<views::Background>());
+    if (curtain_) curtain_->SetBackground(std::unique_ptr<views::Background>());
+  } else {
+    SetBackground(views::CreateSolidBackground(kColorWebContentsBackground));
+    if (curtain_) curtain_->SetBackground(views::CreateSolidBackground(kColorWebContentsBackground));
+  }
+  SchedulePaint();
 }
 
 bool ShellHostView::DecoratedByCompositor() const {
@@ -9140,6 +9194,11 @@ void StartLinuxHost() {
   };
   g_ardia_linux_is_companion = [](const BrowserWindowInterface* browser) { return IsCompanion(browser); };
   g_ardia_linux_frameless_app = &IsUtilityAppName;
+  g_ardia_linux_omarchy_glass = [](const BrowserWindowInterface* browser) {
+    if (!browser) return false;
+    const auto found = Hosts().find(browser->GetSessionID().id());
+    return found != Hosts().end() && found->second->OmarchyGlassActive();
+  };
   g_ardia_linux_borderless_frame = [](const BrowserWindowInterface* browser) {
     if (!browser) return false;
     const auto found = Hosts().find(browser->GetSessionID().id());

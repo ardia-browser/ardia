@@ -10,6 +10,8 @@ export const behindWindowGlassAvailable = (): boolean => !!ardiaHost && hostSupp
 
 export const nativeWindowBackdrop = (): boolean => behindWindowGlassAvailable() && hostSupports(WINDOW_BACKDROP_CAPABILITY);
 
+export const watchBehindWindowGlassAvailability = (_listener: () => void): (() => void) => () => {};
+
 export const refreshBehindWindowGlass = () => backdrops?.refresh();
 
 function blendsAdditively(element: Element) {

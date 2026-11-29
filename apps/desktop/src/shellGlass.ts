@@ -158,7 +158,7 @@ export function startShellGlass(host: ArdiaHost, holes?: (holes: readonly GlassH
       },
     },
     supported && host.bootstrap.glassPanels === true,
-    { behindWindow: supported && hostSupports(GLASS_BEHIND_WINDOW, host) },
+    { behindWindow: supported && hostSupports(GLASS_BEHIND_WINDOW, host) && host.bootstrap.glassBehindWindow !== false },
   );
   registry = glass;
   announceAvailability();
@@ -173,6 +173,7 @@ export function startShellGlass(host: ArdiaHost, holes?: (holes: readonly GlassH
     const value = payload as { generation?: number; value?: boolean };
     if (event === "presented" && typeof value.generation === "number") glass.presented(value.generation);
     else if (event === "available" && typeof value.value === "boolean") glass.setAvailable(value.value);
+    else if (event === "behindWindow" && typeof value.value === "boolean") glass.setBehindWindow(value.value);
   });
   const motion = (event: Event) => {
     if (event.target instanceof Element) glass.motion(event.target);

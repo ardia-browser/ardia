@@ -219,6 +219,14 @@ The acceptance suite is in [linux-acceptance.md](linux-acceptance.md) and CI in 
     the under-glass slot, so glass panels over it blur it; the slot forgets a view when it is deleted.
   - **Removal.** A translucent panel that disappears leaves a same-looking afterimage until the layer's removal is
     presented (250 ms at most), so the blur never shows without its panel.
+  - **Omarchy Glassy.** On Omarchy alone, the host watches `${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/toggles/hypr` for
+    `window-glassy.lua` and `window-opaque.lua`. Only a regular glassy marker with no opaque entry at all enables the mode;
+    a symlink or any other nonregular entry fails closed, opaque wins, neither marker means the ordinary opaque window, and
+    the Lua files are never read or executed. Wayland is required. When the mode turns on, `shell.glassBehindWindow` is the
+    support capability, the bootstrap's `glassBehindWindow` and the `ArdiaGlass` `behindWindow` event carry the live state,
+    the host's own backing becomes transparent and `chromium-linux-omarchy-glass.patch` clears the window's Wayland opaque
+    region. Hyprland owns the blur; Ardia only paints genuinely translucent backdrop regions. Pages, text, icons and controls
+    stay opaque, and X11 or any non-Omarchy desktop keeps the opaque path.
 - **Extension popups and side panels** are native views (`ac_linux_extension_views.cc`).
   - **Popups** sit above the shell. The shell sends where a popup hangs (`extensionView.place`: the anchor and the
     room, in shell CSS px). The engine sizes it from the extension's own auto-resize, capped by that room, places it on

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { StyleSheet, View } from "react-native";
 import type { MeadowProps, PowerUpProps, ThemeSwatchProps, WindowBackdropProps } from "@ardia-real/shaders";
 import { backdropUnderColor, type ThemeTexture } from "@ardia/core";
@@ -14,7 +14,7 @@ import { FilmGrain, Vibrancy } from "./web/gl/Vibrancy";
 import { mountMeadow, type MeadowScene } from "./web/gl/meadow";
 import { baseLine, baseStops, GRAIN_POINTS, GRAIN_SIDE, grainAlpha, overlayLine, overlayStops, padLayers, stopCss, swatchColors, type SwatchLine, type SwatchStop } from "./web/gl/themeSwatch";
 import { useNativeBackdropRoot, usePageHoleLayer } from "../shellAbove";
-import { behindWindowGlassAvailable, nativeWindowBackdrop, refreshBehindWindowGlass, watchBehindWindowGlass } from "@platform/windowGlass";
+import { behindWindowGlassAvailable, nativeWindowBackdrop, refreshBehindWindowGlass, watchBehindWindowGlass, watchBehindWindowGlassAvailability } from "@platform/windowGlass";
 import { themedBackdropTheme, treatmentBackdropTheme, type BackdropThemeSource } from "../backdropTheme";
 import { behindWindowGlassSwitch, glassTreatment, wantsBehindWindowGlass } from "../behindWindowGlass";
 import { useSurfaceDark } from "./web/chrome";
@@ -63,7 +63,7 @@ export function WindowBackdrop({
   const uniformsAt = useMemo(() => (css: [number, number]) => backdropUniforms({ colors, angle, grainOpacity, grainScale }, css), [key]);
   const layer = useRef<View & HTMLElement>(null);
   usePageHoleLayer(layer);
-  const [glassAvailable] = useState(behindWindowGlassAvailable);
+  const glassAvailable = useSyncExternalStore(watchBehindWindowGlassAvailability, behindWindowGlassAvailable, behindWindowGlassAvailable);
   const backdropRoot = useNativeBackdropRoot();
   const [nativeThemeAvailable] = useState(nativeWindowBackdrop);
   const nativeTheme = nativeThemeAvailable && backdropRoot;

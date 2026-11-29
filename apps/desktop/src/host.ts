@@ -24,6 +24,7 @@ export type ArdiaHost = {
     adoptTabs?: UnclaimedTab[];
     chromeMade?: boolean;
     glassPanels?: boolean;
+    glassBehindWindow?: boolean;
     sandboxDecision?: string;
     shellZoom?: number;
     surface?: string;

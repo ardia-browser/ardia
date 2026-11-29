@@ -1,0 +1,28 @@
+Omarchy Glassy turns the compositor's blur on outside the window. Ardia then has to present a genuinely translucent
+window surface: on Wayland an opaque region left covering the client area tells the compositor to ignore the alpha the
+shell draws, and the answer has to follow the toggle live rather than a command-line choice. The Linux host owns that
+answer through g_ardia_linux_omarchy_glass. Clearing the hint only costs compositor occlusion culling while the mode is
+on; outside Omarchy Glassy the existing opaque region is unchanged. The hook is null outside the Linux host.
+--- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_linux.cc
++++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_linux.cc
+@@ -37,6 +37,10 @@
+ #include "ui/views/widget/widget.h"
+ #include "ui/views/window/frame_view_utils_linux.h"
+
++class BrowserWindowInterface;
++
++bool (*g_ardia_linux_omarchy_glass)(const BrowserWindowInterface*) = nullptr;
++
+ namespace {
+
+ #if BUILDFLAG(USE_DBUS)
+@@ -190,5 +194,9 @@
+       opaque_region.push_back(
+           gfx::ScaleToEnclosingRect(opaque_region_dip, scale));
+     }
++    if (g_ardia_linux_omarchy_glass && browser_view_ && browser_view_->browser() &&
++        g_ardia_linux_omarchy_glass(browser_view_->browser())) {
++      opaque_region.clear();
++    }
+     window->SetOpaqueRegion(opaque_region);
+   }

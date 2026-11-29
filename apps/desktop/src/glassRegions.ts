@@ -107,6 +107,7 @@ export function createGlassRegions(deps: GlassDeps, initiallyAvailable: boolean,
   let sentKey = "";
   let active = false;
   let holesKey = "";
+  let behindWindow = options.behindWindow === true;
 
   const syncActivity = () => {
     const now = available && entries.size > 0;
@@ -120,7 +121,7 @@ export function createGlassRegions(deps: GlassDeps, initiallyAvailable: boolean,
     return false;
   };
 
-  const overSurface = (rect: Rect) => options.behindWindow === true || pages.some((page) => intersection(rect, page));
+  const overSurface = (rect: Rect) => behindWindow || pages.some((page) => intersection(rect, page));
   const eligible = (element: Element, entry: Entry) =>
     !!entry.geometry && entry.geometry.opacity > 0 && overSurface(entry.geometry.rect) && !nested(element);
 
@@ -330,7 +331,12 @@ export function createGlassRegions(deps: GlassDeps, initiallyAvailable: boolean,
     available: () => available,
     refresh: nextFrame,
     flushNow: flush,
-    behindWindow: () => options.behindWindow === true,
+    behindWindow: () => behindWindow,
+    setBehindWindow(value: boolean) {
+      if (behindWindow === value) return;
+      behindWindow = value;
+      nextFrame();
+    },
     status: () => ({
       available,
       generation,

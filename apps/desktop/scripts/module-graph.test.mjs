@@ -454,7 +454,15 @@ test("the linux and win builds keep the Mac twins and Mac glass out", { timeout:
   for (const mode of ["linux", "win"]) {
     const { ids, chunks } = await productionGraph(mode);
     assert.deepEqual(ids.filter((id) => id.startsWith(`${desktop}platform/mac/`) || /\.mac\.tsx?$/.test(id)), [], `${mode} has a Mac twin`);
-    assert.ok(ids.includes(`${desktop}platform/windowGlass.desktop.ts`), `${mode} takes the no-op window glass`);
     assert.ok(!chunks.some((chunk) => chunk.code.includes("shell.backdropRegions")), `${mode} asks for Mac backdrop glass`);
   }
+});
+
+test("the linux build takes the live Omarchy window glass seam and Windows keeps the no-op one", { timeout: 120000 }, async () => {
+  const linux = await productionGraph("linux");
+  assert.ok(linux.ids.includes(`${desktop}platform/windowGlass.linux.ts`), "linux takes the Omarchy window glass");
+  assert.ok(!linux.ids.includes(`${desktop}platform/windowGlass.desktop.ts`), "linux does not take the no-op window glass");
+  const win = await productionGraph("win");
+  assert.ok(win.ids.includes(`${desktop}platform/windowGlass.desktop.ts`), "win takes the no-op window glass");
+  assert.ok(!win.ids.includes(`${desktop}platform/windowGlass.linux.ts`), "win keeps the Omarchy watcher out");
 });

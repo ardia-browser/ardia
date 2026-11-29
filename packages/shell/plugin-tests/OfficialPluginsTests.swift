@@ -245,6 +245,21 @@ final class OfficialPluginsTests: XCTestCase {
     XCTAssertNil(OfficialInstaller.promote("tool", folderId: made.copy.folderId, approved: PluginFiles.approvalHash(text: made.manifest, folderId: made.copy.folderId), store: store, pin: pin))
   }
 
+  func testPromotionTakesAPreviewApprovalOnlyWhileThePreviewIsOn() throws {
+    let archive = try pluginArchive(manifest())
+    let sha = try XCTUnwrap(OfficialArchive.sha256(file: archive))
+    let made = try publish(archive, entry: entry(sha: sha)).get()
+    let pin = OfficialPin(entries: [entry(sha: sha)])
+    let salted = PluginFiles.previewApprovalHash(text: made.manifest, folderId: made.copy.folderId)
+    let wasOn = PluginFiles.platformPreview
+    defer { PluginFiles.platformPreview = wasOn }
+    PluginFiles.platformPreview = false
+    XCTAssertNotNil(OfficialInstaller.promote("tool", folderId: made.copy.folderId, approved: salted, store: store, pin: pin), "a preview approval switches nothing with the preview off")
+    PluginFiles.platformPreview = true
+    XCTAssertNil(OfficialInstaller.promote("tool", folderId: made.copy.folderId, approved: salted, store: store, pin: pin))
+    XCTAssertEqual(store.active("tool")?.sha, sha)
+  }
+
   func testASha256MismatchIsRefusedAndLeavesNothing() throws {
     let archive = try pluginArchive(manifest())
     let result = publish(archive, entry: entry(sha: String(repeating: "0", count: 64)))

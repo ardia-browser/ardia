@@ -80,6 +80,26 @@ final class PluginProgramsTests: XCTestCase {
     }
   }
 
+  func testAPreviewApprovalLinksProgramsOnlyWhileThePreviewIsOn() throws {
+    let folder = try makePlugin("greeter", version: "1.0.0", say: "one")
+    let opened = try XCTUnwrap(PluginFiles.openFolder(folder))
+    defer { opened.close() }
+    guard case .text(let text) = PluginFiles.readManifest(in: opened) else { return XCTFail("no manifest") }
+    let salted = PluginFiles.previewApprovalHash(text: text, folderId: opened.id)
+    let wasOn = PluginFiles.platformPreview
+    defer { PluginFiles.platformPreview = wasOn }
+    PluginFiles.platformPreview = false
+    let off = ProgramPlaces(store: "\(root)/off", binDir: "\(root)/bin-off")
+    guard case .failure = PluginPrograms.install(plugin: "greeter", from: opened, approved: salted, version: "1.0.0", programs: [tool], places: off) else {
+      return XCTFail("a preview approval links nothing with the preview off")
+    }
+    XCTAssertNil(PluginPrograms.linkTarget("\(off.binDir)/hello-tool"))
+    PluginFiles.platformPreview = true
+    let linked = try PluginPrograms.install(plugin: "greeter", from: opened, approved: salted, version: "1.0.0", programs: [tool], places: places).get()
+    XCTAssertEqual(linked.linked, ["hello-tool"])
+    XCTAssertEqual(run(binPath), "one")
+  }
+
   func testTheSameApprovalReusesItsCopy() throws {
     let folder = try makePlugin("greeter", version: "1.0.0", say: "one")
     let first = try install(folder, version: "1.0.0")

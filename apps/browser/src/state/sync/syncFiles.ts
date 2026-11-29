@@ -296,7 +296,13 @@ export function syncFiles(current: () => SyncDoc, marks: SessionMarkHooks = NO_M
     state.loaded = true;
     const covers = journal.lastId;
     const seqs = Object.fromEntries(Object.entries(doc.scopes).map(([k, s]) => [k, s.seq]));
-    const json = JSON.stringify(doc.scopes);
+    let json: string;
+    try {
+      json = JSON.stringify(doc.scopes);
+    } catch (error) {
+      warnFor(consent, "[sync] couldn't save the sync state", error);
+      return;
+    }
     const rebaseIds = Object.fromEntries(Object.entries(doc.scopes).map(([name, scoped]) => [name, scoped.rebaseId]));
     const seen = new Clock("", doc.clock);
     if (state.clock) seen.observe(state.clock.last);

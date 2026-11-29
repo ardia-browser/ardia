@@ -594,3 +594,74 @@ test("a batch cut short before its cycle record was saved still counts as possib
   assert.equal(b.memory.get("b:z"), "Z1");
   assert.equal(a.memory.get("b:z"), "Z1");
 });
+
+test("an apply that keeps failing journals each transition once, however many cycles retry it", async () => {
+  const { a, b } = await pairWith({ "b:t1": "A", "b:t2": "T2" });
+  b.mode = { failsAfter: "b:t1" };
+  await remoteChange(a, b, () => a.memory.set("b:t1", "B"));
+  const journaled = () => b.saved.filter((s) => s.kind === "batch").map((s) => JSON.parse(s.json) as ApplyBatch);
+  const afterFirstFailure = journaled().length;
+  for (let i = 0; i < 6; i++) {
+    b.tick(15_000);
+    await b.sync();
+  }
+  assert.equal(b.state.applying?.length, 1);
+  assert.equal(journaled().length, afterFirstFailure);
+  await remoteChange(a, b, () => (a.memory.set("b:t1", "C"), a.memory.set("b:t2", "T2 renamed")));
+  assert.deepEqual(journaled().at(-1)!.k, { "b:t1": ['"A"', '"C"'], "b:t2": ['"T2"', '"T2 renamed"'] });
+  const afterNewTargets = journaled().length;
+  for (let i = 0; i < 6; i++) {
+    b.tick(15_000);
+    await b.sync();
+  }
+  assert.equal(b.state.applying?.length, 2);
+  assert.equal(journaled().length, afterNewTargets);
+  await remoteChange(a, b, () => a.memory.set("b:t3", "T3"));
+  assert.deepEqual(journaled().at(-1)!.k, { "b:t3": [null, '"T3"'] });
+  assert.equal(b.state.applying?.length, 3);
+});
+
+test("a failing apply that later succeeds keeps its batch for Chrome's save window, then drops it", async () => {
+  const { a, b } = await pairWith({ "b:t1": "A" });
+  b.mode = { failsAfter: "b:t1" };
+  await remoteChange(a, b, () => a.memory.set("b:t1", "B"));
+  for (let i = 0; i < 6; i++) {
+    b.tick(15_000);
+    await b.sync();
+  }
+  b.mode = {};
+  b.tick(1_000);
+  await b.sync();
+  assert.equal(b.memory.get("b:t1"), "B");
+  b.tick(1_000);
+  await b.sync();
+  assert.equal(b.state.applying?.length, 1, "Chrome still has time to save the apply");
+  b.steady += SAVE_MS;
+  await b.sync();
+  assert.equal(b.state.applying, undefined);
+});
+
+test("a Mac killed right after a long-failing apply finally lands, before Chrome saved it, still recovers", async () => {
+  const { a, b } = await pairWith({ "b:t1": "A", "b:t2": "T2" });
+  b.mode = { failsAfter: "b:t1" };
+  await remoteChange(a, b, () => a.memory.set("b:t1", "B"));
+  for (let i = 0; i < 6; i++) {
+    b.tick(15_000);
+    await b.sync();
+  }
+  b.mode = {};
+  b.tick(1_000);
+  await b.sync();
+  assert.equal(b.memory.get("b:t1"), "B");
+  b.killed();
+  assert.equal(b.memory.get("b:t1"), "A");
+  a.memory.delete("b:t2");
+  a.tick(1_000);
+  await a.sync();
+  b.tick(60_000);
+  const { published } = await b.sync();
+  assert.equal(published, 0);
+  await settle([b, a], 3);
+  assert.deepEqual(view(a), { "b:t1": "B" });
+  assert.deepEqual(view(b), view(a));
+});

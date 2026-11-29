@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { displayTitle, isArchivedDeep, pagePath } from "../../shared/model";
+import { displayTitle, isArchivedDeep } from "../../shared/model";
+import { pagePathOf } from "../app/slugs";
 import type { PageId, WorkspaceId } from "../../shared/protocol";
 import { useApp } from "../app/context";
 import { usePageMeta } from "../app/hooks";
@@ -43,16 +44,16 @@ export function PageView({ workspace, page }: { workspace: WorkspaceId; page: Pa
   }, [meta?.icon, meta?.title]);
 
   const shownPath = app.client.path();
+  const canonicalPath = pagePathOf(page);
   useEffect(() => {
     if (!meta || app.route.kind !== "page" || app.route.page !== page) return;
     const timer = setTimeout(() => {
       const current = app.client.path();
       const [pathname, query] = current.split("?");
-      const wanted = pagePath(meta);
-      if (pathname !== wanted) app.navigate(`${wanted}${query ? `?${query}` : ""}`, { replace: true });
+      if (pathname !== canonicalPath) app.navigate(`${canonicalPath}${query ? `?${query}` : ""}`, { replace: true });
     }, 400);
     return () => clearTimeout(timer);
-  }, [meta?.title, shownPath]);
+  }, [meta?.title, shownPath, canonicalPath]);
 
   if (!meta) return null;
   const ref = { workspace, page };

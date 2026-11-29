@@ -1,5 +1,7 @@
 export * as Y from "yjs";
 export * as model from "../../src/shared/model";
+export * as slugs from "../../src/shared/slugs";
+export { parseRoute } from "../../src/page/app/route";
 export * as protocol from "../../src/shared/protocol";
 export * as bytes from "../../src/shared/bytes";
 export { WorkspaceStore, encodeRecord, decodeRecords, DISK_ORIGIN, LOG_HEADER, fullState } from "../../src/main/storage";

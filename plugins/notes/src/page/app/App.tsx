@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { childrenOf, displayTitle, getPage, isArchivedDeep, pagePath, updatePage } from "../../shared/model";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { childrenOf, displayTitle, getPage, isArchivedDeep, updatePage } from "../../shared/model";
 import type { PageId, WorkspaceId } from "../../shared/protocol";
 import type { NotesClient } from "../client/types";
 import { Sidebar } from "../sidebar/Sidebar";
@@ -12,7 +12,8 @@ import { useDatabaseHost } from "../view/PageBody";
 import { Toasts, toast } from "../ui/toast";
 import { TemplateGalleryHost } from "../templates/Gallery";
 import { AppContext, type AppApi, type PageRef } from "./context";
-import { useMe, useNarrow, usePath, usePresence, useStored, useTrees, useWindowStored, useWorkspaces } from "./hooks";
+import { useMe, useNarrow, usePath, usePresence, useStored, useTrees, useTreesVersion, useWindowStored, useWorkspaces } from "./hooks";
+import { pagePathOf, pageSlugs, useSlugTrees } from "./slugs";
 import { parseRoute, withParams } from "./route";
 import { ImportSheetHost } from "../import/ImportSheet";
 import { OnboardingHost } from "../onboarding/Onboarding";
@@ -33,8 +34,18 @@ function Shell({ client }: { client: NotesClient }) {
   const workspaces = useWorkspaces(client);
   const presence = usePresence(client);
   const path = usePath(client);
-  const route = useMemo(() => parseRoute(path), [path]);
   const { trees, synced } = useTrees(client, workspaces);
+  useSlugTrees(trees);
+  const treesVersion = useTreesVersion(trees);
+  const sticky = useRef<{ pathname: string; page: string } | null>(null);
+  const route = useMemo(() => {
+    const slugs = pageSlugs();
+    const pathname = path.split("?")[0] ?? "";
+    const held = sticky.current;
+    const parsed = parseRoute(path, (p) => (held && held.pathname === pathname && slugs.has(held.page) ? held.page : slugs.resolve(p)));
+    sticky.current = parsed.kind === "page" ? { pathname, page: parsed.page } : null;
+    return parsed;
+  }, [path, trees, treesVersion]);
   const [favorites, setFavorites] = useStored<PageRef[]>("favorites", []);
   const [recents, setRecents] = useStored<PageRef[]>("recents", []);
   const [expanded, setExpandedMap] = useStored<Record<string, boolean>>("expanded", {});
@@ -66,18 +77,14 @@ function Shell({ client }: { client: NotesClient }) {
 
   const openPage: AppApi["openPage"] = useCallback(
     (page, options = {}) => {
-      const ws = options.workspace ?? workspaceOf(page);
-      const tree = ws ? trees.get(ws) : null;
-      const meta = tree ? getPage(tree, page) : null;
-      const base = meta ? pagePath(meta) : `/${page}`;
-      const to = withParams(base, { block: options.block ?? null, p: options.peek ?? null, v: options.view ?? null });
+      const to = withParams(pagePathOf(page), { block: options.block ?? null, p: options.peek ?? null, v: options.view ?? null });
       if (options.newTab) {
         void client.call("openUrl", { url: `ardia://notes${to}` });
         return;
       }
       client.navigate(to, { replace: options.replace });
     },
-    [client, trees, workspaceOf],
+    [client],
   );
 
   const newPage: AppApi["newPage"] = useCallback(
@@ -97,10 +104,7 @@ function Shell({ client }: { client: NotesClient }) {
       const tree = trees.get(workspace);
       if (tree && options.isTemplate) updatePage(tree, page, { isTemplate: true }, me.deviceId);
       if (options.parent) setExpandedMap((old) => ({ ...old, [`${workspace}:${options.parent}`]: true }));
-      if (options.open !== false) {
-        const meta = tree ? getPage(tree, page) : null;
-        client.navigate(meta ? pagePath(meta) : `/Untitled-${page}`);
-      }
+      if (options.open !== false) client.navigate(pagePathOf(page));
       return { workspace, page };
     },
     [client, activeWorkspace, trees, me.deviceId],
@@ -158,9 +162,7 @@ function Shell({ client }: { client: NotesClient }) {
     sidebarOpen,
     toggleSidebar: () => setSidebarOpen((o) => !o),
     copyLink: (ref) => {
-      const tree = trees.get(ref.workspace);
-      const meta = tree ? getPage(tree, ref.page) : null;
-      void navigator.clipboard?.writeText(`ardia://notes${meta ? pagePath(meta) : `/${ref.page}`}`).catch(() => {});
+      void navigator.clipboard?.writeText(`ardia://notes${pagePathOf(ref.page)}`).catch(() => {});
       toast("Copied link to page");
     },
     moveDialog: (ref) => setMoving(ref),

@@ -47,7 +47,7 @@ export function NotFound({ message = "This page doesn’t exist" }: { message?: 
   );
 }
 
-function ResolvingPage({ page }: { page: string }) {
+function ResolvingPage({ page, redirect = false }: { page: string; redirect?: boolean }) {
   const app = useApp();
   const [state, setState] = useState<"resolving" | "missing">("resolving");
   useEffect(() => {
@@ -58,6 +58,10 @@ function ResolvingPage({ page }: { page: string }) {
       .then((hit) => {
         if (!live) return;
         if (!hit) setState("missing");
+        else if (redirect) {
+          const query = app.client.path().split("?")[1];
+          app.navigate(`/${hit.page}${query ? `?${query}` : ""}`, { replace: true });
+        }
       })
       .catch(() => live && setState("missing"));
     return () => {
@@ -97,6 +101,7 @@ export function MainView({ synced }: { synced: boolean }) {
       </div>
     );
   else if (route.kind === "settings") content = <SettingsView />;
-  else content = <NotFound />;
+  else if (!synced) content = <div className="n-main-col"><PageSkeleton /></div>;
+  else content = <ResolvingPage key={route.path} page={route.path} redirect />;
   return <main className="n-main">{content}</main>;
 }

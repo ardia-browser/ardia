@@ -17,8 +17,6 @@ import {
   movePage,
   newId,
   orderBetween,
-  pageIdFromPath,
-  pagePath,
   pagesOf,
   plainText,
   restorePage,
@@ -56,6 +54,7 @@ import { FILE_BYTES_MAX, WorkspaceStore, fullState, defaultTimers, type StoreOpt
 import { seedWelcome } from "./welcome";
 import { applyStarter } from "./starters";
 import { Counts } from "./counts";
+import { PageSlugs } from "../shared/slugs";
 import { isBlankFragment } from "../shared/blocks";
 import { instantiateTemplate, templateById } from "../shared/templates";
 import { templateUseCount } from "../shared/templates/counts";
@@ -258,6 +257,7 @@ export class Notes {
   private history!: History;
   private storedMe: { name?: string; color?: string } = {};
   private lastPage: { workspace: string; page: string } | null = null;
+  private slugs = new PageSlugs();
   private lastWorkspace: string | null = null;
   private lastPageTimer: unknown = null;
   private workspacesTimer: unknown = null;
@@ -2111,16 +2111,16 @@ export class Notes {
   async resolve(path: string): Promise<{ workspace: string; page: string } | null> {
     await this.start();
     const clean = path.split(/[?#]/)[0] ?? "";
-    const id = pageIdFromPath(clean);
-    if (id) {
+    if (clean.replace(/\/+/g, "") !== "") {
+      for (const space of this.spaces.values()) await space.opening;
+      const id = this.pageSlugs().resolve(clean);
+      if (!id) return null;
       for (const space of this.spaces.values()) {
-        await space.opening;
         const page = space.tree ? getPage(space.tree, id) : null;
         if (page && !page.deleted && !isShareLink(page)) return { workspace: space.record.id, page: id };
       }
       return null;
     }
-    if (clean.replace(/\/+/g, "") !== "") return null;
     const last = this.lastPage;
     if (last) {
       const space = this.spaces.get(last.workspace);
@@ -2142,11 +2142,19 @@ export class Notes {
     return null;
   }
 
+  private pageSlugs(): PageSlugs {
+    return this.slugs.refresh([...this.spaces.values()].flatMap((space) => (space.tree ? [space.tree] : [])));
+  }
+
+  pagePath(page: string): string {
+    return this.pageSlugs().pathOf(page);
+  }
+
   async newPage(): Promise<string> {
     await this.start();
     const wsId = this.lastWorkspace && this.spaces.has(this.lastWorkspace) && !this.spaces.get(this.lastWorkspace)!.record.root ? this.lastWorkspace : this.records.find((r) => !r.root)?.id;
     const { page } = await this.call("createPage", { workspace: wsId ?? "", parent: "", kind: "page" });
-    const path = pagePath({ id: page, title: "" });
+    const path = this.pagePath(page);
     await this.host.openPage(path);
     return path;
   }
@@ -2167,7 +2175,7 @@ export class Notes {
       const kind = this.kindOf(hit.workspace, hit.page);
       const crumbs = hit.path.length ? hit.path.join(" / ") : this.workspaceName(hit.workspace);
       const subtitle = hit.snippet || crumbs;
-      return { title: hit.title, url: `ardia://notes${pagePath({ id: hit.page, title: hit.title })}`, subtitle, icon: kind === "database" ? "tablecells" : "doc.text" };
+      return { title: hit.title, url: `ardia://notes${this.pagePath(hit.page)}`, subtitle, icon: kind === "database" ? "tablecells" : "doc.text" };
     });
   }
 
@@ -2221,6 +2229,12 @@ export class Notes {
         return `file:${await space.store.putFile(bytes, extFor(name, type))}`;
       },
       openPath: (path) => this.host.openPage(path),
+      pagePath: (page) => this.pagePath(page),
+      resolvePath: async (path) => {
+        await this.start();
+        for (const space of this.spaces.values()) await space.opening;
+        return this.pageSlugs().resolve(path);
+      },
       setting: (key) => this.host.setting(key),
       storage: this.host.storage,
       reindex: () => this.reindexNow(),

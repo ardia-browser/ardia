@@ -18,7 +18,6 @@ import {
   movePage,
   newId,
   orderBetween,
-  pageIdFromPath,
   pagesOf,
   plainText,
   restorePage,
@@ -33,6 +32,7 @@ import { writeBlocks } from "../editor/ops";
 import { isBlankFragment } from "../../shared/blocks";
 import { instantiateTemplate, templateById } from "../../shared/templates";
 import { templateUseCount } from "../../shared/templates/counts";
+import { PageSlugs } from "../../shared/slugs";
 
 type Key = string;
 type StoredVersion = VersionInfo & { state: string };
@@ -589,7 +589,7 @@ export function createMockClient(options: MockOptions = {}): NotesClient & { int
     },
     search: (args) => search(args),
     resolve: ({ path }) => {
-      const id = pageIdFromPath(path);
+      const id = new PageSlugs().refresh(workspaces.map((w) => tree(w.id))).resolve(path);
       if (!id) return null;
       const found = workspaces.find((w) => {
         const meta = getPage(tree(w.id), id);

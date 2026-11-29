@@ -23,6 +23,7 @@ import { Menu, MenuItem, MenuLabel, MenuSeparator, Popover, Segmented, Toggle, t
 import { GroupLabel } from "./views/board";
 import { AddPropertyMenu } from "./views/table";
 import { registerCss } from "./styles";
+import { pagePathOf } from "../app/slugs";
 
 type Page = "main" | "layout" | "properties" | "group" | "subgroup" | "limit" | "openAs" | "add";
 
@@ -122,7 +123,7 @@ export function ViewSettings({ m, actions, view, anchor, onClose, onOpenFilter, 
         <MenuItem icon={m.settings.openAs === "center" ? "centerPeek" : m.settings.openAs === "full" ? "fullPage" : "sidePeek"} label="Open pages in" right={m.settings.openAs === "side" ? "Side peek" : m.settings.openAs === "center" ? "Center peek" : "Full page"} chevron testId="db-settings-open-as" onSelect={() => setPage("openAs")} />
         <MenuItem icon={locked ? "unlock" : "lock"} label={locked ? "Unlock database" : "Lock database"} testId="db-settings-lock" onSelect={() => updateSettings(m.doc, { locked: !m.settings.locked })} />
         <MenuItem icon="link" label="Copy link to view" onSelect={() => {
-          const url = `ardia://notes/${(m.meta?.title || "Untitled").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "Untitled"}-${m.page}?v=${view.id}`;
+          const url = `ardia://notes${pagePathOf(m.page)}?v=${view.id}`;
           navigator.clipboard?.writeText(url).catch(() => {});
           onClose();
         }} />

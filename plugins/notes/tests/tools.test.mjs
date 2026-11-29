@@ -305,7 +305,7 @@ test("pages: create, nest, update, move, duplicate, trash, restore, delete, open
   await d.call("trash", { action: "delete", page: copy.id });
   await d.fails("pages", { action: "get", page: copy.id }, /no page/);
   await d.call("pages", { action: "open", page: parent.id });
-  assert.equal(d.opened.at(-1), `/Launch-${parent.id}`);
+  assert.equal(d.opened.at(-1), "/launch");
   const tree = await d.call("pages", { action: "tree" });
   assert.ok(tree.pages.some((p) => p.id === parent.id));
   await d.call("pages", { action: "update", page: parent.id, locked: true });
@@ -509,4 +509,27 @@ test("a database whose views are stored by id is set up already: the tools never
   const views = (await d.call("views", { action: "list", database: inline.database.id })).views;
   assert.deepEqual(views.map((v) => v.type), ["board"], "no default table view is added");
   assert.equal(doc.getMap("viewsById").size, 1);
+});
+
+test("page addresses are clean slugs; tools resolve them, renamed pages and old id addresses", async () => {
+  const d = await device();
+  const first = (await d.call("pages", { action: "create", title: "Meeting notes" })).page;
+  await new Promise((r) => setTimeout(r, 5));
+  const second = (await d.call("pages", { action: "create", title: "Meeting notes" })).page;
+  assert.equal(first.address, "ardia://notes/meeting-notes");
+  assert.equal(second.address, "ardia://notes/meeting-notes-2");
+  assert.equal((await d.call("pages", { action: "resolve", address: "ardia://notes/meeting-notes-2" })).page.id, second.id);
+  assert.equal((await d.call("pages", { action: "resolve", address: `ardia://notes/Old-Title-${second.id}` })).page.id, second.id);
+  assert.equal((await d.call("pages", { action: "get", page: "ardia://notes/Meeting-Notes" })).page.id, first.id);
+  assert.equal((await d.call("pages", { action: "open", page: second.id })).opened, "ardia://notes/meeting-notes-2");
+  assert.equal(d.opened.at(-1), "/meeting-notes-2");
+  await d.call("pages", { action: "update", page: first.id, title: "Standup" });
+  assert.deepEqual(await d.notes.resolve("/standup"), { workspace: d.ws, page: first.id });
+  assert.deepEqual(await d.notes.resolve("/meeting-notes"), { workspace: d.ws, page: second.id });
+  assert.deepEqual(await d.notes.resolve("/meeting-notes-2"), { workspace: d.ws, page: second.id });
+  assert.deepEqual(await d.notes.resolve(`/${first.id}`), { workspace: d.ws, page: first.id });
+  assert.equal((await d.call("pages", { action: "get", page: second.id })).page.address, "ardia://notes/meeting-notes");
+  const settings = (await d.call("pages", { action: "create", title: "Settings" })).page;
+  assert.equal(settings.address, "ardia://notes/settings-2");
+  assert.equal(await d.notes.resolve("/settings"), null);
 });

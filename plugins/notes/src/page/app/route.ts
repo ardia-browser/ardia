@@ -9,7 +9,7 @@ export type Route =
   | { kind: "settings" }
   | { kind: "missing"; path: string };
 
-export function parseRoute(path: string): Route {
+export function parseRoute(path: string, resolvePage: (pathname: string) => string | null = pageIdFromPath): Route {
   const [pathname = "/", search = ""] = path.split("?");
   const params = new URLSearchParams(search.split("#")[0]);
   const first = pathname.split("/").filter(Boolean)[0] ?? "";
@@ -18,7 +18,7 @@ export function parseRoute(path: string): Route {
   if (first === "search") return { kind: "search", query: params.get("q") ?? "" };
   if (first === "trash") return { kind: "trash" };
   if (first === "settings") return { kind: "settings" };
-  const page = pageIdFromPath(pathname);
+  const page = resolvePage(pathname);
   if (!page) return { kind: "missing", path };
   return { kind: "page", page, block: params.get("block"), view: params.get("v"), peek: params.get("p") };
 }

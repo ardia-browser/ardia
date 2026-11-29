@@ -1,5 +1,5 @@
 import type * as Y from "yjs";
-import { allPages, ancestorsOf, blocksOf, displayTitle, getPage, isArchivedDeep, isShareLink, pageIdFromPath, pagePath, updatePage, type PageMeta } from "../../shared/model";
+import { allPages, ancestorsOf, blocksOf, displayTitle, getPage, isArchivedDeep, isShareLink, updatePage, type PageMeta } from "../../shared/model";
 import type { NotesAccess } from "./access";
 import { readDoc, type Block } from "./blocks";
 import { blocksToMarkdown } from "./markdown";
@@ -37,7 +37,8 @@ export class Session {
     if (typeof ref !== "string" || !ref.trim()) throw new ToolError(`${field} is required: a page id, an ardia://notes/… address or a page title.`);
     const wanted = ref.trim();
     const pool = options.workspace !== undefined ? [await this.workspace(options.workspace)] : this.workspaceIds();
-    const id = PAGE_ID.test(wanted) ? wanted : wanted.includes("/") || wanted.includes("-") ? pageIdFromPath(wanted.replace(/^ardia:\/\/notes/, "")) : null;
+    const address = /^ardia:\/\/notes\//i.test(wanted) || wanted.startsWith("/") ? wanted.replace(/^ardia:\/\/notes/i, "") : null;
+    const id = PAGE_ID.test(wanted) ? wanted : address !== null || wanted.includes("-") ? await this.a.resolvePath(address ?? `/${wanted}`) : null;
     const check = (found: Found) => {
       if (options.kind && found.meta.kind !== options.kind) throw new ToolError(`${field} '${displayTitle(found.meta)}' (${found.meta.id}) is a ${found.meta.kind}, not a ${options.kind}.`);
       if (!options.archived && isArchivedDeep(found.tree, found.meta.id)) throw new ToolError(`${field} '${displayTitle(found.meta)}' (${found.meta.id}) is in the trash; restore it with trash restore {page: "${found.meta.id}"} first.`);
@@ -95,7 +96,7 @@ export class Session {
       kind: m.kind,
       parent: m.parent,
       path: ancestorsOf(found.tree, m.id).map((p) => ({ id: p.id, title: displayTitle(p) })),
-      address: `ardia://notes${pagePath(m)}`,
+      address: `ardia://notes${this.a.pagePath(m.id)}`,
       cover: m.cover,
       coverY: m.coverY,
       font: m.font,

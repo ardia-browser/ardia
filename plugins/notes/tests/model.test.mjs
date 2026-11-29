@@ -45,7 +45,6 @@ test("orderBetween always sorts between its neighbours", () => {
 test("slugs and paths", () => {
   assert.equal(model.slug("Crème brûlée: a recipe!"), "Creme-brulee-a-recipe");
   assert.equal(model.slug(""), "Untitled");
-  assert.equal(model.pagePath({ id: "0123456789ab", title: "Hello World" }), "/Hello-World-0123456789ab");
   assert.equal(model.pageIdFromPath("/Hello-World-0123456789ab?v=x"), "0123456789ab");
   assert.equal(model.pageIdFromPath("/0123456789ab"), "0123456789ab");
   assert.equal(model.pageIdFromPath("/search"), null);

@@ -156,7 +156,7 @@ test("first start makes My Notes with a welcome tree, and the omnibox finds it",
   const start = model.childrenOf(tree, "")[0];
   const hits = d.notes.omnibox("callouts", "notes");
   assert.equal(hits.length, 1);
-  assert.equal(hits[0].url, `ardia://notes/Getting-Started-${start.id}`);
+  assert.equal(hits[0].url, "ardia://notes/getting-started");
   assert.equal(hits[0].icon, "doc.text");
   assert.match(hits[0].subtitle, /Callouts/);
   assert.equal(d.notes.omnibox("tasks", "n")[0].icon, "tablecells");
@@ -169,10 +169,16 @@ test("first start makes My Notes with a welcome tree, and the omnibox finds it",
   const resolved = await d.notes.resolve("/");
   assert.deepEqual(resolved, { workspace: list[0].id, page: start.id });
   assert.deepEqual(await d.notes.resolve(`/Whatever-${start.id}?v=1`), { workspace: list[0].id, page: start.id });
+  assert.deepEqual(await d.notes.resolve("/getting-started?block=x"), { workspace: list[0].id, page: start.id });
+  assert.deepEqual(await d.notes.resolve("/Getting-Started"), { workspace: list[0].id, page: start.id });
+  assert.deepEqual(await d.notes.resolve(`/${start.id}`), { workspace: list[0].id, page: start.id });
   assert.equal(await d.notes.resolve("/search"), null);
+  assert.equal(await d.notes.resolve("/no-such-page"), null);
   const path = await d.notes.newPage();
-  assert.match(path, /^\/Untitled-[0-9a-f]{12}$/);
-  assert.deepEqual(d.opened, [path]);
+  assert.equal(path, "/untitled");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(await d.notes.newPage(), "/untitled-2");
+  assert.deepEqual(d.opened, [path, "/untitled-2"]);
 });
 
 test("two page views share edits and awareness through main", async () => {

@@ -2,7 +2,8 @@ import * as Y from "yjs";
 import { BlockNoteEditor, getNodeById } from "@blocknote/core";
 import { blocksToYXmlFragment, yXmlFragmentToBlocks } from "@blocknote/core/yjs";
 import { NodeSelection, TextSelection } from "prosemirror-state";
-import { blocksOf, pagePath, getPage } from "../../shared/model";
+import { blocksOf, getPage } from "../../shared/model";
+import { pagePathOf } from "../app/slugs";
 import { pageDocId } from "../../shared/protocol";
 import type { NotesClient } from "../client/types";
 import { schema, type NotesEditor } from "./schema";
@@ -101,8 +102,7 @@ export function isBlockSelection(editor: AnyEditor): boolean {
 }
 
 export function blockLink(tree: Y.Doc, page: string, blockId: string): string {
-  const meta = getPage(tree, page);
-  return `ardia://notes${meta ? pagePath(meta) : `/${page}`}?block=${blockId}`;
+  return `ardia://notes${pagePathOf(page)}?block=${blockId}`;
 }
 
 export async function appendBlocksToPage(client: NotesClient, workspace: string, page: string, blocks: AnyBlock[]) {

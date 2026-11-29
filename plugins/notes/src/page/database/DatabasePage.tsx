@@ -38,6 +38,7 @@ import { registerCss } from "./styles";
 import "./styles";
 import { openGallery } from "../templates/store";
 import { useReveal, useSwapRef } from "../ui/motion";
+import { pagePathOf } from "../app/slugs";
 
 const VIEW_PRUNE = ".db-card, .db-tr, .db-gallery-card, .db-list-row, .db-tl-row";
 
@@ -441,7 +442,7 @@ function Database(props: DatabasePageProps & { m: DatabaseModel }) {
             }} />
             <MenuItem icon="link" label="Copy link" onSelect={() => {
               const r = rowMenu.state!.value;
-              navigator.clipboard?.writeText(`ardia://notes/${(r.title || "Untitled").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "Untitled"}-${r.id}`).catch(() => {});
+              navigator.clipboard?.writeText(`ardia://notes${pagePathOf(r.id)}`).catch(() => {});
               rowMenu.close();
             }} />
             <MenuItem icon="trash" label="Delete" danger testId="db-row-delete" onSelect={() => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ancestorsOf, displayTitle, getPage, isArchivedDeep, pagePath, updatePage } from "../../shared/model";
+import { ancestorsOf, displayTitle, getPage, isArchivedDeep, updatePage } from "../../shared/model";
 import type { PageId, WorkspaceId, WorkspaceInfo } from "../../shared/protocol";
 import { useApp } from "../app/context";
 import { useFileIcon } from "../app/files";
@@ -20,6 +20,7 @@ import { WorkspaceTile } from "../sidebar/WorkspaceMenu";
 import { exportHtml, exportMarkdown, exportText, importMarkdown } from "./exporting";
 import { saveAsTemplate } from "../templates/actions";
 import { openGallery } from "../templates/store";
+import { pagePathOf } from "../app/slugs";
 
 type Person = { key: string; name: string; color: string };
 
@@ -302,7 +303,7 @@ function SharePopover({ anchor, workspace, page, onClose }: { anchor: HTMLElemen
   const ws = app.workspaces.find((w) => w.id === workspace);
   const tree = app.trees.get(workspace)!;
   const meta = getPage(tree, page);
-  const link = `ardia://notes${meta ? pagePath(meta) : `/${page}`}`;
+  const link = `ardia://notes${pagePathOf(page)}`;
   let body: React.ReactNode;
   if (ws?.pageShare) body = <PageShareBody workspace={ws} page={page} onClose={onClose} />;
   else if (ws?.shared)

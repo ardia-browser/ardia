@@ -14,6 +14,8 @@ export type NotesAccess = {
   flush(workspace: string, docs: string[]): Promise<boolean>;
   putFile(workspace: string, bytes: Uint8Array, name: string, type: string): Promise<string>;
   openPath(path: string): Promise<void>;
+  pagePath(page: string): string;
+  resolvePath(path: string): Promise<string | null>;
   setting(key: string): unknown;
   storage: { get<T = unknown>(key: string): Promise<T | undefined>; set(key: string, value: unknown): Promise<void> };
   reindex(): void;

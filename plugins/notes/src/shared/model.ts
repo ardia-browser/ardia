@@ -169,6 +169,10 @@ export function allPages(tree: Y.Doc): PageMeta[] {
   return index ? index.all.slice() : readAll(tree);
 }
 
+export function pageList(tree: Y.Doc): readonly PageMeta[] {
+  return pageIndex(tree)?.all ?? readAll(tree);
+}
+
 export const isLive = (p: PageMeta) => !p.deleted && p.archivedAt === 0;
 
 export const isShareLink = (p: Pick<PageMeta, "sharedIn" | "deleted"> | null | undefined): boolean => !!p && !p.deleted && p.sharedIn !== "";
@@ -314,8 +318,6 @@ export function slug(title: string): string {
     .replace(/-+$/g, "");
   return cleaned || "Untitled";
 }
-
-export const pagePath = (page: Pick<PageMeta, "id" | "title">) => `/${slug(page.title)}-${page.id}`;
 
 export function pageIdFromPath(path: string): PageId | null {
   const first = path.split(/[?#]/)[0]!.split("/").filter(Boolean)[0] ?? "";

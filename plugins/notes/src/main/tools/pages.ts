@@ -1,6 +1,6 @@
 import * as Y from "yjs";
 import { fromBase64 } from "../../shared/bytes";
-import { allPages, blocksOf, childrenOf, commentsOf, displayTitle, getPage, isArchivedDeep, pagePath, updatePage, type PageMeta } from "../../shared/model";
+import { allPages, blocksOf, childrenOf, commentsOf, displayTitle, getPage, isArchivedDeep, updatePage, type PageMeta } from "../../shared/model";
 import { createRow, databaseRows, initDatabase, readSettings, updateSettings } from "../../shared/database";
 import { databaseTools } from "./database";
 import { buildBlock, blockText, cleanBlock, cleanBlocks, readDoc, walkBlocks, writeDoc, type Block, type Inline, type StyledText, type TableContent } from "./blocks";
@@ -172,7 +172,7 @@ export function pageTools(s: Session) {
     open: async (args: Record<string, unknown>) => {
       const found = await s.page(args.page, { workspace: args.workspace, archived: true });
       const extra = args.view ? `?v=${encodeURIComponent(String(args.view))}` : args.peek ? `?p=${String(args.peek)}` : "";
-      const path = `${pagePath(found.meta)}${extra}`;
+      const path = `${s.a.pagePath(found.meta.id)}${extra}`;
       await s.a.openPath(path);
       return { opened: `ardia://notes${path}` };
     },
@@ -309,7 +309,7 @@ export function pageTools(s: Session) {
     s.a.reindex();
     const ws = args.workspace !== undefined ? await s.workspace(args.workspace) : undefined;
     const hits = (await s.a.run("search", { query: String(args.query ?? ""), ...(ws ? { workspace: ws } : {}), ...(args.limit !== undefined ? { limit: args.limit } : {}), ...(args.titlesOnly !== undefined ? { titlesOnly: args.titlesOnly } : {}) })) as { workspace: string; page: string; title: string; icon: string; path: string[]; snippet: string; score: number; updatedAt: number }[];
-    return { query: args.query, hits: hits.map((h) => ({ id: h.page, workspace: h.workspace, title: h.title, icon: h.icon, path: h.path, snippet: h.snippet, score: Math.round(h.score * 1000) / 1000, updatedAt: iso(h.updatedAt), address: `ardia://notes${pagePath({ id: h.page, title: h.title })}` })) };
+    return { query: args.query, hits: hits.map((h) => ({ id: h.page, workspace: h.workspace, title: h.title, icon: h.icon, path: h.path, snippet: h.snippet, score: Math.round(h.score * 1000) / 1000, updatedAt: iso(h.updatedAt), address: `ardia://notes${s.a.pagePath(h.page)}` })) };
   };
 
   const history = {

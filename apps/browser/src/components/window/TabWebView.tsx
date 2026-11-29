@@ -23,6 +23,8 @@ import { heldBySwap, watchFirstPaint } from "../../state/engines/engineSwap";
 import { useRetiringEngine } from "../../state/engines/hooks";
 import { noteProtectedVideoRefusal } from "../../state/telemetry/protectedVideoCounts";
 import { consentToken } from "../../state/telemetry/client";
+import { PLATFORM_IDS } from "../../lib/platformTerms";
+import { recoverTerminatedRenderer } from "../../state/tabs/rendererRecovery";
 import { webviewRef, webviews } from "../../state/tabs/webviewHandles";
 import { noteIssued, takeStartedNavigation } from "../../state/tabs/earlyNavigate";
 import { currentEngineProfile, currentTab, isTabSilenced } from "../../state/browser/current";
@@ -113,6 +115,7 @@ function EngineWebView({ tabId, visible, selected = true, warm, peekOf, engine, 
   const theme = useProfileTheme(profileId);
   const backdrop = useMemo(() => opaqueCard(theme), [theme.card, theme.windowTint[0], theme.windowTint[1]]);
 
+  const lastRendererRecovery = useRef<number | null>(null);
   const lastPage = useRef<string | null>(null);
   const restore = useRef<string | null>(null);
   const reopening = useRef(engine === "chromium" && isAdoptKind(adoptId, "restore"));
@@ -325,6 +328,9 @@ function EngineWebView({ tabId, visible, selected = true, warm, peekOf, engine, 
           patchPage(tabId, { crashed, unresponsive: false, fullscreen: false, status: "" });
           trackPageProcessGone(crashed, visible, translateCrashContext(tabId));
           releaseTranslation(tabId);
+          if (PLATFORM_IDS.otel === "darwin" && engine === "chromium" && visible && !retired && !handedToTab() && !arriving && /^https?:\/\//i.test(tab()?.url ?? "")) {
+            lastRendererRecovery.current = recoverTerminatedRenderer(crashed, webviews.get(tabId), lastRendererRecovery.current, Date.now());
+          }
         }
         noteUnreadPageEnded(tabId);
       }}

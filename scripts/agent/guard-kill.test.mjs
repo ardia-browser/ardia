@@ -30,6 +30,9 @@ const blocked = [
   "echo \"'\"; pkill -f cargo; echo \"'\"",
   "echo \"don't\"; pgrep -f 'cargo' | xargs kill",
   "LC_ALL=C pgrep -f cargo | xargs kill",
+  "echo \"$(printf '(')\"; pkill -f cargo",
+  "pids=\"$(pgrep -f 'worker[(]')\"; kill $pids",
+  "LC_ALL=\"$(printf C)\" pgrep -f cargo | xargs kill",
 ];
 
 const allowed = [
@@ -47,6 +50,8 @@ const allowed = [
   "lsof -ti :9611",
   "echo \"pids are $(echo 4242)\"; kill 4242",
   "echo \"\\$(pkill -f cargo)\"",
+  "echo \"x\"pkill",
+  "echo \"$(printf ')')\"; kill 4242",
 ];
 
 for (const command of blocked) {

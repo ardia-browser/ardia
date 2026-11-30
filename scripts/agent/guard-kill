@@ -15,7 +15,7 @@ except Exception:
     sys.exit(0)
 
 PREFIX = r"(?:sudo|exec|xargs(?:\s+-\S+)*|timeout\s+\S+|nohup|command|builtin|env(?:\s+-\S+)*(?:\s+\S+=\S+)*|do|then|else)"
-ASSIGNMENTS = r"(?:[A-Za-z_]\w*=\S*\s+)*"
+ASSIGNMENTS = r"(?:[A-Za-z_]\w*=(?:\$\((?:[^()]|\([^()]*\))*\)|\S)*\s+)*"
 START = r"(?:^|[;&|(`\n{]|\$\(|\b" + PREFIX + r"\s+)\s*" + ASSIGNMENTS
 PKILL = re.compile(START + r"(?:/usr/bin/)?pkill\b((?:\s+[^;&|\n)]*)?)")
 KILLALL = re.compile(START + r"(?:/usr/bin/)?killall\b")
@@ -33,12 +33,27 @@ KILL_WORD = re.compile(START + r"(?:/bin/)?kill\b")
 def closing_paren(raw, start):
     depth = 1
     index = start
+    quote = None
     while index < len(raw):
         char = raw[index]
+        if quote == "single":
+            if char == "'":
+                quote = None
+            index += 1
+            continue
         if char == "\\":
             index += 2
             continue
-        if char == "(":
+        if quote == "double":
+            if char == '"':
+                quote = None
+            index += 1
+            continue
+        if char == "'":
+            quote = "single"
+        elif char == '"':
+            quote = "double"
+        elif char == "(":
             depth += 1
         elif char == ")":
             depth -= 1
@@ -68,15 +83,15 @@ def executable_text(raw):
         char = raw[index]
         if state is None:
             if char == "\\":
-                out.append(" ")
+                out.append("_")
                 index += 2
             elif char == "'":
                 state = "single"
-                out.append(" ")
+                out.append("_")
                 index += 1
             elif char == '"':
                 state = "double"
-                out.append(" ")
+                out.append("_")
                 index += 1
             else:
                 out.append(char)
@@ -84,22 +99,20 @@ def executable_text(raw):
         elif state == "single":
             if char == "'":
                 state = None
-                out.append(" ")
             index += 1
         else:
             if char == "\\":
                 index += 2
             elif char == '"':
                 state = None
-                out.append(" ")
                 index += 1
             elif char == "$" and raw[index + 1 : index + 2] == "(":
                 end = closing_paren(raw, index + 2)
-                out.append(" $(" + executable_text(raw[index + 2 : end]) + ") ")
+                out.append("$(" + executable_text(raw[index + 2 : end]) + ")")
                 index = end + 1
             elif char == "`":
                 end = closing_backtick(raw, index + 1)
-                out.append(" $(" + executable_text(raw[index + 1 : end]) + ") ")
+                out.append("$(" + executable_text(raw[index + 1 : end]) + ")")
                 index = end + 1
             else:
                 index += 1

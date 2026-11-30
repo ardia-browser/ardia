@@ -1,0 +1,13 @@
+id: process-wide-view-state
+valid:
+  - "static NAMES: &[&str] = &[\"a\", \"b\"];"
+  - "static TABLE: LazyLock<HashMap<&str, u32>> = LazyLock::new(HashMap::new);"
+  - "thread_local! { static HOVER: Cell<bool> = const { Cell::new(false) }; }"
+  - "#[cfg(test)] mod tests { static SEEN: AtomicU64 = AtomicU64::new(0); }"
+invalid:
+  - "static KEYWORD_SETTLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);"
+  - "static SEARCH_EMPTY_NOTED: AtomicBool = AtomicBool::new(false);"
+  - "static PENDING: Mutex<Option<Instant>> = Mutex::new(None);"
+  - "static CACHE: OnceLock<Mutex<HashMap<u64, u32>>> = OnceLock::new();"
+  - "static ORDER: LazyLock<RwLock<Vec<u64>>> = LazyLock::new(Default::default);"
+  - "static mut LAST: u64 = 0;"

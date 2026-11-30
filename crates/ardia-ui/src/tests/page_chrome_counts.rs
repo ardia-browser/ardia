@@ -130,6 +130,33 @@ fn tab_swipes_count_by_surface_and_a_swipe_past_the_last_tab_counts_an_end(
     assert_eq!(field("tab_swipe_ends"), 0);
 }
 
+#[gpui::test]
+fn tab_swipes_work_with_the_new_tab_command_bar_open(cx: &mut TestAppContext) {
+    for (placement, selector) in [("toolbar", "toolbar"), ("sidebar", "arc-address")] {
+        let browser = Browser::open(cx);
+        browser.new_tab(cx, "https://first.test/");
+        let previous = browser.new_tab(cx, "https://previous.test/");
+        let current = browser.new_tab(cx, "https://current.test/");
+        use_address_bar(&browser, cx, placement);
+        browser.act(
+            cx,
+            Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("newTabOpens", "commandBar"),
+                from_sync: false,
+            },
+        );
+        browser.keys(cx, "cmd-t");
+        browser.redraw(cx);
+        assert!(browser.view(cx, |view| view.panel().is_open()));
+        assert_eq!(browser.active(), current);
+
+        swipe(&browser, cx, selector, 40.0);
+
+        assert_eq!(browser.active(), previous, "{placement}");
+        assert!(!browser.view(cx, |view| view.panel().is_open()));
+    }
+}
+
 fn open_pane(browser: &Browser, cx: &mut TestAppContext, url: &str) {
     browser
         .handle

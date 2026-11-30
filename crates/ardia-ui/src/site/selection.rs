@@ -98,6 +98,23 @@ pub fn selection_popover(
     let text = selection.text.clone();
     let emit = c.emit.clone();
     let tab_id = tab.clone();
+    // The bar occludes the page under it, so a scroll over the bar never reaches the page
+    // and the page's own scroll handler can't hide it. Dismiss it here, as a scroll
+    // anywhere else does, without moving the page: whatever the bar covers stays put.
+    let dismiss = {
+        let emit = emit.clone();
+        let tab_id = tab_id.clone();
+        move |_: &gpui::ScrollEvent, window: &mut Window, cx: &mut App| {
+            emit.send(
+                Msg::Site(SiteMsg::Answer(
+                    tab_id.clone(),
+                    SiteAnswer::DismissSelection,
+                )),
+                window,
+                cx,
+            )
+        }
+    };
     let click: parts::Click = std::rc::Rc::new(move |event, window, cx| {
         let modifiers = event.modifiers();
         emit.send(
@@ -134,6 +151,7 @@ pub fn selection_popover(
         c.p,
     )
     .debug_selector(|| "selection-bar".into())
+    .on_scroll(dismiss)
     .h(px(model::SELECTION_BAR_HEIGHT))
     .p(px(space::XS))
     .flex()

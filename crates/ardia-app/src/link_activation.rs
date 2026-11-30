@@ -363,6 +363,7 @@ mod mac {
             return;
         }
         if !opens_in_little_ardia(links_open_in_little_ardia(), urls) {
+            with(|order| order.little_link_at = None);
             return release(true, true);
         }
         if with(|order| order.holding) {

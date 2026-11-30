@@ -552,6 +552,12 @@ mod mac {
         });
         unsafe {
             if cooperative && let Some(current) = current {
+                let ours = self::app();
+                let yields: bool = !ours.is_null()
+                    && msg_send![ours, respondsToSelector: sel!(yieldActivationToApplication:)];
+                if yields {
+                    let _: () = msg_send![ours, yieldActivationToApplication: app];
+                }
                 msg_send![app, activateFromApplication: &*current, options: 0usize]
             } else {
                 msg_send![app, activateWithOptions: 0usize]

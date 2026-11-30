@@ -444,6 +444,7 @@ impl EngineEvent {
             EngineEvent::Download(DownloadEvent::Changed { item, .. }) => {
                 !DOWNLOAD_PROGRESS_STATES.contains(&item.state.as_str())
             }
+            EngineEvent::Download(DownloadEvent::Removed { .. }) => true,
             _ => false,
         }
     }
@@ -775,10 +776,11 @@ impl QueueState {
         let Some(refusal) = lost.refusal() else {
             return;
         };
-        if self.refused.len() >= REFUSAL_LIMIT {
-            self.refused.pop_front();
+        if self.refused.len() >= REFUSAL_LIMIT
+            && let Some((_, evicted)) = self.refused.pop_front()
+        {
             self.dropped += 1;
-            self.dropped_stamp = stamp.clone();
+            self.dropped_stamp = evicted;
         }
         self.refused.push_back((refusal, stamp.clone()));
     }
@@ -1402,6 +1404,34 @@ mod tests {
             })
             .collect();
         assert_eq!(states, vec!["downloading", "finished"], "{drained:?}");
+
+        let finished = download("finished");
+        let removed = EngineEvent::Download(DownloadEvent::Removed {
+            profile: None,
+            id: "d1".into(),
+            off_the_record: false,
+        });
+        let bus = EventBus::with_capacity(1);
+        let events = bus.subscribe();
+        bus.publish(download("finished"));
+        bus.publish(removed.clone());
+        for raw in 1..=4 {
+            bus.publish(EngineEvent::TabWillClose { tab: tab(raw) });
+        }
+        let drained = events.drain();
+        assert!(
+            matches!(drained[0], EngineEvent::EventsDropped { resync: true, .. }),
+            "{drained:?}"
+        );
+        let kept: Vec<&EngineEvent> = drained
+            .iter()
+            .filter(|event| matches!(event, EngineEvent::Download(_)))
+            .collect();
+        assert_eq!(
+            kept,
+            vec![&finished, &removed],
+            "a hard overflow keeps a finished download and its removal, in order"
+        );
     }
 
     #[test]

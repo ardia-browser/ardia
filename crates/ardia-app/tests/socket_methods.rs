@@ -878,10 +878,8 @@ fn a_control_server_stopping_cancels_its_sessions_under_the_owner_they_were_open
 #[test]
 fn the_control_pill_catches_up_when_the_engine_dropped_its_last_status() {
     let engine = small_queue();
-    let live = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let status = live.clone();
-    engine.set_service_handler("ac_cli_control", move |_, _| {
-        Ok(json!({ "state": "on", "connections": status.load(Ordering::SeqCst) }))
+    engine.set_service_handler("ac_cli_control", |_, _| {
+        Ok(json!({ "state": "on", "connections": 0 }))
     });
     let r = running_on(engine);
     let window = r.main_window();
@@ -906,6 +904,73 @@ fn the_control_pill_catches_up_when_the_engine_dropped_its_last_status() {
         ),
         "the pill still says {:?}",
         host.program_control_note()
+    );
+}
+
+fn held_service(engine: &MockBrowserEngine, name: &str) -> Option<u64> {
+    engine
+        .gate()
+        .held()
+        .into_iter()
+        .find(|held| held.kind.service_name() == Some(name))
+        .map(|held| held.id)
+}
+
+#[test]
+fn an_attach_that_outlives_its_control_server_never_lists_its_session() {
+    let mut r = running_on(small_queue());
+    let window = r.main_window();
+    let tab = r.open(&window, "https://inspect.example");
+    let page = r.app.engine_tab(&tab).expect("a page");
+    numbered_sessions(&r.engine, 71);
+    r.engine
+        .set_service_handler("ac_cli_devtools_send", |_, _| {
+            Err(engine_said("bad method"))
+        });
+    r.engine
+        .gate()
+        .hold_services(&["ac_cli_devtools_open", "ac_cli_devtools_send"]);
+    let path = r.path.clone();
+    let tab_id = tab.to_string();
+    let client = std::thread::spawn(move || {
+        let mut client = Client::connect(&path);
+        client.send("devtools.attach", json!({ "tab": tab_id }));
+        let mut rest = String::new();
+        while client.reader.read_line(&mut rest).is_ok_and(|n| n > 0) {
+            rest.clear();
+        }
+    });
+    assert!(wait_pumping(
+        &r,
+        || held_service(&r.engine, "ac_cli_devtools_open").is_some(),
+        Duration::from_secs(10)
+    ));
+    bury_behind_a_hard_overflow(&r.engine, page);
+    pump(&r.app);
+    pump(&r.app);
+    let open = held_service(&r.engine, "ac_cli_devtools_open").expect("the open is held");
+    r.engine.gate().release(open);
+    assert!(
+        wait_pumping(
+            &r,
+            || held_service(&r.engine, "ac_cli_devtools_send").is_some(),
+            Duration::from_secs(10)
+        ),
+        "an attach that spans a lost batch asks the engine whether its session still exists"
+    );
+    drop(r.server.take());
+    client.join().unwrap();
+    r.engine.gate().stop_holding();
+    r.engine.gate().release_all();
+    assert!(wait_pumping(
+        &r,
+        || !service_args(&r.engine, "ac_cli_devtools_close").is_empty(),
+        Duration::from_secs(10)
+    ));
+    assert_eq!(
+        ardia_app::control_ops::devtools::live_sessions(),
+        0,
+        "a session that answered after its server stopped is closed, not listed"
     );
 }
 
@@ -1466,6 +1531,48 @@ fn off_screen_tabs_still_close_when_the_last_disconnect_was_lost() {
             CLOSE_AFTER + Duration::from_secs(4)
         ),
         "the off-screen tab closes although the engine's last disconnect never reached the app"
+    );
+}
+
+#[test]
+fn off_screen_tabs_close_after_a_lost_connect_and_the_real_disconnect() {
+    let engine = small_queue();
+    let live = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let status = live.clone();
+    engine.set_service_handler("ac_cli_control", move |_, _| {
+        Ok(json!({ "state": "on", "connections": status.load(Ordering::SeqCst) }))
+    });
+    let r = running_on(engine);
+    let window = r.main_window();
+    r.open(&window, "https://shown.example");
+    let hidden = open_background(&r, &window, "https://hidden.example");
+    let page = r.app.engine_tab(&hidden).expect("a page");
+    r.engine.set_service_handler("ac_cli_owns_tab", |_, _| {
+        Ok(json!({ "owned": true, "shown": false }))
+    });
+    let hidden_id = hidden.to_string();
+    let reply = r.talk(move |c| c.call("offscreen", json!({ "tab": hidden_id })));
+    assert_eq!(reply["result"]["ok"], true, "{reply}");
+    live.store(1, Ordering::SeqCst);
+    r.engine.emit(service(
+        "cliControl",
+        json!({ "state": "on", "connections": 2 }),
+    ));
+    bury_behind_a_hard_overflow(&r.engine, page);
+    assert!(!wait_pumping(
+        &r,
+        || closes_of(&r.engine, page) > 0,
+        Duration::from_millis(300)
+    ));
+    live.store(0, Ordering::SeqCst);
+    control_status(&r, 0);
+    assert!(
+        wait_pumping(
+            &r,
+            || closes_of(&r.engine, page) > 0,
+            CLOSE_AFTER + Duration::from_secs(4)
+        ),
+        "the disconnect after a recovered connect still closes the off-screen tab"
     );
 }
 

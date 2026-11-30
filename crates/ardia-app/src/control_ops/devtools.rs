@@ -51,8 +51,25 @@ fn take_closed_unseen(session: i64) -> bool {
     })
 }
 
-fn losses() -> u64 {
+pub fn losses() -> u64 {
     LOSSES.with(|losses| *losses)
+}
+
+pub async fn opened_alive(
+    engine: &dyn ardia_engine::BrowserEngine,
+    session: i64,
+    owner: &str,
+    profile: &str,
+    mut losses_seen: u64,
+) -> bool {
+    while losses() != losses_seen {
+        losses_seen = losses();
+        if session_gone(engine, session, owner, profile).await {
+            take_closed_unseen(session);
+            return false;
+        }
+    }
+    !take_closed_unseen(session)
 }
 
 fn with_sessions<R>(run: impl FnOnce(&mut HashMap<i64, Owned>) -> R) -> R {
@@ -150,7 +167,7 @@ fn attach(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     };
     let owner = owner_of(connection);
     let started_in = epoch();
-    let mut losses_seen = losses();
+    let losses_seen = losses();
     let serving = Serving::new(c, connection, "devtools.attach");
     let args = json!({ "tab": target.chrome_tab, "owner": owner, "scope": "full" });
     let reply = engine.call_service("ac_cli_devtools_open", &target.profile, &args.to_string());
@@ -165,19 +182,20 @@ fn attach(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        let alive = opened_alive(
+            engine.as_ref(),
+            session,
+            &owner,
+            &target.profile,
+            losses_seen,
+        )
+        .await;
         if epoch() != started_in || !serving.serving() {
             let close = json!({ "session": session, "owner": owner });
             drop(engine.call_service("ac_cli_devtools_close", &target.profile, &close.to_string()));
             return done(Err(ControlError::new("failed", STOPPED)));
         }
-        while losses() != losses_seen {
-            losses_seen = losses();
-            if session_gone(engine.as_ref(), session, &owner, &target.profile).await {
-                take_closed_unseen(session);
-                return done(Err(ended_as_it_opened(&tab)));
-            }
-        }
-        if take_closed_unseen(session) {
+        if !alive {
             return done(Err(ended_as_it_opened(&tab)));
         }
         with_sessions(|sessions| {
@@ -377,6 +395,7 @@ fn sessions(_c: &AppCoordinator, connection: u64, _params: &Value) -> Result<Val
 #[derive(Default)]
 struct Watched {
     profile: String,
+    owner: String,
     events: Vec<(String, Value)>,
 }
 
@@ -399,12 +418,13 @@ pub fn inspect_owner() -> String {
     format!("s{}inspect", epoch())
 }
 
-pub fn watch_inspection(session: i64, profile: &str) {
+pub fn watch_inspection(session: i64, profile: &str, owner: &str) {
     with_inspecting(|book| {
         book.insert(
             session,
             Watched {
                 profile: profile.to_owned(),
+                owner: owner.to_owned(),
                 events: Vec::new(),
             },
         )
@@ -548,13 +568,13 @@ pub fn reconcile(c: &AppCoordinator) {
             .map(|(session, owned)| (*session, owned.clone()))
             .collect()
     });
-    let inspected: Vec<(i64, String)> = with_inspecting(|book| {
+    let inspected: Vec<(i64, String, String)> = with_inspecting(|book| {
         book.iter_mut()
             .map(|(session, watched)| {
                 if watched.events.len() < INSPECT_HELD_EVENTS {
                     watched.events.push((TRANSPORT_LOSS.to_owned(), json!({})));
                 }
-                (*session, watched.profile.clone())
+                (*session, watched.profile.clone(), watched.owner.clone())
             })
             .collect()
     });
@@ -575,10 +595,8 @@ pub fn reconcile(c: &AppCoordinator) {
             }
         });
     }
-    let owner = inspect_owner();
-    for (session, profile) in inspected {
+    for (session, profile, owner) in inspected {
         let engine = engine.clone();
-        let owner = owner.clone();
         c.spawn(async move {
             if session_gone(engine.as_ref(), session, &owner, &profile).await
                 && with_inspecting(|book| book.remove(&session)).is_some()

@@ -273,3 +273,40 @@ test("deferred close keeps a newer selection made while confirmation is pending"
   assert.equal(resultRows(panel.value).find((n) => n.props.selected)?.props.row.id, ids[1]);
   assert.equal(takeTabStripCounts().search_tabs_closes, 1);
 });
+
+test("deferred close keeps a newer selection below the closed row on that row", async (t) => {
+  const stub = await import("../../test-native/index.ts");
+  const confirm = stub.shellNativeModules.ArdiaDialogs.confirm;
+  let resolveConfirm;
+  stub.shellNativeModules.ArdiaDialogs.confirm = () =>
+    new Promise((resolve) => {
+      resolveConfirm = resolve;
+    });
+  const { w, panel } = openPanel("simple", 2);
+  t.after(() => {
+    stub.shellNativeModules.ArdiaDialogs.confirm = confirm;
+    panel.unmount();
+    setSidebarUi({ searchTabs: null });
+  });
+  S().updateSettings({ warnBeforeClosingLastTab: true });
+  const windows = ["first", "second", "third"].map((name) => S().createWindow({ url: `https://${name}-window.example/` }));
+  const others = windows.map((id) => S().windows[id].tabIds[0]);
+  setSidebarUi({ searchTabs: w });
+  const rowIds = () => resultRows(panel.value).map((n) => n.props.row.id);
+  const [otherTab, belowTab, lastTab] = others.sort((a, b) => rowIds().indexOf(a) - rowIds().indexOf(b));
+  const index = rowIds().indexOf(otherTab);
+  const belowIndex = rowIds().indexOf(belowTab);
+  assert.ok(index >= 0 && belowIndex > index && rowIds().indexOf(lastTab) > belowIndex);
+  resultRows(panel.value)[index].props.onHover();
+  assert.equal(searchField(panel.value).props.onExtraKey({ key: "Backspace", metaKey: true }), true);
+  assert.equal(typeof resolveConfirm, "function");
+
+  resultRows(panel.value)[belowIndex].props.onHover();
+  assert.equal(resultRows(panel.value).find((n) => n.props.selected)?.props.row.id, belowTab);
+
+  resolveConfirm({ confirmed: true, suppressed: false });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(S().tabs[otherTab], undefined);
+  assert.ok(S().tabs[belowTab]);
+  assert.equal(resultRows(panel.value).find((n) => n.props.selected)?.props.row.id, belowTab);
+});

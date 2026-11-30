@@ -35,6 +35,7 @@ const isCloseRowKey = (pressed: { key: string; metaKey?: boolean; ctrlKey?: bool
   !pressed.shiftKey &&
   ((pressed.key === "Backspace" && (!!pressed.metaKey || !!pressed.ctrlKey)) || (pressed.key.toLowerCase() === "x" && !!pressed.ctrlKey && !pressed.metaKey));
 const currentRowIn = (strip: StripListSection[] | null) => (strip?.[0]?.kind === "all" ? Math.max(0, strip[0].rows.findIndex((row) => row.kind === "tab" && row.current)) : 0);
+const rowKey = (row: Row) => `${row.kind}:${row.id}`;
 const STRIP_SECTION_TITLES: Record<StripListSection["kind"], string> = { playing: "Playing", recent: "Recent", all: "All Tabs", otherWindows: "Other Windows" };
 
 export function SearchTabs({ windowId, windowWidth }: { windowId: string; windowWidth: number }) {
@@ -54,9 +55,16 @@ function SearchPanel({ windowId, windowWidth }: { windowId: string; windowWidth:
   });
   const [selected, setSelected] = useState(first.row);
   const selectionEpoch = useRef(0);
+  const rowsRef = useRef<Row[]>([]);
+  const picked = useRef<{ key: string; nth: number; index: number } | null>(null);
+  const pin = (list: Row[], i: number) => {
+    const row = list[i];
+    picked.current = row ? { key: rowKey(row), nth: list.slice(0, i).filter((r) => rowKey(r) === rowKey(row)).length, index: i } : null;
+    setSelected(i);
+  };
   const select = (i: number) => {
     selectionEpoch.current++;
-    setSelected(i);
+    pin(rowsRef.current, i);
   };
   const scroll = useRef<ScrollView>(null);
   const field = useRef<TextInput>(null);
@@ -85,6 +93,7 @@ function SearchPanel({ windowId, windowWidth }: { windowId: string; windowWidth:
     return [{ title: "Open Tabs", rows: rank(open) }, { title: "Recently Closed", rows: rank(closed).slice(0, 8) }];
   }, [query, tabs, closedTabs, closedGroups, windowId, playing]);
   const rows = sections.flatMap((s) => s.rows);
+  rowsRef.current = rows;
   const activeSelected = rows.length ? Math.min(selected, rows.length - 1) : 0;
   const close = () => setSidebarUi({ searchTabs: null });
   useEffect(() => {
@@ -108,7 +117,17 @@ function SearchPanel({ windowId, windowWidth }: { windowId: string; windowWidth:
     const finishClose = () => {
       if (currentTab(row.id)) return false;
       noteSearchTabsClose(consent);
-      if (selectionEpoch.current === epoch) select(next);
+      const left = rowsRef.current.filter((r) => !(r.kind === "tab" && r.id === row.id));
+      if (selectionEpoch.current === epoch) {
+        selectionEpoch.current++;
+        pin(left, next);
+        return true;
+      }
+      const newer = picked.current;
+      if (!newer) return true;
+      const matches = left.flatMap((r, i) => (rowKey(r) === newer.key ? [i] : []));
+      const openLeft = left.filter((r) => r.kind === "tab").length;
+      pin(left, matches.length ? matches[Math.min(newer.nth, matches.length - 1)]! : Math.max(0, Math.min(newer.index, openLeft - 1)));
       return true;
     };
     if (!finishClose()) void closing.then(finishClose);

@@ -434,7 +434,7 @@ fn header_tools(c: &Chrome) -> Vec<AnyElement> {
     let count = shown.len();
     let plate = TOOLS_PLATE.min(step);
     let y = lights::ARC_CENTER[1];
-    let at = move |center: f32, element: AnyElement| {
+    let put = move |center: f32, element: AnyElement| {
         div()
             .absolute()
             .left(px(center - plate / 2.0 - sidebar::INSET))
@@ -443,7 +443,7 @@ fn header_tools(c: &Chrome) -> Vec<AnyElement> {
             .into_any_element()
     };
     let place = move |center: f32, element: IconButton| {
-        at(
+        put(
             center,
             element
                 .square(plate, TOOLS_RADIUS)
@@ -528,7 +528,7 @@ fn header_tools(c: &Chrome) -> Vec<AnyElement> {
             HeaderButton::Reload => None,
         };
         if let Some(nav) = nav {
-            out.push(at(center, nav));
+            out.push(put(center, nav));
             continue;
         }
         let element = match button {

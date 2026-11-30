@@ -478,58 +478,61 @@ impl HistoryGesture {
         let click = Rc::clone(&press);
         let middle = Rc::clone(&press);
         let right_menu = Rc::clone(&menu);
-        this.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            cx.stop_propagation();
-            let token = press_down.update(cx, |s, _| {
-                s.pressed += 1;
-                s.long_fired = false;
-                s.pressed
-            });
-            let watch = press_down.clone();
-            let fire = Rc::clone(&long_menu);
-            window
-                .spawn(cx, async move |cx| {
-                    cx.background_executor().timer(LONG_PRESS).await;
-                    let _ = cx.update(|window, cx| {
-                        let still = watch.read(cx).pressed == token;
-                        if still {
-                            watch.update(cx, |s, _| s.long_fired = true);
-                            fire(window, cx);
-                        }
-                    });
-                })
-                .detach();
-        })
-        .on_mouse_up(MouseButton::Left, {
-            let up = state.clone();
-            move |_, _, cx| {
-                up.update(cx, |s, _| s.pressed += 1);
-            }
-        })
-        .on_mouse_up_out(MouseButton::Left, {
-            let up = state;
-            move |_, _, cx| {
-                up.update(cx, |s, _| s.pressed += 1);
-            }
-        })
-        .on_click(move |event: &ClickEvent, window, cx| {
-            cx.stop_propagation();
-            if click_state.read(cx).long_fired {
-                click_state.update(cx, |s, _| s.long_fired = false);
-                return;
-            }
-            let m = event.modifiers();
-            click(open_mode_for(m.platform, m.shift, m.alt, false), window, cx);
-        })
-        .on_mouse_down(MouseButton::Middle, move |event, window, cx| {
-            cx.stop_propagation();
-            let m = event.modifiers;
-            middle(open_mode_for(m.platform, m.shift, m.alt, true), window, cx);
-        })
-        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
-            cx.stop_propagation();
-            right_menu(window, cx);
-        })
+        this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .capture_any_mouse_down(move |event, window, cx| {
+                if event.button != MouseButton::Left {
+                    return;
+                }
+                let token = press_down.update(cx, |s, _| {
+                    s.pressed += 1;
+                    s.long_fired = false;
+                    s.pressed
+                });
+                let watch = press_down.clone();
+                let fire = Rc::clone(&long_menu);
+                window
+                    .spawn(cx, async move |cx| {
+                        cx.background_executor().timer(LONG_PRESS).await;
+                        let _ = cx.update(|window, cx| {
+                            let still = watch.read(cx).pressed == token;
+                            if still {
+                                watch.update(cx, |s, _| s.long_fired = true);
+                                fire(window, cx);
+                            }
+                        });
+                    })
+                    .detach();
+            })
+            .on_mouse_up(MouseButton::Left, {
+                let up = state.clone();
+                move |_, _, cx| {
+                    up.update(cx, |s, _| s.pressed += 1);
+                }
+            })
+            .on_mouse_up_out(MouseButton::Left, {
+                let up = state;
+                move |_, _, cx| {
+                    up.update(cx, |s, _| s.pressed += 1);
+                }
+            })
+            .on_click(move |event: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if click_state.read(cx).long_fired {
+                    click_state.update(cx, |s, _| s.long_fired = false);
+                    return;
+                }
+                let m = event.modifiers();
+                click(open_mode_for(m.platform, m.shift, m.alt, false), window, cx);
+            })
+            .on_mouse_down(MouseButton::Middle, move |event, window, cx| {
+                cx.stop_propagation();
+                let m = event.modifiers;
+                middle(open_mode_for(m.platform, m.shift, m.alt, true), window, cx);
+            })
+            .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                cx.stop_propagation();
+                right_menu(window, cx);
+            })
     }
 }
 

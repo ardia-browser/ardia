@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mount } from "../../test-hooks.mjs";
+globalThis.__DEV__ = false;
 globalThis.require ??= (asset) => ({ uri: asset });
+await import("../../test-native/index.ts");
+globalThis.fetch = async () => ({ status: 503 });
 const { ScrollView } = await import("react-native");
 const { useBrowser } = await import("../../state/browser/store.ts");
-const { setSidebarUi } = await import("../../state/sidebar/sidebarUi.ts");
+const { setSidebarUi, useSidebarUi } = await import("../../state/sidebar/sidebarUi.ts");
 const { setLive } = await import("../../state/tabs/tabLive.ts");
+const telemetry = await import("../../state/telemetry/client.ts");
+const { takeTabStripCounts } = await import("../../state/telemetry/tabStripCounts.ts");
+const { Button, HoverSlot, ListRow, SearchField } = await import("../ui/index.ts");
 const { SearchTabs } = await import("./SearchTabs.tsx");
 const { listOffsetOf, SEARCH_ROW, SEARCH_MAX_ROWS, sectionHeading } = await import("./searchListGeometry.ts");
 
@@ -37,6 +43,7 @@ function find(node, match, out = []) {
 }
 
 const list = (tree) => find(tree, (n) => n.type === ScrollView)[0];
+const searchField = (tree) => find(tree, (n) => n.type === SearchField)[0];
 const resultRows = (tree) => find(tree, (n) => typeof n.props?.onHover === "function" && n.props?.row);
 const sectionTitles = (tree) => find(tree, (n) => typeof n.props?.title === "string" && n.props?.inset !== undefined).map((n) => n.props.title);
 
@@ -72,4 +79,118 @@ test("scrolling to a selected row counts the section headings above it, not just
   assert.equal(listOffsetOf(sizes, row), top - (SEARCH_MAX_ROWS - 2) * SEARCH_ROW);
   assert.equal(listOffsetOf([0, 4, 6], 5), Math.max(0, 2 * heading + 5 * SEARCH_ROW - (SEARCH_MAX_ROWS - 2) * SEARCH_ROW));
   assert.equal(listOffsetOf(sizes, 0), 0);
+});
+
+test("closing an open tab from its row keeps Search Tabs open, preserves the query, records Recently Closed, and increments telemetry", () => {
+  telemetry.loadChoice();
+  telemetry.setSharing(true, "settings");
+  takeTabStripCounts();
+  const { w, ids, panel } = openPanel("simple", 4);
+  searchField(panel.value).props.onChangeText("example");
+  assert.equal(searchField(panel.value).props.value, "example");
+  const target = resultRows(panel.value).find((n) => n.props.row.kind === "tab" && n.props.row.id === ids[2]);
+  assert.ok(target);
+  const mountedRow = mount(target.type, { props: target.props });
+  const listRow = find(mountedRow.value, (n) => n.type === ListRow)[0];
+  const hoveredTree = listRow.props.children({ hovered: true, pressed: false, selected: false });
+  const slot = find(hoveredTree, (n) => n.type === HoverSlot)[0];
+  assert.ok(slot);
+  assert.equal(slot.props.hovered, true);
+  const closeButton = slot.props.hover;
+  assert.equal(closeButton.type, Button);
+  assert.equal(closeButton.props.icon, "xmark");
+  assert.equal(closeButton.props.tooltip, "Close Tab");
+  let stopped = 0;
+  const event = { stopPropagation: () => void stopped++ };
+  closeButton.props.onPressIn(event);
+  searchField(panel.value).props.onBlur();
+  assert.equal(useSidebarUi.getState().searchTabs, w);
+  closeButton.props.onPress(event);
+  assert.equal(stopped, 2);
+  assert.equal(S().tabs[ids[2]], undefined);
+  assert.equal(S().windows[w].activeTabIds[S().windows[w].profileId], ids[0]);
+  assert.equal(useSidebarUi.getState().searchTabs, w);
+  assert.equal(searchField(panel.value).props.value, "example");
+  assert.ok(S().closedTabs.some((c) => c.tab.url === "https://t2.example/"));
+  assert.equal(takeTabStripCounts().search_tabs_closes, 1);
+  mountedRow.unmount();
+  panel.unmount();
+  setSidebarUi({ searchTabs: null });
+  telemetry.setSharing(false, "settings");
+});
+
+test("Cmd+Backspace, Ctrl+Backspace, and Ctrl+X close the selected open tab and clamp selection at the end of the open list", () => {
+  const { w, ids, panel } = openPanel("simple", 4);
+  const field = searchField(panel.value);
+  assert.deepEqual(field.props.extraKeys, [
+    { key: "Backspace", metaKey: true },
+    { key: "Backspace", ctrlKey: true },
+    { key: "x", ctrlKey: true },
+  ]);
+  assert.equal(field.props.onExtraKey({ key: "Backspace" }), false);
+  assert.equal(field.props.onExtraKey({ key: "Backspace", altKey: true }), false);
+  assert.equal(field.props.onExtraKey({ key: "x", metaKey: true }), false);
+  assert.equal(Object.keys(S().tabs).length, 4);
+
+  resultRows(panel.value)[3].props.onHover();
+  assert.equal(resultRows(panel.value)[3].props.selected, true);
+  assert.equal(searchField(panel.value).props.onExtraKey({ key: "Backspace", metaKey: true }), true);
+  assert.equal(S().tabs[ids[3]], undefined);
+  assert.equal(useSidebarUi.getState().searchTabs, w);
+  let rows = resultRows(panel.value);
+  assert.equal(rows[2].props.row.id, ids[2]);
+  assert.equal(rows[2].props.selected, true);
+
+  assert.equal(searchField(panel.value).props.onExtraKey({ key: "x", ctrlKey: true }), true);
+  assert.equal(S().tabs[ids[2]], undefined);
+  rows = resultRows(panel.value);
+  assert.equal(rows[1].props.row.id, ids[1]);
+  assert.equal(rows[1].props.selected, true);
+
+  assert.equal(searchField(panel.value).props.onExtraKey({ key: "Backspace", ctrlKey: true }), true);
+  assert.equal(S().tabs[ids[1]], undefined);
+  rows = resultRows(panel.value);
+  assert.equal(rows[0].props.row.id, ids[0]);
+  assert.equal(rows[0].props.selected, true);
+
+  panel.unmount();
+  setSidebarUi({ searchTabs: null });
+});
+
+test("Recently Closed rows render no close button and ignore keyboard close", () => {
+  const { ids, panel } = openPanel("simple", 3);
+  S().closeTab(ids[2]);
+  const closedIndex = resultRows(panel.value).findIndex((n) => n.props.row.kind === "closed");
+  assert.ok(closedIndex >= 0);
+  const closedRow = resultRows(panel.value)[closedIndex];
+  closedRow.props.onHover();
+  const mountedRow = mount(closedRow.type, { props: resultRows(panel.value)[closedIndex].props });
+  const listRow = find(mountedRow.value, (n) => n.type === ListRow)[0];
+  const hoveredTree = listRow.props.children({ hovered: true, pressed: false, selected: true });
+  assert.equal(find(hoveredTree, (n) => n.type === HoverSlot).length, 0);
+  assert.equal(find(hoveredTree, (n) => n.type === Button).length, 0);
+  assert.equal(searchField(panel.value).props.onExtraKey({ key: "Backspace", metaKey: true }), false);
+  assert.equal(searchField(panel.value).props.onExtraKey({ key: "x", ctrlKey: true }), false);
+  assert.equal(S().closedTabs.length, 1);
+  mountedRow.unmount();
+  panel.unmount();
+  setSidebarUi({ searchTabs: null });
+});
+
+test("closing a Playing tab in Genius mode clamps selection across duplicate section rows", () => {
+  const { ids, panel } = openPanel("genius", 3);
+  setLive(ids[2], { playingAudio: true });
+  const rows = resultRows(panel.value);
+  const lastOpenIndex = rows.findLastIndex((n) => n.props.row.kind === "tab");
+  assert.equal(rows[lastOpenIndex].props.row.id, ids[2]);
+  rows[lastOpenIndex].props.onHover();
+  assert.equal(searchField(panel.value).props.onExtraKey({ key: "Backspace", metaKey: true }), true);
+  assert.equal(S().tabs[ids[2]], undefined);
+  const after = resultRows(panel.value);
+  const selectedRow = after.find((n) => n.props.selected);
+  assert.ok(selectedRow);
+  assert.equal(selectedRow.props.row.kind, "tab");
+  assert.equal(selectedRow.props.row.id, ids[1]);
+  panel.unmount();
+  setSidebarUi({ searchTabs: null });
 });

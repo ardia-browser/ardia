@@ -18,7 +18,9 @@ std::string Identity(std::string_view text) {
   return std::string(text);
 }
 
+constexpr std::array<std::string_view, 3> kThemes = {{"light", "sepia", "dark"}};
 constexpr std::array<std::string_view, 2> kFonts = {{"serif", "sans"}};
+constexpr std::array<std::string_view, 3> kWidths = {{"narrow", "medium", "wide"}};
 
 }
 
@@ -162,11 +164,13 @@ TEST(evaluation_arguments_are_rebuilt_not_forwarded) {
   CHECK(policy::ReplaceArguments("a", "b", true) == "\"a\", \"b\", true");
   CHECK(!policy::ReplaceArguments(std::string(policy::kReplaceTextMax + 1, 'a'), "b", false).has_value());
   CHECK(!policy::ReplaceArguments(std::string("a\0b", 3), "b", false).has_value());
-  CHECK(policy::LookArgument(true, 2, "serif", 5, kFonts) ==
-        "{\"dark\":true,\"size\":2,\"font\":\"serif\"}");
-  CHECK(!policy::LookArgument(false, 5, "serif", 5, kFonts).has_value());
-  CHECK(!policy::LookArgument(false, -1, "serif", 5, kFonts).has_value());
-  CHECK(!policy::LookArgument(false, 1, "\"};alert(1)", 5, kFonts).has_value());
+  CHECK(policy::LookArgument("sepia", 2, "serif", "wide", kThemes, 5, kFonts, kWidths) ==
+        "{\"theme\":\"sepia\",\"size\":2,\"font\":\"serif\",\"width\":\"wide\"}");
+  CHECK(!policy::LookArgument("auto", 2, "serif", "medium", kThemes, 5, kFonts, kWidths).has_value());
+  CHECK(!policy::LookArgument("light", 5, "serif", "medium", kThemes, 5, kFonts, kWidths).has_value());
+  CHECK(!policy::LookArgument("light", -1, "serif", "medium", kThemes, 5, kFonts, kWidths).has_value());
+  CHECK(!policy::LookArgument("light", 1, "\"};alert(1)", "medium", kThemes, 5, kFonts, kWidths).has_value());
+  CHECK(!policy::LookArgument("light", 1, "serif", "huge", kThemes, 5, kFonts, kWidths).has_value());
   CHECK(policy::PickerPoint(std::nullopt, std::nullopt) == "null");
   CHECK(policy::PickerPoint(1.5, -2) == "[1.5,-2]");
   CHECK(!policy::PickerPoint(1, std::nullopt).has_value());

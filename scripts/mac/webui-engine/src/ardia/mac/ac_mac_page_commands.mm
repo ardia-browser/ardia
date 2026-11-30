@@ -136,15 +136,18 @@ std::optional<std::string> EncodedArguments(page_policy::Arguments kind,
                                            list[1].GetString(), list[2].GetBool());
     case page_policy::Arguments::kLook: {
       const base::DictValue* look = list.size() == 1 ? list[0].GetIfDict() : nullptr;
-      const std::optional<bool> dark = look ? look->FindBool("dark") : std::nullopt;
+      const std::string* theme = look ? look->FindString("theme") : nullptr;
       const std::optional<int> size = look ? look->FindInt("size") : std::nullopt;
       const std::string* font = look ? look->FindString("font") : nullptr;
-      if (!look || look->size() != 3 || !dark || !size || !font) {
+      const std::string* width = look ? look->FindString("width") : nullptr;
+      if (!look || look->size() != 4 || !theme || !size || !font || !width) {
         return std::nullopt;
       }
-      return page_policy::LookArgument(*dark, *size, *font,
+      return page_policy::LookArgument(*theme, *size, *font, *width,
+                                       ardiacore::kLinuxReaderLookThemes,
                                        ardiacore::kLinuxReaderLookSizes,
-                                       ardiacore::kLinuxReaderLookFonts);
+                                       ardiacore::kLinuxReaderLookFonts,
+                                       ardiacore::kLinuxReaderLookWidths);
     }
     case page_policy::Arguments::kPoint: {
       if (list.size() != 1) {

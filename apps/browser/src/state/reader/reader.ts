@@ -7,10 +7,11 @@ import { liveOf, onLiveChange } from "../tabs/tabLive";
 import { activeTabId } from "../browser/model";
 import { peekTabId } from "../peek/peek";
 import { showToast } from "../app/toasts";
-import { noteReaderCheck, noteReaderLookChanged, noteReaderNoArticle, noteReaderOpened } from "../telemetry/readerCounts";
+import { noteReaderCheck, noteReaderLookChanged, noteReaderNoArticle, noteReaderOpened, noteReaderThemeChanged, noteReaderWidthChanged } from "../telemetry/readerCounts";
 import { consentToken } from "../telemetry/client";
+import type { Settings } from "../settings/settings";
 import { readerCall, readerCheckCall, readerToggleCall, type ReaderLook, type ReaderReport } from "./readerPage";
-import { READER_SIZE_NAMES } from "./tokens";
+import { READER_SIZE_NAMES, resolveReaderTheme } from "./tokens";
 
 export type ReaderState = { url: string; available: boolean; active: boolean };
 
@@ -30,7 +31,12 @@ const withoutHash = (url: string) => url.replace(/#.*$/, "");
 
 function lookFrom(s: BrowserState): ReaderLook {
   const size = READER_SIZE_NAMES.indexOf(s.settings.readerTextSize);
-  return { dark: s.ui.appDark, size: size < 0 ? 1 : size, font: s.settings.readerFont };
+  return {
+    theme: resolveReaderTheme(s.settings.readerTheme, s.ui.appDark),
+    size: size < 0 ? 1 : size,
+    font: s.settings.readerFont,
+    width: s.settings.readerWidth,
+  };
 }
 
 function reportOf(raw: unknown): ReaderReport | null {
@@ -54,6 +60,20 @@ export function toggleReaderFont() {
   noteReaderLookChanged();
 }
 
+export function setReaderTheme(theme: Settings["readerTheme"]) {
+  const s = useBrowser.getState();
+  if (theme === s.settings.readerTheme) return;
+  s.updateSettings({ readerTheme: theme });
+  noteReaderThemeChanged();
+}
+
+export function setReaderWidth(width: Settings["readerWidth"]) {
+  const s = useBrowser.getState();
+  if (width === s.settings.readerWidth) return;
+  s.updateSettings({ readerWidth: width });
+  noteReaderWidthChanged();
+}
+
 async function callPage(tabId: string, code: string): Promise<ReaderReport | null> {
   const web = webviews.get(tabId);
   if (!web) return null;
@@ -75,9 +95,10 @@ function pushLook(s: BrowserState) {
 
 function settle(tabId: string, url: string, report: ReaderReport, available: boolean | undefined, documentBefore: number) {
   const tab = useBrowser.getState().tabs[tabId];
-  if (!tab || tab.url !== url || documentOf(tabId) !== documentBefore) return;
+  if (!tab || tab.url !== url || documentOf(tabId) !== documentBefore) return false;
   const before = readerState(tabId);
   set(tabId, { url, available: available ?? before.available, active: report.active });
+  return true;
 }
 
 const counted = new Map<string, string>();
@@ -126,7 +147,8 @@ export async function toggleReader(tabId: string) {
   const url = tab.url;
   const documentBefore = documentOf(tabId);
   const consent = consentToken();
-  const report = await callPage(tabId, readerToggleCall(lookFrom(s)));
+  const sentLook = lookFrom(s);
+  const report = await callPage(tabId, readerToggleCall(sentLook));
   if (!report) return;
   if (report.noArticle) {
     noteReaderNoArticle(consent);
@@ -135,7 +157,11 @@ export async function toggleReader(tabId: string) {
     return;
   }
   if (report.active) noteReaderOpened(consent);
-  settle(tabId, url, report, true, documentBefore);
+  if (!settle(tabId, url, report, true, documentBefore) || !readerState(tabId).active) return;
+  const current = lookFrom(useBrowser.getState());
+  if (current.theme !== sentLook.theme || current.size !== sentLook.size || current.font !== sentLook.font || current.width !== sentLook.width) {
+    void callPage(tabId, readerCall("setLook", current));
+  }
 }
 
 export async function closeReader(tabId: string) {
@@ -241,7 +267,13 @@ export function startReader() {
         } else if (was && was.url !== tab.url) navigated(id, was.url, tab.url);
       }
     }
-    if (s.ui.appDark !== prev.ui.appDark || s.settings.readerTextSize !== prev.settings.readerTextSize || s.settings.readerFont !== prev.settings.readerFont) pushLook(s);
+    if (
+      s.ui.appDark !== prev.ui.appDark ||
+      s.settings.readerTextSize !== prev.settings.readerTextSize ||
+      s.settings.readerFont !== prev.settings.readerFont ||
+      s.settings.readerTheme !== prev.settings.readerTheme ||
+      s.settings.readerWidth !== prev.settings.readerWidth
+    ) pushLook(s);
     if (s.tabs !== prev.tabs || s.windows !== prev.windows || s.peeks !== prev.peeks) scheduleShown(s);
   });
   return () => {

@@ -31,7 +31,7 @@ const PICKER_HOST = "apps/desktop/src/elementPickerHost.ts";
 const readerPage = await import(new URL(READER_PAGE, `file://${ROOT}`).href);
 const pickerHost = await import(new URL(PICKER_HOST, `file://${ROOT}`).href);
 const { pickerCall } = await import(new URL("apps/browser/src/state/site/elementPicker.ts", `file://${ROOT}`).href);
-const { READER_FONTS, READER_SIZES } = await import(new URL(READER_TOKENS, `file://${ROOT}`).href);
+const { READER_FONTS, READER_RESOLVED_THEMES, READER_SIZES, READER_WIDTHS } = await import(new URL(READER_TOKENS, `file://${ROOT}`).href);
 
 function parse(path) {
   return ts.createSourceFile(path, readFileSync(`${ROOT}${path}`, "utf8"), ts.ScriptTarget.Latest, true);
@@ -88,8 +88,8 @@ function lookCarrying(name, build) {
     if (at < 0 || at !== code.lastIndexOf(json)) throw new Error(`${name} does not carry its look exactly once`);
     return [code.slice(0, at), code.slice(at + json.length)];
   };
-  const [text, suffix] = split({ dark: false, size: 0, font: READER_FONTS[0] });
-  const [otherText, otherSuffix] = split({ dark: true, size: READER_SIZES.length - 1, font: READER_FONTS.at(-1) });
+  const [text, suffix] = split({ theme: READER_RESOLVED_THEMES[0], size: 0, font: READER_FONTS[0], width: READER_WIDTHS[0] });
+  const [otherText, otherSuffix] = split({ theme: READER_RESOLVED_THEMES.at(-1), size: READER_SIZES.length - 1, font: READER_FONTS.at(-1), width: READER_WIDTHS.at(-1) });
   if (text !== otherText || suffix !== otherSuffix || !/^[\])};]+$/.test(suffix)) throw new Error(`${name} varies outside its look`);
   return { name, text, args: "kLook", suffix };
 }
@@ -134,7 +134,9 @@ export function pageOperationsHeader(operations = pageOperations()) {
     const digest = createHash("sha256").update(bytes).digest("hex");
     return `    {"${name}", ${bytes.length}, "${digest}", LinuxPageOperationArgs::${args}, ${JSON.stringify(suffix)}},`;
   });
+  const themes = READER_RESOLVED_THEMES.map((theme) => JSON.stringify(theme)).join(", ");
   const fonts = READER_FONTS.map((font) => JSON.stringify(font)).join(", ");
+  const widths = READER_WIDTHS.map((width) => JSON.stringify(width)).join(", ");
   return [
     "#ifndef ARDIA_LINUX_AC_LINUX_PAGE_OPERATIONS_H_",
     "#define ARDIA_LINUX_AC_LINUX_PAGE_OPERATIONS_H_",
@@ -156,8 +158,10 @@ export function pageOperationsHeader(operations = pageOperations()) {
     "  std::string_view suffix;",
     "};",
     "",
+    `inline constexpr std::array<std::string_view, ${READER_RESOLVED_THEMES.length}> kLinuxReaderLookThemes = {{${themes}}};`,
     `inline constexpr int kLinuxReaderLookSizes = ${READER_SIZES.length};`,
     `inline constexpr std::array<std::string_view, ${READER_FONTS.length}> kLinuxReaderLookFonts = {{${fonts}}};`,
+    `inline constexpr std::array<std::string_view, ${READER_WIDTHS.length}> kLinuxReaderLookWidths = {{${widths}}};`,
     "",
     `inline constexpr std::array<LinuxPageOperation, ${rows.length}> kLinuxPageOperations = {{`,
     ...rows,

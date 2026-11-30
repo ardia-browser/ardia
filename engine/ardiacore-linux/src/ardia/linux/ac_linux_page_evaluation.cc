@@ -65,17 +65,23 @@ std::optional<std::string> LinuxReplaceArguments(const base::Value& arguments) {
 std::optional<std::string> LinuxReaderLookArgument(const base::Value& arguments) {
   if (!arguments.is_list() || arguments.GetList().size() != 1 || !arguments.GetList()[0].is_dict()) return std::nullopt;
   const auto& look = arguments.GetList()[0].GetDict();
-  const auto dark = look.FindBool("dark");
+  const std::string* theme = look.FindString("theme");
   const auto size = look.FindInt("size");
   const std::string* font = look.FindString("font");
-  if (look.size() != 3 || !dark || !size || *size < 0 || *size >= kLinuxReaderLookSizes || !font) return std::nullopt;
-  for (std::string_view known : kLinuxReaderLookFonts) {
-    if (*font == known) {
-      return base::StringPrintf("{\"dark\":%s,\"size\":%d,\"font\":\"%s\"}", *dark ? "true" : "false", *size,
-                                std::string(known).c_str());
-    }
-  }
-  return std::nullopt;
+  const std::string* width = look.FindString("width");
+  if (look.size() != 4 || !theme || !size || *size < 0 || *size >= kLinuxReaderLookSizes || !font || !width) return std::nullopt;
+  auto match = [](const std::string& value, const auto& known_list) -> std::optional<std::string_view> {
+    for (std::string_view known : known_list) if (value == known) return known;
+    return std::nullopt;
+  };
+  const auto matched_theme = match(*theme, kLinuxReaderLookThemes);
+  const auto matched_font = match(*font, kLinuxReaderLookFonts);
+  const auto matched_width = match(*width, kLinuxReaderLookWidths);
+  if (!matched_theme || !matched_font || !matched_width) return std::nullopt;
+  return base::StringPrintf("{\"theme\":\"%s\",\"size\":%d,\"font\":\"%s\",\"width\":\"%s\"}",
+                            std::string(*matched_theme).c_str(), *size,
+                            std::string(*matched_font).c_str(),
+                            std::string(*matched_width).c_str());
 }
 
 std::optional<std::string> LinuxPickerPointArgument(const base::Value& arguments) {

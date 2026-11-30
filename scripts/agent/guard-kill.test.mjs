@@ -8,6 +8,7 @@ const guard = join(dirname(fileURLToPath(import.meta.url)), "guard-kill");
 
 function verdict(command) {
   const run = spawnSync(guard, [], { input: JSON.stringify({ tool_input: { command } }), encoding: "utf8" });
+  assert.ok(run.status === 0 || run.status === 2, `guard exited ${run.status}: ${run.stderr}`);
   return run.status === 2 ? "blocked" : "allowed";
 }
 
@@ -41,6 +42,30 @@ const blocked = [
   "/usr/bin/pkill -f cargo",
   "sudo -n true && timeout 5 pkill -f cargo",
   "x=$(echo \"$(echo \"$(pgrep -f cargo)\")\"); kill $x",
+  "pkill>/dev/null -f cargo",
+  "pgrep -f cargo | xargs kill>/dev/null",
+  "2>/dev/null pgrep -f cargo | xargs kill",
+  "pgrep -f cargo 2>&1 | xargs kill",
+  "/usr/bin/env pkill -f cargo",
+  "pgrep -f cargo | /usr/bin/xargs kill",
+  "pgrep -f cargo | \\\n  xargs kill",
+  "echo \"a\\\nb\"; pgrep -f cargo | \\\nxargs kill",
+  "# don't stop peers\npkill -f cargo",
+  "pgrep -f cargo | xargs -n 1 kill",
+  "sudo -u root pkill -f cargo",
+  "nice -n 5 pkill -f cargo",
+  "timeout -s KILL 5 pkill -f cargo",
+  "bash -c 'pkill -f cargo'",
+  "sh -lc \"pgrep -f cargo | xargs kill\"",
+  "eval 'pkill -f cargo'",
+  "env -S 'pkill -f cargo'",
+  "ssh mini 'pkill -f cargo'",
+  "ssh -p 22 mini \"pgrep -f cargo | xargs kill\"",
+  "scripts/agent/deadline --timeout 60 -- pkill -f cargo",
+  "find /tmp -name x -exec pkill -f cargo \\;",
+  "kill $(cat <(pgrep -f cargo))",
+  "cat <<EOF\n$(pkill -f cargo)\nEOF",
+  "cat <<EOF\nnotes\nEOF\npkill -f cargo",
 ];
 
 const allowed = [
@@ -63,6 +88,15 @@ const allowed = [
   "echo ''; kill 4242",
   "ps aux 2>&1 | grep cargo",
   "echo \"$((1 + 2))\"; kill 4242",
+  "kill 4242 2>/dev/null",
+  "echo hi # pkill -f cargo",
+  "echo a\\\nb; kill 4242",
+  "git commit -F - <<'EOF'\nStop the pkill -f loop\nEOF",
+  "cat <<EOF\nno pkill here\nEOF\nkill 4242",
+  "ssh mini 'kill 4242'",
+  "bash -c 'kill 4242'",
+  "sudo -u root kill 4242",
+  "echo $# ${#x}; kill 4242",
 ];
 
 test("a long run of assignments with substitutions is checked quickly", () => {

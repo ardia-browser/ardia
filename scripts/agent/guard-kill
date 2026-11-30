@@ -16,11 +16,33 @@ except Exception:
 
 SUBSTITUTION = "\0"
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-PLAIN_PREFIXES = {"sudo", "exec", "nohup", "command", "builtin", "do", "then", "else", "time", "{", "!", "if", "while", "until"}
-OPTION_PREFIXES = {"env", "xargs"}
-FILTERS = {"grep", "egrep", "fgrep", "rg", "awk", "sed"}
 LSOF_TERSE = re.compile(r"-[A-Za-z]*t[A-Za-z]*")
-DOUBLE_QUOTE_ESCAPES = set('$`"\\\n')
+FILTERS = {"grep", "egrep", "fgrep", "rg", "awk", "sed"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
+KEYWORDS = {"do", "then", "else", "elif", "{", "!", "if", "while", "until", "time"}
+WRAPPER_OPERANDS = {
+    "sudo": "ugpCDrtUThR",
+    "doas": "uC",
+    "env": "uCP",
+    "xargs": "nLPsIEdaRSJ",
+    "timeout": "sk",
+    "nice": "n",
+    "ionice": "cnp",
+    "taskpolicy": "cdgtlp",
+    "caffeinate": "tw",
+    "exec": "a",
+    "nohup": "",
+    "command": "",
+    "builtin": "",
+    "setsid": "",
+    "stdbuf": "",
+    "chrt": "",
+    "unbuffer": "",
+}
+POSITIONAL_BEFORE_COMMAND = {"timeout": 1}
+SSH_OPERANDS = "BbcDEeFIiJLlmOoPpQRSWw"
+WATCH_OPERANDS = "nd"
+DOUBLE_QUOTE_ESCAPES = set('$`"\\')
 MAX_NESTING = 64
 
 
@@ -49,25 +71,39 @@ class Parser:
         self.nesting = nesting
         self.words = []
         self.word = None
+        self.word_quoted = False
+        self.pending_target = None
+        self.heredoc_strip_tabs = False
+        self.heredocs = []
         self.pipe_source = None
 
     def char(self, offset=0):
-        return self.raw[self.index + offset : self.index + offset + 1]
+        position = self.index + offset
+        return self.raw[position : position + 1] if position >= 0 else ""
 
-    def add(self, text):
+    def add(self, text, quoted=False):
         if self.word is None:
             self.word = []
+            self.word_quoted = False
         self.word.append(text)
+        self.word_quoted = self.word_quoted or quoted
 
     def end_word(self):
-        if self.word is not None:
-            self.words.append("".join(self.word))
-            self.word = None
+        if self.word is None:
+            return
+        text = "".join(self.word)
+        if self.pending_target == "heredoc":
+            self.heredocs.append((text, self.word_quoted, self.heredoc_strip_tabs))
+        elif self.pending_target is None:
+            self.words.append(text)
+        self.pending_target = None
+        self.word = None
 
     def end_command(self, piped):
         self.end_word()
+        self.pending_target = None
         if self.words:
-            entry = {"words": self.words, "piped_into": None}
+            entry = {"words": self.words, "piped_into": None, "nesting": self.nesting}
             self.commands.append(entry)
             if self.pipe_source is not None:
                 self.pipe_source["piped_into"] = self.words
@@ -76,8 +112,8 @@ class Parser:
             self.pipe_source = None
         self.words = []
 
-    def substitution(self, start, stop_at_paren):
-        return Parser(self.raw, self.commands, self.nesting + 1).run(start, stop_at_paren)
+    def nested(self, start):
+        return Parser(self.raw, self.commands, self.nesting + 1).run(start, True)
 
     def backticks(self):
         end = matching_backtick(self.raw, self.index + 1)
@@ -86,15 +122,17 @@ class Parser:
         self.index = end + 1
 
     def double_quoted(self):
-        self.add("")
+        self.add("", quoted=True)
         self.index += 1
         while self.index < len(self.raw) and self.char() != '"':
             inner = self.char()
-            if inner == "\\" and self.char(1) in DOUBLE_QUOTE_ESCAPES and self.char(1):
+            if inner == "\\" and self.char(1) == "\n":
+                self.index += 2
+            elif inner == "\\" and self.char(1) in DOUBLE_QUOTE_ESCAPES and self.char(1):
                 self.add(self.char(1))
                 self.index += 2
             elif inner == "$" and self.char(1) == "(":
-                self.index = self.substitution(self.index + 2, True)
+                self.index = self.nested(self.index + 2)
                 self.add(SUBSTITUTION)
             elif inner == "`":
                 self.backticks()
@@ -102,6 +140,65 @@ class Parser:
                 self.add(inner)
                 self.index += 1
         self.index += 1
+
+    def redirection(self):
+        if self.word is not None and not self.word_quoted and "".join(self.word).isdigit():
+            self.word = None
+        else:
+            self.end_word()
+        raw = self.raw
+        index = self.index
+        if raw[index] == "&":
+            index += 1
+        operator = raw[index]
+        index += 1
+        self.heredoc_strip_tabs = False
+        target = "drop"
+        if operator == "<" and raw.startswith("<<", index):
+            index += 2
+        elif operator == "<" and raw.startswith("<", index):
+            index += 1
+            target = "heredoc"
+            if raw.startswith("-", index):
+                index += 1
+                self.heredoc_strip_tabs = True
+        elif raw[index : index + 1] in (">", "&", "|") or (operator == "<" and raw[index : index + 1] == ">"):
+            index += 1
+        self.index = index
+        self.pending_target = target
+
+    def heredoc_bodies(self):
+        for delimiter, quoted, strip_tabs in self.heredocs:
+            start = self.index
+            end = start
+            while end < len(self.raw):
+                line_end = self.raw.find("\n", end)
+                line_end = len(self.raw) if line_end == -1 else line_end
+                line = self.raw[end:line_end]
+                if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                    self.index = line_end + 1
+                    break
+                end = line_end + 1
+            else:
+                self.index = len(self.raw)
+            if not quoted:
+                self.expansions(start, end)
+        self.heredocs = []
+
+    def expansions(self, start, end):
+        index = start
+        while index < end:
+            char = self.raw[index]
+            if char == "\\":
+                index += 2
+            elif char == "$" and self.raw[index + 1 : index + 2] == "(":
+                index = self.nested(index + 2)
+            elif char == "`":
+                close = matching_backtick(self.raw, index + 1)
+                Parser(self.raw[index + 1 : close], self.commands, self.nesting + 1).run(0, False)
+                index = close + 1
+            else:
+                index += 1
 
     def run(self, start, stop_at_paren):
         self.index = start
@@ -112,15 +209,24 @@ class Parser:
             if char in " \t":
                 self.end_word()
                 self.index += 1
-            elif char in "\n;":
+            elif char == "#" and self.word is None:
+                newline = raw.find("\n", self.index)
+                self.index = len(raw) if newline == -1 else newline
+            elif char == "\n":
                 self.end_command(False)
                 self.index += 1
-            elif char == "&" and (self.char(-1) in ("<", ">") and self.index > 0 or self.char(1) == ">"):
-                self.add(char)
-                self.index += 1
+                self.heredoc_bodies()
+            elif char == ";":
+                self.end_command(False)
+                self.index += 2 if self.char(1) == ";" else 1
+            elif char in "<>" and self.char(1) == "(":
+                self.index = self.nested(self.index + 2)
+                self.add(SUBSTITUTION)
+            elif char in "<>" or (char == "&" and self.char(1) == ">"):
+                self.redirection()
             elif char in "&|":
                 pair = raw[self.index : self.index + 2]
-                if pair in ("&&", "||", "|&", ";;"):
+                if pair in ("&&", "||", "|&"):
                     self.end_command(pair == "|&")
                     self.index += 2
                 else:
@@ -136,18 +242,20 @@ class Parser:
                 if depth == 0 and stop_at_paren:
                     return self.index
                 depth = max(depth - 1, 0)
+            elif char == "\\" and self.char(1) == "\n":
+                self.index += 2
             elif char == "\\":
-                self.add(raw[self.index + 1 : self.index + 2])
+                self.add(raw[self.index + 1 : self.index + 2], quoted=True)
                 self.index += 2
             elif char == "'":
                 end = raw.find("'", self.index + 1)
                 end = len(raw) if end == -1 else end
-                self.add(raw[self.index + 1 : end])
+                self.add(raw[self.index + 1 : end], quoted=True)
                 self.index = end + 1
             elif char == '"':
                 self.double_quoted()
             elif char == "$" and self.char(1) == "(":
-                self.index = self.substitution(self.index + 2, True)
+                self.index = self.nested(self.index + 2)
                 self.add(SUBSTITUTION)
             elif char == "`":
                 self.backticks()
@@ -158,26 +266,72 @@ class Parser:
         return self.index
 
 
-def command_and_args(words):
+def skip_options(rest, operands):
+    while rest:
+        word = rest[0]
+        if word == "--":
+            return rest[1:]
+        if not word.startswith("-") or word == "-":
+            return rest
+        rest = rest[1:]
+        if word.startswith("--"):
+            continue
+        for position, letter in enumerate(word[1:], start=1):
+            if letter in operands:
+                if position == len(word) - 1:
+                    rest = rest[1:]
+                break
+    return rest
+
+
+def resolve(words):
+    nested = []
     rest = list(words)
     while rest:
         head = rest[0]
-        if ASSIGNMENT.match(head) or head in PLAIN_PREFIXES:
+        if ASSIGNMENT.match(head):
             rest = rest[1:]
-        elif head in OPTION_PREFIXES:
+            continue
+        name = os.path.basename(head)
+        if name in KEYWORDS:
             rest = rest[1:]
-            while rest and (rest[0].startswith("-") or ASSIGNMENT.match(rest[0])):
+        elif name in WRAPPER_OPERANDS:
+            rest = rest[1:]
+            if name == "env":
+                while rest and rest[0].startswith("-S"):
+                    nested.append(rest[0][2:] or (rest[1] if len(rest) > 1 else ""))
+                    rest = rest[1:] if rest[0] != "-S" else rest[2:]
+            rest = skip_options(rest, WRAPPER_OPERANDS[name])
+            while name == "env" and rest and ASSIGNMENT.match(rest[0]):
                 rest = rest[1:]
-        elif head == "timeout":
-            rest = rest[1:]
-            while rest and rest[0].startswith("-"):
-                rest = rest[1:]
-            rest = rest[1:]
+            rest = rest[POSITIONAL_BEFORE_COMMAND.get(name, 0) :]
         else:
             break
     if not rest:
-        return None, []
-    return os.path.basename(rest[0]), rest[1:]
+        return None, [], nested
+    name = os.path.basename(rest[0])
+    args = rest[1:]
+    if name in SHELLS:
+        for position, arg in enumerate(args):
+            if arg.startswith("-") and not arg.startswith("--") and "c" in arg[1:]:
+                if position + 1 < len(args):
+                    nested.append(args[position + 1])
+                break
+    elif name == "eval":
+        nested.append(" ".join(args))
+    elif name == "ssh":
+        remote = skip_options(args, SSH_OPERANDS)
+        if len(remote) > 1:
+            nested.append(" ".join(remote[1:]))
+    elif name == "watch":
+        nested.append(" ".join(skip_options(args, WATCH_OPERANDS)))
+    elif name == "find":
+        for position, arg in enumerate(args):
+            if arg in ("-exec", "-execdir", "-ok", "-okdir"):
+                nested.append(" ".join(args[position + 1 :]))
+    if "--" in args:
+        nested.append(" ".join(args[args.index("--") + 1 :]))
+    return name, args, nested
 
 
 def pkill_by_parent_only(args):
@@ -189,8 +343,14 @@ def reasons_for(command):
     Parser(command, commands, 0).run(0, False)
     reasons = set()
     searches = kills = False
-    for entry in commands:
-        name, args = command_and_args(entry["words"])
+    position = 0
+    while position < len(commands):
+        entry = commands[position]
+        position += 1
+        name, args, nested = resolve(entry["words"])
+        for text in nested:
+            if text:
+                Parser(text, commands, entry["nesting"] + 1).run(0, False)
         if name == "pkill" and not pkill_by_parent_only(args):
             reasons.add("pkill")
         elif name == "killall":
@@ -199,7 +359,7 @@ def reasons_for(command):
             kills = True
         elif name == "pgrep":
             searches = True
-        elif name == "ps" and entry["piped_into"] and command_and_args(entry["piped_into"])[0] in FILTERS:
+        elif name == "ps" and entry["piped_into"] and resolve(entry["piped_into"])[0] in FILTERS:
             searches = True
         elif name == "lsof" and any(LSOF_TERSE.fullmatch(arg) for arg in args):
             searches = True

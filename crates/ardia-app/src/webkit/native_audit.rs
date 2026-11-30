@@ -172,7 +172,6 @@ fn message_sends(a: &mut Audit) {
     inst!(a, c"NSOpenPanel", "setCanChooseDirectories:", (Bool) -> ());
     inst!(a, c"NSOpenPanel", "setCanChooseFiles:", (Bool) -> ());
     inst!(a, c"NSOpenPanel", "setAllowedContentTypes:", (Object) -> ());
-    inst!(a, c"NSOpenPanel", "setAllowsOtherFileTypes:", (Bool) -> ());
     inst!(a, c"NSOpenPanel", "setAccessoryView:", (Maybe) -> ());
     inst!(a, c"NSOpenPanel", "setAccessoryViewDisclosed:", (Bool) -> ());
     inst!(a, c"NSOpenPanel", "beginSheetModalForWindow:completionHandler:", (Object, &block2::DynBlock<dyn Fn(isize)>) -> ());
@@ -184,6 +183,7 @@ fn message_sends(a: &mut Audit) {
     inst!(a, c"NSPopUpButton", "setAction:", (Sel) -> ());
     inst!(a, c"NSPopUpButton", "sizeToFit", () -> ());
     inst!(a, c"NSPopUpButton", "indexOfSelectedItem", () -> isize);
+    inst!(a, c"NSObject", "isKindOfClass:", (&objc2::runtime::AnyClass) -> Bool);
     class!(a, c"NSTextField", "labelWithString:", (&NSString) -> Got);
     class!(a, c"NSStackView", "stackViewWithViews:", (Object) -> Got);
     inst!(a, c"NSStackView", "setEdgeInsets:", (objc2_foundation::NSEdgeInsets) -> ());

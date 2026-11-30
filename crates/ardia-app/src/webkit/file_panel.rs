@@ -82,7 +82,7 @@ pub(crate) mod mac {
 
     use objc2::rc::{Allocated, Retained, Weak};
     use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, NSObjectProtocol, Sel};
-    use objc2::{AllocAnyThread, DefinedClass, class, define_class, msg_send, sel};
+    use objc2::{AllocAnyThread, ClassType, DefinedClass, class, define_class, msg_send, sel};
     use objc2_foundation::{NSArray, NSEdgeInsets, NSRect, NSSize, NSString, NSURL};
     use objc2_uniform_type_identifiers::UTType;
 
@@ -91,6 +91,7 @@ pub(crate) mod mac {
     pub struct ChooserIvars {
         panel: Weak<AnyObject>,
         types: Retained<NSArray<UTType>>,
+        directories: bool,
     }
 
     define_class!(
@@ -113,36 +114,44 @@ pub(crate) mod mac {
                 unsafe {
                     let _: () = msg_send![&*panel, setAllowedContentTypes: chosen];
                 }
+                choose_kinds(&panel, self.ivars().directories);
             }
         }
     );
 
     impl TypeChooser {
-        fn make(panel: &AnyObject, types: Retained<NSArray<UTType>>) -> Retained<Self> {
+        fn make(
+            panel: &AnyObject,
+            types: Retained<NSArray<UTType>>,
+            directories: bool,
+        ) -> Retained<Self> {
             let this = Self::alloc().set_ivars(ChooserIvars {
                 panel: Weak::new(panel),
                 types,
+                directories,
             });
             unsafe { msg_send![super(this), init] }
         }
     }
 
-    thread_local! {
-        static CHOOSERS: RefCell<Vec<(Weak<AnyObject>, Retained<TypeChooser>)>> =
-            const { RefCell::new(Vec::new()) };
+    static CHOOSER_KEY: u8 = 0;
+
+    fn keep_with(popup: &AnyObject, chooser: &TypeChooser) {
+        unsafe {
+            objc2::ffi::objc_setAssociatedObject(
+                (popup as *const AnyObject).cast_mut(),
+                std::ptr::addr_of!(CHOOSER_KEY).cast(),
+                (chooser as *const TypeChooser).cast::<AnyObject>().cast_mut(),
+                objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+            );
+        }
     }
 
-    fn keep_chooser(panel: &AnyObject, chooser: Retained<TypeChooser>) {
-        CHOOSERS.with(|keep| keep.borrow_mut().push((Weak::new(panel), chooser)));
-    }
-
-    fn release_chooser(panel: &AnyObject) {
-        CHOOSERS.with(|keep| {
-            keep.borrow_mut().retain(|(held, _)| {
-                held.load()
-                    .is_some_and(|held| !std::ptr::eq(&*held, panel))
-            })
-        });
+    fn choose_kinds(panel: &AnyObject, directories: bool) {
+        unsafe {
+            let _: () = msg_send![panel, setCanChooseFiles: Bool::YES];
+            let _: () = msg_send![panel, setCanChooseDirectories: Bool::new(directories)];
+        }
     }
 
     fn strings(parameters: &AnyObject, selector: Sel) -> Vec<String> {
@@ -150,11 +159,16 @@ pub(crate) mod mac {
         if !responds.as_bool() {
             return Vec::new();
         }
-        let list: Option<Retained<NSArray<AnyObject>>> =
+        let found: Option<Retained<AnyObject>> =
             unsafe { msg_send![parameters, performSelector: selector] };
-        let Some(list) = list else {
+        let Some(found) = found else {
             return Vec::new();
         };
+        let is_list: Bool = unsafe { msg_send![&*found, isKindOfClass: NSArray::<AnyObject>::class()] };
+        if !is_list.as_bool() {
+            return Vec::new();
+        }
+        let list: Retained<NSArray<AnyObject>> = unsafe { Retained::cast_unchecked(found) };
         list.iter()
             .filter_map(|item| item.downcast::<NSString>().ok().map(|s| s.to_string()))
             .collect()
@@ -199,24 +213,23 @@ pub(crate) mod mac {
         out
     }
 
-    fn offer_types(panel: &AnyObject, types: Vec<Retained<UTType>>) -> bool {
+    fn offer_types(panel: &AnyObject, types: Vec<Retained<UTType>>, directories: bool) -> bool {
         if types.is_empty() {
             return false;
         }
         let list = NSArray::from_retained_slice(&types);
         unsafe {
             let _: () = msg_send![panel, setAllowedContentTypes: &*list];
-            let _: () = msg_send![panel, setAllowsOtherFileTypes: Bool::YES];
             let popup: Allocated<AnyObject> = msg_send![class!(NSPopUpButton), alloc];
             let popup: Retained<AnyObject> =
                 msg_send![popup, initWithFrame: NSRect::ZERO, pullsDown: Bool::NO];
             let _: () = msg_send![&*popup, addItemWithTitle: &*NSString::from_str(CUSTOM_FILES)];
             let _: () = msg_send![&*popup, addItemWithTitle: &*NSString::from_str(ALL_FILES)];
-            let chooser = TypeChooser::make(panel, list);
+            let chooser = TypeChooser::make(panel, list, directories);
             let _: () = msg_send![&*popup, setTarget: &*chooser];
             let _: () = msg_send![&*popup, setAction: sel!(choose:)];
             let _: () = msg_send![&*popup, sizeToFit];
-            keep_chooser(panel, chooser);
+            keep_with(&popup, &chooser);
             let label: Retained<AnyObject> = msg_send![
                 class!(NSTextField),
                 labelWithString: &*NSString::from_str(FORMAT_LABEL)
@@ -260,18 +273,16 @@ pub(crate) mod mac {
             let panel: Option<Retained<AnyObject>> = msg_send![class, openPanel];
             let panel = panel?;
             let _: () = msg_send![&*panel, setAllowsMultipleSelection: Bool::new(ask.multiple)];
-            let _: () = msg_send![&*panel, setCanChooseDirectories: Bool::new(ask.directories)];
-            let _: () = msg_send![&*panel, setCanChooseFiles: Bool::YES];
-            if offer_types(&panel, content_types(parameters)) {
+            if offer_types(&panel, content_types(parameters), ask.directories) {
                 crate::webkit::telemetry::note_webkit_count("uploadFiltered");
             }
+            choose_kinds(&panel, ask.directories);
             let shown = panel.clone();
             let done = RefCell::new(Some(done));
             let block = block2::RcBlock::new(move |response: isize| {
                 let Some(done) = done.borrow_mut().take() else {
                     return;
                 };
-                release_chooser(&shown);
                 let paths = (response == 1).then(|| {
                     let urls: Retained<NSArray<NSURL>> = msg_send![&*shown, URLs];
                     urls.iter()

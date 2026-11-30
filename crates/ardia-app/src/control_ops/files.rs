@@ -287,13 +287,16 @@ impl AppCoordinator {
         ask: &crate::webkit::file_panel::UploadAsk,
     ) -> ArmedPanel {
         let state = self.store().snapshot();
+        if !crate::control_methods::eligible_tab(&state, tab.as_str()) {
+            return ArmedPanel::NotArmed;
+        }
         let Some(window) = state.tab(tab.as_str()).map(|t| t.window_id.clone()) else {
             return ArmedPanel::NotArmed;
         };
         let ask = FilePanelAsk {
             save: false,
             multiple: ask.multiple,
-            files: true,
+            files: !ask.directories,
             ..FilePanelAsk::default()
         };
         self.answer_armed_panel_in(&state, window.as_str(), &ask)

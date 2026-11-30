@@ -28,6 +28,12 @@ struct ShownDialog {
     sheet: Option<Retained<AnyObject>>,
 }
 
+struct FilePanelSlot {
+    id: u64,
+    answer: crate::webkit::answer::SharedAnswer<Option<Vec<String>>>,
+    panel: Option<Retained<AnyObject>>,
+}
+
 struct HeldBlocked {
     id: String,
     url: String,
@@ -40,7 +46,8 @@ struct Safety {
     private: bool,
     waiting: VecDeque<DialogRequest>,
     shown: Option<ShownDialog>,
-    file_panel: Option<Retained<AnyObject>>,
+    file_panel: Option<FilePanelSlot>,
+    file_panel_seq: u64,
     script_dialogs: usize,
     suppressed: bool,
     retry_queued: bool,
@@ -182,7 +189,7 @@ fn foremost_window(delegate: &PageDelegate) -> Option<Retained<AnyObject>> {
     if delegate.ivars().tab.borrow().is_none() {
         return None;
     }
-    let hidden: bool = unsafe { msg_send![&*web, isHidden] };
+    let hidden: bool = unsafe { msg_send![&*web, isHiddenOrHasHiddenAncestor] };
     if hidden {
         return None;
     }
@@ -338,8 +345,11 @@ fn cancel_dialogs(delegate: &PageDelegate) {
             s.file_panel.take(),
         )
     });
-    if let Some(panel) = file_panel {
-        crate::webkit::file_panel::mac::dismiss(&panel);
+    if let Some(slot) = file_panel {
+        slot.answer.give(None);
+        if let Some(panel) = &slot.panel {
+            crate::webkit::file_panel::mac::dismiss(panel);
+        }
     }
     for request in dropped {
         (request.cancelled)();
@@ -492,9 +502,13 @@ fn run_open_panel(
             }
             None => handler.call((std::ptr::null_mut(),)),
         }
-    });
+    })
+    .shared();
     let tab = delegate.ivars().tab.borrow().clone();
-    let (Some(tab), Some(window)) = (tab, foremost_window(delegate)) else {
+    let live = tab.as_ref().is_some_and(|tab| {
+        with_page(tab, |page| std::ptr::eq(&*page.delegate, delegate)).unwrap_or(false)
+    });
+    let (Some(tab), Some(window), true) = (tab, foremost_window(delegate), live) else {
         return answer.give(None);
     };
     if with_safety(delegate, |s| s.file_panel.is_some()) {
@@ -511,22 +525,51 @@ fn run_open_panel(
         log::info!("[webkit] file panel (background mode, not shown)");
         return answer.give(None);
     }
+    let id = with_safety(delegate, |s| {
+        s.file_panel_seq += 1;
+        s.file_panel = Some(FilePanelSlot {
+            id: s.file_panel_seq,
+            answer: answer.clone(),
+            panel: None,
+        });
+        s.file_panel_seq
+    });
     let key = key(delegate);
+    let release = move || {
+        SAFETY.with(|map| {
+            if let Some(s) = map.borrow_mut().get_mut(&key)
+                && s.file_panel.as_ref().is_some_and(|slot| slot.id == id)
+            {
+                s.file_panel = None;
+            }
+        });
+    };
+    let picked = answer.clone();
     let shown = panels::show(
         &window,
         &ask,
         parameters,
         Box::new(move |paths| {
+            release();
+            picked.give(paths);
+        }),
+    );
+    match shown {
+        Some(panel) => with_safety(delegate, |s| {
+            if let Some(slot) = s.file_panel.as_mut().filter(|slot| slot.id == id) {
+                slot.panel = Some(panel);
+            }
+        }),
+        None => {
             SAFETY.with(|map| {
-                if let Some(s) = map.borrow_mut().get_mut(&key) {
+                if let Some(s) = map.borrow_mut().get_mut(&key)
+                    && s.file_panel.as_ref().is_some_and(|slot| slot.id == id)
+                {
                     s.file_panel = None;
                 }
             });
-            answer.give(paths);
-        }),
-    );
-    if let Some(panel) = shown {
-        with_safety(delegate, |s| s.file_panel = Some(panel));
+            answer.give(None);
+        }
     }
 }
 

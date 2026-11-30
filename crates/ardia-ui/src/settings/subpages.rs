@@ -1875,6 +1875,7 @@ fn save_sheet(
             if let Some(Sheet::AddSite { saving, .. }) = view.sub.sheet.as_mut() {
                 *saving = true;
             }
+            let consent = ardia_telemetry::counts::consent_in_scope();
             call(
                 view,
                 SettingsCall::ConfigureExtension {
@@ -1892,7 +1893,7 @@ fn save_sheet(
                     }
                     match result {
                         Ok(_) => {
-                            ardia_telemetry::counts::count("extension_sites_added");
+                            ardia_telemetry::counts::add_for(consent.as_ref(), "extension_sites_added", 1);
                             view.sub.sheet = None;
                             view.sub.fields.clear();
                         }
@@ -1902,9 +1903,9 @@ fn save_sheet(
                                 .then(|| extension_rules::extension_site_with_subdomains(&site))
                                 .flatten();
                             if offered.is_some() {
-                                ardia_telemetry::counts::count("extension_site_subdomain_offers");
+                                ardia_telemetry::counts::add_for(consent.as_ref(), "extension_site_subdomain_offers", 1);
                             } else {
-                                ardia_telemetry::counts::count("extension_site_change_failures");
+                                ardia_telemetry::counts::add_for(consent.as_ref(), "extension_site_change_failures", 1);
                             }
                             if let Some(Sheet::AddSite {
                                 error,
@@ -2647,6 +2648,7 @@ fn run_parameterised(
     {
         view.sub.site_problem = None;
         let site = site.to_owned();
+        let consent = ardia_telemetry::counts::consent_in_scope();
         call(
             view,
             SettingsCall::ConfigureExtension {
@@ -2656,9 +2658,11 @@ fn run_parameterised(
             },
             cx,
             move |view, result, _| match result {
-                Ok(_) => ardia_telemetry::counts::count("extension_sites_removed"),
+                Ok(_) => {
+                    ardia_telemetry::counts::add_for(consent.as_ref(), "extension_sites_removed", 1)
+                }
                 Err(problem) => {
-                    ardia_telemetry::counts::count("extension_site_change_failures");
+                    ardia_telemetry::counts::add_for(consent.as_ref(), "extension_site_change_failures", 1);
                     view.sub.site_problem =
                         Some((site, site_change_reason(&problem, REVOKE_FAILED)));
                 }
@@ -2709,6 +2713,7 @@ fn allow_subdomains(
         return;
     };
     let typed = field_text(view, 0, cx);
+    let consent = ardia_telemetry::counts::consent_in_scope();
     if let Some(Sheet::AddSite { saving, .. }) = view.sub.sheet.as_mut() {
         *saving = true;
     }
@@ -2729,13 +2734,13 @@ fn allow_subdomains(
             }
             match result {
                 Ok(_) => {
-                    ardia_telemetry::counts::count("extension_sites_added");
-                    ardia_telemetry::counts::count("extension_sites_added_with_subdomains");
+                    ardia_telemetry::counts::add_for(consent.as_ref(), "extension_sites_added", 1);
+                    ardia_telemetry::counts::add_for(consent.as_ref(), "extension_sites_added_with_subdomains", 1);
                     view.sub.sheet = None;
                     view.sub.fields.clear();
                 }
                 Err(problem) => {
-                    ardia_telemetry::counts::count("extension_site_change_failures");
+                    ardia_telemetry::counts::add_for(consent.as_ref(), "extension_site_change_failures", 1);
                     let said = extension_rules::engine_refusal(&problem);
                     let message = if said == extension_rules::NOT_ASKED {
                         extension_rules::NOT_ASKED_WITH_SUBDOMAINS.to_owned()

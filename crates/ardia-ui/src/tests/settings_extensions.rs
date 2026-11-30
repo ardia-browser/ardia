@@ -218,9 +218,12 @@ fn a_site_the_extension_asks_for_only_under_subdomains_is_offered_with_them(
         [json!("*://facebook.com/*"), json!("*://*.facebook.com/*")]
     );
     assert_eq!(sheet(cx, handle), None);
-    assert_eq!(sharing.take_one("extension_site_subdomain_offers"), 1);
-    assert_eq!(sharing.take_one("extension_sites_added_with_subdomains"), 1);
-    assert_eq!(sharing.take_one("extension_site_change_failures"), 0);
+    let counted = sharing.taken();
+    let count = |field| super::usage_sharing::Sharing::count_of(&counted, field);
+    assert_eq!(count("extension_site_subdomain_offers"), 1);
+    assert_eq!(count("extension_sites_added_with_subdomains"), 1);
+    assert_eq!(count("extension_sites_added"), 1);
+    assert_eq!(count("extension_site_change_failures"), 0);
 }
 
 #[gpui::test]
@@ -237,7 +240,8 @@ fn editing_the_site_takes_the_subdomain_offer_away(cx: &mut TestAppContext) {
     type_into_first_field(cx, handle, "facebook.com");
     send(cx, handle, "settings:sub:sheetSave");
     assert!(shown(cx, handle.into(), "add-site-subdomains"));
-    type_into_first_field(cx, handle, "www.facebook.com");
+    click(cx, handle.into(), "add-site-field");
+    cx.simulate_input(handle.into(), "x");
     assert!(!shown(cx, handle.into(), "add-site-subdomains"));
     assert!(matches!(
         sheet(cx, handle),
@@ -246,7 +250,7 @@ fn editing_the_site_takes_the_subdomain_offer_away(cx: &mut TestAppContext) {
     send(cx, handle, "settings:sub:sheetSave");
     assert_eq!(
         grants(&host),
-        [json!("*://facebook.com/*"), json!("*://www.facebook.com/*")]
+        [json!("*://facebook.com/*"), json!("*://facebook.comx/*")]
     );
     assert_eq!(sheet(cx, handle), None);
 }

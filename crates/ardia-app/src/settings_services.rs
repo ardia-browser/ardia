@@ -839,9 +839,9 @@ pub fn export_local_copy(
 ) -> Result<Value, String> {
     let local = data_dir.join("Telemetry").join("local");
     let (data, lines) = crate::report_local::collect(&local, now - LOCAL_KEEP_MS);
-    std::fs::create_dir_all(folder).map_err(shown_error)?;
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let path = local_copy_path(folder, &crate::report_local::utc_day(now));
-    std::fs::write(&path, &data).map_err(shown_error)?;
+    std::fs::write(&path, &data).map_err(|e| e.to_string())?;
     let bytes = data.len();
     #[cfg(target_os = "macos")]
     if reveal {
@@ -900,7 +900,7 @@ pub fn reset_install_id(data_dir: &std::path::Path) -> Result<Value, String> {
         crate::sharing_doc::VERSION,
         doc,
     )
-    .map_err(shown_error)?;
+    .map_err(|e| e.to_string())?;
     let local = data_dir.join("Telemetry").join("local");
     if local.exists() {
         let _ = std::fs::remove_dir_all(&local);
@@ -922,7 +922,7 @@ async fn import_passwords_csv<E: ardia_engine::BrowserEngine + ?Sized>(
         let Some(path) = chosen.into_iter().next() else {
             return Ok(json!({ "cancelled": true }));
         };
-        let text = std::fs::read_to_string(&path).map_err(shown_error)?;
+        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
         let credentials = crate::import_readers::csv::passwords(&text)?;
         let total = credentials.len();
         let mut saved = 0usize;

@@ -387,8 +387,11 @@ fn a_hidden_little_ardia_page_that_asks_never_changes_which_page_the_switch_reop
         "staying cancels the whole switch"
     );
     assert_ne!(state.windows[&little].profile_id, work);
-    assert!(state.tab(page.as_str()).is_some());
-    lab.activate(&page);
+    assert_eq!(
+        state.active_tab(little.as_str()).map(|t| t.id.clone()),
+        Some(page),
+        "a cancelled switch shows the page it showed before"
+    );
     switch_profile(&lab, &little, &work);
     assert_eq!(lab.engine.leave_prompts(), vec![engine_tab]);
     assert!(lab.engine.answer_leave_prompt(engine_tab, true));
@@ -501,6 +504,19 @@ fn a_hidden_little_ardia_page_of_the_target_profile_asks_once_and_the_switch_goe
     lab.engine
         .set_asks_before_leaving(engine_tab, true)
         .expect("the form can ask");
+    switch_profile(&lab, &little, &work);
+    assert_eq!(lab.engine.leave_prompts(), vec![engine_tab]);
+    assert!(lab.engine.answer_leave_prompt(engine_tab, false));
+    lab.settle();
+    let state = lab.state();
+    assert_ne!(
+        state.windows[&little].profile_id, work,
+        "staying on a Work page doesn't leave the window in Work"
+    );
+    assert_eq!(
+        state.active_tab(little.as_str()).map(|t| t.id.clone()),
+        Some(page)
+    );
     switch_profile(&lab, &little, &work);
     assert_eq!(lab.engine.leave_prompts(), vec![engine_tab]);
     assert!(lab.engine.answer_leave_prompt(engine_tab, true));

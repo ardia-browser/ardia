@@ -1105,7 +1105,7 @@ impl AppCoordinator {
             let Some(coordinator) = me.upgrade() else {
                 return;
             };
-            if all_or_nothing && staying.is_empty() {
+            if all_or_nothing {
                 coordinator.bring_forward(&fronts);
             }
             let goes_ahead = staying.is_empty()

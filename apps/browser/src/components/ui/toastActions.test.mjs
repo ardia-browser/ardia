@@ -81,3 +81,26 @@ test("a toast never outgrows its card: in a 420 pt card both buttons keep their 
   assert.match(readFileSync(new URL("../split/SplitChrome.tsx", import.meta.url), "utf8"), /titleLines=\{shown\.titleLines\}/);
   assert.match(readFileSync(new URL("../../state/tabs/busyTabWatch.ts", import.meta.url), "utf8"), /titleLines: WARNING_TITLE_LINES/, "the busy-tab warning asks for two lines");
 });
+
+test("a material Panel draws its fill and border above VisualEffect so macOS hudWindow never hides toastFill or leaves a dark rim", async (t) => {
+  const { Panel } = await import("./Panel.tsx");
+  const { colorRoles } = await import("./tokens.ts");
+  const { contrastRatio, over } = await import("../../lib/color.ts");
+  const mounted = mount(() => Panel({ fill: colorRoles.dark.toastFill, border: colorRoles.dark.popoverBorder, radius: 12, material: "hudWindow", children: "Copied Current URL" }));
+  t.after(() => mounted.unmount());
+  const tree = mounted.value;
+  assert.equal(tree.props.fill, undefined, "outer Surface holds no fill under VisualEffect");
+  assert.equal(tree.props.borderColor, undefined, "outer Surface holds no border under VisualEffect");
+  const [effect, tint, child] = tree.props.children;
+  assert.equal(effect.props.material, "hudWindow");
+  assert.equal(tint.props.pointerEvents, "none");
+  assert.ok(tint.props.fill, "tint Surface above VisualEffect carries the fill");
+  assert.ok(tint.props.borderColor, "tint Surface above VisualEffect carries the border");
+  assert.equal(child, "Copied Current URL");
+  for (const page of ["#FFFFFF", "#F3E9D6", "#000000"]) {
+    const darkSurface = over(colorRoles.dark.toastFill, page);
+    const lightSurface = over(colorRoles.light.toastFill, page);
+    assert.ok(contrastRatio(colorRoles.dark.textPrimary, darkSurface) >= 7, `dark toast contrast over ${page}`);
+    assert.ok(contrastRatio(colorRoles.light.textPrimary, lightSurface) >= 7, `light toast contrast over ${page}`);
+  }
+});

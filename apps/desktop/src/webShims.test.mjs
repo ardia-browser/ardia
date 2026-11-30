@@ -229,10 +229,10 @@ test("a light toast keeps a light HUD under its dark text, and the HUD close but
   const backdrops = [[255, 255, 255], [128, 128, 128], [0, 0, 0]];
   for (const opaque of [false, true]) {
     for (const page of backdrops) {
-      const toast = over(material("hudWindow", false, opaque), over(light.toastFill, page));
+      const toast = over(light.toastFill, over(material("hudWindow", false, opaque), page));
       assert.ok(contrast(over(light.textPrimary, toast), toast) >= 7, `light toast text over ${page}, opaque ${opaque}`);
       assert.ok(contrast(over(light.textSecondary, toast), toast) >= 3, `light toast secondary text over ${page}, opaque ${opaque}`);
-      const darkToast = over(material("hudWindow", true, opaque), over(dark.toastFill, page));
+      const darkToast = over(dark.toastFill, over(material("hudWindow", true, opaque), page));
       assert.ok(contrast(over(dark.textPrimary, darkToast), darkToast) >= 7, `dark toast text over ${page}, opaque ${opaque}`);
       const plate = over(light.hudCloseFill, over(material("hudWindow", true, opaque), page));
       assert.ok(contrast(over(light.hudCloseGlyph, plate), plate) >= 4.5, `light HUD close over ${page}, opaque ${opaque}`);

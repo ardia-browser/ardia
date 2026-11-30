@@ -28,20 +28,33 @@ export function Panel({ fill, radius, border, borderWidth = hairline.panel, bord
         {children}
       </Surface>
     );
+  const surfaceBorderColor = borderColor === null ? undefined : hex(borderColor);
+  const surfaceBorderWidth = borderColor === null ? undefined : borderWidth;
   return (
     <Surface
       {...rest}
-      fill={hex(fillColor)}
+      fill={material ? undefined : hex(fillColor)}
       cornerRadius={radius}
-      borderColors={borderColors}
-      borderColor={borderColor === null ? undefined : hex(borderColor)}
-      borderWidth={borderColor === null ? undefined : borderWidth}
+      borderColors={material ? undefined : borderColors}
+      borderColor={material ? undefined : surfaceBorderColor}
+      borderWidth={material ? undefined : surfaceBorderWidth}
       shadowColor={shadow?.color}
       shadowOpacity={shadow && shadowOpacityOf(shadow, theme)}
       shadowRadius={shadow?.radius}
       shadowOffset={shadow?.offset}
     >
       {material ? <VisualEffect material={material} cornerRadius={radius} style={StyleSheet.absoluteFill} /> : null}
+      {material ? (
+        <Surface
+          pointerEvents="none"
+          fill={hex(fillColor)}
+          cornerRadius={radius}
+          borderColors={borderColors}
+          borderColor={surfaceBorderColor}
+          borderWidth={surfaceBorderWidth}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
       {children}
     </Surface>
   );

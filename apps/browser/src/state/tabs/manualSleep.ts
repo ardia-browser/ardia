@@ -72,8 +72,8 @@ export function sleepableBackgroundTabIds(s: BrowserState, windowId: string, exc
   return viewTabIds(s, windowId).filter((id) => id !== exceptTabId && canSleep(s, id));
 }
 
-export async function sleepTabsFromMenu(ids: string[], from: MenuSleepSource, consent: ConsentToken | null) {
-  const results = await Promise.all(ids.map((id) => sleepAsked(id)));
+export async function sleepTabsFromMenu(ids: string[], from: MenuSleepSource, consent: ConsentToken | null, mayWrite: () => boolean = () => true) {
+  const results = await Promise.all(ids.map((id) => sleepAsked(id, mayWrite)));
   noteTabsSleptFromMenu(from, results, consent);
   return results;
 }
@@ -90,11 +90,11 @@ export function reportMenuSleeps(windowId: string, results: MenuSleep[]) {
 
 export async function sleepBackgroundTabs(
   windowId: string,
-  { exceptTabId, consent = null }: { exceptTabId?: string; from?: "command" | "menu"; consent?: ConsentToken | null } = {},
+  { exceptTabId, consent = null, mayWrite }: { exceptTabId?: string; from?: "command" | "menu"; consent?: ConsentToken | null; mayWrite?: () => boolean } = {},
 ) {
   const s = useBrowser.getState();
   const ids = sleepableBackgroundTabIds(s, windowId, exceptTabId);
   if (!ids.length) return { slept: 0, kept: 0 };
-  const results = await sleepTabsFromMenu(ids, "background", consent);
+  const results = await sleepTabsFromMenu(ids, "background", consent, mayWrite);
   return reportMenuSleeps(windowId, results);
 }

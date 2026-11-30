@@ -175,7 +175,7 @@ export function runCommand({ command, arg, windowId: given }: CommandEvent, { st
   const web = tabId ? webviews.get(tabId) : undefined;
   const ui = s.windowUi[windowId];
   if (page && (runHidingCommand(command, page.id) || runReaderCommand(command, page.id))) return;
-  if (!targeted && runSidebarCommand(command, arg, windowId, user)) return;
+  if (!targeted && runSidebarCommand(command, arg, windowId, user, mayWrite)) return;
   if (runSplitCommand(command, windowId, user)) return;
 
   switch (command) {

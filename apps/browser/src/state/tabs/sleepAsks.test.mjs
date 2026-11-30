@@ -5,7 +5,7 @@ const { askToSleep, forgetSleepAsks, noteShownAgain, noteTabReady, sleepAskedNow
 const { useBrowser } = await import("../browser/store.ts");
 const { useToasts } = await import("../app/toasts.ts");
 const { webviews } = await import("../../platform/webviews.ts");
-const { sleepableBackgroundTabIds, sleepBackgroundTabs } = await import("./manualSleep.ts");
+const { sleepableBackgroundTabIds, sleepBackgroundTabs, sleepTabsFromMenu } = await import("./manualSleep.ts");
 const lifecycle = await import("./tabLifecycle.ts");
 const { takeTabSleepCounts } = await import("../telemetry/tabSleepCounts.ts");
 const { consentToken } = await import("../telemetry/client.ts");
@@ -154,4 +154,32 @@ test("sleepBackgroundTabs sleeps eligible tabs, leaves protected tabs awake, sho
   assert.deepEqual(none, { slept: 0, kept: 0 });
   assert.equal(useToasts.getState().toasts[w], undefined);
   assert.equal(takeTabSleepCounts().background_sleeps_from_menu, 0);
+});
+
+test("sleepBackgroundTabs with a mayWrite that returns false drops the sleep instead of discarding, and the default path still sleeps the tab", async () => {
+  const { w, ids } = setupWindowWithTabs("front", "back");
+  const [front, back] = ids;
+  S().activate(front);
+  const discarded = [];
+  let asked = attachViews(ids, {}, discarded);
+
+  const refused = await sleepBackgroundTabs(w, { from: "command", consent: consentToken(), mayWrite: () => false });
+  assert.deepEqual(refused, { slept: 0, kept: 0 });
+  assert.deepEqual(asked, [], "the refused write never asks a tab to sleep");
+  assert.deepEqual(discarded, [], "no background tab is discarded");
+  assert.equal(useToasts.getState().toasts[w], undefined);
+
+  // The write is still wanted when the ask goes out, and the caller is gone
+  // by the time the tab answers, so only the check before the fallback discard refuses.
+  asked = attachViews([back], { [back]: [7] }, discarded);
+  const [dropped] = await sleepTabsFromMenu([back], "background", consentToken(), () => asked.length === 0);
+  assert.deepEqual(dropped, { outcome: "dropped" });
+  assert.deepEqual(asked, [[back, 0]]);
+  assert.deepEqual(discarded, [], "the fallback discard is never reached");
+
+  const slept = await sleepBackgroundTabs(w, { from: "command", consent: consentToken() });
+  assert.deepEqual(slept, { slept: 1, kept: 0 });
+  assert.deepEqual(discarded, [back], "without a predicate the tab still sleeps");
+  assert.equal(useToasts.getState().toasts[w]?.title, "Slept 1 Tab");
+  webviews.clear();
 });

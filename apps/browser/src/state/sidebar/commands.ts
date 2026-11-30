@@ -37,7 +37,7 @@ function hasCollapsiblePinned(s: BrowserState, w: BrowserState["windows"][string
   return false;
 }
 
-export function runSidebarCommand(command: BrowserCommand, arg: string | null, windowId: string, user?: ByUser): boolean {
+export function runSidebarCommand(command: BrowserCommand, arg: string | null, windowId: string, user?: ByUser, mayWrite?: () => boolean): boolean {
   const s = useBrowser.getState();
   const tabId = activeTabId(s, windowId);
   switch (command) {
@@ -61,7 +61,7 @@ export function runSidebarCommand(command: BrowserCommand, arg: string | null, w
       closeDuplicateTabs(windowId, user);
       return true;
     case "sleepBackgroundTabs":
-      void sleepBackgroundTabs(windowId, { from: "command", consent: user?.consent });
+      void sleepBackgroundTabs(windowId, { from: "command", consent: user?.consent, mayWrite });
       return true;
     case "tidyPins":
       tidy(windowId, "pins");

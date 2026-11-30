@@ -233,3 +233,43 @@ test("last-tab confirmation keeps the selection on cancel and counts only a conf
   assert.equal(S().tabs[otherTab], undefined);
   assert.equal(takeTabStripCounts().search_tabs_closes, 1);
 });
+
+test("deferred close keeps a newer selection made while confirmation is pending", async (t) => {
+  const stub = await import("../../test-native/index.ts");
+  const confirm = stub.shellNativeModules.ArdiaDialogs.confirm;
+  let resolveConfirm;
+  stub.shellNativeModules.ArdiaDialogs.confirm = () =>
+    new Promise((resolve) => {
+      resolveConfirm = resolve;
+    });
+  telemetry.loadChoice();
+  telemetry.setSharing(true, "settings");
+  takeTabStripCounts();
+  const { w, ids, panel } = openPanel("simple", 3);
+  t.after(() => {
+    stub.shellNativeModules.ArdiaDialogs.confirm = confirm;
+    panel.unmount();
+    setSidebarUi({ searchTabs: null });
+    telemetry.setSharing(false, "settings");
+  });
+  S().updateSettings({ warnBeforeClosingLastTab: true });
+  const other = S().createWindow({ url: "https://other-window.example/" });
+  const otherTab = S().windows[other].tabIds[0];
+  setSidebarUi({ searchTabs: w });
+  const index = resultRows(panel.value).findIndex((n) => n.props.row.kind === "tab" && n.props.row.id === otherTab);
+  assert.ok(index > 1);
+  resultRows(panel.value)[index].props.onHover();
+  assert.equal(searchField(panel.value).props.onExtraKey({ key: "Backspace", metaKey: true }), true);
+  assert.equal(typeof resolveConfirm, "function");
+  assert.ok(S().tabs[otherTab]);
+
+  searchField(panel.value).props.onArrow(-1);
+  searchField(panel.value).props.onArrow(-1);
+  assert.equal(resultRows(panel.value).find((n) => n.props.selected)?.props.row.id, ids[1]);
+
+  resolveConfirm({ confirmed: true, suppressed: false });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(S().tabs[otherTab], undefined);
+  assert.equal(resultRows(panel.value).find((n) => n.props.selected)?.props.row.id, ids[1]);
+  assert.equal(takeTabStripCounts().search_tabs_closes, 1);
+});

@@ -53,6 +53,11 @@ function SearchPanel({ windowId, windowWidth }: { windowId: string; windowWidth:
     return { row, offset: { x: 0, y: listOffsetOf(strip?.map((section) => section.rows.length) ?? [], row) } };
   });
   const [selected, setSelected] = useState(first.row);
+  const selectionEpoch = useRef(0);
+  const select = (i: number) => {
+    selectionEpoch.current++;
+    setSelected(i);
+  };
   const scroll = useRef<ScrollView>(null);
   const field = useRef<TextInput>(null);
   const focused = useRef(false);
@@ -94,6 +99,7 @@ function SearchPanel({ windowId, windowWidth }: { windowId: string; windowWidth:
   const closeRow = (row: Row | undefined): boolean => {
     if (!row || row.kind !== "tab") return false;
     const consent = consentToken();
+    const epoch = selectionEpoch.current;
     const removedBefore = rows.slice(0, activeSelected).filter((r) => r.kind === "tab" && r.id === row.id).length;
     const remainingOpen = rows.filter((r) => r.kind === "tab" && r.id !== row.id).length;
     const shifted = Math.max(0, activeSelected - removedBefore);
@@ -102,7 +108,7 @@ function SearchPanel({ windowId, windowWidth }: { windowId: string; windowWidth:
     const finishClose = () => {
       if (currentTab(row.id)) return false;
       noteSearchTabsClose(consent);
-      setSelected(next);
+      if (selectionEpoch.current === epoch) select(next);
       return true;
     };
     if (!finishClose()) void closing.then(finishClose);
@@ -110,7 +116,7 @@ function SearchPanel({ windowId, windowWidth }: { windowId: string; windowWidth:
   };
   const move = (delta: number) => {
     const next = Math.max(0, Math.min(rows.length - 1, activeSelected + delta));
-    setSelected(next);
+    select(next);
     scroll.current?.scrollTo({ y: listOffsetOf(sections.map((section) => section.rows.length), next), animated: false });
   };
   let index = -1;
@@ -133,7 +139,7 @@ function SearchPanel({ windowId, windowWidth }: { windowId: string; windowWidth:
             value={query}
             onChangeText={(text) => {
               setQuery(text);
-              setSelected(0);
+              select(0);
               scroll.current?.scrollTo({ y: 0, animated: false });
             }}
             placeholder="Search Tabs"
@@ -171,7 +177,7 @@ function SearchPanel({ windowId, windowWidth }: { windowId: string; windowWidth:
                       key={`${row.kind}:${row.id}`}
                       row={row}
                       selected={i === activeSelected}
-                      onHover={() => setSelected(i)}
+                      onHover={() => select(i)}
                       onPress={() => choose(row)}
                       onClosePressIn={() => {
                         closingButton.current = true;

@@ -278,9 +278,20 @@ function install(cfg) {
   spawnSync("launchctl", ["bootout", `${domain}/${LABEL}`], {
     stdio: "ignore",
   });
-  const r = spawnSync("launchctl", ["bootstrap", domain, plist], {
-    encoding: "utf8",
-  });
+  const loaded = () =>
+    spawnSync("launchctl", ["print", `${domain}/${LABEL}`], { stdio: "ignore" })
+      .status === 0;
+  const pause = (ms) =>
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  for (let i = 0; i < 40 && loaded(); i++) pause(250);
+  let r;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    r = spawnSync("launchctl", ["bootstrap", domain, plist], {
+      encoding: "utf8",
+    });
+    if (r.status === 0) break;
+    pause(1000);
+  }
   if (r.status !== 0) {
     console.error(
       `scratch-sync: launchctl bootstrap failed (exit ${r.status}): ${(r.stderr || r.error?.message || "").trim()}`,

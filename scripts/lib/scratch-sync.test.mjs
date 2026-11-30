@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import * as lib from "./scratch-sync.mjs";
+
+const ignoreFile = new URL("../agent/scratch-sync.ignore", import.meta.url).pathname;
+const cli = new URL("../agent/scratch-sync", import.meta.url).pathname;
+const scratch = () => fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "scratch-sync-test-")));
+const write = (root, rel, text) => {
+  fs.mkdirSync(join(root, rel, ".."), { recursive: true });
+  fs.writeFileSync(join(root, rel), text);
+};
+const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args], { encoding: "utf8" }).trim();
+
+function setup() {
+  const base = scratch();
+  const src = join(base, "src");
+  const mirror = join(base, "mirror");
+  fs.mkdirSync(src);
+  const env = {
+    ...process.env,
+    ARDIA_SCRATCH_HOST: "testhost",
+    ARDIA_SCRATCH_SYNC_ROOTS: src,
+    ARDIA_SCRATCH_SYNC_MIRROR: mirror,
+    ARDIA_SCRATCH_SYNC_STATE: join(base, "state"),
+    ARDIA_SCRATCH_SYNC_CONFIG: join(base, "config.json"),
+  };
+  const cfg = lib.settings(env);
+  return { base, src, mirror, env, cfg, host: join(mirror, "testhost", "src") };
+}
+
+function upstream(base) {
+  const origin = join(base, "origin.git");
+  const seed = join(base, "seed");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+  execFileSync("git", ["init", "-q", "-b", "main", seed]);
+  write(seed, "app.txt", "v1\n");
+  write(seed, "logo.bin", Buffer.from([0, 1, 2, 3]));
+  write(seed, ".gitignore", "ignored.txt\n");
+  git(seed, "add", "-A");
+  git(seed, "commit", "-qm", "base");
+  git(seed, "remote", "add", "origin", origin);
+  git(seed, "push", "-q", "origin", "main");
+  return origin;
+}
+
+test("sensitive files and profile folders are refused even without an ignore rule", () => {
+  assert.match(lib.sensitiveReason("p/Default/Cookies"), /sensitive-name/);
+  assert.match(lib.sensitiveReason("Login Data"), /sensitive-name/);
+  assert.match(lib.sensitiveReason("x/Chromium/Default/Preferences"), /sensitive-dir/);
+  assert.match(lib.sensitiveReason("deploy/.env.production"), /sensitive-name/);
+  assert.match(lib.sensitiveReason("keys/signing.p12"), /sensitive-name/);
+  assert.match(lib.sensitiveReason("home/.ssh/config"), /sensitive-dir/);
+  assert.match(lib.sensitiveReason("state/github-token.json"), /sensitive-name/);
+  assert.match(lib.sensitiveReason("prof/Default/Preferences", (d) => d === "prof"), /profile:prof/);
+  assert.equal(lib.sensitiveReason("notes/plan.md"), null);
+  assert.equal(lib.sensitiveReason("src/tokenizer.rs"), null);
+});
+
+test("caps refuse big files, big media and big archives", () => {
+  const caps = lib.settings({}).caps;
+  assert.match(lib.capReason("a.bin", 30 * 1024 ** 2, caps), /over-file-cap/);
+  assert.match(lib.capReason("frame.png", 3 * 1024 ** 2, caps), /over-media-cap/);
+  assert.match(lib.capReason("logs.tar.gz", 6 * 1024 ** 2, caps), /over-archive-cap/);
+  assert.equal(lib.capReason("notes.md", 1024, caps), null);
+});
+
+test("a plain scratch folder mirrors its files minus ignored, sensitive and profile data", () => {
+  const { src, cfg, host } = setup();
+  write(src, "work/notes.md", "keep");
+  write(src, "work/node_modules/x/index.js", "drop");
+  write(src, "work/target/debug/app", "drop");
+  write(src, "work/.env", "SECRET=1");
+  write(src, "work/run/frame.png", "small");
+  write(src, "work/profile/ArdiaControl.sock.lock", "");
+  write(src, "work/profile/Default/Preferences", "{}");
+  write(src, "claude-501/transcript.jsonl", "drop");
+  const result = lib.plan(cfg, ignoreFile);
+  lib.apply(cfg, result);
+  assert.equal(fs.readFileSync(join(host, "work/notes.md"), "utf8"), "keep");
+  assert.ok(fs.existsSync(join(host, "work/run/frame.png")));
+  for (const gone of ["work/node_modules", "work/target", "work/.env", "work/profile", "claude-501"]) assert.ok(!fs.existsSync(join(host, gone)), gone);
+  assert.ok(result.skips.some((s) => s.reason.startsWith("profile")));
+});
+
+test("a folder over the folder cap is skipped whole and its old mirror removed", () => {
+  const { src, cfg, host } = setup();
+  write(src, "big/a.txt", "x".repeat(2048));
+  write(src, "big/b.txt", "x".repeat(2048));
+  write(src, "small/c.txt", "ok");
+  lib.apply(cfg, lib.plan(cfg, ignoreFile));
+  assert.ok(fs.existsSync(join(host, "big/a.txt")));
+  const tight = { ...cfg, caps: { ...cfg.caps, folder: 3000 } };
+  const result = lib.plan(tight, ignoreFile);
+  lib.apply(tight, result);
+  assert.ok(!fs.existsSync(join(host, "big")));
+  assert.ok(fs.existsSync(join(host, "small/c.txt")));
+  assert.ok(lib.violations(result).some((s) => s.top === "big" && s.reason.startsWith("over-folder-cap")));
+});
+
+test("a checkout mirrors only its manifest, unpushed commits, uncommitted patch and untracked files, and restores", () => {
+  const { base, src, cfg, host } = setup();
+  const origin = upstream(base);
+  const co = join(src, "wt");
+  execFileSync("git", ["clone", "-q", origin, co]);
+  git(co, "checkout", "-qb", "feature");
+  write(co, "app.txt", "v2\n");
+  git(co, "commit", "-qam", "unpushed");
+  write(co, "app.txt", "v3 dirty\n");
+  write(co, "logo.bin", Buffer.from([9, 9, 9]));
+  write(co, "notes/todo.md", "untracked");
+  write(co, "ignored.txt", "repo-ignored");
+  write(co, "node_modules/x.js", "bulk");
+  write(co, ".env.local", "TOKEN=1");
+  lib.apply(cfg, lib.plan(cfg, ignoreFile));
+  const mirrored = join(host, "wt");
+  assert.ok(!fs.existsSync(join(mirrored, "app.txt")), "tracked files stay on the remote");
+  assert.ok(fs.existsSync(join(mirrored, ".scratch-sync/unpushed.bundle")));
+  assert.ok(fs.existsSync(join(mirrored, ".scratch-sync/uncommitted.patch")));
+  assert.equal(fs.readFileSync(join(mirrored, "notes/todo.md"), "utf8"), "untracked");
+  for (const gone of ["ignored.txt", "node_modules", ".env.local"]) assert.ok(!fs.existsSync(join(mirrored, gone)), gone);
+  const manifest = JSON.parse(fs.readFileSync(join(mirrored, ".scratch-sync/manifest.json"), "utf8"));
+  assert.equal(manifest.branch, "feature");
+  assert.equal(manifest.unpushed, 1);
+  assert.equal(manifest.base, git(co, "rev-parse", "origin/main"));
+
+  const restored = join(base, "restored");
+  lib.restore(mirrored, restored, { log: () => {} });
+  assert.equal(git(restored, "rev-parse", "HEAD"), git(co, "rev-parse", "HEAD"));
+  assert.equal(git(restored, "branch", "--show-current"), "feature");
+  assert.equal(fs.readFileSync(join(restored, "app.txt"), "utf8"), "v3 dirty\n");
+  assert.deepEqual([...fs.readFileSync(join(restored, "logo.bin"))], [9, 9, 9]);
+  assert.equal(fs.readFileSync(join(restored, "notes/todo.md"), "utf8"), "untracked");
+});
+
+test("unpushed commits that touch a sensitive file are not bundled", () => {
+  const { base, src, cfg, host } = setup();
+  const origin = upstream(base);
+  const co = join(src, "leaky");
+  execFileSync("git", ["clone", "-q", origin, co]);
+  write(co, "deploy/server.pem", "-----BEGIN-----");
+  git(co, "add", "-f", "deploy/server.pem");
+  git(co, "commit", "-qm", "oops");
+  const result = lib.plan(cfg, ignoreFile);
+  lib.apply(cfg, result);
+  assert.ok(!fs.existsSync(join(host, "leaky/.scratch-sync/unpushed.bundle")));
+  assert.ok(lib.violations(result).some((s) => s.reason.startsWith("commits-touch")));
+});
+
+test("the mirror never deletes outside this host's folder", () => {
+  const { src, mirror, cfg } = setup();
+  write(mirror, "otherhost/src/keep.txt", "theirs");
+  write(src, "a/x.txt", "1");
+  lib.apply(cfg, lib.plan(cfg, ignoreFile));
+  assert.equal(fs.readFileSync(join(mirror, "otherhost/src/keep.txt"), "utf8"), "theirs");
+});
+
+test("check exits 1 for something the ignore file doesn't cover and 0 once it's clean", () => {
+  const { src, env } = setup();
+  write(src, "w/notes.md", "fine");
+  const ok = spawnSync(process.execPath, [cli, "check"], { env, encoding: "utf8" });
+  assert.equal(ok.status, 0, ok.stderr);
+  write(src, "w/prod-apikey.json", "x");
+  write(src, "w/huge.bin", Buffer.alloc(26 * 1024 * 1024));
+  const bad = spawnSync(process.execPath, [cli, "check"], { env, encoding: "utf8" });
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /prod-apikey\.json  sensitive-name/);
+  assert.match(bad.stderr, /huge\.bin  over-file-cap/);
+});
+
+test("run without a host name stops before touching anything", () => {
+  const { env, mirror } = setup();
+  const r = spawnSync(process.execPath, [cli, "run"], { env: { ...env, ARDIA_SCRATCH_HOST: "" }, encoding: "utf8" });
+  assert.equal(r.status, 64);
+  assert.ok(!fs.existsSync(mirror));
+});
+
+test("repo source under engine/chromium and the public debug keystore don't block a bundle", () => {
+  assert.equal(lib.sensitiveReason("engine/chromium/ac_tabs.cc", undefined, { tracked: true }), null);
+  assert.equal(lib.sensitiveReason("apps/phone/android/app/debug.keystore", undefined, { tracked: true }), null);
+  assert.match(lib.sensitiveReason("deploy/release.keystore", undefined, { tracked: true }), /sensitive-name/);
+  assert.match(lib.sensitiveReason("engine/chromium/ac_tabs.cc"), /sensitive-dir/);
+});
+
+test("a shallow clone's unpushed commits are saved as an mbox and restored with git am", () => {
+  const { base, src, cfg, host } = setup();
+  const origin = upstream(base);
+  const seed = join(base, "seed");
+  write(seed, "app.txt", "v1b\n");
+  git(seed, "commit", "-qam", "second");
+  git(seed, "push", "-q", "origin", "main");
+  const co = join(src, "shallow");
+  execFileSync("git", ["clone", "-q", "--depth", "1", `file://${origin}`, co]);
+  write(co, "app.txt", "local\n");
+  git(co, "commit", "-qam", "local work");
+  lib.apply(cfg, lib.plan(cfg, ignoreFile));
+  const m = JSON.parse(fs.readFileSync(join(host, "shallow/.scratch-sync/manifest.json"), "utf8"));
+  assert.ok(m.bundle || m.mbox, JSON.stringify(m));
+  const restored = join(base, "restored-shallow");
+  lib.restore(join(host, "shallow"), restored, { log: () => {} });
+  assert.equal(fs.readFileSync(join(restored, "app.txt"), "utf8"), "local\n");
+  assert.equal(git(restored, "log", "-1", "--format=%s"), "local work");
+});

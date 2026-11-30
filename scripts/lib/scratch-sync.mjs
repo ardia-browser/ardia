@@ -72,7 +72,7 @@ export function settings(env = process.env, home = os.homedir()) {
 }
 
 const SENSITIVE_DIRS = new Set(["chromium", "webkit", "mobile documents"]);
-const SENSITIVE_REPO_DIRS = new Set();
+const SENSITIVE_REPO_DIRS_EXACT = new Set(["Chromium", "WebKit"]);
 const SENSITIVE_NAMES = [
   /^(safe browsing |extension )?cookies(-journal|-wal|-shm)?$/i,
   /^login data( for account)?(-journal|-wal|-shm)?$/i,
@@ -101,9 +101,11 @@ export function sensitiveReason(
   { tracked = false } = {},
 ) {
   const parts = rel.split("/").filter(Boolean);
-  const dirs = tracked ? SENSITIVE_REPO_DIRS : SENSITIVE_DIRS;
   for (let i = 0; i < parts.length - 1; i++) {
-    if (dirs.has(parts[i].toLowerCase())) return `sensitive-dir:${parts[i]}`;
+    const hit = tracked
+      ? SENSITIVE_REPO_DIRS_EXACT.has(parts[i])
+      : SENSITIVE_DIRS.has(parts[i].toLowerCase());
+    if (hit) return `sensitive-dir:${parts[i]}`;
   }
   const name = parts.at(-1) ?? "";
   for (const re of SENSITIVE_NAMES)
@@ -645,7 +647,11 @@ export function plan(cfg, ignoreFile, { only = [] } = {}) {
   const result = { items, skips, incomplete, stage, matched: 0 };
   try {
     for (const root of cfg.roots) {
-      if (!fs.existsSync(root.path)) continue;
+      if (!fs.existsSync(root.path)) {
+        incomplete.add(root.label);
+        skips.push({ root: root.label, top: "", rel: "", kind: "root", reason: `root-missing:${root.path}` });
+        continue;
+      }
       const realRoot = real(root.path);
       if (
         within(realMirror, realRoot) ||
@@ -1004,7 +1010,7 @@ export function apply(cfg, result, { log = () => {} } = {}) {
         if (
           cur &&
           cur.size === f.size &&
-          Math.trunc(cur.mtimeMs) === Math.trunc(f.mtimeMs)
+          Math.abs(cur.mtimeMs - f.mtimeMs) < 1
         )
           continue;
         publish(dir, name, (tmp) => copyChecked(f, tmp));

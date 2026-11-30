@@ -191,6 +191,8 @@ test("repo source under engine/chromium and committed keystores don't block a bu
   assert.equal(lib.sensitiveReason("mobile/app/debug.keystore", undefined, { tracked: true }), null);
   assert.match(lib.sensitiveReason("p/Default/Login Data", undefined, { tracked: true }), /sensitive-name/);
   assert.match(lib.sensitiveReason("vendor/chromium/module.cc"), /sensitive-dir/);
+  assert.match(lib.sensitiveReason("fixture/Chromium/Default/Preferences", undefined, { tracked: true }), /sensitive-dir:Chromium/);
+  assert.match(lib.sensitiveReason("fixture/WebKit/WebsiteData/state", undefined, { tracked: true }), /sensitive-dir:WebKit/);
 });
 
 test("a shallow clone's unpushed commits are saved as an mbox and restored with git am", () => {
@@ -387,4 +389,65 @@ test("~/.ssh mirrors as ssh/ with its modes kept and its sockets skipped", async
   } finally {
     server.close();
   }
+});
+
+test("a tracked profile-style Chromium/ dir stays out of the patch and the bundle; engine source under chromium/ doesn't", () => {
+  const { base, src, cfg, host } = setup();
+  const origin = upstream(base);
+  const seed = join(base, "seed");
+  write(seed, "prof/Chromium/Default/Preferences", "{}");
+  write(seed, "engine/chromium/module.cc", "int a;");
+  git(seed, "add", "-A");
+  git(seed, "commit", "-qm", "fixtures");
+  git(seed, "push", "-q", "origin", "main");
+  const co = join(src, "co");
+  execFileSync("git", ["clone", "-q", origin, co]);
+  write(co, "prof/Chromium/Default/Preferences", '{"account":"x"}');
+  write(co, "engine/chromium/module.cc", "int b;");
+  const result = lib.plan(cfg, ignoreFile);
+  lib.apply(cfg, result);
+  lib.discard(result);
+  const patch = fs.readFileSync(join(host, "co/.scratch-sync/uncommitted.patch"), "utf8");
+  assert.match(patch, /engine\/chromium\/module\.cc/);
+  assert.doesNotMatch(patch, /Chromium\/Default\/Preferences/);
+  assert.ok(result.skips.some((s) => /patch-excludes:sensitive-dir:Chromium/.test(s.reason)));
+
+  const co2 = join(src, "co2");
+  execFileSync("git", ["clone", "-q", origin, co2]);
+  write(co2, "keep/WebKit/WebsiteData/state", "s");
+  git(co2, "add", "-A");
+  git(co2, "commit", "-qm", "webkit data");
+  const second = lib.plan(cfg, ignoreFile);
+  lib.apply(cfg, second);
+  lib.discard(second);
+  assert.ok(!fs.existsSync(join(host, "co2/.scratch-sync/unpushed.bundle")));
+  assert.equal(JSON.parse(fs.readFileSync(join(host, "co2/.scratch-sync/manifest.json"), "utf8")).complete, false);
+  assert.ok(second.skips.some((s) => /commits-touch-sensitive-dir:WebKit/.test(s.reason)));
+});
+
+test("an unchanged file with a sub-millisecond mtime isn't copied again", () => {
+  const { src, cfg } = setup();
+  write(src, "a/x.txt", "hi");
+  fs.utimesSync(join(src, "a/x.txt"), 1795742542.0757458, 1795742542.0757458);
+  const first = lib.plan(cfg, ignoreFile);
+  assert.equal(lib.apply(cfg, first).copied, 1);
+  lib.discard(first);
+  const second = lib.plan(cfg, ignoreFile);
+  assert.equal(lib.apply(cfg, second).copied, 0);
+  lib.discard(second);
+});
+
+test("a source root that's missing keeps its previous mirror", () => {
+  const { base, src, cfg, host } = setup();
+  write(src, "a/notes.md", "keep me");
+  const first = lib.plan(cfg, ignoreFile);
+  lib.apply(cfg, first);
+  lib.discard(first);
+  assert.ok(fs.existsSync(join(host, "a/notes.md")));
+  fs.renameSync(src, join(base, "src-away"));
+  const second = lib.plan(cfg, ignoreFile);
+  lib.apply(cfg, second);
+  lib.discard(second);
+  assert.ok(fs.existsSync(join(host, "a/notes.md")));
+  assert.ok(second.skips.some((s) => s.reason.startsWith("root-missing")));
 });

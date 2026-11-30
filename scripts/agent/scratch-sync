@@ -176,8 +176,13 @@ function check(cfg) {
     return 64;
   }
   const bad = lib.violations(result);
-  if (result.incomplete.size)
-    for (const p of result.incomplete)
+  const missingRoots = new Set(
+    result.skips
+      .filter((s) => s.reason.startsWith("root-missing"))
+      .map((s) => s.root),
+  );
+  for (const p of result.incomplete)
+    if (!missingRoots.has(p))
       bad.push({ root: "", top: p, rel: "", reason: "not-fully-listed" });
   if (!bad.length) {
     console.log(`scratch-sync check: ok (${result.items.length} folders)`);

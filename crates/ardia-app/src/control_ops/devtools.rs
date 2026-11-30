@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::control_scope::PerScope;
@@ -13,7 +12,11 @@ use crate::ipc::ControlError;
 
 pub const MAX_BATCH: usize = 64;
 
-static EPOCH: AtomicU64 = AtomicU64::new(0);
+static EPOCH: PerScope<u64> = PerScope::new();
+
+fn epoch() -> u64 {
+    EPOCH.with(|epoch| *epoch)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Owned {
@@ -30,7 +33,7 @@ fn with_sessions<R>(run: impl FnOnce(&mut HashMap<i64, Owned>) -> R) -> R {
 }
 
 pub fn owner_of(connection: u64) -> String {
-    format!("s{}c{connection}", EPOCH.load(Ordering::Acquire))
+    format!("s{}c{connection}", epoch())
 }
 
 pub fn live_sessions() -> usize {
@@ -119,7 +122,7 @@ fn attach(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         )));
     };
     let owner = owner_of(connection);
-    let started_in = EPOCH.load(Ordering::Acquire);
+    let started_in = epoch();
     let serving = Serving::new(c, connection, "devtools.attach");
     let args = json!({ "tab": target.chrome_tab, "owner": owner, "scope": "full" });
     let reply = engine.call_service("ac_cli_devtools_open", &target.profile, &args.to_string());
@@ -134,7 +137,7 @@ fn attach(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        if EPOCH.load(Ordering::Acquire) != started_in || !serving.serving() {
+        if epoch() != started_in || !serving.serving() {
             let close = json!({ "session": session, "owner": owner });
             drop(engine.call_service("ac_cli_devtools_close", &target.profile, &close.to_string()));
             return done(Err(ControlError::new("failed", STOPPED)));
@@ -349,7 +352,7 @@ pub fn inspection_open(session: i64) -> bool {
 }
 
 pub fn inspect_owner() -> String {
-    format!("s{}inspect", EPOCH.load(Ordering::Acquire))
+    format!("s{}inspect", epoch())
 }
 
 pub fn watch_inspection(session: i64) {
@@ -401,14 +404,7 @@ pub fn route(payload: &Value) {
         return;
     }
     if let Some(reason) = payload.get("closed") {
-        let owned = with_sessions(|sessions| sessions.remove(&session));
-        if let Some(owned) = owned {
-            push(
-                owned.connection,
-                "devtools.detached",
-                json!({ "session": session, "reason": reason }),
-            );
-        }
+        end(session, None, reason.clone());
         return;
     }
     let Some(method) = payload.get("method").and_then(Value::as_str) else {
@@ -446,6 +442,53 @@ pub fn route(payload: &Value) {
     push(owned.connection, "devtools.event", Value::Object(data));
 }
 
+fn end(session: i64, only_if: Option<&Owned>, reason: Value) -> bool {
+    let owned = with_sessions(|sessions| match (sessions.get(&session), only_if) {
+        (Some(held), Some(expected)) if held != expected => None,
+        _ => sessions.remove(&session),
+    });
+    let Some(owned) = owned else {
+        return false;
+    };
+    push(
+        owned.connection,
+        "devtools.detached",
+        json!({ "session": session, "reason": reason }),
+    );
+    true
+}
+
+pub const SESSION_GONE: &str = "no such DevTools session";
+pub const LOST_REASON: &str = "lost";
+
+pub fn reconcile(c: &AppCoordinator) {
+    let held: Vec<(i64, Owned)> = with_sessions(|sessions| {
+        sessions
+            .iter()
+            .map(|(session, owned)| (*session, owned.clone()))
+            .collect()
+    });
+    if held.is_empty() {
+        return;
+    }
+    let Some(engine) = c.engine() else {
+        return;
+    };
+    for (session, owned) in held {
+        let probe = json!({ "session": session, "owner": owner_of(owned.connection), "method": "" });
+        let reply = engine.call_service("ac_cli_devtools_send", &owned.profile, &probe.to_string());
+        c.spawn(async move {
+            let gone = matches!(
+                reply.await,
+                Err(ardia_engine::EngineError::Service { message, .. }) if message == SESSION_GONE
+            );
+            if gone && end(session, Some(&owned), json!(LOST_REASON)) {
+                ardia_telemetry::counts::count("cli_devtools_sessions_reconciled");
+            }
+        });
+    }
+}
+
 fn truthy(value: &Value) -> bool {
     !matches!(value, Value::Null | Value::Bool(false))
         && value.as_str().is_none_or(|s| !s.is_empty())
@@ -470,7 +513,7 @@ pub fn close_served(connections: &[u64]) {
     for connection in connections {
         super::logpoints::drop_for(*connection);
     }
-    EPOCH.fetch_add(1, Ordering::AcqRel);
+    EPOCH.with(|epoch| *epoch += 1);
 }
 
 fn session_param() -> Value {

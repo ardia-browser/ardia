@@ -427,11 +427,22 @@ impl EngineEvent {
                 self,
                 PageMessage { .. }
                     | PageScroll { .. }
-                    | Service(_)
                     | Download(DownloadEvent::Changed { .. })
                     | ContextMenuShown { .. }
                     | AutofillSuggestionsShown { .. }
             )
+            || (matches!(self, Service(_)) && !self.is_control_lifecycle())
+    }
+
+    pub fn is_control_lifecycle(&self) -> bool {
+        let EngineEvent::Service(service) = self else {
+            return false;
+        };
+        match service.topic_kind() {
+            ServiceTopic::CliControl => true,
+            ServiceTopic::CliDevTools => service.payload.get("closed").is_some(),
+            _ => false,
+        }
     }
 
     pub fn prompt(&self) -> Option<PromptKey> {
@@ -492,6 +503,9 @@ impl EngineEvent {
         #[derive(serde::Deserialize)]
         struct Asked {
             id: String,
+        }
+        if self.is_control_lifecycle() {
+            return Some(self.clone());
         }
         let (tab, message) = match self {
             EngineEvent::NotificationRefused { .. } => return Some(self.clone()),
@@ -1275,6 +1289,64 @@ mod tests {
                 },
                 EngineEvent::WindowClosed { window: window(1) },
             ]
+        );
+    }
+
+    fn service(topic: &str, payload: serde_json::Value) -> EngineEvent {
+        EngineEvent::Service(ServiceEvent {
+            topic: topic.into(),
+            profile: None,
+            off_the_record: false,
+            payload,
+        })
+    }
+
+    #[test]
+    fn devtools_closes_and_control_statuses_survive_a_full_queue_in_order() {
+        let closed = service("cliDevTools", serde_json::json!({ "session": 31, "closed": "tab-closed" }));
+        let connected = service("cliControl", serde_json::json!({ "state": "on", "connections": 1 }));
+        let idle = service("cliControl", serde_json::json!({ "state": "on", "connections": 0 }));
+        let page_event = service("cliDevTools", serde_json::json!({ "session": 31, "method": "Page.loadEventFired" }));
+        let bus = EventBus::with_capacity(2);
+        let events = bus.subscribe();
+        for n in 0..4 {
+            bus.publish(service("history.changed", serde_json::json!({ "n": n })));
+        }
+        bus.publish(connected.clone());
+        bus.publish(page_event.clone());
+        bus.publish(closed.clone());
+        bus.publish(idle.clone());
+        let drained = events.drain();
+        assert!(
+            !drained.contains(&page_event),
+            "a page's DevTools event still drops when the queue is full: {drained:?}"
+        );
+        let lifecycle: Vec<&EngineEvent> = drained
+            .iter()
+            .filter(|event| event.is_control_lifecycle())
+            .collect();
+        assert_eq!(lifecycle, vec![&connected, &closed, &idle]);
+
+        let bus = EventBus::with_capacity(1);
+        let events = bus.subscribe();
+        bus.publish(connected.clone());
+        bus.publish(closed.clone());
+        bus.publish(idle.clone());
+        bus.publish(EngineEvent::TabWillClose { tab: tab(1) });
+        bus.publish(EngineEvent::TabWillClose { tab: tab(2) });
+        let drained = events.drain();
+        assert!(
+            matches!(drained[0], EngineEvent::EventsDropped { resync: true, .. }),
+            "{drained:?}"
+        );
+        let lifecycle: Vec<&EngineEvent> = drained
+            .iter()
+            .filter(|event| event.is_control_lifecycle())
+            .collect();
+        assert_eq!(
+            lifecycle,
+            vec![&connected, &closed, &idle],
+            "a hard overflow still hands the lifecycle events over, oldest first"
         );
     }
 

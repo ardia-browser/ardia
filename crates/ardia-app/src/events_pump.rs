@@ -454,6 +454,8 @@ impl AppCoordinator {
                 if resync {
                     self.resync();
                 }
+                crate::control_ops::devtools::reconcile(self);
+                crate::control_ops::offscreen::reconcile_connections(self);
             }
             EngineEvent::WindowCreatedByEngine {
                 window,

@@ -3,12 +3,14 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ardia_app::control_ops::offscreen::CLOSE_AFTER;
+use ardia_app::control_scope::{ControlScope, Entered};
 use ardia_app::{AppCoordinator, CoordinatorConfig};
 use ardia_engine::mock::MockCall;
-use ardia_engine::{BrowserEngine, EngineEvent, MockBrowserEngine, ServiceEvent};
+use ardia_engine::{BrowserEngine, EngineError, EngineEvent, EventBus, MockBrowserEngine, ServiceEvent};
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::ids::IdGen;
 use ardia_state::persistence::session::{LoadOptions, SessionData};
@@ -21,8 +23,30 @@ struct Running {
     engine: Arc<MockBrowserEngine>,
     app: Arc<AppCoordinator>,
     path: std::path::PathBuf,
+    paused: Pause,
     _server: ardia_app::ipc::socket::ControlServer,
     _dir: tempfile::TempDir,
+    _scope: Entered,
+}
+
+#[derive(Clone, Default)]
+struct Pause {
+    asked: Arc<AtomicBool>,
+    holding: Arc<AtomicBool>,
+}
+
+impl Pause {
+    fn during<R>(&self, run: impl FnOnce() -> R) -> R {
+        self.asked.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !self.holding.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "the pump never paused");
+            std::thread::yield_now();
+        }
+        let out = run();
+        self.asked.store(false, Ordering::SeqCst);
+        out
+    }
 }
 
 fn pump(app: &AppCoordinator) {
@@ -34,6 +58,11 @@ fn pump(app: &AppCoordinator) {
 }
 
 fn running() -> Running {
+    running_on(MockBrowserEngine::started())
+}
+
+fn running_on(engine: MockBrowserEngine) -> Running {
+    let scope = ControlScope::isolated();
     let store = Arc::new(BrowserStore::in_memory(
         BrowserState::from_session(
             SessionData::fresh(LoadOptions::default()),
@@ -41,7 +70,7 @@ fn running() -> Running {
         ),
         IdGen::with_launch("sm"),
     ));
-    let engine = Arc::new(MockBrowserEngine::started());
+    let engine = Arc::new(engine);
     let shared: Arc<dyn BrowserEngine> = engine.clone();
     let app = AppCoordinator::new(store, shared, CoordinatorConfig::default());
     app.start();
@@ -59,8 +88,10 @@ fn running() -> Running {
         engine,
         app,
         path,
+        paused: Pause::default(),
         _server: server,
         _dir: dir,
+        _scope: scope,
     }
 }
 
@@ -112,6 +143,12 @@ impl Running {
         });
         let deadline = Instant::now() + Duration::from_secs(30);
         while !client.is_finished() && Instant::now() < deadline {
+            let hold = self.paused.asked.load(Ordering::SeqCst);
+            self.paused.holding.store(hold, Ordering::SeqCst);
+            if hold {
+                std::thread::yield_now();
+                continue;
+            }
             pump(&self.app);
             self.app.poll_parked();
             std::thread::sleep(Duration::from_millis(2));
@@ -530,6 +567,172 @@ fn devtools_sessions_belong_to_their_connection_and_carry_events() {
     assert_eq!(replies[6]["data"]["session"], 31);
     assert_eq!(replies[7]["result"]["closed"], true);
     assert_eq!(replies[8]["result"], json!([]));
+}
+
+fn small_queue() -> MockBrowserEngine {
+    let engine = MockBrowserEngine::with_bus(EventBus::with_capacity(32));
+    engine.run_with_args(&[]).expect("the mock starts");
+    engine
+}
+
+fn service(topic: &str, payload: Value) -> EngineEvent {
+    EngineEvent::Service(ServiceEvent {
+        topic: topic.into(),
+        profile: None,
+        off_the_record: false,
+        payload,
+    })
+}
+
+fn engine_said(problem: &str) -> EngineError {
+    EngineError::Service {
+        service: "ac_cli_devtools_send".into(),
+        message: problem.into(),
+    }
+}
+
+fn bury_behind_a_hard_overflow(engine: &MockBrowserEngine, page: ardia_engine::EngineTabId) {
+    for _ in 0..160 {
+        engine.emit(EngineEvent::Unresponsive { tab: page });
+    }
+    for n in 0..320 {
+        engine.emit(EngineEvent::PageMessage {
+            tab: page,
+            message: ardia_engine::PageMessage {
+                kind: "notification".into(),
+                json: json!({ "id": format!("n{n}") }).to_string(),
+                frame_id: "1:1".into(),
+                main_frame: true,
+                origin: Some("https://inspect.example".into()),
+            },
+        });
+    }
+}
+
+fn numbered_sessions(engine: &MockBrowserEngine, first: i64) {
+    let next = Arc::new(std::sync::atomic::AtomicI64::new(first));
+    engine.set_service_handler("ac_cli_devtools_open", move |_, _| {
+        Ok(json!({ "session": next.fetch_add(1, Ordering::SeqCst), "targetId": "TARGET" }))
+    });
+    engine.set_service_handler("ac_cli_cancel", |_, _| Ok(json!({})));
+}
+
+#[test]
+fn a_devtools_session_the_engine_closes_while_its_event_queue_is_full_still_ends() {
+    let r = running_on(small_queue());
+    let window = r.main_window();
+    let tab = r.open(&window, "https://inspect.example");
+    numbered_sessions(&r.engine, 31);
+    let tab_id = tab.to_string();
+    let engine = r.engine.clone();
+    let paused = r.paused.clone();
+    let (attached, detached, listed) = r.talk(move |c| {
+        let attached = c.call("devtools.attach", json!({ "tab": tab_id }));
+        paused.during(|| {
+            for n in 0..64 {
+                engine.emit(service("page.noise", json!({ "n": n })));
+            }
+            engine.emit(service(
+                "cliDevTools",
+                json!({ "session": 31, "closed": "tab-closed" }),
+            ));
+        });
+        let detached = c.next_event();
+        (attached, detached, c.call("devtools.sessions", json!({})))
+    });
+    assert_eq!(attached["result"]["session"], 31, "{attached}");
+    assert_eq!(detached["event"], "devtools.detached", "{detached}");
+    assert_eq!(
+        detached["data"],
+        json!({ "session": 31, "reason": "tab-closed" })
+    );
+    assert_eq!(listed["result"], json!([]), "{listed}");
+}
+
+#[test]
+fn a_devtools_session_whose_close_was_lost_ends_once_the_engine_says_it_is_gone() {
+    let r = running_on(small_queue());
+    let window = r.main_window();
+    let tab = r.open(&window, "https://inspect.example");
+    let page = r.app.engine_tab(&tab).expect("a page");
+    numbered_sessions(&r.engine, 41);
+    r.engine
+        .set_service_handler("ac_cli_devtools_send", |_, args| {
+            match (args["session"].as_i64(), args["method"].as_str()) {
+                (Some(41), _) => Err(engine_said("no such DevTools session")),
+                (_, Some("")) => Err(engine_said("bad method")),
+                _ => Ok(json!({ "result": {} })),
+            }
+        });
+    let tab_id = tab.to_string();
+    let engine = r.engine.clone();
+    let paused = r.paused.clone();
+    let (detached, listed, sent) = r.talk(move |c| {
+        c.call("devtools.attach", json!({ "tab": tab_id }));
+        c.call("devtools.attach", json!({ "tab": tab_id }));
+        paused.during(|| {
+            engine.emit(service(
+                "cliDevTools",
+                json!({ "session": 41, "closed": "tab-closed" }),
+            ));
+            bury_behind_a_hard_overflow(&engine, page);
+        });
+        let detached = c.next_event();
+        let listed = c.call("devtools.sessions", json!({}));
+        let sent = c.call(
+            "devtools.send",
+            json!({ "session": 42, "method": "Page.enable" }),
+        );
+        (detached, listed, sent)
+    });
+    assert_eq!(detached["event"], "devtools.detached", "{detached}");
+    assert_eq!(detached["data"], json!({ "session": 41, "reason": "lost" }));
+    assert_eq!(
+        listed["result"],
+        json!([{ "session": 42, "tab": tab.as_str(), "targetId": "TARGET" }]),
+        "a session the engine still has stays: {listed}"
+    );
+    assert!(sent.get("error").is_none(), "{sent}");
+}
+
+#[test]
+fn a_control_server_ending_elsewhere_leaves_this_ones_devtools_owner_alone() {
+    let r = running();
+    let window = r.main_window();
+    let tab = r.open(&window, "https://inspect.example");
+    numbered_sessions(&r.engine, 31);
+    r.engine
+        .set_service_handler("ac_cli_devtools_send", |_, _| Ok(json!({ "result": {} })));
+    let tab_id = tab.to_string();
+    let (attached, sent) = r.talk(move |c| {
+        let attached = c.call("devtools.attach", json!({ "tab": tab_id }));
+        std::thread::spawn(|| drop(running())).join().unwrap();
+        let sent = c.call(
+            "devtools.send",
+            json!({ "session": 31, "method": "Page.enable" }),
+        );
+        (attached, sent)
+    });
+    assert_eq!(attached["result"]["session"], 31, "{attached}");
+    assert!(sent.get("error").is_none(), "{sent}");
+    let owners: Vec<Value> = r
+        .engine
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            MockCall::Service { name, args, .. }
+                if name == "ac_cli_devtools_open" || name == "ac_cli_devtools_send" =>
+            {
+                Some(args["owner"].clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(owners.len(), 2, "{owners:?}");
+    assert_eq!(
+        owners[0], owners[1],
+        "another server's teardown changed the owner this connection's session was opened under"
+    );
 }
 
 #[test]
@@ -1005,6 +1208,38 @@ fn off_screen_tabs_close_5_s_after_the_last_devtools_connection_unless_one_comes
             Duration::from_millis(4500)
         ),
         "with no connection left, the off-screen tab closes"
+    );
+}
+
+#[test]
+fn off_screen_tabs_still_close_when_the_last_disconnect_was_lost() {
+    let r = running_on(small_queue());
+    let window = r.main_window();
+    r.open(&window, "https://shown.example");
+    let hidden = open_background(&r, &window, "https://hidden.example");
+    let page = r.app.engine_tab(&hidden).expect("a page");
+    r.engine.set_service_handler("ac_cli_owns_tab", |_, _| {
+        Ok(json!({ "owned": true, "shown": false }))
+    });
+    r.engine.set_service_handler("ac_cli_control", |_, _| {
+        Ok(json!({ "state": "on", "connections": 0 }))
+    });
+    let hidden_id = hidden.to_string();
+    let reply = r.talk(move |c| c.call("offscreen", json!({ "tab": hidden_id })));
+    assert_eq!(reply["result"]["ok"], true, "{reply}");
+    control_status(&r, 1);
+    r.engine.emit(service(
+        "cliControl",
+        json!({ "state": "on", "connections": 0 }),
+    ));
+    bury_behind_a_hard_overflow(&r.engine, page);
+    assert!(
+        wait_pumping(
+            &r,
+            || closes_of(&r.engine, page) > 0,
+            CLOSE_AFTER + Duration::from_secs(4)
+        ),
+        "the off-screen tab closes although the engine's last disconnect never reached the app"
     );
 }
 

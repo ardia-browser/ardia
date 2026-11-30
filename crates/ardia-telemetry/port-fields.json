@@ -204,6 +204,8 @@
   "usage_counts.app_icon_alert_helper_writes": "Times the picked app icon (or Default) was written onto the engine's notification helper bundle so web notifications show it",
   "usage_counts.cli_offscreen_tabs": "Tabs the ardia command moved off-screen with offscreen",
   "usage_counts.cli_offscreen_tabs_closed": "Off-screen tabs closed 5 s after the last DevTools connection of the ardia command ended",
+  "usage_counts.cli_devtools_sessions_reconciled": "DevTools sessions of the ardia command the app found already ended, by asking the engine after its event queue dropped events",
+  "usage_counts.cli_offscreen_connections_reconciled": "Times the app asked the engine for its DevTools connection count after its event queue dropped events, while off-screen tabs were open",
   "usage_counts.launch_history_restored": "Tabs whose saved Back history the engine took back when the app started and their page first loaded (also when a sleeping profile wakes)",
   "usage_counts.launch_history_missing": "Tabs with a web page that found no usable saved Back history under their own id when the app started and their page first loaded (also when a sleeping profile wakes)",
   "usage_counts.close_tab_key_kept_window": "Close Tab from its shortcut on the last tab, when the window stays open on the new tab bar",

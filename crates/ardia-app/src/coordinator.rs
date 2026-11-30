@@ -201,6 +201,7 @@ pub struct Bridge {
     pub shown: HashMap<WindowId, Vec<TabId>>,
     pub offscreen: crate::control_ops::offscreen::Offscreen,
     pub engine_active: HashMap<WindowId, EngineTabId>,
+    pub strip_follow: crate::strip_follow::StripFollow,
     pub window_profiles: HashMap<WindowId, ProfileId>,
     pub applied: HashMap<TabId, Applied>,
     pub icon_themes: HashMap<TabId, IconTheme>,
@@ -272,6 +273,7 @@ pub struct Bridge {
     pub menu_signature: Option<u64>,
     pub replace_notes: HashMap<TabId, ardia_ui::host::ReplaceNote>,
     pub pin_handoffs: crate::pin_handoff::Handoffs,
+    pub tab_pictures: crate::tab_pictures::TabPictures,
     pub webkit: crate::webkit::tabs::WebKitBook,
     pub lifecycle: crate::tab_lifecycle::LifecycleBook,
     pub typed_redirects: crate::typed_redirects::TypedRedirectWatch,
@@ -3727,6 +3729,18 @@ impl UiHost for AppCoordinator {
 
     fn frozen_picture(&self, window_id: &WindowId) -> Option<Arc<gpui::Image>> {
         self.frozen_picture_in(window_id)
+    }
+
+    fn tab_picture(&self, tab_id: &TabId) -> Option<Arc<gpui::RenderImage>> {
+        self.picture_of(tab_id)
+    }
+
+    fn remember_tab_picture(&self, tab_id: &TabId) {
+        self.remember_picture(tab_id);
+    }
+
+    fn switcher_keys_held(&self) -> bool {
+        crate::synthetic_input::enabled() || crate::menu_tracking::switcher_keys_held()
     }
 
     fn video_tour(&self) -> bool {

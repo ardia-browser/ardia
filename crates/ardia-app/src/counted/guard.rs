@@ -81,6 +81,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ),
     ("little_handoff.rs watch_app_links block", "per-event"),
     ("live/mod.rs start thread", "per-event"),
+    ("menu_tracking.rs observe block", "per-event"),
     ("mouse_shortcuts.rs install block", "per-event"),
     ("net.rs timer thread", "no-telemetry"),
     ("notifications.rs post block", "no-telemetry"),
@@ -266,6 +267,8 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("plugins/service.rs outbox", "token-captured"),
     ("power_up.rs frames", "data"),
     ("program_control.rs queue", "token-captured"),
+    ("strip_follow.rs echoes", "data"),
+    ("strip_follow.rs inserted", "data"),
     ("sync_engine/adapters/extensions.rs queued", "data"),
     ("sync_engine/mod.rs queue", "sync-store-rewrite"),
     (

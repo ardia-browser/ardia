@@ -265,7 +265,7 @@ function install(cfg) {
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>${esc(env)}</string></dict>
   <key>StartInterval</key><integer>1800</integer>
   <key>RunAtLoad</key><true/>
-  <key>ProcessType</key><string>Background</string>
+  <key>ProcessType</key><string>Standard</string>
   <key>LowPriorityIO</key><true/>
   <key>Nice</key><integer>10</integer>
   <key>StandardOutPath</key><string>${esc(logFile)}</string>

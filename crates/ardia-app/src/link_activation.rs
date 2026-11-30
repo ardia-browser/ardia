@@ -274,6 +274,7 @@ mod mac {
         opened: Option<Weak<AnyObject>>,
         opened_at: Option<Instant>,
         opened_in: Option<u64>,
+        awaiting_open: Option<u64>,
     }
 
     thread_local! {
@@ -410,7 +411,10 @@ mod mac {
     }
 
     fn shown_from_link(window: &AnyObject) {
-        let paired = with(|order| within(order.activated_at, PAIRING_SECONDS));
+        let paired = with(|order| {
+            within(order.activated_at, PAIRING_SECONDS)
+                || order.awaiting_open == Some(order.activation)
+        });
         if app_active() && !paired {
             return;
         }
@@ -428,7 +432,10 @@ mod mac {
     }
 
     fn raise_unless_opened(placed: Vec<(Weak<AnyObject>, isize)>) {
-        let scheduled_in = with(|order| order.activation);
+        let scheduled_in = with(|order| {
+            order.awaiting_open = Some(order.activation);
+            order.activation
+        });
         main_after(PAIRING_SECONDS, move || {
             let opened_here = with(|order| {
                 order.activation != scheduled_in || order.opened_in == Some(scheduled_in)
@@ -655,6 +662,7 @@ mod mac {
         if placed {
             report(kept);
         }
+        raise_unless_opened(snapshot());
     }
 
     fn snapshot() -> Vec<(Weak<AnyObject>, isize)> {

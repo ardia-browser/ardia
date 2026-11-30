@@ -1595,11 +1595,17 @@ fn off_screen_tabs_close_after_a_lost_connect_and_the_real_disconnect() {
         json!({ "state": "on", "connections": 2 }),
     ));
     bury_behind_a_hard_overflow(&r.engine, page);
-    assert!(!wait_pumping(
-        &r,
-        || closes_of(&r.engine, page) > 0,
-        Duration::from_millis(300)
-    ));
+    let host: &dyn ardia_ui::UiHost = r.app.as_ref();
+    assert!(
+        wait_pumping(
+            &r,
+            || host.program_control_note().as_deref() == Some("Connected now: 1 session."),
+            Duration::from_secs(5)
+        ),
+        "the app takes the count the engine reports after the loss, not the lost 2: {:?}",
+        host.program_control_note()
+    );
+    assert_eq!(closes_of(&r.engine, page), 0);
     live.store(0, Ordering::SeqCst);
     control_status(&r, 0);
     assert!(

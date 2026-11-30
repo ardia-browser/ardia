@@ -33,12 +33,14 @@ static LOSSES: PerScope<u64> = PerScope::new();
 const CLOSED_UNSEEN_KEPT: usize = 64;
 
 fn note_closed_unseen(session: i64) {
-    CLOSED_UNSEEN.with(|closed| {
-        if closed.len() >= CLOSED_UNSEEN_KEPT {
-            closed.pop_front();
-        }
+    let evicted = CLOSED_UNSEEN.with(|closed| {
+        let evicted = closed.len() >= CLOSED_UNSEEN_KEPT && closed.pop_front().is_some();
         closed.push_back(session);
+        evicted
     });
+    if evicted {
+        LOSSES.with(|losses| *losses += 1);
+    }
 }
 
 fn take_closed_unseen(session: i64) -> bool {
@@ -706,6 +708,24 @@ pub const METHODS: &[SocketMethod] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forgetting_an_early_close_counts_as_a_loss_so_its_attach_probes() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let before = losses();
+        for session in 1..=CLOSED_UNSEEN_KEPT as i64 {
+            route(&json!({ "session": session, "closed": "tab-closed" }));
+        }
+        assert_eq!(losses(), before, "64 early closes are all remembered");
+        route(&json!({ "session": 1_000, "closed": "tab-closed" }));
+        assert_eq!(
+            losses(),
+            before + 1,
+            "the close pushed out of the list makes an attach still waiting probe its session"
+        );
+        assert!(!take_closed_unseen(1));
+        assert!(take_closed_unseen(1_000));
+    }
 
     #[test]
     fn devtools_names_and_children_are_checked_like_the_old_socket() {

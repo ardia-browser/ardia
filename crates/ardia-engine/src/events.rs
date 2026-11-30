@@ -776,11 +776,8 @@ impl QueueState {
         let Some(refusal) = lost.refusal() else {
             return;
         };
-        if self.refused.len() >= REFUSAL_LIMIT
-            && let Some((_, evicted)) = self.refused.pop_front()
-        {
+        if self.refused.len() >= REFUSAL_LIMIT && self.refused.pop_front().is_some() {
             self.dropped += 1;
-            self.dropped_stamp = evicted;
         }
         self.refused.push_back((refusal, stamp.clone()));
     }
@@ -1453,6 +1450,39 @@ mod tests {
             "{drained:?}"
         );
         assert_eq!(drained[0].1.as_deref(), Some("e2"));
+
+        let bus = EventBus::with_capacity(1);
+        let events = bus.subscribe();
+        let epoch = Arc::new(AtomicUsize::new(1));
+        let current = epoch.clone();
+        events.set_stamp(move || Some(Arc::from(format!("e{}", current.load(Ordering::SeqCst)))));
+        let notification = |n: usize| EngineEvent::PageMessage {
+            tab: tab(1),
+            message: PageMessage {
+                kind: "notification".into(),
+                json: serde_json::json!({ "id": format!("n{n}") }).to_string(),
+                frame_id: "1:1".into(),
+                main_frame: true,
+                origin: Some("https://chat.example".into()),
+            },
+        };
+        for n in 0..=REFUSAL_LIMIT + 1 {
+            if n == REFUSAL_LIMIT + 1 {
+                epoch.store(2, Ordering::SeqCst);
+            }
+            bus.publish(notification(n));
+        }
+        let drained = events.drain_stamped();
+        assert!(
+            matches!(drained[0].0, EngineEvent::EventsDropped { .. }),
+            "{:?}",
+            drained[0]
+        );
+        assert_eq!(
+            drained[0].1.as_deref(),
+            Some("e2"),
+            "an older refusal pushed out of the full lane keeps the newest drop's stamp"
+        );
     }
 
     #[test]

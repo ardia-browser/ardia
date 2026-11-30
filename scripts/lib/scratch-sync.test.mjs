@@ -187,10 +187,10 @@ test("run without a host name stops before touching anything", () => {
 });
 
 test("repo source under engine/chromium and committed keystores don't block a bundle", () => {
-  assert.equal(lib.sensitiveReason("engine/chromium/ac_tabs.cc", undefined, { tracked: true }), null);
-  assert.equal(lib.sensitiveReason("apps/phone/android/app/debug.keystore", undefined, { tracked: true }), null);
+  assert.equal(lib.sensitiveReason("vendor/chromium/module.cc", undefined, { tracked: true }), null);
+  assert.equal(lib.sensitiveReason("mobile/app/debug.keystore", undefined, { tracked: true }), null);
   assert.match(lib.sensitiveReason("p/Default/Login Data", undefined, { tracked: true }), /sensitive-name/);
-  assert.match(lib.sensitiveReason("engine/chromium/ac_tabs.cc"), /sensitive-dir/);
+  assert.match(lib.sensitiveReason("vendor/chromium/module.cc"), /sensitive-dir/);
 });
 
 test("a shallow clone's unpushed commits are saved as an mbox and restored with git am", () => {

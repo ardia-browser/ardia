@@ -46,7 +46,14 @@
           "windows": "absent"
         }
       },
-      "events": {}
+      "events": {
+        "addressFilled": {
+          "topic": "autofill.addressFilled",
+          "mac": "custom",
+          "desktop": "absent",
+          "windows": "absent"
+        }
+      }
     },
     "bookmarks": {
       "kind": "engine",
@@ -884,9 +891,53 @@
           "mac": "custom",
           "desktop": "absent",
           "windows": "absent"
+        },
+        "applePasswordsStatus": {
+          "mac": "custom",
+          "desktop": "absent",
+          "windows": "absent"
+        },
+        "applePasswordsPair": {
+          "mac": "custom",
+          "desktop": "absent",
+          "windows": "absent"
+        },
+        "applePasswordsPairCode": {
+          "mac": "custom",
+          "desktop": "absent",
+          "windows": "absent"
+        },
+        "applePasswordsCancelPairing": {
+          "mac": "custom",
+          "desktop": "absent",
+          "windows": "absent"
+        },
+        "setApplePasswordsProfiles": {
+          "mac": "custom",
+          "desktop": "absent",
+          "windows": "absent"
         }
       },
-      "events": {}
+      "events": {
+        "applePasswordsChanged": {
+          "topic": "passwords.applePasswordsChanged",
+          "mac": "custom",
+          "desktop": "absent",
+          "windows": "absent"
+        },
+        "loginListCounted": {
+          "topic": "passwords.loginListCounted",
+          "mac": "custom",
+          "desktop": "absent",
+          "windows": "absent"
+        },
+        "applePasswordsSaveCounted": {
+          "topic": "passwords.applePasswordsSaveCounted",
+          "mac": "custom",
+          "desktop": "absent",
+          "windows": "absent"
+        }
+      }
     },
     "permissions": {
       "kind": "engine",
@@ -1510,8 +1561,8 @@
       "types": "packages/shell/src/generated/native.ts",
       "swift": "packages/shell/ios/ShellNative.swift",
       "sha256": {
-        "types": "a5620fec88276eb6ded4f0aebea9369e0854af19832ab2c90f003f5d695a3e82",
-        "swift": "82476847f2743fdf166ce1422c24c30f5b8ebe10123366e70e2e6cdfafec1528"
+        "types": "6e352e7179dc403c60ff0bf9641835ecee9cea57020c961fb70b784c53672183",
+        "swift": "00d98a046d11b531cb00df5df02b5495a82ed14776ffa025bff7903ad6038ca6"
       },
       "modules": {
         "ArdiaShell": {
@@ -3189,6 +3240,46 @@
             "onCalendarChanged": {
               "mac": "custom",
               "desktop": "host",
+              "windows": "absent"
+            }
+          }
+        },
+        "ArdiaContacts": {
+          "native": "ContactsNative",
+          "functions": {
+            "authorizationStatus": {
+              "args": [],
+              "async": false,
+              "mac": "custom",
+              "desktop": "absent",
+              "windows": "absent"
+            },
+            "requestAccess": {
+              "args": [],
+              "async": true,
+              "mac": "custom",
+              "desktop": "absent",
+              "windows": "absent"
+            },
+            "meCard": {
+              "args": [],
+              "async": true,
+              "mac": "custom",
+              "desktop": "absent",
+              "windows": "absent"
+            },
+            "openMeCard": {
+              "args": [],
+              "async": true,
+              "mac": "custom",
+              "desktop": "absent",
+              "windows": "absent"
+            }
+          },
+          "events": {
+            "onContactsChanged": {
+              "mac": "custom",
+              "desktop": "absent",
               "windows": "absent"
             }
           }

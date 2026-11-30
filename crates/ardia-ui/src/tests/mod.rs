@@ -21,6 +21,7 @@ mod group_fades;
 mod group_nesting;
 mod hide_tabs_keys;
 mod history_page;
+mod nav_history_menu;
 mod host_data;
 mod hover_card_aim;
 mod hover_card_fade;

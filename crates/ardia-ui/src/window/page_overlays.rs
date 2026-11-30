@@ -1025,6 +1025,9 @@ impl PaneOverlays {
                     self.history = None;
                 } else {
                     let items = history_items(&host.navigation_steps(&tab), direction, HISTORY_MAX);
+                    if !items.is_empty() {
+                        ardia_telemetry::counts::count("history_menu_opens");
+                    }
                     self.history = (!items.is_empty()).then_some(HistoryMenu {
                         tab,
                         direction,
@@ -1035,6 +1038,7 @@ impl PaneOverlays {
             PaneOverlayMsg::PickHistory { index, mode } => {
                 let menu = self.history.clone()?;
                 let item = menu.items.get(index)?;
+                ardia_telemetry::counts::count("history_menu_picks");
                 if matches!(mode, OpenMode::Current | OpenMode::Split) || item.url.is_empty() {
                     self.history = None;
                     match item.offset {

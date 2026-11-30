@@ -77,6 +77,7 @@ pub mod last_window;
 pub mod launch_journey;
 pub mod library_actions;
 pub mod link_activation;
+pub mod link_clicks;
 pub mod link_sources;
 pub mod links;
 pub mod little_handoff;

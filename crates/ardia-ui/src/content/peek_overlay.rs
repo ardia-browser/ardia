@@ -429,6 +429,9 @@ pub fn peek_overlay(c: &Chrome, tab: &Tab, body: AnyElement, shown: PeekShown) -
                 card_gap: c.layout.frame.inset / page_scale_safe,
                 card_radius: SMALL_WINDOW_RADIUS / page_scale_safe,
                 fill,
+                beyond_card: gpui::black()
+                    .opacity(scrim * f.scrim_alpha.clamp(0.0, 1.0))
+                    .into(),
             },
             f.chrome_alpha,
         ));
@@ -474,6 +477,7 @@ pub struct PageFillets {
     pub card_gap: f32,
     pub card_radius: f32,
     pub fill: ThemedFill,
+    pub beyond_card: gpui::Rgba,
 }
 
 pub fn card_fill_at(fillets: &PageFillets, at: [f32; 2]) -> gpui::Rgba {
@@ -510,7 +514,7 @@ pub fn fillet_outline(radius: f32, gap: f32, card_radius: f32) -> Option<Vec<[f3
     }
     let edge = center - (card_radius * card_radius - center * center).sqrt();
     if edge >= radius {
-        return None;
+        return Some(Vec::new());
     }
     let arc = |c: [f32; 2], r: f32, from: f32, to: f32| {
         (0..=ARC_STEPS).map(move |i| {
@@ -575,6 +579,10 @@ fn page_fillets(fillets: PageFillets, alpha: f32) -> impl IntoElement {
                 let card_corner = index >= 2;
                 let outline = fillet_outline(radius, fillets.card_gap, fillets.card_radius);
                 let path = match outline.filter(|_| card_corner) {
+                    Some(outline) if outline.is_empty() => {
+                        color = fillets.beyond_card;
+                        fillet_path(bounds.origin, corner, away, radius)
+                    }
                     Some(outline) => clipped_fillet_path(bounds.origin, corner, away, &outline),
                     None => fillet_path(bounds.origin, corner, away, radius),
                 };
@@ -745,6 +753,7 @@ mod tests {
             card_gap: 9.0,
             card_radius: SMALL_WINDOW_RADIUS,
             fill,
+            beyond_card: gpui::black().into(),
         };
         let top = card_fill_at(&fillets, [300.0, 50.0]);
         assert!((top.r - 0.5).abs() < 1e-4 && (top.a - 1.0).abs() < 1e-5);
@@ -808,10 +817,27 @@ mod tests {
             crate::content::peek_motion::concentric_with_card(10.0, 9.0),
             10.0
         );
+    }
+
+    #[test]
+    fn no_frame_rounds_the_page_like_the_card_and_paints_no_fillet() {
+        let radius = crate::content::peek_motion::concentric_with_card(0.0, 0.0);
+        assert_eq!(radius, SMALL_WINDOW_RADIUS);
         assert_eq!(
-            crate::content::peek_motion::concentric_with_card(0.0, 1.0),
-            0.0
+            fillet_outline(radius, 0.0, SMALL_WINDOW_RADIUS),
+            Some(Vec::new())
         );
+        let shown = peek_native_corners(
+            &PeekFrame {
+                top_radius: 0.0,
+                bottom_radius: radius,
+                chrome_alpha: 1.0,
+                ..PeekFrame::default()
+            },
+            0.0,
+        );
+        assert_eq!(f32::from(shown.bottom_left), SMALL_WINDOW_RADIUS);
+        assert_eq!(f32::from(shown.top_left), 0.0);
     }
 
     #[test]

@@ -270,15 +270,15 @@ fn a_closed_connection_drops_the_lines_still_queued_for_it() {
     assert!(!written.contains("third"), "{written:?}");
 }
 
-struct Entered {
+struct Announced {
     out: Arc<Mutex<Vec<u8>>>,
     gate: Arc<Mutex<()>>,
-    entered: std::sync::mpsc::SyncSender<()>,
+    writing: Arc<AtomicBool>,
 }
 
-impl Write for Entered {
+impl Write for Announced {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let _ = self.entered.try_send(());
+        self.writing.store(true, Ordering::Release);
         let _open = self.gate.lock();
         self.out.lock().extend_from_slice(bytes);
         Ok(bytes.len())
@@ -296,18 +296,23 @@ fn stopping_the_control_server_keeps_lines_already_queued_for_a_plugin() {
         crate::plugins::service::PLUGIN_CONNECTIONS + NEXT.fetch_add(1, Ordering::Relaxed);
     let out = Arc::new(Mutex::new(Vec::new()));
     let gate = Arc::new(Mutex::new(()));
-    let (entered, writing) = std::sync::mpsc::sync_channel(16);
+    let writing = Arc::new(AtomicBool::new(false));
     let held = gate.lock();
-    let writer: Writer = Arc::new(Mutex::new(Box::new(Entered {
+    let writer: Writer = Arc::new(Mutex::new(Box::new(Announced {
         out: out.clone(),
         gate: gate.clone(),
-        entered,
+        writing: writing.clone(),
     })));
     connected(connection, writer);
     assert!(send_line(connection, "first".into()));
-    writing
-        .recv_timeout(Duration::from_secs(10))
-        .expect("the writer took the first line");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !writing.load(Ordering::Acquire) {
+        assert!(
+            Instant::now() < deadline,
+            "the writer never took the first line"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert!(send_line(connection, "second".into()));
     super::stop_all();
     drop(held);

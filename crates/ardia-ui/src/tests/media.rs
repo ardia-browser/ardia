@@ -1,5 +1,5 @@
-use ardia_state::{Action, TabId};
 use ardia_state::model::TabPin;
+use ardia_state::{Action, TabId};
 use gpui::AppContext as _;
 use gpui::TestAppContext;
 
@@ -367,7 +367,12 @@ fn the_share_picker_offers_no_webkit_tab_to_share(cx: &mut TestAppContext) {
             engine: Some(ardia_state::model::PageEngine::Webkit),
         },
     );
-    browser.act(cx, Action::ActivateTab { tab: asking.clone() });
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: asking.clone(),
+        },
+    );
     browser.host.set_display_request(&asking, display_request());
     browser.redraw(cx);
     let card = |tab: &TabId| -> &'static str {

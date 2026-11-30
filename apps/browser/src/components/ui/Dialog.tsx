@@ -48,10 +48,22 @@ export function Dialog({
     children
   );
   const padding = onSubmit ? undefined : space[pad];
+  // DialogKeys only exists for submit dialogs. Every dismissible sheet still
+  // needs Escape to work when a control inside it (a toggle, radio or button)
+  // has focus, so the surface itself opts into the key and forwards it.
+  const escapeKeys = onDismiss && !onSubmit ? ([{ key: "Escape" }] as const) : undefined;
   const surface = (
     <Panel
       radius={radius.sheet}
       shadow={shadow.dialog}
+      keyDownEvents={escapeKeys}
+      onKeyDown={
+        escapeKeys
+          ? (event) => {
+              if (event.nativeEvent.key === "Escape") onDismiss?.();
+            }
+          : undefined
+      }
       style={place ? { position: "absolute", ...place, width: surfaceWidth, padding } : { width: surfaceWidth, maxHeight, padding }}
     >
       {content}

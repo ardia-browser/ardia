@@ -1,6 +1,15 @@
 export const READER_SIZES = [16, 18, 20, 23, 26] as const;
 export const READER_SIZE_NAMES = ["small", "medium", "large", "larger", "largest"] as const;
 export const READER_FONTS = ["serif", "sans"] as const;
+export const READER_THEMES = ["auto", "light", "sepia", "dark"] as const;
+export const READER_RESOLVED_THEMES = ["light", "sepia", "dark"] as const;
+export const READER_WIDTHS = ["narrow", "medium", "wide"] as const;
+export const READER_COLUMN_WIDTHS = { narrow: "54ch", medium: "65ch", wide: "78ch" } as const;
+
+export const resolveReaderTheme = (
+  theme: (typeof READER_THEMES)[number],
+  appDark: boolean,
+): (typeof READER_RESOLVED_THEMES)[number] => (theme === "auto" ? (appDark ? "dark" : "light") : theme);
 
 export const READER_FONT_STACKS = {
   serif: `ui-serif, "New York", Charter, "Iowan Old Style", Georgia, serif`,
@@ -17,6 +26,18 @@ const LIGHT = {
   code: "#F4F4F5",
   wash: "rgba(0, 0, 0, 0.06)",
   bar: "rgba(255, 255, 255, 0.92)",
+  picture: "none",
+};
+
+const SEPIA = {
+  ground: "#F6F1E6",
+  ink: "#362D22",
+  quiet: "#7E7262",
+  aside: "#5A4F41",
+  rule: "#E2D9C8",
+  code: "#ECE4D3",
+  wash: "rgba(54, 45, 34, 0.07)",
+  bar: "rgba(246, 241, 230, 0.92)",
   picture: "none",
 };
 
@@ -37,7 +58,7 @@ const roles = (palette: typeof LIGHT) =>
 
 const BAR_FADE = "0.15s";
 
-export const READER_GROUND = { light: LIGHT.ground, dark: DARK.ground } as const;
+export const READER_GROUND = { light: LIGHT.ground, sepia: SEPIA.ground, dark: DARK.ground } as const;
 
 export const READER_SHEET = [
   ":host{all:initial !important;display:block !important;position:fixed !important;inset:0 !important;width:auto !important;height:auto !important;",
@@ -45,8 +66,9 @@ export const READER_SHEET = [
   "z-index:2147483647 !important;background:none !important;contain:strict !important;visibility:visible !important;opacity:1 !important;}",
   `.scroller{position:absolute;inset:0;overflow-x:hidden;overflow-y:auto;outline:none;background:var(--ground);color:var(--ink);color-scheme:light;${roles(LIGHT)}`,
   "-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}",
+  `.scroller[data-theme=sepia]{color-scheme:light;${roles(SEPIA)}}`,
   `.scroller[data-theme=dark]{color-scheme:dark;${roles(DARK)}}`,
-  `.column{box-sizing:content-box;max-width:65ch;margin:0 auto;padding:72px 28px 160px;font-family:var(--font);font-size:var(--size);line-height:1.65;overflow-wrap:break-word;}`,
+  `.column{box-sizing:content-box;max-width:var(--width,65ch);margin:0 auto;padding:72px 28px 160px;font-family:var(--font);font-size:var(--size);line-height:1.65;overflow-wrap:break-word;}`,
   `.masthead{margin:0 0 2.2em;}`,
   `.source{font:500 12px/1.4 ${READER_FONT_STACKS.sans};color:var(--quiet);text-transform:uppercase;letter-spacing:.06em;margin:0 0 14px;}`,
   `.headline{font-family:var(--font);font-size:1.8em;font-weight:700;line-height:1.18;letter-spacing:-0.01em;margin:0 0 12px;}`,
@@ -77,6 +99,7 @@ export const READER_SHEET = [
   ".body details{margin:0 0 1.2em;}.body summary{cursor:pointer;}",
   `.bar{position:absolute;top:12px;right:18px;z-index:1;display:flex;gap:2px;padding:3px;border-radius:999px;background:var(--bar);border:1px solid var(--rule);`,
   `opacity:.55;transition:opacity ${BAR_FADE} ease;font:500 12px/1 ${READER_FONT_STACKS.sans};${roles(LIGHT)}color-scheme:light;}`,
+  `.bar[data-theme=sepia]{${roles(SEPIA)}color-scheme:light;}`,
   `.bar[data-theme=dark]{${roles(DARK)}color-scheme:dark;}`,
   ".bar:hover,.bar:focus-within{opacity:1;}",
   ".bar button{all:unset;box-sizing:border-box;min-width:28px;height:24px;padding:0 7px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;color:var(--aside);cursor:default;}",

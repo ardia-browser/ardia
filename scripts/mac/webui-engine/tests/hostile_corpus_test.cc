@@ -640,8 +640,12 @@ TEST(page_guards) {
     if (const auto replaced = page::ReplaceArguments(text, text, false)) {
       CHECK(text.size() <= page::kReplaceTextMax && NoControls(*replaced));
     }
+    const std::array<std::string_view, 1> themes = {{"light"}};
     const std::array<std::string_view, 1> fonts = {{"serif"}};
-    if (const auto look = page::LookArgument(true, 0, text, 5, fonts)) CHECK(text == "serif");
+    const std::array<std::string_view, 1> widths = {{"medium"}};
+    if (const auto look = page::LookArgument(text, 0, "serif", "medium", themes, 5, fonts, widths)) CHECK(text == "light");
+    if (const auto look = page::LookArgument("light", 0, text, "medium", themes, 5, fonts, widths)) CHECK(text == "serif");
+    if (const auto look = page::LookArgument("light", 0, "serif", text, themes, 5, fonts, widths)) CHECK(text == "medium");
     const std::array<std::string_view, 1> selectors = {{text}};
     if (const auto picked = page::PickerSelectors(selectors)) {
       CHECK(!text.empty() && text.size() <= page::kPickerSelectorMax && NoControls(*picked));

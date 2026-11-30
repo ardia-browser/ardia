@@ -443,22 +443,35 @@ inline std::optional<std::string> ReplaceArguments(std::string_view find,
 }
 
 inline std::optional<std::string> LookArgument(
-    bool dark,
+    std::string_view theme,
     int size,
     std::string_view font,
+    std::string_view width,
+    std::span<const std::string_view> themes,
     int sizes,
-    std::span<const std::string_view> fonts) {
+    std::span<const std::string_view> fonts,
+    std::span<const std::string_view> widths) {
   if (size < 0 || size >= sizes) {
     return std::nullopt;
   }
-  for (std::string_view known : fonts) {
-    if (font == known) {
-      return std::string("{\"dark\":") + (dark ? "true" : "false") +
-             ",\"size\":" + std::to_string(size) + ",\"font\":\"" +
-             std::string(known) + "\"}";
+  auto find = [](std::string_view value, std::span<const std::string_view> allowed) -> std::optional<std::string_view> {
+    for (std::string_view known : allowed) {
+      if (value == known) {
+        return known;
+      }
     }
+    return std::nullopt;
+  };
+  const auto matched_theme = find(theme, themes);
+  const auto matched_font = find(font, fonts);
+  const auto matched_width = find(width, widths);
+  if (!matched_theme || !matched_font || !matched_width) {
+    return std::nullopt;
   }
-  return std::nullopt;
+  return std::string("{\"theme\":\"") + std::string(*matched_theme) +
+         "\",\"size\":" + std::to_string(size) + ",\"font\":\"" +
+         std::string(*matched_font) + "\",\"width\":\"" +
+         std::string(*matched_width) + "\"}";
 }
 
 inline std::optional<std::string> PickerCoordinate(double value) {

@@ -384,44 +384,65 @@ constexpr LinuxPageOperation kOperations[] = {
     {"setLook", 14, "d14:r.se", LinuxPageOperationArgs::kLook, "])));"},
 };
 
-base::Value Look(base::Value dark, base::Value size, base::Value font) {
-  return base::Value(base::DictValue().Set("dark", std::move(dark)).Set("size", std::move(size)).Set("font", std::move(font)));
+base::Value Look(base::Value theme, base::Value size, base::Value font, base::Value width) {
+  return base::Value(base::DictValue()
+                         .Set("theme", std::move(theme))
+                         .Set("size", std::move(size))
+                         .Set("font", std::move(font))
+                         .Set("width", std::move(width)));
 }
 
 std::optional<base::Value> ParseLook(std::string_view json) {
   auto one = [](base::Value look) { return std::optional<base::Value>(base::Value(base::ListValue().Append(std::move(look)))); };
-  if (json == "[{\"dark\":true,\"size\":4,\"font\":\"sans\"}]") return one(Look(base::Value(true), base::Value(4), base::Value("sans")));
-  if (json == "[{ \"font\": \"serif\", \"size\": 0, \"dark\": false }]") return one(Look(base::Value(false), base::Value(0), base::Value("serif")));
-  if (json == "[{\"dark\":true,\"size\":1,\"font\":\"sans\",\"x\":1}]") {
-    auto look = Look(base::Value(true), base::Value(1), base::Value("sans"));
+  if (json == "[{\"theme\":\"sepia\",\"size\":4,\"font\":\"sans\",\"width\":\"wide\"}]")
+    return one(Look(base::Value("sepia"), base::Value(4), base::Value("sans"), base::Value("wide")));
+  if (json == "[{ \"width\": \"narrow\", \"font\": \"serif\", \"size\": 0, \"theme\": \"dark\" }]")
+    return one(Look(base::Value("dark"), base::Value(0), base::Value("serif"), base::Value("narrow")));
+  if (json == "[{\"theme\":\"dark\",\"size\":1,\"font\":\"sans\",\"width\":\"medium\",\"x\":1}]") {
+    auto look = Look(base::Value("dark"), base::Value(1), base::Value("sans"), base::Value("medium"));
     look.GetDict().Set("x", 1);
     return one(std::move(look));
   }
-  if (json == "[{\"dark\":1,\"size\":1,\"font\":\"sans\"}]") return one(Look(base::Value(1), base::Value(1), base::Value("sans")));
-  if (json == "[{\"dark\":true,\"size\":1.5,\"font\":\"sans\"}]") return one(Look(base::Value(true), base::Value(1.5), base::Value("sans")));
-  if (json == "[{\"dark\":true,\"size\":5,\"font\":\"sans\"}]") return one(Look(base::Value(true), base::Value(5), base::Value("sans")));
-  if (json == "[{\"dark\":true,\"size\":-1,\"font\":\"sans\"}]") return one(Look(base::Value(true), base::Value(-1), base::Value("sans")));
-  if (json == "[{\"dark\":true,\"size\":1,\"font\":\"mono\"}]") return one(Look(base::Value(true), base::Value(1), base::Value("mono")));
-  if (json == "[{\"dark\":true,\"size\":1,\"font\":\"sans\"},1]") {
-    return base::Value(base::ListValue().Append(Look(base::Value(true), base::Value(1), base::Value("sans"))).Append(1));
+  if (json == "[{\"theme\":1,\"size\":1,\"font\":\"sans\",\"width\":\"medium\"}]")
+    return one(Look(base::Value(1), base::Value(1), base::Value("sans"), base::Value("medium")));
+  if (json == "[{\"theme\":\"auto\",\"size\":1,\"font\":\"sans\",\"width\":\"medium\"}]")
+    return one(Look(base::Value("auto"), base::Value(1), base::Value("sans"), base::Value("medium")));
+  if (json == "[{\"theme\":\"dark\",\"size\":1.5,\"font\":\"sans\",\"width\":\"medium\"}]")
+    return one(Look(base::Value("dark"), base::Value(1.5), base::Value("sans"), base::Value("medium")));
+  if (json == "[{\"theme\":\"dark\",\"size\":5,\"font\":\"sans\",\"width\":\"medium\"}]")
+    return one(Look(base::Value("dark"), base::Value(5), base::Value("sans"), base::Value("medium")));
+  if (json == "[{\"theme\":\"dark\",\"size\":-1,\"font\":\"sans\",\"width\":\"medium\"}]")
+    return one(Look(base::Value("dark"), base::Value(-1), base::Value("sans"), base::Value("medium")));
+  if (json == "[{\"theme\":\"dark\",\"size\":1,\"font\":\"mono\",\"width\":\"medium\"}]")
+    return one(Look(base::Value("dark"), base::Value(1), base::Value("mono"), base::Value("medium")));
+  if (json == "[{\"theme\":\"dark\",\"size\":1,\"font\":\"sans\",\"width\":\"huge\"}]")
+    return one(Look(base::Value("dark"), base::Value(1), base::Value("sans"), base::Value("huge")));
+  if (json == "[{\"theme\":\"dark\",\"size\":1,\"font\":\"sans\",\"width\":\"medium\"},1]") {
+    return base::Value(base::ListValue().Append(Look(base::Value("dark"), base::Value(1), base::Value("sans"), base::Value("medium"))).Append(1));
   }
   if (json == "[\"look\"]") return base::Value(base::ListValue().Append("look"));
   return std::nullopt;
 }
 
 void ReaderLooks() {
-  const std::string canonical = "{\"dark\":true,\"size\":4,\"font\":\"sans\"}";
+  const std::string canonical = "{\"theme\":\"sepia\",\"size\":4,\"font\":\"sans\",\"width\":\"wide\"}";
   auto toggle = LinuxPageEvaluationScript("r.toggle(R, " + canonical + ")));", FakeDigest, ParseLook, kOperations);
   Expect(toggle && toggle->find("r.toggle(R, " + canonical + ")));") != std::string::npos, "a valid look is accepted");
   auto set_look = LinuxPageEvaluationScript("r.setLook(...[" + canonical + "])));", FakeDigest, ParseLook, kOperations);
   Expect(set_look && set_look->find("r.setLook(...[" + canonical + "])));") != std::string::npos, "setLook keeps its own suffix");
-  auto spaced = LinuxPageEvaluationScript("r.toggle(R, { \"font\": \"serif\", \"size\": 0, \"dark\": false })));", FakeDigest, ParseLook, kOperations);
-  Expect(spaced && spaced->find("r.toggle(R, {\"dark\":false,\"size\":0,\"font\":\"serif\"})));") != std::string::npos &&
+  auto spaced = LinuxPageEvaluationScript("r.toggle(R, { \"width\": \"narrow\", \"font\": \"serif\", \"size\": 0, \"theme\": \"dark\" })));", FakeDigest, ParseLook, kOperations);
+  Expect(spaced && spaced->find("r.toggle(R, {\"theme\":\"dark\",\"size\":0,\"font\":\"serif\",\"width\":\"narrow\"})));") != std::string::npos &&
          spaced->find("\"font\": ") == std::string::npos, "the host re-emits a canonical look, not the page's text");
-  for (const char* refused : {"{\"dark\":true,\"size\":1,\"font\":\"sans\",\"x\":1}", "{\"dark\":1,\"size\":1,\"font\":\"sans\"}",
-                              "{\"dark\":true,\"size\":1.5,\"font\":\"sans\"}", "{\"dark\":true,\"size\":5,\"font\":\"sans\"}",
-                              "{\"dark\":true,\"size\":-1,\"font\":\"sans\"}", "{\"dark\":true,\"size\":1,\"font\":\"mono\"}",
-                              "{\"dark\":true,\"size\":1,\"font\":\"sans\"},1", "\"look\"", "{\"dark\":true}), alert(1), ({"}) {
+  for (const char* refused : {"{\"theme\":\"dark\",\"size\":1,\"font\":\"sans\",\"width\":\"medium\",\"x\":1}",
+                              "{\"theme\":1,\"size\":1,\"font\":\"sans\",\"width\":\"medium\"}",
+                              "{\"theme\":\"auto\",\"size\":1,\"font\":\"sans\",\"width\":\"medium\"}",
+                              "{\"theme\":\"dark\",\"size\":1.5,\"font\":\"sans\",\"width\":\"medium\"}",
+                              "{\"theme\":\"dark\",\"size\":5,\"font\":\"sans\",\"width\":\"medium\"}",
+                              "{\"theme\":\"dark\",\"size\":-1,\"font\":\"sans\",\"width\":\"medium\"}",
+                              "{\"theme\":\"dark\",\"size\":1,\"font\":\"mono\",\"width\":\"medium\"}",
+                              "{\"theme\":\"dark\",\"size\":1,\"font\":\"sans\",\"width\":\"huge\"}",
+                              "{\"theme\":\"dark\",\"size\":1,\"font\":\"sans\",\"width\":\"medium\"},1",
+                              "\"look\"", "{\"theme\":\"dark\"}), alert(1), ({"}) {
     Expect(!LinuxPageEvaluationScript("r.toggle(R, " + std::string(refused) + ")));", FakeDigest, ParseLook, kOperations), refused);
   }
   Expect(!LinuxPageEvaluationScript("r.toggle(R, " + canonical + "));", FakeDigest, ParseLook, kOperations), "short suffix refused");

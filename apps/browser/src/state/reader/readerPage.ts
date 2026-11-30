@@ -1,14 +1,21 @@
 import { READABILITY, READERABLE } from "./readabilitySource";
-import { READER_FONT_STACKS, READER_FONTS, READER_SHEET, READER_SIZES } from "./tokens";
+import { READER_COLUMN_WIDTHS, READER_FONT_STACKS, READER_FONTS, READER_RESOLVED_THEMES, READER_SHEET, READER_SIZES, READER_WIDTHS } from "./tokens";
 
-export type ReaderLook = { dark: boolean; size: number; font: (typeof READER_FONTS)[number] };
+export type ReaderLook = {
+  theme: (typeof READER_RESOLVED_THEMES)[number];
+  size: number;
+  font: (typeof READER_FONTS)[number];
+  width: (typeof READER_WIDTHS)[number];
+};
 export type ReaderReport = { active: boolean; readerable?: boolean; noArticle?: boolean; look?: ReaderLook };
 
 const INSTALL = String.raw`
 const KEY = Symbol.for("ardia.reader");
 if (!window[KEY]) {
+  const THEMES = ${JSON.stringify(READER_RESOLVED_THEMES)};
   const SIZES = ${JSON.stringify(READER_SIZES)};
   const FONTS = ${JSON.stringify({ serif: READER_FONT_STACKS.serif, sans: READER_FONT_STACKS.sans })};
+  const WIDTHS = ${JSON.stringify(READER_COLUMN_WIDTHS)};
   const SHEET = ${JSON.stringify(READER_SHEET)};
   const MAX_MARKED = 40000;
   const ICON_MAX = 48;
@@ -32,7 +39,7 @@ if (!window[KEY]) {
     shown: false,
     saved: null,
     readTop: 0,
-    look: { dark: false, size: 1, font: "serif" },
+    look: { theme: "light", size: 1, font: "serif", width: "medium" },
     styled: false,
     report(extra) {
       return Object.assign({ active: this.shown, look: this.styled ? Object.assign({}, this.look) : undefined }, extra || {});
@@ -183,17 +190,18 @@ if (!window[KEY]) {
     },
     setLook(look) {
       const next = Object.assign({}, this.look, look || {});
+      next.theme = THEMES.includes(next.theme) ? next.theme : "light";
       next.size = Math.max(0, Math.min(SIZES.length - 1, Math.round(Number(next.size) || 0)));
       next.font = next.font === "sans" ? "sans" : "serif";
-      next.dark = !!next.dark;
+      next.width = Object.prototype.hasOwnProperty.call(WIDTHS, next.width) ? next.width : "medium";
       this.look = next;
       this.styled = true;
       if (this.scroller) {
-        const theme = next.dark ? "dark" : "light";
-        this.scroller.setAttribute("data-theme", theme);
-        this.bar.setAttribute("data-theme", theme);
+        this.scroller.setAttribute("data-theme", next.theme);
+        this.bar.setAttribute("data-theme", next.theme);
         this.scroller.style.setProperty("--size", SIZES[next.size] + "px");
         this.scroller.style.setProperty("--font", FONTS[next.font]);
+        this.scroller.style.setProperty("--width", WIDTHS[next.width]);
       }
       return this.report();
     },

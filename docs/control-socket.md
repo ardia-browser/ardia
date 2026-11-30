@@ -253,7 +253,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | Presets and themes | setup codes, profile looks, theme files | `settings`, `themes/*.json`, profiles (`theme`) | ✅ `profiles.setLook`, `presets.apply`, `presets.describe` |
 | Omnibox | providers, bangs state, approvals | `settings.omniboxProviders`, `bangs-state.json`, `automation-approvals.json` | ✅ providers through `settings.set`; 🗺️ bangs |
 | Session and restore | the whole workspace | `session.json` | ✅ through the areas above; ⛔ the raw document |
-| Reader | text size, font | `settings` (`readerTextSize`, `readerFont`) | ✅ `settings.set` |
+| Reader | text size, font, theme, column width | `settings` (`readerTextSize`, `readerFont`, `readerTheme`, `readerWidth`) | ✅ `settings.set` |
 | Air traffic (link routing rules) | rules per source app, Everything Else | `air-traffic.json` | ✅ `airTraffic.*` |
 | Hooks, config, approvals | hook rules, config.json, approvals | `hooks.json`, `config.json`, `automation-approvals.json` | files the user edits; ⛔ approvals |
 | Prompts on screen | permission, save password, save address or card prompts per tab | memory (`state/tabs/pageState.ts`) | ✅ `permissions.*`, `passwords.prompts`/`respond`, `autofill.prompts`/`respond` |

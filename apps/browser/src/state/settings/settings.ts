@@ -16,7 +16,7 @@ import type { JsonSchema } from "../../lib/jsonSchema";
 import { PROVIDERS_SCHEMA } from "../omnibox/providerSchema";
 import { COMMAND_BAR_START_SCHEMA, isCommandBarStart, type CommandBarStart } from "../omnibox/commandBarStart";
 import { PRESS_MOTIONS } from "../../lib/pressMotion";
-import { READER_FONTS, READER_SIZE_NAMES } from "../reader/tokens";
+import { READER_FONTS, READER_SIZE_NAMES, READER_THEMES, READER_WIDTHS } from "../reader/tokens";
 import { noteSettingChoices } from "../telemetry/settingChoices";
 import { checkedSettingsPatch, settledPatch } from "./settingsPatch";
 
@@ -182,8 +182,8 @@ export const SETTING_SPECS = {
   webKitFraudWarnings: flag(false),
   launchActions: shaped<string[]>([], (v) => isStringList(v) && v.length <= 20, { type: "array", items: { type: "string" }, maxItems: 20 }),
   omniboxProviders: shaped<ProviderEntry[]>([], isProviderEntryList, PROVIDERS_SCHEMA),
-  readerTextSize: oneOf(READER_SIZE_NAMES, "medium", SYNCED),
-  readerFont: oneOf(READER_FONTS, "serif", SYNCED),
+  readerTextSize: oneOf(READER_SIZE_NAMES, "medium", SYNCED), readerFont: oneOf(READER_FONTS, "serif", SYNCED),
+  readerTheme: oneOf(READER_THEMES, "auto", SYNCED), readerWidth: oneOf(READER_WIDTHS, "medium", SYNCED),
 };
 
 type Specs = typeof SETTING_SPECS;

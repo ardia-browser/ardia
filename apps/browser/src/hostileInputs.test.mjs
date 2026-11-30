@@ -380,14 +380,17 @@ test("B1 R3: a page's own Reader helper can't change the Reader look the user ch
     useBrowser.setState({ settings: { ...DEFAULT_SETTINGS }, settingsMeta: { chosen: [], inferred: [] } });
     const w = S().createWindow({ url: "http://127.0.0.1:9/article-hostile" });
     const tab = activeTabId(S(), w);
-    const looks = [{ dark: false, size: 4, font: "sans" }, { size: "length" }, { size: "constructor", font: "__proto__" }, "big", null];
+    const looks = [{ theme: "sepia", size: 4, font: "sans", width: "wide" }, { size: "length" }, { theme: "__proto__", size: "constructor", font: "__proto__", width: "constructor" }, "big", null];
     let n = 0;
     webviews.set(tab, { evaluate: async () => ({ active: true, readerable: true, look: looks[n++ % looks.length] }) });
     await wait(350);
     await toggleReader(tab);
     await toggleReader(tab);
     assert.ok(n >= 3, "the reader asked the page several times");
-    assert.deepEqual([S().settings.readerTextSize, S().settings.readerFont], [DEFAULT_SETTINGS.readerTextSize, DEFAULT_SETTINGS.readerFont]);
+    assert.deepEqual(
+      [S().settings.readerTextSize, S().settings.readerFont, S().settings.readerTheme, S().settings.readerWidth],
+      [DEFAULT_SETTINGS.readerTextSize, DEFAULT_SETTINGS.readerFont, DEFAULT_SETTINGS.readerTheme, DEFAULT_SETTINGS.readerWidth],
+    );
     assert.deepEqual(S().settingsMeta.chosen.filter((k) => k.startsWith("reader")), []);
   } finally {
     stop();

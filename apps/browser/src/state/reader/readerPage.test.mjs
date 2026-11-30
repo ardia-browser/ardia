@@ -3,7 +3,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 const { READABILITY, READERABLE, READABILITY_VERSION } = await import("./readabilitySource.ts");
 const { readerCall, readerCheckCall, readerOpenCall, readerToggleCall } = await import("./readerPage.ts");
-const { READER_SIZES, READER_SIZE_NAMES } = await import("./tokens.ts");
+const { READER_COLUMN_WIDTHS, READER_SHEET, READER_SIZES, READER_SIZE_NAMES, READER_THEMES, READER_WIDTHS } = await import("./tokens.ts");
 const { SETTING_SPECS } = await import("../settings/settings.ts");
 
 test("the vendored extractor evaluates to Readability and isProbablyReaderable without leaving a global behind", () => {
@@ -18,7 +18,7 @@ test("the vendored extractor evaluates to Readability and isProbablyReaderable w
 });
 
 test("every page call is one script body that posts its result", () => {
-  const look = { dark: true, size: 2, font: "sans" };
+  const look = { theme: "sepia", size: 2, font: "sans", width: "wide" };
   for (const code of [readerCheckCall(), readerToggleCall(look), readerOpenCall(look), readerCall("state"), readerCall("hide"), readerCall("setLook", look)]) {
     assert.doesNotThrow(() => new Function("post", code));
     assert.match(code, /post\("result", JSON\.stringify\(/);
@@ -45,10 +45,17 @@ test("a page with no body offers no reader", () => {
   assert.equal(posted[0].readerable, false);
 });
 
-test("the text size setting names one size per step the reader offers", () => {
+test("the text size, theme and width settings match the reader tokens", () => {
   assert.equal(READER_SIZE_NAMES.length, READER_SIZES.length);
   assert.deepEqual([...SETTING_SPECS.readerTextSize.values], [...READER_SIZE_NAMES]);
   assert.ok(READER_SIZE_NAMES.includes(SETTING_SPECS.readerTextSize.default));
+  assert.deepEqual([...SETTING_SPECS.readerTheme.values], [...READER_THEMES]);
+  assert.equal(SETTING_SPECS.readerTheme.default, "auto");
+  assert.deepEqual([...SETTING_SPECS.readerWidth.values], [...READER_WIDTHS]);
+  assert.equal(SETTING_SPECS.readerWidth.default, "medium");
+  assert.match(READER_SHEET, /\.scroller\[data-theme=sepia\]/);
+  assert.match(READER_SHEET, /\.bar\[data-theme=sepia\]/);
+  assert.match(READER_SHEET, /max-width:var\(--width,65ch\)/);
 });
 
 function fakeDocument() {
@@ -58,7 +65,8 @@ function fakeDocument() {
       this.children = [];
       this.listeners = {};
       this.attributes = {};
-      this.style = { setProperty() {} };
+      this.styles = {};
+      this.style = { setProperty: (name, value) => (this.styles[name] = String(value)) };
       this.textContent = "";
       this.className = "";
     }
@@ -86,7 +94,7 @@ function fakeDocument() {
   return { document, all };
 }
 
-test("the reader page draws no text size or font controls, and nothing it draws changes the look", () => {
+test("the reader page draws no look controls, and setLook applies theme and column width to the shadow DOM", () => {
   const { document, all } = fakeDocument();
   const window = {};
   class CSSStyleSheet {
@@ -98,11 +106,18 @@ test("the reader page draws no text size or font controls, and nothing it draws 
   vm.runInContext(`(function(post){${readerCall("state")}})(post)`, context);
   const reader = window[Symbol.for("ardia.reader")];
   reader.build({ title: "A long read", textContent: "word ".repeat(2000), content: document.createElement("div") });
-  reader.setLook({ dark: false, size: 2, font: "serif" });
+  reader.setLook({ theme: "sepia", size: 2, font: "serif", width: "wide" });
+  assert.equal(reader.scroller.attributes["data-theme"], "sepia");
+  assert.equal(reader.bar.attributes["data-theme"], "sepia");
+  assert.equal(reader.scroller.styles["--width"], READER_COLUMN_WIDTHS.wide);
+  reader.setLook({ theme: "invalid", size: 2, font: "serif", width: "constructor" });
+  assert.equal(reader.scroller.attributes["data-theme"], "light");
+  assert.equal(reader.scroller.styles["--width"], READER_COLUMN_WIDTHS.medium);
+  reader.setLook({ theme: "sepia", size: 2, font: "serif", width: "wide" });
   const shadow = reader.host.shadow;
   const buttons = all(shadow).filter((node) => node.tagName === "BUTTON");
   assert.deepEqual(buttons.map((button) => button.attributes["aria-label"]), ["Close Reader (Esc)"]);
   for (const node of all(shadow)) for (const run of node.listeners.click || []) run({ target: node, preventDefault() {}, stopPropagation() {} });
-  assert.deepEqual({ ...reader.look }, { dark: false, size: 2, font: "serif" });
+  assert.deepEqual({ ...reader.look }, { theme: "sepia", size: 2, font: "serif", width: "wide" });
   assert.doesNotMatch(shadow.adoptedStyleSheets[0].text, /\.bar \.(small|large|serif|sans)/);
 });

@@ -10,7 +10,7 @@ import { updateLive } from "../../browser/src/state/tabs/actions.ts";
 import { copyLinkToSelection, copyPageUrl, jumpToSelection, replaceInField } from "../../browser/src/state/site/selection.ts";
 import { runCommand } from "../../browser/src/state/commands/commands.ts";
 import { closeReader, readerState, startReader, toggleReader } from "../../browser/src/state/reader/reader.ts";
-import { READER_FONTS, READER_SIZES } from "../../browser/src/state/reader/tokens.ts";
+import { READER_FONTS, READER_RESOLVED_THEMES, READER_SIZES, READER_WIDTHS } from "../../browser/src/state/reader/tokens.ts";
 import { pickerCall } from "../../browser/src/state/site/elementPicker.ts";
 import { PICKER_TAKE, linuxPickerStart, pickOnLinuxPage, pickerStartPoint } from "./elementPickerHost.ts";
 
@@ -66,14 +66,21 @@ test("the pinned evaluation table matches the shared sources", () => {
   }
   for (const name of READER_OPERATIONS) assert.ok(rows.has(name), name);
   const header = readFileSync(TABLE, "utf8");
+  assert.ok(header.includes(`kLinuxReaderLookThemes = {{${READER_RESOLVED_THEMES.map((theme) => JSON.stringify(theme)).join(", ")}}};`));
   assert.match(header, new RegExp(`kLinuxReaderLookSizes = ${READER_SIZES.length};`));
   assert.ok(header.includes(`kLinuxReaderLookFonts = {{${READER_FONTS.map((font) => JSON.stringify(font)).join(", ")}}};`));
+  assert.ok(header.includes(`kLinuxReaderLookWidths = {{${READER_WIDTHS.map((width) => JSON.stringify(width)).join(", ")}}};`));
 });
 
 test("every pinned operation with its widest arguments fits the host's code cap", () => {
   const cap = readFileSync(EVALUATION, "utf8").match(/kLinuxPageEvaluationCodeMax = (\d+) \* 1024;/);
   assert.ok(cap);
-  const widestLook = JSON.stringify({ dark: false, size: READER_SIZES.length - 1, font: READER_FONTS.reduce((a, b) => (a.length >= b.length ? a : b)) });
+  const widestLook = JSON.stringify({
+    theme: READER_RESOLVED_THEMES.reduce((a, b) => (a.length >= b.length ? a : b)),
+    size: READER_SIZES.length - 1,
+    font: READER_FONTS.reduce((a, b) => (a.length >= b.length ? a : b)),
+    width: READER_WIDTHS.reduce((a, b) => (a.length >= b.length ? a : b)),
+  });
   for (const entry of pageOperations()) {
     const widest = entry.args === "kLook" ? widestLook : entry.args === "kReplace" ? "x".repeat(2 * 6 * 4096 + 16) : "";
     assert.ok(Buffer.byteLength(entry.text + widest + entry.suffix) <= Number(cap[1]) * 1024, entry.name);
@@ -95,9 +102,9 @@ test("the reader sends exactly the pinned reader operations and a canonical look
   const sent = [];
   const answers = {
     readerCheck: { active: false, readerable: true },
-    readerToggle: { active: true, look: { dark: false, size: 1, font: "serif" } },
-    readerSetLook: { active: true, look: { dark: false, size: 1, font: "sans" } },
-    readerState: { active: true, look: { dark: false, size: 1, font: "sans" } },
+    readerToggle: { active: true, look: { theme: "light", size: 1, font: "serif", width: "medium" } },
+    readerSetLook: { active: true, look: { theme: "sepia", size: 1, font: "sans", width: "wide" } },
+    readerState: { active: true, look: { theme: "sepia", size: 1, font: "sans", width: "wide" } },
     readerHide: { active: false },
   };
   webviews.set(tabId, { evaluate: async (script) => {
@@ -113,7 +120,7 @@ test("the reader sends exactly the pinned reader operations and a canonical look
     assert.equal(readerState(tabId).available, true);
     await toggleReader(tabId);
     assert.equal(readerState(tabId).active, true);
-    useBrowser.getState().updateSettings({ readerFont: "sans" });
+    useBrowser.getState().updateSettings({ readerFont: "sans", readerTheme: "sepia", readerWidth: "wide" });
     await new Promise((resolve) => setTimeout(resolve, 1200));
     await closeReader(tabId);
     assert.equal(readerState(tabId).active, false);
@@ -122,8 +129,8 @@ test("the reader sends exactly the pinned reader operations and a canonical look
     for (const name of ["readerCheck", "readerToggle", "readerSetLook", "readerState", "readerHide"]) assert.ok(names.includes(name), name);
     for (const { look } of sent.filter((entry) => entry.look !== undefined)) {
       const parsed = JSON.parse(look);
-      assert.deepEqual(Object.keys(parsed), ["dark", "size", "font"]);
-      assert.equal(look, `{"dark":${parsed.dark},"size":${parsed.size},"font":${JSON.stringify(parsed.font)}}`);
+      assert.deepEqual(Object.keys(parsed), ["theme", "size", "font", "width"]);
+      assert.equal(look, `{"theme":${JSON.stringify(parsed.theme)},"size":${parsed.size},"font":${JSON.stringify(parsed.font)},"width":${JSON.stringify(parsed.width)}}`);
     }
   } finally {
     stop();

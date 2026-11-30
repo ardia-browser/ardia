@@ -124,6 +124,13 @@ class DevelopmentWebViewEngine(
     override val livePageIds: List<String> get() = roster.liveIds
 
     private val shownPage = ShownPage()
+    private val webViewLifecycle = WebViewLifecyclePause(
+        live = { roster.liveIds.mapNotNull { roster.page(it)?.webViewOrNull } },
+        pauseView = WebView::onPause,
+        resumeView = WebView::onResume,
+        pauseTimers = WebView::pauseTimers,
+        resumeTimers = WebView::resumeTimers,
+    )
 
     fun isShown(id: String): Boolean = shownPage.isShown(id)
 
@@ -132,11 +139,13 @@ class DevelopmentWebViewEngine(
     }
 
     fun enterFront() {
+        webViewLifecycle.enterFront()
         shownPage.enterFront()?.let(::recoverIfWaiting)
     }
 
     fun leaveFront() {
         shownPage.leaveFront()
+        webViewLifecycle.leaveFront()
     }
 
     private fun recoverIfWaiting(id: String) {
@@ -269,6 +278,7 @@ class DevelopmentWebViewEngine(
         contextWrappers[wrapper] = Unit
         val webView = WebView(wrapper)
         if (isPrivate) WebViewCompat.setProfile(webView, privateProfile())
+        webViewLifecycle.viewReady(webView)
         return webView
     }
 

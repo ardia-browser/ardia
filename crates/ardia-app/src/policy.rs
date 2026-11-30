@@ -399,6 +399,9 @@ impl AppCoordinator {
         if command == "findInPage" && arg.is_none() && self.settings_is_key() {
             return true;
         }
+        if self.menu_marks(&state).is_disabled(command, arg) {
+            return false;
+        }
         match command {
             "noop" => false,
             "togglePin" if arg == Some("tile") => {

@@ -746,7 +746,9 @@ impl Shell {
     fn sync_menu(&mut self, cx: &mut App) {
         use crate::menu_bridge::native;
         let state = self.coordinator.store().snapshot();
-        let context = native::menu_context(&state, &self.coordinator.recently_closed());
+        let mut context = native::menu_context(&state, &self.coordinator.recently_closed());
+        context.extensions = self.coordinator.menu_extensions(&state);
+        let marks = self.coordinator.menu_marks(&state);
         let mut titles = self.coordinator.menu_titles(&state);
         let tile_pin = self.coordinator.command_enabled("togglePin", Some("tile"));
         if tile_pin {
@@ -766,7 +768,9 @@ impl Shell {
                     .ok()
             })
             .unwrap_or(false);
-        let signature = native::titled_signature(&context, &titles).wrapping_add(u64::from(on_top));
+        let signature = native::titled_signature(&context, &titles)
+            .wrapping_add(u64::from(on_top))
+            .wrapping_add(native::marks_signature(&marks));
         if self.menu_signature == Some(signature) {
             return;
         }
@@ -775,6 +779,7 @@ impl Shell {
         native::retitle(&mut bar, &titles);
         crate::app_commands::native::check_command(&mut bar, "toggleKeepOnTop", on_top);
         native::add_tile_pin_item(&mut bar, tile_pin);
+        native::apply_marks(&mut bar, &marks);
         if routes_undo {
             native::route_undo(&mut bar);
         }
@@ -875,6 +880,7 @@ pub fn gpui_menus(bar: &ardia_engine::macos::menu::MenuBar) -> Vec<gpui::Menu> {
 
     bar.menus
         .iter()
+        .filter(|menu| !menu.hidden)
         .map(|menu| gpui::Menu {
             name: menu.title.clone().into(),
             items: items(menu),

@@ -493,6 +493,13 @@ impl AppCoordinator {
         self.backend
     }
 
+    pub fn hands_out_page_views(&self) -> bool {
+        matches!(
+            self.backend,
+            EngineBackend::Mac | EngineBackend::Windows | EngineBackend::Linux
+        )
+    }
+
     pub fn config(&self) -> &CoordinatorConfig {
         &self.config
     }
@@ -2008,7 +2015,7 @@ impl AppCoordinator {
             page_view: None,
             devtools_view: None,
         };
-        if self.backend != EngineBackend::Mac {
+        if !self.hands_out_page_views() {
             return Some(empty);
         }
         let engine_tab = self.engine_tab(tab)?;

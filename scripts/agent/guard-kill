@@ -40,6 +40,8 @@ WRAPPER_OPERANDS = {
     "unbuffer": "",
 }
 POSITIONAL_BEFORE_COMMAND = {"timeout": 1}
+RUNS_ARGV_AFTER_DASHDASH = {"await", "locked", "deadline", "run", "build-cache"}
+PRINTERS = {"echo", "printf"}
 SSH_OPERANDS = "BbcDEeFIiJLlmOoPpQRSWw"
 WATCH_OPERANDS = "nd"
 DOUBLE_QUOTE_ESCAPES = set('$`"\\')
@@ -75,6 +77,7 @@ class Parser:
         self.pending_target = None
         self.heredoc_strip_tabs = False
         self.heredocs = []
+        self.stdin = []
         self.pipe_source = None
 
     def char(self, offset=0):
@@ -93,7 +96,11 @@ class Parser:
             return
         text = "".join(self.word)
         if self.pending_target == "heredoc":
-            self.heredocs.append((text, self.word_quoted, self.heredoc_strip_tabs))
+            self.heredocs.append(
+                {"delimiter": text, "quoted": self.word_quoted, "strip_tabs": self.heredoc_strip_tabs, "owner": self.words}
+            )
+        elif self.pending_target == "herestring":
+            self.stdin.append(text)
         elif self.pending_target is None:
             self.words.append(text)
         self.pending_target = None
@@ -103,14 +110,20 @@ class Parser:
         self.end_word()
         self.pending_target = None
         if self.words:
-            entry = {"words": self.words, "piped_into": None, "nesting": self.nesting}
+            entry = new_entry(self.words, self.nesting)
+            entry["stdin"] = self.stdin
+            for heredoc in self.heredocs:
+                if heredoc["owner"] is self.words:
+                    heredoc["entry"] = entry
             self.commands.append(entry)
             if self.pipe_source is not None:
                 self.pipe_source["piped_into"] = self.words
+                entry["piped_from"] = self.pipe_source["words"]
             self.pipe_source = entry if piped else None
         else:
             self.pipe_source = None
         self.words = []
+        self.stdin = []
 
     def nested(self, start):
         return Parser(self.raw, self.commands, self.nesting + 1).run(start, True)
@@ -156,6 +169,7 @@ class Parser:
         target = "drop"
         if operator == "<" and raw.startswith("<<", index):
             index += 2
+            target = "herestring"
         elif operator == "<" and raw.startswith("<", index):
             index += 1
             target = "heredoc"
@@ -168,7 +182,8 @@ class Parser:
         self.pending_target = target
 
     def heredoc_bodies(self):
-        for delimiter, quoted, strip_tabs in self.heredocs:
+        for heredoc in self.heredocs:
+            delimiter, quoted, strip_tabs = heredoc["delimiter"], heredoc["quoted"], heredoc["strip_tabs"]
             start = self.index
             end = start
             while end < len(self.raw):
@@ -180,7 +195,10 @@ class Parser:
                     break
                 end = line_end + 1
             else:
+                end = len(self.raw)
                 self.index = len(self.raw)
+            if "entry" in heredoc:
+                heredoc["entry"]["stdin"].append(self.raw[start:end])
             if not quoted:
                 self.expansions(start, end)
         self.heredocs = []
@@ -307,31 +325,77 @@ def resolve(words):
             rest = rest[POSITIONAL_BEFORE_COMMAND.get(name, 0) :]
         else:
             break
+    found = {"code": nested, "argv": [], "reads_stdin": False}
     if not rest:
-        return None, [], nested
+        return None, [], found
     name = os.path.basename(rest[0])
     args = rest[1:]
     if name in SHELLS:
-        for position, arg in enumerate(args):
-            if arg.startswith("-") and not arg.startswith("--") and "c" in arg[1:]:
-                if position + 1 < len(args):
-                    nested.append(args[position + 1])
-                break
+        script = shell_script(args)
+        if script == STDIN:
+            found["reads_stdin"] = True
+        elif script is not None:
+            nested.append(script)
     elif name == "eval":
         nested.append(" ".join(args))
     elif name == "ssh":
         remote = skip_options(args, SSH_OPERANDS)
         if len(remote) > 1:
             nested.append(" ".join(remote[1:]))
+        else:
+            found["reads_stdin"] = True
     elif name == "watch":
         nested.append(" ".join(skip_options(args, WATCH_OPERANDS)))
     elif name == "find":
         for position, arg in enumerate(args):
             if arg in ("-exec", "-execdir", "-ok", "-okdir"):
-                nested.append(" ".join(args[position + 1 :]))
-    if "--" in args:
-        nested.append(" ".join(args[args.index("--") + 1 :]))
-    return name, args, nested
+                argv = []
+                for word in args[position + 1 :]:
+                    if word in (";", "+"):
+                        break
+                    argv.append(word)
+                found["argv"].append(argv)
+    elif name in RUNS_ARGV_AFTER_DASHDASH and "--" in args:
+        found["argv"].append(args[args.index("--") + 1 :])
+    return name, args, found
+
+
+STDIN = object()
+
+
+def shell_script(args):
+    position = 0
+    stdin_flag = False
+    while position < len(args):
+        arg = args[position]
+        if arg == "--":
+            position += 1
+            break
+        if arg == "-" or not (arg.startswith("-") or arg.startswith("+")):
+            break
+        if not arg.startswith("--") and "c" in arg[1:]:
+            return args[position + 1] if position + 1 < len(args) else ""
+        if not arg.startswith("--") and "s" in arg[1:]:
+            stdin_flag = True
+        if arg in ("-o", "+o", "-O", "+O"):
+            position += 1
+        position += 1
+    if stdin_flag or position >= len(args) or args[position] == "-":
+        return STDIN
+    return None
+
+
+def printed_text(words):
+    name, args, _ = resolve(words)
+    if name == "echo":
+        return " ".join(arg for arg in args if not re.fullmatch(r"-[neE]+", arg))
+    if name == "printf":
+        return "\n".join(args)
+    return ""
+
+
+def new_entry(words, nesting):
+    return {"words": words, "piped_into": None, "piped_from": None, "stdin": [], "nesting": nesting}
 
 
 def pkill_by_parent_only(args):
@@ -347,10 +411,21 @@ def reasons_for(command):
     while position < len(commands):
         entry = commands[position]
         position += 1
-        name, args, nested = resolve(entry["words"])
-        for text in nested:
+        name, args, found = resolve(entry["words"])
+        deeper = entry["nesting"] + 1
+        code = list(found["code"])
+        if found["reads_stdin"]:
+            code.extend(entry["stdin"])
+            if entry["piped_from"]:
+                code.append(printed_text(entry["piped_from"]))
+        for text in code:
             if text:
-                Parser(text, commands, entry["nesting"] + 1).run(0, False)
+                Parser(text, commands, deeper).run(0, False)
+        for argv in found["argv"]:
+            if argv:
+                if deeper > MAX_NESTING:
+                    raise Unparsable()
+                commands.append(new_entry(argv, deeper))
         if name == "pkill" and not pkill_by_parent_only(args):
             reasons.add("pkill")
         elif name == "killall":

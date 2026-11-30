@@ -66,6 +66,16 @@ const blocked = [
   "kill $(cat <(pgrep -f cargo))",
   "cat <<EOF\n$(pkill -f cargo)\nEOF",
   "cat <<EOF\nnotes\nEOF\npkill -f cargo",
+  "bash <<'EOF'\npkill -f cargo\nEOF",
+  "bash <<EOF\npgrep -f cargo | xargs kill\nEOF",
+  "bash -s <<'EOF'\npkill -f cargo\nEOF",
+  "ssh mini <<'EOF'\npkill -f cargo\nEOF",
+  "bash <<< 'pkill -f cargo'",
+  "echo 'pkill -f cargo' | bash",
+  "printf '%s\\n' 'pkill -f cargo' | sh",
+  "find /tmp -name x -exec sh -c 'pkill -f cargo' \\;",
+  "scripts/agent/locked cargo -- pkill -f cargo",
+  "scripts/agent/await --pid 1 -- pkill -f cargo",
 ];
 
 const allowed = [
@@ -97,6 +107,13 @@ const allowed = [
   "bash -c 'kill 4242'",
   "sudo -u root kill 4242",
   "echo $# ${#x}; kill 4242",
+  "rg -- pkill scripts/agent",
+  "git grep -n -- 'pkill -f' scripts",
+  "find /tmp -name x -exec printf '%s\\n' 'text; pkill -f cargo' \\;",
+  "cat <<'EOF'\npkill -f cargo\nEOF",
+  "bash script.sh <<'EOF'\npkill -f cargo\nEOF",
+  "echo 'pkill -f cargo' | grep pkill",
+  "bash <<'EOF'\nkill 4242\nEOF",
 ];
 
 test("a long run of assignments with substitutions is checked quickly", () => {

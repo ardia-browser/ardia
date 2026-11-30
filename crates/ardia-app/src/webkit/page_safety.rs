@@ -546,7 +546,7 @@ fn run_open_panel(
     let picked = answer.clone();
     let shown = panels::show(
         &window,
-        &ask,
+        ask,
         parameters,
         Box::new(move |paths| {
             release();

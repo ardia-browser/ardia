@@ -284,7 +284,7 @@ impl AppCoordinator {
     pub(crate) fn answer_armed_webkit_panel(
         &self,
         tab: &ardia_state::TabId,
-        ask: &crate::webkit::file_panel::UploadAsk,
+        ask: crate::webkit::file_panel::UploadAsk,
     ) -> ArmedPanel {
         let state = self.store().snapshot();
         if !crate::control_methods::eligible_tab(&state, tab.as_str()) {

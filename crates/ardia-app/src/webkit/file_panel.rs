@@ -267,7 +267,7 @@ pub(crate) mod mac {
 
     pub fn show(
         window: &AnyObject,
-        ask: &UploadAsk,
+        ask: UploadAsk,
         parameters: &AnyObject,
         done: Picked,
     ) -> Option<Retained<AnyObject>> {

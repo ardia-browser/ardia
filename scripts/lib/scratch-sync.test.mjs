@@ -27,6 +27,7 @@ function setup() {
     ARDIA_SCRATCH_SYNC_MIRROR: mirror,
     ARDIA_SCRATCH_SYNC_STATE: join(base, "state"),
     ARDIA_SCRATCH_SYNC_CONFIG: join(base, "config.json"),
+    ARDIA_SCRATCH_SYNC_REFERENCE: "",
   };
   const cfg = lib.settings(env);
   return { base, src, mirror, env, cfg, host: join(mirror, "testhost", "src") };
@@ -336,4 +337,25 @@ test("only one run holds the lock at a time", () => {
   const again = lib.acquireLock(state);
   assert.ok(again);
   again();
+});
+
+test("a plain copy of the repo uploads only what the repo doesn't have, and restore refills the rest", () => {
+  const { base, src, env, host } = setup();
+  upstream(base);
+  const ref = join(base, "seed");
+  const cfg = lib.settings({ ...env, ARDIA_SCRATCH_SYNC_REFERENCE: ref });
+  write(src, "copy/app.txt", "v1\n");
+  fs.chmodSync(join(src, "copy/app.txt"), 0o755);
+  write(src, "copy/new-notes.md", "only here");
+  const result = lib.plan(cfg, ignoreFile);
+  lib.apply(cfg, result);
+  lib.discard(result);
+  assert.ok(!fs.existsSync(join(host, "copy/app.txt")));
+  assert.ok(fs.existsSync(join(host, "copy/new-notes.md")));
+  assert.match(fs.readFileSync(join(host, "copy/.scratch-sync/repo-files.tsv"), "utf8"), /\t755\tapp\.txt\n/);
+  const restored = join(base, "copy-restored");
+  lib.restore(join(host, "copy"), restored, { log: () => {}, refRepo: ref });
+  assert.equal(fs.readFileSync(join(restored, "app.txt"), "utf8"), "v1\n");
+  assert.equal(fs.statSync(join(restored, "app.txt")).mode & 0o777, 0o755);
+  assert.equal(fs.readFileSync(join(restored, "new-notes.md"), "utf8"), "only here");
 });

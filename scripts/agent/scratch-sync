@@ -19,7 +19,9 @@
 // .gitignore). A git checkout is not copied: its mirror holds .scratch-sync/manifest.json (remote, branch, HEAD, base),
 // unpushed.bundle (commits and stash not on any remote), uncommitted.patch (git diff HEAD --binary) and its untracked,
 // non-ignored files. restore clones the remote, fetches the bundle, checks out HEAD and the branch, applies the patch and
-// copies the files back.
+// copies the files back. In a plain folder, a file whose exact content is already a blob in ~/ardia (a copy of the repo
+// made for a scratch build) isn't uploaded: .scratch-sync/repo-files.tsv lists it, and restore takes it from ~/ardia
+// (ARDIA_SCRATCH_SYNC_REFERENCE moves the reference repo; set it empty to copy everything).
 //
 // Fails closed: a file over 25 MB (media over 2 MB, archives over 5 MB), a bundle or patch over 100 MB, a folder whose
 // filtered files total over 500 MB, browser profile data (cookies, saved logins, history, profile databases, Chromium/
@@ -195,7 +197,7 @@ function check(cfg) {
   return 1;
 }
 
-function restoreCmd() {
+function restoreCmd(cfg) {
   const from = flags._[0] && resolve(flags._[0]);
   if (!from || !fs.existsSync(from)) {
     console.error(
@@ -214,7 +216,7 @@ function restoreCmd() {
     );
     return 64;
   }
-  lib.restore(from, dest);
+  lib.restore(from, dest, { refRepo: cfg.refRepo });
   console.log(`scratch-sync: restored ${from} into ${dest}`);
   return 0;
 }

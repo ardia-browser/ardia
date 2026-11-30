@@ -58,6 +58,8 @@ export function settings(env = process.env, home = os.homedir()) {
     stateDir:
       env.ARDIA_SCRATCH_SYNC_STATE ||
       path.join(home, "Library/Caches/ardia-scratch-sync"),
+    refRepo:
+      env.ARDIA_SCRATCH_SYNC_REFERENCE ?? path.join(home, "ardia"),
     caps: {
       file: capMb(env.ARDIA_SCRATCH_SYNC_FILE_MB, 25),
       folder: capMb(env.ARDIA_SCRATCH_SYNC_FOLDER_MB, 500),
@@ -814,7 +816,80 @@ function walkDir(cfg, ignoreFile, topAbs, abs, prefix, item, skip, stage) {
     }
     admitFile(abs, rel, cfg.caps, skip(prefix), files);
   }
-  for (const f of files) item.files.push({ ...f, rel: join(prefix, f.rel) });
+  const { keep, inRepo } = repoDedupe(cfg.refRepo, files);
+  for (const f of keep) item.files.push({ ...f, rel: join(prefix, f.rel) });
+  if (inRepo.length) {
+    const content = Buffer.from(
+      inRepo.map((f) => `${f.sha}\t${f.mode}\t${f.rel}`).join("\n") + "\n",
+    );
+    item.generated.push({
+      rel: join(prefix, `${META}/repo-files.tsv`),
+      content,
+      size: content.length,
+    });
+  }
+}
+
+function repoDedupe(refRepo, files) {
+  if (!refRepo || !files.length || !exists(path.join(refRepo, ".git")))
+    return { keep: files, inRepo: [] };
+  const candidates = files.filter((f) => !/[\n\t]/.test(f.abs) && !/[\n\t]/.test(f.rel));
+  if (!candidates.length) return { keep: files, inRepo: [] };
+  const hashed = git(refRepo, ["hash-object", "--no-filters", "--stdin-paths"], {
+    input: candidates.map((f) => f.abs).join("\n") + "\n",
+  });
+  if (hashed.status !== 0) return { keep: files, inRepo: [] };
+  const shas = hashed.stdout.trim().split("\n");
+  if (shas.length !== candidates.length) return { keep: files, inRepo: [] };
+  const known = git(refRepo, ["cat-file", "--batch-check=%(objectname) %(objecttype)"], {
+    input: shas.join("\n") + "\n",
+  });
+  if (known.status !== 0) return { keep: files, inRepo: [] };
+  const present = new Set(
+    known.stdout
+      .split("\n")
+      .filter((l) => l.endsWith(" blob"))
+      .map((l) => l.split(" ")[0]),
+  );
+  const inRepo = [];
+  const skipRel = new Set();
+  candidates.forEach((f, i) => {
+    if (!present.has(shas[i])) return;
+    let mode = 0o644;
+    try {
+      mode = fs.lstatSync(f.abs).mode & 0o7777;
+    } catch {}
+    inRepo.push({ rel: f.rel, sha: shas[i], mode: mode.toString(8) });
+    skipRel.add(f.rel);
+  });
+  return { keep: files.filter((f) => !skipRel.has(f.rel)), inRepo };
+}
+
+function fillRepoFiles(from, to, destReal, refRepo, warnings) {
+  const list = path.join(from, META, "repo-files.tsv");
+  if (!fs.existsSync(list)) return;
+  if (!refRepo || !exists(path.join(refRepo, ".git"))) {
+    warnings.push(`${to}: ${list} names files to take from the repo, but no reference repo is at ${refRepo}`);
+    return;
+  }
+  let missing = 0;
+  for (const line of fs.readFileSync(list, "utf8").split("\n").filter(Boolean)) {
+    const [sha, mode, rel] = line.split("\t");
+    if (!/^[0-9a-f]{40,64}$/.test(sha) || !rel || rel.split("/").some((p) => !p || p === ".." || p === "." || p === META || p === ".git")) {
+      throw new Error(`bad line in ${list}: ${line.slice(0, 80)}`);
+    }
+    const dst = path.join(to, rel);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    if (safeTarget(destReal, dst)) continue;
+    const r = spawnSync("git", ["-C", refRepo, "cat-file", "blob", sha], { env: gitEnv(), maxBuffer: 1 << 30 });
+    if (r.status !== 0) {
+      missing++;
+      continue;
+    }
+    fs.writeFileSync(dst, r.stdout, { flag: "wx" });
+    fs.chmodSync(dst, Number.parseInt(mode, 8) & 0o7777 || 0o644);
+  }
+  if (missing) warnings.push(`${to}: ${missing} file(s) from repo-files.tsv aren't in ${refRepo}; fetch it and restore again`);
 }
 
 const join = (a, b) => (a && b ? `${a}/${b}` : a || b);
@@ -1041,7 +1116,7 @@ function safeTarget(destReal, target) {
   return st;
 }
 
-export function restore(mirrorPath, dest, { log = console.log } = {}) {
+export function restore(mirrorPath, dest, { log = console.log, refRepo = path.join(os.homedir(), "ardia") } = {}) {
   const from = fs.realpathSync(mirrorPath);
   const destAbs = path.resolve(dest);
   if (within(destAbs, from) || within(from, destAbs))
@@ -1157,12 +1232,14 @@ export function restore(mirrorPath, dest, { log = console.log } = {}) {
       `restored ${m.branch ?? m.head.slice(0, 10)} at ${m.head.slice(0, 10)} into ${destAbs}`,
     );
   } else fs.mkdirSync(destAbs, { recursive: true });
-  copyTree(from, destAbs, fs.realpathSync(destAbs), log, warnings);
+  const destReal = fs.realpathSync(destAbs);
+  copyTree(from, destAbs, destReal, log, warnings, refRepo);
+  fillRepoFiles(from, destAbs, destReal, refRepo, warnings);
   for (const w of warnings) log(`warning: ${w}`);
   return warnings;
 }
 
-function copyTree(from, to, destReal, log, warnings) {
+function copyTree(from, to, destReal, log, warnings, refRepo) {
   for (const name of fs.readdirSync(from)) {
     if (name === META || name === ".git" || name.startsWith(".ss-tmp-"))
       continue;
@@ -1172,12 +1249,13 @@ function copyTree(from, to, destReal, log, warnings) {
     const cur = safeTarget(destReal, dst);
     if (st.isDirectory()) {
       if (fs.existsSync(path.join(src, META, "manifest.json")) && !cur)
-        warnings.push(...(restore(src, dst, { log }) ?? []));
+        warnings.push(...(restore(src, dst, { log, refRepo }) ?? []));
       else {
         if (!cur) fs.mkdirSync(dst);
         else if (!cur.isDirectory())
           throw new Error(`refusing to replace ${dst} with a directory`);
-        copyTree(src, dst, destReal, log, warnings);
+        copyTree(src, dst, destReal, log, warnings, refRepo);
+        fillRepoFiles(src, dst, destReal, refRepo, warnings);
       }
     } else if (st.isFile()) {
       if (cur?.isDirectory())

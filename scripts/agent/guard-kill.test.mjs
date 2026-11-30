@@ -33,6 +33,14 @@ const blocked = [
   "echo \"$(printf '(')\"; pkill -f cargo",
   "pids=\"$(pgrep -f 'worker[(]')\"; kill $pids",
   "LC_ALL=\"$(printf C)\" pgrep -f cargo | xargs kill",
+  "''pkill -f cargo",
+  "\"\"pkill -f cargo",
+  "''killall Ardia",
+  "p\"\"kill -f cargo",
+  "ps aux 2>&1 | grep cargo | awk '{print $2}' | xargs kill",
+  "/usr/bin/pkill -f cargo",
+  "sudo -n true && timeout 5 pkill -f cargo",
+  "x=$(echo \"$(echo \"$(pgrep -f cargo)\")\"); kill $x",
 ];
 
 const allowed = [
@@ -52,7 +60,21 @@ const allowed = [
   "echo \"\\$(pkill -f cargo)\"",
   "echo \"x\"pkill",
   "echo \"$(printf ')')\"; kill 4242",
+  "echo ''; kill 4242",
+  "ps aux 2>&1 | grep cargo",
+  "echo \"$((1 + 2))\"; kill 4242",
 ];
+
+test("a long run of assignments with substitutions is checked quickly", () => {
+  const command = "A=" + "$(x)".repeat(20000) + "z; kill 4242";
+  const started = Date.now();
+  assert.equal(verdict(command), "allowed");
+  assert.ok(Date.now() - started < 3000);
+});
+
+test("substitutions nested past the limit are refused", () => {
+  assert.equal(verdict("echo " + "$(".repeat(200) + "x" + ")".repeat(200)), "blocked");
+});
 
 for (const command of blocked) {
   test(`blocks: ${command}`, () => assert.equal(verdict(command), "blocked"));

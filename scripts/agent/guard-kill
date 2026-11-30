@@ -3,7 +3,7 @@
 # (pkill, killall, pgrep … | xargs kill, kill $(pgrep …), or a kill in the same command as a pgrep, ps | grep or lsof -t
 # search, such as a for loop over its output), which have hit other agents' and the owner's apps.
 # Kill the pids you started instead: kill <pid>, or pkill -P <your pid> for your own children.
-import json, re, sys
+import json, os, re, sys
 
 if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
     print("\n".join(line[2:] for line in open(__file__).read().splitlines()[1:5]))
@@ -14,133 +14,208 @@ try:
 except Exception:
     sys.exit(0)
 
-PREFIX = r"(?:sudo|exec|xargs(?:\s+-\S+)*|timeout\s+\S+|nohup|command|builtin|env(?:\s+-\S+)*(?:\s+\S+=\S+)*|do|then|else)"
-ASSIGNMENTS = r"(?:[A-Za-z_]\w*=(?:\$\((?:[^()]|\([^()]*\))*\)|\S)*\s+)*"
-START = r"(?:^|[;&|(`\n{]|\$\(|\b" + PREFIX + r"\s+)\s*" + ASSIGNMENTS
-PKILL = re.compile(START + r"(?:/usr/bin/)?pkill\b((?:\s+[^;&|\n)]*)?)")
-KILLALL = re.compile(START + r"(?:/usr/bin/)?killall\b")
-PGREP = START + r"(?:/usr/bin/)?pgrep\b"
-PGREP_TO_KILL = re.compile(PGREP + r"[^;&\n]*\|\s*(?:xargs\s+(?:-\S+\s+)*)?kill\b")
-KILL_OF_PGREP = re.compile(r"\bkill\b[^;&|\n]*\$\(\s*pgrep\b|\bkill\b[^;&|\n]*`\s*pgrep\b")
-PID_SEARCH = re.compile(
-    PGREP
-    + r"|" + START + r"(?:/bin/)?ps\b[^;&\n]*\|\s*(?:e?grep|awk|sed)\b"
-    + r"|" + START + r"(?:/usr/sbin/)?lsof\b[^;&|\n]*\s-[A-Za-z]*t[A-Za-z]*\b"
-)
-KILL_WORD = re.compile(START + r"(?:/bin/)?kill\b")
+SUBSTITUTION = "\0"
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+PLAIN_PREFIXES = {"sudo", "exec", "nohup", "command", "builtin", "do", "then", "else", "time", "{", "!", "if", "while", "until"}
+OPTION_PREFIXES = {"env", "xargs"}
+FILTERS = {"grep", "egrep", "fgrep", "rg", "awk", "sed"}
+LSOF_TERSE = re.compile(r"-[A-Za-z]*t[A-Za-z]*")
+DOUBLE_QUOTE_ESCAPES = set('$`"\\\n')
+MAX_NESTING = 64
 
 
-def closing_paren(raw, start):
-    depth = 1
-    index = start
-    quote = None
-    while index < len(raw):
-        char = raw[index]
-        if quote == "single":
-            if char == "'":
-                quote = None
-            index += 1
-            continue
-        if char == "\\":
-            index += 2
-            continue
-        if quote == "double":
-            if char == '"':
-                quote = None
-            index += 1
-            continue
-        if char == "'":
-            quote = "single"
-        elif char == '"':
-            quote = "double"
-        elif char == "(":
-            depth += 1
-        elif char == ")":
-            depth -= 1
-            if depth == 0:
-                return index
-        index += 1
-    return len(raw)
+class Unparsable(Exception):
+    pass
 
 
-def closing_backtick(raw, start):
+def matching_backtick(raw, start):
     index = start
     while index < len(raw):
         if raw[index] == "\\":
             index += 2
-            continue
-        if raw[index] == "`":
+        elif raw[index] == "`":
             return index
-        index += 1
+        else:
+            index += 1
     return len(raw)
 
 
-def executable_text(raw):
-    out = []
-    index = 0
-    state = None
-    while index < len(raw):
-        char = raw[index]
-        if state is None:
-            if char == "\\":
-                out.append("_")
-                index += 2
-            elif char == "'":
-                state = "single"
-                out.append("_")
-                index += 1
-            elif char == '"':
-                state = "double"
-                out.append("_")
-                index += 1
-            else:
-                out.append(char)
-                index += 1
-        elif state == "single":
-            if char == "'":
-                state = None
-            index += 1
+class Parser:
+    def __init__(self, raw, commands, nesting):
+        if nesting > MAX_NESTING:
+            raise Unparsable()
+        self.raw = raw
+        self.commands = commands
+        self.nesting = nesting
+        self.words = []
+        self.word = None
+        self.pipe_source = None
+
+    def char(self, offset=0):
+        return self.raw[self.index + offset : self.index + offset + 1]
+
+    def add(self, text):
+        if self.word is None:
+            self.word = []
+        self.word.append(text)
+
+    def end_word(self):
+        if self.word is not None:
+            self.words.append("".join(self.word))
+            self.word = None
+
+    def end_command(self, piped):
+        self.end_word()
+        if self.words:
+            entry = {"words": self.words, "piped_into": None}
+            self.commands.append(entry)
+            if self.pipe_source is not None:
+                self.pipe_source["piped_into"] = self.words
+            self.pipe_source = entry if piped else None
         else:
-            if char == "\\":
-                index += 2
-            elif char == '"':
-                state = None
-                index += 1
-            elif char == "$" and raw[index + 1 : index + 2] == "(":
-                end = closing_paren(raw, index + 2)
-                out.append("$(" + executable_text(raw[index + 2 : end]) + ")")
-                index = end + 1
-            elif char == "`":
-                end = closing_backtick(raw, index + 1)
-                out.append("$(" + executable_text(raw[index + 1 : end]) + ")")
-                index = end + 1
+            self.pipe_source = None
+        self.words = []
+
+    def substitution(self, start, stop_at_paren):
+        return Parser(self.raw, self.commands, self.nesting + 1).run(start, stop_at_paren)
+
+    def backticks(self):
+        end = matching_backtick(self.raw, self.index + 1)
+        Parser(self.raw[self.index + 1 : end], self.commands, self.nesting + 1).run(0, False)
+        self.add(SUBSTITUTION)
+        self.index = end + 1
+
+    def double_quoted(self):
+        self.add("")
+        self.index += 1
+        while self.index < len(self.raw) and self.char() != '"':
+            inner = self.char()
+            if inner == "\\" and self.char(1) in DOUBLE_QUOTE_ESCAPES and self.char(1):
+                self.add(self.char(1))
+                self.index += 2
+            elif inner == "$" and self.char(1) == "(":
+                self.index = self.substitution(self.index + 2, True)
+                self.add(SUBSTITUTION)
+            elif inner == "`":
+                self.backticks()
             else:
-                index += 1
-    return "".join(out)
+                self.add(inner)
+                self.index += 1
+        self.index += 1
+
+    def run(self, start, stop_at_paren):
+        self.index = start
+        depth = 0
+        raw = self.raw
+        while self.index < len(raw):
+            char = raw[self.index]
+            if char in " \t":
+                self.end_word()
+                self.index += 1
+            elif char in "\n;":
+                self.end_command(False)
+                self.index += 1
+            elif char == "&" and (self.char(-1) in ("<", ">") and self.index > 0 or self.char(1) == ">"):
+                self.add(char)
+                self.index += 1
+            elif char in "&|":
+                pair = raw[self.index : self.index + 2]
+                if pair in ("&&", "||", "|&", ";;"):
+                    self.end_command(pair == "|&")
+                    self.index += 2
+                else:
+                    self.end_command(char == "|")
+                    self.index += 1
+            elif char == "(":
+                self.end_command(False)
+                depth += 1
+                self.index += 1
+            elif char == ")":
+                self.end_command(False)
+                self.index += 1
+                if depth == 0 and stop_at_paren:
+                    return self.index
+                depth = max(depth - 1, 0)
+            elif char == "\\":
+                self.add(raw[self.index + 1 : self.index + 2])
+                self.index += 2
+            elif char == "'":
+                end = raw.find("'", self.index + 1)
+                end = len(raw) if end == -1 else end
+                self.add(raw[self.index + 1 : end])
+                self.index = end + 1
+            elif char == '"':
+                self.double_quoted()
+            elif char == "$" and self.char(1) == "(":
+                self.index = self.substitution(self.index + 2, True)
+                self.add(SUBSTITUTION)
+            elif char == "`":
+                self.backticks()
+            else:
+                self.add(char)
+                self.index += 1
+        self.end_command(False)
+        return self.index
 
 
-text = executable_text(command)
+def command_and_args(words):
+    rest = list(words)
+    while rest:
+        head = rest[0]
+        if ASSIGNMENT.match(head) or head in PLAIN_PREFIXES:
+            rest = rest[1:]
+        elif head in OPTION_PREFIXES:
+            rest = rest[1:]
+            while rest and (rest[0].startswith("-") or ASSIGNMENT.match(rest[0])):
+                rest = rest[1:]
+        elif head == "timeout":
+            rest = rest[1:]
+            while rest and rest[0].startswith("-"):
+                rest = rest[1:]
+            rest = rest[1:]
+        else:
+            break
+    if not rest:
+        return None, []
+    return os.path.basename(rest[0]), rest[1:]
 
 
-def pkill_by_parent_only(arguments):
-    words = arguments.split()
-    return bool(words) and words[0] == "-P" and all(word.isdigit() or word.startswith("$") for word in words[1:2]) and len(words) == 2
+def pkill_by_parent_only(args):
+    return len(args) == 2 and args[0] == "-P" and (args[1].isdigit() or args[1].startswith("$"))
 
 
-reasons = []
-for match in PKILL.finditer(text):
-    if not pkill_by_parent_only(match.group(1) or ""):
-        reasons.append("pkill")
-if KILLALL.search(text):
-    reasons.append("killall")
-if PGREP_TO_KILL.search(text) or KILL_OF_PGREP.search(text):
-    reasons.append("kill of pgrep matches")
-elif PID_SEARCH.search(text) and KILL_WORD.search(text):
-    reasons.append("kill in the same command as a pid search")
+def reasons_for(command):
+    commands = []
+    Parser(command, commands, 0).run(0, False)
+    reasons = set()
+    searches = kills = False
+    for entry in commands:
+        name, args = command_and_args(entry["words"])
+        if name == "pkill" and not pkill_by_parent_only(args):
+            reasons.add("pkill")
+        elif name == "killall":
+            reasons.add("killall")
+        elif name == "kill":
+            kills = True
+        elif name == "pgrep":
+            searches = True
+        elif name == "ps" and entry["piped_into"] and command_and_args(entry["piped_into"])[0] in FILTERS:
+            searches = True
+        elif name == "lsof" and any(LSOF_TERSE.fullmatch(arg) for arg in args):
+            searches = True
+    if searches and kills:
+        reasons.add("kill in the same command as a pid search")
+    return reasons
+
+
+try:
+    reasons = reasons_for(command)
+except Unparsable:
+    reasons = {"substitutions nested too deep to check"}
 
 if reasons:
     sys.stderr.write(
-        "Blocked by scripts/agent/guard-kill (" + ", ".join(sorted(set(reasons))) + "): killing by name or pattern can hit "
+        "Blocked by scripts/agent/guard-kill (" + ", ".join(sorted(reasons)) + "): killing by name or pattern can hit "
         "other agents' processes or the owner's running apps. Kill the exact pids you started (kill <pid>), "
         "or your own children with pkill -P <pid>. Look a pid up with pgrep first, check it is yours, then kill that pid.\n"
     )

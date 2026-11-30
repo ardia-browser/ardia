@@ -1535,6 +1535,42 @@ fn off_screen_tabs_still_close_when_the_last_disconnect_was_lost() {
 }
 
 #[test]
+fn off_screen_tabs_close_when_a_whole_connection_was_lost() {
+    let engine = small_queue();
+    engine.set_service_handler("ac_cli_control", |_, _| {
+        Ok(json!({ "state": "on", "connections": 0 }))
+    });
+    let r = running_on(engine);
+    let window = r.main_window();
+    r.open(&window, "https://shown.example");
+    let hidden = open_background(&r, &window, "https://hidden.example");
+    let page = r.app.engine_tab(&hidden).expect("a page");
+    r.engine.set_service_handler("ac_cli_owns_tab", |_, _| {
+        Ok(json!({ "owned": true, "shown": false }))
+    });
+    let hidden_id = hidden.to_string();
+    let reply = r.talk(move |c| c.call("offscreen", json!({ "tab": hidden_id })));
+    assert_eq!(reply["result"]["ok"], true, "{reply}");
+    r.engine.emit(service(
+        "cliControl",
+        json!({ "state": "on", "connections": 1 }),
+    ));
+    r.engine.emit(service(
+        "cliControl",
+        json!({ "state": "on", "connections": 0 }),
+    ));
+    bury_behind_a_hard_overflow(&r.engine, page);
+    assert!(
+        wait_pumping(
+            &r,
+            || closes_of(&r.engine, page) > 0,
+            CLOSE_AFTER + Duration::from_secs(4)
+        ),
+        "the engine's status looks unchanged, yet the off-screen tab outlived a connection and closes"
+    );
+}
+
+#[test]
 fn off_screen_tabs_close_after_a_lost_connect_and_the_real_disconnect() {
     let engine = small_queue();
     let live = Arc::new(std::sync::atomic::AtomicU64::new(0));

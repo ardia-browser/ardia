@@ -457,6 +457,7 @@ impl AppCoordinator {
                 self.post(|coordinator| {
                     crate::control_ops::devtools::reconcile(coordinator);
                     coordinator.reconcile_control_status();
+                    coordinator.relist_engine_downloads();
                 });
             }
             EngineEvent::WindowCreatedByEngine {

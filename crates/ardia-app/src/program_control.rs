@@ -84,6 +84,13 @@ pub struct ProgramControlBook {
 }
 
 #[derive(Debug, PartialEq)]
+pub enum Reconciled {
+    Superseded,
+    Unchanged,
+    Applied(Applied),
+}
+
+#[derive(Debug, PartialEq)]
 struct StatusShown {
     state: String,
     connections: u32,
@@ -362,14 +369,18 @@ impl ProgramControlBook {
         self.statuses_applied
     }
 
-    pub fn status_reconciled(&mut self, payload: &Value, applied_before: u64) -> Option<Applied> {
-        if self.statuses_applied != applied_before
-            || self.last_status.as_ref() == Some(&self.shown_of(payload))
-        {
-            return None;
+    pub fn status_reconciled(&mut self, payload: &Value, applied_before: u64) -> Reconciled {
+        if self.statuses_applied != applied_before {
+            return Reconciled::Superseded;
+        }
+        if self.last_status.as_ref() == Some(&self.shown_of(payload)) {
+            return Reconciled::Unchanged;
         }
         let applied = self.server_changed(payload);
-        (self.statuses_applied != applied_before).then_some(applied)
+        if self.statuses_applied == applied_before {
+            return Reconciled::Superseded;
+        }
+        Reconciled::Applied(applied)
     }
 
     fn shown_of(&self, payload: &Value) -> StatusShown {
@@ -749,16 +760,21 @@ impl AppCoordinator {
             let Some(coordinator) = weak.upgrade() else {
                 return;
             };
-            let mut accepted = false;
+            let mut outcome = Reconciled::Superseded;
             coordinator.apply_control_status(|book| {
-                let applied = book.status_reconciled(&status, applied_before);
-                accepted = applied.is_some();
-                applied.unwrap_or_default()
+                outcome = book.status_reconciled(&status, applied_before);
+                match &outcome {
+                    Reconciled::Applied(applied) => applied.clone(),
+                    _ => Applied::default(),
+                }
             });
-            if !accepted {
-                return;
+            match outcome {
+                Reconciled::Superseded => return,
+                Reconciled::Unchanged => {}
+                Reconciled::Applied(_) => {
+                    ardia_telemetry::counts::count("cli_control_status_reconciled")
+                }
             }
-            ardia_telemetry::counts::count("cli_control_status_reconciled");
             crate::control_ops::offscreen::connections_reconciled(&coordinator, &status);
         });
     }

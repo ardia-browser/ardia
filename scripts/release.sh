@@ -61,6 +61,7 @@ version_settings=()
 
 sparkle="${SPARKLE_BIN:-$macos/Pods/Sparkle/bin}"
 sparkle_key_file="${SPARKLE_KEY_FILE:-}"
+sparkle_key_listed() { security find-generic-password -s https://sparkle-project.org -a "$1" >/dev/null 2>&1; }
 if [ "$phase" = build ]; then
   :
 elif [ -n "$sparkle_key_file" ]; then
@@ -72,10 +73,10 @@ else
     legacy_account="$("$root/scripts/lib/legacy-name.sh" appName | tr '[:upper:]' '[:lower:]')"
     sparkle_account=ardia
     for account in ardia $legacy_account; do
-      if "$sparkle/generate_keys" --account "$account" -p >/dev/null 2>&1; then sparkle_account="$account"; break; fi
+      if sparkle_key_listed "$account"; then sparkle_account="$account"; break; fi
     done
   fi
-  "$sparkle/generate_keys" --account "$sparkle_account" -p >/dev/null 2>&1 \
+  sparkle_key_listed "$sparkle_account" \
     || die "no Sparkle EdDSA key in the login keychain under account $sparkle_account (SPARKLE_ACCOUNT; docs/releasing.md)"
 fi
 
@@ -195,11 +196,9 @@ notes_args=()
 [ -n "$engine_source" ] && notes_args+=(--engine-source "$engine_source")
 "$stages/notes.sh" "$version" "$notes_body" "$min_macos" ${notes_args[@]+"${notes_args[@]}"} > "$dist/release-notes.md"
 
-if [ -z "$sparkle_key_file" ]; then
-  sparkle_key_file="$work/sparkle-key"
-  "$sparkle/generate_keys" --account "$sparkle_account" -x "$sparkle_key_file" >/dev/null
-fi
-SPARKLE_BIN="$sparkle" SPARKLE_KEY_FILE="$sparkle_key_file" "$stages/appcast.sh" "$dist" "$version" "$headline" "$notes_body" "$base_feed" ${phased:+"$phased"}
+sparkle_signer=(SPARKLE_KEY_FILE="$sparkle_key_file")
+[ -n "$sparkle_key_file" ] || sparkle_signer=(SPARKLE_ACCOUNT="$sparkle_account")
+env SPARKLE_BIN="$sparkle" "${sparkle_signer[@]}" "$stages/appcast.sh" "$dist" "$version" "$headline" "$notes_body" "$base_feed" ${phased:+"$phased"}
 
 echo
 [ "$notarize" = 1 ] && echo "Notarized and stapled." || echo "NOT notarized."

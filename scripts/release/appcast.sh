@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="usage: SPARKLE_BIN=<dir> SPARKLE_KEY_FILE=<file> [APPCAST_DELTAS=<count, default 3>] scripts/release/appcast.sh <dist> <version> <headline> <notes body file> <published appcast or empty file> [<phased rollout seconds>]"
+usage="usage: SPARKLE_BIN=<dir> {SPARKLE_KEY_FILE=<file> | SPARKLE_ACCOUNT=<login keychain account>} [APPCAST_DELTAS=<count, default 3>] scripts/release/appcast.sh <dist> <version> <headline> <notes body file> <published appcast or empty file> [<phased rollout seconds>]"
 dist="${1:?$usage}"
 version="${2:?$usage}"
 headline="${3:?$usage}"
@@ -9,9 +9,11 @@ body="${4:?$usage}"
 base_feed="${5:?$usage}"
 phased="${6:-}"
 sparkle="${SPARKLE_BIN:?$usage}"
-key="${SPARKLE_KEY_FILE:?$usage}"
+key="${SPARKLE_KEY_FILE:-}"
+account="${SPARKLE_ACCOUNT:-}"
 delta_count="${APPCAST_DELTAS:-3}"
 . "$(dirname "$0")/lib.sh"
+[ -n "$key" ] || [ -n "$account" ] || die "$usage"
 case "$delta_count" in '' | *[!0-9]*) die "APPCAST_DELTAS is a whole number of deltas, got '$delta_count'" ;; esac
 
 annotate() {
@@ -63,14 +65,17 @@ fresh_updates
 problem=""
 wanted=0
 bases=()
-public_key=""
+public_key="$(trusted_key)" || public_key=""
 ed25519=""
+[ -z "$public_key" ] || ed25519="$(verifier)" || ed25519=""
+[ -n "$public_key" ] && [ -n "$ed25519" ] \
+  || annotate warning "no SUPublicEDKey in the exported app or no Ed25519 verifier: $zip_name's signature isn't checked against the app's key"
 fetch_deadline=$((SECONDS + ${APPCAST_DELTA_FETCH_SECONDS:-1800}))
 if [ "$delta_count" = 0 ]; then
   annotate warning "APPCAST_DELTAS=0: $version ships without Sparkle deltas, so every update downloads the whole zip"
 elif [ ! -s "$base_feed" ]; then
   echo "note: no published appcast to build deltas from: $version ships without them"
-elif ! public_key="$(trusted_key)" || ! ed25519="$(verifier)"; then
+elif [ -z "$public_key" ] || [ -z "$ed25519" ]; then
   annotate warning "no SUPublicEDKey in the exported app or no Ed25519 verifier, so earlier zips can't be checked: $version ships without deltas"
   problem="the earlier zips can't be checked"
 else
@@ -118,14 +123,26 @@ rm -rf "$updates.fetch"
 phased_args=()
 [ -n "$phased" ] && phased_args=(--phased-rollout-interval "$phased")
 [ "$channel" = nightly ] && phased_args+=(--channel nightly)
+sparkle_signer=(--ed-key-file "$key")
+[ -n "$key" ] || sparkle_signer=(--account "$account")
+signed_or_stop() {
+  local fields signature length
+  fields="$(appcast enclosure "$updates/built.xml" "$version")" || fields=""
+  read -r signature length <<<"$fields"
+  is_signature "${signature:-}" || { echo "error: generate_appcast left $zip_name without a sparkle:edSignature" >&2; return 1; }
+  [ "$length" = "$(size_of "$updates/$zip_name")" ] || { echo "error: the appcast's length for $zip_name is $length, the file is $(size_of "$updates/$zip_name")" >&2; return 1; }
+  [ -z "$public_key" ] || [ -z "$ed25519" ] || "$ed25519" verify "$updates/$zip_name" "$signature" "$public_key" >/dev/null 2>&1 \
+    || { echo "error: $zip_name's EdDSA signature doesn't verify with the app's SUPublicEDKey" >&2; return 1; }
+}
 generate() {
-  HOME="$updates.home" CFFIXED_USER_HOME="$updates.home" \
-    "$sparkle/generate_appcast" --ed-key-file "$key" ${phased_args[@]+"${phased_args[@]}"} \
+  CFFIXED_USER_HOME="$updates.home" \
+    "$sparkle/generate_appcast" "${sparkle_signer[@]}" ${phased_args[@]+"${phased_args[@]}"} \
     --maximum-deltas "$1" \
     --download-url-prefix "$download_prefix" \
     --embed-release-notes --full-release-notes-url "$RELEASE_NOTES_URL" \
     --link "$REPO_URL" -o "$updates/appcast.xml" "$updates" || return 1
   appcast only "$updates/appcast.xml" "$version" "$updates/built.xml" || return 1
+  signed_or_stop
 }
 
 zip_size="$(size_of "$zip")"

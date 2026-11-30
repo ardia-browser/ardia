@@ -178,6 +178,16 @@ folder = args[-1]
 channel = args[args.index("--channel") + 1] if "--channel" in args else None
 mode = os.environ.get("STUB_DELTAS", "make")
 open(os.path.join(os.environ["STUB_LOG"], "generate_appcast.args"), "a").write("\\n".join(args) + "\\n--\\n")
+if "--ed-key-file" in args:
+    key_text = open(args[args.index("--ed-key-file") + 1]).read()
+else:
+    account = args[args.index("--account") + 1]
+    if account != os.environ.get("STUB_KEYCHAIN_ACCOUNT", "ardia"):
+        print(f"Warning: Private key for account {account} not found in the Keychain (-25300).", file=sys.stderr)
+        sys.exit(1)
+    key_text = "keychain:" + account
+open(os.path.join(os.environ["STUB_LOG"], "generate_appcast.key"), "a").write(key_text.strip() + "\\n")
+open(os.path.join(os.environ["STUB_LOG"], "generate_appcast.env"), "a").write(f"HOME={os.environ.get('HOME', '')}\\nCFFIXED_USER_HOME={os.environ.get('CFFIXED_USER_HOME', '')}\\n")
 if mode == "crash" and limit > 0:
     sys.exit(1)
 zips = []
@@ -197,9 +207,10 @@ for index, (build, version, name) in enumerate(zips):
             signature = "" if mode == "unsigned" else f' sparkle:edSignature="{sig(b"forged" if mode == "badsig" else b"d")}"'
             deltas.append(f'<enclosure url="{prefix}{delta}" sparkle:deltaFrom="{old}" length="1" type="application/octet-stream"{signature}/>')
     size = os.path.getsize(os.path.join(folder, name))
+    zip_signature = "" if mode == "unsigned-zip" else f' sparkle:edSignature="{sig(b"forged" if mode == "badsig-zip" else open(os.path.join(folder, name), "rb").read())}"'
     block = f"<sparkle:deltas>{''.join(deltas)}</sparkle:deltas>" if deltas else ""
     tag = f"<sparkle:channel>{channel}</sparkle:channel>" if channel else ""
-    items.append(f'<item><title>{version}</title>{tag}<sparkle:version>{build}</sparkle:version><sparkle:shortVersionString>{version}</sparkle:shortVersionString><enclosure url="{prefix}{name}" length="{size}" type="application/octet-stream" sparkle:edSignature="{sig(open(os.path.join(folder, name), "rb").read())}"/>{block}</item>\\n')
+    items.append(f'<item><title>{version}</title>{tag}<sparkle:version>{build}</sparkle:version><sparkle:shortVersionString>{version}</sparkle:shortVersionString><enclosure url="{prefix}{name}" length="{size}" type="application/octet-stream"{zip_signature}/>{block}</item>\\n')
 open(out, "w").write('<?xml version="1.0"?>\\n<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">\\n<channel>\\n<title>Ardia</title>\\n' + "".join(items) + "</channel>\\n</rss>\\n")
 `;
 
@@ -210,6 +221,11 @@ assert command == "verify"
 with open(sys.argv[0] + ".log", "a") as log:
     log.write(path + "\\n")
 sys.exit(0 if key == "${publicKey}" and signature == base64.b64encode(hashlib.sha512(open(path, "rb").read()).digest()).decode() else 1)
+`;
+
+const stubSecurity = `#!/usr/bin/env bash
+echo "$*" >> "$STUB_LOG/security.args"
+exit 44
 `;
 
 const stubCurl = `#!/usr/bin/env bash
@@ -252,6 +268,7 @@ function harness({ version, build, base, fixtures = {}, appKey = publicKey }) {
   write(join(sparkle, "generate_appcast"), stubGenerateAppcast);
   write(join(bin, "ed25519"), stubEd25519);
   write(join(bin, "curl"), stubCurl);
+  write(join(bin, "security"), stubSecurity);
   for (const [name, text] of Object.entries(fixtures)) writeFileSync(join(served, name), text);
   writeFileSync(join(dist, `Ardia-${version}.zip`), `build=${build}\n${"x".repeat(200)}`);
   mkdirSync(join(dist, "export/Ardia.app/Contents"), { recursive: true });
@@ -462,4 +479,67 @@ test("appcast.sh: a retry gets only what's left of the budget, so stalls can't o
   assert.equal(limits.length, 2, `each attempt starts only with 30 s or more left: ${limits}`);
   assert.ok(limits[0] <= 40 && limits[1] <= limits[0] - 5, `the second attempt gets what's left: ${limits}`);
   assert.match(out, /warning: out of time for earlier zips/);
+});
+
+test("appcast.sh: with no key file, generate_appcast reads the key from the login keychain by --account under the real HOME, with only its cache moved, and security is never run", () => {
+  const h = harness({ version: "0.3.1", build: 25, base: "" });
+  const { status, out } = h.run({ SPARKLE_KEY_FILE: "", SPARKLE_ACCOUNT: "ardia", HOME: "/Users/someone" });
+  assert.equal(status, 0, out);
+  const args = readFileSync(join(h.log, "generate_appcast.args"), "utf8");
+  assert.match(args, /^--account\nardia\n/);
+  assert.doesNotMatch(args, /--ed-key-file/);
+  assert.equal(readFileSync(join(h.log, "generate_appcast.key"), "utf8").trim(), "keychain:ardia");
+  const env = readFileSync(join(h.log, "generate_appcast.env"), "utf8");
+  assert.match(env, /^HOME=\/Users\/someone$/m, "HOME stays real, so the login keychain is in the search list");
+  assert.match(env, /^CFFIXED_USER_HOME=.+\/updates\.home$/m, "the delta cache goes to a scratch home");
+  assert.ok(!existsSync(join(h.log, "security.args")), "the key never passes through the security command");
+});
+
+test("appcast.sh: a key file is passed as is, and with neither a key file nor an account it stops", () => {
+  const h = harness({ version: "0.3.1", build: 25, base: "" });
+  const ok = h.run();
+  assert.equal(ok.status, 0, ok.out);
+  assert.match(readFileSync(join(h.log, "generate_appcast.args"), "utf8"), /^--ed-key-file\n.+\/key\n/);
+  assert.equal(readFileSync(join(h.log, "generate_appcast.key"), "utf8").trim(), "key");
+  assert.ok(!existsSync(join(h.log, "security.args")), "a key file never asks the keychain");
+  const stopped = h.run({ SPARKLE_KEY_FILE: "", SPARKLE_ACCOUNT: "" });
+  assert.notEqual(stopped.status, 0);
+  assert.match(stopped.out, /SPARKLE_KEY_FILE=<file> \| SPARKLE_ACCOUNT=/);
+});
+
+test("appcast.sh: a keychain account generate_appcast can't find stops the appcast", () => {
+  const h = harness({ version: "0.3.1", build: 25, base: "" });
+  const { status, out } = h.run({ SPARKLE_KEY_FILE: "", SPARKLE_ACCOUNT: "someone-else" });
+  assert.notEqual(status, 0, out);
+  assert.match(out, /not found in the Keychain \(-25300\)/);
+  assert.match(out, /error: generate_appcast failed/);
+  assert.ok(!existsSync(join(h.dist, "appcast.xml")));
+});
+
+test("appcast.sh: a feed whose new zip has no EdDSA signature stops instead of shipping unsigned", () => {
+  const h = harness({ version: "0.3.1", build: 25, base: "" });
+  const { status, out } = h.run({ STUB_DELTAS: "unsigned-zip" });
+  assert.notEqual(status, 0, out);
+  assert.match(out, /generate_appcast left Ardia-0\.3\.1\.zip without a sparkle:edSignature/);
+  assert.ok(!existsSync(join(h.dist, "appcast.xml")));
+});
+
+test("appcast.sh: the new zip's EdDSA signature is checked with the app's SUPublicEDKey even with APPCAST_DELTAS=0 or nothing published", () => {
+  const live = lengthsMatch(published);
+  for (const [name, base, env] of [
+    ["APPCAST_DELTAS=0", feed(live), { APPCAST_DELTAS: "0" }],
+    ["nothing published", "", {}],
+  ]) {
+    const good = harness({ version: "0.3.1", build: 25, base, fixtures: servedZips(live) });
+    const ok = good.run(env);
+    assert.equal(ok.status, 0, `${name}: ${ok.out}`);
+    const checked = readFileSync(join(good.log, "..", "bin", "ed25519.log"), "utf8");
+    assert.match(checked, /\/updates\/Ardia-0\.3\.1\.zip$/m, `${name}: the new zip is verified`);
+    assert.ok(existsSync(join(good.dist, "appcast.xml")), name);
+    const bad = harness({ version: "0.3.1", build: 25, base, fixtures: servedZips(live) });
+    const stopped = bad.run({ ...env, STUB_DELTAS: "badsig-zip" });
+    assert.notEqual(stopped.status, 0, `${name}: ${stopped.out}`);
+    assert.match(stopped.out, /Ardia-0\.3\.1\.zip's EdDSA signature doesn't verify with the app's SUPublicEDKey/, name);
+    assert.ok(!existsSync(join(bad.dist, "appcast.xml")), name);
+  }
 });

@@ -154,7 +154,19 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
 - The **Sparkle EdDSA key**, a login keychain item (service `https://sparkle-project.org`, account
   `ardia`, or the app's old name in lower case on the Mac that made it before the rename: `LegacyName.appName`;
   release.sh finds either, `SPARKLE_ACCOUNT` overrides). Its public half is `SUPublicEDKey` in
-  `apps/browser/macos/Ardia-macOS/Info.plist`. Every update must be signed with it, so keep a backup:
+  `apps/browser/macos/Ardia-macOS/Info.plist`. A local release never exports it: `appcast.sh` runs
+  `generate_appcast --account <account>`, which reads the item from the login keychain itself. It keeps the real
+  `HOME` (Security finds the login keychain through it) and moves only Sparkle's extracted-archive cache, with
+  `CFFIXED_USER_HOME`, to a scratch folder, so a stale cache can't suppress deltas. release.sh only checks the item
+  is listed (`security find-generic-password` without `-w`, which never reads the secret). Keep every read of the key
+  confirmed: in Keychain Access, open the item › Access Control, choose "Confirm before allowing access" with "Ask for
+  the Keychain password", and leave "Always allow access by these applications" empty (remove `security` if an
+  earlier release added it). A release then asks once per `generate_appcast` run, naming `generate_appcast`: enter the
+  password and choose Allow, never Always Allow. Always Allow for `security` lets any program running as you print the
+  key with one command, and for `generate_appcast` it lets any such program sign whatever it likes with it.
+  `appcast.sh` stops when the new zip's enclosure has no EdDSA signature (`generate_appcast` itself only warns when the
+  keychain gives no key). CI passes the file it holds instead
+  (`SPARKLE_KEY_FILE`). Every update must be signed with it, so keep a backup:
   `apps/browser/macos/Pods/Sparkle/bin/generate_keys --account <account> -x <file>` exports it, and `-f <file>`
   imports it on another machine.
 - For notarization, an App Store Connect API key (Team Keys, Developer role). Keep `AuthKey_<id>.p8`
@@ -233,8 +245,12 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
      quits it and checks the signature again: the app must never write into its own bundle,
    - notarizes and staples the app and the DMG,
    - packages the DMG (lzma in 4 MB chunks, `udif-chunk-size=8192`, hdiutil's largest; `ARDIA_DMG_CHUNK=off` goes back
-     to its 1 MB default) and the zip, and signs `appcast.xml` (`generate_appcast` names the feed after the app's
-     `SUFeedURL`, so release.sh passes it `-o`) with the Sparkle key. It starts from the
+     to its 1 MB default) and the zip, and writes `appcast.xml` (`generate_appcast` names the feed after the app's
+     `SUFeedURL`, so release.sh passes it `-o`), signing every enclosure in it, the zip and each delta, with the Sparkle
+     EdDSA key. The feed XML itself is not signed: `publish.sh` merges the new item onto the live feed and
+     `rollout-everyone.sh` strips its phased rollout later, both without the key, so `SURequireSignedFeed` stays off
+     until those steps re-sign the feed. The app sets `SUVerifyUpdateBeforeExtraction`, so Sparkle checks an
+     update's EdDSA signature before it unpacks anything (`verify.sh` checks the key is there). It starts from the
      published appcast, so earlier versions and the other channel's items stay listed; a nightly's item gets
      `<sparkle:channel>nightly</sparkle:channel>`. The new item embeds the notes' headline and body
      (Markdown, shown in Sparkle's update dialog) and links the page as its full release notes

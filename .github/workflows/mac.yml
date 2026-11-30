@@ -201,8 +201,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/browser/build-ardiacore/prebuilt
-          key: engine-${{ steps.engine-key.outputs.key }}
-          restore-keys: engine-
+          key: engine-v2-${{ steps.engine-key.outputs.key }}
+          restore-keys: engine-v2-
       - name: Engine
         id: engine
         env:
@@ -235,7 +235,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/browser/build-ardiacore/prebuilt
-          key: engine-${{ steps.engine-key.outputs.key }}
+          key: engine-v2-${{ steps.engine-key.outputs.key }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -278,7 +278,7 @@ jobs:
         working-directory: apps/browser/macos
         run: |
           set -euo pipefail
-          pod install
+          pod install --deployment || { echo "::error::pod install --deployment refused: the Podfile and apps/browser/macos/Podfile.lock disagree, so commit the lockfile pod install writes (the Release workflow installs the same way)"; exit 1; }
           git diff --exit-code -- Podfile.lock || { echo "::error::pod install changed apps/browser/macos/Podfile.lock: commit the lockfile pod install writes"; exit 1; }
       - name: Compile the Mac app, unsigned
         id: build

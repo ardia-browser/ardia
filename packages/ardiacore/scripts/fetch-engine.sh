@@ -8,6 +8,17 @@ table="$here/../prebuilt-engines.tsv"
 store="$root/apps/browser/build-ardiacore/prebuilt"
 name="Chromium Framework"
 die() { echo "error: $*" >&2; exit 1; }
+remote_table_allowed=0
+if [ "${ARDIACORE_ENGINE_REMOTE_TABLE:-0}" = 1 ]; then
+  [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ] || die "ARDIACORE_ENGINE_REMOTE_TABLE=1 is for local development only: CI and releases take engines from the committed packages/ardiacore/prebuilt-engines.tsv"
+  remote_table_allowed=1
+fi
+ci_build=0
+if [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
+  workspace=${GITHUB_WORKSPACE:-$root}
+  case "$root/" in "${workspace%/}"/*) ci_build=1 ;; esac
+fi
+remote_hint="commit its row in packages/ardiacore/prebuilt-engines.tsv or rebase onto a main that has it (ARDIACORE_ENGINE_REMOTE_TABLE=1 also reads main's published table, outside CI)"
 
 if [ "${1:-}" = --arch ]; then
   case "${2:-}" in
@@ -32,6 +43,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ -n "$adopt" ]; then
+  [ "$ci_build" = 0 ] || die "--adopt is for local development only: CI and releases take engines from the committed packages/ardiacore/prebuilt-engines.tsv"
   [[ "$adopt_version" =~ ^[A-Za-z0-9._-]+$ && "$adopt_source" =~ ^[0-9a-f]{40}$ ]] || die "--adopt needs --adopt-version <name> and --adopt-source <commit>"
   [ -f "$adopt/Versions/Current/$name" ] || die "$adopt holds no $name"
 fi
@@ -64,7 +76,7 @@ if [ -n "$adopt" ]; then
   echo "$adopted/$name.framework"
   exit 0
 fi
-if [ -f "$adopted/.complete" ] && [ -f "$adopted/adopted" ] && [ "$("$match_script" get key "$(cat "$adopted/engine-match" 2>/dev/null)")" = "$tree" ]; then
+if [ "$ci_build" = 0 ] && [ -f "$adopted/.complete" ] && [ -f "$adopted/adopted" ] && [ "$("$match_script" get key "$(cat "$adopted/engine-match" 2>/dev/null)")" = "$tree" ]; then
   if [ "$describe" = 1 ]; then
     cat "$adopted/engine-match"
     exit 0
@@ -79,9 +91,10 @@ lookup() {
   local line
   [ -n "$1" ] || return 0
   line=$(awk -v t="$1" '$1 == t { print; exit }' "$table" 2>/dev/null || true)
-  if [ -z "$line" ] && [ "$offline" = 0 ]; then
-    [ -n "$remote_table" ] || remote_table=$(curl -fsL --retry 2 --max-time 30 "https://raw.githubusercontent.com/$repo/main/packages/ardiacore/prebuilt-engines.tsv" || echo "#")
+  if [ -z "$line" ] && [ "$offline" = 0 ] && [ "$remote_table_allowed" = 1 ]; then
+    [ -n "$remote_table" ] || remote_table=$(curl -fsL --proto '=https' --retry 2 --max-time 30 "https://raw.githubusercontent.com/$repo/main/packages/ardiacore/prebuilt-engines.tsv" || echo "#")
     line=$(awk -v t="$1" '$1 == t { print; exit }' <<<"$remote_table")
+    [ -z "$line" ] || echo "warning: engine key ${1:0:12} isn't in the committed prebuilt-engines.tsv; trusting main's published row for it (ARDIACORE_ENGINE_REMOTE_TABLE=1)" >&2
   fi
   echo "$line"
 }
@@ -132,12 +145,12 @@ if [ -z "$entry" ]; then
     skipped=$((skipped + 1))
     [ "$skipped" -lt 200 ] || break
   done < <(git -C "$root" rev-list "$pinned" -- "${key_paths[@]}")
-  [ -n "$found" ] || die "no prebuilt engine for this checkout or any earlier one: build the engine (docs/engine-build.md)"
+  [ -n "$found" ] || die "no prebuilt engine for this checkout or any earlier one in the committed table: build the engine (docs/engine-build.md), or $remote_hint"
   version=$(awk '{ print $2 }' <<<"$found")
   if [ "$nearest" = 0 ]; then
     die "no prebuilt engine for this checkout's engine key ($skipped engine commits since $version's). Check out \
 $(release_tag "$version"), or run packages/ardiacore/scripts/fetch-engine.sh --nearest to build against \
-$version's engine anyway, or build the engine"
+$version's engine anyway, or build the engine, or $remote_hint"
   fi
   match=nearest
   if [ "$("$match_script" public-hash "$root" "$base")" = "$("$match_script" public-hash "$root")" ]; then
@@ -149,18 +162,21 @@ $version's engine anyway, or build the engine"
 fi
 read -r tree version sha built <<<"$entry"
 built=${built:-$tree}
+[[ "${sha:-}" =~ ^[0-9a-f]{64}$ ]] || die "the prebuilt-engines.tsv row for ${tree:0:12} has no well-formed SHA-256: $entry"
 short=${tree:0:12}
 dest="$store/$short"
 recorded=
 [ ! -f "$dest/engine-match" ] || recorded=$(sed -n '1s/^.* key=\([^ ]*\).*$/\1/p' "$dest/engine-match")
+cached_sha=$(head -n 1 "$dest/.archive-sha256" 2>/dev/null || true)
 stale=0
 if [ -f "$dest/.complete" ] && [ -n "$recorded" ] && [ "$recorded" != "$tree" ]; then
   stale=1
-  if [ "$describe" != 1 ]; then
-    echo "the engine cached in $dest is recorded for ${recorded:0:12}, not $short; fetching $short's again" >&2
-    rm -rf "$dest"
-  fi
+  [ "$describe" = 1 ] || echo "the engine cached in $dest is recorded for ${recorded:0:12}, not $short; fetching $short's again" >&2
+elif [ -f "$dest/.complete" ] && [ "$cached_sha" != "$sha" ]; then
+  stale=1
+  [ "$describe" = 1 ] || echo "the engine cached in $dest wasn't unpacked from the archive prebuilt-engines.tsv lists for $short (SHA-256 ${sha:0:12}, cached ${cached_sha:-unrecorded}); fetching it again" >&2
 fi
+[ "$stale" = 0 ] || [ "$describe" = 1 ] || rm -rf "$dest"
 downloading=0
 [ "$describe" = 1 ] || [ -f "$dest/.complete" ] || downloading=1
 [ "$stale" = 0 ] || downloading=1
@@ -181,6 +197,7 @@ if [ ! -f "$dest/.complete" ]; then
   tar -xJf "$tmp/$file" -C "$tmp" || die "couldn't unpack $file"
   [ -f "$tmp/$name.framework/Versions/Current/$name" ] || die "$file holds no $name.framework"
   rm -f "$tmp/$file"
+  echo "$sha" >"$tmp/.archive-sha256"
   touch "$tmp/.complete"
   rm -rf "$dest"
   mv "$tmp" "$dest"

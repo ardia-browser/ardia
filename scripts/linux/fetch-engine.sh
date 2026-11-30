@@ -15,20 +15,28 @@ scripts/linux/package.py --out.
               with a warning
 
 Rows come from packages/ardiacore/prebuilt-engines-linux.tsv
-(key<TAB>tag<TAB>sha256[<TAB>built key]), then from the published table. A
+(key<TAB>tag<TAB>sha256[<TAB>built key]), and from the published table on
+main only when ARDIACORE_ENGINE_REMOTE_TABLE=1 outside CI. A
 row with a built key serves an engine published under that other key (one the
 engine key changed from) built from the sources of this key. The .complete of
 a cached engine holds the archive SHA-256 and, below it, the row it was
 fetched and verified for, so scripts/linux/runtime_files.py serves can tell it
 is the exact engine of this key whichever table the row came from, and a cached
-engine is found again with no table at hand.
+engine is found again with no table at hand. A cached engine is reused only when
+the first line of its .complete is the SHA-256 its row lists. A CI build (CI or
+GITHUB_ACTIONS set, for the checkout in GITHUB_WORKSPACE) takes every engine
+through a row of the committed table: ARDIACORE_PREBUILT_LINUX_TABLE is refused
+there, and a restored cache can never stand in for a missing row.
 Environment:
   ARDIACORE_PREBUILT_REPO          GitHub repo (default ardia-browser/ardia)
   ARDIACORE_PREBUILT_ASSETS        asset base URL (default
                                    https://github.com/$repo/releases/download)
+  ARDIACORE_ENGINE_REMOTE_TABLE    1 to also trust rows from the published table
+                                   (local development only; refused in CI)
   ARDIACORE_PREBUILT_TABLE_URL     published table URL, or none (default the
                                    copy on the main branch of $repo)
-  ARDIACORE_PREBUILT_LINUX_TABLE   local table path (default the checked-in one)
+  ARDIACORE_PREBUILT_LINUX_TABLE   local table path (default the checked-in one;
+                                   refused in CI)
 Engines are cached in apps/browser/build-ardiacore/prebuilt-linux-x86_64.'
 nearest=0
 case "${1:-}" in
@@ -43,11 +51,27 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 repo=${ARDIACORE_PREBUILT_REPO:-ardia-browser/ardia}
 assets=${ARDIACORE_PREBUILT_ASSETS:-https://github.com/$repo/releases/download}
-table=${ARDIACORE_PREBUILT_LINUX_TABLE:-$root/packages/ardiacore/prebuilt-engines-linux.tsv}
+committed_table=$root/packages/ardiacore/prebuilt-engines-linux.tsv
+table=${ARDIACORE_PREBUILT_LINUX_TABLE:-$committed_table}
 table_url=${ARDIACORE_PREBUILT_TABLE_URL:-https://raw.githubusercontent.com/$repo/main/packages/ardiacore/prebuilt-engines-linux.tsv}
 store=$root/apps/browser/build-ardiacore/prebuilt-linux-x86_64
 archive_root=ardiacore-linux-x64
 die() { echo "fetch-engine.sh: $*" >&2; exit 1; }
+ci_build=0
+if [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
+  workspace=${GITHUB_WORKSPACE:-$root}
+  case "$root/" in "${workspace%/}"/*) ci_build=1 ;; esac
+fi
+if [ "$ci_build" = 1 ] && [ "$table" != "$committed_table" ]; then
+  die "ARDIACORE_PREBUILT_LINUX_TABLE is for local development only: CI and releases take engines from the committed packages/ardiacore/prebuilt-engines-linux.tsv"
+fi
+if [ "${ARDIACORE_ENGINE_REMOTE_TABLE:-0}" = 1 ]; then
+  [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ] \
+    || die "ARDIACORE_ENGINE_REMOTE_TABLE=1 is for local development only: CI and releases take engines from the committed packages/ardiacore/prebuilt-engines-linux.tsv"
+else
+  table_url=none
+fi
+remote_hint="commit its row in packages/ardiacore/prebuilt-engines-linux.tsv or rebase onto a main that has it (ARDIACORE_ENGINE_REMOTE_TABLE=1 also reads main's published table, outside CI)"
 
 for tool in git curl sha256sum python3; do
   command -v "$tool" >/dev/null || die "$tool is required"
@@ -69,8 +93,9 @@ load_remote() {
   [ "$remote_loaded" = 0 ] || return 0
   remote_loaded=1
   [ "$table_url" != none ] || return 0
-  remote_rows=$(curl -fsSL --retry 2 "$table_url" 2>/dev/null) \
+  remote_rows=$(curl -fsSL --proto '=https' --retry 2 --max-time 30 "$table_url" 2>/dev/null) \
     || { echo "warning: couldn't read the published engine table at $table_url" >&2; remote_rows=""; }
+  [ -z "$remote_rows" ] || echo "warning: rows missing from the committed table are taken from $table_url (ARDIACORE_ENGINE_REMOTE_TABLE=1)" >&2
 }
 cached_key() {
   local dir=$store/${1:0:12}
@@ -87,7 +112,7 @@ resolve() {
   [ -n "$1" ] || return 1
   [ ! -f "$table" ] || row=$(row_in "$1" <"$table")
   [ -z "$row" ] || return 0
-  if cached_key "$1" || cached_alias "$1"; then row="$1"; return 0; fi
+  if [ "$ci_build" = 0 ] && { cached_key "$1" || cached_alias "$1"; }; then row="$1"; return 0; fi
   load_remote
   row=$(row_in "$1" <<<"$remote_rows")
   [ -n "$row" ]
@@ -104,7 +129,7 @@ else
     index=$((index + 1))
   done < <(git -C "$root" rev-list --max-count=200 HEAD -- "${key_paths[@]}")
   if [ -z "$found" ]; then
-    die "no prebuilt Linux engine for engine key ${key:0:12} or any of the 200 commits before it that changed a path the key covers: build this commit's engine on the Linux builder (scripts/linux/build.sh --apply), publish it with scripts/linux/publish-engine.sh --upload and commit packages/ardiacore/prebuilt-engines-linux.tsv"
+    die "no prebuilt Linux engine for engine key ${key:0:12} or any of the 200 commits before it that changed a path the key covers: build this commit's engine on the Linux builder (scripts/linux/build.sh --apply), publish it with scripts/linux/publish-engine.sh --upload and commit packages/ardiacore/prebuilt-engines-linux.tsv, or $remote_hint"
   fi
   if [ "$nearest" = 0 ]; then
     die "no prebuilt Linux engine for engine key ${key:0:12}: build this commit's engine on the Linux builder (scripts/linux/build.sh --apply), publish it with scripts/linux/publish-engine.sh --upload and commit packages/ardiacore/prebuilt-engines-linux.tsv, or pass --nearest to use ${found:0:12}, $distance engine commits older"
@@ -122,7 +147,7 @@ exec 9>"$store/.lock"
 if command -v flock >/dev/null; then
   flock -w 300 9 || die "another fetch-engine.sh still holds $store/.lock after 300s"
 fi
-if [ -z "${tag:-}" ] && [ -z "${sha:-}" ] && [ -f "$dest/.complete" ]; then
+if [ "$ci_build" = 0 ] && [ -z "${tag:-}" ] && [ -z "${sha:-}" ] && [ -f "$dest/.complete" ]; then
   echo "using the cached Linux engine $short" >&2
   touch "$dest/.complete"
   echo "$dest"

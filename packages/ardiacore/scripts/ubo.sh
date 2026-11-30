@@ -1,16 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-vendor="$(cd "$(dirname "$0")/.." && pwd)/vendor"
+here="$(cd "$(dirname "$0")" && pwd)"
+vendor="$(cd "$here/.." && pwd)/vendor"
 
 UBO_VERSION="1.77.2"
 UBO_SHA256="636cfa6c640b29ab7251b765225d6c0f580bd9fe830d1319005ea7093cf4303c"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAv1MPdIgJjIsN4Y0N/20GDNPfN4J//aknk5dsH8Y1LBxSnz3Jp/BT187Gub5cv6lee5CUVDmVBa3Yiqow8GMna5KwX+ZP+yc1pt/ewzyNxm2BzoQPgWz+1DgZaahz56/szi1EEtWVYxd3wNxFN4wPDqwV6aqlnV4R3RnxlF1ocw1kDgJ+8BxR1EY+MB+H8bymdef+xB3TNifBZIVmZt81cC3UMOG6KWRTU1wtIXsW+ZqSv5zaeFHLkjG4MPB7EfcMGrvO80ElJBZZLdrTmYOL4uUPsz2Wy6GiPWzpDmzzI9RfsZm11sLiJo63blcPF0Cz3sM0wQfxJPPcQuqkZDReswIDAQAB"
-UBO_PATCH="33"
+UBO_PATCH="35"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
-installed() { [ -f "$ubo/.version" ] && [ "$(cat "$ubo/.version")" = "$stamp" ]; }
-if ! installed && [ -z "${UBO_LOCKED:-}" ]; then
+tree_digest() {
+  local digest
+  digest=$(python3 -I "$here/tree-digest.py" "$ubo/ext") || return 1
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
+  echo "$digest"
+}
+installed() {
+  local digest
+  [ -f "$ubo/.version" ] && [ "$(cat "$ubo/.version")" = "$stamp" ] && [ -d "$ubo/ext" ] && [ -f "$ubo/.sha256" ] || return 1
+  digest=$(tree_digest) || return 1
+  [ "$(cat "$ubo/.sha256")" = "$digest" ]
+}
+installed && exit 0
+if [ -z "${UBO_LOCKED:-}" ]; then
   mkdir -p "$ubo"
   UBO_LOCKED=1 exec lockf -k -t 600 "$ubo/.lock" "$0"
 fi
@@ -24,6 +37,7 @@ if ! installed; then
   fi
   echo "$UBO_SHA256  $zip" | shasum -a 256 -c -
   rm -rf "$ubo/unzip" "$ubo/ext.new" "$ubo/ext.old"
+  rm -f "$ubo/.version" "$ubo/.sha256"
   unzip -q "$zip" -d "$ubo/unzip"
   mv "$ubo/unzip/uBlock0.chromium" "$ubo/ext.new"
   rm -rf "$ubo/unzip"
@@ -52,12 +66,27 @@ del storage["managed_schema"]
 if not storage:
     del manifest["storage"]
 json.dump(manifest, open(path, "w"), indent=2)
+assets_path = os.path.join(ext, "assets", "assets.json")
+assets = json.load(open(assets_path))
+phishing = assets.get("curben-phishing")
+if not isinstance(phishing, dict) or phishing.get("content") != "filters" or phishing.get("off") is not True:
+    sys.exit("ubo.sh: assets/assets.json no longer lists curben-phishing as a filter list that is off by default")
+del phishing["off"]
+json.dump(assets, open(assets_path, "w"), indent="\t", ensure_ascii=False)
 def patch(rel, old, new):
     path = os.path.join(ext, rel)
     source = open(path).read()
     if source.count(old) != 1:
         sys.exit(f"ubo.sh: {rel} no longer has exactly one {old.strip().splitlines()[0]!r}")
     open(path, "w").write(source.replace(old, new))
+patch("js/assets.js",
+      "        newDict = JSON.parse(json);\n"
+      "        newDict['assets.json'].defaultListset =",
+      "        newDict = JSON.parse(json);\n"
+      "        if ( newDict['curben-phishing'] instanceof Object ) {\n"
+      "            delete newDict['curben-phishing'].off;\n"
+      "        }\n"
+      "        newDict['assets.json'].defaultListset =")
 patch("js/background.js", "prefetchingDisabled: true,", "prefetchingDisabled: false,")
 patch("js/background.js", "    noDashboard: false,", "    noDashboard: true,")
 patch("js/background.js", "    autoUpdateDelayAfterLaunch: 37,", "    autoUpdateDelayAfterLaunch: 600,")
@@ -531,5 +560,8 @@ PY
   [ -d "$ubo/ext" ] && mv "$ubo/ext" "$ubo/ext.old"
   mv "$ubo/ext.new" "$ubo/ext"
   rm -rf "$ubo/ext.old"
+  digest=$(tree_digest) || { echo "ubo.sh: couldn't digest $ubo/ext" >&2; exit 1; }
+  echo "$digest" > "$ubo/.sha256.tmp"
+  mv "$ubo/.sha256.tmp" "$ubo/.sha256"
   echo "$stamp" > "$ubo/.version"
 fi

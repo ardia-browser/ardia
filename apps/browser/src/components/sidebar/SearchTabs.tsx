@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, View, type GestureResponderEvent, type TextInput } from "react-native";
 import { closeTab, switchToTab } from "../../state/browser/actions";
 import { useWindow } from "../../state/browser/hooks";
-import { useBrowser } from "../../state/browser/store";
+import { currentTab } from "../../state/browser/current";
 import { Button, Divider, FadeLabel, font, HoverSlot, ListRow, Panel, radius, SearchField, space, Symbol, Text } from "../ui";
 import { useTheme } from "../ui/theme";
 import { useTabs } from "../../state/tabs/hooks";
@@ -100,7 +100,7 @@ function SearchPanel({ windowId, windowWidth }: { windowId: string; windowWidth:
     const next = rows[activeSelected]?.kind === "tab" ? Math.max(0, Math.min(shifted, remainingOpen - 1)) : shifted;
     const closing = closeTab(row.id, { user: { consent } });
     const finishClose = () => {
-      if (useBrowser.getState().tabs[row.id]) return false;
+      if (currentTab(row.id)) return false;
       noteSearchTabsClose(consent);
       setSelected(next);
       return true;

@@ -1036,6 +1036,14 @@ impl UiHost for MockUiHost {
         self.shares.lock().get(tab_id).cloned()
     }
 
+    fn tab_capture(&self, tab_id: &TabId) -> Option<crate::host_data::CaptureBadge> {
+        self.shares
+            .lock()
+            .iter()
+            .any(|(shared, (capturer, _))| shared == tab_id || capturer == tab_id)
+            .then_some(crate::host_data::CaptureBadge::Screen)
+    }
+
     fn unlock_import(
         &self,
         _browser_id: String,

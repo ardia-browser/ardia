@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 pub const BACKGROUND_ENV: &str = "ARDIA_BACKGROUND";
 pub const DATA_DIR_ENV: &str = "ARDIA_DATA_DIR";
 pub const REMOTE_DEBUGGING_PORT_ENV: &str = "ARDIA_REMOTE_DEBUGGING_PORT";
+pub const INSTANCE_ENV: &str = "ARDIA_INSTANCE";
 
 const DISABLED_FEATURES: &str = "MacAppCodeSignClone,DevToolsAcceptDebuggingConnections,AutofillAiWalletPrivatePasses,SettingsGlowupJourneys,AsyncLiveResize";
 const ENABLED_FEATURES: &str = "WebContentsDiscard,BrowserInitiatedAutomaticPictureInPicture,MacOcclusionForceShutoff,\
@@ -27,6 +28,18 @@ pub struct LaunchOptions {
     pub page_full_screen_without_key_window: bool,
     pub extra_switches: Vec<String>,
     pub passthrough: Vec<String>,
+}
+
+pub fn instance_flag(instance: Option<&str>, key: &str) -> bool {
+    instance.is_some_and(|list| {
+        list.split(',').map(str::trim).any(|entry| {
+            entry == key
+                || entry
+                    .strip_prefix(key)
+                    .and_then(|rest| rest.strip_prefix('='))
+                    .is_some_and(|value| !matches!(value.trim(), "" | "0" | "false"))
+        })
+    })
 }
 
 pub fn is_background() -> bool {
@@ -726,6 +739,28 @@ mod tests {
             .collect();
         assert_eq!(enabled.len(), 1);
         assert!(enabled[0].ends_with(",Extra"));
+    }
+
+    #[test]
+    fn instance_flags_read_bare_keys_and_values_among_other_entries() {
+        let list = Some("jsLocation=a:1, allowAudio,downloadsDir=/x");
+        assert!(instance_flag(list, "allowAudio"));
+        assert!(!instance_flag(list, "allowOcclusion"));
+        assert!(instance_flag(Some("allowOcclusion=1"), "allowOcclusion"));
+        assert!(!instance_flag(Some("allowOcclusion=0"), "allowOcclusion"));
+        assert!(!instance_flag(Some("allowAudioX"), "allowAudio"));
+        assert!(!instance_flag(None, "allowAudio"));
+    }
+
+    #[test]
+    fn a_background_launch_allowed_audio_keeps_sound_and_occlusion() {
+        let mut options = hidden_test_launch();
+        options.allow_audio = true;
+        options.allow_occlusion = true;
+        let args = options.to_args();
+        assert!(!args.contains(&"--mute-audio".to_string()));
+        assert!(!args.contains(&"--disable-backgrounding-occluded-windows".to_string()));
+        assert!(args.contains(&"--ardia-background".to_string()));
     }
 
     #[test]

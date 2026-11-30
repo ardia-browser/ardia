@@ -9,8 +9,10 @@ import { pressStripClose } from "../../state/tabs/stripPress";
 import { workspaceSnapshot } from "../../state/browser/current";
 import { dismissHover } from "../../state/sidebar/hover";
 import { openTabMenu } from "../../state/sidebar/menus";
-import { clickHeldTabPress, endPressGesture, holdTabPress, pressOutTabPress, type TabPress, type TileDoubleClick } from "../../state/sidebar/heldTabPress";
+import { clickHeldTabPress, endPressGesture, holdTabPress, pressOutTabPress, type TabDoubleClick, type TabPress } from "../../state/sidebar/heldTabPress";
 import { tabPressTag } from "../../state/tabs/tabReveal";
+import { pressesButtonInside, rowBodyClick } from "../../state/sidebar/rowDoubleClick";
+import { takeRunClick } from "../../state/sidebar/rowCloseRun";
 import { useInSplit } from "../../state/windows/card";
 import { ContextMenuArea } from "../ui";
 import { consentToken } from "../../state/telemetry/client";
@@ -24,7 +26,7 @@ type TabPressProps = {
   hitSlop?: Insets;
   selected?: boolean;
   onSwitch?: () => void;
-  onDoubleClick?: TileDoubleClick;
+  onDoubleClick?: TabDoubleClick;
   children: ReactNode | ((state: { pressed: boolean }) => ReactNode);
 };
 
@@ -65,15 +67,16 @@ export function tabPressView({
     >
       <Pressable
         onPressIn={(e) => {
+          if (pressesButtonInside(e)) return;
           onPressChange?.(true);
           const before = press.current;
           press.current = holdTabPress(windowId, tab.id, e, before);
           if (press.current !== before && press.current.switched) onSwitch?.();
         }}
-        onPress={(e) => clickHeldTabPress(windowId, tab.id, e, press.current, onDoubleClick)}
+        onPress={(e) => takeRunClick(windowId, tab.id, e) || clickHeldTabPress(windowId, tab.id, e, press.current, onDoubleClick)}
         onPressOut={(e) => {
           onPressChange?.(false);
-          pressOutTabPress(press.current, e);
+          pressOutTabPress(press.current, e, typeof onDoubleClick === "object" ? rowBodyClick(e) : null);
         }}
         onTouchEnd={() => endPressGesture(press.current)}
         onTouchCancel={() => endPressGesture(press.current)}

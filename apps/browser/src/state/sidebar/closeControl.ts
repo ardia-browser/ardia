@@ -62,7 +62,4 @@ export function pressTabClose(tabId: string) {
   else middleClickTab(tabId, user);
 }
 
-export function pressPaneClose(tabId: string, pullOut: boolean) {
-  if (pullOut) useBrowser.getState().removeTabFromSplit(tabId);
-  else pressTabClose(tabId);
-}
+export const pullPaneOut = (tabId: string) => useBrowser.getState().removeTabFromSplit(tabId);

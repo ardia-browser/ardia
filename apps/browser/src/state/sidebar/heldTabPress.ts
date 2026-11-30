@@ -41,6 +41,7 @@ export type TabPress = {
   wasShown: boolean;
   heldAt: number;
   dragged: boolean;
+  rowClick: number | null;
   page: PageInstance;
   pin: string;
 };
@@ -48,15 +49,28 @@ export type TabPress = {
 type PageInstance = { state: TabPage | undefined; mount: object | undefined };
 
 export type TileDoubleClick = (wasShown: boolean) => void;
+export type TabDoubleClick = TileDoubleClick | { rename: () => void };
 
 export const DOUBLE_CLICK_MS = 500;
 
-let lastPlainClick: { press: TabPress; endedAt: number; shown: boolean } | null = null;
+type PlainClick = { press: TabPress; row: true } | { press: TabPress; row: false; endedAt: number; shown: boolean };
+let lastPlainClick: PlainClick | null = null;
 
-const near = (a: TabPress["at"], b: TabPress["at"]) => !!a && !!b && Math.hypot(a.x - b.x, a.y - b.y) < TAB_CLICK_SLOP;
+export const near = (a: TabPress["at"], b: TabPress["at"]) => !!a && !!b && Math.hypot(a.x - b.x, a.y - b.y) < TAB_CLICK_SLOP;
 
 const pairable = (press: TabPress | null, release: GestureResponderEvent): press is TabPress =>
   !!press && press.plain && !press.dragged && !!press.at && !!pointOf(release) && plainPress(release);
+
+function secondRowClick(press: TabPress | null, release: GestureResponderEvent) {
+  const last = lastPlainClick;
+  lastPlainClick = null;
+  const rowClick = press?.rowClick;
+  if (!pairable(press, release) || press !== heldPress || press.answered || rowClick == null) return false;
+  const { detail } = release.nativeEvent as { detail?: number };
+  if (detail === 1) lastPlainClick = { press, row: true };
+  return detail === 2 && last?.row === true && last.press.rowClick === rowClick - 1
+    && last.press.windowId === press.windowId && last.press.tabId === press.tabId && near(last.press.at, press.at);
+}
 
 function secondOfPair(press: TabPress | null, release: GestureResponderEvent): { wasShown: boolean } | null {
   const last = lastPlainClick;
@@ -64,8 +78,8 @@ function secondOfPair(press: TabPress | null, release: GestureResponderEvent): {
     lastPlainClick = null;
     return null;
   }
-  lastPlainClick = { press, endedAt: performance.now(), shown: press.wasShown && shownAndAwake(press.windowId, press.tabId) };
-  if (!last || last.press === press) return null;
+  lastPlainClick = { press, row: false, endedAt: performance.now(), shown: press.wasShown && shownAndAwake(press.windowId, press.tabId) };
+  if (!last || last.row || last.press === press) return null;
   const paired = last.press.windowId === press.windowId && last.press.pin === press.pin && press.heldAt - last.endedAt < DOUBLE_CLICK_MS && near(last.press.at, press.at);
   if (!paired) return null;
   lastPlainClick = null;
@@ -192,7 +206,7 @@ export function holdTabPress(windowId: string, tabId: string, press: GestureResp
   const nativePress = claimPress(tabId, startedAt);
   const wasShown = shownAndAwake(windowId, tabId);
   const switched = switchesOnPress(windowId, tabId, press);
-  const held: TabPress = { windowId, tabId, startedAt, switched, nativePress, at: pointOf(press), windowKey: windowIsKey(windowId), answered: false, out: false, drift: "unknown", plain: plainPress(press), wasShown, heldAt: performance.now(), dragged: false, page: pageInstance(tabId), pin: pinOf(tabId) };
+  const held: TabPress = { windowId, tabId, startedAt, switched, nativePress, at: pointOf(press), windowKey: windowIsKey(windowId), answered: false, out: false, drift: "unknown", plain: plainPress(press), wasShown, heldAt: performance.now(), dragged: false, rowClick: null, page: pageInstance(tabId), pin: pinOf(tabId) };
   heldPress = held;
   notePressStarted(switched, held.windowKey, held);
   if (switched) {
@@ -204,9 +218,11 @@ export function holdTabPress(windowId: string, tabId: string, press: GestureResp
   return held;
 }
 
-export function clickHeldTabPress(windowId: string, tabId: string, release: GestureResponderEvent, press: TabPress | null = null, onDoubleClick?: TileDoubleClick) {
+export function clickHeldTabPress(windowId: string, tabId: string, release: GestureResponderEvent, press: TabPress | null = null, onDoubleClick?: TabDoubleClick) {
   const held = heldPress;
-  const first = secondOfPair(press, release);
+  const rename = typeof onDoubleClick === "object" ? onDoubleClick.rename : null;
+  const renameRow = !!rename && secondRowClick(press, release);
+  const first = rename ? null : secondOfPair(press, release);
   releasePress();
   if (press && !press.answered) {
     press.answered = true;
@@ -217,7 +233,8 @@ export function clickHeldTabPress(windowId: string, tabId: string, release: Gest
   dismissHover();
   const start = pressStart(release);
   if (!(held?.switched && held.tabId === tabId && start !== undefined && held.startedAt === start)) switchingByPress(press?.nativePress ?? 0, () => clickTab(windowId, tabId, modifiersOf(release)));
-  if (first && onDoubleClick) onDoubleClick(first.wasShown);
+  if (renameRow) rename?.();
+  if (first && typeof onDoubleClick === "function") onDoubleClick(first.wasShown);
 }
 
 export function endPressGesture(press: TabPress | null) {
@@ -227,10 +244,11 @@ export function endPressGesture(press: TabPress | null) {
   }, 0);
 }
 
-export function pressOutTabPress(press: TabPress | null, e: GestureResponderEvent) {
+export function pressOutTabPress(press: TabPress | null, e: GestureResponderEvent, rowClick: number | null = null) {
   if (!press || press.out) return;
   press.out = true;
   press.drift = driftBetween(press.at, pointOf(e));
+  press.rowClick = press.drift === "lt5" || press.drift === "5_9" ? rowClick : null;
   if (press.answered) notePressOutAnswered(press);
   else notePressOutUnanswered(press);
 }

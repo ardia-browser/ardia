@@ -275,7 +275,12 @@ owner's Mac ──▶ ardia.dev/_ch/ (read-only ClickHouse user)   ardia.dev/_re
     window was not the key window of an active app, in all and among those without `onPress`), and the pointer's
     drift from where the press began when Pressable ended it, in buckets of under 5 pt, 5-9 pt, 10 pt or more and
     unknown, for every press (`drift_lt5`/`drift_5_9`/`drift_10_plus`/`drift_unknown`) and for those without `onPress`
-    (`no_press_drift_*`). Counts only: no tab id, URL, title or position.
+    (`no_press_drift_*`). Issue #4902 (rapid clicks on a sidebar tab's ✕ opened Rename on the next row on Linux) adds
+    `row_double_renames` (renames a double-click on a sidebar tab row started, on every platform): a Linux or Windows
+    rate per user well above the Mac app's is worth a look, since it may mean stray renames are back (the counter
+    includes the renames people meant). It also adds `row_close_runs` (tabs a click on their row's body closed because
+    it followed a ✕ click at the same spot, Linux, Windows and the Mac WebUI only). It counts only that fallback, not
+    clicks on a ✕ that shows, so zero doesn't prove a regression. Counts only: no tab id, URL, title or position.
   - `usage_counts` adds `pip_pinches_unfocused` and `pip_pinches_from_other_app` (#3973): pinches that resized a
     Picture in Picture window while it wasn't the key window, and those that arrived while another app was in front.
     Both are within `pip_pinches`; either dropping while `pip_pinches` holds means pinching an unfocused window broke.

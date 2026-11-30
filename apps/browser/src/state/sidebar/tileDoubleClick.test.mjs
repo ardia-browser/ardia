@@ -4,8 +4,10 @@ import { after, before, test } from "node:test";
 const { useBrowser } = await import("../browser/store.ts");
 const model = await import("../browser/model.ts");
 const { webviews, webviewRef } = await import("../../platform/webviews.ts");
-const { refreshShownTile } = await import("./actions.ts");
+const { refreshShownTile, renameRowByDoubleClick } = await import("./actions.ts");
 const held = await import("./heldTabPress.ts");
+const desktopRow = await import("./rowDoubleClick.desktop.ts");
+const macRow = await import("./rowDoubleClick.ts");
 const { returnLiveTab } = await import("../live/engine.ts");
 const { devTabPresses } = await import("../telemetry/tabPresses.ts");
 const client = await import("../telemetry/client.ts");
@@ -435,13 +437,144 @@ test("Back to Pinned URL from ⌘↩, menus, the socket and live folders still n
     assert.deepEqual(reloads, []);
   }));
 
-test("Top Apps and the top strip's pinned dock pass their double-click through the tab press, never a view's onDoubleClick", () => {
+const releaseOn = (control) => ({ closest: (selector) => (control && selector.includes('[role="button"]') ? {} : null) });
+const mouseDowns = new EventTarget();
+const { rowBodyClick } = desktopRow.createRowClicks(mouseDowns);
+const pressEvent = (button, type = "mousedown") => Object.assign(new Event(type), { button });
+const mouseDown = (button = 0) => mouseDowns.dispatchEvent(pressEvent(button));
+const mouseUp = (button = 0) => mouseDowns.dispatchEvent(pressEvent(button, "mouseup"));
+
+function rowClick(w, tabId, rename, detail, { type = "mouseup", control = false, drag = false, gapMs = 120, point, chord = false } = {}) {
+  clock += gapMs;
+  mouseDown();
+  if (chord) mouseDown(1);
+  const e = event({}, point);
+  const press = held.holdTabPress(w, tabId, e);
+  clock += 60;
+  if (drag) held.endHeldTabPress([tabId], null);
+  const release = { nativeEvent: { ...e.nativeEvent, type, target: releaseOn(control) } };
+  mouseUp(chord ? 1 : 0);
+  held.pressOutTabPress(press, release, rowBodyClick(release));
+  held.clickHeldTabPress(w, tabId, { nativeEvent: { ...e.nativeEvent, detail } }, press, { rename });
+}
+
+test("a WebUI row switches on its first click and renames once on the second click", () =>
+  scenario(({ w, tile, other }) => {
+    let renames = 0;
+    const rename = () => renames++;
+    rowClick(w, other, rename, 1);
+    assert.notEqual(other, tile);
+    assert.equal(model.activeTabId(S(), w), other);
+    assert.equal(renames, 0);
+    rowClick(w, other, rename, 2);
+    rowClick(w, other, rename, 3);
+    assert.equal(renames, 1);
+  }));
+
+test("renaming a row by double-click counts once for a tab that exists and never for one that is gone", () =>
+  scenario(async ({ w, other }) => {
+    const from = devTabPresses().row_double_renames;
+    await renameRowByDoubleClick(w, "gone");
+    assert.equal(devTabPresses().row_double_renames, from);
+    await renameRowByDoubleClick(w, other);
+    assert.equal(devTabPresses().row_double_renames, from + 1);
+  }));
+
+test("a WebUI row and a Top Apps tile never pair with each other's clicks", () =>
+  scenario(({ w, tile, other }) => {
+    let renames = 0;
+    const rename = () => renames++;
+    const before = counts();
+    rowClick(w, other, rename, 1);
+    click(w, tile);
+    rowClick(w, other, rename, 2);
+    click(w, tile, { gapMs: 2000 });
+    rowClick(w, other, rename, 1);
+    click(w, tile);
+    assert.equal(renames, 0);
+    assert.deepEqual(delta(before), { returns: 0, reloads: 0, fresh: 0, missed: 0 });
+  }));
+
+test("a WebUI row cannot use another row or an earlier click as the first half of a rename", () =>
+  scenario(({ w, tile, other }) => {
+    let renames = 0;
+    const rename = () => renames++;
+    rowClick(w, tile, rename, 1);
+    rowClick(w, other, rename, 2);
+    rowClick(w, other, rename, 1);
+    mouseDown();
+    rowClick(w, other, rename, 2);
+    assert.equal(renames, 0);
+  }));
+
+test("a WebUI row's click count never pairs two clicks on different parts of the row", () =>
+  scenario(({ w, other }) => {
+    let renames = 0;
+    const rename = () => renames++;
+    rowClick(w, other, rename, 1, { point: { x: 20, y: 20 } });
+    rowClick(w, other, rename, 2, { point: { x: 180, y: 20 }, gapMs: 1500 });
+    rowClick(w, other, rename, 1, { point: { x: 40, y: 20 } });
+    rowClick(w, other, rename, 2, { point: { x: 46, y: 22 } });
+    assert.equal(renames, 1);
+  }));
+
+test("only the desktop host renames rows through the tab press, numbering each mouse release on the row body by its press", () => {
+  const release = (type, target) => ({ nativeEvent: { type, target } });
+  assert.equal(macRow.ROW_RENAMES_BY_PRESS, false);
+  assert.equal(macRow.rowBodyClick(release("mouseup", releaseOn(false))), null);
+  assert.equal(desktopRow.ROW_RENAMES_BY_PRESS, true);
+  const downs = new EventTarget();
+  const { rowBodyClick: numbered } = desktopRow.createRowClicks(downs);
+  const send = (type, button) => downs.dispatchEvent(pressEvent(button, type));
+  send("mousedown", 0);
+  assert.equal(numbered(release("mouseup", releaseOn(false))), null, "no release has reached the window yet");
+  send("mouseup", 0);
+  assert.equal(numbered(release("mouseup", releaseOn(false))), 1);
+  send("mousedown", 0);
+  send("mousedown", 0);
+  send("mouseup", 0);
+  assert.equal(numbered(release("mouseup", releaseOn(false))), 3);
+  send("mousedown", 1);
+  send("mouseup", 1);
+  assert.equal(numbered(release("mouseup", releaseOn(false))), null, "a middle release never takes the primary press's number");
+  send("mouseup", 0);
+  assert.equal(numbered(release("mouseup", releaseOn(false))), 3);
+  assert.equal(numbered(release("mouseup", releaseOn(true))), null);
+  assert.equal(numbered(release("touchend", releaseOn(false))), null);
+  assert.equal(numbered(release("mouseup", null)), null);
+  assert.equal(numbered(release("mouseup", {})), null);
+  assert.equal(numbered(new Event("keyup")), null);
+  assert.equal(numbered(null), null);
+  assert.equal(desktopRow.createRowClicks(null).rowBodyClick(release("mouseup", releaseOn(false))), null);
+});
+
+test("a WebUI rename pair requires two completed mouse clicks on the row body", () =>
+  scenario(({ w, other }) => {
+    let renames = 0;
+    const rename = () => renames++;
+    for (const interruption of [{ type: "mousemove" }, { control: true }, { drag: true }, { chord: true }]) {
+      rowClick(w, other, rename, 1, interruption);
+      rowClick(w, other, rename, 2);
+      rowClick(w, other, rename, 1);
+      rowClick(w, other, rename, 2, interruption);
+    }
+    rowClick(w, other, rename, 0);
+    rowClick(w, other, rename, 2);
+    assert.equal(renames, 0);
+  }));
+
+test("Top Apps, the pinned dock and WebUI rows handle double-clicks through the tab press", () => {
   const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
   for (const file of ["../../components/sidebar/PinnedGrid.tsx", "../../components/tabstrip/PinnedDock.tsx"]) {
     const src = read(file);
     assert.match(src, /<TabPressArea [^>]*onDoubleClick=\{\(wasShown\) => refreshShownTile\(windowId, tabId, wasShown\)\}/, file);
     assert.doesNotMatch(src, /^\s+onDoubleClick=/m, `${file} has no view-level double-click to swallow the release`);
   }
-  assert.match(read("../../components/sidebar/TabPressArea.tsx"), /clickHeldTabPress\(windowId, tab\.id, e, press\.current, onDoubleClick\)/);
-  assert.match(read("../../components/sidebar/TabRow.tsx"), /onDoubleClick=\{\(\) => void startRename\(/, "rows keep double-click to rename");
+  const pressArea = read("../../components/sidebar/TabPressArea.tsx");
+  assert.match(pressArea, /clickHeldTabPress\(windowId, tab\.id, e, press\.current, onDoubleClick\)/);
+  assert.match(pressArea, /pressOutTabPress\(press\.current, e, typeof onDoubleClick === "object" \? rowBodyClick\(e\) : null\)/, "a row's release is numbered before its click pairs it");
+  assert.doesNotMatch(pressArea, /delayPressOut/, "a delayed press-out would reach the click after it and stop rows renaming");
+  const row = read("../../components/sidebar/TabRow.tsx");
+  assert.match(row, /onDoubleClick=\{ROW_RENAMES_BY_PRESS \? undefined : rename\}/);
+  assert.match(row, /tabPressView\(\{[^\n]+onDoubleClick: ROW_RENAMES_BY_PRESS && !renaming \? \{ rename \} : undefined/);
 });

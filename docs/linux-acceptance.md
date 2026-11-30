@@ -74,6 +74,7 @@ Requirements: `openssl` and Node 22 or newer (for the built-in WebSocket client)
 | F30 | #2736 | Peeking the hidden sidebar never hides the page under it |
 | F31 | #3285, #3630 | Opening the hidden toolbar (a hover peek, the reveal a scroll up makes, a click on the strip, a peek revealed and collapsed again at once) and folding it away never hides the page, never lets it protrude past the card bottom or drop its bottom corners, and clips `contentRect` without per-frame page resizes when `tab.viewportClip` is advertised |
 | F28 | #2341 | Sidebar rows and Top Apps tiles reorder by drag in a space the window switched to, not only the one it opened in |
+| F32 | #4902 | Rapid clicks on a still pointer, 60 and 150 ms apart, at the top of a short list and in a long list scrolled to its end, close exactly the rows they press, switch to none and leave a close button under the pointer. A press after a close that is dragged off closes and switches nothing. A title double-click opens Rename and both releases reach the window. |
 
 Each scenario's report lists its manual steps, such as touchpad pinch zoom, Web Store installs, popup placement and
 onboarding by hand.

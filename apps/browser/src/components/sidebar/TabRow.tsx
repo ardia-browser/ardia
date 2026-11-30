@@ -14,7 +14,9 @@ import { ActivitySpinner, continuousCorners, FadeLabel, HoverSwap, ink, OutsideP
 import { isPinnedRow, tabTitle } from "../../state/browser/model";
 import { awayFromPin, rowAwayTitle } from "../../state/pins/organize";
 import { hidesRowIcon } from "../../state/pins/rowIcons";
-import { commitRename, endRename, startRename } from "../../state/sidebar/actions";
+import { commitRename, endRename, renameRowByDoubleClick } from "../../state/sidebar/actions";
+import { endRun, pressRowClose, rowCloseRun } from "../../state/sidebar/rowCloseRun";
+import { ROW_RENAMES_BY_PRESS } from "../../state/sidebar/rowDoubleClick";
 import { useDragItem } from "./DragProvider";
 import { SplitDropHalf } from "./DropMarks";
 import { PreviewFade, previewFade, SplitPreview, useSplitPreview } from "./SplitPreview";
@@ -24,7 +26,7 @@ import { useShift, type EntryMotion } from "./EntryMotion";
 import { useRowHover, useRowHoverCell } from "./hoverController";
 import { RowCloseSlot, RowHoverFill } from "./RowHoverParts";
 import { RowCloseButton } from "./RowCloseButton";
-import { pressPaneClose, useTabCloseControlWhile } from "../../state/sidebar/closeControl";
+import { pullPaneOut, useTabCloseControlWhile } from "../../state/sidebar/closeControl";
 import { modifiersOf } from "../../lib/keys";
 import { ACTIVE, ICON_MARKS, IN_SPLIT, LOADING, mutedBy, PLAYING, SELECTED, SLEEPING, STRUCK, useRowState, useStruckTitle } from "../../state/sidebar/rowState";
 import { registerRow, useSidebarUi } from "../../state/sidebar/sidebarUi";
@@ -153,16 +155,18 @@ export const TabRow = memo(function TabRow({
   const away = resettable && !resetting ? rowAwayTitle(tab) : null;
   const hoverFill = quiet ? tokens.quietHover : theme.tabHover;
   const titleColor = quiet ? hex(withAlpha(theme.textTab, active ? tokens.quietActiveText : tokens.quietText)) : active ? theme.rowSelectedText : theme.textTab;
+  const rename = () => void renameRowByDoubleClick(windowId, tabId);
+  const run = rowCloseRun(windowId, tabId);
 
-  return (
+  const row = (
     <View
       {...moved}
       ref={movedRef}
-      {...hoverProps}
+      {...(run ? null : hoverProps)}
       style={moved.style as object}
-      onDoubleClick={() => void startRename(windowId, { kind: "tab", id: tabId })}
+      onDoubleClick={ROW_RENAMES_BY_PRESS ? undefined : rename}
     >
-      {tabPressView({ windowId, tab, hitSlop: rowGapSlop(0), selected, press, inSplit: !!(flags & IN_SPLIT), plainTooltip, onPressChange: setPressed, children: (
+      {tabPressView({ windowId, tab, hitSlop: rowGapSlop(0), selected, press, inSplit: !!(flags & IN_SPLIT), plainTooltip, onPressChange: setPressed, onDoubleClick: ROW_RENAMES_BY_PRESS && !renaming ? { rename } : undefined, children: (
         <>
           <RowHoverFill cell={cell} pressed={pressed} color={pressed ? pressedFill : hoverFill} radius={radius.chrome} />
           {surface}
@@ -202,6 +206,7 @@ export const TabRow = memo(function TabRow({
       {preview.values ? <SplitPreview panes={SINGLE(tabId)} values={preview.values} rowActive={active && !quiet} /> : null}
     </View>
   );
+  return run ? <View {...hoverProps} {...(renaming ? null : run)}>{row}</View> : row;
 });
 
 const AWAY_FRAME = { flex: 1, marginLeft: TAB_ROW.titleGap } as const;
@@ -215,7 +220,10 @@ function StatusIconButton({ icon, color, tooltip, onPress }: { icon: string; col
   const glyphFrame = { width: ROW_GLYPH.wide, height: ROW_GLYPH.box, alignItems: "center", justifyContent: "center" } as const;
   return (
     <Pressable
-      onPress={onPress}
+      onPress={(e) => {
+        endRun();
+        onPress(e);
+      }}
       onPressIn={pressMotion.onPressIn}
       onPressOut={pressMotion.onPressOut}
       style={{ marginLeft: space.s }}
@@ -360,7 +368,7 @@ function SplitPane({ tabId, windowId, rowActive }: { tabId: string; windowId: st
   const closeShown = hovered && !!closeControl;
   const iconGivesWay = closeShown && width < space.s + ROW_GLYPH.box + space.xs + shape.closeBox + SPLIT_PANE.closeInset * 2;
   return (
-    <View {...hoverProps} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ flex: 1, minWidth: 0 }}>
+    <View {...hoverProps} {...rowCloseRun(windowId, tabId)} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ flex: 1, minWidth: 0 }}>
       <TabPressArea windowId={windowId} tab={tab} hitSlop={rowGapSlop(SPLIT_PANE.inset)}>
         {({ pressed }) => (
           <View
@@ -381,7 +389,7 @@ function SplitPane({ tabId, windowId, rowActive }: { tabId: string; windowId: st
               reserve="hover"
               width={shape.closeBox}
               style={CLOSE_SLOT}
-              hover={closeControl && <RowCloseButton icon={closeControl.icon} box={shape.closeBox} radius={shape.closeCorner} onPress={(e: GestureResponderEvent) => pressPaneClose(tab.id, modifiersOf(e).altKey)} tooltip={closeControl.tooltip} />}
+              hover={closeControl && <RowCloseButton icon={closeControl.icon} box={shape.closeBox} radius={shape.closeCorner} onPress={(e: GestureResponderEvent) => (modifiersOf(e).altKey ? pullPaneOut(tab.id) : pressRowClose(windowId, tab.id, e))} tooltip={closeControl.tooltip} />}
             />
           </View>
         )}

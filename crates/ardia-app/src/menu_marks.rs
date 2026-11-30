@@ -185,18 +185,18 @@ fn can_hide_elements(state: &BrowserState, tab: &Tab) -> bool {
 fn setting_checks(state: &BrowserState, marks: &mut MenuMarks) {
     for spec in COMMANDS {
         let id = spec.command.id();
-        if let Some(key) = spec.toggles {
-            if state.settings.get(key).and_then(|v| v.as_bool()) == Some(true) {
+        let value = spec
+            .toggles
+            .or(spec.chooses)
+            .and_then(|key| state.settings.get(key));
+        match (spec.toggles.is_some(), value) {
+            (true, Some(value)) if value.as_bool() == Some(true) => {
                 marks.checked.insert(id.to_owned());
             }
-        } else if let Some(key) = spec.chooses {
-            if let Some(value) = state
-                .settings
-                .get(key)
-                .and_then(|v| v.as_str().map(str::to_owned))
-            {
-                marks.checked.insert(state_key(id, Some(&value)));
+            (false, Some(value)) if value.is_string() => {
+                marks.checked.insert(state_key(id, value.as_str()));
             }
+            _ => {}
         }
     }
 }

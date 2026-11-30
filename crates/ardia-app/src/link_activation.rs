@@ -552,7 +552,7 @@ mod mac {
         }
     }
 
-    fn window_manager_activated(on_screen: &[Info]) -> bool {
+    fn window_manager_activated(on_screen: &[Listed]) -> bool {
         if !left_to_window_manager_now(on_screen) {
             return false;
         }
@@ -560,8 +560,7 @@ mod mac {
         true
     }
 
-    fn left_to_window_manager_now(on_screen: &[Info]) -> bool {
-        let list: Vec<Listed> = on_screen.iter().map(|info| info.listed).collect();
+    fn left_to_window_manager_now(on_screen: &[Listed]) -> bool {
         let managers: HashSet<i32> = WINDOW_MANAGER_BUNDLES
             .iter()
             .flat_map(|bundle| pids_of(bundle))
@@ -570,8 +569,8 @@ mod mac {
         left_to_window_manager(
             unsafe { getpid() },
             &managers,
-            &list,
-            || on_screen_windows().iter().map(|info| info.listed).collect(),
+            on_screen,
+            on_screen_windows,
             |below| {
                 let number: isize = unsafe {
                     msg_send![class!(NSWindow), windowNumberAtPoint: pointer, belowWindowWithWindowNumber: below as isize]
@@ -864,11 +863,6 @@ mod mac {
         report(Kept::KeyRestored);
     }
 
-    struct Info {
-        listed: Listed,
-        owner: i32,
-    }
-
     fn number_for(entry: &AnyObject, key: &str) -> Option<i64> {
         let key = NSString::from_str(key);
         let value: Option<Retained<AnyObject>> = unsafe { msg_send![entry, objectForKey: &*key] };
@@ -881,7 +875,7 @@ mod mac {
         value.map(|value| value.to_string())
     }
 
-    fn on_screen_windows() -> Vec<Info> {
+    fn on_screen_windows() -> Vec<Listed> {
         let list =
             unsafe { CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP_ELEMENTS, 0) };
         if list.is_null() {
@@ -904,27 +898,24 @@ mod mac {
             };
             let window_server =
                 string_for(entry, "kCGWindowOwnerName").as_deref() == Some("Window Server");
-            infos.push(Info {
-                listed: Listed {
-                    number,
-                    owner: owner as i32,
-                    layer,
-                    window_server,
-                },
+            infos.push(Listed {
+                number,
                 owner: owner as i32,
+                layer,
+                window_server,
             });
         }
         unsafe { CFRelease(list.cast()) };
         infos
     }
 
-    fn placements(list: &[Info]) -> Vec<Placement> {
+    fn placements(list: &[Listed]) -> Vec<Placement> {
         let own = unsafe { getpid() };
         let app = app();
         let mut above: Option<i64> = None;
         let mut result = Vec::new();
-        for info in list.iter().filter(|info| info.listed.layer == 0) {
-            let number = info.listed.number;
+        for info in list.iter().filter(|info| info.layer == 0) {
+            let number = info.number;
             if info.owner != own {
                 above = Some(number);
                 continue;

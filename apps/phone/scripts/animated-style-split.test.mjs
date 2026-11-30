@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
+import ts from "typescript";
 
 const SRC = join(import.meta.dirname, "..", "src");
 
@@ -42,49 +43,88 @@ function sources(dir) {
   });
 }
 
-function braceKind(body, at, enclosing) {
-  if (enclosing === "pattern") return "pattern";
-  const before = body.slice(0, at).trimEnd();
-  if (/\b(const|let|var)$/.test(before)) return "pattern";
-  return /[(,:[=?|&]$/.test(before) || /\breturn$/.test(before) ? "object" : "block";
+function unwrapped(node) {
+  let at = node;
+  while (ts.isParenthesizedExpression(at) || ts.isAsExpression(at) || ts.isSatisfiesExpression(at) || ts.isNonNullExpression(at)) at = at.expression;
+  return at;
 }
 
-function objectKeys(body) {
-  const keys = new Set();
-  const open = [];
-  for (let at = 0; at < body.length; at += 1) {
-    const char = body[at];
-    if (char === "{") open.push(braceKind(body, at, open.at(-1)));
-    else if (char === "[") open.push(open.at(-1) === "pattern" || /\b(const|let|var)$/.test(body.slice(0, at).trimEnd()) ? "pattern" : "[");
-    else if (char === "(") open.push("(");
-    else if (char === "}" || char === ")" || char === "]") open.pop();
-    else if (open.at(-1) === "object" && /[A-Za-z]/.test(char) && !/[\w$.]/.test(body[at - 1] ?? "")) {
-      const key = /^[A-Za-z]+/.exec(body.slice(at))[0];
-      const before = body.slice(0, at).trimEnd().at(-1);
-      const after = body.slice(at + key.length).trimStart()[0];
-      if ((before === "{" || before === ",") && (after === ":" || after === "," || after === "}")) keys.add(key);
-      at += key.length - 1;
-    }
+const BRANCHING = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.CommaToken]);
+
+function constObject(name, callback) {
+  let found;
+  const visit = (node) => {
+    if (found) return;
+    if (node !== callback && ts.isFunctionLike(node)) return;
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name && node.initializer) found = node.initializer;
+    else ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(callback, visit);
+  return found;
+}
+
+function returnedObjects(expression, callback, seen = new Set()) {
+  const at = unwrapped(expression);
+  if (ts.isObjectLiteralExpression(at)) return [at];
+  if (ts.isConditionalExpression(at)) return [...returnedObjects(at.whenTrue, callback, seen), ...returnedObjects(at.whenFalse, callback, seen)];
+  if (ts.isBinaryExpression(at) && BRANCHING.has(at.operatorToken.kind)) {
+    const right = returnedObjects(at.right, callback, seen);
+    return at.operatorToken.kind === ts.SyntaxKind.CommaToken ? right : [...returnedObjects(at.left, callback, seen), ...right];
   }
-  return keys;
+  if (ts.isIdentifier(at) && !seen.has(at.text)) {
+    seen.add(at.text);
+    const initializer = constObject(at.text, callback);
+    return initializer ? returnedObjects(initializer, callback, seen) : [];
+  }
+  return [];
+}
+
+function returnsOf(callback) {
+  if (!ts.isBlock(callback.body)) return [callback.body];
+  const found = [];
+  const visit = (node) => {
+    if (ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node) && node.expression) found.push(node.expression);
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(callback.body, visit);
+  return found;
+}
+
+function propertyNames(object) {
+  return object.properties.flatMap((property) => {
+    if (ts.isShorthandPropertyAssignment(property)) return [property.name.text];
+    if ((ts.isPropertyAssignment(property) || ts.isMethodDeclaration(property)) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) return [property.name.text];
+    return [];
+  });
 }
 
 export function mixedStyles(text) {
+  const source = ts.createSourceFile("style.tsx", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const found = [];
-  const opener = /useAnimatedStyle\(/g;
-  for (let match = opener.exec(text); match; match = opener.exec(text)) {
-    let depth = 1;
-    let at = opener.lastIndex;
-    while (depth > 0 && at < text.length) {
-      if (text[at] === "(") depth += 1;
-      else if (text[at] === ")") depth -= 1;
-      at += 1;
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "useAnimatedStyle") {
+      const callback = node.arguments[0] && unwrapped(node.arguments[0]);
+      if (callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) {
+        const mixes = returnsOf(callback)
+          .flatMap((returned) => returnedObjects(returned, callback))
+          .map((object) => {
+            const keys = propertyNames(object);
+            return { perFrame: keys.filter((key) => PER_FRAME.has(key)), heavy: keys.filter((key) => REDRAWS_OR_LAYS_OUT.has(key)) };
+          })
+          .filter((style) => style.perFrame.length && style.heavy.length);
+        if (mixes.length) {
+          found.push({
+            line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
+            perFrame: [...new Set(mixes.flatMap((style) => style.perFrame))],
+            heavy: [...new Set(mixes.flatMap((style) => style.heavy))],
+          });
+        }
+      }
     }
-    const keys = objectKeys(text.slice(opener.lastIndex, at));
-    const perFrame = [...keys].filter((key) => PER_FRAME.has(key));
-    const heavy = [...keys].filter((key) => REDRAWS_OR_LAYS_OUT.has(key));
-    if (perFrame.length && heavy.length) found.push({ line: text.slice(0, match.index).split("\n").length, perFrame, heavy });
-  }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
   return found;
 }
 
@@ -128,6 +168,17 @@ test("the check doesn't read a call's arguments or a destructured name as a retu
   assert.equal(mixedStyles("const a = useAnimatedStyle(() => { const { pose: p, top, place } = placed.value; return { opacity: p.o, transform: [{ translateY: top }] }; });").length, 0);
   assert.equal(mixedStyles("const a = useAnimatedStyle(() => { const { layout: { width } } = metrics.value; return { opacity: width > 0 ? 1 : 0 }; });").length, 0);
   assert.equal(mixedStyles("const a = useAnimatedStyle(() => { const [{ width }] = sizes.value; return { opacity: width > 0 ? 1 : 0 }; });").length, 0);
+});
+
+test("the check doesn't read an assignment's destructuring target or a comment as a returned prop", () => {
+  assert.equal(mixedStyles("const a = useAnimatedStyle(() => { let width = 0; ({ width } = metrics.value); return { opacity: width > 0 ? 1 : 0 }; });").length, 0);
+  assert.equal(mixedStyles("const a = useAnimatedStyle(() => ({ opacity: o.value /* , width: 0 */ }));").length, 0);
+  assert.equal(mixedStyles("const a = useAnimatedStyle(() => ({ opacity: o.value, /* note */ width: w.value }));").length, 1);
+});
+
+test("the check follows a returned name to the object it was given", () => {
+  assert.equal(mixedStyles("const a = useAnimatedStyle(() => { const style = { transform: [{ scale: s.value }], borderRadius: r.value }; return style; });").length, 1);
+  assert.equal(mixedStyles("const a = useAnimatedStyle(() => { const pick = () => ({ borderRadius: r.value }); return { transform: [{ scale: s.value }] }; });").length, 0);
 });
 
 test("the check reads an object that follows a logical operator", () => {

@@ -109,7 +109,7 @@ impl Inspection {
             }
         };
         let session = opened.get("session").and_then(Value::as_i64).unwrap_or(0);
-        watch_inspection(session);
+        watch_inspection(session, &target.profile);
         Ok(Self {
             engine,
             profile: target.profile,

@@ -79,6 +79,7 @@ pub struct ProgramControlBook {
     restoring: Option<Restoring>,
     deferred_stop: Option<DeferredStop>,
     drags_ended: DragsEnded,
+    statuses_seen: u64,
 }
 
 const DRAG_ENDS: [(&str, &str); 3] = [
@@ -344,8 +345,17 @@ impl ProgramControlBook {
     }
 
     pub fn server_changed(&mut self, payload: &Value) -> Applied {
+        self.statuses_seen += 1;
         let may_reconcile = self.in_flight == 0 && self.writes.lock().queue.is_empty();
         self.apply(payload, may_reconcile, None)
+    }
+
+    pub fn statuses_seen(&self) -> u64 {
+        self.statuses_seen
+    }
+
+    pub fn status_reconciled(&mut self, payload: &Value) -> Applied {
+        self.apply(payload, false, None)
     }
 
     pub fn in_flight_done(&mut self) {
@@ -677,6 +687,32 @@ impl AppCoordinator {
     pub(crate) fn control_server_changed(&self, service: &ServiceEvent) {
         self.apply_control_status(|book| book.server_changed(&service.payload));
         crate::control_ops::offscreen::note_connections(self, &service.payload);
+    }
+
+    pub(crate) fn reconcile_control_status(&self) {
+        if !self.program_control_on() && !crate::control_ops::offscreen::holds_windows(self) {
+            return;
+        }
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        let seen = self.bridge.lock().program_control.statuses_seen();
+        let status = engine.call_service("ac_cli_control", "", "{}");
+        let weak = self.weak();
+        self.spawn(async move {
+            let Ok(status) = status.await else {
+                return;
+            };
+            let Some(coordinator) = weak.upgrade() else {
+                return;
+            };
+            if coordinator.bridge.lock().program_control.statuses_seen() != seen {
+                return;
+            }
+            ardia_telemetry::counts::count("cli_control_status_reconciled");
+            coordinator.apply_control_status(|book| book.status_reconciled(&status));
+            crate::control_ops::offscreen::connections_reconciled(&coordinator, &status);
+        });
     }
 
     fn apply_control_status(&self, apply: impl FnOnce(&mut ProgramControlBook) -> Applied) {

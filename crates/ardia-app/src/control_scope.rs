@@ -223,7 +223,8 @@ mod tests {
             .iter()
             .filter(|file| {
                 std::fs::read_to_string(file).is_ok_and(|text| {
-                    text.contains("ControlServer::start") && !text.contains("ControlScope::isolated()")
+                    text.contains("ControlServer::start")
+                        && !text.contains("ControlScope::isolated()")
                 })
             })
             .map(|file| file.display().to_string())

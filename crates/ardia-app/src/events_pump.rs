@@ -454,8 +454,10 @@ impl AppCoordinator {
                 if resync {
                     self.resync();
                 }
-                crate::control_ops::devtools::reconcile(self);
-                crate::control_ops::offscreen::reconcile_connections(self);
+                self.post(|coordinator| {
+                    crate::control_ops::devtools::reconcile(coordinator);
+                    coordinator.reconcile_control_status();
+                });
             }
             EngineEvent::WindowCreatedByEngine {
                 window,

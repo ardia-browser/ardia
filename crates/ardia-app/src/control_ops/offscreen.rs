@@ -396,29 +396,16 @@ pub fn note_connections(c: &AppCoordinator, payload: &Value) {
     });
 }
 
-pub fn reconcile_connections(c: &AppCoordinator) {
-    if with_book(c, |book| book.windows.is_empty()) {
+pub fn holds_windows(c: &AppCoordinator) -> bool {
+    with_book(c, |book| !book.windows.is_empty())
+}
+
+pub fn connections_reconciled(c: &AppCoordinator, status: &Value) {
+    if connections_in(status) > 0 {
         return;
     }
-    let Some(engine) = c.engine() else {
-        return;
-    };
-    ardia_telemetry::counts::count("cli_offscreen_connections_reconciled");
-    let status = engine.call_service("ac_cli_control", "", "{}");
-    let weak = c.weak();
-    c.spawn(async move {
-        let Ok(status) = status.await else {
-            return;
-        };
-        let Some(coordinator) = weak.upgrade() else {
-            return;
-        };
-        if connections_in(&status) > 0 {
-            return;
-        }
-        with_book(&coordinator, |book| book.served = true);
-        note_connections(&coordinator, &status);
-    });
+    with_book(c, |book| book.served |= !book.windows.is_empty());
+    note_connections(c, status);
 }
 
 pub fn close_offscreen_tabs(c: &AppCoordinator) {

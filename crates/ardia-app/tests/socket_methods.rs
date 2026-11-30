@@ -10,7 +10,9 @@ use ardia_app::control_ops::offscreen::CLOSE_AFTER;
 use ardia_app::control_scope::{ControlScope, Entered};
 use ardia_app::{AppCoordinator, CoordinatorConfig};
 use ardia_engine::mock::MockCall;
-use ardia_engine::{BrowserEngine, EngineError, EngineEvent, EventBus, MockBrowserEngine, ServiceEvent};
+use ardia_engine::{
+    BrowserEngine, EngineError, EngineEvent, EventBus, MockBrowserEngine, ServiceEvent,
+};
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::ids::IdGen;
 use ardia_state::persistence::session::{LoadOptions, SessionData};
@@ -24,7 +26,7 @@ struct Running {
     app: Arc<AppCoordinator>,
     path: std::path::PathBuf,
     paused: Pause,
-    _server: ardia_app::ipc::socket::ControlServer,
+    server: Option<ardia_app::ipc::socket::ControlServer>,
     _dir: tempfile::TempDir,
     _scope: Entered,
 }
@@ -45,6 +47,10 @@ impl Pause {
         }
         let out = run();
         self.asked.store(false, Ordering::SeqCst);
+        while self.holding.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "the pump never resumed");
+            std::thread::yield_now();
+        }
         out
     }
 }
@@ -89,7 +95,7 @@ fn running_on(engine: MockBrowserEngine) -> Running {
         app,
         path,
         paused: Pause::default(),
-        _server: server,
+        server: Some(server),
         _dir: dir,
         _scope: scope,
     }
@@ -127,20 +133,7 @@ impl Running {
 
     fn talk<R: Send + 'static>(&self, script: impl FnOnce(&mut Client) -> R + Send + 'static) -> R {
         let path = self.path.clone();
-        let client = std::thread::spawn(move || {
-            let stream = UnixStream::connect(&path).unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(20)))
-                .unwrap();
-            let writer = stream.try_clone().unwrap();
-            let mut client = Client {
-                writer,
-                reader: BufReader::new(stream),
-                id: 0,
-                events: Vec::new(),
-            };
-            script(&mut client)
-        });
+        let client = std::thread::spawn(move || script(&mut Client::connect(&path)));
         let deadline = Instant::now() + Duration::from_secs(30);
         while !client.is_finished() && Instant::now() < deadline {
             let hold = self.paused.asked.load(Ordering::SeqCst);
@@ -165,6 +158,20 @@ struct Client {
 }
 
 impl Client {
+    fn connect(path: &std::path::Path) -> Self {
+        let stream = UnixStream::connect(path).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let writer = stream.try_clone().unwrap();
+        Client {
+            writer,
+            reader: BufReader::new(stream),
+            id: 0,
+            events: Vec::new(),
+        }
+    }
+
     fn call(&mut self, method: &str, params: Value) -> Value {
         self.id += 1;
         let line = json!({ "id": self.id, "method": method, "params": params }).to_string();
@@ -178,6 +185,27 @@ impl Client {
                 continue;
             }
             assert_eq!(parsed["id"], self.id, "{parsed}");
+            return parsed;
+        }
+    }
+
+    fn send(&mut self, method: &str, params: Value) -> u64 {
+        self.id += 1;
+        let line = json!({ "id": self.id, "method": method, "params": params }).to_string();
+        writeln!(self.writer, "{line}").unwrap();
+        self.id
+    }
+
+    fn reply_to(&mut self, id: u64) -> Value {
+        loop {
+            let mut reply = String::new();
+            self.reader.read_line(&mut reply).unwrap();
+            let parsed: Value = serde_json::from_str(&reply).unwrap();
+            if parsed.get("event").is_some() {
+                self.events.push(parsed);
+                continue;
+            }
+            assert_eq!(parsed["id"], id, "{parsed}");
             return parsed;
         }
     }
@@ -732,6 +760,204 @@ fn a_control_server_ending_elsewhere_leaves_this_ones_devtools_owner_alone() {
     assert_eq!(
         owners[0], owners[1],
         "another server's teardown changed the owner this connection's session was opened under"
+    );
+}
+
+fn wait_for_call(engine: &MockBrowserEngine, wanted: impl Fn(&str, &Value) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !engine
+        .calls()
+        .iter()
+        .any(|call| matches!(call, MockCall::Service { name, args, .. } if wanted(name, args)))
+    {
+        assert!(Instant::now() < deadline, "the engine never got the call");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn service_args(engine: &MockBrowserEngine, wanted: &str) -> Vec<Value> {
+    engine
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            MockCall::Service { name, args, .. } if name == wanted => Some(args),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_devtools_session_the_engine_closes_before_its_attach_answers_is_never_listed() {
+    let r = running();
+    let window = r.main_window();
+    let tab = r.open(&window, "https://inspect.example");
+    numbered_sessions(&r.engine, 51);
+    r.engine.gate().hold_services(&["ac_cli_devtools_open"]);
+    let tab_id = tab.to_string();
+    let engine = r.engine.clone();
+    let path = r.path.clone();
+    let (attached, listed) = r.talk(move |c| {
+        let attaching = c.send("devtools.attach", json!({ "tab": tab_id }));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while engine.gate().held().is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "the open never reached the engine"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        engine.emit(service(
+            "cliDevTools",
+            json!({ "session": 51, "closed": "tab-closed" }),
+        ));
+        Client::connect(&path).call("devtools.sessions", json!({}));
+        engine.gate().stop_holding();
+        engine.gate().release_all();
+        let attached = c.reply_to(attaching);
+        (attached, c.call("devtools.sessions", json!({})))
+    });
+    assert_eq!(
+        error(&attached),
+        (
+            "failed".into(),
+            format!("The DevTools session on tab {tab} ended as it opened.")
+        ),
+        "{attached}"
+    );
+    assert_eq!(listed["result"], json!([]), "{listed}");
+}
+
+#[test]
+fn a_control_server_stopping_cancels_its_sessions_under_the_owner_they_were_opened_with() {
+    let mut r = running();
+    let window = r.main_window();
+    let tab = r.open(&window, "https://inspect.example");
+    numbered_sessions(&r.engine, 61);
+    let path = r.path.clone();
+    let tab_id = tab.to_string();
+    let (opened, attached) = std::sync::mpsc::channel();
+    let client = std::thread::spawn(move || {
+        let mut client = Client::connect(&path);
+        opened
+            .send(client.call("devtools.attach", json!({ "tab": tab_id })))
+            .unwrap();
+        let mut rest = String::new();
+        while client.reader.read_line(&mut rest).is_ok_and(|n| n > 0) {
+            rest.clear();
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let reply = loop {
+        pump(&r.app);
+        r.app.poll_parked();
+        if let Ok(reply) = attached.try_recv() {
+            break reply;
+        }
+        assert!(Instant::now() < deadline, "the attach never answered");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!(reply["result"]["session"], 61, "{reply}");
+    drop(r.server.take());
+    client.join().unwrap();
+    assert!(
+        wait_pumping(
+            &r,
+            || !service_args(&r.engine, "ac_cli_cancel").is_empty(),
+            Duration::from_secs(10)
+        ),
+        "the closed connection cancels its engine work"
+    );
+    let opened_as = service_args(&r.engine, "ac_cli_devtools_open")[0]["owner"].clone();
+    let cancelled_as = service_args(&r.engine, "ac_cli_cancel")[0]["owner"].clone();
+    assert_eq!(
+        cancelled_as, opened_as,
+        "the engine is told to end the sessions of the owner that opened them"
+    );
+}
+
+#[test]
+fn the_control_pill_catches_up_when_the_engine_dropped_its_last_status() {
+    let engine = small_queue();
+    let live = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let status = live.clone();
+    engine.set_service_handler("ac_cli_control", move |_, _| {
+        Ok(json!({ "state": "on", "connections": status.load(Ordering::SeqCst) }))
+    });
+    let r = running_on(engine);
+    let window = r.main_window();
+    let tab = r.open(&window, "https://inspect.example");
+    let page = r.app.engine_tab(&tab).expect("a page");
+    let host: &dyn ardia_ui::UiHost = r.app.as_ref();
+    control_status(&r, 1);
+    assert_eq!(
+        host.program_control_note().as_deref(),
+        Some("Connected now: 1 session.")
+    );
+    r.engine.emit(service(
+        "cliControl",
+        json!({ "state": "on", "connections": 0 }),
+    ));
+    bury_behind_a_hard_overflow(&r.engine, page);
+    assert!(
+        wait_pumping(
+            &r,
+            || host.program_control_note().as_deref() == Some("On. Nothing is connected."),
+            Duration::from_secs(5)
+        ),
+        "the pill still says {:?}",
+        host.program_control_note()
+    );
+}
+
+#[test]
+fn an_inspection_session_whose_close_was_lost_is_opened_again_for_the_next_logpoint() {
+    let r = running_on(small_queue());
+    let window = r.main_window();
+    let tab = r.open(&window, "https://inspect.example");
+    let page = r.app.engine_tab(&tab).expect("a page");
+    r.engine.set_service_handler("ac_cli_owns_tab", |_, _| {
+        Ok(json!({ "owned": true, "shown": false }))
+    });
+    numbered_sessions(&r.engine, 77);
+    r.engine
+        .set_service_handler("ac_cli_devtools_send", |_, args| {
+            match (args["session"].as_i64(), args["method"].as_str()) {
+                (Some(77), Some("")) => Err(engine_said("no such DevTools session")),
+                (_, Some("")) => Err(engine_said("bad method")),
+                (_, Some("Debugger.setBreakpointByUrl")) => {
+                    Ok(json!({ "result": { "breakpointId": "bp" } }))
+                }
+                _ => Ok(json!({ "result": {} })),
+            }
+        });
+    r.engine
+        .set_service_handler("ac_cli_devtools_close", |_, _| {
+            Ok(json!({ "closed": true }))
+        });
+    let tab_id = tab.to_string();
+    let engine = r.engine.clone();
+    let paused = r.paused.clone();
+    let (first, second) = r.talk(move |c| {
+        let logpoint = json!({ "tab": tab_id, "url": "https://inspect.example/app.js", "line": 1, "expression": "1" });
+        let first = c.call("devtools.logpoint", logpoint.clone());
+        paused.during(|| {
+            engine.emit(service(
+                "cliDevTools",
+                json!({ "session": 77, "closed": "tab-closed" }),
+            ));
+            bury_behind_a_hard_overflow(&engine, page);
+        });
+        wait_for_call(&engine, |name, args| {
+            name == "ac_cli_devtools_send" && args["session"] == 77 && args["method"] == ""
+        });
+        (first, c.call("devtools.logpoint", logpoint))
+    });
+    assert!(first.get("error").is_none(), "{first}");
+    assert!(second.get("error").is_none(), "{second}");
+    assert_eq!(
+        service_args(&r.engine, "ac_cli_devtools_open").len(),
+        2,
+        "the logpoint opened a new inspection session instead of reusing the one the engine ended"
     );
 }
 

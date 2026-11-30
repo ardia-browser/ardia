@@ -292,6 +292,7 @@ fn frame(
 }
 
 type PressHandler = Rc<dyn Fn(OpenMode, &mut Window, &mut App)>;
+type MenuHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Default)]
 pub(crate) struct HistoryButtonState {
@@ -426,7 +427,7 @@ impl HistoryGesture {
         reduce: bool,
     ) -> gpui::Stateful<gpui::Div> {
         let direction = self.direction;
-        let menu: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let menu: MenuHandler = {
             let emit = self.emit.clone();
             let tab = self.tab.id.clone();
             let focus = self.focus.clone();

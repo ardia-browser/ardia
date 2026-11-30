@@ -85,7 +85,13 @@ fn long_press(browser: &Browser, cx: &mut TestAppContext, selector: &'static str
     browser.redraw(cx);
 }
 
-const LAYOUTS: &[(&str, &[(&str, &str)], &str)] = &[
+type Layout = (
+    &'static str,
+    &'static [(&'static str, &'static str)],
+    &'static str,
+);
+
+const LAYOUTS: &[Layout] = &[
     ("toolbar", &[], "toolbar-back"),
     (
         "address in the sidebar",

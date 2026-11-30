@@ -677,6 +677,9 @@ mod mac {
                         false
                     } else {
                         let active: bool = msg_send![app, isActive];
+                        if !background() {
+                            crate::pip_activation::claim_webkit_return(!active);
+                        }
                         if !active && !background() {
                             let current: *mut AnyObject =
                                 msg_send![objc2::class!(NSRunningApplication), currentApplication];
@@ -2293,11 +2296,15 @@ mod mac {
     pub fn focus_fullscreen_window(
         tab: &TabId,
         owner_window: Option<ardia_engine::NativeWindowHandle>,
+        pip_key_window: Option<usize>,
     ) -> bool {
         if background() {
             return false;
         }
         with_page(tab, |page| {
+            if fullscreen_state_of(&page.web) != objc2_web_kit::WKFullscreenState::InFullscreen.0 {
+                return false;
+            }
             let Some(fs_window) = fullscreen_window_of(&page.web) else {
                 return false;
             };
@@ -2317,6 +2324,7 @@ mod mac {
                     return false;
                 }
                 if !key.is_null()
+                    && pip_key_window != Some(key as usize)
                     && owner_window.is_some_and(|owner| !std::ptr::eq(key, owner.0.cast()))
                 {
                     return false;
@@ -3054,8 +3062,9 @@ mod stub {
     pub fn focus_fullscreen_window(
         tab: &TabId,
         owner_window: Option<ardia_engine::NativeWindowHandle>,
+        pip_key_window: Option<usize>,
     ) -> bool {
-        let _ = (tab, owner_window);
+        let _ = (tab, owner_window, pip_key_window);
         false
     }
 

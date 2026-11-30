@@ -169,11 +169,9 @@ test("sleepBackgroundTabs with a mayWrite that returns false drops the sleep ins
   assert.deepEqual(discarded, [], "no background tab is discarded");
   assert.equal(useToasts.getState().toasts[w], undefined);
 
-  // The write is still wanted when the ask goes out, and the caller is gone
-  // by the time the tab answers, so only the check before the fallback discard refuses.
   asked = attachViews([back], { [back]: [7] }, discarded);
   const [dropped] = await sleepTabsFromMenu([back], "background", consentToken(), () => asked.length === 0);
-  assert.deepEqual(dropped, { outcome: "dropped" });
+  assert.deepEqual(dropped, { outcome: "dropped" }, "a caller gone by the time the tab answers is refused at the check before the fallback discard");
   assert.deepEqual(asked, [[back, 0]]);
   assert.deepEqual(discarded, [], "the fallback discard is never reached");
 

@@ -95,9 +95,10 @@ function pushLook(s: BrowserState) {
 
 function settle(tabId: string, url: string, report: ReaderReport, available: boolean | undefined, documentBefore: number) {
   const tab = useBrowser.getState().tabs[tabId];
-  if (!tab || tab.url !== url || documentOf(tabId) !== documentBefore) return;
+  if (!tab || tab.url !== url || documentOf(tabId) !== documentBefore) return false;
   const before = readerState(tabId);
   set(tabId, { url, available: available ?? before.available, active: report.active });
+  return true;
 }
 
 const counted = new Map<string, string>();
@@ -146,7 +147,8 @@ export async function toggleReader(tabId: string) {
   const url = tab.url;
   const documentBefore = documentOf(tabId);
   const consent = consentToken();
-  const report = await callPage(tabId, readerToggleCall(lookFrom(s)));
+  const sentLook = lookFrom(s);
+  const report = await callPage(tabId, readerToggleCall(sentLook));
   if (!report) return;
   if (report.noArticle) {
     noteReaderNoArticle(consent);
@@ -155,7 +157,11 @@ export async function toggleReader(tabId: string) {
     return;
   }
   if (report.active) noteReaderOpened(consent);
-  settle(tabId, url, report, true, documentBefore);
+  if (!settle(tabId, url, report, true, documentBefore) || !readerState(tabId).active) return;
+  const current = lookFrom(useBrowser.getState());
+  if (current.theme !== sentLook.theme || current.size !== sentLook.size || current.font !== sentLook.font || current.width !== sentLook.width) {
+    void callPage(tabId, readerCall("setLook", current));
+  }
 }
 
 export async function closeReader(tabId: string) {

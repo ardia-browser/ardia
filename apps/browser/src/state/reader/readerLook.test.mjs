@@ -115,6 +115,31 @@ test("the periodic state read writes nothing for a reader the user didn't open",
   assert.deepEqual(look(), ["medium", "serif", "auto", "medium"]);
 });
 
+test("opening Reader pushes the current look only if it changed during the toggle", async () => {
+  const isSetLook = (code) => code.includes('window[Symbol.for("ardia.reader")].setLook(');
+  for (const changed of [true, false]) {
+    const { promise, resolve } = Promise.withResolvers();
+    const pushedWhileActive = [];
+    const { tab, calls } = openPlanted((code) => {
+      if (code.includes(".toggle(")) return promise;
+      if (isSetLook(code)) pushedWhileActive.push(readerState(tab).active);
+      return { active: false, readerable: true };
+    });
+    const opening = toggleReader(tab);
+    assert.ok(calls.some((c) => c.includes(".toggle(")));
+    assert.equal(readerState(tab).active, false);
+    if (changed) S().updateSettings({ readerTheme: "sepia" });
+    assert.equal(calls.filter(isSetLook).length, 0);
+    resolve({ active: true, readerable: true });
+    await opening;
+    assert.equal(readerState(tab).active, true);
+    const pushed = calls.filter(isSetLook);
+    assert.equal(pushed.length, changed ? 1 : 0);
+    assert.deepEqual(pushedWhileActive, changed ? [true] : []);
+    if (changed) assert.ok(pushed[0].includes('"theme":"sepia"'), pushed[0]);
+  }
+});
+
 test("updateSettings keeps only known settings with values their spec accepts, for every caller", async () => {
   const { takeSettingsWriteCounts } = await import("../telemetry/settingsWriteCounts.ts");
   const client = await import("../telemetry/client.ts");

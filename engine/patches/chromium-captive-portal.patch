@@ -1,0 +1,27 @@
+--- a/components/captive_portal/core/captive_portal_detector.cc
++++ b/components/captive_portal/core/captive_portal_detector.cc
+@@ -21,9 +21,9 @@
+ #include "url/gurl.h"
+ 
+ namespace {
+-constexpr char kLegacyURL[] = "http://www.95tat1c.qjz9zk/generate_204";
++constexpr char kLegacyURL[] = "http://www.gstatic.com/generate_204";
+ constexpr char kDefaultURL[] =
+-    "http://connectivitycheck.95tat1c.qjz9zk/generate_204";
++    "http://connectivitycheck.gstatic.com/generate_204";
+ }  // namespace
+ 
+ namespace captive_portal {
+--- a/components/captive_portal/content/captive_portal_service.cc
++++ b/components/captive_portal/content/captive_portal_service.cc
+@@ -238,8 +238,9 @@
+ void CaptivePortalService::UpdateEnabledState() {
+   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+   bool enabled_before = enabled_;
+   enabled_ = testing_state_ != DISABLED_FOR_TESTING &&
+-             resolve_errors_with_web_service_.GetValue();
++             (resolve_errors_with_web_service_.IsDefaultValue() ||
++              resolve_errors_with_web_service_.GetValue());
+ 
+   if (enabled_before == enabled_)
+     return;

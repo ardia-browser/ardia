@@ -39,9 +39,8 @@ export function settings(env = process.env, home = os.homedir()) {
   };
 }
 
-const SENSITIVE_DIRS = new Set(["chromium", "webkit", ".ssh", "keychains", "mobile documents", ".gnupg", ".aws"]);
-const SENSITIVE_REPO_DIRS = new Set([".ssh", "keychains", ".gnupg", ".aws"]);
-const PUBLIC_NAMES = new Set(["debug.keystore"]);
+const SENSITIVE_DIRS = new Set(["chromium", "webkit", ".ssh", "keychains", "mobile documents"]);
+const SENSITIVE_REPO_DIRS = new Set([".ssh", "keychains"]);
 const SENSITIVE_NAMES = [
   /^cookies(-journal)?$/i,
   /^(safe browsing |extension )?cookies(-journal)?$/i,
@@ -54,11 +53,6 @@ const SENSITIVE_NAMES = [
   /^network persistent state$/i,
   /\.(sqlite|sqlite3|db)(-wal|-shm|-journal)?$/i,
   /\.keychain(-db)?$/i,
-  /^\.env(\..*)?$/i,
-  /\.(pem|key|p12|pfx|jks|keystore|mobileprovision|cer|der)$/i,
-  /^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/i,
-  /^\.?(credentials?|secrets?|tokens?|auth|\.netrc|netrc|npmrc|\.npmrc|pypirc)(\.(json|txt|env|ya?ml|toml|plist|ini))?$/i,
-  /[._-](token|secret|credentials?|password|apikey|api-key)(\.(json|txt|env|ya?ml|toml|plist|ini))?$/i,
 ];
 const PROFILE_MARKERS = ["ArdiaControl.sock.lock", "Local State", "Cookies", "Login Data"];
 const MEDIA = /\.(mov|mp4|m4v|webm|mkv|avi|png|jpe?g|gif|heic|tiff?|bmp|webp|raw|yuv|rgba|y4m)$/i;
@@ -71,7 +65,6 @@ export function sensitiveReason(rel, isProfileDir = () => false, { tracked = fal
     if (dirs.has(parts[i].toLowerCase())) return `sensitive-dir:${parts[i]}`;
   }
   const name = parts.at(-1) ?? "";
-  if (tracked && PUBLIC_NAMES.has(name)) return null;
   for (const re of SENSITIVE_NAMES) if (re.test(name)) return `sensitive-name:${name}`;
   for (let i = parts.length - 1; i >= 0; i--) {
     if (isProfileDir(parts.slice(0, i).join("/"))) return `profile:${parts.slice(0, i).join("/")}`;
@@ -407,6 +400,7 @@ export function apply(cfg, result, { log = () => {} } = {}) {
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       try {
         fs.copyFileSync(f.src, dest, fs.constants.COPYFILE_FICLONE);
+        fs.chmodSync(dest, fs.statSync(f.src).mode & 0o7777);
       } catch (e) {
         log(`copy-failed\t${f.src}\t${e.code ?? e.message}`);
         continue;
@@ -419,7 +413,8 @@ export function apply(cfg, result, { log = () => {} } = {}) {
         continue;
       }
       fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, content);
+      fs.writeFileSync(dest, content, { mode: 0o600 });
+      fs.chmodSync(dest, 0o600);
       if (f.file) fs.rmSync(f.file, { force: true });
     }
     copied++;
@@ -509,6 +504,7 @@ function copyTree(from, to, log) {
     } else if (st.isFile()) {
       fs.mkdirSync(path.dirname(dst), { recursive: true });
       fs.copyFileSync(src, dst);
+      fs.chmodSync(dst, st.mode & 0o7777);
       fs.utimesSync(dst, st.atime, st.mtime);
     }
   }

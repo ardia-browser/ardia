@@ -151,9 +151,10 @@ For the architecture and the test tooling, read `docs/agent-brief.md`.
   mirrors those, files only, to iCloud Drive's `ardia-scratch/<host>/` every 30 minutes. Git checkouts are saved as a
   bundle of unpushed commits, a patch of uncommitted changes and the untracked files, and
   `scripts/agent/scratch-sync restore <mirror path>` rebuilds one. When you create a scratch folder, add a new kind of
-  big output, or put sensitive data in scratch (a profile copy, keys, tokens), update `scripts/agent/scratch-sync.ignore`
-  in the same session and run `scripts/agent/scratch-sync check`. It fails on anything over the caps or sensitive that
-  the list doesn't cover yet. Such items are never uploaded, only skipped and logged.
+  big output, or put a profile copy or an `ARDIA_DATA_DIR` in scratch, update `scripts/agent/scratch-sync.ignore` in the
+  same session and run `scripts/agent/scratch-sync check`. It fails on anything over the caps, or any profile data the
+  list doesn't cover yet. Such items are never uploaded, only skipped and logged. Keys, `.env` files and tokens in
+  scratch are synced (the owner's choice), with their permissions kept.
 
 ## Hard rules
 - **No comments in code.** Don't write comments in any source, script or config file (`//`, `/* */`, `#`,

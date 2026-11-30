@@ -47,14 +47,15 @@ function upstream(base) {
   return origin;
 }
 
-test("sensitive files and profile folders are refused even without an ignore rule", () => {
+test("profile data, .ssh and keychains are refused even without an ignore rule; keys, .env and tokens are not", () => {
   assert.match(lib.sensitiveReason("p/Default/Cookies"), /sensitive-name/);
   assert.match(lib.sensitiveReason("Login Data"), /sensitive-name/);
   assert.match(lib.sensitiveReason("x/Chromium/Default/Preferences"), /sensitive-dir/);
-  assert.match(lib.sensitiveReason("deploy/.env.production"), /sensitive-name/);
-  assert.match(lib.sensitiveReason("keys/signing.p12"), /sensitive-name/);
   assert.match(lib.sensitiveReason("home/.ssh/config"), /sensitive-dir/);
-  assert.match(lib.sensitiveReason("state/github-token.json"), /sensitive-name/);
+  assert.match(lib.sensitiveReason("kc/login.keychain-db"), /sensitive-name/);
+  for (const ok of ["deploy/.env.production", "keys/signing.p12", "certs/server.pem", "state/github-token.json", "creds/credentials.json", "k/id_ed25519"]) {
+    assert.equal(lib.sensitiveReason(ok), null, ok);
+  }
   assert.match(lib.sensitiveReason("prof/Default/Preferences", (d) => d === "prof"), /profile:prof/);
   assert.equal(lib.sensitiveReason("notes/plan.md"), null);
   assert.equal(lib.sensitiveReason("src/tokenizer.rs"), null);
@@ -74,6 +75,7 @@ test("a plain scratch folder mirrors its files minus ignored, sensitive and prof
   write(src, "work/node_modules/x/index.js", "drop");
   write(src, "work/target/debug/app", "drop");
   write(src, "work/.env", "SECRET=1");
+  fs.chmodSync(join(src, "work/.env"), 0o600);
   write(src, "work/run/frame.png", "small");
   write(src, "work/profile/ArdiaControl.sock.lock", "");
   write(src, "work/profile/Default/Preferences", "{}");
@@ -82,7 +84,9 @@ test("a plain scratch folder mirrors its files minus ignored, sensitive and prof
   lib.apply(cfg, result);
   assert.equal(fs.readFileSync(join(host, "work/notes.md"), "utf8"), "keep");
   assert.ok(fs.existsSync(join(host, "work/run/frame.png")));
-  for (const gone of ["work/node_modules", "work/target", "work/.env", "work/profile", "claude-501"]) assert.ok(!fs.existsSync(join(host, gone)), gone);
+  assert.equal(fs.readFileSync(join(host, "work/.env"), "utf8"), "SECRET=1");
+  assert.equal(fs.statSync(join(host, "work/.env")).mode & 0o777, 0o600);
+  for (const gone of ["work/node_modules", "work/target", "work/profile", "claude-501"]) assert.ok(!fs.existsSync(join(host, gone)), gone);
   assert.ok(result.skips.some((s) => s.reason.startsWith("profile")));
 });
 
@@ -121,7 +125,9 @@ test("a checkout mirrors only its manifest, unpushed commits, uncommitted patch 
   assert.ok(fs.existsSync(join(mirrored, ".scratch-sync/unpushed.bundle")));
   assert.ok(fs.existsSync(join(mirrored, ".scratch-sync/uncommitted.patch")));
   assert.equal(fs.readFileSync(join(mirrored, "notes/todo.md"), "utf8"), "untracked");
-  for (const gone of ["ignored.txt", "node_modules", ".env.local"]) assert.ok(!fs.existsSync(join(mirrored, gone)), gone);
+  for (const gone of ["ignored.txt", "node_modules"]) assert.ok(!fs.existsSync(join(mirrored, gone)), gone);
+  assert.equal(fs.readFileSync(join(mirrored, ".env.local"), "utf8"), "TOKEN=1");
+  assert.equal(fs.statSync(join(mirrored, ".scratch-sync/uncommitted.patch")).mode & 0o777, 0o600);
   const manifest = JSON.parse(fs.readFileSync(join(mirrored, ".scratch-sync/manifest.json"), "utf8"));
   assert.equal(manifest.branch, "feature");
   assert.equal(manifest.unpushed, 1);
@@ -136,13 +142,13 @@ test("a checkout mirrors only its manifest, unpushed commits, uncommitted patch 
   assert.equal(fs.readFileSync(join(restored, "notes/todo.md"), "utf8"), "untracked");
 });
 
-test("unpushed commits that touch a sensitive file are not bundled", () => {
+test("unpushed commits that touch profile data are not bundled", () => {
   const { base, src, cfg, host } = setup();
   const origin = upstream(base);
   const co = join(src, "leaky");
   execFileSync("git", ["clone", "-q", origin, co]);
-  write(co, "deploy/server.pem", "-----BEGIN-----");
-  git(co, "add", "-f", "deploy/server.pem");
+  write(co, "profile/Default/Cookies", "session");
+  git(co, "add", "-f", "profile/Default/Cookies");
   git(co, "commit", "-qm", "oops");
   const result = lib.plan(cfg, ignoreFile);
   lib.apply(cfg, result);
@@ -163,11 +169,12 @@ test("check exits 1 for something the ignore file doesn't cover and 0 once it's 
   write(src, "w/notes.md", "fine");
   const ok = spawnSync(process.execPath, [cli, "check"], { env, encoding: "utf8" });
   assert.equal(ok.status, 0, ok.stderr);
-  write(src, "w/prod-apikey.json", "x");
+  write(src, "w/appdata/ArdiaControl.sock.lock", "");
+  write(src, "w/appdata/Preferences", "{}");
   write(src, "w/huge.bin", Buffer.alloc(26 * 1024 * 1024));
   const bad = spawnSync(process.execPath, [cli, "check"], { env, encoding: "utf8" });
   assert.equal(bad.status, 1);
-  assert.match(bad.stderr, /prod-apikey\.json  sensitive-name/);
+  assert.match(bad.stderr, /appdata\/Preferences  profile:appdata/);
   assert.match(bad.stderr, /huge\.bin  over-file-cap/);
 });
 
@@ -178,10 +185,10 @@ test("run without a host name stops before touching anything", () => {
   assert.ok(!fs.existsSync(mirror));
 });
 
-test("repo source under engine/chromium and the public debug keystore don't block a bundle", () => {
+test("repo source under engine/chromium and committed keystores don't block a bundle", () => {
   assert.equal(lib.sensitiveReason("engine/chromium/ac_tabs.cc", undefined, { tracked: true }), null);
   assert.equal(lib.sensitiveReason("apps/phone/android/app/debug.keystore", undefined, { tracked: true }), null);
-  assert.match(lib.sensitiveReason("deploy/release.keystore", undefined, { tracked: true }), /sensitive-name/);
+  assert.match(lib.sensitiveReason("p/Default/Login Data", undefined, { tracked: true }), /sensitive-name/);
   assert.match(lib.sensitiveReason("engine/chromium/ac_tabs.cc"), /sensitive-dir/);
 });
 

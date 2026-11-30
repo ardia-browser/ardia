@@ -22,9 +22,10 @@
 // copies the files back.
 //
 // Fails closed: a file over 25 MB (media over 2 MB, archives over 5 MB), a bundle or patch over 100 MB, a folder whose
-// filtered files total over 500 MB, a sensitive file (browser profile data, Chromium/ and WebKit/ dirs, keys, .env,
-// credentials and token files, keychains) or a folder holding a profile is skipped and logged, never copied, even when
-// the ignore file misses it. check lists exactly those so the ignore file can be fixed; it exits 1 when there are any.
+// filtered files total over 500 MB, browser profile data (cookies, saved logins, history, profile databases, Chromium/
+// and WebKit/ dirs), a folder holding an app data dir, .ssh and keychains are skipped and logged, never copied, even when
+// the ignore file misses them. Keys, .env files and token or credential files in scratch are copied, keeping their
+// permissions; generated patches and bundles are written 0600. check lists exactly those so the ignore file can be fixed; it exits 1 when there are any.
 // Caps: ARDIA_SCRATCH_SYNC_FILE_MB, _MEDIA_MB, _ARCHIVE_MB, _GIT_MB, _FOLDER_MB. Log: ~/Library/Logs/ardia-scratch-sync.log;
 // the last run's skips: ~/Library/Caches/ardia-scratch-sync/skips.tsv.
 import { spawnSync } from "node:child_process";

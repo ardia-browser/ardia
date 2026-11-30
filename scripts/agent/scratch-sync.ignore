@@ -60,8 +60,6 @@ Chromium/
 WebKit/
 Keychains/
 .ssh/
-.gnupg/
-.aws/
 Cookies
 Cookies-journal
 Login Data*
@@ -79,27 +77,6 @@ Network Persistent State
 *.db-*
 *.keychain
 *.keychain-db
-.env
-.env.*
-*.pem
-*.key
-*.p12
-*.pfx
-*.jks
-*.keystore
-*.mobileprovision
-id_rsa*
-id_dsa*
-id_ecdsa*
-id_ed25519*
-.netrc
-.npmrc
-.pypirc
-*credentials*
-*secret*
-*token*.json
-*token*.txt
-*.token
 ArdiaControl.sock*
 *.sock
 *.lock

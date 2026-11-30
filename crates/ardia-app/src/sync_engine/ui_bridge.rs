@@ -464,16 +464,8 @@ fn write_unmigrated(
     fs: &dyn super::store::Durable,
     choice: &SyncChoice,
 ) -> Result<Unmigrated, String> {
-    let dir = ardia_state::DataDir::new(data_dir);
-    let mut doc = if matches!(choice, SyncChoice::Stop) {
-        match super::store::migrate::read_legacy_doc(fs, data_dir) {
-            Ok(super::store::migrate::LegacyDoc::Doc(doc)) => *doc,
-            Ok(_) => return Err("sync.json isn't waiting to move anymore".into()),
-            Err(problem) => return Err(format!("sync.json couldn't be read: {problem}")),
-        }
-    } else {
-        super::store::migrate::editable_legacy_doc(fs, data_dir)?
-    };
+    let before = super::store::migrate::waiting_legacy_doc(fs, data_dir)?;
+    let mut doc = before.clone();
     match choice {
         SyncChoice::Type(data_type, on) => {
             doc.types.insert(data_type.clone(), *on);
@@ -504,11 +496,7 @@ fn write_unmigrated(
             };
         }
     }
-    match ardia_state::persistence::documents::save_sync(&dir, &doc) {
-        Ok(true) => Ok(Unmigrated::Saved),
-        Ok(false) => Err("sync.json wasn't written".into()),
-        Err(problem) => Err(problem.to_string()),
-    }
+    super::store::migrate::patch_legacy_doc(fs, data_dir, &before, &doc).map(|_| Unmigrated::Saved)
 }
 
 fn preview_choices(coordinator: &AppCoordinator, status: &mut SyncStatus) {

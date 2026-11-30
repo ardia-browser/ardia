@@ -100,7 +100,7 @@ fn parse_legacy_doc(bytes: &[u8]) -> LegacyDoc {
     if version > DOCUMENT_VERSION {
         return LegacyDoc::Unsupported;
     }
-    LegacyDoc::Doc(Box::new(SyncDoc::from_value(&Value::Object(map))))
+    LegacyDoc::Doc(Box::new(SyncDoc::from_legacy_value(&Value::Object(map))))
 }
 
 pub fn read_legacy_doc(fs: &dyn Durable, data_dir: &Path) -> io::Result<LegacyDoc> {
@@ -131,8 +131,7 @@ pub fn still_deferred(fs: &dyn Durable, data_dir: &Path) -> io::Result<bool> {
     }
     let head = super::read_head_doc(fs, data_dir)
         .map_err(|problem| io::Error::other(problem.to_string()))?;
-    let marks = marks(fs, data_dir, head.as_ref());
-    Ok(!legacy_consumed(fs, data_dir, &legacy, &bytes, &marks)?)
+    Ok(!consumed(fs, data_dir, &legacy, &bytes, head.as_ref())?)
 }
 
 fn object_subset(raw: &Value, decoded: &Value) -> bool {
@@ -175,23 +174,142 @@ fn legacy_preserved(raw: &Value, decoded: &Value) -> bool {
     })
 }
 
-pub fn editable_legacy_doc(fs: &dyn Durable, data_dir: &Path) -> Result<SyncDoc, String> {
+fn patch_value(
+    raw: &mut Map<String, Value>,
+    before: &Map<String, Value>,
+    after: &Map<String, Value>,
+    path: &mut Vec<String>,
+) -> Result<(), String> {
+    for key in before
+        .keys()
+        .chain(after.keys().filter(|key| !before.contains_key(*key)))
+    {
+        let (was, next) = (before.get(key), after.get(key));
+        if was == next {
+            continue;
+        }
+        path.push(key.clone());
+        let problem = |why| format!("sync.json {} {why}", path.join("."));
+        if path.len() == 2
+            && path[0] == "tabCloses"
+            && was.is_none_or(Value::is_array)
+            && next.is_none_or(Value::is_array)
+        {
+            let previous = was.and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+            let updated = next
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice);
+            let saved = raw
+                .entry(key.clone())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            let list = saved
+                .as_array_mut()
+                .ok_or_else(|| problem("isn't an array"))?;
+            list.retain(|value| !previous.contains(value) || updated.contains(value));
+            for value in updated.iter().filter(|value| !previous.contains(value)) {
+                if !list.contains(value) {
+                    list.push(value.clone());
+                }
+            }
+            if list.is_empty() && next.is_none() {
+                raw.remove(key);
+            }
+        } else if let Some(Value::Object(updated)) = next
+            && was.is_none_or(Value::is_object)
+        {
+            let previous = was.and_then(Value::as_object).cloned().unwrap_or_default();
+            let saved = raw
+                .entry(key.clone())
+                .or_insert_with(|| Value::Object(Map::new()));
+            let saved = saved
+                .as_object_mut()
+                .ok_or_else(|| problem("isn't an object"))?;
+            if path.len() == 2
+                && path[0] == "profiles"
+                && saved.get("syncId") != previous.get("syncId")
+            {
+                return Err(problem("was linked again by another writer"));
+            }
+            patch_value(saved, &previous, updated, path)?;
+        } else {
+            let saved = raw.get(key);
+            let same = saved == was
+                || (saved.is_none()
+                    && was.is_some_and(|value| {
+                        value.is_null()
+                            || value == &Value::Bool(false)
+                            || (path.len() == 2
+                                && path[0] == "types"
+                                && value == &Value::Bool(true))
+                    }))
+                || (path.len() == 2
+                    && path[0] == "profiles"
+                    && matches!((saved, was), (Some(saved), Some(was))
+                        if saved.get("syncId").is_some() && saved.get("syncId") == was.get("syncId")
+                        && legacy_preserved_profile(saved, was)));
+            if !same && saved != next {
+                return Err(problem("changed before this edit could be saved"));
+            }
+            if let Some(value) = next {
+                raw.insert(key.clone(), value.clone());
+            } else {
+                raw.remove(key);
+            }
+        }
+        path.pop();
+    }
+    Ok(())
+}
+
+fn legacy_preserved_profile(saved: &Value, was: &Value) -> bool {
+    object_subset(saved, was) && object_subset(was, saved)
+        || (saved.get("enabled").is_none()
+            && was.get("enabled") == Some(&Value::Bool(false))
+            && saved
+                .as_object()
+                .zip(was.as_object())
+                .is_some_and(|(saved, was)| {
+                    was.len() == saved.len() + 1
+                        && saved.iter().all(|(key, val)| was.get(key) == Some(val))
+                }))
+}
+
+pub fn waiting_legacy_doc(fs: &dyn Durable, data_dir: &Path) -> Result<SyncDoc, String> {
+    match read_legacy_doc(fs, data_dir) {
+        Ok(LegacyDoc::Doc(doc)) => Ok(*doc),
+        Ok(_) => Err("sync.json isn't waiting to move anymore".into()),
+        Err(problem) => Err(format!("sync.json couldn't be read: {problem}")),
+    }
+}
+
+pub fn patch_legacy_doc(
+    fs: &dyn Durable,
+    data_dir: &Path,
+    before: &SyncDoc,
+    after: &SyncDoc,
+) -> Result<(), String> {
     let bytes = fs
         .read(&data_dir.join(LEGACY_DOC))
         .map_err(|problem| format!("sync.json couldn't be read: {problem}"))?
         .ok_or_else(|| "sync.json is gone".to_owned())?;
-    let LegacyDoc::Doc(doc) = parse_legacy_doc(&bytes) else {
+    if !matches!(parse_legacy_doc(&bytes), LegacyDoc::Doc(_)) {
         return Err("sync.json isn't waiting to move anymore".into());
-    };
-    let raw: Value = serde_json::from_slice(&bytes)
-        .map_err(|problem| format!("sync.json couldn't be read: {problem}"))?;
-    let decoded = doc.to_value();
-    if !legacy_preserved(&raw, &decoded) {
-        return Err(
-            "sync.json holds an entry this version can't read, so it isn't rewritten".into(),
-        );
     }
-    Ok(*doc)
+    let mut raw: Map<String, Value> = serde_json::from_slice(&bytes)
+        .map_err(|problem| format!("sync.json couldn't be read: {problem}"))?;
+    let before = before.to_value();
+    let after = after.to_value();
+    patch_value(
+        &mut raw,
+        before.as_object().expect("sync doc is an object"),
+        after.as_object().expect("sync doc is an object"),
+        &mut Vec::new(),
+    )?;
+    let next = serde_json::to_vec(&raw).map_err(|problem| problem.to_string())?;
+    if next != bytes {
+        write_atomic(fs, data_dir, LEGACY_DOC, &next).map_err(|problem| problem.to_string())?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -713,41 +831,48 @@ struct Marks {
     stopped: Vec<String>,
 }
 
-fn current_generation(fs: &dyn Durable, data_dir: &Path) -> Option<u64> {
-    let bytes = fs
-        .read(&store_root(data_dir).join(super::codec::CURRENT))
-        .ok()??;
-    super::codec::decode_current(&bytes)
+fn add_marks(found: &mut Marks, fields: &Map<String, Value>) {
+    found.inputs.extend(input_of(fields.get(LEGACY_INPUT)));
+    if let Some(device) = fields.get(LEGACY_STOPPED).and_then(Value::as_str) {
+        found.stopped.push(device.to_owned());
+    }
 }
 
-fn marks(fs: &dyn Durable, data_dir: &Path, head: Option<&SyncDoc>) -> Marks {
-    let mut found = Marks::default();
-    let mut take = |fields: &Map<String, Value>| {
-        found.inputs.extend(input_of(fields.get(LEGACY_INPUT)));
-        if let Some(device) = fields.get(LEGACY_STOPPED).and_then(Value::as_str) {
-            found.stopped.push(device.to_owned());
-        }
-    };
+fn consumed(
+    fs: &dyn Durable,
+    data_dir: &Path,
+    legacy: &LegacyDoc,
+    bytes: &[u8],
+    head: Option<&SyncDoc>,
+) -> io::Result<bool> {
+    let mut marks = Marks::default();
     if let Some(head) = head {
-        let fields: Map<String, Value> = head
-            .extra
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        take(&fields);
+        add_marks(&mut marks, &head.extra);
     }
-    let marker = fs
-        .read(&store_root(data_dir).join(MARKER))
-        .ok()
-        .flatten()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-    if let Some(Value::Object(marker)) = marker
-        && let Some(at) = marker.get("generation").and_then(Value::as_u64)
-        && current_generation(fs, data_dir).is_some_and(|current| current >= at)
-    {
-        take(&marker);
+    if legacy_consumed(fs, data_dir, legacy, bytes, &marks)? {
+        return Ok(true);
     }
-    found
+    let root = store_root(data_dir);
+    let Some(marker) = fs.read(&root.join(MARKER))? else {
+        return Ok(false);
+    };
+    let marker: Map<String, Value> = serde_json::from_slice(&marker).map_err(io::Error::other)?;
+    let generation = marker
+        .get("generation")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| io::Error::other("LEGACY marker has no generation"))?;
+    let current = fs.read(&root.join(super::codec::CURRENT))?;
+    let current_generation = current
+        .as_deref()
+        .map(|bytes| {
+            super::codec::decode_current(bytes)
+                .ok_or_else(|| io::Error::other("CURRENT has an invalid generation"))
+        })
+        .transpose()?;
+    if current_generation.is_some_and(|current| current >= generation) {
+        add_marks(&mut marks, &marker);
+    }
+    legacy_consumed(fs, data_dir, legacy, bytes, &marks)
 }
 
 fn write_marker(
@@ -807,9 +932,10 @@ pub fn plan(
     let legacy = bytes
         .as_deref()
         .map_or(LegacyDoc::Missing, parse_legacy_doc);
-    if let (true, Some(doc)) = (initialized, bytes.as_deref())
-        && legacy_consumed(fs, data_dir, &legacy, doc, &marks(fs, data_dir, head))
-            .map_err(|e| format!("the legacy sync files couldn't be read: {e}"))?
+    if let Some(raw) = bytes.as_deref()
+        && matches!(legacy, LegacyDoc::Doc(_))
+        && consumed(fs, data_dir, &legacy, raw, head)
+            .map_err(|e| format!("the legacy sync files couldn't be checked: {e}"))?
     {
         return Ok(Plan::Current);
     }
@@ -830,6 +956,17 @@ pub fn plan(
         LegacyDoc::Stub | LegacyDoc::Missing | LegacyDoc::Unreadable => SyncDoc::default(),
         LegacyDoc::Doc(doc) => *doc,
     };
+    if let Some(raw) = bytes
+        .as_deref()
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        && matches!(
+            parse_legacy_doc(bytes.as_deref().unwrap_or_default()),
+            LegacyDoc::Doc(_)
+        )
+        && !legacy_preserved(&raw, &doc.to_value())
+    {
+        return Ok(Plan::Locked);
+    }
     let device = doc.device_id.clone().filter(|_| doc.enabled);
     let Some(device) = device else {
         return Ok(Plan::Migrate(Box::new(Migration {
@@ -1360,16 +1497,19 @@ fn failed(consent: Option<&Consent>, problem: OpenError) -> OpenError {
     problem
 }
 
+fn read_held_keys(fs: &dyn Durable, data_dir: &Path) -> io::Result<Vec<String>> {
+    fs.read(&store_root(data_dir).join(KEYS_HELD))?
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other))
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
 pub fn held_keys(fs: &dyn Durable, data_dir: &Path) -> Vec<String> {
-    fs.read(&store_root(data_dir).join(KEYS_HELD))
-        .ok()
-        .flatten()
-        .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
-        .unwrap_or_default()
+    read_held_keys(fs, data_dir).unwrap_or_default()
 }
 
 pub fn hold_key(fs: &dyn Durable, data_dir: &Path, device: &str) -> io::Result<()> {
-    let mut held = held_keys(fs, data_dir);
+    let mut held = read_held_keys(fs, data_dir)?;
     if held.iter().any(|known| known == device) {
         return Ok(());
     }
@@ -1383,7 +1523,8 @@ fn release_held_keys(
     fs: &dyn Durable,
     data_dir: &Path,
 ) -> Result<Option<HeadId>, CommitError> {
-    let held = held_keys(fs, data_dir);
+    let held =
+        read_held_keys(fs, data_dir).map_err(|problem| CommitError::Io(problem.to_string()))?;
     if held.is_empty() || !store.initialized() || sealed_legacy_left(fs, data_dir) {
         return Ok(None);
     }
@@ -1524,9 +1665,17 @@ pub fn open(
     fs: Arc<dyn Durable>,
     key_for: KeyFor<'_>,
 ) -> Result<StoreHandle, OpenError> {
+    open_with_outcome(data_dir, fs, key_for).map(|(handle, _)| handle)
+}
+
+pub fn open_with_outcome(
+    data_dir: &Path,
+    fs: Arc<dyn Durable>,
+    key_for: KeyFor<'_>,
+) -> Result<(StoreHandle, Outcome), OpenError> {
     let handle = shared(data_dir, fs.clone())?;
-    settle(&mut handle.lock(), data_dir, fs.as_ref(), key_for)?;
-    Ok(handle)
+    let outcome = settle(&mut handle.lock(), data_dir, fs.as_ref(), key_for)?;
+    Ok((handle, outcome))
 }
 
 pub fn complete(
@@ -1565,6 +1714,21 @@ pub fn stop_unmigrated(
             "sync.json isn't waiting to move, so there's nothing to stop here".into(),
         ));
     };
+    let raw = bytes
+        .as_deref()
+        .expect("a parsed legacy document has bytes");
+    let head = store.initialized().then(|| store.head().doc.clone());
+    if consumed(
+        fs,
+        data_dir,
+        &LegacyDoc::Doc(legacy.clone()),
+        raw,
+        head.as_deref(),
+    )
+    .map_err(|problem| io_failed(problem.to_string()))?
+    {
+        return Err(CommitError::Stale);
+    }
     let mut effects = Vec::new();
     let stopped = legacy.device_id.clone();
     if let Some(device) = &stopped {
@@ -1661,15 +1825,15 @@ pub fn discard_held_legacy(
     let consent = counts::consent_in_scope();
     let consent = consent.as_ref();
     let mut store = handle.lock();
-    if !store.initialized() || held_keys(fs, data_dir).is_empty() {
+    let io_error = |problem: io::Error| failed(consent, OpenError::Io(problem.to_string()));
+    if !store.initialized() || read_held_keys(fs, data_dir).map_err(io_error)?.is_empty() {
         return Ok(None);
     }
-    if deferred(fs, data_dir) {
+    if still_deferred(fs, data_dir).map_err(io_error)? {
         return Err(OpenError::Damaged(
             "the old sync files are still waiting to move, so they can't be discarded".into(),
         ));
     }
-    let io_error = |problem: io::Error| failed(consent, OpenError::Io(problem.to_string()));
     let mut sealed: Vec<String> = fs
         .list(data_dir)
         .map_err(io_error)?
@@ -1704,8 +1868,10 @@ pub fn current_doc(fs: &dyn Durable, data_dir: &Path) -> Result<Option<SyncDoc>,
             "sync.json is from a newer version of Ardia".into(),
         ));
     }
-    if deferred(fs, data_dir) {
-        return Ok(legacy_doc(fs, data_dir));
+    if still_deferred(fs, data_dir).map_err(|problem| OpenError::Io(problem.to_string()))?
+        && let LegacyDoc::Doc(doc) = legacy
+    {
+        return Ok(Some(*doc));
     }
     super::read_head_doc(fs, data_dir)
 }
@@ -3717,34 +3883,52 @@ mod tests {
     }
 
     #[test]
-    fn a_sync_json_with_an_entry_this_version_cant_read_is_never_rewritten() {
+    fn an_edit_to_a_waiting_sync_json_keeps_every_entry_this_version_cant_read() {
         let _quiet = quiet();
         let dir = tempfile::tempdir().unwrap();
         fixture("with-device", dir.path());
         let path = dir.path().join(LEGACY_DOC);
         let mut doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert!(editable_legacy_doc(&RealFs, dir.path()).is_ok());
+        doc["types"] = json!({ "history": false, "future": "a value from a newer build" });
         doc["profiles"]["broken"] = json!(5);
         std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
-        assert!(
-            editable_legacy_doc(&RealFs, dir.path()).is_err(),
-            "decoding would drop the profile links, so the file isn't edited"
+        let before = waiting_legacy_doc(&RealFs, dir.path()).unwrap();
+        let mut after = before.clone();
+        after.types.insert("tabs".into(), false);
+        patch_legacy_doc(&RealFs, dir.path(), &before, &after).unwrap();
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved["types"]["history"],
+            json!(false),
+            "an unrelated setting survives"
         );
-        let mut with_bad_type: Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        with_bad_type["profiles"] = json!({});
-        with_bad_type["types"] = json!({ "legacyChoice": "ask" });
-        std::fs::write(&path, serde_json::to_vec(&with_bad_type).unwrap()).unwrap();
-        assert!(
-            editable_legacy_doc(&RealFs, dir.path()).is_err(),
-            "a non-bool type entry replaced by defaults isn't silently erased"
+        assert_eq!(saved["types"]["future"], doc["types"]["future"]);
+        assert_eq!(saved["types"]["tabs"], json!(false));
+        assert_eq!(
+            saved["profiles"], doc["profiles"],
+            "every link survives, readable or not"
         );
-        with_bad_type["types"] = json!({ "tabs": false, "bad": "x" });
-        std::fs::write(&path, serde_json::to_vec(&with_bad_type).unwrap()).unwrap();
+        assert_eq!(saved["deviceId"], doc["deviceId"]);
+        let read_back = waiting_legacy_doc(&RealFs, dir.path()).unwrap();
+        assert_eq!(read_back.types.get("tabs"), Some(&false));
+        assert_eq!(read_back.types.get("history"), Some(&false));
+        assert!(matches!(
+            plan(&RealFs, dir.path(), None, &key_for_dev),
+            Ok(Plan::Locked)
+        ));
+    }
+
+    #[test]
+    fn a_marker_that_cant_be_read_is_an_error_when_the_head_doesnt_settle_it() {
+        let _quiet = quiet();
+        let dir = tempfile::tempdir().unwrap();
+        fixture("with-device", dir.path());
+        std::fs::create_dir_all(store_root(dir.path()).join(MARKER)).unwrap();
         assert!(
-            editable_legacy_doc(&RealFs, dir.path()).is_err(),
-            "a bad type entry alongside valid ones isn't silently reset to defaults"
+            still_deferred(&RealFs, dir.path()).is_err(),
+            "an unreadable marker isn't taken as 'not consumed'"
         );
+        assert!(plan(&RealFs, dir.path(), None, &|_| None).is_err());
     }
 
     #[test]

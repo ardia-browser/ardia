@@ -36,4 +36,39 @@ final class MouseShortcutTableTests: XCTestCase {
     XCTAssertEqual(MouseShortcutTable.modifierNames(command | shift | capsLock), ["shift", "command"])
     XCTAssertEqual(MouseShortcutTable.modifierNames(0), [])
   }
+
+  func testSidebarSpaceNavigationMapsBackAndForwardOnlyOverTheSidebar() {
+    let table = MouseShortcutTable([:], sidebarSpaceNavigation: true)
+    XCTAssertFalse(table.isEmpty)
+    XCTAssertEqual(table.match(button: 3, modifierFlags: 0, overSidebar: { true }), MouseShortcutMatch(commandId: "previousProfile", source: .sidebarNavigation))
+    XCTAssertEqual(table.match(button: 4, modifierFlags: 0, overSidebar: { true }), MouseShortcutMatch(commandId: "nextProfile", source: .sidebarNavigation))
+    XCTAssertEqual(table.match(button: 3, modifierFlags: capsLock | numericPad, overSidebar: { true }), MouseShortcutMatch(commandId: "previousProfile", source: .sidebarNavigation))
+    XCTAssertNil(table.match(button: 3, modifierFlags: 0, overSidebar: { false }))
+    XCTAssertNil(table.match(button: 4, modifierFlags: 0, overSidebar: { false }))
+    XCTAssertNil(table.match(button: 2, modifierFlags: 0, overSidebar: { true }))
+    XCTAssertNil(table.match(button: 3, modifierFlags: shift, overSidebar: { true }))
+    XCTAssertNil(table.match(button: 4, modifierFlags: command, overSidebar: { true }))
+  }
+
+  func testSidebarSpaceNavigationDisabledLeavesTableEmptyAndMatchesNothing() {
+    let table = MouseShortcutTable([:], sidebarSpaceNavigation: false)
+    var probes = 0
+    XCTAssertTrue(table.isEmpty)
+    XCTAssertNil(table.match(button: 3, modifierFlags: 0, overSidebar: { probes += 1; return true }))
+    XCTAssertNil(table.match(button: 4, modifierFlags: 0, overSidebar: { probes += 1; return true }))
+    XCTAssertEqual(probes, 0)
+  }
+
+  func testCustomMouseShortcutsAlwaysTakePrecedenceOverSidebarNavigation() {
+    let table = MouseShortcutTable(["closeTab": ["mouse:4"]], sidebarSpaceNavigation: true)
+    var probes = 0
+    XCTAssertEqual(table.match(button: 3, modifierFlags: 0, overSidebar: { probes += 1; return true }), MouseShortcutMatch(commandId: "closeTab", source: .custom))
+    XCTAssertEqual(table.match(button: 3, modifierFlags: 0, overSidebar: { probes += 1; return false }), MouseShortcutMatch(commandId: "closeTab", source: .custom))
+    XCTAssertEqual(probes, 0)
+    XCTAssertEqual(table.match(button: 4, modifierFlags: 0, overSidebar: { probes += 1; return true }), MouseShortcutMatch(commandId: "nextProfile", source: .sidebarNavigation))
+    XCTAssertEqual(probes, 1)
+    XCTAssertNil(table.match(button: 2, modifierFlags: 0, overSidebar: { probes += 1; return true }))
+    XCTAssertNil(table.match(button: 4, modifierFlags: command, overSidebar: { probes += 1; return true }))
+    XCTAssertEqual(probes, 1)
+  }
 }

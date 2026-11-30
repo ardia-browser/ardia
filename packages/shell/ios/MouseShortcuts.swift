@@ -2,6 +2,7 @@ import AppKit
 
 final class MouseShortcuts {
   static let shared = MouseShortcuts()
+  static let sidebarIdentifier = "ardia.sidebar"
 
   private var table = MouseShortcutTable()
   private var monitor: Any?
@@ -10,8 +11,8 @@ final class MouseShortcuts {
 
   var isInstalled: Bool { monitor != nil }
 
-  func update(_ bindings: [String: [String]]) {
-    table = MouseShortcutTable(bindings)
+  func update(_ bindings: [String: [String]], sidebarSpaceNavigation: Bool = false) {
+    table = MouseShortcutTable(bindings, sidebarSpaceNavigation: sidebarSpaceNavigation)
     if table.isEmpty { uninstallWhenReleased() } else { install() }
   }
 
@@ -23,6 +24,19 @@ final class MouseShortcuts {
   static func bindable(_ item: NSMenuItem) -> CommandItem? {
     guard let item = item as? CommandItem, item.command != "tabSwitcher" else { return nil }
     return item
+  }
+
+  static func isOverSidebar(_ event: NSEvent, in window: NSWindow) -> Bool {
+    guard NSApp.modalWindow == nil, window.attachedSheet == nil, !MenusModule.isMenuOpen else { return false }
+    guard let root = window.contentView?.superview ?? window.contentView,
+      var view = root.hitTest(event.locationInWindow)
+    else { return false }
+    while true {
+      if view is OutsidePressArea || view is NSText || view is NSTextField { return false }
+      if view.accessibilityIdentifier() == Self.sidebarIdentifier { return true }
+      guard let parent = view.superview else { return false }
+      view = parent
+    }
   }
 
   private func install() {
@@ -52,13 +66,15 @@ final class MouseShortcuts {
     }
     heldButtons.remove(button)
     guard !ShortcutRecorder.shared.isRecording,
-      let id = table.command(button: button, modifierFlags: event.modifierFlags.rawValue),
       let window = event.window, let windowId = MouseShortcuts.browserWindowId(of: window),
-      let item = MainMenu.commandItem(shortcutId: id)
+      let match = table.match(button: button, modifierFlags: event.modifierFlags.rawValue, overSidebar: { Self.isOverSidebar(event, in: window) }),
+      let item = MainMenu.commandItem(shortcutId: match.commandId)
     else { return event }
     heldButtons.insert(button)
     if window !== NSApp.keyWindow || MenuTarget.shared.validateMenuItem(item) {
-      MenuTarget.shared.perform(item, in: window, windowId: windowId, mouseButton: MouseShortcutTable.telemetryNames[button])
+      let mouseButton = match.source == .custom ? MouseShortcutTable.telemetryNames[button] : nil
+      let sidebarMouseButton = match.source == .sidebarNavigation ? MouseShortcutTable.sidebarTelemetryNames[button] : nil
+      MenuTarget.shared.perform(item, in: window, windowId: windowId, mouseButton: mouseButton, sidebarMouseButton: sidebarMouseButton)
     }
     return nil
   }

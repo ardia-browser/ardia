@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 
 const MB = 1024 * 1024;
+const HOST = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const META = ".scratch-sync";
 
 export const defaultRoots = (home = os.homedir()) => [
   { label: "ardia-scratch", path: path.join(home, "ardia-scratch") },
@@ -14,126 +16,305 @@ export const defaultRoots = (home = os.homedir()) => [
   { label: "tmp", path: "/private/tmp" },
 ];
 
+const capMb = (value, fallback) => {
+  const n = Number(value);
+  return (Number.isFinite(n) && n > 0 ? n : fallback) * MB;
+};
+
 export function settings(env = process.env, home = os.homedir()) {
-  const configFile = env.ARDIA_SCRATCH_SYNC_CONFIG || path.join(home, ".config/ardia/scratch-sync.json");
+  const configFile =
+    env.ARDIA_SCRATCH_SYNC_CONFIG ||
+    path.join(home, ".config/ardia/scratch-sync.json");
   let saved = {};
   try {
     saved = JSON.parse(fs.readFileSync(configFile, "utf8"));
   } catch {}
   const roots = env.ARDIA_SCRATCH_SYNC_ROOTS
-    ? env.ARDIA_SCRATCH_SYNC_ROOTS.split(":").filter(Boolean).map((p) => ({ label: path.basename(p).replace(/^\./, ""), path: p }))
+    ? env.ARDIA_SCRATCH_SYNC_ROOTS.split(":")
+        .filter(Boolean)
+        .map((p) => ({ label: path.basename(p).replace(/^\./, ""), path: p }))
     : defaultRoots(home);
+  const labels = roots.map((r) => r.label);
+  if (
+    new Set(labels).size !== labels.length ||
+    labels.some((l) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(l))
+  ) {
+    throw new Error(
+      `source labels must be unique plain names: ${labels.join(", ")}`,
+    );
+  }
+  const host = env.ARDIA_SCRATCH_HOST || saved.host || null;
   return {
     configFile,
-    host: env.ARDIA_SCRATCH_HOST || saved.host || null,
-    mirror: env.ARDIA_SCRATCH_SYNC_MIRROR || path.join(home, "Library/Mobile Documents/com~apple~CloudDocs/ardia-scratch"),
+    host: host && HOST.test(host) ? host : null,
+    badHost: host && !HOST.test(host) ? host : null,
+    mirror:
+      env.ARDIA_SCRATCH_SYNC_MIRROR ||
+      path.join(
+        home,
+        "Library/Mobile Documents/com~apple~CloudDocs/ardia-scratch",
+      ),
     roots,
-    stateDir: env.ARDIA_SCRATCH_SYNC_STATE || path.join(home, "Library/Caches/ardia-scratch-sync"),
+    stateDir:
+      env.ARDIA_SCRATCH_SYNC_STATE ||
+      path.join(home, "Library/Caches/ardia-scratch-sync"),
     caps: {
-      file: Number(env.ARDIA_SCRATCH_SYNC_FILE_MB || 25) * MB,
-      folder: Number(env.ARDIA_SCRATCH_SYNC_FOLDER_MB || 500) * MB,
-      media: Number(env.ARDIA_SCRATCH_SYNC_MEDIA_MB || 2) * MB,
-      archive: Number(env.ARDIA_SCRATCH_SYNC_ARCHIVE_MB || 5) * MB,
-      gitBlob: Number(env.ARDIA_SCRATCH_SYNC_GIT_MB || 100) * MB,
+      file: capMb(env.ARDIA_SCRATCH_SYNC_FILE_MB, 25),
+      folder: capMb(env.ARDIA_SCRATCH_SYNC_FOLDER_MB, 500),
+      media: capMb(env.ARDIA_SCRATCH_SYNC_MEDIA_MB, 2),
+      archive: capMb(env.ARDIA_SCRATCH_SYNC_ARCHIVE_MB, 5),
+      gitBlob: capMb(env.ARDIA_SCRATCH_SYNC_GIT_MB, 100),
     },
   };
 }
 
-const SENSITIVE_DIRS = new Set(["chromium", "webkit", ".ssh", "keychains", "mobile documents"]);
+const SENSITIVE_DIRS = new Set([
+  "chromium",
+  "webkit",
+  ".ssh",
+  "keychains",
+  "mobile documents",
+]);
 const SENSITIVE_REPO_DIRS = new Set([".ssh", "keychains"]);
 const SENSITIVE_NAMES = [
-  /^cookies(-journal)?$/i,
-  /^(safe browsing |extension )?cookies(-journal)?$/i,
-  /^login data( for account)?(-journal)?$/i,
+  /^(safe browsing |extension )?cookies(-journal|-wal|-shm)?$/i,
+  /^login data( for account)?(-journal|-wal|-shm)?$/i,
   /^local state$/i,
-  /^history(-journal)?$/i,
-  /^web data(-journal)?$/i,
+  /^history(-journal|-wal|-shm)?$/i,
+  /^web data(-journal|-wal|-shm)?$/i,
   /^secure preferences$/i,
-  /^trust tokens(-journal)?$/i,
+  /^trust tokens(-journal|-wal|-shm)?$/i,
   /^network persistent state$/i,
+  /^ardiacontrol\.sock(\.lock)?$/i,
   /\.(sqlite|sqlite3|db)(-wal|-shm|-journal)?$/i,
   /\.keychain(-db)?$/i,
 ];
-const PROFILE_MARKERS = ["ArdiaControl.sock.lock", "Local State", "Cookies", "Login Data"];
-const MEDIA = /\.(mov|mp4|m4v|webm|mkv|avi|png|jpe?g|gif|heic|tiff?|bmp|webp|raw|yuv|rgba|y4m)$/i;
+const PROFILE_MARKERS = [
+  "ArdiaControl.sock.lock",
+  "Local State",
+  "Cookies",
+  "Login Data",
+];
+const MEDIA =
+  /\.(mov|mp4|m4v|webm|mkv|avi|png|jpe?g|gif|heic|tiff?|bmp|webp|raw|yuv|rgba|y4m|mp3|wav|aiff?|m4a|flac|ogg|opus|caf)$/i;
 const ARCHIVE = /\.(zip|tar|tgz|tbz2?|txz|gz|bz2|xz|zst|7z|rar)$/i;
 
-export function sensitiveReason(rel, isProfileDir = () => false, { tracked = false } = {}) {
+export function sensitiveReason(
+  rel,
+  isProfileDir = () => false,
+  { tracked = false } = {},
+) {
   const parts = rel.split("/").filter(Boolean);
   const dirs = tracked ? SENSITIVE_REPO_DIRS : SENSITIVE_DIRS;
   for (let i = 0; i < parts.length - 1; i++) {
     if (dirs.has(parts[i].toLowerCase())) return `sensitive-dir:${parts[i]}`;
   }
   const name = parts.at(-1) ?? "";
-  for (const re of SENSITIVE_NAMES) if (re.test(name)) return `sensitive-name:${name}`;
+  for (const re of SENSITIVE_NAMES)
+    if (re.test(name)) return `sensitive-name:${name}`;
   for (let i = parts.length - 1; i >= 0; i--) {
-    if (isProfileDir(parts.slice(0, i).join("/"))) return `profile:${parts.slice(0, i).join("/")}`;
+    if (isProfileDir(parts.slice(0, i).join("/")))
+      return `profile:${parts.slice(0, i).join("/")}`;
   }
   return null;
+}
+
+export function capFor(rel, caps) {
+  if (MEDIA.test(rel)) return Math.min(caps.media, caps.file);
+  if (ARCHIVE.test(rel)) return Math.min(caps.archive, caps.file);
+  return caps.file;
 }
 
 export function capReason(rel, size, caps) {
-  if (size > caps.file) return `over-file-cap:${size}`;
-  if (MEDIA.test(rel) && size > caps.media) return `over-media-cap:${size}`;
-  if (ARCHIVE.test(rel) && size > caps.archive) return `over-archive-cap:${size}`;
-  return null;
+  const cap = capFor(rel, caps);
+  if (size <= cap) return null;
+  if (cap === caps.file) return `over-file-cap:${size}`;
+  return MEDIA.test(rel)
+    ? `over-media-cap:${size}`
+    : `over-archive-cap:${size}`;
 }
 
-let emptyGitDir;
-function emptyGit(stateDir) {
-  if (emptyGitDir && fs.existsSync(emptyGitDir)) return emptyGitDir;
-  emptyGitDir = path.join(stateDir, "empty.git");
-  if (!fs.existsSync(path.join(emptyGitDir, "HEAD"))) {
-    fs.mkdirSync(stateDir, { recursive: true });
-    execFileSync("git", ["init", "-q", "--bare", emptyGitDir]);
-  }
-  return emptyGitDir;
-}
+const gitEnv = () => {
+  const env = {
+    ...process.env,
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
+  delete env.GIT_EXTERNAL_DIFF;
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  return env;
+};
+const SAFE_CONFIG = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.untrackedCache=false",
+  "-c",
+  "diff.autoRefreshIndex=false",
+  "-c",
+  "core.quotePath=false",
+  "-c",
+  "diff.external=",
+];
 
-function git(cwd, args, opts = {}) {
-  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: opts.encoding ?? "utf8", maxBuffer: 1 << 30, timeout: opts.timeout ?? 120000 });
+function git(cwd, args, { input, buffer = false, timeout = 300000 } = {}) {
+  const r = spawnSync("git", [...SAFE_CONFIG, "-C", cwd, ...args], {
+    encoding: buffer ? "buffer" : "utf8",
+    env: gitEnv(),
+    input,
+    maxBuffer: 1 << 30,
+    timeout,
+  });
   if (r.error) throw new Error(`git ${args[0]} in ${cwd}: ${r.error.message}`);
   return r;
 }
 
-function listNul(out) {
-  return out.split("\0").filter(Boolean);
+function gitOk(cwd, args, opts) {
+  const r = git(cwd, args, opts);
+  if (r.status !== 0)
+    throw new Error(
+      `git ${args.join(" ")} in ${cwd} failed: ${String(r.stderr).trim().split("\n").at(-1)}`,
+    );
+  return r.stdout;
+}
+
+const listNul = (out) => String(out).split("\0").filter(Boolean);
+
+let emptyGitDir;
+function emptyGit(stateDir) {
+  if (emptyGitDir && fs.existsSync(path.join(emptyGitDir, "HEAD")))
+    return emptyGitDir;
+  emptyGitDir = path.join(stateDir, "empty.git");
+  if (!fs.existsSync(path.join(emptyGitDir, "HEAD"))) {
+    fs.mkdirSync(stateDir, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", emptyGitDir], {
+      env: gitEnv(),
+    });
+  }
+  return emptyGitDir;
 }
 
 export function listPlain(dir, ignoreFile, stateDir) {
-  const r = spawnSync("git", ["--git-dir", emptyGit(stateDir), "--work-tree", dir, "ls-files", "-o", "-z", `--exclude-from=${ignoreFile}`, "--exclude-per-directory=.gitignore"], {
-    cwd: dir,
-    encoding: "utf8",
-    maxBuffer: 1 << 30,
-    timeout: 600000,
-  });
-  if (r.error || r.status !== 0) throw new Error(`listing ${dir} failed: ${r.error?.message ?? r.stderr.trim()}`);
+  const r = spawnSync(
+    "git",
+    [
+      ...SAFE_CONFIG,
+      "--git-dir",
+      emptyGit(stateDir),
+      "--work-tree",
+      dir,
+      "ls-files",
+      "-o",
+      "-z",
+      `--exclude-from=${ignoreFile}`,
+      "--exclude-per-directory=.gitignore",
+    ],
+    {
+      cwd: dir,
+      encoding: "utf8",
+      env: gitEnv(),
+      maxBuffer: 1 << 30,
+      timeout: 600000,
+    },
+  );
+  if (r.error || r.status !== 0)
+    throw new Error(
+      `listing ${dir} failed: ${r.error?.message ?? r.stderr.trim()}`,
+    );
   return listNul(r.stdout);
 }
 
-export function isCheckout(dir) {
-  if (!fs.existsSync(path.join(dir, ".git"))) return false;
-  const r = git(dir, ["rev-parse", "-q", "--verify", "HEAD^{commit}"]);
-  return r.status === 0 && git(dir, ["rev-parse", "--show-toplevel"]).stdout.trim() === fs.realpathSync(dir);
+export function ignoredNames(dir, names, ignoreFile, stateDir) {
+  if (!names.length) return new Set();
+  const r = spawnSync(
+    "git",
+    [
+      ...SAFE_CONFIG,
+      "--git-dir",
+      emptyGit(stateDir),
+      "--work-tree",
+      dir,
+      "-c",
+      `core.excludesFile=${ignoreFile}`,
+      "check-ignore",
+      "--no-index",
+      "-z",
+      "--stdin",
+    ],
+    {
+      cwd: dir,
+      input: names.join("\0") + "\0",
+      encoding: "utf8",
+      env: gitEnv(),
+      timeout: 60000,
+    },
+  );
+  if (r.error || (r.status !== 0 && r.status !== 1))
+    throw new Error(
+      `check-ignore in ${dir} failed: ${r.error?.message ?? r.stderr.trim()}`,
+    );
+  return new Set(listNul(r.stdout));
 }
 
-function profileDetector(base) {
-  const cache = new Map();
-  return (relDir) => {
-    if (cache.has(relDir)) return cache.get(relDir);
-    const abs = path.join(base, relDir);
-    const hit = PROFILE_MARKERS.some((m) => fs.existsSync(path.join(abs, m)));
-    cache.set(relDir, hit);
-    return hit;
-  };
+const exists = (p) => {
+  try {
+    fs.lstatSync(p);
+    return true;
+  } catch (e) {
+    if (e.code === "ENOENT" || e.code === "ENOTDIR") return false;
+    return true;
+  }
+};
+
+const classCache = new Map();
+export function classifyDir(abs) {
+  if (classCache.has(abs)) return classCache.get(abs);
+  let kind = null;
+  if (PROFILE_MARKERS.some((m) => exists(path.join(abs, m)))) kind = "profile";
+  else if (exists(path.join(abs, "CACHEDIR.TAG"))) kind = "cache";
+  else if (
+    !exists(path.join(abs, ".git")) &&
+    exists(path.join(abs, "HEAD")) &&
+    exists(path.join(abs, "objects")) &&
+    exists(path.join(abs, "refs"))
+  )
+    kind = "bare-repo";
+  classCache.set(abs, kind);
+  return kind;
 }
 
-export function cacheDirsOf(rels) {
-  const dirs = rels.filter((r) => r === "CACHEDIR.TAG" || r.endsWith("/CACHEDIR.TAG")).map((r) => r.slice(0, -"CACHEDIR.TAG".length));
-  return (rel) => dirs.some((d) => rel.startsWith(d));
+function ancestorKind(topAbs, dirAbs) {
+  const rel = path.relative(topAbs, dirAbs);
+  const parts = rel ? rel.split("/") : [];
+  let cur = topAbs;
+  for (let i = 0; i <= parts.length; i++) {
+    if (i > 0) cur = path.join(cur, parts[i - 1]);
+    const kind = classifyDir(cur);
+    if (kind) return { kind, at: path.relative(topAbs, cur) };
+  }
+  return null;
 }
 
-function fileEntry(abs) {
+function checkoutState(dir) {
+  if (!exists(path.join(dir, ".git"))) return "plain";
+  const top = git(dir, ["rev-parse", "--show-toplevel"]);
+  if (top.status !== 0) return "broken";
+  if (top.stdout.replace(/\n$/, "") !== fs.realpathSync(dir)) return "plain";
+  if (git(dir, ["rev-parse", "-q", "--verify", "HEAD^{commit}"]).status !== 0)
+    return "unborn";
+  return "checkout";
+}
+
+export const isCheckout = (dir) => checkoutState(dir) === "checkout";
+
+const stripCredentials = (url) =>
+  url && url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^@/]*@/i, "$1");
+
+function entryOf(abs) {
   let st;
   try {
     st = fs.lstatSync(abs);
@@ -141,116 +322,275 @@ function fileEntry(abs) {
     return null;
   }
   if (!st.isFile()) return null;
-  return { size: st.size, mtimeMs: st.mtimeMs };
+  return { size: st.size, mtimeMs: st.mtimeMs, dev: st.dev, ino: st.ino };
 }
 
-export function checkoutSave(dir, ignoreFile, caps, skip) {
-  const out = { files: [], generated: [], nested: [] };
-  const head = git(dir, ["rev-parse", "HEAD"]).stdout.trim();
-  const branch = git(dir, ["symbolic-ref", "-q", "--short", "HEAD"]).stdout.trim() || null;
-  const remotes = git(dir, ["remote"]).stdout.split("\n").filter(Boolean);
-  const remoteName = remotes.includes("origin") ? "origin" : remotes[0];
-  const remote = remoteName ? git(dir, ["remote", "get-url", remoteName]).stdout.trim() : null;
-  const hasRemoteRefs = git(dir, ["for-each-ref", "--count=1", "refs/remotes"]).stdout.trim() !== "";
-  const notRemotes = hasRemoteRefs ? ["--not", "--remotes"] : [];
-  const unpushed = git(dir, ["rev-list", "HEAD", ...notRemotes]).stdout.split("\n").filter(Boolean);
-  const boundary = hasRemoteRefs ? git(dir, ["rev-list", "--boundary", "HEAD", "--not", "--remotes"]).stdout.split("\n").find((l) => l.startsWith("-")) : null;
-  const base = unpushed.length === 0 ? head : boundary ? boundary.slice(1) : null;
-  const stash = git(dir, ["rev-parse", "-q", "--verify", "refs/stash"]).status === 0;
-  const manifest = { version: 1, path: dir, remote, branch, head, base, unpushed: unpushed.length, stash, bundle: false, patch: false };
+function screenObjects(dir, refs, notRemotes, caps) {
+  const names = listNul(
+    gitOk(dir, [
+      "log",
+      "--no-renames",
+      "--name-only",
+      "-z",
+      "--format=",
+      ...refs,
+      ...notRemotes,
+    ]),
+  );
+  const bad = names
+    .map((f) => sensitiveReason(f, undefined, { tracked: true }))
+    .find(Boolean);
+  if (bad) return `commits-touch-${bad}`;
+  const objects = gitOk(dir, ["rev-list", "--objects", ...refs, ...notRemotes])
+    .split("\n")
+    .map((l) => l.split(" ")[0])
+    .filter(Boolean);
+  if (!objects.length) return null;
+  const sizes = gitOk(
+    dir,
+    ["cat-file", "--batch-check=%(objecttype) %(objectsize)"],
+    { input: objects.join("\n") + "\n" },
+  );
+  for (const line of sizes.split("\n")) {
+    const [type, size] = line.split(" ");
+    if (type === "missing") return "object-missing";
+    if (type === "blob" && Number(size) > caps.file)
+      return `blob-over-cap:${size}`;
+  }
+  return null;
+}
 
-  if (unpushed.length || stash) {
-    const changed = base
-      ? git(dir, ["diff", "--name-only", base, "HEAD"]).stdout
-      : git(dir, ["ls-tree", "-r", "--name-only", "HEAD"]).stdout;
-    const bad = changed.split("\n").filter(Boolean).map((f) => sensitiveReason(f, undefined, { tracked: true })).find(Boolean);
-    if (bad) skip("checkout-bundle", ".scratch-sync/unpushed.bundle", `commits-touch-${bad}`);
-    else {
-      const tmp = path.join(os.tmpdir(), `scratch-sync-${process.pid}-${createHash("sha1").update(dir).digest("hex").slice(0, 10)}.bundle`);
-      const refs = [...(unpushed.length ? ["HEAD"] : []), ...(stash ? ["refs/stash"] : [])];
-      const r = git(dir, ["bundle", "create", "-q", tmp, ...refs, ...notRemotes], { timeout: 600000 });
-      const shallow = git(dir, ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true";
-      if (r.status !== 0 && shallow && base && unpushed.length) {
-        fs.rmSync(tmp, { force: true });
-        const mbox = spawnSync("git", ["-C", dir, "format-patch", "--binary", "--stdout", `${base}..HEAD`], { maxBuffer: 1 << 30, timeout: 600000 });
-        if (mbox.error || mbox.status !== 0) skip("checkout-bundle", ".scratch-sync/unpushed.mbox", "format-patch-failed");
-        else if (mbox.stdout.length > caps.gitBlob) skip("checkout-bundle", ".scratch-sync/unpushed.mbox", `over-git-cap:${mbox.stdout.length}`);
-        else {
-          out.generated.push({ rel: ".scratch-sync/unpushed.mbox", content: mbox.stdout, size: mbox.stdout.length });
-          manifest.mbox = true;
-        }
-      } else if (r.status !== 0) skip("checkout-bundle", ".scratch-sync/unpushed.bundle", `bundle-failed:${r.stderr.trim().split("\n").at(-1)}`);
+export function checkoutSave(dir, ignoreFile, caps, skip, stage) {
+  const out = { files: [], generated: [], nested: [] };
+  const head = gitOk(dir, ["rev-parse", "HEAD"]).trim();
+  const branch =
+    git(dir, ["symbolic-ref", "-q", "--short", "HEAD"]).stdout.trim() || null;
+  const remotes = gitOk(dir, ["remote"]).split("\n").filter(Boolean);
+  const remoteName = remotes.includes("origin") ? "origin" : remotes[0];
+  const remote = remoteName
+    ? stripCredentials(gitOk(dir, ["remote", "get-url", remoteName]).trim())
+    : null;
+  const hasRemoteRefs =
+    gitOk(dir, ["for-each-ref", "--count=1", "refs/remotes"]).trim() !== "";
+  const notRemotes = hasRemoteRefs ? ["--not", "--remotes"] : [];
+  const stash =
+    git(dir, ["rev-parse", "-q", "--verify", "refs/stash"]).status === 0;
+  const refs = ["HEAD", "--branches", ...(stash ? ["refs/stash"] : [])];
+  const unpushedHead = gitOk(dir, ["rev-list", "HEAD", ...notRemotes])
+    .split("\n")
+    .filter(Boolean);
+  const unpushedAll = gitOk(dir, ["rev-list", ...refs, ...notRemotes])
+    .split("\n")
+    .filter(Boolean);
+  const boundary = hasRemoteRefs
+    ? gitOk(dir, ["rev-list", "--boundary", "HEAD", "--not", "--remotes"])
+        .split("\n")
+        .find((l) => l.startsWith("-"))
+    : null;
+  const base =
+    unpushedHead.length === 0 ? head : boundary ? boundary.slice(1) : null;
+  const manifest = {
+    version: 2,
+    path: dir,
+    remote,
+    branch,
+    head,
+    base,
+    unpushed: unpushedHead.length,
+    saved: unpushedAll.length,
+    stash,
+    bundle: false,
+    mbox: false,
+    patch: false,
+    complete: true,
+  };
+  const incomplete = (rel, reason) => {
+    manifest.complete = false;
+    skip("checkout", rel, reason);
+  };
+
+  if (unpushedAll.length) {
+    const shallow =
+      git(dir, ["rev-parse", "--is-shallow-repository"]).stdout.trim() ===
+      "true";
+    if (!shallow) {
+      const bad = screenObjects(dir, refs, notRemotes, caps);
+      if (bad) incomplete(`${META}/unpushed.bundle`, bad);
       else {
-        const size = fs.statSync(tmp).size;
-        if (size > caps.gitBlob) {
-          skip("checkout-bundle", ".scratch-sync/unpushed.bundle", `over-git-cap:${size}`);
-          fs.rmSync(tmp, { force: true });
-        } else {
-          out.generated.push({ rel: ".scratch-sync/unpushed.bundle", file: tmp, size });
-          manifest.bundle = true;
+        const tmp = path.join(
+          stage,
+          `${createHash("sha1").update(dir).digest("hex").slice(0, 16)}.bundle`,
+        );
+        const r = git(
+          dir,
+          ["bundle", "create", "-q", tmp, ...refs, ...notRemotes],
+          { timeout: 600000 },
+        );
+        if (r.status !== 0)
+          incomplete(
+            `${META}/unpushed.bundle`,
+            `bundle-failed:${r.stderr.trim().split("\n").at(-1)}`,
+          );
+        else {
+          const size = fs.statSync(tmp).size;
+          if (size > caps.gitBlob)
+            incomplete(`${META}/unpushed.bundle`, `over-git-cap:${size}`);
+          else {
+            out.generated.push({
+              rel: `${META}/unpushed.bundle`,
+              file: tmp,
+              size,
+            });
+            manifest.bundle = true;
+          }
         }
       }
-    }
+    } else if (base && unpushedHead.length) {
+      const bad = screenObjects(dir, ["HEAD"], ["--not", base], caps);
+      if (bad) incomplete(`${META}/unpushed.mbox`, bad);
+      else {
+        const mbox = git(
+          dir,
+          [
+            "format-patch",
+            "--binary",
+            "--no-renames",
+            "--stdout",
+            `${base}..HEAD`,
+          ],
+          { buffer: true, timeout: 600000 },
+        );
+        if (mbox.status !== 0)
+          incomplete(`${META}/unpushed.mbox`, "format-patch-failed");
+        else if (mbox.stdout.length > caps.gitBlob)
+          incomplete(
+            `${META}/unpushed.mbox`,
+            `over-git-cap:${mbox.stdout.length}`,
+          );
+        else {
+          out.generated.push({
+            rel: `${META}/unpushed.mbox`,
+            content: mbox.stdout,
+            size: mbox.stdout.length,
+          });
+          manifest.mbox = true;
+        }
+      }
+      if (stash || unpushedAll.length > unpushedHead.length)
+        incomplete(`${META}/unpushed.mbox`, "shallow-clone-saves-head-only");
+    } else incomplete(`${META}/unpushed.bundle`, "shallow-clone-without-base");
   }
 
-  const dirty = git(dir, ["diff", "HEAD", "--name-only", "-z"]).stdout;
-  const changedFiles = listNul(dirty);
-  if (changedFiles.length) {
-    const why = (f) => sensitiveReason(f, undefined, { tracked: true });
-    const excluded = changedFiles.filter(why);
-    for (const f of excluded) skip("checkout-patch", f, `sensitive:${why(f)}`);
-    const pathspec = excluded.length ? ["--", ".", ...excluded.map((f) => `:(exclude,literal)${f}`)] : [];
-    const r = spawnSync("git", ["-C", dir, "diff", "HEAD", "--binary", ...pathspec], { maxBuffer: 1 << 30, timeout: 600000 });
-    if (r.error || r.status !== 0) skip("checkout-patch", ".scratch-sync/uncommitted.patch", `diff-failed`);
-    else if (r.stdout.length > caps.gitBlob) skip("checkout-patch", ".scratch-sync/uncommitted.patch", `over-git-cap:${r.stdout.length}`);
+  const isProfile = (relDir) =>
+    classifyDir(path.join(dir, relDir)) === "profile";
+  const diffFlags = [
+    "--no-renames",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--ignore-submodules",
+  ];
+  const changed = listNul(
+    gitOk(dir, ["diff", "HEAD", ...diffFlags, "--name-only", "-z"]),
+  );
+  if (changed.length) {
+    const excluded = [];
+    for (const f of changed) {
+      const why = sensitiveReason(f, isProfile, { tracked: true });
+      const e = entryOf(path.join(dir, f));
+      const reason =
+        why ?? (e && e.size > caps.file ? `over-file-cap:${e.size}` : null);
+      if (reason) {
+        excluded.push(f);
+        incomplete(f, `patch-excludes:${reason}`);
+      }
+    }
+    const pathspec = [
+      "--",
+      ".",
+      ...excluded.map((f) => `:(exclude,literal)${f}`),
+    ];
+    const r = git(
+      dir,
+      ["diff", "HEAD", ...diffFlags, "--binary", ...pathspec],
+      { buffer: true, timeout: 600000 },
+    );
+    if (r.status !== 0) incomplete(`${META}/uncommitted.patch`, "diff-failed");
+    else if (r.stdout.length > caps.gitBlob)
+      incomplete(
+        `${META}/uncommitted.patch`,
+        `over-git-cap:${r.stdout.length}`,
+      );
     else if (r.stdout.length) {
-      out.generated.push({ rel: ".scratch-sync/uncommitted.patch", content: r.stdout, size: r.stdout.length });
+      out.generated.push({
+        rel: `${META}/uncommitted.patch`,
+        content: r.stdout,
+        size: r.stdout.length,
+      });
       manifest.patch = true;
     }
   }
 
-  const untracked = listNul(git(dir, ["ls-files", "-o", "-z", "--exclude-standard", `--exclude-from=${ignoreFile}`]).stdout);
-  const isProfile = profileDetector(dir);
-  const inCache = cacheDirsOf(untracked);
+  const untracked = listNul(
+    gitOk(dir, [
+      "ls-files",
+      "-o",
+      "-z",
+      "--exclude-standard",
+      `--exclude-from=${ignoreFile}`,
+    ]),
+  );
   for (const rel of untracked) {
-    if (inCache(rel)) continue;
     if (rel.endsWith("/")) {
-      const sub = path.join(dir, rel.slice(0, -1));
-      if (fs.existsSync(path.join(sub, ".git"))) out.nested.push(rel.slice(0, -1));
+      if (exists(path.join(dir, rel, ".git")))
+        out.nested.push(rel.slice(0, -1));
       continue;
     }
-    const why = sensitiveReason(rel, isProfile);
-    if (why) {
-      skip("checkout-file", rel, why);
-      continue;
-    }
-    const e = fileEntry(path.join(dir, rel));
-    if (!e) continue;
-    const cap = capReason(rel, e.size, caps);
-    if (cap) {
-      skip("checkout-file", rel, cap);
-      continue;
-    }
-    out.files.push({ rel, abs: path.join(dir, rel), ...e });
+    admitFile(
+      dir,
+      rel,
+      caps,
+      (kind, r, reason) => skip(kind, r, reason),
+      out.files,
+    );
   }
-  out.generated.push({ rel: ".scratch-sync/manifest.json", content: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`), size: 0 });
+  const content = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
+  out.generated.push({
+    rel: `${META}/manifest.json`,
+    content,
+    size: content.length,
+    last: true,
+  });
   out.manifest = manifest;
   return out;
 }
 
-export function ignoredNames(dir, names, ignoreFile, stateDir) {
-  if (!names.length) return new Set();
-  const r = spawnSync("git", ["--git-dir", emptyGit(stateDir), "--work-tree", dir, "-c", `core.excludesFile=${ignoreFile}`, "check-ignore", "--no-index", "-z", "--stdin"], {
-    cwd: dir,
-    input: names.join("\0") + "\0",
-    encoding: "utf8",
-    timeout: 60000,
-  });
-  if (r.error || (r.status !== 0 && r.status !== 1)) throw new Error(`check-ignore in ${dir} failed: ${r.error?.message ?? r.stderr.trim()}`);
-  return new Set(listNul(r.stdout));
+function admitFile(base, rel, caps, skip, files) {
+  if (rel.split("/").includes(META) || rel.split("/").includes(".git")) {
+    skip("file", rel, "reserved-name");
+    return;
+  }
+  const dirKind = ancestorKind(base, path.join(base, path.dirname(rel)));
+  if (dirKind?.kind === "cache") return;
+  if (dirKind) {
+    skip("file", rel, `${dirKind.kind}:${dirKind.at}`);
+    return;
+  }
+  const why = sensitiveReason(rel);
+  if (why) {
+    skip("file", rel, why);
+    return;
+  }
+  const e = entryOf(path.join(base, rel));
+  if (!e) return;
+  const cap = capReason(rel, e.size, caps);
+  if (cap) {
+    skip("file", rel, cap);
+    return;
+  }
+  files.push({ rel, abs: path.join(base, rel), cap: capFor(rel, caps), ...e });
 }
 
-function topsOf(root, ignoreFile, stateDir) {
+function topsOf(root, ignoreFile, stateDir, incomplete) {
   const uid = process.getuid();
   let level = [""];
   for (let d = 0; d < (root.depth ?? 1); d++) {
@@ -260,16 +600,21 @@ function topsOf(root, ignoreFile, stateDir) {
       let names;
       try {
         names = fs.readdirSync(dir);
-      } catch {
+      } catch (e) {
+        incomplete.add(parent ? `${root.label}/${parent}` : root.label);
         continue;
       }
       const stats = new Map();
       for (const n of names) {
         try {
           stats.set(n, fs.lstatSync(path.join(dir, n)));
-        } catch {}
+        } catch {
+          incomplete.add(`${root.label}/${parent ? `${parent}/` : ""}${n}`);
+        }
       }
-      const keys = [...stats].map(([n, st]) => (st.isDirectory() ? `${n}/` : n));
+      const keys = [...stats].map(([n, st]) =>
+        st.isDirectory() ? `${n}/` : n,
+      );
       const ignored = ignoredNames(dir, keys, ignoreFile, stateDir);
       for (const [n, st] of stats) {
         if (st.isSymbolicLink() || st.uid !== uid) continue;
@@ -283,52 +628,134 @@ function topsOf(root, ignoreFile, stateDir) {
   return level;
 }
 
+const within = (child, parent) =>
+  child === parent || child.startsWith(`${parent}/`);
+const real = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+
 export function plan(cfg, ignoreFile, { only = [] } = {}) {
   const items = [];
   const skips = [];
-  for (const root of cfg.roots) {
-    if (!fs.existsSync(root.path)) continue;
-    for (const top of topsOf(root, ignoreFile, cfg.stateDir)) {
-      const abs = path.join(root.path, top);
-      if (only.length && !only.some((o) => abs === o || abs.startsWith(`${o}/`) || o.startsWith(`${abs}/`))) continue;
-      let st;
-      try {
-        st = fs.lstatSync(abs);
-      } catch {
-        continue;
+  const incomplete = new Set();
+  const realMirror = real(cfg.mirror);
+  const realState = real(cfg.stateDir);
+  fs.mkdirSync(cfg.stateDir, { recursive: true });
+  const stage = fs.mkdtempSync(path.join(cfg.stateDir, "stage-"));
+  const result = { items, skips, incomplete, stage, matched: 0 };
+  try {
+    for (const root of cfg.roots) {
+      if (!fs.existsSync(root.path)) continue;
+      const realRoot = real(root.path);
+      if (
+        within(realMirror, realRoot) ||
+        within(realRoot, realMirror) ||
+        within(realState, realRoot)
+      ) {
+        throw new Error(
+          `source ${root.path} overlaps the mirror or the state dir`,
+        );
       }
-      try {
-        items.push(planTop(cfg, ignoreFile, root, top, abs, st, skips));
-      } catch (e) {
-        skips.push({ root: root.label, top, rel: "", kind: "folder", reason: `list-failed:${e.message.split("\n")[0]}` });
-        items.push({ root: root.label, top, abs, files: [], generated: [], bytes: 0, skipped: "list-failed", preserve: true });
+      for (const top of topsOf(root, ignoreFile, cfg.stateDir, incomplete)) {
+        const abs = path.join(realRoot, top);
+        if (only.length && !only.some((o) => within(abs, o) || within(o, abs)))
+          continue;
+        result.matched++;
+        let st;
+        try {
+          st = fs.lstatSync(abs);
+        } catch {
+          incomplete.add(`${root.label}/${top}`);
+          continue;
+        }
+        try {
+          const item = planTop(
+            cfg,
+            ignoreFile,
+            root,
+            top,
+            abs,
+            st,
+            skips,
+            stage,
+          );
+          if (item) items.push(item);
+        } catch (e) {
+          skips.push({
+            root: root.label,
+            top,
+            rel: "",
+            kind: "folder",
+            reason: `list-failed:${e.message.split("\n")[0]}`,
+          });
+          incomplete.add(`${root.label}/${top}`);
+        }
       }
     }
+  } catch (e) {
+    discard(result);
+    throw e;
   }
-  return { items: items.filter(Boolean), skips };
+  return result;
 }
 
 export function discard(result) {
-  for (const item of result.items) for (const g of item.generated) if (g.file) fs.rmSync(g.file, { force: true });
+  if (result?.stage) fs.rmSync(result.stage, { recursive: true, force: true });
 }
 
-function planTop(cfg, ignoreFile, root, top, abs, st, skips) {
-  const item = { root: root.label, top, abs, files: [], generated: [], bytes: 0, skipped: null };
-  const skip = (prefix) => (kind, rel, reason) => skips.push({ root: root.label, top, rel: prefix ? `${prefix}/${rel}` : rel, kind, reason });
+function planTop(cfg, ignoreFile, root, top, abs, st, skips, stage) {
+  const item = {
+    root: root.label,
+    top,
+    abs,
+    files: [],
+    generated: [],
+    bytes: 0,
+    skipped: null,
+  };
+  const skip = (prefix) => (kind, rel, reason) =>
+    skips.push({
+      root: root.label,
+      top,
+      rel: prefix ? `${prefix}/${rel}` : rel,
+      kind,
+      reason,
+    });
   if (st.isFile()) {
-    const why = sensitiveReason(top) ?? capReason(top, st.size, cfg.caps);
+    const why =
+      sensitiveReason(path.basename(top)) ?? capReason(top, st.size, cfg.caps);
     if (why) {
-      skip("")("file", top, why);
+      skips.push({ root: root.label, top, rel: "", kind: "file", reason: why });
       return null;
     }
-    item.files.push({ rel: "", abs, size: st.size, mtimeMs: st.mtimeMs });
+    item.files.push({
+      rel: "",
+      abs,
+      cap: capFor(top, cfg.caps),
+      size: st.size,
+      mtimeMs: st.mtimeMs,
+      dev: st.dev,
+      ino: st.ino,
+    });
   } else if (st.isDirectory()) {
-    walkDir(cfg, ignoreFile, abs, "", item, skip);
+    walkDir(cfg, ignoreFile, abs, abs, "", item, skip, stage);
   } else return null;
-  item.bytes = [...item.files, ...item.generated].reduce((s, f) => s + f.size, 0);
+  item.bytes = [...item.files, ...item.generated].reduce(
+    (s, f) => s + f.size,
+    0,
+  );
   if (item.bytes > cfg.caps.folder) {
-    skips.push({ root: root.label, top, rel: "", kind: "folder", reason: `over-folder-cap:${item.bytes}` });
-    for (const g of item.generated) if (g.file) fs.rmSync(g.file, { force: true });
+    skips.push({
+      root: root.label,
+      top,
+      rel: "",
+      kind: "folder",
+      reason: `over-folder-cap:${item.bytes}`,
+    });
     item.skipped = `over-folder-cap:${item.bytes}`;
     item.files = [];
     item.generated = [];
@@ -336,111 +763,207 @@ function planTop(cfg, ignoreFile, root, top, abs, st, skips) {
   return item;
 }
 
-function walkDir(cfg, ignoreFile, abs, prefix, item, skip) {
-  if (isCheckout(abs)) {
-    const save = checkoutSave(abs, ignoreFile, cfg.caps, skip(prefix));
-    for (const f of save.files) item.files.push({ ...f, rel: join(prefix, f.rel) });
-    for (const g of save.generated) item.generated.push({ ...g, rel: join(prefix, g.rel) });
-    for (const n of save.nested) walkDir(cfg, ignoreFile, path.join(abs, n), join(prefix, n), item, skip);
+function walkDir(cfg, ignoreFile, topAbs, abs, prefix, item, skip, stage) {
+  const guard = ancestorKind(topAbs, abs);
+  if (guard) {
+    if (guard.kind !== "cache")
+      skip(prefix)("dir", "", `${guard.kind}:${guard.at}`);
     return;
   }
-  const isProfile = profileDetector(abs);
+  const state = checkoutState(abs);
+  if (state === "checkout") {
+    const save = checkoutSave(abs, ignoreFile, cfg.caps, skip(prefix), stage);
+    for (const f of save.files)
+      item.files.push({ ...f, rel: join(prefix, f.rel) });
+    for (const g of save.generated)
+      item.generated.push({ ...g, rel: join(prefix, g.rel) });
+    for (const n of save.nested)
+      walkDir(
+        cfg,
+        ignoreFile,
+        topAbs,
+        path.join(abs, n),
+        join(prefix, n),
+        item,
+        skip,
+        stage,
+      );
+    return;
+  }
+  if (state === "broken") {
+    skip(prefix)("dir", "", "broken-git-checkout");
+    throw new Error(`broken git checkout at ${abs}`);
+  }
   const listed = listPlain(abs, ignoreFile, cfg.stateDir);
-  const inCache = cacheDirsOf(listed);
+  const files = [];
   for (const rel of listed) {
-    if (inCache(rel)) continue;
     if (rel.endsWith("/")) {
       const sub = path.join(abs, rel.slice(0, -1));
-      if (fs.existsSync(path.join(sub, ".git"))) walkDir(cfg, ignoreFile, sub, join(prefix, rel.slice(0, -1)), item, skip);
+      if (exists(path.join(sub, ".git")))
+        walkDir(
+          cfg,
+          ignoreFile,
+          topAbs,
+          sub,
+          join(prefix, rel.slice(0, -1)),
+          item,
+          skip,
+          stage,
+        );
       continue;
     }
-    const why = sensitiveReason(rel, isProfile);
-    if (why) {
-      skip(prefix)("file", rel, why);
-      continue;
-    }
-    const e = fileEntry(path.join(abs, rel));
-    if (!e) continue;
-    const cap = capReason(rel, e.size, cfg.caps);
-    if (cap) {
-      skip(prefix)("file", rel, cap);
-      continue;
-    }
-    item.files.push({ rel: join(prefix, rel), abs: path.join(abs, rel), ...e });
+    admitFile(abs, rel, cfg.caps, skip(prefix), files);
   }
+  for (const f of files) item.files.push({ ...f, rel: join(prefix, f.rel) });
 }
 
 const join = (a, b) => (a && b ? `${a}/${b}` : a || b);
-
 const sha = (buf) => createHash("sha256").update(buf).digest("hex");
 
-export function apply(cfg, result, { log = () => {} } = {}) {
-  const hostRoot = path.join(cfg.mirror, cfg.host);
-  const want = new Map();
-  const keepExisting = (dir) => {
-    let names;
+function hostRootOf(cfg) {
+  if (!cfg.host) throw new Error("no valid host name");
+  fs.mkdirSync(cfg.mirror, { recursive: true });
+  const mirrorReal = fs.realpathSync(cfg.mirror);
+  const hostRoot = path.join(mirrorReal, cfg.host);
+  const st = (() => {
     try {
-      names = fs.readdirSync(dir);
+      return fs.lstatSync(hostRoot);
     } catch {
-      return;
+      return null;
     }
-    for (const name of names) {
-      const abs = path.join(dir, name);
-      const st = fs.lstatSync(abs);
-      if (st.isDirectory()) keepExisting(abs);
-      else want.set(path.relative(hostRoot, abs), { keep: true });
-    }
-  };
-  for (const item of result.items) {
-    if (item.preserve) keepExisting(path.join(hostRoot, item.root, item.top));
-    if (item.skipped) continue;
-    const base = path.join(item.root, item.top);
-    for (const f of item.files) want.set(path.join(base, f.rel), { src: f.abs, size: f.size, mtimeMs: f.mtimeMs });
-    for (const g of item.generated) want.set(path.join(base, g.rel), g);
+  })();
+  if (st && !st.isDirectory())
+    throw new Error(`${hostRoot} isn't a plain directory`);
+  if (!st) fs.mkdirSync(hostRoot);
+  return hostRoot;
+}
+
+function ensureDir(hostRoot, relDir) {
+  let cur = hostRoot;
+  for (const part of relDir ? relDir.split("/") : []) {
+    if (!part || part === "." || part === "..")
+      throw new Error(`bad mirror path ${relDir}`);
+    cur = path.join(cur, part);
+    let st = null;
+    try {
+      st = fs.lstatSync(cur);
+    } catch {}
+    if (st && !st.isDirectory()) fs.rmSync(cur, { force: true });
+    if (!st || !st.isDirectory()) fs.mkdirSync(cur);
   }
+  return cur;
+}
+
+let tmpSeq = 0;
+function publish(dir, name, writeTmp) {
+  const tmp = path.join(dir, `.ss-tmp-${process.pid}-${++tmpSeq}`);
+  try {
+    writeTmp(tmp);
+    const dest = path.join(dir, name);
+    let st = null;
+    try {
+      st = fs.lstatSync(dest);
+    } catch {}
+    if (st?.isDirectory()) fs.rmSync(dest, { recursive: true, force: true });
+    fs.renameSync(tmp, dest);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+function copyChecked(f, tmp) {
+  const fd = fs.openSync(
+    f.abs,
+    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW,
+  );
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) throw new Error("not-a-regular-file");
+    if (st.dev !== f.dev || st.ino !== f.ino)
+      throw new Error("replaced-since-listing");
+    if (st.size > f.cap) throw new Error(`grew-over-cap:${st.size}`);
+    const out = fs.openSync(tmp, "wx", 0o600);
+    try {
+      const buf = Buffer.allocUnsafe(1 << 20);
+      let total = 0;
+      for (;;) {
+        const n = fs.readSync(fd, buf, 0, buf.length, null);
+        if (!n) break;
+        total += n;
+        if (total > f.cap) throw new Error(`grew-over-cap:${total}`);
+        fs.writeSync(out, buf, 0, n);
+      }
+    } finally {
+      fs.closeSync(out);
+    }
+    fs.chmodSync(tmp, st.mode & 0o7777);
+    fs.utimesSync(tmp, st.atime, st.mtime);
+    return st;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export function apply(cfg, result, { log = () => {} } = {}) {
+  const hostRoot = hostRootOf(cfg);
+  const want = new Map();
+  for (const item of result.items) {
+    if (item.skipped) continue;
+    const base = path.posix.join(item.root, item.top);
+    for (const f of item.files)
+      want.set(f.rel ? `${base}/${f.rel}` : base, { ...f, kind: "file" });
+    for (const g of item.generated)
+      want.set(`${base}/${g.rel}`, { ...g, kind: "generated" });
+  }
+  const order = [...want].sort(
+    ([, a], [, b]) => Number(!!a.last) - Number(!!b.last),
+  );
   let copied = 0;
   let bytes = 0;
-  for (const [rel, f] of want) {
-    const dest = path.join(hostRoot, rel);
-    if (!dest.startsWith(`${hostRoot}/`)) throw new Error(`refusing to write outside ${hostRoot}: ${dest}`);
-    if (f.keep) continue;
-    const cur = fileEntry(dest);
-    if (f.src) {
-      if (cur && cur.size === f.size && Math.trunc(cur.mtimeMs) === Math.trunc(f.mtimeMs)) continue;
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      try {
-        fs.copyFileSync(f.src, dest, fs.constants.COPYFILE_FICLONE);
-        fs.chmodSync(dest, fs.statSync(f.src).mode & 0o7777);
-      } catch (e) {
-        log(`copy-failed\t${f.src}\t${e.code ?? e.message}`);
-        continue;
+  let failed = 0;
+  for (const [rel, f] of order) {
+    try {
+      const dir = ensureDir(
+        hostRoot,
+        path.posix.dirname(rel) === "." ? "" : path.posix.dirname(rel),
+      );
+      const name = path.posix.basename(rel);
+      const dest = path.join(dir, name);
+      const cur = entryOf(dest);
+      if (f.kind === "file") {
+        if (
+          cur &&
+          cur.size === f.size &&
+          Math.trunc(cur.mtimeMs) === Math.trunc(f.mtimeMs)
+        )
+          continue;
+        publish(dir, name, (tmp) => copyChecked(f, tmp));
+      } else {
+        const content = f.content ?? fs.readFileSync(f.file);
+        if (
+          cur &&
+          cur.size === content.length &&
+          sha(fs.readFileSync(dest)) === sha(content)
+        )
+          continue;
+        publish(dir, name, (tmp) =>
+          fs.writeFileSync(tmp, content, { mode: 0o600, flag: "wx" }),
+        );
       }
-      fs.utimesSync(dest, new Date(), new Date(f.mtimeMs));
-    } else {
-      const content = f.content ?? fs.readFileSync(f.file);
-      if (cur && cur.size === content.length && sha(fs.readFileSync(dest)) === sha(content)) {
-        if (f.file) fs.rmSync(f.file, { force: true });
-        continue;
-      }
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, content, { mode: 0o600 });
-      fs.chmodSync(dest, 0o600);
-      if (f.file) fs.rmSync(f.file, { force: true });
+      copied++;
+      bytes += f.size || 0;
+    } catch (e) {
+      failed++;
+      log(`copy-failed\t${rel}\t${e.code ?? e.message}`);
     }
-    copied++;
-    bytes += f.size || 0;
   }
+  const keep = [...result.incomplete];
   let removed = 0;
   const prune = (dir) => {
-    let names;
-    try {
-      names = fs.readdirSync(dir);
-    } catch {
-      return;
-    }
-    for (const name of names) {
+    for (const name of fs.readdirSync(dir)) {
       const abs = path.join(dir, name);
       const rel = path.relative(hostRoot, abs);
+      if (keep.some((k) => within(rel, k))) continue;
       const st = fs.lstatSync(abs);
       if (st.isDirectory()) {
         prune(abs);
@@ -451,68 +974,214 @@ export function apply(cfg, result, { log = () => {} } = {}) {
       }
     }
   };
-  if (fs.existsSync(hostRoot)) prune(hostRoot);
-  return { copied, bytes, removed, files: want.size };
+  prune(hostRoot);
+  return { copied, bytes, removed, failed, files: want.size, hostRoot };
+}
+
+export function writeStatus(hostRoot, status) {
+  publish(hostRoot, "status.json", (tmp) =>
+    fs.writeFileSync(tmp, `${JSON.stringify(status, null, 2)}\n`, {
+      flag: "wx",
+    }),
+  );
 }
 
 export function summarize(result) {
   const live = result.items.filter((i) => !i.skipped);
   const total = live.reduce((s, i) => s + i.bytes, 0);
-  const files = live.reduce((s, i) => s + i.files.length + i.generated.length, 0);
-  const top = [...live].sort((a, b) => b.bytes - a.bytes).slice(0, 20).map((i) => ({ path: i.abs, bytes: i.bytes, files: i.files.length + i.generated.length }));
+  const files = live.reduce(
+    (s, i) => s + i.files.length + i.generated.length,
+    0,
+  );
+  const top = [...live]
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, 20)
+    .map((i) => ({
+      path: i.abs,
+      bytes: i.bytes,
+      files: i.files.length + i.generated.length,
+    }));
   const reasons = {};
   for (const s of result.skips) {
     const k = s.reason.split(":")[0];
     reasons[k] = (reasons[k] ?? 0) + 1;
   }
-  return { total, files, folders: live.length, top, reasons };
+  return {
+    total,
+    files,
+    folders: live.length,
+    top,
+    reasons,
+    incomplete: [...result.incomplete],
+  };
 }
 
 export function violations(result) {
-  return result.skips.filter((s) => /^(sensitive|profile|over-file-cap|over-media-cap|over-archive-cap|over-folder-cap|over-git-cap|commits-touch)/.test(s.reason));
+  return result.skips.filter((s) =>
+    /^(sensitive|profile|over-|blob-over-cap|commits-touch|list-failed|broken-git|patch-excludes|bare-repo|object-missing|reserved-name)/.test(
+      s.reason,
+    ),
+  );
 }
 
-export function restore(mirrorDir, dest, { log = console.log } = {}) {
-  const manifestFile = path.join(mirrorDir, ".scratch-sync/manifest.json");
-  if (fs.existsSync(dest) && fs.readdirSync(dest).length) throw new Error(`${dest} exists and isn't empty`);
+const REMOTE = /^(https:\/\/|ssh:\/\/|git@[A-Za-z0-9.-]+:|file:\/\/|\/)/;
+
+function safeTarget(destReal, target) {
+  const parent = real(path.dirname(target));
+  if (!within(parent, destReal))
+    throw new Error(
+      `refusing to write ${target}: it resolves outside ${destReal}`,
+    );
+  let st = null;
+  try {
+    st = fs.lstatSync(target);
+  } catch {}
+  if (st && !st.isFile() && !st.isDirectory())
+    throw new Error(`refusing to overwrite ${target}: not a regular file`);
+  return st;
+}
+
+export function restore(mirrorPath, dest, { log = console.log } = {}) {
+  const from = fs.realpathSync(mirrorPath);
+  const destAbs = path.resolve(dest);
+  if (within(destAbs, from) || within(from, destAbs))
+    throw new Error("the destination and the mirror path overlap");
+  let st = null;
+  try {
+    st = fs.lstatSync(destAbs);
+  } catch {}
+  if (
+    st &&
+    (st.isSymbolicLink() || !st.isDirectory() || fs.readdirSync(destAbs).length)
+  )
+    throw new Error(`${destAbs} exists and isn't an empty directory`);
+  if (fs.statSync(from).isFile()) {
+    fs.mkdirSync(path.dirname(destAbs), { recursive: true });
+    fs.copyFileSync(from, destAbs);
+    fs.chmodSync(destAbs, fs.statSync(from).mode & 0o7777);
+    return;
+  }
+  const manifestFile = path.join(from, META, "manifest.json");
+  const warnings = [];
   if (fs.existsSync(manifestFile)) {
     const m = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
-    const bundle = path.join(mirrorDir, ".scratch-sync/unpushed.bundle");
+    if (typeof m.head !== "string" || !/^[0-9a-f]{40,64}$/.test(m.head))
+      throw new Error(`${manifestFile} has no valid head`);
+    if (m.base != null && !/^[0-9a-f]{40,64}$/.test(m.base))
+      throw new Error(`${manifestFile} has an invalid base`);
+    if (
+      m.branch != null &&
+      (typeof m.branch !== "string" || m.branch.startsWith("-"))
+    )
+      throw new Error(`${manifestFile} has an invalid branch`);
+    const bundle = path.join(from, META, "unpushed.bundle");
+    const mbox = path.join(from, META, "unpushed.mbox");
+    const patch = path.join(from, META, "uncommitted.patch");
+    for (const [flag, file] of [
+      ["bundle", bundle],
+      ["mbox", mbox],
+      ["patch", patch],
+    ]) {
+      if (m[flag] && !fs.existsSync(file))
+        throw new Error(
+          `incomplete backup: the manifest lists ${path.basename(file)} but it's missing`,
+        );
+    }
+    if (m.complete === false)
+      warnings.push(
+        "this backup was incomplete when taken (see skips.jsonl on the source Mac)",
+      );
     const run = (args, cwd) => {
-      const r = spawnSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-      if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr.trim()}`);
+      const r = spawnSync("git", args, {
+        cwd,
+        encoding: "utf8",
+        env: gitEnv(),
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      if (r.status !== 0)
+        throw new Error(`git ${args.join(" ")} failed: ${r.stderr.trim()}`);
       return r.stdout;
     };
-    if (m.remote) run(["clone", "-q", "--no-checkout", m.remote, dest]);
-    else if (m.bundle) run(["clone", "-q", "--no-checkout", bundle, dest]);
+    if (m.remote) {
+      if (typeof m.remote !== "string" || !REMOTE.test(m.remote))
+        throw new Error(`${manifestFile} has an unsupported remote`);
+      run(["clone", "-q", "--no-checkout", "--", m.remote, destAbs]);
+    } else if (m.bundle)
+      run(["clone", "-q", "--no-checkout", "--", bundle, destAbs]);
     else throw new Error(`${manifestFile} has no remote and no bundle`);
-    if (m.bundle) run(["fetch", "-q", bundle, ...(m.unpushed ? ["HEAD"] : [])], dest);
-    if (m.bundle && m.stash) run(["fetch", "-q", bundle, "refs/stash:refs/stash"], dest);
+    if (m.bundle) {
+      run(
+        [
+          "fetch",
+          "-q",
+          "--update-head-ok",
+          "--",
+          bundle,
+          "+refs/heads/*:refs/heads/*",
+        ],
+        destAbs,
+      );
+      if (m.unpushed) run(["fetch", "-q", "--", bundle, "HEAD"], destAbs);
+      if (m.stash) {
+        run(["fetch", "-q", "--", bundle, "refs/stash"], destAbs);
+        const stashSha = run(["rev-parse", "FETCH_HEAD"], destAbs).trim();
+        run(
+          ["stash", "store", "-m", "restored by scratch-sync", stashSha],
+          destAbs,
+        );
+      }
+    }
     if (m.mbox) {
-      run(["checkout", "-q", "--detach", m.base], dest);
-      run(["-c", "user.name=scratch-sync", "-c", "user.email=scratch-sync@localhost", "am", "-q", "--keep-cr", path.join(mirrorDir, ".scratch-sync/unpushed.mbox")], dest);
-    } else run(["checkout", "-q", "--detach", m.head], dest);
-    if (m.branch) run(["checkout", "-q", "-B", m.branch], dest);
-    if (m.patch) run(["apply", "--binary", "--whitespace=nowarn", path.join(mirrorDir, ".scratch-sync/uncommitted.patch")], dest);
-    log(`restored ${m.branch ?? m.head.slice(0, 10)} at ${m.head.slice(0, 10)} into ${dest}`);
-  } else fs.mkdirSync(dest, { recursive: true });
-  copyTree(mirrorDir, dest, log);
+      run(["checkout", "-q", "--detach", m.base], destAbs);
+      run(
+        [
+          "-c",
+          "user.name=scratch-sync",
+          "-c",
+          "user.email=scratch-sync@localhost",
+          "am",
+          "-q",
+          "--keep-cr",
+          mbox,
+        ],
+        destAbs,
+      );
+      warnings.push(
+        "unpushed commits were re-applied from an mbox, so their commit ids differ",
+      );
+    } else run(["checkout", "-q", "--detach", m.head], destAbs);
+    if (m.branch) run(["checkout", "-q", "-B", m.branch], destAbs);
+    if (m.patch)
+      run(["apply", "--binary", "--whitespace=nowarn", patch], destAbs);
+    log(
+      `restored ${m.branch ?? m.head.slice(0, 10)} at ${m.head.slice(0, 10)} into ${destAbs}`,
+    );
+  } else fs.mkdirSync(destAbs, { recursive: true });
+  copyTree(from, destAbs, fs.realpathSync(destAbs), log, warnings);
+  for (const w of warnings) log(`warning: ${w}`);
+  return warnings;
 }
 
-function copyTree(from, to, log) {
+function copyTree(from, to, destReal, log, warnings) {
   for (const name of fs.readdirSync(from)) {
-    if (name === ".scratch-sync") continue;
+    if (name === META || name === ".git" || name.startsWith(".ss-tmp-"))
+      continue;
     const src = path.join(from, name);
     const dst = path.join(to, name);
     const st = fs.lstatSync(src);
+    const cur = safeTarget(destReal, dst);
     if (st.isDirectory()) {
-      if (fs.existsSync(path.join(src, ".scratch-sync/manifest.json")) && !fs.existsSync(dst)) restore(src, dst, { log });
+      if (fs.existsSync(path.join(src, META, "manifest.json")) && !cur)
+        warnings.push(...(restore(src, dst, { log }) ?? []));
       else {
-        fs.mkdirSync(dst, { recursive: true });
-        copyTree(src, dst, log);
+        if (!cur) fs.mkdirSync(dst);
+        else if (!cur.isDirectory())
+          throw new Error(`refusing to replace ${dst} with a directory`);
+        copyTree(src, dst, destReal, log, warnings);
       }
     } else if (st.isFile()) {
-      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      if (cur?.isDirectory())
+        throw new Error(`refusing to replace directory ${dst} with a file`);
       fs.copyFileSync(src, dst);
       fs.chmodSync(dst, st.mode & 0o7777);
       fs.utimesSync(dst, st.atime, st.mtime);
@@ -523,15 +1192,30 @@ function copyTree(from, to, log) {
 export function acquireLock(stateDir) {
   fs.mkdirSync(stateDir, { recursive: true });
   const lock = path.join(stateDir, "run.lock");
-  try {
-    const pid = Number(fs.readFileSync(lock, "utf8"));
-    if (pid && pid !== process.pid) {
+  const me = `${process.pid}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(lock, "wx", 0o600);
+      fs.writeSync(fd, me);
+      fs.closeSync(fd);
+      return () => {
+        try {
+          if (fs.readFileSync(lock, "utf8") === me) fs.rmSync(lock);
+        } catch {}
+      };
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      const pid = Number(fs.readFileSync(lock, "utf8"));
+      let alive = false;
       try {
         process.kill(pid, 0);
-        return null;
-      } catch {}
+        alive = pid > 0;
+      } catch (err) {
+        alive = err.code === "EPERM";
+      }
+      if (alive) return null;
+      fs.rmSync(lock, { force: true });
     }
-  } catch {}
-  fs.writeFileSync(lock, String(process.pid));
-  return () => fs.rmSync(lock, { force: true });
+  }
+  return null;
 }

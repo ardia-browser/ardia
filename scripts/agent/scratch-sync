@@ -27,7 +27,8 @@
 // the ignore file misses them. Keys, .env files and token or credential files in scratch are copied, keeping their
 // permissions; generated patches and bundles are written 0600. check lists exactly those so the ignore file can be fixed; it exits 1 when there are any.
 // Caps: ARDIA_SCRATCH_SYNC_FILE_MB, _MEDIA_MB, _ARCHIVE_MB, _GIT_MB, _FOLDER_MB. Log: ~/Library/Logs/ardia-scratch-sync.log;
-// the last run's skips: ~/Library/Caches/ardia-scratch-sync/skips.tsv.
+// the last run's skips: ~/Library/Caches/ardia-scratch-sync/skips.jsonl. A source folder that can't be listed fully keeps
+// its previous mirror untouched; a copy that fails keeps the old copy and makes the run exit 1.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -45,15 +46,27 @@ const command = argv[0] && !argv[0].startsWith("-") ? argv[0] : "run";
 const rest = command === argv[0] ? argv.slice(1) : argv;
 const flags = { _: [] };
 for (let i = 0; i < rest.length; i++) {
-  if (rest[i] === "--dry-run" || rest[i] === "--json") flags[rest[i].slice(2)] = true;
+  if (rest[i] === "--dry-run" || rest[i] === "--json")
+    flags[rest[i].slice(2)] = true;
   else if (rest[i] === "-h" || rest[i] === "--help") flags.help = true;
   else if (rest[i].startsWith("--")) flags[rest[i].slice(2)] = rest[++i];
   else flags._.push(rest[i]);
 }
 
 const help = () => {
-  const lines = fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1);
-  console.log(lines.slice(0, lines.findIndex((l) => !l.startsWith("//"))).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  const lines = fs
+    .readFileSync(fileURLToPath(import.meta.url), "utf8")
+    .split("\n")
+    .slice(1);
+  console.log(
+    lines
+      .slice(
+        0,
+        lines.findIndex((l) => !l.startsWith("//")),
+      )
+      .map((l) => l.replace(/^\/\/ ?/, ""))
+      .join("\n"),
+  );
 };
 const gb = (n) => `${(n / 1024 ** 3).toFixed(2)} GB`;
 const mb = (n) => `${(n / 1024 ** 2).toFixed(1)} MB`;
@@ -64,12 +77,23 @@ const appendLog = (line) => {
 
 function writeSkips(cfg, result) {
   fs.mkdirSync(cfg.stateDir, { recursive: true });
-  fs.writeFileSync(join(cfg.stateDir, "skips.tsv"), result.skips.map((s) => [s.root, s.top, s.rel, s.kind ?? "", s.reason].join("\t")).join("\n") + "\n");
+  fs.writeFileSync(
+    join(cfg.stateDir, "skips.jsonl"),
+    result.skips.map((s) => JSON.stringify(s)).join("\n") + "\n",
+  );
 }
 
 function needHost(cfg) {
+  if (cfg.badHost) {
+    console.error(
+      `scratch-sync: invalid host name ${JSON.stringify(cfg.badHost)} (lowercase letters, digits and dashes)`,
+    );
+    process.exit(64);
+  }
   if (!cfg.host) {
-    console.error(`scratch-sync: no host name; run scripts/agent/scratch-sync install --host <mbp1|mbp2|mini> (or set ARDIA_SCRATCH_HOST)`);
+    console.error(
+      `scratch-sync: no host name; run scripts/agent/scratch-sync install --host <mbp1|mbp2|mini> (or set ARDIA_SCRATCH_HOST)`,
+    );
     process.exit(64);
   }
 }
@@ -84,27 +108,55 @@ function run(cfg) {
   try {
     const started = Date.now();
     const result = lib.plan(cfg, ignoreFile);
-    const sum = lib.summarize(result);
-    writeSkips(cfg, result);
-    if (flags["dry-run"]) {
-      lib.discard(result);
-      if (flags.json) console.log(JSON.stringify({ host: cfg.host, ...sum }, null, 2));
-      else {
-        console.log(`scratch-sync (dry run, ${cfg.host}): ${gb(sum.total)} in ${sum.files} files from ${sum.folders} folders`);
-        for (const t of sum.top) console.log(`  ${mb(t.bytes).padStart(10)}  ${String(t.files).padStart(6)} files  ${t.path}`);
-        console.log(`skipped: ${Object.entries(sum.reasons).map(([k, v]) => `${k} ${v}`).join(", ") || "nothing"} (${join(cfg.stateDir, "skips.tsv")})`);
+    try {
+      const sum = lib.summarize(result);
+      writeSkips(cfg, result);
+      if (flags["dry-run"]) {
+        if (flags.json)
+          console.log(JSON.stringify({ host: cfg.host, ...sum }, null, 2));
+        else {
+          console.log(
+            `scratch-sync (dry run, ${cfg.host}): ${gb(sum.total)} in ${sum.files} files from ${sum.folders} folders`,
+          );
+          for (const t of sum.top)
+            console.log(
+              `  ${mb(t.bytes).padStart(10)}  ${String(t.files).padStart(6)} files  ${t.path}`,
+            );
+          console.log(
+            `skipped: ${
+              Object.entries(sum.reasons)
+                .map(([k, v]) => `${k} ${v}`)
+                .join(", ") || "nothing"
+            } (${join(cfg.stateDir, "skips.jsonl")})`,
+          );
+          if (sum.incomplete.length)
+            console.log(
+              `not fully listed (mirror kept as is): ${sum.incomplete.join(", ")}`,
+            );
+        }
+        return 0;
       }
-      return 0;
+      const done = lib.apply(cfg, result, { log: (l) => appendLog(l) });
+      const status = {
+        host: cfg.host,
+        at: new Date().toISOString(),
+        seconds: Math.round((Date.now() - started) / 1000),
+        ...sum,
+        top: sum.top.slice(0, 5),
+        ...done,
+      };
+      lib.writeStatus(done.hostRoot, status);
+      fs.writeFileSync(
+        join(cfg.stateDir, "status.json"),
+        `${JSON.stringify(status, null, 2)}\n`,
+      );
+      const line = `synced ${gb(sum.total)} (${done.files} files, ${done.copied} copied, ${done.removed} removed, ${done.failed} failed, ${result.skips.length} skipped, ${sum.incomplete.length} kept unlisted) in ${status.seconds}s`;
+      appendLog(line);
+      console.log(`scratch-sync: ${line}`);
+      return done.failed ? 1 : 0;
+    } finally {
+      lib.discard(result);
     }
-    const done = lib.apply(cfg, result, { log: (l) => appendLog(l) });
-    const status = { host: cfg.host, at: new Date().toISOString(), seconds: Math.round((Date.now() - started) / 1000), ...sum, top: sum.top.slice(0, 5), ...done };
-    fs.mkdirSync(join(cfg.mirror, cfg.host), { recursive: true });
-    fs.writeFileSync(join(cfg.mirror, cfg.host, "status.json"), `${JSON.stringify(status, null, 2)}\n`);
-    fs.writeFileSync(join(cfg.stateDir, "status.json"), `${JSON.stringify(status, null, 2)}\n`);
-    const line = `synced ${gb(sum.total)} (${done.files} files, ${done.copied} copied, ${done.removed} removed, ${result.skips.length} skipped) in ${status.seconds}s`;
-    appendLog(line);
-    console.log(`scratch-sync: ${line}`);
-    return 0;
   } finally {
     release();
   }
@@ -114,14 +166,31 @@ function check(cfg) {
   const only = flags._.map((p) => fs.realpathSync(resolve(p)));
   const result = lib.plan(cfg, ignoreFile, { only });
   lib.discard(result);
+  if (only.length && !result.matched) {
+    console.error(
+      `scratch-sync check: ${only.join(", ")} isn't inside a synced source (${cfg.roots.map((r) => r.path).join(", ")})`,
+    );
+    return 64;
+  }
   const bad = lib.violations(result);
+  if (result.incomplete.size)
+    for (const p of result.incomplete)
+      bad.push({ root: "", top: p, rel: "", reason: "not-fully-listed" });
   if (!bad.length) {
     console.log(`scratch-sync check: ok (${result.items.length} folders)`);
     return 0;
   }
-  console.error(`scratch-sync check: ${bad.length} item(s) would be skipped; add a pattern to ${ignoreFile} (or move the data out of scratch):`);
-  for (const s of bad.slice(0, 50)) console.error(`  ${s.root}/${s.top}${s.rel ? `/${s.rel}` : ""}  ${s.reason}`);
-  if (bad.length > 50) console.error(`  … ${bad.length - 50} more in ${join(cfg.stateDir, "skips.tsv")}`);
+  console.error(
+    `scratch-sync check: ${bad.length} item(s) would be skipped; add a pattern to ${ignoreFile} (or move the data out of scratch):`,
+  );
+  for (const s of bad.slice(0, 50))
+    console.error(
+      `  ${[s.root, s.top, s.rel].filter(Boolean).join("/")}  ${s.reason}`,
+    );
+  if (bad.length > 50)
+    console.error(
+      `  … ${bad.length - 50} more in ${join(cfg.stateDir, "skips.jsonl")}`,
+    );
   writeSkips(cfg, result);
   return 1;
 }
@@ -129,7 +198,9 @@ function check(cfg) {
 function restoreCmd() {
   const from = flags._[0] && resolve(flags._[0]);
   if (!from || !fs.existsSync(from)) {
-    console.error("usage: scripts/agent/scratch-sync restore MIRROR_PATH [--to DIR]");
+    console.error(
+      "usage: scripts/agent/scratch-sync restore MIRROR_PATH [--to DIR]",
+    );
     return 64;
   }
   let dest = flags.to && resolve(flags.to);
@@ -138,7 +209,9 @@ function restoreCmd() {
     if (fs.existsSync(m)) dest = JSON.parse(fs.readFileSync(m, "utf8")).path;
   }
   if (!dest) {
-    console.error("scratch-sync restore: pass --to DIR (only a checkout's mirror records where it came from)");
+    console.error(
+      "scratch-sync restore: pass --to DIR (only a checkout's mirror records where it came from)",
+    );
     return 64;
   }
   lib.restore(from, dest);
@@ -147,14 +220,35 @@ function restoreCmd() {
 }
 
 function install(cfg) {
-  if (!flags.host || !/^[a-z0-9][a-z0-9-]*$/.test(flags.host)) {
-    console.error("usage: scripts/agent/scratch-sync install --host <mbp1|mbp2|mini>");
+  if (!flags.host || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(flags.host)) {
+    console.error(
+      "usage: scripts/agent/scratch-sync install --host <mbp1|mbp2|mini>",
+    );
+    return 64;
+  }
+  const script = fs.realpathSync(fileURLToPath(import.meta.url));
+  if (
+    /^\/private\/tmp\/|^\/tmp\/|\/\.t3\/worktrees\/|\/ardia-scratch\//.test(
+      script,
+    )
+  ) {
+    console.error(
+      `scratch-sync: install from a lasting checkout (~/ardia), not ${script}`,
+    );
     return 64;
   }
   fs.mkdirSync(dirname(cfg.configFile), { recursive: true });
-  fs.writeFileSync(cfg.configFile, `${JSON.stringify({ host: flags.host }, null, 2)}\n`);
+  fs.writeFileSync(
+    cfg.configFile,
+    `${JSON.stringify({ host: flags.host }, null, 2)}\n`,
+  );
   const plist = join(os.homedir(), "Library/LaunchAgents", `${LABEL}.plist`);
-  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const esc = (s) =>
+    s
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
   const env = `/opt/homebrew/bin:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`;
   fs.mkdirSync(dirname(plist), { recursive: true });
   fs.writeFileSync(
@@ -165,7 +259,7 @@ function install(cfg) {
 <dict>
   <key>Label</key><string>${LABEL}</string>
   <key>ProgramArguments</key>
-  <array><string>${esc(process.execPath)}</string><string>${esc(fileURLToPath(import.meta.url))}</string><string>run</string></array>
+  <array><string>${esc(process.execPath)}</string><string>${esc(script)}</string><string>run</string></array>
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>${esc(env)}</string></dict>
   <key>StartInterval</key><integer>1800</integer>
   <key>RunAtLoad</key><true/>
@@ -179,20 +273,38 @@ function install(cfg) {
 `,
   );
   const domain = `gui/${process.getuid()}`;
-  spawnSync("launchctl", ["bootout", `${domain}/${LABEL}`], { stdio: "ignore" });
-  const r = spawnSync("launchctl", ["bootstrap", domain, plist], { encoding: "utf8" });
+  spawnSync("launchctl", ["bootout", `${domain}/${LABEL}`], {
+    stdio: "ignore",
+  });
+  const r = spawnSync("launchctl", ["bootstrap", domain, plist], {
+    encoding: "utf8",
+  });
   if (r.status !== 0) {
-    console.error(`scratch-sync: launchctl bootstrap failed: ${r.stderr.trim()}`);
+    console.error(
+      `scratch-sync: launchctl bootstrap failed (exit ${r.status}): ${(r.stderr || r.error?.message || "").trim()}`,
+    );
     return 1;
   }
-  console.log(`scratch-sync: installed ${plist} for host ${flags.host}; it runs now and every 30 minutes (log: ${logFile})`);
+  console.log(
+    `scratch-sync: installed ${plist} for host ${flags.host}; it runs now and every 30 minutes (log: ${logFile})`,
+  );
   return 0;
 }
 
 function uninstall() {
   const plist = join(os.homedir(), "Library/LaunchAgents", `${LABEL}.plist`);
-  spawnSync("launchctl", ["bootout", `gui/${process.getuid()}/${LABEL}`], { stdio: "ignore" });
+  const r = spawnSync(
+    "launchctl",
+    ["bootout", `gui/${process.getuid()}/${LABEL}`],
+    { encoding: "utf8" },
+  );
   fs.rmSync(plist, { force: true });
+  if (r.status !== 0 && !/No such process|Could not find/i.test(r.stderr)) {
+    console.error(
+      `scratch-sync: launchctl bootout failed (exit ${r.status}): ${r.stderr.trim()}`,
+    );
+    return 1;
+  }
   console.log("scratch-sync: launchd agent removed");
   return 0;
 }
@@ -213,7 +325,9 @@ if (flags.help || command === "-h" || command === "help") {
 }
 const cfg = lib.settings();
 try {
-  const code = { run, check, restore: restoreCmd, install, uninstall, status }[command];
+  const code = { run, check, restore: restoreCmd, install, uninstall, status }[
+    command
+  ];
   if (!code) {
     help();
     process.exit(64);

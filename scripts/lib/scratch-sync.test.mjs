@@ -224,3 +224,116 @@ test("a build cache marked with CACHEDIR.TAG is skipped under any name", () => {
   assert.ok(!fs.existsSync(join(host, "work/tgt-linux")));
   assert.ok(!fs.existsSync(join(host, "codex-target")));
 });
+
+test("a host name that isn't a plain label is refused", () => {
+  const { env, mirror } = setup();
+  const r = spawnSync(process.execPath, [cli, "run"], { env: { ...env, ARDIA_SCRATCH_HOST: "../evil" }, encoding: "utf8" });
+  assert.equal(r.status, 64);
+  assert.match(r.stderr, /invalid host name/);
+  assert.ok(!fs.existsSync(join(mirror, "..", "evil")));
+});
+
+test("a symlinked host folder in the mirror is refused, not written through", () => {
+  const { base, src, mirror, cfg } = setup();
+  const elsewhere = join(base, "elsewhere");
+  fs.mkdirSync(elsewhere);
+  fs.mkdirSync(mirror, { recursive: true });
+  fs.symlinkSync(elsewhere, join(mirror, "testhost"));
+  write(src, "a/x.txt", "1");
+  const result = lib.plan(cfg, ignoreFile);
+  assert.throws(() => lib.apply(cfg, result), /isn't a plain directory/);
+  lib.discard(result);
+  assert.deepEqual(fs.readdirSync(elsewhere), []);
+});
+
+test("a file swapped for a symlink after listing is not copied", () => {
+  const { base, src, cfg, host } = setup();
+  write(base, "private/secret.txt", "do not upload");
+  write(src, "a/notes.txt", "fine");
+  const result = lib.plan(cfg, ignoreFile);
+  fs.rmSync(join(src, "a/notes.txt"));
+  fs.symlinkSync(join(base, "private/secret.txt"), join(src, "a/notes.txt"));
+  const done = lib.apply(cfg, result);
+  lib.discard(result);
+  assert.equal(done.failed, 1);
+  assert.ok(!fs.existsSync(join(host, "a/notes.txt")));
+});
+
+test("profile data added and removed again inside unpushed commits keeps the bundle out", () => {
+  const { base, src, cfg, host } = setup();
+  const origin = upstream(base);
+  const co = join(src, "hist");
+  execFileSync("git", ["clone", "-q", origin, co]);
+  write(co, "prof/Login Data", "logins");
+  git(co, "add", "-f", "prof/Login Data");
+  git(co, "commit", "-qm", "add");
+  git(co, "rm", "-q", "prof/Login Data");
+  git(co, "commit", "-qm", "remove");
+  const result = lib.plan(cfg, ignoreFile);
+  lib.apply(cfg, result);
+  lib.discard(result);
+  assert.ok(!fs.existsSync(join(host, "hist/.scratch-sync/unpushed.bundle")));
+  const m = JSON.parse(fs.readFileSync(join(host, "hist/.scratch-sync/manifest.json"), "utf8"));
+  assert.equal(m.complete, false);
+});
+
+test("a checkout that can't be read keeps its previous mirror", () => {
+  const { base, src, cfg, host } = setup();
+  const origin = upstream(base);
+  const co = join(src, "wt");
+  execFileSync("git", ["clone", "-q", origin, co]);
+  write(co, "notes.md", "untracked");
+  lib.discard(lib.plan(cfg, ignoreFile));
+  const first = lib.plan(cfg, ignoreFile);
+  lib.apply(cfg, first);
+  lib.discard(first);
+  assert.ok(fs.existsSync(join(host, "wt/notes.md")));
+  fs.renameSync(join(co, ".git"), join(base, "moved.git"));
+  fs.writeFileSync(join(co, ".git"), `gitdir: ${join(base, "gone")}\n`);
+  const second = lib.plan(cfg, ignoreFile);
+  lib.apply(cfg, second);
+  lib.discard(second);
+  assert.ok(fs.existsSync(join(host, "wt/notes.md")));
+  assert.ok(second.incomplete.has("src/wt"));
+});
+
+test("a stash survives the round trip with its reflog entry", () => {
+  const { base, src, cfg, host } = setup();
+  const origin = upstream(base);
+  const co = join(src, "st");
+  execFileSync("git", ["clone", "-q", origin, co]);
+  write(co, "app.txt", "stashed change\n");
+  git(co, "stash", "push", "-q", "-m", "wip");
+  const result = lib.plan(cfg, ignoreFile);
+  lib.apply(cfg, result);
+  lib.discard(result);
+  const restored = join(base, "st-restored");
+  lib.restore(join(host, "st"), restored, { log: () => {} });
+  assert.match(git(restored, "stash", "list"), /stash@\{0\}/);
+  git(restored, "stash", "pop", "-q");
+  assert.equal(fs.readFileSync(join(restored, "app.txt"), "utf8"), "stashed change\n");
+});
+
+test("a bare repository in scratch is not copied as plain files", () => {
+  const { base, src, cfg, host } = setup();
+  upstream(base);
+  execFileSync("git", ["clone", "-q", "--bare", join(base, "origin.git"), join(src, "mirror-repo")]);
+  write(src, "other/keep.txt", "1");
+  const result = lib.plan(cfg, ignoreFile);
+  lib.apply(cfg, result);
+  lib.discard(result);
+  assert.ok(!fs.existsSync(join(host, "mirror-repo")));
+  assert.ok(fs.existsSync(join(host, "other/keep.txt")));
+});
+
+test("only one run holds the lock at a time", () => {
+  const { base } = setup();
+  const state = join(base, "lockstate");
+  const release = lib.acquireLock(state);
+  assert.ok(release);
+  assert.equal(lib.acquireLock(state), null);
+  release();
+  const again = lib.acquireLock(state);
+  assert.ok(again);
+  again();
+});

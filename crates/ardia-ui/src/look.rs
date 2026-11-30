@@ -207,6 +207,24 @@ pub struct Palette {
 }
 
 impl Palette {
+    pub fn with_surfaces_of(self, surface: &Palette) -> Palette {
+        Palette {
+            popover_fill: surface.popover_fill,
+            popover_border: surface.popover_border,
+            popover_row_pressed: surface.popover_row_pressed,
+            popover_shadow: surface.popover_shadow,
+            menu_hover: surface.menu_hover,
+            panel: surface.panel,
+            panel_border: surface.panel_border,
+            glass_panel_tint: surface.glass_panel_tint,
+            tooltip_fill: surface.tooltip_fill,
+            tooltip_text: surface.tooltip_text,
+            tooltip_ring: surface.tooltip_ring,
+            tooltip_shadow: surface.tooltip_shadow,
+            ..self
+        }
+    }
+
     pub fn new(theme: &Theme, treatment: &WindowTreatment, profile_name: RgbaColor) -> Self {
         let roles: &ColorRoles = &theme.roles;
         let dia: &DiaTokens = tokens::dia(roles.dark);
@@ -379,6 +397,8 @@ pub struct Look {
     pub glass_tint: f32,
     pub text_size: SidebarTextSize,
     pub high_contrast: bool,
+    ink: Option<Rc<Look>>,
+    surface: Option<Rc<Look>>,
 }
 
 pub fn app_appearance(setting: Appearance) -> Option<WindowAppearance> {
@@ -439,6 +459,19 @@ impl Look {
     }
 
     fn with_theme(state: &BrowserState, key: LookKey, theme: Theme) -> Self {
+        let ink = theme.sidebar_ink();
+        let mut look = Look::painted(state, key.clone(), theme);
+        if ink != look.theme {
+            ardia_telemetry::counts::count("sidebar_ink_flips");
+            let mut tinted = Look::painted(state, key, ink);
+            tinted.p = tinted.p.with_surfaces_of(&look.p);
+            tinted.surface = Some(Rc::new(look.clone()));
+            look.ink = Some(Rc::new(tinted));
+        }
+        look
+    }
+
+    fn painted(state: &BrowserState, key: LookKey, theme: Theme) -> Self {
         let treatment = theme.treatment();
         let dark = theme.dark();
         let name = key.profile.as_ref().map_or(RgbaColor::WHITE, |profile| {
@@ -464,7 +497,17 @@ impl Look {
             dark,
             glass: glass_shown(&state.settings, liquid_glass_available()),
             text_size: state.settings.sidebar_text_size,
+            ink: None,
+            surface: None,
         }
+    }
+
+    pub fn ink(&self) -> &Look {
+        self.ink.as_deref().unwrap_or(self)
+    }
+
+    pub fn surface(&self) -> &Look {
+        self.surface.as_deref().unwrap_or(self)
     }
 
     pub fn is_current(
@@ -567,6 +610,67 @@ mod tests {
         assert!(!light.dark);
         assert_ne!(dark.p.text, light.p.text);
         assert!(dark.glass);
+    }
+
+    #[test]
+    fn a_bright_tint_flips_only_the_sidebar_ink_and_keeps_popovers_on_the_window_surfaces() {
+        use crate::UiHost as _;
+        use ardia_state::Action;
+        use ardia_state::actions::ProfilePatch;
+        use ardia_state::settings::SettingsPatch;
+        let host = crate::mock::MockUiHost::fresh();
+        let window = host
+            .open_window(ardia_state::windows::WindowKind::Main, None)
+            .expect("a window");
+        let plain = Look::new(
+            &host.store().snapshot(),
+            window.as_str(),
+            WindowAppearance::Dark,
+        );
+        assert!(
+            std::ptr::eq(plain.ink(), &plain),
+            "a preset colour has nothing to flip"
+        );
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("appearance", "dark")
+                .set("spacesFollowAppearance", false),
+            from_sync: false,
+        });
+        let green = serde_json::json!({"a": 1, "r": 0.239, "g": 0.741, "b": 0.471});
+        let theme: ardia_theme::ProfileTheme = serde_json::from_value(serde_json::json!({
+            "intensity": 1, "translucency": 0, "mode": "dark",
+            "stops": [{"color": green, "x": 0.3, "y": 0.3}, {"color": green, "x": 0.7, "y": 0.7}]
+        }))
+        .expect("a theme");
+        for profile in host.store().snapshot().profile_order.iter() {
+            host.dispatch(Action::UpdateProfile {
+                profile: profile.clone(),
+                patch: ProfilePatch {
+                    theme: Some(Some(Arc::new(theme.clone()))),
+                    ..Default::default()
+                },
+            });
+        }
+        let look = Look::new(
+            &host.store().snapshot(),
+            window.as_str(),
+            WindowAppearance::Light,
+        );
+        let ink = look.ink();
+        assert!(look.dark && look.p.text.l > 0.9, "the window stays dark");
+        assert!(
+            !ink.dark && ink.p.text.l < 0.1,
+            "sidebar text turns dark on the bright green"
+        );
+        assert_eq!(ink.p.tooltip_fill, look.p.tooltip_fill);
+        assert_eq!(ink.p.popover_fill, look.p.popover_fill);
+        assert_eq!(ink.p.panel, look.p.panel);
+        assert_eq!(
+            ink.surface().p,
+            look.p,
+            "an active chip goes back to the window palette"
+        );
     }
 
     #[test]

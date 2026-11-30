@@ -91,6 +91,7 @@ mod tab_hold;
 mod tab_number_keys;
 mod tab_strip_close;
 mod theme_layout;
+mod theme_mode;
 mod tick_scope;
 mod tile_glyph;
 mod tile_over_folder;

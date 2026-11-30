@@ -1,0 +1,158 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use ardia_state::actions::ProfilePatch;
+use ardia_state::settings::SettingsPatch;
+use ardia_state::windows::WindowKind;
+use ardia_state::{Action, ProfileId};
+use gpui::{Bounds, Hsla, Pixels, Quad, TestAppContext, VisualTestContext, WindowHandle};
+
+use super::support::Browser;
+use crate::mock::MockUiHost;
+use crate::settings::SettingsWindowView;
+use crate::{UiHost, bind_global_keybindings, open_settings_window};
+
+const FRAME: Duration = Duration::from_micros(16_667);
+
+fn reported_theme(mode: &str) -> Arc<ardia_theme::ProfileTheme> {
+    let green = serde_json::json!({"a": 1, "r": 0.239, "g": 0.741, "b": 0.471});
+    Arc::new(
+        serde_json::from_value(serde_json::json!({
+            "angle": 135, "grain": 0, "intensity": 1, "mode": mode, "texture": "grain", "translucency": 0,
+            "stops": [
+                {"color": green, "x": 0.3, "y": 0.3},
+                {"color": green, "x": 0.7, "y": 0.7}
+            ]
+        }))
+        .expect("a profile theme"),
+    )
+}
+
+fn seed(host: &MockUiHost, appearance: &str, mode: &str) {
+    host.dispatch(Action::UpdateSettings {
+        patch: SettingsPatch::new()
+            .set("appearance", appearance)
+            .set("interfaceStyle", "classic")
+            .set("spacesFollowAppearance", false),
+        from_sync: false,
+    });
+    let profiles: Vec<ProfileId> = host.store().snapshot().profile_order.to_vec();
+    for profile in profiles {
+        host.dispatch(Action::UpdateProfile {
+            profile,
+            patch: ProfilePatch {
+                theme: Some(Some(reported_theme(mode))),
+                ..Default::default()
+            },
+        });
+    }
+}
+
+fn settle(browser: &Browser, cx: &mut TestAppContext) {
+    for _ in 0..30 {
+        cx.executor().advance_clock(FRAME);
+        cx.run_until_parked();
+        browser.redraw(cx);
+    }
+}
+
+fn painted_fill(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) -> Hsla {
+    let bounds: Bounds<Pixels> = browser
+        .bounds(cx, selector)
+        .unwrap_or_else(|| panic!("{selector} is laid out"));
+    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.run_until_parked();
+    let (quads, scale): (Vec<Quad>, f32) = browser
+        .handle
+        .update(cx, |_, window, _| {
+            (window.painted_quads(), window.scale_factor())
+        })
+        .expect("open");
+    let near = |a: gpui::ScaledPixels, b: Pixels| (a.0 / scale - f32::from(b)).abs() < 0.75;
+    quads
+        .iter()
+        .find(|quad| {
+            near(quad.bounds.origin.x, bounds.origin.x)
+                && near(quad.bounds.origin.y, bounds.origin.y)
+                && near(quad.bounds.size.width, bounds.size.width)
+                && (quad.bounds.size.height.0 / scale - f32::from(bounds.size.height)).abs() <= 1.5
+                && quad.background.as_solid().is_some_and(|fill| fill.a > 0.5)
+        })
+        .and_then(|quad| quad.background.as_solid())
+        .unwrap_or_else(|| {
+            let inside: Vec<_> = quads
+                .iter()
+                .filter(|quad| {
+                    near(quad.bounds.origin.x, bounds.origin.x)
+                        || near(quad.bounds.origin.y, bounds.origin.y)
+                })
+                .map(|quad| (quad.bounds, quad.background.as_solid()))
+                .collect();
+            panic!("{selector} at {bounds:?} paints a fill; quads on its edges: {inside:?}")
+        })
+}
+
+fn settings_window(
+    cx: &mut TestAppContext,
+    appearance: &str,
+    mode: &str,
+) -> WindowHandle<SettingsWindowView> {
+    cx.update(bind_global_keybindings);
+    let host = MockUiHost::fresh();
+    host.open_window(WindowKind::Main, Some("https://example.com"))
+        .expect("a main window");
+    seed(&host, appearance, mode);
+    let shared: Arc<dyn UiHost> = host;
+    let handle = cx
+        .update(|cx| open_settings_window(shared, cx))
+        .expect("settings open")
+        .downcast::<SettingsWindowView>()
+        .expect("a settings window");
+    cx.run_until_parked();
+    handle
+}
+
+#[gpui::test]
+fn a_bright_dark_mode_theme_keeps_the_new_tab_bar_dark(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| seed(host, "dark", "dark"));
+    browser.redraw(cx);
+    browser.keys(cx, "cmd-t");
+    settle(&browser, cx);
+    assert!(
+        browser.view(cx, |view| view.panel.is_open()),
+        "command T opens the new tab bar"
+    );
+    let bar = painted_fill(&browser, cx, "ntp-bar");
+    assert!(
+        bar.l < 0.3,
+        "the new tab bar paints in the dark theme the profile asks for, as 0.2.49 does: {bar:?}"
+    );
+    let (window_text, window_dark) =
+        browser.view(cx, |view| (view.look().p.text, view.look().dark));
+    assert!(window_dark, "the window keeps the dark appearance");
+    assert!(
+        window_text.l > 0.9,
+        "card and bar text stays light on dark: {window_text:?}"
+    );
+}
+
+#[gpui::test]
+fn settings_follow_the_app_appearance_whatever_the_profile_theme(cx: &mut TestAppContext) {
+    for (mode, label) in [
+        ("dark", "a dark mode theme"),
+        ("light", "a light mode theme"),
+    ] {
+        let handle = settings_window(cx, "dark", mode);
+        let (dark, text) = handle
+            .read_with(cx, |view, _| (view.look.dark, view.look.p.text))
+            .expect("settings open");
+        assert!(
+            dark && text.l > 0.9,
+            "{label}: Settings stays dark with the app set to dark, as 0.2.49's utility look does: dark {dark}, text {text:?}"
+        );
+        handle
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("settings open");
+        cx.run_until_parked();
+    }
+}

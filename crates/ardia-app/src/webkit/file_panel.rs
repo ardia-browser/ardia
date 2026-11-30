@@ -141,7 +141,9 @@ pub(crate) mod mac {
             objc2::ffi::objc_setAssociatedObject(
                 (popup as *const AnyObject).cast_mut(),
                 std::ptr::addr_of!(CHOOSER_KEY).cast(),
-                (chooser as *const TypeChooser).cast::<AnyObject>().cast_mut(),
+                (chooser as *const TypeChooser)
+                    .cast::<AnyObject>()
+                    .cast_mut(),
                 objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
             );
         }
@@ -164,7 +166,8 @@ pub(crate) mod mac {
         let Some(found) = found else {
             return Vec::new();
         };
-        let is_list: Bool = unsafe { msg_send![&*found, isKindOfClass: NSArray::<AnyObject>::class()] };
+        let is_list: Bool =
+            unsafe { msg_send![&*found, isKindOfClass: NSArray::<AnyObject>::class()] };
         if !is_list.as_bool() {
             return Vec::new();
         }

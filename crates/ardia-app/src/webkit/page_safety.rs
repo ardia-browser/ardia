@@ -494,16 +494,15 @@ fn run_open_panel(
     handler: RcBlock<dyn Fn(*mut AnyObject)>,
 ) {
     use crate::webkit::file_panel::{self, mac as panels};
-    let answer = crate::webkit::answer::Answer::new(None, move |paths: Option<Vec<String>>| {
-        match paths {
+    let answer =
+        crate::webkit::answer::Answer::new(None, move |paths: Option<Vec<String>>| match paths {
             Some(paths) => {
                 let urls = panels::file_urls(&paths);
                 handler.call((Retained::as_ptr(&urls).cast::<AnyObject>().cast_mut(),));
             }
             None => handler.call((std::ptr::null_mut(),)),
-        }
-    })
-    .shared();
+        })
+        .shared();
     let tab = delegate.ivars().tab.borrow().clone();
     let live = tab.as_ref().is_some_and(|tab| {
         with_page(tab, |page| std::ptr::eq(&*page.delegate, delegate)).unwrap_or(false)

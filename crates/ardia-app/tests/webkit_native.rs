@@ -362,8 +362,9 @@ mod macos {
         click_field(tab, "many");
         run.check(
             "a multiple file field receives every chosen file through the WebKit panel",
-            wait(5, || picked_names(tab, "many").as_deref() == Some("a.txt,b.txt"))
-                && asked().last().is_some_and(|a| a.multiple && !a.directories),
+            wait(5, || {
+                picked_names(tab, "many").as_deref() == Some("a.txt,b.txt")
+            }) && asked().last().is_some_and(|a| a.multiple && !a.directories),
         );
         answer(ArmedPanel::Chose(files.clone()));
         click_field(tab, "one");

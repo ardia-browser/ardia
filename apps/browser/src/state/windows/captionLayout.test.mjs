@@ -83,10 +83,10 @@ test("on Windows the card starts at the page frame whenever it has a toolbar, al
   assert.equal(top({ addressBar: "sidebar" }, { fullScreen: true }), 9);
 });
 
-test("on Windows only a card with no toolbar and no sidebar under the window buttons leaves them a band", () => {
+test("on Windows a card with no toolbar and no sidebar under the window buttons reaches the frame: their band peeks over it from the top edge", () => {
   const top = (settings, window) => cardTopInset(state(settings, window), "w", 9, windows);
-  assert.equal(top({ addressBar: "sidebar", autoHideTabs: true }, {}), 32);
-  assert.equal(top({ addressBar: "sidebar", sidebarSide: "right", autoHideTabs: true }, {}), 32);
+  assert.equal(top({ addressBar: "sidebar", autoHideTabs: true }, {}), 9);
+  assert.equal(top({ addressBar: "sidebar", sidebarSide: "right", autoHideTabs: true }, {}), 9);
 });
 
 test("on Windows a sidebar on the right keeps its header out from under the window buttons", () => {
@@ -219,7 +219,7 @@ test("the command panel keeps the Mac's 16 pt right margin and clears the window
   assert.equal(trailingClearance(5, 16, 0, windows), 16);
 });
 
-test("Minimalism keeps the window buttons and a drag band on Windows in every layout, with the toolbar gone", () => {
+test("Minimalism keeps the window buttons and a drag band that peeks from the top edge on Windows in every layout, with the toolbar gone", () => {
   const minimal = (settings = {}, window = {}) => state({ minimalismMode: true, ...settings }, window);
   const host = (settings, window) => windowControlsPlace(minimal(settings, window), "w", 0, windows)?.host;
   assert.equal(host({}), "band", "sidebar on the left");
@@ -229,8 +229,7 @@ test("Minimalism keeps the window buttons and a drag band on Windows in every la
   assert.equal(host({ tabLayout: "top" }), "strip", "tabs on top");
   assert.equal(host({ tabLayout: "top", autoHideTabs: true }), "band", "tabs on top, strip hidden");
   for (const settings of [{}, { autoHideTabs: true }, { tabLayout: "top", autoHideTabs: true }]) {
-    const band = cardTopInset(minimal(settings), "w", 0, windows);
-    assert.ok(band >= windows.titleBarHeight, `the card starts below the band: ${JSON.stringify(settings)} gave ${band}`);
+    assert.equal(cardTopInset(minimal(settings), "w", 0, windows), 0, `the band peeks over the card instead of pushing it down: ${JSON.stringify(settings)}`);
   }
   assert.equal(cardTopInset(state({ tabLayout: "top", autoHideTabs: true }), "w", 9, windows), 9, "without Minimalism the hidden strip leaves the toolbar on top");
 });

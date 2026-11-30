@@ -115,6 +115,7 @@ export function cardCaptionRoom(s: BrowserState, windowId: string, frame: number
 
 export function cardTopInset(s: BrowserState, windowId: string, frame: number, chrome: WindowChrome = WINDOW_CHROME): number {
   if (!cardReachesCaption(s, windowId, chrome) || (tabLayoutOf(s, windowId) === "top" && !minimalismIn(s, windowId))) return frame;
+  if (windowControlsPlace(s, windowId, frame, chrome)?.host === "band") return frame;
   const toolbar = toolbarless(s, windowId) ? 0 : toolbarRowOf(s.settings.compactToolbar).height;
   return captionClearTop(frame, toolbar, frame, chrome);
 }

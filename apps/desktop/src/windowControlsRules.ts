@@ -23,6 +23,8 @@ export const linuxControlsBehaviour = ({ pageFullScreen, hidden, utility, window
   return { rendered, inert: hidden, takesInput: rendered && !hidden && shown, windowMenuOnRightClick: windowMenu && !utility };
 };
 
+export const BAND_PEEK = { triggerHeight: 12, unpeekMs: 250 } as const;
+
 const CAPTION_BUTTON = '[role="button"]';
 const TRAFFIC_LIGHT = ".ardia-window-control";
 

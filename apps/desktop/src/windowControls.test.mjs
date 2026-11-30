@@ -822,8 +822,8 @@ test("HTMAXBUTTON hover and press events drive the maximize button visual state 
   assert.match(entry, /followMaximizeButtonState\(ardiaHost, windowId\)/);
 });
 
-test("on Linux a band-hosted top strip does not reserve a permanent top inset above the card, so the page fills up to the frame until hovered", async () => {
-  const { linuxCardTopInset, cardTopInset } = await import("./linuxBandLayout.ts");
+test("with no toolbar the window buttons' band reserves no room above the card, so the page reaches the frame on Linux and Windows", async () => {
+  const { cardTopInset, windowControlsPlace } = await import("../../browser/src/state/windows/layout.ts");
   for (const settings of [
     { addressBar: "sidebar", autoHideTabs: true },
     { addressBar: "sidebar", sidebarSide: "right", autoHideTabs: true },
@@ -832,10 +832,17 @@ test("on Linux a band-hosted top strip does not reserve a permanent top inset ab
     { minimalismMode: true, tabLayout: "top", autoHideTabs: true },
   ]) {
     const s = state(settings);
-    assert.equal(cardTopInset(s, "w", 9, windowsChrome), 32, JSON.stringify(settings));
-    assert.equal(linuxCardTopInset(s, "w", 9, windowsChrome), 9, JSON.stringify(settings));
-    assert.equal(linuxCardTopInset(s, "w", 0, windowsChrome), 0, JSON.stringify(settings));
+    assert.equal(windowControlsPlace(s, "w", 9, windowsChrome)?.host, "band", JSON.stringify(settings));
+    assert.equal(cardTopInset(s, "w", 9, windowsChrome), 9, JSON.stringify(settings));
+    assert.equal(cardTopInset(s, "w", 0, windowsChrome), 0, JSON.stringify(settings));
   }
-  assert.equal(linuxCardTopInset(state(), "w", 9, windowsChrome), 9);
-  assert.equal(linuxCardTopInset(state({ tabLayout: "top" }), "w", 9, windowsChrome), 9);
+  assert.equal(cardTopInset(state(), "w", 9, windowsChrome), 9);
+  assert.equal(cardTopInset(state({ tabLayout: "top" }), "w", 9, windowsChrome), 9);
+});
+
+test("the band's top-edge trigger reaches past Windows' 8 px top resize border, which the frame takes before the page sees the pointer", async () => {
+  const { BAND_PEEK } = await import("./windowControlsRules.ts");
+  const WINDOWS_TOP_RESIZE_BORDER = 8;
+  assert.ok(BAND_PEEK.triggerHeight > WINDOWS_TOP_RESIZE_BORDER);
+  assert.ok(BAND_PEEK.triggerHeight < windowsChrome.titleBarHeight);
 });

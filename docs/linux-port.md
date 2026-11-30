@@ -1118,6 +1118,13 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     and its peek is a floating strip that places none, so the left buttons don't come back while it peeks. The header's
     toggle takes the edge slot whenever the left buttons aren't in its row (`headerToggleXIn`): above an address bar
     sidebar, where both groups sit in the controls row, and while a full-screen page hides them.
+    With no toolbar (the address bar in a hidden sidebar, or Minimalism) the buttons have no row of their own, so
+    they sit in a 32 px band in the window tint that stays hidden: the card reaches the page frame (`cardTopInset`),
+    and a 12 px input region along the top edge (only the window buttons' corner when the top tab strip is hidden, so
+    its peek keeps the rest) reveals the band, with its drag region, the left group and the right group, until the
+    pointer and focus have been gone 250 ms (`BandWindowControls.tsx`, #3933; the same UI on Windows). A page in full
+    screen hides it. Telemetry: `usage_counts.window_button_band_peeks`. `scripts/band-peek-check.mjs` drives it
+    with real mouse and keyboard input in headless Chromium for both builds.
     With the address bar in a left sidebar and both groups, the right group sits at the sidebar's right end of the row
     atop it (`windowControlsInset`). A change wakes every window-settings hook (`onWindowChromeChange`). Traffic
     lights and Hidden ignore the layout. The daily settings snapshot carries `window_buttons_side` (right, left, both,

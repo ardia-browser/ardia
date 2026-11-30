@@ -140,16 +140,17 @@ test("production graph uses current Linux adapters and one canonical shared stat
   assert.deepEqual(sharedControls.importers, [`${desktop}WindowControls.tsx`], "the shared window buttons are reached only through the Linux wrapper");
   assert.ok(sharedControls.importedIds.includes(`${desktop}captionControls.ts`) && !sharedControls.importedIds.includes(`${browser}state/windows/controls.ts`), "Close goes to the Linux close coordinator once");
   assert.ok(!graph.has(`${browser}components/window/LeadingWindowControls.tsx`), "the left group is Linux's own, drawn where the traffic lights would be");
-  assert.ok(graph.get(`${browser}App.tsx`).importedIds.includes(`${desktop}BrowserWindowControls.tsx`), "App.tsx uses the Linux browser window controls");
-  assert.ok(!graph.has(`${browser}components/window/BrowserWindowControls.tsx`), "the shared browser window controls are replaced by the Linux adapter");
-  for (const host of [`${desktop}BrowserWindowControls.tsx`, `${browser}components/settings/SettingsWindow.tsx`, `${browser}components/import/ImportWindow.tsx`]) {
-    assert.ok(graph.get(host).importedIds.includes(`${desktop}LeadingWindowControls.tsx`), `${host} draws the desktop's left buttons`);
+  for (const host of ["components/window/BrowserWindowControls.tsx", "components/settings/SettingsWindow.tsx", "components/import/ImportWindow.tsx"]) {
+    assert.ok(graph.get(`${browser}${host}`).importedIds.includes(`${desktop}LeadingWindowControls.tsx`), `${host} draws the desktop's left buttons`);
   }
   assert.ok(graph.get(`${desktop}LeadingWindowControls.tsx`).importedIds.includes(`${desktop}WindowControls.tsx`), "the left group goes through the same Linux wrapper as the right one");
   assert.ok(graph.get(`${desktop}shellEntry.tsx`).importedIds.includes(`${desktop}platform/buttonLayout.linux.ts`), "every window follows the desktop's button layout");
   assert.ok(graph.get(`${desktop}platform/buttonLayout.linux.ts`).importedIds.includes(`${desktop}platform/linux/desktopButtonLayout.ts`), "the button layout comes from GTK's setting on Linux");
-  const controls = graph.get(`${desktop}BrowserWindowControls.tsx`).importedIds;
+  const controls = graph.get(`${browser}components/window/BrowserWindowControls.tsx`).importedIds;
   assert.ok(controls.includes(`${desktop}clusterAppMenu.ts`) && !controls.includes(`${browser}state/app/appMenu.ts`), "the … beside the window buttons opens Linux's full app menu");
+  assert.ok(controls.includes(`${desktop}BandWindowControls.tsx`) && !graph.has(`${browser}components/window/BandWindowControls.tsx`), "a window with no toolbar hides its window buttons' band until the pointer reaches the top edge");
+  const band = graph.get(`${desktop}BandWindowControls.tsx`).importedIds;
+  assert.ok(band.includes(`${desktop}PageOverlayRegion.tsx`) && band.includes(`${desktop}WindowControls.tsx`) && band.includes(`${desktop}maximizeButtonState.ts`), "the band takes the pointer over the page through an input region and stays shown while the system's maximize button is hovered");
   for (const importer of ["components/sidebar/Sidebar.tsx", "components/downloads/Downloads.tsx", "components/sidebar/AddressBar.tsx"]) {
     const imported = graph.get(`${browser}${importer}`).importedIds;
     assert.ok(imported.includes(`${desktop}sidebarHeaderLayout.ts`) && !imported.includes(`${browser}state/windows/layout.ts`), `${importer} keeps the header, and its menu, whenever the window buttons are hidden`);

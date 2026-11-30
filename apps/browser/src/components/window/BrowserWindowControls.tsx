@@ -10,6 +10,7 @@ import { useSitePalette } from "../toolbar/useSitePalette";
 import { usePaneChrome } from "../toolbar/WindowToolbar";
 import { controlsShown, WindowControls } from "./WindowControls";
 import { LeadingWindowControls } from "./LeadingWindowControls";
+import { BandWindowControls } from "./BandWindowControls";
 
 export const browserWindowControls = () =>
   controlsShown ? (
@@ -36,6 +37,7 @@ function PlacedControls() {
   const onMenu = useCallback(() => void showAppMenu(windowId), [windowId]);
   if (centerY === null || !host) return null;
   if (host === "toolbar") return <ToolbarControls windowId={windowId} centerY={centerY} size={size} onMenu={onMenu} />;
+  if (host === "band") return <BandWindowControls windowId={windowId} centerY={centerY} size={size} leading={leading} inset={inset} onMenu={onMenu} />;
   return (
     <TintInk>
       <WindowControls windowId={windowId} onMenu={onMenu} centerY={centerY} size={size} leading={leading} inset={inset} />

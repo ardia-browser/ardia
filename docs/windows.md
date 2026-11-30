@@ -1399,6 +1399,13 @@ layouts flyout over an HTML button. Closed in #4087:
   `WM_CAPTURECHANGED`, `WM_CANCELMODE` and `WM_ACTIVATE`) via `MaximizeButtonStateMachine`,
   emitting `ArdiaShell.maximizeButtonState` (`{ windowId, hovered, pressed }`) to `apps/desktop/src/maximizeButtonState.ts`
   and `WindowControls.tsx` for immediate hover/active styling alongside Snap Layouts.
+  With no toolbar (address bar in a hidden sidebar, or Minimalism), the buttons sit in a 32 px band that stays
+  hidden until the pointer reaches the window's top 12 px or a key moves focus to it (`apps/desktop/src/BandWindowControls.tsx`,
+  #3933). The trigger is taller than the 8 DIP top resize border `ShellBrowserFrameView::NonClientHitTest` keeps for
+  `HTTOP`, so a restored window reveals it too. While the band is hidden no window button is drawn, so the caption
+  script reports no maximize rectangle (within its 250 ms poll) and no `data-ardia-drag` region is left over the page.
+  The band holds while `maximizeButtonState` says the button is hovered or pressed, so it doesn't vanish under Snap
+  Layouts when the pointer moves onto the button and the page sees it leave.
 - **Final-path root and file containment:** the root folder and the files in it are opened differently.
   `ReadAsset` (on `ardia-ui\`) and the document store (on the WebUI app-data folder: `readDocument`, `writeDocument`,
   `removeDocument` and `bootstrap.documents`) open the root with `OpenDirectoryFinalPath(directory, true)`, which

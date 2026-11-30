@@ -5,6 +5,9 @@ valid:
   - "fn icon() -> Arc<Image> { static ICON: OnceLock<Arc<Image>> = OnceLock::new(); ICON.get_or_init(load).clone() }"
   - "thread_local! { static HOVER: Cell<bool> = const { Cell::new(false) }; }"
   - "#[cfg(test)] mod tests { static SEEN: AtomicU64 = AtomicU64::new(0); }"
+  - "#[cfg(test)] static SEEN: AtomicU64 = AtomicU64::new(0);"
+  - "#[cfg(all(test, target_os = \"macos\"))] mod mac_tests { static SEEN: AtomicU64 = AtomicU64::new(0); }"
+  - "#[cfg(any(test, feature = \"test-hooks\"))] static HOOKED: AtomicBool = AtomicBool::new(false);"
 invalid:
   - "static KEYWORD_SETTLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);"
   - "static SEARCH_EMPTY_NOTED: AtomicBool = AtomicBool::new(false);"
@@ -12,4 +15,7 @@ invalid:
   - "static CACHE: OnceLock<Mutex<HashMap<u64, u32>>> = OnceLock::new();"
   - "static ORDER: LazyLock<RwLock<Vec<u64>>> = LazyLock::new(Default::default);"
   - "static mut LAST: u64 = 0;"
+  - "#[cfg(not(test))] mod production { static SETTLE: AtomicU64 = AtomicU64::new(0); }"
+  - "#[cfg(any(target_os = \"macos\", test))] static PENDING: AtomicU64 = AtomicU64::new(0);"
+  - "#[cfg(all(not(test), target_os = \"macos\"))] static PENDING: AtomicU64 = AtomicU64::new(0);"
   - "static NOTED: std::sync::OnceLock<()> = std::sync::OnceLock::new(); fn note() { let _ = NOTED.set(()); }"

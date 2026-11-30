@@ -33,3 +33,10 @@ rule:
                   pattern: $NAME.set($$$)
     - not:
         matches: in-test-code
+    - not:
+        follows:
+          stopBy:
+            not:
+              kind: attribute_item
+          kind: attribute_item
+          regex: ^#\[cfg\((test|all\(([^()]*,\s*)?test\s*[,)]|any\(test\s*,\s*feature\s*=\s*"test[^"]*"\s*\)|any\(feature\s*=\s*"test[^"]*"\s*,\s*test\s*\))

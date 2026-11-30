@@ -7,7 +7,7 @@ rule:
         kind: mod_item
         follows:
           kind: attribute_item
-          regex: cfg\(.*test
+          regex: ^#\[cfg\((test|all\(([^()]*,\s*)?test\s*[,)]|any\(test\s*,\s*feature\s*=\s*"test[^"]*"\s*\)|any\(feature\s*=\s*"test[^"]*"\s*,\s*test\s*\))
     - inside:
         stopBy: end
         kind: function_item

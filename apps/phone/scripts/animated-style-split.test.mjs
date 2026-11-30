@@ -51,16 +51,26 @@ function unwrapped(node) {
 
 const BRANCHING = new Set([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.CommaToken]);
 
-function constObject(name, callback) {
+function declaredIn(statements, name, before) {
   let found;
-  const visit = (node) => {
-    if (found) return;
-    if (node !== callback && ts.isFunctionLike(node)) return;
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name && node.initializer) found = node.initializer;
-    else ts.forEachChild(node, visit);
-  };
-  ts.forEachChild(callback, visit);
+  for (const statement of statements) {
+    if (statement.pos >= before) break;
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (ts.isIdentifier(declaration.name) && declaration.name.text === name && declaration.initializer) found = declaration.initializer;
+    }
+  }
   return found;
+}
+
+function constObject(name, from, callback) {
+  for (let scope = from.parent; scope && scope !== callback.parent; scope = scope.parent) {
+    const statements = ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isCaseClause(scope) || ts.isDefaultClause(scope) ? scope.statements : null;
+    const found = statements && declaredIn(statements, name, from.pos);
+    if (found) return found;
+    if (scope === callback) return undefined;
+  }
+  return undefined;
 }
 
 function returnedObjects(expression, callback, seen = new Set()) {
@@ -73,7 +83,7 @@ function returnedObjects(expression, callback, seen = new Set()) {
   }
   if (ts.isIdentifier(at) && !seen.has(at.text)) {
     seen.add(at.text);
-    const initializer = constObject(at.text, callback);
+    const initializer = constObject(at.text, at, callback);
     return initializer ? returnedObjects(initializer, callback, seen) : [];
   }
   return [];
@@ -94,8 +104,9 @@ function returnsOf(callback) {
 function propertyNames(object) {
   return object.properties.flatMap((property) => {
     if (ts.isShorthandPropertyAssignment(property)) return [property.name.text];
-    if ((ts.isPropertyAssignment(property) || ts.isMethodDeclaration(property)) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) return [property.name.text];
-    return [];
+    if (!ts.isPropertyAssignment(property) && !ts.isMethodDeclaration(property)) return [];
+    const name = ts.isComputedPropertyName(property.name) ? property.name.expression : property.name;
+    return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? [name.text] : [];
   });
 }
 
@@ -179,6 +190,13 @@ test("the check doesn't read an assignment's destructuring target or a comment a
 test("the check follows a returned name to the object it was given", () => {
   assert.equal(mixedStyles("const a = useAnimatedStyle(() => { const style = { transform: [{ scale: s.value }], borderRadius: r.value }; return style; });").length, 1);
   assert.equal(mixedStyles("const a = useAnimatedStyle(() => { const pick = () => ({ borderRadius: r.value }); return { transform: [{ scale: s.value }] }; });").length, 0);
+  assert.equal(mixedStyles("const a = useAnimatedStyle(() => { if (flag.value) { const style = { opacity: 1 }; return style; } const style = { opacity: 1, width: 10 }; return style; });").length, 1);
+  assert.equal(mixedStyles("const a = useAnimatedStyle(() => { const style = { opacity: 1, width: 10 }; if (flag.value) { const style = { opacity: 1 }; return style; } return { opacity: 0 }; });").length, 0);
+});
+
+test("the check reads a computed name written as a string", () => {
+  assert.equal(mixedStyles('const a = useAnimatedStyle(() => ({ opacity: o.value, ["width"]: w.value }));').length, 1);
+  assert.equal(mixedStyles("const a = useAnimatedStyle(() => ({ opacity: o.value, [key]: w.value }));").length, 0);
 });
 
 test("the check reads an object that follows a logical operator", () => {

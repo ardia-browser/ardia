@@ -6,15 +6,15 @@ import { parseSettingsMeta, sessionWithNewTabLinksInLittleArdia, sessionWithSett
 import { sessionWithOwnTabMutes } from "../tabs/mute";
 import { pinChoicesFromDisk, sessionWithPinChoiceStamps } from "../pins/pinChoices";
 import { isFields, isString, isStringList } from "../../lib/decode";
-import { isOwnId, pageFromDisk, pinFromDisk, sessionRowsMisfiled, splitsChecked, sessionWithListedRows, sessionWithSplitSlots, sessionWithTabPages, sessionWithTabPins, slotsFromDisk } from "./savedShapes";
+import { isOwnId, pageFromDisk, pinFromDisk, sessionRowsMisfiled, splitsChecked, sessionWithClosedGroupBarVisibility, sessionWithListedRows, sessionWithSplitSlots, sessionWithTabPages, sessionWithTabPins, slotsFromDisk } from "./savedShapes";
 import { profilesKeepingLegacyDots } from "../profiles/switcherMark";
 import { profilesWithOwnLooks } from "../../lib/presetLook";
 import { layoutDrops } from "../browser/hydratedLayout";
 
-export const SESSION_VERSION = 11;
+export const SESSION_VERSION = 12;
 const onListedRows = (migrations: Migrations): Migrations =>
   Object.fromEntries(Object.entries(migrations).map(([version, migrate]) => [version, (doc: SavedObject) => migrate(sessionWithListedRows(doc))]));
-export const SESSION_MIGRATIONS: Migrations = onListedRows({ 2: sessionWithCleanUpMinutes, 3: sessionWithOwnTabMutes, 4: sessionWithTabPages, 5: sessionWithTabPins, 6: sessionWithSplitSlots, 7: sessionWithSettingsMeta, 8: sessionWithPinChoiceStamps, 9: sessionWithNewTabLinksInLittleArdia, 10: sessionWithUnreadCountsOffByDefault });
+export const SESSION_MIGRATIONS: Migrations = onListedRows({ 2: sessionWithCleanUpMinutes, 3: sessionWithOwnTabMutes, 4: sessionWithTabPages, 5: sessionWithTabPins, 6: sessionWithSplitSlots, 7: sessionWithSettingsMeta, 8: sessionWithPinChoiceStamps, 9: sessionWithNewTabLinksInLittleArdia, 10: sessionWithUnreadCountsOffByDefault, 11: sessionWithClosedGroupBarVisibility });
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isString) : []);
 const has = (o: SavedObject, keys: readonly string[]) => keys.every((k) => isString(o[k]));
@@ -32,6 +32,12 @@ const splitOk = (o: SavedObject) => ownIds(o, ["id", "windowId"]) && (o.orientat
 const snapshotOk = (o: unknown) => isFields(o) && has(o, ["url", "profileId"]);
 const closedTabOk = (o: SavedObject) => isString(o.id) && snapshotOk(o.tab);
 const tabListOk = (o: SavedObject) => isString(o.id) && Array.isArray(o.tabs) && o.tabs.every(snapshotOk);
+const closedGroupOk = (o: SavedObject) => {
+  const group = o.group;
+  return tabListOk(o) && isFields(group) && ownIds(group, ["id"]) && isString(group.name)
+    && ["icon", "color", "parentId"].every((key) => group[key] == null || isString(group[key]))
+    && (group.pinned === undefined || typeof group.pinned === "boolean");
+};
 const profileOk = (o: SavedObject) => isOwnId(o.id) && isString(o.name);
 const parkedOk = (o: SavedObject) => Array.isArray(o.tabs) && o.tabs.every(snapshotOk) && Array.isArray(o.groups) && o.groups.every((g) => isFields(g) && isString(g.id));
 
@@ -91,8 +97,8 @@ export function sessionFromSaved(saved: SavedObject): SavedSession {
     pinSync: byProfile(raw.pinSync),
     topAppsMerged: typeof raw.topAppsMerged === "string" ? raw.topAppsMerged : undefined,
     syncMark: typeof raw.syncMark === "string" ? raw.syncMark : undefined,
-    closedGroups: rows(raw.closedGroups, tabListOk),
-    deletedGroups: rows(raw.deletedGroups, tabListOk),
+    closedGroups: rows(raw.closedGroups, closedGroupOk),
+    deletedGroups: rows(raw.deletedGroups, closedGroupOk),
     cleanedTabs: rows(raw.cleanedTabs, closedTabOk),
   };
 }

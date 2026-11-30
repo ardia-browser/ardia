@@ -4,6 +4,7 @@ import ExpoModulesCore
 
 public class MenusModule: Module, MenusNative {
   private let lifetime = ModuleLifetime()
+  private var menuRequest = UUID()
   private static weak var openMenu: NSMenu?
 
   static func setMenuState(_ state: MenuStateUpdate) {
@@ -24,16 +25,28 @@ public class MenusModule: Module, MenusNative {
       promise.resolve(MenuChoice.testPick(items, dumpingTo: file, appContext: self.appContext))
       return
     }
-    let target = MenuChoice()
-    let menu = MenusModule.contextMenu(items, target: target)
+    let request = UUID()
+    menuRequest = request
     let location = NSEvent.mouseLocation
-    let popUp = {
-      MenusModule.openMenu = menu
-      menu.popUp(positioning: nil, at: location, in: nil)
-      if MenusModule.openMenu === menu { MenusModule.openMenu = nil }
-      DispatchQueue.main.async { promise.resolve(target.chosen) }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let images = MenuFavicon.prepare(Self.faviconSources(items))
+      DispatchQueue.main.async {
+        guard self.lifetime.isAlive, self.menuRequest == request else { promise.resolve(nil); return }
+        let target = MenuChoice()
+        let menu = Self.contextMenu(items, target: target, images: images)
+        let popUp = {
+          Self.openMenu = menu
+          menu.popUp(positioning: nil, at: location, in: nil)
+          if Self.openMenu === menu { Self.openMenu = nil }
+          DispatchQueue.main.async { promise.resolve(target.chosen) }
+        }
+        if MenuItem.anyKeepOpen(items) { RunLoop.main.perform(popUp) } else { popUp() }
+      }
     }
-    if MenuItem.anyKeepOpen(items) { RunLoop.main.perform(popUp) } else { popUp() }
+  }
+
+  static func faviconSources(_ items: [MenuItem]) -> [String] {
+    items.flatMap { faviconSources($0.children ?? []) + [$0.favicon].compactMap { $0 } }
   }
 
   static func updateMenu(_ items: [MenuItem]) {
@@ -130,7 +143,7 @@ public class MenusModule: Module, MenusNative {
     }
   }
 
-  static func contextMenu(_ items: [MenuItem], target: MenuChoice) -> NSMenu {
+  static func contextMenu(_ items: [MenuItem], target: MenuChoice, images: [String: CGImage]) -> NSMenu {
     let menu = NSMenu()
     menu.autoenablesItems = false
     for item in items {
@@ -141,7 +154,7 @@ public class MenusModule: Module, MenusNative {
       let entry = NSMenuItem(title: item.title, action: nil, keyEquivalent: item.key)
       if !item.modifiers.isEmpty { entry.keyEquivalentModifierMask = ModifierName.flags(item.modifiers) }
       if let children = item.children {
-        entry.submenu = contextMenu(children, target: target)
+        entry.submenu = contextMenu(children, target: target, images: images)
       } else if item.share {
         let id = item.id
         let submenu = NSMenu()
@@ -158,19 +171,15 @@ public class MenusModule: Module, MenusNative {
       entry.isAlternate = item.alternate
       entry.isEnabled = item.enabled
       entry.state = item.checked ? .on : .off
-      if let symbol = item.symbol {
-        entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        #if compiler(>=6.4)
-        if #available(macOS 27.0, *) { entry.preferredImageVisibility = .visible }
-        #endif
-      } else if let hex = item.swatch, let light = RGBA(hex: hex)?.srgb {
+      MenuFavicon.apply(to: entry, favicon: item.favicon, symbol: item.symbol, images: images)
+      if entry.image == nil, let hex = item.swatch, let light = RGBA(hex: hex)?.srgb {
         let dark = item.swatchDark.flatMap { RGBA(hex: $0)?.srgb } ?? light
         entry.image = light.alphaComponent == 0
           ? emptySwatch() : swatch(NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light })
-        #if compiler(>=6.4)
-        if #available(macOS 27.0, *) { entry.preferredImageVisibility = .visible }
-        #endif
       }
+      #if compiler(>=6.4)
+      if entry.image != nil, #available(macOS 27.0, *) { entry.preferredImageVisibility = .visible }
+      #endif
       menu.addItem(entry)
     }
     return menu

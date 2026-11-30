@@ -85,6 +85,13 @@ const withSlots = (v: unknown, idsKey: "tabIds" | "ids"): unknown => {
   const { [idsKey]: ids, sizes, stack, ...split } = v;
   return isStringList(ids) ? { ...split, slots: slotsFromPanes(ids, sizes, stack) } : v;
 };
+export const sessionWithClosedGroupBarVisibility = (doc: SavedObject): SavedObject => ({
+  ...doc,
+  closedGroups: Array.isArray(doc.closedGroups)
+    ? doc.closedGroups.map((entry: unknown) => isFields(entry) ? { ...entry, hiddenFromBar: entry.hiddenFromBar === true } : entry)
+    : doc.closedGroups,
+});
+
 export const sessionWithSplitSlots = (doc: SavedObject): SavedObject => ({
   ...doc,
   splits: Array.isArray(doc.splits) ? doc.splits.map((v: unknown) => withSlots(v, "tabIds")) : doc.splits,
@@ -124,3 +131,4 @@ export const splitsChecked = <T extends { splits?: Pick<SplitView, "orientation"
   });
   return { ...saved, splits };
 };
+

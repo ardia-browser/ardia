@@ -143,6 +143,8 @@ export const SETTING_SPECS = {
   showCliPill: flag(true, SYNCED), compactCliPill: flag(false, SYNCED),
   showBookmarks: flag(true, SYNCED),
   bookmarksBar: oneOf(["always", "newTab", "never"], "never", SYNCED),
+  showClosedGroupsInBookmarksBar: flag(true, SYNCED),
+  bookmarksBarSize: oneOf(["default", "large"], "default", SYNCED),
   bookmarksImportDismissed: flag(false),
   appearance: oneOf(["auto", "light", "dark"], "auto", SYNCED),
   pageScrollBars: oneOf(["system", "thin"], "system", SYNCED),

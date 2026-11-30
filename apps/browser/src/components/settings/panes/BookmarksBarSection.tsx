@@ -2,7 +2,7 @@ import { useSettings } from "../../../state/browser/hooks";
 import { updateSettings } from "../../../state/settings/actions";
 import type { Settings } from "../../../state/settings/settings";
 import { PopUp, type Option } from "../../ui";
-import { Row } from "../Form";
+import { Row, SettingToggle } from "../Form";
 
 type BookmarksBarChoice = Settings["bookmarksBar"] | "hidden";
 
@@ -16,14 +16,26 @@ const BOOKMARKS_BAR_CHOICES: Option<BookmarksBarChoice>[] = [
 export function BookmarksBarRow() {
   const shown = useSettings((s) => s.showBookmarks);
   const mode = useSettings((s) => s.bookmarksBar);
+  const size = useSettings((s) => s.bookmarksBarSize);
   return (
-    <Row anchor="appearance.bookmarksBar">
-      <PopUp
-        value={shown ? mode : "hidden"}
-        options={BOOKMARKS_BAR_CHOICES}
-        onChange={(v) => updateSettings(v === "hidden" ? { showBookmarks: false } : { showBookmarks: true, bookmarksBar: v })}
-        minWidth={190}
-      />
-    </Row>
+    <>
+      <Row anchor="appearance.bookmarksBar">
+        <PopUp
+          value={shown ? mode : "hidden"}
+          options={BOOKMARKS_BAR_CHOICES}
+          onChange={(v) => updateSettings(v === "hidden" ? { showBookmarks: false } : { showBookmarks: true, bookmarksBar: v })}
+          minWidth={190}
+        />
+      </Row>
+      <SettingToggle anchor="appearance.showClosedGroupsInBookmarksBar" />
+      <Row anchor="appearance.bookmarksBarSize">
+        <PopUp
+          value={size}
+          options={[{ value: "default", title: "Default" }, { value: "large", title: "Large" }]}
+          onChange={(v) => updateSettings({ bookmarksBarSize: v })}
+          minWidth={190}
+        />
+      </Row>
+    </>
   );
 }

@@ -172,6 +172,18 @@ export const appearanceRows = {
           description: `Below the toolbar. ${keyText("⇧⌘B")} toggles it.`,
           keywords: ["bookmarks bar", "favorites bar", "favourites bar", "toolbar", "hide bookmarks", "show bookmarks", "show bookmarks bar", "bookmark button", "star", "bookmarks menu", "copy url", "arc", "no bookmarks"],
         },
+        showClosedGroupsInBookmarksBar: {
+          title: "Show closed groups in bookmarks bar",
+          description: "Keep closed tab groups below the toolbar. Click a group to reopen it; hiding them keeps them saved.",
+          keywords: ["closed groups", "saved groups", "reopen groups", "hide groups", "bookmarks bar", "chrome"],
+          shown: (s) => s.showBookmarks,
+        },
+        bookmarksBarSize: {
+          title: "Bookmarks bar size",
+          description: "Large makes the bar, its icons and its text bigger, and its folder menus roomier.",
+          keywords: ["bookmarks bar", "bigger", "larger", "large", "small", "text size", "icon size", "readability", "favorites bar"],
+          shown: (s) => s.showBookmarks,
+        },
       },
     },
     {

@@ -81,10 +81,11 @@ function returnedObjects(expression, callback, seen = new Set()) {
     const right = returnedObjects(at.right, callback, seen);
     return at.operatorToken.kind === ts.SyntaxKind.CommaToken ? right : [...returnedObjects(at.left, callback, seen), ...right];
   }
-  if (ts.isIdentifier(at) && !seen.has(at.text)) {
-    seen.add(at.text);
+  if (ts.isIdentifier(at)) {
     const initializer = constObject(at.text, at, callback);
-    return initializer ? returnedObjects(initializer, callback, seen) : [];
+    if (!initializer || seen.has(initializer)) return [];
+    seen.add(initializer);
+    return returnedObjects(initializer, callback, seen);
   }
   return [];
 }
@@ -105,8 +106,8 @@ function propertyNames(object) {
   return object.properties.flatMap((property) => {
     if (ts.isShorthandPropertyAssignment(property)) return [property.name.text];
     if (!ts.isPropertyAssignment(property) && !ts.isMethodDeclaration(property)) return [];
-    const name = ts.isComputedPropertyName(property.name) ? property.name.expression : property.name;
-    return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? [name.text] : [];
+    if (ts.isComputedPropertyName(property.name)) return ts.isStringLiteralLike(property.name.expression) ? [property.name.expression.text] : [];
+    return ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name) ? [property.name.text] : [];
   });
 }
 
@@ -192,11 +193,13 @@ test("the check follows a returned name to the object it was given", () => {
   assert.equal(mixedStyles("const a = useAnimatedStyle(() => { const pick = () => ({ borderRadius: r.value }); return { transform: [{ scale: s.value }] }; });").length, 0);
   assert.equal(mixedStyles("const a = useAnimatedStyle(() => { if (flag.value) { const style = { opacity: 1 }; return style; } const style = { opacity: 1, width: 10 }; return style; });").length, 1);
   assert.equal(mixedStyles("const a = useAnimatedStyle(() => { const style = { opacity: 1, width: 10 }; if (flag.value) { const style = { opacity: 1 }; return style; } return { opacity: 0 }; });").length, 0);
+  assert.equal(mixedStyles("const a = useAnimatedStyle(() => { const style = { opacity: 1, width: 10 }; const base = style; if (f.value) { const style = base; return style; } return { opacity: 0 }; });").length, 1);
 });
 
 test("the check reads a computed name written as a string", () => {
   assert.equal(mixedStyles('const a = useAnimatedStyle(() => ({ opacity: o.value, ["width"]: w.value }));').length, 1);
   assert.equal(mixedStyles("const a = useAnimatedStyle(() => ({ opacity: o.value, [key]: w.value }));").length, 0);
+  assert.equal(mixedStyles("const a = useAnimatedStyle(() => ({ opacity: o.value, [width]: 10 }));").length, 0);
 });
 
 test("the check reads an object that follows a logical operator", () => {

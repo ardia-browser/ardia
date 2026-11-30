@@ -15,8 +15,13 @@
 //                             candidate; each side's results land in <out>/<its label>/results.json.
 //     --control-bundle <file> the control's bundle (default: --app's bundle); --control-label <name> (default as --label)
 //     --prepared              --app (and --control) are copies this script already prepared (<out>/<label>/app/
-//                             Ardia.app: bundle swapped in, signed for the marker): run them in place, without
-//                             building a bundle, copying or signing. `--only prepare` makes those copies and both templates, and exits.
+//                             Ardia.app: bundle swapped in, signed ad hoc as the bench copy): run them in place, without
+//                             building a bundle, copying or signing; a --prepared run never deletes them. `--only prepare`
+//                             makes those copies and both templates, keeps the copies only once all of it succeeded, and
+//                             exits. Any other run without --prepared deletes the copies it made when it exits (also on
+//                             SIGINT, SIGTERM or SIGHUP, after quitting its live instances). --prepared refuses a copy
+//                             that isn't sealed, signed ad hoc as com.ardia.browser.benchtest with both injection
+//                             entitlements set to true, or that resolves into /Applications.
 //     --runs <n>              session and windows runs (default 3); --launch-runs <n> cold launches (default 5)
 //     --idle <secs>           each idle window (default 60)
 //     --launch-settle <secs>  session: the wait after the first page paints, before the 1-tab idle window (default 30)
@@ -110,7 +115,7 @@
 //                   usage(), usageDelta(), footprint(): CPU, wakeups and phys_footprint per process kind
 //   Test pages      PAGE_SCRIPT (window.__ac: fcp, frame, visibility, shown), staticPage, animPage, the local server
 //   CDP             Cdp: page targets and their window.__ac
-//   App instances   prepareBenchApp (scripts/lib/app-copy.mjs: copy, bundle, marker entitlements, re-sign), buildBundle, Instance (hidden `open -g -n`
+//   App instances   prepareBenchApp (scripts/lib/app-copy.mjs: copy, bundle, marker entitlements, ad hoc re-sign), buildBundle, Instance (hidden `open -g -n`
 //                   launch, the bench-cmd.js → bench-result.json channel of bench-channel.js, marks(), quit)
 //   Phases          makeTemplate (the seeded data folder each run copies: its instance stays up until uBO's cache is
 //                   written and flushed and the component updater's first check is done, then template.json records
@@ -174,11 +179,11 @@ import { loadavg, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { INJECTION_ENTITLEMENTS, prepareApp } from "../../../../scripts/lib/app-copy.mjs";
+import { INJECTION_ENTITLEMENTS, benchCopyProblem, keepCopy, prepareApp } from "../../../../scripts/lib/app-copy.mjs";
 import { appEnv, isAlive, launchVariables, mergeLaunchEnv, sleep } from "../../../../scripts/lib/instance.mjs";
 import { buildSeed } from "./seed.mjs";
 import { waitForUboEngine } from "./ubo-cache.mjs";
-import { launchedTree, listenerPid, quitTargets, signalIfSame, stopTree, survivors } from "./processes.mjs";
+import { launchedAfter, launchedTree, listenerPid, quitTargets, signalIfSame, stopTree, survivors } from "./processes.mjs";
 import { componentsMismatch, componentsState, jointProblems, templateProblems, templateSizes, waitForStartupComponents } from "./template-state.mjs";
 import { parseSettings, profileSeed } from "./profile-seed.mjs";
 import { writeSwitches } from "./js-bench.mjs";
@@ -452,10 +457,8 @@ function prepareBenchApp(app, out, bundle) {
 }
 
 function checkPrepared(copy) {
-  if (copy.startsWith("/Applications/")) throw new Error(`--prepared runs the app in place; ${copy} is the owner's`);
-  const granted = spawnSync("codesign", ["-d", "--entitlements", "-", "--xml", copy], { encoding: "utf8" }).stdout ?? "";
-  if (!granted.includes("<key>com.apple.security.cs.allow-dyld-environment-variables</key>"))
-    throw new Error(`${copy} isn't a copy native-bench prepared (run once without --prepared, or with --only prepare)`);
+  const problem = benchCopyProblem(copy);
+  if (problem) throw new Error(problem);
   let from;
   try {
     from = JSON.parse(readFileSync(join(dirname(copy), "prepared.json"), "utf8"));
@@ -479,6 +482,7 @@ function buildBundle(out) {
 }
 
 const live = new Set();
+const STARTING_GRACE_MS = 2000;
 
 class Instance {
   constructor(side, dataDir) {
@@ -516,15 +520,18 @@ class Instance {
       ARDIA_BACKGROUND: "1", ARDIA_DATA_DIR: this.dataDir, ARDIA_REMOTE_DEBUGGING_PORT: String(this.port),
       ...launchVariables({ instance: { updateFeed: this.feed } }), DYLD_INSERT_LIBRARIES: dyld,
     }, ...extra.map((e) => ({ [e.slice(0, e.indexOf("="))]: e.slice(e.indexOf("=") + 1) }))));
+    this.owner = { dataDir: env.ARDIA_DATA_DIR, port: env.ARDIA_REMOTE_DEBUGGING_PORT };
+    live.add(this);
     execFileSync("open", ["-g", "-n", ...Object.entries(env).flatMap(([k, v]) => ["--env", `${k}=${v}`]), this.app,
       "--args", "--mute-audio", ...(process.env.BENCH_ALLOW_APP_NAP ? [] : ["-NSAppSleepDisabled", "YES"])]);
-    for (let i = 0; i < 400 && !this.pid; i++) {
+    this.opened = true;
+    for (let i = 0; i < 400 && !this.pid && !this.stopped; i++) {
       const r = spawnSync("pgrep", ["-f", main], { encoding: "utf8" });
       if (r.status === 0) this.pid = +r.stdout.trim().split("\n")[0];
       else await sleep(5);
     }
+    if (this.stopped) throw new Error("stopped while the app was starting");
     if (!this.pid) throw new Error("the app didn't start");
-    live.add(this);
     const w = acperf("waitwindow", String(this.pid), "60");
     this.windowAt = w.code === 0 ? +w.out : NaN;
     const boot = await this.waitFile("bench-boot.json", 60_000);
@@ -587,11 +594,29 @@ class Instance {
     }
     await this.quit();
   }
-  async quit() {
+  async adoptStarting(app) {
+    for (const end = Date.now() + STARTING_GRACE_MS; ; await sleep(50)) {
+      const launched = launchedAfter(app, this.t0, this.owner);
+      if (launched.length) {
+        for (const p of launched) this.tracked.set(p.pid, p);
+        this.pid ||= launched[0].pid;
+        this.confirmed = true;
+        return log(`stopping ${this.side.label} pid ${this.pid}: it was still starting`);
+      }
+      if (this.pid || Date.now() >= end) return;
+    }
+  }
+  quit() {
+    this.quitting ??= this.stopProcesses().finally(() => live.delete(this));
+    return this.quitting;
+  }
+  async stopProcesses() {
+    this.stopped = true;
     this.cdp.close();
-    live.delete(this);
-    if (!this.pid) return;
+    if (!this.opened) return;
     const app = realpathSync(this.app);
+    if (!this.confirmed && listenerPid(this.port) !== this.pid) await this.adoptStarting(app);
+    if (!this.pid) return;
     if (!this.confirmed && listenerPid(this.port) === this.pid) this.confirmed = true;
     if (!this.confirmed) log(`not stopping pid ${this.pid}: it never proved to be this instance's browser (port ${this.port})`);
     this.track();
@@ -1401,9 +1426,10 @@ const cleanup = async () => {
   for (const app of [...live]) await app.quit().catch(() => {});
   server?.close();
 };
-for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143]])
+const SIGNAL_WORDS = { SIGINT: "interrupted", SIGTERM: "terminated", SIGHUP: "hung up" };
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]])
   process.on(sig, async () => {
-    log(`${sig === "SIGINT" ? "interrupted" : "terminated"}: quitting the instance`);
+    log(`${SIGNAL_WORDS[sig]}: quitting the instance`);
     await cleanup();
     process.exit(code);
   });
@@ -1429,6 +1455,7 @@ try {
   }
   await makeTemplates();
   if (only.has("prepare")) {
+    for (const side of sides) keepCopy(side.app);
     for (const side of sides) console.log(`prepared ${side.app} (rerun with --app ${side.app} --prepared)`);
     process.exit(0);
   }

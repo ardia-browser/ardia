@@ -86,3 +86,12 @@ test("perf_launch says whether a login item, another app's link or file, or the 
   assert.equal(launch_source, "login_item");
   assert.deepEqual([appkit_will_finish_ms, appkit_did_finish_ms], [5200, 6100]);
 });
+
+test("a failed update prewarm says why in an enum, never a raw status", async () => {
+  const { prewarmFailure } = await import("./prewarmFailure.ts");
+  const current = [0, undefined, -1, -2, -3, -4, -5, -6, -7, -8, 1, 9, 134].map((status) => prewarmFailure({ status, v: 2 }));
+  assert.deepEqual(current, [null, null, "unfinished", "spawn", "rejected", "no_disclaim", "copy", "stopped", "signal", "wrong_version", "exit", "exit", "exit"]);
+  assert.equal(prewarmFailure(null), null);
+  assert.equal(prewarmFailure({ status: 9 }), "stopped");
+  assert.equal(prewarmFailure({ status: 1 }), "exit");
+});

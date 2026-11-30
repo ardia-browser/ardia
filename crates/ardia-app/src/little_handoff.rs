@@ -32,13 +32,19 @@ static DEPARTURES: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkReturn {
     pub bundle: String,
+    pub pid: Option<i32>,
     departures: u64,
 }
 
 impl LinkReturn {
     pub fn new(bundle: String) -> Self {
+        Self::of(bundle, None)
+    }
+
+    pub fn of(bundle: String, pid: Option<i32>) -> Self {
         Self {
             bundle,
+            pid,
             departures: DEPARTURES.load(AtomicOrdering::Acquire),
         }
     }
@@ -181,7 +187,7 @@ pub fn install(coordinator: &std::sync::Arc<crate::coordinator::AppCoordinator>)
 
 pub fn app_for_link(sent_by: Option<&str>) -> Option<LinkReturn> {
     #[cfg(target_os = "macos")]
-    return mac::app_for_link(sent_by).map(LinkReturn::new);
+    return mac::app_for_link(sent_by).map(|(bundle, pid)| LinkReturn::of(bundle, pid));
     #[cfg(not(target_os = "macos"))]
     {
         let _ = sent_by;
@@ -453,19 +459,34 @@ mod mac {
         }
     }
 
-    pub fn app_for_link(sent_by: Option<&str>) -> Option<String> {
+    fn identity(app: &AnyObject) -> Option<(String, Option<i32>)> {
+        let pid: i32 = unsafe { msg_send![app, processIdentifier] };
+        bundle_of(app).map(|bundle| (bundle, (pid > 0).then_some(pid)))
+    }
+
+    fn instance(link: &LinkReturn) -> Option<Retained<AnyObject>> {
+        let by_pid = link.pid.and_then(|pid| {
+            let app: Option<Retained<AnyObject>> = unsafe {
+                msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid]
+            };
+            app.filter(|app| bundle_of(app).as_deref() == Some(link.bundle.as_str()))
+        });
+        by_pid.or_else(|| running(&link.bundle))
+    }
+
+    pub fn app_for_link(sent_by: Option<&str>) -> Option<(String, Option<i32>)> {
         if !on_main_thread() {
             return None;
         }
         if let Some(sender) = sent_by.and_then(running)
             && is_other(&sender)
         {
-            return sent_by.map(str::to_owned);
+            return sent_by.map(|bundle| (bundle.to_owned(), None));
         }
         if let Some(front) = frontmost_app()
             && is_other(&front)
         {
-            return bundle_of(&front);
+            return identity(&front);
         }
         let (recent, last) = with(|h| {
             (
@@ -475,7 +496,7 @@ mod mac {
             )
         })?;
         recent
-            .then(|| last.and_then(|app| bundle_of(&app)))
+            .then(|| last.and_then(|app| identity(&app)))
             .flatten()
     }
 
@@ -485,7 +506,7 @@ mod mac {
         }
         let came_from = match link_from {
             Some(link) if !link.still_armed() => None,
-            Some(link) => running(&link.bundle).or_else(frontmost_app),
+            Some(link) => instance(link).or_else(frontmost_app),
             None => frontmost_app(),
         };
         let came_from = came_from.filter(|app| is_other(app));

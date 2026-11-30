@@ -273,6 +273,7 @@ mod mac {
         hidden: Vec<Weak<AnyObject>>,
         opened: Option<Weak<AnyObject>>,
         opened_at: Option<Instant>,
+        opened_in: Option<u64>,
     }
 
     thread_local! {
@@ -367,8 +368,10 @@ mod mac {
             return release(true, true);
         }
         if with(|order| order.holding) {
+            let placed = snapshot();
             release(false, true);
-            return report(Kept::AtActivation);
+            report(Kept::AtActivation);
+            return raise_unless_opened(placed);
         }
         if !app_active() {
             return with(|order| order.little_link_at = Some(Instant::now()));
@@ -415,12 +418,28 @@ mod mac {
             order.little_link_at = None;
             order.opened = Some(Weak::new(window));
             order.opened_at = Some(Instant::now());
+            order.opened_in = Some(order.activation);
             order.kept_early
         });
         if kept_early && app_active() {
             let _: () = unsafe { msg_send![window, orderFrontRegardless] };
         }
         keep_others_where_they_were();
+    }
+
+    fn raise_unless_opened(placed: Vec<(Weak<AnyObject>, isize)>) {
+        let scheduled_in = with(|order| order.activation);
+        main_after(PAIRING_SECONDS, move || {
+            let opened_here = with(|order| {
+                order.activation != scheduled_in || order.opened_in == Some(scheduled_in)
+            });
+            if opened_here || !app_active() {
+                return;
+            }
+            let placed: Vec<Retained<AnyObject>> =
+                placed.iter().filter_map(|(w, _)| w.load()).collect();
+            raise_front_window(&placed, true);
+        });
     }
 
     fn little_link_expected(order: &Order) -> bool {

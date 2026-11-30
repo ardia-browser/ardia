@@ -211,3 +211,16 @@ test("a shallow clone's unpushed commits are saved as an mbox and restored with 
   assert.equal(fs.readFileSync(join(restored, "app.txt"), "utf8"), "local\n");
   assert.equal(git(restored, "log", "-1", "--format=%s"), "local work");
 });
+
+test("a build cache marked with CACHEDIR.TAG is skipped under any name", () => {
+  const { src, cfg, host } = setup();
+  write(src, "codex-target/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55");
+  write(src, "codex-target/debug/app", "binary");
+  write(src, "work/notes.md", "keep");
+  write(src, "work/tgt-linux/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55");
+  write(src, "work/tgt-linux/debug/deps/x", "bulk");
+  lib.apply(cfg, lib.plan(cfg, ignoreFile));
+  assert.ok(fs.existsSync(join(host, "work/notes.md")));
+  assert.ok(!fs.existsSync(join(host, "work/tgt-linux")));
+  assert.ok(!fs.existsSync(join(host, "codex-target")));
+});

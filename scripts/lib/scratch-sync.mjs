@@ -128,6 +128,11 @@ function profileDetector(base) {
   };
 }
 
+export function cacheDirsOf(rels) {
+  const dirs = rels.filter((r) => r === "CACHEDIR.TAG" || r.endsWith("/CACHEDIR.TAG")).map((r) => r.slice(0, -"CACHEDIR.TAG".length));
+  return (rel) => dirs.some((d) => rel.startsWith(d));
+}
+
 function fileEntry(abs) {
   let st;
   try {
@@ -206,7 +211,9 @@ export function checkoutSave(dir, ignoreFile, caps, skip) {
 
   const untracked = listNul(git(dir, ["ls-files", "-o", "-z", "--exclude-standard", `--exclude-from=${ignoreFile}`]).stdout);
   const isProfile = profileDetector(dir);
+  const inCache = cacheDirsOf(untracked);
   for (const rel of untracked) {
+    if (inCache(rel)) continue;
     if (rel.endsWith("/")) {
       const sub = path.join(dir, rel.slice(0, -1));
       if (fs.existsSync(path.join(sub, ".git"))) out.nested.push(rel.slice(0, -1));
@@ -338,7 +345,10 @@ function walkDir(cfg, ignoreFile, abs, prefix, item, skip) {
     return;
   }
   const isProfile = profileDetector(abs);
-  for (const rel of listPlain(abs, ignoreFile, cfg.stateDir)) {
+  const listed = listPlain(abs, ignoreFile, cfg.stateDir);
+  const inCache = cacheDirsOf(listed);
+  for (const rel of listed) {
+    if (inCache(rel)) continue;
     if (rel.endsWith("/")) {
       const sub = path.join(abs, rel.slice(0, -1));
       if (fs.existsSync(path.join(sub, ".git"))) walkDir(cfg, ignoreFile, sub, join(prefix, rel.slice(0, -1)), item, skip);

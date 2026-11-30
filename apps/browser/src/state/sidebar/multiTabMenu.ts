@@ -11,7 +11,7 @@ import { bookmarksShown } from "../bookmarks/visibility";
 import { bookmarkFolderItems, groupItems, hintWhen, profileItems, sections, windowItems, withAlternate, type Destination } from "./menuParts";
 import { userClose, type ByUser } from "../tabs/closeActivation";
 import { selectedTabIds } from "../pins/organize";
-import { canSleep, sleepTabsFromMenu } from "../tabs/manualSleep";
+import { canSleep, reportMenuSleeps, sleepTabsFromMenu } from "../tabs/manualSleep";
 import { consentToken } from "../telemetry/client";
 
 const store = () => useBrowser.getState();
@@ -112,7 +112,7 @@ export async function openMultiMenu(windowId: string, shown: string[]) {
   else if (choice === "copyMd") copyUrls(ids, true);
   else if (choice === "sleep") {
     const targets = ids.filter((id) => canSleep(s, id));
-    if (targets.length) void sleepTabsFromMenu(targets, "selection", consent);
+    if (targets.length) void sleepTabsFromMenu(targets, "selection", consent).then((results) => reportMenuSleeps(windowId, results));
   } else if (choice === "close") s.closeTabs(ids, userClose(ids, { consent }));
   else if (choice === "closeOthers") s.closeTabs(here(f.others), userClose(here(f.others), { consent }));
   if (choice !== "copy" && choice !== "copyMd") store().setSelection(windowId, []);

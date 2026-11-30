@@ -714,10 +714,12 @@ test("multi-select tab menu offers Sleep N Tabs for sleepable selected tabs, sle
   assert.ok(lines.includes("Sleep 2 Tabs [moon.zzz]"), "counts only the 2 sleepable tabs, excluding active d");
   S().setSelection(w, [a, b, d]);
   takeTabSleepCounts();
+  useToasts.setState({ toasts: {} });
   await whileMenuIsUp(() => openMultiMenu(w, [a, b, d]), () => {}, "sleep");
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(asked.map(([id]) => id).sort(), [a, b].sort(), "c was not selected and d is active");
   assert.deepEqual(S().selection[w], [], "selection clears after sleeping");
   assert.equal(takeTabSleepCounts().selection_sleeps_from_menu, 1);
+  assert.equal(useToasts.getState().toasts[w]?.title, "Slept 2 Tabs");
   webviews.clear();
 });

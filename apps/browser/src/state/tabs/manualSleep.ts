@@ -78,6 +78,16 @@ export async function sleepTabsFromMenu(ids: string[], from: MenuSleepSource, co
   return results;
 }
 
+export function reportMenuSleeps(windowId: string, results: MenuSleep[]) {
+  const slept = results.filter((r) => r.outcome === "asleep").length;
+  const kept = results.filter((r) => r.outcome === "kept").length;
+  if (useBrowser.getState().windows[windowId]) {
+    if (slept > 0) showToast(windowId, `Slept ${plural(slept, "Tab")}`, kept > 0 ? `${kept} kept awake` : undefined, { icon: "moon.zzz" });
+    else if (kept > 0) showToast(windowId, `${plural(kept, "Tab")} stayed awake`, undefined, { icon: "moon.zzz" });
+  }
+  return { slept, kept };
+}
+
 export async function sleepBackgroundTabs(
   windowId: string,
   { exceptTabId, consent = null }: { exceptTabId?: string; from?: "command" | "menu"; consent?: ConsentToken | null } = {},
@@ -86,11 +96,5 @@ export async function sleepBackgroundTabs(
   const ids = sleepableBackgroundTabIds(s, windowId, exceptTabId);
   if (!ids.length) return { slept: 0, kept: 0 };
   const results = await sleepTabsFromMenu(ids, "background", consent);
-  const slept = results.filter((r) => r.outcome === "asleep").length;
-  const kept = results.filter((r) => r.outcome === "kept").length;
-  if (useBrowser.getState().windows[windowId]) {
-    if (slept > 0) showToast(windowId, `Slept ${plural(slept, "Tab")}`, kept > 0 ? `${kept} kept awake` : undefined, { icon: "moon.zzz" });
-    else if (kept > 0) showToast(windowId, `${plural(kept, "Tab")} stayed awake`, undefined, { icon: "moon.zzz" });
-  }
-  return { slept, kept };
+  return reportMenuSleeps(windowId, results);
 }

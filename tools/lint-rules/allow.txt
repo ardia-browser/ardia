@@ -22,3 +22,4 @@ process-wide-view-state crates/ardia-ui/src/settings/subpages.rs::ENGINE_COUNTER
 process-wide-view-state crates/ardia-ui/src/settings/section_telemetry.rs::OPEN_ASKED the app's one request to open Settings, claimed by the window that opens
 process-wide-view-state crates/ardia-ui/src/sidebar/overflow_menu.rs::LAST_CLEAR_CLOSED_DUPLICATES the app's single undo of Clear
 process-wide-view-state crates/ardia-ui/src/content/stop_breathing.rs::CLOCK the app's stop-button time; only tests::usage_counts takes it
+process-wide-view-state crates/ardia-ui/src/primitives/symbol_glyphs.rs::RENDERER the symbol renderer the app installs once at launch

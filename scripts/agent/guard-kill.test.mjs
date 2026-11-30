@@ -76,6 +76,12 @@ const blocked = [
   "find /tmp -name x -exec sh -c 'pkill -f cargo' \\;",
   "scripts/agent/locked cargo -- pkill -f cargo",
   "scripts/agent/await --pid 1 -- pkill -f cargo",
+  "busybox kill $(pgrep -f victim)",
+  "busybox pkill -f cargo",
+  "sudo --user root kill $(pgrep -f cargo)",
+  "stdbuf -o L kill $(pgrep -f cargo)",
+  "arch -arm64 pkill -f cargo",
+  "printf 'pkill -f %s\\n' cargo | sh",
 ];
 
 const allowed = [
@@ -114,6 +120,13 @@ const allowed = [
   "bash script.sh <<'EOF'\npkill -f cargo\nEOF",
   "echo 'pkill -f cargo' | grep pkill",
   "bash <<'EOF'\nkill 4242\nEOF",
+  "printf '%s' 'echo ' 'pkill -f cargo' | sh",
+  "find . -name pkill",
+  "man pkill",
+  "which pkill killall",
+  "docker kill abc123",
+  "tmux kill-session -t x",
+  "git commit -m 'stop the pkill loop'",
 ];
 
 test("a long run of assignments with substitutions is checked quickly", () => {

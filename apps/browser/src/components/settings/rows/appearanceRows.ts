@@ -175,6 +175,23 @@ export const appearanceRows = {
       },
     },
     {
+      section: "Bookmarks",
+      rows: {
+        showUntitledBookmarkUrls: {
+          title: "Show URLs for unnamed bookmarks",
+          description: "When off, bookmarks without a name show only their icon on the bookmarks bar.",
+          keywords: ["bookmarks bar", "untitled", "favicon", "icon only", "favicon only", "empty title", "no name", "no title", "address", "hide URL"],
+          shown: (s) => s.showBookmarks,
+        },
+        bookmarksBarSize: {
+          title: "Size",
+          description: "Large makes the bar, its icons and its text bigger, and its folder menus roomier.",
+          keywords: ["bookmarks bar", "bigger", "larger", "large", "small", "text size", "icon size", "readability", "favorites bar"],
+          shown: (s) => s.showBookmarks,
+        },
+      },
+    },
+    {
       section: "Page frame",
       rows: {
         pageFrame: {

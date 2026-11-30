@@ -4,6 +4,7 @@ pub mod certs;
 pub mod content_rules;
 pub mod downloads;
 pub mod dropdown;
+pub mod file_panel;
 pub mod link_menu;
 pub mod logins;
 pub mod media;

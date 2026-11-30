@@ -40,6 +40,7 @@ struct Safety {
     private: bool,
     waiting: VecDeque<DialogRequest>,
     shown: Option<ShownDialog>,
+    file_panel: Option<Retained<AnyObject>>,
     script_dialogs: usize,
     suppressed: bool,
     retry_queued: bool,
@@ -330,9 +331,16 @@ fn show_next_dialog(delegate: &PageDelegate) {
 }
 
 fn cancel_dialogs(delegate: &PageDelegate) {
-    let (dropped, shown) = with_safety(delegate, |s| {
-        (std::mem::take(&mut s.waiting), s.shown.take())
+    let (dropped, shown, file_panel) = with_safety(delegate, |s| {
+        (
+            std::mem::take(&mut s.waiting),
+            s.shown.take(),
+            s.file_panel.take(),
+        )
     });
+    if let Some(panel) = file_panel {
+        crate::webkit::file_panel::mac::dismiss(&panel);
+    }
     for request in dropped {
         (request.cancelled)();
     }
@@ -468,6 +476,58 @@ fn script_prompt(
             cancelled: Box::new(move || again.give(None)),
         },
     );
+}
+
+fn run_open_panel(
+    delegate: &PageDelegate,
+    parameters: &AnyObject,
+    handler: RcBlock<dyn Fn(*mut AnyObject)>,
+) {
+    use crate::webkit::file_panel::{self, mac as panels};
+    let answer = crate::webkit::answer::Answer::new(None, move |paths: Option<Vec<String>>| {
+        match paths {
+            Some(paths) => {
+                let urls = panels::file_urls(&paths);
+                handler.call((Retained::as_ptr(&urls).cast::<AnyObject>().cast_mut(),));
+            }
+            None => handler.call((std::ptr::null_mut(),)),
+        }
+    });
+    let tab = delegate.ivars().tab.borrow().clone();
+    let (Some(tab), Some(window)) = (tab, foremost_window(delegate)) else {
+        return answer.give(None);
+    };
+    if with_safety(delegate, |s| s.file_panel.is_some()) {
+        return answer.give(None);
+    }
+    let ask = panels::ask_of(parameters);
+    crate::webkit::telemetry::note_webkit_count("filePanel");
+    match file_panel::armed(&tab, &ask) {
+        ArmedPanel::Chose(paths) => return answer.give(file_panel::picks(paths, ask.multiple)),
+        ArmedPanel::Cancel => return answer.give(None),
+        ArmedPanel::NotArmed => {}
+    }
+    if background() {
+        log::info!("[webkit] file panel (background mode, not shown)");
+        return answer.give(None);
+    }
+    let key = key(delegate);
+    let shown = panels::show(
+        &window,
+        &ask,
+        parameters,
+        Box::new(move |paths| {
+            SAFETY.with(|map| {
+                if let Some(s) = map.borrow_mut().get_mut(&key) {
+                    s.file_panel = None;
+                }
+            });
+            answer.give(paths);
+        }),
+    );
+    if let Some(panel) = shown {
+        with_safety(delegate, |s| s.file_panel = Some(panel));
+    }
 }
 
 fn origin_of_frame(frame: &WKFrameInfo) -> Option<String> {

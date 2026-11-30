@@ -198,9 +198,9 @@ fn a_site_the_extension_asks_for_only_under_subdomains_is_offered_with_them(
     click(cx, handle.into(), "settings-pane:Profiles");
     send(cx, handle, "settings:sub:open:extension:abc");
     let _ = sharing.taken();
-    host.reply_to_settings(
+    host.refuse_settings(
         "ConfigureExtension",
-        json!({"error": "This extension doesn't ask for that site"}),
+        "This extension doesn't ask for that site",
     );
     send(cx, handle, "settings:sub:ext:addSite");
     type_into_first_field(cx, handle, "facebook.com");
@@ -229,9 +229,9 @@ fn editing_the_site_takes_the_subdomain_offer_away(cx: &mut TestAppContext) {
     extension(&host, "ON_SPECIFIC_SITES", &[]);
     click(cx, handle.into(), "settings-pane:Profiles");
     send(cx, handle, "settings:sub:open:extension:abc");
-    host.reply_to_settings(
+    host.refuse_settings(
         "ConfigureExtension",
-        json!({"error": "This extension doesn't ask for that site."}),
+        "This extension doesn't ask for that site.",
     );
     send(cx, handle, "settings:sub:ext:addSite");
     type_into_first_field(cx, handle, "facebook.com");

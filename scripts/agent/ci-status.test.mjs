@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -7,6 +8,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const ciStatus = join(dirname(fileURLToPath(import.meta.url)), "ci-status");
+const code = createHash("sha1").update(readFileSync(ciStatus)).digest("hex").slice(0, 12);
+const cacheOf = (env) => join(env.AC_CI_CACHE, `example--repo@${code}`);
 const scratch = mkdtempSync(join(tmpdir(), "ci-status-test-"));
 test.after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 const bin = join(scratch, "bin");
@@ -187,10 +190,30 @@ test("clones of different repositories keep separate caches", (t) => {
 
 test("a cache left behind by a poller that died is refreshed, never read as current", (t) => {
   const { env, setPrs, run } = fixture(t);
-  const stale = join(env.AC_CI_CACHE, "example--repo");
+  const stale = cacheOf(env);
   mkdirSync(stale, { recursive: true });
   const old = Date.now() / 1000 - 3600;
   writeFileSync(join(stale, "status.json"), JSON.stringify({ repo: "example/repo", fetched_at: old, errors: [], runs: {}, prs: { 7: { number: 7, head: "x", rollup: "SUCCESS", counts: {}, checks: [], detailed_at: old, fetched_at: old } } }));
+  setPrs(pr(7, { state: "FAILURE", checks: [["build", "COMPLETED", "FAILURE"]] }));
+  const result = run(["--wait", "7", "--until", "green", "--deadline", "30"]);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /, red, /);
+});
+
+test("a poller still running from other code never answers this copy's readers", async (t) => {
+  const { env, setPrs, run } = fixture(t);
+  const now = Date.now() / 1000;
+  const fresh = { repo: "example/repo", fetched_at: now, errors: [], runs: {}, prs: { 7: { number: 7, head: pr(7).headRefOid, rollup: "SUCCESS", counts: { success: 1 }, checks: [], detailed_at: now, fetched_at: now } } };
+  const others = [join(env.AC_CI_CACHE, "example--repo"), join(env.AC_CI_CACHE, "example--repo@000000000000")];
+  const holders = others.map((other) => {
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "status.json"), JSON.stringify(fresh));
+    const lock = join(other, "poller.lock");
+    writeFileSync(lock, "");
+    return spawn("python3", ["-c", "import fcntl, sys, time; f = open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(60)", lock], { stdio: ["ignore", "pipe", "ignore"] });
+  });
+  t.after(() => holders.forEach((holder) => holder.kill()));
+  await Promise.all(holders.map((holder) => new Promise((resolve) => holder.stdout.once("data", resolve))));
   setPrs(pr(7, { state: "FAILURE", checks: [["build", "COMPLETED", "FAILURE"]] }));
   const result = run(["--wait", "7", "--until", "green", "--deadline", "30"]);
   assert.equal(result.status, 1, result.stderr);
@@ -215,7 +238,7 @@ test("readers queued behind other watched runs wait for their turn instead of gi
 
 test("check details that are no longer current don't override a fresh summary", (t) => {
   const { env, setPrs, run } = fixture(t);
-  const cache = join(env.AC_CI_CACHE, "example--repo");
+  const cache = cacheOf(env);
   mkdirSync(cache, { recursive: true });
   const now = Date.now() / 1000;
   setPrs(pr(5, { state: "FAILURE", checks: [["build", "COMPLETED", "FAILURE"]] }));

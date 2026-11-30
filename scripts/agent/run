@@ -35,6 +35,8 @@ usage() {
 say() { printf 'run: %s\n' "$*" >&2; }
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
+. "$here/../lib/current-copy.sh"
+refuse_old_copy "$0"
 check=0 wait="" as="${AC_LOCKED_AS:-}" mode=auto artifact="" runner=macos timeout=5400
 while [[ $# -gt 0 && "$1" != "--" ]]; do
   case "$1" in
@@ -128,7 +130,14 @@ GIT_INDEX_FILE="$index" git add -u >/dev/null 2>&1
 skipped=()
 while IFS= read -r -d '' path; do
   name=${path##*/}
-  size=$(stat -f %z "$path" 2>/dev/null || stat -c %s "$path" 2>/dev/null || echo 0)
+  if [[ -L "$path" ]]; then
+    target=$(readlink -- "$path")
+    size=${#target}
+  elif [[ -f "$path" ]]; then
+    size=$(wc -c < "$path" 2>/dev/null || echo 0)
+  else
+    size=0
+  fi
   case "$name" in
     .env | .env.* | *.pem | *.p12 | *.p8 | *.key | *.mobileprovision | *credential* | *secret* | id_rsa* | id_ed25519*)
       skipped+=("$path (secret-like name)")

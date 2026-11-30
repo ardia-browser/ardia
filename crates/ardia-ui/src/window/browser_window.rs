@@ -152,7 +152,6 @@ pub struct BrowserWindowView {
     uncover_tick: Option<Task<()>>,
     sidebar_pane: PaneSlot<SidebarSpec>,
     card_pane: PaneSlot<CardSpec>,
-    heartbeat: crate::window::panes::Heartbeat,
     _store: StoreLink,
     _host: HostLink,
     _subscriptions: Vec<Subscription>,
@@ -363,7 +362,6 @@ impl BrowserWindowView {
             uncover_tick: None,
             sidebar_pane: PaneSlot::new(crate::window::panes::draw_sidebar, cx),
             card_pane: PaneSlot::new(crate::window::panes::draw_card, cx),
-            heartbeat: crate::window::panes::Heartbeat::new(window, cx),
             synced: None,
             _store: store,
             _host: host_link,
@@ -578,8 +576,13 @@ impl BrowserWindowView {
             return;
         }
         let changed = !Arc::ptr_eq(&next, &self.state);
+        let shown_before = changed.then(|| self.shown_page_ids());
         self.state = next;
         self.applied_revision = self.applied_revision.max(revision);
+        if shown_before.is_some_and(|before| before != self.shown_page_ids()) {
+            ardia_telemetry::counts::count("window_pages_shown_this_turn");
+            window.draw_this_turn();
+        }
         crate::scale::sync(&self.state, cx);
         self.sync_app_appearance(cx);
         let Some(browser) = self.state.window(self.window_id.as_str()).cloned() else {
@@ -735,7 +738,6 @@ impl BrowserWindowView {
         }
         self.removed = true;
         crate::window::forget::forget_window(&self.window_id, cx);
-        self.heartbeat.forget();
         self.focus_watch.clear();
         self.natives.release_all(self.gpui_window, cx);
         self.popup_natives.release_all(self.gpui_window, cx);
@@ -1129,6 +1131,7 @@ impl BrowserWindowView {
                 tabs,
                 window: target,
             } => self.move_tabs_to_window(tabs, target, window, cx),
+            Msg::TearOff { tabs, at } => self.tear_off(tabs, at, window, cx),
             Msg::MoveGroupToWindow {
                 group,
                 window: target,
@@ -2018,14 +2021,14 @@ impl BrowserWindowView {
             return;
         };
         let current = browser.profile_id.clone();
-        let toward = crate::sidebar::pager::pager_position(self.window_id.as_str(), now).and_then(
-            |position| {
-                crate::sidebar::pager::tint_toward(&self.state.profile_order, &current, position)
-            },
-        );
-        let Some((toward, fraction)) = toward else {
-            if self.pager.neighbour_spec().is_some() {
-                self.pager.set_neighbour_spec(None);
+        let between = crate::sidebar::pager::pager_position(self.window_id.as_str(), now)
+            .and_then(|position| {
+                crate::sidebar::pager::tint_between(&self.state.profile_order, position)
+            })
+            .filter(|(lower, upper, _)| !(*lower == current && *upper == current));
+        let Some((lower, upper, fraction)) = between else {
+            if self.pager.tinting() || self.backdrop.gradients_overridden() {
+                self.pager.forget_page_looks();
                 self.backdrop.override_gradients(None);
                 self.backdrop.aim(self.backdrop_spec(window), false, now);
             }
@@ -2033,34 +2036,49 @@ impl BrowserWindowView {
         };
         let viewport = window.viewport_size();
         let viewport = [f32::from(viewport.width), f32::from(viewport.height)];
-        if self
-            .pager
-            .neighbour_spec()
-            .is_none_or(|(id, _, _)| *id != toward)
-        {
-            let frame = backdrop_frame(window, self.layout.as_ref());
-            let spec = neighbour_backdrop(
-                &self.state,
-                self.window_id.as_str(),
-                &toward,
-                window.appearance(),
-                crate::window::looks_active(window),
-                frame,
-                viewport,
-            );
-            self.pager.set_neighbour_spec(
-                spec.map(|(spec, gradients)| (toward.clone(), spec, gradients)),
-            );
+        let own = (
+            self.backdrop_spec(window),
+            self.look.backdrop_gradients(viewport),
+        );
+        let (Some(from), Some(to)) = (
+            self.page_look(&lower, &current, own, window, viewport),
+            self.page_look(&upper, &current, own, window, viewport),
+        ) else {
+            return;
+        };
+        self.backdrop
+            .aim(blend_backdrops(&from.0, &to.0, fraction), false, now);
+        self.backdrop
+            .override_gradients(Some(crate::window::backdrop::blend_gradients(
+                &from.1, &to.1, fraction,
+            )));
+    }
+
+    fn page_look(
+        &mut self,
+        profile: &ProfileId,
+        current: &ProfileId,
+        own: (gpui::BackdropLayerSpec, gpui::BackdropGradients),
+        window: &Window,
+        viewport: [f32; 2],
+    ) -> Option<(gpui::BackdropLayerSpec, gpui::BackdropGradients)> {
+        if profile == current {
+            return Some(own);
         }
-        if let Some((_, neighbour, gradients)) = self.pager.neighbour_spec().cloned() {
-            let blended = blend_backdrops(&self.backdrop_spec(window), &neighbour, fraction);
-            self.backdrop.aim(blended, false, now);
-            let own = self.look.backdrop_gradients(viewport);
-            self.backdrop
-                .override_gradients(Some(crate::window::backdrop::blend_gradients(
-                    &own, &gradients, fraction,
-                )));
+        if let Some(kept) = self.pager.page_look(profile) {
+            return Some(kept);
         }
+        let look = neighbour_backdrop(
+            &self.state,
+            self.window_id.as_str(),
+            profile,
+            window.appearance(),
+            crate::window::looks_active(window),
+            backdrop_frame(window, self.layout.as_ref()),
+            viewport,
+        )?;
+        self.pager.keep_page_look(profile.clone(), look);
+        Some(look)
     }
 
     fn pane_overlay(&mut self, msg: PaneOverlayMsg, window: &mut Window, cx: &mut Context<Self>) {
@@ -2965,6 +2983,13 @@ impl BrowserWindowView {
         computed
     }
 
+    fn shown_page_ids(&self) -> Vec<TabId> {
+        self.visible_tabs()
+            .iter()
+            .map(|tab| tab.id.clone())
+            .collect()
+    }
+
     pub(crate) fn visible_tabs(&self) -> Vec<Arc<Tab>> {
         if let Some(full) = self.full_screen_page() {
             return vec![Arc::clone(full)];
@@ -3324,6 +3349,7 @@ impl BrowserWindowView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let now = crate::sidebar::motion_clock::now();
+        crate::sidebar::motion_clock::note_still(cx.reduce_motion());
         crate::live::feed::publish_for(&self.host);
         let state = Arc::clone(&self.state);
         let Some(browser) = state.window(self.window_id.as_str()).cloned() else {
@@ -3333,6 +3359,10 @@ impl BrowserWindowView {
         let window_full = self.window_full_screen(window);
         let page_full = self.full_screen_page().is_some();
         let mut layout = self.compute_layout(window, now);
+        crate::sidebar::drag::note_sidebar_shown(
+            self.window_id.as_str(),
+            layout.sidebar.or(layout.peek).map(|rect| (rect.x, rect.w)),
+        );
         self.sidebar_field = layout.sidebar_field;
         if layout.layout != EffectiveLayout::TopStrip {
             crate::sidebar::strip_modes::forget(&self.window_id);
@@ -3835,14 +3865,6 @@ impl BrowserWindowView {
                 }),
                 |this, prompts| this.child(prompts),
             )
-            .children(sidebar_edge)
-            .when_some(layout.peek, |this, rect| {
-                this.child(floating_sidebar(
-                    &chrome,
-                    rect,
-                    crate::window::looks_active(window),
-                ))
-            })
             .when_some(peek_tab, |this, tab| {
                 let peek_corners = SlotCorners {
                     top: layout.frame.radius,
@@ -3872,6 +3894,14 @@ impl BrowserWindowView {
                     )
                 });
                 this.child(peek_overlay(&chrome, &tab, body, shown))
+            })
+            .children(sidebar_edge)
+            .when_some(layout.peek, |this, rect| {
+                this.child(floating_sidebar(
+                    &chrome,
+                    rect,
+                    crate::window::looks_active(window),
+                ))
             })
             .when(downloads_open || downloads_appear > 0.0, |this| {
                 this.child(deferred(downloads(&chrome, downloads_appear)).with_priority(2))
@@ -3999,7 +4029,6 @@ impl BrowserWindowView {
             ))
             .child(self.people.clone())
             .child(self.report_sheet.clone())
-            .child(self.heartbeat.element())
             .when_some(
                 crate::onboarding::tour::overlay(&chrome, &self.emit, window, cx),
                 |this, tour| this.child(deferred(tour).with_priority(3)),

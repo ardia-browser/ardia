@@ -245,7 +245,11 @@ fn editing_the_site_takes_the_subdomain_offer_away(cx: &mut TestAppContext) {
     assert!(!shown(cx, handle.into(), "add-site-subdomains"));
     assert!(matches!(
         sheet(cx, handle),
-        Some(Sheet::AddSite { offer: None, error: None, .. })
+        Some(Sheet::AddSite {
+            offer: None,
+            error: None,
+            ..
+        })
     ));
     send(cx, handle, "settings:sub:sheetSave");
     assert_eq!(

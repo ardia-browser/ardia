@@ -406,7 +406,10 @@ mod tests {
         assert_eq!(wide("*://*.facebook.com/*"), None);
         assert_eq!(wide("*://localhost/*"), None);
         assert_eq!(wide("*://192.168.1.4/*"), None);
-        assert_eq!(engine_refusal(" This extension doesn't ask for that site. "), NOT_ASKED);
+        assert_eq!(
+            engine_refusal(" This extension doesn't ask for that site. "),
+            NOT_ASKED
+        );
         assert!(subdomain_offer("facebook.com").starts_with(
             "This extension doesn't ask for facebook.com itself. Allow facebook.com and all its subdomains?"
         ));

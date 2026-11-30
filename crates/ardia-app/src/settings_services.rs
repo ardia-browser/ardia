@@ -664,11 +664,9 @@ impl AppCoordinator {
                     .await
                     .map(|secret| json!({ "id": secret.expose().get("id").cloned() }))
                     .map_err(shown_error),
-                SettingsCall::RemoveAutofill { id, .. } => services
-                    .autofill()
-                    .remove(&id)
-                    .await
-                    .map_err(shown_error),
+                SettingsCall::RemoveAutofill { id, .. } => {
+                    services.autofill().remove(&id).await.map_err(shown_error)
+                }
                 SettingsCall::CardNumber { id, .. } => services
                     .autofill()
                     .card_number(&id)
@@ -685,11 +683,9 @@ impl AppCoordinator {
                     .set_setting(&origin, &kind, &value)
                     .await
                     .map_err(shown_error),
-                SettingsCall::ResetSite { origin, .. } => services
-                    .sites()
-                    .reset(&origin)
-                    .await
-                    .map_err(shown_error),
+                SettingsCall::ResetSite { origin, .. } => {
+                    services.sites().reset(&origin).await.map_err(shown_error)
+                }
                 SettingsCall::ClearSiteData { origin, .. } => services
                     .sites()
                     .clear_data(&origin)
@@ -710,11 +706,9 @@ impl AppCoordinator {
                     .configure(&id, options)
                     .await
                     .map_err(shown_error),
-                SettingsCall::ReloadExtension { id, .. } => services
-                    .extensions()
-                    .reload(&id)
-                    .await
-                    .map_err(shown_error),
+                SettingsCall::ReloadExtension { id, .. } => {
+                    services.extensions().reload(&id).await.map_err(shown_error)
+                }
                 SettingsCall::UninstallExtension { id, .. } => services
                     .extensions()
                     .uninstall(&id)

@@ -195,12 +195,22 @@ test("closing a Playing tab in Genius mode clamps selection across duplicate sec
   setSidebarUi({ searchTabs: null });
 });
 
-test("cancelling the last-tab warning for another window's tab keeps the selection on that tab", async () => {
+test("last-tab confirmation keeps the selection on cancel and counts only a confirmed close", async (t) => {
   const stub = await import("../../test-native/index.ts");
   const confirm = stub.shellNativeModules.ArdiaDialogs.confirm;
   let asked = 0;
-  stub.shellNativeModules.ArdiaDialogs.confirm = () => (asked++, Promise.resolve({ confirmed: false, suppressed: false }));
+  let confirmed = false;
+  stub.shellNativeModules.ArdiaDialogs.confirm = () => (asked++, Promise.resolve({ confirmed, suppressed: false }));
+  telemetry.loadChoice();
+  telemetry.setSharing(true, "settings");
+  takeTabStripCounts();
   const { w, panel } = openPanel("simple", 3);
+  t.after(() => {
+    stub.shellNativeModules.ArdiaDialogs.confirm = confirm;
+    panel.unmount();
+    setSidebarUi({ searchTabs: null });
+    telemetry.setSharing(false, "settings");
+  });
   S().updateSettings({ warnBeforeClosingLastTab: true });
   const other = S().createWindow({ url: "https://other-window.example/" });
   const otherTab = S().windows[other].tabIds[0];
@@ -214,7 +224,12 @@ test("cancelling the last-tab warning for another window's tab keeps the selecti
   assert.ok(S().tabs[otherTab]);
   const selectedRow = resultRows(panel.value).find((n) => n.props.selected);
   assert.equal(selectedRow?.props.row.id, otherTab);
-  stub.shellNativeModules.ArdiaDialogs.confirm = confirm;
-  panel.unmount();
-  setSidebarUi({ searchTabs: null });
+  assert.equal(takeTabStripCounts().search_tabs_closes, 0);
+
+  confirmed = true;
+  assert.equal(searchField(panel.value).props.onExtraKey({ key: "Backspace", metaKey: true }), true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(asked, 2);
+  assert.equal(S().tabs[otherTab], undefined);
+  assert.equal(takeTabStripCounts().search_tabs_closes, 1);
 });

@@ -98,11 +98,14 @@ function SearchPanel({ windowId, windowWidth }: { windowId: string; windowWidth:
     const remainingOpen = rows.filter((r) => r.kind === "tab" && r.id !== row.id).length;
     const shifted = Math.max(0, activeSelected - removedBefore);
     const next = rows[activeSelected]?.kind === "tab" ? Math.max(0, Math.min(shifted, remainingOpen - 1)) : shifted;
-    noteSearchTabsClose(consent);
     const closing = closeTab(row.id, { user: { consent } });
-    const closed = () => !useBrowser.getState().tabs[row.id];
-    if (closed()) setSelected(next);
-    else void closing.then(() => closed() && setSelected(next));
+    const finishClose = () => {
+      if (useBrowser.getState().tabs[row.id]) return false;
+      noteSearchTabsClose(consent);
+      setSelected(next);
+      return true;
+    };
+    if (!finishClose()) void closing.then(finishClose);
     return true;
   };
   const move = (delta: number) => {

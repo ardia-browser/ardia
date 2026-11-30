@@ -48,12 +48,12 @@ function upstream(base) {
   return origin;
 }
 
-test("profile data, .ssh and keychains are refused even without an ignore rule; keys, .env and tokens are not", () => {
+test("profile data is refused even without an ignore rule; keys, .env, tokens, keychains and .ssh are not", () => {
   assert.match(lib.sensitiveReason("p/Default/Cookies"), /sensitive-name/);
   assert.match(lib.sensitiveReason("Login Data"), /sensitive-name/);
   assert.match(lib.sensitiveReason("x/Chromium/Default/Preferences"), /sensitive-dir/);
-  assert.match(lib.sensitiveReason("home/.ssh/config"), /sensitive-dir/);
-  assert.match(lib.sensitiveReason("kc/login.keychain-db"), /sensitive-name/);
+  assert.equal(lib.sensitiveReason("home/.ssh/config"), null);
+  assert.equal(lib.sensitiveReason("kc/login.keychain-db"), null);
   for (const ok of ["deploy/.env.production", "keys/signing.p12", "certs/server.pem", "state/github-token.json", "creds/credentials.json", "k/id_ed25519"]) {
     assert.equal(lib.sensitiveReason(ok), null, ok);
   }
@@ -358,4 +358,33 @@ test("a plain copy of the repo uploads only what the repo doesn't have, and rest
   assert.equal(fs.readFileSync(join(restored, "app.txt"), "utf8"), "v1\n");
   assert.equal(fs.statSync(join(restored, "app.txt")).mode & 0o777, 0o755);
   assert.equal(fs.readFileSync(join(restored, "new-notes.md"), "utf8"), "only here");
+});
+
+test("~/.ssh mirrors as ssh/ with its modes kept and its sockets skipped", async () => {
+  const { base, src, env } = setup();
+  const ssh = join(base, ".ssh");
+  fs.mkdirSync(join(ssh, "sockets"), { recursive: true, mode: 0o700 });
+  write(ssh, "id_ed25519", "PRIVATE");
+  fs.chmodSync(join(ssh, "id_ed25519"), 0o600);
+  write(ssh, "config", "Host *\n");
+  write(ssh, "keys/work.keychain-db", "kc");
+  const net = await import("node:net");
+  const sock = join(ssh, "sockets", "cm-host");
+  const server = net.createServer().listen(sock);
+  await new Promise((r) => server.once("listening", r));
+  try {
+    const cfg = lib.settings({ ...env, ARDIA_SCRATCH_SYNC_ROOTS: `${src}:${ssh}` });
+    const result = lib.plan(cfg, ignoreFile);
+    lib.apply(cfg, result);
+    lib.discard(result);
+    const mirrored = join(cfg.mirror, "testhost", "ssh");
+    assert.equal(fs.readFileSync(join(mirrored, "id_ed25519"), "utf8"), "PRIVATE");
+    assert.equal(fs.statSync(join(mirrored, "id_ed25519")).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(mirrored).mode & 0o777, 0o700);
+    assert.ok(fs.existsSync(join(mirrored, "config")));
+    assert.ok(fs.existsSync(join(mirrored, "keys/work.keychain-db")));
+    assert.ok(!fs.existsSync(join(mirrored, "sockets/cm-host")));
+  } finally {
+    server.close();
+  }
 });

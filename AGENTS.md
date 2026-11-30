@@ -153,8 +153,8 @@ For the architecture and the test tooling, read `docs/agent-brief.md`.
   `scripts/agent/scratch-sync restore <mirror path>` rebuilds one. When you create a scratch folder, add a new kind of
   big output, or put a profile copy or an `ARDIA_DATA_DIR` in scratch, update `scripts/agent/scratch-sync.ignore` in the
   same session and run `scripts/agent/scratch-sync check`. It fails on anything over the caps, or any profile data the
-  list doesn't cover yet. Such items are never uploaded, only skipped and logged. Keys, `.env` files and tokens in
-  scratch are synced (the owner's choice), with their permissions kept.
+  list doesn't cover yet. Such items are never uploaded, only skipped and logged. Keys, `.env` files, tokens, keychains
+  and `~/.ssh` (mirrored as `ssh/`, sockets skipped) are synced (the owner's choice), with their file modes kept.
 
 ## Hard rules
 - **No comments in code.** Don't write comments in any source, script or config file (`//`, `/* */`, `#`,

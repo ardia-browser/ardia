@@ -14,6 +14,7 @@ export const defaultRoots = (home = os.homedir()) => [
   { label: "ardia-wt", path: path.join(home, "ardia-wt") },
   { label: "t3-worktrees", path: path.join(home, ".t3/worktrees"), depth: 2 },
   { label: "tmp", path: "/private/tmp" },
+  { label: "ssh", path: path.join(home, ".ssh") },
 ];
 
 const capMb = (value, fallback) => {
@@ -70,14 +71,8 @@ export function settings(env = process.env, home = os.homedir()) {
   };
 }
 
-const SENSITIVE_DIRS = new Set([
-  "chromium",
-  "webkit",
-  ".ssh",
-  "keychains",
-  "mobile documents",
-]);
-const SENSITIVE_REPO_DIRS = new Set([".ssh", "keychains"]);
+const SENSITIVE_DIRS = new Set(["chromium", "webkit", "mobile documents"]);
+const SENSITIVE_REPO_DIRS = new Set();
 const SENSITIVE_NAMES = [
   /^(safe browsing |extension )?cookies(-journal|-wal|-shm)?$/i,
   /^login data( for account)?(-journal|-wal|-shm)?$/i,
@@ -89,7 +84,6 @@ const SENSITIVE_NAMES = [
   /^network persistent state$/i,
   /^ardiacontrol\.sock(\.lock)?$/i,
   /\.(sqlite|sqlite3|db)(-wal|-shm|-journal)?$/i,
-  /\.keychain(-db)?$/i,
 ];
 const PROFILE_MARKERS = [
   "ArdiaControl.sock.lock",
@@ -909,7 +903,7 @@ function hostRootOf(cfg) {
   })();
   if (st && !st.isDirectory())
     throw new Error(`${hostRoot} isn't a plain directory`);
-  if (!st) fs.mkdirSync(hostRoot);
+  if (!st) fs.mkdirSync(hostRoot, { mode: 0o700 });
   return hostRoot;
 }
 
@@ -924,7 +918,8 @@ function ensureDir(hostRoot, relDir) {
       st = fs.lstatSync(cur);
     } catch {}
     if (st && !st.isDirectory()) fs.rmSync(cur, { force: true });
-    if (!st || !st.isDirectory()) fs.mkdirSync(cur);
+    if (!st || !st.isDirectory()) fs.mkdirSync(cur, { mode: 0o700 });
+    else if ((st.mode & 0o777) !== 0o700) fs.chmodSync(cur, 0o700);
   }
   return cur;
 }

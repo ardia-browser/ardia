@@ -58,8 +58,6 @@ ninja_log
 args.gn
 Chromium/
 WebKit/
-Keychains/
-.ssh/
 Cookies
 Cookies-journal
 Login Data*
@@ -75,8 +73,6 @@ Network Persistent State
 *.sqlite3
 *.db
 *.db-*
-*.keychain
-*.keychain-db
 ArdiaControl.sock*
 *.sock
 *.lock

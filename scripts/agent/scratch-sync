@@ -10,8 +10,8 @@
 //   scripts/agent/scratch-sync status                         the last run's summary
 //   scripts/agent/scratch-sync -h | --help
 //
-// Sources: ~/ardia-scratch, ~/scratch, ~/ardia-wt, ~/.t3/worktrees (each worktree) and /private/tmp, each top folder
-// mirrored to ~/Library/Mobile Documents/com~apple~CloudDocs/ardia-scratch/<host>/<source>/<folder>. Working folders stay
+// Sources: ~/ardia-scratch, ~/scratch, ~/ardia-wt, ~/.t3/worktrees (each worktree), /private/tmp and ~/.ssh (as ssh/),
+// each top folder mirrored to ~/Library/Mobile Documents/com~apple~CloudDocs/ardia-scratch/<host>/<source>/<folder>. Working folders stay
 // where they are; the mirror is rebuilt from them, so a file deleted locally leaves the mirror too (iCloud keeps it in
 // Recently Deleted for 30 days).
 //
@@ -25,9 +25,10 @@
 //
 // Fails closed: a file over 25 MB (media over 2 MB, archives over 5 MB), a bundle or patch over 100 MB, a folder whose
 // filtered files total over 500 MB, browser profile data (cookies, saved logins, history, profile databases, Chromium/
-// and WebKit/ dirs), a folder holding an app data dir, .ssh and keychains are skipped and logged, never copied, even when
-// the ignore file misses them. Keys, .env files and token or credential files in scratch are copied, keeping their
-// permissions; generated patches and bundles are written 0600. check lists exactly those so the ignore file can be fixed; it exits 1 when there are any.
+// and WebKit/ dirs) and a folder holding an app data dir are skipped and logged, never copied, even when the ignore file
+// misses them. Keys, .env files, token and credential files, keychains and ~/.ssh are copied (the owner's choice),
+// keeping their file modes; mirror folders are created 0700, generated patches and bundles 0600; sockets and other
+// non-regular files are never copied. check lists exactly those so the ignore file can be fixed; it exits 1 when there are any.
 // Caps: ARDIA_SCRATCH_SYNC_FILE_MB, _MEDIA_MB, _ARCHIVE_MB, _GIT_MB, _FOLDER_MB. Log: ~/Library/Logs/ardia-scratch-sync.log;
 // the last run's skips: ~/Library/Caches/ardia-scratch-sync/skips.jsonl. A source folder that can't be listed fully keeps
 // its previous mirror untouched; a copy that fails keeps the old copy and makes the run exit 1.

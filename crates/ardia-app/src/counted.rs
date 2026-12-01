@@ -1,13 +1,138 @@
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 use std::future::Future;
-use std::time::Duration;
+use std::sync::{Arc, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use ardia_telemetry::Consent;
 use ardia_telemetry::counts::{
     CountingScope, consent_in_scope, counting_in, counting_scope, counting_under,
 };
 use futures::channel::oneshot;
+use parking_lot::{Condvar, Mutex};
 
 use crate::coordinator::AppCoordinator;
+
+struct Scheduled {
+    due: Instant,
+    seq: u64,
+    job: Box<dyn FnOnce() + Send>,
+}
+
+impl PartialEq for Scheduled {
+    fn eq(&self, other: &Self) -> bool {
+        self.due == other.due && self.seq == other.seq
+    }
+}
+
+impl Eq for Scheduled {}
+
+impl PartialOrd for Scheduled {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Scheduled {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (other.due, other.seq).cmp(&(self.due, self.seq))
+    }
+}
+
+struct TimerState {
+    queue: BinaryHeap<Scheduled>,
+    next_seq: u64,
+}
+
+struct TimerWheel {
+    state: Mutex<TimerState>,
+    wake: Condvar,
+}
+
+static TIMER_WHEEL: OnceLock<Option<Arc<TimerWheel>>> = OnceLock::new();
+
+impl TimerWheel {
+    fn start() -> Option<Arc<TimerWheel>> {
+        let wheel = Arc::new(TimerWheel {
+            state: Mutex::new(TimerState {
+                queue: BinaryHeap::new(),
+                next_seq: 0,
+            }),
+            wake: Condvar::new(),
+        });
+        let worker = Arc::clone(&wheel);
+        let spawned = std::thread::Builder::new()
+            .name("ardia-timers".into())
+            .spawn(move || {
+                loop {
+                    let due_jobs = {
+                        let mut state = worker.state.lock();
+                        loop {
+                            let Some(due) = state.queue.peek().map(|item| item.due) else {
+                                worker.wake.wait(&mut state);
+                                continue;
+                            };
+                            let now = Instant::now();
+                            if due > now {
+                                worker.wake.wait_for(&mut state, due - now);
+                                continue;
+                            }
+                            let mut ready = Vec::new();
+                            while state.queue.peek().is_some_and(|item| item.due <= now) {
+                                if let Some(item) = state.queue.pop() {
+                                    ready.push(item.job);
+                                }
+                            }
+                            break ready;
+                        }
+                    };
+                    for job in due_jobs {
+                        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
+                            log::error!("a scheduled timer panicked");
+                        }
+                    }
+                }
+            });
+        match spawned {
+            Ok(_) => Some(wheel),
+            Err(problem) => {
+                log::warn!("timer wheel didn't start: {problem}");
+                None
+            }
+        }
+    }
+}
+
+fn schedule(delay: Duration, job: impl FnOnce() + Send + 'static) -> bool {
+    let Some(wheel) = TIMER_WHEEL.get_or_init(TimerWheel::start) else {
+        return false;
+    };
+    let due = Instant::now() + delay;
+    let mut state = wheel.state.lock();
+    let seq = state.next_seq;
+    state.next_seq = state.next_seq.wrapping_add(1);
+    state.queue.push(Scheduled {
+        due,
+        seq,
+        job: Box::new(job),
+    });
+    if state.queue.peek().is_some_and(|top| top.seq == seq) {
+        wheel.wake.notify_one();
+    }
+    true
+}
+
+fn schedule_repeat(me: Weak<AppCoordinator>, delay: Duration, job: fn(&AppCoordinator)) -> bool {
+    schedule(delay, move || {
+        let Some(coordinator) = me.upgrade() else {
+            return;
+        };
+        if !coordinator.is_shutting_down() {
+            coordinator.post(job);
+        }
+        schedule_repeat(me, delay, job);
+    })
+}
 
 pub(crate) type Token = Option<Consent>;
 
@@ -90,20 +215,19 @@ pub(crate) fn thread_under(
     token: Token,
     job: impl FnOnce() + Send + 'static,
 ) -> std::io::Result<()> {
+    let scope = ardia_telemetry::scope::Carried::here();
     std::thread::Builder::new()
         .name(name.to_owned())
-        .spawn(move || counting_under(token, job))
+        .spawn(move || scope.run(|| counting_under(token, job)))
         .map(|_| ())
 }
 
 pub(crate) fn sleep_under(name: &str, delay: Duration) -> oneshot::Receiver<()> {
     let (done, wait) = oneshot::channel();
-    let started = thread_under(name, token(), move || {
-        std::thread::sleep(delay);
+    if !schedule(delay, move || {
         let _ = done.send(());
-    });
-    if let Err(problem) = started {
-        log::debug!("a {name} timer didn't start: {problem}");
+    }) {
+        log::debug!("a {name} timer didn't start");
     }
     wait
 }
@@ -141,17 +265,23 @@ impl AppCoordinator {
     ) -> bool {
         let me = self.weak();
         let posted = token.clone();
-        let started = thread_under(name, token, move || {
-            std::thread::sleep(delay);
-            match me.upgrade() {
-                Some(coordinator) => coordinator.post_under(posted, job),
-                None => gone(),
-            }
+        let scope = ardia_telemetry::scope::Carried::here();
+        let started = schedule(delay, move || {
+            scope.run(|| {
+                counting_under(token, move || match me.upgrade() {
+                    Some(coordinator) => coordinator.post_under(posted, job),
+                    None => gone(),
+                })
+            })
         });
-        if let Err(problem) = &started {
-            log::debug!("a {name} timer didn't start: {problem}");
+        if !started {
+            log::debug!("a {name} timer didn't start");
         }
-        started.is_ok()
+        started
+    }
+
+    pub(crate) fn repeat_while_alive(&self, delay: Duration, job: fn(&AppCoordinator)) -> bool {
+        schedule_repeat(self.weak(), delay, job)
     }
 }
 

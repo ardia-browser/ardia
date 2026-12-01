@@ -70,9 +70,21 @@ fn hits(roots: &[Root], changed: &[String]) -> Vec<String> {
     roots
         .iter()
         .filter(|root| {
-            changed
-                .iter()
-                .any(|path| touches(path.trim_end_matches('/'), &root.real))
+            changed.iter().any(|path| {
+                let path = path.trim_end_matches('/');
+                if !touches(path, &root.real) {
+                    return false;
+                }
+                if root.stream == root.real
+                    || path == root.real
+                    || path
+                        .strip_prefix(&root.real)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                {
+                    return true;
+                }
+                std::fs::symlink_metadata(&root.real).is_ok()
+            })
         })
         .map(|root| root.watched.clone())
         .collect()
@@ -501,10 +513,27 @@ mod tests {
         assert_eq!(stream_paths(&[root.clone(), root.clone()]).len(), 1);
         let beside = format!("{}/session.json", root.stream);
         assert!(hits(std::slice::from_ref(&root), &[beside]).is_empty());
+        assert!(
+            hits(
+                std::slice::from_ref(&root),
+                std::slice::from_ref(&root.stream)
+            )
+            .is_empty(),
+            "parent-folder events are ignored while the watched folder does not exist"
+        );
         let inside = format!("{}/agent-inbox/plugin.json", root.real);
         assert_eq!(
-            hits(&[root], &[inside]),
+            hits(std::slice::from_ref(&root), &[inside]),
             vec![missing.to_str().unwrap().to_owned()]
+        );
+        std::fs::create_dir_all(&missing).unwrap();
+        assert_eq!(
+            hits(
+                std::slice::from_ref(&root),
+                std::slice::from_ref(&root.stream)
+            ),
+            vec![missing.to_str().unwrap().to_owned()],
+            "a coalesced parent-folder event still matches once the folder exists"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -329,10 +329,15 @@ class ControlServer {
     std::string issued_grant;
     const base::Value* grant_value = args.Find("grant");
     const base::Value* until_value = args.Find("until");
-    const bool update_only = args.FindBool("updateOnly").value_or(false);
-    if (!grant_value && (until_value || update_only)) {
+    const base::Value* update_only_value = args.Find("updateOnly");
+    if (!grant_value && (until_value || update_only_value)) {
       return reply.Error("until needs grant");
     }
+    if (update_only_value && !update_only_value->is_bool()) {
+      return reply.Error("bad updateOnly");
+    }
+    const bool update_only =
+        update_only_value && update_only_value->GetBool();
     if (grant_value) {
       const std::string* grant = grant_value->GetIfString();
       std::optional<double> until;
@@ -348,7 +353,7 @@ class ControlServer {
       if (update_only) {
         const bool updated = grants_.UpdateDeadline(*grant, until, Now());
         ArmGrantExpiry();
-        return reply.Send(base::DictValue().Set("updated", updated));
+        return reply.SendSecret(base::DictValue().Set("updated", updated));
       }
       std::optional<TokenGrants::Issued> issued =
           grants_.IssueInstance(*grant, until, Now(), FreshToken());

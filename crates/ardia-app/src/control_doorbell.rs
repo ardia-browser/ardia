@@ -1134,10 +1134,12 @@ impl AppCoordinator {
             return;
         };
         let id = token_grant_for_connection(connection);
-        let call = engine.call_service(
+        let call = engine.call_service_secret(
             crate::control_methods::DEVTOOLS_ENDPOINT_CALL,
             "",
-            &serde_json::json!({ "grant": id, "until": until, "updateOnly": true }).to_string(),
+            zeroize::Zeroizing::new(
+                serde_json::json!({ "grant": id, "until": until, "updateOnly": true }).to_string(),
+            ),
         );
         self.spawn(async move {
             if let Err(problem) = call.await {

@@ -1298,7 +1298,8 @@ pub mod socket {
         } else {
             ANSWER_TIMEOUT
         };
-        let deadline = std::time::Instant::now() + waits;
+        let mut deadline = std::time::Instant::now() + waits;
+        let mut left = false;
         let poll_slice = Duration::from_millis(200);
         let answer = loop {
             let now = std::time::Instant::now();
@@ -1306,16 +1307,20 @@ pub mod socket {
                 crate::control_events::abandon_request(connection, request, &abandoned);
                 break Err(ControlError::new(
                     "failed",
-                    crate::control_protocol::NO_ANSWER_IN_TIME,
+                    if left {
+                        crate::ipc::LEFT_BEFORE_ANSWER
+                    } else {
+                        crate::control_protocol::NO_ANSWER_IN_TIME
+                    },
                 ));
             }
             let slice = (deadline - now).min(poll_slice);
             match receiver.recv_timeout(slice) {
                 Ok(answer) => break answer,
                 Err(RecvTimeoutError::Timeout) => {
-                    if peer.is_some_and(crate::control_doorbell::peer_left) {
-                        crate::control_events::abandon_request(connection, request, &abandoned);
-                        break Err(ControlError::new("failed", crate::ipc::LEFT_BEFORE_ANSWER));
+                    if !left && peer.is_some_and(crate::control_doorbell::peer_left) {
+                        left = true;
+                        deadline = deadline.min(std::time::Instant::now() + ANSWER_TIMEOUT);
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => {

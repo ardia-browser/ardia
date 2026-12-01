@@ -22,18 +22,12 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
-#include "base/scoped_multi_source_observation.h"
-#include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/values.h"
 #include "chrome/browser/ardia/ac_cli_page_signals.h"
 #include "chrome/browser/ardia/ac_cli_token_policy_internal.h"
-#include "chrome/browser/browser_process.h"
 #include "chrome/browser/devtools/devtools_availability_checker.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/profiles/profile_manager.h"
-#include "chrome/browser/profiles/profile_manager_observer.h"
-#include "chrome/browser/profiles/profile_observer.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/devtools_agent_host_client.h"
@@ -78,108 +72,6 @@ std::string Refused(const std::string& method, std::string_view reason) {
       {"ardia: ", method, " ", reason, " isn't allowed for the ardia command"});
 }
 
-}
-
-bool AnyPrivateProfile() {
-  ProfileManager* profiles =
-      g_browser_process ? g_browser_process->profile_manager() : nullptr;
-  if (!profiles) {
-    return true;
-  }
-  for (Profile* profile : profiles->GetLoadedProfiles()) {
-    if (profile->HasAnyOffTheRecordProfile()) {
-      return true;
-    }
-  }
-  return false;
-}
-
-namespace {
-
-void CloseTracingClients() {
-  std::vector<TokenClient*> closing;
-  for (const auto& [client, token_client] : Registry()) {
-    if (token_client->tracing_active() && !token_client->closed()) {
-      closing.push_back(token_client);
-    }
-  }
-  for (TokenClient* token_client : closing) {
-    token_client->Close();
-  }
-}
-
-class PrivateProfileWatcher : public ProfileManagerObserver,
-                              public ProfileObserver {
- public:
-  static PrivateProfileWatcher& Get() {
-    static base::NoDestructor<PrivateProfileWatcher> watcher;
-    return *watcher;
-  }
-
-  PrivateProfileWatcher() {
-    ProfileManager* manager =
-        g_browser_process ? g_browser_process->profile_manager() : nullptr;
-    if (!manager) {
-      return;
-    }
-    manager_observation_.Observe(manager);
-    for (Profile* profile : manager->GetLoadedProfiles()) {
-      Watch(profile);
-    }
-  }
-
-  uint64_t epoch() const { return epoch_; }
-
-  void OnProfileAdded(Profile* profile) override {
-    Watch(profile);
-    if (profile && profile->IsOffTheRecord()) {
-      NotePrivateProfile();
-    }
-  }
-
-  void OnProfileManagerDestroying() override {
-    profile_observations_.RemoveAllObservations();
-    manager_observation_.Reset();
-  }
-
-  void OnOffTheRecordProfileCreated(Profile* off_the_record) override {
-    NotePrivateProfile();
-  }
-
-  void OnProfileWillBeDestroyed(Profile* profile) override {
-    if (profile_observations_.IsObservingSource(profile)) {
-      profile_observations_.RemoveObservation(profile);
-    }
-  }
-
- private:
-  void Watch(Profile* profile) {
-    if (!profile || profile->IsOffTheRecord() ||
-        profile_observations_.IsObservingSource(profile)) {
-      return;
-    }
-    profile_observations_.AddObservation(profile);
-    if (profile->HasAnyOffTheRecordProfile()) {
-      NotePrivateProfile();
-    }
-  }
-
-  void NotePrivateProfile() {
-    ++epoch_;
-    CloseTracingClients();
-  }
-
-  base::ScopedObservation<ProfileManager, ProfileManagerObserver>
-      manager_observation_{this};
-  base::ScopedMultiSourceObservation<Profile, ProfileObserver>
-      profile_observations_{this};
-  uint64_t epoch_ = 0;
-};
-
-}
-
-uint64_t PrivateProfileEpoch() {
-  return PrivateProfileWatcher::Get().epoch();
 }
 
 uint64_t& RefusedTotal() {
@@ -267,7 +159,7 @@ TokenClient::TokenClient(content::DevToolsAgentHostClient* client,
       grant_(std::move(grant)),
       still_live_(std::move(still_live)),
       close_(std::move(close)) {
-  PrivateProfileWatcher::Get();
+  PrivateProfileEpoch();
   Registry()[client_] = this;
 }
 

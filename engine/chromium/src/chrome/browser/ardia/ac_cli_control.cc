@@ -20,23 +20,16 @@
 #include "base/no_destructor.h"
 #include "base/process/process_handle.h"
 #include "base/rand_util.h"
-#include "base/strings/string_number_conversions.h"
-#include "base/strings/strcat.h"
-#include "base/strings/string_util.h"
-#include "base/synchronization/lock.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
-#include "build/build_config.h"
-#include "ardia/core/ac_host_visibility.h"
 #include "ardia/core/ac_windowless_page.h"
 #include "chrome/browser/ardia/ac_cli_console_ring.h"
 #include "chrome/browser/ardia/ac_cli_control_file.h"
 #include "chrome/browser/ardia/ac_cli_devtools_sessions.h"
 #include "chrome/browser/ardia/ac_cli_ops.h"
-#include "chrome/browser/ardia/ac_cli_owned_tabs.h"
 #include "chrome/browser/ardia/ac_cli_page_signals.h"
 #include "chrome/browser/ardia/ac_cli_token_grants.h"
 #include "chrome/browser/ardia/ac_cli_token_policy.h"
@@ -52,36 +45,14 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_switches.h"
 #include "crypto/secure_util.h"
-#include "net/base/net_errors.h"
-#include "net/log/net_log_source.h"
-#include "net/socket/tcp_server_socket.h"
 
 namespace ardia {
 namespace {
 
 constexpr char kTopic[] = "cliControl";
-constexpr int kBacklog = 10;
 constexpr base::TimeDelta kStartDeadline = base::Seconds(5);
 constexpr char kPolicyError[] =
     "Remote debugging is turned off by your administrator.";
-
-class LoopbackSocketFactory : public content::DevToolsSocketFactory {
- public:
-  std::unique_ptr<net::ServerSocket> CreateForHttpServer() override {
-    auto socket =
-        std::make_unique<net::TCPServerSocket>(nullptr, net::NetLogSource());
-    if (socket->ListenWithAddressAndPort("127.0.0.1", 0, kBacklog) !=
-        net::OK) {
-      return nullptr;
-    }
-    return socket;
-  }
-
-  std::unique_ptr<net::ServerSocket> CreateForTethering(
-      std::string* name) override {
-    return nullptr;
-  }
-};
 
 bool ServerStartedBySwitch() {
   return base::CommandLine::ForCurrentProcess()->HasSwitch(
@@ -143,7 +114,7 @@ class ControlServer {
     token_.clear();
     base::Base64UrlEncode(secret, base::Base64UrlEncodePolicy::OMIT_PADDING,
                           &token_);
-    auto factory = std::make_unique<LoopbackSocketFactory>();
+    auto factory = MakeLoopbackSocketFactory();
     factory_ = factory.get();
     state_ = State::kStarting;
     deadline_.Start(FROM_HERE, kStartDeadline,
@@ -619,45 +590,4 @@ AC_ARGS_CALL(ac_cli_token_revoke) {
     return out.Error("bad grant");
   }
   out.Send(ardia::ControlServer::Get().RevokeGrant(grant));
-}
-
-AC_ARGS_CALL(ac_cli_owns_tab) {
-  ardia::Reply out = call.TakeReply();
-  std::optional<int> tab = call.args().FindInt("tab");
-  content::WebContents* contents = tab ? ardia::TabWithId(*tab) : nullptr;
-  out.Send(base::DictValue()
-               .Set("owned", ardia::IsCliOwnedTab(contents))
-               .Set("shown",
-                    contents && ardiacore::TabWasInShownSlot(contents)));
-}
-
-AC_ARGS_CALL(ac_cli_console_delta) {
-  ardia::Reply out = call.TakeReply();
-  std::optional<int> tab = call.args().FindInt("tab");
-  content::WebContents* contents = tab ? ardia::TabWithId(*tab) : nullptr;
-  if (!contents) {
-    return out.Error("no such tab");
-  }
-  constexpr double kMaxWatermark = 9007199254740991.0;
-  const auto whole = [&](std::optional<double> value) {
-    return !value || (*value >= 0 && *value <= kMaxWatermark &&
-                      *value == static_cast<double>(
-                                    static_cast<uint64_t>(*value)));
-  };
-  const std::optional<double> after = call.args().FindDouble("after");
-  const std::optional<double> generation =
-      call.args().FindDouble("generation");
-  const std::optional<int> limit = call.args().FindInt("limit");
-  if (!whole(after) || !whole(generation) ||
-      (limit && (*limit < 1 ||
-                 *limit > static_cast<int>(ardia::kConsoleDeltaMax)))) {
-    return out.Error("bad watermark, generation or limit");
-  }
-  base::expected<base::DictValue, std::string> delta = ardia::ConsoleDelta(
-      contents, after ? static_cast<uint64_t>(*after) : 0, generation,
-      limit ? static_cast<size_t>(*limit) : ardia::kConsoleDeltaMax);
-  if (!delta.has_value()) {
-    return out.Error(delta.error());
-  }
-  out.Send(std::move(delta.value()));
 }

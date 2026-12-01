@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -310,6 +311,25 @@ impl PageBatch {
     }
 }
 
+fn drop_retired_media_reports(events: &mut Vec<crate::counted::Counted<EngineEvent>>) {
+    let mut retired = HashSet::new();
+    events.reverse();
+    events.retain(|event| match event.get() {
+        EngineEvent::DiscardedChanged { tab, .. } => {
+            retired.insert(*tab);
+            true
+        }
+        EngineEvent::PageMessage { tab, message } if message.kind == "nowPlaying" => {
+            !retired.contains(tab)
+        }
+        EngineEvent::AudioChanged { tab, .. }
+        | EngineEvent::PipChanged { tab, .. }
+        | EngineEvent::MediaAccessChanged { tab, .. } => !retired.contains(tab),
+        _ => true,
+    });
+    events.reverse();
+}
+
 impl AppCoordinator {
     pub(crate) fn quit_cancel_in_flight(&self) -> bool {
         self.events_ahead
@@ -326,7 +346,15 @@ impl AppCoordinator {
         self.events_ahead.lock().contains(event) || self.feed.is_queued(event)
     }
 
-    pub(crate) fn apply_counted_events(&self, events: Vec<crate::counted::Counted<EngineEvent>>) {
+    pub(crate) fn apply_counted_events(
+        &self,
+        mut events: Vec<crate::counted::Counted<EngineEvent>>,
+    ) {
+        if events.first().is_some_and(|event| {
+            matches!(event.get(), EngineEvent::EventsDropped { resync: true, .. })
+        }) {
+            drop_retired_media_reports(&mut events);
+        }
         let outer = {
             let mut ahead = self.events_ahead.lock();
             let outer = ahead.clone();
@@ -2563,6 +2591,7 @@ impl AppCoordinator {
             .iter()
             .map(|(tab, engine_tab)| (tab.clone(), *engine_tab))
             .collect();
+        let mut waking = Vec::new();
         for (tab, engine_tab) in mapped {
             let Ok(info) = engine.tab_info(engine_tab) else {
                 self.unbind_tab(&tab);
@@ -2570,8 +2599,8 @@ impl AppCoordinator {
             };
             if info.discarded {
                 self.mark_slept(&tab);
-            } else {
-                self.resume_media_after_discard(&tab);
+            } else if self.bridge.lock().media.waiting_for_wake.contains(&tab) {
+                waking.push((tab.clone(), engine_tab));
             }
             let app_page = self.internal_page_of(&tab).is_some() || self.shows_plugin_page(&tab);
             if !app_page {
@@ -2611,6 +2640,22 @@ impl AppCoordinator {
             }
         }
         self.apply_counted_events(held);
+        if !waking.is_empty() {
+            self.post(move |app| {
+                let Some(engine) = app.engine() else {
+                    return;
+                };
+                for (tab, engine_tab) in waking {
+                    if app.engine_tab(&tab) == Some(engine_tab)
+                        && engine
+                            .tab_info(engine_tab)
+                            .is_ok_and(|info| !info.discarded)
+                    {
+                        app.resume_media_after_discard(&tab);
+                    }
+                }
+            });
+        }
         self.mark_dirty();
     }
 }

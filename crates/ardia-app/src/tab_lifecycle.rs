@@ -2483,7 +2483,14 @@ pub(crate) mod tests {
             .engine
             .set_service_handler("ac_tab_restore_take", move |_, args| {
                 let key = args.get("key").and_then(Value::as_str).unwrap_or_default();
-                Ok(serde_json::json!({ "state": histories.get(key).copied().unwrap_or("") }))
+                assert_eq!(args["keep"], true);
+                Ok(serde_json::json!({ "state": histories.get(key).copied().unwrap_or(""), "entry": 41 }))
+            });
+        world
+            .engine
+            .set_service_handler("ac_tab_restore_forget", |_, args| {
+                assert_eq!(args["entry"], 41);
+                Ok(serde_json::json!({}))
             });
         let window = world
             .app
@@ -2511,6 +2518,13 @@ pub(crate) mod tests {
         let counts = taken(consent.as_ref());
         assert_eq!(field(&counts, "reopened_pages"), 2);
         assert_eq!(field(&counts, "reopened_pages_with_back"), 1);
+        let released_entries = world
+            .engine
+            .calls()
+            .into_iter()
+            .filter(|call| matches!(call, ardia_engine::mock::MockCall::Service { name, .. } if name == "ac_tab_restore_forget"))
+            .count();
+        assert_eq!(released_entries, 2);
         let reopened: Vec<TabId> = world
             .app
             .bridge
@@ -2975,6 +2989,68 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_hard_overflow_cannot_let_a_retired_page_displace_paused_media() {
+        assert_media_survives_overflow(true);
+    }
+
+    #[test]
+    fn a_pending_discard_after_overflow_retires_its_earlier_reports() {
+        assert_media_survives_overflow(false);
+    }
+
+    fn assert_media_survives_overflow(discard_seen: bool) {
+        let world = World::new(2);
+        let [paused, retired] = [&world.hidden[0], &world.hidden[1]];
+        let retired_engine = world.engine_tab(retired);
+        world.engine.emit(ardia_engine::EngineEvent::PageMessage {
+            tab: world.engine_tab(paused),
+            message: ardia_engine::PageMessage {
+                kind: "nowPlaying".into(),
+                json: r#"{"title":"Paused","playbackState":"paused","controllable":true}"#.into(),
+                frame_id: "frame".into(),
+                main_frame: true,
+                origin: None,
+            },
+        });
+        world.pump();
+        assert!(world.app.media_session_of(paused).is_some());
+        if discard_seen {
+            assert!(world.engine.discard(retired_engine).unwrap());
+            world.pump();
+        }
+
+        for n in 0..(ardia_engine::DEFAULT_EVENT_CAPACITY as u64 * 4 + 1) {
+            world.engine.emit(ardia_engine::EngineEvent::TabWillClose {
+                tab: EngineTabId::from_raw(10_000_000 + n).unwrap(),
+            });
+        }
+        playing_events(&world, retired_engine);
+        if !discard_seen {
+            assert!(world.engine.discard(retired_engine).unwrap());
+        }
+        world
+            .engine
+            .tab_command(retired_engine, ardia_engine::TabCommand::LoadIfNeeded)
+            .unwrap();
+        world.pump();
+
+        assert!(
+            !world
+                .app
+                .bridge
+                .lock()
+                .media
+                .book
+                .left_paused
+                .contains(paused)
+        );
+        assert_media_ended(&world, retired);
+        playing_events(&world, retired_engine);
+        world.pump();
+        assert!(world.app.media_session_of(retired).is_some());
+    }
+
+    #[test]
     fn nightly3_a_restore_reply_cannot_reopen_a_closed_pin() {
         let world = World::new(1);
         let tab = &world.hidden[0];
@@ -2985,6 +3061,7 @@ pub(crate) mod tests {
                 pin: Some(ardia_state::model::TabPin::Row),
             })
             .unwrap();
+        let generation = world.app.begin_restore(tab);
         world
             .app
             .dispatch_action(Action::CloseTabs {
@@ -2994,7 +3071,7 @@ pub(crate) mod tests {
             .unwrap();
         assert!(world.asleep(tab));
         assert_eq!(world.app.engine_tab(tab), None);
-        world.app.finish_restore(tab, None);
+        assert!(!world.app.finish_restore(tab, generation, None));
         assert_eq!(world.app.engine_tab(tab), None);
     }
 

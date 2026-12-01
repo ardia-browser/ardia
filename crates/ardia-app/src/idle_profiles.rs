@@ -13,6 +13,16 @@ pub const RELEASE_EVERY_MS: Millis = 60_000;
 const SETTLE: Duration = Duration::from_secs(5);
 const PERSONAL: &str = "";
 
+impl crate::coordinator::Bridge {
+    pub(crate) fn forget_native_profile(&mut self, profile: &ProfileId) {
+        self.profiles.forget(profile);
+        self.profile_keys.remove(profile);
+        self.profile_paths.remove(profile);
+        self.history_loaded.remove(profile);
+        self.forget_extension_load(profile);
+    }
+}
+
 pub fn profile_unload_delay(settings: &Settings) -> Option<Millis> {
     if !settings.memory_saver {
         return None;
@@ -779,9 +789,11 @@ mod tests {
         let folder = app.store().snapshot().engine_profile(&work);
         let unload_at = |at: Millis| {
             assert!(app.resolve_profile(&work).is_some(), "work is loaded");
+            app.bridge.lock().extension_watched.insert(work.clone());
             app.check_idle_profiles(&app.store().snapshot(), at);
             app.check_idle_profiles(&app.store().snapshot(), at + delay);
             assert!(app.engine_profile(&work).is_none(), "work was unloaded");
+            assert!(!app.bridge.lock().extension_watched.contains(&work));
         };
         let taken = || ardia_telemetry::counts::take(consent.as_ref());
         let field = |counts: &serde_json::Map<String, serde_json::Value>, name: &str| {
@@ -1764,13 +1776,18 @@ mod tests {
             });
         let query = SettingsQuery::Passwords(work.clone());
         world.engine.gate().hold_services(&["ac_passwords_list"]);
-        app.bridge.lock().extension_loading.insert(work.clone());
+        assert!(
+            app.bridge
+                .lock()
+                .begin_extension_load(&work, false)
+                .is_some()
+        );
         let _ = app.settings_value_of(&query);
         let held_password = world.engine.gate().held().pop().expect("held passwords");
         app.forget_engine_profile(work_engine);
         assert!(
-            !app.bridge.lock().extension_loading.contains(&work),
-            "reloading a profile must clear in-flight extension_loading"
+            !app.bridge.lock().extension_loads.contains_key(&work),
+            "reloading a profile must clear in-flight extension_loads"
         );
         world.engine.gate().stop_holding();
         world.engine.gate().release(held_password.id);

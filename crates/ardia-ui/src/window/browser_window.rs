@@ -96,6 +96,7 @@ pub struct BrowserWindowView {
     pub(crate) emit: Emit,
     pub(crate) focus: FocusHandle,
     pub(crate) switcher_took_page_focus: bool,
+    pub(crate) switcher_modifiers: ardia_state::shortcuts::Modifiers,
     pub(crate) panel: CommandPanel,
     pub(crate) find_input: Entity<TextInput>,
     pub(crate) replace_input: Entity<TextInput>,
@@ -324,6 +325,7 @@ impl BrowserWindowView {
             emit,
             focus,
             switcher_took_page_focus: false,
+            switcher_modifiers: ardia_state::shortcuts::Modifiers::NONE,
             panel,
             find_input,
             replace_input,
@@ -496,7 +498,7 @@ impl BrowserWindowView {
         if topics.contains(HostTopics::MENU_CLOSED)
             && switcher_open
             && !self.removed
-            && !self.host.switcher_keys_held()
+            && !self.host.switcher_keys_held(self.switcher_modifiers)
         {
             ardia_telemetry::counts::count("tab_switcher_menu_releases");
             self.run_command(crate::sidebar::tab_switcher::COMMIT_ID, window, cx);
@@ -689,7 +691,19 @@ impl BrowserWindowView {
             self.shown_profile = browser.profile_id.clone();
             crate::press_telemetry::profile_switched(&browser, self.state.profiles.len(), window);
             crate::sidebar::drag::note_profile_shown(self.window_id.as_str(), &browser.profile_id);
-            if !self.reduce_motion(cx) {
+            let animate = !self.reduce_motion(cx);
+            if let Some(to) =
+                to.filter(|_| browser.kind != ardia_state::windows::WindowKind::Incognito)
+            {
+                let sidebar_on_screen = self
+                    .layout
+                    .is_some_and(|layout| layout.sidebar.is_some() || layout.peek.is_some());
+                let slide = animate && sidebar_on_screen && from.is_some();
+                crate::sidebar::pager::with_pager(self.window_id.as_str(), |pager| {
+                    pager.follow(&browser.profile_id, to, now, slide)
+                });
+            }
+            if animate {
                 self.profile_switch = Some((now, direction));
             }
             if self.panel.is_open() && !self.panel.is_hero() {
@@ -2756,7 +2770,7 @@ impl BrowserWindowView {
     }
 
     fn on_run_command(&mut self, action: &RunCommand, window: &mut Window, cx: &mut Context<Self>) {
-        self.run_pressed_command(&action.id, window, cx);
+        self.run_pressed_command(&action.id, action.shortcut_modifiers, window, cx);
     }
 
     fn on_reserved_command(
@@ -2765,7 +2779,7 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.run_pressed_command(&action.id, window, cx);
+        self.run_pressed_command(&action.id, None, window, cx);
     }
 
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
@@ -4071,7 +4085,13 @@ impl BrowserWindowView {
             .text_color(p.text)
             .on_modifiers_changed(cx.listener(
                 |view, event: &gpui::ModifiersChangedEvent, window, cx| {
-                    let held = event.modifiers.control || event.modifiers.platform;
+                    let modifiers = event.modifiers;
+                    let held = crate::sidebar::tab_switcher::keys_held(
+                        view.switcher_modifiers,
+                        modifiers.control,
+                        modifiers.platform,
+                        modifiers.alt,
+                    );
                     if !held && crate::sidebar::tab_switcher::is_open(view.window_id.as_str()) {
                         view.handle(
                             Msg::command(crate::sidebar::tab_switcher::COMMIT_ID),

@@ -137,6 +137,7 @@ pub enum ShellEffect {
         window: WindowId,
         window_number: Option<isize>,
         command: String,
+        mouse_flags: Option<u64>,
     },
     AskControlPeer {
         question: crate::control_doorbell::Question,
@@ -266,8 +267,7 @@ pub struct Bridge {
     pub cast_routes: Vec<CastRoute>,
     pub extension_lists: HashMap<ProfileId, Vec<(ExtensionItem, bool)>>,
     pub password_app_asks: crate::password_app_pairing::Asks,
-    pub extension_loading: HashSet<ProfileId>,
-    pub extension_reload: HashSet<ProfileId>,
+    pub(crate) extension_loads: HashMap<ProfileId, crate::extensions::ExtensionLoad>,
     pub extension_watched: HashSet<ProfileId>,
     pub(crate) crx_installs: Arc<AtomicUsize>,
     pub action_states: HashMap<TabId, ardia_engine::ExtensionActionStates>,
@@ -4605,8 +4605,8 @@ impl UiHost for AppCoordinator {
         self.remember_picture(tab_id);
     }
 
-    fn switcher_keys_held(&self) -> bool {
-        crate::synthetic_input::enabled() || crate::menu_tracking::switcher_keys_held()
+    fn switcher_keys_held(&self, binding: ardia_state::shortcuts::Modifiers) -> bool {
+        crate::synthetic_input::enabled() || crate::menu_tracking::switcher_keys_held(binding)
     }
 
     fn video_tour(&self) -> bool {

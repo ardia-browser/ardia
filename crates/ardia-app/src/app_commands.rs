@@ -196,6 +196,8 @@ pub fn leaves_webkit_full_screen(command: Command) -> bool {
             | SelectTab
             | SelectLastTab
             | DuplicateTab
+            | RenameTab
+            | ChangeTabIcon
             | TabSwitcher
             | SearchTabs
             | NewTabInGroup
@@ -390,21 +392,41 @@ impl AppCoordinator {
             return;
         }
         let deadline_tabs = watched_tabs;
-        crate::webkit::services::later(self, std::time::Duration::from_millis(1500), move |_| {
-            let still_full_screen: Vec<TabId> = deadline_tabs
-                .iter()
-                .filter(|tab| crate::webkit::page::is_in_fullscreen(tab))
-                .cloned()
-                .collect();
-            if deferred_fullscreen_deadline_fires(!still_full_screen.is_empty()) {
-                fire(&pending);
-            } else {
-                let _ = pending.lock().take();
+        crate::webkit::services::later(
+            self,
+            std::time::Duration::from_millis(1500),
+            move |coordinator| {
+                let still_full_screen: Vec<TabId> = deadline_tabs
+                    .iter()
+                    .filter(|tab| crate::webkit::page::is_in_fullscreen(tab))
+                    .cloned()
+                    .collect();
+                if deferred_fullscreen_deadline_fires(!still_full_screen.is_empty()) {
+                    fire(&pending);
+                    return;
+                }
+                if pending.lock().is_none() {
+                    return;
+                }
                 for tab in &still_full_screen {
                     let _ = crate::webkit::page::exit_fullscreen(tab);
                 }
-            }
-        });
+                crate::webkit::services::later(
+                    coordinator,
+                    std::time::Duration::from_millis(1500),
+                    move |_| {
+                        let still_full_screen = deadline_tabs
+                            .iter()
+                            .any(crate::webkit::page::is_in_fullscreen);
+                        if deferred_fullscreen_deadline_fires(still_full_screen) {
+                            fire(&pending);
+                        } else {
+                            let _ = pending.lock().take();
+                        }
+                    },
+                );
+            },
+        );
     }
 
     fn window_for_menu(&self, id: &str) -> Option<WindowId> {
@@ -968,6 +990,8 @@ mod tests {
             assert!(leaves_webkit_full_screen(Command::CloseWindow));
             assert!(leaves_webkit_full_screen(Command::NextTab));
             assert!(leaves_webkit_full_screen(Command::SelectTab));
+            assert!(leaves_webkit_full_screen(Command::RenameTab));
+            assert!(leaves_webkit_full_screen(Command::ChangeTabIcon));
             assert!(leaves_webkit_full_screen(Command::ToggleSidebar));
             assert!(leaves_webkit_full_screen(Command::ToggleFullScreen));
             assert!(leaves_webkit_full_screen(Command::FindInPage));

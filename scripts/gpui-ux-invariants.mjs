@@ -299,19 +299,19 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
     return;
   }
 
-  const activePage = await instance.page(fixture.url("page"));
-  let dark = false;
-  let capture;
+  let captureWidth = width;
+  const setSidebarWidth = (sidebarWidth) => rpc("settings.set", { values: { sidebarWidth } });
+  const capture = await recorder(probe, instance.pid, async () => {
+    captureWidth = captureWidth === width ? width + 1 : width;
+    await setSidebarWidth(captureWidth);
+  });
   try {
-    capture = await recorder(probe, instance.pid, () => {
-      dark = !dark;
-      return activePage.eval(`document.documentElement.style.backgroundColor = "${dark ? "#2e5891" : "#305c9a"}"`,
-        { timeout: 2_000 });
-    });
-  } finally {
-    activePage.close();
-  }
-  try {
+    if (captureWidth !== width) {
+      const frames = capture.rows.length;
+      await setSidebarWidth(width);
+      await until("capture after restoring the fixture sidebar width", () =>
+        capture.rows.slice(frames).some((frame) => colorIn(frame, "blue")));
+    }
     let newTab;
     await recordCheck(failures, "open New Tab without flashing", () =>
       transition(capture, "open New Tab", async () => { newTab = await rpc("new_tab", { window: windowId }); },
@@ -407,6 +407,7 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
 export async function main(args) {
   if (args.includes("--help") || args.includes("-h")) {
     console.log("Usage: node scripts/gpui-ux-invariants.mjs <GPUI .app> [private data parent] [--strict-flashes]");
+    console.log("Requires macOS Accessibility and Screen Recording access. --strict-flashes also fails the two currently advisory white-flash checks.");
     return;
   }
   const strictFlashes = args.includes("--strict-flashes");

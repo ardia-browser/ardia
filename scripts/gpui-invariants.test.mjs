@@ -150,46 +150,60 @@ function threadTimers(source) {
   const code = production(source).replace(/"(?:\\.|[^"\\])*"/g, '""');
   return [...code.matchAll(/\b(?:thread\s*::\s*spawn|(?:Builder::new\(\)[^;]*?|\bthread_builder)\s*\.\s*spawn)\s*\(/g)].flatMap((m) => {
     const body = expressionAt(code, m.index + m[0].length - 1);
-    return /\b(?:sleep|park_timeout|recv_timeout)\s*\(|\b(?:loop\s*\{|while\s+(?:true|let)\b)/.test(body) ? [code.slice(0, m.index).split("\n").length] : [];
+    if (!/\b(?:sleep|park_timeout|recv_timeout)\s*\(|\b(?:loop\s*\{|while\s+(?:true|let)\b)/.test(body)) return [];
+    const before = code.slice(0, m.index);
+    const owner = matches(before, /\bfn\s+(\w+)\s*(?=[(<])/g).at(-1) ?? "<module>";
+    return [{ owner, line: before.split("\n").length }];
   });
 }
 
 test("app and UI timers and loops never add a dedicated worker thread", () => {
-  const dedicatedWorkers = {
-    "calendar.rs": 1,
-    "context_menu_share.rs": 1,
-    "control_decide.rs": 1,
-    "control_events.rs": 3,
-    "control_holds.rs": 1,
-    "control_signals.rs": 1,
-    "control_workspace.rs": 1,
-    "counted.rs": 1,
-    "import_run.rs": 1,
-    "intro_music.rs": 1,
-    "native_messaging.rs": 1,
-    "net.rs": 1,
-    "plugins/official.rs": 1,
-    "plugins/service.rs": 5,
-    "plugins/service/hooks.rs": 1,
-    "plugins/service/official_updates.rs": 1,
-    "plugins/service/program_links.rs": 1,
-    "report.rs": 2,
-    "scripting.rs": 1,
-    "shutdown_watchdog.rs": 1,
-    "symbols.rs": 1,
-    "tab_lifecycle.rs": 1,
-    "telemetry_events.rs": 1,
-    "translate/mod.rs": 1,
-    "webkit/notifications.rs": 2,
-    "webkit/tabs.rs": 1,
+  const approved = {
+    "calendar.rs#start": 1,
+    "context_menu_share.rs#sweep_when_due": 1,
+    "control_decide.rs#request": 1,
+    "control_events.rs#note_url_change": 1,
+    "control_events.rs#queue_for": 1,
+    "control_events.rs#start_idle_thread": 1,
+    "control_holds.rs#keep_refreshing_cli_holds": 1,
+    "control_signals.rs#watch_user_idle": 1,
+    "control_workspace.rs#sample_usage": 1,
+    "counted.rs#start": 1,
+    "import_run.rs#import_tick": 1,
+    "intro_music.rs#play": 1,
+    "native_messaging.rs#resync_after_activation": 1,
+    "net.rs#timer": 1,
+    "plugins/official.rs#download": 1,
+    "plugins/service.rs#call_plugin_from": 1,
+    "plugins/service.rs#process_exited": 1,
+    "plugins/service.rs#query_omnibox_provider": 1,
+    "plugins/service.rs#schedule_flush": 1,
+    "plugins/service.rs#stop_process_if": 1,
+    "plugins/service/hooks.rs#poll_ready": 1,
+    "plugins/service/official_updates.rs#retry_later": 1,
+    "plugins/service/program_links.rs#settle_adoption": 1,
+    "report.rs#save_draft": 1,
+    "report.rs#send": 1,
+    "scripting.rs#ticks": 1,
+    "shutdown_watchdog.rs#arm": 1,
+    "symbols.rs#warm_from_last_launch": 1,
+    "tab_lifecycle.rs#start_tab_lifecycle": 1,
+    "telemetry_events.rs#list_tasks": 1,
+    "translate/mod.rs#sleep": 1,
+    "webkit/notifications.rs#show_web_notification": 2,
+    "webkit/tabs.rs#pause": 1,
   };
-  const extra = [];
+  const found = new Map();
   for (const path of [...rust(app), ...rust(ui)]) {
-    const lines = threadTimers(read(path));
-    const allowed = dedicatedWorkers[path.slice(app.length + 1)] ?? 0;
-    if (lines.length !== allowed) extra.push(`${path}${lines.map((line) => `:${line}`).join(",")} (${lines.length} workers, ${allowed} allowed)`);
+    for (const { owner, line } of threadTimers(read(path))) {
+      const key = `${path.replace(/^crates\/ardia-app\/src\//, "")}#${owner}`;
+      found.set(key, [...(found.get(key) ?? []), line]);
+    }
   }
-  assert.deepEqual(extra, [], "use TimerWheel, the runtime or an approved worker pool");
+  const extra = [...found].filter(([key, lines]) => (approved[key] ?? 0) !== lines.length);
+  assert.deepEqual(extra.flatMap(([key, lines]) => [`${key} at line(s) ${lines.join(", ")}`]), [],
+    "use TimerWheel, the runtime or an approved worker pool");
+  assert.deepEqual(Object.keys(approved).filter((key) => !found.has(key)), [], "remove unused worker exemptions");
 });
 
 function unbudgetedRows(source, horizontalByDefault = false) {
@@ -277,7 +291,7 @@ test("workflow and smoke commands reference existing repository files", () => {
 });
 
 test("the lint rules reject the nightly regressions they target", () => {
-  assert.deepEqual(threadTimers("std::thread::spawn(move || loop { std::thread::sleep(t); });"), [1]);
+  assert.deepEqual(threadTimers("std::thread::spawn(move || loop { std::thread::sleep(t); });"), [{ owner: "<module>", line: 1 }]);
   assert.deepEqual(threadTimers("thread::Builder::new().name(name).spawn(move || dispatch_once());"), []);
   assert.equal(unbudgetedRows("div().flex().flex_row().flex_none().child(action),").length, 1);
   assert.equal(unbudgetedRows("div().flex_row().child(action).flex_none(),").length, 1);

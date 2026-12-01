@@ -70,7 +70,9 @@ class TokenClient : public ArdiaDevToolsTokenClient {
 
   const std::string& grant() const { return grant_; }
   bool closed() const { return closed_; }
-  bool tracing_active() const { return tracing_active_; }
+  bool tracing_active() const {
+    return tracing_confirmed_ || tracing_starts_pending_ > 0;
+  }
   void Close();
 
   bool FilterCommand(std::string& message, std::string* reply) override;
@@ -110,7 +112,8 @@ class TokenClient : public ArdiaDevToolsTokenClient {
   std::map<std::pair<std::string, int>, std::string> outstanding_;
   std::map<std::pair<std::string, int>, base::ScopedClosureRunner> running_;
   std::set<std::pair<std::string, std::string>> withheld_;
-  bool tracing_active_ = false;
+  bool tracing_confirmed_ = false;
+  int tracing_starts_pending_ = 0;
   uint64_t trace_start_epoch_ = 0;
   bool wedged_ = false;
   bool closed_ = false;

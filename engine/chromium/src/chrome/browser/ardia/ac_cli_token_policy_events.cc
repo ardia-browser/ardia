@@ -176,7 +176,7 @@ bool TokenClient::FilterEvent(std::string& message) {
   if (!CheckLive()) {
     return false;
   }
-  if (tracing_active_ &&
+  if (tracing_active() &&
       (AnyPrivateProfile() || PrivateProfileEpoch() != trace_start_epoch_)) {
     Close();
     return false;
@@ -188,8 +188,7 @@ bool TokenClient::FilterEvent(std::string& message) {
     if (end == std::string_view::npos) {
       return true;
     }
-    const std::string_view method =
-        view.substr(kEvent.size(), end - kEvent.size());
+    const std::string method(view.substr(kEvent.size(), end - kEvent.size()));
     if (method == "Target.receivedMessageFromTarget") {
       ++RefusedTotal();
       return false;
@@ -202,7 +201,7 @@ bool TokenClient::FilterEvent(std::string& message) {
       return false;
     }
     if (method == "Tracing.tracingComplete") {
-      tracing_active_ = false;
+      tracing_confirmed_ = false;
     }
     if (!FilterTargetEvent(method, message)) {
       return false;
@@ -345,7 +344,13 @@ bool TokenClient::FilterTargetEvent(std::string_view method,
 
 void TokenClient::ForgetSession(const std::string& session) {
   std::erase_if(outstanding_, [&](const auto& entry) {
-    return entry.first.first == session;
+    if (entry.first.first != session) {
+      return false;
+    }
+    if (entry.second == "Tracing.start" && tracing_starts_pending_ > 0) {
+      --tracing_starts_pending_;
+    }
+    return true;
   });
   std::erase_if(running_, [&](const auto& entry) {
     return entry.first.first == session;
@@ -408,6 +413,15 @@ bool TokenClient::FilterResponse(int id,
                                  const std::string& method,
                                  std::string& message) {
   std::optional<base::DictValue> response = ParseObject(message);
+  if (method == "Tracing.start") {
+    if (tracing_starts_pending_ > 0) {
+      --tracing_starts_pending_;
+    }
+    if (response && response->FindDict("result") && !response->Find("error")) {
+      tracing_confirmed_ = true;
+    }
+    return true;
+  }
   if (!response) {
     return true;
   }

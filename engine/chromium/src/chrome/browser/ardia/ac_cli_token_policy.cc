@@ -123,7 +123,7 @@ std::map<content::DevToolsAgentHostClient*, TokenClient*>& Registry() {
 
 bool NeedsResponse(std::string_view method) {
   return method == "Target.getTargets" || method == "Target.getTargetInfo" ||
-         method == "Target.createTarget";
+         method == "Target.createTarget" || method == "Tracing.start";
 }
 
 bool TargetIdRefused(const std::string* target_id) {
@@ -320,8 +320,10 @@ bool TokenClient::FilterCommand(std::string& message, std::string* reply) {
     return false;
   }
   if (*method == "Tracing.start") {
-    tracing_active_ = true;
-    trace_start_epoch_ = PrivateProfileEpoch();
+    if (!tracing_active()) {
+      trace_start_epoch_ = PrivateProfileEpoch();
+    }
+    ++tracing_starts_pending_;
   }
   return true;
 }

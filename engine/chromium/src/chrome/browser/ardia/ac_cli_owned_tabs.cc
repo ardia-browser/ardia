@@ -8,15 +8,19 @@
 #include <utility>
 
 #include "ardia/core/ac_content_hooks.h"
-#include "ardia/core/ac_host_visibility.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/no_destructor.h"
 #include "base/task/sequenced_task_runner.h"
-#include "chrome/browser/ardia/ac_engine.h"
+#include "build/build_config.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+
+#if !BUILDFLAG(IS_WIN)
+#include "ardia/core/ac_host_visibility.h"
+#include "chrome/browser/ardia/ac_engine.h"
+#endif
 
 namespace ardia {
 namespace {
@@ -72,6 +76,7 @@ bool IsCliOwnedTab(content::WebContents* contents) {
 
 }
 
+#if !BUILDFLAG(IS_WIN)
 AC_ARGS_CALL(ac_cli_owns_tab) {
   ardia::Reply out = call.TakeReply();
   std::optional<int> tab = call.args().FindInt("tab");
@@ -81,3 +86,4 @@ AC_ARGS_CALL(ac_cli_owns_tab) {
                .Set("shown",
                     contents && ardiacore::TabWasInShownSlot(contents)));
 }
+#endif

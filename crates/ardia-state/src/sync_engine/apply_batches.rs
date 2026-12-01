@@ -168,13 +168,21 @@ fn held_steps(state: &ScopeState, prefix: &str, launch: &str) -> HashMap<String,
     held
 }
 
+pub type HeldBatch = (i64, HashSet<String>);
+
+struct NotedBatch {
+    batch: Option<ApplyBatch>,
+    held: Vec<HeldBatch>,
+    id_exhausted: bool,
+}
+
 fn note_batch(
     state: &mut ScopeState,
     prefix: &str,
     keys: &[String],
     now: Millis,
     launch: &str,
-) -> (Option<ApplyBatch>, Vec<(i64, HashSet<String>)>, bool) {
+) -> NotedBatch {
     let held = held_steps(state, prefix, launch);
     let mut covering: IndexMap<i64, HashSet<String>> = IndexMap::new();
     let mut k = IndexMap::new();
@@ -196,9 +204,13 @@ fn note_batch(
         }
         k.insert(key.clone(), step);
     }
-    let covering: Vec<(i64, HashSet<String>)> = covering.into_iter().collect();
+    let held: Vec<HeldBatch> = covering.into_iter().collect();
     if k.is_empty() {
-        return (None, covering, false);
+        return NotedBatch {
+            batch: None,
+            held,
+            id_exhausted: false,
+        };
     }
     let Some(id) = state
         .applying
@@ -206,7 +218,11 @@ fn note_batch(
         .flatten()
         .try_fold(now, |acc, b| b.id.checked_add(1).map(|next| acc.max(next)))
     else {
-        return (None, covering, true);
+        return NotedBatch {
+            batch: None,
+            held,
+            id_exhausted: true,
+        };
     };
     let batches = state.applying.get_or_insert_with(Vec::new);
     let batch = ApplyBatch {
@@ -222,7 +238,11 @@ fn note_batch(
         k,
     };
     batches.push(batch.clone());
-    (Some(batch), covering, false)
+    NotedBatch {
+        batch: Some(batch),
+        held,
+        id_exhausted: false,
+    }
 }
 
 fn drop_batch(state: &mut ScopeState, id: i64) {
@@ -238,7 +258,7 @@ pub type PersistApplying<'a> = dyn FnMut(&ApplyBatch) -> Result<(), TransportErr
 
 pub struct WriteAhead {
     pub batch: Option<i64>,
-    pub held: Vec<(i64, HashSet<String>)>,
+    pub held: Vec<HeldBatch>,
     pub failed: bool,
 }
 
@@ -263,7 +283,11 @@ pub fn write_ahead(
     if options.persist_applying.is_none() {
         return WriteAhead::none();
     }
-    let (batch, held, id_exhausted) = note_batch(state, prefix, keys, now, launch);
+    let NotedBatch {
+        batch,
+        held,
+        id_exhausted,
+    } = note_batch(state, prefix, keys, now, launch);
     if id_exhausted {
         return WriteAhead {
             batch: None,
@@ -373,7 +397,7 @@ pub fn finish_batch_with_deferred(
 
 pub fn finish_held(
     state: &mut ScopeState,
-    held: &[(i64, HashSet<String>)],
+    held: &[HeldBatch],
     applied: bool,
     keys: &indexmap::IndexSet<String>,
     deferred: &HashSet<String>,
@@ -403,14 +427,11 @@ fn drop_repeated_steps(list: &mut Vec<ApplyBatch>, launch: &str) -> u64 {
     for &i in &earlier {
         let prefix = list[i].p.clone();
         if let Some(&prior) = prev_by_prefix.get(&prefix) {
-            let subsumed = !list[prior].k.is_empty()
+            let identical = !list[prior].k.is_empty()
                 && list[prior].ok.is_some() == list[i].ok.is_some()
                 && list[prior].r.is_some() == list[i].r.is_some()
-                && list[prior]
-                    .k
-                    .iter()
-                    .all(|(key, step)| list[i].k.get(key) == Some(step));
-            if subsumed {
+                && list[prior].k == list[i].k;
+            if identical {
                 let prior_at = list[prior].at;
                 dropped += list[prior].k.len() as u64;
                 list[prior].k.clear();
@@ -564,7 +585,7 @@ pub fn failed_targets(
                     .or_default()
                     .insert(to.clone().unwrap_or_else(|| ABSENT.to_owned()));
             }
-        } else {
+        } else if batch.ok.is_some() {
             for key in batch.k.keys() {
                 targets.remove(key);
             }

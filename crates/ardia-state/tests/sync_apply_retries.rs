@@ -974,7 +974,7 @@ fn drop_repeated_steps_preserves_interleaved_prefixes_and_unrecovered_retention(
     };
     let before_23_22 = valid_batches(Some(&json!([
         rec(1, t - 23 * hour_ms, &[0]),
-        rec(2, t - 22 * hour_ms - 1_800_000, &[1]),
+        rec(2, t - 22 * hour_ms - 600_000, &[1]),
         rec(3, t - 22 * hour_ms, &[0])
     ])));
     state_23_22.applying = Some(before_23_22.clone());
@@ -1016,8 +1016,21 @@ fn drop_repeated_steps_preserves_interleaved_prefixes_and_unrecovered_retention(
 fn failed_targets_clears_a_key_after_a_later_succeeded_batch_touches_it() {
     let (mut state, _) = remote_changes_waiting();
     let failed = failed_batch(10, LAUNCH, &[0, 1], new);
+    let pending_later = json!({
+        "id": 11, "p": "kv:", "l": LAUNCH, "at": 11,
+        "k": { key(0): [canonical(&old(0)), canonical(&json!({"n": 0, "v": "c"}))] }
+    });
+    state.applying = Some(valid_batches(Some(&json!([failed, pending_later]))));
+    let targets_pending =
+        ardia_state::sync_engine::apply_batches::failed_targets(&state, "kv:", LAUNCH)
+            .expect("pending batch keeps prior failed targets");
+    assert!(
+        targets_pending.contains_key(&key(0)),
+        "an unconfirmed pending batch must not clear prior failed-target suppression"
+    );
+
     let ok_later = json!({
-        "id": 11, "p": "kv:", "l": LAUNCH, "at": 11, "done": later(), "ok": 1,
+        "id": 12, "p": "kv:", "l": LAUNCH, "at": 12, "done": later(), "ok": 1,
         "k": { key(0): [canonical(&new(0)), canonical(&json!({"n": 0, "v": "b"}))] }
     });
     state.applying = Some(valid_batches(Some(&json!([failed, ok_later]))));
@@ -1028,6 +1041,47 @@ fn failed_targets_clears_a_key_after_a_later_succeeded_batch_touches_it() {
         "key 0 was superseded by a later succeeded batch and must not suppress local edits"
     );
     assert!(targets.contains_key(&key(1)));
+}
+
+#[test]
+fn drop_repeated_steps_preserves_a_strict_subset_batch_as_its_own_recovery_step() {
+    let hour_ms: i64 = 3_600_000;
+    let t = now();
+    let ok_batch = |id: i64, at: i64, keys: &[usize]| {
+        let k: serde_json::Map<String, Value> = keys
+            .iter()
+            .map(|&i| (key(i), json!([canonical(&old(i)), canonical(&new(i))])))
+            .collect();
+        json!({ "id": id, "p": "kv:", "l": "earlier", "at": at, "done": 1.0, "ok": 1, "k": k })
+    };
+    let (mut state, _) = remote_changes_waiting();
+    state.applying = Some(valid_batches(Some(&json!([
+        ok_batch(1, t - 2 * hour_ms, &[0]),
+        ok_batch(2, t - hour_ms, &[0, 1, 2])
+    ]))));
+    start_applying(
+        &mut state,
+        t,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let kept: Vec<(i64, Vec<String>, i64)> = state
+        .applying
+        .iter()
+        .flatten()
+        .map(|b| (b.id, b.k.keys().cloned().collect(), b.at))
+        .collect();
+    assert_eq!(
+        kept,
+        vec![
+            (1, vec![key(0)], t - hour_ms),
+            (2, vec![key(1), key(2)], t - hour_ms)
+        ],
+        "a strict-subset batch stays intact while its duplicate key is cut from the superset batch"
+    );
 }
 
 #[test]

@@ -17,6 +17,15 @@ use crate::coordinator::{AppCoordinator, Applied, HostedWindow, ShellEffect};
 const PROFILE_ATTEMPTS: u32 = 3;
 const WINDOW_ATTEMPTS: u32 = 2;
 
+pub(crate) enum ExpectedProfile {
+    Regular(String),
+    Private {
+        original: ProfileId,
+        original_engine: EngineProfileId,
+        expected_folder: String,
+    },
+}
+
 fn frame_rect(window: &BrowserWindow, fallback: Rect) -> Rect {
     window
         .frame
@@ -456,7 +465,11 @@ impl AppCoordinator {
                 .retain(|profile, _| !profile.is_incognito() || keep_private(profile));
             bridge
                 .profile_waits
-                .retain(|profile| !profile.is_incognito() || keep_private(profile));
+                .retain(|profile, _| !profile.is_incognito() || keep_private(profile));
+            bridge.window_profiles.retain(|_, profile| {
+                !stale.contains(profile)
+                    && !(profile.is_incognito() && stale.contains(&profile.incognito_original()))
+            });
         }
     }
 
@@ -547,6 +560,7 @@ impl AppCoordinator {
                 bridge.gpui_requested.remove(&window);
             }
             self.forget_closed_window(&window);
+            self.rehome_waiting_links(&window, state, engine);
             if let Err(problem) = engine.close_window(engine_window)
                 && !problem.is_gone()
             {
@@ -717,61 +731,85 @@ impl AppCoordinator {
         }
         {
             let bridge = self.bridge.lock();
-            if bridge.profile_waits.contains(profile)
+            if bridge.profile_waits.contains_key(profile)
                 || bridge.profile_failures.get(profile).copied().unwrap_or(0) >= PROFILE_ATTEMPTS
             {
                 return None;
             }
         }
         let engine = self.engine()?;
-        let (reply, expected_folder): (Reply<EngineProfileId>, Option<String>) =
-            if profile.is_incognito() {
-                let original = self.resolve_profile(&profile.incognito_original())?;
-                (engine.off_the_record_profile(original), None)
-            } else {
-                let folder = state.engine_profile(profile);
-                let shared = {
-                    let bridge = self.bridge.lock();
-                    bridge.profile_keys.iter().find_map(|(other, key)| {
-                        (!other.is_incognito() && *key == folder)
-                            .then(|| bridge.profiles.engine_of(other))
-                            .flatten()
-                    })
-                };
-                if let Some(id) = shared {
-                    let mut bridge = self.bridge.lock();
-                    bridge.profiles.insert(profile.clone(), id);
-                    bridge.profile_keys.insert(profile.clone(), folder);
-                    drop(bridge);
-                    self.content_blocker_profile_loaded(profile, id);
-                    return Some(id);
-                }
-                let wanted = chromium_profile_folder(&folder);
-                let startup = engine.default_profile().ok().filter(|id| {
-                    engine.profile_info(*id).is_ok_and(|info| {
-                        std::path::Path::new(&info.path)
-                            .file_name()
-                            .is_some_and(|name| name == wanted.as_str())
-                    })
-                });
-                if let Some(id) = startup {
-                    let mut bridge = self.bridge.lock();
-                    bridge.profiles.insert(profile.clone(), id);
-                    bridge.profile_keys.insert(profile.clone(), folder);
-                    drop(bridge);
-                    self.content_blocker_profile_loaded(profile, id);
-                    return Some(id);
-                }
-                self.note_profile_reopening(&folder);
-                (engine.load_profile(&wanted), Some(folder))
+        let (reply, expected): (Reply<EngineProfileId>, ExpectedProfile) = if profile.is_incognito()
+        {
+            let original_profile = profile.incognito_original();
+            let original_engine = self.resolve_profile(&original_profile)?;
+            let expected_folder = self.store().snapshot().engine_profile(&original_profile);
+            (
+                engine.off_the_record_profile(original_engine),
+                ExpectedProfile::Private {
+                    original: original_profile,
+                    original_engine,
+                    expected_folder,
+                },
+            )
+        } else {
+            let folder = state.engine_profile(profile);
+            let shared = {
+                let bridge = self.bridge.lock();
+                bridge.profile_keys.iter().find_map(|(other, key)| {
+                    (!other.is_incognito() && *key == folder)
+                        .then(|| bridge.profiles.engine_of(other))
+                        .flatten()
+                })
             };
-        self.bridge.lock().profile_waits.insert(profile.clone());
+            if let Some(id) = shared {
+                let mut bridge = self.bridge.lock();
+                bridge.profiles.insert(profile.clone(), id);
+                bridge.profile_keys.insert(profile.clone(), folder);
+                drop(bridge);
+                self.content_blocker_profile_loaded(profile, id);
+                self.note_profile_loaded(profile);
+                self.note_profile_reloaded(profile);
+                self.page_icons_profile_opened();
+                return Some(id);
+            }
+            let wanted = chromium_profile_folder(&folder);
+            let startup = engine.default_profile().ok().filter(|id| {
+                engine.profile_info(*id).is_ok_and(|info| {
+                    std::path::Path::new(&info.path)
+                        .file_name()
+                        .is_some_and(|name| name == wanted.as_str())
+                })
+            });
+            if let Some(id) = startup {
+                let mut bridge = self.bridge.lock();
+                bridge.profiles.insert(profile.clone(), id);
+                bridge.profile_keys.insert(profile.clone(), folder);
+                drop(bridge);
+                self.content_blocker_profile_loaded(profile, id);
+                self.note_profile_loaded(profile);
+                self.note_profile_reloaded(profile);
+                self.page_icons_profile_opened();
+                return Some(id);
+            }
+            self.note_profile_reopening(&folder);
+            (
+                engine.load_profile(&wanted),
+                ExpectedProfile::Regular(folder),
+            )
+        };
+        let wait_id = {
+            let mut bridge = self.bridge.lock();
+            bridge.next_profile_wait = bridge.next_profile_wait.wrapping_add(1).max(1);
+            let wait_id = bridge.next_profile_wait;
+            bridge.profile_waits.insert(profile.clone(), wait_id);
+            wait_id
+        };
         let me = self.weak();
         let wanted = profile.clone();
         self.spawn(async move {
             let result = reply.await;
             if let Some(me) = me.upgrade() {
-                me.profile_ready(&wanted, expected_folder, result);
+                me.profile_ready(&wanted, wait_id, expected, result);
             }
         });
         self.engine_profile(profile)
@@ -796,27 +834,54 @@ impl AppCoordinator {
     pub(crate) fn profile_ready(
         &self,
         profile: &ProfileId,
-        expected_folder: Option<String>,
+        wait_id: u64,
+        expected: ExpectedProfile,
         result: Result<EngineProfileId, EngineError>,
     ) {
-        self.bridge.lock().profile_waits.remove(profile);
+        let current_wait = {
+            let mut bridge = self.bridge.lock();
+            if bridge.profile_waits.get(profile) == Some(&wait_id) {
+                bridge.profile_waits.remove(profile);
+                true
+            } else {
+                false
+            }
+        };
+        if !current_wait {
+            self.mark_dirty();
+            return;
+        }
         match result {
             Ok(id) => {
-                if let Some(expected) = &expected_folder {
-                    let current = self.store().snapshot();
-                    if !current.profiles.contains_key(profile)
-                        || current.engine_profile(profile) != *expected
-                    {
-                        self.mark_dirty();
-                        return;
-                    }
-                }
-                {
+                let current = self.store().snapshot();
+                let valid = {
                     let mut bridge = self.bridge.lock();
-                    bridge.profiles.insert(profile.clone(), id);
-                    if let Some(expected) = expected_folder {
-                        bridge.profile_keys.insert(profile.clone(), expected);
+                    let still_matches = match &expected {
+                        ExpectedProfile::Regular(folder) => {
+                            current.profiles.contains_key(profile)
+                                && current.engine_profile(profile) == *folder
+                        }
+                        ExpectedProfile::Private {
+                            original,
+                            original_engine,
+                            expected_folder,
+                        } => {
+                            current.profiles.contains_key(original)
+                                && current.engine_profile(original) == *expected_folder
+                                && bridge.profiles.engine_of(original) == Some(*original_engine)
+                        }
+                    };
+                    if still_matches {
+                        bridge.profiles.insert(profile.clone(), id);
+                        if let ExpectedProfile::Regular(folder) = expected {
+                            bridge.profile_keys.insert(profile.clone(), folder);
+                        }
                     }
+                    still_matches
+                };
+                if !valid {
+                    self.mark_dirty();
+                    return;
                 }
                 self.content_blocker_profile_loaded(profile, id);
                 self.mark_dirty();
@@ -1363,5 +1428,145 @@ mod little_frame_tests {
         assert_eq!((frame.width, frame.height), (900.0, 640.0));
         let broken = little_ardia_frame([f64::NAN, -4.0]);
         assert_eq!((broken.width, broken.height), (900.0, 640.0));
+    }
+
+    fn coordinator_with_mock() -> (Arc<AppCoordinator>, Arc<ardia_engine::MockBrowserEngine>) {
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(Default::default()),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("reconcile"),
+        ));
+        let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
+        let app = AppCoordinator::new(
+            store,
+            engine.clone(),
+            crate::coordinator::CoordinatorConfig {
+                scratch: true,
+                ..Default::default()
+            },
+        );
+        app.set_waker(|| {});
+        app.start();
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        (app, engine)
+    }
+
+    #[test]
+    fn shared_profile_shortcut_resumes_waiting_download_settings() {
+        let (app, engine) = coordinator_with_mock();
+        let default = app.store().snapshot().profile_order[0].clone();
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        app.dispatch_action(Action::ShareProfileData {
+            profile: work.clone(),
+            with: default,
+        })
+        .unwrap();
+        assert_eq!(app.engine_profile(&work), None);
+        let calls_before = engine.calls().len();
+        let _ = app.cached_download_settings(&work);
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        assert!(app.engine_profile(&work).is_some());
+        assert!(
+            engine.calls()[calls_before..].iter().any(|call| matches!(
+                call,
+                ardia_engine::mock::MockCall::Service { name, .. } if name == "ac_downloads_settings"
+            )),
+            "shared-profile shortcut must resume waiting download settings via note_profile_loaded"
+        );
+    }
+
+    #[test]
+    fn stale_private_profile_reply_is_discarded_after_original_shares_data() {
+        let (app, _) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let default = app.store().snapshot().profile_order[0].clone();
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        let old_work_engine = app.engine_profile(&work).expect("work loaded");
+        let old_folder = app.store().snapshot().engine_profile(&work);
+        let private_work = ProfileId::incognito(&window, &work);
+        let stale_wait_id = {
+            let mut bridge = app.bridge.lock();
+            bridge.next_profile_wait += 1;
+            let id = bridge.next_profile_wait;
+            bridge.profile_waits.insert(private_work.clone(), id);
+            id
+        };
+
+        app.dispatch_action(Action::ShareProfileData {
+            profile: work.clone(),
+            with: default,
+        })
+        .unwrap();
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+
+        let newer_wait_id = {
+            let mut bridge = app.bridge.lock();
+            bridge.next_profile_wait += 1;
+            let id = bridge.next_profile_wait;
+            bridge.profile_waits.insert(private_work.clone(), id);
+            id
+        };
+
+        let stale_private_engine = EngineProfileId::from_raw(999).unwrap();
+        app.profile_ready(
+            &private_work,
+            stale_wait_id,
+            ExpectedProfile::Private {
+                original: work,
+                original_engine: old_work_engine,
+                expected_folder: old_folder,
+            },
+            Ok(stale_private_engine),
+        );
+        assert_eq!(
+            app.engine_profile(&private_work),
+            None,
+            "late private completion from pre-share storage must be discarded"
+        );
+        assert_eq!(
+            app.bridge.lock().profile_waits.get(&private_work),
+            Some(&newer_wait_id),
+            "a superseded private reply must not clear a newer pending private load"
+        );
     }
 }

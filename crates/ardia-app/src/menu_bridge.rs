@@ -353,9 +353,7 @@ impl AppCoordinator {
         let untargeted = target_tab.is_none();
         let peek_page = window
             .as_ref()
-            .filter(|_| {
-                arg.is_none() && Command::from_key(command).is_some_and(|c| c.acts_on_peek())
-            })
+            .filter(|_| Command::from_key(command).is_some_and(|c| c.acts_on_peek()))
             .and_then(|w| state.shown_peek(w.as_str()))
             .map(|card| card.tab_id.clone());
         *on_peek = untargeted && peek_page.is_some();

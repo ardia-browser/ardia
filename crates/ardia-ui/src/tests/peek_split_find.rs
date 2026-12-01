@@ -1456,6 +1456,12 @@ fn page_commands_with_a_peek_open_act_on_the_peek(cx: &mut TestAppContext) {
         "the tab under the Peek keeps its sound"
     );
 
+    run("toggleMute:site", cx);
+    assert_eq!(
+        browser.state().settings.muted_sites,
+        ["peeked-page-commands.example"]
+    );
+
     browser.act(
         cx,
         Action::SelectTabs {

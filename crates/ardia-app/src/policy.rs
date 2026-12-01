@@ -412,9 +412,7 @@ impl AppCoordinator {
             .and_then(|w| state.shown_peek(w.as_str()))
             .and_then(|card| state.tab(card.tab_id.as_str()))
             .filter(|_| {
-                arg.is_none()
-                    && ardia_state::commands::Command::from_key(command)
-                        .is_some_and(|c| c.acts_on_peek())
+                ardia_state::commands::Command::from_key(command).is_some_and(|c| c.acts_on_peek())
             });
         let tab = peek.or_else(|| window.and_then(|w| state.active_tab(w.as_str())));
         if command == "findInPage" && arg.is_none() && self.settings_is_key() {

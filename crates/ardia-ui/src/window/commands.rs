@@ -198,9 +198,8 @@ impl BrowserWindowView {
             .unwrap_or_default()
     }
 
-    fn command_page(&self, command: Command, arg: Option<&str>) -> Option<Arc<Tab>> {
-        if arg.is_none()
-            && command.acts_on_peek()
+    fn command_page(&self, command: Command) -> Option<Arc<Tab>> {
+        if command.acts_on_peek()
             && let Some(peek) = self.state.shown_peek(self.window_id.as_str())
             && let Some(page) = self.state.tab(peek.tab_id.as_str())
         {
@@ -833,7 +832,7 @@ impl BrowserWindowView {
             return;
         }
         let window_id = self.window_id.clone();
-        let active = self.command_page(command, arg);
+        let active = self.command_page(command);
         let tab = active.as_ref().map(|t| t.id.clone());
         let send = |this: &mut Self, msg: Msg, window: &mut Window, cx: &mut Context<Self>| {
             this.handle(msg, window, cx)

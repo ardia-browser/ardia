@@ -285,4 +285,11 @@ fn page_commands_with_a_peek_open_run_on_the_peek() {
         !state.tab(under.as_str()).expect("the tab under").muted,
         "Mute with a Peek open mutes the Peek, as in 0.2.49"
     );
+
+    h.app.run_command("toggleMute", Some("site")).unwrap();
+    h.pump();
+    assert_eq!(
+        h.app.store().snapshot().settings.muted_sites,
+        ["peeked.example"]
+    );
 }

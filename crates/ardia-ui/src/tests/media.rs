@@ -254,11 +254,40 @@ fn a_shared_tab_shows_the_share_bar_until_dismissed(cx: &mut TestAppContext) {
         browser.redraw(cx);
     }
     assert!(browser.bounds(cx, "share-bar").is_some());
-    browser.host.dismiss_share_bar(capturer, tab);
+    browser
+        .host
+        .dismiss_share_bar(capturer.clone(), tab.clone());
     browser.redraw(cx);
     std::thread::sleep(std::time::Duration::from_millis(200));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "share-bar").is_none());
+    assert!(
+        badge_on(&browser, cx, &tab),
+        "dismissing the bar keeps the share going"
+    );
+    assert!(badge_on(&browser, cx, &capturer));
+}
+
+#[gpui::test]
+fn a_capture_badge_hides_the_engine_mark_it_would_share_a_corner_with(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| host.set_webkit(true, false, false));
+    let shared = browser.active();
+    let capturer = browser.new_tab(cx, "https://app.example/call");
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set(
+                "websiteEngines",
+                serde_json::json!({ "https://app.example": "webkit" }),
+            ),
+            from_sync: false,
+        },
+    );
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "engine-mark:safari").is_some());
+    share_into(&browser, cx, &shared, &capturer);
+    assert!(badge_on(&browser, cx, &capturer));
+    assert!(browser.bounds(cx, "engine-mark:safari").is_none());
 }
 
 fn share_into(

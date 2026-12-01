@@ -331,6 +331,7 @@ mod mac {
         find: RefCell<FindState>,
         muted: Cell<bool>,
         committed_document: Cell<i32>,
+        committed_origin: RefCell<Option<String>>,
         held_decisions: RefCell<Vec<HeldDecision>>,
     }
 
@@ -379,6 +380,7 @@ mod mac {
                 find: RefCell::new(FindState::default()),
                 muted: Cell::new(false),
                 committed_document: Cell::new(0),
+                committed_origin: RefCell::new(None),
                 held_decisions: RefCell::new(Vec::new()),
             }
         }
@@ -861,6 +863,8 @@ mod mac {
             self.ivars().find.borrow_mut().active = 0;
             let next = self.ivars().committed_document.get().saturating_add(1);
             self.ivars().committed_document.set(next);
+            *self.ivars().committed_origin.borrow_mut() =
+                crate::webkit::site_settings::origin_of(&url);
             if let Some(tab) = self.ivars().tab.borrow().as_ref() {
                 crate::webkit::services::forget_frames(tab);
                 drop_capture_requests(tab);
@@ -2020,6 +2024,18 @@ mod mac {
         with_page(tab, |page| page.delegate.ivars().committed_document.get()).unwrap_or(0)
     }
 
+    pub fn committed_document(tab: &TabId) -> Option<(i32, String)> {
+        with_page(tab, |page| {
+            let count = page.delegate.ivars().committed_document.get();
+            if count == 0 {
+                return None;
+            }
+            let origin = page.delegate.ivars().committed_origin.borrow().clone()?;
+            Some((count, origin))
+        })
+        .flatten()
+    }
+
     pub fn close(tab: &TabId) {
         if let Some(page) = PAGES.with(|pages| pages.borrow_mut().remove(tab)) {
             retire(page);
@@ -2526,7 +2542,7 @@ pub use mac::{
 #[cfg(target_os = "macos")]
 pub use mac::{clear_browsing_data, hold_retiring, release_retiring, retiring_view};
 #[cfg(target_os = "macos")]
-pub use mac::{document_count, page_under_press, shown_in_window};
+pub use mac::{committed_document, document_count, page_under_press, shown_in_window};
 
 #[cfg(not(target_os = "macos"))]
 mod stub {
@@ -2590,6 +2606,11 @@ mod stub {
     pub fn document_count(tab: &TabId) -> i32 {
         let _ = tab;
         0
+    }
+
+    pub fn committed_document(tab: &TabId) -> Option<(i32, String)> {
+        let _ = tab;
+        None
     }
 
     pub fn close(tab: &TabId) {

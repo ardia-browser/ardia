@@ -330,12 +330,7 @@ impl AppCoordinator {
 
     fn tab_document(&self, tab: &TabId) -> Option<Document> {
         if self.is_webkit_page(tab) {
-            let origin = crate::webkit::services::page_url(tab)
-                .and_then(|url| crate::webkit::site_settings::origin_of(&url))?;
-            let count = crate::webkit::page::document_count(tab);
-            if count == 0 {
-                return None;
-            }
+            let (count, origin) = crate::webkit::page::committed_document(tab)?;
             return Some(Document {
                 engine_tab: 0,
                 count,

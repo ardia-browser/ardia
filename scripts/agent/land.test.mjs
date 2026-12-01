@@ -19,7 +19,20 @@ function entry(overrides = {}) {
   return { number: 7, title: "Fix it", head: "a".repeat(40), base: "main", gate: "success", gateReasons: [], threads: 0, mergeable: "MERGEABLE", autoMerge: true, stalled: [], ...overrides };
 }
 
-function setup({ prs = [entry()], generatedAt = "2026-11-30T19:58:00Z", gh = 'echo "{}"' } = {}) {
+const MUTATION_OK = '{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":{"enabledAt":"now"}}}}}';
+
+function ghScript({ mutation = MUTATION_OK, view = "{}" }) {
+  return [
+    'case "$*" in',
+    `  *enablePullRequestAutoMerge*) echo '${mutation}' ;;`,
+    `  *"pullRequest(number"*) echo '{"data":{"repository":{"pullRequest":{"id":"PR_7"}}}}' ;;`,
+    `  "pr view"*) echo '${view}' ;;`,
+    "  *) exit 9 ;;",
+    "esac",
+  ].join("\n");
+}
+
+function setup({ prs = [entry()], generatedAt = "2026-11-30T19:58:00Z", gh = ghScript({}) } = {}) {
   counter += 1;
   const dir = join(scratch, String(counter));
   spawnSync("mkdir", ["-p", join(dir, "bin")]);
@@ -36,17 +49,28 @@ function run(args, env) {
   return { status: result.status, out: result.stdout + result.stderr };
 }
 
-test("land turns on squash auto-merge with one call and prints the board's view", () => {
+test("land queues squash auto-merge through GitHub's own mutation, never gh pr merge, and prints the board's view", () => {
   const { dir, env } = setup();
   const result = run(["7"], env);
   assert.equal(result.status, 0, result.out);
-  assert.match(spawnSync("cat", [join(dir, "gh.log")], { encoding: "utf8" }).stdout, /^pr merge 7 -R ardia-browser\/ardia --auto --squash$/m);
+  const log = spawnSync("cat", [join(dir, "gh.log")], { encoding: "utf8" }).stdout;
+  assert.match(log, /enablePullRequestAutoMerge\(input: \{ pullRequestId: \$id, mergeMethod: SQUASH \}\)/);
+  assert.match(log, /id=PR_7/);
+  assert.doesNotMatch(log, /pr merge/);
   assert.match(result.out, /gate success {2}auto-merge on/);
 });
 
-test("a repository without auto-merge says so instead of failing", () => {
-  const { env } = setup({ gh: 'echo "GraphQL: Auto merge is not allowed for this repository (enablePullRequestAutoMerge)" >&2; exit 1' });
+test("a PR GitHub would merge on the spot isn't merged, and land says it needs a hand", () => {
+  const { env } = setup({ gh: ghScript({ mutation: '{"errors":[{"message":"Pull request Pull request is in clean status"}]}' }) });
   const result = run(["7"], env);
+  assert.equal(result.status, 3, result.out);
+  assert.match(result.out, /Nothing was merged/);
+});
+
+test("a repository without auto-merge says so and exits as needing the agent", () => {
+  const { env } = setup({ gh: ghScript({ mutation: '{"errors":[{"message":"Auto merge is not allowed for this repository"}]}' }) });
+  const result = run(["7"], env);
+  assert.equal(result.status, 3, result.out);
   assert.match(result.out, /doesn't allow auto-merge yet/);
 });
 
@@ -75,7 +99,7 @@ test("watch returns at once when the PR needs the agent", () => {
 });
 
 test("watch ends when the PR leaves the board merged, asking GitHub once", () => {
-  const { dir, env } = setup({ prs: [], gh: 'echo \'{"state":"MERGED","mergeCommit":{"oid":"bbbbbbbbbbbb"}}\'' });
+  const { dir, env } = setup({ prs: [], gh: ghScript({ view: '{"state":"MERGED","mergeCommit":{"oid":"bbbbbbbbbbbb"},"headRefOid":"aaaa"}' }) });
   const result = run(["--watch", "7", "--deadline", "5"], env);
   assert.equal(result.status, 0, result.out);
   assert.match(result.out, /#7 landed \(bbbbbbbbb\)/);
@@ -83,7 +107,7 @@ test("watch ends when the PR leaves the board merged, asking GitHub once", () =>
 });
 
 test("watch reports a PR closed without landing", () => {
-  const { env } = setup({ prs: [], gh: 'echo \'{"state":"CLOSED","mergeCommit":null}\'' });
+  const { env } = setup({ prs: [], gh: ghScript({ view: '{"state":"CLOSED","mergeCommit":null}' }) });
   assert.equal(run(["--watch", "7", "--deadline", "5"], env).status, 4);
 });
 
@@ -120,14 +144,41 @@ test("gh-app-token exits 2 with a pointer when the App isn't set up", () => {
   assert.match(result.stderr, /#5613/);
 });
 
-test("gh-app-token serves a cached token until close to its expiry", () => {
+test("gh-app-token serves a cached token for the same App, repository and permissions only, until close to its expiry", () => {
   const cache = join(scratch, "cached");
   spawnSync("mkdir", ["-p", cache]);
-  writeFileSync(join(cache, "token"), `${Math.floor(Date.now() / 1000) + 3000}\nghs_cached\n`);
-  const result = spawnSync(appTokenScript, [], { env: { ...process.env, LAND_APP_ID_FILE: join(scratch, "none"), LAND_TOKEN_CACHE: cache }, encoding: "utf8" });
-  assert.equal(result.stdout, "ghs_cached\n");
-  writeFileSync(join(cache, "token"), `${Math.floor(Date.now() / 1000) + 60}\nghs_old\n`);
-  assert.equal(spawnSync(appTokenScript, [], { env: { ...process.env, LAND_APP_ID_FILE: join(scratch, "none"), LAND_TOKEN_CACHE: cache } }).status, 2);
+  const idFile = join(scratch, "app-id");
+  writeFileSync(idFile, "12345\n");
+  const scope = (permissions) => spawnSync("bash", ["-c", `printf '%s|%s|%s' 12345 ardia-browser/ardia '${permissions}' | shasum -a 256 | cut -c1-16`], { encoding: "utf8" }).stdout.trim();
+  writeFileSync(join(cache, `token-${scope("")}`), `${Math.floor(Date.now() / 1000) + 3000}\nghs_cached\n`);
+  const env = { ...process.env, LAND_APP_ID_FILE: idFile, LAND_TOKEN_CACHE: cache, PATH: `${join(scratch, "nosecurity")}:${process.env.PATH}` };
+  spawnSync("mkdir", ["-p", join(scratch, "nosecurity")]);
+  writeFileSync(join(scratch, "nosecurity", "security"), "#!/bin/bash\nexit 44\n");
+  chmodSync(join(scratch, "nosecurity", "security"), 0o755);
+  assert.equal(spawnSync(appTokenScript, [], { env, encoding: "utf8" }).stdout, "ghs_cached\n");
+  assert.equal(spawnSync(appTokenScript, [], { env: { ...env, LAND_APP_PERMISSIONS: "contents=read" } }).status, 2, "a narrower request never gets the broader cached token");
+  writeFileSync(join(cache, `token-${scope("")}`), `${Math.floor(Date.now() / 1000) + 60}\nghs_old\n`);
+  assert.equal(spawnSync(appTokenScript, [], { env }).status, 2);
+});
+
+test("boards from different remotes never answer for each other", () => {
+  const dir = join(scratch, "two-remotes");
+  const git = (cwd, ...args) => spawnSync("git", args, { cwd, encoding: "utf8" });
+  spawnSync("mkdir", ["-p", dir]);
+  for (const name of ["one", "two"]) {
+    const seed = join(dir, `seed-${name}`);
+    spawnSync("mkdir", ["-p", seed]);
+    git(dir, "init", "-q", "--bare", `${name}.git`);
+    git(seed, "init", "-q", "-b", "pr-board");
+    writeFileSync(join(seed, "board.json"), JSON.stringify({ version: 1, generatedAt: "2026-11-30T19:58:00Z", defaultBranch: "main", prs: [entry({ title: `from ${name}` })] }));
+    git(seed, "add", ".");
+    git(seed, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "board");
+    git(seed, "push", "-q", join(dir, `${name}.git`), "pr-board");
+  }
+  const env = { ...process.env, LAND_BOARD_CACHE: join(dir, "cache"), LAND_NOW: String(NOW), LAND_FETCH_EVERY: "60" };
+  delete env.LAND_BOARD_FILE;
+  assert.match(run(["--status", "7"], { ...env, LAND_BOARD_REMOTE: join(dir, "one.git") }).out, /from one/);
+  assert.match(run(["--status", "7"], { ...env, LAND_BOARD_REMOTE: join(dir, "two.git") }).out, /from two/);
 });
 
 test("the board comes from a git fetch into one shared cache, refetched only after a minute", () => {
@@ -151,4 +202,23 @@ test("the board comes from a git fetch into one shared cache, refetched only aft
   assert.match(run(["--status", "7"], env).out, /19:58:00Z/, "a second read within a minute reuses the cache");
   assert.match(run(["--status", "7"], { ...env, LAND_FETCH_EVERY: "0" }).out, /19:59:00Z/);
   assert.equal(run(["--status", "7"], { ...env, LAND_BOARD_REMOTE: join(dir, "missing.git"), LAND_BOARD_CACHE: join(dir, "cache2") }).status, 2);
+});
+
+test("watch checks which head landed, and asks GitHub about a PR missing from the board only every few minutes", () => {
+  const { dir, env } = setup({ prs: [], gh: ghScript({ view: '{"state":"MERGED","mergeCommit":{"oid":"bb"},"headRefOid":"ffff"}' }) });
+  const wrong = run(["--watch", "7", "--head", "aaaa", "--deadline", "5"], env);
+  assert.equal(wrong.status, 3);
+  assert.match(wrong.out, /from head ffff/);
+  const open = setup({ prs: [], gh: ghScript({ view: '{"state":"OPEN"}' }) });
+  const waited = run(["--watch", "7", "--deadline", "0.4"], open.env);
+  assert.equal(waited.status, 124);
+  assert.equal(spawnSync("wc", ["-l", join(open.dir, "gh.log")], { encoding: "utf8" }).stdout.trim().split(/\s+/)[0], "1");
+  assert.ok(dir);
+});
+
+test("a board with no readable time is refused with exit 2", () => {
+  const { env } = setup({ generatedAt: "not a time" });
+  const result = run(["--status", "7"], env);
+  assert.equal(result.status, 2);
+  assert.match(result.out, /no readable generatedAt/);
 });

@@ -5,13 +5,19 @@ whether a PR can go in. The design and the settings it needs are in #5613.
 
 ## How a PR lands
 
-1. Open the PR (it closes an issue, as always), then run `scripts/agent/land <pr>`. That turns on GitHub's
-   auto-merge with a squash: one API call.
+1. Open the PR (it closes an issue, as always), then run `scripts/agent/land <pr>`. It queues GitHub's auto-merge
+   with a squash (two GraphQL calls). It never merges on the spot: when GitHub would merge at once (before the
+   Land gate is required), it says so, merges nothing and exits 3.
 2. The **Land gate** check (`.github/workflows/land.yml`, `.github/land/gate.cjs`) is green only when all of these hold:
    - the latest run of every other check and status on the head passed or was skipped, and none is running;
    - `Conventions` ran on the head (it runs on every PR, so its run proves the PR's workflows started);
-   - Greptile's `Greptile Review` check finished on the head;
-   - the PR has no `hold` label and isn't a draft, and its author isn't unvouched without `run-ci`, or denounced.
+   - only the newest run of each workflow counts, and every workflow run on the head has finished;
+   - `Linked issue` checked the head, and Vouch labelled the author `vouch:trusted`;
+   - Greptile's `Greptile Review` check passed on the head (or the PR has `greptile-waived`);
+   - the PR has no `hold` label and isn't a draft;
+   - its author isn't unvouched or denounced. An unvouched author's PR lands only by a maintainer's hand, even after
+     `run-ci`.
+   - When several open PRs share a head, they share the strictest verdict.
 3. The ruleset "land on green" requires the Land gate and resolved conversations. GitHub merges the moment both hold.
 4. `scripts/agent/land --watch <pr> --deadline 3600`, run with `run_in_background`, reads the PR board and exits:
    - 0 when the PR landed;
@@ -24,7 +30,8 @@ whether a PR can go in. The design and the settings it needs are in #5613.
 ## Holds and waivers
 
 - `hold`: the Land gate fails while it's on. Take it off and the PR lands as soon as it's green.
-- `greptile-waived`: land without a Greptile review of the head. Use it only when Greptile skipped or is down.
+- `greptile-waived`: land without a passing Greptile review of the head. Use it only when Greptile skipped, failed to
+  run or is down.
 - A draft never lands. Mark it ready for review.
 
 ## The PR shepherd

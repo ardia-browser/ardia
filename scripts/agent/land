@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Land a pull request: turn on GitHub auto-merge, then read its state from the PR board instead of polling GitHub.
 
-  scripts/agent/land <pr>                         turn on auto-merge (squash) and print where the PR stands
+  scripts/agent/land <pr>                         queue GitHub auto-merge (squash; it never merges on the spot) and print where the PR stands
   scripts/agent/land --status <pr> [--json]       where the PR stands, from the board only
   scripts/agent/land --watch <pr> [--head SHA] [--deadline SECS]
                                                   wait until the PR lands or needs you (run it with run_in_background)
@@ -10,8 +10,9 @@
 The board is board.json on the pr-board branch, which the PR shepherd workflow rewrites every 5 minutes from
 GitHub's own state (the Land gate verdict, checks, review threads, conflicts, auto-merge, stalled reasons). It is read
 with `git fetch` into one shared cache per Mac (~/.cache/ardia-board, or LAND_BOARD_CACHE), which costs no REST or
-GraphQL quota; fetches within 60 s of each other reuse the last one. Turning auto-merge on is one API call. --watch
-asks GitHub once more, at the end, only when the PR has left the board (merged or closed).
+GraphQL quota; fetches within 60 s of each other reuse the last one. Queuing auto-merge is two GraphQL calls, and when GitHub
+would merge at once instead (before the Land gate is required) it says so and merges nothing. --watch
+asks GitHub only when the PR has left the board (merged or closed), at most every 10 minutes.
 
 A hold is the `hold` label, never a list on a Mac: GitHub won't merge while the Land gate fails, and the gate fails
 while `hold` is on.
@@ -23,6 +24,7 @@ when the board can't answer (unreachable, or older than 20 minutes), 124 at the 
 import argparse
 import calendar
 import fcntl
+import hashlib
 import json
 import os
 import subprocess
@@ -35,6 +37,7 @@ BOARD_FILE = os.environ.get("LAND_BOARD_FILE")
 BOARD_REMOTE = os.environ.get("LAND_BOARD_REMOTE") or f"https://github.com/{REPO}.git"
 BOARD_BRANCH = "pr-board"
 FETCH_EVERY = float(os.environ.get("LAND_FETCH_EVERY", "60"))
+ASK_EVERY = float(os.environ.get("LAND_ASK_EVERY", "600"))
 STALE_AFTER = float(os.environ.get("LAND_STALE_AFTER", str(20 * 60)))
 NOW = float(os.environ["LAND_NOW"]) if os.environ.get("LAND_NOW") else None
 EXIT_LANDED, EXIT_BOARD, EXIT_NEEDS_YOU, EXIT_CLOSED, EXIT_DEADLINE = 0, 2, 3, 4, 124
@@ -49,7 +52,10 @@ def now():
 
 
 def git(*args, cwd=None):
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=60)
+    try:
+        return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise BoardUnavailable(f"git {args[0]} timed out after 60 s")
 
 
 def fetch_board():
@@ -59,22 +65,23 @@ def fetch_board():
                 return json.load(handle)
         except (OSError, ValueError) as error:
             raise BoardUnavailable(f"can't read {BOARD_FILE}: {error}")
-    os.makedirs(CACHE, exist_ok=True)
-    with open(os.path.join(CACHE, ".lock"), "w") as lock:
+    cache = os.path.join(CACHE, hashlib.sha256(BOARD_REMOTE.encode()).hexdigest()[:16])
+    os.makedirs(cache, exist_ok=True)
+    with open(os.path.join(cache, ".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if not os.path.exists(os.path.join(CACHE, "HEAD")):
-            init = git("init", "--bare", "-q", CACHE)
+        if not os.path.exists(os.path.join(cache, "HEAD")):
+            init = git("init", "--bare", "-q", cache)
             if init.returncode:
                 raise BoardUnavailable(f"can't make the board cache: {init.stderr.strip()}")
-        stamp = os.path.join(CACHE, "fetched-at")
+        stamp = os.path.join(cache, "fetched-at")
         fresh = os.path.exists(stamp) and time.time() - os.path.getmtime(stamp) < FETCH_EVERY
         if not fresh:
-            fetched = git("fetch", "-q", "--no-tags", "--depth=1", BOARD_REMOTE, f"+refs/heads/{BOARD_BRANCH}:refs/heads/{BOARD_BRANCH}", cwd=CACHE)
+            fetched = git("fetch", "-q", "--no-tags", "--depth=1", BOARD_REMOTE, f"+refs/heads/{BOARD_BRANCH}:refs/heads/{BOARD_BRANCH}", cwd=cache)
             if fetched.returncode:
                 raise BoardUnavailable(f"can't fetch the board: {fetched.stderr.strip()[:200]}")
             with open(stamp, "w"):
                 pass
-        shown = git("show", f"{BOARD_BRANCH}:board.json", cwd=CACHE)
+        shown = git("show", f"{BOARD_BRANCH}:board.json", cwd=cache)
     if shown.returncode:
         raise BoardUnavailable(f"the board has no board.json: {shown.stderr.strip()[:200]}")
     try:
@@ -95,6 +102,8 @@ def board_age(board):
 def checked_board():
     board = fetch_board()
     age = board_age(board)
+    if age == float("inf"):
+        raise BoardUnavailable("the board has no readable generatedAt time")
     if age > STALE_AFTER:
         raise BoardUnavailable(f"the board is {int(age // 60)} min old; is the PR shepherd workflow running?")
     return board
@@ -135,38 +144,64 @@ def describe(entry, default_branch):
 
 
 def pr_state(number):
-    result = subprocess.run(["gh", "pr", "view", str(number), "-R", REPO, "--json", "state,mergeCommit"], capture_output=True, text=True, timeout=60)
+    result = subprocess.run(["gh", "pr", "view", str(number), "-R", REPO, "--json", "state,mergeCommit,headRefOid"], capture_output=True, text=True, timeout=60)
     if result.returncode:
         raise BoardUnavailable(f"gh pr view failed: {result.stderr.strip()[:200]}")
     return json.loads(result.stdout)
 
 
+def gh_graphql(query, **variables):
+    args = ["gh", "api", "graphql", "-f", f"query={query}"]
+    for key, value in variables.items():
+        args += ["-F" if isinstance(value, int) else "-f", f"{key}={value}"]
+    return subprocess.run(args, capture_output=True, text=True, timeout=60)
+
+
 def enable_auto_merge(number):
-    result = subprocess.run(["gh", "pr", "merge", str(number), "-R", REPO, "--auto", "--squash"], capture_output=True, text=True, timeout=60)
+    owner, name = REPO.split("/", 1)
+    found = gh_graphql("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } } }", owner=owner, name=name, number=number)
+    try:
+        pull_id = json.loads(found.stdout)["data"]["repository"]["pullRequest"]["id"]
+    except (ValueError, KeyError, TypeError):
+        return False, f"couldn't find the PR: {(found.stdout + found.stderr).strip()[:300]}"
+    result = gh_graphql("mutation($id: ID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH }) { pullRequest { autoMergeRequest { enabledAt } } } }", id=pull_id)
     text = (result.stdout + result.stderr).strip()
-    if result.returncode == 0:
-        return True, text or "auto-merge is on"
-    if "auto merge is not allowed" in text.lower() or "enablePullRequestAutoMerge" in text:
-        return False, "this repository doesn't allow auto-merge yet (issue #5613); the PR lands when someone merges it"
-    return False, text[:300]
+    try:
+        errors = json.loads(result.stdout).get("errors") or []
+    except ValueError:
+        errors = [{"message": text}]
+    if result.returncode == 0 and not errors:
+        return True, "auto-merge is on: GitHub squashes it once the Land gate is green and its threads are resolved"
+    message = " ".join(error.get("message", "") for error in errors) or text
+    if "clean status" in message.lower():
+        return False, "GitHub could merge it right now, so it won't queue auto-merge: the Land gate isn't required yet (#5613). Nothing was merged; check the board and merge it by hand"
+    if "auto merge is not allowed" in message.lower() or "not enabled" in message.lower():
+        return False, "this repository doesn't allow auto-merge yet (#5613); nothing was merged"
+    return False, message[:300]
 
 
 def watch(number, head, deadline):
     end = time.monotonic() + deadline
     last = None
+    asked_at = None
     while True:
         board = checked_board()
         default_branch = board.get("defaultBranch", "main")
         entry = find(board, number)
         if entry is None:
-            state = pr_state(number)
-            if state.get("state") == "MERGED":
-                print(f"#{number} landed ({(state.get('mergeCommit') or {}).get('oid', '')[:9]})")
-                return EXIT_LANDED
-            if state.get("state") == "CLOSED":
-                print(f"#{number} was closed without landing")
-                return EXIT_CLOSED
-            print(f"#{number} isn't on the board (open, but quiet for days); waiting")
+            if asked_at is None or time.monotonic() - asked_at >= ASK_EVERY:
+                asked_at = time.monotonic()
+                state = pr_state(number)
+                if state.get("state") == "MERGED" and head and not (state.get("headRefOid") or "").startswith(head):
+                    print(f"#{number} landed, but from head {(state.get('headRefOid') or '')[:9]}, not {head[:9]}")
+                    return EXIT_NEEDS_YOU
+                if state.get("state") == "MERGED":
+                    print(f"#{number} landed ({(state.get('mergeCommit') or {}).get('oid', '')[:9]})")
+                    return EXIT_LANDED
+                if state.get("state") == "CLOSED":
+                    print(f"#{number} was closed without landing")
+                    return EXIT_CLOSED
+                print(f"#{number} isn't on the board (open, but quiet for days); waiting")
         elif head and not entry.get("head", "").startswith(head):
             if last != "head":
                 print(f"#{number}: the board still shows head {entry.get('head', '')[:9]}, waiting for {head[:9]}")
@@ -211,6 +246,7 @@ def main(argv):
             parser.error("name a pull request number")
         if args.watch:
             return watch(args.pr, args.head, args.deadline)
+        ok = True
         if not args.status:
             ok, message = enable_auto_merge(args.pr)
             print(f"#{args.pr}: {message}")
@@ -218,16 +254,16 @@ def main(argv):
         entry = find(board, args.pr)
         if entry is None:
             print(f"#{args.pr} isn't on the board yet (the shepherd writes it every 5 minutes)")
-            return 0 if args.status or ok else EXIT_NEEDS_YOU
+            return 0 if ok else EXIT_NEEDS_YOU
         default_branch = board.get("defaultBranch", "main")
         if args.json:
             print(json.dumps(entry, indent=1))
         else:
             print(describe(entry, default_branch))
-        if needs_you(entry, default_branch):
+        if needs_you(entry, default_branch) or not ok:
             return EXIT_NEEDS_YOU
         return 0
-    except BoardUnavailable as error:
+    except (BoardUnavailable, subprocess.TimeoutExpired) as error:
         print(f"land: {error}", file=sys.stderr)
         return EXIT_BOARD
     except KeyboardInterrupt:

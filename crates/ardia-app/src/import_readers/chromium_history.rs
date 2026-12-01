@@ -1,11 +1,21 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::sqlite::Snapshot;
 use super::{HistoryEntry, is_web_url, webkit_to_unix_ms};
 
+pub const CANCELLED: &str = "The import was cancelled";
+
 pub fn read(profile: &Path) -> Result<Vec<HistoryEntry>, String> {
+    read_cancellable(profile, &AtomicBool::new(false))
+}
+
+pub fn read_cancellable(profile: &Path, cancel: &AtomicBool) -> Result<Vec<HistoryEntry>, String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(CANCELLED.into());
+    }
     let file = profile.join("History");
-    let db = Snapshot::copying(&file)?;
+    let db = Snapshot::copying_cancellable(&file, cancel)?;
     if !db.table_exists("urls") {
         return Err("History has no urls table".into());
     }
@@ -13,7 +23,14 @@ pub fn read(profile: &Path) -> Result<Vec<HistoryEntry>, String> {
                WHERE hidden = 0 AND last_visit_time > 0 AND (url LIKE 'http://%' OR url LIKE 'https://%') \
                ORDER BY last_visit_time DESC";
     let mut out = Vec::new();
-    db.query(sql, |row| {
+    let mut seen = 0usize;
+    let mut stopped = false;
+    db.query_cancellable(sql, cancel, |row| {
+        if seen.is_multiple_of(256) && cancel.load(Ordering::Acquire) {
+            stopped = true;
+            return false;
+        }
+        seen += 1;
         if let Some(url) = row.text("url").filter(|u| is_web_url(u)) {
             out.push(HistoryEntry {
                 url,
@@ -30,6 +47,9 @@ pub fn read(profile: &Path) -> Result<Vec<HistoryEntry>, String> {
         }
         true
     })?;
+    if stopped {
+        return Err(CANCELLED.into());
+    }
     Ok(out)
 }
 
@@ -56,5 +76,12 @@ mod tests {
         );
         assert_eq!(std::fs::read(profile.join("History")).unwrap(), before);
         assert!(!profile.join("History-journal").exists());
+    }
+
+    #[test]
+    fn cancelling_stops_history_reading() {
+        let profile = fixture("home/Library/Application Support/Google/Chrome/Default");
+        let cancel = AtomicBool::new(true);
+        assert_eq!(read_cancellable(&profile, &cancel).unwrap_err(), CANCELLED);
     }
 }

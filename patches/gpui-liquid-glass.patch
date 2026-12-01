@@ -39578,7 +39578,7 @@ index 0000000000000000000000000000000000000000..5c026ffb0373e952a7030e6d00ed8c76
 +    }
 +}
 diff --git a/third_party/gpui/gpui_macos/src/window.rs b/third_party/gpui/gpui_macos/src/window.rs
-index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb062685d1a6439 100644
+index 2601fc55ee14367935a091d77833540d25156e4e..0ccac369aa1ad73244d8cb07a12a5d6d7aa2a08e 100644
 --- a/third_party/gpui/gpui_macos/src/window.rs
 +++ b/third_party/gpui/gpui_macos/src/window.rs
 @@ -1,23 +1,24 @@
@@ -39776,7 +39776,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
          decl.add_method(
              sel!(addTitlebarAccessoryViewController:),
              add_titlebar_accessory_view_controller as extern "C" fn(_, Sel, *mut AnyObject),
-@@ -667,7 +660,13 @@ struct MacWindowState {
+@@ -667,7 +660,12 @@ struct MacWindowState {
      cursor_visible: Arc<AtomicBool>,
      frame_source: FrameSource,
      renderer: renderer::Renderer,
@@ -39784,22 +39784,12 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
 +    drawable_parking: drawable_parking::DrawableParking,
 +    first_frame: first_frame::FirstFrame,
      request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
-+    draws_with_next_commit: bool,
 +    input_latency_callback: Option<Box<dyn FnMut(InputLatencySample)>>,
 +    input_latency_delivery: Option<InputLatencyDelivery>,
      event_callback: Option<Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>>,
      activate_callback: Option<Box<dyn FnMut(bool)>>,
      visibility_callback: Option<Box<dyn FnMut(WindowVisibility)>>,
-@@ -681,7 +680,7 @@ struct MacWindowState {
-     close_callback: Option<Box<dyn FnOnce()>>,
-     appearance_changed_callback: Option<Box<dyn FnMut()>>,
-     input_handler: Option<PlatformInputHandler>,
--    last_key_equivalent: Option<KeyDownEvent>,
-+    last_key_equivalent: Option<SeenKeyEquivalent>,
-     last_left_mouse_down_event: Option<Retained<AnyObject>>,
-     synthetic_drag_counter: usize,
-     traffic_light_position: Option<Point<Pixels>>,
-@@ -690,7 +689,7 @@ struct MacWindowState {
+@@ -690,7 +688,7 @@ struct MacWindowState {
      pre_fullscreen_traffic_light_frames: Option<TrafficLightFrames>,
      transparent_titlebar: bool,
      previous_modifiers_changed_event: Option<PlatformInput>,
@@ -39808,7 +39798,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
      do_command_handled: Option<bool>,
      external_files_dragged: bool,
      // Whether the next left-mouse click is also the focusing click.
-@@ -714,9 +713,61 @@ struct MacWindowState {
+@@ -714,9 +712,61 @@ struct MacWindowState {
      // The parent window if this window is a sheet (Dialog kind)
      sheet_parent: Option<*mut AnyObject>,
      native_views: native_views::NativeViews,
@@ -39870,7 +39860,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
      fn move_traffic_light(&mut self) {
          if !self.native_titlebar_visible {
              self.update_native_titlebar_visibility();
-@@ -882,11 +933,7 @@ impl MacWindowState {
+@@ -882,11 +932,7 @@ impl MacWindowState {
      /// weakly to deliver frames.
      fn start_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
          self.stop_display_link();
@@ -39883,7 +39873,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              return;
          }
          match &mut self.frame_source {
-@@ -922,6 +969,52 @@ impl MacWindowState {
+@@ -922,6 +968,52 @@ impl MacWindowState {
          }
      }
  
@@ -39936,7 +39926,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
      fn stop_display_link(&mut self) {
          match &mut self.frame_source {
              FrameSource::Metal(metal_frames) => {
-@@ -1006,8 +1099,8 @@ impl MacWindowState {
+@@ -1006,8 +1098,8 @@ impl MacWindowState {
  
      fn content_size(&self) -> Size<Pixels> {
          let NSSize { width, height } = self
@@ -39947,7 +39937,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              .map_or_default(|view| view.frame().size);
          size(px(width as f32), px(height as f32))
      }
-@@ -1052,6 +1145,8 @@ impl MacWindow {
+@@ -1052,6 +1144,8 @@ impl MacWindow {
              window_min_size,
              tabbing_identifier,
              use_display_p3,
@@ -39956,7 +39946,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              ..
          }: WindowParams,
          cursor_visible: Arc<AtomicBool>,
-@@ -1061,12 +1156,24 @@ impl MacWindow {
+@@ -1061,12 +1155,24 @@ impl MacWindow {
          marker: MainThreadMarker,
      ) -> Result<Self> {
          autoreleasepool(|_| unsafe {
@@ -39987,7 +39977,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              }
  
              let mut style_mask;
-@@ -1088,19 +1195,15 @@ impl MacWindow {
+@@ -1088,19 +1194,15 @@ impl MacWindow {
                  style_mask = NSWindowStyleMask::Titled | NSWindowStyleMask::FullSizeContentView;
              }
  
@@ -40011,7 +40001,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              };
  
              let display = display_id
-@@ -1133,36 +1236,45 @@ impl MacWindow {
+@@ -1133,36 +1235,45 @@ impl MacWindow {
                  ),
              );
  
@@ -40081,7 +40071,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              let state = Rc::new(Mutex::new(MacWindowState {
                  handle,
                  foreground_executor,
-@@ -1178,7 +1290,13 @@ impl MacWindow {
+@@ -1178,7 +1289,12 @@ impl MacWindow {
                      None => FrameSource::DisplayLink(None),
                  },
                  renderer,
@@ -40089,13 +40079,12 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
 +                drawable_parking: drawable_parking::DrawableParking::from_env(),
 +                first_frame: first_frame::FirstFrame::from_env(),
                  request_frame_callback: None,
-+                draws_with_next_commit: false,
 +                input_latency_callback: None,
 +                input_latency_delivery: None,
                  event_callback: None,
                  activate_callback: None,
                  visibility_callback: None,
-@@ -1199,11 +1317,12 @@ impl MacWindow {
+@@ -1199,11 +1315,12 @@ impl MacWindow {
                  native_titlebar_visible: true,
                  traffic_light_frames: None,
                  pre_fullscreen_traffic_light_frames: None,
@@ -40112,7 +40101,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
                  do_command_handled: None,
                  external_files_dragged: false,
                  first_mouse: false,
-@@ -1221,16 +1340,46 @@ impl MacWindow {
+@@ -1221,16 +1338,46 @@ impl MacWindow {
                  accesskit_adapter: None,
                  sheet_parent: None,
                  native_views: native_views::NativeViews::default(),
@@ -40166,7 +40155,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              (*native_view)
                  .class()
                  .instance_variable(WINDOW_STATE_IVAR)
-@@ -1238,26 +1387,30 @@ impl MacWindow {
+@@ -1238,26 +1385,30 @@ impl MacWindow {
                  .load_ptr::<*mut c_void>(&*native_view)
                  .write(Rc::into_raw(window.0.clone()).cast_mut().cast());
  
@@ -40214,7 +40203,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              }
  
              let _: () = msg_send![native_view, setAutoresizingMask: NSAutoresizingMaskOptions::ViewWidthSizable
-@@ -1277,7 +1430,9 @@ impl MacWindow {
+@@ -1277,7 +1428,9 @@ impl MacWindow {
  
              let native_view: *mut AnyObject = msg_send![native_view, autorelease];
              let _: () = msg_send![content_view, addSubview: native_view];
@@ -40225,7 +40214,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
  
              let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
              let main_window: *mut AnyObject = msg_send![app, mainWindow];
-@@ -1288,6 +1443,7 @@ impl MacWindow {
+@@ -1288,6 +1441,7 @@ impl MacWindow {
              let tracking_view = &*native_view.cast::<NSView>();
  
              match kind {
@@ -40233,7 +40222,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
                  WindowKind::Normal | WindowKind::Floating => {
                      if kind == WindowKind::Floating {
                          // Let the window float keep above normal windows.
-@@ -1367,10 +1523,10 @@ impl MacWindow {
+@@ -1367,10 +1521,10 @@ impl MacWindow {
                  }
              }
  
@@ -40246,7 +40235,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
                  let _: () = msg_send![native_window, orderFront: ptr::null_mut::<AnyObject>()];
              }
  
-@@ -1378,7 +1534,9 @@ impl MacWindow {
+@@ -1378,7 +1532,9 @@ impl MacWindow {
              // Although we already specified the position using `initWithContentRect_styleMask_backing_defer_screen_`,
              // the window position might be incorrect if the main screen (the screen that contains the window that has focus)
              //  is different from the primary screen.
@@ -40257,14 +40246,13 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              {
                  let mut window_state = window.0.lock();
                  window_state.move_traffic_light();
-@@ -1389,6 +1547,132 @@ impl MacWindow {
+@@ -1389,6 +1545,131 @@ impl MacWindow {
          })
      }
  
 +    fn draw_scene(&self, scene: &gpui::Scene) -> bool {
 +        if self.0.lock().keeps_drawables_parked() {
 +            let mut this = self.0.lock();
-+            this.unpresented_frames = 0;
 +            let places_every_view = !this.deferred_presents.is_empty();
 +            let native_view_layout =
 +                native_views::plan_layout(&this, scene, places_every_view, &[]);
@@ -40390,7 +40378,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
      pub fn active_window() -> Option<AnyWindowHandle> {
          unsafe {
              let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-@@ -1397,12 +1681,7 @@ impl MacWindow {
+@@ -1397,12 +1678,7 @@ impl MacWindow {
                  return None;
              }
  
@@ -40404,7 +40392,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
          }
      }
  
-@@ -1415,9 +1694,8 @@ impl MacWindow {
+@@ -1415,9 +1691,8 @@ impl MacWindow {
              let mut window_handles = Vec::new();
              for i in 0..count {
                  let window: *mut AnyObject = msg_send![windows, objectAtIndex:i];
@@ -40416,7 +40404,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
                  }
              }
  
-@@ -1465,20 +1743,68 @@ impl Drop for MacWindow {
+@@ -1465,20 +1740,68 @@ impl Drop for MacWindow {
          // the adapter here so the native view, its `CAMetalLayer` and the
          // renderer's command queue are actually released with the window.
          drop(this.accesskit_adapter.take());
@@ -40488,7 +40476,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
          this.foreground_executor
              .spawn(async move {
                  unsafe {
-@@ -1746,12 +2072,9 @@ impl PlatformWindow for MacWindow {
+@@ -1746,12 +2069,9 @@ impl PlatformWindow for MacWindow {
      }
  
      fn mouse_position(&self) -> Point<Pixels> {
@@ -40504,7 +40492,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
      }
  
      fn modifiers(&self) -> Modifiers {
-@@ -1923,43 +2246,59 @@ impl PlatformWindow for MacWindow {
+@@ -1923,43 +2243,59 @@ impl PlatformWindow for MacWindow {
      fn set_app_id(&mut self, _app_id: &str) {}
  
      fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
@@ -40582,7 +40570,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              }
          }
      }
-@@ -2085,6 +2424,25 @@ impl PlatformWindow for MacWindow {
+@@ -2085,6 +2421,25 @@ impl PlatformWindow for MacWindow {
          self.0.as_ref().lock().request_frame_callback = Some(callback);
      }
  
@@ -40608,7 +40596,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
      fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>) {
          self.0.as_ref().lock().event_callback = Some(callback);
      }
-@@ -2184,14 +2542,36 @@ impl PlatformWindow for MacWindow {
+@@ -2184,14 +2539,36 @@ impl PlatformWindow for MacWindow {
          self.0.as_ref().lock().toggle_tab_bar_callback = Some(callback);
      }
  
@@ -40653,7 +40641,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
      }
  
      unsafe fn attach_native_view(
-@@ -2223,6 +2603,57 @@ impl PlatformWindow for MacWindow {
+@@ -2223,6 +2600,57 @@ impl PlatformWindow for MacWindow {
          self.0.lock().native_views.key_down_before_callback = Some(callback);
      }
  
@@ -40711,19 +40699,10 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
      // GPUI calls this without waking the frame waker when a window only needs
      // a present, so a paused Metal link must resume here too.
      fn schedule_frame(&self) {
-@@ -2231,6 +2662,23 @@ impl PlatformWindow for MacWindow {
+@@ -2231,6 +2659,14 @@ impl PlatformWindow for MacWindow {
          }
      }
  
-+    fn draw_with_next_commit(&self) {
-+        let mut lock = self.0.lock();
-+        lock.draws_with_next_commit = true;
-+        let view = lock.native_view.as_ptr();
-+        drop(lock);
-+        let view = unsafe { &*view.cast::<NSView>() };
-+        view.setNeedsDisplay(true);
-+    }
-+
 +    fn awaits_presentation(&self) -> bool {
 +        (1..=PRESENT_RETRIES).contains(&self.0.lock().unpresented_frames)
 +    }
@@ -40735,7 +40714,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
      fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
          let metal_frames = Rc::downgrade(self.2.as_ref()?);
          Some(Rc::new(move || {
-@@ -2265,6 +2713,7 @@ impl PlatformWindow for MacWindow {
+@@ -2265,6 +2701,7 @@ impl PlatformWindow for MacWindow {
              "occlusion_state_visible": window
                  .occlusionState()
                  .contains(NSWindowOcclusionState::Visible),
@@ -40743,7 +40722,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              "is_visible": window.isVisible(),
              "is_key_window": window.isKeyWindow(),
              "is_main_window": window.isMainWindow(),
-@@ -2284,8 +2733,21 @@ impl PlatformWindow for MacWindow {
+@@ -2284,8 +2721,21 @@ impl PlatformWindow for MacWindow {
              "renderer": {
                  "display_link_attached": state.renderer.is_display_link_attached(),
                  "presents_with_transaction": state.renderer.presents_with_transaction(),
@@ -40765,7 +40744,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              "request_frame_callback_installed": state.request_frame_callback.is_some(),
              "last_reported_visibility": state
                  .last_visibility
-@@ -2400,17 +2862,19 @@ impl PlatformWindow for MacWindow {
+@@ -2400,17 +2850,19 @@ impl PlatformWindow for MacWindow {
      }
  
      fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool {
@@ -40790,7 +40769,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
                  state.last_left_mouse_down_event.clone(),
              )
          };
-@@ -2436,60 +2900,60 @@ impl PlatformWindow for MacWindow {
+@@ -2436,60 +2888,60 @@ impl PlatformWindow for MacWindow {
                  NSSize::new(32., 32.),
              );
  
@@ -40904,7 +40883,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              }
  
              let count: NSUInteger = msg_send![dragging_items, count];
-@@ -2498,16 +2962,19 @@ impl PlatformWindow for MacWindow {
+@@ -2498,16 +2950,19 @@ impl PlatformWindow for MacWindow {
                  return false;
              }
  
@@ -40925,14 +40904,15 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              }
              log::debug!(
                  "start_external_drag completed: started={}, item_count={}",
-@@ -2522,10 +2989,28 @@ impl PlatformWindow for MacWindow {
+@@ -2522,10 +2977,28 @@ impl PlatformWindow for MacWindow {
          NSBeep()
      }
  
 -    #[cfg(any(test, feature = "test-support"))]
 -    fn render_to_image(&self, scene: &gpui::Scene) -> Result<RgbaImage> {
 +    fn render_to_image(&self, scene: &gpui::Scene, scale: f32) -> Result<image::RgbaImage> {
-+        let mut this = self.0.lock();
+         let mut this = self.0.lock();
+-        this.renderer.render_to_image(scene)
 +        let was_parked = this.unpark_drawables();
 +        let image = snapshot::render_scene_to_image(&mut this.renderer, scene, scale);
 +        if was_parked {
@@ -40946,8 +40926,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
 +        scene: &gpui::Scene,
 +        scale: f32,
 +    ) -> Result<image::Rgba32FImage> {
-         let mut this = self.0.lock();
--        this.renderer.render_to_image(scene)
++        let mut this = self.0.lock();
 +        let was_parked = this.unpark_drawables();
 +        let image = snapshot::render_scene_to_float_image(&mut this.renderer, scene, scale);
 +        if was_parked {
@@ -40957,7 +40936,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
      }
  
      fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
-@@ -2537,11 +3022,19 @@ impl PlatformWindow for MacWindow {
+@@ -2537,11 +3010,19 @@ impl PlatformWindow for MacWindow {
          let action_handler = A11yActionHandler(callbacks.action);
  
          let adapter = unsafe {
@@ -40982,7 +40961,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
          };
  
          lock.accesskit_adapter = Some(adapter);
-@@ -2599,6 +3092,42 @@ impl rwh::HasDisplayHandle for MacWindow {
+@@ -2599,6 +3080,42 @@ impl rwh::HasDisplayHandle for MacWindow {
      }
  }
  
@@ -41025,7 +41004,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
  fn get_scale_factor(native_window: *mut AnyObject) -> f32 {
      let factor = unsafe {
          let screen: *mut AnyObject = msg_send![native_window, screen];
-@@ -2655,6 +3184,45 @@ unsafe fn is_gpui_window(window: *mut AnyObject) -> bool {
+@@ -2655,6 +3172,45 @@ unsafe fn is_gpui_window(window: *mut AnyObject) -> bool {
      }
  }
  
@@ -41071,39 +41050,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
  unsafe fn get_window_state(object: &AnyObject) -> Rc<Mutex<MacWindowState>> {
      unsafe {
          let raw = *object
-@@ -2820,7 +3388,12 @@ extern "C" fn handle_key_equivalent(
-     if native_views::is_routing_key_equivalent(&unsafe { get_window_state(this) }) {
-         return Bool::NO;
-     }
--    handle_key_event(this, native_event, true)
-+    let handled = handle_key_event(this, native_event, true);
-+    if handled.as_bool() {
-+        let window_state = unsafe { get_window_state(this) };
-+        window_state.lock().last_key_equivalent = None;
-+    }
-+    handled
- }
- 
- extern "C" fn handle_key_down(this: &AnyObject, _: Sel, native_event: *mut AnyObject) {
-@@ -2895,6 +3468,17 @@ unsafe fn is_ime_input_source_active() -> bool {
-     }
- }
- 
-+unsafe fn holds_keyboard_input(view: &AnyObject) -> bool {
-+    unsafe {
-+        let window: *mut AnyObject = msg_send![view, window];
-+        if window.is_null() {
-+            return true;
-+        }
-+        let first_responder: *mut AnyObject = msg_send![window, firstResponder];
-+        ptr::eq(first_responder, view)
-+    }
-+}
-+
- extern "C" fn handle_key_event(
-     this: &AnyObject,
-     native_event: *mut AnyObject,
-@@ -2903,8 +3487,8 @@ extern "C" fn handle_key_event(
+@@ -2903,8 +3459,8 @@ extern "C" fn handle_key_event(
      let window_state = unsafe { get_window_state(this) };
      let mut lock = window_state.as_ref().lock();
  
@@ -41114,87 +41061,17 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
  
      let Some(event) = event else {
          return Bool::NO;
-@@ -2928,13 +3512,50 @@ extern "C" fn handle_key_event(
-             // makes no distinction between these two types of events, so we need to ignore
-             // the "key down" event if we've already just processed its "key equivalent" version.
-             if key_equivalent {
--                lock.last_key_equivalent = Some(key_down_event.clone());
--            } else if lock.last_key_equivalent.take().as_ref() == Some(&key_down_event) {
--                return Bool::NO;
-+                lock.last_key_equivalent = Some(SeenKeyEquivalent {
-+                    key_down: key_down_event.clone(),
-+                    event: native_event as usize,
-+                    asked_input_method: false,
-+                });
-+            } else if let Some(seen) = lock.last_key_equivalent.take()
-+                && seen.event == native_event as usize
-+                && seen.key_down == key_down_event
-+            {
-+                let modifiers = key_down_event.keystroke.modifiers;
-+                if modifiers.platform || modifiers.control || seen.asked_input_method {
-+                    return Bool::NO;
-+                }
-+                lock.keystroke_for_do_command = DoCommandKeystroke::LeftToCommands;
-+                lock.do_command_handled.take();
-+                drop(lock);
-+                let handled: Bool = unsafe {
-+                    let input_context: *mut AnyObject = msg_send![this, inputContext];
-+                    if input_context.is_null() {
-+                        Bool::NO
-+                    } else {
-+                        msg_send![input_context, handleEvent: native_event]
-+                    }
-+                };
-+                let mut lock = window_state.as_ref().lock();
-+                lock.keystroke_for_do_command = DoCommandKeystroke::Idle;
-+                return lock.do_command_handled.take().map_or(handled, Bool::new);
-             }
- 
-             drop(lock);
- 
-+            if key_equivalent && !unsafe { holds_keyboard_input(this) } {
-+                let window: *mut AnyObject = unsafe { msg_send![this, window] };
-+                let a_native_view_has_input = !window.is_null()
-+                    && unsafe {
-+                        native_views::native_view_with_keyboard_input(&window_state, &*window)
-+                    }
-+                    .is_some();
-+                if a_native_view_has_input {
-+                    return Bool::NO;
-+                }
-+                return run_callback(PlatformInput::KeyDown(key_down_event));
-+            }
-+
-             let is_composing =
-                 with_input_handler(this, |input_handler| input_handler.marked_text_range())
-                     .flatten()
-@@ -2970,6 +3591,9 @@ extern "C" fn handle_key_event(
-                 })
-                 .unwrap_or(false);
- 
-+            let owned_by_composition = is_composing
-+                && !key_down_event.keystroke.modifiers.platform
-+                && !key_down_event.keystroke.modifiers.control;
-             if is_composing
-                 || is_ime_printable_key
-                 || (key_down_event.keystroke.key_char.is_none()
-@@ -2979,7 +3603,14 @@ extern "C" fn handle_key_event(
+@@ -2979,7 +3535,8 @@ extern "C" fn handle_key_event(
              {
                  {
                      let mut lock = window_state.as_ref().lock();
 -                    lock.keystroke_for_do_command = Some(key_down_event.keystroke.clone());
-+                    if key_equivalent && let Some(seen) = lock.last_key_equivalent.as_mut() {
-+                        seen.asked_input_method = true;
-+                    }
-+                    lock.keystroke_for_do_command = if owned_by_composition {
-+                        DoCommandKeystroke::Composing
-+                    } else {
-+                        DoCommandKeystroke::Pending(key_down_event.clone())
-+                    };
++                    lock.keystroke_for_do_command =
++                        DoCommandKeystroke::Pending(key_down_event.clone());
                      lock.do_command_handled.take();
                      drop(lock);
                  }
-@@ -2992,10 +3623,10 @@ extern "C" fn handle_key_event(
+@@ -2992,7 +3549,7 @@ extern "C" fn handle_key_event(
                          msg_send![input_context, handleEvent: native_event]
                      }
                  };
@@ -41202,12 +41079,8 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
 +                window_state.as_ref().lock().keystroke_for_do_command = DoCommandKeystroke::Idle;
                  if let Some(handled) = window_state.as_ref().lock().do_command_handled.take() {
                      return handled.to_objc();
--                } else if handled == Bool::YES {
-+                } else if handled == Bool::YES || owned_by_composition {
-                     return Bool::YES;
-                 }
- 
-@@ -3052,7 +3683,7 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
+                 } else if handled == Bool::YES {
+@@ -3052,7 +3609,7 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
      let window_state = unsafe { get_window_state(this) };
      let weak_window_state = Rc::downgrade(&window_state);
      let mut lock = window_state.as_ref().lock();
@@ -41216,7 +41089,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
      let native_event_type: NSEventType = unsafe { msg_send![native_event, type] };
      match native_event_type {
          NSEventType::LeftMouseDown => {
-@@ -3065,7 +3696,7 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
+@@ -3065,7 +3622,7 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
          }
          _ => {}
      }
@@ -41225,7 +41098,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
  
      if let Some(mut event) = event {
          // AppKit unhides the cursor on the next mouse movement; mirror that here.
-@@ -3199,20 +3830,12 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
+@@ -3199,20 +3756,12 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
              _ => {}
          }
  
@@ -41248,7 +41121,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
          WindowVisibility::Visible
      } else {
          WindowVisibility::Hidden
-@@ -3254,15 +3877,17 @@ fn report_visibility(window_state: &Rc<Mutex<MacWindowState>>) {
+@@ -3254,15 +3803,17 @@ fn report_visibility(window_state: &Rc<Mutex<MacWindowState>>) {
  extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mut AnyObject) {
      let window_state = unsafe { get_window_state(this) };
      let mut lock = window_state.lock();
@@ -41271,7 +41144,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
      }
      drop(lock);
      // The only visibility source: AppKit posts this for covering, minimizing,
-@@ -3270,6 +3895,29 @@ extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mu
+@@ -3270,6 +3821,29 @@ extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mu
      report_visibility(&window_state);
  }
  
@@ -41301,7 +41174,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
  extern "C" fn window_did_resize(this: &AnyObject, _: Sel, _: *mut AnyObject) {
      let window_state = unsafe { get_window_state(this) };
      window_state.as_ref().lock().move_traffic_light();
-@@ -3363,7 +4011,7 @@ fn update_window_scale_factor(window_state: &Rc<Mutex<MacWindowState>>) {
+@@ -3363,7 +3937,7 @@ fn update_window_scale_factor(window_state: &Rc<Mutex<MacWindowState>>) {
          }
      }
  
@@ -41310,7 +41183,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
  
      if let Some(mut callback) = lock.resize_callback.take() {
          let content_size = lock.content_size();
-@@ -3429,6 +4077,9 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
+@@ -3429,6 +4003,9 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
      }
  
      let executor = lock.foreground_executor.clone();
@@ -41320,7 +41193,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
      drop(lock);
  
      let a11y_events = {
-@@ -3508,6 +4159,7 @@ extern "C" fn close_window(this: &AnyObject, _: Sel) {
+@@ -3508,6 +4085,7 @@ extern "C" fn close_window(this: &AnyObject, _: Sel) {
              let window_state = get_window_state(this);
              let mut lock = window_state.as_ref().lock();
              lock.closed.store(true, Ordering::Release);
@@ -41328,7 +41201,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
              (
                  lock.close_callback.take(),
                  lock.simple_fullscreen_state.take(),
-@@ -3564,7 +4216,7 @@ extern "C" fn set_frame_size(this: &AnyObject, _: Sel, size: NSSize) {
+@@ -3564,7 +4142,7 @@ extern "C" fn set_frame_size(this: &AnyObject, _: Sel, size: NSSize) {
  
      let scale_factor = lock.scale_factor();
      let drawable_size = new_size.to_device_pixels(scale_factor);
@@ -41337,23 +41210,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
  
      if let Some(mut callback) = lock.resize_callback.take() {
          let content_size = lock.content_size();
-@@ -3579,6 +4231,7 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
-     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
-     let window_state = unsafe { get_window_state(this) };
-     let mut lock = window_state.lock();
-+    let requested = std::mem::take(&mut lock.draws_with_next_commit);
-     if let Some(mut callback) = lock.request_frame_callback.take() {
-         lock.renderer.set_presents_with_transaction(true);
-         lock.stop_display_link();
-@@ -3586,6 +4239,7 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
-         callback(RequestFrameOptions {
-             signal_at,
-             signal_source: FrameRequestSource::NativeCallback,
-+            require_presentation: requested,
-             ..Default::default()
-         });
- 
-@@ -3598,6 +4252,85 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+@@ -3598,6 +4176,85 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
      }
  }
  
@@ -41439,7 +41296,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
  extern "C" fn step(view: *mut c_void) {
      let view = view as *mut AnyObject;
      let window_state = unsafe { get_window_state(&*view) };
-@@ -3623,6 +4356,23 @@ extern "C" fn step(view: *mut c_void) {
+@@ -3623,6 +4280,23 @@ extern "C" fn step(view: *mut c_void) {
      }
  }
  
@@ -41463,7 +41320,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
  fn metal_frame(
      window_state: &Rc<Mutex<MacWindowState>>,
      update: &objc2_quartz_core::CAMetalDisplayLinkUpdate,
-@@ -3636,12 +4386,16 @@ fn metal_frame(
+@@ -3636,12 +4310,16 @@ fn metal_frame(
      let Some(mut callback) = lock.request_frame_callback.take() else {
          return;
      };
@@ -41480,7 +41337,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
          ..Default::default()
      });
      let mut lock = window_state.lock();
-@@ -3803,25 +4557,86 @@ extern "C" fn attributed_substring_for_proposed_range(
+@@ -3803,25 +4481,62 @@ extern "C" fn attributed_substring_for_proposed_range(
      .unwrap_or(ptr::null_mut::<AnyObject>())
  }
  
@@ -41489,10 +41346,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
 -extern "C" fn do_command_by_selector(this: &AnyObject, _: Sel, _: Sel) {
 +extern "C" fn do_command_by_selector(this: &AnyObject, _: Sel, selector: Sel) {
      let state = unsafe { get_window_state(this) };
-+    let keystroke = mem::replace(
-+        &mut state.as_ref().lock().keystroke_for_do_command,
-+        DoCommandKeystroke::Dispatched,
-+    );
++    let keystroke = mem::take(&mut state.as_ref().lock().keystroke_for_do_command);
 +    let selector = selector.name().to_string_lossy();
 +
 +    let (keystroke, handled) = resolve_do_command(
@@ -41528,13 +41382,6 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
 +        lock.do_command_handled = Some(handled);
      }
 +}
-+
-+#[derive(Debug)]
-+struct SeenKeyEquivalent {
-+    key_down: KeyDownEvent,
-+    event: usize,
-+    asked_input_method: bool,
-+}
  
 -    state.as_ref().lock().event_callback = event_callback;
 +#[derive(Debug, Default, PartialEq)]
@@ -41543,8 +41390,6 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
 +    Idle,
 +    Pending(KeyDownEvent),
 +    Dispatched,
-+    LeftToCommands,
-+    Composing,
 +}
 +
 +fn resolve_do_command(
@@ -41559,30 +41404,18 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
 +            offer_to_input_handler(selector);
 +            (DoCommandKeystroke::Idle, None)
 +        }
-+        DoCommandKeystroke::Composing => {
-+            offer_to_input_handler(selector);
-+            (DoCommandKeystroke::Composing, Some(true))
++        DoCommandKeystroke::Pending(key_down) => {
++            if offer_to_input_handler(selector) {
++                (DoCommandKeystroke::Idle, Some(true))
++            } else {
++                (DoCommandKeystroke::Dispatched, dispatch_keystroke(key_down))
++            }
 +        }
-+        DoCommandKeystroke::LeftToCommands => (
-+            DoCommandKeystroke::LeftToCommands,
-+            offer_to_input_handler(selector).then_some(true),
-+        ),
-+        DoCommandKeystroke::Pending(key_down) => match dispatch_keystroke(key_down) {
-+            Some(true) => (DoCommandKeystroke::Dispatched, Some(true)),
-+            dispatched => (
-+                DoCommandKeystroke::LeftToCommands,
-+                if offer_to_input_handler(selector) {
-+                    Some(true)
-+                } else {
-+                    dispatched
-+                },
-+            ),
-+        },
 +    }
  }
  
  extern "C" fn view_did_change_effective_appearance(this: &AnyObject, _: Sel) {
-@@ -3888,7 +4703,13 @@ fn screen_point_to_gpui_point(this: &AnyObject, position: NSPoint) -> Point<Pixe
+@@ -3888,7 +4603,13 @@ fn screen_point_to_gpui_point(this: &AnyObject, position: NSPoint) -> Point<Pixe
  
  fn is_drag_from_this_window(this: &AnyObject, dragging_info: *mut AnyObject) -> bool {
      let source: *mut AnyObject = unsafe { msg_send![dragging_info, draggingSource] };
@@ -41596,7 +41429,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
  }
  
  extern "C" fn dragging_entered(
-@@ -3899,8 +4720,16 @@ extern "C" fn dragging_entered(
+@@ -3899,8 +4620,16 @@ extern "C" fn dragging_entered(
      let is_source_window = is_drag_from_this_window(this, dragging_info);
      let window_state = unsafe { get_window_state(this) };
      let position = drag_event_position(&window_state, dragging_info);
@@ -41615,7 +41448,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
          && send_file_drop_event(window_state, event)
      {
          if is_source_window {
-@@ -3945,70 +4774,38 @@ extern "C" fn perform_drag_operation(
+@@ -3945,70 +4674,38 @@ extern "C" fn perform_drag_operation(
      send_file_drop_event(window_state, FileDropEvent::Submit { position }).to_objc()
  }
  
@@ -41709,7 +41542,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
  }
  
  fn synthetic_drag_button_is_pressed(button: Option<MouseButton>, pressed: NSUInteger) -> bool {
-@@ -4060,7 +4857,7 @@ fn send_file_drop_event(
+@@ -4060,7 +4757,7 @@ fn send_file_drop_event(
      file_drop_event: FileDropEvent,
  ) -> bool {
      let external_files_dragged = match file_drop_event {
@@ -41718,7 +41551,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
          FileDropEvent::Exited | FileDropEvent::Ended => Some(false),
          _ => None,
      };
-@@ -4085,7 +4882,7 @@ fn drag_event_position(
+@@ -4085,7 +4782,7 @@ fn drag_event_position(
      dragging_info: *mut AnyObject,
  ) -> Point<Pixels> {
      let drag_location: NSPoint = unsafe { msg_send![dragging_info, draggingLocation] };
@@ -41727,7 +41560,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
  }
  
  fn with_input_handler<F, R>(window: &AnyObject, f: F) -> Option<R>
-@@ -4104,6 +4901,14 @@ where
+@@ -4104,6 +4801,14 @@ where
      }
  }
  
@@ -41742,7 +41575,7 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
  fn display_id_for_screen(screen: *mut AnyObject) -> Option<CGDirectDisplayID> {
      if screen.is_null() {
          return None;
-@@ -4293,6 +5098,168 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
+@@ -4293,6 +4998,124 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
  #[cfg(test)]
  mod tests {
      use super::*;
@@ -41795,90 +41628,46 @@ index 2601fc55ee14367935a091d77833540d25156e4e..78578aef3adbe71fb539227f0bb06268
 +    }
 +
 +    #[test]
-+    fn a_bound_keystroke_wins_over_its_text_command() {
++    fn a_handled_text_command_suppresses_the_keystroke_fallback() {
++        let mut offered = Vec::new();
++        let (state, handled) = resolve_do_command(
++            "moveWordLeft:",
++            DoCommandKeystroke::Pending(key_down("alt-left")),
++            |selector| {
++                offered.push(selector.to_string());
++                true
++            },
++            |_| panic!("the keystroke must not be dispatched after the handler took the command"),
++        );
++        assert_eq!(offered, ["moveWordLeft:"]);
++        assert_eq!(state, DoCommandKeystroke::Idle);
++        assert_eq!(handled, Some(true));
++    }
++
++    #[test]
++    fn a_declined_text_command_falls_back_to_the_keystroke_once() {
 +        let mut dispatched = Vec::new();
 +        let (state, handled) = resolve_do_command(
-+            "deleteWordBackward:",
-+            DoCommandKeystroke::Pending(key_down("alt-backspace")),
-+            |_| panic!("a keystroke GPUI handled is not offered as a text command"),
++            "moveLeft:",
++            DoCommandKeystroke::Pending(key_down("left")),
++            |_| false,
 +            |key_down| {
 +                dispatched.push(key_down);
 +                Some(true)
 +            },
 +        );
-+        assert_eq!(dispatched, [key_down("alt-backspace")]);
++        assert_eq!(dispatched, [key_down("left")]);
 +        assert_eq!(state, DoCommandKeystroke::Dispatched);
 +        assert_eq!(handled, Some(true));
 +
 +        let (state, handled) = resolve_do_command(
 +            "moveLeftAndModifySelection:",
 +            state,
-+            |_| panic!("a key GPUI handled offers no more commands"),
++            |_| panic!("a key that fell back to its keystroke offers no more commands"),
 +            |_| panic!("a keystroke is dispatched at most once"),
 +        );
 +        assert_eq!(state, DoCommandKeystroke::Dispatched);
 +        assert_eq!(handled, None);
-+    }
-+
-+    #[test]
-+    fn a_key_pressed_while_composing_stays_with_the_field() {
-+        let mut offered = Vec::new();
-+        let mut state = DoCommandKeystroke::Composing;
-+        for selector in ["cancelOperation:", "insertNewline:"] {
-+            let (next, handled) = resolve_do_command(
-+                selector,
-+                state,
-+                |selector| {
-+                    offered.push(selector.to_string());
-+                    false
-+                },
-+                |_| panic!("a key pressed while text is marked never reaches the keymap"),
-+            );
-+            assert_eq!(handled, Some(true));
-+            state = next;
-+        }
-+        assert_eq!(state, DoCommandKeystroke::Composing);
-+        assert_eq!(offered, ["cancelOperation:", "insertNewline:"]);
-+    }
-+
-+    #[test]
-+    fn a_command_sent_while_another_resolves_is_ignored() {
-+        let (state, handled) = resolve_do_command(
-+            "deleteWordBackward:",
-+            DoCommandKeystroke::Dispatched,
-+            |_| panic!("a nested command is not offered while the first one resolves"),
-+            |_| panic!("a nested command dispatches nothing"),
-+        );
-+        assert_eq!(state, DoCommandKeystroke::Dispatched);
-+        assert_eq!(handled, None);
-+    }
-+
-+    #[test]
-+    fn an_unbound_keystroke_falls_back_to_every_text_command_it_maps_to() {
-+        let mut offered = Vec::new();
-+        let (state, handled) = resolve_do_command(
-+            "moveBackward:",
-+            DoCommandKeystroke::Pending(key_down("alt-up")),
-+            |selector| {
-+                offered.push(selector.to_string());
-+                true
-+            },
-+            |_| Some(false),
-+        );
-+        assert_eq!(state, DoCommandKeystroke::LeftToCommands);
-+        assert_eq!(handled, Some(true));
-+        let (state, handled) = resolve_do_command(
-+            "moveToBeginningOfParagraph:",
-+            state,
-+            |selector| {
-+                offered.push(selector.to_string());
-+                true
-+            },
-+            |_| panic!("a keystroke is dispatched at most once"),
-+        );
-+        assert_eq!(state, DoCommandKeystroke::LeftToCommands);
-+        assert_eq!(handled, Some(true));
-+        assert_eq!(offered, ["moveBackward:", "moveToBeginningOfParagraph:"]);
 +
 +        let (_, handled) = resolve_do_command(
 +            "insertNewline:",
@@ -48089,7 +47878,7 @@ index 0000000000000000000000000000000000000000..d692f5dbb97ca520cfe604d1c84f9362
 +    }
 +}
 diff --git a/third_party/gpui/gpui_macos/src/window/native_views.rs b/third_party/gpui/gpui_macos/src/window/native_views.rs
-index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc88504b0e5 100644
+index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..0bf44c41bebe92bf5d92e1048501ba688a51089f 100644
 --- a/third_party/gpui/gpui_macos/src/window/native_views.rs
 +++ b/third_party/gpui/gpui_macos/src/window/native_views.rs
 @@ -10,13 +10,19 @@
@@ -48176,7 +47965,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
      /// The color the window was last given behind its native views.
      pub(super) background: Option<Rgba>,
      pub(super) hit_test_callback: Option<HitTestCallback>,
-@@ -90,35 +125,84 @@ struct AttachedView {
+@@ -90,35 +125,49 @@ struct AttachedView {
      container: Retained<NSView>,
      /// Where the view was last placed, or `None` while it is hidden.
      placement: Option<Placement>,
@@ -48208,41 +47997,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
      view: [f64; 4],
 +    /// The container's alpha value.
 +    alpha: f64,
-+    layer: Option<LayerScale>,
-+}
-+
-+#[derive(Clone, Copy, Debug, PartialEq)]
-+struct LayerScale {
-+    scale: [f64; 2],
-+    center: [f64; 2],
-+    clip: [f64; 4],
-+}
-+
-+#[repr(C)]
-+#[derive(Clone, Copy, Debug, PartialEq)]
-+struct LayerTransform([f64; 16]);
-+
-+impl LayerTransform {
-+    const IDENTITY: Self = Self([
-+        1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
-+    ]);
-+
-+    fn scaled_about(scale: [f64; 2], center: [f64; 2], anchor: [f64; 2]) -> Self {
-+        let [sx, sy] = scale;
-+        let shift = |axis: usize, s: f64| (1. - s) * center[axis] - anchor[axis] + s * anchor[axis];
-+        let mut matrix = Self::IDENTITY.0;
-+        matrix[0] = sx;
-+        matrix[5] = sy;
-+        matrix[12] = shift(0, sx);
-+        matrix[13] = shift(1, sy);
-+        Self(matrix)
-+    }
-+}
-+
-+// SAFETY: The layout matches `CATransform3D`, sixteen `CGFloat`s.
-+unsafe impl objc2::Encode for LayerTransform {
-+    const ENCODING: objc2::Encoding =
-+        objc2::Encoding::Struct("CATransform3D", &[f64::ENCODING; 16]);
  }
  
  impl Placement {
@@ -48273,7 +48027,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
              let height = to_points(bounds.size.height);
              [
                  gpui_x + to_points(bounds.origin.x),
-@@ -129,18 +213,168 @@ impl Placement {
+@@ -129,18 +178,78 @@ impl Placement {
          };
          let container = to_frame(visible);
          let [x, y, width, height] = to_frame(bounds);
@@ -48285,7 +48039,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +                bounds: [container[2], container[3]],
 +                view: [x - container[0], y - container[1], width, height],
 +                alpha,
-+                layer: None,
 +            });
 +        }
 +        let positive_or_one = |scale: f32| {
@@ -48304,45 +48057,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +            x + width / 2. - container[0],
 +            y + height / 2. - container[1],
 +        ];
-+        if native_view.scales_by_layer && scale_x == scale_y {
-+            let center_x = x + width / 2.;
-+            let center_y = y + height / 2.;
-+            let unscaled_x = center_x - layout_width / 2.;
-+            let unscaled_y = center_y - layout_height / 2.;
-+            let left = container[0].min(unscaled_x);
-+            let bottom = container[1].min(unscaled_y);
-+            let right = (container[0] + container[2]).max(unscaled_x + layout_width);
-+            let top = (container[1] + container[3]).max(unscaled_y + layout_height);
-+            let full = [left, bottom, right - left, top - bottom];
-+            let local_center = [center_x - left, center_y - bottom];
-+            let view = [
-+                unscaled_x - left,
-+                unscaled_y - bottom,
-+                layout_width,
-+                layout_height,
-+            ];
-+            let clip = if visible == bounds {
-+                view
-+            } else {
-+                [
-+                    local_center[0] + (container[0] - center_x) / scale_x,
-+                    local_center[1] + (container[1] - center_y) / scale_y,
-+                    container[2] / scale_x,
-+                    container[3] / scale_y,
-+                ]
-+            };
-+            return Some(Self {
-+                container: full,
-+                bounds: [full[2], full[3]],
-+                view,
-+                alpha,
-+                layer: Some(LayerScale {
-+                    scale: [scale_x, scale_y],
-+                    center: local_center,
-+                    clip,
-+                }),
-+            });
-+        }
          Some(Self {
              container,
 -            view: [x - container[0], y - container[1], width, height],
@@ -48354,22 +48068,8 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +                layout_height,
 +            ],
 +            alpha,
-+            layer: None,
          })
      }
-+
-+    fn clip_rect(&self) -> [f64; 4] {
-+        self.layer
-+            .map_or([0., 0., self.bounds[0], self.bounds[1]], |layer| layer.clip)
-+    }
-+
-+    fn mask_view(&self) -> [f64; 4] {
-+        self.view
-+    }
-+
-+    fn mask_radii(&self, radii: [f64; 4]) -> [f64; 4] {
-+        radii
-+    }
 +
 +    /// Scales the container's bounds and fades it, or resets both to exactly
 +    /// none.
@@ -48384,42 +48084,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +        }
 +        if container.alphaValue() != self.alpha {
 +            container.setAlphaValue(self.alpha);
-+        }
-+        self.transform_sublayers(container);
-+    }
-+
-+    fn transform_sublayers(&self, container: &NSView) {
-+        if self.layer.is_some() {
-+            container.setWantsLayer(true);
-+        }
-+        // SAFETY: The container is live and only touched on the main thread.
-+        let layer: *mut AnyObject = unsafe { msg_send![container, layer] };
-+        if layer.is_null() {
-+            return;
-+        }
-+        let wanted = match self.layer {
-+            Some(scale) => {
-+                let bounds: NSRect = unsafe { msg_send![layer, bounds] };
-+                let anchor: NSPoint = unsafe { msg_send![layer, anchorPoint] };
-+                LayerTransform::scaled_about(
-+                    scale.scale,
-+                    scale.center,
-+                    [
-+                        bounds.origin.x + anchor.x * bounds.size.width,
-+                        bounds.origin.y + anchor.y * bounds.size.height,
-+                    ],
-+                )
-+            }
-+            None => LayerTransform::IDENTITY,
-+        };
-+        let current: LayerTransform = unsafe { msg_send![layer, sublayerTransform] };
-+        if current != wanted {
-+            unsafe {
-+                let _: () = msg_send![class!(CATransaction), begin];
-+                let _: () = msg_send![class!(CATransaction), setDisableActions: Bool::YES];
-+                let _: () = msg_send![layer, setSublayerTransform: wanted];
-+                let _: () = msg_send![class!(CATransaction), commit];
-+            }
 +        }
 +    }
  }
@@ -48446,7 +48110,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
      }
  
      fn focused(&self) -> Option<FocusedNativeView> {
-@@ -154,7 +388,7 @@ impl NativeViews {
+@@ -154,7 +263,7 @@ impl NativeViews {
      fn is_showing_any(&self) -> bool {
          self.views
              .iter()
@@ -48455,7 +48119,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
      }
  
      fn note_button_pressed_in_view(&mut self, button: isize) {
-@@ -243,8 +477,7 @@ impl Drop for Attachment {
+@@ -243,8 +352,7 @@ impl Drop for Attachment {
          unsafe {
              // AppKit would otherwise hand first responder to the window itself.
              give_up_first_responder(native_window, gpui_view, &attached.view);
@@ -48465,7 +48129,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          }
      }
  }
-@@ -262,6 +495,8 @@ pub(super) unsafe fn attach(
+@@ -262,6 +370,8 @@ pub(super) unsafe fn attach(
  ) -> Option<Box<dyn Any>> {
      // SAFETY: The caller guarantees `view` is a live `NSView`.
      let view = unsafe { Retained::retain(view.as_ptr().cast::<NSView>()) }?;
@@ -48474,7 +48138,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
      let gpui_view = window_state.lock().native_view.as_ptr();
      // SAFETY: The GPUI view is live and in the window's content view, and this
      // runs on the main thread. The window state is unlocked because AppKit calls
-@@ -270,7 +505,13 @@ pub(super) unsafe fn attach(
+@@ -270,7 +380,13 @@ pub(super) unsafe fn attach(
          let container: Retained<NSView> = msg_send![container_class(), new];
          let _: () = msg_send![&*container, setClipsToBounds: true];
          container.setHidden(true);
@@ -48489,7 +48153,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          let content_view: *mut AnyObject = msg_send![gpui_view, superview];
          let _: () = msg_send![
              content_view,
-@@ -278,6 +519,9 @@ pub(super) unsafe fn attach(
+@@ -278,6 +394,9 @@ pub(super) unsafe fn attach(
              positioned: NSWindowOrderingMode::Below,
              relativeTo: gpui_view
          ];
@@ -48499,7 +48163,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          container
      };
      window_state.lock().native_views.views.push(AttachedView {
-@@ -285,6 +529,10 @@ pub(super) unsafe fn attach(
+@@ -285,6 +404,10 @@ pub(super) unsafe fn attach(
          view,
          container,
          placement: None,
@@ -48510,7 +48174,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
      });
      Some(Box::new(Attachment {
          window_state: Rc::downgrade(window_state),
-@@ -336,8 +584,7 @@ pub(super) fn update_background(state: &mut MacWindowState, scene: &Scene) {
+@@ -336,8 +459,7 @@ pub(super) fn update_background(state: &mut MacWindowState, scene: &Scene) {
          return;
      }
      let background = scene
@@ -48520,7 +48184,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          .rev()
          .map(|native_view| Rgba::from(native_view.background))
          .find(|background| background.a > 0.);
-@@ -365,15 +612,56 @@ fn background_color(color: Option<Rgba>) -> Retained<NSColor> {
+@@ -365,15 +487,56 @@ fn background_color(color: Option<Rgba>) -> Retained<NSColor> {
  pub(super) struct Layout {
      /// Views to place somewhere new, or to hide for `None`.
      placements: Vec<(NativeViewId, Option<Placement>)>,
@@ -48583,7 +48247,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
      let scale_factor = state.scale_factor() as f64;
      // SAFETY: The GPUI view is live for as long as the window state.
      let gpui_frame: NSRect = unsafe { msg_send![state.native_view.as_ptr(), frame] };
-@@ -383,49 +671,139 @@ pub(super) fn plan_layout(state: &MacWindowState, scene: &Scene) -> Layout {
+@@ -383,49 +546,139 @@ pub(super) fn plan_layout(state: &MacWindowState, scene: &Scene) -> Layout {
          gpui_frame.size.width,
          gpui_frame.size.height,
      ];
@@ -48740,7 +48404,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          let mut placements = Vec::new();
          for (id, placement) in layout.placements {
              if let Some(attached) = lock
-@@ -435,46 +813,46 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
+@@ -435,46 +688,46 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
                  .find(|attached| attached.id == id)
              {
                  attached.placement = placement;
@@ -48817,7 +48481,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
                  container.setHidden(false);
              }
              None => {
-@@ -484,6 +862,89 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
+@@ -484,6 +737,89 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
              }
          }
      }
@@ -48907,7 +48571,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
      if let Some(mut stacking) = stacking
          && stacking.front_to_back.len() > 1
      {
-@@ -506,7 +967,458 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
+@@ -506,7 +842,401 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
          }
      }
      // A view that GPUI focused while it was hidden can take keyboard input now.
@@ -49077,19 +48741,12 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +        frame: [f64; 4],
 +        radii: [f64; 4],
 +    },
-+    Clipped {
-+        clip: [f64; 4],
-+        frame: [f64; 4],
-+        radii: [f64; 4],
-+    },
 +}
 +
 +impl CornerShape {
 +    fn new(placement: &Placement, radii: [f64; 4]) -> Self {
-+        let shown = placement.mask_view();
-+        let [x, y, width, height] = shown;
-+        let clip = placement.clip_rect();
-+        let radii = clamped_radii(placement.mask_radii(radii), width, height);
++        let [x, y, width, height] = placement.view;
++        let radii = clamped_radii(radii, width, height);
 +        let mut corners = 0;
 +        let mut radius: f64 = 0.;
 +        for (corner_radius, corner) in radii.into_iter().zip([4, 8, 2, 1]) {
@@ -49098,58 +48755,25 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +                radius = radius.max(corner_radius);
 +            }
 +        }
++        // A scaled view's frame is worked out from its scaled bounds, so it
++        // can be a rounding error away from filling its container.
 +        let fills = |position: f64, length: f64, container: f64| {
 +            position.abs() < 1e-6 && (length - container).abs() < 1e-6
 +        };
 +        let [bounds_width, bounds_height] = placement.bounds;
-+        let clip_fills = placement.layer.is_none()
-+            && fills(clip[0], clip[2], bounds_width)
-+            && fills(clip[1], clip[3], bounds_height);
-+        let uneven = radii.iter().any(|corner| *corner > 0. && *corner != radius);
-+        if !clip_fills {
-+            let same = clip
-+                .into_iter()
-+                .zip(shown)
-+                .all(|(a, b)| (a - b).abs() < 1e-6);
-+            return if radius <= 0. {
-+                Self::Masked {
-+                    frame: clip,
-+                    radius: 0.,
-+                    corners: 15,
-+                }
-+            } else if same && !uneven {
-+                Self::Masked {
-+                    frame: clip,
-+                    radius,
-+                    corners,
-+                }
-+            } else if same {
-+                Self::Shaped {
-+                    container: placement.bounds,
-+                    frame: clip,
-+                    radii,
-+                }
-+            } else {
-+                Self::Clipped {
-+                    clip,
-+                    frame: [x - clip[0], y - clip[1], width, height],
-+                    radii,
-+                }
-+            };
-+        }
 +        if radius <= 0. {
 +            Self::Square
-+        } else if uneven {
++        } else if radii.iter().any(|corner| *corner > 0. && *corner != radius) {
 +            Self::Shaped {
 +                container: placement.bounds,
-+                frame: shown,
++                frame: placement.view,
 +                radii,
 +            }
 +        } else if fills(x, width, bounds_width) && fills(y, height, bounds_height) {
 +            Self::Rounded { radius, corners }
 +        } else {
 +            Self::Masked {
-+                frame: shown,
++                frame: placement.view,
 +                radius,
 +                corners,
 +            }
@@ -49191,23 +48815,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +                    let bounds = NSRect::new(NSPoint::new(0., 0.), NSSize::new(width, height));
 +                    let _: () = msg_send![&*mask, setFrame: bounds];
 +                    set_rounded_path(&mask, frame, radii);
-+                    (0., 15, Some(mask))
-+                }
-+                Self::Clipped { clip, frame, radii } => {
-+                    let mask = new_layer();
-+                    let [cx, cy, cw, ch] = clip;
-+                    let _: () = msg_send![
-+                        &*mask,
-+                        setFrame: NSRect::new(NSPoint::new(cx, cy), NSSize::new(cw, ch))
-+                    ];
-+                    let _: () = msg_send![&*mask, setMasksToBounds: Bool::YES];
-+                    let inner: Retained<AnyObject> = msg_send![class!(CAShapeLayer), layer];
-+                    let _: () = msg_send![
-+                        &*inner,
-+                        setFrame: NSRect::new(NSPoint::new(0., 0.), NSSize::new(cw, ch))
-+                    ];
-+                    set_rounded_path(&inner, frame, radii);
-+                    let _: () = msg_send![&*mask, addSublayer: &*inner];
 +                    (0., 15, Some(mask))
 +                }
 +            };
@@ -49316,16 +48923,16 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +    }
 +
 +    fn covers(&self, position_in_window: NSPoint) -> bool {
-+        let Some(placement) = self.placement.filter(|placement| placement.layer.is_none()) else {
++        let Some(placement) = self.placement else {
 +            return false;
 +        };
 +        let point = self
 +            .container
 +            .convertPoint_fromView(position_in_window, None);
-+        let [x, y, width, height] = placement.mask_view();
++        let [x, y, width, height] = placement.view;
 +        rounded_rect_contains(
 +            [width, height],
-+            placement.mask_radii(self.corner_radii),
++            self.corner_radii,
 +            [point.x - x, point.y - y],
 +        )
 +    }
@@ -49367,7 +48974,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
  }
  
  /// The order to give the content view's subviews.
-@@ -515,6 +1427,7 @@ struct Stacking {
+@@ -515,6 +1245,7 @@ struct Stacking {
      /// The containers of the views the scene shows, starting with the one painted last.
      front_to_back: Vec<*const NSView>,
      attached: Vec<*const NSView>,
@@ -49375,7 +48982,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
      /// The subviews as they are ordered now, from the back. Those that aren't
      /// native views keep their places among themselves and their side of the
      /// GPUI view.
-@@ -532,13 +1445,13 @@ impl Stacking {
+@@ -532,13 +1263,13 @@ impl Stacking {
              (2, self.front_to_back.len() - index)
          } else if self.attached.contains(&view) {
              (1, 0)
@@ -49392,7 +48999,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          }
      }
  }
-@@ -787,7 +1700,7 @@ fn window_superclass(this: &AnyObject) -> &'static AnyClass {
+@@ -787,7 +1518,7 @@ fn window_superclass(this: &AnyObject) -> &'static AnyClass {
  }
  
  /// Asks GPUI which native view, if any, a point in window coordinates reaches.
@@ -49401,7 +49008,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
      window_state: &Rc<Mutex<MacWindowState>>,
      position_in_window: NSPoint,
  ) -> Option<NativeViewId> {
-@@ -796,13 +1709,67 @@ fn hit_test_native_view(
+@@ -796,13 +1527,67 @@ fn hit_test_native_view(
      if !lock.native_views.is_showing_any() {
          return None;
      }
@@ -49471,7 +49078,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
  }
  
  /// Lets mouse events that GPUI routes to a native view fall through to it.
-@@ -817,8 +1784,17 @@ extern "C" fn hit_test(this: &AnyObject, _: Sel, point: NSPoint) -> *mut AnyObje
+@@ -817,8 +1602,17 @@ extern "C" fn hit_test(this: &AnyObject, _: Sel, point: NSPoint) -> *mut AnyObje
          {
              let position_in_window: NSPoint =
                  msg_send![superview, convertPoint: point, toView: ptr::null::<AnyObject>()];
@@ -49491,7 +49098,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
              }
          }
          msg_send![super(this, class!(NSView)), hitTest: point]
-@@ -832,11 +1808,27 @@ extern "C" fn hit_test(this: &AnyObject, _: Sel, point: NSPoint) -> *mut AnyObje
+@@ -832,11 +1626,27 @@ extern "C" fn hit_test(this: &AnyObject, _: Sel, point: NSPoint) -> *mut AnyObje
  /// GPUI is also given the mouse-down, which reaches nothing behind the view but
  /// lets the window's own content notice a press outside it.
  extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
@@ -49522,7 +49129,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          };
          if let Some(key_down) = key_down_for_native_view(&window_state, this, event) {
              let key_code: u16 = msg_send![event, keyCode];
-@@ -845,8 +1837,17 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
+@@ -845,8 +1655,17 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
                  return;
              }
              note_key_taken_before_view(&window_state, key_code, false);
@@ -49541,7 +49148,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
              window_state.lock().native_views.delivering_key_down = false;
              return;
          }
-@@ -870,7 +1871,7 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
+@@ -870,7 +1689,7 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
          if event_type == NSEventType::FlagsChanged {
              // The view with keyboard input is sent the change, and GPUI isn't,
              // though what GPUI draws can depend on the modifiers held.
@@ -49550,7 +49157,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
              if let Some(modifiers_changed) =
                  modifiers_changed_beside_view(&window_state, this, event)
              {
-@@ -894,6 +1895,22 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
+@@ -894,6 +1713,22 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
          } else {
              None
          };
@@ -49573,7 +49180,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          if clicked.is_none() {
              let is_release = matches!(
                  event_type,
-@@ -907,29 +1924,29 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
+@@ -907,29 +1742,29 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
                      let mut lock = window_state.try_lock()?;
                      lock.native_views
                          .take_button_pressed_in_view(button)
@@ -49610,7 +49217,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          window_state.lock().native_views.clicked = None;
      }
  }
-@@ -941,7 +1958,7 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
+@@ -941,7 +1776,7 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
  ///
  /// `window` must be a live GPUI window, and the window state must be unlocked,
  /// because hit-testing calls back into the GPUI view.
@@ -49619,7 +49226,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
      window_state: &Rc<Mutex<MacWindowState>>,
      window: &AnyObject,
      position_in_window: NSPoint,
-@@ -993,7 +2010,8 @@ fn update_pointer_over_view(window_state: &Rc<Mutex<MacWindowState>>, position_i
+@@ -993,7 +1828,8 @@ fn update_pointer_over_view(window_state: &Rc<Mutex<MacWindowState>>, position_i
  pub(super) fn scene_drawn(state: &mut MacWindowState, scene: &Scene) {
      let views = &mut state.native_views;
      // A scene that shows no view can only take the pointer off one.
@@ -49629,7 +49236,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
  }
  
  /// Looks again for whether the pointer is over a native view, if a scene was
-@@ -1027,19 +2045,35 @@ pub(super) fn native_view_sets_cursor(state: &MacWindowState) -> bool {
+@@ -1027,19 +1863,35 @@ pub(super) fn native_view_sets_cursor(state: &MacWindowState) -> bool {
  }
  
  extern "C" fn make_first_responder(this: &AnyObject, _: Sel, responder: *mut AnyObject) -> Bool {
@@ -49670,7 +49277,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          }
          let views = &lock.native_views;
          let gpui_view = lock.native_view.as_ptr();
-@@ -1060,7 +2094,7 @@ extern "C" fn make_first_responder(this: &AnyObject, _: Sel, responder: *mut Any
+@@ -1060,7 +1912,7 @@ extern "C" fn make_first_responder(this: &AnyObject, _: Sel, responder: *mut Any
              return Bool::NO;
          }
  
@@ -49679,7 +49286,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          if !accepted.as_bool() {
              return accepted;
          }
-@@ -1134,9 +2168,9 @@ unsafe fn key_down_for_native_view(
+@@ -1134,9 +1986,9 @@ unsafe fn key_down_for_native_view(
          }
          let first_responder: *mut AnyObject = msg_send![window, firstResponder];
          lock.native_views.containing(first_responder)?;
@@ -49691,7 +49298,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
              PlatformInput::KeyDown(key_down) => Some(key_down),
              _ => None,
          }
-@@ -1239,14 +2273,30 @@ extern "C" fn window_perform_key_equivalent(
+@@ -1239,14 +2091,30 @@ extern "C" fn window_perform_key_equivalent(
      _: Sel,
      event: *mut AnyObject,
  ) -> Bool {
@@ -49726,7 +49333,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          };
          let delivering_key_down = window_state.lock().native_views.delivering_key_down;
          if !delivering_key_down
-@@ -1265,7 +2315,7 @@ extern "C" fn window_perform_key_equivalent(
+@@ -1265,7 +2133,7 @@ extern "C" fn window_perform_key_equivalent(
          };
          if !performed.as_bool() {
              // The rest of the window is asked next, such as a control in the titlebar.
@@ -49735,16 +49342,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          }
          window_state.lock().native_views.routing_key_equivalent = false;
          if performed.as_bool() || delivering_key_down {
-@@ -1285,7 +2335,7 @@ extern "C" fn window_perform_key_equivalent(
- /// # Safety
- ///
- /// `window` must be a live GPUI window.
--unsafe fn native_view_with_keyboard_input(
-+pub(super) unsafe fn native_view_with_keyboard_input(
-     window_state: &Rc<Mutex<MacWindowState>>,
-     window: &AnyObject,
- ) -> Option<Retained<NSView>> {
-@@ -1299,14 +2349,30 @@ unsafe fn native_view_with_keyboard_input(
+@@ -1299,14 +2167,30 @@ unsafe fn native_view_with_keyboard_input(
  
  /// Gives GPUI a key press that came back up the responder chain unused.
  extern "C" fn window_key_down(this: &AnyObject, _: Sel, event: *mut AnyObject) {
@@ -49779,7 +49377,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          };
          let passed_up = window_state
              .lock()
-@@ -1447,28 +2513,35 @@ mod tests {
+@@ -1447,28 +2331,33 @@ mod tests {
          // bottom of the content view.
          let gpui_frame = [0., 10., 400., 300.];
          let bounds = scaled(100., 40., 200., 400.);
@@ -49794,7 +49392,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +                bounds: [100., 200.],
                  view: [0., 0., 100., 200.],
 +                alpha: 1.,
-+                layer: None,
              })
          );
  
@@ -49809,7 +49406,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +                bounds: [90., 170.],
                  view: [-10., 0., 100., 200.],
 +                alpha: 1.,
-+                layer: None,
              })
          );
  
@@ -49818,7 +49414,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
          assert_eq!(hidden, None);
      }
  
-@@ -1586,6 +2659,7 @@ mod tests {
+@@ -1586,6 +2475,7 @@ mod tests {
              gpui_view: gpui_view.as_ptr(),
              front_to_back: vec![front.as_ptr(), back.as_ptr()],
              attached: vec![hidden.as_ptr(), back.as_ptr(), front.as_ptr()],
@@ -49826,7 +49422,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
              current: back_to_front
                  .iter()
                  .map(|view| view.as_ptr().cast_const())
-@@ -1608,6 +2682,915 @@ mod tests {
+@@ -1608,6 +2498,711 @@ mod tests {
          );
      }
  
@@ -50038,7 +49634,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +            bounds: [100., 200.],
 +            view: [0., 0., 100., 200.],
 +            alpha: 1.,
-+            layer: None,
 +        };
 +        assert_eq!(
 +            CornerShape::new(&whole, [10.; 4]),
@@ -50068,7 +49663,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +            bounds: [90., 170.],
 +            view: [-10., 0., 100., 200.],
 +            alpha: 1.,
-+            layer: None,
 +        };
 +        assert_eq!(
 +            CornerShape::new(&clipped, [10., 10., 0., 0.]),
@@ -50114,7 +49708,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +                    bounds: [40., 40.],
 +                    view: [0., 0., 40., 40.],
 +                    alpha: 1.,
-+                    layer: None,
 +                },
 +                [20.; 4],
 +            )
@@ -50201,7 +49794,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +                bounds: [100., 200.],
 +                view: [0., 0., 100., 200.],
 +                alpha: f64::from(0.4f32),
-+                layer: None,
 +            })
 +        );
 +
@@ -50215,221 +49807,8 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +                bounds: [100., 100.],
 +                view: [0., -100., 100., 200.],
 +                alpha: f64::from(0.4f32),
-+                layer: None,
 +            })
 +        );
-+    }
-+
-+    #[test]
-+    fn a_layer_scaled_view_keeps_its_bounds_and_scales_through_its_container_layer() {
-+        let scaled = |x: f32, y: f32, width: f32, height: f32| Bounds {
-+            origin: point(ScaledPixels(x), ScaledPixels(y)),
-+            size: size(ScaledPixels(width), ScaledPixels(height)),
-+        };
-+        let mut half = native_view(scaled(150., 140., 100., 200.), scaled(0., 0., 800., 600.));
-+        half.layout_size = size(ScaledPixels(200.), ScaledPixels(400.));
-+        half.scale = 0.5;
-+        half.scales_by_layer = true;
-+        let placement = Placement::new(&half, 2., [0., 10., 400., 300.]).expect("shown");
-+        assert_eq!(
-+            placement,
-+            Placement {
-+                container: [50., 90., 100., 200.],
-+                bounds: [100., 200.],
-+                view: [0., 0., 100., 200.],
-+                alpha: 1.,
-+                layer: Some(LayerScale {
-+                    scale: [0.5, 0.5],
-+                    center: [50., 100.],
-+                    clip: [0., 0., 100., 200.],
-+                }),
-+            }
-+        );
-+        assert_eq!(
-+            CornerShape::new(&placement, [10.; 4]),
-+            CornerShape::Masked {
-+                frame: [0., 0., 100., 200.],
-+                radius: 10.,
-+                corners: 15
-+            },
-+            "the mask sits in pre-sublayerTransform coordinates so sublayerTransform scales it once with the view"
-+        );
-+        assert_eq!(
-+            CornerShape::new(&placement, [0.; 4]),
-+            CornerShape::Masked {
-+                frame: [0., 0., 100., 200.],
-+                radius: 0.,
-+                corners: 15
-+            },
-+            "a square layer-scaled view still clips to its pre-transform clip rect"
-+        );
-+        let mut clipped = half;
-+        clipped.content_mask.bounds = scaled(150., 140., 50., 200.);
-+        let clipped_placement =
-+            Placement::new(&clipped, 2., [0., 10., 400., 300.]).expect("clipped");
-+        assert_eq!(
-+            CornerShape::new(&clipped_placement, [10.; 4]),
-+            CornerShape::Clipped {
-+                clip: [0., 0., 50., 200.],
-+                frame: [0., 0., 100., 200.],
-+                radii: [10.; 4],
-+            },
-+            "a content mask clip maps into pre-sublayerTransform coordinates and intersects with the unscaled rounded card"
-+        );
-+        let mut stretched = half;
-+        stretched.axis_scale = point(2., 1.);
-+        assert_eq!(
-+            Placement::new(&stretched, 2., [0., 10., 400., 300.])
-+                .and_then(|placement| placement.layer),
-+            None,
-+            "an uneven scale keeps bounds scaling, so the mask and GPUI's hit test agree"
-+        );
-+        unsafe {
-+            let content: Retained<NSView> = msg_send![class!(NSView), new];
-+            content.setFrame(NSRect::new(NSPoint::new(0., 0.), NSSize::new(400., 300.)));
-+            let container: Retained<NSView> = msg_send![container_class(), new];
-+            let _: () = msg_send![&*container, setClipsToBounds: true];
-+            let page: Retained<NSView> = msg_send![class!(NSView), new];
-+            container.addSubview(&page);
-+            content.addSubview(&container);
-+            place(&container, &page, &placement);
-+            let seen = page.convertRect_toView(page.bounds(), Some(&content));
-+            assert_eq!(
-+                (seen.size.width, seen.size.height),
-+                (100., 200.),
-+                "a view that measures itself in window points still sees its layout size"
-+            );
-+            let visible = page.visibleRect();
-+            assert_eq!(
-+                (
-+                    visible.origin.x,
-+                    visible.origin.y,
-+                    visible.size.width,
-+                    visible.size.height
-+                ),
-+                (0., 0., 100., 200.),
-+                "a clipping container keeps the whole unscaled page visible before sublayerTransform"
-+            );
-+            let layer: *mut AnyObject = msg_send![&*container, layer];
-+            assert!(!layer.is_null(), "the container is layer backed");
-+            let bounds: NSRect = msg_send![layer, bounds];
-+            let anchor_point: NSPoint = msg_send![layer, anchorPoint];
-+            let anchor = [
-+                bounds.origin.x + anchor_point.x * bounds.size.width,
-+                bounds.origin.y + anchor_point.y * bounds.size.height,
-+            ];
-+            let transform: LayerTransform = msg_send![layer, sublayerTransform];
-+            assert_eq!(
-+                transform,
-+                LayerTransform::scaled_about([0.5, 0.5], [50., 100.], anchor)
-+            );
-+            let map = |p: [f64; 2]| {
-+                [
-+                    anchor[0] + transform.0[0] * (p[0] - anchor[0]) + transform.0[12],
-+                    anchor[1] + transform.0[5] * (p[1] - anchor[1]) + transform.0[13],
-+                ]
-+            };
-+            assert_eq!(
-+                map([50., 100.]),
-+                [50., 100.],
-+                "the scale is about the view's centre"
-+            );
-+            assert_eq!(
-+                map([0., 0.]),
-+                [25., 50.],
-+                "the view's corner lands on what shows"
-+            );
-+            assert_eq!(
-+                map([100., 200.]),
-+                [75., 150.],
-+                "the view's far corner lands on what shows"
-+            );
-+
-+            page.setWantsLayer(true);
-+            let page_layer: Retained<AnyObject> = msg_send![&*page, layer];
-+            set_layer_color(&page_layer, Some(&NSColor::redColor()));
-+
-+            let render_red_bounds = |target: &NSView, width: usize, height: usize| {
-+                let mut pixels = vec![0u8; width * height * 4];
-+                let space = objc2_core_graphics::CGColorSpace::new_device_rgb().unwrap();
-+                let ctx = objc2_core_graphics::CGBitmapContextCreate(
-+                    pixels.as_mut_ptr().cast(),
-+                    width,
-+                    height,
-+                    8,
-+                    width * 4,
-+                    Some(&space),
-+                    objc2_core_graphics::CGImageAlphaInfo::PremultipliedLast.0,
-+                )
-+                .unwrap();
-+                let target_layer: *mut AnyObject = msg_send![target, layer];
-+                let _: () = msg_send![target_layer, renderInContext: &*ctx];
-+                let mut min_x = width;
-+                let mut max_x = 0usize;
-+                let mut min_y = height;
-+                let mut max_y = 0usize;
-+                let mut count = 0usize;
-+                for y in 0..height {
-+                    for x in 0..width {
-+                        let i = (y * width + x) * 4;
-+                        if pixels[i] > 180 && pixels[i + 3] > 180 {
-+                            min_x = min_x.min(x);
-+                            max_x = max_x.max(x);
-+                            min_y = min_y.min(y);
-+                            max_y = max_y.max(y);
-+                            count += 1;
-+                        }
-+                    }
-+                }
-+                assert!(count > 0, "rendered layer produced no red pixels");
-+                let red_at = |x: usize, y: usize| pixels[(y * width + x) * 4];
-+                let corner_red = red_at(min_x, min_y);
-+                let center_red = red_at(width / 2, height / 2);
-+                (min_x, max_x, min_y, max_y, count, corner_red, center_red)
-+            };
-+
-+            with_disabled_actions(|| CornerShape::new(&placement, [10.; 4]).apply(&container));
-+            let (min_x, max_x, min_y, max_y, count, corner_red, center_red) =
-+                render_red_bounds(&container, 100, 200);
-+            assert!(
-+                count > 4500,
-+                "layer mask scales once with sublayerTransform rather than double-clipping ({count} red px)"
-+            );
-+            assert_eq!(
-+                (min_x, max_x, min_y, max_y),
-+                (25, 74, 50, 149),
-+                "rendered scaled page spans the exact 50x100 scaled rect"
-+            );
-+            assert_eq!(corner_red, 0, "rounded corner outside arc is masked out");
-+            assert!(center_red > 200, "center pixel is opaque red");
-+
-+            place(&container, &page, &clipped_placement);
-+            with_disabled_actions(|| {
-+                CornerShape::new(&clipped_placement, [10.; 4]).apply(&container)
-+            });
-+            let (cmin_x, cmax_x, cmin_y, cmax_y, ccount, ccorner_red, _) =
-+                render_red_bounds(&container, 100, 200);
-+            assert!(
-+                ccount > 2200,
-+                "clipped scaled page keeps visible half ({ccount} red px)"
-+            );
-+            assert_eq!(
-+                (cmin_x, cmax_x, cmin_y, cmax_y),
-+                (25, 49, 50, 149),
-+                "content mask clip maps cleanly into pre-sublayerTransform coordinates"
-+            );
-+            assert_eq!(ccorner_red, 0, "rounded left corner remains masked out");
-+
-+            let mut whole = placement;
-+            whole.layer = None;
-+            place(&container, &page, &whole);
-+            let reset: LayerTransform = msg_send![layer, sublayerTransform];
-+            assert_eq!(
-+                reset,
-+                LayerTransform::IDENTITY,
-+                "an unscaled view resets the layer"
-+            );
-+        }
 +    }
 +
 +    #[test]
@@ -50451,7 +49830,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +                bounds: [100., 100.],
 +                view: [0., 0., 100., 100.],
 +                alpha: 1.,
-+                layer: None,
 +            })
 +        );
 +
@@ -50527,10 +49905,29 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +            ));
 +            let layer: *mut AnyObject = msg_send![&*container, layer];
 +            if !layer.is_null() {
-+                let sublayer_transform: LayerTransform = msg_send![layer, sublayerTransform];
-+                assert_eq!(sublayer_transform, LayerTransform::IDENTITY);
++                let sublayer_transform: [f64; 16] = {
++                    let transform: CATransform3DProbe = msg_send![layer, sublayerTransform];
++                    transform.0
++                };
++                assert_eq!(sublayer_transform, CATransform3DProbe::IDENTITY.0);
 +            }
 +        }
++    }
++
++    #[repr(C)]
++    #[derive(Clone, Copy)]
++    struct CATransform3DProbe([f64; 16]);
++
++    impl CATransform3DProbe {
++        const IDENTITY: Self = Self([
++            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
++        ]);
++    }
++
++    // SAFETY: The layout matches `CATransform3D`, sixteen `CGFloat`s.
++    unsafe impl objc2::Encode for CATransform3DProbe {
++        const ENCODING: objc2::Encoding =
++            objc2::Encoding::Struct("CATransform3D", &[f64::ENCODING; 16]);
 +    }
 +
 +    fn place(container: &NSView, page: &NSView, placement: &Placement) {
@@ -50562,7 +49959,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +                bounds: [100., 50.],
 +                view: [0., 0., 100., 50.],
 +                alpha: 0.5,
-+                layer: None,
 +            };
 +            place(&container, &page, &animated);
 +            assert_eq!(container.alphaValue(), 0.5);
@@ -50591,7 +49987,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +                bounds: [100., 50.],
 +                view: [0., 0., 100., 50.],
 +                alpha: 1.,
-+                layer: None,
 +            };
 +            place(&container, &page, &identity);
 +            assert_eq!(container.alphaValue(), 1.);
@@ -50613,7 +50008,6 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +            bounds: [100., 200.],
 +            view: [0., 0., 100., 200.],
 +            alpha: 1.,
-+            layer: None,
 +        };
 +        assert_eq!(
 +            CornerShape::new(&scaled, [10.; 4]),
@@ -50648,14 +50042,12 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc8
 +            bounds: [400., 300.],
 +            view: [0., 0., 400., 300.],
 +            alpha: 1.,
-+            layer: None,
 +        };
 +        let resized = Placement {
 +            container: [50., 50., 600., 500.],
 +            bounds: [600., 500.],
 +            view: [0., 0., 600., 500.],
 +            alpha: 1.,
-+            layer: None,
 +        };
 +        unsafe {
 +            let content: Retained<NSView> = msg_send![class!(NSView), new];

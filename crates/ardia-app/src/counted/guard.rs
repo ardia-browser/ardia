@@ -16,7 +16,6 @@ const REVIEWED: &[(&str, &str)] = &[
     ("boot.rs schedule dispatch", "per-event"),
     ("calendar.rs on_change block", "per-event"),
     ("calendar.rs start thread", "per-event"),
-    ("content_blocker/mod.rs delay thread", "no-telemetry"),
     (
         "content_blocker/menu_pick.rs watch_menu_picks block",
         "per-event",
@@ -237,6 +236,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("window_frames.rs restore_and_watch_aux block", "per-event"),
     ("window_frames.rs watch block", "per-event"),
     ("window_frames.rs watch block", "per-event"),
+    ("window_roles.rs answer_for_class block", "no-telemetry"),
     ("plugins/service.rs schedule_flush thread", "token-captured"),
     ("meadow.rs cover_later dispatch", "no-telemetry"),
 ];
@@ -265,7 +265,6 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("link_clicks.rs notes", "no-telemetry"),
     ("link_clicks.rs tabs", "no-telemetry"),
     ("link_sources.rs SENDERS", "data"),
-    ("live/mod.rs google_redirects", "data"),
     ("page_swipe.rs queued", "data"),
     ("plugins/service.rs commits", "token-captured"),
     ("plugins/service.rs outbox", "token-captured"),

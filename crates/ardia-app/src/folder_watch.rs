@@ -66,10 +66,12 @@ fn stream_paths(roots: &[Root]) -> Vec<String> {
     paths
 }
 
+const MUST_SCAN_SUB_DIRS: u32 = 0x0000_0001;
 const ROOT_CHANGED: u32 = 0x20;
 const MOUNT: u32 = 0x40;
 const UNMOUNT: u32 = 0x80;
 const REANCHOR_FLAGS: u32 = ROOT_CHANGED | MOUNT | UNMOUNT;
+const PASS_THROUGH_FLAGS: u32 = MUST_SCAN_SUB_DIRS | REANCHOR_FLAGS;
 
 fn hits(roots: &[Root], changed: &[(String, u32)]) -> Vec<String> {
     roots
@@ -87,7 +89,7 @@ fn hits(roots: &[Root], changed: &[(String, u32)]) -> Vec<String> {
                         .strip_prefix(path)
                         .is_some_and(|rest| rest.starts_with('/'))
                 {
-                    return (flags & REANCHOR_FLAGS) != 0
+                    return (flags & PASS_THROUGH_FLAGS) != 0
                         || std::fs::symlink_metadata(&root.real).is_ok();
                 }
                 true
@@ -564,6 +566,13 @@ mod tests {
         let beside = (format!("{}/session.json", root.stream), 0);
         assert!(hits(std::slice::from_ref(&root), &[beside]).is_empty());
         assert!(hits(std::slice::from_ref(&root), &[(root.stream.clone(), 0)]).is_empty());
+        assert_eq!(
+            hits(
+                std::slice::from_ref(&root),
+                &[(root.stream.clone(), MUST_SCAN_SUB_DIRS)]
+            ),
+            vec![missing.to_str().unwrap().to_owned()]
+        );
         assert_eq!(
             hits(
                 std::slice::from_ref(&root),

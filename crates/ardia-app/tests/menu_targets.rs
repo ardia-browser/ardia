@@ -295,6 +295,75 @@ fn page_commands_with_a_peek_open_run_on_the_peek() {
 }
 
 #[test]
+fn peek_control_zoom_keeps_an_explicit_tab_target() {
+    let h = Harness::new();
+    let window = h.window();
+    let under = h.open(&window, "https://under-zoom.example/");
+    h.app
+        .dispatch_action(Action::OpenPeek {
+            window: window.clone(),
+            url: "https://peek-zoom.example/".into(),
+            source: Some(under.clone()),
+        })
+        .unwrap();
+    h.pump();
+    let peek = h
+        .app
+        .store()
+        .snapshot()
+        .shown_peek(window.as_str())
+        .expect("a peek")
+        .tab_id
+        .clone();
+    let zoom = |tab: &TabId| h.app.store().snapshot().tab(tab.as_str()).unwrap().zoom;
+    for (command, value) in [
+        ("zoomIn", 1.1),
+        ("zoomOut", 1.0),
+        ("zoomIn", 1.1),
+        ("zoomReset", 1.0),
+    ] {
+        h.app
+            .answer_control("run", &json!({ "command": command, "tab": under.as_str() }))
+            .unwrap();
+        h.pump();
+        assert!((zoom(&under) - value).abs() < 0.001, "{command}");
+        assert_eq!(zoom(&peek), 1.0);
+    }
+}
+
+#[test]
+fn peek_control_view_source_uses_the_peek_or_the_named_tab() {
+    for named in [false, true] {
+        let h = Harness::new();
+        let window = h.window();
+        let background = h.open(&window, "https://background-source.example/");
+        let under = h.open(&window, "https://under-source.example/");
+        h.app
+            .dispatch_action(Action::OpenPeek {
+                window: window.clone(),
+                url: "https://peek-source.example/".into(),
+                source: Some(under),
+            })
+            .unwrap();
+        h.pump();
+        let request = if named {
+            json!({ "command": "viewSource", "tab": background.as_str() })
+        } else {
+            json!({ "command": "viewSource" })
+        };
+        h.app.answer_control("run", &request).unwrap();
+        h.pump();
+        let state = h.app.store().snapshot();
+        let source = if named {
+            "view-source:https://background-source.example/"
+        } else {
+            "view-source:https://peek-source.example/"
+        };
+        assert_eq!(state.active_tab(window.as_str()).unwrap().url, source);
+    }
+}
+
+#[test]
 fn the_native_mute_title_follows_the_same_peek_as_the_command() {
     let h = Harness::new();
     let window = h.window();

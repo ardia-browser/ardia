@@ -1,10 +1,14 @@
 import { CONFLUENCE_CQL, DRIVE_QUERY, mapBitbucket, mapConfluence, mapDrive, mapNotion, NOTION_SEARCH_BODY, type BitbucketPR, type BitbucketStatuses, type ConfluenceSearch, type DriveFiles, type NotionSearch, type NotionUsers } from "./documents";
 import { createGithubClient } from "./githubClient";
 import { asSecret, sameSecret } from "@ardia/core";
-import { basic, bearer, deleteSecret, endpoints, form, getSecret, googleTokensOf, request, setSecret as keychainSaveToken, storedGoogleTokens, type GoogleTokens, type LiveToken } from "./net";
+import { basic, bearer, deleteSecret, endpoints, form, getSecret, googleTokensOf, request, setSecret as keychainSaveToken, storedGoogleTokens, timedOut, type GoogleTokens, type LiveToken } from "./net";
 import { live, setAccount, updateConfig } from "./store";
 import { LiveError, type CompletionState, type LiveAccount, type LiveFolder, type LiveItem, type LiveSourceId } from "./types";
 import { symbolIcon } from "../../lib/customIcon";
+import { failAfter } from "../../lib/deadline";
+
+export const SOURCE_DEADLINE_MS = 120_000;
+export const withinSourceDeadline = <T>(work: Promise<T>) => failAfter(work, SOURCE_DEADLINE_MS, timedOut);
 
 export type LiveSource = {
   id: LiveSourceId;

@@ -22,6 +22,14 @@ impl MemoryTransport {
         format!("F{:025}", *next)
     }
 
+    pub fn copy(&self) -> MemoryTransport {
+        MemoryTransport {
+            files: Mutex::new(self.files.lock().clone()),
+            next: Mutex::new(*self.next.lock()),
+            injected: Mutex::new(*self.injected.lock()),
+        }
+    }
+
     pub fn inject(&self, scope: &str, device: &str, ops: Vec<(&str, Value)>) {
         let seq = {
             let mut injected = self.injected.lock();

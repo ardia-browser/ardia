@@ -76,13 +76,12 @@ class Chrome {
   finishInstalls() {
     for (const [id, change] of this.pending) {
       const s = this.folder.store.get(id)!;
-      const matches = !!change.approval && change.approval.v === s.version && change.approval.fps.includes(s.fingerprint);
       this.installed.set(id, {
         id,
         syncable: true,
         version: s.version,
         fingerprint: s.fingerprint,
-        approved: matches,
+        approved: false,
         userDisabled: !change.record.on,
         incognito: change.record.inc,
         pinned: change.record.pin,
@@ -103,8 +102,7 @@ class Chrome {
           this.pending.set(change.id, change);
         } else {
           const e = this.installed.get(change.id)!;
-          const grant = !!change.approval && change.approval.v === e.version && change.approval.fps.includes(e.fingerprint);
-          this.installed.set(change.id, { ...e, userDisabled: !change.record.on, incognito: change.record.inc, pinned: change.record.pin, approved: e.approved || grant });
+          this.installed.set(change.id, { ...e, userDisabled: !change.record.on, incognito: change.record.inc, pinned: change.record.pin });
         }
         return true;
       },
@@ -114,6 +112,13 @@ class Chrome {
       },
       keepInstalled: (id: string) => {
         this.intents[id] = { kind: "installed", g: ++this.generation };
+      },
+      hold: (id: string) => {
+        if (this.intents[id]?.kind !== "held") this.intents[id] = { kind: "held", g: ++this.generation };
+        return true;
+      },
+      release: (id: string) => {
+        if (this.intents[id]?.kind === "held") delete this.intents[id];
       },
     };
   }
@@ -155,19 +160,28 @@ async function rounds(macs: Mac[], n = 3) {
   for (let i = 0; i < n; i++) for (const m of macs) await m.sync();
 }
 
-test("an extension installed on one Mac installs on the other with its state, and its approval", async () => {
+test("an extension installed on one Mac arrives on the other turned off, with no grant, until it is turned on there", async () => {
   const folder = new Folder();
   const a = new Mac("devA", folder);
   const b = new Mac("devB", folder, { joining: true });
-  a.chrome.userInstall(E1, { userDisabled: true, pinned: true, incognito: true });
+  a.chrome.userInstall(E1, { pinned: true, incognito: true });
   await rounds([a, b]);
   const e = b.chrome.installed.get(E1)!;
-  assert.deepEqual([e.userDisabled, e.pinned, e.incognito, e.approved], [true, true, true, true]);
+  assert.deepEqual([e.userDisabled, e.pinned, e.incognito, e.approved], [true, true, false, false]);
   const install = b.chrome.changes.find((c) => c.kind === "install")!;
-  assert.deepEqual(install.kind === "install" && install.approval, { v: "1.0", fps: ["tabs"] });
+  assert.deepEqual(install, { kind: "install", id: E1, record: { on: false, inc: false, pin: true } });
+  assert.equal(b.chrome.intents[E1]?.kind, "held");
+  assert.equal(a.state.records[extensionApprovalKey(E1)], undefined, "no approval is published");
+  assert.deepEqual(a.state.records[extensionKey(E1)]!.v, { on: true, inc: true, pin: true }, "the held copy's off state isn't published");
   const seq = [a.state.seq, b.state.seq];
   await rounds([a, b]);
   assert.deepEqual([a.state.seq, b.state.seq], seq, "nothing echoes back");
+  b.chrome.installed.get(E1)!.userDisabled = false;
+  await rounds([b, a]);
+  assert.equal(b.chrome.intents[E1], undefined, "turning it on there ends the hold");
+  a.chrome.installed.get(E1)!.userDisabled = true;
+  await rounds([a, b]);
+  assert.equal(b.chrome.installed.get(E1)!.userDisabled, true, "from then on its state follows");
 });
 
 test("enable, disable, incognito and pin follow; the later edit wins", async () => {
@@ -176,6 +190,8 @@ test("enable, disable, incognito and pin follow; the later edit wins", async () 
   const b = new Mac("devB", folder, { joining: true });
   a.chrome.userInstall(E1);
   await rounds([a, b]);
+  b.chrome.installed.get(E1)!.userDisabled = false;
+  await rounds([b, a]);
   a.chrome.installed.get(E1)!.userDisabled = true;
   await rounds([a, b]);
   assert.equal(b.chrome.installed.get(E1)!.userDisabled, true);
@@ -188,7 +204,7 @@ test("enable, disable, incognito and pin follow; the later edit wins", async () 
   b.chrome.installed.get(E1)!.incognito = false;
   b.chrome.installed.get(E1)!.pinned = false;
   await rounds([a, b, a]);
-  assert.deepEqual(a.chrome.installed.get(E1), b.chrome.installed.get(E1));
+  assert.deepEqual({ ...a.chrome.installed.get(E1), approved: null }, { ...b.chrome.installed.get(E1), approved: null });
   assert.equal(a.chrome.installed.get(E1)!.pinned, false);
 });
 
@@ -205,7 +221,7 @@ test("a removal is a live record: other Macs keep their copy but never install i
   await rounds([b, a]);
   assert.deepEqual(a.ids(), [E1, E2], "sync never uninstalls");
   assert.deepEqual(a.state.records[extensionKey(E1)]!.v, { removed: true });
-  assert.deepEqual(b.chrome.intents, {}, "the intent settles once published");
+  assert.deepEqual(Object.keys(b.chrome.intents), [E2], "the removal settles once published; the copy it never turned on stays held");
   await rounds([a, b, c], 4);
   assert.deepEqual([a.ids(), b.ids(), c.ids()], [[E1, E2], [E2], [E2]]);
   assert.deepEqual(a.state.records[extensionKey(E1)]!.v, { removed: true }, "A's copy doesn't put it back");
@@ -254,33 +270,7 @@ test("a joining Mac with the same extension takes the synced state, not its own 
   assert.deepEqual([b.chrome.installed.get(E1)!.pinned, b.chrome.installed.get(E1)!.userDisabled], [true, true]);
 });
 
-test("a newer store version than the approved one installs without the grant, and approval doesn't regress", async () => {
-  const folder = new Folder();
-  const a = new Mac("devA", folder);
-  const b = new Mac("devB", folder, { joining: true });
-  a.chrome.userInstall(E3);
-  await a.sync();
-  folder.store.set(E3, { version: "3.1", fingerprint: "all-hosts,downloads" });
-  await rounds([b, a]);
-  assert.equal(b.chrome.installed.get(E3)!.approved, false);
-  assert.deepEqual(a.state.records[extensionApprovalKey(E3)]!.v, { v: "3.0", fps: ["all-hosts"] });
-  b.chrome.installed.get(E3)!.approved = true;
-  await rounds([b, a]);
-  assert.deepEqual(a.state.records[extensionApprovalKey(E3)]!.v, { v: "3.1", fps: ["all-hosts,downloads"] });
-});
-
-test("the same version with other permissions isn't granted", async () => {
-  const folder = new Folder();
-  const a = new Mac("devA", folder);
-  const b = new Mac("devB", folder, { joining: true });
-  a.chrome.userInstall(E3);
-  await a.sync();
-  folder.store.set(E3, { version: "3.0", fingerprint: "all-hosts,history" });
-  await rounds([b, a]);
-  assert.equal(b.chrome.installed.get(E3)!.approved, false);
-});
-
-test("a Mac that already has the approved version, disabled for permissions, gets the grant", async () => {
+test("no approval is published or applied: a Mac with the extension disabled for permissions isn't granted", async () => {
   const folder = new Folder();
   const a = new Mac("devA", folder);
   const b = new Mac("devB", folder, { joining: true });
@@ -288,8 +278,10 @@ test("a Mac that already has the approved version, disabled for permissions, get
   b.chrome.intents = {};
   await b.sync();
   a.chrome.userInstall(E3);
+  folder.files.set("old-approval", JSON.stringify({ v: 1, kind: "log", device: "devOld", seq: 1, at: folder.now, ops: [{ k: extensionApprovalKey(E3), h: "000000000.0000.devOld", v: { v: "3.0", fps: ["all-hosts"] } }] }));
   await rounds([a, b]);
-  assert.equal(b.chrome.installed.get(E3)!.approved, true);
+  assert.equal(b.chrome.installed.get(E3)!.approved, false);
+  assert.equal(a.state.records[extensionApprovalKey(E3)]?.h, "000000000.0000.devOld", "a republishes nothing over it");
 });
 
 test("a missing or null record never removes anything, and an ineligible extension is never published or removed", async () => {
@@ -415,20 +407,6 @@ test("an upgraded Mac holding a removal it hadn't applied doesn't republish its 
   await rounds([b, a]);
   assert.deepEqual([a.ids(), b.ids()], [[], [E1]]);
   assert.deepEqual(a.state.records[extensionKey(E1)]!.v, { removed: true });
-});
-
-test("Chrome's own reading of the same version's permissions is added, and Macs that differ settle without a loop", async () => {
-  const folder = new Folder();
-  const a = new Mac("devA", folder);
-  const b = new Mac("devB", folder, { joining: true });
-  a.chrome.userInstall(E3);
-  await rounds([a, b]);
-  b.chrome.installed.get(E3)!.fingerprint = "all-hosts,newer-chrome";
-  await rounds([b, a]);
-  assert.deepEqual(a.state.records[extensionApprovalKey(E3)]!.v, { v: "3.0", fps: ["all-hosts", "all-hosts,newer-chrome"] });
-  const seq = [a.state.seq, b.state.seq];
-  await rounds([a, b]);
-  assert.deepEqual([a.state.seq, b.state.seq], seq);
 });
 
 test("an install still settling isn't published with Chrome's defaults", async () => {
@@ -564,4 +542,41 @@ test("reconciling stops before installing when quitting begins during its read",
   const adapter = extensionsAdapter({ ...host, read: async () => ((quitting = true), host.read()) });
   await adapter.reconcile(visible(b.state, "ext:"), folder.now + 10 * 60_000, () => quitting);
   assert.deepEqual(b.chrome.changes, []);
+});
+
+test("an older authentic folder served to a fresh Mac never turns a removed extension on or grants it", async () => {
+  const folder = new Folder();
+  const a = new Mac("devA", folder);
+  a.chrome.userInstall(E3, { incognito: true });
+  await rounds([a], 2);
+  await compact(a.state, folder.transport(), "p", a.id, folder.now, {}, true);
+  assert.ok([...folder.files.values()].some((f) => f.includes('"snapshot"')));
+  const replayed = new Folder();
+  replayed.files = new Map(folder.files);
+  replayed.counter = folder.counter;
+  replayed.now = folder.now;
+  a.chrome.userUninstall(E3);
+  await rounds([a], 2);
+  assert.deepEqual(a.state.records[extensionKey(E3)]!.v, { removed: true });
+
+  const b = new Mac("devB", replayed, { joining: true });
+  await rounds([b], 3);
+  assert.deepEqual(b.chrome.changes, [{ kind: "install", id: E3, record: { on: false, inc: false, pin: false } }]);
+  const e = b.chrome.installed.get(E3)!;
+  assert.deepEqual([e.userDisabled, e.incognito, e.approved], [true, false, false]);
+  const published = [...replayed.files.values()].map((p) => JSON.parse(p)).filter((f) => f.device === "devB").flatMap((f) => f.ops ?? []).filter((op: { k: string }) => op.k.startsWith("ext:"));
+  assert.deepEqual(published, [], "the held copy isn't published");
+});
+
+test("a joining Mac never turns on, or allows in private windows, an extension it has turned off", async () => {
+  const folder = new Folder();
+  const a = new Mac("devA", folder);
+  a.chrome.userInstall(E1, { incognito: true });
+  await a.sync();
+  const b = new Mac("devB", folder, { joining: true });
+  b.chrome.userInstall(E1, { userDisabled: true, pinned: true });
+  b.chrome.intents = {};
+  await b.sync();
+  const e = b.chrome.installed.get(E1)!;
+  assert.deepEqual([e.userDisabled, e.incognito, e.pinned], [true, false, false]);
 });

@@ -6,6 +6,7 @@ import { engineProfile } from "../browser/model";
 import { profileOpened } from "../profiles/profileLoading";
 import { consentToken } from "../telemetry/client";
 import { warnFor } from "../telemetry/logs";
+import { noteExtensionHeldInstall } from "../telemetry/syncSafetyCounts";
 import { parseSaved, unchanged, versionedJson, type Migrations } from "../../lib/savedDocument";
 
 const DOC = "sync-extensions.json";
@@ -15,6 +16,7 @@ const DOC_MIGRATIONS: Migrations = { 0: unchanged };
 type Intents = { generation: number; profiles: Record<string, Record<string, ExtensionIntent>> };
 
 let intents: Intents | null = null;
+let unreadable = false;
 
 function stored(): Intents {
   if (intents) return intents;
@@ -22,12 +24,21 @@ function stored(): Intents {
     const saved = (parseSaved(readDocument(DOC), DOC_VERSION, DOC_MIGRATIONS) ?? {}) as Partial<Intents>;
     intents = { generation: Number(saved.generation) || 0, profiles: saved.profiles ?? {} };
   } catch {
+    unreadable = true;
     intents = { generation: 0, profiles: {} };
   }
   return intents;
 }
 
-const save = () => writeDocument(DOC, versionedJson(stored(), DOC_VERSION));
+function save(): boolean {
+  if (unreadable) return false;
+  try {
+    writeDocument(DOC, versionedJson(stored(), DOC_VERSION));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function note(profile: string, id: string, kind: ExtensionIntent["kind"]) {
   const all = stored();
@@ -55,7 +66,7 @@ export const onSyncedExtensionChange = (listener: (profile: string) => void) => 
 
 async function change(profile: string, c: ExtensionChange): Promise<boolean> {
   const apply: ExtensionsSyncApply =
-    c.kind === "cancel" ? { id: c.id, record: { removed: true } } : { id: c.id, record: c.record, ...(c.approval ? { approval: c.approval } : {}) };
+    c.kind === "cancel" ? { id: c.id, record: { removed: true } } : { id: c.id, record: c.record };
   const consent = consentToken();
   try {
     await applyExtensionsSync(profile, apply);
@@ -86,6 +97,30 @@ export function extensionsAdapterFor(profileId: string): ExtensionsAdapter {
       if (changed) save();
     },
     keepInstalled: (id) => note(profile(), id, "installed"),
+    hold: (id) => {
+      const all = stored();
+      if (unreadable) return false;
+      const p = profile();
+      const byId = (all.profiles[p] ??= {});
+      if (byId[id]?.kind === "held") return true;
+      const prev = byId[id];
+      const prevGen = all.generation;
+      byId[id] = { kind: "held", g: ++all.generation };
+      if (!save()) {
+        all.generation = prevGen;
+        if (prev) byId[id] = prev;
+        else delete byId[id];
+        return false;
+      }
+      return true;
+    },
+    release: (id) => {
+      const byId = stored().profiles[profile()];
+      if (byId?.[id]?.kind !== "held") return;
+      delete byId[id];
+      save();
+    },
+    countHeldInstall: () => noteExtensionHeldInstall(consentToken()),
   });
 }
 

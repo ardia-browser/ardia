@@ -94,6 +94,7 @@ test("sync's data-safety counts go out in the same hourly event, then start agai
     sync_password_add_failures: 0,
     sync_mark_saves_refused: 0,
     sync_start_overs_refused: 0,
+    sync_extension_held_installs: 0,
   });
 });
 

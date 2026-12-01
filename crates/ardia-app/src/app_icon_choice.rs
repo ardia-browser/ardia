@@ -298,10 +298,10 @@ pub fn set(id: &str, apply: bool) {
 }
 
 pub fn restore() {
-    invalidate_current_cache();
-    let _ = load_current_index();
     platform::note_launch();
     platform::watch_icon_style();
+    invalidate_current_cache();
+    let _ = load_current_index();
     platform::apply(shown(), false);
     warm_previews();
 }

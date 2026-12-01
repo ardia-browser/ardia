@@ -99,6 +99,13 @@ pub fn has_regular_custom_icon(bundle: &Path) -> bool {
     std::fs::symlink_metadata(custom_icon_path(bundle)).is_ok_and(|meta| meta.file_type().is_file())
 }
 
+const ICNS_IMAGE_TYPES: [[u8; 4]; 30] = [
+    *b"ic04", *b"ic05", *b"ic07", *b"ic08", *b"ic09", *b"ic10", *b"ic11", *b"ic12", *b"ic13",
+    *b"ic14", *b"icp4", *b"icp5", *b"icp6", *b"is32", *b"il32", *b"ih32", *b"it32", *b"ics#",
+    *b"icl4", *b"icl8", *b"ics4", *b"ics8", *b"ich#", *b"ich4", *b"ich8", *b"ICN#", *b"ICON",
+    *b"icm#", *b"icm4", *b"icm8",
+];
+
 fn has_valid_icns_payload(payload: &[u8]) -> bool {
     if payload.len() < 16 || !payload.starts_with(b"icns") {
         return false;
@@ -124,7 +131,8 @@ fn has_valid_icns_payload(payload: &[u8]) -> bool {
         if next > declared {
             return false;
         }
-        if &payload[offset..offset + 4] != b"TOC " {
+        let tag = &payload[offset..offset + 4];
+        if ICNS_IMAGE_TYPES.iter().any(|known| known == tag) {
             return true;
         }
         offset = next;
@@ -846,6 +854,16 @@ mod tests {
         icns_resource_fork(&[b'i', b'c', b'n', b's', 0, 0, 0, 8])
     }
 
+    fn metadata_only_icns_resource_fork() -> Vec<u8> {
+        let mut icns = Vec::new();
+        icns.extend_from_slice(b"icns");
+        icns.extend_from_slice(&20u32.to_be_bytes());
+        icns.extend_from_slice(b"icnV");
+        icns.extend_from_slice(&12u32.to_be_bytes());
+        icns.extend_from_slice(&[0x41, 0x20, 0x00, 0x00]);
+        icns_resource_fork(&icns)
+    }
+
     fn minimal_icns_resource_fork() -> Vec<u8> {
         let mut icns = Vec::new();
         icns.extend_from_slice(b"icns");
@@ -860,6 +878,7 @@ mod tests {
     fn damaged_icon_self_heals_on_relaunch_and_default_pick() {
         assert!(!has_valid_icon_resource(&empty_carbon_resource_fork()));
         assert!(!has_valid_icon_resource(&header_only_icns_resource_fork()));
+        assert!(!has_valid_icon_resource(&metadata_only_icns_resource_fork()));
         assert!(!has_valid_icon_resource(&vec![0u8; 286]));
         assert!(!has_valid_icon_resource(&[]));
         assert!(has_valid_icon_resource(&minimal_icns_resource_fork()));

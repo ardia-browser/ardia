@@ -102,7 +102,7 @@ pub enum ShellEffect {
         window: WindowId,
     },
     OpenUtility(UtilityWindowKind),
-    OpenSettings(Option<ardia_ui::settings::rows::Pane>),
+    OpenSettings(Option<ardia_ui::settings::SettingsDestination>),
     OpenPluginSettings(String),
     ConfirmCloseWithDownloads {
         window: Option<WindowId>,
@@ -1541,12 +1541,12 @@ impl AppCoordinator {
                 }
                 Some(crate::control_decide::Opening::Url(_)) | None => url,
             };
-            if let Some(AppLinkAction::Settings(pane)) = app_link_action(&url) {
+            if let Some(AppLinkAction::Settings(destination)) = app_link_action(&url) {
                 return me.settle_link(
                     batch,
                     Some(Box::new(move |me: &AppCoordinator| {
                         ardia_telemetry::counts::count("incoming_links_settings");
-                        me.effect(ShellEffect::OpenSettings(pane));
+                        me.effect(ShellEffect::OpenSettings(destination));
                     })),
                 );
             }
@@ -3075,6 +3075,27 @@ impl UiHost for AppCoordinator {
         self.tab_views(&tab_id)
     }
 
+    fn devtools_layout(
+        &self,
+        tab_id: TabId,
+        size: [f32; 2],
+    ) -> Option<ardia_engine::DevToolsLayout> {
+        if !self.devtools_open(&tab_id) {
+            return None;
+        }
+        let engine_tab = self.engine_tab(&tab_id)?;
+        let engine = self.engine()?;
+        engine
+            .devtools_layout(
+                engine_tab,
+                ardia_engine::Size {
+                    width: f64::from(size[0]),
+                    height: f64::from(size[1]),
+                },
+            )
+            .ok()
+    }
+
     fn page_frame(&self, tab_id: &TabId) -> Option<ardia_engine::PageFrame> {
         if self.backend != EngineBackend::Mac {
             return None;
@@ -3109,6 +3130,15 @@ impl UiHost for AppCoordinator {
     }
 
     fn toast_command(&self, command: &str) -> bool {
+        if command == ardia_ui::popovers::toast::ENGINE_VIDEO_SETTINGS_ACTION {
+            crate::webkit::telemetry::note_engine_mode_video_notice(true);
+            self.effect(ShellEffect::OpenSettings(Some(
+                ardia_ui::settings::SettingsDestination::pane(
+                    ardia_ui::settings::rows::Pane::General,
+                ),
+            )));
+            return true;
+        }
         crate::config_problems::toast_command(command)
             || self.password_app_toast_command(command)
             || self.busy_toast_command(command)

@@ -131,6 +131,8 @@ pub enum Sheet {
         busy: bool,
     },
     AddSite {
+        profile: ProfileId,
+        id: String,
         name: String,
         error: Option<String>,
         saving: bool,
@@ -1864,6 +1866,8 @@ fn save_sheet(
             cx.notify();
         }
         Some(Sheet::AddSite {
+            profile,
+            id,
             saving: false,
             offer: None,
             edits: asked,
@@ -1874,9 +1878,6 @@ fn save_sheet(
             if typed.trim().is_empty() {
                 return;
             }
-            let Some(Detail::Extension(id)) = view.sub.detail.clone() else {
-                return;
-            };
             let Some(site) = extension_rules::extension_site_pattern(&typed) else {
                 if let Some(Sheet::AddSite { error, .. }) = view.sub.sheet.as_mut() {
                     *error = Some(extension_rules::INVALID_SITE.to_owned());
@@ -2722,6 +2723,8 @@ fn run_parameterised(
         open_sheet(
             view,
             Sheet::AddSite {
+                profile,
+                id,
                 name,
                 error: None,
                 saving: false,
@@ -2734,22 +2737,17 @@ fn run_parameterised(
             window,
             cx,
         );
-    } else if rest == "ext:allowSubdomains"
-        && let Some(Detail::Extension(id)) = view.sub.detail.clone()
-    {
-        allow_subdomains(view, profile, id, cx);
+    } else if rest == "ext:allowSubdomains" {
+        allow_subdomains(view, cx);
     } else if rest == "ext:more" {
         open_more_menu(view, profile, window, cx);
     }
 }
 
-fn allow_subdomains(
-    view: &mut SettingsWindowView,
-    profile: ardia_state::ProfileId,
-    id: String,
-    cx: &mut Context<SettingsWindowView>,
-) {
+fn allow_subdomains(view: &mut SettingsWindowView, cx: &mut Context<SettingsWindowView>) {
     let Some(Sheet::AddSite {
+        profile,
+        id,
         saving: false,
         offer: Some(pattern),
         edits: asked,

@@ -1084,7 +1084,15 @@ impl AppCoordinator {
     }
 
     fn lifecycle_tick_with(&self, system: SystemState, sampled_busy: Option<BusySample>) {
-        let now = ardia_state::store::now_ms();
+        self.lifecycle_tick_at(system, sampled_busy, ardia_state::store::now_ms());
+    }
+
+    fn lifecycle_tick_at(
+        &self,
+        system: SystemState,
+        sampled_busy: Option<BusySample>,
+        now: Millis,
+    ) {
         let state = self.store().snapshot();
         let playing: HashSet<TabId> = {
             let bridge = self.bridge.lock();
@@ -2814,6 +2822,7 @@ pub(crate) mod tests {
     #[test]
     fn an_idle_lifecycle_tick_skips_the_main_thread_until_state_changes_or_work_is_due() {
         let world = World::new(2);
+        let t0: Millis = 1_000 * UNUSED_SWEEP_MS + 10_000;
         let steady = SystemState {
             on_battery: false,
             battery_level: Some(1.0),
@@ -2821,38 +2830,22 @@ pub(crate) mod tests {
             memory_pressure: MemoryPressure::Normal,
             physical_memory: 16 << 30,
         };
-        world.app.lifecycle_tick_with(steady, None);
-        let checked = world
-            .app
-            .bridge
-            .lock()
-            .lifecycle
-            .profiles
-            .last_check_at
-            .expect("profile check stamped");
+        world.app.lifecycle_tick_at(steady, None, t0);
         let state = world.app.store().snapshot();
-        assert!(!world.app.lifecycle_needs_main(&state, steady, checked));
+        assert!(!world.app.lifecycle_needs_main(&state, steady, t0));
         let battery = SystemState {
             on_battery: true,
             ..steady
         };
-        assert!(world.app.lifecycle_needs_main(&state, battery, checked));
-        world.app.bridge.lock().lifecycle.memory_saver_retry_at = Some(checked + 5_000);
-        assert!(
-            !world
-                .app
-                .lifecycle_needs_main(&state, steady, checked + 4_999)
-        );
-        assert!(
-            world
-                .app
-                .lifecycle_needs_main(&state, steady, checked + 5_000)
-        );
+        assert!(world.app.lifecycle_needs_main(&state, battery, t0));
+        world.app.bridge.lock().lifecycle.memory_saver_retry_at = Some(t0 + 5_000);
+        assert!(!world.app.lifecycle_needs_main(&state, steady, t0 + 4_999));
+        assert!(world.app.lifecycle_needs_main(&state, steady, t0 + 5_000));
         world.app.bridge.lock().lifecycle.memory_saver_retry_at = None;
         assert!(world.app.lifecycle_needs_main(
             &state,
             steady,
-            checked + crate::idle_profiles::CHECK_EVERY_MS
+            t0 + crate::idle_profiles::CHECK_EVERY_MS
         ));
     }
 
@@ -2863,7 +2856,7 @@ pub(crate) mod tests {
             patch: ardia_state::settings::SettingsPatch::new().set("batterySaverWhen", "unplugged"),
             from_sync: false,
         });
-        let now = ardia_state::store::now_ms();
+        let t0: Millis = 1_000 * UNUSED_SWEEP_MS + 10_000;
         let ac = SystemState {
             on_battery: false,
             battery_level: Some(1.0),
@@ -2876,18 +2869,18 @@ pub(crate) mod tests {
             memory_pressure: MemoryPressure::Warning,
             ..ac
         };
-        world.app.lifecycle_tick_with(ac, None);
+        world.app.lifecycle_tick_at(ac, None, t0);
         assert_eq!(world.app.bridge.lock().lifecycle.battery_saver, Some(false));
         let state = world.app.store().snapshot();
         assert!(
             world
                 .app
-                .queue_lifecycle_tick(&state, battery, None, now + 5_000)
+                .queue_lifecycle_tick(&state, battery, None, t0 + 5_000)
         );
         assert!(
             !world
                 .app
-                .queue_lifecycle_tick(&state, ac, None, now + 10_000)
+                .queue_lifecycle_tick(&state, ac, None, t0 + 10_000)
         );
         world.app.drain_lifecycle_tick();
         assert_eq!(world.app.bridge.lock().lifecycle.system, Some(ac));
@@ -2912,17 +2905,17 @@ pub(crate) mod tests {
             memory_pressure: MemoryPressure::Normal,
             physical_memory: 8 << 30,
         };
-        let now = ardia_state::store::now_ms();
+        let t0: Millis = 1_000 * UNUSED_SWEEP_MS + 10_000;
         {
             let mut bridge = world.app.bridge.lock();
             for tab in &world.hidden {
                 bridge.applied.entry(tab.clone()).or_default().asleep = true;
             }
         }
-        world.app.lifecycle_tick_with(tight, None);
+        world.app.lifecycle_tick_at(tight, None, t0);
         let state = world.app.store().snapshot();
         assert!(
-            !world.app.lifecycle_needs_main(&state, tight, now + 5_000),
+            !world.app.lifecycle_needs_main(&state, tight, t0 + 5_000),
             "asleep tabs should not keep waking the main thread"
         );
     }
@@ -2947,8 +2940,8 @@ pub(crate) mod tests {
             memory_pressure: MemoryPressure::Normal,
             physical_memory: 16 << 30,
         };
-        let t0 = ardia_state::store::now_ms();
-        world.app.lifecycle_tick_with(steady, None);
+        let t0: Millis = 1_000 * UNUSED_SWEEP_MS + 10_000;
+        world.app.lifecycle_tick_at(steady, None, t0);
         let work_folder = world.app.store().snapshot().engine_profile(&work);
         {
             let mut bridge = world.app.bridge.lock();

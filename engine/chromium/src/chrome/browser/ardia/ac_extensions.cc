@@ -438,8 +438,10 @@ AC_PROFILE_CALL(ac_extensions_install_crx) {
          bool page_drop, const std::optional<extensions::CrxInstallError>& error) {
         if (error) {
           using Detail = extensions::CrxInstallErrorDetail;
-          if (page_drop && (error->detail() == Detail::USER_CANCELED ||
-                            error->detail() == Detail::USER_ABORTED)) {
+          if (page_drop &&
+              error->type() == extensions::CrxInstallErrorType::OTHER &&
+              (error->detail() == Detail::USER_CANCELED ||
+               error->detail() == Detail::USER_ABORTED)) {
             return reply.Send(base::DictValue().Set("canceled", true));
           }
           return reply.Error(base::UTF16ToUTF8(error->message()));

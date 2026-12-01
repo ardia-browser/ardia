@@ -43,8 +43,9 @@ std::vector<base::FilePath> ExtensionFiles(const content::DropData& drop) {
 void Installed(base::WeakPtr<content::WebContents> contents,
                const std::optional<extensions::CrxInstallError>& error) {
   if (!error ||
-      error->detail() == extensions::CrxInstallErrorDetail::USER_CANCELED ||
-      error->detail() == extensions::CrxInstallErrorDetail::USER_ABORTED) {
+      (error->type() == extensions::CrxInstallErrorType::OTHER &&
+       (error->detail() == extensions::CrxInstallErrorDetail::USER_CANCELED ||
+        error->detail() == extensions::CrxInstallErrorDetail::USER_ABORTED))) {
     return;
   }
   HostExtensionInstallFailed(contents.get(), error->message());

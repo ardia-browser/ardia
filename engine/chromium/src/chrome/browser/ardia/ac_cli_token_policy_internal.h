@@ -43,6 +43,7 @@ inline constexpr size_t kMaxWithheld = 4096;
 bool NeedsResponse(std::string_view method);
 bool TargetIdRefused(const std::string* target_id);
 bool AnyPrivateProfile();
+uint64_t PrivateProfileEpoch();
 uint64_t& RefusedTotal();
 uint64_t& ClosedTotal();
 bool OffTheRecord(content::BrowserContext* context);
@@ -69,6 +70,7 @@ class TokenClient : public ArdiaDevToolsTokenClient {
 
   const std::string& grant() const { return grant_; }
   bool closed() const { return closed_; }
+  bool tracing_active() const { return tracing_active_; }
   void Close();
 
   bool FilterCommand(std::string& message, std::string* reply) override;
@@ -88,10 +90,7 @@ class TokenClient : public ArdiaDevToolsTokenClient {
                                           const std::string& session,
                                           const base::DictValue* params) const;
   bool OnBrowserTarget(const std::string& session) const;
-  bool FilterResponse(int id,
-                      const std::string& session,
-                      const std::string& method,
-                      std::string& message);
+  bool FilterResponse(int id, const std::string& method, std::string& message);
   bool StartPageSignal(int id,
                        const std::string& session,
                        const std::string& method,
@@ -112,6 +111,7 @@ class TokenClient : public ArdiaDevToolsTokenClient {
   std::map<std::pair<std::string, int>, base::ScopedClosureRunner> running_;
   std::set<std::pair<std::string, std::string>> withheld_;
   bool tracing_active_ = false;
+  uint64_t trace_start_epoch_ = 0;
   bool wedged_ = false;
   bool closed_ = false;
   base::WeakPtrFactory<TokenClient> weak_factory_{this};

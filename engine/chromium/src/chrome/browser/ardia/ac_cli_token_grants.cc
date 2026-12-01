@@ -83,6 +83,21 @@ std::optional<TokenGrants::Issued> TokenGrants::IssueInstance(
   return Issued{std::move(token), generation, replaced_expired};
 }
 
+bool TokenGrants::UpdateDeadline(std::string_view grant,
+                                 std::optional<double> until,
+                                 double now) {
+  if (!ValidGrantId(grant) || !std::isfinite(now) ||
+      (until && (!std::isfinite(*until) || *until <= now))) {
+    return false;
+  }
+  auto found = grants_.find(grant);
+  if (found == grants_.end() || !LiveAt(found->second.until, now)) {
+    return false;
+  }
+  found->second.until = until;
+  return true;
+}
+
 bool TokenGrants::Revoke(std::string_view grant) {
   auto found = grants_.find(grant);
   if (found == grants_.end()) {

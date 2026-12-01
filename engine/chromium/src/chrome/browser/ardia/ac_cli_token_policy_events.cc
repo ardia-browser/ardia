@@ -70,7 +70,8 @@ bool TokenClient::FilterEvent(std::string& message) {
   if (!CheckLive()) {
     return false;
   }
-  if (tracing_active_ && AnyPrivateProfile()) {
+  if (tracing_active_ &&
+      (AnyPrivateProfile() || PrivateProfileEpoch() != trace_start_epoch_)) {
     Close();
     return false;
   }
@@ -136,7 +137,7 @@ bool TokenClient::FilterEvent(std::string& message) {
   if (method.empty()) {
     return true;
   }
-  return FilterResponse(*id, session, method, message);
+  return FilterResponse(*id, method, message);
 }
 
 bool TokenClient::Withhold(const std::string& session,
@@ -181,10 +182,7 @@ bool TokenClient::FilterTargetEvent(std::string_view method,
     if (was_withheld && method == "Target.targetDestroyed") {
       withheld_.erase(key);
     }
-    if (was_withheld || TargetIdRefused(target_id)) {
-      return false;
-    }
-    return true;
+    return !was_withheld;
   }
   const base::DictValue* info = params->FindDict("targetInfo");
   const std::string* found = info ? info->FindString("targetId") : nullptr;
@@ -301,7 +299,6 @@ void TokenClient::NoteTargetEvent(std::string_view method,
 }
 
 bool TokenClient::FilterResponse(int id,
-                                 const std::string& session,
                                  const std::string& method,
                                  std::string& message) {
   std::optional<base::DictValue> response = ParseObject(message);
@@ -322,21 +319,11 @@ bool TokenClient::FilterResponse(int id,
   if (method == "Target.getTargets") {
     if (base::ListValue* infos = result->FindList("targetInfos")) {
       const size_t listed = infos->size();
-      bool wedged = false;
       infos->EraseIf([&](const base::Value& info) {
         const std::string* target_id =
             info.is_dict() ? info.GetDict().FindString("targetId") : nullptr;
-        if (!TargetIdRefused(target_id)) {
-          return false;
-        }
-        if (target_id && !Withhold(session, *target_id)) {
-          wedged = true;
-        }
-        return true;
+        return TargetIdRefused(target_id);
       });
-      if (wedged) {
-        return false;
-      }
       if (infos->size() != listed) {
         RefusedTotal() += listed - infos->size();
         annotated = true;

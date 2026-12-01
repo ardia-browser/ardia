@@ -329,7 +329,8 @@ class ControlServer {
     std::string issued_grant;
     const base::Value* grant_value = args.Find("grant");
     const base::Value* until_value = args.Find("until");
-    if (!grant_value && until_value && !until_value->is_none()) {
+    const bool update_only = args.FindBool("updateOnly").value_or(false);
+    if (!grant_value && (until_value || update_only)) {
       return reply.Error("until needs grant");
     }
     if (grant_value) {
@@ -343,6 +344,11 @@ class ControlServer {
       }
       if (!grant || !TokenGrants::ValidGrantId(*grant)) {
         return reply.Error("bad grant");
+      }
+      if (update_only) {
+        const bool updated = grants_.UpdateDeadline(*grant, until, Now());
+        ArmGrantExpiry();
+        return reply.Send(base::DictValue().Set("updated", updated));
       }
       std::optional<TokenGrants::Issued> issued =
           grants_.IssueInstance(*grant, until, Now(), FreshToken());

@@ -980,7 +980,7 @@ impl AppCoordinator {
         );
         #[cfg(unix)]
         {
-            let mut synced: Vec<(String, Option<f64>)> = Vec::new();
+            let mut synced: Vec<(u64, Option<f64>)> = Vec::new();
             let mut revoked_ids: Vec<String> = Vec::new();
             {
                 let mut state = gate.state.lock();
@@ -989,7 +989,7 @@ impl AppCoordinator {
                         if !live.retired && live.key.as_deref() == Some(approval.key.as_str()) {
                             live.until = approval.until;
                             if live.issued_token {
-                                synced.push((token_grant_for_connection(conn), approval.until));
+                                synced.push((conn, approval.until));
                             }
                         }
                     }
@@ -1009,8 +1009,8 @@ impl AppCoordinator {
             }
             if !synced.is_empty() || !revoked_ids.is_empty() {
                 self.post(move |me| {
-                    for (id, until) in synced {
-                        me.sync_devtools_grant(id, until);
+                    for (conn, until) in synced {
+                        me.sync_devtools_grant(conn, until);
                     }
                     for id in revoked_ids {
                         me.revoke_devtools_grant(id);
@@ -1118,14 +1118,26 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn sync_devtools_grant(&self, id: String, until: Option<f64>) {
+    #[cfg(unix)]
+    pub(crate) fn sync_devtools_grant(&self, connection: u64, until: Option<f64>) {
+        let still_live = self
+            .control_gate()
+            .state
+            .lock()
+            .live
+            .get(&connection)
+            .is_some_and(|live| !live.retired && live.issued_token);
+        if !still_live {
+            return;
+        }
         let Some(engine) = self.engine() else {
             return;
         };
-        let call = engine.call_service_secret(
+        let id = token_grant_for_connection(connection);
+        let call = engine.call_service(
             crate::control_methods::DEVTOOLS_ENDPOINT_CALL,
             "",
-            zeroize::Zeroizing::new(serde_json::json!({ "grant": id, "until": until }).to_string()),
+            &serde_json::json!({ "grant": id, "until": until, "updateOnly": true }).to_string(),
         );
         self.spawn(async move {
             if let Err(problem) = call.await {

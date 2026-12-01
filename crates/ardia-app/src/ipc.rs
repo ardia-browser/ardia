@@ -1116,7 +1116,7 @@ pub mod socket {
         line: &[u8],
         coordinator: &Weak<AppCoordinator>,
     ) -> Value {
-        answer_request(connection, 0, line, coordinator).0
+        answer_request(connection, 0, line, coordinator, None).0
     }
 
     pub fn answer_wire_line(
@@ -1125,7 +1125,17 @@ pub mod socket {
         line: &[u8],
         coordinator: &Weak<AppCoordinator>,
     ) -> String {
-        let (answer, mutating) = answer_request(connection, request, line, coordinator);
+        answer_wire_line_with(connection, request, line, coordinator, None)
+    }
+
+    fn answer_wire_line_with(
+        connection: u64,
+        request: u64,
+        line: &[u8],
+        coordinator: &Weak<AppCoordinator>,
+        peer: Option<&UnixStream>,
+    ) -> String {
+        let (answer, mutating) = answer_request(connection, request, line, coordinator, peer);
         crate::control_protocol::fitted_reply(&answer, mutating)
     }
 
@@ -1134,6 +1144,7 @@ pub mod socket {
         request: u64,
         line: &[u8],
         coordinator: &Weak<AppCoordinator>,
+        peer: Option<&UnixStream>,
     ) -> (Value, bool) {
         let _counting = crate::counted::carried().enter();
         let crate::control_protocol::Request { id, method, params } =
@@ -1143,7 +1154,7 @@ pub mod socket {
             };
         let mutating = crate::control_protocol::mutates(&method);
         (
-            answer_parsed(connection, request, id, method, params, coordinator),
+            answer_parsed(connection, request, id, method, params, coordinator, peer),
             mutating,
         )
     }
@@ -1155,6 +1166,7 @@ pub mod socket {
         method: String,
         params: Value,
         coordinator: &Weak<AppCoordinator>,
+        peer: Option<&UnixStream>,
     ) -> Value {
         if method == "profile"
             && (params.is_null() || params.is_object())
@@ -1286,19 +1298,33 @@ pub mod socket {
         } else {
             ANSWER_TIMEOUT
         };
-        let answer = match receiver.recv_timeout(waits) {
-            Ok(answer) => answer,
-            Err(RecvTimeoutError::Timeout) => {
+        let deadline = std::time::Instant::now() + waits;
+        let poll_slice = Duration::from_millis(200);
+        let answer = loop {
+            let now = std::time::Instant::now();
+            if now >= deadline {
                 crate::control_events::abandon_request(connection, request, &abandoned);
-                Err(ControlError::new(
+                break Err(ControlError::new(
                     "failed",
                     crate::control_protocol::NO_ANSWER_IN_TIME,
-                ))
+                ));
             }
-            Err(RecvTimeoutError::Disconnected) => Err(ControlError::new(
-                "failed",
-                "Ardia stopped before answering.",
-            )),
+            let slice = (deadline - now).min(poll_slice);
+            match receiver.recv_timeout(slice) {
+                Ok(answer) => break answer,
+                Err(RecvTimeoutError::Timeout) => {
+                    if peer.is_some_and(crate::control_doorbell::peer_left) {
+                        crate::control_events::abandon_request(connection, request, &abandoned);
+                        break Err(ControlError::new("failed", crate::ipc::LEFT_BEFORE_ANSWER));
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    break Err(ControlError::new(
+                        "failed",
+                        "Ardia stopped before answering.",
+                    ));
+                }
+            }
         };
         note_socket_call(socket_family, &answer);
         reply(id, answer)
@@ -1574,7 +1600,8 @@ pub mod socket {
                 return;
             }
             let request = REQUESTS.fetch_add(1, Ordering::Relaxed);
-            let answer = answer_wire_line(connection, request, trimmed, coordinator);
+            let answer =
+                answer_wire_line_with(connection, request, trimmed, coordinator, timeouts.as_ref());
             let live = coordinator
                 .upgrade()
                 .is_some_and(|c| c.control_connection_live(connection));

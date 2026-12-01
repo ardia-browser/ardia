@@ -87,6 +87,14 @@ void AskingAgainKeepsTheTokenAndMovesTheDeadline() {
   Expect(matched && matched->grant == "k-a" &&
              matched->generation == after->generation,
          "matching returns both grant id and generation");
+  Expect(grants.UpdateDeadline("k-a", std::nullopt, 260.0),
+         "updating an existing live grant changes its deadline");
+  Expect(grants.LiveInstance("k-a", after->generation, 999.0),
+         "updated deadline keeps the same grant generation live");
+  Expect(grants.Revoke("k-a"), "revoke removes the grant");
+  Expect(!grants.UpdateDeadline("k-a", std::nullopt, 260.0),
+         "updating a revoked grant never recreates it");
+  Expect(grants.size() == 0, "update-only never inserts a missing grant");
 }
 
 void HostileGrantsAndDeadlinesAreRefused() {

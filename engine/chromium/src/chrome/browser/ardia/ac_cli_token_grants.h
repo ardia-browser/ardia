@@ -44,6 +44,9 @@ class TokenGrants {
                                       std::optional<double> until,
                                       double now,
                                       std::string fresh_token);
+  bool UpdateDeadline(std::string_view grant,
+                      std::optional<double> until,
+                      double now);
   bool Revoke(std::string_view grant);
   std::optional<std::string> GrantFor(std::string_view token,
                                       double now) const;

@@ -86,11 +86,10 @@ pub(crate) fn arm_if_needed() {
     let now = crate::ids::now_ms();
     let schedule = with(|book| {
         let (wanted, delay) = next_delay(book, now)?;
-        let upgrade = match (book.tick_mode, wanted) {
-            (TickMode::Off, _) => true,
-            (TickMode::MarksOnly, TickMode::Pending) => true,
-            _ => false,
-        };
+        let upgrade = matches!(
+            (book.tick_mode, wanted),
+            (TickMode::Off, _) | (TickMode::MarksOnly, TickMode::Pending)
+        );
         if !upgrade {
             return None;
         }

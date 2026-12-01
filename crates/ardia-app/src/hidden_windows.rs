@@ -62,6 +62,11 @@ pub struct TabOut {
     pub purpose: Purpose,
 }
 
+struct Departure {
+    tab: TabOut,
+    consent: Option<ardia_telemetry::Consent>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gone {
     pub profile: EngineProfileId,
@@ -81,7 +86,7 @@ pub struct HiddenWindows {
     windows: HashMap<EngineWindowId, Hidden>,
     asked: HashSet<(EngineWindowId, EngineTabId)>,
     will_close: HashSet<(EngineWindowId, EngineTabId)>,
-    pending_departures: Vec<TabOut>,
+    pending_departures: Vec<Departure>,
     next_confirmation: Option<Instant>,
     cleanup_wanted: bool,
     idle_checked: Option<Instant>,
@@ -128,7 +133,10 @@ impl HiddenWindows {
             return false;
         };
         hidden.state = match hidden.state {
-            State::Idle => State::Reserved(1),
+            State::Idle => {
+                hidden.next_check = None;
+                State::Reserved(1)
+            }
             State::Reserved(held) => State::Reserved(held + 1),
             State::Closing => return false,
         };
@@ -203,6 +211,9 @@ impl HiddenWindows {
         gone.sort_by_key(|tab| tab.get());
         let purpose = hidden.purpose;
         hidden.tabs = listed;
+        if hidden.state == State::Idle {
+            hidden.next_check = None;
+        }
         gone.into_iter()
             .map(|tab| self.left(window, tab, purpose))
             .collect()
@@ -253,15 +264,20 @@ impl HiddenWindows {
     }
 
     pub fn due_windows(&self, now: Instant) -> Vec<EngineWindowId> {
-        self.windows_in(State::Closing)
-            .into_iter()
-            .filter(|window| self.due(*window, now) == Some(Due::Ask))
-            .collect()
+        let mut due: Vec<_> = self
+            .windows
+            .iter()
+            .filter(|(_, hidden)| hidden.next_check.is_some_and(|at| at <= now))
+            .map(|(window, _)| *window)
+            .collect();
+        due.sort_by_key(|window| window.get());
+        due
     }
 
     pub fn defer(&mut self, window: EngineWindowId, now: Instant) {
         if let Some(hidden) = self.windows.get_mut(&window)
-            && hidden.state == State::Closing
+            && (hidden.state == State::Closing
+                || (hidden.state == State::Idle && hidden.tabs.is_empty()))
         {
             hidden.next_check = Some(now + hidden.wait);
         }
@@ -304,7 +320,6 @@ impl HiddenWindows {
     pub fn next_due(&self) -> Option<Instant> {
         self.windows
             .values()
-            .filter(|hidden| hidden.state == State::Closing)
             .filter_map(|hidden| hidden.next_check)
             .chain(self.next_confirmation)
             .min()
@@ -397,12 +412,13 @@ fn confirmed(engine: &dyn BrowserEngine, out: TabOut) -> TabOut {
     TabOut { left, ..out }
 }
 
-fn count_tab_out(out: TabOut) {
-    match (out.purpose, out.left) {
-        (Purpose::Offscreen, Left::Closed) if out.asked => add("cli_offscreen_tabs_closed", 1),
-        (Purpose::Offscreen, Left::Moved) => add("cli_offscreen_tabs_moved_out", 1),
-        _ => {}
-    }
+fn count_tab_out(departure: Departure) {
+    let field = match departure.tab.left {
+        Left::Closed if departure.tab.asked => "cli_offscreen_tabs_closed",
+        Left::Moved => "cli_offscreen_tabs_moved_out",
+        _ => return,
+    };
+    ardia_telemetry::counts::add_for(departure.consent.as_ref(), field, 1);
 }
 
 impl AppCoordinator {
@@ -571,7 +587,7 @@ impl AppCoordinator {
                 Vec::new()
             }
         });
-        self.confirm_departures(departures, now);
+        self.retry_departures(departures, now);
         for window in self.hidden(|book| book.due_windows(now)) {
             self.check_hidden_at(window, now);
         }
@@ -669,20 +685,30 @@ impl AppCoordinator {
         self.check_hidden(window);
     }
 
-    fn confirm_departures(&self, departures: impl IntoIterator<Item = TabOut>, now: Instant) {
+    fn confirm_departures(&self, tabs: impl IntoIterator<Item = TabOut>, now: Instant) {
+        let consent = ardia_telemetry::counts::consent_in_scope();
+        self.retry_departures(
+            tabs.into_iter()
+                .filter(|tab| tab.purpose == Purpose::Offscreen)
+                .map(|tab| Departure {
+                    tab,
+                    consent: consent.clone(),
+                }),
+            now,
+        );
+    }
+
+    fn retry_departures(&self, departures: impl IntoIterator<Item = Departure>, now: Instant) {
         let engine = self.engine();
         let mut pending = Vec::new();
-        for out in departures {
-            if out.purpose != Purpose::Offscreen {
-                continue;
+        for mut departure in departures {
+            if let Some(engine) = &engine {
+                departure.tab = confirmed(engine.as_ref(), departure.tab);
             }
-            let out = engine
-                .as_ref()
-                .map_or(out, |engine| confirmed(engine.as_ref(), out));
-            if matches!(out.left, Left::Unconfirmed(_)) {
-                pending.push(out);
+            if matches!(departure.tab.left, Left::Unconfirmed(_)) {
+                pending.push(departure);
             } else {
-                count_tab_out(out);
+                count_tab_out(departure);
             }
         }
         if !pending.is_empty() {

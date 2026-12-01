@@ -1015,8 +1015,16 @@ impl BrowserWindowView {
                         Command::ZoomOut => -1,
                         _ => 0,
                     };
-                    send(self, Msg::Zoom { tab, step }, window, cx);
-                    self.site_msg(crate::site::SiteMsg::ZoomChanged, window, cx);
+                    send(
+                        self,
+                        Msg::Zoom {
+                            tab: tab.clone(),
+                            step,
+                        },
+                        window,
+                        cx,
+                    );
+                    self.site_msg(crate::site::SiteMsg::ZoomChanged(tab), window, cx);
                 }
             }
             Command::DevTools

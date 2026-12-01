@@ -529,9 +529,11 @@ impl BrowserWindowView {
 
     fn user_zooms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let zoomed = self.host.take_user_zooms(&self.window_id);
-        let active = self.active_tab().map(|tab| tab.id.clone());
-        if active.is_some_and(|active| zoomed.contains(&active)) {
-            self.site_msg(crate::site::SiteMsg::ZoomChanged, window, cx);
+        if let Some(tab) = zoomed.into_iter().rev().find(|tab| {
+            self.state
+                .tab_is_active_or_peek(self.window_id.as_str(), tab)
+        }) {
+            self.site_msg(crate::site::SiteMsg::ZoomChanged(tab), window, cx);
         }
     }
 
@@ -2059,7 +2061,7 @@ impl BrowserWindowView {
         if promotes_bubble {
             ardia_telemetry::counts::count("zoom_bubbles_kept_open");
         }
-        self.site_popover_toggled(&popover);
+        self.site_popover_toggled(&popover, promotes_bubble);
         let next = (promotes_bubble || current.as_ref() != Some(&popover)).then_some(popover);
         self.ui.menu = None;
         self.dispatch(

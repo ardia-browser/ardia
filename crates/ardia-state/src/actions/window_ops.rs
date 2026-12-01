@@ -632,6 +632,7 @@ impl Tx<'_> {
             false
         };
         let mut group_of: HashMap<&str, GroupId> = HashMap::new();
+        let mut ordered_groups: Vec<Vec<TabId>> = Vec::new();
         for g in &parked.groups {
             let members: Vec<TabId> = made
                 .iter()
@@ -644,11 +645,22 @@ impl Tx<'_> {
                     && let Some(existing) = Arc::make_mut(&mut self.s.groups).get_mut(existing_id)
                 {
                     let existing = Arc::make_mut(existing);
-                    for m in members {
-                        if !existing.tab_ids.contains(&m) {
-                            existing.tab_ids.push(m);
+                    let mut merged = Vec::with_capacity(members.len() + existing.tab_ids.len());
+                    for m in &members {
+                        if !merged.contains(m) {
+                            merged.push(m.clone());
                         }
                     }
+                    for m in &existing.tab_ids {
+                        let moved_elsewhere = made
+                            .iter()
+                            .any(|(gid, t)| t == m && !within(gid.as_deref(), &g.id));
+                        if !moved_elsewhere && !merged.contains(m) {
+                            merged.push(m.clone());
+                        }
+                    }
+                    existing.tab_ids = merged.clone();
+                    ordered_groups.push(merged);
                     self.out.changes.note(Topics::GROUPS, false);
                 }
                 continue;
@@ -656,6 +668,7 @@ impl Tx<'_> {
             if members.is_empty() {
                 continue;
             }
+            ordered_groups.push(members.clone());
             let id = self.ids.group();
             let mut group = TabGroup::new(
                 id.clone(),
@@ -674,16 +687,43 @@ impl Tx<'_> {
             Arc::make_mut(&mut self.s.groups).insert(id, Arc::new(group));
             self.out.changes.note(Topics::GROUPS, false);
         }
+        if !ordered_groups.is_empty()
+            && let Some(w) = self.window_mut(window)
+        {
+            for order in &ordered_groups {
+                let positions: Vec<usize> = w
+                    .tab_ids
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, id)| order.contains(id).then_some(i))
+                    .collect();
+                let ordered_present: Vec<TabId> = order
+                    .iter()
+                    .filter(|id| w.tab_ids.contains(id))
+                    .cloned()
+                    .collect();
+                if positions.len() == ordered_present.len() {
+                    for (pos, id) in positions.into_iter().zip(ordered_present) {
+                        w.tab_ids[pos] = id;
+                    }
+                }
+            }
+        }
         for g in &parked.groups {
-            if let (Some(id), Some(parent)) = (
-                group_of.get(g.id.as_str()),
-                g.parent_id.as_deref().and_then(|p| group_of.get(p)),
-            ) && let Some(group) = Arc::make_mut(&mut self.s.groups).get_mut(id)
-            {
-                Arc::make_mut(group).parent_id = Some(parent.clone());
+            let Some(id) = group_of.get(g.id.as_str()) else {
+                continue;
+            };
+            let parent = g
+                .parent_id
+                .as_deref()
+                .and_then(|p| group_of.get(p))
+                .cloned();
+            if let Some(group) = Arc::make_mut(&mut self.s.groups).get_mut(id) {
+                Arc::make_mut(group).parent_id = parent;
             }
         }
         self.settle_groups();
+        self.reorder_window(window);
         for shape in parked.splits.clone().unwrap_or_default() {
             let view = shape.into_view(self.ids.split(), window.clone());
             let panes: Option<Vec<TabId>> = view

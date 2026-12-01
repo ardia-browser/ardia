@@ -261,6 +261,111 @@ fn positive_finite(value: &Value) -> bool {
     value.as_f64().is_some_and(|n| n.is_finite() && n > 0.0)
 }
 
+fn opt_str(obj: &serde_json::Map<String, Value>, key: &str) -> bool {
+    obj.get(key).is_none_or(|v| v.is_null() || v.is_string())
+}
+
+fn opt_bool(obj: &serde_json::Map<String, Value>, key: &str) -> bool {
+    obj.get(key).is_none_or(|v| v.is_null() || v.is_boolean())
+}
+
+fn strict_pin_valid(value: &Value) -> bool {
+    if value.is_null() {
+        return true;
+    }
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    match obj.get("as").and_then(Value::as_str) {
+        Some("row") => true,
+        Some("tile") => match obj.get("folder") {
+            None | Some(Value::Null) => true,
+            Some(Value::Object(folder)) => {
+                folder.get("id").is_some_and(Value::is_string)
+                    && folder.get("name").is_some_and(Value::is_string)
+                    && folder
+                        .get("renamedAt")
+                        .is_none_or(|v| v.is_null() || v.as_i64().is_some())
+            }
+            Some(_) => false,
+        },
+        _ => false,
+    }
+}
+
+fn strict_parked_tab_valid(raw_tab: &Value) -> bool {
+    let Some(obj) = raw_tab.as_object() else {
+        return false;
+    };
+    if !obj.get("id").is_some_and(Value::is_string)
+        || !obj.get("url").is_some_and(Value::is_string)
+        || !obj.get("profileId").is_some_and(Value::is_string)
+    {
+        return false;
+    }
+    for key in [
+        "title",
+        "favicon",
+        "customTitle",
+        "customIcon",
+        "pinnedUrl",
+        "tileLetters",
+        "groupId",
+        "restoreFrom",
+    ] {
+        if !opt_str(obj, key) {
+            return false;
+        }
+    }
+    if !opt_bool(obj, "muted") || !opt_bool(obj, "reopenAtPinnedUrl") {
+        return false;
+    }
+    if !obj
+        .get("zoom")
+        .is_none_or(|v| v.is_null() || positive_finite(v))
+    {
+        return false;
+    }
+    if !obj.get("pin").is_none_or(strict_pin_valid) {
+        return false;
+    }
+    if !obj.get("engine").is_none_or(|v| {
+        v.is_null() || serde_json::from_value::<crate::model::PageEngine>(v.clone()).is_ok()
+    }) {
+        return false;
+    }
+    if !obj
+        .get("lastActiveAt")
+        .is_none_or(|v| v.is_null() || v.as_i64().is_some())
+    {
+        return false;
+    }
+    true
+}
+
+fn strict_parked_group_valid(raw_group: &Value) -> bool {
+    let Some(obj) = raw_group.as_object() else {
+        return false;
+    };
+    if !obj.get("id").is_some_and(Value::is_string) {
+        return false;
+    }
+    for key in ["name", "icon", "parentId"] {
+        if !opt_str(obj, key) {
+            return false;
+        }
+    }
+    if !opt_bool(obj, "collapsed") {
+        return false;
+    }
+    if !obj.get("color").is_none_or(|v| {
+        v.is_null() || serde_json::from_value::<crate::groups::GroupColor>(v.clone()).is_ok()
+    }) {
+        return false;
+    }
+    true
+}
+
 fn strict_split_valid(raw_split: &Value) -> bool {
     let Some(obj) = raw_split.as_object() else {
         return false;
@@ -336,6 +441,8 @@ fn strict_parse_backups(rows: &[Value]) -> Option<Vec<Value>> {
             let parsed_park = parsed.pins.get(key)?;
             if parsed_park.tabs.len() != raw_tabs.len()
                 || parsed_park.groups.len() != raw_groups.len()
+                || !raw_tabs.iter().all(strict_parked_tab_valid)
+                || !raw_groups.iter().all(strict_parked_group_valid)
             {
                 return None;
             }
@@ -1075,5 +1182,60 @@ mod tests {
             damaged
         );
         assert_eq!(dir.list("pins-backup-").len(), 1);
+    }
+
+    #[test]
+    fn damaged_nested_tab_and_group_fields_stay_untouched_and_beside_backups_load() {
+        let cases: &[&[u8]] = &[
+            br#"{"version":1,"backups":[{"at":1,"dropped":{"default":1},"pins":{"default":{"tabs":[{"id":"p1","url":"https://a.example/","profileId":"default","groupId":123}],"groups":[]}}}]}"#,
+            br#"{"version":1,"backups":[{"at":1,"dropped":{"default":1},"pins":{"default":{"tabs":[],"groups":[{"id":"g1","name":"Work","parentId":456}]}}}]}"#,
+            br#"{"version":1,"backups":[{"at":1,"dropped":{"default":1},"pins":{"default":{"tabs":[{"id":"p1","url":"https://a.example/","profileId":"default","pin":{"as":"invalid"}}],"groups":[]}}}]}"#,
+            br#"{"version":1,"backups":[{"at":1,"dropped":{"default":1},"pins":{"default":{"tabs":[],"groups":[{"id":"g1","name":"Work","color":"neon"}]}}}]}"#,
+        ];
+        for (i, damaged) in cases.iter().enumerate() {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = DataDir::new(tmp.path());
+            dir.write_atomic(PINS_BACKUP, damaged).unwrap();
+            let (initial, ids, win, default_profile, _work) = base_state();
+            let now = 1_795_000_010_000 + (i as i64) * 1000;
+            let mut guard = PinGuard::new(Arc::new(initial.clone()));
+            let pin_a = initial.windows[&win]
+                .tab_ids
+                .iter()
+                .find(|t| {
+                    initial.tabs[*t].profile_id == default_profile && initial.tabs[*t].is_pinned()
+                })
+                .unwrap()
+                .clone();
+            let (after_a, _) = initial
+                .reduce(
+                    Action::SetPin {
+                        tab: pin_a,
+                        pin: None,
+                    },
+                    now,
+                    &ids,
+                )
+                .unwrap();
+            assert_eq!(
+                guard.prepare(&dir, &Arc::new(after_a), now).unwrap(),
+                PinBackupOutcome::BackedUp {
+                    pins: 1,
+                    beside: true
+                },
+                "case {i}"
+            );
+            assert_eq!(
+                std::fs::read(tmp.path().join(PINS_BACKUP)).unwrap(),
+                *damaged,
+                "case {i}"
+            );
+            assert_eq!(dir.list("pins-backup-").len(), 1, "case {i}");
+            let loaded = load_pin_backups(&dir);
+            assert!(
+                loaded.iter().any(|entry| entry.at == now),
+                "case {i}: load_pin_backups returns beside-written entry"
+            );
+        }
     }
 }

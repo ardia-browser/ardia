@@ -758,3 +758,145 @@ fn closed_for_launch_with_two_windows_holding_distinct_pins_keeps_both() {
     assert!(urls.contains(&"https://two.example/"), "{urls:?}");
     check_invariants(&state);
 }
+
+#[test]
+fn adopt_parked_pins_preserves_folder_order_when_held_member_comes_last() {
+    let mut w = World::new();
+    let work = w
+        .act(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .expect("work profile");
+    let win = w.open();
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work.clone(),
+    });
+    let held = w.open_tab(&win, "https://b.work/");
+    let group_id = folder(&mut w, &[&held], "Folder");
+    std::sync::Arc::make_mut(&mut w.state.tabs)
+        .get_mut(&held)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("tab-b".into());
+    std::sync::Arc::make_mut(&mut w.state.groups)
+        .get_mut(&group_id)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("folder-1".into());
+
+    let park: ardia_state::closed::ParkedPins = serde_json::from_value(serde_json::json!({
+        "tabs": [
+            {"id": "tab-a", "url": "https://a.work/", "pinnedUrl": "https://a.work/", "profileId": work.as_str(), "pin": null, "groupId": "folder-1"},
+            {"id": "tab-b", "url": "https://b.work/", "pinnedUrl": "https://b.work/", "profileId": work.as_str(), "pin": null, "groupId": "folder-1"}
+        ],
+        "groups": [
+            {"id": "folder-1", "name": "Folder", "icon": null, "color": null, "collapsed": false}
+        ]
+    }))
+    .unwrap();
+    std::sync::Arc::make_mut(&mut w.state.persisted)
+        .parked_pins
+        .insert(work.clone(), park);
+
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work,
+    });
+
+    let folder = &w.state.groups[&group_id];
+    let folder_urls: Vec<&str> = folder
+        .tab_ids
+        .iter()
+        .map(|id| w.state.tabs[id].url.as_str())
+        .collect();
+    assert_eq!(folder_urls, vec!["https://a.work/", "https://b.work/"]);
+    let window_folder_urls: Vec<&str> = w.state.windows[&win]
+        .tab_ids
+        .iter()
+        .filter(|id| folder.tab_ids.contains(id))
+        .map(|id| w.state.tabs[id].url.as_str())
+        .collect();
+    assert_eq!(
+        window_folder_urls,
+        vec!["https://a.work/", "https://b.work/"]
+    );
+    check_invariants(&w.state);
+}
+
+#[test]
+fn adopt_parked_pins_updates_parked_root_parent_without_cycle() {
+    let mut w = World::new();
+    let work = w
+        .act(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .expect("work profile");
+    let win = w.open();
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work.clone(),
+    });
+    let tab_a = w.open_tab(&win, "https://a.work/");
+    let tab_b = w.open_tab(&win, "https://b.work/");
+    let group_a = folder(&mut w, &[&tab_a], "A");
+    let group_b = folder(&mut w, &[&tab_b], "B");
+    w.act(Action::MoveGroup {
+        group: group_b.clone(),
+        before: None,
+        pinned: true,
+        parent: Some(group_a.clone()),
+    });
+    std::sync::Arc::make_mut(&mut w.state.tabs)
+        .get_mut(&tab_a)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("tab-a".into());
+    std::sync::Arc::make_mut(&mut w.state.tabs)
+        .get_mut(&tab_b)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("tab-b".into());
+    std::sync::Arc::make_mut(&mut w.state.groups)
+        .get_mut(&group_a)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("ga".into());
+    std::sync::Arc::make_mut(&mut w.state.groups)
+        .get_mut(&group_b)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("gb".into());
+
+    let park: ardia_state::closed::ParkedPins = serde_json::from_value(serde_json::json!({
+        "tabs": [
+            {"id": "tab-b", "url": "https://b.work/", "pinnedUrl": "https://b.work/", "profileId": work.as_str(), "pin": null, "groupId": "gb"},
+            {"id": "tab-a", "url": "https://a.work/", "pinnedUrl": "https://a.work/", "profileId": work.as_str(), "pin": null, "groupId": "ga"}
+        ],
+        "groups": [
+            {"id": "gb", "name": "B", "icon": null, "color": null, "collapsed": false, "parentId": null},
+            {"id": "ga", "name": "A", "icon": null, "color": null, "collapsed": false, "parentId": "gb"}
+        ]
+    }))
+    .unwrap();
+    std::sync::Arc::make_mut(&mut w.state.persisted)
+        .parked_pins
+        .insert(work.clone(), park);
+
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work,
+    });
+
+    assert!(w.state.groups.contains_key(&group_a), "group A survives");
+    assert!(w.state.groups.contains_key(&group_b), "group B survives");
+    assert_eq!(w.state.groups[&group_b].parent_id, None);
+    assert_eq!(w.state.groups[&group_a].parent_id, Some(group_b));
+    check_invariants(&w.state);
+}

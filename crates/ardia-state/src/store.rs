@@ -735,6 +735,8 @@ fn save_dirty(
                 match files.write_session(&json, now) {
                     Ok(()) => {
                         pin_guard.commit(Arc::clone(state));
+                        #[cfg(test)]
+                        fence_tests::pause_before_daily_backup(dir.root());
                         note(
                             files
                                 .write_daily_backup(&json, now)
@@ -911,9 +913,39 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
 #[cfg(test)]
 mod fence_tests {
     use super::*;
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{OnceLock, mpsc};
+
     use crate::actions::{Action, NewTab};
     use crate::persistence::session::{LoadOptions, SESSION};
     use crate::windows::WindowKind;
+
+    type PauseGate = (mpsc::Sender<()>, mpsc::Receiver<()>);
+
+    fn daily_backup_pauses() -> &'static Mutex<HashMap<PathBuf, PauseGate>> {
+        static PAUSES: OnceLock<Mutex<HashMap<PathBuf, PauseGate>>> = OnceLock::new();
+        PAUSES.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    pub(super) fn pause_before_daily_backup(dir: &Path) {
+        let key = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let gate = daily_backup_pauses().lock().remove(&key);
+        if let Some((reached_tx, resume_rx)) = gate {
+            let _ = reached_tx.send(());
+            let _ = resume_rx.recv_timeout(Duration::from_secs(10));
+        }
+    }
+
+    fn pause_next_daily_backup_in(dir: &Path) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let key = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let (reached_tx, reached_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        daily_backup_pauses()
+            .lock()
+            .insert(key, (reached_tx, resume_rx));
+        (reached_rx, resume_tx)
+    }
 
     #[test]
     fn a_save_still_writing_when_the_store_is_abandoned_never_lands() {
@@ -1010,7 +1042,7 @@ mod fence_tests {
             session: true,
             ..Dirty::default()
         };
-        let (reached_rx, resume_tx) = crate::persistence::pause_next_admitted_rename_in(dir.path());
+        let (reached_rx, resume_tx) = pause_next_daily_backup_in(dir.path());
         let fence = Arc::clone(data.fence());
         let pinned_for_first = Arc::clone(&pinned);
         let handle = std::thread::spawn(move || {
@@ -1026,13 +1058,9 @@ mod fence_tests {
         });
         reached_rx
             .recv_timeout(Duration::from_secs(5))
-            .expect("write_session admitted rename");
-        let closer = std::thread::spawn(move || {
-            assert!(fence.close(Duration::from_secs(5)));
-        });
-        std::thread::sleep(Duration::from_millis(20));
+            .expect("write_session completed before daily backup");
+        assert!(fence.close(Duration::from_secs(5)));
         resume_tx.send(()).unwrap();
-        closer.join().unwrap();
         let (first, mut guard) = handle.join().unwrap();
         assert!(
             first.failed.session,

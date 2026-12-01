@@ -23,6 +23,10 @@ METH_RE = re.compile(r"^([^\s]+)\s+([^\s(]+)\.([^.(]+)\(([^)]*)\)")
 DEFAULT_PREFIXES = ("com.ardia.", "com.facebook.react.", "expo.", "com.swmansion.", "com.horcrux.")
 DEFAULT_PACKAGE = "com.ardia.browser.android.dev"
 DEFAULT_URL = "https://en.wikipedia.org/wiki/Android_%28operating_system%29"
+SAVE_PROFILE_ACTION = "androidx.profileinstaller.action.SAVE_PROFILE"
+PROFILE_RECEIVER = "androidx.profileinstaller.ProfileInstallReceiver"
+RESULT_SAVE_PROFILE_SIGNALLED = 12
+BROADCAST_RESULT_RE = re.compile(r"\bresult=(\d+)\b")
 
 
 def to_descriptor(type_name):
@@ -95,6 +99,25 @@ def wait_for(deadline, predicate, step=0.25):
     return False
 
 
+def parse_broadcast_result(output):
+    match = BROADCAST_RESULT_RE.search(output)
+    return int(match.group(1)) if match else None
+
+
+def flush_profile(serial, pkg):
+    receiver = f"{pkg}/{PROFILE_RECEIVER}"
+    res = subprocess.run(
+        adb_cmd(serial, "shell", shlex.join(["am", "broadcast", "-a", SAVE_PROFILE_ACTION, receiver])),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    code = parse_broadcast_result(res.stdout)
+    if code != RESULT_SAVE_PROFILE_SIGNALLED:
+        raise RuntimeError(f"SAVE_PROFILE broadcast to {receiver} failed (result={code}): {res.stdout.strip()}")
+    wait_for(time.monotonic() + 2.0, lambda: False, step=0.5)
+
+
 def capture_from_device(serial, pkg, apk, runs, url):
     if apk:
         subprocess.run(adb_cmd(serial, "install", "-r", apk), check=True)
@@ -108,10 +131,7 @@ def capture_from_device(serial, pkg, apk, runs, url):
             stdout=subprocess.DEVNULL,
         )
         wait_for(time.monotonic() + 4.0, lambda: False, step=0.5)
-    pid = subprocess.run(adb_cmd(serial, "shell", "pidof", pkg), capture_output=True, text=True).stdout.strip()
-    if pid:
-        subprocess.run(adb_cmd(serial, "shell", "kill", "-USR1", pid), check=False)
-        wait_for(time.monotonic() + 2.0, lambda: False, step=0.5)
+        flush_profile(serial, pkg)
     subprocess.run(adb_cmd(serial, "shell", "cmd", "package", "dump-profiles", pkg), check=True)
     dump = subprocess.run(
         adb_cmd(serial, "shell", "cat", f"/data/misc/profman/{pkg}-primary.prof.txt"),
@@ -145,6 +165,10 @@ def self_test():
     assert empty_lines == [] and empty_cls == 0 and empty_meth == 0
     quoted = shlex.join(["am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "https://example.com/?a=1&b=2", DEFAULT_PACKAGE])
     assert "'https://example.com/?a=1&b=2'" in quoted, quoted
+    assert parse_broadcast_result("Broadcast completed: result=12\n") == RESULT_SAVE_PROFILE_SIGNALLED
+    assert parse_broadcast_result("Broadcast completed: result=13\n") == 13
+    assert parse_broadcast_result("Broadcast completed: result=0\n") == 0
+    assert parse_broadcast_result("Error: no receiver") is None
     print("self-test passed")
 
 

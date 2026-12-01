@@ -1433,6 +1433,7 @@ enum HistoryJob {
     Write(HistorySave),
     Remove(PathBuf),
     RemoveSince(PathBuf, std::time::SystemTime),
+    Sweep(PathBuf, u64),
     Flush(std::sync::mpsc::Sender<()>),
 }
 
@@ -1470,10 +1471,108 @@ fn run_history_job(job: HistoryJob) -> HistoryOutcome {
                 HistoryOutcome::StillOnDisk(folder)
             }
         },
+        HistoryJob::Sweep(folder, generation) => match sweep_history(&folder, generation) {
+            Ok(Swept::Clean) => {
+                ardia_telemetry::counts::count(HISTORY_SWEEPS_CLEAN);
+                HistoryOutcome::Cleared(folder)
+            }
+            Ok(Swept::Skipped) => HistoryOutcome::Done,
+            Err(problem) => {
+                log::warn!(
+                    "[webkit] tab history from before a clear is still on disk: {problem}"
+                );
+                HistoryOutcome::StillOnDisk(folder)
+            }
+        },
         HistoryJob::Flush(done) => {
             let _ = done.send(());
             HistoryOutcome::Done
         }
+    }
+}
+
+pub const HISTORY_SWEEPS_CLEAN: &str = "webkit_history_sweeps_clean";
+pub const HISTORY_CLEAR_MARKERS_FAILED: &str = "webkit_history_clear_markers_failed";
+const MAX_SWEPT_SNAPSHOT: usize = 32 * 1024 * 1024 + 4096;
+
+enum Swept {
+    Clean,
+    Skipped,
+}
+
+fn sweep_history(folder: &std::path::Path, generation: u64) -> std::io::Result<Swept> {
+    {
+        let Ok(writes) = history_writes().lock() else {
+            return Ok(Swept::Skipped);
+        };
+        if writes.generations.get(folder).copied().unwrap_or(0) != generation
+            || writes.unmarked.contains(folder)
+        {
+            return Ok(Swept::Skipped);
+        }
+    }
+    let Some((parent, name)) = history_parent(folder, false)? else {
+        return Ok(Swept::Skipped);
+    };
+    let Some(epoch) = parent
+        .read_bounded(&format!("{name}.cleared"), 256)?
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .filter(|epoch| !epoch.is_empty())
+    else {
+        return Ok(Swept::Skipped);
+    };
+    let Some(entry) = parent.entry(&name)? else {
+        parent.replace(&format!("{name}.swept"), epoch.as_bytes())?;
+        return Ok(Swept::Clean);
+    };
+    if entry.st_mode & libc::S_IFMT != libc::S_IFDIR {
+        return Ok(Swept::Skipped);
+    }
+    let own = parent.folder_at(&name)?;
+    for file in own.all_names()? {
+        let Some(info) = own.entry(&file)? else {
+            continue;
+        };
+        if info.st_mode & libc::S_IFMT != libc::S_IFREG {
+            continue;
+        }
+        let Some(saved) = own
+            .read_bounded(&file, MAX_SWEPT_SNAPSHOT)?
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        else {
+            continue;
+        };
+        if saved.get("epoch").and_then(serde_json::Value::as_str) == Some(epoch.as_str()) {
+            continue;
+        }
+        own.remove(&file);
+        if own.entry(&file)?.is_some() {
+            return Err(std::io::Error::other("a tab history file from before a clear stayed"));
+        }
+    }
+    parent.replace(&format!("{name}.swept"), epoch.as_bytes())?;
+    Ok(Swept::Clean)
+}
+
+fn sweep_cleared_history() {
+    let Some(dir) = HISTORY_DIR.with(|h| h.borrow().clone()) else {
+        return;
+    };
+    let Ok(names) = std::fs::read_dir(dir.join("WebKit Tab History")) else {
+        return;
+    };
+    for entry in names.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(folder_name) = name.strip_suffix(".cleared") else {
+            continue;
+        };
+        let folder = dir.join("WebKit Tab History").join(folder_name);
+        let cleared = std::fs::read(history_marker(&folder, "cleared")).ok();
+        if cleared.is_some() && cleared == std::fs::read(history_marker(&folder, "swept")).ok() {
+            continue;
+        }
+        let generation = history_generation(&folder);
+        queue_history(HistoryJob::Sweep(folder, generation));
     }
 }
 
@@ -1570,9 +1669,9 @@ impl HistoryQueue {
                 }
             };
             let clearing = match job.get() {
-                HistoryJob::Remove(folder) | HistoryJob::RemoveSince(folder, _) => {
-                    Some(folder.clone())
-                }
+                HistoryJob::Remove(folder)
+                | HistoryJob::RemoveSince(folder, _)
+                | HistoryJob::Sweep(folder, _) => Some(folder.clone()),
                 _ => None,
             };
             let outcome =
@@ -1708,6 +1807,7 @@ fn run_history_hook(folder: &std::path::Path, point: HistoryHookPoint) {
 
 pub fn set_history_dir(dir: Option<PathBuf>) {
     HISTORY_DIR.with(|h| *h.borrow_mut() = dir);
+    sweep_cleared_history();
 }
 
 fn history_folder(profile: &str) -> Option<PathBuf> {
@@ -1893,6 +1993,7 @@ struct HistoryWrites {
     generations: HashMap<PathBuf, u64>,
     written: HashMap<PathBuf, u64>,
     epochs: HashMap<PathBuf, Option<String>>,
+    unmarked: HashSet<PathBuf>,
     next_ticket: u64,
 }
 
@@ -1972,13 +2073,23 @@ fn clear_history(profile: &str, since_ms: Option<f64>) {
             place.ok_or_else(|| std::io::Error::other("no tab history folder to mark"))?;
         parent.replace(&format!("{name}.cleared"), epoch.as_bytes())
     });
-    if marked.is_err() {
-        log::warn!("[webkit] the tab history marker for a cleared profile couldn't be written");
-    }
     if let Ok(mut writes) = history_writes().lock() {
+        if marked.is_err() {
+            writes.unmarked.insert(folder.clone());
+        } else {
+            writes.unmarked.remove(&folder);
+        }
         writes.epochs.insert(folder.clone(), Some(epoch));
     }
-    queue_history(HistoryJob::Remove(folder));
+    if marked.is_err() {
+        ardia_telemetry::counts::count(HISTORY_CLEAR_MARKERS_FAILED);
+        log::warn!(
+            "[webkit] the tab history marker for a cleared profile couldn't be written, so its tab history isn't saved again this session"
+        );
+    }
+    let generation = history_generation(&folder);
+    queue_history(HistoryJob::Remove(folder.clone()));
+    queue_history(HistoryJob::Sweep(folder, generation));
 }
 
 fn save_history_now(delegate: &PageDelegate) {
@@ -2015,6 +2126,7 @@ fn write_history(save: HistorySave) -> std::io::Result<()> {
         };
         if writes.generations.get(&folder).copied().unwrap_or(0) != generation
             || writes.written.get(&file).is_some_and(|last| *last > ticket)
+            || writes.unmarked.contains(&folder)
         {
             return Ok(());
         }
@@ -2728,6 +2840,100 @@ mod history_tests {
         assert!(
             !restorable_snapshot(&folder, &left),
             "history from before the clear could be restored"
+        );
+        queue_history(HistoryJob::Remove(folder));
+        assert!(history_saved_by(soon()).succeeded);
+    }
+
+    fn saved(folder: &std::path::Path, name: &str, epoch: Option<&str>) -> PathBuf {
+        let mut body = serde_json::json!({"version": 1, "url": format!("https://{name}.example"), "state": ""});
+        if let Some(epoch) = epoch {
+            body["epoch"] = serde_json::json!(epoch);
+        }
+        let file = folder.join(name);
+        std::fs::write(&file, body.to_string()).unwrap();
+        file
+    }
+
+    #[test]
+    fn history_left_by_a_failed_clear_is_swept_once_the_folder_is_writable_and_post_clear_history_stays() {
+        let _alone = drain_alone();
+        let dir = tempfile::tempdir().unwrap();
+        set_history_dir(Some(dir.path().to_path_buf()));
+        let folder = history_folder("Default").unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        let before = saved(&folder, "BEFORE", None);
+        let older = saved(&folder, "OLDER", Some("an-older-clear"));
+        let soon = || std::time::Instant::now() + std::time::Duration::from_secs(5);
+        {
+            let _locked = lock_down(&folder);
+            clear_history("Default", None);
+            assert!(!history_saved_by(soon()).succeeded);
+        }
+        let epoch = std::fs::read_to_string(history_marker(&folder, "cleared")).unwrap();
+        let after = saved(&folder, "AFTER", Some(&epoch));
+        let unreadable = folder.join("PARTIAL");
+        std::fs::write(&unreadable, "{ not json").unwrap();
+        set_history_dir(Some(dir.path().to_path_buf()));
+        let swept = history_saved_by(soon());
+        set_history_dir(None);
+        assert!(swept.succeeded, "a clean sweep clears the failed clear from the drain");
+        assert!(!before.exists(), "history saved before any clear was left on disk");
+        assert!(!older.exists(), "history from an older clear was left on disk");
+        assert!(after.exists(), "history saved after the clear was swept");
+        assert!(unreadable.exists(), "a file whose clear can't be read is kept");
+        assert_eq!(
+            std::fs::read_to_string(history_marker(&folder, "swept")).unwrap(),
+            epoch,
+            "the next launch knows this clear was swept"
+        );
+        queue_history(HistoryJob::Remove(folder));
+        assert!(history_saved_by(soon()).succeeded);
+    }
+
+    #[test]
+    fn a_sweep_a_later_clear_overtook_touches_nothing() {
+        let _alone = drain_alone();
+        let dir = tempfile::tempdir().unwrap();
+        set_history_dir(Some(dir.path().to_path_buf()));
+        let folder = history_folder("Default").unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(history_marker(&folder, "cleared"), "first-clear").unwrap();
+        let stale = history_generation(&folder);
+        if let Ok(mut writes) = history_writes().lock() {
+            *writes.generations.entry(folder.clone()).or_insert(0) += 1;
+        }
+        let before = saved(&folder, "BEFORE", None);
+        let soon = || std::time::Instant::now() + std::time::Duration::from_secs(5);
+        queue_history(HistoryJob::Sweep(folder.clone(), stale));
+        assert!(history_saved_by(soon()).succeeded);
+        set_history_dir(None);
+        assert!(before.exists(), "a sweep from before a later clear deleted a file");
+        queue_history(HistoryJob::Remove(folder));
+        assert!(history_saved_by(soon()).succeeded);
+    }
+
+    #[test]
+    fn a_clear_whose_marker_cant_be_written_saves_no_more_history_this_session() {
+        let _alone = drain_alone();
+        let dir = tempfile::tempdir().unwrap();
+        set_history_dir(Some(dir.path().to_path_buf()));
+        let folder = history_folder("Default").unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        let soon = || std::time::Instant::now() + std::time::Duration::from_secs(5);
+        {
+            let _locked = lock_down(folder.parent().unwrap());
+            clear_history("Default", None);
+            let _ = history_saved_by(soon());
+        }
+        assert!(!history_marker(&folder, "cleared").exists());
+        std::fs::create_dir_all(&folder).unwrap();
+        queue_history(HistoryJob::Write(snapshot(&folder, "https://after-a-failed-marker.example")));
+        let _ = history_saved_by(soon());
+        set_history_dir(None);
+        assert!(
+            !folder.join("TAB").exists(),
+            "history was saved without a clear marker to tell it from history before the clear"
         );
         queue_history(HistoryJob::Remove(folder));
         assert!(history_saved_by(soon()).succeeded);

@@ -478,6 +478,7 @@ fn drop_repeated_steps(list: &mut Vec<ApplyBatch>, launch: &str) -> u64 {
             let ok_set = list[i].ok.is_some();
             let prefix = list[i].p.as_str();
             let at = list[i].at;
+            let mut covers_prior: HashMap<usize, bool> = HashMap::new();
             for (key, step) in &list[i].k {
                 let id = (prefix, key.as_str());
                 let alike = latest.get(&id).copied().filter(|&prior| {
@@ -486,10 +487,13 @@ fn drop_repeated_steps(list: &mut Vec<ApplyBatch>, launch: &str) -> u64 {
                         && list[prior].k.get(key.as_str()) == Some(step)
                         && (!r_set
                             || at <= list[prior].at
-                            || list[prior]
-                                .k
-                                .iter()
-                                .all(|(pk, ps)| list[i].k.get(pk) == Some(ps)))
+                            || *covers_prior.entry(prior).or_insert_with(|| {
+                                list[prior].k.len() <= list[i].k.len()
+                                    && list[prior]
+                                        .k
+                                        .iter()
+                                        .all(|(pk, ps)| list[i].k.get(pk) == Some(ps))
+                            }))
                 });
                 if let Some(prior) = alike {
                     cut_from.entry(i).or_default().push(key.clone());

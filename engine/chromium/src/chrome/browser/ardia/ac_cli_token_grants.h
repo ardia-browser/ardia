@@ -4,6 +4,7 @@
 #define CHROME_BROWSER_ARDIA_AC_CLI_TOKEN_GRANTS_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>

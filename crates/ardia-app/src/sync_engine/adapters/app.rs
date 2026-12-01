@@ -37,6 +37,80 @@ fn enabled_links(cx: &CycleContext) -> Vec<(ProfileId, ProfileLink)> {
         .collect()
 }
 
+fn defer_skipped_profiles(
+    cx: &CycleContext,
+    applied: &[(ProfileId, ProfileLink)],
+    keys_of: impl Fn(&str) -> Vec<String>,
+    changed: &IndexSet<String>,
+    records: &ApplyRecords,
+) {
+    let applied: HashSet<&str> = applied
+        .iter()
+        .map(|(_, link)| link.sync_id.as_str())
+        .collect();
+    let state = cx.view.state();
+    let skipped: Vec<String> = cx
+        .doc
+        .lock()
+        .profiles
+        .iter()
+        .filter(|(id, link)| {
+            !applied.contains(link.sync_id.as_str())
+                && state.profiles.contains_key(&ProfileId::new(id.as_str()))
+        })
+        .map(|(_, link)| link.sync_id.clone())
+        .collect();
+    for sync_id in skipped {
+        for key in keys_of(&sync_id) {
+            if changed.contains(&key) {
+                records.defer(&key);
+            }
+        }
+    }
+}
+
+const SKIPPED_PROFILES_RESET: &str = "skippedProfilesReset";
+pub const SKIPPED_PROFILE_KEYS_RESET: &str = "sync_skipped_profile_keys_reset";
+
+pub fn reset_skipped_profiles(
+    doc: &ardia_state::sync::SyncDoc,
+    state: &mut ardia_state::sync_engine::scope::ScopeState,
+    browser: &ardia_state::BrowserState,
+) {
+    if state.other.contains_key(SKIPPED_PROFILES_RESET) {
+        return;
+    }
+    let mut reset = 0u64;
+    for (id, link) in &doc.profiles {
+        if link.enabled || !browser.profiles.contains_key(&ProfileId::new(id.as_str())) {
+            continue;
+        }
+        let sync_id = &link.sync_id;
+        for key in [
+            format!("{PROFILE}{sync_id}"),
+            format!("{PROFILE_THEME}{sync_id}"),
+            theme_angle_key(sync_id),
+            format!("{PROFILE_TOP_APPS}{sync_id}"),
+            format!("{PROFILE_OPEN_TABS}{sync_id}"),
+        ] {
+            if !state.records.contains_key(&key) || !state.base.contains_key(&key) {
+                continue;
+            }
+            state.drop_base(&key);
+            if !state.unapplied.contains(&key) {
+                state.unapplied.push(key);
+            }
+            reset += 1;
+        }
+    }
+    if reset > 0 {
+        ardia_telemetry::counts::add(SKIPPED_PROFILE_KEYS_RESET, reset);
+    }
+    state
+        .other
+        .insert(SKIPPED_PROFILES_RESET.to_owned(), Value::Bool(true));
+}
+
 fn with_shared_owners(
     cx: &CycleContext,
     shown: Vec<(ProfileId, ProfileLink)>,
@@ -250,7 +324,13 @@ impl Adapter for ProfilesAdapter {
             if id.as_str() == DEFAULT_PROFILE_ID {
                 record.insert("d".into(), Value::Bool(true));
             }
-            values.insert(format!("{PROFILE}{}", link.sync_id), Value::Object(record));
+            let key = format!("{PROFILE}{}", link.sync_id);
+            let never_settled =
+                cx.base_json(&key).is_none() && cx.remote(&key).is_some_and(|v| !v.is_null());
+            if never_settled {
+                continue;
+            }
+            values.insert(key, Value::Object(record));
         }
         let mine: HashSet<String> = values.keys().cloned().collect();
         Some(Extraction::of(values).ignoring(ignoring(mine, self.cx.removed_profile_keys.clone())))
@@ -268,7 +348,15 @@ impl Adapter for ProfilesAdapter {
             .into_iter()
             .map(|(id, _)| id)
             .collect();
-        for (id, link) in with_shared_owners(&self.cx, enabled_links(&self.cx)) {
+        let applied = with_shared_owners(&self.cx, enabled_links(&self.cx));
+        defer_skipped_profiles(
+            &self.cx,
+            &applied,
+            |sync_id| vec![format!("{PROFILE}{sync_id}")],
+            changed,
+            records,
+        );
+        for (id, link) in applied {
             let key = format!("{PROFILE}{}", link.sync_id);
             let Some(record) = profile_record(visible.get(&key)) else {
                 continue;
@@ -388,10 +476,23 @@ impl Adapter for ProfileThemesAdapter {
         &mut self,
         visible: &IndexMap<String, Value>,
         changed: &IndexSet<String>,
-        _records: &ApplyRecords,
+        records: &ApplyRecords,
     ) -> bool {
         let mut ok = true;
-        for (id, link) in enabled_links(&self.cx) {
+        let applied = enabled_links(&self.cx);
+        defer_skipped_profiles(
+            &self.cx,
+            &applied,
+            |sync_id| {
+                vec![
+                    format!("{PROFILE_THEME}{sync_id}"),
+                    theme_angle_key(sync_id),
+                ]
+            },
+            changed,
+            records,
+        );
+        for (id, link) in applied {
             let key = format!("{PROFILE_THEME}{}", link.sync_id);
             let angle_key = theme_angle_key(&link.sync_id);
             if !changed.contains(&key) && !changed.contains(&angle_key) {
@@ -493,12 +594,20 @@ impl Adapter for ProfileFlagAdapter {
         &mut self,
         visible: &IndexMap<String, Value>,
         changed: &IndexSet<String>,
-        _records: &ApplyRecords,
+        records: &ApplyRecords,
     ) -> bool {
         let mut ok = true;
         let prefix = self.prefix().to_owned();
         let mut patches: HashMap<ProfileId, bool> = HashMap::new();
-        for (id, link) in enabled_links(&self.cx) {
+        let applied = enabled_links(&self.cx);
+        defer_skipped_profiles(
+            &self.cx,
+            &applied,
+            |sync_id| vec![format!("{prefix}{sync_id}")],
+            changed,
+            records,
+        );
+        for (id, link) in applied {
             let key = format!("{prefix}{}", link.sync_id);
             if !changed.contains(&key) {
                 continue;

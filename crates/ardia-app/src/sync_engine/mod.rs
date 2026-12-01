@@ -489,6 +489,7 @@ impl SyncEngine {
             self.inner.lock().writer.run_launch_effects();
             if unlocked {
                 self.load_saved_state();
+                self.reset_skipped_profiles();
                 self.publish(None);
                 self.schedule(Duration::from_millis(500));
             } else {
@@ -511,6 +512,24 @@ impl SyncEngine {
             }
             self.settle_settings_without_sync();
             self.publish(None);
+        }
+    }
+
+    fn reset_skipped_profiles(&self) {
+        let browser = self.host.state();
+        let mut inner = self.inner.lock();
+        let Inner {
+            doc,
+            scopes,
+            writer,
+            ..
+        } = &mut *inner;
+        let meta = doc.lock();
+        if let Some(app) = scopes.get_mut(APP_SCOPE) {
+            app.track_touched();
+            adapters::app::reset_skipped_profiles(&meta, app, &browser);
+            let touched = app.take_touched();
+            writer.owe(APP_SCOPE, touched);
         }
     }
 
@@ -1495,6 +1514,10 @@ impl SyncEngine {
         scopes.insert(scope.to_owned(), state);
         result.map(|cycle| {
             ardia_telemetry::counts::add("sync_stamps_refused", cycle.stamps_refused);
+            ardia_telemetry::counts::add(
+                "sync_edits_held_by_saturated_clock",
+                cycle.held_by_saturated_clock,
+            );
             pending
         })
     }
@@ -1529,6 +1552,12 @@ impl SyncEngine {
             writer.owe_acks(retired.unlinked);
             links::app_scope_of(&mut meta, scopes, now_ms());
             links::freeze_removals(&mut meta, scopes, &state);
+            if let Some(app) = scopes.get_mut(APP_SCOPE) {
+                app.track_touched();
+                adapters::app::reset_skipped_profiles(&meta, app, &state);
+                let touched = app.take_touched();
+                writer.owe(APP_SCOPE, touched);
+            }
         }
         #[cfg(test)]
         if let Some(hook) = self.hooks.lock().snapshot_taken.as_ref() {
@@ -2390,6 +2419,8 @@ fn reseed_one(
     state.track_touched();
     state.files.clear();
     state.damaged.clear();
+    state.held_files.clear();
+    state.refusals_checked = true;
     state.pending_since = None;
     state.pending = 0;
     let expired = |key: &str, value: &Value, now: i64| adapters::history::expired(key, value, now);

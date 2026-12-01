@@ -19,6 +19,8 @@ fn fixed_now() -> i64 {
 
 struct Folder {
     files: RefCell<IndexMap<String, String>>,
+    unreadable: RefCell<HashSet<String>>,
+    unlisted: RefCell<HashSet<String>>,
 }
 
 impl Folder {
@@ -31,6 +33,8 @@ impl Folder {
                     .map(|(i, p)| (format!("{:z<26}", format!("file{i}")), p.clone()))
                     .collect(),
             ),
+            unreadable: RefCell::default(),
+            unlisted: RefCell::default(),
         }
     }
 }
@@ -47,15 +51,28 @@ impl Transport for Folder {
     fn read(&self, _scope: &str, known: &[String]) -> Result<Listing, TransportError> {
         let known: HashSet<&String> = known.iter().collect();
         let files = self.files.borrow();
+        let unreadable = self.unreadable.borrow();
+        let unlisted = self.unlisted.borrow();
         Ok(Listing {
             files: files
                 .iter()
-                .filter(|(id, _)| !known.contains(id))
+                .filter(|(id, _)| {
+                    !known.contains(id) && !unreadable.contains(*id) && !unlisted.contains(*id)
+                })
                 .map(|(id, p)| (id.clone(), p.clone()))
                 .collect(),
-            pending: Vec::new(),
+            pending: unreadable
+                .iter()
+                .filter(|id| files.contains_key(*id))
+                .cloned()
+                .collect(),
             damaged: Vec::new(),
-            present: files.keys().cloned().collect(),
+            present: files
+                .keys()
+                .filter(|id| !unlisted.contains(*id))
+                .cloned()
+                .collect(),
+            cut_short: !unlisted.is_empty(),
         })
     }
 
@@ -70,6 +87,34 @@ impl Transport for Folder {
 
 struct Kv {
     local: IndexMap<String, Value>,
+}
+
+struct CachedKv {
+    local: IndexMap<String, Value>,
+}
+
+impl Adapter for CachedKv {
+    fn prefix(&self) -> &str {
+        "kv:"
+    }
+
+    fn extracts_only_from(&self) -> Option<u64> {
+        Some(1)
+    }
+
+    fn extract(&mut self, _cx: &ExtractContext) -> Option<Extraction> {
+        Some(Extraction::of(self.local.clone()))
+    }
+
+    fn apply(
+        &mut self,
+        visible: &IndexMap<String, Value>,
+        _changed: &IndexSet<String>,
+        _records: &ApplyRecords,
+    ) -> bool {
+        self.local = visible.clone();
+        true
+    }
 }
 
 impl Adapter for Kv {
@@ -248,6 +293,102 @@ impl Device {
     }
 }
 
+fn last_wall() -> i64 {
+    36i64.pow(9) - 1
+}
+
+#[test]
+fn a_saturated_clock_holds_and_reports_an_edit_it_cant_stamp_past_the_last() {
+    let full = format_hlc(last_wall(), 36i64.pow(4) as u64 - 1, "HERE");
+    let folder = Folder::with(&[]);
+    let mut state = ScopeState::default();
+    let mut clock = Clock::with_now("HERE", Some(&full), last_wall);
+    assert!(clock.saturated());
+    let run = |state: &mut ScopeState, clock: &mut Clock, value: Value| {
+        let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(Kv {
+            local: IndexMap::from_iter([("kv:x".to_owned(), value)]),
+        })];
+        let now = last_wall;
+        sync_scope(SyncScopeArgs {
+            scope: "app",
+            state,
+            transport: &folder,
+            adapters: &mut adapters,
+            clock,
+            device: "HERE",
+            now: &now,
+            options: ScopeOptions::default(),
+        })
+        .unwrap()
+    };
+    let first = run(&mut state, &mut clock, json!({"n": 1}));
+    assert_eq!(first.held_by_saturated_clock, 0);
+    assert_eq!(state.records["kv:x"].v, json!({"n": 1}));
+    let second = run(&mut state, &mut clock, json!({"n": 2}));
+    assert_eq!(
+        second.held_by_saturated_clock, 1,
+        "the edit the clock can't stamp past the last one is reported, not dropped"
+    );
+    let again = run(&mut state, &mut clock, json!({"n": 2}));
+    assert_eq!(
+        again.held_by_saturated_clock, 1,
+        "it stays pending, so it is found again instead of being marked done"
+    );
+    let cached = |state: &mut ScopeState, clock: &mut Clock| {
+        let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(CachedKv {
+            local: IndexMap::from_iter([("kv:x".to_owned(), json!({"n": 3}))]),
+        })];
+        let now = last_wall;
+        sync_scope(SyncScopeArgs {
+            scope: "app",
+            state,
+            transport: &folder,
+            adapters: &mut adapters,
+            clock,
+            device: "HERE",
+            now: &now,
+            options: ScopeOptions::default(),
+        })
+        .unwrap()
+        .held_by_saturated_clock
+    };
+    assert_eq!(cached(&mut state, &mut clock), 1);
+    assert_eq!(
+        cached(&mut state, &mut clock),
+        1,
+        "an adapter that caches its extraction still retries a held edit"
+    );
+}
+
+#[test]
+fn compaction_prunes_nothing_until_coverage_from_an_older_build_is_checked() {
+    let good = format_hlc(fixed_now() - 5_000, 0, "GOOD");
+    let folder = Folder::with(&[log("GOOD", 1, &[("kv:e", &good)])]);
+    let mut here = Device::new(Clock::with_now("HERE", None, fixed_now));
+    here.local.insert("kv:mine".into(), json!({"by": "HERE"}));
+    here.state.vv.insert("GOOD".into(), 1);
+    here.state.refusals_checked = false;
+    let ids: Vec<String> = folder.files.borrow().keys().cloned().collect();
+    folder.unreadable.borrow_mut().extend(ids.iter().cloned());
+    here.state.files.insert(
+        ids[0].clone(),
+        ardia_state::sync_engine::scope::FileMeta {
+            d: "GOOD".into(),
+            k: ardia_state::sync_engine::scope::FileKind::Log,
+            s: Some(1),
+            vv: None,
+            at: fixed_now() - DAY,
+            b: Some(1),
+        },
+    );
+    cycle_compacting(&mut here, &folder);
+    assert!(
+        folder.files.borrow().contains_key(&ids[0]),
+        "a file the re-scan couldn't read was pruned on coverage it never checked"
+    );
+    assert!(!here.state.refusals_checked, "the re-scan runs again");
+}
+
 #[test]
 fn a_device_25_hours_ahead_still_converges() {
     let ahead = format_hlc(fixed_now() + 25 * HOUR, 0, "AHEAD");
@@ -336,6 +477,27 @@ fn compacting() -> ScopeOptions<'static> {
     }
 }
 
+fn cycle_with(here: &mut Device, folder: &Folder, options: ScopeOptions<'_>) -> bool {
+    let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(Kv {
+        local: here.local.clone(),
+    })];
+    let now = fixed_now;
+    let device = here.clock.device().to_owned();
+    let cycle = sync_scope(SyncScopeArgs {
+        scope: "app",
+        state: &mut here.state,
+        transport: folder,
+        adapters: &mut adapters,
+        clock: &mut here.clock,
+        device: &device,
+        now: &now,
+        options,
+    })
+    .unwrap();
+    here.local = here.state.visible("kv:");
+    cycle.compacted
+}
+
 fn cycle_compacting(here: &mut Device, folder: &Folder) -> (bool, u64) {
     let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(Kv {
         local: here.local.clone(),
@@ -407,4 +569,164 @@ fn compaction_keeps_the_file_of_a_record_whose_stamp_could_not_be_read() {
     }
     assert!(folder.files.borrow().contains_key(evil_log));
     assert!(folder.files.borrow().contains_key(worse_snapshot));
+}
+
+#[test]
+fn coverage_kept_from_an_older_build_never_lets_compaction_prune_a_file_with_an_unreadable_stamp() {
+    let good = format_hlc(fixed_now() - 5_000, 0, "GOOD");
+    let odd = "0mwwsalis.0000000000000.EVIL";
+    let folder = Folder::with(&[
+        log("EVIL", 1, &[("kv:a", odd), ("kv:b", &good)]),
+        snapshot("WORSE", &[("kv:c", odd), ("kv:d", &good)]),
+    ]);
+    let ids: Vec<String> = folder.files.borrow().keys().cloned().collect();
+    let (evil_log, worse_snapshot) = (&ids[0], &ids[1]);
+    let mut here = Device::new(Clock::with_now("HERE", None, fixed_now));
+    here.local.insert("kv:mine".into(), json!({"by": "HERE"}));
+    cycle_compacting(&mut here, &folder);
+    here.state.vv.insert("EVIL".into(), 1);
+    here.state.vv.insert("WORSE".into(), 1);
+    here.state.held_files.clear();
+    here.state.refusals_checked = false;
+    for round in 0..2 {
+        here.local
+            .insert("kv:mine".into(), json!({"by": format!("HERE {round}")}));
+        let (compacted, _) = cycle_compacting(&mut here, &folder);
+        assert!(compacted, "round {round} compacted");
+        let files = folder.files.borrow().clone();
+        assert!(
+            files.contains_key(evil_log),
+            "round {round}: coverage from before the fix pruned the log holding the skipped record"
+        );
+        assert!(
+            files.contains_key(worse_snapshot),
+            "round {round}: the snapshot holding the skipped record was pruned"
+        );
+    }
+    let ours = folder
+        .files
+        .borrow()
+        .values()
+        .filter_map(|payload| serde_json::from_str::<Value>(payload).ok())
+        .find(|file| file["kind"] == "snapshot" && file["device"] == "HERE")
+        .expect("HERE wrote a snapshot");
+    for device in ["EVIL", "WORSE"] {
+        assert!(
+            ours["vv"][device].as_u64().unwrap_or(0) < 1,
+            "the new snapshot doesn't claim the skipped record from {device}: {}",
+            ours["vv"]
+        );
+    }
+}
+
+#[test]
+fn a_known_file_left_out_of_a_partial_listing_keeps_the_rescan_open_and_compaction_off() {
+    let good = format_hlc(fixed_now() - 5_000, 0, "GOOD");
+    let folder = Folder::with(&[log("GOOD", 1, &[("kv:e", &good)])]);
+    let mut here = Device::new(Clock::with_now("HERE", None, fixed_now));
+    here.cycle(&folder);
+    let ids: Vec<String> = folder.files.borrow().keys().cloned().collect();
+    let log_id = ids
+        .iter()
+        .find(|id| id.starts_with("file"))
+        .expect("the GOOD log")
+        .clone();
+    here.state.refusals_checked = false;
+    folder.unlisted.borrow_mut().insert(log_id.clone());
+    here.local
+        .insert("kv:mine".into(), json!({"by": "HERE again"}));
+    let compacted = cycle_with(&mut here, &folder, compacting());
+    assert!(
+        !here.state.refusals_checked,
+        "a known file the listing left out wasn't checked"
+    );
+    assert!(
+        !compacted,
+        "no snapshot claims coverage the re-scan never checked"
+    );
+    assert!(folder.files.borrow().contains_key(&log_id));
+    here.local
+        .insert("kv:mine".into(), json!({"by": "HERE a third time"}));
+    let past_give_up = ScopeOptions {
+        damaged_give_up: -1,
+        ..compacting()
+    };
+    let compacted = cycle_with(&mut here, &folder, past_give_up);
+    assert!(
+        !here.state.refusals_checked && !compacted,
+        "a second cut-short listing, even past the give-up time, doesn't finish the re-scan"
+    );
+    here.local
+        .insert("kv:mine".into(), json!({"by": "HERE a fourth time"}));
+    let compacted = cycle_with(&mut here, &folder, compacting());
+    assert!(
+        !here.state.refusals_checked && !compacted,
+        "the file left unread past the give-up time still keeps the re-scan open"
+    );
+    folder.unlisted.borrow_mut().clear();
+    cycle_with(&mut here, &folder, compacting());
+    assert!(
+        here.state.refusals_checked,
+        "once every file is read the re-scan finishes"
+    );
+}
+
+#[test]
+fn a_held_file_never_lets_a_deleted_value_come_back_through_compaction() {
+    let good = format_hlc(fixed_now() - 50_000, 0, "AAAA");
+    let odd = "0mwwsalis.0000000000000.AAAA";
+    let folder = Folder::with(&[log("AAAA", 1, &[("kv:x", &good), ("kv:y", odd)])]);
+    let mut here = Device::new(Clock::with_now("HERE", None, fixed_now));
+    cycle_compacting(&mut here, &folder);
+    assert!(here.state.records.contains_key("kv:x"));
+    here.state.vv.insert("AAAA".into(), 1);
+    here.local.shift_remove("kv:x");
+    let expiring = ScopeOptions {
+        tombstone_ttl: -1,
+        ..compacting()
+    };
+    cycle_with(&mut here, &folder, expiring);
+    let expiring = ScopeOptions {
+        tombstone_ttl: -1,
+        ..compacting()
+    };
+    cycle_with(&mut here, &folder, expiring);
+    let mut fresh = Device::new(Clock::with_now("FRESH", None, fixed_now));
+    cycle_compacting(&mut fresh, &folder);
+    assert!(
+        fresh
+            .state
+            .records
+            .get("kv:x")
+            .is_none_or(|record| record.v.is_null()),
+        "a value deleted on HERE came back on a fresh device"
+    );
+}
+
+#[test]
+fn a_held_file_keeps_only_its_own_keys_from_expiring() {
+    let good = format_hlc(fixed_now() - 50_000, 0, "AAAA");
+    let odd = "0mwwsalis.0000000000000.AAAA";
+    let folder = Folder::with(&[
+        log("AAAA", 1, &[("kv:x", &good), ("kv:y", odd)]),
+        log("BBBB", 1, &[("kv:old", &good)]),
+    ]);
+    let mut here = Device::new(Clock::with_now("HERE", None, fixed_now));
+    here.cycle(&folder);
+    assert!(here.state.records.contains_key("kv:old"));
+    assert!(!here.state.held_files.is_empty());
+    let expiring = |key: &str, _: &Value, _: i64| key == "kv:old" || key == "kv:x";
+    let options = ScopeOptions {
+        expired: Some(&expiring),
+        ..compacting()
+    };
+    cycle_with(&mut here, &folder, options);
+    assert!(
+        !here.state.records.contains_key("kv:old"),
+        "a key no held file names still expires"
+    );
+    assert!(
+        here.state.records.contains_key("kv:x"),
+        "a key a held file names is kept, so its old put can't come back"
+    );
 }

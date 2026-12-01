@@ -53,6 +53,7 @@ impl Transport for Folder {
             pending: Vec::new(),
             damaged: Vec::new(),
             present: files.iter().map(|(id, _)| id.clone()).collect(),
+            cut_short: false,
         })
     }
 
@@ -934,6 +935,62 @@ fn live_record(d: &Device, key: &str) -> Value {
 }
 
 #[test]
+fn folds_from_before_they_were_recorded_survive_moving_an_ancestor_toward_the_root() {
+    let folder = Folder::default();
+    let mut ops = vec![(OPEN_TABS_ON.to_owned(), json!({"on": true}))];
+    for d in 0..PHONE_DEPTH {
+        let parent = d
+            .checked_sub(1)
+            .map_or(Value::Null, |p| json!(format!("G{p}")));
+        ops.push((
+            format!("{}G{d}", super::open_tabs::OPEN_GROUP),
+            json!({"n": format!("Level {d}"), "i": null, "c": null, "p": parent}),
+        ));
+    }
+    let deepest = format!("G{}", PHONE_DEPTH - 1);
+    ops.push((
+        format!("{OPEN_TAB}phone-tab"),
+        json!({"u": "https://deep.example/", "t": "Deep", "pos": "l", "g": deepest, "a": NOW - 60_000}),
+    ));
+    phone_log(&folder, ops);
+    let mut mac = open_tabs_device("mac", "wM");
+    for _ in 0..3 {
+        mac.sync(&folder);
+    }
+    add_regular(&mac, "wM", "keep", "https://keep.example/");
+    mac.store
+        .dispatch(ardia_state::Action::AddToGroup {
+            group: group_keyed(&mac, "G0"),
+            tabs: vec![TabId::new("keep")],
+        })
+        .unwrap();
+    mac.sync(&folder);
+    mac.scope.other.shift_remove("foldedGroups");
+    mac.scope.other.shift_remove("foldsSeeded");
+    mac.cx.memory.lock().clear();
+    mac.store
+        .dispatch(ardia_state::Action::MoveGroup {
+            group: group_keyed(&mac, "G1"),
+            before: None,
+            pinned: false,
+            parent: None,
+        })
+        .unwrap();
+    mac.cx.memory.lock().clear();
+    for _ in 0..3 {
+        mac.sync(&folder);
+    }
+    for d in 0..PHONE_DEPTH {
+        live_record(&mac, &format!("{}G{d}", super::open_tabs::OPEN_GROUP));
+    }
+    assert_eq!(
+        kept(&mac, &format!("{OPEN_TAB}phone-tab"))["g"],
+        json!(deepest),
+        "the tab keeps its deep group"
+    );
+}
+
+#[test]
 fn moving_an_ancestor_toward_the_root_keeps_a_phones_folded_open_tab_groups() {
     let folder = Folder::default();
     let mut ops = vec![(OPEN_TABS_ON.to_owned(), json!({"on": true}))];
@@ -1061,4 +1118,61 @@ fn moving_an_ancestor_toward_the_root_keeps_a_phones_folded_pinned_nest() {
         json!(deepest),
         "the pin keeps its deep group"
     );
+}
+
+#[test]
+fn a_pinned_group_home_from_another_mac_lands_only_as_a_web_address() {
+    let (folder, mut a, mut b) = synced_pair();
+    assert_eq!(
+        b.pins_by_key()["id8"].pinned_url.as_deref(),
+        Some("https://g1.example/")
+    );
+    for refused in ["file:///etc/hosts", "javascript:alert(1)", "ardia-x://open"] {
+        set_pinned_url(&a, "id8", refused);
+        sync_both(&folder, &mut a, &mut b);
+        assert_eq!(
+            b.pins_by_key()["id8"].pinned_url.as_deref(),
+            Some("https://g1.example/"),
+            "{refused} isn't taken as a group home from another Mac"
+        );
+        assert_eq!(
+            a.pins_by_key()["id8"].pinned_url.as_deref(),
+            Some(refused),
+            "the Mac that chose it keeps its own home"
+        );
+    }
+    set_pinned_url(&a, "id8", "https://g1.example/inbox");
+    sync_both(&folder, &mut a, &mut b);
+    assert_eq!(
+        b.pins_by_key()["id8"].pinned_url.as_deref(),
+        Some("https://g1.example/inbox"),
+        "a web home still arrives"
+    );
+}
+
+#[test]
+fn parked_pinned_groups_count_as_local_when_finding_folds() {
+    let mac = Device::new("mac", base_state("wM", "https://start.example/"));
+    let parked = |id: &str, parent: Option<&str>| {
+        serde_json::from_value::<ardia_state::closed::ParkedGroup>(json!({
+            "id": id,
+            "name": id,
+            "parentId": parent,
+        }))
+        .unwrap()
+    };
+    mac.edit(|s| {
+        Arc::make_mut(&mut s.persisted).parked_pins.insert(
+            profile(),
+            ardia_state::closed::ParkedPins {
+                tabs: Vec::new(),
+                groups: vec![parked("P", None), parked("N1", Some("P"))],
+                splits: None,
+            },
+        );
+    });
+    let depths = super::local_group_depths(&mac.state(), &profile(), true);
+    assert_eq!(depths.get("P"), Some(&0));
+    assert_eq!(depths.get("N1"), Some(&1));
+    assert!(super::local_group_depths(&mac.state(), &profile(), false).is_empty());
 }

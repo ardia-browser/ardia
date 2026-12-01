@@ -865,6 +865,15 @@ impl Adapter for HomesAdapter {
         changed: &IndexSet<String>,
         records: &ApplyRecords,
     ) -> bool {
+        for key in changed {
+            let offered = visible
+                .get(key)
+                .and_then(Value::as_str)
+                .is_some_and(|home| !home.is_empty());
+            if offered && synced_home(visible.get(key)).is_none() {
+                records.defer(key);
+            }
+        }
         let incoming: HashMap<&str, String> = changed
             .iter()
             .filter_map(|k| synced_home(visible.get(k)).map(|h| (key_of(PIN_HOME, k), h)))
@@ -877,7 +886,10 @@ impl Adapter for HomesAdapter {
             if Some(home.as_str()) == current {
                 return None;
             }
-            let synced = synced_home(records.base(&format!("{PIN_HOME}{key}")).as_ref());
+            let synced = records
+                .base(&format!("{PIN_HOME}{key}"))
+                .and_then(|base| base.as_str().map(str::to_owned))
+                .filter(|base| !base.is_empty());
             (records.rebasing
                 || current.is_none_or(str::is_empty)
                 || synced.is_none()

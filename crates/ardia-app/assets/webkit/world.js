@@ -1457,7 +1457,7 @@
       }
       const videos = Array.from(document.querySelectorAll("video"));
       const largest = () => videos.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
-      const v = videos.find(playing) || (automatic ? null : largest());
+      const v = automatic ? videos.find(audible) : videos.find(playing) || largest();
       if (!v) return automatic ? "nothingPlaying" : false;
       if (automatic && !overFullScreen && shownFullScreen()) return false;
       if (v.webkitSupportsPresentationMode) {

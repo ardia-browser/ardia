@@ -22,6 +22,7 @@ pub enum SightAction {
 pub struct Reported {
     pub close_again: bool,
     pub held_now: bool,
+    pub reopened_next_video: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,7 +157,8 @@ pub struct AutoPip {
     open_requests: u64,
     held_until_back: bool,
     awaiting_next_play_frame: Option<String>,
-    reopened_next_video: bool,
+    awaiting_next_video_after_end: bool,
+    pending_next_video_reopen_request: Option<u64>,
     not_ready_retries: u8,
     close_asked: bool,
     held_while_away: bool,
@@ -177,7 +179,8 @@ impl Default for AutoPip {
             open_requests: 0,
             held_until_back: false,
             awaiting_next_play_frame: None,
-            reopened_next_video: false,
+            awaiting_next_video_after_end: false,
+            pending_next_video_reopen_request: None,
             not_ready_retries: 0,
             close_asked: false,
             held_while_away: false,
@@ -211,10 +214,6 @@ impl AutoPip {
             .filter(|frame| !frame.is_empty())
     }
 
-    pub fn take_reopened_next_video(&mut self) -> bool {
-        std::mem::take(&mut self.reopened_next_video)
-    }
-
     pub fn active_or_opening(&self) -> bool {
         self.reported_active || self.auto_opened
     }
@@ -233,13 +232,16 @@ impl AutoPip {
 
     pub fn committed(&mut self) {
         self.awaiting_next_play_frame = None;
-        self.reopened_next_video = false;
+        self.awaiting_next_video_after_end = false;
+        self.pending_next_video_reopen_request = None;
         self.not_ready_retries = 0;
     }
 
     pub fn clear_pending_reopen_for_frame(&mut self, frame: &str) -> bool {
         if self.awaiting_next_play_frame.as_deref() == Some(frame) {
             self.awaiting_next_play_frame = None;
+            self.awaiting_next_video_after_end = false;
+            self.pending_next_video_reopen_request = None;
             self.not_ready_retries = 0;
             return true;
         }
@@ -306,15 +308,17 @@ impl AutoPip {
             self.cancelled_request = None;
             return false;
         }
-        if not_ready
-            && !self.seen
-            && !self.reported_active
-            && !self.held_until_back
-            && self.not_ready_retries < NOT_READY_MAX_RETRIES
-        {
-            self.not_ready_retries += 1;
+        if not_ready && !self.seen && !self.reported_active && !self.held_until_back {
             self.awaiting_next_play_frame = Some(frame.unwrap_or_default().to_owned());
-            return true;
+            if self.not_ready_retries < NOT_READY_MAX_RETRIES {
+                self.not_ready_retries += 1;
+                return true;
+            }
+            return false;
+        }
+        if self.pending_next_video_reopen_request == Some(request) {
+            self.pending_next_video_reopen_request = None;
+            self.awaiting_next_video_after_end = false;
         }
         false
     }
@@ -367,7 +371,8 @@ impl AutoPip {
     fn follow(&mut self, now_seen: bool, enabled: bool, playing: bool) -> SightAction {
         if now_seen {
             self.awaiting_next_play_frame = None;
-            self.reopened_next_video = false;
+            self.awaiting_next_video_after_end = false;
+            self.pending_next_video_reopen_request = None;
             self.not_ready_retries = 0;
         }
         if now_seen == self.seen {
@@ -379,9 +384,11 @@ impl AutoPip {
                 && !self.auto_opened
             {
                 self.awaiting_next_play_frame = None;
-                self.reopened_next_video = true;
                 self.auto_opened = true;
                 self.open_requests += 1;
+                self.pending_next_video_reopen_request = self
+                    .awaiting_next_video_after_end
+                    .then_some(self.open_requests);
                 return SightAction::Open;
             }
             return SightAction::None;
@@ -392,7 +399,8 @@ impl AutoPip {
                 return SightAction::None;
             }
             self.awaiting_next_play_frame = None;
-            self.reopened_next_video = false;
+            self.awaiting_next_video_after_end = false;
+            self.pending_next_video_reopen_request = None;
             self.auto_opened = true;
             self.open_requests += 1;
             return SightAction::Open;
@@ -458,7 +466,11 @@ impl AutoPip {
         let mut result = Reported::default();
         if active {
             self.awaiting_next_play_frame = None;
+            self.awaiting_next_video_after_end = false;
             self.not_ready_retries = 0;
+            if self.pending_next_video_reopen_request.take().is_some() {
+                result.reopened_next_video = true;
+            }
         }
         if !active && self.reported_active {
             self.auto_opened = false;
@@ -468,13 +480,19 @@ impl AutoPip {
                     PipClose::Dismissed => {
                         self.held_until_back = true;
                         self.awaiting_next_play_frame = None;
+                        self.awaiting_next_video_after_end = false;
+                        self.pending_next_video_reopen_request = None;
                         result.held_now = true;
                     }
                     PipClose::Ended => {
                         self.awaiting_next_play_frame = Some(frame.unwrap_or_default().to_owned());
+                        self.awaiting_next_video_after_end = true;
+                        self.pending_next_video_reopen_request = None;
                     }
                     PipClose::Unloaded => {
                         self.awaiting_next_play_frame = None;
+                        self.awaiting_next_video_after_end = false;
+                        self.pending_next_video_reopen_request = None;
                         self.not_ready_retries = 0;
                     }
                 }
@@ -498,7 +516,8 @@ impl AutoPip {
         self.reported_active = false;
         self.auto_opened = false;
         self.awaiting_next_play_frame = None;
-        self.reopened_next_video = false;
+        self.awaiting_next_video_after_end = false;
+        self.pending_next_video_reopen_request = None;
         self.not_ready_retries = 0;
         self.close_asked = false;
         was_active
@@ -847,6 +866,8 @@ impl AppCoordinator {
                     if was_awaiting_this_frame && media.rule.awaiting_next_play_frame().is_none() {
                         media.document_generation = media.document_generation.wrapping_add(1);
                         media.not_ready_scheduled = false;
+                        media.pip_return_scheduled = false;
+                        media.pip_return_retries = 0;
                     }
                     if reported.is_some_and(|(active, _)| !active)
                         && media.rule.awaiting_next_play()
@@ -864,6 +885,9 @@ impl AppCoordinator {
                 let Some((active, reported)) = reported else {
                     return;
                 };
+                if reported.reopened_next_video {
+                    ardia_telemetry::counts::count("webkit_auto_pip_reopened_next_video");
+                }
                 if reported.close_again {
                     self.webkit_close_pip(tab, None);
                 }
@@ -1187,58 +1211,51 @@ impl AppCoordinator {
             }
             return;
         }
-        let (action, held, kept_shown, over_full_screen, reopened_next, preferred_frame) =
-            with_book(|book| {
-                let media = book.tabs.entry(tab.clone()).or_default();
-                let preferred_frame = media.rule.awaiting_next_play_frame().map(str::to_owned);
-                let playing = if let Some(expected) = preferred_frame.as_deref() {
-                    media.playing_videos.contains(expected)
-                } else {
-                    !media.playing.is_empty()
-                };
-                if full_screen_state != media.full_screen_state {
-                    if full_screen_state == 1 {
-                        media.kept_shown_counted = false;
-                    }
-                    media.full_screen_state = full_screen_state;
+        let (action, held, kept_shown, over_full_screen, preferred_frame) = with_book(|book| {
+            let media = book.tabs.entry(tab.clone()).or_default();
+            let preferred_frame = media.rule.awaiting_next_play_frame().map(str::to_owned);
+            let playing = if let Some(expected) = preferred_frame.as_deref() {
+                media.playing_videos.contains(expected)
+            } else {
+                !media.playing.is_empty()
+            };
+            if full_screen_state != media.full_screen_state {
+                if full_screen_state == 1 {
+                    media.kept_shown_counted = false;
                 }
-                let kept_shown = shown_in_window == Some(false)
-                    && held_in_full_screen.is_some()
-                    && !std::mem::replace(&mut media.kept_shown_counted, true);
-                media
-                    .rule
-                    .page_full_screen(full_screen_on(full_screen_state), tab);
-                let holding =
-                    seen && held_in_full_screen.is_none() && !view_seen && enabled && playing;
-                let held = holding && !std::mem::replace(&mut media.held_in_sight, holding);
-                if !holding {
-                    media.held_in_sight = false;
-                }
-                let action = media.rule.sight(
-                    seen,
-                    user_in,
-                    held_in_full_screen.is_none(),
-                    enabled,
-                    playing,
-                );
-                let reopened_next = media.rule.take_reopened_next_video();
-                (
-                    action,
-                    held,
-                    kept_shown,
-                    media.rule.opens_over_full_screen(),
-                    reopened_next,
-                    preferred_frame,
-                )
-            });
+                media.full_screen_state = full_screen_state;
+            }
+            let kept_shown = shown_in_window == Some(false)
+                && held_in_full_screen.is_some()
+                && !std::mem::replace(&mut media.kept_shown_counted, true);
+            media
+                .rule
+                .page_full_screen(full_screen_on(full_screen_state), tab);
+            let holding = seen && held_in_full_screen.is_none() && !view_seen && enabled && playing;
+            let held = holding && !std::mem::replace(&mut media.held_in_sight, holding);
+            if !holding {
+                media.held_in_sight = false;
+            }
+            let action = media.rule.sight(
+                seen,
+                user_in,
+                held_in_full_screen.is_none(),
+                enabled,
+                playing,
+            );
+            (
+                action,
+                held,
+                kept_shown,
+                media.rule.opens_over_full_screen(),
+                preferred_frame,
+            )
+        });
         if held {
             ardia_telemetry::counts::count("webkit_auto_pip_held_in_sight");
         }
         if kept_shown {
             crate::webkit::telemetry::note_webkit_count("fullscreenKeptShown");
-        }
-        if reopened_next {
-            ardia_telemetry::counts::count("webkit_auto_pip_reopened_next_video");
         }
         match action {
             SightAction::Open => {
@@ -1934,8 +1951,8 @@ function pageWithVideos(videos, shown = {}, parent = null) {
   const pips = () => posted.filter((m) => m.kind === "pip").map((m) => m.data);
   return { ardia: window.__ardia, listeners, windowListeners, pips };
 }
-function video(name, { paused }) {
-  const v = Object.assign(new VideoElement(), { name, paused, ended: false, clientWidth: 640, clientHeight: 360, webkitPresentationMode: "inline", entered: false });
+function video(name, { paused, muted = false, volume = 1 }) {
+  const v = Object.assign(new VideoElement(), { name, paused, muted, volume, ended: false, clientWidth: 640, clientHeight: 360, webkitPresentationMode: "inline", entered: false });
   v.webkitSupportsPresentationMode = (mode) => mode === "picture-in-picture";
   v.webkitSetPresentationMode = (mode) => { v.webkitPresentationMode = mode; v.entered = mode === "picture-in-picture"; };
   return v;
@@ -2036,6 +2053,12 @@ out.dismissed_report = dismissedPage.pips();
 const loadingVid = Object.assign(video("loading", { paused: false }), { readyState: 1 });
 loadingVid.webkitSupportsPresentationMode = () => false;
 out.not_ready_auto = pageWithVideos([loadingVid]).ardia.pictureInPicture(true, true);
+const mutedPreview = video("preview", { paused: false, muted: true });
+const audibleEpisode = video("episode", { paused: false, muted: false });
+const autoPick = pageWithVideos([mutedPreview, audibleEpisode]).ardia.pictureInPicture(true, true);
+const manualMuted = video("manual-preview", { paused: false, muted: true });
+const manualPick = pageWithVideos([manualMuted]).ardia.pictureInPicture(true, false);
+out.auto_skips_muted_preview = { autoPick, previewEntered: mutedPreview.entered, episodeEntered: audibleEpisode.entered, manualPick, manualEntered: manualMuted.entered };
 process.stdout.write(JSON.stringify(out));
 "#;
 
@@ -2111,7 +2134,14 @@ process.stdout.write(JSON.stringify(out));
                     {"active": true},
                     {"active": false, "ended": false}
                 ],
-                "not_ready_auto": "notReady"
+                "not_ready_auto": "notReady",
+                "auto_skips_muted_preview": {
+                    "autoPick": true,
+                    "previewEntered": false,
+                    "episodeEntered": true,
+                    "manualPick": true,
+                    "manualEntered": true
+                }
             })
         );
     }
@@ -2246,7 +2276,7 @@ process.stdout.write(JSON.stringify(out));
         );
         assert!(!rule.held_until_back());
         assert!(!rule.awaiting_next_play());
-        assert_eq!(look(&mut rule, false, false, true), Nothing);
+        assert_eq!(look(&mut rule, false, true, true), Nothing);
 
         let mut navigated = AutoPip::default();
         assert_eq!(away(&mut navigated, false, false), Open);
@@ -2261,7 +2291,7 @@ process.stdout.write(JSON.stringify(out));
         assert!(navigated.awaiting_next_play());
         navigated.committed();
         assert!(!navigated.awaiting_next_play());
-        assert_eq!(look(&mut navigated, false, false, true), Nothing);
+        assert_eq!(look(&mut navigated, false, true, true), Nothing);
 
         let mut iframe_navigated = AutoPip::default();
         assert_eq!(away(&mut iframe_navigated, false, false), Open);
@@ -2286,7 +2316,7 @@ process.stdout.write(JSON.stringify(out));
         );
         assert!(!iframe_navigated.awaiting_next_play());
         assert_eq!(iframe_navigated.awaiting_next_play_frame(), None);
-        assert_eq!(look(&mut iframe_navigated, false, false, true), Nothing);
+        assert_eq!(look(&mut iframe_navigated, false, true, true), Nothing);
     }
 
     #[test]
@@ -2398,6 +2428,105 @@ process.stdout.write(JSON.stringify(out));
                 assert!(!media.rule.awaiting_next_play());
             });
         }
+        app.webkit_media_closed(&tab);
+    }
+
+    #[test]
+    fn not_ready_at_retry_cap_keeps_pending_frame_without_restarting_timers_and_counts_reopen_once_when_active()
+     {
+        let mut initial = AutoPip::default();
+        assert_eq!(away(&mut initial, false, false), Open);
+        assert!(initial.answered_with_retry_in_frame(
+            initial.open_requests(),
+            false,
+            true,
+            Some("main")
+        ));
+        assert_eq!(look(&mut initial, false, true, true), Open);
+        let first_active = initial
+            .report(&serde_json::json!({"active": true}), "main")
+            .expect("initial active");
+        assert!(!first_active.1.reopened_next_video);
+
+        let mut rule = AutoPip::default();
+        assert_eq!(away(&mut rule, false, false), Open);
+        assert_eq!(
+            rule.report(&serde_json::json!({"active": true}), "main"),
+            Some((true, Reported::default()))
+        );
+        assert_eq!(
+            rule.report(&serde_json::json!({"active": false, "ended": true}), "main"),
+            Some((false, Reported::default()))
+        );
+        for _ in 0..NOT_READY_MAX_RETRIES {
+            assert_eq!(look(&mut rule, false, true, true), Open);
+            assert!(rule.answered_with_retry_in_frame(
+                rule.open_requests(),
+                false,
+                true,
+                Some("main")
+            ));
+        }
+        assert_eq!(look(&mut rule, false, true, true), Open);
+        assert!(!rule.answered_with_retry_in_frame(
+            rule.open_requests(),
+            false,
+            true,
+            Some("main")
+        ));
+        assert_eq!(rule.awaiting_next_play_frame(), Some("main"));
+        assert_eq!(look(&mut rule, false, true, true), Open);
+        let reopened = rule
+            .report(&serde_json::json!({"active": true}), "main")
+            .expect("reopened active");
+        assert!(reopened.1.reopened_next_video);
+        let second_frame = rule
+            .report(&serde_json::json!({"active": true}), "other")
+            .expect("other active");
+        assert!(!second_frame.1.reopened_next_video);
+    }
+
+    #[test]
+    fn iframe_unload_clearing_pending_reopen_also_clears_pip_return_scheduled() {
+        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_state::BrowserState::default(),
+            ardia_state::ids::IdGen::new(1),
+        ));
+        let engine = std::sync::Arc::new(ardia_engine::MockBrowserEngine::new());
+        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        let tab = TabId::new("iframe-unload-return-reset-tab");
+        with_book(|book| {
+            let media = book.tabs.entry(tab.clone()).or_default();
+            assert_eq!(media.rule.sight(false, false, true, true, true), Open);
+            let _ = media
+                .rule
+                .report(&serde_json::json!({"active": true}), "embed-1");
+            let _ = media.rule.report(
+                &serde_json::json!({"active": false, "ended": true}),
+                "embed-1",
+            );
+            media.pip_return_scheduled = true;
+            media.pip_return_retries = 3;
+        });
+        app.webkit_media_message(
+            &tab,
+            &PageMessage {
+                kind: "pip".into(),
+                data: serde_json::json!({"active": false, "unloaded": true}),
+                frame: "embed-1".into(),
+                main_frame: false,
+                origin: Some("https://embed.test".into()),
+                autofill: false,
+                page_url: Some("https://example.test/watch".into()),
+            },
+        );
+        with_book(|book| {
+            let media = book.tabs.get(&tab).expect("tab media");
+            assert!(!media.rule.awaiting_next_play());
+            assert!(!media.pip_return_scheduled);
+            assert_eq!(media.pip_return_retries, 0);
+            assert_eq!(media.document_generation, 1);
+        });
         app.webkit_media_closed(&tab);
     }
 }

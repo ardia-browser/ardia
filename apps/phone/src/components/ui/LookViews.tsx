@@ -177,7 +177,7 @@ export function LookBackdrop(props: BackdropProps) {
   );
 }
 
-export function DeckLookBackdrop({ baseOutside = false, still = false }: { baseOutside?: boolean; still?: boolean }) {
+export function DeckLookBackdrop({ baseOutside = false }: { baseOutside?: boolean }) {
   const look = useProfileLook();
   const theme = useTheme();
   const reduceMotion = useReduceMotion();
@@ -192,7 +192,7 @@ export function DeckLookBackdrop({ baseOutside = false, still = false }: { baseO
         style={StyleSheet.absoluteFill}
         {...nativeLookColors(look, theme.dark)}
         dark={theme.dark}
-        reduceMotion={reduceMotion || still}
+        reduceMotion={reduceMotion}
         reduceTransparency={reduceTransparency}
       />
     </>

@@ -1415,7 +1415,7 @@ export const TabDeck = memo(function TabDeck() {
           <>
             <DeckLookBackdropBase />
             <FrostSource name={DECK_FROST} style={StyleSheet.absoluteFill} pointerEvents="none">
-              <DeckLookBackdrop baseOutside still={!shown} />
+              <DeckLookBackdrop baseOutside />
               {redesigned && darkLook ? <View testID="deckDarkDepth" pointerEvents="none" style={[StyleSheet.absoluteFill, { experimental_backgroundImage: linearGradientCss(deckLook.darkDepth, false, 0, 0) }]} /> : null}
               {privateBackdrop ? (
                 <MotionView

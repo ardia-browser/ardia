@@ -90,7 +90,7 @@ export function parseRoutes(header) {
 const linuxRoutes = parseRoutes(stripComments(read(DESKTOP_ROUTES)));
 
 const LINUX = "engine/ardiacore-linux/src/ardia/linux/";
-const CUSTOM_ONLY_DOMAINS = ["autofill", "contentBlocker", "media", "passwords", "profiles", "webKit", "webView", "windows"];
+const CUSTOM_ONLY_DOMAINS = ["autofill", "boosts", "contentBlocker", "media", "passwords", "profiles", "webKit", "webView", "windows"];
 
 export function namesIn(source, list) {
   const opening = new RegExp(`\\b${list}\\[\\]\\s*=\\s*\\{`, "g");

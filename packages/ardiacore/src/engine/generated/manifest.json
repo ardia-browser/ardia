@@ -85,6 +85,28 @@
         }
       }
     },
+    "boosts": {
+      "kind": "engine",
+      "types": "packages/ardiacore/src/engine/generated/boosts.ts",
+      "calls": {
+        "setProfileBoosts": {
+          "mac": "custom",
+          "desktop": "absent",
+          "windows": "absent"
+        },
+        "previewBoost": {
+          "mac": "custom",
+          "desktop": "absent",
+          "windows": "absent"
+        },
+        "clearBoostPreview": {
+          "mac": "custom",
+          "desktop": "absent",
+          "windows": "absent"
+        }
+      },
+      "events": {}
+    },
     "contentBlocker": {
       "kind": "engine",
       "types": "packages/ardiacore/src/engine/generated/contentBlocker.ts",

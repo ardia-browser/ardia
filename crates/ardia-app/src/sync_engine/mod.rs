@@ -1495,6 +1495,8 @@ impl SyncEngine {
         scopes.insert(scope.to_owned(), state);
         result.map(|cycle| {
             ardia_telemetry::counts::add("sync_stamps_refused", cycle.stamps_refused);
+            ardia_telemetry::counts::add("sync_apply_steps_dropped", cycle.steps_dropped);
+            ardia_telemetry::counts::add("sync_applies_waited", cycle.applies_waited);
             pending
         })
     }

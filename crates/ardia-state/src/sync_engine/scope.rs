@@ -105,6 +105,8 @@ pub struct ScopeRuntime {
     pub(crate) recovering: HashSet<String>,
     pub(crate) reapplied: u64,
     pub(crate) owed: Vec<super::apply_batches::ApplyBatch>,
+    pub(crate) steps_dropped: u64,
+    pub(crate) applies_waited: u64,
     session_writes_at_start: Option<(Vec<String>, Vec<u64>)>,
     rebases_finished: u64,
     stamps_refused: u64,
@@ -814,6 +816,10 @@ pub trait Adapter {
         changed: &IndexSet<String>,
         records: &ApplyRecords,
     ) -> bool;
+    fn apply_waits(&self) -> bool {
+        false
+    }
+
     fn edited_at(&self, _value: &Value) -> Option<Millis> {
         None
     }
@@ -1858,6 +1864,8 @@ pub struct CycleResult {
     pub reapplied: u64,
     pub session_base_writes: u64,
     pub stamps_refused: u64,
+    pub steps_dropped: u64,
+    pub applies_waited: u64,
 }
 
 pub struct SyncScopeArgs<'a, 'b> {
@@ -1975,13 +1983,14 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         held_apply = held_apply || hold(&options);
         let rebase_waits = held && rebasing(state, adapter.as_ref());
         let mut deferred = HashSet::new();
-        let ahead = if held_apply || rebase_waits {
-            super::apply_batches::WriteAhead {
-                batch: None,
-                failed: false,
-            }
+        let pending: Vec<String> = keys.iter().cloned().collect();
+        let adapter_waits = !held_apply && !rebase_waits && adapter.apply_waits();
+        if adapter_waits {
+            state.runtime.applies_waited += 1;
+        }
+        let ahead = if held_apply || rebase_waits || adapter_waits {
+            super::apply_batches::WriteAhead::none()
         } else {
-            let pending: Vec<String> = keys.iter().cloned().collect();
             super::apply_batches::write_ahead(
                 state,
                 &prefix,
@@ -2012,6 +2021,7 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         let applied = !held_apply
             && !rebase_waits
             && !cancelled
+            && !adapter_waits
             && apply_adapter(
                 state,
                 adapter.as_mut(),
@@ -2022,6 +2032,13 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
                 &mut deferred,
             );
         super::apply_batches::finish_batch(state, ahead.batch, applied, (options.monotonic)());
+        super::apply_batches::finish_held(
+            state,
+            &ahead.held,
+            applied,
+            &keys,
+            (options.monotonic)(),
+        );
         if applied && deferred.is_empty() && !held {
             note_rebased(state, adapter.as_ref());
         }
@@ -2078,5 +2095,7 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         reapplied: super::apply_batches::take_reapplied(state),
         session_base_writes: session_base_writes_since_start(state),
         stamps_refused: std::mem::take(&mut state.runtime.stamps_refused),
+        steps_dropped: super::apply_batches::take_steps_dropped(state),
+        applies_waited: std::mem::take(&mut state.runtime.applies_waited),
     })
 }

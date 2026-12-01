@@ -11,7 +11,7 @@ use super::codec::{
     self, Body, CURRENT, Decoded, FORMAT, FrameBody, FrameHeader, LOCK, SNAPSHOT, SnapshotBody,
     SnapshotHeader, decode, encode, encoded_len, frame_name, gen_dir, hash_hex, open_body,
 };
-use super::durable::{Barrier, Durable, WriteFailure, flush_dir_barrier, write_visible};
+use super::durable::{Barrier, Durable, MAX_WRITE, WriteFailure, flush_dir_barrier, write_visible};
 use super::effects::{Outside, run_listed, survives_new_setup};
 use super::fold::{Folding, chunk_counts, snapshot_body};
 use super::invariants;
@@ -621,7 +621,7 @@ impl SyncStore {
         what: &str,
         len: Option<u64>,
     ) -> Result<(), CommitError> {
-        let cap = self.fs.read_cap();
+        let cap = self.fs.read_cap().min(MAX_WRITE);
         let Some(len) = len else {
             return Err(CommitError::Io(format!("{what} couldn't be measured")));
         };

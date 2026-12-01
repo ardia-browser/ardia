@@ -2705,12 +2705,33 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
     }
 
     fn password_prompt(&self, tab: EngineTabId) -> EngineResult<Option<PasswordPrompt>> {
-        let cached = self.shared.state.lock().tab(tab)?.password_prompt.clone();
-        if cached.is_some() {
-            Ok(cached)
-        } else {
-            self.prompt_op(tab, "passwordPrompt")
+        let seen = {
+            let state = self.shared.state.lock();
+            let entry = state.tab(tab)?;
+            if entry.password_prompt.is_some() {
+                return Ok(entry.password_prompt.clone());
+            }
+            entry.password_prompts_seen
+        };
+        let fetched: Option<PasswordPrompt> = self.prompt_op(tab, "passwordPrompt")?;
+        let mut state = self.shared.state.lock();
+        let entry = state
+            .tabs
+            .get_mut(&tab)
+            .filter(|entry| entry.phase == Phase::Live)
+            .ok_or(EngineError::UnknownTab(tab))?;
+        if entry.password_prompts_seen == seen
+            && let Some(mut prompt) = fetched
+            && matches!(prompt.state.as_str(), "save" | "update")
+        {
+            entry.password_prompts_seen += 1;
+            prompt.extra.insert(
+                crate::PASSWORD_PROMPT_GENERATION.into(),
+                json!(entry.password_prompts_seen),
+            );
+            entry.password_prompt = Some(prompt);
         }
+        Ok(entry.password_prompt.clone())
     }
 
     fn autofill_prompt(&self, tab: EngineTabId) -> EngineResult<Option<AutofillPrompt>> {

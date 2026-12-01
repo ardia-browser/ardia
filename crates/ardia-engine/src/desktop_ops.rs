@@ -1111,6 +1111,23 @@ mod tests {
     }
 
     #[test]
+    fn a_resynced_password_prompt_can_be_answered() {
+        let s = setup(true);
+        answer(
+            &s.host,
+            "tab.op passwordPrompt",
+            json!({"state": "save", "origin": "https://a.test", "username": "person", "usernames": []}),
+        );
+        answer(&s.host, "tab.op resolvePasswordPrompt", json!({"ok": true}));
+        let prompt = s.engine.password_prompt(s.tab).unwrap().unwrap();
+        assert_ne!(prompt.generation(), 0);
+        s.engine
+            .resolve_shown_password_prompt(s.tab, &prompt, PasswordPromptAction::Save, None, None)
+            .unwrap();
+        assert_eq!(last(&s.host).1["op"], "resolvePasswordPrompt");
+    }
+
+    #[test]
     fn tabs_opened_by_an_op_join_the_window() {
         let s = setup(true);
         let events = s.engine.subscribe();

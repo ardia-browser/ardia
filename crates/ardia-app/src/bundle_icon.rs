@@ -833,7 +833,7 @@ mod tests {
         fork
     }
 
-    fn resource_fork_with(tag: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    fn resource_fork_with(tag: [u8; 4], payload: &[u8]) -> Vec<u8> {
         let data_len = 4 + payload.len();
         let data_off = 256usize;
         let map_off = data_off + data_len;
@@ -849,7 +849,7 @@ mod tests {
         fork[map_off + 26..map_off + 28].copy_from_slice(&50u16.to_be_bytes());
         let type_list = map_off + 28;
         fork[type_list..type_list + 2].copy_from_slice(&0i16.to_be_bytes());
-        fork[type_list + 2..type_list + 6].copy_from_slice(tag);
+        fork[type_list + 2..type_list + 6].copy_from_slice(&tag);
         fork[type_list + 6..type_list + 8].copy_from_slice(&0i16.to_be_bytes());
         fork[type_list + 8..type_list + 10].copy_from_slice(&10u16.to_be_bytes());
         let ref_entry = type_list + 10;
@@ -858,28 +858,28 @@ mod tests {
         fork
     }
 
-    fn single_chunk_icns_resource_fork(tag: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    fn single_chunk_icns_resource_fork(tag: [u8; 4], body: &[u8]) -> Vec<u8> {
         let total = (8 + 8 + body.len()) as u32;
         let elem = (8 + body.len()) as u32;
         let mut icns = Vec::with_capacity(total as usize);
         icns.extend_from_slice(b"icns");
         icns.extend_from_slice(&total.to_be_bytes());
-        icns.extend_from_slice(tag);
+        icns.extend_from_slice(&tag);
         icns.extend_from_slice(&elem.to_be_bytes());
         icns.extend_from_slice(body);
-        resource_fork_with(b"icns", &icns)
+        resource_fork_with(*b"icns", &icns)
     }
 
     fn header_only_icns_resource_fork() -> Vec<u8> {
-        resource_fork_with(b"icns", &[b'i', b'c', b'n', b's', 0, 0, 0, 8])
+        resource_fork_with(*b"icns", &[b'i', b'c', b'n', b's', 0, 0, 0, 8])
     }
 
     fn metadata_only_icns_resource_fork() -> Vec<u8> {
-        single_chunk_icns_resource_fork(b"icnV", &[0x41, 0x20, 0x00, 0x00])
+        single_chunk_icns_resource_fork(*b"icnV", &[0x41, 0x20, 0x00, 0x00])
     }
 
     fn minimal_icns_resource_fork() -> Vec<u8> {
-        single_chunk_icns_resource_fork(b"ic07", b"PNG!")
+        single_chunk_icns_resource_fork(*b"ic07", b"PNG!")
     }
 
     #[test]
@@ -888,25 +888,25 @@ mod tests {
         assert!(!has_valid_icon_resource(&header_only_icns_resource_fork()));
         assert!(!has_valid_icon_resource(&metadata_only_icns_resource_fork()));
         assert!(!has_valid_icon_resource(&resource_fork_with(
-            b"ICN#", &[0u8; 1]
+            *b"ICN#", &[0u8; 1]
         )));
         assert!(!has_valid_icon_resource(&vec![0u8; 286]));
         assert!(!has_valid_icon_resource(&[]));
         assert!(has_valid_icon_resource(&minimal_icns_resource_fork()));
         assert!(has_valid_icon_resource(&single_chunk_icns_resource_fork(
-            b"icsB",
+            *b"icsB",
             &[1, 2, 3, 4]
         )));
         assert!(has_valid_icon_resource(&single_chunk_icns_resource_fork(
-            b"sb24",
+            *b"sb24",
             &[1, 2, 3, 4]
         )));
         assert!(has_valid_icon_resource(&single_chunk_icns_resource_fork(
-            b"SB24",
+            *b"SB24",
             &[1, 2, 3, 4]
         )));
         assert!(has_valid_icon_resource(&resource_fork_with(
-            b"ICN#",
+            *b"ICN#",
             &[0u8; 256]
         )));
 

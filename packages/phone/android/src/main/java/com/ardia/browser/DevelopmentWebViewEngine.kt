@@ -140,12 +140,18 @@ class DevelopmentWebViewEngine(
     }
 
     fun enterFront() {
-        webViewLifecycle.enterFront()
         shownPage.enterFront()?.let(::recoverIfWaiting)
     }
 
     fun leaveFront() {
         shownPage.leaveFront()
+    }
+
+    fun hostStarted() {
+        webViewLifecycle.enterFront()
+    }
+
+    fun hostStopped() {
         webViewLifecycle.leaveFront()
     }
 

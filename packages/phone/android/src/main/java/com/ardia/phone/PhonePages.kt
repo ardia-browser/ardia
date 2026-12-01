@@ -134,8 +134,11 @@ object PhonePages {
         return made
     }
 
+    private val hostVisibility = HostVisibility(shown = { shared?.hostStarted() }, hidden = { shared?.hostStopped() })
+
     fun attach(activity: Activity) {
         host = WeakReference(activity)
+        hostVisibility.watch(activity as? androidx.lifecycle.LifecycleOwner)
         watchDraws(activity.window.decorView)
         if (shared == null && UpgradeGate.pending(activity)) return
         val attached = engine(activity)
@@ -156,6 +159,7 @@ object PhonePages {
     fun detach(activity: Activity) {
         if (host?.get() === activity) {
             host = null
+            hostVisibility.watch(null)
             shared?.leaveFront()
         }
         if (drawWatched?.get() === activity.window.decorView) watchDraws(null)

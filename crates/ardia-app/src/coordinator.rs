@@ -183,6 +183,7 @@ pub struct Bridge {
     pub tabs: BiMap<TabId, EngineTabId>,
     pub tab_homes: HashMap<TabId, WindowId>,
     pub tab_profiles: HashMap<TabId, ProfileId>,
+    pub tab_engine_profiles: HashMap<TabId, EngineProfileId>,
     pub profiles: ProfileMap,
     pub profile_paths: HashMap<ProfileId, String>,
     pub profile_waits: HashMap<ProfileId, (u64, String)>,
@@ -1020,6 +1021,7 @@ impl AppCoordinator {
             Intent::ShareProfileData {
                 profile,
                 previous_folder,
+                previous_engine,
             } => {
                 let state = self.store.snapshot();
                 if crate::reconcile::canonical_profile_folder(&state, &profile) != previous_folder {
@@ -1040,10 +1042,21 @@ impl AppCoordinator {
                             .map(|(tab, engine_tab)| (tab.clone(), *engine_tab))
                             .collect()
                     };
-                    if let Some(engine) = self.engine().filter(|engine| engine.is_started()) {
+                    let engine = self.engine().filter(|engine| engine.is_started());
+                    if let Some(engine) = &engine {
                         for (tab, engine_tab) in moved_tabs {
-                            self.retire_engine_tab(&tab, engine_tab, &engine);
+                            self.retire_engine_tab(&tab, engine_tab, engine);
                         }
+                    }
+                    let still_used = state.profiles.keys().any(|other| {
+                        crate::reconcile::canonical_profile_folder(&state, other) == previous_folder
+                    });
+                    if !still_used && let Some(old_engine) = previous_engine {
+                        self.release_abandoned_engine_profile(
+                            &previous_folder,
+                            old_engine,
+                            engine.as_deref(),
+                        );
                     }
                 }
             }
@@ -2548,6 +2561,7 @@ enum Intent {
     ShareProfileData {
         profile: ProfileId,
         previous_folder: String,
+        previous_engine: Option<EngineProfileId>,
     },
 }
 
@@ -2577,6 +2591,7 @@ impl Intent {
                     &coordinator.store.snapshot(),
                     profile,
                 ),
+                previous_engine: coordinator.engine_profile(profile),
             },
             _ => Intent::None,
         }

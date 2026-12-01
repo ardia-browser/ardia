@@ -14,6 +14,14 @@ pub struct SettingsData {
     waiting: HashSet<ProfileId>,
 }
 
+impl SettingsData {
+    pub fn forget_profile(&mut self, profile: &ProfileId) {
+        self.downloads.remove(profile);
+        self.asked.remove(profile);
+        self.waiting.remove(profile);
+    }
+}
+
 pub fn download_settings_of(reply: &Value) -> Option<DownloadSettings> {
     let folder = reply.get("folder")?.as_str()?.to_owned();
     Some(DownloadSettings {
@@ -44,11 +52,24 @@ impl AppCoordinator {
     }
 
     fn fetch_download_settings(&self, profile: ProfileId) {
+        let initial_folder =
+            crate::reconcile::canonical_profile_folder(&self.store().snapshot(), &profile);
+        let initial_gen = self.bridge.lock().profile_generation(&profile);
         let me = self.weak();
         self.spawn(async move {
             let Some(me) = me.upgrade() else {
                 return;
             };
+            {
+                let state = me.store().snapshot();
+                if !state.profiles.contains_key(&profile)
+                    || crate::reconcile::canonical_profile_folder(&state, &profile)
+                        != initial_folder
+                    || me.bridge.lock().profile_generation(&profile) != initial_gen
+                {
+                    return;
+                }
+            }
             let (Some(engine), Some(dir)) = (me.engine(), me.service_profile_dir(&profile)) else {
                 me.bridge
                     .lock()
@@ -58,6 +79,9 @@ impl AppCoordinator {
                 let _ = me.resolve_profile(&profile);
                 return;
             };
+            let expected_folder =
+                crate::reconcile::canonical_profile_folder(&me.store().snapshot(), &profile);
+            let expected_gen = me.bridge.lock().profile_generation(&profile);
             let reply = ardia_engine::Services::new(engine.as_ref(), &dir)
                 .downloads()
                 .settings()
@@ -70,7 +94,15 @@ impl AppCoordinator {
                 }
             };
             {
+                let current_state = me.store().snapshot();
                 let mut bridge = me.bridge.lock();
+                if !current_state.profiles.contains_key(&profile)
+                    || crate::reconcile::canonical_profile_folder(&current_state, &profile)
+                        != expected_folder
+                    || bridge.profile_generation(&profile) != expected_gen
+                {
+                    return;
+                }
                 match found {
                     Some(found) => {
                         bridge.settings_data.downloads.insert(profile, found);

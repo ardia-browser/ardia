@@ -790,10 +790,11 @@ fn chromium_tab_id(answer: &Value) -> Option<i32> {
 fn is_missing_profile_error(error: &EngineError) -> bool {
     match error {
         EngineError::UnknownProfile(_) => true,
-        EngineError::Failed(message) => {
+        EngineError::Failed(message) | EngineError::Service { message, .. } => {
             let lower = message.to_ascii_lowercase();
             lower.contains("profile")
-                && (lower.contains("not loaded")
+                && (lower.contains("not load")
+                    || lower.contains("didn't load")
                     || lower.contains("unknown")
                     || lower.contains("missing")
                     || lower.contains("destroyed")
@@ -2162,11 +2163,20 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         match command {
             ProfileCommand::Release => {
                 self.require_host("release profiles")?;
-                let result = self.fire("profile.release", json!({ "profile": name }), 0);
-                if result.is_ok() {
-                    self.shared.state.lock().profiles.remove(&profile);
+                match self
+                    .sync("profile.release", json!({ "profile": name }), 0)
+                    .and_then(|answer| acknowledged("profile.release", &answer))
+                {
+                    Ok(()) => {
+                        self.shared.state.lock().profiles.remove(&profile);
+                        Ok(())
+                    }
+                    Err(error) if is_missing_profile_error(&error) => {
+                        self.shared.state.lock().profiles.remove(&profile);
+                        Err(EngineError::UnknownProfile(profile))
+                    }
+                    Err(error) => Err(error),
                 }
-                result
             }
             _ => Err(EngineError::Unsupported(
                 "change that profile setting on this platform",
@@ -5506,5 +5516,46 @@ void ac_engine_call(const char *name, const char *profile, const char *args, voi
             None,
         );
         assert_eq!(fresh.drain().len(), 1);
+    }
+
+    #[test]
+    fn missing_profile_service_error_evicts_profile_and_release_checks_host_reply() {
+        let (engine, host, window, profile) = desktop();
+        *host.defer.lock() = true;
+        let tab = engine
+            .open_tab(
+                window,
+                profile,
+                OpenTab {
+                    url: "https://missing.example/".into(),
+                    foreground: true,
+                },
+            )
+            .unwrap();
+        let finish = host.deferred.lock().remove(0);
+        finish(Err(EngineError::Service {
+            service: "tab.create".into(),
+            message: "the profile did not load".into(),
+        }));
+        assert!(matches!(
+            engine.profile_info(profile),
+            Err(EngineError::UnknownProfile(id)) if id == profile
+        ));
+        assert!(engine.tab_info(tab).is_err());
+
+        let second = block_on(engine.load_profile("Profile work")).unwrap();
+        host.refuse.lock().push("profile.release".into());
+        assert!(engine.release_profile(second).is_err());
+        assert!(
+            engine.profile_info(second).is_ok(),
+            "a rejected profile.release must keep the cached profile handle"
+        );
+
+        host.refuse.lock().clear();
+        engine.release_profile(second).unwrap();
+        assert!(matches!(
+            engine.profile_info(second),
+            Err(EngineError::UnknownProfile(id)) if id == second
+        ));
     }
 }

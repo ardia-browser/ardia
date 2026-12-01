@@ -3508,3 +3508,91 @@ fn canonical_folder_aliasing_and_cached_service_dir_recovery_keep_spaces_safe() 
         "stale cached service_profile_dir recovery must reload the profile"
     );
 }
+
+#[test]
+fn multiple_tabs_closing_on_one_stale_profile_in_same_batch_all_recover() {
+    let h = Harness::new();
+    let window = h.window();
+    let work = h
+        .app
+        .dispatch_action(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap()
+        .profile
+        .expect("work profile");
+    h.app
+        .dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
+    let first = h.open(&window, "https://one.example/");
+    let second = h.open(&window, "https://two.example/");
+    let first_engine = h.live(&first);
+    let second_engine = h.live(&second);
+    let stale_profile = h.app.engine_profile(&work).expect("work loaded");
+
+    h.engine.release_profile(stale_profile).unwrap();
+    h.engine
+        .emit(EngineEvent::TabWillClose { tab: first_engine });
+    h.engine
+        .emit(EngineEvent::TabWillClose { tab: second_engine });
+    h.pump();
+
+    let state = h.state();
+    assert!(
+        state.tab(first.as_str()).is_some(),
+        "first tab row must survive a dead engine profile close batch"
+    );
+    assert!(
+        state.tab(second.as_str()).is_some(),
+        "second tab row must survive a dead engine profile close batch"
+    );
+    assert!(
+        h.app.engine_tab(&second).is_some(),
+        "active tab must rematerialize after stale profile recovery"
+    );
+    let fresh_profile = h.app.engine_profile(&work).expect("work reloaded");
+    assert_ne!(fresh_profile, stale_profile);
+}
+
+#[test]
+fn moving_last_space_off_folder_releases_abandoned_engine_profile() {
+    let h = Harness::new();
+    let window = h.window();
+    let work = h
+        .app
+        .dispatch_action(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap()
+        .profile
+        .expect("work profile");
+    h.app
+        .dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
+    let tab = h.open(&window, "https://work.example/");
+    let old_engine = h.app.engine_profile(&work).expect("work loaded");
+
+    h.app
+        .dispatch_action(Action::ShareProfileData {
+            profile: work.clone(),
+            with: ProfileId::default_profile(),
+        })
+        .unwrap();
+    h.pump();
+
+    assert!(
+        h.engine.profile_info(old_engine).is_err(),
+        "moving the sole space off a folder must release its abandoned engine profile"
+    );
+    assert!(h.app.engine_tab(&tab).is_some());
+}

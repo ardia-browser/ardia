@@ -674,6 +674,11 @@ impl AppCoordinator {
         self.close_blocker_for_profile(engine_profile);
         let state = self.store().snapshot();
         let mut bridge = self.bridge.lock();
+        bridge
+            .lifecycle
+            .profiles
+            .orphaned
+            .retain(|_, current| *current != engine_profile);
         let forgotten = bridge.profiles.forget_engine(engine_profile);
         for profile in &forgotten {
             bridge.bump_profile_generation(profile);
@@ -681,6 +686,17 @@ impl AppCoordinator {
                 bridge.downloads_watched.remove(&path);
             }
             bridge.history_loaded.remove(profile);
+            bridge.extension_lists.remove(profile);
+            bridge.extension_loading.remove(profile);
+            bridge.extension_reload.remove(profile);
+            bridge.extension_watched.remove(profile);
+            bridge.settings_services.forget_profile(profile);
+            bridge.settings_data.forget_profile(profile);
+            bridge.toolbar_snapshots.retain(|window, _| {
+                state
+                    .window(window.as_str())
+                    .is_none_or(|listed| &listed.profile_id != profile)
+            });
             bridge
                 .window_profiles
                 .retain(|_, current| current != profile);
@@ -705,8 +721,10 @@ impl AppCoordinator {
         bridge.history_loaded.remove(profile);
         bridge.extension_lists.remove(profile);
         bridge.extension_loading.remove(profile);
+        bridge.extension_reload.remove(profile);
         bridge.extension_watched.remove(profile);
         bridge.settings_services.forget_profile(profile);
+        bridge.settings_data.forget_profile(profile);
         bridge.toolbar_snapshots.retain(|window, _| {
             state
                 .window(window.as_str())
@@ -718,7 +736,13 @@ impl AppCoordinator {
     }
 
     pub(crate) fn clear_profile_failures(&self, profile: &ProfileId) {
-        self.bridge.lock().profile_failures.remove(profile);
+        let mut bridge = self.bridge.lock();
+        bridge.profile_failures.remove(profile);
+        if profile.is_incognito() {
+            bridge
+                .profile_failures
+                .remove(&profile.incognito_original());
+        }
     }
 
     pub(crate) fn recover_stale_engine_profile(
@@ -782,11 +806,25 @@ impl AppCoordinator {
                     .then_some((other.clone(), id))
             })
         };
-        let (other, id) = candidate?;
-        if engine_profile_live(engine, id) {
-            Some(id)
-        } else {
+        if let Some((other, id)) = candidate {
+            if engine_profile_live(engine, id) {
+                return Some(id);
+            }
             self.recover_stale_engine_profile(id, &other);
+            return None;
+        }
+        let orphaned = self
+            .bridge
+            .lock()
+            .lifecycle
+            .profiles
+            .orphaned
+            .get(canonical_folder)
+            .copied()?;
+        if engine_profile_live(engine, orphaned) {
+            Some(orphaned)
+        } else {
+            self.forget_engine_profile(orphaned);
             None
         }
     }
@@ -821,6 +859,7 @@ impl AppCoordinator {
                     let mut bridge = self.bridge.lock();
                     bridge.profiles.insert(profile.clone(), id);
                     bridge.profile_failures.remove(profile);
+                    bridge.lifecycle.profiles.orphaned.remove(&wanted);
                 }
                 self.note_recovered_stale_profile(&wanted);
                 self.content_blocker_profile_loaded(profile, id);
@@ -840,6 +879,7 @@ impl AppCoordinator {
                     let mut bridge = self.bridge.lock();
                     bridge.profiles.insert(profile.clone(), id);
                     bridge.profile_failures.remove(profile);
+                    bridge.lifecycle.profiles.orphaned.remove(&wanted);
                 }
                 self.note_recovered_stale_profile(&wanted);
                 self.content_blocker_profile_loaded(profile, id);
@@ -969,6 +1009,7 @@ impl AppCoordinator {
                     let mut bridge = self.bridge.lock();
                     bridge.profiles.insert(profile.clone(), id);
                     bridge.profile_failures.remove(profile);
+                    bridge.lifecycle.profiles.orphaned.remove(expected_folder);
                 }
                 self.note_recovered_stale_profile(expected_folder);
                 self.content_blocker_profile_loaded(profile, id);
@@ -1317,6 +1358,15 @@ impl AppCoordinator {
             .snapshot()
             .tab(tab.as_str())
             .map(|listed| listed.profile_id.clone());
+        let engine_profile = self
+            .engine()
+            .and_then(|engine| engine.tab_info(engine_tab).ok())
+            .and_then(|info| info.profile)
+            .or_else(|| {
+                profile
+                    .as_ref()
+                    .and_then(|profile| self.engine_profile(profile))
+            });
         {
             let mut bridge = self.bridge.lock();
             bridge.tabs.insert(tab.clone(), engine_tab);
@@ -1324,6 +1374,12 @@ impl AppCoordinator {
             match profile {
                 Some(profile) => bridge.tab_profiles.insert(tab.clone(), profile),
                 None => bridge.tab_profiles.remove(tab),
+            };
+            match engine_profile {
+                Some(engine_profile) => bridge
+                    .tab_engine_profiles
+                    .insert(tab.clone(), engine_profile),
+                None => bridge.tab_engine_profiles.remove(tab),
             };
             bridge.applied.entry(tab.clone()).or_default();
             bridge.pending_tabs.remove(tab);
@@ -1351,6 +1407,7 @@ impl AppCoordinator {
             let engine_tab = bridge.tabs.remove_left(tab);
             bridge.tab_homes.remove(tab);
             bridge.tab_profiles.remove(tab);
+            bridge.tab_engine_profiles.remove(tab);
             bridge.applied.remove(tab);
             bridge.icon_themes.remove(tab);
             bridge.icon_urls.remove(tab);

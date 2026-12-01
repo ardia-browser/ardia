@@ -131,6 +131,7 @@ pub struct ProfileUnloading {
     pub idle: IdleProfiles,
     pub unloaded: HashSet<String>,
     pub had_pages: HashSet<String>,
+    pub orphaned: HashMap<String, EngineProfileId>,
     pub last_check_at: Option<Millis>,
     pub last_release_at: Option<Millis>,
     pub eager_loaded: bool,
@@ -522,6 +523,18 @@ impl AppCoordinator {
                     unique.push(engine_profile);
                 }
             }
+            if let Some(orphaned) = self
+                .bridge
+                .lock()
+                .lifecycle
+                .profiles
+                .orphaned
+                .get(&folder)
+                .copied()
+                && !unique.contains(&orphaned)
+            {
+                unique.push(orphaned);
+            }
             let mut all_released = true;
             for engine_profile in unique {
                 if self.bridge.lock().blocker.is_busy(engine_profile) {
@@ -549,6 +562,80 @@ impl AppCoordinator {
                     .profiles
                     .had_pages
                     .remove(&folder);
+            }
+        }
+    }
+
+    pub(crate) fn release_abandoned_engine_profile(
+        &self,
+        folder: &str,
+        engine_profile: EngineProfileId,
+        engine: Option<&dyn ardia_engine::BrowserEngine>,
+    ) {
+        if !unloadable(folder) {
+            return;
+        }
+        let Some(engine) = engine else {
+            let mut bridge = self.bridge.lock();
+            bridge
+                .lifecycle
+                .profiles
+                .orphaned
+                .insert(folder.to_owned(), engine_profile);
+            bridge
+                .lifecycle
+                .profiles
+                .had_pages
+                .insert(folder.to_owned());
+            return;
+        };
+        if self.bridge.lock().blocker.is_busy(engine_profile) {
+            let mut bridge = self.bridge.lock();
+            bridge
+                .lifecycle
+                .profiles
+                .orphaned
+                .insert(folder.to_owned(), engine_profile);
+            bridge
+                .lifecycle
+                .profiles
+                .had_pages
+                .insert(folder.to_owned());
+            return;
+        }
+        self.close_blocker_for_profile(engine_profile);
+        match engine.release_profile(engine_profile) {
+            Ok(()) => {
+                self.forget_engine_profile(engine_profile);
+                self.bridge
+                    .lock()
+                    .lifecycle
+                    .profiles
+                    .had_pages
+                    .remove(folder);
+            }
+            Err(problem) if problem.is_gone() => {
+                self.forget_engine_profile(engine_profile);
+                self.bridge
+                    .lock()
+                    .lifecycle
+                    .profiles
+                    .had_pages
+                    .remove(folder);
+            }
+            Err(problem) => {
+                log::debug!("{engine_profile} stayed loaded: {problem}");
+                let mut bridge = self.bridge.lock();
+                bridge
+                    .lifecycle
+                    .profiles
+                    .orphaned
+                    .insert(folder.to_owned(), engine_profile);
+                bridge
+                    .lifecycle
+                    .profiles
+                    .had_pages
+                    .insert(folder.to_owned());
             }
         }
     }
@@ -1091,5 +1178,118 @@ mod tests {
             app.engine_tab(&search).is_some(),
             "search must open after earlier transient profile load failures"
         );
+    }
+
+    #[test]
+    fn reloading_and_rebinding_profiles_unwedge_settings_downloads_extensions_and_private_windows()
+    {
+        use ardia_state::actions::{Action, NewTab};
+        use ardia_state::model::WindowKind;
+        use ardia_ui::settings::data::SettingsQuery;
+        use serde_json::json;
+
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let app = &world.app;
+        world
+            .engine
+            .set_service_handler("ac_downloads_settings", |profile, _| {
+                if profile.ends_with("Default") || profile.is_empty() {
+                    Ok(json!({ "folder": "/tmp/personal-dl", "askWhereToSave": false }))
+                } else {
+                    Ok(json!({ "folder": "/tmp/work-dl", "askWhereToSave": true }))
+                }
+            });
+        let window = app.store().snapshot().window_order[0].clone();
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("work profile");
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
+        let _ = app
+            .dispatch_action(Action::NewTab {
+                window: window.clone(),
+                tab: NewTab {
+                    url: Some("https://work.example/".into()),
+                    profile: Some(work.clone()),
+                    ..NewTab::default()
+                },
+            })
+            .unwrap();
+        world.pump();
+        let work_engine = app.engine_profile(&work).expect("work loaded");
+
+        let _ = app.cached_download_settings(&work);
+        world.pump();
+        assert_eq!(
+            app.cached_download_settings(&work)
+                .map(|settings| settings.folder),
+            Some("/tmp/work-dl".into())
+        );
+
+        let password_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let password_counter = password_calls.clone();
+        world
+            .engine
+            .set_service_handler("ac_passwords_list", move |_, _| {
+                password_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(json!({ "credentials": [] }))
+            });
+        let query = SettingsQuery::Passwords(work.clone());
+        app.bridge.lock().extension_loading.insert(work.clone());
+        let _ = app.settings_value_of(&query);
+        app.forget_engine_profile(work_engine);
+        assert!(
+            !app.bridge.lock().extension_loading.contains(&work),
+            "reloading a profile must clear in-flight extension_loading"
+        );
+        world.pump();
+        let before_retry = password_calls.load(std::sync::atomic::Ordering::SeqCst);
+        let _ = app.settings_value_of(&query);
+        world.pump();
+        assert!(
+            password_calls.load(std::sync::atomic::Ordering::SeqCst) > before_retry,
+            "settings reads must not stay wedged after reloading an engine profile"
+        );
+
+        app.dispatch_action(Action::ShareProfileData {
+            profile: work.clone(),
+            with: ProfileId::default_profile(),
+        })
+        .unwrap();
+        world.pump();
+        let _ = app.cached_download_settings(&work);
+        world.pump();
+        assert_eq!(
+            app.cached_download_settings(&work)
+                .map(|settings| settings.folder),
+            Some("/tmp/personal-dl".into()),
+            "sharing data must clear old download settings and read the new folder"
+        );
+
+        app.bridge.lock().profile_failures.insert(work.clone(), 4);
+        let private_window = app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Incognito,
+                profile: Some(work.incognito()),
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .expect("private window");
+        assert!(
+            !app.bridge.lock().profile_failures.contains_key(&work),
+            "opening a private window must clear the original profile failure budget"
+        );
+        let _ = private_window;
     }
 }

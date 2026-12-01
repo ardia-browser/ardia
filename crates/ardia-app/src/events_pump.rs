@@ -1886,16 +1886,19 @@ impl AppCoordinator {
             }
             return;
         }
-        let (state_tab, ours, window_closing) = {
+        let (state_tab, bound_engine_profile, ours, window_closing) = {
             let mut bridge = self.bridge.lock();
             let ours = bridge.closing_tabs.remove(&tab);
             let state_tab = bridge.tabs.by_right(&tab).cloned();
+            let bound_engine_profile = state_tab
+                .as_ref()
+                .and_then(|t| bridge.tab_engine_profiles.get(t).copied());
             let window_closing = state_tab
                 .as_ref()
                 .and_then(|t| bridge.tab_homes.get(t))
                 .and_then(|w| bridge.windows.by_left(w))
                 .is_some_and(|w| bridge.closing_windows.contains_key(w));
-            (state_tab, ours, window_closing)
+            (state_tab, bound_engine_profile, ours, window_closing)
         };
         let Some(state_tab) = state_tab else {
             return;
@@ -1908,13 +1911,20 @@ impl AppCoordinator {
         let Some(listed) = state.tab(state_tab.as_str()) else {
             return;
         };
-        if let (Some(engine), Some(engine_profile)) =
-            (self.engine(), self.engine_profile(&listed.profile_id))
-            && !crate::reconcile::engine_profile_live(engine.as_ref(), engine_profile)
-        {
-            self.recover_stale_engine_profile(engine_profile, &listed.profile_id);
-            let _ = self.resolve_profile(&listed.profile_id);
-            return;
+        if let Some(engine) = self.engine() {
+            let current_profile = self.engine_profile(&listed.profile_id);
+            let check_profile = bound_engine_profile.or(current_profile);
+            if let Some(engine_profile) = check_profile
+                && !crate::reconcile::engine_profile_live(engine.as_ref(), engine_profile)
+            {
+                if current_profile == Some(engine_profile) {
+                    self.recover_stale_engine_profile(engine_profile, &listed.profile_id);
+                    let _ = self.resolve_profile(&listed.profile_id);
+                } else {
+                    self.mark_dirty();
+                }
+                return;
+            }
         }
         let single = state
             .window(listed.window_id.as_str())

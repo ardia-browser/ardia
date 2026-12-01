@@ -203,9 +203,11 @@ export function MenuHost() {
     const outside = () => close(null);
     const key = (e: KeyboardEvent) => claimMenuEscape(e, () => close(null));
     document.addEventListener("pointerdown", outside);
+    window.addEventListener("blur", outside);
     window.addEventListener("keydown", key, true);
     return () => {
       document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("blur", outside);
       window.removeEventListener("keydown", key, true);
     };
   }, [menu]);

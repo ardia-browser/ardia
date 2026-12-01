@@ -223,6 +223,22 @@ try {
   $switched = Wait-Until { $now = (Visible-Pages) -join ','; $now -and $now -ne $visibleBefore } 5 'Ctrl+Tab to show the other tab' -NoThrow
   Check 'tab-switch' ([bool]$switched) "visible before: $visibleBefore; after Ctrl+Tab: $((Visible-Pages) -join ',')"
   Shot "$Proof\$Label-02-tabs.png"
+  $menuOpen = { (ShellEval '!!document.querySelector(".ardia-menu")') -eq $true }
+  $menuButton = ShellRect 'document.querySelector(''[aria-label="Menu"]'')'
+  $pageArea = ShellRect '[...document.querySelectorAll(''[data-ardia-native-tab]'')].find(e => { const r = e.getBoundingClientRect(); return r.width > 200 && r.height > 200 && r.right <= innerWidth && r.bottom <= innerHeight; })'
+  $menuOpened = $false
+  $menuClosed = $false
+  [Pilot]::SetForegroundWindow($h) | Out-Null
+  if ($menuButton -and $pageArea) {
+    $b = Center $h $menuButton
+    [Pilot]::Click($b[0], $b[1])
+    $menuOpened = Wait-Until $menuOpen 5 'the app menu to open from its button' -NoThrow
+    $p = Center $h $pageArea
+    [Pilot]::Click($p[0], $p[1])
+    $menuClosed = Wait-Until { -not (& $menuOpen) } 5 'a click on the page to close the app menu' -NoThrow
+    if (& $menuOpen) { [Pilot]::Click($b[0], $b[1]); Wait-Until { -not (& $menuOpen) } 5 'the Menu button to close the menu left open' -NoThrow | Out-Null }
+  }
+  Check 'app-menu-closes-on-page-click' ([bool]$menuOpened -and [bool]$menuClosed) "Menu button at $(if ($menuButton) { $menuButton -join ',' } else { 'none' }) opened the app menu $([bool]$menuOpened); a click on the page at $(if ($pageArea) { $pageArea -join ',' } else { 'none' }) closed it $([bool]$menuClosed)"
 
   $splitFrom = @(Visible-Pages)
   [Pilot]::SetForegroundWindow($h) | Out-Null

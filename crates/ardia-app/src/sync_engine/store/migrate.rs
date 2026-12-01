@@ -87,9 +87,6 @@ fn parse_legacy_doc(bytes: &[u8]) -> LegacyDoc {
     let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(bytes) else {
         return LegacyDoc::Unreadable;
     };
-    if map.contains_key(MOVED_TO) {
-        return LegacyDoc::Stub;
-    }
     let version = match map.get("v") {
         None => 0,
         Some(v) => match v.as_u64() {
@@ -97,6 +94,16 @@ fn parse_legacy_doc(bytes: &[u8]) -> LegacyDoc {
             None => return LegacyDoc::Unreadable,
         },
     };
+    if let Some(path) = map.get(MOVED_TO) {
+        return if version == DOCUMENT_VERSION + 1
+            && map.len() == 2
+            && path.as_str() == Some("sync/")
+        {
+            LegacyDoc::Stub
+        } else {
+            LegacyDoc::Unreadable
+        };
+    }
     if version > DOCUMENT_VERSION {
         return LegacyDoc::Unsupported;
     }
@@ -885,9 +892,16 @@ fn consumed(
     if legacy_consumed(fs, data_dir, legacy, bytes, &marks)? {
         return Ok(true);
     }
+    match committed_marker(fs, data_dir)? {
+        Some((_, marks)) => legacy_consumed(fs, data_dir, legacy, bytes, &marks),
+        None => Ok(false),
+    }
+}
+
+fn committed_marker(fs: &dyn Durable, data_dir: &Path) -> io::Result<Option<(u64, Marks)>> {
     let root = store_root(data_dir);
     let Some(marker) = fs.read(&root.join(MARKER))? else {
-        return Ok(false);
+        return Ok(None);
     };
     let marker: Map<String, Value> = serde_json::from_slice(&marker).map_err(io::Error::other)?;
     if marker.get("v").and_then(Value::as_u64) != Some(1) {
@@ -921,9 +935,31 @@ fn consumed(
         })
         .transpose()?;
     if current_generation.is_some_and(|current| current >= generation) {
+        let mut marks = Marks::default();
         add_marks(&mut marks, &marker);
+        Ok(Some((generation, marks)))
+    } else {
+        Ok(None)
     }
-    legacy_consumed(fs, data_dir, legacy, bytes, &marks)
+}
+
+fn verified_torn_stub(fs: &dyn Durable, data_dir: &Path, bytes: &[u8]) -> io::Result<bool> {
+    let stub = stub_bytes();
+    let prefix = format!("{{\"v\":{},\"move", DOCUMENT_VERSION + 1);
+    if !bytes.starts_with(prefix.as_bytes()) || !stub.starts_with(bytes) {
+        return Ok(false);
+    }
+    let Some((generation, marks)) = committed_marker(fs, data_dir)? else {
+        return Ok(false);
+    };
+    let Some(archived) = fs.read_regular(&legacy_aside(data_dir, generation).join(LEGACY_DOC))?
+    else {
+        return Ok(false);
+    };
+    if !matches!(parse_legacy_doc(&archived), LegacyDoc::Doc(_)) {
+        return Ok(false);
+    }
+    matches_recorded_inputs(fs, data_dir, &archived, &marks.inputs)
 }
 
 fn write_marker(
@@ -959,11 +995,20 @@ fn legacy_consumed(
     {
         return Ok(true);
     }
-    if marks.inputs.is_empty() {
+    matches_recorded_inputs(fs, data_dir, doc, &marks.inputs)
+}
+
+fn matches_recorded_inputs(
+    fs: &dyn Durable,
+    data_dir: &Path,
+    doc: &[u8],
+    inputs: &[InputSet],
+) -> io::Result<bool> {
+    if inputs.is_empty() {
         return Ok(false);
     }
     let present = legacy_input(fs, data_dir, doc)?;
-    Ok(marks.inputs.iter().any(|recorded| {
+    Ok(inputs.iter().any(|recorded| {
         present
             .iter()
             .all(|(name, hash)| recorded.get(name) == Some(hash))
@@ -1002,6 +1047,12 @@ pub fn plan(
             return Err("sync.json is from a newer version of Ardia".into());
         }
         LegacyDoc::Unreadable => {
+            if initialized
+                && verified_torn_stub(fs, data_dir, bytes.as_deref().unwrap_or_default())
+                    .map_err(|e| format!("the migration stub couldn't be checked: {e}"))?
+            {
+                return Ok(Plan::Current);
+            }
             return Err("sync.json couldn't be decoded".into());
         }
         LegacyDoc::Stub | LegacyDoc::Missing if initialized => {
@@ -4002,7 +4053,13 @@ mod tests {
     #[test]
     fn startup_leaves_malformed_legacy_bytes_and_the_initialized_head_intact() {
         let _quiet = quiet();
-        for malformed in [br#"{"v":"2"}"#.as_slice(), b"["] {
+        let stub = stub_bytes();
+        for malformed in [
+            br#"{"v":"2"}"#.as_slice(),
+            b"[",
+            br#"{"v":2,"movedTo":false}"#,
+            &stub[..stub.len() / 2],
+        ] {
             let dir = tempfile::tempdir().unwrap();
             assert!(open(dir.path(), Arc::new(RealFs), &key_for_dev).is_ok());
             let current = store_root(dir.path()).join(super::super::codec::CURRENT);

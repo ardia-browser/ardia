@@ -943,9 +943,10 @@ mod mac {
                     return true;
                 }
                 window_with_number(entry.number).is_some_and(|window| {
-                    screen_frame(&window).is_some_and(|screen| {
-                        beside_screen_edge(window_frame(&window), screen, entry.watch.trailing)
-                    })
+                    shown(&window)
+                        && screen_frame(&window).is_some_and(|screen| {
+                            beside_screen_edge(window_frame(&window), screen, entry.watch.trailing)
+                        })
                 })
             })
         }

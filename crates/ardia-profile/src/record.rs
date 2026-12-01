@@ -305,7 +305,9 @@ fn finish(span: Span, start: Instant, end: Instant, counted: bool) {
     if counted {
         SPANS[span as usize].record(elapsed);
     }
-    offer_culprit(Culprit::Span(span), elapsed.as_micros() as u64);
+    if span.is_main_work() {
+        offer_culprit(Culprit::Span(span), elapsed.as_micros() as u64);
+    }
     #[cfg(debug_assertions)]
     if on_main() {
         crate::strict::note_span(span.name(), ns_at(start), elapsed);

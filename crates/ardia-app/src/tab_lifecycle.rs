@@ -652,6 +652,14 @@ impl LifecycleBook {
             .map(|(_, consent)| consent)
     }
 
+    pub fn unused_sweep_needs_main(&self, wanted: bool, now: Millis) -> bool {
+        if !wanted {
+            return self.unused_slot.is_some();
+        }
+        let slot = now.div_euclid(UNUSED_SWEEP_MS);
+        self.unused_slot.is_none_or(|last| slot > last)
+    }
+
     pub fn unused_sweep_due(&mut self, wanted: bool, now: Millis) -> bool {
         if !wanted {
             self.unused_slot = None;
@@ -732,7 +740,18 @@ impl AppCoordinator {
                     if coordinator.is_shutting_down() {
                         continue;
                     }
-                    coordinator.post(Self::lifecycle_tick);
+                    let system = crate::system_state::read();
+                    let now = ardia_state::store::now_ms();
+                    let state = coordinator.store().snapshot();
+                    let busy = coordinator.begin_busy_tick(&state, now).map(|generation| {
+                        let readings = crate::child_cpu::sample();
+                        (readings, now, generation)
+                    });
+                    if busy.is_some() || coordinator.lifecycle_needs_main(&state, system, now) {
+                        coordinator.post(move |coordinator| {
+                            coordinator.lifecycle_tick_with(system, Some(busy));
+                        });
+                    }
                 }
             });
         if let Err(problem) = spawned {
@@ -934,8 +953,66 @@ impl AppCoordinator {
         });
     }
 
+    pub(crate) fn lifecycle_needs_main(
+        &self,
+        state: &BrowserState,
+        system: SystemState,
+        now: Millis,
+    ) -> bool {
+        let bridge = self.bridge.lock();
+        let book = &bridge.lifecycle;
+        if book.system != Some(system) {
+            return true;
+        }
+        if !book.audible.is_empty()
+            || !book.hover_wakes.is_empty()
+            || state.tabs.values().any(|tab| tab.live.audible)
+            || bridge
+                .media
+                .book
+                .sessions
+                .values()
+                .any(|session| session.now.is_playing())
+        {
+            return true;
+        }
+        if book
+            .profiles
+            .last_check_at
+            .is_none_or(|at| now - at >= crate::idle_profiles::CHECK_EVERY_MS)
+            || book
+                .profiles
+                .last_release_at
+                .is_none_or(|at| now - at >= crate::idle_profiles::RELEASE_EVERY_MS)
+        {
+            return true;
+        }
+        let unused_wanted = unused_after_ms(&state.settings).is_some();
+        if book.unused_sweep_needs_main(unused_wanted, now) {
+            return true;
+        }
+        if let Some(rules) = sleep_rules(&state.settings, Some(&system))
+            && bridge.tabs.len() > rules.tabs
+            && (rules.pressure == MemoryPressure::Normal || book.pressure_armed(Instant::now()))
+            && book
+                .last_sweep_at
+                .is_none_or(|at| now - at >= rules.every_ms)
+        {
+            return true;
+        }
+        false
+    }
+
+    #[cfg(test)]
     fn lifecycle_tick(&self) {
-        let system = crate::system_state::read();
+        self.lifecycle_tick_with(crate::system_state::read(), None);
+    }
+
+    fn lifecycle_tick_with(
+        &self,
+        system: SystemState,
+        sampled_busy: Option<Option<(Option<Vec<crate::busy_tabs::CpuReading>>, Millis, u64)>>,
+    ) {
         let now = ardia_state::store::now_ms();
         let state = self.store().snapshot();
         let playing: HashSet<TabId> = {
@@ -978,7 +1055,13 @@ impl AppCoordinator {
         self.sweep_unused_if_due(now);
         self.tend_hover_wakes(&self.store().snapshot(), now);
         self.tend_profiles(&state, now);
-        self.tend_busy_tabs(&state, now);
+        match sampled_busy {
+            Some(Some((readings, sampled_at, generation))) => {
+                self.finish_busy_tick(readings, sampled_at, generation);
+            }
+            Some(None) => {}
+            None => self.tend_busy_tabs(&state, now),
+        }
     }
 
     fn sleep_facts(
@@ -2659,6 +2742,32 @@ pub(crate) mod tests {
             "nothing was left to clear"
         );
         drop(started);
+    }
+
+    #[test]
+    fn an_idle_lifecycle_tick_skips_the_main_thread_until_state_changes_or_work_is_due() {
+        let world = World::new();
+        let now = ardia_state::store::now_ms();
+        let steady = SystemState {
+            on_battery: false,
+            battery_level: Some(1.0),
+            low_power_mode: false,
+            memory_pressure: MemoryPressure::Normal,
+            physical_memory: 16 << 30,
+        };
+        world.app.lifecycle_tick_with(steady, Some(None));
+        let state = world.app.store().snapshot();
+        assert!(!world.app.lifecycle_needs_main(&state, steady, now));
+        let battery = SystemState {
+            on_battery: true,
+            ..steady
+        };
+        assert!(world.app.lifecycle_needs_main(&state, battery, now));
+        assert!(world.app.lifecycle_needs_main(
+            &state,
+            steady,
+            now + crate::idle_profiles::CHECK_EVERY_MS
+        ));
     }
 }
 

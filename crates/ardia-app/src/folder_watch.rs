@@ -70,9 +70,22 @@ fn hits(roots: &[Root], changed: &[String]) -> Vec<String> {
     roots
         .iter()
         .filter(|root| {
-            changed
-                .iter()
-                .any(|path| touches(path.trim_end_matches('/'), &root.real))
+            let waiting_for_root = root.stream != root.real;
+            changed.iter().any(|path| {
+                let path = path.trim_end_matches('/');
+                if !touches(path, &root.real) {
+                    return false;
+                }
+                if waiting_for_root
+                    && root
+                        .real
+                        .strip_prefix(path)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                {
+                    return std::fs::symlink_metadata(&root.real).is_ok();
+                }
+                true
+            })
         })
         .map(|root| root.watched.clone())
         .collect()
@@ -501,9 +514,21 @@ mod tests {
         assert_eq!(stream_paths(&[root.clone(), root.clone()]).len(), 1);
         let beside = format!("{}/session.json", root.stream);
         assert!(hits(std::slice::from_ref(&root), &[beside]).is_empty());
+        assert!(
+            hits(
+                std::slice::from_ref(&root),
+                std::slice::from_ref(&root.stream)
+            )
+            .is_empty()
+        );
         let inside = format!("{}/agent-inbox/plugin.json", root.real);
         assert_eq!(
-            hits(&[root], &[inside]),
+            hits(std::slice::from_ref(&root), &[inside]),
+            vec![missing.to_str().unwrap().to_owned()]
+        );
+        std::fs::create_dir_all(&missing).unwrap();
+        assert_eq!(
+            hits(&[root.clone()], std::slice::from_ref(&root.stream)),
             vec![missing.to_str().unwrap().to_owned()]
         );
         let _ = std::fs::remove_dir_all(&dir);

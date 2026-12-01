@@ -553,6 +553,24 @@ impl CalendarHub {
         Some(group)
     }
 
+    pub fn needs_meeting_tick(&self) -> bool {
+        let Some(store) = &self.store else {
+            return false;
+        };
+        if !self.live.snapshot().meeting_groups.is_empty() {
+            return true;
+        }
+        let state = store.snapshot();
+        if !state.settings.auto_group_meeting_tabs {
+            return false;
+        }
+        state.tabs.values().any(|t| {
+            t.pin.is_none()
+                && state.group_of(t.id.as_str()).is_none()
+                && ardia_ui::live::meeting_of(&t.url).is_some()
+        })
+    }
+
     pub fn tick_meetings(&self, now: i64) {
         let Some(store) = &self.store else {
             return;
@@ -667,15 +685,18 @@ impl CalendarHub {
                         return;
                     };
                     since_refresh += ALERT_EVERY;
-                    if since_refresh >= REFRESH_EVERY && hub.view().access.connected() {
+                    let view = hub.view();
+                    if since_refresh >= REFRESH_EVERY && view.access.connected() {
                         since_refresh = Duration::ZERO;
                         hub.refresh();
-                    } else {
+                    } else if view.access.connected() || !view.events.is_empty() {
                         hub.check_alerts();
                     }
-                    let target = Arc::clone(&hub);
-                    hub.live
-                        .on_main(Box::new(move |_| target.tick_meetings(now_ms())));
+                    if hub.needs_meeting_tick() {
+                        let target = Arc::clone(&hub);
+                        hub.live
+                            .on_main(Box::new(move |_| target.tick_meetings(now_ms())));
+                    }
                 }
             });
         if let Err(problem) = spawned {
@@ -1437,5 +1458,49 @@ mod tests {
         let now = now_ms();
         let start = start_of_today(now);
         assert!(start <= now && now - start < 86_400_000);
+    }
+
+    #[test]
+    fn needs_meeting_tick_is_quiet_without_meeting_tabs_or_groups() {
+        let dir = tempfile::tempdir().expect("dir");
+        let store = Arc::new(BrowserStore::new());
+        let window = store
+            .dispatch(Action::NewWindow {
+                profile: None,
+                incognito: false,
+                frame: None,
+                kind: None,
+                empty: false,
+            })
+            .expect("window")
+            .window
+            .expect("id");
+        let live = LiveHub::new(
+            Some(dir.path().to_path_buf()),
+            SecretStore::isolated(dir.path().to_path_buf()),
+            Some(store.clone()),
+            Endpoints { mock: None },
+            None,
+        );
+        let hub = CalendarHub::new(
+            Arc::new(FixtureSource::new(
+                dir.path().join("missing.json"),
+                now_ms(),
+            )),
+            live,
+            Some(store.clone()),
+            Arc::new(crate::notifications::mock::MockNotifier::default()),
+        );
+        assert!(!hub.needs_meeting_tick());
+        store
+            .dispatch(Action::NewTab {
+                window,
+                tab: NewTab {
+                    url: Some("https://meet.google.com/abc-defg-hij".into()),
+                    ..NewTab::default()
+                },
+            })
+            .expect("meeting tab");
+        assert!(hub.needs_meeting_tick());
     }
 }

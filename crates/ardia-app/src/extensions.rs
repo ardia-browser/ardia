@@ -698,6 +698,8 @@ impl AppCoordinator {
         let stale: Vec<ProfileId> = {
             let mut bridge = self.bridge.lock();
             bridge.action_states.clear();
+            bridge.action_refresh_pending = false;
+            bridge.action_refresh_at = Some(std::time::Instant::now());
             bridge
                 .extension_lists
                 .drain()
@@ -712,9 +714,62 @@ impl AppCoordinator {
     }
 
     pub(crate) fn extension_actions_changed(&self) {
+        let now = std::time::Instant::now();
+        let coalesce = std::time::Duration::from_millis(150);
+        let schedule = {
+            let mut bridge = self.bridge.lock();
+            bridge.action_states.clear();
+            if bridge.toolbar_snapshots.is_empty() {
+                return;
+            }
+            if let Some(last) = bridge.action_refresh_at {
+                let elapsed = now.saturating_duration_since(last);
+                if elapsed < coalesce {
+                    if bridge.action_refresh_pending {
+                        return;
+                    }
+                    bridge.action_refresh_pending = true;
+                    Some(coalesce.saturating_sub(elapsed))
+                } else {
+                    bridge.action_refresh_at = Some(now);
+                    bridge.action_refresh_pending = false;
+                    None
+                }
+            } else {
+                bridge.action_refresh_at = Some(now);
+                bridge.action_refresh_pending = false;
+                None
+            }
+        };
+        if let Some(wait) = schedule {
+            if !self.later_under(
+                "ardia-extension-actions",
+                crate::counted::token(),
+                wait,
+                |me| me.flush_extension_actions_changed(),
+            ) {
+                self.flush_extension_actions_changed();
+            }
+            return;
+        }
         ardia_telemetry::counts::count("extension_action_refreshes");
-        self.bridge.lock().action_states.clear();
         self.refresh_snapshots();
+    }
+
+    fn flush_extension_actions_changed(&self) {
+        let should_refresh = {
+            let mut bridge = self.bridge.lock();
+            if !std::mem::replace(&mut bridge.action_refresh_pending, false) {
+                return;
+            }
+            bridge.action_refresh_at = Some(std::time::Instant::now());
+            bridge.action_states.clear();
+            !bridge.toolbar_snapshots.is_empty()
+        };
+        if should_refresh {
+            ardia_telemetry::counts::count("extension_action_refreshes");
+            self.refresh_snapshots();
+        }
     }
 
     pub(crate) fn pin_extension(&self, window: &WindowId, extension_id: &str, pinned: bool) {
@@ -2303,5 +2358,49 @@ mod tests {
         );
         states.get_mut("a").unwrap().popup = Some(json!("javascript:alert(1)"));
         assert_eq!(popup_url(&states, "a"), None);
+    }
+
+    #[test]
+    fn rapid_extension_action_bursts_coalesce_instead_of_refreshing_each_event() {
+        let started = crate::telemetry::test_client::start_isolated(true);
+        let consent = started.consent();
+        let store = Arc::new(ardia_state::BrowserStore::new());
+        let window = store
+            .dispatch(ardia_state::Action::NewWindow {
+                profile: None,
+                incognito: false,
+                frame: None,
+                kind: None,
+                empty: false,
+            })
+            .expect("window")
+            .window
+            .expect("id");
+        let app = AppCoordinator::new(store, crate::coordinator::AppConfig::default());
+        app.bridge
+            .lock()
+            .toolbar_snapshots
+            .insert(window, (None, ExtensionList::default()));
+        ardia_telemetry::counts::take(consent.as_ref());
+        for _ in 0..20 {
+            app.extension_actions_changed();
+        }
+        let immediate = ardia_telemetry::counts::take(consent.as_ref())
+            .get("extension_action_refreshes")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        assert_eq!(immediate, 1);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut trailing = 0;
+        while std::time::Instant::now() < deadline && trailing == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let _ = app.pump();
+            trailing += ardia_telemetry::counts::take(consent.as_ref())
+                .get("extension_action_refreshes")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+        }
+        assert_eq!(trailing, 1);
+        drop(started);
     }
 }

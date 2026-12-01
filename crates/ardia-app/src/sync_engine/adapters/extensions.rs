@@ -1374,9 +1374,11 @@ mod tests {
         let blocker = dir.path().join("not-a-dir");
         std::fs::write(&blocker, b"file").unwrap();
         let impossible = blocker.join("intents.json");
-        let mut store = IntentStore::default();
-        store.loaded = true;
-        store.path = Some(impossible);
+        let mut store = IntentStore {
+            loaded: true,
+            path: Some(impossible),
+            ..IntentStore::default()
+        };
         assert!(!store.hold("p1", E1));
         assert!(!store.hold("p1", E1));
         assert!(!store.of("p1").contains_key(E1));

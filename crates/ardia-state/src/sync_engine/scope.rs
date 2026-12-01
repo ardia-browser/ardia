@@ -1983,14 +1983,27 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         held_apply = held_apply || hold(&options);
         let rebase_waits = held && rebasing(state, adapter.as_ref());
         let mut deferred = HashSet::new();
-        let pending: Vec<String> = keys.iter().cloned().collect();
-        let adapter_waits = !held_apply && !rebase_waits && adapter.apply_waits();
+        let has_mine = keys.iter().any(|k| k.starts_with(&prefix));
+        let adapter_waits = !held_apply && !rebase_waits && has_mine && adapter.apply_waits();
         if adapter_waits {
             state.runtime.applies_waited += 1;
+            let joined_now = state.joined;
+            state
+                .apply_as
+                .get_or_insert_with(IndexMap::new)
+                .entry(prefix.clone())
+                .or_insert_with(|| {
+                    if joined_now {
+                        "joined".into()
+                    } else {
+                        "joining".into()
+                    }
+                });
         }
         let ahead = if held_apply || rebase_waits || adapter_waits {
             super::apply_batches::WriteAhead::none()
         } else {
+            let pending: Vec<String> = keys.iter().cloned().collect();
             super::apply_batches::write_ahead(
                 state,
                 &prefix,
@@ -2037,6 +2050,7 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
             &ahead.held,
             applied,
             &keys,
+            &deferred,
             (options.monotonic)(),
         );
         if applied && deferred.is_empty() && !held {

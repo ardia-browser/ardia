@@ -157,9 +157,9 @@ fn note_batch(
     keys: &[String],
     now: Millis,
     launch: &str,
-) -> (Option<ApplyBatch>, Vec<i64>) {
+) -> (Option<ApplyBatch>, Vec<(i64, HashSet<String>)>) {
     let held = held_steps(state, prefix, launch);
-    let mut covering: Vec<i64> = Vec::new();
+    let mut covering: IndexMap<i64, HashSet<String>> = IndexMap::new();
     let mut k = IndexMap::new();
     for key in keys {
         if !key.starts_with(prefix) {
@@ -174,13 +174,12 @@ fn note_batch(
         if let Some((id, prior)) = held.get(key)
             && *prior == step
         {
-            if !covering.contains(id) {
-                covering.push(*id);
-            }
+            covering.entry(*id).or_default().insert(key.clone());
             continue;
         }
         k.insert(key.clone(), step);
     }
+    let covering: Vec<(i64, HashSet<String>)> = covering.into_iter().collect();
     if k.is_empty() {
         return (None, covering);
     }
@@ -215,7 +214,7 @@ pub type PersistApplying<'a> = dyn FnMut(&ApplyBatch) -> Result<(), TransportErr
 
 pub struct WriteAhead {
     pub batch: Option<i64>,
-    pub held: Vec<i64>,
+    pub held: Vec<(i64, HashSet<String>)>,
     pub failed: bool,
 }
 
@@ -324,19 +323,25 @@ pub fn finish_batch(state: &mut ScopeState, batch: Option<i64>, applied: bool, m
 
 pub fn finish_held(
     state: &mut ScopeState,
-    held: &[i64],
+    held: &[(i64, HashSet<String>)],
     applied: bool,
     keys: &indexmap::IndexSet<String>,
+    deferred: &HashSet<String>,
     monotonic: f64,
 ) {
-    for id in held {
-        let whole = state
-            .applying
-            .iter()
-            .flatten()
-            .find(|b| b.id == *id)
-            .is_some_and(|b| b.k.keys().all(|key| keys.contains(key)));
-        finish_batch(state, Some(*id), applied && whole, monotonic);
+    for (id, matched) in held {
+        let whole = applied
+            && state
+                .applying
+                .iter()
+                .flatten()
+                .find(|b| b.id == *id)
+                .is_some_and(|b| {
+                    b.k.keys().all(|key| {
+                        matched.contains(key) && keys.contains(key) && !deferred.contains(key)
+                    })
+                });
+        finish_batch(state, Some(*id), whole, monotonic);
     }
 }
 
@@ -344,35 +349,43 @@ fn drop_repeated_steps(list: &mut Vec<ApplyBatch>, launch: &str) -> u64 {
     let mut earlier: Vec<usize> = (0..list.len()).filter(|&i| list[i].l != launch).collect();
     earlier.sort_by_key(|&i| list[i].id);
     let mut latest: HashMap<(String, String), (usize, Step)> = HashMap::new();
-    let mut dropped = 0u64;
+    let mut cut_from: HashMap<usize, Vec<String>> = HashMap::new();
     for i in earlier {
-        let repeated: Vec<String> = list[i]
-            .k
-            .iter()
-            .filter_map(|(key, step)| {
-                let id = (list[i].p.clone(), key.clone());
-                let alike = latest.get(&id).is_some_and(|(prior, prior_step)| {
-                    list[*prior].ok.is_some() == list[i].ok.is_some()
-                        && list[*prior].r.is_some() == list[i].r.is_some()
-                        && prior_step == step
-                });
-                if alike {
-                    Some(key.clone())
-                } else {
+        let r_set = list[i].r.is_some();
+        let ok_set = list[i].ok.is_some();
+        let prefix = list[i].p.clone();
+        for (key, step) in &list[i].k {
+            let id = (prefix.clone(), key.clone());
+            let alike = latest.get(&id).and_then(|(prior, prior_step)| {
+                (list[*prior].ok.is_some() == ok_set
+                    && list[*prior].r.is_some() == r_set
+                    && prior_step == step)
+                    .then_some(*prior)
+            });
+            if let Some(prior) = alike {
+                if r_set {
+                    cut_from.entry(prior).or_default().push(key.clone());
                     latest.insert(id, (i, step.clone()));
-                    None
+                } else {
+                    cut_from.entry(i).or_default().push(key.clone());
                 }
-            })
-            .collect();
-        if repeated.is_empty() {
-            continue;
+            } else {
+                latest.insert(id, (i, step.clone()));
+            }
         }
+    }
+    let mut dropped = 0u64;
+    for (i, repeated) in cut_from {
         dropped += repeated.len() as u64;
         let gone: HashSet<&String> = repeated.iter().collect();
         let batch = &mut list[i];
         batch.k.retain(|key, _| !gone.contains(key));
         let mut cut = batch.cut.take().unwrap_or_default();
-        cut.extend(repeated);
+        for key in repeated {
+            if !cut.contains(&key) {
+                cut.push(key);
+            }
+        }
         batch.cut = Some(cut);
     }
     list.retain(|b| b.l == launch || !b.k.is_empty());
@@ -385,12 +398,11 @@ pub fn take_steps_dropped(state: &mut ScopeState) -> u64 {
 
 pub fn start_applying(state: &mut ScopeState, now: Millis, launch: Launch) {
     state.runtime.reapplied = 0;
-    let Some(mut list) = state.applying.take() else {
+    let Some(list) = state.applying.take() else {
         return;
     };
-    state.runtime.steps_dropped += drop_repeated_steps(&mut list, launch.id);
     let retrying: HashSet<&String> = state.unapplied.iter().collect();
-    let live: Vec<ApplyBatch> = list
+    let mut live: Vec<ApplyBatch> = list
         .into_iter()
         .filter(|b| {
             if b.l == launch.id && b.f.is_some() && b.k.keys().any(|k| retrying.contains(k)) {
@@ -404,6 +416,7 @@ pub fn start_applying(state: &mut ScopeState, now: Millis, launch: Launch) {
             b.r.is_none() || now - b.at < UNSEEN_KEPT_MS
         })
         .collect();
+    state.runtime.steps_dropped += drop_repeated_steps(&mut live, launch.id);
     state.applying = (!live.is_empty()).then_some(live);
 }
 
@@ -802,9 +815,7 @@ pub fn batches_from_rest(
             next.cut = Some(all_cut);
         }
         for (flag, slot) in [("r", &mut next.r), ("f", &mut next.f), ("ok", &mut next.ok)] {
-            if trim.get(flag).is_some() {
-                *slot = Some(1);
-            }
+            *slot = trim.get(flag).map(|_| 1);
         }
         out.push(next);
     }

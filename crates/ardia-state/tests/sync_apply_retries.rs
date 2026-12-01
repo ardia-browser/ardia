@@ -415,3 +415,311 @@ fn a_held_batch_that_finally_applies_is_marked_applied_not_failed() {
         .collect();
     assert_eq!(batches, vec![(true, false)]);
 }
+
+#[test]
+fn a_reused_batch_that_succeeds_clears_its_failed_flag_across_a_journal_reload() {
+    let mut night = Night::new();
+    night.cycle_after(CYCLE_MS);
+    let mut rest_failed = serde_json::Map::new();
+    ardia_state::sync_engine::apply_batches::rest_with_applying(&night.state, &mut rest_failed);
+    let after_fail =
+        batches_from_rest(&rest_failed, night.state.applying.as_ref()).expect("failed batch");
+    assert_eq!(after_fail.len(), 1);
+    assert!(after_fail[0].f.is_some());
+    assert!(after_fail[0].ok.is_none());
+    night.accepts.set(true);
+    night.cycle_after(CYCLE_MS);
+    let mut rest_ok = serde_json::Map::new();
+    ardia_state::sync_engine::apply_batches::rest_with_applying(&night.state, &mut rest_ok);
+    let reloaded = batches_from_rest(&rest_ok, Some(&after_fail)).expect("reloaded batch");
+    assert_eq!(reloaded.len(), 1);
+    assert!(reloaded[0].ok.is_some());
+    assert!(
+        reloaded[0].f.is_none(),
+        "reloading a succeeded batch must clear its earlier failed flag"
+    );
+}
+
+#[test]
+fn waiting_during_initial_sync_preserves_joining_mode_and_idle_waits_are_not_counted() {
+    struct ModeProbe {
+        local: IndexMap<String, Value>,
+        waits: Rc<Cell<bool>>,
+        wait_checks: Rc<Cell<usize>>,
+        saw_joined: Rc<RefCell<Vec<bool>>>,
+    }
+
+    impl Adapter for ModeProbe {
+        fn prefix(&self) -> &str {
+            "kv:"
+        }
+
+        fn extract(&mut self, _cx: &ExtractContext) -> Option<Extraction> {
+            Some(Extraction::of(self.local.clone()))
+        }
+
+        fn apply_waits(&self) -> bool {
+            self.wait_checks.set(self.wait_checks.get() + 1);
+            self.waits.get()
+        }
+
+        fn apply(
+            &mut self,
+            _visible: &IndexMap<String, Value>,
+            _changed: &IndexSet<String>,
+            records: &ApplyRecords,
+        ) -> bool {
+            self.saw_joined.borrow_mut().push(records.joined);
+            true
+        }
+    }
+
+    let (mut state, local) = remote_changes_waiting();
+    state.joined = false;
+    let waits = Rc::new(Cell::new(true));
+    let wait_checks = Rc::new(Cell::new(0));
+    let saw_joined = Rc::new(RefCell::new(Vec::new()));
+    let mut clock = Clock::with_now("ME", None, now);
+    let run = |state: &mut ScopeState, clock: &mut Clock| {
+        let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(ModeProbe {
+            local: local.clone(),
+            waits: waits.clone(),
+            wait_checks: wait_checks.clone(),
+            saw_joined: saw_joined.clone(),
+        })];
+        sync_scope(SyncScopeArgs {
+            scope: "app",
+            state,
+            transport: &Empty,
+            adapters: &mut adapters,
+            clock,
+            device: "ME",
+            now: &now,
+            options: ScopeOptions {
+                launch: LAUNCH.to_owned(),
+                monotonic: later,
+                ..ScopeOptions::default()
+            },
+        })
+        .unwrap()
+    };
+    let first = run(&mut state, &mut clock);
+    assert_eq!(first.applies_waited, 1);
+    assert!(state.joined);
+    assert_eq!(
+        state
+            .apply_as
+            .as_ref()
+            .and_then(|m| m.get("kv:"))
+            .map(String::as_str),
+        Some("joining")
+    );
+    waits.set(false);
+    let second = run(&mut state, &mut clock);
+    assert_eq!(second.applies_waited, 0);
+    assert_eq!(*saw_joined.borrow(), vec![false]);
+    assert_eq!(
+        state
+            .apply_as
+            .as_ref()
+            .and_then(|m| m.get("kv:"))
+            .map(String::as_str),
+        Some("joined")
+    );
+    wait_checks.set(0);
+    waits.set(true);
+    let idle = run(&mut state, &mut clock);
+    assert_eq!(idle.applies_waited, 0);
+    assert_eq!(
+        wait_checks.get(),
+        0,
+        "an adapter with no pending keys is not asked whether it waits"
+    );
+}
+
+#[test]
+fn start_applying_keeps_a_recent_recovered_batch_when_an_older_duplicate_expires() {
+    let hour_ms: i64 = 3_600_000;
+    let t = now();
+    let recovered = |id: i64, at: i64| {
+        let k: serde_json::Map<String, Value> = [0usize, 1]
+            .iter()
+            .map(|&i| (key(i), json!([canonical(&old(i)), canonical(&new(i))])))
+            .collect();
+        json!({ "id": id, "p": "kv:", "l": "earlier", "at": at, "done": 1.0, "r": 1, "f": 1, "k": k })
+    };
+    let (mut state, _) = remote_changes_waiting();
+    state.applying = Some(valid_batches(Some(&json!([
+        recovered(1, t - 48 * hour_ms),
+        recovered(2, t - hour_ms)
+    ]))));
+    start_applying(
+        &mut state,
+        t,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let ids: Vec<i64> = state.applying.iter().flatten().map(|b| b.id).collect();
+    assert_eq!(ids, vec![2]);
+
+    let (mut state2, _) = remote_changes_waiting();
+    state2.applying = Some(valid_batches(Some(&json!([
+        recovered(1, t - 23 * hour_ms),
+        recovered(2, t - hour_ms)
+    ]))));
+    start_applying(
+        &mut state2,
+        t,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let ids2: Vec<i64> = state2.applying.iter().flatten().map(|b| b.id).collect();
+    assert_eq!(ids2, vec![2]);
+    start_applying(
+        &mut state2,
+        t + 2 * hour_ms,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let ids_later: Vec<i64> = state2.applying.iter().flatten().map(|b| b.id).collect();
+    assert_eq!(
+        ids_later,
+        vec![2],
+        "keeping the newer recovered copy preserves its full 24h retention window"
+    );
+}
+
+#[test]
+fn finish_held_keeps_a_held_batch_failed_when_a_key_is_deferred_or_superseded() {
+    struct Deferring {
+        local: IndexMap<String, Value>,
+        defer_key: Rc<RefCell<Option<String>>>,
+        accepts: Rc<Cell<bool>>,
+    }
+
+    impl Adapter for Deferring {
+        fn prefix(&self) -> &str {
+            "kv:"
+        }
+
+        fn extract(&mut self, _cx: &ExtractContext) -> Option<Extraction> {
+            Some(Extraction::of(self.local.clone()))
+        }
+
+        fn apply(
+            &mut self,
+            _visible: &IndexMap<String, Value>,
+            _changed: &IndexSet<String>,
+            records: &ApplyRecords,
+        ) -> bool {
+            if !self.accepts.get() {
+                return false;
+            }
+            if let Some(key) = self.defer_key.borrow().as_deref() {
+                records.defer(key);
+            }
+            true
+        }
+    }
+
+    let (mut state, local) = remote_changes_waiting();
+    let defer_key = Rc::new(RefCell::new(None));
+    let accepts = Rc::new(Cell::new(false));
+    let mut clock = Clock::with_now("ME", None, now);
+    let run = |state: &mut ScopeState, clock: &mut Clock| {
+        let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(Deferring {
+            local: local.clone(),
+            defer_key: defer_key.clone(),
+            accepts: accepts.clone(),
+        })];
+        sync_scope(SyncScopeArgs {
+            scope: "app",
+            state,
+            transport: &Empty,
+            adapters: &mut adapters,
+            clock,
+            device: "ME",
+            now: &now,
+            options: ScopeOptions {
+                persist_applying: Some(Box::new(|_| Ok(()))),
+                launch: LAUNCH.to_owned(),
+                monotonic: later,
+                ..ScopeOptions::default()
+            },
+        })
+        .unwrap();
+    };
+    run(&mut state, &mut clock);
+    accepts.set(true);
+    *defer_key.borrow_mut() = Some(key(0));
+    run(&mut state, &mut clock);
+    let batches: Vec<(bool, bool)> = state
+        .applying
+        .iter()
+        .flatten()
+        .map(|b| (b.ok.is_some(), b.f.is_some()))
+        .collect();
+    assert_eq!(
+        batches,
+        vec![(false, true)],
+        "a held batch with a deferred key must not be marked ok"
+    );
+
+    let (mut state2, local2) = remote_changes_waiting();
+    let accepts2 = Rc::new(Cell::new(false));
+    let mut clock2 = Clock::with_now("ME", None, now);
+    let run2 = |state: &mut ScopeState, clock: &mut Clock| {
+        let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(Deferring {
+            local: local2.clone(),
+            defer_key: Rc::new(RefCell::new(None)),
+            accepts: accepts2.clone(),
+        })];
+        sync_scope(SyncScopeArgs {
+            scope: "app",
+            state,
+            transport: &Empty,
+            adapters: &mut adapters,
+            clock,
+            device: "ME",
+            now: &now,
+            options: ScopeOptions {
+                persist_applying: Some(Box::new(|_| Ok(()))),
+                launch: LAUNCH.to_owned(),
+                monotonic: later,
+                ..ScopeOptions::default()
+            },
+        })
+        .unwrap();
+    };
+    run2(&mut state2, &mut clock2);
+    let first_id = state2.applying.as_ref().unwrap()[0].id;
+    state2.put_record(
+        &key(0),
+        SyncRecord {
+            h: "0mwwsalit.0000.REMOTE".into(),
+            v: json!({ "n": 0, "v": "newer" }),
+            o: ("REMOTE".into(), 2),
+        },
+    );
+    accepts2.set(true);
+    run2(&mut state2, &mut clock2);
+    let first_batch = state2
+        .applying
+        .iter()
+        .flatten()
+        .find(|b| b.id == first_id)
+        .expect("original held batch");
+    assert!(
+        first_batch.ok.is_none() && first_batch.f.is_some(),
+        "a held batch with a superseded step must not be marked ok"
+    );
+}

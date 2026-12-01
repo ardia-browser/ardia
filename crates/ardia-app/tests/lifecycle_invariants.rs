@@ -271,10 +271,17 @@ fn cfg_expr_requires_test(expr: &str) -> bool {
 }
 
 fn cfg_test_attr_end(bytes: &[u8], start: usize) -> Option<usize> {
-    if !bytes[start..].starts_with(b"#[cfg(") {
+    if bytes.get(start) != Some(&b'#') {
         return None;
     }
-    let mut i = start;
+    let mut scan = start + 1;
+    while scan < bytes.len() && bytes[scan].is_ascii_whitespace() {
+        scan += 1;
+    }
+    if bytes.get(scan) != Some(&b'[') {
+        return None;
+    }
+    let mut i = scan;
     let mut bracket = 0i32;
     while i < bytes.len() {
         if let Some(next) = skip_literal_or_comment(bytes, i) {
@@ -287,8 +294,9 @@ fn cfg_test_attr_end(bytes: &[u8], start: usize) -> Option<usize> {
             bracket -= 1;
             if bracket <= 0 {
                 let end = i + 1;
-                let text = std::str::from_utf8(&bytes[start..end]).ok()?;
-                let inner = text.trim().strip_prefix("#[cfg(")?.strip_suffix(")]")?;
+                let inside = std::str::from_utf8(&bytes[scan + 1..i]).ok()?.trim();
+                let after_cfg = inside.strip_prefix("cfg")?.trim_start();
+                let inner = after_cfg.strip_prefix('(')?.strip_suffix(')')?;
                 return cfg_expr_requires_test(inner).then_some(end);
             }
         }
@@ -729,6 +737,12 @@ fn timer_guard_handles_quoted_cfg_test_markers_and_imported_sleep_spawn() {
         analyze_thread_sleep_usage(single_use_not_counted),
         (true, 1)
     );
+
+    let spaced_cfg_test = concat!(
+        "#[cfg (test)]\n",
+        "fn helper() { std::thread::spawn(|| std::thread::sleep(std::time::Duration::from_millis(1))); }\n",
+    );
+    assert_eq!(analyze_thread_sleep_usage(spaced_cfg_test), (false, 0));
 
     let only_in_test = concat!(
         "#[cfg(all(test, target_os = \"macos\"))]\nmod tests {\n",

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use ardia_app::sync_engine::adapters::pinned::PIN_TAB;
 use ardia_app::sync_engine::adapters::pinned::area::pinned_blocks;
 use ardia_app::sync_engine::adapters::pinned::extract::pinned_values;
 use ardia_app::{AppCoordinator, CoordinatorConfig};
@@ -109,6 +110,11 @@ fn assert_state_invariants(state: &BrowserState, context: &str) {
                 &tab.window_id, wid,
                 "{context}: active tab {active} does not belong to window {wid}"
             );
+            assert_eq!(
+                &tab.profile_id, profile,
+                "{context}: active_tab_ids[{profile}] in {wid} points to tab {active} in profile {}",
+                tab.profile_id
+            );
             assert!(
                 local_seen.contains(active),
                 "{context}: active tab {active} not listed in window {wid}.tab_ids"
@@ -201,6 +207,17 @@ fn assert_state_invariants(state: &BrowserState, context: &str) {
                 innermost.id
             );
         }
+        if let Some(parent_id) = &group.parent_id {
+            let parent = state.groups.get(parent_id).unwrap_or_else(|| {
+                panic!("{context}: group {gid} references missing parent {parent_id}")
+            });
+            for tid in &group.tab_ids {
+                assert!(
+                    parent.tab_ids.contains(tid),
+                    "{context}: parent group {parent_id} omits tab {tid} listed in child group {gid}"
+                );
+            }
+        }
         let mut cursor = group.parent_id.clone();
         let mut hops = 0usize;
         while let Some(parent_id) = cursor {
@@ -233,14 +250,26 @@ fn assert_state_invariants(state: &BrowserState, context: &str) {
             panes.len()
         );
         let mut pane_seen = HashSet::new();
+        let mut split_profile: Option<ProfileId> = None;
         for tid in &panes {
             assert!(
                 pane_seen.insert(tid.clone()),
                 "{context}: split {sid} contains duplicate pane {tid}"
             );
-            let _ = state
+            let tab = state
                 .tab(tid.as_str())
                 .unwrap_or_else(|| panic!("{context}: split {sid} references missing tab {tid}"));
+            assert_eq!(
+                tab.window_id, split.window_id,
+                "{context}: split {sid} pane {tid} belongs to window {} instead of {}",
+                tab.window_id, split.window_id
+            );
+            let expected_profile = split_profile.get_or_insert_with(|| tab.profile_id.clone());
+            assert_eq!(
+                &tab.profile_id, expected_profile,
+                "{context}: split {sid} pane {tid} belongs to profile {} instead of {expected_profile}",
+                tab.profile_id
+            );
             assert_eq!(
                 state.split_of(tid.as_str()).map(|s| &s.id),
                 Some(sid),
@@ -582,8 +611,24 @@ fn state_machine_conserves_tabs_pins_folders_and_splits_across_seeded_transition
             }
         };
 
+        let preserve_tabs_on_activate = match &action {
+            Action::ActivateTab { tab } => state
+                .tab(tab.as_str())
+                .is_some_and(|t| !t.pin.as_ref().is_some_and(TabPin::is_tile)),
+            _ => false,
+        };
+        let tabs_before: Option<HashSet<TabId>> =
+            preserve_tabs_on_activate.then(|| state.tabs.keys().cloned().collect());
+
         if state.apply(action, now, &ids).is_ok() {
             applied += 1;
+            if let Some(before) = tabs_before {
+                let after: HashSet<TabId> = state.tabs.keys().cloned().collect();
+                assert_eq!(
+                    after, before,
+                    "step {step} op {op}: ordinary ActivateTab must conserve all tab IDs"
+                );
+            }
         }
         assert_state_invariants(&state, &format!("step {step} op {op}"));
 
@@ -597,14 +642,20 @@ fn state_machine_conserves_tabs_pins_folders_and_splits_across_seeded_transition
                         "step {step}: pinned_values({profile}) emitted null for key {key}"
                     );
                 }
-                let has_pinned = state.tabs.values().any(|t| {
-                    t.profile_id == *profile
-                        && (t.pin.is_some() || state.in_pinned_container(t.id.as_str()))
-                });
-                if has_pinned {
+                let expected_pin_keys: HashSet<String> = state
+                    .tabs
+                    .values()
+                    .filter(|t| {
+                        t.profile_id == *profile
+                            && (t.pin.is_some() || state.in_pinned_container(t.id.as_str()))
+                    })
+                    .map(|t| t.pin_key().to_owned())
+                    .collect();
+                for pin_key in &expected_pin_keys {
+                    let record_key = format!("{PIN_TAB}{pin_key}");
                     assert!(
-                        !extracted.is_empty(),
-                        "step {step}: pinned_values({profile}) must extract entries when pinned items exist"
+                        extracted.contains_key(&record_key),
+                        "step {step}: pinned_values({profile}) omitted record {record_key}"
                     );
                 }
                 for window in state.windows.values() {
@@ -807,9 +858,11 @@ fn multi_window_and_shared_data_spaces_preserve_top_apps_and_pins_without_loss()
         .tab_ids
         .iter()
         .any(|t| {
-            h.state()
-                .tab(t.as_str())
-                .is_some_and(|tab| tab.url == "https://docs.example/pinned" && tab.pin.is_some())
+            h.state().tab(t.as_str()).is_some_and(|tab| {
+                tab.url == "https://docs.example/pinned"
+                    && tab.profile_id == default
+                    && tab.pin == Some(TabPin::Row)
+            })
         });
     assert!(
         w2_has_pinned_row,
@@ -840,6 +893,21 @@ fn multi_window_and_shared_data_spaces_preserve_top_apps_and_pins_without_loss()
         .unwrap();
     h.pump();
     assert_state_invariants(&h.state(), "after activating top app in shared work space");
+    let after_work_activate = h.state();
+    assert_eq!(
+        after_work_activate
+            .window(w1.as_str())
+            .and_then(|w| w.active_tab_ids.get(&work)),
+        Some(&top_app),
+        "activating shared top app mirror in Work must hand off and select the live top app tab in Work"
+    );
+    assert_eq!(
+        after_work_activate
+            .tab(top_app.as_str())
+            .map(|t| &t.profile_id),
+        Some(&work),
+        "live top app tab must move into Work profile after shared-data handoff"
+    );
     assert_eq!(
         h.app.engine_tab(&top_app),
         Some(live_top_app_engine),
@@ -888,10 +956,14 @@ fn multi_window_and_shared_data_spaces_preserve_top_apps_and_pins_without_loss()
     );
 
     h.app
-        .dispatch_action(Action::CloseWindow { window: w1 })
+        .dispatch_action(Action::CloseWindow { window: w1.clone() })
         .unwrap();
     h.pump();
     assert_state_invariants(&h.state(), "after closing w1");
+    assert!(
+        h.state().window(w1.as_str()).is_none(),
+        "w1 must be absent from state after CloseWindow"
+    );
     assert!(
         h.state().window(w2.as_str()).is_some(),
         "w2 remains open after w1 closes"
@@ -903,9 +975,11 @@ fn multi_window_and_shared_data_spaces_preserve_top_apps_and_pins_without_loss()
         .tab_ids
         .iter()
         .any(|t| {
-            h.state()
-                .tab(t.as_str())
-                .is_some_and(|tab| tab.url == "https://docs.example/pinned" && tab.pin.is_some())
+            h.state().tab(t.as_str()).is_some_and(|tab| {
+                tab.url == "https://docs.example/pinned"
+                    && tab.profile_id == default
+                    && tab.pin == Some(TabPin::Row)
+            })
         });
     assert!(
         w2_still_has_pin,

@@ -327,22 +327,6 @@ fn unclaimed_escape_dismisses_overlays_in_priority_order_and_ignores_modified_es
     let engine_window = h.app.engine_window(&window).expect("engine window");
     let policy = ardia_app::policy::AppPolicy::new(h.app.weak(), Vec::new());
 
-    for modifier in [
-        Modifiers::COMMAND,
-        Modifiers::SHIFT,
-        Modifiers::CONTROL,
-        Modifiers::OPTION,
-    ] {
-        assert!(
-            !policy.handle_key(engine_window, &escape_key(modifier, false)),
-            "modified escape {modifier:?} must not be swallowed"
-        );
-    }
-    assert!(
-        !policy.handle_key(engine_window, &escape_key(Modifiers::NONE, true)),
-        "repeated escape must not be swallowed"
-    );
-
     h.app
         .dispatch_action(Action::SetPopover {
             window: window.clone(),
@@ -362,6 +346,45 @@ fn unclaimed_escape_dismisses_overlays_in_priority_order_and_ignores_modified_es
         })
         .unwrap();
     h.pump();
+
+    for modifier in [
+        Modifiers::COMMAND,
+        Modifiers::SHIFT,
+        Modifiers::CONTROL,
+        Modifiers::OPTION,
+    ] {
+        assert!(
+            !policy.handle_key(engine_window, &escape_key(modifier, false)),
+            "modified escape {modifier:?} must not be swallowed while overlays are open"
+        );
+    }
+    assert!(
+        !policy.handle_key(engine_window, &escape_key(Modifiers::NONE, true)),
+        "repeated escape must not be swallowed while overlays are open"
+    );
+    h.pump();
+    assert_eq!(
+        h.app
+            .store()
+            .snapshot()
+            .window(window.as_str())
+            .unwrap()
+            .chrome
+            .popover,
+        Some(Popover::Downloads),
+        "modified and repeated escape must leave Downloads open"
+    );
+    assert!(
+        h.app
+            .store()
+            .snapshot()
+            .tab(tab.as_str())
+            .unwrap()
+            .live
+            .find
+            .open,
+        "modified and repeated escape must leave Find bar open"
+    );
 
     assert!(policy.handle_key(engine_window, &escape_key(Modifiers::NONE, false)));
     h.pump();

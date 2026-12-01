@@ -530,6 +530,30 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
         !card_sheet_after_second,
         "second Escape closes Add Card sheet"
     );
+
+    handle
+        .update(cx, |view, window, cx| {
+            view.open_clean_up_sheet(window, cx);
+            view.scale_menu = true;
+            cx.notify();
+        })
+        .expect("open");
+    cx.run_until_parked();
+    visual.refresh().unwrap();
+
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    let (scale_after_sheet_esc, sheet_after_scale_esc) = handle
+        .read_with(cx, |view, _| (view.scale_menu, view.clean_up_sheet))
+        .expect("open");
+    assert!(
+        !scale_after_sheet_esc,
+        "first Escape closes open interface-size menu before closing sheet"
+    );
+    assert!(
+        sheet_after_scale_esc.is_some(),
+        "clean_up_sheet stays open while interface-size menu dismisses first"
+    );
 }
 
 #[gpui::test]
@@ -907,10 +931,17 @@ fn cfg_expr_requires_test_ui(expr: &str) -> bool {
 }
 
 fn cfg_test_attr_end_ui(bytes: &[u8], start: usize) -> Option<usize> {
-    if !bytes[start..].starts_with(b"#[cfg(") {
+    if bytes.get(start) != Some(&b'#') {
         return None;
     }
-    let mut i = start;
+    let mut scan = start + 1;
+    while scan < bytes.len() && bytes[scan].is_ascii_whitespace() {
+        scan += 1;
+    }
+    if bytes.get(scan) != Some(&b'[') {
+        return None;
+    }
+    let mut i = scan;
     let mut bracket = 0i32;
     while i < bytes.len() {
         if let Some(next) = skip_literal_or_comment_ui(bytes, i) {
@@ -923,8 +954,9 @@ fn cfg_test_attr_end_ui(bytes: &[u8], start: usize) -> Option<usize> {
             bracket -= 1;
             if bracket <= 0 {
                 let end = i + 1;
-                let text = std::str::from_utf8(&bytes[start..end]).ok()?;
-                let inner = text.trim().strip_prefix("#[cfg(")?.strip_suffix(")]")?;
+                let inside = std::str::from_utf8(&bytes[scan + 1..i]).ok()?.trim();
+                let after_cfg = inside.strip_prefix("cfg")?.trim_start();
+                let inner = after_cfg.strip_prefix('(')?.strip_suffix(')')?;
                 return cfg_expr_requires_test_ui(inner).then_some(end);
             }
         }
@@ -1007,11 +1039,68 @@ fn has_unsorted_window_rect_hit_test(source: &str) -> bool {
         || compact.contains("HashMap<WindowId,Bounds<")
         || compact.contains("HashMap<String,ScreenRect>");
     has_window_rect_map
-        && (compact.contains(".iter().find(") || compact.contains(".iter().find_map("))
+        && (compact.contains(".iter().find(")
+            || compact.contains(".iter().find_map(")
+            || compact.contains(".values().find(")
+            || compact.contains(".values().find_map("))
 }
 
 #[test]
 fn no_new_unsorted_hashmap_window_rect_hit_test_in_ardia_ui() {
+    use crate::sidebar::strip_drag;
+
+    let spaced_cfg_test = concat!(
+        "#[cfg (test)]\n",
+        "fn helper(rects: &HashMap<WindowId, ScreenRect>) { let _ = rects.iter().find(|_| true); }\n",
+    );
+    assert!(
+        !has_unsorted_window_rect_hit_test(spaced_cfg_test),
+        "guard must recognize whitespace-separated #[cfg (test)] attributes"
+    );
+
+    let values_find = "fn hit(rects: &HashMap<WindowId, ScreenRect>) { let _ = rects.values().find(|_| true); }\n";
+    assert!(
+        has_unsorted_window_rect_hit_test(values_find),
+        "guard must detect unordered HashMap selection via .values().find(...)"
+    );
+
+    for (first_id, second_id) in [("overlap-a", "overlap-b"), ("overlap-b", "overlap-a")] {
+        let front = ardia_state::WindowId::new(first_id);
+        let behind = ardia_state::WindowId::new(second_id);
+        let tab = TabId::new("drag-tab");
+        strip_drag::note_bounds(
+            &front,
+            strip_drag::ScreenRect {
+                x: 0.0,
+                y: 0.0,
+                w: 400.0,
+                h: 400.0,
+            },
+        );
+        strip_drag::note_bounds(
+            &behind,
+            strip_drag::ScreenRect {
+                x: 100.0,
+                y: 0.0,
+                w: 500.0,
+                h: 400.0,
+            },
+        );
+        strip_drag::moved(&front, &tab, (200.0, 50.0));
+        assert!(
+            strip_drag::incoming(&behind).is_none(),
+            "point inside overlapping source window ({first_id}) must not route to behind window ({second_id})"
+        );
+        strip_drag::moved(&front, &tab, (500.0, 50.0));
+        assert_eq!(
+            strip_drag::incoming(&behind),
+            Some((400.0, 50.0)),
+            "point outside source window ({first_id}) must fall back to behind window ({second_id})"
+        );
+        let _ = strip_drag::release(&front);
+        strip_drag::forget_window(&front);
+        strip_drag::forget_window(&behind);
+    }
     let after_test_field = concat!(
         "struct S {\n    rects: HashMap<WindowId, ScreenRect>,\n    #[cfg(test)]\n    flag: bool\n}\n",
         "fn hit(s: &S) { let _ = s.rects.iter().find(|_| true); }\n",

@@ -1949,17 +1949,18 @@ impl SettingsWindowView {
     }
 
     pub(crate) fn dismiss_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sync.sheet.is_some() && self.menu.is_none() {
+        if self.sync.sheet.is_some() && self.menu.is_none() && !self.scale_menu {
             sync_sheets::close(self, window, cx);
-        } else if self.automations.has_sheet() && self.menu.is_none() {
+        } else if self.automations.has_sheet() && self.menu.is_none() && !self.scale_menu {
             automations::close_sheet(self, cx);
         } else if (self.clean_up_sheet.is_some()
             || self.site_sheet.is_some()
             || self.rename_sheet.is_some())
             && self.menu.is_none()
+            && !self.scale_menu
         {
             self.close_sheets(window, cx);
-        } else if self.sub.sheet_open() && self.menu.is_none() {
+        } else if self.sub.sheet_open() && self.menu.is_none() && !self.scale_menu {
             subpages::close_sheet(self, window, cx);
         } else if self.recording.is_some() || self.menu.is_some() || self.scale_menu {
             self.handle(Msg::CloseOverlays, window, cx);

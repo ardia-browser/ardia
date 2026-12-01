@@ -1,7 +1,7 @@
 import type { BrowserState } from "../browser/store";
 import { changedIds } from "../browser/changes";
 import { ancestorIds, depthsIn, orderSections, placeBlock, syncGroupOrder, withParent } from "../groups/groups";
-import { isIncognitoProfile, isPinnedRow, makeTab, newId, pinHomeOf, pinKeyOf, pinSection, TILE_PIN, without } from "../browser/model";
+import { isIncognitoProfile, makeTab, newId, pinHomeOf, pinKeyOf, pinSection, TILE_PIN, without } from "../browser/model";
 import { ASLEEP, hasPage, holderOfPage, withWake } from "../tabs/pageSession";
 import { mapSlotIds, normalized, removeFromSplits, splitTabIds, stackAt } from "../splits/splits";
 import { sharedListTab, sharesTabs } from "../tabs/tabShare";
@@ -9,8 +9,8 @@ import { removeTabs } from "../tabs/tabs";
 import type { BrowserWindow, SplitView, Tab, TabGroup } from "../browser/types";
 import { sameAddress, samePage } from "../../lib/url";
 import { isRegularWindow } from "../windows/small";
-import { tileFolderOf } from "./tileFolders";
 import { keepsLastPage } from "./pinHomes";
+import { memberSig, mirroredTiles, sidebarSection, tileSig } from "./tileMirror";
 
 export type Item = { tab: Tab; group: string | null };
 export type Section = { items: Item[]; groups: Map<string, { group: TabGroup; parent: string | null }>; own: TabGroup[]; duplicate?: boolean; splits?: PinnedSplit[] };
@@ -75,9 +75,6 @@ export function chainOf(x: Pick<Section, "groups">, key: string | null): string[
   return out;
 }
 
-export const tileSig = (t: Tab) =>
-  `${pinKeyOf(t)}\u0001${t.pinnedUrl ?? ""}\u0001${t.customTitle ?? ""}\u0001${t.customIcon ?? ""}\u0001${t.tileLetters ?? ""}\u0001${t.reopenAtPinnedUrl ?? ""}\u0001${isPinnedRow(t) ? "r" : ""}\u0001${tileFolderOf(t)?.id ?? ""}\u0001${tileFolderOf(t)?.name ?? ""}\u0001${tileFolderOf(t)?.renamedAt ?? ""}`;
-const memberSig = (t: Tab) => `${pinKeyOf(t)}\u0001${t.pinnedUrl ?? ""}\u0001${t.customTitle ?? ""}\u0001${t.customIcon ?? ""}\u0001${t.tileLetters ?? ""}\u0001${t.reopenAtPinnedUrl ?? ""}`;
 export function signature(x: Section): string {
   const shown = new Set<string>();
   const lines: string[] = [];
@@ -333,16 +330,19 @@ export function mirrorPins(s: BrowserState, prev: BrowserState): BrowserState | 
     const sections = new Map(ids.map((id) => [id, withSplits(next, next.windows[id]!, sectionOf(next, next.windows[id]!, profileId, nowGroups))]));
     const sigs = new Map(ids.map((id) => [id, signature(sections.get(id)!)]));
     if (new Set(sigs.values()).size === 1) continue;
-    const before = ids.filter((id) => isRegularWindow(prev.windows[id]) && profilesOf(prev, prev.windows[id]!).has(profileId));
-    const source = before.find((id) => signature(withSplits(prev, prev.windows[id]!, sectionOf(prev, prev.windows[id]!, profileId, prevGroups))) !== sigs.get(id));
-    const spec: Section = source
-      ? sections.get(source)!
-      : union([...before, ...ids.filter((id) => !before.includes(id))].map((id) => sections.get(id)!));
-    const want = source ? sigs.get(source)! : null;
-    for (const id of ids) {
-      if (id === source || (want !== null && sigs.get(id) === want) || !next.windows[id]) continue;
-      next = conform(next, id, profileId, spec);
+    const before = new Map(ids.filter((id) => isRegularWindow(prev.windows[id]) && profilesOf(prev, prev.windows[id]!).has(profileId))
+      .map((id) => [id, withSplits(prev, prev.windows[id]!, sectionOf(prev, prev.windows[id]!, profileId, prevGroups))]));
+    let spec: Section;
+    if (!before.size) spec = union(ids.map((id) => sections.get(id)!));
+    else {
+      const ordered = [...before.keys(), ...ids.filter((id) => !before.has(id))];
+      const sidebars = new Map(ids.map((id) => [id, sidebarSection(sections.get(id)!)]));
+      const source = [...before].find(([id, was]) => signature(sidebarSection(was)) !== signature(sidebars.get(id)!));
+      const section = source ? sidebars.get(source[0])! : union(ordered.map((id) => sidebars.get(id)!));
+      spec = { ...section, items: [...mirroredTiles(ordered, before, sections, section.items), ...section.items] };
     }
+    const want = signature(spec);
+    for (const id of ids) if (sigs.get(id) !== want) next = conform(next, id, profileId, spec);
   }
   return next === s ? null : next;
 }

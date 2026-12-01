@@ -237,3 +237,245 @@ fn a_synced_emptied_park_stays_as_an_empty_park() {
         .expect("the emptied park is kept");
     assert!(park.tabs.is_empty() && park.groups.is_empty());
 }
+
+#[test]
+fn pinned_group_edits_cannot_erase_shared_top_apps_from_another_window() {
+    for missing in [9, 1, 2] {
+        pinned_group_edits_with_missing_tiles(missing);
+    }
+}
+
+fn pinned_group_edits_with_missing_tiles(missing: usize) {
+    let (mut w, work) = with_work_profile();
+    let personal = ProfileId::default_profile();
+    let shared: Vec<_> = [work.as_str(), "home", "school", "lazy"]
+        .into_iter()
+        .map(ProfileId::new)
+        .collect();
+    let independent = ProfileId::new("independent");
+    for id in shared.iter().skip(1).chain([&independent]) {
+        let mut profile = Profile::new(id.clone(), id.as_str(), ardia_theme::ProfileColor::Plum, 0);
+        profile.data_id = Some(personal.to_string());
+        profile.share_top_apps = id != &independent;
+        Arc::make_mut(&mut w.state.profiles).insert(id.clone(), Arc::new(profile));
+        Arc::make_mut(&mut w.state.profile_order).push(id.clone());
+    }
+    share_top_apps(&mut w);
+    let main = w.open();
+    let other = w.open();
+    for profile in shared.iter().take(3).chain([&independent]) {
+        w.act(Action::SwitchProfile {
+            window: main.clone(),
+            profile: profile.clone(),
+        });
+    }
+    for n in 0..4 {
+        pin_tile(&mut w, &main, &format!("https://independent-{n}.example/"));
+    }
+    let independent_tiles = profile_tiles(&w.state, &main, &independent);
+    w.act(Action::SwitchProfile {
+        window: main.clone(),
+        profile: personal.clone(),
+    });
+    let source_tiles: Vec<_> = (0..9)
+        .map(|n| {
+            let page = if n == 4 && missing == 1 { 0 } else { n };
+            let tab = w.open_tab(&main, &format!("https://shared-{page}.example/"));
+            w.act(Action::SetPin {
+                tab: tab.clone(),
+                pin: Some(TabPin::TILE),
+            });
+            tab
+        })
+        .collect();
+    w.act(Action::AddToTileFolder {
+        tabs: source_tiles[1..4].to_vec(),
+        onto: source_tiles[0].clone(),
+        before: None,
+    });
+    let tabs: Vec<_> = (0..6)
+        .map(|n| w.open_tab(&main, &format!("https://sidebar-{n}.example/")))
+        .collect();
+    let tile_layout = |s: &BrowserState, window: &WindowId, profile: &ProfileId| {
+        s.windows[window]
+            .tab_ids
+            .iter()
+            .map(|id| &s.tabs[id])
+            .filter(|t| &t.profile_id == profile && t.pin.as_ref().is_some_and(TabPin::is_tile))
+            .map(|t| (t.pin_key().to_owned(), t.pin.clone()))
+            .collect::<Vec<_>>()
+    };
+    let expected = tile_layout(&w.state, &other, &personal);
+    assert_eq!(expected.len(), 9);
+    assert_eq!(
+        expected
+            .iter()
+            .filter(|(_, pin)| pin.as_ref().and_then(TabPin::folder).is_some())
+            .count(),
+        4
+    );
+    assert_eq!(w.state.persisted.parked_pins[&shared[3]].tabs.len(), 9);
+    for profile in shared.iter().take(3) {
+        assert_eq!(tile_layout(&w.state, &main, profile), expected);
+    }
+
+    if missing == 2 {
+        let absent: Vec<_> = w.state.windows[&other]
+            .tab_ids
+            .iter()
+            .filter(|id| {
+                expected[6..]
+                    .iter()
+                    .any(|(key, _)| w.state.tabs[*id].pin_key() == key)
+            })
+            .cloned()
+            .collect();
+        assert_eq!(absent.len(), 3);
+        Arc::make_mut(Arc::make_mut(&mut w.state.windows).get_mut(&other).unwrap())
+            .tab_ids
+            .retain(|id| !absent.contains(id));
+        for id in absent {
+            Arc::make_mut(&mut w.state.tabs).shift_remove(&id);
+        }
+    }
+    let source_tiles = &source_tiles[..missing];
+    let windows = Arc::make_mut(&mut w.state.windows);
+    Arc::make_mut(windows.get_mut(&main).unwrap())
+        .tab_ids
+        .retain(|id| !source_tiles.contains(id));
+    let live = Arc::make_mut(&mut w.state.tabs);
+    for id in source_tiles {
+        live.shift_remove(id);
+    }
+
+    let group = w
+        .act(Action::GroupTabs {
+            tabs,
+            name: "Six tabs".into(),
+            pinned: true,
+        })
+        .group
+        .unwrap();
+    assert!(w.state.groups[&group].pin_key.is_none());
+    let check_tiles = |state: &BrowserState| {
+        assert_eq!(tile_layout(state, &other, &personal), expected);
+        assert_eq!(tile_layout(state, &main, &personal), expected);
+        for profile in shared.iter().take(3) {
+            assert_eq!(tile_layout(state, &main, profile), expected);
+        }
+        assert_eq!(profile_tiles(state, &main, &independent), independent_tiles);
+    };
+    check_tiles(&w.state);
+    assert_eq!(w.state.persisted.parked_pins[&shared[3]].tabs.len(), 9);
+    w.act(Action::UpdateGroup {
+        group,
+        patch: ardia_state::GroupPatch {
+            name: Some("Renamed".into()),
+            ..Default::default()
+        },
+    });
+    check_tiles(&w.state);
+    assert!(
+        w.state
+            .groups
+            .values()
+            .any(|g| g.window_id == other && g.name == "Renamed")
+    );
+    w.act(Action::SwitchProfile {
+        window: main.clone(),
+        profile: shared[3].clone(),
+    });
+    assert_eq!(tile_layout(&w.state, &main, &shared[3]), expected);
+    w.act(Action::SwitchProfile {
+        window: main.clone(),
+        profile: personal.clone(),
+    });
+    let tab_with_key = |state: &BrowserState, window: &WindowId, key: &str| {
+        state.windows[window]
+            .tab_ids
+            .iter()
+            .find(|id| state.tabs[*id].profile_id == personal && state.tabs[*id].pin_key() == key)
+            .cloned()
+            .unwrap()
+    };
+    w.act(Action::FocusWindow {
+        window: other.clone(),
+    });
+    let missing_in_other = [0, 8].map(|i| tab_with_key(&w.state, &other, &expected[i].0));
+    Arc::make_mut(Arc::make_mut(&mut w.state.windows).get_mut(&other).unwrap())
+        .tab_ids
+        .retain(|id| !missing_in_other.contains(id));
+    for id in missing_in_other {
+        Arc::make_mut(&mut w.state.tabs).shift_remove(&id);
+    }
+    let remove = tab_with_key(&w.state, &main, &expected[8].0);
+    w.act(Action::SetPin {
+        tab: remove,
+        pin: None,
+    });
+    assert_eq!(tile_layout(&w.state, &main, &personal), expected[..8]);
+    assert_eq!(tile_layout(&w.state, &other, &personal), expected[..8]);
+    for profile in &shared {
+        assert_eq!(tile_layout(&w.state, &main, profile), expected[..8]);
+    }
+    let tiles = w.state.windows[&main]
+        .tab_ids
+        .iter()
+        .filter(|id| {
+            w.state.tabs[*id].profile_id == personal
+                && w.state.tabs[*id].pin.as_ref().is_some_and(TabPin::is_tile)
+        })
+        .cloned()
+        .collect();
+    w.act(Action::PinTabs {
+        tabs: tiles,
+        pin: None,
+    });
+    for profile in std::iter::once(&personal).chain(&shared) {
+        assert!(tile_layout(&w.state, &main, profile).is_empty());
+    }
+    assert!(tile_layout(&w.state, &other, &personal).is_empty());
+    assert_eq!(
+        profile_tiles(&w.state, &main, &independent),
+        independent_tiles
+    );
+    check_invariants(&w.state);
+}
+
+#[test]
+fn converting_a_row_to_a_tile_keeps_its_metadata_over_stale_tile_copies() {
+    let mut w = World::new();
+    let main = w.open();
+    let other = w.open();
+    let row = w.open_tab(&main, "https://mail.example/");
+    w.act(Action::SetPin {
+        tab: row.clone(),
+        pin: Some(TabPin::Row),
+    });
+    let copies: Vec<_> = [&main, &other]
+        .iter()
+        .map(|window| {
+            w.state.windows[*window]
+                .tab_ids
+                .iter()
+                .find(|id| w.state.tabs[*id].pin.is_some())
+                .unwrap()
+                .clone()
+        })
+        .collect();
+    let tabs = Arc::make_mut(&mut w.state.tabs);
+    Arc::make_mut(tabs.get_mut(&row).unwrap()).custom_title = Some("Current row name".into());
+    let stale = Arc::make_mut(tabs.get_mut(&copies[1]).unwrap());
+    stale.pin = Some(TabPin::TILE);
+    stale.custom_title = Some("Older tile name".into());
+    w.act(Action::SetPin {
+        tab: row,
+        pin: Some(TabPin::TILE),
+    });
+    for copy in copies {
+        assert_eq!(
+            w.state.tabs[&copy].custom_title.as_deref(),
+            Some("Current row name")
+        );
+    }
+}

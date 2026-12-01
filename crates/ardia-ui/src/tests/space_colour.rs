@@ -188,10 +188,22 @@ fn pages_seen(
     seen
 }
 
+fn profile_switch_keys(browser: &Browser, profile: &ProfileId) -> String {
+    let command = format!("switchProfile:{profile}");
+    let shortcut = browser
+        .state()
+        .shortcut_map(ardia_state::shortcuts::Platform::current())
+        .primary(&command)
+        .copied()
+        .expect("a profile shortcut");
+    crate::keybindings::keystroke(&shortcut).expect("a gpui keystroke")
+}
+
 #[gpui::test]
 fn a_profile_shortcut_slides_the_sidebar_to_the_profiles_page(cx: &mut TestAppContext) {
     let (browser, order) = three_profiles(cx);
-    let seen = pages_seen(&browser, cx, |browser, cx| browser.keys(cx, "ctrl-2"));
+    let keys = profile_switch_keys(&browser, &order[1]);
+    let seen = pages_seen(&browser, cx, |browser, cx| browser.keys(cx, &keys));
     motion_clock::run_freely();
     assert_eq!(
         browser
@@ -211,7 +223,8 @@ fn a_profile_shortcut_slides_the_sidebar_to_the_profiles_page(cx: &mut TestAppCo
 fn with_reduced_motion_a_profile_shortcut_shows_the_page_at_once(cx: &mut TestAppContext) {
     let (browser, order) = three_profiles(cx);
     cx.update(|cx| cx.set_reduce_motion(true));
-    let seen = pages_seen(&browser, cx, |browser, cx| browser.keys(cx, "ctrl-2"));
+    let keys = profile_switch_keys(&browser, &order[1]);
+    let seen = pages_seen(&browser, cx, |browser, cx| browser.keys(cx, &keys));
     motion_clock::run_freely();
     assert_eq!(
         browser

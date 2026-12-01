@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::services::{self, PageMessage, js_string, url_origin};
 use super::site_answers::{self, NOTIFICATIONS};
 use crate::coordinator::{AppCoordinator, ShellEffect};
-use crate::notifications::{NotificationResponse, Notifier, RichNotification};
+use crate::notifications::{NotificationResponse, Notifier, PostReport, RichNotification};
 
 pub const REQUEST_PREFIX: &str = "wk-notify-";
 pub const SHOWN_PER_SCOPE: usize = 50;
@@ -426,12 +426,26 @@ pub fn write_icon_file(id: &str, png: &[u8]) -> Option<PathBuf> {
         return None;
     }
     use sha2::Digest as _;
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
     let named: String = sha2::Sha256::digest(id.as_bytes())
         .iter()
+        .take(8)
         .map(|b| format!("{b:02x}"))
         .collect();
-    let file = std::env::temp_dir().join(format!("ac-notification-{named}.png"));
-    std::fs::write(&file, png).ok()?;
+    let post = uuid::Uuid::new_v4().simple();
+    let file = std::env::temp_dir().join(format!("ac-notification-{named}-{post}.png"));
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&file)
+        .ok()?;
+    if out.write_all(png).is_err() {
+        drop(out);
+        let _ = std::fs::remove_file(&file);
+        return None;
+    }
     Some(file)
 }
 
@@ -537,11 +551,36 @@ pub fn web_failure_properties(
     props
 }
 
+fn engine_id_of(rich: &RichNotification) -> Option<&str> {
+    rich.info
+        .iter()
+        .find(|(k, _)| k == "engineId")
+        .map(|(_, v)| v.as_str())
+}
+
+fn still_owns(rich: &RichNotification) -> bool {
+    posted_engine(&rich.id).is_some_and(|engine| Some(engine.as_str()) == engine_id_of(rich))
+}
+
+fn drop_unposted_icon(icon: Option<&std::path::Path>) {
+    if let Some(icon) = icon {
+        let _ = std::fs::remove_file(icon);
+    }
+}
+
+fn settle_icon(icon: Option<&std::path::Path>, report: &PostReport) {
+    if report.failed || report.icon != crate::notifications::IconPosted::Attached {
+        drop_unposted_icon(icon);
+    }
+}
+
 fn post_web(rich: &RichNotification, sent: SentWeb, consent: crate::counted::Token) {
     let icon_sent = rich.icon.is_some();
+    let icon = rich.icon.clone();
     notifier().post_rich_reporting(
         rich,
         Box::new(move |report| {
+            settle_icon(icon.as_deref(), &report);
             if report.failed {
                 ardia_telemetry::capture_for(
                     WEB_NOTIFICATION_FAILED_EVENT,
@@ -1012,17 +1051,18 @@ impl AppCoordinator {
                     )
                 };
                 if fetched_done.swap(true, Ordering::AcqRel) {
+                    drop_unposted_icon(file.as_deref());
                     return;
                 }
-                if let Some(c) = fetched_me.upgrade() {
+                let Some(c) = fetched_me.upgrade() else {
+                    drop_unposted_icon(file.as_deref());
+                    return;
+                };
+                {
                     c.post(move |_| {
-                        if posted_engine(&fetched_rich.id).as_deref()
-                            == fetched_rich
-                                .info
-                                .iter()
-                                .find(|(k, _)| k == "engineId")
-                                .map(|(_, v)| v.as_str())
-                        {
+                        if !still_owns(&fetched_rich) {
+                            drop_unposted_icon(file.as_deref());
+                        } else {
                             let failure = if file.is_some() {
                                 None
                             } else {
@@ -1066,7 +1106,7 @@ impl AppCoordinator {
                 }
                 if let Some(c) = me.upgrade() {
                     c.post(move |_| {
-                        if posted_engine(&rich.id).is_some() {
+                        if still_owns(&rich) {
                             post_web(
                                 &rich,
                                 SentWeb {
@@ -1494,6 +1534,83 @@ mod tests {
         assert!(icon_file("web:z", "data:image/png;base64,iVBORw0KGgo=").is_none());
         assert!(icon_file("web:y", "javascript:alert(1)").is_none());
         assert_eq!(percent_decode("a%20b"), b"a b");
+    }
+
+    fn posted_rich(mac: &str, engine: &str, icon: Option<PathBuf>) -> RichNotification {
+        RichNotification {
+            id: mac.to_owned(),
+            title: String::new(),
+            body: String::new(),
+            subtitle: None,
+            silent: true,
+            icon,
+            thread: None,
+            dismissible: true,
+            info: vec![("engineId".into(), engine.to_owned())],
+        }
+    }
+
+    #[test]
+    fn each_post_of_a_replaced_notification_gets_its_own_icon_file() {
+        let png = png_of(16, 16);
+        let id = format!("web:replaced{}", std::process::id());
+        let first = write_icon_file(&id, &png).unwrap();
+        let second = write_icon_file(&id, &png).unwrap();
+        let both_there = first.exists() && second.exists();
+        let _ = std::fs::remove_file(&first);
+        let _ = std::fs::remove_file(&second);
+        assert_ne!(
+            first, second,
+            "the second post doesn't overwrite the first's icon"
+        );
+        assert!(both_there);
+    }
+
+    #[test]
+    fn only_the_post_that_still_owns_its_id_is_shown_and_a_stale_icon_is_deleted() {
+        let mac = format!("web:owned{}", std::process::id());
+        note_posted(&mac, "wire-old");
+        note_posted(&mac, "wire-new");
+        let file = write_icon_file(&mac, &png_of(16, 16)).unwrap();
+        let stale = posted_rich(&mac, "wire-old", Some(file.clone()));
+        assert!(!still_owns(&stale), "a replaced post no longer owns the id");
+        assert!(still_owns(&posted_rich(&mac, "wire-new", None)));
+        drop_unposted_icon(stale.icon.as_deref());
+        assert!(!file.exists(), "the superseded post's icon file is deleted");
+    }
+
+    #[test]
+    fn an_icon_macos_didnt_take_is_deleted_after_the_post() {
+        let png = png_of(16, 16);
+        for (report, kept) in [
+            (
+                PostReport {
+                    failed: true,
+                    ..PostReport::default()
+                },
+                false,
+            ),
+            (
+                PostReport {
+                    icon: crate::notifications::IconPosted::Rejected(None),
+                    ..PostReport::default()
+                },
+                false,
+            ),
+            (
+                PostReport {
+                    icon: crate::notifications::IconPosted::Attached,
+                    ..PostReport::default()
+                },
+                true,
+            ),
+        ] {
+            let file = write_icon_file("web:settled", &png).unwrap();
+            settle_icon(Some(&file), &report);
+            let there = file.exists();
+            let _ = std::fs::remove_file(&file);
+            assert_eq!(there, kept, "{report:?}");
+        }
     }
 
     fn png_of(width: u32, height: u32) -> Vec<u8> {

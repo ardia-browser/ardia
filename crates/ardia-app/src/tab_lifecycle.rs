@@ -720,23 +720,8 @@ impl AppCoordinator {
         self.update_battery_saver(false, true);
         self.load_profiles_eagerly();
         delay_then(self.weak(), RECENT_TABS_AFTER, Self::reload_recent_tabs);
-        let me = self.weak();
-        let spawned = std::thread::Builder::new()
-            .name("ardia-tab-lifecycle-tick".into())
-            .spawn(move || {
-                loop {
-                    std::thread::sleep(LIFECYCLE_TICK);
-                    let Some(coordinator) = me.upgrade() else {
-                        return;
-                    };
-                    if coordinator.is_shutting_down() {
-                        continue;
-                    }
-                    coordinator.post(Self::lifecycle_tick);
-                }
-            });
-        if let Err(problem) = spawned {
-            log::warn!("tabs won't sleep on their own: {problem}");
+        if !self.repeat_while_alive(LIFECYCLE_TICK, Self::lifecycle_tick) {
+            log::warn!("tabs won't sleep on their own");
         }
     }
 
@@ -915,10 +900,14 @@ impl AppCoordinator {
             return;
         };
         let now = ardia_state::store::now_ms();
-        let (message, icon) = if on {
-            ("Battery Saver Mode Activated", "battery.25")
+        let (message, icon, action) = if on {
+            (
+                "Battery Saver Mode Activated\nBusy background tabs are paused.",
+                "battery.25",
+                Some(ardia_ui::popovers::toast::open_settings_action("advanced")),
+            )
         } else {
-            ("Battery Saver Mode Deactivated", "battery.100.bolt")
+            ("Battery Saver Mode Deactivated", "battery.100.bolt", None)
         };
         self.dispatch_quietly(Action::PushToast {
             window,
@@ -926,7 +915,7 @@ impl AppCoordinator {
                 id: now.max(0) as u64,
                 kind: ToastKind::Info,
                 message: message.to_owned(),
-                action: None,
+                action,
                 icon: Some(icon.to_owned()),
                 created_at: now,
                 expires_at: Some(now + 6_000),

@@ -51,7 +51,10 @@ fn install_monitor() {
         let Some(class) = AnyClass::get(c"NSEvent") else {
             return;
         };
-        if !class.responds_to(sel!(addLocalMonitorForEventsMatchingMask:handler:)) {
+        if !class
+            .metaclass()
+            .responds_to(sel!(addLocalMonitorForEventsMatchingMask:handler:))
+        {
             return;
         }
         let handler = RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {

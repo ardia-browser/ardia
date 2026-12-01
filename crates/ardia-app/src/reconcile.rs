@@ -472,18 +472,24 @@ impl AppCoordinator {
                 .collect();
             let mut cleared_settings = false;
             for profile in &stale {
-                bridge.profiles.forget(profile);
-                bridge.profile_keys.remove(profile);
-                bridge.profile_paths.remove(profile);
+                bridge.forget_native_profile(profile);
                 bridge.profile_failures.remove(profile);
                 bridge.profile_waits.remove(profile);
-                bridge.history_loaded.remove(profile);
                 cleared_settings |= bridge.settings_data.forget_profile(profile);
             }
             if !stale.is_empty() {
                 let keep_private =
                     |profile: &ProfileId| !stale.contains(&profile.incognito_original());
                 bridge.profiles.retain_private(keep_private);
+                let closed_loads: Vec<_> = bridge
+                    .extension_loads
+                    .keys()
+                    .filter(|profile| profile.is_incognito() && !keep_private(profile))
+                    .cloned()
+                    .collect();
+                for profile in closed_loads {
+                    bridge.forget_extension_load(&profile);
+                }
                 bridge
                     .profile_keys
                     .retain(|profile, _| !profile.is_incognito() || keep_private(profile));

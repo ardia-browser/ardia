@@ -262,7 +262,7 @@ pub struct Bridge {
     pub cast_routes: Vec<CastRoute>,
     pub extension_lists: HashMap<ProfileId, Vec<(ExtensionItem, bool)>>,
     pub password_app_asks: crate::password_app_pairing::Asks,
-    pub extension_loading: HashMap<ProfileId, Arc<()>>,
+    pub(crate) extension_loads: HashMap<ProfileId, crate::extensions::ExtensionLoad>,
     pub extension_reload: HashSet<ProfileId>,
     pub extension_watched: HashSet<ProfileId>,
     pub(crate) crx_installs: Arc<AtomicUsize>,

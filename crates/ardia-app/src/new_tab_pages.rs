@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use std::path::{Path, PathBuf};
 
 use ardia_state::actions::Action;
@@ -232,6 +234,7 @@ impl AppCoordinator {
         profile: &ProfileId,
         listed: Option<Value>,
         profile_dir: String,
+        request: Arc<()>,
     ) {
         let me = self.weak();
         let profile = profile.clone();
@@ -240,19 +243,25 @@ impl AppCoordinator {
                 return;
             };
             if let Some(me) = me.upgrade() {
-                me.new_tab_list_arrived(profile, list);
+                me.new_tab_list_arrived(profile, list, &request);
             }
         });
     }
 
-    pub(crate) fn new_tab_list_arrived(&self, profile: ProfileId, list: Vec<NewTabCandidate>) {
+    fn new_tab_list_arrived(
+        &self,
+        profile: ProfileId,
+        list: Vec<NewTabCandidate>,
+        request: &Arc<()>,
+    ) {
         let now = ardia_state::store::now_ms();
-        let due = self
-            .bridge
-            .lock()
-            .new_tab_pages
-            .book
-            .set_list(profile, list, now);
+        let due = {
+            let mut bridge = self.bridge.lock();
+            if !bridge.is_latest_extension_load(&profile, request) {
+                return;
+            }
+            bridge.new_tab_pages.book.set_list(profile, list, now)
+        };
         for late in due {
             self.open_late_new_tab_page(late);
         }

@@ -1518,7 +1518,7 @@ mod mac {
         Some((id, web))
     }
 
-    fn current_url(web: &WKWebView) -> String {
+    pub(crate) fn current_url(web: &WKWebView) -> String {
         unsafe {
             web.URL()
                 .or_else(|| web.backForwardList().currentItem().map(|item| item.URL()))

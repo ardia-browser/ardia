@@ -64,6 +64,7 @@ pub struct PageMessage {
     pub main_frame: bool,
     pub origin: Option<String>,
     pub autofill: bool,
+    pub page_url: Option<String>,
 }
 
 pub fn parse_body(body: &Value) -> Option<(String, Value, String)> {
@@ -304,6 +305,7 @@ mod mac {
                 main_frame,
                 origin: frame_origin(&info),
                 autofill,
+                page_url: Some(crate::webkit::page::current_url(&web)).filter(|u| !u.is_empty()),
             }),
         );
         true
@@ -510,7 +512,7 @@ impl AppCoordinator {
         };
         let muted = page.muted;
         let private = page.profile_id.is_incognito();
-        let top_host = url::Url::parse(&page.url)
+        let top_host = url::Url::parse(message.page_url.as_deref().unwrap_or(&page.url))
             .ok()
             .and_then(|url| url.host_str().map(str::to_owned))
             .unwrap_or_default();
@@ -551,6 +553,7 @@ mod tests {
             main_frame: false,
             origin: Some(origin.into()),
             autofill: false,
+            page_url: None,
         }
     }
 

@@ -1545,7 +1545,7 @@ fn empty_history_trash(tabs: &std::path::Path) -> std::io::Result<()> {
     };
     let mut left = None;
     for name in root.all_names()? {
-        if !name.contains(TRASH_MARK) {
+        if !is_trash_name(&name) {
             continue;
         }
         match remove_trash(&root, &name) {
@@ -1554,6 +1554,24 @@ fn empty_history_trash(tabs: &std::path::Path) -> std::io::Result<()> {
         }
     }
     left.map_or(Ok(()), Err)
+}
+
+fn is_trash_name(name: &str) -> bool {
+    let Some((folder, id)) = name.split_once(TRASH_MARK) else {
+        return false;
+    };
+    let folder_ok = folder
+        .strip_prefix('p')
+        .is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()));
+    let id_ok = id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        });
+    folder_ok && id_ok
 }
 
 fn empty_trash_at_launch() {
@@ -2871,6 +2889,22 @@ mod history_tests {
         assert!(history_saved_by(soon()).succeeded);
     }
 
+    #[test]
+    fn only_names_a_clear_made_count_as_trash() {
+        assert!(is_trash_name(
+            "p44656661756C74.trash-0F6A3C2E-9B1D-4E7A-8C55-1D2E3F4A5B6C"
+        ));
+        for other in [
+            "backup.trash-notes",
+            "p44656661756C74.trash-",
+            "pXYZ.trash-0F6A3C2E-9B1D-4E7A-8C55-1D2E3F4A5B6C",
+            "p44656661756C74.cleared",
+            "p44656661756C74",
+        ] {
+            assert!(!is_trash_name(other), "{other}");
+        }
+    }
+
     fn trash_in(tabs: &std::path::Path) -> Vec<PathBuf> {
         std::fs::read_dir(tabs)
             .map(|names| {
@@ -2930,11 +2964,19 @@ mod history_tests {
         );
         assert!(folder.join("TAB").exists(), "history after the clear is saved");
         unlock_trash(&tabs);
+        let lookalike = tabs.join("backup.trash-notes");
+        std::fs::create_dir_all(&lookalike).unwrap();
+        std::fs::write(lookalike.join("keep"), "not tab history").unwrap();
         set_history_dir(Some(dir.path().to_path_buf()));
         assert!(
             history_saved_by(soon()).succeeded,
             "emptying the trash at launch clears the report"
         );
+        assert!(
+            lookalike.join("keep").exists(),
+            "launch removed something that isn't trash"
+        );
+        std::fs::remove_dir_all(&lookalike).unwrap();
         set_history_dir(None);
         assert!(trash_in(&tabs).is_empty(), "the cleared history was left on disk");
         assert!(folder.join("TAB").exists(), "history saved after the clear was removed");

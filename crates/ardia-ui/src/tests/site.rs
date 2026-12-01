@@ -410,8 +410,6 @@ fn selection_search_bar_appears_after_its_delay(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn scrolling_over_the_selection_search_bar_dismisses_it(cx: &mut TestAppContext) {
-    // The bar is drawn over the page and takes the wheel, so the page never sees a
-    // scroll there and can't hide the bar itself (#1526).
     let (browser, tab) = web_browser(cx);
     browser.host.set_page_selection(
         tab,

@@ -664,3 +664,27 @@ test("failed async hold save, unreadable intents, and malformed IDs fail closed"
   assert.deepEqual(c.chrome.changes, []);
   assert.equal(c.chrome.intents["bad-id"], undefined);
 });
+
+test("first sight after join never enables a locally disabled copy even when extract precedes pull", async () => {
+  const folder = new Folder();
+  const a = new Mac("devA", folder);
+  const b = new Mac("devB", folder);
+  a.chrome.userInstall(E1, { incognito: true });
+  b.chrome.userInstall(E1, { userDisabled: true });
+  b.chrome.intents = {};
+  folder.now += 60_000;
+  await a.sync();
+  folder.now -= 60_000;
+  await b.sync();
+  assert.equal(b.chrome.installed.get(E1)!.userDisabled, true);
+  assert.equal(b.chrome.intents[E1]?.kind, "held");
+  assert.deepEqual(b.chrome.changes, []);
+  b.chrome.userInstall(E2, { userDisabled: true });
+  b.chrome.intents = {};
+  await b.sync();
+  await a.sync();
+  a.chrome.userInstall(E2, { userDisabled: false });
+  await a.sync();
+  await b.sync();
+  assert.equal(b.chrome.installed.get(E2)!.userDisabled, false);
+});

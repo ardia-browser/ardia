@@ -75,7 +75,6 @@ const arrivesOff = (record: ExtensionState): ExtensionState => ({ on: false, inc
 export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
   const tried = new Map<string, number>();
   const unsettled = new Set<string>();
-  const firstSightIds = new Set<string>();
   const run = async (change: ExtensionChange): Promise<ExtensionChangeOutcome> => {
     const outcome = await host.change(change);
     if (outcome !== false) unsettled.delete(change.id);
@@ -161,7 +160,6 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
     extract: async (base, queued, _now, known) => {
       const local = await host.read();
       if (!local?.ready) return null;
-      firstSightIds.clear();
       const intents = host.intents();
       const unreadable = !!host.unreadable?.();
       const values = new Map<string, unknown>();
@@ -181,7 +179,6 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
         const stored = base(key);
         const explicit = intents[e.id]?.kind === "installed";
         if (!explicit && ((known(key) && stored === undefined) || isRemoval(stored))) continue;
-        if (stored === undefined) firstSightIds.add(e.id);
         let state = localState(e);
         if (intents[e.id]?.kind === "held_inc") {
           const baseInc = isExtensionState(stored) && stored.inc;
@@ -216,10 +213,9 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
       let ok = true;
       for (const id of new Set([...changed].filter(isStateKey).map(extensionIdOf))) {
         const key = extensionKey(id);
-        const priorBase = firstSightIds.has(id) ? undefined : base(key);
+        const priorBase = records.newlyBaselined?.(key) ? undefined : base(key);
         ok = (await reconcileOne(id, visible.get(key), local, intents, records.joined, priorBase, unreadable, records.held)) && ok;
       }
-      firstSightIds.clear();
       return ok && !records.held();
     },
     reconcile: async (visible, now, held = () => false) => {

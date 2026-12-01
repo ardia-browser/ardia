@@ -511,14 +511,21 @@ mod platform {
             event.kind,
             EventKind::Modify(ModifyKind::Name(_)) | EventKind::Remove(_)
         );
-        let refresh = moved || matches!(event.kind, EventKind::Create(_)) || event.need_rescan();
         let flags = if moved { ROOT_CHANGED } else { 0 };
         let changed: Vec<(String, u32)> = event
             .paths
             .iter()
             .map(|path| (path.to_string_lossy().into_owned(), flags))
             .collect();
-        let hit = hits(&shared.roots.lock(), &changed);
+        let roots = shared.roots.lock();
+        let hit = hits(&roots, &changed);
+        let refresh = moved
+            || event.need_rescan()
+            || (matches!(event.kind, EventKind::Create(_))
+                && changed
+                    .iter()
+                    .any(|(path, _)| roots.iter().any(|root| touches(trimmed(path), &root.real))));
+        drop(roots);
         if hit.is_empty() && !refresh {
             return;
         }
@@ -537,9 +544,13 @@ mod platform {
     ) {
         for delivery in deliveries {
             delivery.run(|delivery| match delivery {
-                Delivery::Changes { hits, refresh } => {
+                Delivery::Changes { mut hits, refresh } => {
                     if refresh && let Some(shared) = shared.upgrade() {
-                        FolderWatcher::refresh(&shared);
+                        for appeared in FolderWatcher::refresh(&shared) {
+                            if !hits.contains(&appeared) {
+                                hits.push(appeared);
+                            }
+                        }
                     }
                     if !hits.is_empty() {
                         DELIVERING.with(|d| d.set(true));
@@ -579,14 +590,24 @@ mod platform {
             FolderWatcher { shared }
         }
 
-        fn refresh(shared: &Arc<Shared>) {
+        fn refresh(shared: &Arc<Shared>) -> Vec<String> {
             let mut state = shared.state.lock();
+            let waiting: Vec<_> = state
+                .roots
+                .iter()
+                .filter(|root| root.stream != root.real)
+                .map(|root| root.watched.clone())
+                .collect();
             let next = state
                 .roots
                 .iter()
                 .map(|root| Root::new(root.watched.clone()))
                 .collect();
             Self::set_roots(shared, &mut state, next);
+            waiting
+                .into_iter()
+                .filter(|path| std::fs::symlink_metadata(path).is_ok())
+                .collect()
         }
 
         fn stop_streams(state: &mut State) {
@@ -929,7 +950,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn creating_a_missing_ancestor_as_a_symlink_reanchors_before_the_leaf_appears() {
         let dir = std::env::temp_dir().join(format!("ardia-watch-symlink-{}", std::process::id()));

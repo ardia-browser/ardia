@@ -141,7 +141,8 @@ pub(crate) struct WebKitVisits {
     current: HashMap<TabId, WebKitVisit>,
     provisional_visits: HashMap<TabId, WebKitVisit>,
     recent: HashMap<WebKitVisit, Instant>,
-    checked: HashSet<WebKitVisit>,
+    checked: HashMap<WebKitVisit, u64>,
+    next_grant: u64,
     revisions: HashMap<String, u64>,
 }
 
@@ -155,13 +156,14 @@ impl WebKitVisits {
             .chain(self.provisional_visits.values())
             .chain(self.recent.keys())
             .collect();
-        self.checked.retain(|visit| retained.contains(visit));
+        self.checked.retain(|visit, _| retained.contains(visit));
     }
 
     fn note(&mut self, tab: &TabId, next: Option<WebKitVisit>, now: Instant) {
         if self.current.get(tab) == next.as_ref() {
             return;
         }
+        self.prune_checked(now);
         if let Some(previous) = self.current.remove(tab) {
             self.recent.insert(previous, now);
         }
@@ -171,7 +173,6 @@ impl WebKitVisits {
             }
             self.current.insert(tab.clone(), next);
         }
-        self.prune_checked(now);
     }
 
     fn begin_load(&mut self, tab: Option<&TabId>, profile: &str, origin: &str, now: Instant) {
@@ -199,23 +200,30 @@ impl WebKitVisits {
 
     fn record_checked(&mut self, profile: &str, origins: Vec<String>, revision: u64, now: Instant) {
         if revision == self.revision(profile) {
-            self.checked.extend(
-                origins
-                    .into_iter()
-                    .map(|origin| (profile.to_owned(), origin)),
-            );
+            for origin in origins {
+                self.checked
+                    .entry((profile.to_owned(), origin))
+                    .or_insert_with(|| {
+                        self.next_grant += 1;
+                        self.next_grant
+                    });
+            }
             self.prune_checked(now);
         }
     }
 
-    fn origins(&self, profile: &str, now: Instant) -> HashSet<String> {
+    fn origins(&self, profile: &str, now: Instant) -> HashMap<String, u64> {
         self.current
             .values()
             .chain(self.recent.iter().filter_map(|(visit, at)| {
                 (now.saturating_duration_since(*at) < RECENT_WEBKIT_VISIT).then_some(visit)
             }))
-            .filter(|visit| visit.0 == profile && self.checked.contains(*visit))
-            .map(|(_, origin)| origin.clone())
+            .filter(|visit| visit.0 == profile)
+            .filter_map(|visit| {
+                self.checked
+                    .get(visit)
+                    .map(|grant| (visit.1.clone(), *grant))
+            })
             .collect()
     }
 }
@@ -282,7 +290,7 @@ impl AppCoordinator {
         bridge.webkit.committed_sites.finish_load(tab, now);
     }
 
-    pub(crate) fn webkit_origins_with_checked_data(&self, profile: &str) -> HashSet<String> {
+    pub(crate) fn webkit_origins_with_checked_data(&self, profile: &str) -> HashMap<String, u64> {
         self.bridge
             .lock()
             .webkit
@@ -528,7 +536,7 @@ impl AppCoordinator {
             .webkit
             .committed_sites
             .checked
-            .contains(&(profile.clone(), origin.clone()));
+            .contains_key(&(profile.clone(), origin.clone()));
         log::trace!("{tab} settled on {origin} in {profile:?}");
         self.watch_webkit_cookies(&profile);
         let host = host_of_origin(&origin);
@@ -942,7 +950,7 @@ mod tests {
                 &chromium,
                 String::clone,
                 |_, _| true,
-                |_| visits.origins(profile, now).contains(origin),
+                |_| visits.origins(profile, now).contains_key(origin),
                 |_| true,
             )
         };
@@ -953,6 +961,34 @@ mod tests {
         visits.begin_load(None, "personal", origin, now);
         visits.record_checked(profile, vec![origin.into()], revision, now);
         assert_eq!(merge(&visits).drop.len(), 1);
+    }
+
+    #[test]
+    fn a_snapshot_loses_deletion_authority_when_an_origin_is_reconciled_again() {
+        let profile = "work";
+        let origin = "https://app.test";
+        let other_origin = "https://other.test";
+        let tab = TabId::from("reopened");
+        let sibling = TabId::from("other");
+        let now = Instant::now();
+        let mut visits = WebKitVisits::default();
+        let visit = (profile.into(), origin.into());
+        visits.note(&tab, Some(visit.clone()), now);
+        visits.note(&sibling, Some((profile.into(), other_origin.into())), now);
+        visits.record_checked(profile, vec![origin.into(), other_origin.into()], 0, now);
+        let sampled = visits.origins(profile, now);
+
+        visits.note(&tab, None, now);
+        visits.begin_load(Some(&tab), profile, origin, now);
+        visits.record_checked(profile, vec![origin.into()], visits.revision(profile), now);
+        visits.note(&tab, Some(visit), now);
+
+        let current = visits.origins(profile, now);
+        assert_ne!(sampled[origin], current[origin]);
+        assert_eq!(sampled[other_origin], current[other_origin]);
+
+        visits.record_checked(profile, vec![origin.into()], visits.revision(profile), now);
+        assert_eq!(current, visits.origins(profile, now));
     }
 
     #[test]
@@ -971,18 +1007,18 @@ mod tests {
             Some((profile.into(), "https://other.test".into())),
             later,
         );
-        assert!(!visits.origins(profile, later).contains(origin));
+        assert!(!visits.origins(profile, later).contains_key(origin));
 
         visits.note(&tab, Some((profile.into(), origin.into())), later);
-        assert!(visits.origins(profile, later).contains(origin));
+        assert!(visits.origins(profile, later).contains_key(origin));
         assert!(!visits.provisional_visits.contains_key(&tab));
 
         visits.note(&tab, None, later);
-        assert!(visits.origins(profile, later).contains(origin));
+        assert!(visits.origins(profile, later).contains_key(origin));
         assert!(
             !visits
                 .origins(profile, later + RECENT_WEBKIT_VISIT)
-                .contains(origin)
+                .contains_key(origin)
         );
     }
 
@@ -1000,7 +1036,7 @@ mod tests {
         visits.finish_load(&tab, now);
         visits.record_checked(profile, vec![origin.into()], revision, now);
         visits.note(&other, Some((profile.into(), origin.into())), now);
-        assert!(!visits.origins(profile, now).contains(origin));
+        assert!(!visits.origins(profile, now).contains_key(origin));
         assert!(visits.provisional_visits.is_empty());
     }
 
@@ -1022,12 +1058,18 @@ mod tests {
             now,
         );
         assert_eq!(
-            visits.origins("work", now),
+            visits
+                .origins("work", now)
+                .into_keys()
+                .collect::<HashSet<_>>(),
             HashSet::from(["accounts.google.com".into(), "app.test".into()]),
         );
         assert!(visits.origins("personal", now).is_empty());
         assert_eq!(
-            visits.origins("work", now + RECENT_WEBKIT_VISIT),
+            visits
+                .origins("work", now + RECENT_WEBKIT_VISIT)
+                .into_keys()
+                .collect::<HashSet<_>>(),
             HashSet::from(["app.test".into()]),
         );
 

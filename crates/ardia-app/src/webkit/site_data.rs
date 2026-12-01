@@ -2290,9 +2290,9 @@ impl AppCoordinator {
         let open_dest = self.open_in(profile, site, to);
         let wins = source_is_newer(Some(&entry), to, open_source, open_dest);
         let current_origins = self.webkit_origins_with_checked_data(profile);
-        webkit_origins.retain(|origin| current_origins.contains(origin));
+        webkit_origins.retain(|origin, grant| current_origins.get(origin) == Some(grant));
         let webkit_hosts: HashSet<String> = webkit_origins
-            .iter()
+            .keys()
             .map(|origin| host_of_origin(origin))
             .collect();
         let (source_cookies, dest_cookies, source_storage, dest_storage) =
@@ -2360,8 +2360,8 @@ impl AppCoordinator {
                 &before,
                 |v: &String| storage_fingerprint(v),
                 |_, _| wins,
-                |_| from == PageEngine::Chromium || webkit_origins.contains(o),
-                |_| to == PageEngine::Chromium || webkit_origins.contains(o),
+                |_| from == PageEngine::Chromium || webkit_origins.contains_key(o),
+                |_| to == PageEngine::Chromium || webkit_origins.contains_key(o),
             );
             conflicts += merged.conflicts;
             held += merged.held;

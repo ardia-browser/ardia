@@ -1776,12 +1776,11 @@ mod tests {
             });
         let query = SettingsQuery::Passwords(work.clone());
         world.engine.gate().hold_services(&["ac_passwords_list"]);
-        assert!(
-            app.bridge
-                .lock()
-                .begin_extension_load(&work, false)
-                .is_some()
-        );
+        {
+            let mut bridge = app.bridge.lock();
+            let _ = bridge.begin_extension_load(&work, false);
+            assert!(bridge.extension_loads.contains_key(&work));
+        }
         let _ = app.settings_value_of(&query);
         let held_password = world.engine.gate().held().pop().expect("held passwords");
         app.forget_engine_profile(work_engine);

@@ -845,6 +845,17 @@ impl AppCoordinator {
         if !profile.is_incognito() {
             let keep_private = |other: &ProfileId| other.incognito_original() != *profile;
             bridge.profiles.retain_private(keep_private);
+            let closed_loads: HashSet<_> = bridge
+                .extension_loads
+                .keys()
+                .chain(bridge.extension_watched.iter())
+                .chain(bridge.extension_lists.keys())
+                .filter(|other| other.is_incognito() && !keep_private(other))
+                .cloned()
+                .collect();
+            for private in closed_loads {
+                bridge.forget_extension_load(&private);
+            }
             bridge
                 .profile_keys
                 .retain(|other, _| !other.is_incognito() || keep_private(other));

@@ -127,6 +127,44 @@ fn tab_stays_inside_a_settings_sheet_and_return_presses_the_focused_button(
 }
 
 #[gpui::test]
+fn escape_dismisses_a_dialog_when_its_focus_is_lost(cx: &mut TestAppContext) {
+    use std::{cell::Cell, rc::Rc};
+
+    use crate::look::Look;
+    use crate::primitives::{sheets::Dialog, tokens::SheetSize};
+
+    struct OpenDialog(Rc<Cell<bool>>);
+
+    impl gpui::Render for OpenDialog {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let look = Look::new(
+                &crate::mock::fresh_state(),
+                "w",
+                gpui::WindowAppearance::Light,
+            );
+            let dismissed = self.0.clone();
+            Dialog::new("escape-without-focus", SheetSize::M, &look.p)
+                .on_dismiss(move |_, _| dismissed.set(true))
+        }
+    }
+
+    let dismissed = Rc::new(Cell::new(false));
+    let (_, cx) = cx.add_window_view(|_, _| OpenDialog(dismissed.clone()));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        assert!(window.focused(cx).is_some());
+        window.blur(cx);
+        assert!(window.focused(cx).is_none());
+    });
+    cx.simulate_keystrokes("escape");
+    assert!(dismissed.get());
+}
+
+#[gpui::test]
 fn shift_tab_from_a_profile_sheets_field_wraps_to_its_last_button(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let id = ProfileId::default_profile();

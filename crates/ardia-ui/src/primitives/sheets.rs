@@ -36,7 +36,12 @@ struct DialogMotion {
     appear: Tween,
 }
 
-type SheetDismiss = Rc<std::cell::RefCell<Option<DismissHandler>>>;
+enum SheetEscape {
+    FromSheet(DismissHandler),
+    WhenUnfocused(DismissHandler),
+}
+
+type SheetDismiss = Rc<std::cell::RefCell<Option<SheetEscape>>>;
 
 struct SheetScope {
     surface: FocusHandle,
@@ -75,7 +80,11 @@ fn sheet_keys(
                 window.focus_next_in(&scope, cx);
             }
         } else if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
-            let handler = dismiss.borrow().clone();
+            let handler = match &*dismiss.borrow() {
+                Some(SheetEscape::FromSheet(handler)) => Some(handler.clone()),
+                Some(SheetEscape::WhenUnfocused(handler)) if lost => Some(handler.clone()),
+                _ => None,
+            };
             if let Some(handler) = handler {
                 cx.stop_propagation();
                 handler(window, cx);
@@ -88,6 +97,16 @@ pub fn sheet_focus(
     id: &ElementId,
     owned: Option<&FocusHandle>,
     dismiss: Option<DismissHandler>,
+    window: &mut Window,
+    cx: &mut App,
+) -> FocusHandle {
+    sheet_focus_with_escape(id, owned, dismiss.map(SheetEscape::FromSheet), window, cx)
+}
+
+fn sheet_focus_with_escape(
+    id: &ElementId,
+    owned: Option<&FocusHandle>,
+    dismiss: Option<SheetEscape>,
     window: &mut Window,
     cx: &mut App,
 ) -> FocusHandle {
@@ -262,8 +281,14 @@ impl RenderOnce for Dialog {
         if running {
             window.request_animation_frame();
         }
-        let focus = sheet_focus(&self.id, None, None, window, cx);
         let dismiss = self.on_dismiss.clone();
+        let focus = sheet_focus_with_escape(
+            &self.id,
+            None,
+            dismiss.clone().map(SheetEscape::WhenUnfocused),
+            window,
+            cx,
+        );
         let closes = dialog_backdrop_closes(animated, self.backdrop_closes);
         let key_dismiss = self.on_dismiss;
         let submit = self.on_submit;

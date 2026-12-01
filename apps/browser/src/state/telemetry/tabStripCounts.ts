@@ -3,7 +3,7 @@ import { takeTabMotionCounts } from "./tabMotionCounts";
 import { takeCloseActivationCounts } from "./closeActivationCounts";
 import { isSharing, onConsentPeriodChange } from "./choice";
 import { consentedCount, consentedMax } from "./consentedCount";
-import { countFor, type ConsentToken } from "./consentPeriod";
+import { consentOrNow, countFor, type ConsentToken } from "./consentPeriod";
 
 const groupToggles = consentedCount();
 const textOnlyRows = consentedCount();
@@ -25,6 +25,7 @@ const commandsRefused = consentedCount();
 const toggleRemeasures = consentedCount();
 const closesAfterSelect = consentedCount();
 const listOpens = { count: consentedCount(), shortcut: consentedCount() };
+const searchTabsCloses = consentedCount();
 const edgePlayingPicks = consentedCount();
 const foldedSleepers = consentedMax();
 let returnsToSource = 0;
@@ -113,6 +114,10 @@ export function noteTabStripListOpen(from: "count" | "shortcut", consent: Consen
   countFor(consent, () => listOpens[from].note());
 }
 
+export function noteSearchTabsClose(consent?: ConsentToken | null) {
+  countFor(consentOrNow(consent), () => searchTabsCloses.note());
+}
+
 export function noteTabStripEdgePlayingPick() {
   edgePlayingPicks.note();
 }
@@ -169,6 +174,7 @@ export function takeTabStripCounts() {
     tab_strip_closes_after_select_ignored: closesAfterSelect.take(),
     tab_strip_list_opens_from_count: listOpens.count.take(),
     tab_strip_list_opens_from_shortcut: listOpens.shortcut.take(),
+    search_tabs_closes: searchTabsCloses.take(),
     tab_strip_edge_playing_picks: edgePlayingPicks.take(),
     tab_strip_most_folded_sleepers: foldedSleepers.take(),
     tab_strip_returns_to_source: takeReturnsToSource(),

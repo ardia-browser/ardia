@@ -1001,10 +1001,13 @@ pub fn plan(
         LegacyDoc::Unsupported => {
             return Err("sync.json is from a newer version of Ardia".into());
         }
-        LegacyDoc::Stub | LegacyDoc::Missing | LegacyDoc::Unreadable if initialized => {
+        LegacyDoc::Unreadable => {
+            return Err("sync.json couldn't be decoded".into());
+        }
+        LegacyDoc::Stub | LegacyDoc::Missing if initialized => {
             return Ok(Plan::Current);
         }
-        LegacyDoc::Stub | LegacyDoc::Missing | LegacyDoc::Unreadable => SyncDoc::default(),
+        LegacyDoc::Stub | LegacyDoc::Missing => SyncDoc::default(),
         LegacyDoc::Doc(doc) => *doc,
     };
     if let Some(raw) = bytes
@@ -3994,6 +3997,23 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
         assert!(still_deferred(&RealFs, dir.path()).is_err());
         assert!(current_doc(&RealFs, dir.path()).is_err());
+    }
+
+    #[test]
+    fn startup_leaves_malformed_legacy_bytes_and_the_initialized_head_intact() {
+        let _quiet = quiet();
+        for malformed in [br#"{"v":"2"}"#.as_slice(), b"["] {
+            let dir = tempfile::tempdir().unwrap();
+            assert!(open(dir.path(), Arc::new(RealFs), &key_for_dev).is_ok());
+            let current = store_root(dir.path()).join(super::super::codec::CURRENT);
+            let head = std::fs::read(&current).unwrap();
+            let legacy = dir.path().join(LEGACY_DOC);
+            std::fs::write(&legacy, malformed).unwrap();
+
+            assert!(open(dir.path(), Arc::new(RealFs), &key_for_dev).is_err());
+            assert_eq!(std::fs::read(&legacy).unwrap(), malformed);
+            assert_eq!(std::fs::read(&current).unwrap(), head);
+        }
     }
 
     #[test]

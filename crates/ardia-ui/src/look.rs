@@ -148,6 +148,7 @@ pub struct Palette {
     pub chip_fill: Hsla,
     pub favicon_tile: Hsla,
     pub dark: bool,
+    pub surface_dark: bool,
     pub go: Hsla,
     pub go_hover: Hsla,
     pub go_pressed: Hsla,
@@ -207,24 +208,6 @@ pub struct Palette {
 }
 
 impl Palette {
-    pub fn with_surfaces_of(self, surface: &Palette) -> Palette {
-        Palette {
-            popover_fill: surface.popover_fill,
-            popover_border: surface.popover_border,
-            popover_row_pressed: surface.popover_row_pressed,
-            popover_shadow: surface.popover_shadow,
-            menu_hover: surface.menu_hover,
-            panel: surface.panel,
-            panel_border: surface.panel_border,
-            glass_panel_tint: surface.glass_panel_tint,
-            tooltip_fill: surface.tooltip_fill,
-            tooltip_text: surface.tooltip_text,
-            tooltip_ring: surface.tooltip_ring,
-            tooltip_shadow: surface.tooltip_shadow,
-            ..self
-        }
-    }
-
     pub fn new(theme: &Theme, treatment: &WindowTreatment, profile_name: RgbaColor) -> Self {
         let roles: &ColorRoles = &theme.roles;
         let dia: &DiaTokens = tokens::dia(roles.dark);
@@ -277,6 +260,7 @@ impl Palette {
             chip_fill: c(roles.chip_fill),
             favicon_tile: c(roles.favicon_tile),
             dark: roles.dark,
+            surface_dark: roles.dark,
             go: c(roles.go_button),
             go_hover: c(roles.go_button_hover),
             go_pressed: c(roles.go_button_pressed),
@@ -464,7 +448,7 @@ impl Look {
         if ink != look.theme {
             ardia_telemetry::counts::count("sidebar_ink_flips");
             let mut tinted = Look::painted(state, key, ink);
-            tinted.p = tinted.p.with_surfaces_of(&look.p);
+            tinted.p.surface_dark = look.p.surface_dark;
             tinted.surface = Some(Rc::new(look.clone()));
             look.ink = Some(Rc::new(tinted));
         }
@@ -663,9 +647,10 @@ mod tests {
             !ink.dark && ink.p.text.l < 0.1,
             "sidebar text turns dark on the bright green"
         );
-        assert_eq!(ink.p.tooltip_fill, look.p.tooltip_fill);
-        assert_eq!(ink.p.popover_fill, look.p.popover_fill);
-        assert_eq!(ink.p.panel, look.p.panel);
+        assert!(
+            ink.p.surface_dark && look.p.surface_dark,
+            "tooltips and popover tints opened from the sidebar keep the window's dark appearance"
+        );
         assert_eq!(
             ink.surface().p,
             look.p,

@@ -1377,10 +1377,15 @@ impl DesktopShared {
         let Phase::Opening { close, show } = entry.phase else {
             return Settled::Gone;
         };
+        let window_live = entry
+            .window
+            .is_some_and(|window| state.windows.contains_key(&window));
         let settled = match answer {
             Err(error) => {
                 log::warn!("the desktop host couldn't open {tab}: {error}");
-                if let Some(profile) = entry.info.profile
+                if !close
+                    && window_live
+                    && let Some(profile) = entry.info.profile
                     && is_missing_profile_error(&error)
                 {
                     state.profiles.remove(&profile);
@@ -5558,5 +5563,73 @@ void ac_engine_call(const char *name, const char *profile, const char *args, voi
             engine.profile_info(second),
             Err(EngineError::UnknownProfile(id)) if id == second
         ));
+    }
+
+    #[test]
+    fn closing_a_window_during_tab_create_keeps_shared_profile_alive() {
+        let (engine, host, first_window, profile) = desktop();
+        let second_window = engine
+            .attach_window(NativeWindowHandle(0x6000 as *mut c_void))
+            .unwrap();
+        *host.defer.lock() = true;
+        let first_tab = engine
+            .open_tab(
+                first_window,
+                OpenTab {
+                    profile,
+                    url: "https://first.example/".into(),
+                    foreground: true,
+                },
+            )
+            .unwrap();
+        let second_tab = engine
+            .open_tab(
+                second_window,
+                OpenTab {
+                    profile,
+                    url: "https://second.example/".into(),
+                    foreground: true,
+                },
+            )
+            .unwrap();
+        engine
+            .window_command(first_window, WindowCommand::Close)
+            .unwrap();
+
+        let finish_first = host.deferred.lock().remove(0);
+        let finish_second = host.deferred.lock().remove(0);
+        finish_second(Ok(json!({ "tab": 11 })));
+        finish_first(Err(EngineError::Service {
+            service: "tab.create".into(),
+            message: "the profile did not load".into(),
+        }));
+
+        assert!(
+            engine.profile_info(profile).is_ok(),
+            "a failed tab.create for a closed parent window must not evict the shared profile"
+        );
+        assert!(engine.tab_info(first_tab).is_err());
+        assert!(engine.tab_info(second_tab).is_ok());
+
+        let third_tab = engine
+            .open_tab(
+                second_window,
+                OpenTab {
+                    profile,
+                    url: "https://third.example/".into(),
+                    foreground: false,
+                },
+            )
+            .unwrap();
+        let finish_third = host.deferred.lock().remove(0);
+        finish_third(Err(EngineError::Service {
+            service: "tab.create".into(),
+            message: "the window closed".into(),
+        }));
+        assert!(
+            engine.profile_info(profile).is_ok(),
+            "a closed-window host error must not evict the shared profile"
+        );
+        assert!(engine.tab_info(third_tab).is_err());
     }
 }

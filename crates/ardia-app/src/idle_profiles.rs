@@ -514,6 +514,20 @@ impl AppCoordinator {
         }
     }
 
+    pub(crate) fn drain_pending_profile_deletes(&self) {
+        let pending: Vec<crate::counted::Counted<EngineProfileId>> = {
+            let mut bridge = self.bridge.lock();
+            let book = &mut bridge.lifecycle.profiles;
+            for folder in book.pending_deletes.keys() {
+                book.had_pages.remove(folder);
+            }
+            book.pending_deletes.drain().map(|(_, id)| id).collect()
+        };
+        for queued in pending {
+            queued.run(|engine_profile| self.delete_engine_profile(engine_profile));
+        }
+    }
+
     pub(crate) fn release_unused_profiles(&self, state: &BrowserState) {
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
             return;
@@ -1247,6 +1261,55 @@ mod tests {
                 .pending_deletes
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn quitting_with_a_pending_profile_delete_drains_it_before_shutdown_completes() {
+        use ardia_engine::BrowserEngine;
+        use ardia_state::actions::Action;
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (world, work, engine_profile, hidden) = unload_world();
+        world.app.set_hidden_timers(false);
+        let held = world
+            .app
+            .reserve_hidden(
+                engine_profile,
+                crate::hidden_windows::Purpose::Offscreen,
+                || None,
+                |_| true,
+            )
+            .expect("the existing hidden window");
+        assert_eq!(held.window, hidden);
+
+        world
+            .app
+            .dispatch_quietly(Action::DeleteProfile { profile: work });
+        world.pump();
+        assert!(world.engine.profile_info(engine_profile).is_ok());
+
+        world.app.hold_for_quit();
+        assert!(
+            world.engine.profile_info(engine_profile).is_ok(),
+            "holding for quit must keep a pending-delete profile alive in case quit is cancelled"
+        );
+
+        world.app.begin_shutdown();
+        world.pump();
+        assert!(
+            world.engine.profile_info(engine_profile).is_err(),
+            "committing shutdown must drain pending profile deletes so data does not remain on disk"
+        );
+        assert!(
+            world
+                .app
+                .bridge
+                .lock()
+                .lifecycle
+                .profiles
+                .pending_deletes
+                .is_empty()
+        );
+        drop(held);
     }
 
     #[test]

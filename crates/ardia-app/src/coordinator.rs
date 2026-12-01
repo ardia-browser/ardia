@@ -565,6 +565,7 @@ impl AppCoordinator {
     }
 
     pub fn finish_shutdown_by(&self, deadline: std::time::Instant) -> bool {
+        self.drain_pending_profile_deletes();
         let sync_settled = self.stop_sync_by(deadline);
         self.stop_extras();
         sync_settled.succeeded

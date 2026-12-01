@@ -263,6 +263,10 @@ pub fn defers_until_webkit_full_screen_exits(command: Command) -> bool {
     )
 }
 
+pub fn deferred_fullscreen_deadline_fires(any_still_in_fullscreen: bool) -> bool {
+    !any_still_in_fullscreen
+}
+
 impl AppCoordinator {
     pub fn run_menu_command(
         &self,
@@ -339,35 +343,42 @@ impl AppCoordinator {
             command,
             arg,
         ))));
-        let fire = |pending: &Pending| {
-            let Some((weak, window, command, arg)) = pending.lock().take() else {
-                return;
-            };
-            if let Some(coordinator) = weak.upgrade() {
-                crate::webkit::services::later(
-                    &coordinator,
-                    std::time::Duration::ZERO,
-                    move |coordinator| {
-                        if coordinator
-                            .store()
-                            .snapshot()
-                            .window(window.as_str())
-                            .is_some()
-                        {
-                            let _ = coordinator.for_ui(Some(window), &command, arg.as_deref());
-                        }
-                    },
-                );
+        let watched_tabs = Arc::new(tabs);
+        let fire = {
+            let watched_tabs = watched_tabs.clone();
+            move |pending: &Pending| {
+                let Some((weak, window, command, arg)) = pending.lock().take() else {
+                    return;
+                };
+                if let Some(coordinator) = weak.upgrade() {
+                    let check_tabs = watched_tabs.clone();
+                    crate::webkit::services::later(
+                        &coordinator,
+                        std::time::Duration::ZERO,
+                        move |coordinator| {
+                            if !check_tabs.iter().any(crate::webkit::page::is_in_fullscreen)
+                                && coordinator
+                                    .store()
+                                    .snapshot()
+                                    .window(window.as_str())
+                                    .is_some()
+                            {
+                                let _ = coordinator.for_ui(Some(window), &command, arg.as_deref());
+                            }
+                        },
+                    );
+                }
             }
         };
         let remaining = Arc::new(AtomicUsize::new(0));
-        for tab in &tabs {
+        for tab in watched_tabs.iter() {
             remaining.fetch_add(1, Ordering::AcqRel);
             let pending_cb = pending.clone();
             let remaining_cb = remaining.clone();
+            let fire_cb = fire.clone();
             let registered = crate::webkit::page::when_fullscreen_exits(tab, move || {
                 if remaining_cb.fetch_sub(1, Ordering::AcqRel) == 1 {
-                    fire(&pending_cb);
+                    fire_cb(&pending_cb);
                 }
             });
             if !registered {
@@ -378,8 +389,21 @@ impl AppCoordinator {
             fire(&pending);
             return;
         }
+        let deadline_tabs = watched_tabs;
         crate::webkit::services::later(self, std::time::Duration::from_millis(1500), move |_| {
-            fire(&pending);
+            let still_full_screen: Vec<TabId> = deadline_tabs
+                .iter()
+                .filter(|tab| crate::webkit::page::is_in_fullscreen(tab))
+                .cloned()
+                .collect();
+            if deferred_fullscreen_deadline_fires(!still_full_screen.is_empty()) {
+                fire(&pending);
+            } else {
+                let _ = pending.lock().take();
+                for tab in &still_full_screen {
+                    let _ = crate::webkit::page::exit_fullscreen(tab);
+                }
+            }
         });
     }
 
@@ -976,6 +1000,8 @@ mod tests {
             assert!(!defers_until_webkit_full_screen_exits(
                 Command::ToggleFullScreen
             ));
+            assert!(super::super::deferred_fullscreen_deadline_fires(false));
+            assert!(!super::super::deferred_fullscreen_deadline_fires(true));
         }
     }
 }

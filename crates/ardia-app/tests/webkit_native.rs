@@ -1266,6 +1266,123 @@ true"#,
                 "fullscreen queries on a non-fullscreen WKWebView return false without allocating a window",
                 !held && !exited && !focused && !waited && windows_before == windows_after,
             );
+
+            use ardia_engine::NativeViewHandle;
+            use objc2_app_kit::NSWindow;
+            use objc2_web_kit::{WKWebView, WKWebViewConfiguration};
+            use std::sync::atomic::{AtomicIsize, Ordering};
+
+            static FAKE_FS_STATE: AtomicIsize = AtomicIsize::new(1);
+
+            define_class!(
+                #[unsafe(super(WKWebView, NSView))]
+                #[thread_kind = MainThreadOnly]
+                #[name = "FakeFullscreenStateWebView"]
+                struct FakeFullscreenStateWebView;
+
+                unsafe impl NSObjectProtocol for FakeFullscreenStateWebView {}
+
+                impl FakeFullscreenStateWebView {
+                    #[unsafe(method(fullscreenState))]
+                    fn fullscreen_state(&self) -> isize {
+                        FAKE_FS_STATE.load(Ordering::Relaxed)
+                    }
+                }
+            );
+
+            define_class!(
+                #[unsafe(super(NSView))]
+                #[thread_kind = MainThreadOnly]
+                #[name = "GPUINativeViewContainer"]
+                struct FakeNativeViewContainer;
+
+                unsafe impl NSObjectProtocol for FakeNativeViewContainer {}
+            );
+
+            define_class!(
+                #[unsafe(super(NSWindow))]
+                #[thread_kind = MainThreadOnly]
+                #[name = "FakeWebCoreFullScreenWindow"]
+                struct FakeWebCoreFullScreenWindow;
+
+                unsafe impl NSObjectProtocol for FakeWebCoreFullScreenWindow {}
+            );
+
+            let active_fs_checked = MainThreadMarker::new().is_some_and(|mtm| unsafe {
+                let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 300.0));
+                let config = WKWebViewConfiguration::new(mtm);
+                let web_alloc: Allocated<AnyObject> =
+                    msg_send![FakeFullscreenStateWebView::class(), alloc];
+                let web: Retained<AnyObject> = msg_send![
+                    web_alloc,
+                    initWithFrame: frame,
+                    configuration: &*config
+                ];
+                let web_handle =
+                    NativeViewHandle(Retained::as_ptr(&web).cast::<std::ffi::c_void>().cast_mut());
+
+                FAKE_FS_STATE.store(1, Ordering::Relaxed);
+                let before_detached = app_windows();
+                let detached_held = page::view_has_fullscreen_window(web_handle);
+                let after_detached = app_windows();
+
+                let normal_alloc: *mut AnyObject = msg_send![class!(NSWindow), alloc];
+                let normal_win: *mut AnyObject = msg_send![
+                    normal_alloc,
+                    initWithContentRect: frame,
+                    styleMask: 1usize | 2 | 4 | 8,
+                    backing: 2usize,
+                    defer: false
+                ];
+                let _: () = msg_send![normal_win, setReleasedWhenClosed: false];
+                let _: () = msg_send![normal_win, setAlphaValue: 0.0f64];
+                let container_class = AnyClass::get(c"GPUINativeViewContainer")
+                    .unwrap_or_else(FakeNativeViewContainer::class);
+                let container_alloc: Allocated<AnyObject> = msg_send![container_class, alloc];
+                let container: Retained<AnyObject> =
+                    msg_send![container_alloc, initWithFrame: frame];
+                let _: () = msg_send![&*container, addSubview: &*web];
+                let normal_content: *mut AnyObject = msg_send![normal_win, contentView];
+                let _: () = msg_send![normal_content, addSubview: &*container];
+                let before_inline = app_windows();
+                let inline_held = page::view_has_fullscreen_window(web_handle);
+                let after_inline = app_windows();
+                let _: () = msg_send![&*web, removeFromSuperview];
+                let _: () = msg_send![normal_win, close];
+                let _: () = msg_send![normal_win, release];
+
+                FAKE_FS_STATE.store(2, Ordering::Relaxed);
+                let fs_alloc: *mut AnyObject =
+                    msg_send![FakeWebCoreFullScreenWindow::class(), alloc];
+                let fs_win: *mut AnyObject = msg_send![
+                    fs_alloc,
+                    initWithContentRect: frame,
+                    styleMask: 1usize | 2 | 4 | 8,
+                    backing: 2usize,
+                    defer: false
+                ];
+                let _: () = msg_send![fs_win, setReleasedWhenClosed: false];
+                let _: () = msg_send![fs_win, setAlphaValue: 0.0f64];
+                let fs_content: *mut AnyObject = msg_send![fs_win, contentView];
+                let _: () = msg_send![fs_content, addSubview: &*web];
+                let before_fs = app_windows();
+                let fs_held = page::view_has_fullscreen_window(web_handle);
+                let after_fs = app_windows();
+                let _: () = msg_send![&*web, removeFromSuperview];
+                let _: () = msg_send![fs_win, close];
+                let _: () = msg_send![fs_win, release];
+
+                !detached_held
+                    && before_detached == after_detached
+                    && !inline_held
+                    && before_inline == after_inline
+                    && fs_held
+                    && before_fs == after_fs
+            });
+            run.check(
+                "fullscreen_window_of with non-zero fullscreenState never allocates a window and only matches a fullscreen window",
+                active_fs_checked,
+            );
         }
 
         let _ = std::fs::remove_dir_all(&scratch);

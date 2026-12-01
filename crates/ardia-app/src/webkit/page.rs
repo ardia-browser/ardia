@@ -2028,6 +2028,13 @@ mod mac {
         with_page(tab, |page| fullscreen_window_of(&page.web).is_some()).unwrap_or(false)
     }
 
+    pub fn view_has_fullscreen_window(view: NativeViewHandle) -> bool {
+        let Some(web) = (unsafe { view.0.cast::<WKWebView>().as_ref() }) else {
+            return false;
+        };
+        fullscreen_window_of(web).is_some()
+    }
+
     pub fn exit_fullscreen(tab: &TabId) -> bool {
         with_page(tab, |page| exit_fullscreen_view(&page.web)).unwrap_or(false)
     }
@@ -2706,7 +2713,7 @@ pub use mac::{clear_browsing_data, hold_retiring, release_retiring, retiring_vie
 #[cfg(target_os = "macos")]
 pub use mac::{
     exit_fullscreen, focus_fullscreen_window, is_held_in_fullscreen, is_in_fullscreen,
-    page_under_press, shown_in_window, when_fullscreen_exits,
+    page_under_press, shown_in_window, view_has_fullscreen_window, when_fullscreen_exits,
 };
 
 #[cfg(not(target_os = "macos"))]
@@ -2770,6 +2777,11 @@ mod stub {
 
     pub fn is_held_in_fullscreen(tab: &TabId) -> bool {
         let _ = tab;
+        false
+    }
+
+    pub fn view_has_fullscreen_window(view: NativeViewHandle) -> bool {
+        let _ = view;
         false
     }
 

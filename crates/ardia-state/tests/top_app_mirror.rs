@@ -472,7 +472,7 @@ fn only_the_moved_sidebar_rows_can_override_a_stale_pin_type() {
             Some(TabPin::TILE);
         let action = match edit {
             "group" => Action::GroupTabs {
-                tabs: vec![a.clone(), b],
+                tabs: vec![a, b],
                 name: "Both".into(),
                 pinned: true,
             },

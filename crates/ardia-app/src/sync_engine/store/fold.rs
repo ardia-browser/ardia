@@ -309,3 +309,32 @@ pub fn chunk_counts(entries: &[Entry]) -> Result<(), String> {
         None => Ok(()),
     }
 }
+#[cfg(test)]
+thread_local! {
+    pub static SNAPSHOT_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub fn snapshot_body(
+    head_scopes: &Scopes,
+    sgens: &BTreeMap<String, Sgen>,
+    clock: Option<&str>,
+) -> SnapshotBody {
+    SNAPSHOT_BODIES.with(|built| built.set(built.get() + 1));
+    let scopes: IndexMap<String, StoredScope> = head_scopes
+        .iter()
+        .filter_map(|(name, state)| {
+            Some((
+                name.clone(),
+                StoredScope {
+                    sgen: sgens.get(name)?.clone(),
+                    state: state.to_value(),
+                },
+            ))
+        })
+        .collect();
+    SnapshotBody {
+        clock: clock.map(str::to_owned),
+        scopes,
+    }
+}

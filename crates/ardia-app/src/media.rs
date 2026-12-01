@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -61,6 +61,7 @@ pub struct MediaState {
     pub frames: HashMap<TabId, FrameReports>,
     pub waking: HashMap<TabId, Wake>,
     pub pip_kinds: HashMap<TabId, PipKind>,
+    pub waiting_for_wake: HashSet<TabId>,
     pub auto_pip_applied: Option<bool>,
     pub video_upscaling_applied: Option<bool>,
     pub autoplay_blocked_at: HashMap<TabId, std::time::Instant>,
@@ -189,6 +190,7 @@ impl AppCoordinator {
                 .applied
                 .get(tab)
                 .is_some_and(|applied| applied.asleep)
+                || bridge.media.waiting_for_wake.contains(tab)
             {
                 return None;
             }
@@ -443,6 +445,32 @@ impl AppCoordinator {
         }
         if card || pip || capture {
             self.signal.emit(HostTopics::PAGE);
+        }
+    }
+
+    pub(crate) fn suspend_media_for_discard(&self, tab: &TabId) {
+        self.bridge
+            .lock()
+            .media
+            .waiting_for_wake
+            .insert(tab.clone());
+        self.clear_page_media(tab);
+    }
+
+    pub(crate) fn resume_media_after_discard(&self, tab: &TabId) {
+        {
+            let mut bridge = self.bridge.lock();
+            if !bridge.media.waiting_for_wake.remove(tab) {
+                return;
+            }
+            if let Some(applied) = bridge.applied.get_mut(tab) {
+                applied.asleep = false;
+            }
+        }
+        if let Some(listed) = self.store.snapshot().tab(tab.as_str())
+            && (listed.page.is_asleep() || listed.live.discarded)
+        {
+            self.mark_page_awake(listed);
         }
     }
 

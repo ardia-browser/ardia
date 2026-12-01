@@ -166,8 +166,8 @@ fn switchable(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
     tab.window_id == window.id
         && tab.profile_id == window.profile_id
         && !tab.page.is_asleep()
-        && !tab.live.peek
-        && !state.hidden_empty_card(tab)
+        && !ardia_state::pin_share::is_page_unloaded(state, &tab.id)
+        && super::model::has_sidebar_row(state, tab)
 }
 
 fn append<'a>(
@@ -537,7 +537,7 @@ pub fn note_closed_after_asking(state: &BrowserState, window: &str) {
             return;
         };
         let before = waiting.len();
-        waiting.retain(|tab| state.tab(tab.as_str()).is_some());
+        waiting.retain(|tab| state.tab(tab.as_str()).is_some_and(|t| !t.page.is_asleep()));
         for _ in waiting.len()..before {
             ardia_telemetry::counts::count("tab_switcher_row_closes");
         }
@@ -662,12 +662,14 @@ pub fn step(state: &BrowserState, window: &str, backward: bool, now: Instant) ->
     {
         ardia_telemetry::counts::count("tab_switcher_hidden_empty_left_out");
     }
-    if ids.len() == 1 && Some(&ids[0]) != active.as_ref() {
-        return Step::Activate(ids[0].clone());
-    }
-    if ids.len() < 2 {
+    if ids.is_empty() || (ids.len() == 1 && Some(&ids[0]) == active.as_ref()) {
         return Step::Nothing;
     }
+    let view = if ids.len() == 1 {
+        TabSwitcherView::None
+    } else {
+        view
+    };
     note_opened(state, window, &ids);
     CLOSING_ROWS.with(|rows| rows.borrow_mut().remove(window));
     let index = step_from(&ids, active.as_ref(), delta);

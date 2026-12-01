@@ -107,6 +107,67 @@ fn a_visible_new_tab_page_remains_a_switcher_candidate(cx: &mut TestAppContext) 
     assert_eq!(open_now(&browser).unwrap().ids, [first, new_tab]);
 }
 
+#[gpui::test]
+fn nightly3_one_destination_waits_for_control_up_without_showing_a_panel(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    setting(&browser, cx, "newTabOpens", "commandBar");
+    let empty = browser.new_tab(cx, "");
+    for view in ["compactList", "none"] {
+        browser.act(cx, ardia_state::Action::ActivateTab { tab: empty.clone() });
+        setting(&browser, cx, "tabSwitcherView", view);
+        browser.keys(cx, "ctrl-tab");
+        assert_eq!(browser.active(), empty);
+        let pending = open_now(&browser).expect("a pending switch");
+        assert!(!pending.visible(pending.opened + tab_switcher::SHOW_AFTER));
+        browser.redraw(cx);
+        browser.keys(cx, "escape");
+        assert!(!tab_switcher::is_open(browser.window.as_str()));
+        assert_eq!(browser.active(), empty);
+
+        browser.keys(cx, "ctrl-tab");
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.simulate_modifiers_change(gpui::Modifiers::none());
+        visual.run_until_parked();
+        assert_eq!(browser.active(), first);
+    }
+}
+
+#[gpui::test]
+fn nightly3_hidden_and_holderless_pages_are_left_out_of_both_switcher_orders(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    let unloaded = browser.new_tab(cx, "https://unloaded.example/");
+    let item = browser.new_tab(cx, "https://item.example/");
+    browser.act(
+        cx,
+        ardia_state::Action::SetTabLiveItem {
+            tab: item,
+            live_item: Some(ardia_state::model::LiveItem {
+                folder_id: "lf".into(),
+                item_id: "1".into(),
+                completed: false,
+            }),
+            home: None,
+        },
+    );
+    browser.act(cx, ardia_state::Action::ActivateTab { tab: first.clone() });
+    browser.act(
+        cx,
+        ardia_state::Action::ForgetPages {
+            tabs: vec![unloaded],
+        },
+    );
+    for order in ["recent", "inOrder"] {
+        setting(&browser, cx, "tabSwitcherOrder", order);
+        browser.keys(cx, "ctrl-tab");
+        assert!(!tab_switcher::is_open(browser.window.as_str()));
+        assert_eq!(browser.active(), first);
+    }
+}
+
 fn wheel(browser: &Browser, cx: &mut TestAppContext, dx: f32, dy: f32) {
     let panel = browser
         .bounds(cx, "tab-switcher")

@@ -857,6 +857,7 @@ impl AppCoordinator {
             tab: listed.id.clone(),
             update: PageUpdate {
                 url: Some(listed.url.clone()),
+                discarded: Some(false),
                 ..PageUpdate::default()
             },
         });
@@ -1331,7 +1332,7 @@ impl AppCoordinator {
             .entry(tab.clone())
             .or_default()
             .asleep = true;
-        self.clear_page_media(tab);
+        self.suspend_media_for_discard(tab);
         self.dispatch_quietly(Action::SleepTabs {
             tabs: vec![tab.clone()],
         });
@@ -1520,7 +1521,7 @@ impl AppCoordinator {
             }
         }
         if slept {
-            self.clear_page_media(&listed.id);
+            self.suspend_media_for_discard(&listed.id);
             self.bridge.lock().lifecycle.note_slept_by_hand(&listed.id);
         } else {
             log::info!("{} stays awake: it's busy", listed.id);
@@ -2928,6 +2929,76 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn nightly3_a_hover_woken_tab_can_report_media_again() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let engine_tab = world.engine_tab(tab);
+        assert!(world.engine.discard(engine_tab).unwrap());
+        world.pump();
+        assert!(world.app.store().snapshot().tabs[tab].live.discarded);
+        assert!(
+            world
+                .app
+                .wake_on_hover(tab, None, ardia_state::store::now_ms())
+                .is_some()
+        );
+        playing_events(&world, engine_tab);
+        world.pump();
+        assert!(!world.app.store().snapshot().tabs[tab].live.discarded);
+        assert!(world.app.store().snapshot().tabs[tab].live.audible);
+        let bridge = world.app.bridge.lock();
+        assert!(bridge.media.book.sessions.contains_key(tab));
+        assert!(bridge.media.book.pip_open.contains(tab));
+        assert!(bridge.media_access.contains_key(tab));
+    }
+
+    #[test]
+    fn nightly3_reports_from_before_wake_cannot_repopulate_media_after_activation() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let engine_tab = world.engine_tab(tab);
+        assert!(world.engine.discard(engine_tab).unwrap());
+        world.pump();
+        playing_events(&world, engine_tab);
+        world
+            .app
+            .dispatch_action(Action::ActivateTab { tab: tab.clone() })
+            .unwrap();
+        assert_eq!(world.app.engine_tab(tab), Some(engine_tab));
+        world.pump();
+        assert_media_ended(&world, tab);
+
+        playing_events(&world, engine_tab);
+        world.pump();
+        assert!(world.app.media_session_of(tab).is_some());
+        assert!(world.app.store().snapshot().tabs[tab].live.audible);
+    }
+
+    #[test]
+    fn nightly3_a_restore_reply_cannot_reopen_a_closed_pin() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        world
+            .app
+            .dispatch_action(Action::SetPin {
+                tab: tab.clone(),
+                pin: Some(ardia_state::model::TabPin::Row),
+            })
+            .unwrap();
+        world
+            .app
+            .dispatch_action(Action::CloseTabs {
+                tabs: vec![tab.clone()],
+                last_closes_window: false,
+            })
+            .unwrap();
+        assert!(world.asleep(tab));
+        assert_eq!(world.app.engine_tab(tab), None);
+        world.app.finish_restore(tab, None);
+        assert_eq!(world.app.engine_tab(tab), None);
+    }
+
+    #[test]
     fn retiring_a_webkit_page_clears_its_media_even_when_the_pin_survives() {
         use crate::webkit::services::PageMessage;
 
@@ -2957,10 +3028,13 @@ pub(crate) mod tests {
                 .app
                 .tab_in_use(&world.app.store().snapshot().tabs[tab])
         );
-        world.app.dispatch_quietly(Action::CloseTabs {
-            tabs: vec![tab.clone()],
-            last_closes_window: false,
-        });
+        world
+            .app
+            .dispatch_action(Action::CloseTabs {
+                tabs: vec![tab.clone()],
+                last_closes_window: false,
+            })
+            .unwrap();
         assert!(world.asleep(tab));
         assert_media_ended(&world, tab);
         world.app.webkit_media_message(tab, &now_playing);

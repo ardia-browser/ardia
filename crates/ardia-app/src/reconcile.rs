@@ -1062,7 +1062,10 @@ impl AppCoordinator {
         let (Some(listed), Some(engine)) = (state.tab(tab.as_str()), self.engine()) else {
             return;
         };
-        if self.engine_tab(tab).is_some() || !engine.is_started() {
+        if matches!(listed.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
+            || self.engine_tab(tab).is_some()
+            || !engine.is_started()
+        {
             return;
         }
         let (Some(engine_window), Some(profile)) = (
@@ -1260,7 +1263,11 @@ impl AppCoordinator {
             };
             bridge.applied.entry(tab.clone()).or_default();
             bridge.pending_tabs.remove(tab);
-            prev.is_some_and(|old| old != engine_tab)
+            let replaced = prev.is_some_and(|old| old != engine_tab);
+            if replaced {
+                bridge.media.waiting_for_wake.remove(tab);
+            }
+            replaced
         };
         if replaced {
             self.end_upload_arms_for_unbound_tab(tab);
@@ -1297,6 +1304,7 @@ impl AppCoordinator {
             bridge.tab_homes.remove(tab);
             bridge.tab_profiles.remove(tab);
             bridge.applied.remove(tab);
+            bridge.media.waiting_for_wake.remove(tab);
             bridge.icon_themes.remove(tab);
             bridge.icon_urls.remove(tab);
             bridge.favicon_pages.remove(tab);
@@ -1435,7 +1443,7 @@ impl AppCoordinator {
                 if listed.page.kind == PageKind::Asleep {
                     stays_asleep = self.sleep_when_asked(listed, engine_tab, engine);
                 } else if engine.discard(engine_tab).unwrap_or(false) {
-                    self.clear_page_media(&tab);
+                    self.suspend_media_for_discard(&tab);
                 }
             }
             next.asleep = stays_asleep;

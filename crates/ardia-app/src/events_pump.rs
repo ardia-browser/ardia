@@ -244,6 +244,7 @@ fn merge_update(into: &mut PageUpdate, from: PageUpdate) {
         can_go_back,
         can_go_forward,
         audible,
+        discarded,
         theme_color,
         icon_theme,
         security,
@@ -269,6 +270,7 @@ fn merge_update(into: &mut PageUpdate, from: PageUpdate) {
         can_go_back,
         can_go_forward,
         audible,
+        discarded,
         theme_color,
         icon_theme,
         security,
@@ -839,7 +841,11 @@ impl AppCoordinator {
                 discarded,
                 ref reason,
             } => {
-                if discarded && let Some(tab) = self.state_tab(tab) {
+                if let Some(tab) = self.state_tab(tab) {
+                    if !discarded {
+                        self.resume_media_after_discard(&tab);
+                        return;
+                    }
                     let pinned = self
                         .store()
                         .snapshot()
@@ -2562,18 +2568,23 @@ impl AppCoordinator {
                 self.unbind_tab(&tab);
                 continue;
             };
+            if info.discarded {
+                self.mark_slept(&tab);
+            } else {
+                self.resume_media_after_discard(&tab);
+            }
             let app_page = self.internal_page_of(&tab).is_some() || self.shows_plugin_page(&tab);
             if !app_page {
                 self.dispatch_quietly(Action::UpdatePage {
                     tab: tab.clone(),
                     update: PageUpdate {
-                        url: (!info.url.is_empty()).then_some(info.url),
+                        url: (!info.discarded && !info.url.is_empty()).then_some(info.url),
                         title: Some(info.title),
                         loading: Some(info.loading),
                         progress: Some(info.progress as f32),
                         can_go_back: Some(info.can_go_back),
                         can_go_forward: Some(info.can_go_forward),
-                        audible: Some(info.audible),
+                        audible: Some(!info.discarded && info.audible),
                         ..PageUpdate::default()
                     },
                 });

@@ -663,7 +663,10 @@ impl AppCoordinator {
                 };
                 let moved = !nav.url.is_empty() && nav.url != listed.url;
                 let blank = nav.url == "about:blank" && listed.url.is_empty();
-                if moved && !blank {
+                let restored = listed.page.kind == ardia_state::model::PageKind::Idle
+                    && !nav.committed_url.is_empty()
+                    && nav.url == nav.committed_url;
+                if (moved || restored) && !blank {
                     update.url = Some(nav.url.clone());
                 }
                 if nav.title.is_empty() || blank {
@@ -816,11 +819,10 @@ impl AppCoordinator {
                 background,
             } => self.adopt_webkit_popup(&listed, &held, url, background),
             WebKitEvent::WindowClose => {
-                self.dispatch_quietly(Action::CloseTabs {
+                let _ = self.dispatch_action(Action::CloseTabs {
                     tabs: vec![tab],
                     last_closes_window: false,
                 });
-                self.mark_dirty();
             }
             WebKitEvent::Crashed => {
                 self.finish_webkit_load(&tab);

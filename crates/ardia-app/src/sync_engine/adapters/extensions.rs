@@ -816,13 +816,13 @@ impl ExtensionsAdapter {
                 },
                 pin: record.pin,
             };
-            if clamp_on && record.on && !here.on && !held_here {
+            if clamp_on && record.on && !here.on {
                 let profile = self.engine_profile.clone();
                 if !self.with_intents(|store| store.hold_kind(&profile, id, HELD)) {
                     ardia_telemetry::counts::add(HOLD_UNSAVED, 1);
                     return false;
                 }
-            } else if !held_here && clamp_inc && record.inc && !here.inc && !held_inc {
+            } else if !held_here && clamp_inc && record.inc && !here.inc {
                 let profile = self.engine_profile.clone();
                 if !self.with_intents(|store| store.hold_kind(&profile, id, HELD_INC)) {
                     ardia_telemetry::counts::add(HOLD_UNSAVED, 1);

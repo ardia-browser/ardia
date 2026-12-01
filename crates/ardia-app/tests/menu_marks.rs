@@ -586,6 +586,31 @@ fn menu_folder_actions_need_a_browser_window() {
 }
 
 #[test]
+fn menu_folder_actions_are_disabled_in_little_ardia() {
+    let h = Harness::new();
+    let main = h.window();
+    let little = h
+        .app
+        .dispatch_action(Action::OpenWindow {
+            kind: WindowKind::LittleArdia,
+            profile: None,
+            url: Some("https://little.example/".into()),
+            frame: None,
+        })
+        .unwrap()
+        .window
+        .unwrap();
+    h.app
+        .store()
+        .dispatch(Action::CloseWindow { window: main })
+        .unwrap();
+    h.pump();
+    assert_eq!(h.app.command_window(&h.state()), Some(little));
+    assert!(!h.app.command_enabled("addFolderToSidebar", Some("folder")));
+    assert!(!h.app.command_enabled("restoreArcFolders", Some("folder")));
+}
+
+#[test]
 fn menu_reopens_a_window_beyond_the_recent_history_limit() {
     let h = Harness::new();
     let first = h.window();

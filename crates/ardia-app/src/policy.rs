@@ -417,7 +417,9 @@ impl AppCoordinator {
         }
         match command {
             "noop" => false,
-            "addFolderToSidebar" | "restoreArcFolders" => window.is_some(),
+            "addFolderToSidebar" | "restoreArcFolders" => window
+                .and_then(|id| state.window(id.as_str()))
+                .is_some_and(|window| window.kind.shows_sidebar()),
             "togglePin" if arg == Some("tile") => {
                 tab.is_some_and(|t| t.pin.as_ref().is_some_and(|pin| !pin.is_tile()))
             }

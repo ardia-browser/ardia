@@ -530,13 +530,15 @@ impl Window {
 
     #[allow(missing_docs)]
     pub fn set_native_view_hole_radius(
-        &self,
+        &mut self,
         view: &NativeView,
         radii: impl Into<crate::Corners<Pixels>>,
     ) {
         if view.0.window == self.handle {
             let radii = radii.into().map(|radius| (*radius).max(Pixels::ZERO));
-            view.0.hole_radii.set(radii);
+            if view.0.hole_radii.replace(radii) != radii {
+                self.refresh();
+            }
         }
     }
 }

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub const DEFAULTS_KEY: &str = "ACAppIcon";
@@ -208,20 +208,33 @@ pub fn shown_for(
 
 const UNSET_INDEX: usize = usize::MAX;
 static CURRENT_INDEX: AtomicUsize = AtomicUsize::new(UNSET_INDEX);
+static CURRENT_GEN: AtomicU64 = AtomicU64::new(0);
+static CURRENT_LOCK: Mutex<()> = Mutex::new(());
 
 fn index_of(id: &str) -> Option<usize> {
     VARIANTS.iter().position(|variant| variant.id == id)
 }
 
+pub(crate) fn invalidate_current_cache() {
+    CURRENT_GEN.fetch_add(1, Ordering::AcqRel);
+    CURRENT_INDEX.store(UNSET_INDEX, Ordering::Release);
+}
+
 fn load_current_index() -> usize {
-    let id = checked(platform::saved().as_deref());
-    let idx = index_of(id).unwrap_or(0);
-    CURRENT_INDEX.store(idx, Ordering::Relaxed);
-    idx
+    loop {
+        let epoch = CURRENT_GEN.load(Ordering::Acquire);
+        let id = checked(platform::saved().as_deref());
+        let idx = index_of(id).unwrap_or(0);
+        let _guard = CURRENT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        if CURRENT_GEN.load(Ordering::Acquire) == epoch {
+            CURRENT_INDEX.store(idx, Ordering::Release);
+            return idx;
+        }
+    }
 }
 
 pub fn current() -> &'static str {
-    let idx = CURRENT_INDEX.load(Ordering::Relaxed);
+    let idx = CURRENT_INDEX.load(Ordering::Acquire);
     let idx = if idx < VARIANTS.len() {
         idx
     } else {
@@ -243,8 +256,11 @@ pub fn set(id: &str, apply: bool) {
         return;
     };
     let canonical = VARIANTS[idx].id;
-    CURRENT_INDEX.store(idx, Ordering::Relaxed);
-    platform::save(canonical);
+    if !platform::save(canonical) {
+        return;
+    }
+    invalidate_current_cache();
+    let _ = load_current_index();
     if apply {
         platform::apply(shown(), true);
     }
@@ -252,7 +268,8 @@ pub fn set(id: &str, apply: bool) {
 }
 
 pub fn restore() {
-    load_current_index();
+    invalidate_current_cache();
+    let _ = load_current_index();
     platform::note_launch();
     platform::watch_icon_style();
     platform::apply(shown(), false);
@@ -283,7 +300,7 @@ mod platform {
     use objc2_foundation::{NSArray, NSData, NSPoint, NSRect, NSSize, NSString};
 
     use super::{DEFAULTS_KEY, PREVIEW_PIXELS, VARIANTS};
-    use crate::bundle_icon::{BundleIconWriter, IconDisk, WRITTEN_KEY};
+    use crate::bundle_icon::{BundleIconWriter, IconDisk, IconProbe, WRITTEN_KEY};
 
     fn defaults() -> Option<Retained<AnyObject>> {
         unsafe { msg_send![class!(NSUserDefaults), standardUserDefaults] }
@@ -297,13 +314,14 @@ mod platform {
         value.map(|value| value.to_string())
     }
 
-    pub fn save(id: &str) {
+    pub fn save(id: &str) -> bool {
         let Some(defaults) = defaults() else {
-            return;
+            return false;
         };
         let key = NSString::from_str(DEFAULTS_KEY);
         let value = NSString::from_str(id);
         let _: () = unsafe { msg_send![&*defaults, setObject: &*value, forKey: &*key] };
+        true
     }
 
     fn app() -> Option<Retained<AnyObject>> {
@@ -464,6 +482,10 @@ mod platform {
             crate::bundle_icon::fingerprint(&self.path)
         }
 
+        fn probe(&self) -> IconProbe {
+            crate::bundle_icon::probe_icon(&self.path)
+        }
+
         fn writable(&self) -> bool {
             use std::os::unix::ffi::OsStrExt;
             std::ffi::CString::new(self.path.as_os_str().as_bytes())
@@ -475,6 +497,11 @@ mod platform {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             autoreleasepool(|_| {
+                if crate::bundle_icon::has_custom_icon(&self.path)
+                    && !crate::bundle_icon::has_regular_custom_icon(&self.path)
+                {
+                    return false;
+                }
                 let image = match id {
                     Some(id) => match image_of(id) {
                         Some(image) => Some(image),
@@ -487,25 +514,9 @@ mod platform {
                 let path = NSString::from_str(&self.path.to_string_lossy());
                 let shown: *const AnyObject =
                     image.as_deref().map_or(std::ptr::null(), |image| image);
-                let mut done: Bool = unsafe {
+                let done: Bool = unsafe {
                     msg_send![&*workspace, setIcon: shown, forFile: &*path, options: 0usize]
                 };
-                if id.is_some()
-                    && !done.as_bool()
-                    && crate::bundle_icon::has_custom_icon(&self.path)
-                {
-                    let _: Bool = unsafe {
-                        msg_send![
-                            &*workspace,
-                            setIcon: std::ptr::null::<AnyObject>(),
-                            forFile: &*path,
-                            options: 0usize
-                        ]
-                    };
-                    done = unsafe {
-                        msg_send![&*workspace, setIcon: shown, forFile: &*path, options: 0usize]
-                    };
-                }
                 if self.reregisters {
                     if done.as_bool() {
                         ardia_telemetry::counts::count("app_icon_alert_helper_writes");
@@ -591,6 +602,11 @@ mod platform {
             fn changed(&self) {
                 super::restyle();
             }
+
+            #[unsafe(method(ardiaDefaultsChanged:))]
+            fn defaults_changed(&self, _note: Option<&AnyObject>) {
+                super::invalidate_current_cache();
+            }
         }
     );
 
@@ -614,6 +630,20 @@ mod platform {
             return;
         };
         if let Some(watcher) = observe_icon_style(&defaults) {
+            let center: Option<Retained<AnyObject>> =
+                unsafe { msg_send![class!(NSNotificationCenter), defaultCenter] };
+            if let Some(center) = center {
+                let name = NSString::from_str("NSUserDefaultsDidChangeNotification");
+                let _: () = unsafe {
+                    msg_send![
+                        &*center,
+                        addObserver: &*watcher,
+                        selector: sel!(ardiaDefaultsChanged:),
+                        name: &*name,
+                        object: &*defaults
+                    ]
+                };
+            }
             std::mem::forget(watcher);
         }
     }
@@ -730,7 +760,9 @@ mod platform {
         None
     }
 
-    pub fn save(_id: &str) {}
+    pub fn save(_id: &str) -> bool {
+        false
+    }
 
     pub fn apply(_id: &str, _chosen: bool) {}
 
@@ -826,6 +858,11 @@ mod tests {
             assert_eq!(decoded.height(), side, "preview height for {}", variant.id);
             assert_eq!(decoded.color(), image::ColorType::Rgba8);
         }
+        let default_img = preview("default").expect("default preview");
+        let plum_img = preview("plum").expect("plum preview");
+        let flat_img = preview("default-flat").expect("default-flat preview");
+        assert_ne!(default_img.bytes, plum_img.bytes);
+        assert_ne!(default_img.bytes, flat_img.bytes);
     }
 
     #[cfg(target_os = "macos")]
@@ -876,13 +913,50 @@ mod tests {
 
         for (writer, path) in writers.iter().zip(paths.iter()) {
             assert_eq!(writer.state_now("noir"), "picked");
-            assert!(crate::bundle_icon::fingerprint(path).is_some());
+            assert!(matches!(
+                crate::bundle_icon::probe_icon(path),
+                crate::bundle_icon::IconProbe::Valid(_)
+            ));
         }
+
+        let damaged = dir.path().join("Damaged.app");
+        std::fs::create_dir_all(&damaged).unwrap();
+        let icon_file = crate::bundle_icon::custom_icon_path(&damaged);
+        std::fs::write(&icon_file, b"").unwrap();
+        let mut rsrc = icon_file.into_os_string();
+        rsrc.push("/..namedfork/rsrc");
+        let mut empty_fork = vec![0u8; 286];
+        empty_fork[0..4].copy_from_slice(&256u32.to_be_bytes());
+        empty_fork[4..8].copy_from_slice(&256u32.to_be_bytes());
+        empty_fork[12..16].copy_from_slice(&30u32.to_be_bytes());
+        empty_fork[256 + 24..256 + 26].copy_from_slice(&28u16.to_be_bytes());
+        empty_fork[256 + 26..256 + 28].copy_from_slice(&30u16.to_be_bytes());
+        empty_fork[256 + 28..256 + 30].copy_from_slice(&(-1i16).to_be_bytes());
+        std::fs::write(&rsrc, &empty_fork).unwrap();
+        assert_eq!(
+            crate::bundle_icon::probe_icon(&damaged),
+            crate::bundle_icon::IconProbe::Damaged
+        );
+
+        let damaged_key = format!("ACAppIconWritten.TestDamaged.{pid}");
+        let damaged_writer = platform::test_writer(damaged.clone(), damaged_key.clone());
+        damaged_writer.sync("default", false);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            if crate::bundle_icon::probe_icon(&damaged) == crate::bundle_icon::IconProbe::None {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(
+            crate::bundle_icon::probe_icon(&damaged),
+            crate::bundle_icon::IconProbe::None
+        );
 
         let defaults: Option<Retained<AnyObject>> =
             unsafe { msg_send![class!(NSUserDefaults), standardUserDefaults] };
         if let Some(defaults) = defaults {
-            for key in &keys {
+            for key in keys.iter().chain(std::iter::once(&damaged_key)) {
                 let k = NSString::from_str(key);
                 let _: () = unsafe { msg_send![&*defaults, removeObjectForKey: &*k] };
             }

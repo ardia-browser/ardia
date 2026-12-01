@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use sha2::{Digest, Sha256};
 
@@ -8,11 +8,25 @@ pub const WRITTEN_KEY: &str = "ACAppIconWritten";
 pub const CUSTOM_ICON_FILE: &str = "Icon\r";
 pub const WRITTEN_LIMIT: usize = 32;
 
+const ICON_RESOURCE_TYPES: [[u8; 4]; 11] = [
+    *b"icns", *b"ICN#", *b"icl8", *b"icl4", *b"il32", *b"ics#", *b"ics8", *b"ics4", *b"is32",
+    *b"it32", *b"ih32",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IconProbe {
+    None,
+    Valid(String),
+    Damaged,
+    Foreign,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Disk {
     None,
     Ours(String),
     Foreign,
+    Damaged,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,10 +38,10 @@ pub enum Step {
 
 pub fn step(shown: &str, disk: &Disk, chosen: bool) -> Step {
     match (shown, disk) {
-        ("default", Disk::Ours(_)) => Step::Clear,
+        ("default", Disk::Ours(_) | Disk::Damaged) => Step::Clear,
         ("default", _) => Step::Keep,
         (_, Disk::Ours(id)) if id == shown => Step::Keep,
-        (_, Disk::Ours(_)) | (_, Disk::None) => Step::Write,
+        (_, Disk::Ours(_) | Disk::None | Disk::Damaged) => Step::Write,
         (_, Disk::Foreign) if chosen => Step::Write,
         (_, Disk::Foreign) => Step::Keep,
     }
@@ -35,7 +49,7 @@ pub fn step(shown: &str, disk: &Disk, chosen: bool) -> Step {
 
 pub fn state(shown: &str, disk: &Disk) -> &'static str {
     match (shown, disk) {
-        ("default", Disk::Ours(_)) => "missing",
+        ("default", Disk::Ours(_) | Disk::Damaged) => "missing",
         (_, Disk::Foreign) => "other",
         ("default", _) => "default",
         (_, Disk::Ours(id)) if id == shown => "picked",
@@ -78,23 +92,181 @@ pub fn custom_icon_path(bundle: &Path) -> PathBuf {
 }
 
 pub fn has_custom_icon(bundle: &Path) -> bool {
-    custom_icon_path(bundle).exists()
+    std::fs::symlink_metadata(custom_icon_path(bundle)).is_ok()
 }
 
-pub fn fingerprint(bundle: &Path) -> Option<String> {
+pub fn has_regular_custom_icon(bundle: &Path) -> bool {
+    std::fs::symlink_metadata(custom_icon_path(bundle)).is_ok_and(|meta| meta.file_type().is_file())
+}
+
+pub fn has_valid_icon_resource(rsrc: &[u8]) -> bool {
+    if rsrc.len() < 286 {
+        return false;
+    }
+    let read_u32 = |at: usize| -> Option<usize> {
+        let slice: [u8; 4] = rsrc.get(at..at + 4)?.try_into().ok()?;
+        Some(u32::from_be_bytes(slice) as usize)
+    };
+    let read_u16 = |at: usize| -> Option<usize> {
+        let slice: [u8; 2] = rsrc.get(at..at + 2)?.try_into().ok()?;
+        Some(u16::from_be_bytes(slice) as usize)
+    };
+    let read_i16 = |at: usize| -> Option<i16> {
+        let slice: [u8; 2] = rsrc.get(at..at + 2)?.try_into().ok()?;
+        Some(i16::from_be_bytes(slice))
+    };
+
+    let (Some(data_off), Some(map_off), Some(data_len), Some(map_len)) =
+        (read_u32(0), read_u32(4), read_u32(8), read_u32(12))
+    else {
+        return false;
+    };
+    if data_len == 0 || map_len < 30 {
+        return false;
+    }
+    let Some(data_end) = data_off.checked_add(data_len) else {
+        return false;
+    };
+    let Some(map_end) = map_off.checked_add(map_len) else {
+        return false;
+    };
+    if data_end > rsrc.len() || map_end > rsrc.len() {
+        return false;
+    }
+    if !(data_end <= map_off || map_end <= data_off) {
+        return false;
+    }
+
+    let Some(type_list_rel) = read_u16(map_off + 24) else {
+        return false;
+    };
+    let Some(type_list_off) = map_off.checked_add(type_list_rel) else {
+        return false;
+    };
+    let Some(num_types_minus_1) = read_i16(type_list_off) else {
+        return false;
+    };
+    if num_types_minus_1 < 0 {
+        return false;
+    }
+    let num_types = (num_types_minus_1 as usize) + 1;
+    let Some(entries_end) = type_list_off
+        .checked_add(2)
+        .and_then(|start| start.checked_add(num_types.checked_mul(8)?))
+    else {
+        return false;
+    };
+    if entries_end > map_end {
+        return false;
+    }
+
+    for i in 0..num_types {
+        let entry = type_list_off + 2 + i * 8;
+        let Some(tag) = rsrc.get(entry..entry + 4) else {
+            return false;
+        };
+        if !ICON_RESOURCE_TYPES.iter().any(|known| known == tag) {
+            continue;
+        }
+        let Some(count_minus_1) = read_i16(entry + 4) else {
+            return false;
+        };
+        if count_minus_1 < 0 {
+            continue;
+        }
+        let count = (count_minus_1 as usize) + 1;
+        let Some(ref_list_rel) = read_u16(entry + 6) else {
+            return false;
+        };
+        let Some(ref_list_off) = type_list_off.checked_add(ref_list_rel) else {
+            return false;
+        };
+        let Some(refs_end) = count
+            .checked_mul(12)
+            .and_then(|len| ref_list_off.checked_add(len))
+        else {
+            return false;
+        };
+        if refs_end > map_end {
+            continue;
+        }
+        for j in 0..count {
+            let ref_entry = ref_list_off + j * 12;
+            let Some(off_bytes) = rsrc.get(ref_entry + 5..ref_entry + 8) else {
+                continue;
+            };
+            let rel_data_off = ((off_bytes[0] as usize) << 16)
+                | ((off_bytes[1] as usize) << 8)
+                | (off_bytes[2] as usize);
+            let Some(res_len_off) = data_off.checked_add(rel_data_off) else {
+                continue;
+            };
+            let Some(res_len) = read_u32(res_len_off) else {
+                continue;
+            };
+            let Some(res_end) = res_len_off
+                .checked_add(4)
+                .and_then(|start| start.checked_add(res_len))
+            else {
+                continue;
+            };
+            if res_len == 0 || res_end > data_end {
+                continue;
+            }
+            if tag == b"icns" {
+                let payload = &rsrc[res_len_off + 4..res_end];
+                if payload.len() >= 8 && payload.starts_with(b"icns") {
+                    return true;
+                }
+            } else {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn probe_icon(bundle: &Path) -> IconProbe {
     let file = custom_icon_path(bundle);
-    if !file.exists() {
-        return None;
+    let meta = match std::fs::symlink_metadata(&file) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return IconProbe::None,
+        Err(_) => return IconProbe::Foreign,
+    };
+    if !meta.file_type().is_file() {
+        return IconProbe::Foreign;
     }
     let mut fork = file.into_os_string();
     fork.push("/..namedfork/rsrc");
-    let bytes = std::fs::read(fork).ok().filter(|b| !b.is_empty())?;
-    Some(
-        Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
-    )
+    let bytes = match std::fs::read(fork) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return IconProbe::Damaged,
+        Err(_) => return IconProbe::Foreign,
+    };
+    if !has_valid_icon_resource(&bytes) {
+        return IconProbe::Damaged;
+    }
+    let digest = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    IconProbe::Valid(digest)
+}
+
+pub fn fingerprint(bundle: &Path) -> Option<String> {
+    match probe_icon(bundle) {
+        IconProbe::Valid(digest) => Some(digest),
+        _ => None,
+    }
+}
+
+pub fn disk_of_probe(probe: &IconProbe, written: &[(String, String)]) -> Disk {
+    match probe {
+        IconProbe::None => Disk::None,
+        IconProbe::Damaged => Disk::Damaged,
+        IconProbe::Foreign => Disk::Foreign,
+        IconProbe::Valid(current) => disk_of(Some(current.as_str()), written),
+    }
 }
 
 pub fn disk_of(fingerprint: Option<&str>, written: &[(String, String)]) -> Disk {
@@ -127,6 +299,12 @@ pub trait IconDisk: Send + Sync {
     fn written(&self) -> Vec<(String, String)>;
     fn remember(&self, written: Vec<(String, String)>);
     fn fingerprint(&self) -> Option<String>;
+    fn probe(&self) -> IconProbe {
+        match self.fingerprint() {
+            Some(digest) => IconProbe::Valid(digest),
+            None => IconProbe::None,
+        }
+    }
     fn writable(&self) -> bool;
     fn set_icon(&self, id: Option<&str>) -> bool;
 }
@@ -155,57 +333,116 @@ struct SyncJob {
     shown: String,
 }
 
-struct SyncWorker {
-    pending: Mutex<VecDeque<crate::counted::Counted<SyncJob>>>,
-    wake: Condvar,
+struct QueueState {
+    running: bool,
+    pending: VecDeque<crate::counted::Counted<SyncJob>>,
 }
 
-impl SyncWorker {
-    fn shared() -> &'static Arc<Self> {
-        static WORKER: OnceLock<Arc<SyncWorker>> = OnceLock::new();
-        WORKER.get_or_init(|| {
-            let worker = Arc::new(SyncWorker {
-                pending: Mutex::new(VecDeque::new()),
-                wake: Condvar::new(),
-            });
-            let loop_worker = Arc::clone(&worker);
-            let carried = crate::counted::carried();
-            let spawned = std::thread::Builder::new()
-                .name("ardia-bundle-icon".into())
-                .spawn(move || {
-                    let _counting = carried.enter();
-                    loop {
-                        let job = {
-                            let mut queue = loop_worker
-                                .pending
-                                .lock()
-                                .unwrap_or_else(|p| p.into_inner());
-                            while queue.is_empty() {
-                                queue = loop_worker
-                                    .wake
-                                    .wait(queue)
-                                    .unwrap_or_else(|p| p.into_inner());
-                            }
-                            queue.pop_front()
-                        };
-                        if let Some(job) = job {
-                            job.run(|job| {
-                                job.writer.sync_now(job.ticket, &job.shown);
-                            });
-                        }
-                    }
-                });
-            if let Err(problem) = spawned {
-                log::warn!("the bundle icon worker didn't start: {problem}");
-            }
-            worker
+struct SyncQueue {
+    state: Mutex<QueueState>,
+}
+
+struct DrainGuard<'a> {
+    queue: &'a SyncQueue,
+    armed: bool,
+}
+
+impl Drop for DrainGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let mut state = self.queue.state.lock().unwrap_or_else(|p| p.into_inner());
+            state.running = false;
+        }
+    }
+}
+
+impl SyncQueue {
+    fn new() -> Arc<Self> {
+        Arc::new(SyncQueue {
+            state: Mutex::new(QueueState {
+                running: false,
+                pending: VecDeque::new(),
+            }),
         })
     }
 
-    fn enqueue(&self, job: SyncJob) {
-        let mut queue = self.pending.lock().unwrap_or_else(|p| p.into_inner());
-        queue.push_back(crate::counted::Counted::new(job));
-        self.wake.notify_one();
+    fn shared() -> &'static Arc<Self> {
+        static WORKER: OnceLock<Arc<SyncQueue>> = OnceLock::new();
+        WORKER.get_or_init(Self::new)
+    }
+
+    fn spawn_drain(self: Arc<Self>) -> std::io::Result<()> {
+        let carried = crate::counted::carried();
+        std::thread::Builder::new()
+            .name("ardia-bundle-icon".into())
+            .spawn(move || {
+                let _counting = carried.enter();
+                self.drain();
+            })
+            .map(|_| ())
+    }
+
+    fn drain(self: Arc<Self>) {
+        let mut guard = DrainGuard {
+            queue: &self,
+            armed: true,
+        };
+        loop {
+            let next = {
+                let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                let next = state.pending.pop_front();
+                if next.is_none() {
+                    state.running = false;
+                    guard.armed = false;
+                }
+                next
+            };
+            let Some(job) = next else {
+                return;
+            };
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                job.run(|job| {
+                    job.writer.sync_now(job.ticket, &job.shown);
+                });
+            }));
+            if outcome.is_err() {
+                log::warn!("bundle icon sync panicked; continuing with remaining jobs");
+            }
+        }
+    }
+
+    fn enqueue_with(
+        self: &Arc<Self>,
+        job: SyncJob,
+        spawn: impl FnOnce(Arc<Self>) -> std::io::Result<()>,
+    ) -> bool {
+        let should_spawn = {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            state
+                .pending
+                .retain(|queued| !Arc::ptr_eq(&queued.get().writer, &job.writer));
+            state.pending.push_back(crate::counted::Counted::new(job));
+            if state.running {
+                false
+            } else {
+                state.running = true;
+                true
+            }
+        };
+        if !should_spawn {
+            return true;
+        }
+        if let Err(problem) = spawn(Arc::clone(self)) {
+            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            state.running = false;
+            log::warn!("the bundle icon worker didn't start: {problem}");
+            return false;
+        }
+        true
+    }
+
+    fn enqueue(self: &Arc<Self>, job: SyncJob) {
+        self.enqueue_with(job, Self::spawn_drain);
     }
 }
 
@@ -219,7 +456,7 @@ impl BundleIconWriter {
     }
 
     fn disk_now(&self) -> Disk {
-        disk_of(self.disk.fingerprint().as_deref(), &self.disk.written())
+        disk_of_probe(&self.disk.probe(), &self.disk.written())
     }
 
     pub fn state_now(&self, shown: &str) -> &'static str {
@@ -245,32 +482,47 @@ impl BundleIconWriter {
     pub fn sync_now(&self, ticket: u64, shown: &str) -> Option<Synced> {
         let _turn = self.work.lock().unwrap_or_else(|p| p.into_inner());
         let chosen = self.claim(ticket)?;
-        let step = step(shown, &self.disk_now(), chosen);
+        let disk = self.disk_now();
+        let step = step(shown, &disk, chosen);
         let can_write = step == Step::Keep || self.disk.writable();
+        let mut cleared_damaged = false;
         let ok = match step {
             Step::Keep => true,
             Step::Write => {
-                let ok = can_write && self.disk.set_icon(Some(shown));
-                if ok && let Some(written) = self.disk.fingerprint() {
-                    self.disk
-                        .remember(remembered(&self.disk.written(), &written, shown));
+                if !can_write {
+                    false
+                } else {
+                    if disk == Disk::Damaged {
+                        cleared_damaged = self.disk.set_icon(None);
+                    }
+                    let ok = self.disk.set_icon(Some(shown));
+                    if ok && let Some(written) = self.disk.fingerprint() {
+                        self.disk
+                            .remember(remembered(&self.disk.written(), &written, shown));
+                    }
+                    ok
                 }
-                ok
             }
             Step::Clear => can_write && self.disk.set_icon(None),
         };
         if !ok && can_write {
-            log::warn!(
-                "couldn't {} the {shown} app icon on the bundle; Finder keeps the one it shows",
-                if step == Step::Clear { "remove" } else { "set" }
-            );
+            if cleared_damaged {
+                log::warn!(
+                    "cleared the damaged app icon on the bundle, but couldn't set {shown}; Finder shows the default icon"
+                );
+            } else {
+                log::warn!(
+                    "couldn't {} the {shown} app icon on the bundle; Finder keeps the one it shows",
+                    if step == Step::Clear { "remove" } else { "set" }
+                );
+            }
         }
         Some(Synced { step, ok })
     }
 
     pub fn sync(self: &Arc<Self>, shown: &str, chosen: bool) {
         let ticket = self.ticket(chosen);
-        SyncWorker::shared().enqueue(SyncJob {
+        SyncQueue::shared().enqueue(SyncJob {
             writer: Arc::clone(self),
             ticket,
             shown: shown.to_owned(),
@@ -516,5 +768,305 @@ mod tests {
             assert_eq!(disk.icon.lock().unwrap().as_deref(), Some("plum"));
         }
         assert_eq!(peak.load(Ordering::SeqCst), 1);
+    }
+
+    fn empty_carbon_resource_fork() -> Vec<u8> {
+        let mut fork = vec![0u8; 286];
+        fork[0..4].copy_from_slice(&256u32.to_be_bytes());
+        fork[4..8].copy_from_slice(&256u32.to_be_bytes());
+        fork[8..12].copy_from_slice(&0u32.to_be_bytes());
+        fork[12..16].copy_from_slice(&30u32.to_be_bytes());
+        fork[256 + 24..256 + 26].copy_from_slice(&28u16.to_be_bytes());
+        fork[256 + 26..256 + 28].copy_from_slice(&30u16.to_be_bytes());
+        fork[256 + 28..256 + 30].copy_from_slice(&(-1i16).to_be_bytes());
+        fork
+    }
+
+    fn minimal_icns_resource_fork() -> Vec<u8> {
+        let icns = [b'i', b'c', b'n', b's', 0, 0, 0, 8];
+        let data_len = 4 + icns.len();
+        let data_off = 256usize;
+        let map_off = data_off + data_len;
+        let map_len = 50usize;
+        let mut fork = vec![0u8; map_off + map_len];
+        fork[0..4].copy_from_slice(&(data_off as u32).to_be_bytes());
+        fork[4..8].copy_from_slice(&(map_off as u32).to_be_bytes());
+        fork[8..12].copy_from_slice(&(data_len as u32).to_be_bytes());
+        fork[12..16].copy_from_slice(&(map_len as u32).to_be_bytes());
+        fork[data_off..data_off + 4].copy_from_slice(&(icns.len() as u32).to_be_bytes());
+        fork[data_off + 4..data_off + 4 + icns.len()].copy_from_slice(&icns);
+        fork[map_off + 24..map_off + 26].copy_from_slice(&28u16.to_be_bytes());
+        fork[map_off + 26..map_off + 28].copy_from_slice(&50u16.to_be_bytes());
+        let type_list = map_off + 28;
+        fork[type_list..type_list + 2].copy_from_slice(&0i16.to_be_bytes());
+        fork[type_list + 2..type_list + 6].copy_from_slice(b"icns");
+        fork[type_list + 6..type_list + 8].copy_from_slice(&0i16.to_be_bytes());
+        fork[type_list + 8..type_list + 10].copy_from_slice(&10u16.to_be_bytes());
+        let ref_entry = type_list + 10;
+        fork[ref_entry..ref_entry + 2].copy_from_slice(&(-16455i16).to_be_bytes());
+        fork[ref_entry + 2..ref_entry + 4].copy_from_slice(&(-1i16).to_be_bytes());
+        fork
+    }
+
+    #[test]
+    fn damaged_icon_self_heals_on_relaunch_and_default_pick() {
+        assert!(!has_valid_icon_resource(&empty_carbon_resource_fork()));
+        assert!(!has_valid_icon_resource(&vec![0u8; 286]));
+        assert!(!has_valid_icon_resource(&[]));
+        assert!(has_valid_icon_resource(&minimal_icns_resource_fork()));
+
+        assert_eq!(step("default", &Disk::Damaged, false), Step::Clear);
+        assert_eq!(step("default", &Disk::Damaged, true), Step::Clear);
+        assert_eq!(step("plum", &Disk::Damaged, false), Step::Write);
+        assert_eq!(step("plum", &Disk::Damaged, true), Step::Write);
+        assert_eq!(state("default", &Disk::Damaged), "missing");
+        assert_eq!(state("plum", &Disk::Damaged), "missing");
+
+        struct DamagedDisk {
+            probe: Mutex<IconProbe>,
+            written: Mutex<Vec<(String, String)>>,
+            calls: Mutex<Vec<Option<String>>>,
+        }
+
+        impl IconDisk for DamagedDisk {
+            fn written(&self) -> Vec<(String, String)> {
+                self.written.lock().unwrap().clone()
+            }
+            fn remember(&self, written: Vec<(String, String)>) {
+                *self.written.lock().unwrap() = written;
+            }
+            fn fingerprint(&self) -> Option<String> {
+                match self.probe.lock().unwrap().clone() {
+                    IconProbe::Valid(fp) => Some(fp),
+                    _ => None,
+                }
+            }
+            fn probe(&self) -> IconProbe {
+                self.probe.lock().unwrap().clone()
+            }
+            fn writable(&self) -> bool {
+                true
+            }
+            fn set_icon(&self, id: Option<&str>) -> bool {
+                self.calls.lock().unwrap().push(id.map(str::to_owned));
+                *self.probe.lock().unwrap() = match id {
+                    Some(id) => IconProbe::Valid(format!("fp-{id}")),
+                    None => IconProbe::None,
+                };
+                true
+            }
+        }
+
+        let disk = Arc::new(DamagedDisk {
+            probe: Mutex::new(IconProbe::Damaged),
+            written: Mutex::new(Vec::new()),
+            calls: Mutex::new(Vec::new()),
+        });
+        let writer = BundleIconWriter::new(Arc::clone(&disk) as Arc<dyn IconDisk>);
+        let t = writer.ticket(false);
+        assert_eq!(
+            writer.sync_now(t, "default"),
+            Some(Synced {
+                step: Step::Clear,
+                ok: true
+            })
+        );
+        assert_eq!(*disk.probe.lock().unwrap(), IconProbe::None);
+        assert_eq!(writer.state_now("default"), "default");
+
+        *disk.probe.lock().unwrap() = IconProbe::Damaged;
+        disk.calls.lock().unwrap().clear();
+        let t = writer.ticket(false);
+        assert_eq!(
+            writer.sync_now(t, "plum"),
+            Some(Synced {
+                step: Step::Write,
+                ok: true
+            })
+        );
+        assert_eq!(
+            *disk.calls.lock().unwrap(),
+            vec![None, Some("plum".to_owned())]
+        );
+        assert_eq!(writer.state_now("plum"), "picked");
+    }
+
+    #[test]
+    fn healthy_foreign_icon_is_never_cleared_when_replacement_fails() {
+        struct FailingForeignDisk {
+            clears: Mutex<usize>,
+        }
+
+        impl IconDisk for FailingForeignDisk {
+            fn written(&self) -> Vec<(String, String)> {
+                Vec::new()
+            }
+            fn remember(&self, _written: Vec<(String, String)>) {}
+            fn fingerprint(&self) -> Option<String> {
+                Some("fp-user-custom".to_owned())
+            }
+            fn writable(&self) -> bool {
+                true
+            }
+            fn set_icon(&self, id: Option<&str>) -> bool {
+                if id.is_none() {
+                    *self.clears.lock().unwrap() += 1;
+                }
+                false
+            }
+        }
+
+        let disk = Arc::new(FailingForeignDisk {
+            clears: Mutex::new(0),
+        });
+        let writer = BundleIconWriter::new(Arc::clone(&disk) as Arc<dyn IconDisk>);
+        let t = writer.ticket(true);
+        assert_eq!(
+            writer.sync_now(t, "plum"),
+            Some(Synced {
+                step: Step::Write,
+                ok: false
+            })
+        );
+        assert_eq!(*disk.clears.lock().unwrap(), 0);
+        assert_eq!(writer.state_now("plum"), "other");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_icon_file_is_treated_as_foreign_and_not_regular() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("outside");
+        std::fs::write(&target, b"not-an-icon").unwrap();
+        let bundle = dir.path().join("Ardia.app");
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::os::unix::fs::symlink(&target, custom_icon_path(&bundle)).unwrap();
+        assert!(has_custom_icon(&bundle));
+        assert!(!has_regular_custom_icon(&bundle));
+        assert_eq!(probe_icon(&bundle), IconProbe::Foreign);
+    }
+
+    #[test]
+    fn queue_recovers_after_spawn_failure_and_job_panic() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+
+        struct PanickingDisk {
+            should_panic: AtomicBool,
+            icon: Mutex<Option<String>>,
+            written: Mutex<Vec<(String, String)>>,
+        }
+
+        impl IconDisk for PanickingDisk {
+            fn written(&self) -> Vec<(String, String)> {
+                self.written.lock().unwrap().clone()
+            }
+            fn remember(&self, written: Vec<(String, String)>) {
+                *self.written.lock().unwrap() = written;
+            }
+            fn fingerprint(&self) -> Option<String> {
+                self.icon
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|id| format!("fp-{id}"))
+            }
+            fn writable(&self) -> bool {
+                true
+            }
+            fn set_icon(&self, id: Option<&str>) -> bool {
+                if self.should_panic.swap(false, Ordering::SeqCst) {
+                    panic!("simulated bundle icon panic");
+                }
+                *self.icon.lock().unwrap() = id.map(str::to_owned);
+                true
+            }
+        }
+
+        let queue = SyncQueue::new();
+        let disk_a = fake(None, true);
+        let writer_a = BundleIconWriter::new(disk_a.clone());
+
+        let t1 = writer_a.ticket(true);
+        let started = queue.enqueue_with(
+            SyncJob {
+                writer: Arc::clone(&writer_a),
+                ticket: t1,
+                shown: "midnight".to_owned(),
+            },
+            |_| Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "boom")),
+        );
+        assert!(!started);
+        assert!(!queue.state.lock().unwrap().running);
+
+        let t2 = writer_a.ticket(true);
+        let started = queue.enqueue_with(
+            SyncJob {
+                writer: Arc::clone(&writer_a),
+                ticket: t2,
+                shown: "plum".to_owned(),
+            },
+            SyncQueue::spawn_drain,
+        );
+        assert!(started);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if disk_a.icon.lock().unwrap().as_deref() == Some("plum")
+                && !queue.state.lock().unwrap().running
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(disk_a.icon.lock().unwrap().as_deref(), Some("plum"));
+        assert!(!queue.state.lock().unwrap().running);
+
+        let panic_disk = Arc::new(PanickingDisk {
+            should_panic: AtomicBool::new(true),
+            icon: Mutex::new(None),
+            written: Mutex::new(Vec::new()),
+        });
+        let panic_writer = BundleIconWriter::new(Arc::clone(&panic_disk) as Arc<dyn IconDisk>);
+        let t_panic = panic_writer.ticket(true);
+        let t_after = writer_a.ticket(true);
+
+        {
+            let mut state = queue.state.lock().unwrap();
+            state
+                .pending
+                .push_back(crate::counted::Counted::new(SyncJob {
+                    writer: Arc::clone(&panic_writer),
+                    ticket: t_panic,
+                    shown: "ocean".to_owned(),
+                }));
+            state
+                .pending
+                .push_back(crate::counted::Counted::new(SyncJob {
+                    writer: Arc::clone(&writer_a),
+                    ticket: t_after,
+                    shown: "noir".to_owned(),
+                }));
+            state.running = true;
+        }
+        Arc::clone(&queue).drain();
+
+        assert_eq!(disk_a.icon.lock().unwrap().as_deref(), Some("noir"));
+        assert!(!queue.state.lock().unwrap().running);
+
+        let t_final = panic_writer.ticket(true);
+        queue.enqueue(SyncJob {
+            writer: Arc::clone(&panic_writer),
+            ticket: t_final,
+            shown: "daylight".to_owned(),
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if panic_disk.icon.lock().unwrap().as_deref() == Some("daylight") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(panic_disk.icon.lock().unwrap().as_deref(), Some("daylight"));
     }
 }

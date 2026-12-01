@@ -41,7 +41,7 @@ pub fn instance_flag(instance: Option<&str>, key: &str) -> bool {
             None if entry == key => Some("1"),
             _ => None,
         })
-        .last()
+        .next_back()
         .is_some_and(|value| !matches!(value, "" | "0" | "off" | "false"))
 }
 

@@ -2068,6 +2068,7 @@ impl AppCoordinator {
         let Some(attempt) = held else {
             return self.finish_quit_now();
         };
+        crate::updater::hurry_drop_for_quit();
         ardia_telemetry::counts::count(QUITS_HELD_FOR_REJECTED_UPDATE);
         log::info!("[updater] quitting waits for the rejected update to be cancelled");
         self.check_update_hold_later(attempt);
@@ -2143,6 +2144,7 @@ impl AppCoordinator {
                 },
             );
         }
+        crate::updater::hurry_drop_for_quit();
         ardia_telemetry::counts::count(QUITS_HELD_FOR_REJECTED_UPDATE);
         log::info!(
             "[updater] quitting with downloads waits for the rejected update to be cancelled"

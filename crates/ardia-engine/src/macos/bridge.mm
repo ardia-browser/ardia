@@ -209,11 +209,12 @@ namespace {
 void ReplyForDelegateAttempt(uint64_t attempt, BOOL quit);
 }
 
-@interface ABWeakRef : NSObject
-@property(nonatomic, weak) id target;
+@interface ABExpiredDelegateAttempt : NSObject
+@property(nonatomic, assign) uint64_t attempt;
+@property(nonatomic, weak) id delegate;
 @end
 
-@implementation ABWeakRef
+@implementation ABExpiredDelegateAttempt
 @end
 
 @interface ABTerminateAppProxy : NSProxy
@@ -433,18 +434,27 @@ IMP gTerminateDelegateAnswer = nullptr;
 bool gAnsweringTerminate = false;
 uint64_t gDelegateTerminateAsked = 0;
 id gDelegateTerminateWaiting = nil;
+bool gDelegateTerminateConsumedExpired = false;
 IMP gReplyToTerminate = nullptr;
 bool gBridgeReplyingTerminate = false;
 
-NSMutableArray<ABWeakRef *> *ExpiredAsyncDelegates() {
-  static NSMutableArray<ABWeakRef *> *expired = [NSMutableArray array];
+NSMutableArray<ABExpiredDelegateAttempt *> *ExpiredAsyncDelegates() {
+  static NSMutableArray<ABExpiredDelegateAttempt *> *expired = [NSMutableArray array];
   return expired;
 }
 
 void PruneExpiredAsyncDelegates() {
-  NSMutableArray<ABWeakRef *> *expired = ExpiredAsyncDelegates();
+  NSMutableArray<ABExpiredDelegateAttempt *> *expired = ExpiredAsyncDelegates();
   for (NSInteger i = (NSInteger)expired.count - 1; i >= 0; --i) {
-    if (!expired[(NSUInteger)i].target) [expired removeObjectAtIndex:(NSUInteger)i];
+    if (!expired[(NSUInteger)i].delegate) [expired removeObjectAtIndex:(NSUInteger)i];
+  }
+}
+
+void RetireExpiredAsyncAttempt(uint64_t attempt) {
+  if (attempt == 0) return;
+  NSMutableArray<ABExpiredDelegateAttempt *> *expired = ExpiredAsyncDelegates();
+  for (NSInteger i = (NSInteger)expired.count - 1; i >= 0; --i) {
+    if (expired[(NSUInteger)i].attempt == attempt) [expired removeObjectAtIndex:(NSUInteger)i];
   }
 }
 
@@ -499,11 +509,13 @@ void ReplyToTerminate(bool quit) {
 
 void ReplyForDelegateAttempt(uint64_t attempt, BOOL quit) {
   if (attempt == 0 || attempt != gDelegateTerminateAsked) {
+    RetireExpiredAsyncAttempt(attempt);
     NSLog(@"[ardia-engine] a late delegate reply for an ended system quit was ignored");
     return;
   }
   gDelegateTerminateAsked = 0;
   gDelegateTerminateWaiting = nil;
+  gDelegateTerminateConsumedExpired = false;
   ReplyToTerminate(quit ? true : false);
 }
 
@@ -514,11 +526,14 @@ void ReplyToTerminateGuarded(id app, SEL cmd, BOOL quit) {
   }
   if (gDelegateTerminateAsked != 0) {
     if (HasLiveExpiredAsyncDelegate()) {
+      [ExpiredAsyncDelegates() removeObjectAtIndex:0];
+      gDelegateTerminateConsumedExpired = true;
       NSLog(@"[ardia-engine] an untagged delegate reply while a timed-out delegate is still live was ignored");
       return;
     }
     gDelegateTerminateAsked = 0;
     gDelegateTerminateWaiting = nil;
+    gDelegateTerminateConsumedExpired = false;
     CallOriginalReplyToTerminate(app, cmd, quit);
     return;
   }
@@ -553,12 +568,15 @@ void CheckDelegateTerminate(uint64_t asked) {
                    if (gDelegateTerminateAsked != asked) return;
                    NSLog(@"[ardia-engine] the app delegate didn't finish answering the system quit in time, so it is cancelled");
                    id expired = gDelegateTerminateWaiting;
+                   const bool consumed = gDelegateTerminateConsumedExpired;
                    gDelegateTerminateAsked = 0;
                    gDelegateTerminateWaiting = nil;
-                   if (expired) {
-                     ABWeakRef *ref = [ABWeakRef new];
-                     ref.target = expired;
-                     [ExpiredAsyncDelegates() addObject:ref];
+                   gDelegateTerminateConsumedExpired = false;
+                   if (expired && !consumed) {
+                     ABExpiredDelegateAttempt *entry = [ABExpiredDelegateAttempt new];
+                     entry.attempt = asked;
+                     entry.delegate = expired;
+                     [ExpiredAsyncDelegates() addObject:entry];
                    }
                    ReplyToTerminate(false);
                  });
@@ -578,6 +596,7 @@ NSApplicationTerminateReply DelegateAnswer(IMP own, id delegate, uint64_t answer
     gAnsweringTerminate = false;
     gDelegateTerminateAsked = 0;
     gDelegateTerminateWaiting = nil;
+    gDelegateTerminateConsumedExpired = false;
     NSLog(@"[ardia-engine] the app delegate failed answering the system quit, so it is cancelled: %@",
           exception.reason);
     ReplyToTerminate(false);
@@ -600,6 +619,7 @@ bool AnswerTerminate(bool quit, uint64_t asked) {
     InstallReplyToTerminateHook();
     gDelegateTerminateAsked = answering;
     gDelegateTerminateWaiting = delegate;
+    gDelegateTerminateConsumedExpired = false;
     const NSApplicationTerminateReply reply = DelegateAnswer(own, delegate, answering);
     if (reply == NSTerminateLater) {
       if (gDelegateTerminateAsked == answering) CheckDelegateTerminate(answering);
@@ -607,6 +627,7 @@ bool AnswerTerminate(bool quit, uint64_t asked) {
     }
     gDelegateTerminateAsked = 0;
     gDelegateTerminateWaiting = nil;
+    gDelegateTerminateConsumedExpired = false;
     ReplyToTerminate(reply == NSTerminateNow);
     return true;
   }
@@ -628,6 +649,7 @@ void CheckTerminateHeld(uint64_t asked) {
 NSApplicationTerminateReply BeginTerminateAsk(id delegate, IMP own) {
   gDelegateTerminateAsked = 0;
   gDelegateTerminateWaiting = nil;
+  gDelegateTerminateConsumedExpired = false;
   gTerminateDelegate = delegate;
   gTerminateDelegateAnswer = own;
   const uint64_t asked = ++gTerminateAsks;

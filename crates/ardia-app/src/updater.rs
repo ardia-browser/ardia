@@ -282,6 +282,7 @@ thread_local! {
     static FOLLOW_UP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ANSWERING: RefCell<Option<(String, StagedAction)>> = const { RefCell::new(None) };
     static DROP_FAILURES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static HURRY_UNTIL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
     static SKIP_PROBE: RefCell<Option<SkipProbe>> = const { RefCell::new(None) };
 }
 
@@ -378,6 +379,28 @@ pub fn rejected_update_outstanding() -> bool {
     let checking = READING.with(|reading| reading.borrow().is_some())
         && STAGED.with(|staged| staged.borrow().is_some());
     dropping || checking || skip_unconfirmed()
+}
+
+fn hurrying_drop() -> bool {
+    HURRY_UNTIL.with(|until| match until.get() {
+        Some(deadline) if std::time::Instant::now() < deadline => true,
+        Some(_) => {
+            until.set(None);
+            false
+        }
+        None => false,
+    })
+}
+
+pub fn hurry_drop_for_quit() {
+    let pending_drop = STAGED_ACTION
+        .with(|action| matches!(action.borrow().as_ref(), Some((_, StagedAction::Drop))));
+    if !pending_drop {
+        return;
+    }
+    HURRY_UNTIL.with(|until| until.set(Some(std::time::Instant::now() + REJECTED_UPDATE_HOLD)));
+    DROP_FAILURES.with(|failures| failures.set(0));
+    answer_soon();
 }
 
 fn skip_unconfirmed() -> bool {
@@ -562,13 +585,7 @@ pub(crate) mod staged_copies {
             let key = NSString::from_str("CFBundleVersion");
             let value: Option<Retained<objc2::runtime::AnyObject>> =
                 unsafe { msg_send![&*dict, objectForKey: &*key] };
-            let value = value?;
-            let is_string: objc2::runtime::Bool =
-                unsafe { msg_send![&*value, isKindOfClass: class!(NSString)] };
-            if !is_string.as_bool() {
-                return None;
-            }
-            let version: Retained<NSString> = unsafe { Retained::cast_unchecked(value) };
+            let version = value?.downcast::<NSString>().ok()?;
             Some(version.to_string())
         })
     }
@@ -761,6 +778,7 @@ pub fn answer_for_staged(
             );
             answered(build);
             DROP_FAILURES.with(|failures| failures.set(0));
+            HURRY_UNTIL.with(|until| until.set(None));
             STAGED.with(|staged| *staged.borrow_mut() = None);
             mark_skip_sent(build.to_owned());
             set_pending(None);
@@ -772,6 +790,7 @@ pub fn answer_for_staged(
         StagedAnswer::Install => {
             answered(build);
             DROP_FAILURES.with(|failures| failures.set(0));
+            HURRY_UNTIL.with(|until| until.set(None));
             clear_skip_sent(None);
             INSTALLING.with(|installing| *installing.borrow_mut() = Some(build.to_owned()));
             log::info!("[updater] installing {shown} and relaunching");
@@ -1222,7 +1241,11 @@ impl Updater {
         }
         if staged_action_waiting() {
             if !self.answer_now() {
-                arm_tick(BUSY_RETRY_AFTER);
+                arm_tick(if hurrying_drop() {
+                    Duration::from_secs(1)
+                } else {
+                    BUSY_RETRY_AFTER
+                });
             }
             return;
         }
@@ -1298,6 +1321,7 @@ impl Updater {
     fn cycle_finished(&mut self, failed: bool) {
         if !failed {
             DROP_FAILURES.with(|failures| failures.set(0));
+            HURRY_UNTIL.with(|until| until.set(None));
         }
         if let Some((build, action)) = ANSWERING.with(|answering| answering.borrow_mut().take())
             && STAGED_ACTION.with(|slot| slot.borrow().as_ref() == Some(&(build.clone(), action)))
@@ -1308,8 +1332,13 @@ impl Updater {
                     failures.set(count.saturating_add(1));
                     count.min(8)
                 });
-                let retry_after = Duration::from_millis(250u64.saturating_mul(1u64 << shift))
-                    .min(Duration::from_secs(60));
+                let cap = if hurrying_drop() {
+                    Duration::from_secs(2)
+                } else {
+                    Duration::from_secs(60)
+                };
+                let retry_after =
+                    Duration::from_millis(250u64.saturating_mul(1u64 << shift)).min(cap);
                 log::warn!(
                     "[updater] the cycle to drop build {build} failed before Sparkle asked; retrying in {} ms",
                     retry_after.as_millis()
@@ -1317,6 +1346,7 @@ impl Updater {
                 arm_tick(retry_after);
             } else {
                 DROP_FAILURES.with(|failures| failures.set(0));
+                HURRY_UNTIL.with(|until| until.set(None));
                 log::info!(
                     "[updater] the installer for build {build} was gone before it could be asked to {}",
                     if action == StagedAction::Drop {
@@ -2348,6 +2378,7 @@ mod tests {
         FOLLOW_UP.with(|slot| slot.set(false));
         ANSWERING.with(|slot| *slot.borrow_mut() = None);
         DROP_FAILURES.with(|failures| failures.set(0));
+        HURRY_UNTIL.with(|until| until.set(None));
         clear_skip_sent(None);
         CHANNEL.with(|slot| slot.set(UpdateChannel::Nightly));
         set_pending(None);
@@ -2577,6 +2608,18 @@ mod tests {
             "a failed Sparkle cycle before Skip keeps the rejected update held"
         );
         assert!(staged_action_waiting());
+        for _ in 0..8 {
+            ANSWERING.with(|slot| *slot.borrow_mut() = Some(("142".into(), StagedAction::Drop)));
+            updater.cycle_finished(true);
+        }
+        let backoff_generation = TICK_GENERATION.with(|g| g.get());
+        assert!(DROP_FAILURES.with(|f| f.get()) >= 8);
+        hurry_drop_for_quit();
+        assert_eq!(DROP_FAILURES.with(|f| f.get()), 0);
+        assert!(
+            TICK_GENERATION.with(|g| g.get()) > backoff_generation,
+            "starting a quit hold brings a backed-off Drop retry forward"
+        );
         reset();
     }
 

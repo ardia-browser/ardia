@@ -194,11 +194,13 @@ pub struct Bridge {
     pub windows: BiMap<WindowId, EngineWindowId>,
     pub tabs: BiMap<TabId, EngineTabId>,
     pub tab_homes: HashMap<TabId, WindowId>,
-    pub tab_profiles: HashMap<TabId, ProfileId>,
+    pub tab_profiles: HashMap<TabId, EngineProfileId>,
     pub tab_engine_profiles: HashMap<TabId, (EngineProfileId, u64)>,
     pub profiles: ProfileMap,
+    pub profile_keys: HashMap<ProfileId, String>,
     pub profile_paths: HashMap<ProfileId, String>,
-    pub profile_waits: HashMap<ProfileId, (u64, String)>,
+    pub profile_waits: HashMap<ProfileId, u64>,
+    pub next_profile_wait: u64,
     pub profile_generations: HashMap<ProfileId, u64>,
     pub stale_profile_recoveries: HashMap<ProfileId, u32>,
     pub recovering_stale_folders: HashSet<String>,
@@ -235,7 +237,7 @@ pub struct Bridge {
     pub sync_engine: Option<Arc<crate::sync_engine::SyncEngine>>,
     pub sync_init: crate::sync_engine::ui_bridge::SyncInit,
     pub shared_folders: Option<Arc<crate::shared_folders::SharedFolders>>,
-    pub page_icons: HashMap<String, Option<Arc<gpui::Image>>>,
+    pub(crate) page_icons: HashMap<String, Option<crate::page_icons::PageIcon>>,
     pub page_icon_queue: HashMap<ProfileId, Vec<String>>,
     pub file_icons: crate::library_actions::FileIcons,
     pub page_overlays: crate::page_overlays::PageOverlayBook,
@@ -3220,6 +3222,7 @@ impl UiHost for AppCoordinator {
 
     fn exit_page_full_screen(&self, tab_id: TabId) {
         if crate::webkit::page::has(&tab_id) {
+            crate::webkit::page::exit_fullscreen(&tab_id);
             return;
         }
         self.with_engine_tab(&tab_id, "leave full screen", |engine, tab| {
@@ -4203,6 +4206,20 @@ impl UiHost for AppCoordinator {
 
     fn media_pip_open(&self, tab_id: &TabId) -> bool {
         self.media_pip_open_for(tab_id)
+    }
+
+    fn pip_window_is_key(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            unsafe extern "C" {
+                fn ardia_pip_window_is_key() -> bool;
+            }
+            unsafe { ardia_pip_window_is_key() }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
     }
 
     fn toggle_media_pip(&self, tab_id: TabId) {

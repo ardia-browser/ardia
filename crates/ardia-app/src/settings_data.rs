@@ -12,13 +12,21 @@ pub struct SettingsData {
     downloads: HashMap<ProfileId, DownloadSettings>,
     asked: HashSet<ProfileId>,
     waiting: HashSet<ProfileId>,
+    generations: HashMap<ProfileId, u64>,
 }
 
 impl SettingsData {
-    pub fn forget_profile(&mut self, profile: &ProfileId) {
-        self.downloads.remove(profile);
-        self.asked.remove(profile);
-        self.waiting.remove(profile);
+    pub(crate) fn forget_profile(&mut self, profile: &ProfileId) -> bool {
+        let had_downloads = self.downloads.remove(profile).is_some();
+        let had_asked = self.asked.remove(profile);
+        let had_waiting = self.waiting.remove(profile);
+        let generation = self.generations.entry(profile.clone()).or_default();
+        *generation = generation.wrapping_add(1);
+        had_downloads || had_asked || had_waiting
+    }
+
+    fn generation(&self, profile: &ProfileId) -> u64 {
+        self.generations.get(profile).copied().unwrap_or(0)
     }
 }
 
@@ -70,6 +78,7 @@ impl AppCoordinator {
                     return;
                 }
             }
+            let generation = me.bridge.lock().settings_data.generation(&profile);
             let (Some(engine), Some(dir)) = (me.engine(), me.service_profile_dir(&profile)) else {
                 me.bridge
                     .lock()
@@ -93,26 +102,36 @@ impl AppCoordinator {
                     None
                 }
             };
-            {
+            let emit = {
                 let current_state = me.store().snapshot();
                 let mut bridge = me.bridge.lock();
-                if !current_state.profiles.contains_key(&profile)
+                if bridge.settings_data.generation(&profile) != generation
+                    || !current_state.profiles.contains_key(&profile)
                     || crate::reconcile::canonical_profile_folder(&current_state, &profile)
                         != expected_folder
                     || bridge.profile_generation(&profile) != expected_gen
                 {
-                    return;
-                }
-                match found {
-                    Some(found) => {
-                        bridge.settings_data.downloads.insert(profile, found);
+                    false
+                } else if bridge.profile_paths.get(&profile).map(String::as_str)
+                    != Some(dir.as_str())
+                {
+                    bridge.settings_data.asked.remove(&profile);
+                    true
+                } else {
+                    match found {
+                        Some(found) => {
+                            bridge.settings_data.downloads.insert(profile, found);
+                        }
+                        None => {
+                            bridge.settings_data.asked.remove(&profile);
+                        }
                     }
-                    None => {
-                        bridge.settings_data.asked.remove(&profile);
-                    }
+                    true
                 }
+            };
+            if emit {
+                me.signal.emit(HostTopics::SYNC);
             }
-            me.signal.emit(HostTopics::SYNC);
         });
     }
 

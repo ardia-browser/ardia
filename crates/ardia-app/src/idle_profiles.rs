@@ -1104,38 +1104,41 @@ mod tests {
         .unwrap();
         world.pump();
 
-        let folder = crate::reconcile::canonical_profile_folder(&app.store().snapshot(), &side);
+        let folder = app.store().snapshot().engine_profile(&side);
         for _ in 0..4 {
-            let generation = {
+            let wait_id = {
                 let mut bridge = app.bridge.lock();
-                let generation = bridge.profile_generation(&side);
-                bridge
-                    .profile_waits
-                    .insert(side.clone(), (generation, folder.clone()));
-                generation
+                bridge.next_profile_wait = bridge.next_profile_wait.wrapping_add(1).max(1);
+                let id = bridge.next_profile_wait;
+                bridge.profile_waits.insert(side.clone(), id);
+                id
             };
             app.profile_ready(
                 &side,
-                generation,
-                &folder,
+                wait_id,
+                crate::reconcile::ExpectedProfile::Regular(folder.clone()),
                 Err(ardia_engine::EngineError::failed("transient failure")),
             );
         }
 
-        let current_gen = app.bridge.lock().profile_generation(&side);
-        app.bridge
-            .lock()
-            .profile_waits
-            .insert(side.clone(), (current_gen + 1, folder.clone()));
+        let (stale_wait, newer_wait) = {
+            let mut bridge = app.bridge.lock();
+            bridge.next_profile_wait = bridge.next_profile_wait.wrapping_add(1).max(1);
+            let stale = bridge.next_profile_wait;
+            bridge.next_profile_wait = bridge.next_profile_wait.wrapping_add(1).max(1);
+            let newer = bridge.next_profile_wait;
+            bridge.profile_waits.insert(side.clone(), newer);
+            (stale, newer)
+        };
         app.profile_ready(
             &side,
-            current_gen,
-            "Profile stale",
+            stale_wait,
+            crate::reconcile::ExpectedProfile::Regular("Profile stale".into()),
             Err(ardia_engine::EngineError::failed("obsolete failure")),
         );
         assert_eq!(
             app.bridge.lock().profile_waits.get(&side),
-            Some(&(current_gen + 1, folder)),
+            Some(&newer_wait),
             "an obsolete completion must not clear a newer load wait"
         );
         app.bridge.lock().profile_waits.remove(&side);
@@ -1355,8 +1358,13 @@ mod tests {
             Some("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index.html")
         );
 
+        let old_raw = app.store().snapshot().engine_profile(&work);
         let old_folder = crate::reconcile::canonical_profile_folder(&app.store().snapshot(), &work);
-        let stale_gen = app.bridge.lock().profile_generation(&work);
+        let stale_wait = {
+            let mut bridge = app.bridge.lock();
+            bridge.next_profile_wait = bridge.next_profile_wait.wrapping_add(1).max(1);
+            bridge.next_profile_wait
+        };
         app.dispatch_action(Action::ShareProfileData {
             profile: work.clone(),
             with: ProfileId::default_profile(),
@@ -1373,7 +1381,12 @@ mod tests {
         let late_loaded = futures::executor::block_on(world.engine.load_profile(&old_folder))
             .expect("late profile");
         assert!(world.engine.profile_info(late_loaded).is_ok());
-        app.profile_ready(&work, stale_gen, &old_folder, Ok(late_loaded));
+        app.profile_ready(
+            &work,
+            stale_wait,
+            crate::reconcile::ExpectedProfile::Regular(old_raw),
+            Ok(late_loaded),
+        );
         assert!(
             world.engine.profile_info(late_loaded).is_err(),
             "a late load completion for an abandoned folder must release its handle"

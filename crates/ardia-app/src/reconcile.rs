@@ -17,6 +17,15 @@ use crate::coordinator::{AppCoordinator, Applied, HostedWindow, ShellEffect};
 const PROFILE_ATTEMPTS: u32 = 3;
 const WINDOW_ATTEMPTS: u32 = 2;
 
+pub(crate) enum ExpectedProfile {
+    Regular(String),
+    Private {
+        original: ProfileId,
+        original_engine: EngineProfileId,
+        expected_folder: String,
+    },
+}
+
 fn frame_rect(window: &BrowserWindow, fallback: Rect) -> Rect {
     window
         .frame
@@ -122,6 +131,7 @@ impl AppCoordinator {
             return;
         }
         self.take_in_strays(&state, &engine);
+        self.refresh_profile_bindings(&state);
         self.adopt_moved_tabs(&state, &engine);
         self.close_vanished_tabs(&state, &engine);
         self.close_vanished_windows(&state, &engine);
@@ -420,6 +430,71 @@ impl AppCoordinator {
         }
     }
 
+    fn refresh_profile_bindings(&self, state: &BrowserState) {
+        let cleared_settings = {
+            let mut bridge = self.bridge.lock();
+            let stale: Vec<ProfileId> = bridge
+                .profile_keys
+                .iter()
+                .filter(|(profile, key)| {
+                    !profile.is_incognito()
+                        && (!state.profiles.contains_key(*profile)
+                            || state.engine_profile(profile) != **key)
+                })
+                .map(|(profile, _)| profile.clone())
+                .collect();
+            let mut cleared_settings = false;
+            for profile in &stale {
+                bridge.bump_profile_generation(profile);
+                bridge.profiles.forget(profile);
+                bridge.profile_keys.remove(profile);
+                bridge.profile_paths.remove(profile);
+                bridge.profile_failures.remove(profile);
+                bridge.stale_profile_recoveries.remove(profile);
+                bridge.profile_waits.remove(profile);
+                bridge.history_loaded.remove(profile);
+                bridge.extension_lists.remove(profile);
+                bridge.extension_loading.remove(profile);
+                bridge.extension_reload.remove(profile);
+                bridge.extension_watched.remove(profile);
+                bridge.settings_services.forget_profile(profile);
+                bridge.new_tab_pages.forget_profile(profile);
+                bridge.toolbar_snapshots.retain(|window, _| {
+                    state
+                        .window(window.as_str())
+                        .is_none_or(|listed| &listed.profile_id != profile)
+                });
+                cleared_settings |= bridge.settings_data.forget_profile(profile);
+            }
+            if !stale.is_empty() {
+                let keep_private =
+                    |profile: &ProfileId| !stale.contains(&profile.incognito_original());
+                bridge.profiles.retain_private(keep_private);
+                bridge
+                    .profile_keys
+                    .retain(|profile, _| !profile.is_incognito() || keep_private(profile));
+                bridge
+                    .profile_paths
+                    .retain(|profile, _| !profile.is_incognito() || keep_private(profile));
+                bridge
+                    .profile_failures
+                    .retain(|profile, _| !profile.is_incognito() || keep_private(profile));
+                bridge
+                    .profile_waits
+                    .retain(|profile, _| !profile.is_incognito() || keep_private(profile));
+                bridge.window_profiles.retain(|_, profile| {
+                    !stale.contains(profile)
+                        && !(profile.is_incognito()
+                            && stale.contains(&profile.incognito_original()))
+                });
+            }
+            cleared_settings
+        };
+        if cleared_settings {
+            self.signal.emit(ardia_ui::host_data::HostTopics::SYNC);
+        }
+    }
+
     fn close_vanished_tabs(&self, state: &BrowserState, engine: &Arc<dyn BrowserEngine>) {
         let current = self.store().snapshot();
         let gone: Vec<(TabId, EngineTabId)> = {
@@ -429,7 +504,13 @@ impl AppCoordinator {
                 .iter()
                 .filter(|(tab, _)| {
                     state.tab(tab.as_str()).is_none()
-                        || changed_profile(&current, tab, bridge.tab_profiles.get(*tab))
+                        || changed_profile(
+                            &current,
+                            &bridge.profiles,
+                            &bridge.profile_keys,
+                            tab,
+                            bridge.tab_profiles.get(*tab).copied(),
+                        )
                 })
                 .map(|(tab, engine_tab)| (tab.clone(), *engine_tab))
                 .collect()
@@ -533,6 +614,9 @@ impl AppCoordinator {
                 .any(|window| &window.profile_id == profile)
         };
         bridge.profiles.retain_private(open_private);
+        bridge
+            .profile_keys
+            .retain(|profile, _| !profile.is_incognito() || open_private(profile));
         bridge
             .profile_paths
             .retain(|profile, _| !profile.is_incognito() || open_private(profile));
@@ -681,6 +765,7 @@ impl AppCoordinator {
         let forgotten = bridge.profiles.forget_engine(engine_profile);
         for profile in &forgotten {
             bridge.bump_profile_generation(profile);
+            bridge.profile_keys.remove(profile);
             if let Some(path) = bridge.profile_paths.remove(profile) {
                 bridge.downloads_watched.remove(&path);
             }
@@ -715,6 +800,7 @@ impl AppCoordinator {
         let mut bridge = self.bridge.lock();
         bridge.bump_profile_generation(profile);
         bridge.profiles.forget(profile);
+        bridge.profile_keys.remove(profile);
         bridge.profile_paths.remove(profile);
         bridge.profile_waits.remove(profile);
         bridge.profile_failures.remove(profile);
@@ -858,6 +944,10 @@ impl AppCoordinator {
     }
 
     pub(crate) fn resolve_profile(&self, profile: &ProfileId) -> Option<EngineProfileId> {
+        let state = self.store().snapshot();
+        if !profile.is_incognito() {
+            self.refresh_profile_bindings(&state);
+        }
         if let Some(known) = self.engine_profile(profile) {
             return Some(known);
         }
@@ -870,28 +960,38 @@ impl AppCoordinator {
             }
         }
         let engine = self.engine()?;
-        let (reply, expected_folder): (Reply<EngineProfileId>, String) = if profile.is_incognito() {
-            let original = self.resolve_profile(&profile.incognito_original())?;
+        let (reply, expected): (Reply<EngineProfileId>, ExpectedProfile) = if profile.is_incognito()
+        {
+            let original_profile = profile.incognito_original();
+            let original_engine = self.resolve_profile(&original_profile)?;
+            let expected_folder = self.store().snapshot().engine_profile(&original_profile);
             (
-                engine.off_the_record_profile(original),
-                profile.as_str().to_owned(),
+                engine.off_the_record_profile(original_engine),
+                ExpectedProfile::Private {
+                    original: original_profile,
+                    original_engine,
+                    expected_folder,
+                },
             )
         } else {
-            let state = self.store().snapshot();
             if !state.profiles.contains_key(profile) {
                 return None;
             }
-            let wanted = canonical_profile_folder(&state, profile);
+            let folder = state.engine_profile(profile);
+            let wanted = chromium_profile_folder(&folder);
             if let Some(id) = self.shared_loaded_profile(&state, &wanted, engine.as_ref()) {
                 {
                     let mut bridge = self.bridge.lock();
                     bridge.profiles.insert(profile.clone(), id);
+                    bridge.profile_keys.insert(profile.clone(), folder);
                     bridge.profile_failures.remove(profile);
                     bridge.lifecycle.profiles.orphaned.remove(&wanted);
                 }
                 self.note_recovered_stale_profile(&wanted);
                 self.content_blocker_profile_loaded(profile, id);
                 self.note_profile_loaded(profile);
+                self.note_profile_reloaded(profile);
+                self.page_icons_profile_opened();
                 return Some(id);
             }
             let startup = engine.default_profile().ok().filter(|id| {
@@ -906,31 +1006,36 @@ impl AppCoordinator {
                 {
                     let mut bridge = self.bridge.lock();
                     bridge.profiles.insert(profile.clone(), id);
+                    bridge.profile_keys.insert(profile.clone(), folder);
                     bridge.profile_failures.remove(profile);
                     bridge.lifecycle.profiles.orphaned.remove(&wanted);
                 }
                 self.note_recovered_stale_profile(&wanted);
                 self.content_blocker_profile_loaded(profile, id);
                 self.note_profile_loaded(profile);
+                self.note_profile_reloaded(profile);
+                self.page_icons_profile_opened();
                 return Some(id);
             }
             self.note_profile_reopening(&wanted);
-            (engine.load_profile(&wanted), wanted)
+            (
+                engine.load_profile(&wanted),
+                ExpectedProfile::Regular(folder),
+            )
         };
-        let generation = {
+        let wait_id = {
             let mut bridge = self.bridge.lock();
-            let generation = bridge.profile_generation(profile);
-            bridge
-                .profile_waits
-                .insert(profile.clone(), (generation, expected_folder.clone()));
-            generation
+            bridge.next_profile_wait = bridge.next_profile_wait.wrapping_add(1).max(1);
+            let wait_id = bridge.next_profile_wait;
+            bridge.profile_waits.insert(profile.clone(), wait_id);
+            wait_id
         };
         let me = self.weak();
         let wanted = profile.clone();
         self.spawn(async move {
             let result = reply.await;
             if let Some(me) = me.upgrade() {
-                me.profile_ready(&wanted, generation, &expected_folder, result);
+                me.profile_ready(&wanted, wait_id, expected, result);
             }
         });
         self.engine_profile(profile)
@@ -985,10 +1090,10 @@ impl AppCoordinator {
         let still_referenced = {
             let bridge = self.bridge.lock();
             bridge.profiles.iter().any(|(_, id)| id == engine_profile)
-                || bridge
-                    .profile_waits
-                    .values()
-                    .any(|(_, waiting)| waiting == folder)
+                || bridge.profile_waits.keys().any(|waiting| {
+                    state.profiles.contains_key(waiting)
+                        && canonical_profile_folder(&state, waiting) == folder
+                })
         };
         if still_referenced {
             return;
@@ -1000,83 +1105,91 @@ impl AppCoordinator {
     pub(crate) fn profile_ready(
         &self,
         profile: &ProfileId,
-        expected_gen: u64,
-        expected_folder: &str,
+        wait_id: u64,
+        expected: ExpectedProfile,
         result: Result<EngineProfileId, EngineError>,
     ) {
-        let matched = {
+        let current_wait = {
             let mut bridge = self.bridge.lock();
-            let current = bridge.profile_waits.get(profile);
-            if current.is_none_or(|(generation, folder)| {
-                *generation != expected_gen || folder != expected_folder
-            }) {
-                false
-            } else {
+            if bridge.profile_waits.get(profile) == Some(&wait_id) {
                 bridge.profile_waits.remove(profile);
                 true
+            } else {
+                false
             }
         };
-        if !matched {
-            if let Ok(id) = result {
-                self.release_if_unreferenced_folder(expected_folder, id);
+        if !current_wait {
+            if let Ok(id) = result
+                && let ExpectedProfile::Regular(folder) = &expected
+            {
+                self.release_if_unreferenced_folder(&chromium_profile_folder(folder), id);
             }
+            self.mark_dirty();
             return;
         }
         match result {
             Ok(id) => {
-                let state = self.store().snapshot();
-                if profile.is_incognito() {
-                    if !state
-                        .windows
-                        .values()
-                        .any(|window| &window.profile_id == profile)
-                    {
+                let current = self.store().snapshot();
+                let canonical = match &expected {
+                    ExpectedProfile::Regular(folder) => chromium_profile_folder(folder),
+                    ExpectedProfile::Private { .. } => profile.as_str().to_owned(),
+                };
+                if let Some(engine) = self.engine() {
+                    let Ok(info) = engine.profile_info(id) else {
+                        self.profile_failed(profile, &EngineError::UnknownProfile(id));
                         return;
-                    }
-                    if self
-                        .engine()
-                        .is_some_and(|engine| !engine_profile_live(engine.as_ref(), id))
-                    {
+                    };
+                    if info.destroyed {
                         self.profile_failed(profile, &EngineError::UnknownProfile(id));
                         return;
                     }
-                } else {
-                    if !state.profiles.contains_key(profile) {
-                        self.release_if_unreferenced_folder(expected_folder, id);
-                        return;
-                    }
-                    let wanted = canonical_profile_folder(&state, profile);
-                    if wanted != expected_folder {
-                        self.release_if_unreferenced_folder(expected_folder, id);
+                    if let ExpectedProfile::Regular(_) = &expected
+                        && !info.path.is_empty()
+                        && std::path::Path::new(&info.path)
+                            .file_name()
+                            .is_some_and(|name| name != canonical.as_str())
+                    {
                         self.mark_dirty();
                         return;
                     }
-                    if let Some(engine) = self.engine() {
-                        let Ok(info) = engine.profile_info(id) else {
-                            self.profile_failed(profile, &EngineError::UnknownProfile(id));
-                            return;
-                        };
-                        if info.destroyed {
-                            self.profile_failed(profile, &EngineError::UnknownProfile(id));
-                            return;
+                }
+                let valid = {
+                    let mut bridge = self.bridge.lock();
+                    let still_matches = match &expected {
+                        ExpectedProfile::Regular(folder) => {
+                            current.profiles.contains_key(profile)
+                                && canonical_profile_folder(&current, profile)
+                                    == chromium_profile_folder(folder)
                         }
-                        if !info.path.is_empty()
-                            && std::path::Path::new(&info.path)
-                                .file_name()
-                                .is_some_and(|name| name != wanted.as_str())
-                        {
-                            self.mark_dirty();
-                            return;
+                        ExpectedProfile::Private {
+                            original,
+                            original_engine,
+                            expected_folder,
+                        } => {
+                            current.profiles.contains_key(original)
+                                && canonical_profile_folder(&current, original)
+                                    == chromium_profile_folder(expected_folder)
+                                && bridge.profiles.engine_of(original) == Some(*original_engine)
+                        }
+                    };
+                    if still_matches {
+                        bridge.profiles.insert(profile.clone(), id);
+                        bridge.profile_failures.remove(profile);
+                        bridge.lifecycle.profiles.orphaned.remove(&canonical);
+                        if let ExpectedProfile::Regular(folder) = &expected {
+                            bridge.profile_keys.insert(profile.clone(), folder.clone());
                         }
                     }
+                    still_matches
+                };
+                if !valid {
+                    if let ExpectedProfile::Regular(_) = &expected {
+                        self.release_if_unreferenced_folder(&canonical, id);
+                    }
+                    self.mark_dirty();
+                    return;
                 }
-                {
-                    let mut bridge = self.bridge.lock();
-                    bridge.profiles.insert(profile.clone(), id);
-                    bridge.profile_failures.remove(profile);
-                    bridge.lifecycle.profiles.orphaned.remove(expected_folder);
-                }
-                self.note_recovered_stale_profile(expected_folder);
+                self.note_recovered_stale_profile(&canonical);
                 self.content_blocker_profile_loaded(profile, id);
                 self.mark_dirty();
                 self.note_profile_loaded(profile);
@@ -1165,7 +1278,7 @@ impl AppCoordinator {
             },
         ) {
             Ok(engine_tab) => {
-                self.bind_tab(tab, engine_tab, window);
+                self.bind_tab_in(tab, engine_tab, window, Some(profile));
                 self.note_page_opened(listed);
                 self.tag_for_restore(tab, engine_tab, &listed.profile_id, engine);
                 if let Some(page) = internal {
@@ -1418,37 +1531,51 @@ impl AppCoordinator {
     }
 
     pub(crate) fn bind_tab(&self, tab: &TabId, engine_tab: EngineTabId, window: &WindowId) {
-        let profile = self
+        self.bind_tab_in(tab, engine_tab, window, None);
+    }
+
+    pub(crate) fn bind_tab_in(
+        &self,
+        tab: &TabId,
+        engine_tab: EngineTabId,
+        window: &WindowId,
+        known_profile: Option<EngineProfileId>,
+    ) {
+        let listed_profile = self
             .store()
             .snapshot()
             .tab(tab.as_str())
             .map(|listed| listed.profile_id.clone());
-        let engine_profile = self
-            .engine()
-            .and_then(|engine| engine.tab_info(engine_tab).ok())
-            .and_then(|info| info.profile)
+        let engine_profile = known_profile
             .or_else(|| {
-                profile
+                self.engine()
+                    .and_then(|engine| engine.tab_info(engine_tab).ok())
+                    .and_then(|info| info.profile)
+            })
+            .or_else(|| {
+                listed_profile
                     .as_ref()
-                    .and_then(|profile| self.engine_profile(profile))
+                    .and_then(|profile| self.bridge.lock().profiles.engine_of(profile))
             });
         {
             let mut bridge = self.bridge.lock();
             bridge.tabs.insert(tab.clone(), engine_tab);
             bridge.tab_homes.insert(tab.clone(), window.clone());
-            let generation = profile
+            let generation = listed_profile
                 .as_ref()
                 .map_or(0, |profile| bridge.profile_generation(profile));
-            match profile {
-                Some(profile) => bridge.tab_profiles.insert(tab.clone(), profile),
-                None => bridge.tab_profiles.remove(tab),
-            };
             match engine_profile {
-                Some(engine_profile) => bridge
-                    .tab_engine_profiles
-                    .insert(tab.clone(), (engine_profile, generation)),
-                None => bridge.tab_engine_profiles.remove(tab),
-            };
+                Some(engine_profile) => {
+                    bridge.tab_profiles.insert(tab.clone(), engine_profile);
+                    bridge
+                        .tab_engine_profiles
+                        .insert(tab.clone(), (engine_profile, generation));
+                }
+                None => {
+                    bridge.tab_profiles.remove(tab);
+                    bridge.tab_engine_profiles.remove(tab);
+                }
+            }
             bridge.applied.entry(tab.clone()).or_default();
             bridge.pending_tabs.remove(tab);
         }
@@ -1531,7 +1658,9 @@ impl AppCoordinator {
             return;
         };
         match engine.duplicate_tab(engine_window, source_tab, profile, false) {
-            Ok(Some(engine_tab)) => self.bind_tab(copy, engine_tab, &listed.window_id),
+            Ok(Some(engine_tab)) => {
+                self.bind_tab_in(copy, engine_tab, &listed.window_id, Some(profile))
+            }
             Ok(None) => log::debug!("the engine didn't copy {source}'s history"),
             Err(problem) => log::warn!("{source} couldn't be copied: {problem}"),
         }
@@ -1649,11 +1778,26 @@ pub(crate) fn canonical_profile_folder(state: &BrowserState, profile: &ProfileId
     chromium_profile_folder(&state.engine_profile(profile))
 }
 
-fn changed_profile(state: &BrowserState, tab: &TabId, bound: Option<&ProfileId>) -> bool {
+fn changed_profile(
+    state: &BrowserState,
+    profiles: &crate::maps::ProfileMap,
+    profile_keys: &std::collections::HashMap<ProfileId, String>,
+    tab: &TabId,
+    bound: Option<EngineProfileId>,
+) -> bool {
     bound.is_some_and(|bound| {
-        state
-            .tab(tab.as_str())
-            .is_some_and(|listed| &listed.profile_id != bound)
+        state.tab(tab.as_str()).is_some_and(|listed| {
+            if let Some(target) = profiles.engine_of(&listed.profile_id) {
+                target != bound
+            } else {
+                let wanted = state.engine_profile(&listed.profile_id);
+                !profile_keys.iter().any(|(other, key)| {
+                    !other.is_incognito()
+                        && *key == wanted
+                        && profiles.engine_of(other) == Some(bound)
+                })
+            }
+        })
     })
 }
 
@@ -1677,5 +1821,313 @@ mod little_frame_tests {
         assert_eq!((frame.width, frame.height), (900.0, 640.0));
         let broken = little_ardia_frame([f64::NAN, -4.0]);
         assert_eq!((broken.width, broken.height), (900.0, 640.0));
+    }
+
+    fn coordinator_with_mock() -> (Arc<AppCoordinator>, Arc<ardia_engine::MockBrowserEngine>) {
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(Default::default()),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("reconcile"),
+        ));
+        let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
+        let app = AppCoordinator::new(
+            store,
+            engine.clone(),
+            crate::coordinator::CoordinatorConfig {
+                scratch: true,
+                ..Default::default()
+            },
+        );
+        app.set_waker(|| {});
+        app.start();
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        (app, engine)
+    }
+
+    #[test]
+    fn shared_profile_shortcut_resumes_waiting_download_settings() {
+        let (app, engine) = coordinator_with_mock();
+        let default = app.store().snapshot().profile_order[0].clone();
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        app.dispatch_action(Action::ShareProfileData {
+            profile: work.clone(),
+            with: default,
+        })
+        .unwrap();
+        assert_eq!(app.engine_profile(&work), None);
+        let calls_before = engine.calls().len();
+        let _ = app.cached_download_settings(&work);
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        assert!(app.engine_profile(&work).is_some());
+        assert!(
+            engine.calls()[calls_before..].iter().any(|call| matches!(
+                call,
+                ardia_engine::mock::MockCall::Service { name, .. } if name == "ac_downloads_settings"
+            )),
+            "shared-profile shortcut must resume waiting download settings via note_profile_loaded"
+        );
+    }
+
+    #[test]
+    fn stale_private_profile_reply_is_discarded_after_original_shares_data() {
+        let (app, _) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let default = app.store().snapshot().profile_order[0].clone();
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        let old_work_engine = app.engine_profile(&work).expect("work loaded");
+        let old_folder = app.store().snapshot().engine_profile(&work);
+        let private_work = ProfileId::incognito(&window, &work);
+        let stale_wait_id = {
+            let mut bridge = app.bridge.lock();
+            bridge.next_profile_wait += 1;
+            let id = bridge.next_profile_wait;
+            bridge.profile_waits.insert(private_work.clone(), id);
+            id
+        };
+
+        app.dispatch_action(Action::ShareProfileData {
+            profile: work.clone(),
+            with: default,
+        })
+        .unwrap();
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+
+        let newer_wait_id = {
+            let mut bridge = app.bridge.lock();
+            bridge.next_profile_wait += 1;
+            let id = bridge.next_profile_wait;
+            bridge.profile_waits.insert(private_work.clone(), id);
+            id
+        };
+
+        let stale_private_engine = EngineProfileId::from_raw(999).unwrap();
+        app.profile_ready(
+            &private_work,
+            stale_wait_id,
+            ExpectedProfile::Private {
+                original: work,
+                original_engine: old_work_engine,
+                expected_folder: old_folder,
+            },
+            Ok(stale_private_engine),
+        );
+        assert_eq!(
+            app.engine_profile(&private_work),
+            None,
+            "late private completion from pre-share storage must be discarded"
+        );
+        assert_eq!(
+            app.bridge.lock().profile_waits.get(&private_work),
+            Some(&newer_wait_id),
+            "a superseded private reply must not clear a newer pending private load"
+        );
+    }
+
+    #[test]
+    fn sharing_a_profile_clears_stale_cached_download_settings() {
+        let (app, engine) = coordinator_with_mock();
+        engine.set_service_handler("ac_downloads_settings", |profile_dir, _| {
+            let folder = if profile_dir.ends_with("Default") {
+                "/tmp/personal-downloads"
+            } else {
+                "/tmp/work-downloads"
+            };
+            Ok(json!({
+                "folder": folder,
+                "askWhereToSave": false,
+                "managed": false
+            }))
+        });
+        let window = app.store().snapshot().window_order[0].clone();
+        let default = app.store().snapshot().profile_order[0].clone();
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        app.dispatch_action(Action::SwitchProfile {
+            window,
+            profile: work.clone(),
+        })
+        .unwrap();
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        let _ = app.cached_download_settings(&work);
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        assert_eq!(
+            app.cached_download_settings(&work)
+                .map(|settings| settings.folder),
+            Some("/tmp/work-downloads".to_owned())
+        );
+
+        app.dispatch_action(Action::ShareProfileData {
+            profile: work.clone(),
+            with: default,
+        })
+        .unwrap();
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        assert_eq!(
+            app.cached_download_settings(&work),
+            None,
+            "sharing a profile clears stale cached download settings and triggers a fresh read"
+        );
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        assert_eq!(
+            app.cached_download_settings(&work)
+                .map(|settings| settings.folder),
+            Some("/tmp/personal-downloads".to_owned()),
+            "after sharing, download settings reflect the shared profile's folder"
+        );
+    }
+
+    #[test]
+    fn binding_a_pre_share_engine_tab_records_the_engines_actual_profile_and_retires_it() {
+        let (app, engine) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let engine_window = app.engine_window(&window).expect("engine window");
+        let default = app.store().snapshot().profile_order[0].clone();
+        let default_engine = app.engine_profile(&default).expect("default loaded");
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        let old_work_engine = app.engine_profile(&work).expect("work loaded");
+        assert_ne!(old_work_engine, default_engine);
+
+        app.dispatch_action(Action::ShareProfileData {
+            profile: work.clone(),
+            with: default,
+        })
+        .unwrap();
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        assert_eq!(app.engine_profile(&work), Some(default_engine));
+
+        let pre_share_engine_tab = engine
+            .open_tab(
+                engine_window,
+                OpenTab {
+                    url: "https://pending-link.example/".into(),
+                    profile: old_work_engine,
+                    foreground: false,
+                },
+            )
+            .expect("pre-share engine tab");
+        assert_eq!(
+            engine.tab_info(pre_share_engine_tab).unwrap().profile,
+            Some(old_work_engine)
+        );
+
+        let link_tab = app
+            .dispatch_action(Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://pending-link.example/".into()),
+                    profile: Some(work),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .expect("link tab");
+        app.bind_tab(&link_tab, pre_share_engine_tab, &window);
+        assert_eq!(
+            app.bridge.lock().tab_profiles.get(&link_tab).copied(),
+            Some(old_work_engine),
+            "bind_tab must record the engine tab's actual profile rather than the refreshed cache"
+        );
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        let replacement = app
+            .engine_tab(&link_tab)
+            .expect("link tab reopened in shared profile");
+        assert_ne!(
+            replacement, pre_share_engine_tab,
+            "changed_profile retires a pre-share link tab once bind_tab records its real engine profile"
+        );
+        assert_eq!(
+            engine.tab_info(replacement).unwrap().profile,
+            Some(default_engine)
+        );
     }
 }

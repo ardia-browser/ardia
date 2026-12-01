@@ -3218,9 +3218,11 @@ impl BrowserWindowView {
                 }));
             }
             let hole = if tab.live.peek && !tab.live.fullscreen {
-                self.peek_motion.frame().map_or_else(gpui::Corners::default, |frame| {
-                    crate::content::peek_overlay::peek_native_hole(&frame, layout.frame.inset)
-                })
+                self.peek_motion
+                    .frame()
+                    .map_or_else(gpui::Corners::default, |frame| {
+                        crate::content::peek_overlay::peek_native_hole(&frame, layout.frame.inset)
+                    })
             } else {
                 gpui::Corners::default()
             };

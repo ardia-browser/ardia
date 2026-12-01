@@ -1039,10 +1039,9 @@ mod tests {
         world.pump();
         {
             let mut bridge = app.bridge.lock();
-            let generation = bridge.profile_generation(&side);
-            bridge
-                .profile_waits
-                .insert(side.clone(), (generation, folder.clone()));
+            bridge.next_profile_wait = bridge.next_profile_wait.wrapping_add(1).max(1);
+            let wait_id = bridge.next_profile_wait;
+            bridge.profile_waits.insert(side.clone(), wait_id);
         }
         app.check_idle_profiles(&app.store().snapshot(), 1_000_000);
         assert_eq!(

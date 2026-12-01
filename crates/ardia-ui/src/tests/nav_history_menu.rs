@@ -229,3 +229,28 @@ fn reload_and_stop_cross_fade_in_both_layouts(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn disabled_sidebar_history_buttons_do_not_open_the_header_menu(cx: &mut TestAppContext) {
+    for button in ["arc-back", "arc-forward"] {
+        let browser = with_history(cx, &[("addressBar", "sidebar")]);
+        browser.act(
+            cx,
+            Action::UpdatePage {
+                tab: browser.active(),
+                update: PageUpdate {
+                    can_go_back: Some(false),
+                    can_go_forward: Some(false),
+                    ..PageUpdate::default()
+                },
+            },
+        );
+        browser.redraw(cx);
+        right_click(&browser, cx, button);
+        assert!(
+            browser.bounds(cx, "context-menu").is_none(),
+            "{button}: the sidebar header menu must stay closed"
+        );
+        assert!(browser.bounds(cx, "history-menu").is_none());
+    }
+}

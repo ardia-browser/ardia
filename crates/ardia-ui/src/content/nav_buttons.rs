@@ -389,6 +389,7 @@ impl RenderOnce for HistoryButton {
             .when(enabled, |this| gesture.attach(this, state.clone(), reduce))
             .when(!enabled, |this| {
                 this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             })
             .tooltip(tooltip(tip, &self.p))
             .children(face)

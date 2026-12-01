@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -240,4 +240,15 @@ test("a board cache held by another fetch is given up on with exit 2, not waited
   const [code, ...rest] = holder.stdout.split("\n");
   assert.equal(code, "2", holder.stdout + holder.stderr);
   assert.match(rest.join("\n"), /held its cache/);
+});
+
+test("a green PR with auto-merge off needs the agent once the repository allows auto-merge", () => {
+  const allowed = setup({ prs: [entry({ autoMerge: false })] });
+  const board = JSON.parse(readFileSync(allowed.board, "utf8"));
+  writeFileSync(allowed.board, JSON.stringify({ ...board, autoMergeAllowed: true }));
+  const result = run(["--watch", "7", "--deadline", "5"], allowed.env);
+  assert.equal(result.status, 3);
+  assert.match(result.out, /auto-merge is off: run scripts\/agent\/land 7/);
+  const notYet = setup({ prs: [entry({ autoMerge: false })] });
+  assert.equal(run(["--status", "7"], notYet.env).status, 0);
 });

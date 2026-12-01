@@ -125,7 +125,8 @@ def find(board, number):
     return None
 
 
-def needs_you(entry, default_branch):
+def needs_you(entry, board):
+    default_branch = board.get("defaultBranch", "main")
     reasons = []
     if entry.get("draft"):
         reasons.append("it's a draft: mark it ready for review")
@@ -137,18 +138,20 @@ def needs_you(entry, default_branch):
         reasons.append(f"{entry['threads']} unresolved review thread(s)")
     if entry.get("gate") == "failure":
         reasons.extend(entry.get("gateReasons") or ["the Land gate failed"])
+    if entry.get("gate") == "success" and not entry.get("autoMerge") and board.get("autoMergeAllowed") and not reasons:
+        reasons.append(f"it's green but auto-merge is off: run scripts/agent/land {entry['number']}")
     for reason in entry.get("stalled") or []:
         if reason not in reasons and not reason.startswith("Still waiting"):
             reasons.append(reason)
     return reasons
 
 
-def describe(entry, default_branch):
+def describe(entry, board):
     gate = entry.get("gate", "unknown")
     lines = [f"#{entry['number']} {entry.get('title', '')}".rstrip(), f"  head {entry.get('head', '')[:9]}  gate {gate}  auto-merge {'on' if entry.get('autoMerge') else 'off'}"]
     for reason in entry.get("gateReasons") or []:
         lines.append(f"  gate: {reason}")
-    for reason in needs_you(entry, default_branch):
+    for reason in needs_you(entry, board):
         if reason not in (entry.get("gateReasons") or []):
             lines.append(f"  needs you: {reason}")
     return "\n".join(lines)
@@ -197,7 +200,6 @@ def watch(number, head, deadline):
     asked_at = None
     while True:
         board = checked_board()
-        default_branch = board.get("defaultBranch", "main")
         entry = find(board, number)
         if entry is None:
             if asked_at is None or time.monotonic() - asked_at >= ASK_EVERY:
@@ -218,11 +220,11 @@ def watch(number, head, deadline):
                 print(f"#{number}: the board still shows head {entry.get('head', '')[:9]}, waiting for {head[:9]}")
             last = "head"
         else:
-            reasons = needs_you(entry, default_branch)
+            reasons = needs_you(entry, board)
             if reasons:
-                print(describe(entry, default_branch))
+                print(describe(entry, board))
                 return EXIT_NEEDS_YOU
-            summary = describe(entry, default_branch)
+            summary = describe(entry, board)
             if summary != last:
                 print(summary, flush=True)
             last = summary
@@ -245,13 +247,12 @@ def main(argv):
     try:
         if args.board:
             board = checked_board()
-            default_branch = board.get("defaultBranch", "main")
-            picked = [entry for entry in board.get("prs", []) if needs_you(entry, default_branch) or (entry.get("gate") == "success" and not entry.get("autoMerge"))]
+            picked = [entry for entry in board.get("prs", []) if needs_you(entry, board) or (entry.get("gate") == "success" and not entry.get("autoMerge"))]
             if args.json:
                 print(json.dumps(picked, indent=1))
             else:
                 for entry in picked:
-                    print(describe(entry, default_branch))
+                    print(describe(entry, board))
             return 0
         if args.pr is None:
             parser.error("name a pull request number")
@@ -266,12 +267,11 @@ def main(argv):
         if entry is None:
             print(f"#{args.pr} isn't on the board yet (the shepherd writes it every 5 minutes)")
             return 0 if ok else EXIT_NEEDS_YOU
-        default_branch = board.get("defaultBranch", "main")
         if args.json:
             print(json.dumps(entry, indent=1))
         else:
-            print(describe(entry, default_branch))
-        if needs_you(entry, default_branch) or not ok:
+            print(describe(entry, board))
+        if needs_you(entry, board) or not ok:
             return EXIT_NEEDS_YOU
         return 0
     except (BoardUnavailable, subprocess.TimeoutExpired) as error:

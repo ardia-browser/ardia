@@ -173,6 +173,7 @@ AC_PROFILE_CALL(ac_site_data_clear, ardia::OffTheRecord::kAllow) {
                           }
                           content::BrowsingDataRemover* remover =
                               profile->GetBrowsingDataRemover();
+                          auto filter = ardia::SiteFilter(domain);
                           remover->RemoveWithFilterAndReply(
                               base::Time(), base::Time::Max(),
                               ardia::kSiteDataTypes,
@@ -180,7 +181,7 @@ AC_PROFILE_CALL(ac_site_data_clear, ardia::OffTheRecord::kAllow) {
                                       ORIGIN_TYPE_UNPROTECTED_WEB |
                                   content::BrowsingDataRemover::
                                       ORIGIN_TYPE_PROTECTED_WEB,
-                              ardia::SiteFilter(domain),
+                              std::move(filter),
                               new ardia::SiteDataCleared(
                                   remover, std::move(reply), deleted,
                                   std::move(domain), std::move(fence)));

@@ -5,8 +5,10 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "net/cookies/cookie_partition_key_collection.h"
 #include "site_storage_tasks.h"
+#include "url/gurl.h"
 namespace network::mojom {
 struct CookieDeletionFilter {
   static std::unique_ptr<CookieDeletionFilter> New() { return std::make_unique<CookieDeletionFilter>(); }
@@ -26,9 +28,11 @@ class CookieManager {
   void DeleteCookies(CookieDeletionFilterPtr filter, Callback callback) {
     test::Post([this, filter = std::move(filter), callback = std::move(callback)]() mutable {
       auto domain_matches = [](const std::string& host, const std::string& domain) {
-        return !domain.empty() &&
-               (host == domain ||
-                (host.size() > domain.size() && host.ends_with("." + domain)));
+        if (domain.empty() || host.empty()) return false;
+        const std::string reg = net::registry_controlled_domains::GetDomainAndRegistry(
+            GURL("https://" + host + "/"),
+            net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+        return (reg.empty() ? host : reg) == domain;
       };
       uint32_t deleted = 0;
       std::vector<StoredCookie> kept;

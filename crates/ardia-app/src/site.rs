@@ -535,12 +535,14 @@ impl AppCoordinator {
                 return;
             };
             let reply = me.clear_one_site(engine, dir, carry_profile, origin.clone());
-            let cookies = reply
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .and_then(|value| value.get("cookies").and_then(Value::as_u64))
-                .unwrap_or(0);
+            let outcome = reply.await.ok().and_then(Result::ok);
+            let cookies = outcome
+                .as_ref()
+                .and_then(|value| value.get("cookies").and_then(Value::as_u64));
+            let storage = outcome
+                .as_ref()
+                .and_then(|value| value.get("storage").and_then(Value::as_bool))
+                .unwrap_or(false);
             let still_there = me
                 .store
                 .snapshot()
@@ -549,13 +551,17 @@ impl AppCoordinator {
             if still_there {
                 me.reload(tab.clone(), false);
             }
-            let note = if cookies > 0 {
-                format!(
-                    "Cleared {cookies} cookie{} and site data",
-                    if cookies == 1 { "" } else { "s" }
-                )
-            } else {
-                "Cleared site data".to_owned()
+            let note = match (cookies, storage) {
+                (Some(count), true) if count > 0 => format!(
+                    "Cleared {count} cookie{} and site data",
+                    if count == 1 { "" } else { "s" }
+                ),
+                (Some(_), true) => "Cleared site data".to_owned(),
+                (Some(count), false) if count > 0 => format!(
+                    "Cleared {count} cookie{}, but some site data couldn't be cleared",
+                    if count == 1 { "" } else { "s" }
+                ),
+                _ => "Some site data couldn't be cleared".to_owned(),
             };
             me.store_panel(&tab, |panel| panel.cleared = Some(note));
         });

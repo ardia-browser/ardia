@@ -1020,7 +1020,11 @@ pub(super) fn suffix_subdomain_of(host: &str, target_site: &str) -> Option<Strin
     bare.ends_with(&format!(".{target}")).then_some(bare)
 }
 
-pub fn same_registrable_site(candidate_host: &str, target_site: &str) -> bool {
+pub fn same_registrable_site_in(
+    candidate_host: &str,
+    target_site: &str,
+    resolved: &HashMap<String, String>,
+) -> bool {
     let bare = bare_domain(candidate_host);
     let target = bare_domain(target_site);
     if bare.is_empty() || target.is_empty() {
@@ -1029,7 +1033,7 @@ pub fn same_registrable_site(candidate_host: &str, target_site: &str) -> bool {
     if bare == target {
         return true;
     }
-    bare.ends_with(&format!(".{target}")) && knows_host(&bare) && site_of_host(&bare) == target
+    bare.ends_with(&format!(".{target}")) && resolved.get(&bare).is_some_and(|site| site == &target)
 }
 
 fn ledger_site_clear_candidates(
@@ -1056,7 +1060,12 @@ fn ledger_site_clear_candidates(
     })
 }
 
-pub fn forget_site_bases(data_dir: Option<&Path>, profile: &str, target_site: &str) {
+pub fn forget_site_bases(
+    data_dir: Option<&Path>,
+    profile: &str,
+    target_site: &str,
+    resolved: &HashMap<String, String>,
+) {
     let target = bare_domain(target_site);
     if target.is_empty() {
         return;
@@ -1068,9 +1077,10 @@ pub fn forget_site_bases(data_dir: Option<&Path>, profile: &str, target_site: &s
         let cookies_before = p.cookies.len();
         let storage_before = p.storage.len();
         p.cookies
-            .retain(|key, _| !same_registrable_site(domain_of_key(key), &target));
-        p.storage
-            .retain(|origin, _| !same_registrable_site(&host_of_origin(origin), &target));
+            .retain(|key, _| !same_registrable_site_in(domain_of_key(key), &target, resolved));
+        p.storage.retain(|origin, _| {
+            !same_registrable_site_in(&host_of_origin(origin), &target, resolved)
+        });
         p.cookies.len() != cookies_before || p.storage.len() != storage_before
     });
     if changed {
@@ -1078,65 +1088,96 @@ pub fn forget_site_bases(data_dir: Option<&Path>, profile: &str, target_site: &s
     }
 }
 
-fn webkit_site_clear_candidates(
+#[cfg(target_os = "macos")]
+type WebKitClearSnapshot = native::SiteClearSnapshot;
+
+#[cfg(not(target_os = "macos"))]
+struct WebKitClearSnapshot;
+
+fn snapshot_webkit_site_clear(
     profile: &str,
     target_site: &str,
-) -> LocalBoxFuture<'static, (Vec<String>, bool)> {
+) -> LocalBoxFuture<'static, (WebKitClearSnapshot, Vec<String>, bool)> {
     #[cfg(target_os = "macos")]
     {
-        native::site_clear_candidates(profile, target_site)
+        native::snapshot_site_clear(profile, target_site)
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (profile, target_site);
-        futures::future::ready((Vec::new(), true)).boxed_local()
+        futures::future::ready((WebKitClearSnapshot, Vec::new(), true)).boxed_local()
     }
 }
 
-fn clear_webkit_site(profile: &str, target_site: &str) -> LocalBoxFuture<'static, (u64, bool)> {
+fn execute_webkit_site_clear(
+    snapshot: WebKitClearSnapshot,
+    target_site: &str,
+    resolved: &HashMap<String, String>,
+) -> LocalBoxFuture<'static, (u64, bool)> {
     #[cfg(target_os = "macos")]
     {
-        native::clear_site(profile, target_site)
+        native::execute_site_clear(snapshot, target_site, resolved)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (profile, target_site);
+        let _ = (snapshot, target_site, resolved);
         futures::future::ready((0, true)).boxed_local()
     }
 }
 
-fn learn_domains_with_engine(
+fn resolve_domains_with_engine(
     engine: Arc<dyn ardia_engine::BrowserEngine>,
     hosts: Vec<String>,
-) -> LocalBoxFuture<'static, ()> {
+) -> LocalBoxFuture<'static, HashMap<String, String>> {
+    let mut resolved = HashMap::new();
+    let mut missing = Vec::new();
     let mut seen = HashSet::new();
-    let wanted: Vec<String> = hosts
-        .into_iter()
-        .map(|h| bare_domain(&h))
-        .filter(|h| !h.is_empty() && !knows_host(h) && seen.insert(h.clone()))
-        .collect();
-    if wanted.is_empty() {
-        return futures::future::ready(()).boxed_local();
+    with_book(|book| {
+        for host in hosts {
+            let bare = bare_domain(&host);
+            if bare.is_empty() || !seen.insert(bare.clone()) {
+                continue;
+            }
+            if let Some(site) = book.domains.get(&bare) {
+                resolved.insert(bare, site.clone());
+            } else {
+                missing.push(bare);
+            }
+        }
+    });
+    if missing.is_empty() {
+        return futures::future::ready(resolved).boxed_local();
     }
     async move {
-        for chunk in wanted.chunks(256) {
+        for chunk in missing.chunks(256) {
             let chunk_vec = chunk.to_vec();
             let reply = Services::new(engine.as_ref(), "")
                 .sites()
                 .registrable_domains(&chunk_vec);
             let work = async move {
+                let mut batch = Vec::new();
                 if let Ok(value) = reply.await
                     && let Some(domains) = value.get("domains").and_then(Value::as_array)
                 {
                     for (host, domain) in chunk_vec.iter().zip(domains) {
                         if let Some(domain) = domain.as_str() {
-                            remember_domain(host, domain);
+                            let site = bare_domain(domain);
+                            if !site.is_empty()
+                                && (host == &site || host.ends_with(&format!(".{site}")))
+                            {
+                                remember_domain(host, &site);
+                                batch.push((host.clone(), site));
+                            }
                         }
                     }
                 }
+                batch
             };
-            with_deadline(work, LOOKUP_DEADLINE, ()).await;
+            for (host, site) in with_deadline(work, LOOKUP_DEADLINE, Vec::new()).await {
+                resolved.insert(host, site);
+            }
         }
+        resolved
     }
     .boxed_local()
 }
@@ -1514,9 +1555,10 @@ impl AppCoordinator {
         self.spawn_under(consent, async move {
             let _guard = guard;
             let drained = settled.await;
+            let off_the_record = carry_profile.contains('@');
             let mut cleared = Services::new(engine.as_ref(), &dir)
                 .sites()
-                .clear_data(&origin)
+                .clear_data_in(&origin, off_the_record)
                 .await;
             let mut wk_cookies = 0u64;
             let mut local_ok = drained;
@@ -1531,36 +1573,36 @@ impl AppCoordinator {
                         remember_domain(&host, &domain);
                         (domain, true)
                     } else {
-                        learn_domains_with_engine(Arc::clone(&engine), vec![host.clone()]).await;
-                        if knows_host(&host) {
-                            (site_of_host(&host), true)
+                        let looked_up =
+                            resolve_domains_with_engine(Arc::clone(&engine), vec![host.clone()])
+                                .await;
+                        if let Some(site) = looked_up.get(&host) {
+                            (site.clone(), true)
                         } else {
                             (host.clone(), false)
                         }
                     };
-                    let mut unknown: Vec<String> = ledger_site_clear_candidates(
+                    let mut all_candidates = ledger_site_clear_candidates(
                         data_dir.as_deref(),
                         &carry_profile,
                         &target_site,
-                    )
-                    .into_iter()
-                    .filter(|h| !knows_host(h))
-                    .collect();
-                    let (wk_candidates, listed_ok) =
-                        webkit_site_clear_candidates(&carry_profile, &target_site).await;
-                    for candidate in wk_candidates {
-                        if !knows_host(&candidate) {
-                            unknown.push(candidate);
-                        }
+                    );
+                    let (wk_snapshot, wk_candidates, listed_ok) =
+                        snapshot_webkit_site_clear(&carry_profile, &target_site).await;
+                    all_candidates.extend(wk_candidates);
+                    let mut resolved =
+                        resolve_domains_with_engine(Arc::clone(&engine), all_candidates.clone())
+                            .await;
+                    if site_resolved {
+                        resolved.insert(host.clone(), target_site.clone());
                     }
-                    if !unknown.is_empty() {
-                        learn_domains_with_engine(Arc::clone(&engine), unknown.clone()).await;
-                    }
-                    let all_candidates_resolved = unknown.iter().all(|h| knows_host(h));
+                    let all_candidates_resolved = all_candidates
+                        .iter()
+                        .all(|h| resolved.contains_key(&bare_domain(h)));
                     let (deleted, webkit_ok) =
-                        clear_webkit_site(&carry_profile, &target_site).await;
+                        execute_webkit_site_clear(wk_snapshot, &target_site, &resolved).await;
                     wk_cookies = deleted;
-                    forget_site_bases(data_dir.as_deref(), &carry_profile, &target_site);
+                    forget_site_bases(data_dir.as_deref(), &carry_profile, &target_site, &resolved);
                     local_ok = drained
                         && site_resolved
                         && listed_ok
@@ -3607,7 +3649,7 @@ mod tests {
             Ok(json!({ "cookies": 1, "storage": true, "domain": "uncached-engine.test" }))
         });
         mock.set_service_handler("ac_registrable_domains", |_, _| {
-            Err(ardia_engine::EngineError::Protocol("lookup failed".into()))
+            Err(ardia_engine::EngineError::failed("lookup failed"))
         });
         with_ledger(None, |ledger| {
             let p = ledger.entry(profile.clone()).or_default();
@@ -3656,7 +3698,7 @@ mod tests {
             Ok(json!({ "cookies": 1, "storage": true }))
         });
         mock.set_service_handler("ac_registrable_domains", |_, _| {
-            Err(ardia_engine::EngineError::Protocol("lookup failed".into()))
+            Err(ardia_engine::EngineError::failed("lookup failed"))
         });
         let engine: Arc<dyn ardia_engine::BrowserEngine> = mock;
         let dir = app.profile_dir_of(&profile).expect("the profile's folder");
@@ -3702,6 +3744,58 @@ mod tests {
         };
         let value = outcome.expect("the clear answers");
         assert_eq!(value["storage"], json!(false));
+    }
+
+    #[test]
+    fn clearing_a_private_tab_routes_off_the_record() {
+        let (app, mock, profile, _page) = carry_app("private-clear-otr");
+        let saw_otr = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&saw_otr);
+        mock.set_service_handler("ac_site_data_clear", move |_, args| {
+            flag.store(
+                args.get("offTheRecord").and_then(Value::as_bool) == Some(true),
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            Ok(json!({ "cookies": 1, "storage": true, "domain": "private-clear.test" }))
+        });
+        with_ledger(None, |ledger| {
+            let p = ledger.entry(profile.clone()).or_default();
+            p.cookies
+                .insert("regular\u{1}.private-clear.test\u{1}/".into(), "f|1".into());
+        });
+        let engine: Arc<dyn ardia_engine::BrowserEngine> = mock;
+        let dir = app.profile_dir_of(&profile).expect("the profile's folder");
+        let private_profile = format!("incognito@{profile}");
+        let mut clear = app.clear_one_site(
+            engine,
+            dir,
+            private_profile,
+            "https://private-clear.test".into(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let outcome = loop {
+            if let Some(answer) = (&mut clear).now_or_never() {
+                break answer.expect("the clear answers");
+            }
+            assert!(Instant::now() < deadline, "the clear never finished");
+            app.pump();
+            app.poll_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let value = outcome.expect("the clear succeeds");
+        assert_eq!(value["storage"], json!(true));
+        assert!(
+            saw_otr.load(std::sync::atomic::Ordering::SeqCst),
+            "private site clear must send offTheRecord: true to Chromium"
+        );
+        with_ledger(None, |ledger| {
+            assert!(
+                ledger[&profile]
+                    .cookies
+                    .contains_key("regular\u{1}.private-clear.test\u{1}/"),
+                "clearing a private tab must not remove regular-profile ledger data"
+            );
+        });
     }
 
     #[test]

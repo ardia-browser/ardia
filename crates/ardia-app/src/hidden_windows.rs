@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 use ardia_engine::{BrowserEngine, EngineProfileId, EngineTabId, EngineWindowId};
 
 use crate::coordinator::AppCoordinator;
-use crate::counted::Counted;
 
 pub const FIRST_RETRY: Duration = Duration::from_secs(1);
 pub const LONGEST_RETRY: Duration = Duration::from_secs(30);
@@ -73,7 +72,7 @@ pub struct HiddenWindows {
     windows: HashMap<EngineWindowId, Hidden>,
     asked: HashSet<(EngineWindowId, EngineTabId)>,
     will_close: HashSet<(EngineWindowId, EngineTabId)>,
-    pending_departures: Vec<Counted<TabOut>>,
+    pending_departures: Vec<crate::counted::Counted<TabOut>>,
     next_confirmation: Option<Instant>,
     cleanup_wanted: bool,
     idle_checked: Option<Instant>,
@@ -687,14 +686,14 @@ impl AppCoordinator {
         self.retry_departures(
             tabs.into_iter()
                 .filter(|tab| tab.purpose == Purpose::Offscreen)
-                .map(Counted::new),
+                .map(crate::counted::Counted::new),
             now,
         );
     }
 
     fn retry_departures(
         &self,
-        departures: impl IntoIterator<Item = Counted<TabOut>>,
+        departures: impl IntoIterator<Item = crate::counted::Counted<TabOut>>,
         now: Instant,
     ) {
         let engine = self.engine();

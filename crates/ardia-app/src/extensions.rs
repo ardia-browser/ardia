@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ardia_engine::{EngineTabId, ExtensionActionStates, ExtensionViewKind, Services, TabCommand};
 use ardia_state::{ProfileId, TabId, WindowId};
@@ -9,6 +10,7 @@ use serde_json::{Value, json};
 use crate::coordinator::AppCoordinator;
 
 pub const MAX_DROPPED_CRX: u64 = 1 << 30;
+const MAX_CRX_INSTALLS: usize = 4;
 pub const DROPPED_CRX_FOLDER: &str = "DroppedExtensions";
 const STAGED_CRX_NAME: &str = "extension.crx";
 const STAGING_PREFIX: &str = "ardia-crx-";
@@ -22,6 +24,25 @@ thread_local! {
 
 static STAGED_THIS_RUN: parking_lot::Mutex<std::collections::BTreeSet<String>> =
     parking_lot::Mutex::new(std::collections::BTreeSet::new());
+
+struct CrxInstallSlot(Arc<AtomicUsize>);
+
+impl CrxInstallSlot {
+    fn reserve(active: Arc<AtomicUsize>) -> Option<Self> {
+        active
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < MAX_CRX_INSTALLS).then_some(count + 1)
+            })
+            .ok()?;
+        Some(Self(active))
+    }
+}
+
+impl Drop for CrxInstallSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 pub struct StagedCrx {
     pub folder: std::path::PathBuf,
@@ -1431,6 +1452,15 @@ impl AppCoordinator {
         ) else {
             return;
         };
+        let active = self.bridge.lock().crx_installs.clone();
+        let Some(slot) = CrxInstallSlot::reserve(active) else {
+            ardia_telemetry::counts::count("dropped_crx_refused");
+            self.notify(
+                ardia_state::windows::ToastKind::Error,
+                "Too many extension installs. Finish one and try again.".to_owned(),
+            );
+            return;
+        };
         let source = std::path::PathBuf::from(path);
         let profile = profile.clone();
         let me = self.weak();
@@ -1438,7 +1468,8 @@ impl AppCoordinator {
         let posted = token.clone();
         let started = crate::counted::thread_under("crx-staging", token, move || {
             let staged =
-                stage_dropped_crx(&source, &data.join(DROPPED_CRX_FOLDER), MAX_DROPPED_CRX);
+                stage_dropped_crx(&source, &data.join(DROPPED_CRX_FOLDER), MAX_DROPPED_CRX)
+                    .map(|file| (file, slot));
             if staged.is_err() {
                 ardia_telemetry::counts::count("dropped_crx_refused");
             }
@@ -1507,7 +1538,7 @@ impl AppCoordinator {
 
     fn install_staged_crx(
         &self,
-        staged: std::io::Result<StagedCrx>,
+        staged: std::io::Result<(StagedCrx, CrxInstallSlot)>,
         profile: &ProfileId,
         dir: &str,
         tab: Option<EngineTabId>,
@@ -1536,13 +1567,14 @@ impl AppCoordinator {
         } else {
             None
         };
+        let (staged, slot) = staged;
         let reply = Services::new(engine.as_ref(), dir)
             .extensions()
             .install_crx(&staged.file.to_string_lossy(), tab_id);
         let me = self.weak();
         self.spawn(async move {
             let installed = reply.await;
-            drop(staged);
+            drop((staged, slot));
             let Some(me) = me.upgrade() else {
                 return;
             };
@@ -2144,6 +2176,41 @@ mod tests {
             0,
             "the staged copy goes once the install replies"
         );
+    }
+
+    #[test]
+    fn repeated_crx_drops_share_staging_slots() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let dropped = a_crx_beside(&root);
+        let (app, engine, _) = dropping_app(&root);
+        let window = app.focused_window().unwrap();
+        let path = dropped.to_str().unwrap();
+
+        for _ in 0..5 {
+            app.install_dropped_crx(&window, path);
+        }
+        let state = app.store().snapshot();
+        let toasts = &state.window(window.as_str()).unwrap().chrome.toasts;
+        assert!(
+            toasts
+                .iter()
+                .any(|toast| toast.message.contains("Too many extension installs"))
+        );
+
+        let staging = root.join(DROPPED_CRX_FOLDER);
+        let finished = |total| {
+            installs(&engine) >= total
+                && std::fs::read_dir(&staging).is_ok_and(|mut files| files.next().is_none())
+        };
+        pump_until(&app, || finished(4));
+        assert!(finished(4));
+        assert_eq!(installs(&engine), 4);
+
+        app.install_dropped_crx(&window, path);
+        pump_until(&app, || finished(5));
+        assert!(finished(5));
+        assert_eq!(installs(&engine), 5);
     }
 
     #[test]

@@ -212,8 +212,9 @@ impl ConsentView {
     }
 }
 
-fn ring(on: bool, color: Hsla, child: AnyElement) -> AnyElement {
+fn ring(id: &'static str, on: bool, color: Hsla, child: AnyElement) -> AnyElement {
     div()
+        .debug_selector(move || id.to_owned())
         .rounded(px(radius::control() + dialog::RING * 2.))
         .border(px(dialog::RING))
         .p(px(dialog::RING))
@@ -320,6 +321,7 @@ impl Render for ConsentView {
             )
             .child(dialog_actions(vec![
                 ring(
+                    "plugin-consent-cancel",
                     selected == Some(ConsentButton::Cancel),
                     p.form_accent,
                     PushButton::new("plugin-consent-cancel", "Cancel", &p)
@@ -328,6 +330,7 @@ impl Render for ConsentView {
                         .into_any_element(),
                 ),
                 ring(
+                    "plugin-consent-confirm",
                     selected == Some(ConsentButton::Install),
                     p.form_accent,
                     PushButton::new("plugin-consent-confirm", button, &p)

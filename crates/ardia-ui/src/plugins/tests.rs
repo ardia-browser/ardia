@@ -420,6 +420,8 @@ fn cancelling_an_install_press_does_not_steal_consent_keyboard_focus(cx: &mut Te
     let (_, cx) =
         cx.add_window_view(|window, cx| ConsentView::new(plugins, request, palette(), window, cx));
     cx.run_until_parked();
+    cx.simulate_keystrokes("tab tab");
+    cx.run_until_parked();
     let install = cx.debug_bounds("plugin-consent-confirm").expect("Install");
     let out = gpui::point(install.left(), install.top() - gpui::px(20.0));
     cx.simulate_mouse_down(

@@ -205,10 +205,7 @@ impl ProfilePager {
         dx: f32,
         now: Instant,
     ) -> PagerOutcome {
-        let Some(step) = self
-            .wheel
-            .read(dx, crate::swipe_pager::WHEEL_LINE_THRESHOLD, now)
-        else {
+        let Some(step) = self.wheel.read_line(dx, now) else {
             return PagerOutcome::None;
         };
         let forward = step > 0;

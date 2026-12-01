@@ -6,9 +6,9 @@ use ardia_state::ProfileId;
 
 pub use crate::swipe_pager::{
     CANCEL_DOMINANCE, Gate, Phase, RELEASE_VELOCITY, RUBBER_COEFFICIENT, RUBBER_LIMIT,
-    SETTLE_RESPONSE, START_DISTANCE, START_DOMINANCE, WHEEL_BURST, WHEEL_COOLDOWN,
-    WHEEL_LINE_THRESHOLD, banded, banded_between, critically_damped, release_target, rubber_band,
-    sample_velocity, settle_omega, start_gate, stray_phase,
+    SETTLE_RESPONSE, START_DISTANCE, START_DOMINANCE, WHEEL_BURST, WHEEL_COOLDOWN, banded,
+    banded_between, critically_damped, release_target, rubber_band, sample_velocity, settle_omega,
+    start_gate, stray_phase,
 };
 use crate::swipe_pager::{REST, SwipePager, Track, WheelBurst};
 
@@ -234,12 +234,11 @@ impl Pager {
     }
 
     pub fn wheel(&mut self, dx: f32, lines: bool, now: Instant) -> Option<i32> {
-        let threshold = if lines {
-            WHEEL_LINE_THRESHOLD
+        if lines {
+            self.wheel.read_line(dx, now)
         } else {
-            WHEEL_THRESHOLD
-        };
-        self.wheel.read(dx, threshold, now)
+            self.wheel.read(dx, WHEEL_THRESHOLD, now)
+        }
     }
 }
 
@@ -560,6 +559,21 @@ mod tests {
         assert_eq!(
             pager.wheel(3.0, false, now + Duration::from_millis(400)),
             Some(-1)
+        );
+    }
+
+    #[test]
+    fn a_line_notch_uses_its_direction_after_uncommitted_pixel_input() {
+        let now = crate::sidebar::motion_clock::now();
+        let mut pager = Pager::default();
+        assert_eq!(pager.wheel(0.5, false, now), None);
+        assert_eq!(
+            pager.wheel(-0.1, true, now + Duration::from_millis(20)),
+            Some(1)
+        );
+        assert_eq!(
+            pager.wheel(-0.6, false, now + Duration::from_millis(30)),
+            None
         );
     }
 

@@ -727,7 +727,10 @@ impl AppCoordinator {
     }
 
     pub(crate) fn extension_actions_changed(&self) {
-        let now = std::time::Instant::now();
+        self.extension_actions_changed_at(std::time::Instant::now());
+    }
+
+    fn extension_actions_changed_at(&self, now: std::time::Instant) {
         let coalesce = std::time::Duration::from_millis(150);
         let schedule = {
             let mut bridge = self.bridge.lock();
@@ -2399,8 +2402,9 @@ mod tests {
             .toolbar_snapshots
             .insert(window, (None, ExtensionList::default()));
         ardia_telemetry::counts::take(consent.as_ref());
-        for _ in 0..20 {
-            app.extension_actions_changed();
+        let t0 = std::time::Instant::now();
+        for offset in 0..20 {
+            app.extension_actions_changed_at(t0 + std::time::Duration::from_millis(offset));
         }
         let immediate = ardia_telemetry::counts::take(consent.as_ref())
             .get("extension_action_refreshes")
@@ -2413,16 +2417,11 @@ mod tests {
             app.bridge.lock().action_refresh_pending,
             "a stale timer callback must not consume a newer burst"
         );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        let mut trailing = 0;
-        while std::time::Instant::now() < deadline && trailing == 0 {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            let _ = app.pump();
-            trailing += ardia_telemetry::counts::take(consent.as_ref())
-                .get("extension_action_refreshes")
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0);
-        }
+        app.flush_extension_actions_changed(current_gen);
+        let trailing = ardia_telemetry::counts::take(consent.as_ref())
+            .get("extension_action_refreshes")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
         assert_eq!(trailing, 1);
         drop(started);
     }

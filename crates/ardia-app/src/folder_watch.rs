@@ -240,8 +240,17 @@ mod platform {
             .any(|(_, flag)| (*flag & REANCHOR_FLAGS) != 0);
         let hit = {
             let mut state = inner.state.lock();
+            let ancestor_moved = state.roots.iter().any(|root| {
+                root.stream != root.real
+                    && changed.iter().any(|(path, _)| {
+                        let path = path.trim_end_matches('/');
+                        root.real
+                            .strip_prefix(path)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                    })
+            });
             let hit = hits(&state.roots, &changed);
-            if needs_reanchor && !state.roots.is_empty() {
+            if (needs_reanchor || ancestor_moved) && !state.roots.is_empty() {
                 let next: Vec<Root> = state
                     .roots
                     .iter()
@@ -647,6 +656,37 @@ mod tests {
         assert!(rx.recv_timeout(Duration::from_millis(1200)).is_err());
         std::fs::create_dir_all(missing.join("demo")).unwrap();
         let got = rx.recv_timeout(Duration::from_secs(10)).expect("no event");
+        assert_eq!(got, vec![watched]);
+        drop(watcher);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn creating_a_missing_ancestor_as_a_symlink_reanchors_before_the_leaf_appears() {
+        let dir = std::env::temp_dir().join(format!("ardia-watch-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let base = dir.join("base");
+        let elsewhere = dir.join("elsewhere");
+        let missing = base.join("config/plugins");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let tx = parking_lot::Mutex::new(tx);
+        let watcher = FolderWatcher::new(Box::new(move |paths| {
+            let _ = tx.lock().send(paths);
+        }));
+        let watched = missing.to_str().unwrap().to_owned();
+        watcher.watch(vec![watched.clone()]);
+        assert!(watcher.watching());
+        std::thread::sleep(Duration::from_millis(300));
+        std::os::unix::fs::symlink(&elsewhere, base.join("config")).unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+        while rx.try_recv().is_ok() {}
+        std::fs::create_dir_all(elsewhere.join("plugins/demo")).unwrap();
+        let got = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("leaf event through symlink");
         assert_eq!(got, vec![watched]);
         drop(watcher);
         let _ = std::fs::remove_dir_all(&dir);

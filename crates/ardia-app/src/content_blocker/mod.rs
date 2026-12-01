@@ -4,6 +4,7 @@ pub mod scripts;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -540,6 +541,16 @@ impl AppCoordinator {
         expression: String,
         loads_profile: bool,
     ) -> impl std::future::Future<Output = Result<Value, String>> + 'static {
+        self.blocker_call_with_submission(profile, expression, loads_profile, None)
+    }
+
+    fn blocker_call_with_submission(
+        &self,
+        profile: EngineProfileId,
+        expression: String,
+        loads_profile: bool,
+        submitted: Option<Arc<AtomicBool>>,
+    ) -> impl std::future::Future<Output = Result<Value, String>> + 'static {
         let me = self.weak();
         let lock = self.bridge.lock().blocker.lock_for(profile);
         async move {
@@ -611,6 +622,9 @@ impl AppCoordinator {
                             &expression,
                         );
                         let reply = coordinator.engine().is_some().then(|| {
+                            if let Some(submitted) = &submitted {
+                                submitted.store(true, Ordering::Release);
+                            }
                             coordinator.evaluate_engine_tab(
                                 tab,
                                 &script,
@@ -860,71 +874,55 @@ impl AppCoordinator {
         });
     }
 
-    fn blocker_default_call(
-        &self,
-        script: &str,
-        args: &[Value],
-    ) -> Option<impl std::future::Future<Output = Result<Value, String>> + 'static> {
-        let default = self.blocker_default_profile()?;
-        Some(self.blocker_call(default, scripts::script_with(script, args), true))
-    }
-
     pub fn content_blocker_command(
         &self,
         command: ContentBlockerCommand,
     ) -> oneshot::Receiver<Result<Value, String>> {
         let (answer, reply) = oneshot::channel();
-        let (call, follow) = match &command {
+        let expression = match &command {
             ContentBlockerCommand::Refresh => {
                 self.refresh_content_blocker();
                 let _ = answer.send(Ok(Value::Null));
                 return reply;
             }
-            ContentBlockerCommand::SetEnabled(on) => (
-                self.blocker_default_call(scripts::SET_ENABLED, &[json!(on), json!(on)]),
-                true,
+            ContentBlockerCommand::SetEnabled(on) => {
+                scripts::script_with(scripts::SET_ENABLED, &[json!(on), json!(on)])
+            }
+            ContentBlockerCommand::SetListEnabled { id, enabled } => {
+                scripts::script_with(scripts::SET_LIST, &[json!(id), json!(enabled)])
+            }
+            ContentBlockerCommand::AddList(url) => {
+                scripts::script_with(scripts::ADD_LIST, &[json!(url)])
+            }
+            ContentBlockerCommand::RemoveList(id) => {
+                scripts::script_with(scripts::REMOVE_LIST, &[json!(id)])
+            }
+            ContentBlockerCommand::SetAllowed { host, allowed } => scripts::script_with(
+                scripts::SET_ALLOWED,
+                &[json!(allowed), json!(host.to_ascii_lowercase())],
             ),
-            ContentBlockerCommand::SetListEnabled { id, enabled } => (
-                self.blocker_default_call(scripts::SET_LIST, &[json!(id), json!(enabled)]),
-                true,
-            ),
-            ContentBlockerCommand::AddList(url) => (
-                self.blocker_default_call(scripts::ADD_LIST, &[json!(url)]),
-                true,
-            ),
-            ContentBlockerCommand::RemoveList(id) => (
-                self.blocker_default_call(scripts::REMOVE_LIST, &[json!(id)]),
-                true,
-            ),
-            ContentBlockerCommand::SetAllowed { host, allowed } => (
-                self.blocker_default_call(
-                    scripts::SET_ALLOWED,
-                    &[json!(allowed), json!(host.to_ascii_lowercase())],
-                ),
-                true,
-            ),
-            ContentBlockerCommand::RemoveAllowed(host) => (
-                self.blocker_default_call(
-                    scripts::REMOVE_ALLOWED,
-                    &[json!(host.to_ascii_lowercase())],
-                ),
-                true,
-            ),
+            ContentBlockerCommand::RemoveAllowed(host) => {
+                scripts::script_with(scripts::REMOVE_ALLOWED, &[json!(host.to_ascii_lowercase())])
+            }
         };
-        let Some(call) = call else {
+        let Some(default) = self.blocker_default_profile() else {
             let _ = answer.send(Err("unavailable".into()));
             return reply;
         };
+        let submitted = Arc::new(AtomicBool::new(false));
+        let call =
+            self.blocker_call_with_submission(default, expression, true, Some(submitted.clone()));
         let adds_list = matches!(command, ContentBlockerCommand::AddList(_));
         let removes_list = matches!(command, ContentBlockerCommand::RemoveList(_));
         let me = self.weak();
         self.spawn(async move {
             let result = call.await;
             note_blocker_write(adds_list, removes_list, &result);
+            let submitted = submitted.load(Ordering::Acquire);
             if let Some(me) = me.upgrade()
-                && (result.is_ok() || crate::request_ticket::live())
+                && (submitted || crate::request_ticket::live())
             {
-                crate::request_ticket::under(None, || me.blocker_changed(follow && result.is_ok()));
+                crate::request_ticket::under(None, || me.blocker_changed(submitted));
             }
             let _ = answer.send(result);
         });

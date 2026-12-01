@@ -5525,8 +5525,8 @@ void ac_engine_call(const char *name, const char *profile, const char *args, voi
         let tab = engine
             .open_tab(
                 window,
-                profile,
                 OpenTab {
+                    profile,
                     url: "https://missing.example/".into(),
                     foreground: true,
                 },

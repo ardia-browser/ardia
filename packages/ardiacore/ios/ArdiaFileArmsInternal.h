@@ -9,6 +9,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy) NSString *kind;
 @property(nonatomic, copy, nullable) NSString *tabId;
 @property(nonatomic, copy, nullable) NSString *windowId;
+@property(nonatomic) int coreTabId;
+@property(nonatomic) int documentCount;
+@property(nonatomic, copy, nullable) NSString *documentOrigin;
 @property(nonatomic, copy) NSArray<NSString *> *paths;
 @property(nonatomic, copy) NSArray<NSString *> *staged;
 @property(nonatomic, copy, nullable) NSString *uploadFolder;

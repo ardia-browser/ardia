@@ -98,6 +98,7 @@ impl Progress {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Document {
+    pub engine_tab: u64,
     pub count: i32,
     pub origin: String,
 }
@@ -596,7 +597,10 @@ pub struct PanelPlace<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chooser<'a> {
     pub tab: &'a str,
+    pub engine_tab: u64,
+    pub window: Option<&'a str>,
     pub multiple: bool,
+    pub files: bool,
     pub origin: &'a str,
     pub documents: i32,
 }
@@ -613,10 +617,15 @@ fn match_chooser(arm: &Arm, tab: &ardia_state::tabs::Tab, chooser: &Chooser<'_>)
     if arm.window.as_deref() != Some(tab.window_id.as_str()) {
         return ChooserMatch::Moved;
     }
+    if let Some(window) = chooser.window
+        && arm.window.as_deref() != Some(window)
+    {
+        return ChooserMatch::Moved;
+    }
     let Some(document) = &arm.document else {
         return ChooserMatch::Navigated;
     };
-    if document.count != chooser.documents {
+    if document.engine_tab != chooser.engine_tab || document.count != chooser.documents {
         return ChooserMatch::Navigated;
     }
     if chooser.origin.is_empty() || chooser.origin != document.origin {
@@ -898,7 +907,7 @@ impl FileArms {
             .map(|a| {
                 (
                     a.id.clone(),
-                    match_chooser(a, &tab, chooser),
+                    match_chooser(a, tab, chooser),
                     a.consent.clone(),
                 )
             });
@@ -909,7 +918,7 @@ impl FileArms {
         let ask = PanelAsk {
             save: false,
             multiple: chooser.multiple,
-            files: true,
+            files: chooser.files,
             message: false,
             accessory: false,
             name: String::new(),
@@ -947,22 +956,25 @@ impl FileArms {
 
     pub fn end_for_new_documents(
         &self,
-        documents: &dyn Fn(&str) -> Option<i32>,
+        documents: &dyn Fn(&str) -> Option<(u64, i32)>,
         now: f64,
     ) -> Outcome<()> {
         let mut out = Outcome::of(());
-        let watched: Vec<(String, String, i32)> = self
-            .book
-            .lock()
-            .arms
-            .iter()
-            .filter(|a| !a.forgotten && a.active() && a.kind == Kind::Upload)
-            .filter_map(|a| Some((a.id.clone(), a.tab.clone()?, a.document.as_ref()?.count)))
-            .collect();
+        let watched: Vec<(String, String, u64, i32)> = {
+            let book = self.book.lock();
+            book.arms
+                .iter()
+                .filter(|a| !a.forgotten && a.active() && a.kind == Kind::Upload)
+                .filter_map(|a| {
+                    let doc = a.document.as_ref()?;
+                    Some((a.id.clone(), a.tab.clone()?, doc.engine_tab, doc.count))
+                })
+                .collect()
+        };
         let gone: Vec<String> = watched
             .into_iter()
-            .filter(|(_, tab, count)| documents(tab).is_some_and(|now| now != *count))
-            .map(|(id, _, _)| id)
+            .filter(|(_, tab, engine_tab, count)| documents(tab) != Some((*engine_tab, *count)))
+            .map(|(id, _, _, _)| id)
             .collect();
         if gone.is_empty() {
             return out;
@@ -971,6 +983,57 @@ impl FileArms {
         for id in &gone {
             if let Some(arm) = book.named(id).filter(|a| a.active()) {
                 arm.end("cleared", Some("navigated"), now, &mut out.purge);
+            }
+        }
+        book.account(now, &mut out.counts);
+        out
+    }
+
+    pub fn end_for_unbound_tab(&self, tab: &str, now: f64) -> Outcome<()> {
+        let mut out = Outcome::of(());
+        let mut book = self.book.lock();
+        for arm in &mut book.arms {
+            if !arm.forgotten
+                && arm.active()
+                && arm.kind == Kind::Upload
+                && arm.tab.as_deref() == Some(tab)
+            {
+                arm.end("cleared", Some("navigated"), now, &mut out.purge);
+            }
+        }
+        book.account(now, &mut out.counts);
+        out
+    }
+
+    pub fn end_for_moved_tabs(&self, state: &BrowserState, now: f64) -> Outcome<()> {
+        let mut out = Outcome::of(());
+        let mut book = self.book.lock();
+        for arm in &mut book.arms {
+            if !arm.forgotten
+                && arm.active()
+                && arm.kind == Kind::Upload
+                && let Some(tab_id) = arm.tab.as_deref()
+                && let Some(tab) = state.tab(tab_id)
+                && arm.window.as_deref() != Some(tab.window_id.as_str())
+            {
+                arm.end("cleared", Some("tabMoved"), now, &mut out.purge);
+            }
+        }
+        book.account(now, &mut out.counts);
+        out
+    }
+
+    pub fn end_for_moved_tab(&self, tab: &str, window: &str, now: f64) -> Outcome<()> {
+        let mut out = Outcome::of(());
+        let mut book = self.book.lock();
+        for arm in &mut book.arms {
+            if !arm.forgotten
+                && arm.active()
+                && arm.kind == Kind::Upload
+                && arm.tab.as_deref() == Some(tab)
+                && arm.window.as_deref() != Some(window)
+            {
+                arm.end("cleared", Some("tabMoved"), now, &mut out.purge);
             }
         }
         book.account(now, &mut out.counts);

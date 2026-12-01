@@ -105,6 +105,7 @@ NSString *PNGDataURL(NSImage *image) {
   _commits.documents = documents;
   _commits.at = NSDate.date.timeIntervalSince1970 * 1000;
   _commits.httpStatus = _tab.committedHTTPStatus;
+  ardia_host::EndUploadArmsForDocument(_tab, documents);
 }
 
 - (NSString *)committedURL {
@@ -310,6 +311,10 @@ NSString *PNGDataURL(NSImage *image) {
 
 - (void)tab:(ArdiaCoreTab *)tab didBlockPopup:(NSDictionary<NSString *, NSString *> *)popup {
   [self emit:@"popupBlocked" payload:popup];
+}
+
+- (NSArray<NSString *> *)tab:(ArdiaCoreTab *)tab answerFileChooser:(NSDictionary<NSString *, id> *)chooser {
+  return ardia_host::ArmedFileChooserPicks(tab, chooser);
 }
 
 @end

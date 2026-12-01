@@ -1412,11 +1412,21 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
   return [answer isKindOfClass:NSDictionary.class] ? answer : nil;
 }
 
+static uint64_t OwnerWindowIdent(ArdiaCoreTab *tab) {
+  ArdiaCoreProfile *profile = tab.profile;
+  if (!profile) return 0;
+  for (ArdiaCoreWindow *core in [Windows() liveObjects])
+    if ([[core tabsForProfile:profile] containsObject:tab]) return WindowIdent(core);
+  return 0;
+}
+
 - (NSArray<NSString *> *)tab:(ArdiaCoreTab *)tab answerFileChooser:(NSDictionary<NSString *, id> *)chooser {
   if (![chooser isKindOfClass:NSDictionary.class]) return nil;
   NSMutableDictionary *question = [chooser mutableCopy];
   question[@"question"] = @"armedFileChooser";
   question[@"tab"] = @(TabIdent(tab));
+  const uint64_t window = OwnerWindowIdent(tab);
+  if (window) question[@"window"] = @(window);
   id answer = Answer(question);
   if (![answer isKindOfClass:NSDictionary.class] || ![answer[@"handled"] isEqual:@YES]) return nil;
   NSMutableArray<NSString *> *picks = [NSMutableArray array];
@@ -2146,6 +2156,7 @@ NSDictionary *TabInfo(ArdiaCoreTab *tab) {
     @"faviconUrl" : tab.faviconURL ?: NSNull.null,
     @"themeColor" : tab.themeColor ?: NSNull.null,
     @"committedOrigin" : tab.committedOrigin ?: NSNull.null,
+    @"documentOrigin" : tab.documentOrigin ?: NSNull.null,
     @"committedHttpStatus" : @(tab.committedHTTPStatus),
     @"committedDocumentCount" : @(tab.committedDocumentCount),
     @"initialDocumentAccessed" : @(tab.initialDocumentAccessed),

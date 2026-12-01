@@ -193,6 +193,8 @@ fn arm(
     let coordinator = c.weak();
     let id = spec.id.clone();
     let tab_id = spec.tab.clone();
+    let expected_window = spec.window.clone();
+    let expected_document = spec.document.clone();
     let reply = Arc::new(parking_lot::Mutex::new(Some(done)));
     let answer = reply.clone();
     let started = crate::counted::thread_under("ardia-file-arm", consent.clone(), move || {
@@ -214,14 +216,29 @@ fn arm(
                 Ok(view) => view,
                 Err(r) => return done(Err(refusal(&r))),
             };
-            if let Some(tab) = &tab_id
-                && now(c).tab(tab).is_none()
-            {
-                record(arms.drop_new(&id, now_seconds()).finish().1);
-                return done(Err(ControlError::new(
-                    "no_window",
-                    "The tab closed while Ardia armed it, so nothing is armed.",
-                )));
+            if let Some(tab) = &tab_id {
+                let live = now(c);
+                let Some(live_tab) = live.tab(tab) else {
+                    record(arms.drop_new(&id, now_seconds()).finish().1);
+                    return done(Err(ControlError::new(
+                        "no_window",
+                        "The tab closed while Ardia armed it, so nothing is armed.",
+                    )));
+                };
+                if expected_window.as_deref() != Some(live_tab.window_id.as_str()) {
+                    record(arms.drop_new(&id, now_seconds()).finish().1);
+                    return done(Err(ControlError::new(
+                        "refused",
+                        "The tab moved to another window while Ardia armed it, so nothing is armed.",
+                    )));
+                }
+                if kind == Kind::Upload && c.tab_document(&TabId::new(tab)) != expected_document {
+                    record(arms.drop_new(&id, now_seconds()).finish().1);
+                    return done(Err(ControlError::new(
+                        "refused",
+                        "The tab navigated while Ardia armed it, so nothing is armed.",
+                    )));
+                }
             }
             let field = match kind {
                 Kind::Upload => "cli_files_upload_arms",
@@ -272,22 +289,64 @@ impl AppCoordinator {
                     .finish()
                     .1,
             );
+            record(
+                self.file_arms
+                    .end_for_moved_tabs(state, now_seconds())
+                    .finish()
+                    .1,
+            );
         }
         if self.file_arms.watches_documents() {
             self.post(|c| c.end_upload_arms_for_new_documents());
         }
     }
 
+    pub(crate) fn note_document_committed_for_file_arms(&self) {
+        if self.file_arms.watches_documents() {
+            self.end_upload_arms_for_new_documents();
+        }
+    }
+
+    pub(crate) fn end_upload_arms_for_unbound_tab(&self, tab: &TabId) {
+        if self.file_arms.watches_documents() {
+            record(
+                self.file_arms
+                    .end_for_unbound_tab(tab.as_str(), now_seconds())
+                    .finish()
+                    .1,
+            );
+        }
+    }
+
+    pub(crate) fn end_upload_arms_for_moved_tab(&self, tab: &TabId, window: &WindowId) {
+        if self.file_arms.watches_tabs() {
+            record(
+                self.file_arms
+                    .end_for_moved_tab(tab.as_str(), window.as_str(), now_seconds())
+                    .finish()
+                    .1,
+            );
+        }
+    }
+
     fn tab_document(&self, tab: &TabId) -> Option<Document> {
-        let info = self.engine()?.tab_info(self.engine_tab(tab)?).ok()?;
+        let engine_tab = self.engine_tab(tab)?;
+        let info = self.engine()?.tab_info(engine_tab).ok()?;
         Some(Document {
+            engine_tab: engine_tab.0,
             count: info.committed_document_count,
-            origin: info.committed_origin.filter(|o| !o.is_empty())?,
+            origin: info.document_origin.filter(|o| !o.is_empty())?,
         })
     }
 
+    fn tab_document_version(&self, tab: &TabId) -> Option<(u64, i32)> {
+        let engine_tab = self.engine_tab(tab)?;
+        let info = self.engine()?.tab_info(engine_tab).ok()?;
+        Some((engine_tab.0, info.committed_document_count))
+    }
+
     fn end_upload_arms_for_new_documents(&self) {
-        let documents = |tab: &str| self.tab_document(&TabId::new(tab)).map(|d| d.count);
+        let documents = |tab: &str| self.tab_document_version(&TabId::new(tab));
         record(
             self.file_arms
                 .end_for_new_documents(&documents, now_seconds())
@@ -304,10 +363,14 @@ impl AppCoordinator {
         let Some(state_tab) = self.state_tab(tab) else {
             return ArmedPanel::NotArmed;
         };
+        let state_window = ask.window.and_then(|w| self.state_window(w));
         let state = self.store().snapshot();
         let chooser = Chooser {
             tab: state_tab.as_str(),
+            engine_tab: tab.0,
+            window: state_window.as_ref().map(|w| w.as_str()),
             multiple: ask.multiple,
+            files: ask.files,
             origin: &ask.origin,
             documents: ask.documents,
         };
@@ -424,7 +487,7 @@ pub const METHODS: &[SocketMethod] = &[
     SocketMethod {
         name: "files.armUpload",
         mutates: true,
-        description: "Answer the next file chooser opened in this tab's window with these files, without showing a panel or taking focus; one waiting upload arm per window",
+        description: "Answer the next file chooser opened by this tab's current document (or a same-origin frame in it) with these files, without showing a panel or taking focus; one waiting upload arm per tab",
         params: || old::params("files.armUpload"),
         result: "{arm, kind, tab, paths | path, folder?, once, state, reason?, armedAt, expiresAt, answered, chosen?, downloads?}",
         run: Run::Later(arm_upload),

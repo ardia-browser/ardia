@@ -857,17 +857,23 @@ impl Rig {
     fn chooser_in(&self, tab: &TabId, frame_origin: Option<&str>) -> ArmedPanel {
         let engine_tab = self.app.engine_tab(tab).expect("engine tab");
         let info = self.engine.tab_info(engine_tab).expect("tab info");
+        let state = self.app.store().snapshot();
+        let engine_window = state
+            .tab(tab.as_str())
+            .and_then(|t| self.app.engine_window(&t.window_id));
         let origin = frame_origin.map_or_else(
-            || info.committed_origin.clone().unwrap_or_default(),
+            || info.document_origin.clone().unwrap_or_default(),
             str::to_owned,
         );
         self.engine.simulate_file_chooser(
             engine_tab,
             &FileChooserAsk {
                 multiple: false,
+                files: true,
                 main_frame: frame_origin.is_none(),
                 origin,
                 documents: info.committed_document_count,
+                window: engine_window,
             },
         )
     }

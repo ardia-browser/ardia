@@ -5,9 +5,7 @@
 #include "base/apple/foundation_util.h"
 #include "base/auto_reset.h"
 #include "base/strings/sys_string_conversions.h"
-#include "chrome/browser/browser_process.h"
-#include "chrome/common/pref_names.h"
-#include "components/prefs/pref_service.h"
+#include "chrome/browser/ui/select_file_policy/chrome_select_file_policy.h"
 #include "content/public/browser/file_select_listener.h"
 #include "content/public/browser/render_frame_host.h"
 #include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
@@ -79,11 +77,11 @@ bool AnswerFileChooserFromHost(content::RenderFrameHost* frame,
     return false;
   }
   content::WebContents* contents = content::WebContents::FromRenderFrameHost(frame);
-  if (!contents || frame->GetOutermostMainFrame() != contents->GetPrimaryMainFrame()) {
+  if (!contents || frame->IsNestedWithinFencedFrame() ||
+      frame->GetOutermostMainFrame() != contents->GetPrimaryMainFrame()) {
     return false;
   }
-  PrefService* local_state = g_browser_process->local_state();
-  if (local_state && !local_state->GetBoolean(prefs::kAllowFileSelectionDialogs)) {
+  if (!ChromeSelectFilePolicy(contents).CanOpenSelectFileDialog()) {
     return false;
   }
   TabBridge* bridge = TabBridge::FromWebContents(contents);

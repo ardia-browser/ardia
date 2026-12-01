@@ -43,6 +43,7 @@ fn spec(id: &str, kind: Kind, tab: Option<&str>, paths: &[&str], once: bool) -> 
         tab: tab.map(str::to_owned),
         window: tab.map(|_| "w1".to_owned()),
         document: tab.map(|_| Document {
+            engine_tab: 1,
             count: 1,
             origin: "https://a.example".into(),
         }),
@@ -179,6 +180,7 @@ fn an_upload_arm_needs_the_tabs_committed_document() {
     for document in [
         None,
         Some(Document {
+            engine_tab: 1,
             count: 1,
             origin: String::new(),
         }),
@@ -191,7 +193,7 @@ fn an_upload_arm_needs_the_tabs_committed_document() {
 }
 
 #[test]
-fn an_upload_arm_ends_once_its_tab_shows_another_document() {
+fn an_upload_arm_ends_once_its_tab_shows_another_document_or_unbinds() {
     let scratch = Scratch::new();
     let arms = FileArms::default();
     let a = scratch.file("a.txt", "a");
@@ -203,11 +205,9 @@ fn an_upload_arm_ends_once_its_tab_shows_another_document() {
     )
     .expect("armed");
     assert!(arms.watches_documents());
-    arms.end_for_new_documents(&|_| Some(1), T0).finish();
+    arms.end_for_new_documents(&|_| Some((1, 1)), T0).finish();
     assert_eq!(view(&arms, "f-c1", T0)["state"], "armed");
-    arms.end_for_new_documents(&|_| None, T0).finish();
-    assert_eq!(view(&arms, "f-c1", T0)["state"], "armed");
-    arms.end_for_new_documents(&|tab| (tab == "t1").then_some(2), T0 + 1.0)
+    arms.end_for_new_documents(&|tab| (tab == "t1").then_some((1, 2)), T0 + 1.0)
         .finish();
     let shown = view(&arms, "f-c1", T0 + 1.0);
     assert_eq!(shown["state"], "cleared");
@@ -217,6 +217,125 @@ fn an_upload_arm_ends_once_its_tab_shows_another_document() {
         !std::path::Path::new(&join(&scratch.uploads(), "f-c1")).exists(),
         "an unused arm's copies go with it"
     );
+
+    arm(
+        &arms,
+        &scratch,
+        spec("f-c2", Kind::Upload, Some("t1"), &[&a], true),
+        T0 + 2.0,
+    )
+    .expect("armed");
+    arms.end_for_new_documents(&|_| None, T0 + 3.0).finish();
+    assert_eq!(view(&arms, "f-c2", T0 + 3.0)["state"], "cleared");
+    assert_eq!(view(&arms, "f-c2", T0 + 3.0)["reason"], "navigated");
+
+    arm(
+        &arms,
+        &scratch,
+        spec("f-c3", Kind::Upload, Some("t1"), &[&a], true),
+        T0 + 4.0,
+    )
+    .expect("armed");
+    arms.end_for_new_documents(&|_| Some((2, 1)), T0 + 5.0)
+        .finish();
+    assert_eq!(view(&arms, "f-c3", T0 + 5.0)["state"], "cleared");
+    assert_eq!(view(&arms, "f-c3", T0 + 5.0)["reason"], "navigated");
+}
+
+#[test]
+fn chooser_enforces_engine_tab_window_and_folder_contract() {
+    let scratch = Scratch::new();
+    let arms = FileArms::default();
+    let a = scratch.file("a.txt", "a");
+    let state = BrowserState::from_session(
+        serde_json::from_value::<SessionData>(json!({
+            "windows": [{ "id": "w1", "kind": "normal", "profileId": "default", "tabIds": ["t1"], "activeTabId": "t1" }],
+            "tabs": { "t1": { "id": "t1", "windowId": "w1", "profileId": "default", "url": "https://a.example/", "title": "A" } },
+            "profiles": [{ "id": "default", "name": "Home" }]
+        }))
+        .expect("session"),
+        LoadOptions::default(),
+    );
+    arm(
+        &arms,
+        &scratch,
+        spec("f-m1", Kind::Upload, Some("t1"), &[&a], true),
+        T0,
+    )
+    .expect("armed");
+    let replaced = arms
+        .answer_chooser(
+            &state,
+            &Chooser {
+                tab: "t1",
+                engine_tab: 2,
+                window: Some("w1"),
+                multiple: false,
+                files: true,
+                origin: "https://a.example",
+                documents: 1,
+            },
+            T0,
+        )
+        .finish()
+        .0;
+    assert_eq!(replaced, None);
+    assert_eq!(view(&arms, "f-m1", T0)["state"], "cleared");
+    assert_eq!(view(&arms, "f-m1", T0)["reason"], "navigated");
+
+    arm(
+        &arms,
+        &scratch,
+        spec("f-m2", Kind::Upload, Some("t1"), &[&a], true),
+        T0 + 1.0,
+    )
+    .expect("armed");
+    let moved = arms
+        .answer_chooser(
+            &state,
+            &Chooser {
+                tab: "t1",
+                engine_tab: 1,
+                window: Some("w2"),
+                multiple: false,
+                files: true,
+                origin: "https://a.example",
+                documents: 1,
+            },
+            T0 + 1.0,
+        )
+        .finish()
+        .0;
+    assert_eq!(moved, None);
+    assert_eq!(view(&arms, "f-m2", T0 + 1.0)["state"], "cleared");
+    assert_eq!(view(&arms, "f-m2", T0 + 1.0)["reason"], "tabMoved");
+
+    arm(
+        &arms,
+        &scratch,
+        spec("f-m3", Kind::Upload, Some("t1"), &[&a], true),
+        T0 + 2.0,
+    )
+    .expect("armed");
+    let folder = arms
+        .answer_chooser(
+            &state,
+            &Chooser {
+                tab: "t1",
+                engine_tab: 1,
+                window: Some("w1"),
+                multiple: false,
+                files: false,
+                origin: "https://a.example",
+                documents: 1,
+            },
+            T0 + 2.0,
+        )
+        .finish()
+        .0;
+    assert_eq!(folder, Some(None));
+    assert_eq!(view(&arms, "f-m3", T0 + 2.0)["state"], "failed");
+    assert_eq!(view(&arms, "f-m3", T0 + 2.0)["reason"], "wantsFolder");
 }
 
 #[test]

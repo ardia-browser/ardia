@@ -971,14 +971,7 @@ person opens that Save Page As in the same profile within those 20 seconds, befo
 can take the arm: the page is saved at the armed path and the download's picker then shows normally. Closing that gap
 needs the engine to mark its download picker. Any other save panel leaves the arm untouched and runs as it would have. A private window, a window Ardia doesn't know, and a free-standing panel are
 never answered from an arm, and an armed answer is logged without the window's title or the file name. Anything else
-runs as before: shown in a visible Ardia, logged and answered from `file-chooser.txt` in a background one. Chromium
-opens a page's chooser on the window that holds all of that window's tabs, so the panel names the window, not the
-tab: an upload arm answers the next chooser from its tab's window, and a second upload arm for a window that already
-has one waiting is `refused` (naming the waiting arm). The native registry checks this under its lock, so two requests
-racing each other can't both get in. The check uses the window the tab was in when armed; if the tab has since moved to
-another window, the arm ends (`cleared`, `tabMoved`) the next time a chooser could reach it rather than wait in a
-second window. An upload arm that can't be honoured (two files for a one-file chooser, a folder
-chooser) cancels the chooser and ends `failed` with the reason, rather than showing a panel the person didn't expect.
+runs as before: shown in a visible Ardia, logged and answered from `file-chooser.txt` in a background one. An upload arm is answered at Chromium's `RunFileChooser` callback (`tab:answerFileChooser:`) rather than by intercepting `NSOpenPanel`, so it is bound to the exact tab, native tab instance, window, committed document count, and non-opaque document origin present when armed (fenced frames are excluded): a chooser from another tab in the same window or a cross-origin or opaque frame is ignored without consuming the arm, and a navigation, tab replacement, or window move clears the arm (`cleared`, `navigated` or `tabMoved`). One waiting upload arm is allowed per tab (`tabBusy` names the waiting arm). The native registry checks this under its lock, so two requests racing each other can't both get in. An upload arm that matches the armed document but can't be honoured (two files for a one-file chooser, or a folder chooser) cancels the chooser and ends `failed` with the reason (`oneFileOnly` or `wantsFolder`), rather than showing a panel the person didn't expect. JavaScript's File System Access `showOpenFilePicker()` uses a separate Chromium path and does not receive armed files.
 
 **How a download lands.**
 - *When the profile asks where to save*, the save panel is answered with a file in a fresh `0700` staging folder

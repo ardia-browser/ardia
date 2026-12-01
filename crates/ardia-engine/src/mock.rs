@@ -276,7 +276,9 @@ impl MockState {
         });
         tab.info.url = entry.url.clone();
         tab.info.committed_url = entry.url.clone();
-        tab.info.committed_origin = origin_of(&entry.url);
+        let origin = origin_of(&entry.url);
+        tab.info.committed_origin = origin.clone();
+        tab.info.document_origin = origin;
         tab.info.committed_document_count += 1;
         tab.info.committed_http_status = 200;
         out.push(EngineEvent::UrlChanged {

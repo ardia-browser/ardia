@@ -207,39 +207,6 @@ NSString *DownloadStagingRoot() {
   return [ardia_files::AppDataRoot(ArdiaLaunchConfig.shared.dataDirectory, NSBundle.mainBundle.bundleIdentifier) stringByAppendingPathComponent:@"download-staging"];
 }
 
-NSArray<NSURL *> *_Nullable UploadPicks(NSString *armId, NSOpenPanel *panel) {
-  NSMutableArray<NSString *> *purge = [NSMutableArray array];
-  NSString *keep = nil;
-  NSTimeInterval keepUntil = 0;
-  NSArray<NSURL *> *urls = Locked([&]() -> NSArray<NSURL *> * {
-    ArdiaFileArm *arm = ArmNamed(armId);
-    if (!arm || !Active(arm)) return nil;
-    if (arm.staged.count > 1 && !panel.allowsMultipleSelection) {
-      End(arm, @"failed", @"oneFileOnly", purge);
-      return nil;
-    }
-    if (!panel.canChooseFiles) {
-      End(arm, @"failed", @"wantsFolder", purge);
-      return nil;
-    }
-    NSMutableArray<NSURL *> *picked = [NSMutableArray array];
-    for (NSString *path in arm.staged) [picked addObject:[NSURL fileURLWithPath:path isDirectory:NO]];
-    arm.landed = arm.paths;
-    arm.answered += 1;
-    arm.lastAnsweredAt = Now();
-    keep = arm.uploadFolder;
-    keepUntil = arm.lastAnsweredAt + kUploadRetentionSeconds;
-    if (arm.once) {
-      arm.state = @"answered";
-      arm.expiresAt = Now();
-    }
-    return picked;
-  });
-  PurgeAll(purge);
-  if (keep) ardia_files::KeepCopiesUntil(keep, keepUntil);
-  return urls;
-}
-
 NSArray<NSURL *> *_Nullable DownloadPicks(NSString *armId, NSSavePanel *panel) {
   NSString *folder = nil;
   NSString *name = nil;
@@ -312,25 +279,101 @@ bool HasArmedPanels() {
 
 NSArray<NSURL *> *ArmedPanelPicks(NSSavePanel *panel, NSWindow *parent, bool *handled, NSString **armId) {
   *handled = false;
+  if ([panel isKindOfClass:NSOpenPanel.class]) return nil;
   PurgeAll(Locked([] { return SweepLocked(); }));
-  const bool open = [panel isKindOfClass:NSOpenPanel.class];
   ArdiaWindowController *panelWindow = ControllerOf(parent);
   if (!RegularWindow(panelWindow)) return nil;
   NSString *profile = ProfileName(panelWindow.coreWindow.activeProfile);
-  if (!open && !ardia_files::LooksLikeDownloadPicker(ardia_files::AwaitingDownloadTarget(Now(), profile), panel.message, panel.accessoryView != nil)) return nil;
-  std::vector<Ranked> ranked = RankArms(open ? @"upload" : @"download", panelWindow);
+  if (!ardia_files::LooksLikeDownloadPicker(ardia_files::AwaitingDownloadTarget(Now(), profile), panel.message, panel.accessoryView != nil)) return nil;
+  std::vector<Ranked> ranked = RankArms(@"download", panelWindow);
   if (ranked.empty()) return nil;
-  NSString *pick = ranked.front().armId;
-  if (!open) {
-    NSMutableArray<NSNumber *> *armedAtMs = [NSMutableArray array];
-    for (const Ranked &arm : ranked) [armedAtMs addObject:@(arm.armedAt * 1000)];
-    const NSInteger taken = ardia_files::TakeDownloadTargetForArms(Now(), profile, armedAtMs);
-    if (taken < 0) return nil;
-    pick = ranked[(size_t)taken].armId;
-  }
+  NSMutableArray<NSNumber *> *armedAtMs = [NSMutableArray array];
+  for (const Ranked &arm : ranked) [armedAtMs addObject:@(arm.armedAt * 1000)];
+  const NSInteger taken = ardia_files::TakeDownloadTargetForArms(Now(), profile, armedAtMs);
+  if (taken < 0) return nil;
+  NSString *pick = ranked[(size_t)taken].armId;
   *handled = true;
   *armId = pick;
-  return open ? UploadPicks(pick, (NSOpenPanel *)panel) : DownloadPicks(pick, panel);
+  return DownloadPicks(pick, panel);
+}
+
+void EndUploadArmsForDocument(ArdiaCoreTab *tab, int documents) {
+  if (!tab) return;
+  NSString *appTabId = AppTabIdOf(tab);
+  if (!appTabId.length) return;
+  const int coreId = tab.tabId;
+  NSMutableArray<NSString *> *purge = [NSMutableArray array];
+  Locked([&] {
+    for (ArdiaFileArm *arm in Arms()) {
+      if (!Active(arm) || ![arm.kind isEqualToString:@"upload"]) continue;
+      if (![arm.tabId isEqualToString:appTabId]) continue;
+      if (arm.coreTabId != coreId || arm.documentCount != documents) End(arm, @"cleared", @"navigated", purge);
+    }
+  });
+  PurgeAll(purge);
+}
+
+NSArray<NSString *> *_Nullable ArmedFileChooserPicks(ArdiaCoreTab *tab, NSDictionary<NSString *, id> *chooser) {
+  if (!tab || tab.closed || !tab.profile || tab.profile.offTheRecord || ![chooser isKindOfClass:NSDictionary.class]) return nil;
+  NSString *appTabId = AppTabIdOf(tab);
+  if (!appTabId.length) return nil;
+  ArdiaWindowController *holder = [ArdiaWindowController holding:tab];
+  if (!RegularWindow(holder)) return nil;
+  NSString *mode = [chooser[@"mode"] isKindOfClass:NSString.class] ? chooser[@"mode"] : @"";
+  const bool open = [mode isEqualToString:@"open"];
+  const bool multiple = [mode isEqualToString:@"openMultiple"];
+  const bool folder = [mode isEqualToString:@"folder"];
+  if (!open && !multiple && !folder) return nil;
+  NSNumber *docsNum = [chooser[@"documents"] isKindOfClass:NSNumber.class] ? chooser[@"documents"] : nil;
+  if (!docsNum) return nil;
+  const int documents = docsNum.intValue;
+  NSString *origin = [chooser[@"origin"] isKindOfClass:NSString.class] ? chooser[@"origin"] : @"";
+  const int coreId = tab.tabId;
+  NSString *windowId = holder.appWindowId;
+  NSMutableArray<NSString *> *purge = [NSMutableArray array];
+  NSString *keep = nil;
+  NSTimeInterval keepUntil = 0;
+  NSArray<NSString *> *result = Locked([&]() -> NSArray<NSString *> * {
+    [purge addObjectsFromArray:SweepLocked()];
+    ArdiaFileArm *best = nil;
+    for (ArdiaFileArm *arm in Arms()) {
+      if (!Active(arm) || ![arm.kind isEqualToString:@"upload"]) continue;
+      if (![arm.tabId isEqualToString:appTabId]) continue;
+      if (!best || arm.armedAt > best.armedAt) best = arm;
+    }
+    if (!best) return nil;
+    if (!best.windowId.length || ![best.windowId isEqualToString:windowId]) {
+      End(best, @"cleared", @"tabMoved", purge);
+      return nil;
+    }
+    if (best.coreTabId != coreId || best.documentCount != documents) {
+      End(best, @"cleared", @"navigated", purge);
+      return nil;
+    }
+    if (!origin.length || !best.documentOrigin.length || ![origin isEqualToString:best.documentOrigin]) return nil;
+    if (folder) {
+      End(best, @"failed", @"wantsFolder", purge);
+      return @[];
+    }
+    if (best.staged.count > 1 && !multiple) {
+      End(best, @"failed", @"oneFileOnly", purge);
+      return @[];
+    }
+    NSArray<NSString *> *picked = [best.staged copy];
+    best.landed = best.paths;
+    best.answered += 1;
+    best.lastAnsweredAt = Now();
+    keep = best.uploadFolder;
+    keepUntil = best.lastAnsweredAt + kUploadRetentionSeconds;
+    if (best.once) {
+      best.state = @"answered";
+      best.expiresAt = Now();
+    }
+    return picked;
+  });
+  PurgeAll(purge);
+  if (keep) ardia_files::KeepCopiesUntil(keep, keepUntil);
+  return result;
 }
 
 }
@@ -364,6 +407,25 @@ using namespace ardia_host::file_arms;
   NSString *tabId = [tab isKindOfClass:NSString.class] ? tab : nil;
   NSString *windowId = [window isKindOfClass:NSString.class] ? window : nil;
   if (upload && (!tabId || !windowId)) return Refused(@"noTab", nil);
+  __block int capturedCoreTabId = 0;
+  __block int capturedDocCount = 0;
+  __block NSString *capturedOrigin = nil;
+  __block BOOL capturedOk = !upload;
+  if (upload) {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      ArdiaCoreTab *coreTab = TabWithAppTabId(tabId);
+      ArdiaWindowController *holder = coreTab ? [ArdiaWindowController holding:coreTab] : nil;
+      NSString *origin = coreTab ? coreTab.documentOrigin : nil;
+      if (coreTab && !coreTab.closed && coreTab.profile && !coreTab.profile.offTheRecord && RegularWindow(holder) &&
+          [holder.appWindowId isEqualToString:windowId] && origin.length) {
+        capturedCoreTabId = coreTab.tabId;
+        capturedDocCount = coreTab.committedDocumentCount;
+        capturedOrigin = [origin copy];
+        capturedOk = YES;
+      }
+    });
+    if (!capturedOk) return Refused(@"noPage", nil);
+  }
   if (![paths isKindOfClass:NSArray.class] || !paths.count || paths.count > kMaxUploadPaths) return Refused(@"badPaths", nil);
   if (!upload && paths.count != 1) return Refused(@"badPaths", nil);
   const NSTimeInterval ttl = [seconds isKindOfClass:NSNumber.class] ? MIN(MAX(seconds.doubleValue, 1), kMaxSeconds) : 120;
@@ -393,6 +455,19 @@ using namespace ardia_host::file_arms;
       }
       [staged addObject:copy];
     }
+    __block BOOL stillSame = NO;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      ArdiaCoreTab *coreTab = TabWithAppTabId(tabId);
+      ArdiaWindowController *holder = coreTab ? [ArdiaWindowController holding:coreTab] : nil;
+      NSString *origin = coreTab ? coreTab.documentOrigin : nil;
+      if (coreTab && !coreTab.closed && coreTab.tabId == capturedCoreTabId && coreTab.committedDocumentCount == capturedDocCount &&
+          RegularWindow(holder) && [holder.appWindowId isEqualToString:windowId] && origin.length && [origin isEqualToString:capturedOrigin])
+        stillSame = YES;
+    });
+    if (!stillSame) {
+      Purge(uploadFolder);
+      return Refused(@"navigated", nil);
+    }
   }
   NSString *busyWith = nil;
   NSMutableArray<NSString *> *purge = [NSMutableArray array];
@@ -404,15 +479,18 @@ using namespace ardia_host::file_arms;
     for (ArdiaFileArm *arm in Arms()) {
       if (!Active(arm)) continue;
       active += 1;
-      if (upload && [arm.kind isEqualToString:@"upload"] && [arm.windowId isEqualToString:windowId]) busyWith = arm.armId;
+      if (upload && [arm.kind isEqualToString:@"upload"] && [arm.tabId isEqualToString:tabId]) busyWith = arm.armId;
     }
-    if (busyWith) return @{@"ok" : @NO, @"reason" : @"windowBusy", @"arm" : busyWith};
+    if (busyWith) return @{@"ok" : @NO, @"reason" : @"tabBusy", @"arm" : busyWith};
     if (active >= kMaxActiveArms) return Refused(@"tooMany", nil);
     ArdiaFileArm *arm = [ArdiaFileArm new];
     arm.armId = armId;
     arm.kind = kind;
     arm.tabId = tabId;
     arm.windowId = windowId;
+    arm.coreTabId = capturedCoreTabId;
+    arm.documentCount = capturedDocCount;
+    arm.documentOrigin = capturedOrigin;
     arm.paths = resolved;
     arm.staged = staged;
     arm.uploadFolder = uploadFolder;

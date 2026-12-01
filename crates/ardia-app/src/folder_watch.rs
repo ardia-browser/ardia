@@ -592,21 +592,17 @@ mod platform {
 
         fn refresh(shared: &Arc<Shared>) -> Vec<String> {
             let mut state = shared.state.lock();
-            let waiting: Vec<_> = state
-                .roots
-                .iter()
-                .filter(|root| root.stream != root.real)
-                .map(|root| root.watched.clone())
-                .collect();
             let next = state
                 .roots
                 .iter()
                 .map(|root| Root::new(root.watched.clone()))
                 .collect();
-            Self::set_roots(shared, &mut state, next);
-            waiting
+            Self::set_roots(shared, &mut state, next)
                 .into_iter()
-                .filter(|path| std::fs::symlink_metadata(path).is_ok())
+                .filter(|root| {
+                    root.stream != root.real && std::fs::symlink_metadata(&root.watched).is_ok()
+                })
+                .map(|root| root.watched)
                 .collect()
         }
 
@@ -649,17 +645,18 @@ mod platform {
             }
         }
 
-        fn set_roots(shared: &Arc<Shared>, state: &mut State, next: Vec<Root>) {
+        fn set_roots(shared: &Arc<Shared>, state: &mut State, next: Vec<Root>) -> Vec<Root> {
             let same = next
                 .iter()
                 .map(|r| (&r.real, &r.stream))
                 .eq(state.roots.iter().map(|r| (&r.real, &r.stream)));
             let missing = state.watcher.is_none() && !next.is_empty();
             *shared.roots.lock() = next.clone();
-            state.roots = next;
+            let previous = std::mem::replace(&mut state.roots, next);
             if !same || missing {
                 Self::restart(shared, state);
             }
+            previous
         }
 
         pub fn watch(&self, paths: Vec<String>) {

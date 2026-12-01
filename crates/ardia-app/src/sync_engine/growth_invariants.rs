@@ -1,6 +1,5 @@
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashSet};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -896,11 +895,18 @@ fn partial_failure_settles_succeeding_keys_and_keeps_retrying_keys_o1() {
         .unwrap();
 }
 
-struct ReadOnlyGuard(PathBuf);
+struct FailVaultWritesGuard;
 
-impl Drop for ReadOnlyGuard {
+impl FailVaultWritesGuard {
+    fn enable() -> FailVaultWritesGuard {
+        super::vault::FAIL_WRITES.with(|flag| flag.set(true));
+        FailVaultWritesGuard
+    }
+}
+
+impl Drop for FailVaultWritesGuard {
     fn drop(&mut self) {
-        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+        super::vault::FAIL_WRITES.with(|flag| flag.set(false));
     }
 }
 
@@ -980,11 +986,7 @@ fn persistent_vault_and_transport_failure_keeps_local_edits_and_store_o1() {
         .filter(|p| p.is_dir())
         .collect();
     assert!(!scope_dirs.is_empty());
-    let mut guards = Vec::new();
-    for dir in &scope_dirs {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-        guards.push(ReadOnlyGuard(dir.clone()));
-    }
+    let fail_writes = FailVaultWritesGuard::enable();
 
     a.store
         .dispatch(Action::UpdateSettings {
@@ -1009,7 +1011,7 @@ fn persistent_vault_and_transport_failure_keeps_local_edits_and_store_o1() {
     invariants::check_growth_bound(&push_fail_samples, &GrowthLimits::strict_settled(2, 0))
         .unwrap();
 
-    drop(guards);
+    drop(fail_writes);
     a.engine.run_cycle_now(false, true);
     assert_eq!(a.engine.published().status.state, SyncState::Updated);
     let after_push = sample_of(1, &a.engine, Some(folder.path()));
@@ -1054,6 +1056,14 @@ fn persistent_vault_and_transport_failure_keeps_local_edits_and_store_o1() {
             published.view.first_sync,
             "cycle {cycle} must remain in first_sync while downloads are held"
         );
+        let held_head = head_of(&c.engine);
+        assert!(
+            held_head
+                .scopes
+                .values()
+                .any(|scope| scope.pending_since.as_ref().is_some_and(|p| !p.is_empty())),
+            "cycle {cycle} must track held files in scope pending_since"
+        );
         held_samples.push(sample_of(cycle, &c.engine, Some(folder.path())));
     }
     invariants::check_growth_bound(&held_samples, &GrowthLimits::strict_settled(2, 0)).unwrap();
@@ -1067,6 +1077,14 @@ fn persistent_vault_and_transport_failure_keeps_local_edits_and_store_o1() {
     assert_eq!(recovered.status.pending, 0);
     assert_eq!(recovered.status.state, SyncState::Updated);
     assert!(!recovered.joining);
+    let recovered_head = head_of(&c.engine);
+    assert!(
+        recovered_head
+            .scopes
+            .values()
+            .all(|scope| scope.pending_since.as_ref().is_none_or(IndexMap::is_empty)),
+        "pending_since must drain once held downloads finish"
+    );
     assert_eq!(c.store.snapshot().settings.search_engine, "kagi");
     assert_eq!(c.store.snapshot().history_of(&default).unwrap().len(), 20);
     assert_eq!(
@@ -1291,15 +1309,24 @@ fn upgrading_bloated_store_collapses_50_duplicate_batches_to_o1() {
     migrated.shutdown();
 }
 
-struct RefusingWrapper(Box<dyn Adapter>);
+struct RefusingWrapper {
+    inner: Box<dyn Adapter>,
+    refused: Arc<Mutex<BTreeSet<String>>>,
+}
+
+impl RefusingWrapper {
+    fn new(inner: Box<dyn Adapter>, refused: Arc<Mutex<BTreeSet<String>>>) -> RefusingWrapper {
+        RefusingWrapper { inner, refused }
+    }
+}
 
 impl Adapter for RefusingWrapper {
     fn prefix(&self) -> &str {
-        self.0.prefix()
+        self.inner.prefix()
     }
 
     fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
-        self.0.extract(cx)
+        self.inner.extract(cx)
     }
 
     fn apply(
@@ -1308,39 +1335,40 @@ impl Adapter for RefusingWrapper {
         _changed: &IndexSet<String>,
         _records: &ApplyRecords,
     ) -> bool {
+        self.refused.lock().insert(self.inner.prefix().to_owned());
         false
     }
 
     fn apply_waits(&self) -> bool {
-        self.0.apply_waits()
+        self.inner.apply_waits()
     }
 
     fn edited_at(&self, value: &Value) -> Option<i64> {
-        self.0.edited_at(value)
+        self.inner.edited_at(value)
     }
 
     fn extracts_only_from(&self) -> Option<u64> {
-        self.0.extracts_only_from()
+        self.inner.extracts_only_from()
     }
 
     fn adopt_remote_on_join(&self) -> bool {
-        self.0.adopt_remote_on_join()
+        self.inner.adopt_remote_on_join()
     }
 
     fn publish_after_pull(&self) -> bool {
-        self.0.publish_after_pull()
+        self.inner.publish_after_pull()
     }
 
     fn session_backed(&self) -> bool {
-        self.0.session_backed()
+        self.inner.session_backed()
     }
 
     fn extract_uses_base(&self) -> bool {
-        self.0.extract_uses_base()
+        self.inner.extract_uses_base()
     }
 
     fn saves_whole(&self) -> bool {
-        self.0.saves_whole()
+        self.inner.saves_whole()
     }
 }
 
@@ -1670,16 +1698,18 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
     let app_sgen = ensure_sgen(&mut app_state);
     let prof_sgen = ensure_sgen(&mut prof_state);
     let now_ts = ardia_state::store::now_ms();
+    let remote_hlc = ardia_state::sync_engine::format_hlc(now_ts + 60_000, 0, "REMOTE");
+    let remote_sync_id = "remote-sync-id-001";
     let remote_app: Vec<(String, Value)> = vec![
-        ("set:searchEngine".into(), json!({ "v": "brave" })),
-        (format!("share:{sync_id}"), json!({ "o": "other" })),
+        ("set:remoteFixtureSetting".into(), json!({ "v": "brave" })),
+        (format!("share:{remote_sync_id}"), json!({ "o": "other" })),
         (
-            format!("prof:{sync_id}"),
+            format!("prof:{remote_sync_id}"),
             json!({ "n": "Renamed", "c": "blue", "i": null }),
         ),
-        (format!("pth:{sync_id}"), json!({ "preset": true })),
-        (format!("pta:{sync_id}"), json!({ "on": true })),
-        (format!("ptab:{sync_id}"), json!({ "on": true })),
+        (format!("pth:{remote_sync_id}"), json!({ "preset": true })),
+        (format!("pta:{remote_sync_id}"), json!({ "on": true })),
+        (format!("ptab:{remote_sync_id}"), json!({ "on": true })),
         (
             "dev:REMOTE".into(),
             json!({ "n": "Remote", "k": "mac", "f": ["send"] }),
@@ -1723,48 +1753,52 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
         ),
     ];
 
+    let longest_prefix = |prefixes: &BTreeSet<String>, key: &str| -> Option<String> {
+        prefixes
+            .iter()
+            .filter(|p| key.starts_with(p.as_str()))
+            .max_by_key(|p| p.len())
+            .cloned()
+    };
+
+    let mut covered_app = BTreeSet::new();
     for (key, value) in &remote_app {
-        assert!(
-            app_prefixes.iter().any(|p| key.starts_with(p)),
-            "unmatched app fixture key {key}"
-        );
+        let matched = longest_prefix(&app_prefixes, key)
+            .unwrap_or_else(|| panic!("unmatched app fixture key {key}"));
+        covered_app.insert(matched);
         app_state.put_record(
             key,
             SyncRecord {
-                h: "0mwwsalis.0000.REMOTE".into(),
+                h: remote_hlc.clone(),
                 v: value.clone(),
                 o: ("REMOTE".into(), 1),
             },
         );
         app_state.unapplied.push(key.clone());
     }
+    let mut covered_profile = BTreeSet::new();
     for (key, value) in &remote_prof {
-        assert!(
-            profile_prefixes.iter().any(|p| key.starts_with(p)),
-            "unmatched profile fixture key {key}"
-        );
+        let matched = longest_prefix(&profile_prefixes, key)
+            .unwrap_or_else(|| panic!("unmatched profile fixture key {key}"));
+        covered_profile.insert(matched);
         prof_state.put_record(
             key,
             SyncRecord {
-                h: "0mwwsalis.0000.REMOTE".into(),
+                h: remote_hlc.clone(),
                 v: value.clone(),
                 o: ("REMOTE".into(), 1),
             },
         );
         prof_state.unapplied.push(key.clone());
     }
-    for p in &app_prefixes {
-        assert!(
-            remote_app.iter().any(|(k, _)| k.starts_with(p)),
-            "app prefix {p} has no refusing fixture key"
-        );
-    }
-    for p in &profile_prefixes {
-        assert!(
-            remote_prof.iter().any(|(k, _)| k.starts_with(p)),
-            "profile prefix {p} has no refusing fixture key"
-        );
-    }
+    assert_eq!(
+        covered_app, app_prefixes,
+        "every app adapter prefix must have a dedicated fixture key"
+    );
+    assert_eq!(
+        covered_profile, profile_prefixes,
+        "every profile adapter prefix must have a dedicated fixture key"
+    );
 
     let prof_scope = profile_scope(&sync_id);
     let mut scopes = super::Scopes::new();
@@ -1791,6 +1825,8 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
     let transport = MemoryTransport::default();
     let mut clock = Clock::new(&device, None);
     let now = || ardia_state::store::now_ms();
+    let refused_app = Arc::new(Mutex::new(BTreeSet::new()));
+    let refused_prof = Arc::new(Mutex::new(BTreeSet::new()));
     let mut all_refusing_samples = Vec::new();
     for cycle in 1..=CYCLES {
         let cx = {
@@ -1799,12 +1835,14 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
         };
         let mut app_refusing: Vec<Box<dyn Adapter>> = adapters::app_adapters(&cx, false)
             .into_iter()
-            .map(|ad| Box::new(RefusingWrapper(ad)) as Box<dyn Adapter>)
+            .map(|ad| Box::new(RefusingWrapper::new(ad, refused_app.clone())) as Box<dyn Adapter>)
             .collect();
         let mut prof_refusing: Vec<Box<dyn Adapter>> =
-            adapters::profile_adapters(&cx, &default, false, false)
+            adapters::profile_adapters(&cx, &default, false, true)
                 .into_iter()
-                .map(|ad| Box::new(RefusingWrapper(ad)) as Box<dyn Adapter>)
+                .map(|ad| {
+                    Box::new(RefusingWrapper::new(ad, refused_prof.clone())) as Box<dyn Adapter>
+                })
                 .collect();
         run_boxed_into_store(
             &mut store,
@@ -1839,9 +1877,42 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
             None,
         ));
     }
-    assert!(
-        all_refusing_samples.last().unwrap().applying_batches
-            >= expected_app.len() + expected_profile.len() - 2
+    assert_eq!(
+        *refused_app.lock(),
+        expected_app,
+        "every registered app adapter must observe refusal"
+    );
+    assert_eq!(
+        *refused_prof.lock(),
+        expected_profile,
+        "every registered profile adapter must observe refusal"
+    );
+    let active_app_prefixes: BTreeSet<String> = store.head().scopes[APP_SCOPE]
+        .applying
+        .iter()
+        .flatten()
+        .filter(|b| b.ok.is_none())
+        .map(|b| b.p.clone())
+        .collect();
+    let active_prof_prefixes: BTreeSet<String> = store.head().scopes[&prof_scope]
+        .applying
+        .iter()
+        .flatten()
+        .filter(|b| b.ok.is_none())
+        .map(|b| b.p.clone())
+        .collect();
+    assert_eq!(
+        active_app_prefixes, expected_app,
+        "every registered app adapter must hold an active applying batch"
+    );
+    assert_eq!(
+        active_prof_prefixes, expected_profile,
+        "every registered profile adapter must hold an active applying batch"
+    );
+    assert_eq!(
+        all_refusing_samples.last().unwrap().active_applying_batches,
+        expected_app.len() + expected_profile.len(),
+        "active applying batches must equal total registered adapter count"
     );
     invariants::check_growth_bound(&all_refusing_samples, &GrowthLimits::strict_settled(2, 1))
         .unwrap();
@@ -1864,12 +1935,16 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
             };
             let mut app_refusing: Vec<Box<dyn Adapter>> = adapters::app_adapters(&cx, false)
                 .into_iter()
-                .map(|ad| Box::new(RefusingWrapper(ad)) as Box<dyn Adapter>)
+                .map(|ad| {
+                    Box::new(RefusingWrapper::new(ad, refused_app.clone())) as Box<dyn Adapter>
+                })
                 .collect();
             let mut prof_refusing: Vec<Box<dyn Adapter>> =
-                adapters::profile_adapters(&cx, &default, false, false)
+                adapters::profile_adapters(&cx, &default, false, true)
                     .into_iter()
-                    .map(|ad| Box::new(RefusingWrapper(ad)) as Box<dyn Adapter>)
+                    .map(|ad| {
+                        Box::new(RefusingWrapper::new(ad, refused_prof.clone())) as Box<dyn Adapter>
+                    })
                     .collect();
             run_boxed_into_store(
                 &mut store,
@@ -2109,4 +2184,25 @@ fn growth_bound_invariant_catches_single_duplicate_batch_per_cycle() {
         invariants::check_growth_bound(&descending_cycle, &GrowthLimits::strict_settled(2, 0))
             .expect_err("check_growth_bound must reject non-increasing cycle numbers");
     assert_eq!(order_err.invariant, 10);
+
+    let head = store.head().clone();
+    let missing_store = dir.path().join("does-not-exist");
+    assert!(
+        GrowthSample::try_measure(1, &head, &missing_store, None).is_err(),
+        "try_measure must fail when store_dir is missing"
+    );
+    let not_a_dir = dir.path().join("not-a-dir");
+    std::fs::write(&not_a_dir, b"x").unwrap();
+    assert!(
+        GrowthSample::try_measure(1, &head, &not_a_dir, None).is_err(),
+        "try_measure must fail when store_dir is not a directory"
+    );
+    assert!(
+        GrowthSample::try_measure(1, &head, &store_root(dir.path()), Some(&not_a_dir)).is_err(),
+        "try_measure must fail when vault_dir is not a directory"
+    );
+    assert!(
+        invariants::next_snapshot_len_of(&head).unwrap()
+            >= invariants::snapshot_len_of(&head).unwrap()
+    );
 }

@@ -95,11 +95,11 @@ pub fn after_commit(head: &Head) -> Result<(), Broken> {
     links_are_whole(head)
 }
 
-pub fn snapshot_len_of(head: &Head) -> Option<u64> {
+fn snapshot_len_at(head: &Head, generation: u64) -> Option<u64> {
     let header = SnapshotHeader {
         v: FORMAT,
         kind: "snapshot".into(),
-        generation: head.id.generation,
+        generation,
         setup: head.setup.clone(),
         device: head.device.clone(),
         doc: doc_value(&head.doc),
@@ -111,6 +111,14 @@ pub fn snapshot_len_of(head: &Head) -> Option<u64> {
         sgens: &head.sgens,
     });
     encoded_len(&header, body.as_ref())
+}
+
+pub fn snapshot_len_of(head: &Head) -> Option<u64> {
+    snapshot_len_at(head, head.id.generation)
+}
+
+pub fn next_snapshot_len_of(head: &Head) -> Option<u64> {
+    snapshot_len_at(head, head.id.generation.saturating_add(1))
 }
 
 pub fn bounded_applying(head: &Head, max_batches_per_prefix: usize) -> Result<(), Broken> {
@@ -130,13 +138,13 @@ pub fn bounded_applying(head: &Head, max_batches_per_prefix: usize) -> Result<()
             }
         }
     }
-    let Some(bytes) = snapshot_len_of(head) else {
+    let Some(bytes) = next_snapshot_len_of(head) else {
         return Err(Broken::new(10, "snapshot length could not be measured"));
     };
     if bytes > MAX_WRITE {
         return Err(Broken::new(
             10,
-            format!("snapshot length {bytes} exceeds write cap {MAX_WRITE}"),
+            format!("next compacted snapshot length {bytes} exceeds write cap {MAX_WRITE}"),
         ));
     }
     Ok(())
@@ -160,19 +168,28 @@ pub struct GrowthSample {
     pub vault_bytes: u64,
 }
 
-fn dir_usage(root: &Path) -> (usize, u64) {
-    if !root.exists() {
-        return (0, 0);
+fn dir_usage(root: &Path, allow_missing: bool) -> std::io::Result<(usize, u64)> {
+    match std::fs::symlink_metadata(root) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotADirectory,
+                format!("{} is not a directory", root.display()),
+            ));
+        }
+        Err(err) if allow_missing && err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((0, 0));
+        }
+        Err(err) => return Err(err),
     }
     let mut files = 0usize;
     let mut bytes = 0u64;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
             let path = entry.path();
-            let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                continue;
-            };
+            let meta = std::fs::symlink_metadata(&path)?;
             if meta.is_dir() {
                 stack.push(path);
             } else if meta.is_file() {
@@ -181,16 +198,16 @@ fn dir_usage(root: &Path) -> (usize, u64) {
             }
         }
     }
-    (files, bytes)
+    Ok((files, bytes))
 }
 
 impl GrowthSample {
-    pub fn measure(
+    pub fn try_measure(
         cycle: usize,
         head: &Head,
         store_dir: &Path,
         vault_dir: Option<&Path>,
-    ) -> GrowthSample {
+    ) -> std::io::Result<GrowthSample> {
         let mut applying_batches = 0usize;
         let mut applying_steps = 0usize;
         let mut active_applying_batches = 0usize;
@@ -217,9 +234,12 @@ impl GrowthSample {
             journal_files += state.journal.as_ref().map_or(0, Vec::len);
         }
         let snapshot_bytes = snapshot_len_of(head).unwrap_or(u64::MAX);
-        let (store_files, store_bytes) = dir_usage(store_dir);
-        let (vault_files, vault_bytes) = vault_dir.map_or((0, 0), dir_usage);
-        GrowthSample {
+        let (store_files, store_bytes) = dir_usage(store_dir, false)?;
+        let (vault_files, vault_bytes) = match vault_dir {
+            Some(dir) => dir_usage(dir, true)?,
+            None => (0, 0),
+        };
+        Ok(GrowthSample {
             cycle,
             applying_batches,
             applying_steps,
@@ -234,7 +254,17 @@ impl GrowthSample {
             store_bytes,
             vault_files,
             vault_bytes,
-        }
+        })
+    }
+
+    pub fn measure(
+        cycle: usize,
+        head: &Head,
+        store_dir: &Path,
+        vault_dir: Option<&Path>,
+    ) -> GrowthSample {
+        GrowthSample::try_measure(cycle, head, store_dir, vault_dir)
+            .expect("growth sample directories should be readable")
     }
 }
 

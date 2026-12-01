@@ -35,6 +35,7 @@ pub fn armed(tab: &TabId, ask: &UploadAsk) -> ArmedPanel {
 }
 
 pub const MAX_ACCEPTED: usize = 64;
+pub const MAX_ACCEPTED_RAW: usize = MAX_ACCEPTED * 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Accepted {
@@ -87,7 +88,9 @@ pub(crate) mod mac {
     use objc2_foundation::{NSArray, NSEdgeInsets, NSRect, NSSize, NSString, NSURL};
     use objc2_uniform_type_identifiers::UTType;
 
-    use super::{ALL_FILES, Accepted, CUSTOM_FILES, FORMAT_LABEL, UploadAsk, accepted};
+    use super::{
+        ALL_FILES, Accepted, CUSTOM_FILES, FORMAT_LABEL, MAX_ACCEPTED_RAW, UploadAsk, accepted,
+    };
 
     pub struct ChooserIvars {
         panel: Weak<AnyObject>,
@@ -157,6 +160,31 @@ pub(crate) mod mac {
         }
     }
 
+    pub(super) fn read_strings(found: &AnyObject) -> Vec<String> {
+        let is_list: Bool =
+            unsafe { msg_send![found, isKindOfClass: NSArray::<AnyObject>::class()] };
+        if !is_list.as_bool() {
+            return Vec::new();
+        }
+        let count: usize = unsafe { msg_send![found, count] };
+        let limit = count.min(MAX_ACCEPTED_RAW);
+        let mut out = Vec::with_capacity(limit);
+        for index in 0..limit {
+            let item: Option<Retained<AnyObject>> =
+                unsafe { msg_send![found, objectAtIndex: index] };
+            let Some(item) = item else {
+                continue;
+            };
+            let Ok(item) = item.downcast::<NSString>() else {
+                continue;
+            };
+            let copy: Retained<NSString> =
+                unsafe { msg_send![class!(NSString), stringWithString: &*item] };
+            out.push(copy.to_string());
+        }
+        out
+    }
+
     fn strings(parameters: &AnyObject, selector: Sel) -> Vec<String> {
         let responds: Bool = unsafe { msg_send![parameters, respondsToSelector: selector] };
         if !responds.as_bool() {
@@ -167,21 +195,7 @@ pub(crate) mod mac {
         let Some(found) = found else {
             return Vec::new();
         };
-        let is_list: Bool =
-            unsafe { msg_send![&*found, isKindOfClass: NSArray::<AnyObject>::class()] };
-        if !is_list.as_bool() {
-            return Vec::new();
-        }
-        let list: Retained<NSArray<AnyObject>> =
-            unsafe { msg_send![class!(NSArray), arrayWithArray: &*found] };
-        list.iter()
-            .filter_map(|item| {
-                let item = item.downcast::<NSString>().ok()?;
-                let copy: Retained<NSString> =
-                    unsafe { msg_send![class!(NSString), stringWithString: &*item] };
-                Some(copy.to_string())
-            })
-            .collect()
+        read_strings(&found)
     }
 
     pub fn ask_of(parameters: &AnyObject) -> UploadAsk {
@@ -351,5 +365,18 @@ mod tests {
         assert_eq!(picks(two, true), Some(owned(&["/a", "/b"])));
         assert_eq!(picks(owned(&[""]), true), None);
         assert_eq!(picks(Vec::new(), false), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn raw_accept_strings_are_bounded_before_copying() {
+        use objc2::runtime::AnyObject;
+        use objc2_foundation::{NSArray, NSString};
+
+        let sample = NSString::from_str(".txt");
+        let items: Vec<&NSString> = vec![&*sample; 10_000];
+        let array = NSArray::from_slice(&items);
+        let raw: &AnyObject = &array;
+        assert_eq!(mac::read_strings(raw).len(), MAX_ACCEPTED_RAW);
     }
 }

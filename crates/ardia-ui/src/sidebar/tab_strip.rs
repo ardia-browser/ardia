@@ -603,8 +603,7 @@ fn local_commit(
                 .collect();
             let before = rest
                 .get(to)
-                .and_then(|s| s.tabs.first().cloned())
-                .filter(|t| t != &drop.tab);
+                .and_then(|s| s.tabs.iter().find(|t| *t != &drop.tab).cloned());
             emit.send(
                 Msg::DropTab {
                     tab: drop.tab.clone(),
@@ -3066,11 +3065,11 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             origin_x: frame.origin + left + dock_span(dock) - scrolled,
             strip_bottom,
             hold_groups: c.state.settings.tab_hold == ardia_state::settings::TabHold::Group,
+            reduced_motion: still,
             default_width: layout.widths.chip,
             slots: strip_slots,
         },
     );
-    let local_active = crate::sidebar::strip_drag::local_active(&c.window.id);
     let local_hidden = crate::sidebar::strip_drag::local_hidden_slot(&c.window.id);
     let local_moving = crate::sidebar::strip_drag::local_moving(&c.window.id, now);
     let content = end + GAP + room_for_new_tab;
@@ -3211,13 +3210,16 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let active_tab = c.active.map(|tab| tab.id.clone());
     let cull = layout.slots.len() > crate::primitives::virtual_list::SMALL_LIST_ROWS
         && insert.is_none()
-        && !running
-        && !local_active;
+        && !running;
     for e in &entries {
         let off_screen = cull
             && !matches!(e, Entry::Dock(_))
+            && local_hidden != Some(slot_index)
             && layout.slots.get(slot_index).is_some_and(|slot| {
-                (slot.left + slot.width < seen_from || slot.left > seen_to)
+                let shift = crate::sidebar::strip_drag::slot_offset(&c.window.id, slot_index, now);
+                let left = slot.left + shift;
+                (left + slot.width < seen_from || left > seen_to)
+                    && (slot.left + slot.width < seen_from || slot.left > seen_to)
                     && !active_tab.as_ref().is_some_and(|t| slot.tabs.contains(t))
             });
         if off_screen {

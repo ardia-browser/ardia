@@ -105,6 +105,7 @@ pub struct Palette {
     pub text: Hsla,
     pub text_tab: Hsla,
     pub text_selected: Hsla,
+    pub tab_selected_text: Hsla,
     pub text_secondary: Hsla,
     pub text_tertiary: Hsla,
     pub placeholder: Hsla,
@@ -217,6 +218,7 @@ impl Palette {
             text: c(roles.text_primary),
             text_tab: c(roles.text_tab),
             text_selected: c(theme.row_selected_text),
+            tab_selected_text: c(roles.tab_selected_text),
             text_secondary: c(roles.text_secondary),
             text_tertiary: c(roles.text_tertiary),
             placeholder: c(roles.placeholder),
@@ -661,6 +663,10 @@ mod tests {
             ink.surface().p,
             look.p,
             "an active chip goes back to the window palette"
+        );
+        assert!(
+            look.p.tab_selected_text.l > 0.9 && look.p.text_selected.l < 0.1,
+            "an active strip chip reads card-surface ink while a selected sidebar row keeps tinted ink"
         );
     }
 

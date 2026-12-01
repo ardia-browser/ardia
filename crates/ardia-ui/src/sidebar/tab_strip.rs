@@ -669,7 +669,7 @@ fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     let site_ink = band.map(|_| crate::content::toolbar::ink_for(c, Some(tab)));
     let ink = match site_ink {
         Some(site) => site.text,
-        None if active => p.text_selected,
+        None if active => p.tab_selected_text,
         None => p.text_tab,
     };
     let closing = closable
@@ -897,7 +897,7 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
             let color = match site {
                 Some(s) if is_focused => s.text,
                 Some(s) => s.secondary,
-                None if is_focused => p.text_selected,
+                None if is_focused => p.tab_selected_text,
                 None => p.text_tab,
             };
             let part = div()
@@ -940,6 +940,10 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
                         .flex_1()
                         .min_w_0()
                         .ml(px(CHIP_LABEL_GAP))
+                        .debug_selector({
+                            let id = id.clone();
+                            move || format!("strip-split-title:{id}")
+                        })
                         .child(fade_label(tab_title(tab), color, 12.)),
                 );
             Some(press_handlers(c, tab, part).into_any_element())

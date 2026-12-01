@@ -6,8 +6,8 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, ProfileId};
 use gpui::{
-    Bounds, Hsla, Modifiers, MouseButton, Pixels, Quad, TestAppContext, VisualTestContext,
-    WindowHandle,
+    AppContext as _, Bounds, Hsla, Modifiers, MouseButton, Pixels, Quad, TestAppContext,
+    VisualTestContext, WindowHandle,
 };
 
 use super::support::Browser;
@@ -187,5 +187,65 @@ fn renaming_a_sidebar_row_types_in_the_sidebar_ink(cx: &mut TestAppContext) {
     assert_eq!(
         typed, label,
         "the name being edited uses the row's dark ink on the bright green, not the window's light text"
+    );
+}
+
+fn painted_text_colors(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    selector: &'static str,
+) -> Vec<Hsla> {
+    let bounds: Bounds<Pixels> = browser
+        .bounds(cx, selector)
+        .unwrap_or_else(|| panic!("{selector} is laid out"));
+    let _ = crate::primitives::fade_label::take_painted_labels();
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    })
+    .expect("open");
+    crate::primitives::fade_label::take_painted_labels()
+        .into_iter()
+        .filter(|(label_bounds, _)| label_bounds.intersects(&bounds))
+        .map(|(_, color)| color)
+        .collect()
+}
+
+#[gpui::test]
+fn an_active_strip_chip_and_split_chip_keep_readable_titles_on_a_bright_dark_theme(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open_with(cx, |host| {
+        seed(host, "dark", "dark");
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("tabLayout", "top"),
+            from_sync: false,
+        });
+    });
+    let first = browser.new_tab(cx, "https://example.org/");
+    settle(&browser, cx);
+    let chip_selector: &'static str =
+        Box::leak(format!("strip-title:{}", first.as_str()).into_boxed_str());
+    let chip_colors = painted_text_colors(&browser, cx, chip_selector);
+    assert!(
+        !chip_colors.is_empty() && chip_colors.iter().all(|c| c.l > 0.9),
+        "active strip chip title stays light on the dark card: {chip_colors:?}"
+    );
+    let second = browser.new_tab(cx, "https://example.net/");
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: vec![first.clone(), second],
+            orientation: ardia_state::model::Orientation::Horizontal,
+        },
+    );
+    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    settle(&browser, cx);
+    let split_selector: &'static str =
+        Box::leak(format!("strip-split-title:{}", first.as_str()).into_boxed_str());
+    let split_colors = painted_text_colors(&browser, cx, split_selector);
+    assert!(
+        !split_colors.is_empty() && split_colors.iter().all(|c| c.l > 0.9),
+        "active split chip title stays light on the dark card: {split_colors:?}"
     );
 }

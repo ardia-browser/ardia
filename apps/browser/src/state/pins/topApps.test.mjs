@@ -214,6 +214,42 @@ test("moving an existing row into a pinned group wins over a stale tile copy", (
   }
 });
 
+test("a renamed pinned group keeps its member when the other window has a stale tile", () => {
+  reset();
+  const main = S().createWindow({});
+  const other = S().createWindow({});
+  const mail = S().newTab(main, { url: "https://mail.example/" });
+  const group = S().groupTabs([mail], { name: "Original", pinned: true });
+  const staleGroup = Object.values(S().groups).find((g) => g.windowId === other && g.name === "Original");
+  const [stale] = staleGroup.tabIds;
+  S().tabs[stale] = { ...S().tabs[stale], pin: model.TILE_PIN };
+  delete S().groups[staleGroup.id];
+  S().setFocusedWindow(main);
+  S().updateGroup(group, { name: "Renamed" });
+  for (const w of [main, other]) {
+    assert.deepEqual(topApps(w, "default"), []);
+    const g = Object.values(S().groups).find((g) => g.windowId === w && g.name === "Renamed");
+    assert.equal(g?.tabIds.length, 1);
+  }
+});
+
+test("reordering rows keeps their pin type when the other window has a stale tile", () => {
+  reset();
+  const main = S().createWindow({});
+  const other = S().createWindow({});
+  const mail = S().newTab(main, { url: "https://mail.example/" });
+  const wiki = S().newTab(main, { url: "https://wiki.example/" });
+  S().placeTabs([mail, wiki], { pinned: true, row: true });
+  S().setFocusedWindow(main);
+  const stale = tileOf(other, "default", "https://mail.example/");
+  S().tabs[stale] = { ...S().tabs[stale], pin: model.TILE_PIN };
+  S().placeTabs([wiki], { pinned: true, row: true, beforeId: mail });
+  for (const w of [main, other]) {
+    assert.deepEqual(topApps(w, "default"), []);
+    assert.deepEqual(rows(w, "default"), ["https://wiki.example/", "https://mail.example/"]);
+  }
+});
+
 test("converting a row to a tile keeps its metadata over stale tile copies", () => {
   reset();
   const main = S().createWindow({});

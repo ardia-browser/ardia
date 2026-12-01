@@ -1,5 +1,6 @@
 import { isPinnedRow, pinHomeOf, pinKeyOf, pinSection } from "../browser/model";
 import type { Tab } from "../browser/types";
+import { splitTabIds } from "../splits/splits";
 import type { Item, Section } from "./pinMirror";
 import { tileFolderOf } from "./tileFolders";
 import { writingFromSync } from "./syncWrites";
@@ -15,6 +16,32 @@ export const topAppItems = (section: Section) => section.items.filter(isTopAppIt
 export const tilesSig = (tiles: Item[]) => tiles.map(({ tab }) => tileSig(tab)).join("\n");
 
 const keyOf = (i: Item) => pinKeyOf(i.tab);
+
+export function editedSidebarKeys(before: Section, after: Section, signature: (section: Section) => string): Set<string> {
+  const old = new Map(before.items.map((item, index) => [keyOf(item), { item, index }]));
+  const single = (section: Section, item: Item) => signature({
+    ...section,
+    items: [item],
+    splits: section.splits?.filter((split) => splitTabIds(split).includes(keyOf(item))),
+  });
+  const edited = new Set<string>();
+  let greatest = 0;
+  for (const item of after.items) {
+    const key = keyOf(item);
+    const was = old.get(key);
+    if (!was || was.index < greatest || single(before, was.item) !== single(after, item)) edited.add(key);
+    if (was) greatest = Math.max(greatest, was.index);
+  }
+  let lowest = before.items.length;
+  for (let i = after.items.length - 1; i >= 0; i--) {
+    const key = keyOf(after.items[i]!);
+    const was = old.get(key);
+    if (!was) continue;
+    if (was.index > lowest) edited.add(key);
+    lowest = Math.min(lowest, was.index);
+  }
+  return edited;
+}
 
 const EDITABLE = ["pinnedUrl", "customTitle", "customIcon", "tileLetters", "reopenAtPinnedUrl", "pin"] as const;
 const sameField = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);

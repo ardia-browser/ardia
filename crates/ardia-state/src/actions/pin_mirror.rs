@@ -504,10 +504,10 @@ fn member_sig(t: &Tab) -> String {
     )
 }
 
-pub(crate) fn signature(x: &Section) -> String {
+fn signature_items(x: &Section, items: &[Item]) -> Vec<String> {
     let mut shown: HashSet<String> = HashSet::new();
     let mut lines: Vec<String> = Vec::new();
-    for item in &x.items {
+    for item in items {
         for key in chain_of(x, item.group.as_deref()) {
             if !shown.insert(key.clone()) {
                 continue;
@@ -527,12 +527,69 @@ pub(crate) fn signature(x: &Section) -> String {
             None => tile_sig(&item.tab),
         });
     }
+    lines
+}
+
+pub(crate) fn signature(x: &Section) -> String {
+    let mut lines = signature_items(x, &x.items);
     if let Some(splits) = &x.splits {
         let mut sigs: Vec<String> = splits.iter().map(split_sig).collect();
         sigs.sort();
         lines.extend(sigs);
     }
     lines.join("\n")
+}
+
+fn sidebar_item_signature(section: &Section, item: &Item) -> Vec<String> {
+    let mut lines = signature_items(section, std::slice::from_ref(item));
+    let mut splits: Vec<_> = section
+        .splits
+        .iter()
+        .flatten()
+        .filter(|split| split.tab_ids().iter().any(|id| id == item.tab.pin_key()))
+        .map(split_sig)
+        .collect();
+    splits.sort();
+    lines.extend(splits);
+    lines
+}
+
+fn edited_sidebar_keys(before: &Section, after: &Section) -> HashSet<String> {
+    let old: HashMap<_, _> = before
+        .items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (item.tab.pin_key(), (index, item)))
+        .collect();
+    let mut edited = HashSet::new();
+    let mut greatest = 0;
+    for item in &after.items {
+        let key = item.tab.pin_key();
+        match old.get(key) {
+            Some((index, was)) => {
+                if *index < greatest
+                    || sidebar_item_signature(before, was) != sidebar_item_signature(after, item)
+                {
+                    edited.insert(key.to_owned());
+                }
+                greatest = greatest.max(*index);
+            }
+            None => {
+                edited.insert(key.to_owned());
+            }
+        }
+    }
+    let mut lowest = before.items.len();
+    for item in after.items.iter().rev() {
+        let key = item.tab.pin_key();
+        if let Some((index, _)) = old.get(key) {
+            if *index > lowest {
+                edited.insert(key.to_owned());
+            }
+            lowest = lowest.min(*index);
+        }
+    }
+    edited
 }
 
 pub(super) fn has_duplicates(x: &Section) -> bool {
@@ -1213,23 +1270,9 @@ impl Tx<'_> {
                     let parts: Vec<_> = ordered.iter().map(|i| sidebars[*i].clone()).collect();
                     union(&parts, true)
                 });
-            let mut blocked = HashSet::new();
-            if let Some((_, was)) = source {
-                let old_sidebar = sidebar(was.clone());
-                let old: HashMap<_, _> = old_sidebar
-                    .items
-                    .iter()
-                    .map(|item| (item.tab.pin_key(), item.group.as_deref()))
-                    .collect();
-                blocked.extend(
-                    spec.items
-                        .iter()
-                        .filter(|item| {
-                            old.get(item.tab.pin_key()).copied() != Some(item.group.as_deref())
-                        })
-                        .map(|item| item.tab.pin_key().to_owned()),
-                );
-            }
+            let blocked = source
+                .map(|(_, was)| edited_sidebar_keys(&sidebar(was.clone()), &spec))
+                .unwrap_or_default();
             let tiles: Vec<_> = sections
                 .iter()
                 .map(|(_, section)| top_app_items(section))

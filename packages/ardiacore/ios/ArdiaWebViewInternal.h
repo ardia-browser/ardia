@@ -90,7 +90,7 @@ struct ArdiaPageReports {
   NSInteger blockedCount{};
   NSString *lastBlocked;
   ArdiaNowPlaying *nowPlaying;
-  NSMutableDictionary<NSString *, NSString *> *notificationFrames;
+  NSMutableDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *notificationFrames;
   NSMutableDictionary<NSString *, NSDictionary *> *displayRequests;
   double pinchScale{};
   BOOL capturing{};
@@ -343,6 +343,7 @@ typedef NS_ENUM(NSInteger, ArdiaTransfer) {
 - (void)callFrame:(NSString *)frameId kind:(NSString *)kind json:(NSString *)json;
 - (void)resetPageMedia;
 - (nullable NSNumber *)trustedInputAgeMsForOrigin:(NSString *)origin;
+- (void)retireNotification:(NSString *)wireId;
 @end
 
 @interface ArdiaWebView (PeekInternal)

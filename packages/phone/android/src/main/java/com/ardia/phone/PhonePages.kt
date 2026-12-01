@@ -131,7 +131,6 @@ object PhonePages {
             }
         }
         scope.launch { blocking.changes.collect { blockingSink?.invoke(mapOf("name" to "blocking.state", "state" to blocking.state())) } }
-        if (hostVisibility.hostIsOffScreen) made.hostStopped()
         return made
     }
 
@@ -143,6 +142,7 @@ object PhonePages {
         watchDraws(activity.window.decorView)
         if (shared == null && UpgradeGate.pending(activity)) return
         val attached = engine(activity)
+        if (hostVisibility.hostIsOffScreen) attached.hostStopped()
         actAsOldWebView(attached, activity)
         attached.attach(activity)
         attached.enterFront()

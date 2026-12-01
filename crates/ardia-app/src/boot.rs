@@ -172,6 +172,7 @@ pub fn drain_profile_writers_within(
 
 pub fn shut_down_or_exit(coordinator: &Arc<AppCoordinator>, budget: DrainBudget) {
     let deadline = arm_shutdown_watchdog(budget);
+    crate::webkit::page::close_main_pump();
     let _ = drain_profile_writers_by(coordinator, budget, deadline);
     crate::shutdown_watchdog::conclude(DRAIN_TIMEOUT_EXIT);
 }
@@ -571,6 +572,7 @@ fn run_standalone(
     {
         let coordinator = coordinator.clone();
         app.on_open_urls(move |urls| {
+            crate::link_activation::link_arrived(&urls);
             crate::link_sources::remember(&urls, &crate::link_sources::current_sender());
             coordinator.queue_urls(urls)
         });
@@ -964,6 +966,8 @@ mod launch_session_counts {
             scratch: true,
             engine: crate::cli::EngineChoice::Mock,
             background: true,
+            allow_audio: false,
+            allow_occlusion: false,
             remote_debugging_port: None,
             open_urls: Vec::new(),
             switches: Vec::new(),

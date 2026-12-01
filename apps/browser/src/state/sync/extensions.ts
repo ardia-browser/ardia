@@ -42,22 +42,20 @@ function parseIntents(doc: SavedObject): Intents | null {
     if (typeof doc.generation !== "number" || !Number.isSafeInteger(doc.generation) || doc.generation < 0) return null;
     generation = doc.generation;
   }
+  if (!("profiles" in doc) || !isPlainObject(doc.profiles)) return null;
   const profiles: Record<string, Record<string, ExtensionIntent>> = {};
-  if ("profiles" in doc && doc.profiles !== undefined) {
-    if (!isPlainObject(doc.profiles)) return null;
-    for (const [profile, entries] of Object.entries(doc.profiles)) {
-      if (!isPlainObject(entries)) return null;
-      const byId: Record<string, ExtensionIntent> = {};
-      for (const [id, entry] of Object.entries(entries)) {
-        if (!isPlainObject(entry)) return null;
-        const kind = entry.kind;
-        const g = entry.g;
-        if (typeof kind !== "string" || !INTENT_KINDS.has(kind as ExtensionIntent["kind"])) return null;
-        if (typeof g !== "number" || !Number.isSafeInteger(g) || g < 0) return null;
-        byId[id] = { kind: kind as ExtensionIntent["kind"], g };
-      }
-      profiles[profile] = byId;
+  for (const [profile, entries] of Object.entries(doc.profiles)) {
+    if (!isPlainObject(entries)) return null;
+    const byId: Record<string, ExtensionIntent> = {};
+    for (const [id, entry] of Object.entries(entries)) {
+      if (!isPlainObject(entry)) return null;
+      const kind = entry.kind;
+      const g = entry.g;
+      if (typeof kind !== "string" || !INTENT_KINDS.has(kind as ExtensionIntent["kind"])) return null;
+      if (typeof g !== "number" || !Number.isSafeInteger(g) || g < 0) return null;
+      byId[id] = { kind: kind as ExtensionIntent["kind"], g };
     }
+    profiles[profile] = byId;
   }
   return { generation, profiles };
 }
@@ -136,12 +134,12 @@ async function change(profile: string, c: ExtensionChange): Promise<ExtensionCha
     c.kind === "cancel"
       ? { id: c.id, record: { removed: true } }
       : c.kind === "reconcile"
-        ? { id: c.id, record: c.record, reconcileOnly: true, noEnable: c.noEnable }
-        : { id: c.id, record: c.record };
+        ? { id: c.id, record: c.record, reconcileOnly: true, noEnableOn: c.noEnableOn, noEnableInc: c.noEnableInc }
+        : { id: c.id, record: c.record, installOnly: true };
   const consent = consentToken();
   try {
     const reply = await applyExtensionsSync(profile, apply);
-    if (c.kind === "install" && reply.state !== "pending") return "skipped";
+    if (c.kind === "install" && reply.state !== "queued") return "skipped";
     return true;
   } catch (error) {
     warnFor(consent, `[sync] extension ${c.kind} ${c.id} failed`, error);
@@ -180,12 +178,13 @@ export function extensionsAdapterFor(profileId: string): ExtensionsAdapter {
       const byId = (all.profiles[p] ??= {});
       if (byId[id]?.kind === kind) return true;
       const prev = byId[id];
-      const prevGen = all.generation;
-      byId[id] = { kind, g: ++all.generation };
+      const created: ExtensionIntent = { kind, g: ++all.generation };
+      byId[id] = created;
       if (!(await save())) {
-        all.generation = prevGen;
-        if (prev) byId[id] = prev;
-        else delete byId[id];
+        if (byId[id] === created) {
+          if (prev) byId[id] = prev;
+          else delete byId[id];
+        }
         return false;
       }
       return true;
@@ -198,7 +197,7 @@ export function extensionsAdapterFor(profileId: string): ExtensionsAdapter {
       const prev = byId[id];
       delete byId[id];
       if (!(await save())) {
-        byId[id] = prev;
+        if (byId[id] === undefined) byId[id] = prev;
         return false;
       }
       return true;

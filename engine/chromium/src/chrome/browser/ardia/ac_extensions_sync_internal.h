@@ -99,7 +99,8 @@ class ExtensionSync : public ProfileState,
   base::DictValue Install(const std::string& id, const base::DictValue& record);
   base::DictValue Reconcile(const extensions::Extension* extension,
                             const base::DictValue& record,
-                            bool no_enable);
+                            bool no_enable_on,
+                            bool no_enable_inc);
 
   std::set<std::string> settling_;
   std::map<std::string, std::string> intents_;

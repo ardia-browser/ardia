@@ -109,7 +109,12 @@ class Chrome {
         } else {
           const e = this.installed.get(change.id);
           if (!e) return "skipped";
-          this.installed.set(change.id, { ...e, userDisabled: !change.record.on, incognito: change.record.inc, pinned: change.record.pin });
+          this.installed.set(change.id, {
+            ...e,
+            userDisabled: change.record.on === undefined ? e.userDisabled : !change.record.on,
+            incognito: change.record.inc === undefined ? e.incognito : change.record.inc,
+            pinned: change.record.pin,
+          });
         }
         return true;
       },
@@ -640,7 +645,7 @@ test("failed async hold save, unreadable intents, and malformed IDs fail closed"
   b.chrome.holdFails = true;
   await b.sync();
   assert.deepEqual(b.chrome.changes, []);
-  assert.equal(b.chrome.holdUnsaved, 1);
+  assert.equal(b.chrome.holdUnsaved, 2);
   b.chrome.holdFails = false;
   b.chrome.userInstall(E1, { userDisabled: true });
   b.chrome.intents = {};

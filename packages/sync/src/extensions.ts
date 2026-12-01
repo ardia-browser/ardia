@@ -24,7 +24,7 @@ export type ExtensionChangeOutcome = boolean | "skipped";
 
 export type ExtensionChange =
   | { kind: "install"; id: string; record: ExtensionState }
-  | { kind: "reconcile"; id: string; record: ExtensionState; noEnable?: boolean }
+  | { kind: "reconcile"; id: string; record: { on?: boolean; inc?: boolean; pin: boolean }; noEnableOn?: boolean; noEnableInc?: boolean }
   | { kind: "cancel"; id: string };
 
 interface ExtensionsHost {
@@ -103,10 +103,11 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
       if (intents[id]?.kind === "installed") return true;
       if (!e && (pending || queued)) {
         const outcome = await run({ kind: "cancel", id });
-        if (outcome !== false && heldHere) await host.release(id, "held");
-        return outcome !== false;
+        if (outcome === false) return false;
+        if (heldHere && !(await host.release(id, "held"))) return false;
+        return true;
       }
-      if (!e && heldHere) await host.release(id, "held");
+      if (!e && heldHere && !(await host.release(id, "held"))) return false;
       if (!heldHere && !joined && e?.syncable) host.keepInstalled(id);
       return true;
     }
@@ -127,14 +128,19 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
           host.countHoldUnsaved?.();
           return false;
         }
-      } else if (clampInc && here.on && record.inc && !here.inc && !heldInc) {
+      } else if (clampInc && record.inc && !here.inc && !heldInc) {
         if (!(await host.hold(id, "held_inc"))) {
           host.countHoldUnsaved?.();
           return false;
         }
       }
       if (!sameState(wanted, here)) {
-        return (await run({ kind: "reconcile", id, record: wanted, noEnable: clampOn || clampInc })) !== false;
+        const omitOn = clampOn && record.on && !here.on;
+        const omitInc = clampInc && record.inc && !here.inc;
+        const patch: { on?: boolean; inc?: boolean; pin: boolean } = { pin: wanted.pin };
+        if (!omitOn) patch.on = wanted.on;
+        if (!omitInc) patch.inc = wanted.inc;
+        return (await run({ kind: "reconcile", id, record: patch, noEnableOn: clampOn, noEnableInc: clampInc })) !== false;
       }
       return true;
     }

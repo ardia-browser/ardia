@@ -64,8 +64,13 @@ base::DictValue ExtensionSync::Apply(const std::string& id,
     return Cancel(id);
   }
   if (const Extension* extension = Installed(profile(), id)) {
+    if (args.FindBool("installOnly").value_or(false)) {
+      return base::DictValue().Set("state", "kept");
+    }
+    const bool no_enable = args.FindBool("noEnable").value_or(false);
     return Reconcile(extension, *record,
-                     args.FindBool("noEnable").value_or(false));
+                     args.FindBool("noEnableOn").value_or(no_enable),
+                     args.FindBool("noEnableInc").value_or(no_enable));
   }
   if (args.FindBool("reconcileOnly").value_or(false)) {
     return base::DictValue().Set("state", "absent");
@@ -133,12 +138,13 @@ base::DictValue ExtensionSync::Install(const std::string& id,
     return base::DictValue().Set("state", "refused");
   }
   CheckForUpdatesSoon(p);
-  return base::DictValue().Set("state", "pending");
+  return base::DictValue().Set("state", "queued");
 }
 
 base::DictValue ExtensionSync::Reconcile(const Extension* extension,
                                          const base::DictValue& record,
-                                         bool no_enable) {
+                                         bool no_enable_on,
+                                         bool no_enable_inc) {
   Profile* p = profile();
   const std::string id = extension->id();
   if (!Syncable(p, extension) ||
@@ -162,7 +168,7 @@ base::DictValue ExtensionSync::Reconcile(const Extension* extension,
       } else {
         prefs->AddDisableReason(id, reason::DISABLE_USER_ACTION);
       }
-    } else if (*on && !no_enable &&
+    } else if (*on && !no_enable_on &&
                prefs->HasDisableReason(id, reason::DISABLE_USER_ACTION)) {
       prefs->RemoveDisableReason(id, reason::DISABLE_USER_ACTION);
       const Extension* current = Installed(p, id);
@@ -180,7 +186,7 @@ base::DictValue ExtensionSync::Reconcile(const Extension* extension,
   if (std::optional<bool> incognito = record.FindBool("inc");
       incognito && extensions::util::CanBeIncognitoEnabled(extension) &&
       extensions::util::IsIncognitoEnabled(id, p) != *incognito &&
-      (!*incognito || !no_enable)) {
+      (!*incognito || !no_enable_inc)) {
     extensions::util::SetIsIncognitoEnabled(id, p, *incognito);
   }
   if (std::optional<bool> pin = record.FindBool("pin")) {

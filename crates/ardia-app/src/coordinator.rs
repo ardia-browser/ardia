@@ -219,6 +219,9 @@ pub struct Bridge {
     pub(crate) page_notes: crate::page_notifications::Book,
     pub shown: HashMap<WindowId, Vec<TabId>>,
     pub offscreen: crate::control_ops::offscreen::Offscreen,
+    pub hidden: crate::hidden_windows::HiddenWindows,
+    pub confirm_hold: Option<Vec<futures::channel::oneshot::Sender<bool>>>,
+    pub control_wait_cap: Option<std::time::Duration>,
     pub engine_active: HashMap<WindowId, EngineTabId>,
     pub strip_follow: crate::strip_follow::StripFollow,
     pub window_profiles: HashMap<WindowId, ProfileId>,
@@ -512,6 +515,18 @@ impl AppCoordinator {
         self.shutting_down.load(Ordering::Acquire)
     }
 
+    pub fn set_clock(&self, reading: impl Fn() -> std::time::Instant + Send + Sync + 'static) {
+        self.feed.clock.set(reading);
+    }
+
+    pub(crate) fn clock(&self) -> crate::clock::Clock {
+        self.feed.clock.clone()
+    }
+
+    pub(crate) fn clock_now(&self) -> std::time::Instant {
+        self.feed.clock.now()
+    }
+
     fn flush_frames_of(&self, tabs: &[TabId]) {
         if tabs.is_empty() {
             return;
@@ -654,8 +669,7 @@ impl AppCoordinator {
         self.post_under(crate::counted::token(), job);
     }
 
-    #[cfg(test)]
-    pub(crate) fn queued_jobs(&self) -> usize {
+    pub fn queued_jobs(&self) -> usize {
         self.jobs.lock().len()
     }
 
@@ -777,6 +791,7 @@ impl AppCoordinator {
         self.install_webkit_services();
         crate::mouse_shortcuts::install(self.weak());
         crate::scroll_zoom::install(self.weak());
+        crate::page_window_drag::install(self.weak());
         crate::peek_links::watch_mouse();
         crate::content_blocker::menu_pick::watch_menu_picks(self.weak());
         self.install_page_swipes();
@@ -2547,6 +2562,7 @@ impl AppCoordinator {
         }
         self.download_quit_holds.lock().clear();
         self.shutting_down.store(false, Ordering::Release);
+        self.hidden_wake();
         self.control_quit_cancelled();
     }
 

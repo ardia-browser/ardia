@@ -4,6 +4,7 @@ import {
   engineById,
   findBang,
   hasKnownScheme,
+  isSourceScope,
   prepareSuggestions,
   suggestRequestUrl,
   type RemoteSite,
@@ -138,7 +139,7 @@ export function useSuggestions({
   const bangs = useBangs(active && !scope && query.includes("!"));
   const bang = useMemo(() => (bangs ? findBang(query, bangs) : null), [bangs, query]);
   const asked = query.replace(/^\?/, "").trim();
-  const remoteQuery = active && suggestionsOn && remoteAllowed && asked && !bang && !hasKnownScheme(asked) && scope?.kind !== "history" && scope?.kind !== "provider" && suggestRequestUrl(fromEngine, asked) ? asked : null;
+  const remoteQuery = active && suggestionsOn && remoteAllowed && asked && !bang && !hasKnownScheme(asked) && scope?.kind !== "history" && scope?.kind !== "provider" && !isSourceScope(scope) && suggestRequestUrl(fromEngine, asked) ? asked : null;
   const sitesShown = !scope;
   const asking = remoteQuery === null ? "" : `${suggestProfile}\n${sitesShown}\n${fromEngine.id}\n${query}`;
   if (attempts.current.asking !== asking) attempts.current = { asking, count: attempts.current.count + 1 };

@@ -114,24 +114,27 @@ impl TimerWheel {
             }
         }
     }
+
+    fn push_at(&self, due: Instant, job: impl FnOnce() + Send + 'static) {
+        let mut state = self.state.lock();
+        let seq = state.next_seq;
+        state.next_seq = state.next_seq.wrapping_add(1);
+        state.queue.push(Scheduled {
+            due,
+            seq,
+            job: Box::new(job),
+        });
+        if state.queue.peek().is_some_and(|top| top.seq == seq) {
+            self.wake.notify_one();
+        }
+    }
 }
 
 fn schedule(delay: Duration, job: impl FnOnce() + Send + 'static) -> bool {
     let Some(wheel) = get_or_start(&TIMER_WHEEL, TimerWheel::start) else {
         return false;
     };
-    let due = Instant::now() + delay;
-    let mut state = wheel.state.lock();
-    let seq = state.next_seq;
-    state.next_seq = state.next_seq.wrapping_add(1);
-    state.queue.push(Scheduled {
-        due,
-        seq,
-        job: Box::new(job),
-    });
-    if state.queue.peek().is_some_and(|top| top.seq == seq) {
-        wheel.wake.notify_one();
-    }
+    wheel.push_at(Instant::now() + delay, job);
     true
 }
 
@@ -350,11 +353,11 @@ mod timer_tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use parking_lot::Mutex;
 
-    use super::{get_or_start, schedule};
+    use super::{TIMER_WHEEL, TimerWheel, get_or_start, schedule};
 
     #[test]
     fn failed_timer_start_retries_and_caches_once_started() {
@@ -383,22 +386,45 @@ mod timer_tests {
 
     #[test]
     fn earlier_deadline_wakes_and_runs_before_later_deadline() {
+        let wheel = get_or_start(&TIMER_WHEEL, TimerWheel::start).expect("timer wheel starts");
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        wheel.push_at(Instant::now(), move || {
+            let _ = entered_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        });
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("worker should enter test gate");
         let (tx, rx) = mpsc::channel();
-        assert!(schedule(Duration::from_secs(60), || {}));
+        let base = Instant::now();
         let tx_late = tx.clone();
-        assert!(schedule(Duration::from_millis(200), move || {
+        wheel.push_at(base + Duration::from_millis(40), move || {
             let _ = tx_late.send("late");
-        }));
-        assert!(schedule(Duration::from_millis(15), move || {
+        });
+        wheel.push_at(base + Duration::from_millis(10), move || {
             let _ = tx.send("early");
-        }));
+        });
+        release_tx.send(()).expect("worker gate should release");
         let first = rx
             .recv_timeout(Duration::from_secs(5))
-            .expect("earlier timer should wake the worker");
+            .expect("earlier timer should run first");
         let second = rx
             .recv_timeout(Duration::from_secs(5))
             .expect("later timer should still run");
         assert_eq!([first, second], ["early", "late"]);
+
+        let (wake_tx, wake_rx) = mpsc::channel();
+        assert!(schedule(Duration::from_secs(60), || {}));
+        assert!(schedule(Duration::from_millis(10), move || {
+            let _ = wake_tx.send("woke");
+        }));
+        assert_eq!(
+            wake_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("earlier timer should wake a sleeping worker"),
+            "woke"
+        );
     }
 
     #[test]

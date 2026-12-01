@@ -204,7 +204,6 @@ pub fn drain_profile_writers_by(
     ardia_telemetry::begin_ending();
     crate::updater::stop_retries();
     coordinator.hold_for_quit();
-    coordinator.drain_pending_profile_deletes();
     let (done, finished) = std::sync::mpsc::sync_channel(1);
     let writer = coordinator.clone();
     let carried = crate::counted::carried();

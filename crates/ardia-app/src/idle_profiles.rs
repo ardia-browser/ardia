@@ -157,6 +157,46 @@ pub enum UnloadOutcome {
     Settling,
 }
 
+pub fn existing_orphaned_profile_folders(
+    state: &BrowserState,
+    user_data_dir: &std::path::Path,
+) -> Vec<String> {
+    orphaned_profile_candidates(state)
+        .into_iter()
+        .filter(|folder| {
+            std::fs::symlink_metadata(user_data_dir.join(folder)).is_ok_and(|meta| meta.is_dir())
+        })
+        .collect()
+}
+
+fn orphaned_profile_candidates(state: &BrowserState) -> Vec<String> {
+    if state.persisted.orphaned_profile_data.is_empty() {
+        return Vec::new();
+    }
+    let in_use: HashSet<String> = state
+        .profiles
+        .keys()
+        .map(|profile| crate::reconcile::canonical_profile_folder(state, profile))
+        .collect();
+    let mut seen = HashSet::new();
+    let mut candidates = Vec::new();
+    for raw in &state.persisted.orphaned_profile_data {
+        if raw.contains('/') || raw.contains('\\') || raw == "." || raw == ".." {
+            continue;
+        }
+        let folder = crate::reconcile::chromium_profile_folder(raw);
+        if unloadable(&folder)
+            && !folder.contains('/')
+            && !folder.contains('\\')
+            && !in_use.contains(&folder)
+            && seen.insert(folder.clone())
+        {
+            candidates.push(folder);
+        }
+    }
+    candidates
+}
+
 impl AppCoordinator {
     fn engine_ids_of(
         &self,
@@ -524,17 +564,91 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn drain_pending_profile_deletes(&self) {
-        let pending: Vec<crate::counted::Counted<EngineProfileId>> = {
-            let mut bridge = self.bridge.lock();
-            let book = &mut bridge.lifecycle.profiles;
-            for folder in book.pending_deletes.keys() {
-                book.had_pages.remove(folder);
-            }
-            book.pending_deletes.drain().map(|(_, id)| id).collect()
+    pub(crate) fn clean_orphaned_profile_data_at_launch(&self) {
+        let state = self.store().snapshot();
+        let candidates = orphaned_profile_candidates(&state);
+        if candidates.is_empty() {
+            return;
+        }
+        let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
+            return;
         };
-        for queued in pending {
-            queued.run(|engine_profile| self.delete_engine_profile(engine_profile));
+        let Some(user_data_dir) = engine
+            .default_profile()
+            .ok()
+            .and_then(|id| engine.profile_info(id).ok())
+            .and_then(|info| {
+                std::path::Path::new(&info.path)
+                    .parent()
+                    .filter(|dir| dir.is_absolute())
+                    .map(std::path::Path::to_path_buf)
+            })
+        else {
+            return;
+        };
+        let me = self.weak();
+        let started = crate::counted::thread_under(
+            "orphaned-profile-scan",
+            crate::counted::token(),
+            move || {
+                let existing: Vec<String> = candidates
+                    .into_iter()
+                    .filter(|folder| {
+                        std::fs::symlink_metadata(user_data_dir.join(folder))
+                            .is_ok_and(|meta| meta.is_dir())
+                    })
+                    .collect();
+                if !existing.is_empty()
+                    && let Some(coordinator) = me.upgrade()
+                {
+                    coordinator.post(move |coordinator| {
+                        coordinator.delete_orphaned_profile_folders(existing);
+                    });
+                }
+            },
+        );
+        if let Err(problem) = started {
+            log::warn!("abandoned profile folders weren't scanned at launch: {problem}");
+        }
+    }
+
+    pub fn delete_orphaned_profile_folders(&self, folders: Vec<String>) {
+        if self.is_shutting_down() || folders.is_empty() {
+            return;
+        }
+        let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
+            return;
+        };
+        let state = self.store().snapshot();
+        let in_use: HashSet<String> = state
+            .profiles
+            .keys()
+            .map(|profile| crate::reconcile::canonical_profile_folder(&state, profile))
+            .collect();
+        for folder in folders {
+            if !unloadable(&folder) || in_use.contains(&folder) {
+                continue;
+            }
+            let reply = engine.load_profile(&folder);
+            let me = self.weak();
+            self.spawn(async move {
+                let Ok(engine_profile) = reply.await else {
+                    return;
+                };
+                let Some(me) = me.upgrade() else {
+                    return;
+                };
+                if me.is_shutting_down() {
+                    return;
+                }
+                let state = me.store().snapshot();
+                let still_unused = !state.profiles.keys().any(|profile| {
+                    crate::reconcile::canonical_profile_folder(&state, profile) == folder
+                });
+                if still_unused && !me.hidden_profile_busy(engine_profile) {
+                    me.delete_engine_profile(engine_profile);
+                }
+            });
         }
     }
 
@@ -1276,12 +1390,14 @@ mod tests {
     }
 
     #[test]
-    fn quitting_with_a_pending_profile_delete_drains_it_before_shutdown_completes() {
+    fn orphaned_profile_folders_from_previous_session_are_cleaned_on_launch() {
         use ardia_engine::BrowserEngine;
         use ardia_state::actions::Action;
         let _scope = crate::control_scope::ControlScope::isolated();
         let (world, work, engine_profile, hidden) = unload_world();
         world.app.set_hidden_timers(false);
+        let work_folder =
+            crate::reconcile::canonical_profile_folder(&world.app.store().snapshot(), &work);
         let held = world
             .app
             .reserve_hidden(
@@ -1299,27 +1415,37 @@ mod tests {
         world.pump();
         assert!(world.engine.profile_info(engine_profile).is_ok());
 
-        world.app.hold_for_quit();
+        let snapshot = world.app.store().snapshot();
+        let user_data = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(user_data.path().join(&work_folder)).unwrap();
+        std::fs::create_dir_all(user_data.path().join("Default")).unwrap();
+        let found = existing_orphaned_profile_folders(&snapshot, user_data.path());
+        assert_eq!(
+            found,
+            vec![work_folder],
+            "launch scan must find leftover deleted space folders and ignore Default"
+        );
+
+        let fresh_world = crate::tab_lifecycle::tests::World::new(0);
+        let reloaded = futures::executor::block_on(fresh_world.engine.load_profile(&found[0]))
+            .expect("orphaned profile loaded");
+        fresh_world.app.delete_orphaned_profile_folders(found);
+        for _ in 0..8 {
+            fresh_world.app.poll_parked();
+            if fresh_world.app.pump().rounds == 0 && fresh_world.app.poll_parked() == 0 {
+                break;
+            }
+        }
         assert!(
-            world.engine.profile_info(engine_profile).is_ok(),
-            "holding for quit must keep a pending-delete profile alive in case quit is cancelled"
+            fresh_world.engine.profile_info(reloaded).is_err(),
+            "launch orphan cleanup must delete leftover profile data during normal runtime"
         );
 
         world.app.begin_shutdown();
         world.pump();
         assert!(
-            world.engine.profile_info(engine_profile).is_err(),
-            "committing shutdown must drain pending profile deletes so data does not remain on disk"
-        );
-        assert!(
-            world
-                .app
-                .bridge
-                .lock()
-                .lifecycle
-                .profiles
-                .pending_deletes
-                .is_empty()
+            world.engine.profile_info(engine_profile).is_ok(),
+            "shutdown must not invoke engine.delete_profile during PostMainMessageLoopRun"
         );
         drop(held);
     }

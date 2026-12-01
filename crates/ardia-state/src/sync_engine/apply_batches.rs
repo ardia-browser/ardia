@@ -134,13 +134,32 @@ pub fn awaits_recovery(state: &ScopeState, key: &str) -> bool {
     state.runtime.recovering.contains(key)
 }
 
+fn held_steps(state: &ScopeState, prefix: &str, launch: &str) -> HashMap<String, (i64, Step)> {
+    let mut failed: Vec<&ApplyBatch> = state
+        .applying
+        .iter()
+        .flatten()
+        .filter(|b| failed_unapplied(b) && b.l == launch && b.p == prefix)
+        .collect();
+    failed.sort_by_key(|b| b.id);
+    let mut held = HashMap::new();
+    for batch in failed {
+        for (key, step) in &batch.k {
+            held.insert(key.clone(), (batch.id, step.clone()));
+        }
+    }
+    held
+}
+
 fn note_batch(
     state: &mut ScopeState,
     prefix: &str,
     keys: &[String],
     now: Millis,
     launch: &str,
-) -> Option<ApplyBatch> {
+) -> (Option<ApplyBatch>, Vec<HeldBatch>) {
+    let held = held_steps(state, prefix, launch);
+    let mut covering: Vec<HeldBatch> = Vec::new();
     let mut k = IndexMap::new();
     for key in keys {
         if !key.starts_with(prefix) {
@@ -151,10 +170,25 @@ fn note_batch(
         if from.as_deref().unwrap_or(ABSENT) == to && !awaits_recovery(state, key) {
             continue;
         }
-        k.insert(key.clone(), (from, (to != ABSENT).then_some(to)));
+        let step: Step = (from, (to != ABSENT).then_some(to));
+        if let Some((id, prior)) = held.get(key)
+            && *prior == step
+        {
+            match covering.iter_mut().find(|c| c.id == *id) {
+                Some(found) => {
+                    found.keys.insert(key.clone());
+                }
+                None => covering.push(HeldBatch {
+                    id: *id,
+                    keys: HashSet::from([key.clone()]),
+                }),
+            }
+            continue;
+        }
+        k.insert(key.clone(), step);
     }
     if k.is_empty() {
-        return None;
+        return (None, covering);
     }
     let batches = state.applying.get_or_insert_with(Vec::new);
     let id = batches.iter().map(|b| b.id + 1).fold(now, i64::max);
@@ -171,7 +205,7 @@ fn note_batch(
         k,
     };
     batches.push(batch.clone());
-    Some(batch)
+    (Some(batch), covering)
 }
 
 fn drop_batch(state: &mut ScopeState, id: i64) {
@@ -185,9 +219,25 @@ fn drop_batch(state: &mut ScopeState, id: i64) {
 
 pub type PersistApplying<'a> = dyn FnMut(&ApplyBatch) -> Result<(), TransportError> + 'a;
 
+pub struct HeldBatch {
+    pub id: i64,
+    pub keys: HashSet<String>,
+}
+
 pub struct WriteAhead {
     pub batch: Option<i64>,
+    pub held: Vec<HeldBatch>,
     pub failed: bool,
+}
+
+impl WriteAhead {
+    pub fn none() -> WriteAhead {
+        WriteAhead {
+            batch: None,
+            held: Vec::new(),
+            failed: false,
+        }
+    }
 }
 
 pub fn write_ahead(
@@ -199,26 +249,27 @@ pub fn write_ahead(
     options: &mut ScopeOptions,
 ) -> WriteAhead {
     if options.persist_applying.is_none() {
-        return WriteAhead {
-            batch: None,
-            failed: false,
-        };
+        return WriteAhead::none();
     }
-    let Some(batch) = note_batch(state, prefix, keys, now, launch) else {
+    let (batch, held) = note_batch(state, prefix, keys, now, launch);
+    let Some(batch) = batch else {
         return WriteAhead {
             batch: None,
+            held,
             failed: false,
         };
     };
     match options.persist_applying_guarded(state, &batch) {
         Ok(()) => WriteAhead {
             batch: Some(batch.id),
+            held,
             failed: false,
         },
         Err(_) => {
             drop_batch(state, batch.id);
             WriteAhead {
                 batch: None,
+                held,
                 failed: true,
             }
         }
@@ -236,10 +287,10 @@ fn retire(state: &mut ScopeState, batch: ApplyBatch, options: &mut ScopeOptions)
     }
 }
 
-pub fn cancel_if_raced(
+fn cancel_batch(
     state: &mut ScopeState,
     batch: Option<i64>,
-    raced: &HashSet<String>,
+    raced: Option<&HashSet<String>>,
     options: &mut ScopeOptions,
 ) -> bool {
     let Some(id) = batch else { return false };
@@ -251,12 +302,40 @@ pub fn cancel_if_raced(
     else {
         return false;
     };
-    if !found.k.keys().any(|k| raced.contains(k)) {
+    if raced.is_some_and(|raced| !found.k.keys().any(|k| raced.contains(k))) {
         return false;
     }
     drop_batch(state, id);
     retire(state, found, options);
     true
+}
+
+pub fn cancel_if_raced(
+    state: &mut ScopeState,
+    batch: Option<i64>,
+    raced: &HashSet<String>,
+    options: &mut ScopeOptions,
+) -> bool {
+    cancel_batch(state, batch, Some(raced), options)
+}
+
+pub fn cancel_raced(
+    state: &mut ScopeState,
+    ahead: &WriteAhead,
+    raced: &HashSet<String>,
+    options: &mut ScopeOptions,
+) -> bool {
+    if cancel_if_raced(state, ahead.batch, raced, options) {
+        return true;
+    }
+    held_raced(&ahead.held, raced) && {
+        cancel_batch(state, ahead.batch, None, options);
+        true
+    }
+}
+
+pub fn failed_unapplied(batch: &ApplyBatch) -> bool {
+    batch.f.is_some() && batch.ok.is_none()
 }
 
 pub fn settle_owed_retirements(state: &mut ScopeState, options: &mut ScopeOptions) {
@@ -281,16 +360,104 @@ pub fn finish_batch(state: &mut ScopeState, batch: Option<i64>, applied: bool, m
     }
 }
 
+pub fn held_raced(held: &[HeldBatch], raced: &HashSet<String>) -> bool {
+    held.iter()
+        .any(|h| h.keys.iter().any(|key| raced.contains(key)))
+}
+
+pub fn finish_held(
+    state: &mut ScopeState,
+    held: &[HeldBatch],
+    applied: bool,
+    deferred: &HashSet<String>,
+    monotonic: f64,
+) {
+    for found in held {
+        let whole = state
+            .applying
+            .iter()
+            .flatten()
+            .find(|b| b.id == found.id)
+            .is_some_and(|b| {
+                b.k.keys()
+                    .all(|key| found.keys.contains(key) && !deferred.contains(key))
+            });
+        finish_batch(state, Some(found.id), applied && whole, monotonic);
+    }
+}
+
+struct Run {
+    first: usize,
+    last: usize,
+    step: Step,
+    ok: bool,
+    r: bool,
+}
+
+fn drop_repeated_steps(list: &mut Vec<ApplyBatch>, launch: &str) -> u64 {
+    let mut earlier: Vec<usize> = (0..list.len()).filter(|&i| list[i].l != launch).collect();
+    earlier.sort_by_key(|&i| list[i].id);
+    let mut runs: HashMap<(String, String), Run> = HashMap::new();
+    let mut between: HashMap<usize, HashSet<String>> = HashMap::new();
+    for i in earlier {
+        let (ok, r) = (list[i].ok.is_some(), list[i].r.is_some());
+        for (key, step) in &list[i].k {
+            let id = (list[i].p.clone(), key.clone());
+            match runs.get_mut(&id) {
+                Some(run) if run.ok == ok && run.r == r && run.step == *step => {
+                    if run.last != run.first {
+                        between.entry(run.last).or_default().insert(key.clone());
+                    }
+                    run.last = i;
+                }
+                _ => {
+                    runs.insert(
+                        id,
+                        Run {
+                            first: i,
+                            last: i,
+                            step: step.clone(),
+                            ok,
+                            r,
+                        },
+                    );
+                }
+            }
+        }
+    }
+    let mut dropped = 0u64;
+    for (i, gone) in between {
+        dropped += gone.len() as u64;
+        let batch = &mut list[i];
+        let cut_now: Vec<String> = batch
+            .k
+            .keys()
+            .filter(|key| gone.contains(*key))
+            .cloned()
+            .collect();
+        batch.k.retain(|key, _| !gone.contains(key));
+        let mut cut = batch.cut.take().unwrap_or_default();
+        cut.extend(cut_now);
+        batch.cut = Some(cut);
+    }
+    list.retain(|b| b.l == launch || !b.k.is_empty());
+    dropped
+}
+
+pub fn take_steps_dropped(state: &mut ScopeState) -> u64 {
+    std::mem::take(&mut state.runtime.steps_dropped)
+}
+
 pub fn start_applying(state: &mut ScopeState, now: Millis, launch: Launch) {
     state.runtime.reapplied = 0;
     let Some(list) = state.applying.take() else {
         return;
     };
     let retrying: HashSet<&String> = state.unapplied.iter().collect();
-    let live: Vec<ApplyBatch> = list
+    let mut live: Vec<ApplyBatch> = list
         .into_iter()
         .filter(|b| {
-            if b.l == launch.id && b.f.is_some() && b.k.keys().any(|k| retrying.contains(k)) {
+            if b.l == launch.id && failed_unapplied(b) && b.k.keys().any(|k| retrying.contains(k)) {
                 return true;
             }
             if b.l == launch.id {
@@ -301,6 +468,7 @@ pub fn start_applying(state: &mut ScopeState, now: Millis, launch: Launch) {
             b.r.is_none() || now - b.at < UNSEEN_KEPT_MS
         })
         .collect();
+    state.runtime.steps_dropped += drop_repeated_steps(&mut live, launch.id);
     state.applying = (!live.is_empty()).then_some(live);
 }
 
@@ -342,7 +510,7 @@ pub fn failed_targets(
 ) -> Option<HashMap<String, HashSet<String>>> {
     let mut targets: Option<HashMap<String, HashSet<String>>> = None;
     for batch in state.applying.iter().flatten() {
-        if batch.f.is_none() || batch.l != launch || batch.p != prefix {
+        if !failed_unapplied(batch) || batch.l != launch || batch.p != prefix {
             continue;
         }
         let map = targets.get_or_insert_with(HashMap::new);

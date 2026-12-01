@@ -316,6 +316,7 @@ impl IntentStore {
         self.save_outcome(MAX_INTENTS_FILE) == SaveOutcome::Saved
     }
 
+    #[cfg(test)]
     fn save_within(&self, cap: u64) -> bool {
         self.save_outcome(cap) == SaveOutcome::Saved
     }

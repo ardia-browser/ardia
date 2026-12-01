@@ -899,28 +899,12 @@ impl AppCoordinator {
                 self.zoom_step(need_tab()?, direction);
                 ran
             }
-            "viewSource" if *on_peek || !untargeted => {
-                let tab = need_tab()?;
-                let page = state
-                    .tab(tab.as_str())
-                    .filter(|tab| crate::history_sync::is_web_page_url(&tab.url))
-                    .ok_or("there's no web page to show source for")?;
-                act(Action::NewTab {
-                    window: page.window_id.clone(),
-                    tab: NewTab {
-                        url: Some(format!("view-source:{}", page.url)),
-                        opener: Some(tab),
-                        profile: Some(page.profile_id.clone()),
-                        ..NewTab::default()
-                    },
-                })
-            }
-            "viewSource" => self.chrome_command(run_window, IDC_VIEW_SOURCE),
-            "print" | "printWithSystemDialog" | "savePage" => {
+            "print" | "printWithSystemDialog" | "savePage" | "viewSource" => {
                 let page_command = match command {
                     "print" => PageCommand::Print,
                     "printWithSystemDialog" => PageCommand::PrintWithSystemDialog,
-                    _ => PageCommand::SavePage,
+                    "savePage" => PageCommand::SavePage,
+                    _ => PageCommand::ViewSource,
                 };
                 self.run_page_command(&need_tab()?, page_command)
                     .map(|()| CommandOutcome::Ran)

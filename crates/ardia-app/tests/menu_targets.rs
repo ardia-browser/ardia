@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
+use ardia_app::menu_bridge::IDC_VIEW_SOURCE;
 use ardia_app::{AppCoordinator, CoordinatorConfig};
-use ardia_engine::{BrowserEngine, MockBrowserEngine};
+use ardia_engine::mock::MockCall;
+use ardia_engine::{MockBrowserEngine, TabAction};
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::ids::IdGen;
 use ardia_state::persistence::session::{LoadOptions, SessionData};
@@ -12,6 +14,7 @@ use serde_json::json;
 
 struct Harness {
     app: Arc<AppCoordinator>,
+    engine: Arc<MockBrowserEngine>,
 }
 
 impl Harness {
@@ -23,11 +26,11 @@ impl Harness {
             ),
             IdGen::with_launch("menutargets"),
         ));
-        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
-        let app = AppCoordinator::new(store, engine, CoordinatorConfig::default());
+        let engine = Arc::new(MockBrowserEngine::started());
+        let app = AppCoordinator::new(store, engine.clone(), CoordinatorConfig::default());
         app.set_waker(|| {});
         app.start();
-        let harness = Harness { app };
+        let harness = Harness { app, engine };
         harness.pump();
         harness
             .app
@@ -342,10 +345,18 @@ fn peek_control_view_source_uses_the_peek_or_the_named_tab() {
             .dispatch_action(Action::OpenPeek {
                 window: window.clone(),
                 url: "https://peek-source.example/".into(),
-                source: Some(under),
+                source: Some(under.clone()),
             })
             .unwrap();
         h.pump();
+        let state = h.app.store().snapshot();
+        let target = if named {
+            &background
+        } else {
+            &state.shown_peek(window.as_str()).expect("a peek").tab_id
+        };
+        let engine_tab = h.app.engine_tab(target).expect("a Chromium tab");
+        h.engine.take_calls();
         let request = if named {
             json!({ "command": "viewSource", "tab": background.as_str() })
         } else {
@@ -353,13 +364,20 @@ fn peek_control_view_source_uses_the_peek_or_the_named_tab() {
         };
         h.app.answer_control("run", &request).unwrap();
         h.pump();
-        let state = h.app.store().snapshot();
-        let source = if named {
-            "view-source:https://background-source.example/"
-        } else {
-            "view-source:https://peek-source.example/"
-        };
-        assert_eq!(state.active_tab(window.as_str()).unwrap().url, source);
+        assert_eq!(h.active(&window), under);
+        let calls = h.engine.take_calls();
+        let source_tabs: Vec<_> = calls
+            .iter()
+            .filter_map(|call| match call {
+                MockCall::TabAction(tab, TabAction::ExecuteChromeCommand { command })
+                    if *command == IDC_VIEW_SOURCE =>
+                {
+                    Some(*tab)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(source_tabs, [engine_tab]);
     }
 }
 

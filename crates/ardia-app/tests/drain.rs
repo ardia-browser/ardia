@@ -115,3 +115,71 @@ fn both_drains_fit_inside_chromiums_own_shutdown_watchdogs() {
         QUIT_DRAIN.finished_counter
     );
 }
+
+#[test]
+fn session_end_drain_deletes_deferred_profile_owned_by_hidden_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = BrowserStore::open(DataDir::new(dir.path()), LoadOptions::default()).unwrap();
+    let store = Arc::new(store);
+    let mock = Arc::new(MockBrowserEngine::started());
+    let engine: Arc<dyn BrowserEngine> = mock.clone();
+    let app = AppCoordinator::new(store, engine, CoordinatorConfig::default());
+    app.start();
+    let work = app
+        .dispatch_action(ardia_state::actions::Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap()
+        .profile
+        .expect("work profile");
+    app.dispatch_action(ardia_state::actions::Action::OpenWindow {
+        kind: ardia_state::windows::WindowKind::Main,
+        profile: Some(work.clone()),
+        url: Some("https://work.example/".into()),
+        frame: None,
+    })
+    .unwrap();
+    for _ in 0..8 {
+        if app.pump().rounds == 0 {
+            break;
+        }
+    }
+    let engine_profile = app.engine_profile(&work).expect("work loaded");
+    let creator = Arc::clone(&mock);
+    let held = app
+        .reserve_hidden(
+            engine_profile,
+            ardia_app::hidden_windows::Purpose::Offscreen,
+            || {
+                creator
+                    .create_window(ardia_engine::Rect::new(0.0, 0.0, 640.0, 400.0))
+                    .ok()
+            },
+            |_| true,
+        )
+        .expect("a hidden window");
+
+    app.dispatch_action(ardia_state::actions::Action::DeleteProfile { profile: work })
+        .unwrap();
+    for _ in 0..8 {
+        if app.pump().rounds == 0 {
+            break;
+        }
+    }
+    assert!(
+        mock.profile_info(engine_profile).is_ok(),
+        "deleting a space while an offscreen window owns its profile defers deletion"
+    );
+
+    assert!(ardia_app::boot::drain_profile_writers_within(
+        &app,
+        ardia_app::boot::SESSION_END_DRAIN
+    ));
+    assert!(
+        mock.profile_info(engine_profile).is_err(),
+        "hosted session-end drain must flush deferred profile deletions on the engine thread"
+    );
+    drop(held);
+}

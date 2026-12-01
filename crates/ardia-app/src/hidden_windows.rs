@@ -460,7 +460,7 @@ impl AppCoordinator {
         Some(window)
     }
 
-    pub(crate) fn reserve_hidden(
+    pub fn reserve_hidden(
         &self,
         profile: EngineProfileId,
         purpose: Purpose,

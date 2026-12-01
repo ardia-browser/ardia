@@ -335,7 +335,7 @@ impl LaunchConfig {
         self.launch_options_with(test_input, test_hooks_allowed(self.scratch))
     }
 
-    pub fn launch_options_with(&self, test_input: bool, test_hooks: bool) -> LaunchOptions {
+    fn launch_options_with(&self, test_input: bool, test_hooks: bool) -> LaunchOptions {
         let mut options = LaunchOptions::new(self.chromium_data_dir());
         options.test_hooks = test_hooks;
         options.program = self.program.clone();

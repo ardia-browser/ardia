@@ -51,6 +51,7 @@ pub struct ShownEntry {
 #[derive(Clone, Debug, PartialEq)]
 struct Posted {
     engine: String,
+    post: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +80,7 @@ struct Book {
     asked: HashMap<String, Asked>,
     shown: HashMap<String, Vec<ShownEntry>>,
     posted: HashMap<String, Posted>,
+    next_post: u64,
     sequence: u64,
     next_request: u64,
     documents: HashMap<TabId, u64>,
@@ -320,22 +322,26 @@ pub fn listed(profile: &str, scope: &str, tag: &str) -> Vec<Value> {
     })
 }
 
-fn note_posted(mac: &str, engine: &str) {
+fn note_posted(mac: &str, engine: &str) -> u64 {
     with_book(|book| {
         if book.posted.len() >= POSTED_KEPT {
             book.posted.clear();
         }
+        book.next_post = book.next_post.wrapping_add(1);
+        let post = book.next_post;
         book.posted.insert(
             mac.to_owned(),
             Posted {
                 engine: engine.to_owned(),
+                post,
             },
         );
-    });
+        post
+    })
 }
 
-fn posted_engine(mac: &str) -> Option<String> {
-    with_book(|book| book.posted.get(mac).map(|p| p.engine.clone()))
+fn posted_entry(mac: &str) -> Option<Posted> {
+    with_book(|book| book.posted.get(mac).cloned())
 }
 
 pub fn count(name: &str) {
@@ -427,7 +433,6 @@ pub fn write_icon_file(id: &str, png: &[u8]) -> Option<PathBuf> {
     }
     use sha2::Digest as _;
     use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
     let named: String = sha2::Sha256::digest(id.as_bytes())
         .iter()
         .take(8)
@@ -435,12 +440,14 @@ pub fn write_icon_file(id: &str, png: &[u8]) -> Option<PathBuf> {
         .collect();
     let post = uuid::Uuid::new_v4().simple();
     let file = std::env::temp_dir().join(format!("ac-notification-{named}-{post}.png"));
-    let mut out = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&file)
-        .ok()?;
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        open.mode(0o600);
+    }
+    let mut out = open.open(&file).ok()?;
     if out.write_all(png).is_err() {
         drop(out);
         let _ = std::fs::remove_file(&file);
@@ -551,36 +558,64 @@ pub fn web_failure_properties(
     props
 }
 
-fn engine_id_of(rich: &RichNotification) -> Option<&str> {
+fn info_field<'a>(rich: &'a RichNotification, key: &str) -> Option<&'a str> {
     rich.info
         .iter()
-        .find(|(k, _)| k == "engineId")
+        .find(|(k, _)| k == key)
         .map(|(_, v)| v.as_str())
 }
 
 fn still_owns(rich: &RichNotification) -> bool {
-    posted_engine(&rich.id).is_some_and(|engine| Some(engine.as_str()) == engine_id_of(rich))
+    let Some(entry) = posted_entry(&rich.id) else {
+        return false;
+    };
+    let post = info_field(rich, "postToken").and_then(|v| v.parse::<u64>().ok());
+    Some(entry.engine.as_str()) == info_field(rich, "engineId") && post == Some(entry.post)
 }
 
-fn drop_unposted_icon(icon: Option<&std::path::Path>) {
-    if let Some(icon) = icon {
-        let _ = std::fs::remove_file(icon);
+struct TempIcon(Option<PathBuf>);
+
+impl TempIcon {
+    fn new(path: Option<PathBuf>) -> Self {
+        Self(path)
+    }
+
+    fn path(&self) -> Option<PathBuf> {
+        self.0.clone()
+    }
+
+    fn keep(&mut self) {
+        self.0 = None;
+    }
+
+    fn settle(&mut self, report: &PostReport) {
+        if !report.failed && report.icon == crate::notifications::IconPosted::Attached {
+            self.keep();
+        } else if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
-fn settle_icon(icon: Option<&std::path::Path>, report: &PostReport) {
-    if report.failed || report.icon != crate::notifications::IconPosted::Attached {
-        drop_unposted_icon(icon);
+impl Drop for TempIcon {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
-fn post_web(rich: &RichNotification, sent: SentWeb, consent: crate::counted::Token) {
+fn post_web(
+    rich: &RichNotification,
+    mut icon: TempIcon,
+    sent: SentWeb,
+    consent: crate::counted::Token,
+) {
     let icon_sent = rich.icon.is_some();
-    let icon = rich.icon.clone();
     notifier().post_rich_reporting(
         rich,
         Box::new(move |report| {
-            settle_icon(icon.as_deref(), &report);
+            icon.settle(&report);
             if report.failed {
                 ardia_telemetry::capture_for(
                     WEB_NOTIFICATION_FAILED_EVENT,
@@ -972,7 +1007,7 @@ impl AppCoordinator {
             &note.tag,
             &note.wire,
         );
-        note_posted(&mac, &note.wire);
+        let post = note_posted(&mac, &note.wire);
         let rich = RichNotification {
             id: mac,
             title: note.title.clone(),
@@ -987,6 +1022,7 @@ impl AppCoordinator {
                 ("windowId".into(), listed.window_id.to_string()),
                 ("origin".into(), note.origin.clone()),
                 ("engineId".into(), note.wire.clone()),
+                ("postToken".into(), post.to_string()),
             ],
         };
         let consent = crate::counted::token();
@@ -997,7 +1033,7 @@ impl AppCoordinator {
             icon_failure: None,
         };
         let Some(icon) = note.icon else {
-            post_web(&rich, sent, consent);
+            post_web(&rich, TempIcon::new(None), sent, consent);
             return;
         };
         let done = Arc::new(AtomicBool::new(false));
@@ -1013,6 +1049,7 @@ impl AppCoordinator {
                 _ => {
                     post_web(
                         &rich,
+                        TempIcon::new(None),
                         SentWeb {
                             icon_failure: Some("download_failed"),
                             ..sent
@@ -1050,36 +1087,36 @@ impl AppCoordinator {
                         local_icon_failure(&icon),
                     )
                 };
+                let file = TempIcon::new(file);
                 if fetched_done.swap(true, Ordering::AcqRel) {
-                    drop_unposted_icon(file.as_deref());
                     return;
                 }
                 let Some(c) = fetched_me.upgrade() else {
-                    drop_unposted_icon(file.as_deref());
                     return;
                 };
                 {
                     c.post(move |_| {
                         if !still_owns(&fetched_rich) {
-                            drop_unposted_icon(file.as_deref());
-                        } else {
-                            let failure = if file.is_some() {
-                                None
-                            } else {
-                                Some(failure.unwrap_or("write_failed"))
-                            };
-                            post_web(
-                                &RichNotification {
-                                    icon: file,
-                                    ..fetched_rich
-                                },
-                                SentWeb {
-                                    icon_failure: failure,
-                                    ..fetched_sent
-                                },
-                                fetched_consent,
-                            );
+                            return;
                         }
+                        let icon_path = file.path();
+                        let failure = if icon_path.is_some() {
+                            None
+                        } else {
+                            Some(failure.unwrap_or("write_failed"))
+                        };
+                        post_web(
+                            &RichNotification {
+                                icon: icon_path,
+                                ..fetched_rich
+                            },
+                            file,
+                            SentWeb {
+                                icon_failure: failure,
+                                ..fetched_sent
+                            },
+                            fetched_consent,
+                        );
                     });
                 }
             });
@@ -1087,6 +1124,7 @@ impl AppCoordinator {
             done.store(true, Ordering::Release);
             post_web(
                 &rich,
+                TempIcon::new(None),
                 SentWeb {
                     icon_failure: Some("write_failed"),
                     ..sent
@@ -1109,6 +1147,7 @@ impl AppCoordinator {
                         if still_owns(&rich) {
                             post_web(
                                 &rich,
+                                TempIcon::new(None),
                                 SentWeb {
                                     icon_failure: Some("download_failed"),
                                     ..sent
@@ -1153,8 +1192,10 @@ impl AppCoordinator {
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
         let engine = info.get("engineId").map(|e| (*e).to_owned());
+        let post = info.get("postToken").and_then(|v| v.parse::<u64>().ok());
         if let Some(engine) = &engine
-            && posted_engine(&response.id).as_deref() == Some(engine.as_str())
+            && posted_entry(&response.id)
+                .is_some_and(|p| p.engine == *engine && post.is_none_or(|t| p.post == t))
         {
             with_book(|book| book.posted.remove(&response.id));
         }
@@ -1536,7 +1577,7 @@ mod tests {
         assert_eq!(percent_decode("a%20b"), b"a b");
     }
 
-    fn posted_rich(mac: &str, engine: &str, icon: Option<PathBuf>) -> RichNotification {
+    fn posted_rich(mac: &str, engine: &str, post: u64, icon: Option<PathBuf>) -> RichNotification {
         RichNotification {
             id: mac.to_owned(),
             title: String::new(),
@@ -1546,7 +1587,10 @@ mod tests {
             icon,
             thread: None,
             dismissible: true,
-            info: vec![("engineId".into(), engine.to_owned())],
+            info: vec![
+                ("engineId".into(), engine.to_owned()),
+                ("postToken".into(), post.to_string()),
+            ],
         }
     }
 
@@ -1569,14 +1613,21 @@ mod tests {
     #[test]
     fn only_the_post_that_still_owns_its_id_is_shown_and_a_stale_icon_is_deleted() {
         let mac = format!("web:owned{}", std::process::id());
-        note_posted(&mac, "wire-old");
-        note_posted(&mac, "wire-new");
+        let first = note_posted(&mac, "wire-same");
+        let second = note_posted(&mac, "wire-same");
         let file = write_icon_file(&mac, &png_of(16, 16)).unwrap();
-        let stale = posted_rich(&mac, "wire-old", Some(file.clone()));
-        assert!(!still_owns(&stale), "a replaced post no longer owns the id");
-        assert!(still_owns(&posted_rich(&mac, "wire-new", None)));
-        drop_unposted_icon(stale.icon.as_deref());
-        assert!(!file.exists(), "the superseded post's icon file is deleted");
+        let guard = TempIcon::new(Some(file.clone()));
+        let stale = posted_rich(&mac, "wire-same", first, guard.path());
+        assert!(
+            !still_owns(&stale),
+            "a replaced post loses ownership even when the wire id repeats"
+        );
+        assert!(still_owns(&posted_rich(&mac, "wire-same", second, None)));
+        drop(guard);
+        assert!(
+            !file.exists(),
+            "dropping an unposted temp icon removes its file"
+        );
     }
 
     #[test]
@@ -1606,7 +1657,9 @@ mod tests {
             ),
         ] {
             let file = write_icon_file("web:settled", &png).unwrap();
-            settle_icon(Some(&file), &report);
+            let mut guard = TempIcon::new(Some(file.clone()));
+            guard.settle(&report);
+            drop(guard);
             let there = file.exists();
             let _ = std::fs::remove_file(&file);
             assert_eq!(there, kept, "{report:?}");

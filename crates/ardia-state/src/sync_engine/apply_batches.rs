@@ -359,40 +359,58 @@ pub fn finish_held(
     }
 }
 
+struct Run {
+    first: usize,
+    last: usize,
+    step: Step,
+    ok: bool,
+    r: bool,
+}
+
 fn drop_repeated_steps(list: &mut Vec<ApplyBatch>, launch: &str) -> u64 {
     let mut earlier: Vec<usize> = (0..list.len()).filter(|&i| list[i].l != launch).collect();
     earlier.sort_by_key(|&i| list[i].id);
-    let mut latest: HashMap<(String, String), (usize, Step)> = HashMap::new();
-    let mut dropped = 0u64;
+    let mut runs: HashMap<(String, String), Run> = HashMap::new();
+    let mut between: HashMap<usize, HashSet<String>> = HashMap::new();
     for i in earlier {
-        let repeated: Vec<String> = list[i]
-            .k
-            .iter()
-            .filter_map(|(key, step)| {
-                let id = (list[i].p.clone(), key.clone());
-                let alike = latest.get(&id).is_some_and(|(prior, prior_step)| {
-                    list[*prior].ok.is_some() == list[i].ok.is_some()
-                        && list[*prior].r.is_none()
-                        && list[i].r.is_none()
-                        && prior_step == step
-                });
-                if alike {
-                    Some(key.clone())
-                } else {
-                    latest.insert(id, (i, step.clone()));
-                    None
+        let (ok, r) = (list[i].ok.is_some(), list[i].r.is_some());
+        for (key, step) in &list[i].k {
+            let id = (list[i].p.clone(), key.clone());
+            match runs.get_mut(&id) {
+                Some(run) if run.ok == ok && run.r == r && run.step == *step => {
+                    if run.last != run.first {
+                        between.entry(run.last).or_default().insert(key.clone());
+                    }
+                    run.last = i;
                 }
-            })
-            .collect();
-        if repeated.is_empty() {
-            continue;
+                _ => {
+                    runs.insert(
+                        id,
+                        Run {
+                            first: i,
+                            last: i,
+                            step: step.clone(),
+                            ok,
+                            r,
+                        },
+                    );
+                }
+            }
         }
-        dropped += repeated.len() as u64;
-        let gone: HashSet<&String> = repeated.iter().collect();
+    }
+    let mut dropped = 0u64;
+    for (i, gone) in between {
+        dropped += gone.len() as u64;
         let batch = &mut list[i];
+        let cut_now: Vec<String> = batch
+            .k
+            .keys()
+            .filter(|key| gone.contains(*key))
+            .cloned()
+            .collect();
         batch.k.retain(|key, _| !gone.contains(key));
         let mut cut = batch.cut.take().unwrap_or_default();
-        cut.extend(repeated);
+        cut.extend(cut_now);
         batch.cut = Some(cut);
     }
     list.retain(|b| b.l == launch || !b.k.is_empty());

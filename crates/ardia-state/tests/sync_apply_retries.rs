@@ -171,7 +171,7 @@ fn a_store_already_holding_repeated_copies_drops_them_on_the_next_cycle() {
     let persisted = Rc::new(Cell::new(0));
     cycle(&mut state, &local, &persisted);
     assert!(
-        held_steps(&state) <= 2 * KEYS,
+        held_steps(&state) <= 3 * KEYS,
         "{} steps held",
         held_steps(&state)
     );
@@ -185,11 +185,13 @@ fn start_applying_keeps_every_distinct_step_and_only_drops_repeats() {
     let other_target = failed_batch(11, earlier, &[1], old);
     let newer = failed_batch(12, earlier, &[0, 1, 2, 3], new);
     let this_launch = failed_batch(13, LAUNCH, &[0, 1], new);
+    let newest = failed_batch(14, earlier, &[0], new);
     state.applying = Some(valid_batches(Some(&json!([
         older,
         other_target,
         newer,
-        this_launch
+        this_launch,
+        newest
     ]))));
     let before = state.applying.clone();
     start_applying(
@@ -212,8 +214,9 @@ fn start_applying_keeps_every_distinct_step_and_only_drops_repeats() {
         vec![
             (10, vec![key(0), key(1), key(2)]),
             (11, vec![key(1)]),
-            (12, vec![key(1), key(3)]),
+            (12, vec![key(1), key(2), key(3)]),
             (13, vec![key(0), key(1)]),
+            (14, vec![key(0)]),
         ]
     );
     let mut rest = serde_json::Map::new();
@@ -579,5 +582,40 @@ fn recovered_copies_each_keep_their_own_retention_across_cycles() {
         kept,
         vec![(young, 1)],
         "the younger copy outlives the older one"
+    );
+}
+
+#[test]
+fn copies_recovery_marks_later_keep_the_youngest_retention() {
+    let (mut state, _) = remote_changes_waiting();
+    let hour = 3_600_000;
+    let copy = |id: i64| failed_batch(id, "an-earlier-launch", &[0], new);
+    let young = now() - hour;
+    state.applying = Some(valid_batches(Some(&json!([
+        copy(now() - 23 * hour),
+        copy(now() - 12 * hour),
+        copy(young)
+    ]))));
+    let launch = ardia_state::sync_engine::apply_batches::Launch {
+        id: LAUNCH,
+        monotonic: later(),
+        native_save_ms: 30_000.0,
+    };
+    start_applying(&mut state, now(), launch);
+    let ids: Vec<i64> = state.applying.iter().flatten().map(|b| b.id).collect();
+    assert_eq!(
+        ids,
+        vec![now() - 23 * hour, young],
+        "the first and the last copy stay"
+    );
+    for batch in state.applying.iter_mut().flatten() {
+        batch.r = Some(1);
+    }
+    start_applying(&mut state, now() + 2 * hour, launch);
+    let kept: Vec<i64> = state.applying.iter().flatten().map(|b| b.id).collect();
+    assert_eq!(
+        kept,
+        vec![young],
+        "once recovered, the step lives as long as its youngest copy"
     );
 }

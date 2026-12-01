@@ -206,6 +206,7 @@ NSMapTable<ArdiaCoreTab *, NSNumber *> *FullScreenChanges() {
   CFTimeInterval _pageAskedAt;
   ArdiaConsentStamp *_pageAskedStamp;
   BOOL _inAnotherApp;
+  BOOL _leftForAnotherApp;
 }
 
 + (instancetype)ofWindow:(ArdiaCoreWindow *)coreWindow create:(BOOL)create {
@@ -243,6 +244,9 @@ NSMapTable<ArdiaCoreTab *, NSNumber *> *FullScreenChanges() {
     [observers addObject:[center addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *) {
                  [weakSelf appActivated:YES];
                }]];
+    [observers addObject:[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *) {
+                 [weakSelf reconsiderSight];
+               }]];
     _observers = observers;
   }
   return self;
@@ -251,12 +255,14 @@ NSMapTable<ArdiaCoreTab *, NSNumber *> *FullScreenChanges() {
 - (void)appActivated:(BOOL)active {
   if (_closed) return;
   _leftApp = !active;
+  _leftForAnotherApp = _leftForAnotherApp || !active;
   [self updateSeen];
   _leftApp = NO;
 }
 
 - (void)dealloc {
-  for (id observer in _observers) [NSNotificationCenter.defaultCenter removeObserver:observer];
+  for (id observer in _observers)
+    for (NSNotificationCenter *center in @[ NSNotificationCenter.defaultCenter, NSWorkspace.sharedWorkspace.notificationCenter ]) [center removeObserver:observer];
 }
 
 - (BOOL)occlusionActed {
@@ -341,10 +347,12 @@ NSMapTable<ArdiaCoreTab *, NSNumber *> *FullScreenChanges() {
 - (void)updateSeen {
   if (![self occlusionActed] && [CFBridgingRelease(CGSessionCopyCurrentDictionary())[@"CGSSessionScreenIsLocked"] boolValue]) return;
   if (_settling && !_transitioning && [self windowVisible]) _settling = NO;
-  const BOOL seen = _settling || [self windowVisible] || (!UserInAnotherApp() && IsWindowFullScreen(_coreWindow.window));
-  if ([ArdiaLaunchConfig.shared traced:@"visibility"])
-    NSLog(@"[ardiacore-vis] window %ld seen=%d (transitioning=%d settling=%d)", (long)_coreWindow.window.windowNumber, seen, _transitioning, _settling);
   const BOOL inAnotherApp = UserInAnotherApp();
+  _leftForAnotherApp = inAnotherApp || (_leftForAnotherApp && OffActiveSpace(_coreWindow.window));
+  const BOOL seen = _settling || [self windowVisible] || (!_leftForAnotherApp && IsWindowFullScreen(_coreWindow.window));
+  if ([ArdiaLaunchConfig.shared traced:@"visibility"])
+    NSLog(@"[ardiacore-vis] window %ld seen=%d (transitioning=%d settling=%d leftForAnotherApp=%d)", (long)_coreWindow.window.windowNumber, seen, _transitioning,
+          _settling, _leftForAnotherApp);
   const BOOL overruleChanged = _overruleChanged;
   _overruleChanged = NO;
   if (seen == _seen && inAnotherApp == _inAnotherApp && !overruleChanged && !_leftApp) return;

@@ -244,19 +244,25 @@ void ClearSiteDataDeletesFirstPartyAndPartitionedCookiesOnly() {
   Profile profile;
   profile.partition.cookie_manager.cookies = {
       {"own", "app.example.com", ""},
+      {"own_embed", "app.example.com", "https://example.com"},
       {"embed", "other.net", "https://example.com"},
       {"other", "other.net", ""},
       {"other_embed", "other.net", "https://other.net"},
+      {"own_under_other", "app.example.com", "https://other.net"},
   };
   ardia::Outcome cleared;
   ClearSiteData(profile, "https://app.example.com", &cleared);
   test::RunAll();
-  Expect(cleared.ok && cleared.result.FindInt("cookies") == 2, scenario,
+  Expect(cleared.ok && cleared.result.FindInt("cookies") == 3, scenario,
          "first-party and partitioned cookies count as deleted, got " +
              std::to_string(cleared.result.FindInt("cookies").value_or(-1)));
+  const std::string* domain = cleared.result.FindString("domain");
+  Expect(domain && *domain == "example.com", scenario,
+         "reply includes the authoritative registrable domain");
   const auto& left = profile.partition.cookie_manager.cookies;
-  Expect(left.size() == 2 && left[0].name == "other" && left[1].name == "other_embed", scenario,
-         "only unrelated cookies survive");
+  Expect(left.size() == 3 && left[0].name == "other" && left[1].name == "other_embed" &&
+             left[2].name == "own_under_other",
+         scenario, "only unrelated cookies survive");
 }
 
 void RegistrableDomainsCanonicalizeHosts() {

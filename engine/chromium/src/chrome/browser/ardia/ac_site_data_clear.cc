@@ -93,9 +93,11 @@ class SiteDataCleared : public content::BrowsingDataRemover::Observer {
   SiteDataCleared(content::BrowsingDataRemover* remover,
                   Reply reply,
                   uint32_t cookies,
+                  std::string domain,
                   SiteClearFence fence)
       : reply_(std::move(reply)),
         cookies_(cookies),
+        domain_(std::move(domain)),
         fence_(std::move(fence)) {
     observation_.Observe(remover);
   }
@@ -104,19 +106,24 @@ class SiteDataCleared : public content::BrowsingDataRemover::Observer {
     observation_.Reset();
     fence_.End();
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(
-                       [](Reply reply, uint32_t cookies, bool storage) {
-                         reply.Send(base::DictValue()
-                                        .Set("cookies", static_cast<int>(cookies))
-                                        .Set("storage", storage));
-                       },
-                       std::move(reply_), cookies_, failed_data_types == 0));
+        FROM_HERE,
+        base::BindOnce(
+            [](Reply reply, uint32_t cookies, bool storage,
+               std::string domain) {
+              reply.Send(base::DictValue()
+                             .Set("cookies", static_cast<int>(cookies))
+                             .Set("storage", storage)
+                             .Set("domain", std::move(domain)));
+            },
+            std::move(reply_), cookies_, failed_data_types == 0,
+            std::move(domain_)));
     delete this;
   }
 
  private:
   Reply reply_;
   const uint32_t cookies_;
+  std::string domain_;
   SiteClearFence fence_;
   base::ScopedObservation<content::BrowsingDataRemover,
                           content::BrowsingDataRemover::Observer>
@@ -145,7 +152,8 @@ AC_PROFILE_CALL(ac_site_data_clear, ardia::OffTheRecord::kAllow) {
             if (!profile) {
               return reply.Send(base::DictValue()
                                     .Set("cookies", static_cast<int>(own))
-                                    .Set("storage", false));
+                                    .Set("storage", false)
+                                    .Set("domain", std::move(domain)));
             }
             profile->GetDefaultStoragePartition()
                 ->GetCookieManagerForBrowserProcess()
@@ -160,7 +168,8 @@ AC_PROFILE_CALL(ac_site_data_clear, ardia::OffTheRecord::kAllow) {
                             return reply.Send(
                                 base::DictValue()
                                     .Set("cookies", static_cast<int>(deleted))
-                                    .Set("storage", false));
+                                    .Set("storage", false)
+                                    .Set("domain", std::move(domain)));
                           }
                           content::BrowsingDataRemover* remover =
                               profile->GetBrowsingDataRemover();
@@ -174,7 +183,7 @@ AC_PROFILE_CALL(ac_site_data_clear, ardia::OffTheRecord::kAllow) {
                               ardia::SiteFilter(domain),
                               new ardia::SiteDataCleared(
                                   remover, std::move(reply), deleted,
-                                  std::move(fence)));
+                                  std::move(domain), std::move(fence)));
                         },
                         std::move(reply), profile, domain, std::move(fence),
                         own));

@@ -36,7 +36,9 @@ class CookieManager {
         const bool match = filter->partitioned_state_only
                                ? (!cookie.partition_site.empty() &&
                                   filter->cookie_partition_key_collection.Contains(cookie.partition_site))
-                               : (cookie.partition_site.empty() && domain_matches(cookie.host, filter->domain));
+                               : (domain_matches(cookie.host, filter->domain) &&
+                                  (cookie.partition_site.empty() ||
+                                   filter->cookie_partition_key_collection.Contains(cookie.partition_site)));
         if (match) {
           ++deleted;
         } else {

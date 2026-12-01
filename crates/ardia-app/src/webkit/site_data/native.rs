@@ -285,27 +285,89 @@ pub fn read(
     .boxed_local()
 }
 
-pub fn clear_site(profile: &str, domains: &[String]) -> LocalBoxFuture<'static, (u64, bool)> {
-    let wanted: Vec<String> = domains
-        .iter()
-        .map(|d| d.to_lowercase())
-        .filter(|d| !d.is_empty())
-        .collect();
-    let (Some(mtm), Some(store)) = (
-        MainThreadMarker::new(),
-        store(profile).filter(|_| !wanted.is_empty()),
-    ) else {
+pub fn site_clear_candidates(
+    profile: &str,
+    target_site: &str,
+) -> LocalBoxFuture<'static, (Vec<String>, bool)> {
+    let target = super::bare_domain(target_site);
+    if target.is_empty() {
+        return futures::future::ready((Vec::new(), false)).boxed_local();
+    }
+    let Some(store) = store(profile) else {
+        return futures::future::ready((Vec::new(), true)).boxed_local();
+    };
+    let Some(mtm) = MainThreadMarker::new() else {
+        return futures::future::ready((Vec::new(), false)).boxed_local();
+    };
+    let types = unsafe { WKWebsiteDataStore::allWebsiteDataTypes(mtm) };
+    async move {
+        let cookie_store = unsafe { store.httpCookieStore() };
+        let mut candidates = Vec::new();
+        let mut ok = true;
+        match all_cookies(&cookie_store).await {
+            Ok(all) => {
+                for cookie in &all {
+                    if let Some(host) =
+                        super::suffix_subdomain_of(&cookie.domain().to_string(), &target)
+                    {
+                        candidates.push(host);
+                    }
+                }
+            }
+            Err(_) => {
+                ok = false;
+            }
+        }
+        let (fetched_tx, fetched_rx) = oneshot::channel::<Vec<Retained<WKWebsiteDataRecord>>>();
+        let fetched_tx = RefCell::new(Some(fetched_tx));
+        let fetch_block = RcBlock::new(move |records: NonNull<NSArray<WKWebsiteDataRecord>>| {
+            let list = unsafe { records.as_ref() }.to_vec();
+            if let Some(tx) = fetched_tx.borrow_mut().take() {
+                let _ = tx.send(list);
+            }
+        });
+        unsafe { store.fetchDataRecordsOfTypes_completionHandler(&types, &fetch_block) };
+        match fetched_rx.await {
+            Ok(records) => {
+                for record in &records {
+                    let name = unsafe { record.displayName() }.to_string();
+                    if let Some(host) = super::suffix_subdomain_of(&name, &target) {
+                        candidates.push(host);
+                    }
+                }
+            }
+            Err(_) => {
+                ok = false;
+            }
+        }
+        (candidates, ok)
+    }
+    .boxed_local()
+}
+
+pub fn clear_site(profile: &str, target_site: &str) -> LocalBoxFuture<'static, (u64, bool)> {
+    let target = super::bare_domain(target_site);
+    if target.is_empty() {
+        return futures::future::ready((0, false)).boxed_local();
+    }
+    let Some(store) = store(profile) else {
+        return futures::future::ready((0, true)).boxed_local();
+    };
+    let Some(mtm) = MainThreadMarker::new() else {
         return futures::future::ready((0, false)).boxed_local();
     };
     close(profile);
     let types = unsafe { WKWebsiteDataStore::allWebsiteDataTypes(mtm) };
     async move {
         let cookie_store = unsafe { store.httpCookieStore() };
+        let mut ok = true;
         let deleted = match all_cookies(&cookie_store).await {
             Ok(all) => {
                 let doomed: Vec<&Retained<NSHTTPCookie>> = all
                     .iter()
-                    .filter(|cookie| super::covered_by(&cookie.domain().to_string(), &wanted))
+                    .filter(|cookie| {
+                        super::same_registrable_site(&cookie.domain().to_string(), &target)
+                    })
                     .collect();
                 let count = doomed.len() as u64;
                 if !doomed.is_empty() {
@@ -323,11 +385,16 @@ pub fn clear_site(profile: &str, domains: &[String]) -> LocalBoxFuture<'static, 
                             cookie_store.deleteCookie_completionHandler(cookie, Some(&block))
                         };
                     }
-                    let _ = wait.await;
+                    if wait.await.is_err() {
+                        ok = false;
+                    }
                 }
                 count
             }
-            Err(_) => 0,
+            Err(_) => {
+                ok = false;
+                0
+            }
         };
         let (fetched_tx, fetched_rx) = oneshot::channel::<Vec<Retained<WKWebsiteDataRecord>>>();
         let fetched_tx = RefCell::new(Some(fetched_tx));
@@ -338,35 +405,42 @@ pub fn clear_site(profile: &str, domains: &[String]) -> LocalBoxFuture<'static, 
             }
         });
         unsafe { store.fetchDataRecordsOfTypes_completionHandler(&types, &fetch_block) };
-        let records = fetched_rx.await.unwrap_or_default();
-        let matching: Vec<&WKWebsiteDataRecord> = records
-            .iter()
-            .filter(|record| {
-                let name = unsafe { record.displayName() }.to_string();
-                super::covered_by(&name, &wanted)
-            })
-            .map(|record| &**record)
-            .collect();
-        let had_records = !matching.is_empty();
-        if had_records {
-            let to_remove = NSArray::from_slice(&matching);
-            let (removed_tx, removed_rx) = oneshot::channel::<()>();
-            let removed_tx = RefCell::new(Some(removed_tx));
-            let remove_block = RcBlock::new(move || {
-                if let Some(tx) = removed_tx.borrow_mut().take() {
-                    let _ = tx.send(());
+        match fetched_rx.await {
+            Ok(records) => {
+                let matching: Vec<&WKWebsiteDataRecord> = records
+                    .iter()
+                    .filter(|record| {
+                        let name = unsafe { record.displayName() }.to_string();
+                        super::same_registrable_site(&name, &target)
+                    })
+                    .map(|record| &**record)
+                    .collect();
+                if !matching.is_empty() {
+                    let to_remove = NSArray::from_slice(&matching);
+                    let (removed_tx, removed_rx) = oneshot::channel::<()>();
+                    let removed_tx = RefCell::new(Some(removed_tx));
+                    let remove_block = RcBlock::new(move || {
+                        if let Some(tx) = removed_tx.borrow_mut().take() {
+                            let _ = tx.send(());
+                        }
+                    });
+                    unsafe {
+                        store.removeDataOfTypes_forDataRecords_completionHandler(
+                            &types,
+                            &to_remove,
+                            &remove_block,
+                        );
+                    }
+                    if removed_rx.await.is_err() {
+                        ok = false;
+                    }
                 }
-            });
-            unsafe {
-                store.removeDataOfTypes_forDataRecords_completionHandler(
-                    &types,
-                    &to_remove,
-                    &remove_block,
-                );
             }
-            let _ = removed_rx.await;
+            Err(_) => {
+                ok = false;
+            }
         }
-        (deleted, had_records)
+        (deleted, ok)
     }
     .boxed_local()
 }

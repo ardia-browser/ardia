@@ -1001,13 +1001,6 @@ mod tests {
             .unwrap()
             .profile
             .expect("work profile");
-        app.dispatch_action(Action::SwitchProfile {
-            window,
-            profile: work.clone(),
-        })
-        .unwrap();
-        world.pump();
-
         let key = app.store().snapshot().engine_profile(&work);
         let (bar, other) = roots_for(&key);
         let initial = json!({
@@ -1033,12 +1026,24 @@ mod tests {
                 Ok(json!({ "ok": true, "failed": [] }))
             });
 
-        app.load_engine_bookmarks();
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
         world.pump();
         assert!(app.engine_bookmarks_read(&key));
 
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: ProfileId::default_profile(),
+        })
+        .unwrap();
+        world.pump();
+
         let work_engine = app.engine_profile(&work).expect("work loaded");
         app.forget_engine_profile(work_engine);
+        assert!(app.engine_profile(&work).is_none());
 
         let bar_id = BookmarkId::new(roots_for(&key).0.as_str());
         app.dispatch_action(Action::AddBookmark {
@@ -1048,10 +1053,21 @@ mod tests {
             url: "https://offline.example/".into(),
         })
         .unwrap();
-
-        let _ = app.resolve_profile(&work);
         world.pump();
-        app.load_engine_bookmarks();
+        assert!(
+            app.engine_profile(&work).is_none(),
+            "unloaded space must stay unloaded until reopened"
+        );
+        assert!(
+            applied_ops.lock().is_empty(),
+            "edits made while unloaded cannot push until the space reloads"
+        );
+
+        app.dispatch_action(Action::SwitchProfile {
+            window,
+            profile: work,
+        })
+        .unwrap();
         world.pump();
 
         let tree = app

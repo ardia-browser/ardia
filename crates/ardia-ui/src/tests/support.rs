@@ -85,11 +85,35 @@ impl Browser {
         kind: WindowKind,
         prepare: impl FnOnce(&MockUiHost),
     ) -> Browser {
+        Self::open_from(
+            cx,
+            kind,
+            |_| {},
+            Some("https://example.com/docs/start"),
+            prepare,
+        )
+    }
+
+    pub fn open_on(
+        cx: &mut TestAppContext,
+        before: impl FnOnce(&MockUiHost),
+        url: Option<&str>,
+        prepare: impl FnOnce(&MockUiHost),
+    ) -> Browser {
+        Self::open_from(cx, WindowKind::Main, before, url, prepare)
+    }
+
+    fn open_from(
+        cx: &mut TestAppContext,
+        kind: WindowKind,
+        before: impl FnOnce(&MockUiHost),
+        url: Option<&str>,
+        prepare: impl FnOnce(&MockUiHost),
+    ) -> Browser {
         cx.update(bind_global_keybindings);
         let host = MockUiHost::fresh();
-        let window = host
-            .open_window(kind, Some("https://example.com/docs/start"))
-            .expect("a window");
+        before(&host);
+        let window = host.open_window(kind, url).expect("a window");
         prepare(&host);
         Self::show(cx, host, window)
     }

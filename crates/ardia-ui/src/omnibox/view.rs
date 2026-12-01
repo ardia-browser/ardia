@@ -252,6 +252,7 @@ pub fn hero_rect(c: &Chrome) -> Rect {
         c.layout.page(),
         incognito(c),
         crate::ntp::missing_toolbar(c.layout),
+        crate::ntp::room_for_peek(c.layout),
     )
     .bar
 }

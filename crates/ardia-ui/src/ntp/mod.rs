@@ -21,7 +21,8 @@ use gpui::{
 
 use crate::primitives::icons::{Icon, icon};
 use crate::window::chrome::Chrome;
-use crate::window::layout::Rect;
+use crate::window::layout::{ChromeLayout, Rect};
+use extras::PeekOverlaps;
 
 pub const MARK_SIZE: f32 = 100.0;
 pub const MARK_ABOVE_BAR: f32 = 84.1;
@@ -157,17 +158,54 @@ pub fn heading_top(bar_top: f32, heading_height: f32) -> f32 {
 }
 
 pub fn geometry(page: Rect) -> NtpGeometry {
-    geometry_with_heading(page, false, 0.0)
+    geometry_with_heading(page, false, 0.0, PeekOverlaps::default())
 }
 
-pub fn geometry_with_heading(page: Rect, heading: bool, under: f32) -> NtpGeometry {
-    let width = bar_width(page.w).max(0.0);
-    let x = page.x + (page.w / 2.0 - width / 2.0).max(command_bar::NTP_MIN_X) + DIA_OFFSET;
+pub fn room_for_peek(layout: &ChromeLayout) -> PeekOverlaps {
+    if !layout.page_clears_peek {
+        return PeekOverlaps::default();
+    }
+    let page = layout.page();
+    extras::peek_overlaps(layout.peek.map(|r| (r.x, r.right())), page.x, page.w)
+}
+
+pub fn moves_for_peek(layout: &ChromeLayout) -> bool {
+    let room = room_for_peek(layout);
+    room != PeekOverlaps::default()
+        && geometry_with_heading(layout.page(), false, 0.0, room).bar != geometry(layout.page()).bar
+}
+
+fn centred_left(page: Rect, width: f32) -> f32 {
+    page.x + (page.w / 2.0 - width / 2.0).max(command_bar::NTP_MIN_X) + DIA_OFFSET
+}
+
+pub fn geometry_with_heading(
+    page: Rect,
+    heading: bool,
+    under: f32,
+    peek: PeekOverlaps,
+) -> NtpGeometry {
+    let centred = bar_width(page.w).max(0.0);
+    let width = if peek.left + peek.right > 0.0 {
+        centred
+            .min(page.w - peek.left - peek.right - 2.0 * command_bar::NTP_MIN_X)
+            .max(0.0)
+    } else {
+        centred
+    };
+    let mut x = centred_left(page, width);
+    if peek.left > 0.0 {
+        x = x.max(page.x + peek.left + command_bar::NTP_MIN_X + DIA_OFFSET);
+    }
+    if peek.right > 0.0 {
+        x = x.min(page.right() - peek.right - command_bar::NTP_MIN_X - width + DIA_OFFSET);
+    }
+    let shift = x + width / 2.0 - (centred_left(page, centred) + centred / 2.0);
     let top = page.y + bar_top(page.h, under, if heading { HEADING_HEIGHT } else { 0.0 });
     NtpGeometry {
         bar: Rect::new(x, top, width, command_bar::NTP_HEIGHT),
         mark: Rect::new(
-            page.x + page.w / 2.0 + DIA_OFFSET - MARK_SIZE / 2.0,
+            page.x + page.w / 2.0 + DIA_OFFSET - MARK_SIZE / 2.0 + shift,
             top - MARK_ABOVE_BAR,
             MARK_SIZE,
             MARK_ABOVE_BAR,
@@ -392,7 +430,12 @@ fn incognito_heading(c: &Chrome, bar: Rect, page: Rect) -> AnyElement {
 
 pub fn new_tab_page(c: &Chrome, page: Rect, tab: &Tab, hero_covered: bool) -> AnyElement {
     let incognito = c.window.kind == WindowKind::Incognito;
-    let geometry = geometry_with_heading(page, incognito, missing_toolbar(c.layout));
+    let geometry = geometry_with_heading(
+        page,
+        incognito,
+        missing_toolbar(c.layout),
+        room_for_peek(c.layout),
+    );
     let bar = geometry.bar;
     let local = Rect::new(bar.x - page.x, bar.y - page.y, bar.w, bar.h);
     div()
@@ -446,6 +489,48 @@ mod tests {
         assert_eq!(
             geometry.mark.x + MARK_SIZE / 2.0,
             190.0 + 1315.0 / 2.0 + 1.0
+        );
+    }
+
+    #[test]
+    fn a_peek_over_a_narrow_page_pushes_the_bar_and_mark_beside_it() {
+        let page = Rect::new(9.0, 9.0, 736.0, 838.0);
+        let centred = geometry(page);
+        assert_eq!((centred.bar.x, centred.bar.w), (52.0, 652.0));
+        let left = geometry_with_heading(
+            page,
+            false,
+            0.0,
+            PeekOverlaps {
+                left: 190.0,
+                right: 0.0,
+            },
+        );
+        assert_eq!(
+            (left.bar.x, left.bar.w),
+            (9.0 + 190.0 + 15.0, 736.0 - 190.0 - 28.0)
+        );
+        assert_eq!(left.bar.y, centred.bar.y);
+        assert_eq!(left.mark.x + MARK_SIZE / 2.0, left.bar.x + left.bar.w / 2.0);
+        let right = geometry_with_heading(
+            page,
+            false,
+            0.0,
+            PeekOverlaps {
+                left: 0.0,
+                right: 190.0,
+            },
+        );
+        assert_eq!(right.bar.x, 9.0 + 15.0);
+        assert_eq!(right.bar.right(), 745.0 - 190.0 - 13.0);
+        let wide = Rect::new(9.0, 9.0, 1494.0, 931.0);
+        let covered = PeekOverlaps {
+            left: 190.0,
+            right: 0.0,
+        };
+        assert_eq!(
+            geometry_with_heading(wide, false, 0.0, covered),
+            geometry(wide)
         );
     }
 

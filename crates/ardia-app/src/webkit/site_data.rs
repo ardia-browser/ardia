@@ -149,7 +149,7 @@ fn merge_site_cookies(
     )
 }
 
-fn cookie_reaches_host(domain: &str, host: &str) -> bool {
+pub(crate) fn cookie_reaches_host(domain: &str, host: &str) -> bool {
     let bare = domain.trim_start_matches('.');
     !bare.is_empty()
         && (host == bare
@@ -1506,6 +1506,7 @@ pub struct WebKitRead {
 }
 
 struct CarryWrite {
+    webkit_restore: Option<(u64, Vec<String>)>,
     profile: String,
     site: String,
     to: PageEngine,
@@ -2189,6 +2190,7 @@ impl AppCoordinator {
                 domains.push(d.clone());
             }
         }
+        let restore_revision = self.webkit_restore_revision(profile);
         let seen = commit_count(profile);
         let mut chromium = self.read_chromium(profile, &domains, &origins).await;
         let mut webkit = self.read_webkit(profile, &domains, &origins).await;
@@ -2285,7 +2287,7 @@ impl AppCoordinator {
         let open_source = self.open_in(profile, site, from);
         let open_dest = self.open_in(profile, site, to);
         let wins = source_is_newer(Some(&entry), to, open_source, open_dest);
-        let webkit_origins = self.committed_webkit_origins(profile);
+        let webkit_origins = self.webkit_origins_with_checked_data(profile);
         let webkit_hosts: HashSet<String> = webkit_origins
             .iter()
             .map(|origin| host_of_origin(origin))
@@ -2331,7 +2333,19 @@ impl AppCoordinator {
                 .storage
                 .clone()
         });
+        let mut checked_origins = Vec::new();
         for o in &origins {
+            let has_storage_base = storage_bases.get(o).is_some_and(|base| !base.is_empty());
+            let storage_readable = matches!(
+                (source_storage.get(o), dest_storage.get(o)),
+                (Some(Some(_)), Some(Some(_)))
+            );
+            if to == PageEngine::Webkit
+                && covered_by(&host_of_origin(o), &domains)
+                && (storage_readable || !has_storage_base)
+            {
+                checked_origins.push(o.clone());
+            }
             let (Some(Some(s)), Some(Some(d))) = (source_storage.get(o), dest_storage.get(o))
             else {
                 continue;
@@ -2373,6 +2387,8 @@ impl AppCoordinator {
             return SiteDataCarry::default();
         };
         let plan = CarryWrite {
+            webkit_restore: (!checked_origins.is_empty())
+                .then_some((restore_revision, checked_origins)),
             profile: profile.to_owned(),
             site: site.to_owned(),
             to,
@@ -2419,6 +2435,7 @@ impl AppCoordinator {
         claim: WriteClaim,
     ) -> SiteDataCarry {
         let CarryWrite {
+            webkit_restore,
             profile,
             site,
             to,
@@ -2542,6 +2559,10 @@ impl AppCoordinator {
             ardia_telemetry::counts::count("site_data_carries_dropped_by_clear");
             return carry;
         }
+        let reconciled = cookies_landed && storage.keys().all(|o| landed.contains(o));
+        if reconciled && let Some((revision, checked_origins)) = webkit_restore {
+            self.note_webkit_restored(profile, checked_origins, revision);
+        }
         with_ledger(data_dir.as_deref(), |ledger| {
             let p = ledger.entry(profile.to_owned()).or_default();
             for key in cookie_base.keys() {
@@ -2566,7 +2587,7 @@ impl AppCoordinator {
                     settled_base(before, &merged.base, &keys, landed_here),
                 );
             }
-            if cookies_landed && storage.keys().all(|o| landed.contains(o)) {
+            if reconciled {
                 site_entry(ledger, profile, site).carried.set(to, now_ms());
             }
             if let Some(p) = ledger.get_mut(profile) {
@@ -2953,6 +2974,7 @@ mod tests {
         let epoch = clear_epoch(profile);
         let claim = claim_write(profile, epoch).expect("no clear is running");
         let plan = CarryWrite {
+            webkit_restore: None,
             profile: profile.to_owned(),
             site: site.to_owned(),
             to: PageEngine::Chromium,
@@ -3034,6 +3056,7 @@ mod tests {
         let epoch = clear_epoch(profile);
         let claim = claim_write(profile, epoch).expect("no clear is running");
         let plan = CarryWrite {
+            webkit_restore: None,
             profile: profile.to_owned(),
             site: site.to_owned(),
             to: PageEngine::Chromium,

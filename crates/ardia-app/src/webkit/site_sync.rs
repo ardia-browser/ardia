@@ -109,6 +109,27 @@ pub fn webkit_in_use(settings: &Settings, ledger: &Ledger, profile: &str) -> boo
         })
 }
 
+fn needs_webkit_preflight(
+    ledger: Option<&site_data::ProfileLedger>,
+    site: &str,
+    origin: &str,
+    open_in_chromium: bool,
+) -> bool {
+    let entry = ledger.and_then(|ledger| ledger.sites.get(site));
+    needs_carry(entry, PageEngine::Webkit, open_in_chromium)
+        || ledger.is_some_and(|ledger| {
+            let host = host_of_origin(origin);
+            ledger
+                .cookies
+                .keys()
+                .any(|key| site_data::cookie_reaches_host(site_data::domain_of_key(key), &host))
+                || ledger
+                    .storage
+                    .get(origin)
+                    .is_some_and(|saved| !saved.is_empty())
+        })
+}
+
 fn background_carry_enabled(settings: &Settings) -> bool {
     settings.engine_switch_carries_site_data && settings.engine_mode != EngineMode::Chromium
 }
@@ -117,6 +138,8 @@ fn background_carry_enabled(settings: &Settings) -> bool {
 pub(crate) struct WebKitVisits {
     current: HashMap<TabId, (String, String)>,
     recent: HashMap<(String, String), Instant>,
+    checked: HashMap<(String, String), Instant>,
+    revisions: HashMap<String, u64>,
 }
 
 impl WebKitVisits {
@@ -127,10 +150,39 @@ impl WebKitVisits {
         if let Some(previous) = self.current.remove(tab) {
             self.recent
                 .retain(|_, at| now.saturating_duration_since(*at) < RECENT_WEBKIT_VISIT);
+            if let Some(checked) = self.checked.get_mut(&previous) {
+                *checked = now;
+            }
             self.recent.insert(previous, now);
         }
+        self.checked.retain(|visit, at| {
+            now.saturating_duration_since(*at) < RECENT_WEBKIT_VISIT
+                || self.current.values().any(|current| current == visit)
+        });
         if let Some(next) = next {
             self.current.insert(tab.clone(), next);
+        }
+    }
+
+    fn begin_load(&mut self, profile: &str, origin: &str) {
+        let visit = (profile.to_owned(), origin.to_owned());
+        if !self.current.values().any(|current| current == &visit) {
+            *self.revisions.entry(profile.to_owned()).or_default() += 1;
+            self.checked.remove(&visit);
+        }
+    }
+
+    fn revision(&self, profile: &str) -> u64 {
+        self.revisions.get(profile).copied().unwrap_or(0)
+    }
+
+    fn record_checked(&mut self, profile: &str, origins: Vec<String>, revision: u64, now: Instant) {
+        if revision == self.revision(profile) {
+            self.checked.extend(
+                origins
+                    .into_iter()
+                    .map(|origin| ((profile.to_owned(), origin), now)),
+            );
         }
     }
 
@@ -140,7 +192,7 @@ impl WebKitVisits {
             .chain(self.recent.iter().filter_map(|(visit, at)| {
                 (now.saturating_duration_since(*at) < RECENT_WEBKIT_VISIT).then_some(visit)
             }))
-            .filter(|(folder, _)| folder == profile)
+            .filter(|visit| visit.0 == profile && self.checked.contains_key(*visit))
             .map(|(_, origin)| origin.clone())
             .collect()
     }
@@ -201,12 +253,25 @@ impl AppCoordinator {
             .note(tab, None, Instant::now());
     }
 
-    pub(crate) fn committed_webkit_origins(&self, profile: &str) -> HashSet<String> {
+    pub(crate) fn webkit_origins_with_checked_data(&self, profile: &str) -> HashSet<String> {
         self.bridge
             .lock()
             .webkit
             .committed_sites
             .origins(profile, Instant::now())
+    }
+
+    pub(crate) fn webkit_restore_revision(&self, profile: &str) -> u64 {
+        self.bridge.lock().webkit.committed_sites.revision(profile)
+    }
+
+    pub(crate) fn note_webkit_restored(&self, profile: &str, origins: Vec<String>, revision: u64) {
+        self.bridge.lock().webkit.committed_sites.record_checked(
+            profile,
+            origins,
+            revision,
+            Instant::now(),
+        );
     }
 
     fn carries_site_data_in_background(&self) -> bool {
@@ -270,6 +335,11 @@ impl AppCoordinator {
             site_gate::release(&id);
             return;
         };
+        self.bridge
+            .lock()
+            .webkit
+            .committed_sites
+            .begin_load(&profile, &origin);
         self.watch_webkit_cookies(&profile);
         let began = Instant::now();
         let prepare = self.prepare_webkit_load(profile, origin);
@@ -320,8 +390,7 @@ impl AppCoordinator {
             let data_dir = me.config().data_dir.clone();
             let open = me.open_in(&profile, &site, PageEngine::Chromium);
             let wanted = with_ledger(data_dir.as_deref(), |ledger| {
-                let entry = ledger.get(&profile).and_then(|p| p.sites.get(&site));
-                needs_carry(entry, PageEngine::Webkit, open)
+                needs_webkit_preflight(ledger.get(&profile), &site, &origin, open)
             });
             if !wanted {
                 let changed = with_ledger(data_dir.as_deref(), |ledger| {
@@ -412,6 +481,13 @@ impl AppCoordinator {
             return;
         };
         let profile = state.engine_profile(&listed.profile_id);
+        let needs_restore = !self
+            .bridge
+            .lock()
+            .webkit
+            .committed_sites
+            .checked
+            .contains_key(&(profile.clone(), origin.clone()));
         log::trace!("{tab} settled on {origin} in {profile:?}");
         self.watch_webkit_cookies(&profile);
         let host = host_of_origin(&origin);
@@ -423,6 +499,9 @@ impl AppCoordinator {
             if let Some(me) = me.upgrade()
                 && !site.is_empty()
             {
+                if needs_restore {
+                    me.carry_soon(&profile, &site, PageEngine::Webkit, SETTLE_PUSH);
+                }
                 me.carry_soon(&profile, &site, PageEngine::Chromium, SETTLE_PUSH);
             }
         });
@@ -765,10 +844,87 @@ mod tests {
     }
 
     #[test]
+    fn reopening_requests_saved_cookies_or_storage_without_a_chromium_tab_on_that_site() {
+        use crate::webkit::site_data::{cookie_fingerprint, cookie_key};
+
+        let site = "example.com";
+        let origin = "https://mail.example.com";
+        let mut profile = site_data::ProfileLedger::default();
+        let entry = profile.sites.entry(site.to_owned()).or_default();
+        entry.at.set(PageEngine::Chromium, 1.0);
+        entry.carried.set(PageEngine::Webkit, 2.0);
+        assert!(!needs_webkit_preflight(Some(&profile), site, origin, false));
+
+        let host_only = cookie("accounts.example.com", "auth", "value");
+        profile
+            .cookies
+            .insert(cookie_key(&host_only), cookie_fingerprint(&host_only));
+        assert!(!needs_webkit_preflight(Some(&profile), site, origin, false));
+
+        let shared = cookie(".example.com", "auth", "value");
+        profile
+            .cookies
+            .insert(cookie_key(&shared), cookie_fingerprint(&shared));
+        assert!(needs_webkit_preflight(Some(&profile), site, origin, false));
+
+        profile.cookies.clear();
+        profile.storage.insert(
+            origin.into(),
+            BTreeMap::from([("token".into(), "print".into())]),
+        );
+        assert!(needs_webkit_preflight(Some(&profile), site, origin, false));
+    }
+
+    #[test]
+    fn a_reopened_webkit_page_cannot_send_a_purge_back_before_restoration() {
+        use crate::webkit::site_data::{Base, merge_into};
+
+        let tab = TabId::from("reopened");
+        let profile = "work";
+        let origin = "https://app.test";
+        let visit = (profile.to_owned(), origin.to_owned());
+        let now = Instant::now();
+        let mut visits = WebKitVisits::default();
+        visits.record_checked(profile, vec![origin.into()], 0, now);
+        visits.note(&tab, Some(visit.clone()), now);
+        visits.note(&tab, None, now);
+        visits.begin_load(profile, origin);
+        visits.note(&tab, Some(visit), now);
+
+        let old_read_revision = 0;
+        visits.record_checked(profile, vec![origin.into()], old_read_revision, now);
+        let chromium = Base::from([("session".into(), "retained".into())]);
+        let merge = |visits: &WebKitVisits| {
+            merge_into(
+                &Base::new(),
+                &chromium,
+                &chromium,
+                String::clone,
+                |_, _| true,
+                |_| visits.origins(profile, now).contains(origin),
+                |_| true,
+            )
+        };
+        assert!(merge(&visits).drop.is_empty());
+        assert_eq!(merge(&visits).held, 1);
+
+        let revision = visits.revision(profile);
+        visits.begin_load("personal", origin);
+        visits.record_checked(profile, vec![origin.into()], revision, now);
+        assert_eq!(merge(&visits).drop.len(), 1);
+    }
+
+    #[test]
     fn a_committed_webkit_hop_can_carry_its_sign_out_briefly_after_replacing_its_page() {
         let mut visits = WebKitVisits::default();
         let tab = TabId::from("popup");
         let now = Instant::now();
+        visits.record_checked(
+            "work",
+            vec!["accounts.google.com".into(), "app.test".into()],
+            0,
+            now,
+        );
         visits.note(
             &tab,
             Some(("work".into(), "accounts.google.com".into())),

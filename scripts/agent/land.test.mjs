@@ -244,7 +244,7 @@ test("a board cache held by another fetch is given up on with exit 2, not waited
 });
 
 test("a green PR with auto-merge off needs the agent once the repository allows auto-merge", () => {
-  const allowed = setup({ prs: [entry({ autoMerge: false })] });
+  const allowed = setup({ prs: [entry({ autoMerge: false })], generatedAt: "2026-11-30T20:01:00Z" });
   const board = JSON.parse(readFileSync(allowed.board, "utf8"));
   writeFileSync(allowed.board, JSON.stringify({ ...board, autoMergeAllowed: true }));
   const result = run(["--watch", "7", "--deadline", "5"], allowed.env);
@@ -279,4 +279,12 @@ test("right after land, a board written before the label still says not queued, 
   assert.equal(run(["--status", "7"], env).status, 3, "a board read without land says it needs the agent");
   const fresh = setup({ prs: [unqueued], generatedAt: "2026-11-30T20:01:00Z" });
   assert.equal(run(["--watch", "7", "--deadline", "5"], { ...fresh.env, LAND_NOW: String(NOW) }).status, 3, "a board newer than the watch that still lacks land does");
+});
+
+test("a board written before land queued auto-merge doesn't send the agent back to run land again", () => {
+  const { board, env } = setup({ prs: [entry({ autoMerge: false })], generatedAt: "2026-11-30T19:58:00Z" });
+  writeFileSync(board, JSON.stringify({ ...JSON.parse(readFileSync(board, "utf8")), autoMergeAllowed: true }));
+  const landed = run(["7"], env);
+  assert.equal(landed.status, 0, landed.out);
+  assert.equal(run(["--watch", "7", "--deadline", "0.3"], env).status, 124);
 });

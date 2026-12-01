@@ -152,7 +152,7 @@ def needs_you(entry, board, labelled_at=None):
     if entry.get("gate") == "failure":
         gate_reasons = [reason for reason in (entry.get("gateReasons") or ["the Land gate failed"]) if not (unqueued_is_stale and reason.startswith(UNQUEUED_PREFIX))]
         reasons.extend(gate_reasons)
-    if entry.get("gate") == "success" and not entry.get("autoMerge") and board.get("autoMergeAllowed") and not reasons:
+    if entry.get("gate") == "success" and not entry.get("autoMerge") and board.get("autoMergeAllowed") and not reasons and not unqueued_is_stale:
         reasons.append(f"it's green but auto-merge is off: run scripts/agent/land {entry['number']}")
     for reason in entry.get("stalled") or []:
         if reason not in reasons and not reason.startswith("Still waiting"):

@@ -16,8 +16,13 @@ pub const INTENTS_UNREADABLE: &str = "sync_extension_intents_unreadable";
 pub const RETRY_MS: i64 = 3_600_000;
 pub const INTENTS_DOC: &str = "sync-extensions.json";
 pub const HELD: &str = "held";
+pub const HELD_INC: &str = "held_inc";
 pub const HELD_INSTALLS: &str = "sync_extension_held_installs";
 pub const HOLD_UNSAVED: &str = "sync_extension_hold_unsaved";
+
+pub fn is_valid_extension_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))
+}
 
 pub fn extension_key(id: &str) -> String {
     format!("{EXTENSION}{id}")
@@ -174,23 +179,41 @@ pub struct Intent {
 #[derive(Default)]
 pub struct IntentStore {
     loaded: bool,
+    in_memory: bool,
     path: Option<PathBuf>,
     generation: u64,
     profiles: BTreeMap<String, BTreeMap<String, Intent>>,
     unreadable: Option<String>,
 }
 
+fn valid_intent_kind(kind: &str) -> bool {
+    matches!(kind, "installed" | "uninstalled" | HELD | HELD_INC)
+}
+
+fn valid_non_neg_int(v: &Value) -> Option<u64> {
+    if let Some(u) = v.as_u64() {
+        return Some(u);
+    }
+    let f = v.as_f64()?;
+    (f.is_finite() && f >= 0.0 && f.fract() == 0.0 && f <= 9_007_199_254_740_991.0)
+        .then_some(f as u64)
+}
+
 impl IntentStore {
+    fn is_unreadable(&self) -> bool {
+        self.unreadable.is_some() || (!self.in_memory && self.path.is_none())
+    }
+
     fn load(&mut self, path: Option<PathBuf>) {
         if self.loaded {
             return;
         }
-        self.loaded = true;
-        self.path = path;
-        let read = match &self.path {
-            Some(path) => crate::sync_engine::store::durable::read_capped(path, MAX_INTENTS_FILE),
-            None => Ok(None),
+        let Some(path) = path else {
+            return;
         };
+        self.loaded = true;
+        self.path = Some(path.clone());
+        let read = crate::sync_engine::store::durable::read_capped(&path, MAX_INTENTS_FILE);
         let saved = match read {
             Ok(None) => Value::Null,
             Ok(Some(bytes)) if bytes.iter().all(u8::is_ascii_whitespace) => Value::Null,
@@ -206,32 +229,75 @@ impl IntentStore {
                 return;
             }
         };
-        self.generation = saved
-            .get("generation")
-            .and_then(Value::as_f64)
-            .map_or(0, |g| g.max(0.0) as u64);
-        for (profile, intents) in saved
-            .get("profiles")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten()
-        {
-            let entries = intents
-                .as_object()
-                .into_iter()
-                .flatten()
-                .filter_map(|(id, i)| {
-                    Some((
+        if saved.is_null() {
+            return;
+        }
+        let Some(obj) = saved.as_object() else {
+            self.refuse_saves("the intents document is not an object".to_owned());
+            return;
+        };
+        if let Some(version) = obj.get("version") {
+            let Some(v) = valid_non_neg_int(version) else {
+                self.refuse_saves("the intents version is invalid".to_owned());
+                return;
+            };
+            if v > 1 {
+                self.refuse_saves(format!("unsupported intents version {v}"));
+                return;
+            }
+        }
+        let generation = match obj.get("generation") {
+            None => 0,
+            Some(v) => match valid_non_neg_int(v) {
+                Some(g) => g,
+                None => {
+                    self.refuse_saves("the intents generation is invalid".to_owned());
+                    return;
+                }
+            },
+        };
+        let mut parsed_profiles = BTreeMap::new();
+        if let Some(profiles_val) = obj.get("profiles") {
+            let Some(profiles_obj) = profiles_val.as_object() else {
+                self.refuse_saves("the intents profiles field is invalid".to_owned());
+                return;
+            };
+            for (profile, intents) in profiles_obj {
+                let Some(intents_obj) = intents.as_object() else {
+                    self.refuse_saves(format!("profile {profile} intents is not an object"));
+                    return;
+                };
+                let mut entries = BTreeMap::new();
+                for (id, entry) in intents_obj {
+                    let Some(entry_obj) = entry.as_object() else {
+                        self.refuse_saves(format!("intent entry {id} is not an object"));
+                        return;
+                    };
+                    let Some(kind) = entry_obj.get("kind").and_then(Value::as_str) else {
+                        self.refuse_saves(format!("intent entry {id} is missing kind"));
+                        return;
+                    };
+                    if !valid_intent_kind(kind) {
+                        self.refuse_saves(format!("intent entry {id} has unknown kind"));
+                        return;
+                    }
+                    let Some(g) = entry_obj.get("g").and_then(valid_non_neg_int) else {
+                        self.refuse_saves(format!("intent entry {id} has invalid generation"));
+                        return;
+                    };
+                    entries.insert(
                         id.clone(),
                         Intent {
-                            kind: i.get("kind")?.as_str()?.to_owned(),
-                            g: i.get("g")?.as_f64()? as u64,
+                            kind: kind.to_owned(),
+                            g,
                         },
-                    ))
-                })
-                .collect();
-            self.profiles.insert(profile.clone(), entries);
+                    );
+                }
+                parsed_profiles.insert(profile.clone(), entries);
+            }
         }
+        self.generation = generation;
+        self.profiles = parsed_profiles;
     }
 
     fn refuse_saves(&mut self, problem: String) {
@@ -245,11 +311,14 @@ impl IntentStore {
         self.unreadable = Some(problem);
     }
 
-    fn save(&self) {
-        self.save_within(MAX_INTENTS_FILE);
+    fn save(&self) -> bool {
+        self.save_within(MAX_INTENTS_FILE)
     }
 
     fn save_within(&self, cap: u64) -> bool {
+        if self.in_memory && self.path.is_none() {
+            return self.unreadable.is_none();
+        }
         let Some(path) = &self.path else {
             return false;
         };
@@ -280,26 +349,30 @@ impl IntentStore {
             );
             return false;
         }
-        let temp = path.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4()));
-        if std::fs::write(&temp, text)
-            .and_then(|_| std::fs::rename(&temp, path))
-            .is_err()
-        {
-            let _ = std::fs::remove_file(&temp);
+        let Some(dir) = path.parent() else {
             return false;
-        }
-        true
+        };
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            return false;
+        };
+        crate::sync_engine::store::durable::write_atomic(
+            &crate::sync_engine::store::durable::RealFs,
+            dir,
+            name,
+            text.as_bytes(),
+        )
+        .is_ok()
     }
 
-    fn hold(&mut self, profile: &str, id: &str) -> bool {
-        if self.unreadable.is_some() {
+    fn hold_kind(&mut self, profile: &str, id: &str, kind: &str) -> bool {
+        if self.is_unreadable() {
             return false;
         }
         if self
             .profiles
             .get(profile)
             .and_then(|by_id| by_id.get(id))
-            .is_some_and(|i| i.kind == HELD)
+            .is_some_and(|i| i.kind == kind)
         {
             return true;
         }
@@ -309,11 +382,11 @@ impl IntentStore {
         let prev = self.profiles.entry(profile.to_owned()).or_default().insert(
             id.to_owned(),
             Intent {
-                kind: HELD.to_owned(),
+                kind: kind.to_owned(),
                 g,
             },
         );
-        if self.path.is_some() && !self.save_within(MAX_INTENTS_FILE) {
+        if !self.save_within(MAX_INTENTS_FILE) {
             self.generation = prev_gen;
             if let Some(by_id) = self.profiles.get_mut(profile) {
                 if let Some(old) = prev {
@@ -327,14 +400,35 @@ impl IntentStore {
         true
     }
 
-    fn release(&mut self, profile: &str, id: &str) {
-        let Some(by_id) = self.profiles.get_mut(profile) else {
-            return;
-        };
-        if by_id.get(id).is_some_and(|i| i.kind == HELD) {
-            by_id.remove(id);
-            self.save();
+    fn hold(&mut self, profile: &str, id: &str) -> bool {
+        self.hold_kind(profile, id, HELD)
+    }
+
+    fn release_kind(&mut self, profile: &str, id: &str, kind: &str) -> bool {
+        if self.is_unreadable() {
+            return false;
         }
+        let prev = self
+            .profiles
+            .get_mut(profile)
+            .and_then(|by_id| {
+                if by_id.get(id).is_some_and(|i| i.kind == kind) {
+                    by_id.remove(id)
+                } else {
+                    None
+                }
+            });
+        let Some(prev) = prev else {
+            return true;
+        };
+        if !self.save() {
+            self.profiles
+                .entry(profile.to_owned())
+                .or_default()
+                .insert(id.to_owned(), prev);
+            return false;
+        }
+        true
     }
 
     pub fn note(&mut self, profile: &str, id: &str, kind: &str) {
@@ -347,7 +441,7 @@ impl IntentStore {
                 g,
             },
         );
-        self.save();
+        let _ = self.save();
     }
 
     fn of(&self, profile: &str) -> BTreeMap<String, Intent> {
@@ -361,7 +455,7 @@ impl IntentStore {
         let before = by_id.len();
         by_id.retain(|id, i| published.get(id) != Some(&i.g));
         if by_id.len() != before {
-            self.save();
+            let _ = self.save();
         }
     }
 }
@@ -374,10 +468,26 @@ struct Memory {
 
 const INTENTS_SLOT: &str = "extensions:intents";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ApplyOutcome {
+    Applied,
+    Skipped,
+    Failed,
+}
+
 pub enum Change {
-    Install { id: String, record: ExtensionState },
-    Reconcile { id: String, record: ExtensionState },
-    Cancel { id: String },
+    Install {
+        id: String,
+        record: ExtensionState,
+    },
+    Reconcile {
+        id: String,
+        record: ExtensionState,
+        no_enable: bool,
+    },
+    Cancel {
+        id: String,
+    },
 }
 
 impl Change {
@@ -390,8 +500,15 @@ impl Change {
     fn plan(&self) -> Value {
         match self {
             Change::Cancel { id } => json!({ "id": id, "record": { "removed": true } }),
-            Change::Install { id, record } | Change::Reconcile { id, record } => {
+            Change::Install { id, record } => {
                 json!({ "id": id, "record": record.to_value() })
+            }
+            Change::Reconcile {
+                id,
+                record,
+                no_enable,
+            } => {
+                json!({ "id": id, "record": record.to_value(), "reconcileOnly": true, "noEnable": no_enable })
             }
         }
     }
@@ -431,9 +548,15 @@ impl ExtensionsAdapter {
     }
 
     fn with_intents<T>(&self, f: impl FnOnce(&mut IntentStore) -> T) -> T {
+        let has_main = self.cx.host.has_main();
         let path = {
             let mut memory = self.cx.memory.lock();
-            let loaded = memory.slot::<IntentStore>(INTENTS_SLOT).loaded;
+            let store = memory.slot::<IntentStore>(INTENTS_SLOT);
+            if !has_main && !store.loaded {
+                store.in_memory = true;
+                store.loaded = true;
+            }
+            let loaded = store.loaded;
             drop(memory);
             if loaded {
                 None
@@ -472,30 +595,41 @@ impl ExtensionsAdapter {
         Some(local)
     }
 
-    fn intents(&self) -> BTreeMap<String, Intent> {
+    fn intents_state(&self) -> (BTreeMap<String, Intent>, bool) {
         let profile = self.engine_profile.clone();
-        self.with_intents(|store| store.of(&profile))
+        self.with_intents(|store| (store.of(&profile), store.is_unreadable()))
     }
 
-    fn run(&self, change: Change) -> bool {
-        let ok = data_engine::call(
+    fn run(&self, change: Change) -> ApplyOutcome {
+        let is_install = matches!(change, Change::Install { .. });
+        let reply = data_engine::call(
             &self.cx,
             &self.profile,
             "ac_extensions_sync_apply",
             change.plan(),
-        )
-        .is_some();
+        );
+        let outcome = match reply {
+            None => ApplyOutcome::Failed,
+            Some(ref value) if is_install => match value.get("state").and_then(Value::as_str) {
+                Some("blocked" | "refused" | "invalid" | "kept" | "absent") => {
+                    ApplyOutcome::Skipped
+                }
+                _ => ApplyOutcome::Applied,
+            },
+            Some(_) => ApplyOutcome::Applied,
+        };
         let id = change.id().to_owned();
         self.with_memory(|m| {
-            if ok {
+            if outcome != ApplyOutcome::Failed {
                 m.unsettled.remove(&id);
             } else {
                 m.unsettled.insert(id);
             }
         });
-        ok
+        outcome
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn reconcile_one(
         &self,
         id: &str,
@@ -503,21 +637,36 @@ impl ExtensionsAdapter {
         local: &LocalExtensions,
         intents: &BTreeMap<String, Intent>,
         joined: bool,
+        prior_base: Option<&Value>,
+        unreadable: bool,
         held: &dyn Fn() -> bool,
     ) -> bool {
         if held() {
             return false;
         }
+        if !is_valid_extension_id(id) {
+            return true;
+        }
         let e = local.extensions.iter().find(|x| x.id == id);
         let pending = local.pending.iter().any(|p| p == id);
         let queued = local.queued.iter().any(|p| p == id);
         let held_here = intents.get(id).is_some_and(|i| i.kind == HELD);
+        let held_inc = intents.get(id).is_some_and(|i| i.kind == HELD_INC);
         if is_removal(record) {
             if intents.get(id).is_some_and(|i| i.kind == "installed") {
                 return true;
             }
             if e.is_none() && (pending || queued) {
-                return self.run(Change::Cancel { id: id.to_owned() });
+                let outcome = self.run(Change::Cancel { id: id.to_owned() });
+                if outcome != ApplyOutcome::Failed && held_here {
+                    let profile = self.engine_profile.clone();
+                    let _ = self.with_intents(|store| store.release_kind(&profile, id, HELD));
+                }
+                return outcome != ApplyOutcome::Failed;
+            }
+            if e.is_none() && held_here {
+                let profile = self.engine_profile.clone();
+                let _ = self.with_intents(|store| store.release_kind(&profile, id, HELD));
             }
             if !held_here && !joined && e.is_some_and(|e| e.syncable) {
                 let profile = self.engine_profile.clone();
@@ -532,16 +681,42 @@ impl ExtensionsAdapter {
             if !e.syncable {
                 return true;
             }
-            let wanted = if held_here || !joined {
-                never_turned_on(record, e.state())
-            } else {
-                record
+            let here = e.state();
+            let first_sight = !joined || prior_base.is_none();
+            let clamp_on = unreadable || held_here || first_sight;
+            let clamp_inc = clamp_on || held_inc;
+            let wanted = ExtensionState {
+                on: if clamp_on {
+                    record.on && here.on
+                } else {
+                    record.on
+                },
+                inc: if clamp_inc {
+                    record.inc && here.inc
+                } else {
+                    record.inc
+                },
+                pin: record.pin,
             };
-            if !same_state(wanted, e.state()) {
+            if clamp_on && record.on && !here.on && !held_here {
+                let profile = self.engine_profile.clone();
+                if !self.with_intents(|store| store.hold_kind(&profile, id, HELD)) {
+                    ardia_telemetry::counts::add(HOLD_UNSAVED, 1);
+                    return false;
+                }
+            } else if clamp_inc && here.on && record.inc && !here.inc && !held_inc {
+                let profile = self.engine_profile.clone();
+                if !self.with_intents(|store| store.hold_kind(&profile, id, HELD_INC)) {
+                    ardia_telemetry::counts::add(HOLD_UNSAVED, 1);
+                    return false;
+                }
+            }
+            if !same_state(wanted, here) {
                 return self.run(Change::Reconcile {
                     id: id.to_owned(),
                     record: wanted,
-                });
+                    no_enable: clamp_on || clamp_inc,
+                }) != ApplyOutcome::Failed;
             }
             return true;
         }
@@ -553,13 +728,14 @@ impl ExtensionsAdapter {
             ardia_telemetry::counts::add(HOLD_UNSAVED, 1);
             return false;
         }
-        if !held_here {
-            ardia_telemetry::counts::add(HELD_INSTALLS, 1);
-        }
-        self.run(Change::Install {
+        let outcome = self.run(Change::Install {
             id: id.to_owned(),
             record: arrives_off(record),
-        })
+        });
+        if outcome == ApplyOutcome::Applied && !held_here {
+            ardia_telemetry::counts::add(HELD_INSTALLS, 1);
+        }
+        outcome != ApplyOutcome::Failed
     }
 }
 
@@ -567,14 +743,6 @@ fn arrives_off(record: ExtensionState) -> ExtensionState {
     ExtensionState {
         on: false,
         inc: false,
-        pin: record.pin,
-    }
-}
-
-fn never_turned_on(record: ExtensionState, here: ExtensionState) -> ExtensionState {
-    ExtensionState {
-        on: record.on && here.on,
-        inc: record.inc && here.inc,
         pin: record.pin,
     }
 }
@@ -590,7 +758,7 @@ impl Adapter for ExtensionsAdapter {
 
     fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
         let local = self.read().filter(|l| l.ready)?;
-        let intents = self.intents();
+        let (intents, unreadable) = self.intents_state();
         let unsettled = self.with_memory(|m| m.unsettled.clone());
         let mut values = IndexMap::new();
         let mut captured: BTreeMap<String, u64> = BTreeMap::new();
@@ -609,12 +777,15 @@ impl Adapter for ExtensionsAdapter {
             if settling.contains(&e.id) {
                 continue;
             }
+            if unreadable && !e.state().on {
+                continue;
+            }
             if intents.get(&e.id).is_some_and(|i| i.kind == HELD) {
                 if !e.state().on {
                     continue;
                 }
                 let profile = self.engine_profile.clone();
-                self.with_intents(|store| store.release(&profile, &e.id));
+                let _ = self.with_intents(|store| store.release_kind(&profile, &e.id, HELD));
             }
             let key = extension_key(&e.id);
             let stored = cx.base(&key);
@@ -622,7 +793,23 @@ impl Adapter for ExtensionsAdapter {
             if !explicit && ((cx.known(&key) && stored.is_none()) || is_removal(stored.as_ref())) {
                 continue;
             }
-            values.insert(key, e.state().to_value());
+            let mut state = e.state();
+            if intents.get(&e.id).is_some_and(|i| i.kind == HELD_INC) {
+                let base_inc = extension_state(stored.as_ref()).is_some_and(|s| s.inc);
+                if state.inc || !base_inc {
+                    let profile = self.engine_profile.clone();
+                    let _ =
+                        self.with_intents(|store| store.release_kind(&profile, &e.id, HELD_INC));
+                } else {
+                    state.inc = true;
+                }
+            } else if unreadable
+                && !state.inc
+                && extension_state(stored.as_ref()).is_some_and(|s| s.inc)
+            {
+                state.inc = true;
+            }
+            values.insert(key, state.to_value());
             if explicit {
                 captured.insert(e.id.clone(), intents[&e.id].g);
             }
@@ -672,17 +859,25 @@ impl Adapter for ExtensionsAdapter {
         let Some(local) = self.read().filter(|l| l.ready) else {
             return false;
         };
-        let intents = self.intents();
+        let (intents, unreadable) = self.intents_state();
         let held = || records.held();
-        let ids: IndexSet<String> = changed.iter().map(|k| id_of(k).to_owned()).collect();
+        let ids: IndexSet<String> = changed
+            .iter()
+            .filter(|k| is_state_key(k))
+            .map(|k| id_of(k).to_owned())
+            .collect();
         let mut ok = true;
         for id in ids {
+            let key = extension_key(&id);
+            let prior_base = records.base(&key);
             ok = self.reconcile_one(
                 &id,
-                visible.get(&extension_key(&id)),
+                visible.get(&key),
                 &local,
                 &intents,
                 records.joined,
+                prior_base.as_ref(),
+                unreadable,
                 &held,
             ) && ok;
         }
@@ -695,7 +890,7 @@ pub fn reconcile(cx: &CycleContext, profile: &ProfileId, visible: &IndexMap<Stri
     let Some(local) = adapter.read().filter(|l| l.ready) else {
         return;
     };
-    let intents = adapter.intents();
+    let (intents, unreadable) = adapter.intents_state();
     let now = ardia_state::store::now_ms();
     let held = || cx.host.quitting();
     for (key, record) in visible {
@@ -703,6 +898,9 @@ pub fn reconcile(cx: &CycleContext, profile: &ProfileId, visible: &IndexMap<Stri
             continue;
         }
         let id = id_of(key).to_owned();
+        if !is_valid_extension_id(&id) {
+            continue;
+        }
         if local.extensions.iter().any(|x| x.id == id) {
             continue;
         }
@@ -714,7 +912,16 @@ pub fn reconcile(cx: &CycleContext, profile: &ProfileId, visible: &IndexMap<Stri
             continue;
         }
         adapter.with_memory(|m| m.tried.insert(id.clone(), now));
-        adapter.reconcile_one(&id, Some(record), &local, &intents, true, &held);
+        adapter.reconcile_one(
+            &id,
+            Some(record),
+            &local,
+            &intents,
+            true,
+            Some(record),
+            unreadable,
+            &held,
+        );
     }
 }
 
@@ -731,6 +938,9 @@ mod tests {
     type Installed = Arc<Mutex<Vec<Value>>>;
     type Applied = Arc<Mutex<Vec<Value>>>;
 
+    const E1: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const E2: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
     fn serve(engine: &fake::FakeEngine, installed: Installed, applied: Applied) {
         engine.answer(move |name, args| match name {
             "ac_extensions_sync_state" => Some(json!({ "ready": true, "extensions": installed.lock().clone(), "pending": [] })),
@@ -738,12 +948,17 @@ mod tests {
                 applied.lock().push(args.clone());
                 let id = args["id"].as_str()?.to_owned();
                 let record = &args["record"];
+                let reconcile_only = args["reconcileOnly"].as_bool().unwrap_or(false);
                 if record.get("removed").is_none() {
                     let mut list = installed.lock();
+                    let present = list.iter().any(|e| e["id"] == id);
+                    if reconcile_only && !present {
+                        return Some(json!({ "state": "absent" }));
+                    }
                     list.retain(|e| e["id"] != id);
                     list.push(json!({ "id": id, "syncable": true, "version": "1.0", "approved": true, "fingerprint": "fp", "userDisabled": !record["on"].as_bool().unwrap_or(true), "incognito": record["inc"], "pinned": record["pin"] }));
                 }
-                Some(json!({ "ok": true }))
+                Some(json!({ "state": "pending" }))
             }
             _ => None,
         });
@@ -792,41 +1007,46 @@ mod tests {
         let (a, ia, _) = mac(
             "AAAA",
             vec![
-                json!({ "id": "abc", "syncable": true, "version": "1.0", "approved": true, "fingerprint": "fp", "pinned": true }),
+                json!({ "id": E1, "syncable": true, "version": "1.0", "approved": true, "fingerprint": "fp", "pinned": true }),
             ],
         );
         let (b, ib, applied_b) = mac("BBBB", Vec::new());
         let (mut sa, mut sb) = (joined(), joined());
+        let key = extension_key(E1);
         run_cycle(&transport, "p:x", &mut sa, "AAAA", adapter(&a, &profile));
         assert_eq!(
-            sa.records["ext:abc"].v,
+            sa.records[&key].v,
             json!({ "on": true, "inc": false, "pin": true })
         );
         assert!(
-            !sa.records.contains_key("ext:v:abc"),
+            !sa.records.contains_key(&approval_key(E1)),
             "no approval is published"
         );
         run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
         assert_eq!(
             applied_b.lock()[0],
-            json!({ "id": "abc", "record": { "on": false, "inc": false, "pin": true } })
+            json!({ "id": E1, "record": { "on": false, "inc": false, "pin": true } })
         );
-        assert_eq!(intent(&b, "abc").as_deref(), Some(HELD));
+        assert_eq!(intent(&b, E1).as_deref(), Some(HELD));
         run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
         assert_eq!(
-            sb.records["ext:abc"].v,
+            sb.records[&key].v,
             json!({ "on": true, "inc": false, "pin": true }),
             "the held copy's off state is never published over the record"
         );
         ib.lock()[0]["userDisabled"] = json!(false);
         run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
-        assert_eq!(intent(&b, "abc"), None, "turning it on here ends the hold");
+        assert_eq!(intent(&b, E1), None, "turning it on here ends the hold");
         ia.lock()[0]["userDisabled"] = json!(true);
         run_cycle(&transport, "p:x", &mut sa, "AAAA", adapter(&a, &profile));
         run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
         assert!(
             !installed_on(&ib.lock()[0]),
             "once confirmed here, its state follows"
+        );
+        assert_eq!(
+            applied_b.lock().last().unwrap()["reconcileOnly"],
+            json!(true)
         );
         ia.lock()[0]["userDisabled"] = json!(false);
         run_cycle(&transport, "p:x", &mut sa, "AAAA", adapter(&a, &profile));
@@ -836,9 +1056,9 @@ mod tests {
         a.memory
             .lock()
             .slot::<IntentStore>(INTENTS_SLOT)
-            .note("", "abc", "uninstalled");
+            .note("", E1, "uninstalled");
         run_cycle(&transport, "p:x", &mut sa, "AAAA", adapter(&a, &profile));
-        assert_eq!(sa.records["ext:abc"].v, json!({ "removed": true }));
+        assert_eq!(sa.records[&key].v, json!({ "removed": true }));
         let applied = applied_b.lock().len();
         run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
         assert_eq!(ib.lock().len(), 1, "sync never uninstalls");
@@ -849,10 +1069,12 @@ mod tests {
     fn an_older_snapshot_served_to_a_joining_mac_never_turns_a_removed_extension_on() {
         let transport = MemoryTransport::default();
         let profile = ProfileId::default_profile();
+        let key = extension_key(E1);
+        let approval = approval_key(E1);
         let (a, ia, _) = mac(
             "AAAA",
             vec![
-                json!({ "id": "abc", "syncable": true, "version": "1.0", "approved": true, "fingerprint": "fp", "incognito": true }),
+                json!({ "id": E1, "syncable": true, "version": "1.0", "approved": true, "fingerprint": "fp", "incognito": true }),
             ],
         );
         let mut sa = joined();
@@ -860,7 +1082,7 @@ mod tests {
         transport.inject(
             "p:x",
             "OLD0",
-            vec![("ext:v:abc", json!({ "v": "1.0", "fps": ["fp"] }))],
+            vec![(approval.as_str(), json!({ "v": "1.0", "fps": ["fp"] }))],
         );
         run_cycle(&transport, "p:x", &mut sa, "AAAA", adapter(&a, &profile));
         assert!(
@@ -880,9 +1102,9 @@ mod tests {
         a.memory
             .lock()
             .slot::<IntentStore>(INTENTS_SLOT)
-            .note("", "abc", "uninstalled");
+            .note("", E1, "uninstalled");
         run_cycle(&transport, "p:x", &mut sa, "AAAA", adapter(&a, &profile));
-        assert_eq!(sa.records["ext:abc"].v, json!({ "removed": true }));
+        assert_eq!(sa.records[&key].v, json!({ "removed": true }));
 
         let (b, ib, applied_b) = mac("BBBB", Vec::new());
         let mut sb = joining();
@@ -893,7 +1115,7 @@ mod tests {
         let applied = applied_b.lock().clone();
         assert_eq!(
             applied,
-            vec![json!({ "id": "abc", "record": { "on": false, "inc": false, "pin": false } })],
+            vec![json!({ "id": E1, "record": { "on": false, "inc": false, "pin": false } })],
             "it arrives turned off, out of private windows and with no grant"
         );
         assert!(!installed_on(&ib.lock()[0]));
@@ -901,20 +1123,22 @@ mod tests {
             replayed
                 .all_ops()
                 .iter()
-                .filter(|(k, _)| k == "ext:abc")
+                .filter(|(k, _)| k == &key)
                 .all(|(_, v)| v == &json!({ "on": true, "inc": true, "pin": false })),
             "nothing of the held copy is published"
         );
     }
 
     #[test]
-    fn a_joining_mac_never_turns_on_an_extension_it_has_turned_off() {
+    fn a_joining_mac_never_turns_on_or_echoes_off_an_extension_it_has_turned_off_or_out_of_incognito()
+     {
         let transport = MemoryTransport::default();
         let profile = ProfileId::default_profile();
-        let (a, _, _) = mac(
+        let (a, ia, _) = mac(
             "AAAA",
             vec![
-                json!({ "id": "abc", "syncable": true, "version": "1.0", "approved": true, "fingerprint": "fp", "incognito": true }),
+                json!({ "id": E1, "syncable": true, "version": "1.0", "approved": true, "fingerprint": "fp", "incognito": true }),
+                json!({ "id": E2, "syncable": true, "version": "1.0", "approved": true, "fingerprint": "fp", "incognito": true }),
             ],
         );
         let mut sa = joined();
@@ -922,7 +1146,8 @@ mod tests {
         let (b, ib, applied_b) = mac(
             "BBBB",
             vec![
-                json!({ "id": "abc", "syncable": true, "version": "1.0", "approved": false, "fingerprint": "fp", "userDisabled": true, "pinned": false }),
+                json!({ "id": E1, "syncable": true, "version": "1.0", "approved": false, "fingerprint": "fp", "userDisabled": true, "pinned": false }),
+                json!({ "id": E2, "syncable": true, "version": "1.0", "approved": true, "fingerprint": "fp", "userDisabled": false, "incognito": false, "pinned": false }),
             ],
         );
         let mut sb = joining();
@@ -930,6 +1155,109 @@ mod tests {
         reconcile(&b, &profile, &sb.visible(EXTENSION));
         assert!(applied_b.lock().is_empty(), "{:?}", applied_b.lock());
         assert!(!installed_on(&ib.lock()[0]));
+        assert!(!ib.lock()[1]["incognito"].as_bool().unwrap());
+        assert_eq!(intent(&b, E1).as_deref(), Some(HELD));
+        assert_eq!(intent(&b, E2).as_deref(), Some(HELD_INC));
+        run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
+        run_cycle(&transport, "p:x", &mut sa, "AAAA", adapter(&a, &profile));
+        assert!(installed_on(&ia.lock()[0]), "B must not disable A");
+        assert!(
+            ia.lock()[1]["incognito"].as_bool().unwrap(),
+            "B must not disable A's incognito"
+        );
+    }
+
+    #[test]
+    fn first_sight_after_join_and_approval_only_keys_never_turn_on_a_disabled_copy() {
+        let transport = MemoryTransport::default();
+        let profile = ProfileId::default_profile();
+        let (a, _, _) = mac(
+            "AAAA",
+            vec![
+                json!({ "id": E1, "syncable": true, "version": "1.0", "approved": true, "fingerprint": "fp", "incognito": true }),
+            ],
+        );
+        let mut sa = joined();
+        run_cycle(&transport, "p:x", &mut sa, "AAAA", adapter(&a, &profile));
+        let (b, ib, applied_b) = mac(
+            "BBBB",
+            vec![
+                json!({ "id": E1, "syncable": true, "version": "1.0", "approved": false, "fingerprint": "fp", "userDisabled": true, "pinned": false }),
+            ],
+        );
+        let mut sb = joined();
+        run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
+        assert!(applied_b.lock().is_empty(), "{:?}", applied_b.lock());
+        assert!(!installed_on(&ib.lock()[0]));
+        assert_eq!(intent(&b, E1).as_deref(), Some(HELD));
+        let approval = approval_key(E1);
+        transport.inject(
+            "p:x",
+            "OLD0",
+            vec![(approval.as_str(), json!({ "v": "1.0", "fps": ["fp"] }))],
+        );
+        run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
+        assert!(applied_b.lock().is_empty());
+    }
+
+    #[test]
+    fn malformed_extension_id_does_not_persist_a_hold_or_block_apply() {
+        let transport = MemoryTransport::default();
+        let profile = ProfileId::default_profile();
+        transport.inject(
+            "p:x",
+            "AAAA",
+            vec![
+                (
+                    "ext:not-valid-id",
+                    json!({ "on": true, "inc": false, "pin": false }),
+                ),
+                (
+                    &extension_key(E1),
+                    json!({ "on": true, "inc": false, "pin": true }),
+                ),
+            ],
+        );
+        let (b, _, applied_b) = mac("BBBB", Vec::new());
+        let mut sb = joined();
+        run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
+        assert_eq!(intent(&b, "not-valid-id"), None);
+        assert_eq!(intent(&b, E1).as_deref(), Some(HELD));
+        assert_eq!(applied_b.lock().len(), 1);
+        assert_eq!(applied_b.lock()[0]["id"], json!(E1));
+    }
+
+    #[test]
+    fn unreadable_intents_keeps_existing_disabled_extension_clamped_and_unpublished() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sync-extensions.json");
+        std::fs::write(&path, b"{not json").unwrap();
+        let transport = MemoryTransport::default();
+        let profile = ProfileId::default_profile();
+        let (a, ia, _) = mac(
+            "AAAA",
+            vec![
+                json!({ "id": E1, "syncable": true, "version": "1.0", "approved": true, "fingerprint": "fp", "incognito": true }),
+            ],
+        );
+        let mut sa = joined();
+        run_cycle(&transport, "p:x", &mut sa, "AAAA", adapter(&a, &profile));
+        let (b, ib, applied_b) = mac(
+            "BBBB",
+            vec![
+                json!({ "id": E1, "syncable": true, "version": "1.0", "approved": false, "fingerprint": "fp", "userDisabled": true, "pinned": false }),
+            ],
+        );
+        b.memory
+            .lock()
+            .slot::<IntentStore>(INTENTS_SLOT)
+            .load(Some(path));
+        let mut sb = joined();
+        run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
+        assert!(applied_b.lock().is_empty(), "{:?}", applied_b.lock());
+        assert!(!installed_on(&ib.lock()[0]));
+        run_cycle(&transport, "p:x", &mut sa, "AAAA", adapter(&a, &profile));
+        assert!(installed_on(&ia.lock()[0]));
     }
 
     #[test]
@@ -942,15 +1270,24 @@ mod tests {
             .unwrap();
         let mut store = IntentStore::default();
         store.load(Some(path.clone()));
-        store.note("p1", "abc", "install");
+        store.note("p1", E1, "installed");
         assert_eq!(std::fs::metadata(&path).unwrap().len(), 1 << 40);
         assert!(store.unreadable.is_some());
         std::fs::write(&path, b"{not json").unwrap();
         let mut store = IntentStore::default();
         store.load(Some(path.clone()));
-        store.note("p1", "abc", "install");
+        store.note("p1", E1, "installed");
         assert_eq!(std::fs::read(&path).unwrap(), b"{not json");
         assert_eq!(store.of("p1").len(), 1, "the intent still counts in memory");
+        std::fs::write(
+            &path,
+            br#"{"version":1,"generation":1,"profiles":{"p1":{"bad":{"kind":"bogus","g":1}}}}"#,
+        )
+        .unwrap();
+        let mut store = IntentStore::default();
+        store.load(Some(path));
+        assert!(store.is_unreadable());
+        assert!(store.of("p1").is_empty());
     }
 
     #[test]
@@ -959,13 +1296,13 @@ mod tests {
         let path = dir.path().join("sync-extension-intents.json");
         let mut store = IntentStore::default();
         store.load(Some(path.clone()));
-        store.note("p1", "abc", "install");
+        store.note("p1", E1, "installed");
         let saved = std::fs::read(&path).unwrap();
         store.generation += 1;
         store.profiles.entry("p1".into()).or_default().insert(
-            "def".into(),
+            E2.into(),
             Intent {
-                kind: "install".into(),
+                kind: "installed".into(),
                 g: store.generation,
             },
         );
@@ -976,20 +1313,35 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_hold_save_does_not_stick_in_memory() {
+    fn a_failed_hold_or_release_save_does_not_stick_in_memory() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sync-extension-intents.json");
         std::fs::write(&path, b"{not json").unwrap();
         let mut store = IntentStore::default();
-        store.load(Some(path.clone()));
-        assert!(!store.hold("p1", "abc"));
-        assert!(!store.hold("p1", "abc"));
-        assert!(!store.of("p1").contains_key("abc"));
-        let missing_parent = dir.path().join("no-such-dir").join("intents.json");
+        store.load(Some(path));
+        assert!(!store.hold("p1", E1));
+        assert!(!store.hold("p1", E1));
+        assert!(!store.of("p1").contains_key(E1));
+        let mut unloaded = IntentStore::default();
+        assert!(unloaded.is_unreadable());
+        assert!(!unloaded.hold("p1", E1));
+        let blocker = dir.path().join("not-a-dir");
+        std::fs::write(&blocker, b"file").unwrap();
+        let impossible = blocker.join("intents.json");
         let mut store = IntentStore::default();
-        store.load(Some(missing_parent));
-        assert!(!store.hold("p1", "abc"));
-        assert!(!store.hold("p1", "abc"));
-        assert!(!store.of("p1").contains_key("abc"));
+        store.loaded = true;
+        store.path = Some(impossible);
+        assert!(!store.hold("p1", E1));
+        assert!(!store.hold("p1", E1));
+        assert!(!store.of("p1").contains_key(E1));
+        store.profiles.entry("p1".into()).or_default().insert(
+            E1.into(),
+            Intent {
+                kind: HELD.into(),
+                g: 1,
+            },
+        );
+        assert!(!store.release_kind("p1", E1, HELD));
+        assert_eq!(store.of("p1")[E1].kind, HELD);
     }
 }

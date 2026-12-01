@@ -154,7 +154,8 @@ export type ExtensionsSyncState = {
 export type ExtensionsSyncApply = {
   id: string;
   record: { on: boolean; inc: boolean; pin: boolean } | { removed: true };
-  approval?: { v: string; fps: string[] };
+  reconcileOnly?: boolean;
+  noEnable?: boolean;
 };
 
 type ExtensionDisableReason = "user" | "permissions" | "corrupted" | "developer" | "unsupported" | "policy" | "external" | "reload" | "other";

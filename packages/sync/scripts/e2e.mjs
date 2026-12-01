@@ -272,8 +272,16 @@ try {
     extA = await until("A's permissions are approved", async () => ((await extension("A"))?.approved ? extension("A") : null));
   }
   check("A's approval: its permissions are granted and it's on", extA.approved && extA.enabled, text(extA));
-  let extB = await until("the extension reaches B", async () => ((await extension("B"))?.approved ? extension("B") : null), ["A", "B"]);
-  check("install on A appears on B, approved and on (same version, same permissions)", extB.enabled && extB.version === extA.version, text(extB));
+  let extB = await until("the extension reaches B", () => extension("B"), ["A", "B"]);
+  check("install on A appears on B turned off until turned on locally", !extB.enabled && extB.userDisabled && extB.version === extA.version, text(extB));
+  await ev("B", `acExtensionsApp.setEnabled("", "${EXT}", true); return true`);
+  if (!extB.approved) {
+    await until("B shows Chrome's re-enable prompt", () => ev("B", "return !!acExtensionsUi.useExtensions.getState().install?.prompt"));
+    await ev("B", "return acExtensionsUi.confirmInstall().then(() => true)");
+  }
+  extB = await until("B turns the extension on after local confirmation", async () => ((await extension("B"))?.enabled ? extension("B") : null));
+  check("local enable on B approves and turns it on", extB.approved && extB.enabled, text(extB));
+  await sync("B", "A");
   await ev("A", `return acExtensionsApp.setEnabled("", "${EXT}", false).then(() => true)`);
   extB = await until("B follows A's disable", async () => ((await extension("B"))?.userDisabled ? extension("B") : null), ["A", "B"]);
   check("disable on A turns it off on B", !extB.enabled && extB.userDisabled, text(extB));

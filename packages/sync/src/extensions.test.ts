@@ -60,6 +60,11 @@ class Chrome {
   settling: string[] = [];
   queued: string[] = [];
   failing = false;
+  unreadable = false;
+  holdFails = false;
+  installOutcome: true | "skipped" = true;
+  heldInstalls = 0;
+  holdUnsaved = 0;
   readonly folder: Folder;
   constructor(folder: Folder) {
     this.folder = folder;
@@ -99,26 +104,38 @@ class Chrome {
           this.pending.delete(change.id);
           this.queued = this.queued.filter((id) => id !== change.id);
         } else if (change.kind === "install") {
+          if (this.installOutcome === "skipped") return "skipped";
           this.pending.set(change.id, change);
         } else {
-          const e = this.installed.get(change.id)!;
+          const e = this.installed.get(change.id);
+          if (!e) return "skipped";
           this.installed.set(change.id, { ...e, userDisabled: !change.record.on, incognito: change.record.inc, pinned: change.record.pin });
         }
         return true;
       },
       intents: () => ({ ...this.intents }),
+      unreadable: () => this.unreadable,
       settleIntents: (published: Record<string, number>) => {
         for (const [id, g] of Object.entries(published)) if (this.intents[id]?.g === g) delete this.intents[id];
       },
       keepInstalled: (id: string) => {
         this.intents[id] = { kind: "installed", g: ++this.generation };
       },
-      hold: (id: string) => {
-        if (this.intents[id]?.kind !== "held") this.intents[id] = { kind: "held", g: ++this.generation };
+      hold: async (id: string, kind: "held" | "held_inc" = "held") => {
+        if (this.unreadable || this.holdFails) return false;
+        if (this.intents[id]?.kind !== kind) this.intents[id] = { kind, g: ++this.generation };
         return true;
       },
-      release: (id: string) => {
-        if (this.intents[id]?.kind === "held") delete this.intents[id];
+      release: async (id: string, kind: "held" | "held_inc" = "held") => {
+        if (this.unreadable || this.holdFails) return false;
+        if (this.intents[id]?.kind === kind) delete this.intents[id];
+        return true;
+      },
+      countHeldInstall: () => {
+        this.heldInstalls++;
+      },
+      countHoldUnsaved: () => {
+        this.holdUnsaved++;
       },
     };
   }
@@ -568,15 +585,77 @@ test("an older authentic folder served to a fresh Mac never turns a removed exte
   assert.deepEqual(published, [], "the held copy isn't published");
 });
 
-test("a joining Mac never turns on, or allows in private windows, an extension it has turned off", async () => {
+test("a joining Mac never turns on, allows in private windows, or echoes off an extension it has clamped", async () => {
   const folder = new Folder();
   const a = new Mac("devA", folder);
   a.chrome.userInstall(E1, { incognito: true });
+  a.chrome.userInstall(E2, { incognito: true });
   await a.sync();
   const b = new Mac("devB", folder, { joining: true });
   b.chrome.userInstall(E1, { userDisabled: true, pinned: true });
+  b.chrome.userInstall(E2, { userDisabled: false, incognito: false, pinned: false });
   b.chrome.intents = {};
   await b.sync();
-  const e = b.chrome.installed.get(E1)!;
-  assert.deepEqual([e.userDisabled, e.incognito, e.pinned], [true, false, false]);
+  const e1 = b.chrome.installed.get(E1)!;
+  const e2 = b.chrome.installed.get(E2)!;
+  assert.deepEqual([e1.userDisabled, e1.incognito, e1.pinned], [true, false, false]);
+  assert.deepEqual([e2.userDisabled, e2.incognito], [false, false]);
+  assert.equal(b.chrome.intents[E1]?.kind, "held");
+  assert.equal(b.chrome.intents[E2]?.kind, "held_inc");
+  await rounds([b, a], 2);
+  assert.equal(a.chrome.installed.get(E1)!.userDisabled, false, "B must not disable A");
+  assert.equal(a.chrome.installed.get(E2)!.incognito, true, "B must not revoke A's incognito");
+});
+
+test("cancelling a queued install releases its hold and skipped installs do not count as held installs", async () => {
+  const folder = new Folder();
+  const a = new Mac("devA", folder);
+  const b = new Mac("devB", folder);
+  a.chrome.userInstall(E1);
+  await a.sync();
+  b.chrome.installOutcome = "skipped";
+  await b.sync();
+  assert.equal(b.chrome.heldInstalls, 0);
+  b.chrome.installOutcome = true;
+  b.chrome.finishInstalls = () => {};
+  const c = new Mac("devC", folder);
+  c.chrome.finishInstalls = () => {};
+  await c.sync();
+  assert.equal(c.chrome.intents[E1]?.kind, "held");
+  assert.equal(c.chrome.heldInstalls, 1);
+  c.chrome.pending.clear();
+  c.chrome.queued = [E1];
+  a.chrome.userUninstall(E1);
+  await a.sync();
+  await c.sync();
+  assert.equal(c.chrome.intents[E1], undefined);
+});
+
+test("failed async hold save, unreadable intents, and malformed IDs fail closed", async () => {
+  const folder = new Folder();
+  const a = new Mac("devA", folder);
+  a.chrome.userInstall(E1);
+  await a.sync();
+  const b = new Mac("devB", folder);
+  b.chrome.holdFails = true;
+  await b.sync();
+  assert.deepEqual(b.chrome.changes, []);
+  assert.equal(b.chrome.holdUnsaved, 1);
+  b.chrome.holdFails = false;
+  b.chrome.userInstall(E1, { userDisabled: true });
+  b.chrome.intents = {};
+  b.chrome.unreadable = true;
+  await b.sync();
+  assert.equal(b.chrome.installed.get(E1)!.userDisabled, true);
+  assert.equal(b.chrome.changes.length, 0);
+  const c = new Mac("devC", folder);
+  const ok = await c.adapter.apply(
+    new Map([["ext:bad-id", { on: true, inc: false, pin: false }]]),
+    new Set(["ext:bad-id", extensionApprovalKey(E1)]),
+    () => undefined,
+    { joined: true, held: () => false },
+  );
+  assert.equal(ok, true);
+  assert.deepEqual(c.chrome.changes, []);
+  assert.equal(c.chrome.intents["bad-id"], undefined);
 });

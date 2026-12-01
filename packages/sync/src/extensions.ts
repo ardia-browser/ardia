@@ -16,22 +16,28 @@ export type LocalExtensions = { ready: boolean; extensions: LocalExtension[]; pe
 type ExtensionState = { on: boolean; inc: boolean; pin: boolean };
 type ExtensionRemoval = { removed: true };
 
-export type ExtensionIntent = { kind: "installed" | "uninstalled" | "held"; g: number };
+export type ExtensionIntent = { kind: "installed" | "uninstalled" | "held" | "held_inc"; g: number };
+
+export type ExtensionHoldKind = "held" | "held_inc";
+
+export type ExtensionChangeOutcome = boolean | "skipped";
 
 export type ExtensionChange =
   | { kind: "install"; id: string; record: ExtensionState }
-  | { kind: "reconcile"; id: string; record: ExtensionState }
+  | { kind: "reconcile"; id: string; record: ExtensionState; noEnable?: boolean }
   | { kind: "cancel"; id: string };
 
 interface ExtensionsHost {
   read(): Promise<LocalExtensions | null>;
-  change(change: ExtensionChange): Promise<boolean>;
+  change(change: ExtensionChange): Promise<ExtensionChangeOutcome>;
   intents(): Record<string, ExtensionIntent>;
   settleIntents(published: Record<string, number>): void;
   keepInstalled(id: string): void;
-  hold(id: string): boolean;
-  release(id: string): void;
+  hold(id: string, kind?: ExtensionHoldKind): Promise<boolean> | boolean;
+  release(id: string, kind?: ExtensionHoldKind): Promise<boolean> | boolean;
+  unreadable?(): boolean;
   countHeldInstall?(): void;
+  countHoldUnsaved?(): void;
 }
 
 export type ExtensionsAdapter = Adapter & {
@@ -41,7 +47,9 @@ export type ExtensionsAdapter = Adapter & {
 export const EXTENSION_PREFIX = "ext:";
 const EXTENSION_APPROVAL_PREFIX = "ext:v:";
 const EXTENSION_RETRY_MS = 3_600_000;
+const EXTENSION_ID = /^[a-p]{32}$/;
 
+export const isValidExtensionId = (id: string) => EXTENSION_ID.test(id);
 export const extensionKey = (id: string) => `${EXTENSION_PREFIX}${id}`;
 export const extensionApprovalKey = (id: string) => `${EXTENSION_APPROVAL_PREFIX}${id}`;
 const extensionIdOf = (key: string) =>
@@ -64,41 +72,80 @@ const sameState = (a: ExtensionState, b: ExtensionState) => a.on === b.on && a.i
 
 const arrivesOff = (record: ExtensionState): ExtensionState => ({ on: false, inc: false, pin: record.pin });
 
-const neverTurnedOn = (record: ExtensionState, here: ExtensionState): ExtensionState => ({ on: record.on && here.on, inc: record.inc && here.inc, pin: record.pin });
-
 export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
   const tried = new Map<string, number>();
   const unsettled = new Set<string>();
-  const run = async (change: ExtensionChange) => {
-    const ok = await host.change(change);
-    if (ok) unsettled.delete(change.id);
+  const run = async (change: ExtensionChange): Promise<ExtensionChangeOutcome> => {
+    const outcome = await host.change(change);
+    if (outcome !== false) unsettled.delete(change.id);
     else unsettled.add(change.id);
-    return ok;
+    return outcome;
   };
 
-  const reconcileOne = async (id: string, record: unknown, local: LocalExtensions, intents: Record<string, ExtensionIntent>, joined: boolean, held: () => boolean) => {
+  const reconcileOne = async (
+    id: string,
+    record: unknown,
+    local: LocalExtensions,
+    intents: Record<string, ExtensionIntent>,
+    joined: boolean,
+    priorBase: unknown,
+    unreadable: boolean,
+    held: () => boolean,
+  ) => {
     if (held()) return false;
+    if (!isValidExtensionId(id)) return true;
     const e = local.extensions.find((x) => x.id === id);
     const pending = local.pending.includes(id);
     const queued = !!local.queued?.includes(id);
     const heldHere = intents[id]?.kind === "held";
+    const heldInc = intents[id]?.kind === "held_inc";
     if (isRemoval(record)) {
       if (intents[id]?.kind === "installed") return true;
-      if (!e && (pending || queued)) return run({ kind: "cancel", id });
+      if (!e && (pending || queued)) {
+        const outcome = await run({ kind: "cancel", id });
+        if (outcome !== false && heldHere) await host.release(id, "held");
+        return outcome !== false;
+      }
+      if (!e && heldHere) await host.release(id, "held");
       if (!heldHere && !joined && e?.syncable) host.keepInstalled(id);
       return true;
     }
     if (!isExtensionState(record)) return true;
     if (e) {
       if (!e.syncable) return true;
-      const wanted = heldHere || !joined ? neverTurnedOn(record, localState(e)) : record;
-      if (!sameState(wanted, localState(e))) return run({ kind: "reconcile", id, record: wanted });
+      const here = localState(e);
+      const firstSight = !joined || priorBase === undefined;
+      const clampOn = unreadable || heldHere || firstSight;
+      const clampInc = clampOn || heldInc;
+      const wanted: ExtensionState = {
+        on: clampOn ? record.on && here.on : record.on,
+        inc: clampInc ? record.inc && here.inc : record.inc,
+        pin: record.pin,
+      };
+      if (clampOn && record.on && !here.on && !heldHere) {
+        if (!(await host.hold(id, "held"))) {
+          host.countHoldUnsaved?.();
+          return false;
+        }
+      } else if (clampInc && here.on && record.inc && !here.inc && !heldInc) {
+        if (!(await host.hold(id, "held_inc"))) {
+          host.countHoldUnsaved?.();
+          return false;
+        }
+      }
+      if (!sameState(wanted, here)) {
+        return (await run({ kind: "reconcile", id, record: wanted, noEnable: clampOn || clampInc })) !== false;
+      }
       return true;
     }
     if (intents[id]?.kind === "uninstalled") return true;
-    if (!host.hold(id)) return false;
-    if (!heldHere) host.countHeldInstall?.();
-    return run({ kind: "install", id, record: arrivesOff(record) });
+    if (!(await host.hold(id, "held"))) {
+      host.countHoldUnsaved?.();
+      return false;
+    }
+    const outcome = await run({ kind: "install", id, record: arrivesOff(record) });
+    if (outcome === true && !heldHere) host.countHeldInstall?.();
+    return outcome !== false;
   };
 
   return {
@@ -108,6 +155,7 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
       const local = await host.read();
       if (!local?.ready) return null;
       const intents = host.intents();
+      const unreadable = !!host.unreadable?.();
       const values = new Map<string, unknown>();
       const captured: Record<string, number> = {};
       const installed = new Set<string>();
@@ -116,15 +164,24 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
         if (!e.syncable || !e.version) continue;
         installed.add(e.id);
         if (settling.has(e.id)) continue;
+        if (unreadable && e.userDisabled) continue;
         if (intents[e.id]?.kind === "held") {
           if (e.userDisabled) continue;
-          host.release(e.id);
+          await host.release(e.id, "held");
         }
         const key = extensionKey(e.id);
         const stored = base(key);
         const explicit = intents[e.id]?.kind === "installed";
         if (!explicit && ((known(key) && stored === undefined) || isRemoval(stored))) continue;
-        values.set(key, localState(e));
+        let state = localState(e);
+        if (intents[e.id]?.kind === "held_inc") {
+          const baseInc = isExtensionState(stored) && stored.inc;
+          if (state.inc || !baseInc) await host.release(e.id, "held_inc");
+          else state = { ...state, inc: true };
+        } else if (unreadable && !state.inc && isExtensionState(stored) && stored.inc) {
+          state = { ...state, inc: true };
+        }
+        values.set(key, state);
         if (explicit) captured[e.id] = intents[e.id]!.g;
       }
       for (const [id, intent] of Object.entries(intents)) {
@@ -142,13 +199,15 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
         },
       } satisfies Extraction;
     },
-    apply: async (visible, changed, _base, records) => {
+    apply: async (visible, changed, base, records) => {
       const local = await host.read();
       if (!local?.ready) return false;
       const intents = host.intents();
+      const unreadable = !!host.unreadable?.();
       let ok = true;
-      for (const id of new Set([...changed].map(extensionIdOf))) {
-        ok = (await reconcileOne(id, visible.get(extensionKey(id)), local, intents, records.joined, records.held)) && ok;
+      for (const id of new Set([...changed].filter(isStateKey).map(extensionIdOf))) {
+        const key = extensionKey(id);
+        ok = (await reconcileOne(id, visible.get(key), local, intents, records.joined, base(key), unreadable, records.held)) && ok;
       }
       return ok && !records.held();
     },
@@ -156,14 +215,16 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
       const local = await host.read();
       if (!local?.ready) return;
       const intents = host.intents();
+      const unreadable = !!host.unreadable?.();
       for (const [key, record] of visible) {
         if (!isStateKey(key) || !isExtensionState(record)) continue;
         const id = extensionIdOf(key);
+        if (!isValidExtensionId(id)) continue;
         if (local.extensions.some((x) => x.id === id)) continue;
         if (held()) return;
         if (local.pending.includes(id) || now - (tried.get(id) ?? -Infinity) < EXTENSION_RETRY_MS) continue;
         tried.set(id, now);
-        await reconcileOne(id, record, local, intents, true, held);
+        await reconcileOne(id, record, local, intents, true, record, unreadable, held);
       }
     },
   };

@@ -11,6 +11,7 @@ let passwordAddFailures = 0;
 let markSavesRefused = 0;
 let startOversRefused = 0;
 let extensionHeldInstalls = 0;
+let extensionHoldUnsaved = 0;
 
 export const noteSessionRebase = (token: ConsentToken | null) => counted(token, () => void rebases++);
 
@@ -36,6 +37,8 @@ export const noteStartOverRefused = (token: ConsentToken | null) => counted(toke
 
 export const noteExtensionHeldInstall = (token: ConsentToken | null) => counted(token, () => void extensionHeldInstalls++);
 
+export const noteExtensionHoldUnsaved = (token: ConsentToken | null) => counted(token, () => void extensionHoldUnsaved++);
+
 export const takeSyncDataCounts = () => ({ ...takeOpenTabSyncCounts(), ...takeSyncSafetyCounts() });
 
 function takeSyncSafetyCounts() {
@@ -50,8 +53,9 @@ function takeSyncSafetyCounts() {
     sync_mark_saves_refused: markSavesRefused,
     sync_start_overs_refused: startOversRefused,
     sync_extension_held_installs: extensionHeldInstalls,
+    sync_extension_hold_unsaved: extensionHoldUnsaved,
   };
   rebases = missingProfiles = joinWaits = passwordReplaces = passwordReplaceFailures = passwordAdds = passwordAddFailures = markSavesRefused = startOversRefused = 0;
-  extensionHeldInstalls = 0;
+  extensionHeldInstalls = extensionHoldUnsaved = 0;
   return taken;
 }

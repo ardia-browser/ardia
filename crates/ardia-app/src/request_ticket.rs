@@ -42,8 +42,13 @@ impl Ticket {
 pub struct WriteToken(());
 
 pub fn admit_write() -> Result<WriteToken, ControlError> {
-    if live() {
-        Ok(WriteToken(()))
+    check_write(current().as_ref())?;
+    Ok(WriteToken(()))
+}
+
+pub(crate) fn check_write(ticket: Option<&Ticket>) -> Result<(), ControlError> {
+    if ticket.is_none_or(Ticket::live) {
+        Ok(())
     } else {
         Err(ControlError::new(
             "failed",

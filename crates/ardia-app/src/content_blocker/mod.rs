@@ -553,6 +553,9 @@ impl AppCoordinator {
     ) -> impl std::future::Future<Output = Result<Value, String>> + 'static {
         let me = self.weak();
         let lock = self.bridge.lock().blocker.lock_for(profile);
+        let ticket = submitted
+            .as_ref()
+            .and_then(|_| crate::request_ticket::current());
         async move {
             let _turn = lock.lock().await;
             let deadline = upgrade(&me)?.clock_now() + OP_SECONDS;
@@ -560,7 +563,7 @@ impl AppCoordinator {
             let mut held: Option<crate::hidden_windows::HiddenReservation> = None;
             let outcome = loop {
                 let coordinator = upgrade(&me)?;
-                if let Err(problem) = crate::request_ticket::admit_write() {
+                if let Err(problem) = crate::request_ticket::check_write(ticket.as_ref()) {
                     break Err(problem.message);
                 }
                 if coordinator.clock_now() >= deadline {
@@ -605,7 +608,7 @@ impl AppCoordinator {
                 let attempt = match page_loaded(&me, tab, &origin).await {
                     Ok(()) => {
                         let coordinator = upgrade(&me)?;
-                        if let Err(problem) = crate::request_ticket::admit_write() {
+                        if let Err(problem) = crate::request_ticket::check_write(ticket.as_ref()) {
                             break Err(problem.message);
                         }
                         let left = deadline.saturating_duration_since(coordinator.clock_now());
@@ -1448,6 +1451,64 @@ fn note_blocker_write(adds_list: bool, removes_list: bool, result: &Result<Value
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_loaded_profile_inherits_blocker_settings_under_an_expired_socket_ticket() {
+        use ardia_engine::mock::MockCall;
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::{BrowserState, BrowserStore, ids::IdGen};
+
+        let engine = Arc::new(MockBrowserEngine::started());
+        engine.set_evaluator(|_, code| {
+            let value = if code.contains("whitelist: [...t.whitelist].sort()") {
+                json!({"lists": ["easylist"], "whitelist": ["news.example"]})
+            } else {
+                Value::Null
+            };
+            Ok(Some(json!({"value": value})))
+        });
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::default(),
+            IdGen::new(1),
+        ));
+        let app = AppCoordinator::new(store, engine.clone(), crate::CoordinatorConfig::default());
+        app.set_content_blocker_extension(Some("blocker-fixture".into()));
+        app.start();
+        app.pump();
+        let profile = futures::executor::block_on(engine.load_profile("Profile 1")).unwrap();
+        app.bridge.lock().blocker.default_settled = true;
+        let ticket = crate::request_ticket::Ticket::admitted(
+            Default::default(),
+            Duration::ZERO,
+            Arc::default(),
+        );
+        crate::request_ticket::under(Some(ticket), || {
+            app.content_blocker_profile_loaded(&ProfileId::from("work"), profile);
+        });
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            app.pump();
+            app.poll_parked();
+            let calls = engine.calls();
+            if let Some(command) = calls.iter().find_map(|call| match call {
+                MockCall::Profile(
+                    id,
+                    command @ (ProfileCommand::ReleaseNavigationHoldReady
+                    | ProfileCommand::ReleaseNavigationHold { .. }),
+                ) if *id == profile => Some(command),
+                _ => None,
+            }) {
+                assert_eq!(*command, ProfileCommand::ReleaseNavigationHoldReady);
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no blocker navigation hold was released"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
 
     #[test]
     fn state_reads_map_like_the_old_driver() {

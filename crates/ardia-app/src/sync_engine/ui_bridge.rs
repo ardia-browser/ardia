@@ -46,10 +46,47 @@ pub enum SyncChoice {
 }
 
 #[derive(Default)]
+struct ColdStart {
+    done: parking_lot::Mutex<bool>,
+    ready: parking_lot::Condvar,
+}
+
+impl ColdStart {
+    fn is_done(&self) -> bool {
+        *self.done.lock()
+    }
+
+    fn finish(&self) {
+        *self.done.lock() = true;
+        self.ready.notify_all();
+    }
+
+    fn wait_by(&self, deadline: std::time::Instant) -> bool {
+        let mut done = self.done.lock();
+        while !*done {
+            if self.ready.wait_until(&mut done, deadline).timed_out() {
+                return *done;
+            }
+        }
+        true
+    }
+}
+
+struct FinishColdStart(Arc<ColdStart>);
+
+impl Drop for FinishColdStart {
+    fn drop(&mut self) {
+        self.0.finish();
+    }
+}
+
+#[derive(Default)]
 pub struct SyncInit {
     building: bool,
+    closed: bool,
     waiters: Vec<Waiter>,
     choices: Vec<HeldChoice>,
+    cold_start: Option<Arc<ColdStart>>,
 }
 
 impl SyncInit {
@@ -96,18 +133,28 @@ pub fn choose(coordinator: &AppCoordinator, choice: SyncChoice) {
 
 pub fn choose_then(coordinator: &AppCoordinator, choice: SyncChoice, ack: Option<ChoiceAck>) {
     let held = HeldChoice { choice, ack };
-    if let Some(engine) = running(coordinator) {
-        apply_choice(&engine, held);
-        return;
+    let direct = {
+        let mut bridge = coordinator.bridge.lock();
+        if let Some(engine) = bridge.sync_engine.clone() {
+            drop(bridge);
+            apply_choice(&engine, held);
+            return;
+        }
+        if !bridge.sync_init.closed && can_build(coordinator) {
+            bridge.sync_init.choices.push(held);
+            None
+        } else {
+            Some(held)
+        }
+    };
+    match direct {
+        None => {
+            ardia_telemetry::counts::count("sync_choices_held_for_cold_init");
+            coordinator.signal.emit(HostTopics::SYNC);
+            warm(coordinator);
+        }
+        Some(held) => save_choices(coordinator, vec![held]),
     }
-    if can_build(coordinator) {
-        coordinator.bridge.lock().sync_init.choices.push(held);
-        ardia_telemetry::counts::count("sync_choices_held_for_cold_init");
-        coordinator.signal.emit(HostTopics::SYNC);
-        warm(coordinator);
-        return;
-    }
-    save_choices(coordinator, vec![held]);
 }
 
 fn apply_choice(engine: &Arc<SyncEngine>, held: HeldChoice) {
@@ -132,29 +179,34 @@ fn save_choices(coordinator: &AppCoordinator, held: Vec<HeldChoice>) {
     let _ = save_choices_then(coordinator, held, false);
 }
 
-fn save_choices_then(coordinator: &AppCoordinator, held: Vec<HeldChoice>, closing: bool) -> bool {
-    let (choices, acks): (Vec<SyncChoice>, Vec<Option<ChoiceAck>>) =
-        held.into_iter().map(|held| (held.choice, held.ack)).unzip();
-    let (landed, saved) = write_held_choices(coordinator, &choices, closing);
-    for (ack, landed) in acks.into_iter().zip(landed) {
-        if let Some(ack) = ack {
+fn save_choices_then(
+    coordinator: &AppCoordinator,
+    held: Vec<HeldChoice>,
+    closing: bool,
+) -> (bool, Vec<HeldChoice>) {
+    let choices: Vec<SyncChoice> = held.iter().map(|held| held.choice.clone()).collect();
+    let (landed, saved, processed) = write_held_choices(coordinator, &choices, closing);
+    let mut iter = held.into_iter();
+    for landed in landed.into_iter().take(processed) {
+        if let Some(HeldChoice { ack: Some(ack), .. }) = iter.next() {
             ack.answer(landed);
         }
     }
-    saved
+    let remaining = iter.collect();
+    (saved, remaining)
 }
 
 fn write_held_choices(
     coordinator: &AppCoordinator,
     choices: &[SyncChoice],
     closing: bool,
-) -> (Vec<bool>, bool) {
+) -> (Vec<bool>, bool, usize) {
     let Some(data_dir) = coordinator.config.data_dir.clone() else {
-        return (vec![false; choices.len()], true);
+        return (vec![false; choices.len()], true, choices.len());
     };
     let building = coordinator.bridge.lock().sync_init.building;
     if choices.is_empty() && !(closing && building) {
-        return (Vec::new(), true);
+        return (Vec::new(), true, 0);
     }
     write_choices(coordinator, &data_dir, choices, closing)
 }
@@ -164,7 +216,7 @@ fn write_choices(
     data_dir: &Path,
     choices: &[SyncChoice],
     closing: bool,
-) -> (Vec<bool>, bool) {
+) -> (Vec<bool>, bool, usize) {
     let key_store = super::keys::store_for(data_dir, coordinator.config.scratch);
     write_choices_each(
         &coordinator.store,
@@ -195,7 +247,7 @@ fn write_choices_each(
     data_dir: &Path,
     choices: &[SyncChoice],
     closing: bool,
-) -> (Vec<bool>, bool) {
+) -> (Vec<bool>, bool, usize) {
     use super::store::{self, Txn};
     let mut landed = vec![false; choices.len()];
     let outside = super::outside::EngineOutside::new(
@@ -209,10 +261,12 @@ fn write_choices_each(
         Ok(handle) => handle,
         Err(problem) => {
             log::warn!("[sync] a sync choice wasn't saved: {problem}");
-            return (landed, false);
+            return (landed, false, 0);
         }
     };
     let mut saved = Ok(());
+    let mut processed = 0usize;
+    let mut committed = 0usize;
     for (at, choice) in choices.iter().enumerate() {
         let held = handle.lock();
         let waiting = match store::migrate::still_deferred(fs.as_ref(), data_dir) {
@@ -231,13 +285,21 @@ fn write_choices_each(
                 _ => write_unmigrated(&handle, data_dir, fs.as_ref(), choice),
             };
             match written {
-                Ok(Unmigrated::Saved) => landed[at] = true,
+                Ok(Unmigrated::Saved) => {
+                    landed[at] = true;
+                    processed = at + 1;
+                    committed += 1;
+                }
                 Ok(Unmigrated::Unconfirmed(problem)) => {
                     landed[at] = true;
+                    processed = at + 1;
+                    committed += 1;
                     saved = Err(problem);
                     break;
                 }
-                Ok(Unmigrated::DoesntApply) => {}
+                Ok(Unmigrated::DoesntApply) => {
+                    processed = at + 1;
+                }
                 Err(problem) => {
                     saved = Err(problem);
                     break;
@@ -262,6 +324,7 @@ fn write_choices_each(
             }
             SyncChoice::Profile(profile, on) => {
                 if !crate::profile_sync::mark_profile_synced(&mut doc, profile, *on) {
+                    processed = at + 1;
                     continue;
                 }
                 sync.commit(
@@ -274,6 +337,7 @@ fn write_choices_each(
             }
             SyncChoice::OpenTabs(profile, on) => {
                 if !doc.profiles.contains_key(profile.as_str()) {
+                    processed = at + 1;
                     continue;
                 }
                 crate::profile_sync::mark_open_tabs_synced(&mut doc, profile, *on);
@@ -305,6 +369,10 @@ fn write_choices_each(
         }
         sync.run_effects(&outside, false);
         landed[at] = matches!(step, Ok(_) | Err(super::store::CommitError::Unsynced(_)));
+        if landed[at] {
+            processed = at + 1;
+            committed += 1;
+        }
         if let Err(problem) = step {
             saved = Err(problem.to_string());
             break;
@@ -320,13 +388,13 @@ fn write_choices_each(
         handle.lock().close();
     }
     match &saved {
-        Ok(()) if !choices.is_empty() => {
-            ardia_telemetry::counts::add("sync_choices_saved_at_quit", choices.len() as u64)
+        Ok(()) if committed > 0 => {
+            ardia_telemetry::counts::add("sync_choices_saved_at_quit", committed as u64)
         }
         Ok(()) => {}
         Err(problem) => log::warn!("[sync] a sync choice wasn't saved: {problem}"),
     }
-    (landed, saved.is_ok())
+    (landed, saved.is_ok(), processed)
 }
 
 enum Unmigrated {
@@ -424,20 +492,28 @@ fn warm(coordinator: &AppCoordinator) {
     let Some(data_dir) = coordinator.config.data_dir.clone() else {
         return;
     };
+    let cold_start = Arc::new(ColdStart::default());
     {
         let mut bridge = coordinator.bridge.lock();
-        if bridge.sync_engine.is_some() || bridge.sync_init.building {
+        if bridge.sync_init.closed
+            || !can_build(coordinator)
+            || bridge.sync_engine.is_some()
+            || bridge.sync_init.building
+        {
             return;
         }
         bridge.sync_init.building = true;
+        bridge.sync_init.cold_start = Some(cold_start.clone());
     }
     let scratch = coordinator.config.scratch;
     let store = coordinator.store.clone();
     let me = coordinator.weak();
     let consent = ardia_telemetry::counts::consent_in_scope();
+    let finish = FinishColdStart(cold_start);
     let spawned = std::thread::Builder::new()
         .name("ardia-sync-init".into())
         .spawn(move || {
+            let _finish = finish;
             let started = std::time::Instant::now();
             let engine = SyncEngine::new(&data_dir, scratch, store.clone(), Some(me.clone()));
             ardia_telemetry::counts::counting_under(consent.clone(), || engine.prepare());
@@ -455,7 +531,10 @@ fn warm(coordinator: &AppCoordinator) {
         });
     if let Err(problem) = spawned {
         log::warn!("[sync] sync couldn't start in the background: {problem}");
-        coordinator.bridge.lock().sync_init.building = false;
+        let mut bridge = coordinator.bridge.lock();
+        bridge.sync_init.building = false;
+        bridge.sync_init.cold_start = None;
+        drop(bridge);
         let held = take_choices(coordinator);
         save_choices(coordinator, held);
         answer_waiters(coordinator, None);
@@ -474,12 +553,12 @@ fn install(
     engine: Arc<SyncEngine>,
     shared: Arc<crate::shared_folders::SharedFolders>,
 ) {
-    let known = {
+    let (known, closed) = {
         let mut bridge = coordinator.bridge.lock();
         bridge.sync_init.building = false;
-        bridge.sync_engine.clone()
+        (bridge.sync_engine.clone(), bridge.sync_init.closed)
     };
-    if known.is_some() || coordinator.is_shutting_down() {
+    if known.is_some() || closed || coordinator.is_shutting_down() {
         let held = take_choices(coordinator);
         match &known {
             Some(running) => held
@@ -530,15 +609,79 @@ pub fn shutdown_by(
     deadline: std::time::Instant,
 ) -> ardia_state::settled::Settled {
     use ardia_state::settled::Settled;
+    let cold_start = {
+        let mut bridge = coordinator.bridge.lock();
+        bridge.sync_init.closed = true;
+        bridge.sync_init.cold_start.clone()
+    };
     if let Some(engine) = running(coordinator) {
         engine.host().stop_waiting_for_main();
     }
+    let built_in_time = cold_start_finished_by(
+        cold_start.as_deref(),
+        leaving_time_to_save_choices(deadline),
+        false,
+    )
+    .finished;
     let held = take_choices(coordinator);
-    let choices_saved = save_choices_then(coordinator, held, true);
+    let (mut choices_saved, remaining) = save_choices_then(coordinator, held, true);
+    let cold_start_settled = if built_in_time {
+        Settled::DONE
+    } else {
+        let late = cold_start_finished_by(cold_start.as_deref(), deadline, true);
+        if late.finished {
+            let (closed_ok, _) = save_choices_then(coordinator, remaining, true);
+            choices_saved &= closed_ok;
+        }
+        late
+    };
     let folders =
         shared_folders(coordinator).map_or(Settled::DONE, |shared| shared.stop_by(deadline));
     let engine = running(coordinator).map_or(Settled::DONE, |engine| engine.shutdown_by(deadline));
-    Settled::of(true, choices_saved).and(folders).and(engine)
+    Settled::of(true, choices_saved)
+        .and(cold_start_settled)
+        .and(folders)
+        .and(engine)
+}
+
+pub const COLD_STARTS_PENDING_AT_QUIT: &str = "sync_cold_inits_pending_at_quit";
+const CHOICES_SAVE_TIME: std::time::Duration = std::time::Duration::from_secs(1);
+
+fn leaving_time_to_save_choices(deadline: std::time::Instant) -> std::time::Instant {
+    let left = deadline.saturating_duration_since(std::time::Instant::now());
+    deadline - CHOICES_SAVE_TIME.min(left / 2)
+}
+
+pub fn note_cold_start_at_quit(coordinator: &AppCoordinator) {
+    let still_building = coordinator
+        .bridge
+        .lock()
+        .sync_init
+        .cold_start
+        .as_ref()
+        .is_some_and(|cold_start| !cold_start.is_done());
+    if still_building {
+        ardia_telemetry::counts::count(COLD_STARTS_PENDING_AT_QUIT);
+    }
+}
+
+fn cold_start_finished_by(
+    cold_start: Option<&ColdStart>,
+    deadline: std::time::Instant,
+    final_wait: bool,
+) -> ardia_state::settled::Settled {
+    use ardia_state::settled::Settled;
+    let Some(cold_start) = cold_start else {
+        return Settled::DONE;
+    };
+    if cold_start.wait_by(deadline) {
+        Settled::DONE
+    } else {
+        if final_wait {
+            log::warn!("[sync] sync was still getting ready at the quit deadline");
+        }
+        Settled::RUNNING
+    }
 }
 
 pub fn shared_folders(
@@ -661,20 +804,22 @@ pub fn status(coordinator: &AppCoordinator) -> SyncStatus {
 }
 
 pub fn action(coordinator: &AppCoordinator, action: SyncAction) -> SyncReply {
-    if matches!(action, SyncAction::Stop { .. })
-        && running(coordinator).is_none()
-        && can_build(coordinator)
-    {
-        coordinator
-            .bridge
-            .lock()
-            .sync_init
-            .choices
-            .push(HeldChoice {
-                choice: SyncChoice::Stop,
-                ack: None,
-            });
-        ardia_telemetry::counts::count("sync_choices_held_for_cold_init");
+    if matches!(action, SyncAction::Stop { .. }) {
+        let held = {
+            let mut bridge = coordinator.bridge.lock();
+            if bridge.sync_engine.is_none() && !bridge.sync_init.closed && can_build(coordinator) {
+                bridge.sync_init.choices.push(HeldChoice {
+                    choice: SyncChoice::Stop,
+                    ack: None,
+                });
+                true
+            } else {
+                false
+            }
+        };
+        if held {
+            ardia_telemetry::counts::count("sync_choices_held_for_cold_init");
+        }
     }
     let (sender, reply) = futures::channel::oneshot::channel();
     when_ready(coordinator, move |engine| {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { channelOf, feedFacts, pbxSettings, preflight } from "./preflight.mjs";
+import { channelOf, feedFacts, pbxSettings, preflight, releaseDay } from "./preflight.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const tool = join(root, "scripts/release/preflight.mjs");
@@ -84,7 +84,7 @@ const FEED_URL = "https://example.invalid/appcast.xml";
 
 async function run(options) {
   const fetch = stubFetch(options.responses ?? [{ status: 200, body: LIVE }]);
-  const result = await preflight({ feed: FEED_URL, fetchImpl: fetch.impl, ...options });
+  const result = await preflight({ feed: FEED_URL, fetchImpl: fetch.impl, today: "2026-11-22", ...options });
   const by = (level) => result.results.filter((r) => r.level === level).map((r) => r.message);
   return { ...result, fails: by("fail"), warns: by("warn"), notes: by("note"), passes: by("pass"), calls: fetch.calls };
 }
@@ -168,6 +168,20 @@ test("notes that are empty, bodiless or unreadable fail", async () => {
   assert.match(bodiless.fails.join("\n"), /has frontmatter but no notes under it/);
   const broken = await run({ version: "1.2.3", root: fixture({ notes: "---\nheadline: Hi.\n---\n\n- x\n" }), mode: "candidate" });
   assert.match(broken.fails.join("\n"), /needs date: YYYY-MM-DD/);
+});
+
+test("notes dated other than the publish day fail a release and warn a dry run", async () => {
+  const notes = "---\ndate: 2026-12-01\nheadline: Hi.\n---\n\n- x\n";
+  const release = await run({ version: "1.2.3", root: fixture({ notes }), mode: "release", today: "2026-11-30" });
+  assert.match(release.fails.join("\n"), /1.2.3.md is dated 2026-12-01, but it ships today, 2026-11-30/);
+  const dryRun = await run({ version: "1.2.3", root: fixture({ notes }), mode: "dry-run", today: "2026-11-30" });
+  assert.match(dryRun.warns.join("\n"), /is dated 2026-12-01/);
+  assert.doesNotMatch(dryRun.fails.join("\n"), /is dated/);
+});
+
+test("the release day is the UTC calendar day", () => {
+  assert.equal(releaseDay(new Date("2026-11-30T23:59:59Z")), "2026-11-30");
+  assert.equal(releaseDay(new Date("2026-11-30T21:56:00-08:00")), "2026-12-01");
 });
 
 test("an Info.plist with a hard-coded version fails", async () => {

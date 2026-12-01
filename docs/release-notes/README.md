@@ -32,7 +32,7 @@ headline: Chrome makes no further unscheduled appearances.
 Frontmatter, one `key: value` per line (`scripts/lib/release-note.mjs` reads it for `release.sh` and refuses anything
 else; quote a headline that holds `: `):
 
-- `date`: the day the release is published, `YYYY-MM-DD`.
+- `date`: the day the release is published, `YYYY-MM-DD`, in UTC. The preflight refuses a release whose notes carry another day.
 - `headline`: one line, the deadpan part (below).
 - `video` (optional): the release's before-and-after film, by the name of its files in
   `apps/site/public/release-videos/` (`fixes-0243n1` for `fixes-0243n1.mp4` and `fixes-0243n1.jpg`). The site plays

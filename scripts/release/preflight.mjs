@@ -178,7 +178,9 @@ function archFacts(root, version) {
   }
 }
 
-export async function preflight({ version, mode = "release", feed, feedOut, valuesOut, allowNoFeed = false, root = ROOT, fetchImpl = globalThis.fetch }) {
+export const releaseDay = (now = new Date()) => now.toISOString().slice(0, 10);
+
+export async function preflight({ version, mode = "release", today = releaseDay(), feed, feedOut, valuesOut, allowNoFeed = false, root = ROOT, fetchImpl = globalThis.fetch }) {
   const results = [];
   const soft = mode !== "release";
   const pass = (message) => results.push({ level: "pass", message });
@@ -204,6 +206,11 @@ export async function preflight({ version, mode = "release", feed, feedOut, valu
       const parsed = releaseNote(notesPath);
       if (!parsed.body.trim()) fail(`${notesName} has frontmatter but no notes under it`);
       else pass(`${notesName}: "${parsed.headline}"`);
+      if (parsed.date !== today) {
+        const message = `${notesName} is dated ${parsed.date}, but it ships today, ${today} (UTC): set its date to the publish day`;
+        if (mode === "release") fail(message);
+        else results.push({ level: "warn", message });
+      }
     } catch (error) {
       fail(error.message);
     }

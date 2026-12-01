@@ -11,7 +11,7 @@ type Fill = string | ReturnType<typeof useEasedColor>;
 type Size = number | Animated.Value | Animated.AnimatedAddition<number>;
 const plus = (size: Size, k: number): Size => (typeof size === "number" ? size + k : Animated.add<number>(size, k));
 
-export function SelectedTab({ width, band, opaque = false }: { width: Size; band: Fill | null; opaque?: boolean }) {
+export function SelectedTab({ width, band, opaque = false, overlay }: { width: Size; band: Fill | null; opaque?: boolean; overlay?: string }) {
   const theme = useTheme();
   const floating = useContext(FloatingStrip);
   if (floating) {
@@ -39,7 +39,7 @@ export function SelectedTab({ width, band, opaque = false }: { width: Size; band
     );
   }
   const body = plus(width, -1);
-  const fills: Fill[] = [...(opaque ? [theme.windowTint[0]] : []), theme.card, ...(band ? [band] : [])];
+  const fills: Fill[] = [...(opaque ? [theme.windowTint[0]] : []), theme.card, ...(band ? [band] : []), ...(overlay ? [overlay] : [])];
   const rim = STRIP_COLORS[theme.dark ? "dark" : "light"].selectedRim;
   return (
     <Animated.View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, width, height: TOP_STRIP_HEIGHT }}>

@@ -37,7 +37,7 @@ export const sites = defineDomain({
       windows: "custom",
     },
     clearData: {
-      args: "Profile & { origin: string; engine: PageEngine }",
+      args: "Profile & { origin: string; engine: PageEngine; containerId?: string }",
       result: "ClearSiteDataResult",
       desktop: "custom",
       mac: "custom",

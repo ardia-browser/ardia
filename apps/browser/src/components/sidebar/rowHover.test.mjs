@@ -105,7 +105,7 @@ test("a selection change re-renders a row's hover fill only while it shows, and 
 test("a tab row's content fade is its frame: no extra view re-renders with the row", () => {
   const row = src("./TabRow.tsx");
   const body = row.slice(row.indexOf("export const TabRow = memo"), row.indexOf("const AWAY_FRAME"));
-  assert.match(body, /\{surface\}\n\s*\{previewFade\(preview, <>/);
+  assert.match(body, /\{surface\}[\s\S]{0,1500}\{previewFade\(preview, <>/);
   assert.match(body, /<\/>, rowSurfaceFrame\(textOnly \? TAB_ROW\.contentLeft - TAB_ROW\.titleGap : TAB_ROW\.contentLeft\)\)\}/);
   assert.doesNotMatch(body, /<View style=\{rowSurfaceFrame/);
 });

@@ -3,6 +3,7 @@ import { Animated, View } from "react-native";
 import type { ClickModifiers } from "../../lib/keys";
 import { toggleNewTabBar } from "../../state/omnibox/newTabBar";
 import { openOverflowMenu, openSidebarMenu } from "../../state/sidebar/menus";
+import { openWebsiteContainerMenu } from "../containers/ContainerMenu";
 import { openNewTabInSplit } from "../../state/splits/actions";
 import { splitViewAvailable } from "../../state/splits/splits";
 import { newTab } from "../../state/tabs/actions";
@@ -60,7 +61,7 @@ export function NewTabButton({ windowId, geometry, pinned, showTabMenuButton, co
   return (
     <Animated.View {...hoverProps} pointerEvents="box-none" style={{ marginTop: ITEM_TOP, flexDirection: "row", transform: [{ translateX: shift }] }}>
       <View {...slid} ref={slidRef} pointerEvents="box-none" style={[NEW_TAB_ROW, slid.style as object]}>
-        <Button variant="icon" toolbar icon="plus" glyph={NEW_TAB_ICON} hit={NEW_TAB_HIT()} palette={palette} tooltip={splitViewAvailable ? `${withShortcut("New Tab", newTabHint)} — ${keyText("⌥")}-click to open in Split View` : withShortcut("New Tab", newTabHint)} onPress={open} onContextMenu={() => openTabStripMenu(windowId)} />
+        <Button variant="icon" toolbar icon="plus" glyph={NEW_TAB_ICON} hit={NEW_TAB_HIT()} palette={palette} tooltip={splitViewAvailable ? `${withShortcut("New Tab", newTabHint)} — ${keyText("⌥")}-click to open in Split View` : withShortcut("New Tab", newTabHint)} onPress={open} onContextMenu={() => void openWebsiteContainerMenu(windowId)} />
         {count}
         {showTabMenuButton && <Button variant="icon" toolbar icon="chevron.down" glyph={OVERFLOW_BUTTON.glyph} weight="semibold" hit={OVERFLOW_HIT()} palette={palette} color={hovered ? theme.textSecondary : theme.textTertiary} style={OVERFLOW_STYLE} tooltip="Open and recently closed tabs" onPress={openOverflow} onContextMenu={() => openTabStripMenu(windowId)} />}
       </View>

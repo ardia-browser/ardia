@@ -1,0 +1,12 @@
+export const CONTAINER_DOT_CUTOUT_RADIUS = 6;
+export const CONTAINER_DOT_RADIUS = 4;
+export const CONTAINER_DOT_COLOR_GAP = 10;
+export const CONTAINER_TAB_INDICATOR_LINE_RADIUS = 2;
+export const CONTAINER_STRIP_INDICATOR_LINE_RADIUS = 1;
+export const CONTAINER_TAB_TINT_ALPHA = 0.12;
+export const CONTAINER_TAB_TINT_REST_ALPHA = 0.055;
+export const CONTAINER_INDICATOR_SCALE = 11;
+export const CONTAINER_INDICATOR_HIGHLIGHT_COLOR = "#FFFFFF";
+export const CONTAINER_INDICATOR_PIGMENT_GLINT = { size: 2, offset: 2, color: "rgba(255,255,255,0.56)" };
+export const CONTAINER_INDICATOR_GLOSSY_RIM = { width: 0.55, color: "rgba(255,255,255,0.56)" };
+export const CONTAINER_INDICATOR_GLOSSY_GLINT = { width: 3.1, height: 1.25, offset: 2.2, radius: 2, color: "rgba(255,255,255,0.88)", rotation: "-28deg" };

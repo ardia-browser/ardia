@@ -1,10 +1,11 @@
 import { useBrowser } from "../browser/store";
+import { useTabState } from "../tabs/tabStateWatch";
 import type { PageEngine } from "../../platform/tabs";
 import { builtInEngine, engineMode, recommendedEngineFor, ruleFor, switchableEngine, tabEngine, type EngineMode } from "./engines";
 import { useRetiringPages } from "./engineSwap";
 import { useEngineModeSwitch } from "./actions";
 
-export const usePageEngine = (tabId: string) => useBrowser((s) => tabEngine(s, tabId));
+export const usePageEngine = (tabId: string) => useTabState(tabId, (s) => tabEngine(s, tabId));
 
 export const useEngineRule = (url: string | undefined | null) => useBrowser((s) => ruleFor(s, url));
 

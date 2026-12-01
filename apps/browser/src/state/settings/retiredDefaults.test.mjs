@@ -94,12 +94,12 @@ test("a fresh install is marked too, so a later synced on is never flipped", () 
   assert.ok(S().settingsMeta.inferred.includes(APPLIED));
 });
 
-test("0.2.47 (session version 11, which refuses a newer file) still opens what this build saves", () => {
-  assert.equal(SESSION_VERSION, 11);
+test("session version 12 (which refuses a newer file) opens what this build saves", () => {
+  assert.equal(SESSION_VERSION, 12);
   load(doc(SESSION_VERSION, { ...DEFAULT_SETTINGS, [KEY]: true }, { chosen: [KEY], inferred: [] }));
   const saved = versionedJson(savedDocumentValue("session.json", S()), SESSION_VERSION);
-  assert.notEqual(parseSaved(saved, 11, SESSION_MIGRATIONS), null);
-  assert.equal(parseSaved(versionedJson({ tabs: [] }, 12), 11, SESSION_MIGRATIONS), null);
+  assert.notEqual(parseSaved(saved, SESSION_VERSION, SESSION_MIGRATIONS), null);
+  assert.equal(parseSaved(versionedJson({ tabs: [] }, SESSION_VERSION + 1), SESSION_VERSION, SESSION_MIGRATIONS), null);
 });
 
 test("an on chosen on another Mac still applies here, since the unchosen local value never wins", () => {

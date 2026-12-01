@@ -1,5 +1,5 @@
 import type { HydrateData } from "../browser/store";
-import type { BrowserWindow, ClosedWindow, ParkedPins, Profile, SplitView, Tab } from "../browser/types";
+import type { BrowserWindow, ClosedWindow, ParkedPins, Profile, SplitView, Tab, WebsiteContainer } from "../browser/types";
 import { parseSaved, type Migrations, type SavedObject } from "../../lib/savedDocument";
 import { sessionWithCleanUpMinutes } from "../settings/cleanUpAfter";
 import { parseSettingsMeta, sessionWithNewTabLinksInLittleArdia, sessionWithSettingsMeta, sessionWithUnreadCountsOffByDefault } from "../settings/settings";
@@ -10,11 +10,16 @@ import { isOwnId, pageFromDisk, pinFromDisk, sessionRowsMisfiled, splitsChecked,
 import { profilesKeepingLegacyDots } from "../profiles/switcherMark";
 import { profilesWithOwnLooks } from "../../lib/presetLook";
 import { layoutDrops } from "../browser/hydratedLayout";
+import { defaultWebsiteContainers } from "../containers/containers";
 
-export const SESSION_VERSION = 11;
+export const SESSION_VERSION = 12;
+const sessionWithDefaultContainers = (doc: SavedObject): SavedObject => {
+  if (Object.hasOwn(doc, "containers") || !Object.keys(doc).some((key) => key !== "version")) return doc;
+  return { ...doc, containers: defaultWebsiteContainers() };
+};
 const onListedRows = (migrations: Migrations): Migrations =>
   Object.fromEntries(Object.entries(migrations).map(([version, migrate]) => [version, (doc: SavedObject) => migrate(sessionWithListedRows(doc))]));
-export const SESSION_MIGRATIONS: Migrations = onListedRows({ 2: sessionWithCleanUpMinutes, 3: sessionWithOwnTabMutes, 4: sessionWithTabPages, 5: sessionWithTabPins, 6: sessionWithSplitSlots, 7: sessionWithSettingsMeta, 8: sessionWithPinChoiceStamps, 9: sessionWithNewTabLinksInLittleArdia, 10: sessionWithUnreadCountsOffByDefault });
+export const SESSION_MIGRATIONS: Migrations = onListedRows({ 2: sessionWithCleanUpMinutes, 3: sessionWithOwnTabMutes, 4: sessionWithTabPages, 5: sessionWithTabPins, 6: sessionWithSplitSlots, 7: sessionWithSettingsMeta, 8: sessionWithPinChoiceStamps, 9: sessionWithNewTabLinksInLittleArdia, 10: sessionWithUnreadCountsOffByDefault, 11: sessionWithDefaultContainers });
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isString) : []);
 const has = (o: SavedObject, keys: readonly string[]) => keys.every((k) => isString(o[k]));
@@ -33,6 +38,8 @@ const snapshotOk = (o: unknown) => isFields(o) && has(o, ["url", "profileId"]);
 const closedTabOk = (o: SavedObject) => isString(o.id) && snapshotOk(o.tab);
 const tabListOk = (o: SavedObject) => isString(o.id) && Array.isArray(o.tabs) && o.tabs.every(snapshotOk);
 const profileOk = (o: SavedObject) => isOwnId(o.id) && isString(o.name);
+const containerColors = ["blue", "green", "orange", "purple", "red", "yellow", "pink", "plum", "neutral"];
+const containerOk = (o: SavedObject) => isOwnId(o.id) && isString(o.name) && isString(o.icon) && containerColors.includes(o.color as string) && typeof o.createdAt === "number" && Number.isFinite(o.createdAt);
 const parkedOk = (o: SavedObject) => Array.isArray(o.tabs) && o.tabs.every(snapshotOk) && Array.isArray(o.groups) && o.groups.every((g) => isFields(g) && isString(g.id));
 
 export type SavedSession = Omit<HydrateData, "history" | "bookmarks" | "downloads"> & {
@@ -72,6 +79,7 @@ export function sessionFromSaved(saved: SavedObject): SavedSession {
   const settings = settingsWithAutoHideTabs(raw.settings, savedWindowRows);
   return {
     windowsAgainstAutoHideTabs: windowsAgainstAutoHideTabs(settings, savedWindowRows),
+    containers: Object.hasOwn(raw, "containers") ? byProfile<WebsiteContainer>(raw.containers, containerOk) : defaultWebsiteContainers(),
     profiles: profilesWithOwnLooks(profilesKeepingLegacyDots(byProfile<Profile>(raw.profiles, profileOk), raw.settings)),
     profileOrder: strings(raw.profileOrder).filter(notInherited),
     orphanedProfileData: strings(raw.orphanedProfileData),

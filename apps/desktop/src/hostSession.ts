@@ -338,6 +338,7 @@ export function snapshotHostSession(s: BrowserState): HydrateData {
     w.activeTabIds = Object.fromEntries(Object.entries(w.activeTabIds).filter(([, id]) => tabs[id]));
   }
   return {
+    containers: s.containers,
     profiles: publicTable(s.profiles), profileOrder: s.profileOrder.filter(publicProfile), orphanedProfileData: s.orphanedProfileData,
     windows, windowOrder: s.windowOrder.filter((id) => windows[id]), tabs,
     focusedWindowId: s.ui.focusOrder.find((id) => windows[id]) ?? null, lastProfileId: s.ui.lastProfileId,
@@ -481,7 +482,7 @@ type SessionStore = {
 };
 
 const withoutFocus = ({ focusedWindowId: _, lastProfileId: _last, ...session }: HydrateData) => session;
-const sessionSources = (s: BrowserState) => [s.profiles, s.profileOrder, s.orphanedProfileData, s.windows, s.windowOrder, s.tabs, s.groups, s.splits, s.peeks, s.closedTabs, s.closedWindows, s.closedGroups, s.deletedGroups, s.cleanedTabs, s.parkedPins, s.pinChoices, s.pinSync, s.topAppsMerged, s.syncMark, s.settings, s.settingsMeta, s.ui.focusOrder, s.ui.lastProfileId];
+const sessionSources = (s: BrowserState) => [s.containers, s.profiles, s.profileOrder, s.orphanedProfileData, s.windows, s.windowOrder, s.tabs, s.groups, s.splits, s.peeks, s.closedTabs, s.closedWindows, s.closedGroups, s.deletedGroups, s.cleanedTabs, s.parkedPins, s.pinChoices, s.pinSync, s.topAppsMerged, s.syncMark, s.settings, s.settingsMeta, s.ui.focusOrder, s.ui.lastProfileId];
 
 type StandIn = { windowId: string; profileId?: string };
 

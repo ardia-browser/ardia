@@ -6,6 +6,7 @@ const requests = [];
 globalThis.acTestNativeModules = {
   ArdiaProfiles: {
     call(name, profile, json) {
+      if (name === "clearContainerStorage") return Promise.resolve(JSON.stringify({ ok: true }));
       assert.equal(name, "clearBrowsingData");
       return new Promise((resolve, reject) => requests.push({ profile, args: JSON.parse(json), resolve, reject }));
     },

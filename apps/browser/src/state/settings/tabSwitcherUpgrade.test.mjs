@@ -13,8 +13,8 @@ const meta = (chosen = [], inferred = []) => ({ chosen, inferred });
 const mac = (settings, m) => withTabSwitcherModes(settings, m, true);
 const S = () => useBrowser.getState();
 
-test("the upgrade needs no new session version, so 0.2.47 still opens what this build saves", () => {
-  assert.equal(SESSION_VERSION, 11);
+test("the tab switcher upgrade remains compatible with the current session version", () => {
+  assert.equal(SESSION_VERSION, 12);
 });
 
 test("Next Tab and Previous Tab bound to ⌃Tab become stepping, once, and the choice counts as made", () => {

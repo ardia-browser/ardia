@@ -967,6 +967,16 @@
           "mac": "custom",
           "desktop": "custom",
           "windows": "custom"
+        },
+        "clearContainerStorage": {
+          "mac": "custom",
+          "desktop": "absent",
+          "windows": "absent"
+        },
+        "deleteContainerStorage": {
+          "mac": "custom",
+          "desktop": "absent",
+          "windows": "absent"
         }
       },
       "events": {

@@ -85,6 +85,41 @@ precondition(log == ["data 1800000000"] && cacheReplies == 1, log.joined(separat
 `);
 });
 
+test("container storage clearing removes only the requested WebKit data types", (t) => {
+  const clear = method(ios("WebKitHub.swift"), "func clearContainerData(");
+  compile(t, "webkit-container-clear-types", `
+import Foundation
+let WKWebsiteDataTypeDiskCache = "disk", WKWebsiteDataTypeMemoryCache = "memory", WKWebsiteDataTypeFetchCache = "fetch"
+let removedSiteData: Set<String> = ["cookies", "localStorage"]
+var removed: [Set<String>] = []
+var clearedSince: Date?
+final class DataStore {
+  func removeData(ofTypes types: Set<String>, modifiedSince since: Date, completionHandler: @escaping () -> Void) {
+    removed.append(types); clearedSince = since; completionHandler()
+  }
+}
+final class Stores {
+  let store = DataStore()
+  func dataStore(for profile: String, containerId: String) -> DataStore { store }
+}
+final class Hub {
+  static let siteDataTypes = removedSiteData
+  let stores = Stores()
+  ${clear}
+}
+let hub = Hub()
+var replies = 0
+hub.clearContainerData(profile: "p", containerId: "c", types: ["siteData"], sinceMilliseconds: 1234000) { precondition($0); replies += 1 }
+precondition(removed == [removedSiteData] && clearedSince == Date(timeIntervalSince1970: 1234))
+hub.clearContainerData(profile: "p", containerId: "c", types: ["cache"], sinceMilliseconds: 0) { precondition($0); replies += 1 }
+precondition(removed[1] == ["disk", "memory", "fetch"] && clearedSince == .distantPast)
+hub.clearContainerData(profile: "p", containerId: "c", types: ["siteData", "cache"], sinceMilliseconds: 0) { precondition($0); replies += 1 }
+precondition(removed[2] == removedSiteData.union(["disk", "memory", "fetch"]))
+hub.clearContainerData(profile: "p", containerId: "c", types: [], sinceMilliseconds: 0) { precondition($0); replies += 1 }
+precondition(removed.count == 3 && replies == 4)
+`);
+});
+
 test("WebKit's HSTS list: a clear is on disk when it reports done, an unreadable list is never overwritten, and a clear cancels the pending save", (t) => {
   const source = ios("WebKitTab+Certificate.swift");
   const pieces = ["func forgetTransportSecurity(profile: String", "func noteTransportSecurity(", "private func policy(", "private func readAgainIfUnreadable(",

@@ -10,6 +10,11 @@ import { FADED, markedEngine, useIconMarks } from "../../state/sidebar/rowState"
 import { iconSymbol } from "../../lib/customIcon";
 import { drawnIcon } from "../../state/pins/rowIcons";
 import { Favicon } from "../favicon/Favicon";
+import { engineMarkLayout } from "./engineMarkLayout";
+import { ContainerTabIndicator } from "../containers/ContainerTabIndicator";
+import type { ContainerTabIndicator as IndicatorMode } from "../../state/settings/containerTabAppearance";
+
+type ContainerDot = { color: string; cutoutColor: string; mode?: IndicatorMode };
 
 export const TabIcon = memo(function TabIcon({
   tabId,
@@ -22,6 +27,7 @@ export const TabIcon = memo(function TabIcon({
   profileId: profile,
   direct,
   marks: givenMarks,
+  containerDot,
 }: {
   tabId?: string;
   url: string;
@@ -33,10 +39,19 @@ export const TabIcon = memo(function TabIcon({
   profileId?: string;
   direct?: boolean;
   marks?: number;
+  containerDot?: ContainerDot;
 }) {
   const sleeping = useIsSleeping(tabId ?? "");
   const marks = useIconMarks(tabId, givenMarks);
-  return tabIconView({ tabId, url, favicon, icon, size: useIconSize(compact, givenSize), color, profile, direct, marks, sleeping });
+  const size = useIconSize(compact, givenSize);
+  const iconView = tabIconView({ tabId, url, favicon, icon, size, color, profile, direct, marks, sleeping });
+  if (!containerDot) return iconView;
+  return (
+    <View style={{ position: "relative", alignSelf: "flex-start", width: size, height: size }}>
+      {iconView}
+      <ContainerTabIndicator {...containerDot} size={size} />
+    </View>
+  );
 });
 
 export const RowTabIcon = memo(function RowTabIcon({
@@ -51,6 +66,7 @@ export const RowTabIcon = memo(function RowTabIcon({
   direct,
   marks,
   sleeping,
+  containerDot,
 }: {
   tabId?: string;
   url: string;
@@ -63,8 +79,17 @@ export const RowTabIcon = memo(function RowTabIcon({
   direct?: boolean;
   marks: number;
   sleeping: boolean;
+  containerDot?: ContainerDot;
 }) {
-  return tabIconView({ tabId, url, favicon, icon, size: useIconSize(compact, givenSize), color, profile, direct, marks, sleeping });
+  const size = useIconSize(compact, givenSize);
+  const iconView = tabIconView({ tabId, url, favicon, icon, size, color, profile, direct, marks, sleeping });
+  if (!containerDot) return iconView;
+  return (
+    <View style={{ position: "relative", alignSelf: "flex-start", width: size, height: size }}>
+      {iconView}
+      <ContainerTabIndicator {...containerDot} size={size} />
+    </View>
+  );
 });
 
 function useIconSize(compact: boolean, givenSize: number | undefined) {
@@ -96,7 +121,7 @@ function tabIconView({
   marks: number;
   sleeping: boolean;
 }) {
-  const engine = tabId && size >= 14 ? markedEngine(marks) : null;
+  const engine = size >= 14 ? (tabId ? markedEngine(marks) : null) : null;
   const opacity = sleeping || marks & FADED ? SLEEPING_OPACITY : 1;
   const props = { url, favicon, icon, size, color, direct };
   if (!engine) return profile || !tabId ? <Icon {...props} opacity={opacity} profileId={profile} /> : <TabProfileIcon {...props} opacity={opacity} tabId={tabId} />;
@@ -108,17 +133,17 @@ function tabIconView({
   );
 }
 
-export function EngineMark({ mark, size }: { mark: PageEngine; size: number }) {
+export function EngineMark({ mark, size, color }: { mark: PageEngine; size: number; color?: string }) {
   const theme = useTheme();
-  const box = Math.round(size * 0.6);
+  const { box, offset } = engineMarkLayout(size);
   return (
     <View
       pointerEvents="none"
       accessibilityLabel={`Opens in ${ENGINE_NAMES[mark]}`}
       style={{
         position: "absolute",
-        right: -box / 3,
-        bottom: -box / 3,
+        right: -offset,
+        bottom: -offset,
         width: box,
         height: box,
         borderRadius: box / 2,
@@ -127,7 +152,7 @@ export function EngineMark({ mark, size }: { mark: PageEngine; size: number }) {
         backgroundColor: sidebarTokens(theme).engineMarkPlate,
       }}
     >
-      <Symbol name={ENGINE_SYMBOLS[mark]} size={box - 3} weight="semibold" color={theme.icon} centresInk style={{ width: box, height: box }} />
+      <Symbol name={ENGINE_SYMBOLS[mark]} size={box - 3} weight="semibold" color={color ?? theme.icon} centresInk style={{ width: box, height: box }} />
     </View>
   );
 }

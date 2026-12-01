@@ -42,6 +42,20 @@ export const profiles = defineDomain({
       mac: "custom",
       windows: "custom",
     },
+    clearContainerStorage: {
+      args: "Profile & { containerId: string; types: BrowsingDataType[]; since: number | null }",
+      result: "{ ok: boolean }",
+      desktop: "absent",
+      mac: "custom",
+      windows: "absent",
+    },
+    deleteContainerStorage: {
+      args: "Profile & { containerId: string }",
+      result: "{ ok: boolean }",
+      desktop: "absent",
+      mac: "custom",
+      windows: "absent",
+    },
   },
   events: {
     loaded: {

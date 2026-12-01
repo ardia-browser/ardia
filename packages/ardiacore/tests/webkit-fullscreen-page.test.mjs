@@ -38,7 +38,11 @@ test("a tab that adopts a page publishes the page's current full-screen state, i
   const tab = read("../ios/WebKitTab.swift");
   const everything = tab.match(/private func emitEverything\(\) \{([\s\S]*?)\n  \}/)[1];
   assert.match(everything, /publishAdoptedFullscreen\(\)/);
-  assert.equal(tab.match(/emitEverything\(\)$/gm)?.length, 2, "both adoption paths (handed over or parked, and offered) publish it");
+  const begin = tab.match(/private func begin\(\) \{([\s\S]*?)\n  \}/)[1];
+  assert.match(begin, /if let view = takeReusableWebView\(\) \{\n\s+attach\(view\)\n\s+emitEverything\(\)/);
+  const storage = read("../ios/WebKitTab+Storage.swift");
+  assert.match(storage, /claimParked\(key\)/);
+  assert.match(storage, /claimOffered\(id\)/, "handed-over, parked and offered pages share the same adoption path");
   const fullscreenPage = read("../ios/WebKitTab+FullscreenPage.swift");
   const publish = fullscreenPage.match(/func publishAdoptedFullscreen\(\) \{([\s\S]*?)\n  \}/)[1];
   assert.match(publish, /let on = WebKitFullscreenPage\.isOn\(view\.fullscreenState\)\n\s+pageMedia\.fullscreen = on\n\s+watchFullscreenSight\(on\)\n\s+emit\("fullscreen", \["fullscreen": on\]\)/);

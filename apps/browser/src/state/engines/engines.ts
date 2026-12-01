@@ -189,6 +189,7 @@ export function modeEngineFor(s: EngineState, t: Tab, url: string): PageEngine |
 
 export function typedNavigationEngine(s: EngineState, tab: Tab, url: string): PageEngine {
   if (needsChromium(url)) return "chromium";
+  if (tab.containerId) return "webkit";
   const chosen = chosenEngine(s, url);
   if (chosen) return chosen;
   return tab.url || navigationOf(tab) ? tabEngine(s, tab.id) : defaultEngine(s);

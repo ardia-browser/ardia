@@ -2155,6 +2155,13 @@ mod tests {
         std::fs::write(&page, b"<p>").unwrap();
         let (app, engine, seen) = dropping_app(&root);
         let window = app.focused_window().unwrap();
+        let previous_profile = app
+            .store()
+            .snapshot()
+            .window(window.as_str())
+            .unwrap()
+            .profile_id
+            .clone();
         let profile = app
             .dispatch_action(ardia_state::Action::CreateProfile {
                 name: "Work".into(),
@@ -2178,6 +2185,12 @@ mod tests {
             .unwrap();
         pump_until(&app, || app.engine_tab(&state_tab).is_some());
         let tab = app.engine_tab(&state_tab).unwrap();
+        app.dispatch_action(ardia_state::Action::SwitchProfile {
+            window: window.clone(),
+            profile: previous_profile,
+        })
+        .unwrap();
+        app.pump();
         assert_ne!(
             app.store()
                 .snapshot()

@@ -2283,6 +2283,12 @@ impl AppCoordinator {
             .split(['/', '?', '#'])
             .next()
             .unwrap_or_default();
+        if let Some(crate::links::AppLinkAction::Settings(destination)) =
+            crate::links::app_link_action(url)
+        {
+            self.effect(ShellEffect::OpenSettings(destination));
+            return;
+        }
         let kind = match page {
             "settings" => ardia_ui::UtilityWindowKind::Settings,
             "import" => ardia_ui::UtilityWindowKind::Import,

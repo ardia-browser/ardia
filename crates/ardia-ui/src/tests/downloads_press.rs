@@ -311,3 +311,42 @@ fn a_press_outside_a_download_row_menu_closes_only_the_menu(cx: &mut TestAppCont
     assert_eq!(popover(&browser), None);
     assert_eq!(sharing.take_one("downloads_panel_press_closes"), 1);
 }
+
+#[gpui::test]
+fn a_press_on_the_close_confirmation_dialog_keeps_the_downloads_panel_open(
+    cx: &mut TestAppContext,
+) {
+    let sharing = sharing_on("downloads-confirm-close");
+    let browser = Browser::open(cx);
+    let _tab = browser.new_tab(cx, "https://images.example/");
+    open_downloads_as_a_download_does(&browser, cx);
+    browser
+        .handle
+        .update(cx, |view, _, cx| {
+            view.confirm_close = true;
+            cx.notify();
+        })
+        .expect("open");
+    browser.redraw(cx);
+    let _ = sharing.taken();
+    browser.click(cx, "close-downloads-cancel");
+    let confirming = browser
+        .handle
+        .update(cx, |view, _, _| view.confirm_close)
+        .expect("open");
+    assert!(!confirming, "Keep Window closes the confirmation dialog");
+    assert_eq!(
+        popover(&browser),
+        Some(Popover::Downloads),
+        "pressing the close-confirmation dialog does not dismiss the Downloads panel"
+    );
+    assert_eq!(
+        sharing.take_one("downloads_panel_press_closes"),
+        0,
+        "pressing the close-confirmation dialog is not a press-through close of Downloads"
+    );
+    let page = browser.bounds(cx, "page").expect("the page is laid out");
+    press(&browser, cx, page.center());
+    assert_eq!(popover(&browser), None);
+    assert_eq!(sharing.take_one("downloads_panel_press_closes"), 1);
+}

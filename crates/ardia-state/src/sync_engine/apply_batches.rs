@@ -151,7 +151,11 @@ pub fn awaits_recovery(state: &ScopeState, key: &str) -> bool {
     state.runtime.recovering.contains(key)
 }
 
-fn held_steps(state: &ScopeState, prefix: &str, launch: &str) -> HashMap<String, (i64, Step)> {
+fn held_steps<'a>(
+    state: &'a ScopeState,
+    prefix: &str,
+    launch: &str,
+) -> HashMap<&'a str, (i64, &'a Step)> {
     let mut same: Vec<&ApplyBatch> = state
         .applying
         .iter()
@@ -164,14 +168,14 @@ fn held_steps(state: &ScopeState, prefix: &str, launch: &str) -> HashMap<String,
         if batch.f.is_some() {
             for (key, step) in &batch.k {
                 if batch.settled.contains(key) || batch.superseded.contains(key) {
-                    held.remove(key);
+                    held.remove(key.as_str());
                 } else {
-                    held.insert(key.clone(), (batch.id, step.clone()));
+                    held.insert(key.as_str(), (batch.id, step));
                 }
             }
         } else {
             for key in batch.k.keys() {
-                held.remove(key);
+                held.remove(key.as_str());
             }
         }
     }
@@ -193,28 +197,30 @@ fn note_batch(
     now: Millis,
     launch: &str,
 ) -> NotedBatch {
-    let held = held_steps(state, prefix, launch);
-    let mut covering: IndexMap<i64, HashSet<String>> = IndexMap::new();
-    let mut k = IndexMap::new();
-    for key in keys {
-        if !key.starts_with(prefix) {
-            continue;
+    let (held, k) = {
+        let held = held_steps(state, prefix, launch);
+        let mut covering: IndexMap<i64, HashSet<String>> = IndexMap::new();
+        let mut k = IndexMap::new();
+        for key in keys {
+            if !key.starts_with(prefix) {
+                continue;
+            }
+            let from = state.base.get(key).cloned();
+            let to = visible_json(state, key);
+            if from.as_deref().unwrap_or(ABSENT) == to && !awaits_recovery(state, key) {
+                continue;
+            }
+            let step: Step = (from, (to != ABSENT).then_some(to));
+            if let Some((id, prior)) = held.get(key.as_str())
+                && **prior == step
+            {
+                covering.entry(*id).or_default().insert(key.clone());
+                continue;
+            }
+            k.insert(key.clone(), step);
         }
-        let from = state.base.get(key).cloned();
-        let to = visible_json(state, key);
-        if from.as_deref().unwrap_or(ABSENT) == to && !awaits_recovery(state, key) {
-            continue;
-        }
-        let step: Step = (from, (to != ABSENT).then_some(to));
-        if let Some((id, prior)) = held.get(key)
-            && *prior == step
-        {
-            covering.entry(*id).or_default().insert(key.clone());
-            continue;
-        }
-        k.insert(key.clone(), step);
-    }
-    let held: Vec<HeldBatch> = covering.into_iter().collect();
+        (covering.into_iter().collect::<Vec<HeldBatch>>(), k)
+    };
     if k.is_empty() {
         return NotedBatch {
             batch: None,
@@ -519,74 +525,6 @@ fn drop_repeated_steps(list: &mut Vec<ApplyBatch>, launch: &str) -> u64 {
             }
         }
         prev_by_prefix.insert(prefix, i);
-    }
-    let (cut_from, bump_at) = {
-        let mut latest: HashMap<(&str, &str), usize> = HashMap::new();
-        let mut prev_nonempty: HashMap<&str, usize> = HashMap::new();
-        let mut cut_from: HashMap<usize, Vec<String>> = HashMap::new();
-        let mut bump_at: HashMap<usize, Millis> = HashMap::new();
-        for &i in &earlier {
-            if list[i].k.is_empty() {
-                continue;
-            }
-            let r_set = list[i].r.is_some();
-            let ok_set = list[i].ok.is_some();
-            let prefix = list[i].p.as_str();
-            let at = list[i].at;
-            let prev_same_prefix = prev_nonempty.get(prefix).copied();
-            let mut covers_prior: HashMap<usize, bool> = HashMap::new();
-            for (key, step) in &list[i].k {
-                let id = (prefix, key.as_str());
-                let alike = latest.get(&id).copied().filter(|&prior| {
-                    list[prior].ok.is_some() == ok_set
-                        && list[prior].r.is_some() == r_set
-                        && list[prior].k.get(key.as_str()) == Some(step)
-                        && (!r_set
-                            || at <= list[prior].at
-                            || (prev_same_prefix == Some(prior)
-                                && *covers_prior.entry(prior).or_insert_with(|| {
-                                    list[prior].k.len() <= list[i].k.len()
-                                        && list[prior]
-                                            .k
-                                            .iter()
-                                            .all(|(pk, ps)| list[i].k.get(pk) == Some(ps))
-                                })))
-                });
-                if let Some(prior) = alike {
-                    cut_from.entry(i).or_default().push(key.clone());
-                    if at > list[prior].at {
-                        bump_at
-                            .entry(prior)
-                            .and_modify(|seen| *seen = (*seen).max(at))
-                            .or_insert(at);
-                    }
-                } else {
-                    latest.insert(id, i);
-                }
-            }
-            prev_nonempty.insert(prefix, i);
-        }
-        (cut_from, bump_at)
-    };
-    for (prior, at) in bump_at {
-        list[prior].at = list[prior].at.max(at);
-    }
-    for (i, repeated) in cut_from {
-        dropped += repeated.len() as u64;
-        let gone: HashSet<&String> = repeated.iter().collect();
-        let batch = &mut list[i];
-        batch.k.retain(|key, _| !gone.contains(key));
-        if batch.k.is_empty() {
-            continue;
-        }
-        let mut cut = batch.cut.take().unwrap_or_default();
-        let mut seen: HashSet<String> = cut.iter().cloned().collect();
-        for key in repeated {
-            if seen.insert(key.clone()) {
-                cut.push(key);
-            }
-        }
-        batch.cut = Some(cut);
     }
     list.retain(|b| b.l == launch || !b.k.is_empty());
     dropped

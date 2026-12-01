@@ -182,11 +182,13 @@ fn start_applying_keeps_every_distinct_step_and_only_drops_repeats() {
     let (mut state, _) = remote_changes_waiting();
     let earlier = "an-earlier-launch";
     let older = failed_batch(10, earlier, &[0, 1, 2], new);
-    let other_target = failed_batch(11, earlier, &[1], old);
-    let newer = failed_batch(12, earlier, &[0, 1, 2, 3], new);
-    let this_launch = failed_batch(13, LAUNCH, &[0, 1], new);
+    let repeated_older = failed_batch(11, earlier, &[0, 1, 2], new);
+    let other_target = failed_batch(12, earlier, &[1], old);
+    let newer = failed_batch(13, earlier, &[0, 1, 2, 3], new);
+    let this_launch = failed_batch(14, LAUNCH, &[0, 1], new);
     state.applying = Some(valid_batches(Some(&json!([
         older,
+        repeated_older,
         other_target,
         newer,
         this_launch
@@ -210,10 +212,10 @@ fn start_applying_keeps_every_distinct_step_and_only_drops_repeats() {
     assert_eq!(
         ids,
         vec![
-            (10, vec![key(0), key(1), key(2)]),
-            (11, vec![key(1)]),
-            (12, vec![key(1), key(3)]),
-            (13, vec![key(0), key(1)]),
+            (11, vec![key(0), key(1), key(2)]),
+            (12, vec![key(1)]),
+            (13, vec![key(0), key(1), key(2), key(3)]),
+            (14, vec![key(0), key(1)]),
         ]
     );
     let mut rest = serde_json::Map::new();
@@ -221,7 +223,7 @@ fn start_applying_keeps_every_distinct_step_and_only_drops_repeats() {
     assert_eq!(
         batches_from_rest(&rest, before.as_ref()),
         state.applying,
-        "the saved step list reads back as the trimmed batches"
+        "the saved step list reads back as the compacted batches"
     );
 }
 
@@ -248,7 +250,7 @@ fn a_new_batch_that_couldnt_be_written_ahead_leaves_older_copies_alone() {
         monotonic: later,
         ..ScopeOptions::default()
     };
-    let _ = sync_scope(SyncScopeArgs {
+    let result = sync_scope(SyncScopeArgs {
         scope: "app",
         state: &mut state,
         transport: &Empty,
@@ -258,6 +260,10 @@ fn a_new_batch_that_couldnt_be_written_ahead_leaves_older_copies_alone() {
         now: &now,
         options,
     });
+    assert!(
+        result.is_err(),
+        "a write-ahead failure surfaces an error instead of succeeding"
+    );
     assert_eq!(
         *refused.borrow(),
         1,
@@ -266,6 +272,14 @@ fn a_new_batch_that_couldnt_be_written_ahead_leaves_older_copies_alone() {
     let batches: Vec<i64> = state.applying.iter().flatten().map(|b| b.id).collect();
     assert_eq!(batches, vec![now() - 1_000]);
     assert_eq!(held_steps(&state), KEYS / 2);
+    let mut unapplied = state.unapplied;
+    unapplied.sort();
+    let mut expected: Vec<String> = (0..KEYS).map(key).collect();
+    expected.sort();
+    assert_eq!(
+        unapplied, expected,
+        "both held and new keys remain queued in state.unapplied after write-ahead fails"
+    );
 }
 
 struct CountingRefusals {
@@ -908,8 +922,8 @@ fn drop_repeated_steps_preserves_interleaved_prefixes_and_unrecovered_retention(
         .collect();
     assert_eq!(
         kept,
-        vec![(1, vec![key(0)]), (2, vec![key(1)])],
-        "interleaved recent duplicates keep the earlier position for recovery prefixes"
+        vec![(1, vec![key(0)]), (2, vec![key(1)]), (3, vec![key(0)])],
+        "interleaved same-prefix batches keep their order and original timestamps"
     );
 
     let (mut state_old_interleaved, _) = remote_changes_waiting();
@@ -936,13 +950,17 @@ fn drop_repeated_steps_preserves_interleaved_prefixes_and_unrecovered_retention(
         .collect();
     assert_eq!(
         kept_old,
-        vec![(1, t - hour_ms + 1_000), (2, t - 19 * hour_ms)],
-        "interleaved old-and-fresh duplicates keep the earlier prefix while bumping its retention timestamp to the newest copy"
+        vec![
+            (1, t - 20 * hour_ms),
+            (2, t - 19 * hour_ms),
+            (4, t - hour_ms + 1_000),
+        ],
+        "adjacent identical repeats after an intervening batch collapse to the newer copy without reordering across batch 2"
     );
 
     let (mut state_overlap, _) = remote_changes_waiting();
     state_overlap.applying = Some(valid_batches(Some(&json!([
-        batch(1, t - 2 * hour_ms, &[0, 1]),
+        batch(1, t - 23 * hour_ms, &[0, 1]),
         batch(2, t - hour_ms, &[0, 2])
     ]))));
     start_applying(
@@ -963,10 +981,10 @@ fn drop_repeated_steps_preserves_interleaved_prefixes_and_unrecovered_retention(
     assert_eq!(
         overlap_kept,
         vec![
-            (1, vec![key(0), key(1)], t - hour_ms),
-            (2, vec![key(2)], t - hour_ms)
+            (1, vec![key(0), key(1)], t - 23 * hour_ms),
+            (2, vec![key(0), key(2)], t - hour_ms)
         ],
-        "adjacent overlapping batches preserve the intermediate (key0, key1) state while bumping retention"
+        "overlapping unrecovered batches keep their original deadlines so unrelated key 1 is not extended"
     );
 
     let (mut state_23_22, _) = remote_changes_waiting();
@@ -1062,11 +1080,11 @@ fn drop_repeated_steps_preserves_a_strict_subset_batch_as_its_own_recovery_step(
             .iter()
             .map(|&i| (key(i), json!([canonical(&old(i)), canonical(&new(i))])))
             .collect();
-        json!({ "id": id, "p": "kv:", "l": "earlier", "at": at, "done": 1.0, "ok": 1, "k": k })
+        json!({ "id": id, "p": "kv:", "l": "earlier", "at": at, "done": 1.0, "r": 1, "ok": 1, "k": k })
     };
     let (mut state, _) = remote_changes_waiting();
     state.applying = Some(valid_batches(Some(&json!([
-        ok_batch(1, t - 2 * hour_ms, &[0]),
+        ok_batch(1, t - 23 * hour_ms, &[0, 1]),
         ok_batch(2, t - hour_ms, &[0, 1, 2])
     ]))));
     start_applying(
@@ -1087,10 +1105,30 @@ fn drop_repeated_steps_preserves_a_strict_subset_batch_as_its_own_recovery_step(
     assert_eq!(
         kept,
         vec![
-            (1, vec![key(0)], t - hour_ms),
-            (2, vec![key(1), key(2)], t - hour_ms)
+            (1, vec![key(0), key(1)], t - 23 * hour_ms),
+            (2, vec![key(0), key(1), key(2)], t - hour_ms)
         ],
-        "a strict-subset batch stays intact while its duplicate key is cut from the superset batch"
+        "a strict-subset batch keeps its own deadline and the superset batch stays intact"
+    );
+    start_applying(
+        &mut state,
+        t + 2 * hour_ms,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let after_expiry: Vec<(i64, Vec<String>, i64)> = state
+        .applying
+        .iter()
+        .flatten()
+        .map(|b| (b.id, b.k.keys().cloned().collect(), b.at))
+        .collect();
+    assert_eq!(
+        after_expiry,
+        vec![(2, vec![key(0), key(1), key(2)], t - hour_ms)],
+        "once the older subset batch expires, only the intact superset batch remains"
     );
 }
 

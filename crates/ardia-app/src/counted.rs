@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::future::Future;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use ardia_telemetry::Consent;
@@ -49,7 +49,20 @@ struct TimerWheel {
     wake: Condvar,
 }
 
-static TIMER_WHEEL: OnceLock<Option<Arc<TimerWheel>>> = OnceLock::new();
+static TIMER_WHEEL: Mutex<Option<Arc<TimerWheel>>> = Mutex::new(None);
+
+fn get_or_start<T>(
+    slot: &Mutex<Option<Arc<T>>>,
+    start: impl FnOnce() -> Option<Arc<T>>,
+) -> Option<Arc<T>> {
+    let mut guard = slot.lock();
+    if let Some(existing) = guard.as_ref() {
+        return Some(Arc::clone(existing));
+    }
+    let started = start()?;
+    *guard = Some(Arc::clone(&started));
+    Some(started)
+}
 
 impl TimerWheel {
     fn start() -> Option<Arc<TimerWheel>> {
@@ -104,7 +117,7 @@ impl TimerWheel {
 }
 
 fn schedule(delay: Duration, job: impl FnOnce() + Send + 'static) -> bool {
-    let Some(wheel) = TIMER_WHEEL.get_or_init(TimerWheel::start) else {
+    let Some(wheel) = get_or_start(&TIMER_WHEEL, TimerWheel::start) else {
         return false;
     };
     let due = Instant::now() + delay;
@@ -331,3 +344,75 @@ pub(crate) mod main_queue {
 
 #[cfg(test)]
 mod guard;
+
+#[cfg(test)]
+mod timer_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use parking_lot::Mutex;
+
+    use super::{get_or_start, schedule};
+
+    #[test]
+    fn failed_timer_start_retries_and_caches_once_started() {
+        let slot: Mutex<Option<Arc<usize>>> = Mutex::new(None);
+        let attempts = AtomicUsize::new(0);
+        assert!(
+            get_or_start(&slot, || {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                None
+            })
+            .is_none()
+        );
+        let first = get_or_start(&slot, || {
+            let n = attempts.fetch_add(1, Ordering::SeqCst);
+            Some(Arc::new(n))
+        })
+        .expect("second startup attempt should succeed");
+        let second = get_or_start(&slot, || {
+            attempts.fetch_add(1, Ordering::SeqCst);
+            Some(Arc::new(99))
+        })
+        .expect("cached instance should be returned");
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn earlier_deadline_wakes_and_runs_before_later_deadline() {
+        let (tx, rx) = mpsc::channel();
+        assert!(schedule(Duration::from_secs(60), || {}));
+        let tx_late = tx.clone();
+        assert!(schedule(Duration::from_millis(200), move || {
+            let _ = tx_late.send("late");
+        }));
+        assert!(schedule(Duration::from_millis(15), move || {
+            let _ = tx.send("early");
+        }));
+        let first = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("earlier timer should wake the worker");
+        let second = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("later timer should still run");
+        assert_eq!([first, second], ["early", "late"]);
+    }
+
+    #[test]
+    fn worker_keeps_running_after_a_timer_callback_panics() {
+        let (tx, rx) = mpsc::channel();
+        assert!(schedule(Duration::from_millis(5), || {
+            panic!("timer callback failure");
+        }));
+        assert!(schedule(Duration::from_millis(30), move || {
+            let _ = tx.send("recovered");
+        }));
+        let got = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("timer scheduled after a panic should still fire");
+        assert_eq!(got, "recovered");
+    }
+}

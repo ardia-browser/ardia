@@ -1244,13 +1244,19 @@ mod tests {
                 Ok(json!({ "credentials": [] }))
             });
         let query = SettingsQuery::Passwords(work.clone());
+        world.engine.gate().hold_services(&["ac_passwords_list"]);
         app.bridge.lock().extension_loading.insert(work.clone());
         let _ = app.settings_value_of(&query);
+        let held_password = world.engine.gate().held().pop().expect("held passwords");
         app.forget_engine_profile(work_engine);
         assert!(
             !app.bridge.lock().extension_loading.contains(&work),
             "reloading a profile must clear in-flight extension_loading"
         );
+        world.engine.gate().stop_holding();
+        world.engine.gate().release(held_password.id);
+        world.pump();
+        let _ = app.resolve_profile(&work);
         world.pump();
         let before_retry = password_calls.load(std::sync::atomic::Ordering::SeqCst);
         let _ = app.settings_value_of(&query);
@@ -1260,11 +1266,20 @@ mod tests {
             "settings reads must not stay wedged after reloading an engine profile"
         );
 
+        world
+            .engine
+            .gate()
+            .hold_services(&["ac_downloads_settings"]);
+        app.bridge.lock().settings_data.forget_profile(&work);
+        let _ = app.cached_download_settings(&work);
+        let held_download = world.engine.gate().held().pop().expect("held downloads");
         app.dispatch_action(Action::ShareProfileData {
             profile: work.clone(),
             with: ProfileId::default_profile(),
         })
         .unwrap();
+        world.engine.gate().stop_holding();
+        world.engine.gate().release(held_download.id);
         world.pump();
         let _ = app.cached_download_settings(&work);
         world.pump();
@@ -1272,7 +1287,7 @@ mod tests {
             app.cached_download_settings(&work)
                 .map(|settings| settings.folder),
             Some("/tmp/personal-dl".into()),
-            "sharing data must clear old download settings and read the new folder"
+            "sharing data must clear old download settings, drop stale replies, and read the new folder"
         );
 
         app.bridge.lock().profile_failures.insert(work.clone(), 4);

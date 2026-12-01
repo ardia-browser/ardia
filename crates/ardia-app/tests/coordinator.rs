@@ -3976,8 +3976,13 @@ fn multiple_tabs_closing_on_one_stale_profile_in_same_batch_all_recover() {
         h.app.engine_tab(&second).is_some(),
         "active tab must rematerialize after stale profile recovery"
     );
+    assert_ne!(
+        h.app.engine_tab(&second),
+        Some(second_engine),
+        "rematerialized tab must use a fresh engine tab after recovery"
+    );
     let fresh_profile = h.app.engine_profile(&work).expect("work reloaded");
-    assert_ne!(fresh_profile, stale_profile);
+    assert!(h.engine.profile_info(fresh_profile).is_ok());
 }
 
 #[test]

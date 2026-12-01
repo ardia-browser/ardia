@@ -1929,9 +1929,16 @@ impl AppCoordinator {
         let Some(listed) = state.tab(state_tab.as_str()) else {
             return;
         };
+        let current_gen = self.bridge.lock().profile_generation(&listed.profile_id);
+        if bound_engine_profile.is_some_and(|(_, bound_gen)| bound_gen != current_gen) {
+            self.mark_dirty();
+            return;
+        }
         if let Some(engine) = self.engine() {
             let current_profile = self.engine_profile(&listed.profile_id);
-            let check_profile = bound_engine_profile.or(current_profile);
+            let check_profile = bound_engine_profile
+                .map(|(engine_profile, _)| engine_profile)
+                .or(current_profile);
             if let Some(engine_profile) = check_profile
                 && !crate::reconcile::engine_profile_live(engine.as_ref(), engine_profile)
             {

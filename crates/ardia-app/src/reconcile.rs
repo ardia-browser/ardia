@@ -1372,6 +1372,9 @@ impl AppCoordinator {
             let mut bridge = self.bridge.lock();
             bridge.tabs.insert(tab.clone(), engine_tab);
             bridge.tab_homes.insert(tab.clone(), window.clone());
+            let generation = profile
+                .as_ref()
+                .map_or(0, |profile| bridge.profile_generation(profile));
             match profile {
                 Some(profile) => bridge.tab_profiles.insert(tab.clone(), profile),
                 None => bridge.tab_profiles.remove(tab),
@@ -1379,7 +1382,7 @@ impl AppCoordinator {
             match engine_profile {
                 Some(engine_profile) => bridge
                     .tab_engine_profiles
-                    .insert(tab.clone(), engine_profile),
+                    .insert(tab.clone(), (engine_profile, generation)),
                 None => bridge.tab_engine_profiles.remove(tab),
             };
             bridge.applied.entry(tab.clone()).or_default();

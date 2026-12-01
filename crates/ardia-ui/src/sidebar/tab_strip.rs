@@ -2977,7 +2977,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     }
     let (offsets, shown, ghosts, running, hovered_now) =
         crate::sidebar::strip_motion::with(&c.window.id, |m| {
-            let mut landed_groups: Vec<(String, f32)> = Vec::new();
+            let mut landed_shown: Vec<(String, f32)> = Vec::new();
             if let Some(landed) = &landed {
                 for (key, delta) in &landed.offsets {
                     if let Some(base) = m
@@ -2988,10 +2988,8 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                     {
                         let shown_x = base + *delta;
                         m.drawn_xs.insert(key.clone(), shown_x);
-                        if m.was.get(key).is_some_and(|w| w.group) {
-                            let existing = m.slides.get(key).map_or(0.0, |s| s.offset(now));
-                            landed_groups.push((key.clone(), shown_x + existing));
-                        }
+                        let existing = m.slides.get(key).map_or(0.0, |s| s.offset(now));
+                        landed_shown.push((key.clone(), shown_x + existing));
                     }
                 }
             }
@@ -3004,8 +3002,9 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                 still,
             );
             if !still {
-                for (key, shown_x) in landed_groups {
-                    if let Some((new_x, _)) = m.xs.get(&key)
+                for (key, shown_x) in landed_shown {
+                    if !m.slides.contains_key(&key)
+                        && let Some((new_x, _)) = m.xs.get(&key)
                         && (shown_x - *new_x).abs() >= 0.5
                     {
                         m.slides.insert(

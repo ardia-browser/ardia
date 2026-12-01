@@ -500,61 +500,6 @@ fn write_unmigrated(
     super::store::migrate::patch_legacy_doc(fs, data_dir, &before, &doc).map(|_| Unmigrated::Saved)
 }
 
-#[cfg(test)]
-mod deferred_choice_tests {
-    use super::*;
-    use crate::sync_engine::keys::FileKeyStore;
-    use crate::sync_engine::store::RealFs;
-    use ardia_state::{BrowserState, BrowserStore, IdGen};
-
-    #[test]
-    fn a_choice_for_an_unreadable_deferred_profile_is_reported_and_keeps_the_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("sync.json");
-        let original = br#"{"v":1,"enabled":true,"deviceId":"WAIT","profiles":{"p:1":{"syncId":"x","enabled":"future"},"p:2":{"syncId":"y"}}}"#;
-        std::fs::write(&path, original).unwrap();
-        let browser = Arc::new(BrowserStore::in_memory(
-            BrowserState::default(),
-            IdGen::new(1),
-        ));
-        let choose = |choice| {
-            write_choices_each(
-                &browser,
-                Arc::new(FileKeyStore::new(dir.path())),
-                Arc::new(RealFs),
-                dir.path(),
-                &[choice],
-                false,
-            )
-        };
-        let profile = ProfileId::from("p:1");
-        for choice in [
-            SyncChoice::Profile(profile.clone(), true),
-            SyncChoice::OpenTabs(profile, false),
-        ] {
-            let result = choose(choice);
-            assert!(!result.ok);
-            assert_eq!(result.processed, 0);
-            assert_eq!(result.landed, [false]);
-            assert_eq!(std::fs::read(&path).unwrap(), original);
-        }
-
-        let missing = choose(SyncChoice::Profile(ProfileId::from("p:missing"), true));
-        assert!(missing.ok);
-        assert_eq!(missing.processed, 1);
-        assert_eq!(missing.landed, [false]);
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-
-        let readable = choose(SyncChoice::Profile(ProfileId::from("p:2"), true));
-        assert!(readable.ok);
-        assert_eq!(readable.landed, [true]);
-        let saved: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(saved["profiles"]["p:1"]["enabled"], "future");
-        assert_eq!(saved["profiles"]["p:2"]["enabled"], true);
-    }
-}
-
 fn preview_choices(coordinator: &AppCoordinator, status: &mut SyncStatus) {
     for held in &coordinator.bridge.lock().sync_init.choices {
         match &held.choice {
@@ -953,4 +898,59 @@ pub fn action(coordinator: &AppCoordinator, action: SyncAction) -> SyncReply {
         }
     });
     reply
+}
+
+#[cfg(test)]
+mod deferred_choice_tests {
+    use super::*;
+    use crate::sync_engine::keys::FileKeyStore;
+    use crate::sync_engine::store::RealFs;
+    use ardia_state::{BrowserState, BrowserStore, IdGen};
+
+    #[test]
+    fn a_choice_for_an_unreadable_deferred_profile_is_reported_and_keeps_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sync.json");
+        let original = br#"{"v":1,"enabled":true,"deviceId":"WAIT","profiles":{"p:1":{"syncId":"x","enabled":"future"},"p:2":{"syncId":"y"}}}"#;
+        std::fs::write(&path, original).unwrap();
+        let browser = Arc::new(BrowserStore::in_memory(
+            BrowserState::default(),
+            IdGen::new(1),
+        ));
+        let choose = |choice| {
+            write_choices_each(
+                &browser,
+                Arc::new(FileKeyStore::new(dir.path())),
+                Arc::new(RealFs),
+                dir.path(),
+                &[choice],
+                false,
+            )
+        };
+        let profile = ProfileId::from("p:1");
+        for choice in [
+            SyncChoice::Profile(profile.clone(), true),
+            SyncChoice::OpenTabs(profile, false),
+        ] {
+            let result = choose(choice);
+            assert!(!result.ok);
+            assert_eq!(result.processed, 0);
+            assert_eq!(result.landed, [false]);
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+        }
+
+        let missing = choose(SyncChoice::Profile(ProfileId::from("p:missing"), true));
+        assert!(missing.ok);
+        assert_eq!(missing.processed, 1);
+        assert_eq!(missing.landed, [false]);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+
+        let readable = choose(SyncChoice::Profile(ProfileId::from("p:2"), true));
+        assert!(readable.ok);
+        assert_eq!(readable.landed, [true]);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["profiles"]["p:1"]["enabled"], "future");
+        assert_eq!(saved["profiles"]["p:2"]["enabled"], true);
+    }
 }

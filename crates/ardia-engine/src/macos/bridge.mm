@@ -434,7 +434,6 @@ IMP gTerminateDelegateAnswer = nullptr;
 bool gAnsweringTerminate = false;
 uint64_t gDelegateTerminateAsked = 0;
 id gDelegateTerminateWaiting = nil;
-bool gDelegateTerminateConsumedExpired = false;
 IMP gReplyToTerminate = nullptr;
 bool gBridgeReplyingTerminate = false;
 
@@ -515,7 +514,6 @@ void ReplyForDelegateAttempt(uint64_t attempt, BOOL quit) {
   }
   gDelegateTerminateAsked = 0;
   gDelegateTerminateWaiting = nil;
-  gDelegateTerminateConsumedExpired = false;
   ReplyToTerminate(quit ? true : false);
 }
 
@@ -527,13 +525,11 @@ void ReplyToTerminateGuarded(id app, SEL cmd, BOOL quit) {
   if (gDelegateTerminateAsked != 0) {
     if (HasLiveExpiredAsyncDelegate()) {
       [ExpiredAsyncDelegates() removeObjectAtIndex:0];
-      gDelegateTerminateConsumedExpired = true;
       NSLog(@"[ardia-engine] an untagged delegate reply while a timed-out delegate is still live was ignored");
       return;
     }
     gDelegateTerminateAsked = 0;
     gDelegateTerminateWaiting = nil;
-    gDelegateTerminateConsumedExpired = false;
     CallOriginalReplyToTerminate(app, cmd, quit);
     return;
   }
@@ -568,11 +564,9 @@ void CheckDelegateTerminate(uint64_t asked) {
                    if (gDelegateTerminateAsked != asked) return;
                    NSLog(@"[ardia-engine] the app delegate didn't finish answering the system quit in time, so it is cancelled");
                    id expired = gDelegateTerminateWaiting;
-                   const bool consumed = gDelegateTerminateConsumedExpired;
                    gDelegateTerminateAsked = 0;
                    gDelegateTerminateWaiting = nil;
-                   gDelegateTerminateConsumedExpired = false;
-                   if (expired && !consumed) {
+                   if (expired) {
                      ABExpiredDelegateAttempt *entry = [ABExpiredDelegateAttempt new];
                      entry.attempt = asked;
                      entry.delegate = expired;
@@ -596,7 +590,6 @@ NSApplicationTerminateReply DelegateAnswer(IMP own, id delegate, uint64_t answer
     gAnsweringTerminate = false;
     gDelegateTerminateAsked = 0;
     gDelegateTerminateWaiting = nil;
-    gDelegateTerminateConsumedExpired = false;
     NSLog(@"[ardia-engine] the app delegate failed answering the system quit, so it is cancelled: %@",
           exception.reason);
     ReplyToTerminate(false);
@@ -619,7 +612,6 @@ bool AnswerTerminate(bool quit, uint64_t asked) {
     InstallReplyToTerminateHook();
     gDelegateTerminateAsked = answering;
     gDelegateTerminateWaiting = delegate;
-    gDelegateTerminateConsumedExpired = false;
     const NSApplicationTerminateReply reply = DelegateAnswer(own, delegate, answering);
     if (reply == NSTerminateLater) {
       if (gDelegateTerminateAsked == answering) CheckDelegateTerminate(answering);
@@ -627,7 +619,6 @@ bool AnswerTerminate(bool quit, uint64_t asked) {
     }
     gDelegateTerminateAsked = 0;
     gDelegateTerminateWaiting = nil;
-    gDelegateTerminateConsumedExpired = false;
     ReplyToTerminate(reply == NSTerminateNow);
     return true;
   }
@@ -649,7 +640,6 @@ void CheckTerminateHeld(uint64_t asked) {
 NSApplicationTerminateReply BeginTerminateAsk(id delegate, IMP own) {
   gDelegateTerminateAsked = 0;
   gDelegateTerminateWaiting = nil;
-  gDelegateTerminateConsumedExpired = false;
   gTerminateDelegate = delegate;
   gTerminateDelegateAnswer = own;
   const uint64_t asked = ++gTerminateAsks;

@@ -1002,12 +1002,12 @@ mod appkit {
         let _: () = unsafe { msg_send![&*app, replyToApplicationShouldTerminate: Bool::YES] };
         ensure(
             terminate_replies::LAST.load(Ordering::SeqCst) == -1,
-            "sixth quit absorbs one potentially-stale untagged reply",
+            "sixth quit absorbs fifth quit's late untagged reply",
         )?;
         pump_until_reply(Duration::from_secs(5));
         ensure(
             terminate_replies::LAST.load(Ordering::SeqCst) == 0,
-            "sixth quit cancels without trapping subsequent NSApp replies",
+            "sixth quit times out and still records itself as expired",
         )?;
         terminate_replies::LAST.store(-1, Ordering::SeqCst);
         let reply: usize =
@@ -1024,8 +1024,13 @@ mod appkit {
         }
         let _: () = unsafe { msg_send![&*app, replyToApplicationShouldTerminate: Bool::YES] };
         ensure(
+            terminate_replies::LAST.load(Ordering::SeqCst) == -1,
+            "sixth quit's late untagged reply is absorbed instead of settling seventh quit",
+        )?;
+        let _: () = unsafe { msg_send![&*app, replyToApplicationShouldTerminate: Bool::YES] };
+        ensure(
             terminate_replies::LAST.load(Ordering::SeqCst) == 1,
-            "consecutive quits recover NSApp replies without an extra idle reply",
+            "seventh quit's own NSApp reply succeeds once sixth quit's late reply is absorbed",
         )?;
         let _: () = unsafe { msg_send![&*app, setDelegate: std::ptr::null_mut::<AnyObject>()] };
         Ok(())

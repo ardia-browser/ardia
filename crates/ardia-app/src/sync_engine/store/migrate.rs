@@ -966,12 +966,14 @@ fn verified_torn_stub(
     if matches!(head_proof, Ok(true)) {
         return Ok(true);
     }
-    if let Some(marks) = committed_marker(fs, data_dir)?
-        && archived_input_matches(fs, data_dir, current, &marks.inputs)?
-    {
-        return Ok(true);
+    let marker_proof = committed_marker(fs, data_dir).and_then(|marks| match marks {
+        Some(marks) => archived_input_matches(fs, data_dir, current, &marks.inputs),
+        None => Ok(false),
+    });
+    match marker_proof {
+        Ok(true) => Ok(true),
+        result => head_proof.and(result),
     }
-    head_proof
 }
 
 fn archived_input_matches(
@@ -2594,6 +2596,7 @@ mod tests {
         let mut off = legacy_doc(&RealFs, dir.path()).unwrap();
         off.enabled = false;
         stop_unmigrated(&handle, dir.path(), &RealFs, off, None).unwrap();
+        drop(handle);
         let stub = stub_bytes();
         std::fs::write(&path, &stub[..stub.len() / 2]).unwrap();
 
@@ -2621,6 +2624,7 @@ mod tests {
         let mut off = legacy_doc(&RealFs, dir.path()).unwrap();
         off.enabled = false;
         stop_unmigrated(&handle, dir.path(), &RealFs, off, None).unwrap();
+        drop(handle);
         std::fs::remove_file(blocked).unwrap();
         let stub = stub_bytes();
         let name = format!(
@@ -3632,11 +3636,11 @@ mod tests {
         let store = reopen_on(fs);
         assert_eq!(&summary(&store), reference, "{at}");
         invariants::after_commit(store.head()).unwrap();
-        assert_eq!(
-            fs.read(&root.join(LEGACY_DOC)).unwrap(),
-            Some(stub_bytes()),
-            "{at}"
-        );
+        let stub = inputs
+            .iter()
+            .any(|(name, bytes)| name == LEGACY_DOC && !bytes.iter().all(u8::is_ascii_whitespace))
+            .then(stub_bytes);
+        assert_eq!(fs.read(&root.join(LEGACY_DOC)).unwrap(), stub, "{at}");
         let left: Vec<String> = fs
             .list(root)
             .unwrap()

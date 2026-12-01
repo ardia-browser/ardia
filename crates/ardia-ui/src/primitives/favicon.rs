@@ -7,8 +7,8 @@ use crate::scale::px;
 use ardia_state::ProfileId;
 use base64::Engine as _;
 use gpui::{
-    AnyElement, FontWeight, Image, ImageFormat, IntoElement, ObjectFit, SharedString, div, img,
-    prelude::*,
+    AnyElement, FontWeight, Image, ImageCacheError, ImageFormat, ImageSource, IntoElement,
+    ObjectFit, SharedString, div, img, prelude::*,
 };
 
 use crate::host::UiHost;
@@ -288,46 +288,121 @@ pub fn white_glyph_pixels(source: &image::RgbaImage) -> image::RgbaImage {
     })
 }
 
-fn white_glyphs()
--> &'static parking_lot::Mutex<std::collections::HashMap<u64, Option<Arc<gpui::RenderImage>>>> {
-    static GLYPHS: std::sync::OnceLock<
-        parking_lot::Mutex<std::collections::HashMap<u64, Option<Arc<gpui::RenderImage>>>>,
-    > = std::sync::OnceLock::new();
-    GLYPHS.get_or_init(Default::default)
+pub fn downscaled(raster: &image::RgbaImage, width: u32, height: u32) -> image::RgbaImage {
+    let premultiplied = image::Rgba32FImage::from_fn(raster.width(), raster.height(), |x, y| {
+        let [r, g, b, a] = raster.get_pixel(x, y).0.map(|v| f32::from(v) / 255.0);
+        image::Rgba([r * a, g * a, b * a, a])
+    });
+    let resized = image::imageops::resize(
+        &premultiplied,
+        width,
+        height,
+        image::imageops::FilterType::Lanczos3,
+    );
+    image::RgbaImage::from_fn(width, height, |x, y| {
+        let [r, g, b, a] = resized.get_pixel(x, y).0;
+        let alpha = a.clamp(0.0, 1.0);
+        let channel = |value: f32| {
+            let straight = if alpha > 0.0 { value / alpha } else { 0.0 };
+            (straight.clamp(0.0, 1.0) * 255.0).round() as u8
+        };
+        image::Rgba([
+            channel(r),
+            channel(g),
+            channel(b),
+            (alpha * 255.0).round() as u8,
+        ])
+    })
 }
 
-pub const WHITE_GLYPHS_KEPT: usize = 64;
+pub fn fit_within(raster: image::RgbaImage, side: u32) -> image::RgbaImage {
+    let (width, height) = raster.dimensions();
+    if width <= side && height <= side {
+        return raster;
+    }
+    let scale = side as f32 / width.max(height) as f32;
+    let fit = |extent: u32| ((extent as f32 * scale).round() as u32).clamp(1, side);
+    downscaled(&raster, fit(width), fit(height))
+}
 
-pub fn white_glyph_image(source: &Image) -> Option<Arc<gpui::RenderImage>> {
-    if let Some(found) = white_glyphs().lock().get(&source.id) {
-        return found.clone();
+pub const MAX_DEVICE_ICON_SOURCE: u32 = 1024;
+
+fn shrinkable(image: &Image, white: bool) -> bool {
+    match image.format {
+        ImageFormat::Png => true,
+        ImageFormat::Jpeg | ImageFormat::Webp => white,
+        _ => false,
     }
-    if !matches!(
-        source.format,
-        gpui::ImageFormat::Png | gpui::ImageFormat::Jpeg | gpui::ImageFormat::Webp
-    ) {
-        return None;
+}
+
+pub fn device_icon(bytes: &[u8], device_side: u32, white: bool) -> Option<Arc<gpui::RenderImage>> {
+    let decoded = super::web_image::thumbnail(bytes, MAX_DEVICE_ICON_SOURCE)?;
+    let mut pixels = fit_within(decoded, device_side.max(1));
+    if white {
+        pixels = white_glyph_pixels(&pixels);
+    } else {
+        for pixel in pixels.pixels_mut() {
+            pixel.0.swap(0, 2);
+        }
     }
-    let made = super::web_image::thumbnail(&source.bytes, DATA_URI_SIDE)
-        .map(|decoded| white_glyph_pixels(&decoded))
-        .map(|pixels| Arc::new(gpui::RenderImage::new([image::Frame::new(pixels)])));
-    if made.is_some() {
-        ardia_telemetry::counts::count("tile_white_glyphs");
+    Some(Arc::new(gpui::RenderImage::new([image::Frame::new(
+        pixels,
+    )])))
+}
+
+enum DeviceIcon {}
+
+impl gpui::Asset for DeviceIcon {
+    type Source = (Arc<Image>, u32);
+    type Output = Result<Arc<gpui::RenderImage>, ImageCacheError>;
+
+    fn load(
+        source: Self::Source,
+        _: &mut gpui::App,
+    ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+        let (image, device_side) = source;
+        async move {
+            device_icon(&image.bytes, device_side, false).ok_or_else(|| {
+                ImageCacheError::Io(Arc::new(std::io::Error::other("the icon didn't decode")))
+            })
+        }
     }
-    let mut kept = white_glyphs().lock();
-    if kept.len() >= WHITE_GLYPHS_KEPT {
-        kept.clear();
-    }
-    kept.insert(source.id, made.clone());
-    made
+}
+
+type WhiteGlyphs = HashMap<(u64, u32), Option<Arc<gpui::RenderImage>>>;
+
+thread_local! {
+    static WHITE_GLYPHS: RefCell<WhiteGlyphs> = RefCell::new(HashMap::new());
+}
+
+fn white_glyph_image(source: &Image, device_side: u32) -> Option<Arc<gpui::RenderImage>> {
+    WHITE_GLYPHS.with(|glyphs| {
+        glyphs
+            .borrow_mut()
+            .entry((source.id, device_side))
+            .or_insert_with(|| {
+                let made = device_icon(&source.bytes, device_side, true);
+                if made.is_some() {
+                    ardia_telemetry::counts::count("tile_white_glyphs");
+                }
+                made
+            })
+            .clone()
+    })
 }
 
 pub fn white_glyph(favicon: &Favicon, side: f32) -> Option<AnyElement> {
     let source = match favicon {
-        Favicon::Image(image) | Favicon::Template { image, .. } => image,
+        Favicon::Image(image) | Favicon::Template { image, .. } => Arc::clone(image),
         _ => return None,
     };
-    let glyph = white_glyph_image(source)?;
+    if !shrinkable(&source, true) {
+        return None;
+    }
+    let glyph = ImageSource::Custom(Arc::new(move |window, _| {
+        let device_side = (f32::from(px(side)) * window.scale_factor()).round() as u32;
+        white_glyph_image(&source, device_side).map(Ok)
+    }));
     Some(
         div()
             .debug_selector(|| "tile-white-glyph".into())
@@ -339,7 +414,15 @@ pub fn white_glyph(favicon: &Favicon, side: f32) -> Option<AnyElement> {
 }
 
 fn rounded_image(image: Arc<Image>, side: f32) -> AnyElement {
-    img(image)
+    let source = if shrinkable(&image, false) {
+        ImageSource::Custom(Arc::new(move |window, cx| {
+            let device_side = (f32::from(px(side)) * window.scale_factor()).round() as u32;
+            window.use_asset::<DeviceIcon>(&(Arc::clone(&image), device_side), cx)
+        }))
+    } else {
+        ImageSource::Image(image)
+    };
+    img(source)
         .flex_none()
         .size(px(side))
         .rounded(px(favicon_radius(side)))
@@ -532,6 +615,69 @@ pub fn render_favicon(favicon: &Favicon, side: f32, p: &Palette) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icons_shrink_to_the_device_pixels_they_fill_in_gpui_channel_order() {
+        let big = image::RgbaImage::from_pixel(64, 48, image::Rgba([200, 10, 30, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        big.write_to(&mut png, image::ImageFormat::Png)
+            .expect("encodes");
+        let png = png.into_inner();
+        let side = |image: &gpui::RenderImage| {
+            let size = image.size(0);
+            (size.width.0, size.height.0)
+        };
+        let at_1x = device_icon(&png, 16, false).expect("decodes");
+        assert_eq!(side(&at_1x), (16, 12));
+        assert_eq!(at_1x.as_bytes(0).expect("pixels")[..4], [30, 10, 200, 255]);
+        assert_eq!(
+            side(&device_icon(&png, 32, false).expect("decodes")),
+            (32, 24)
+        );
+        assert_eq!(
+            side(&device_icon(&png, 128, false).expect("decodes")),
+            (64, 48)
+        );
+        let white = device_icon(&png, 16, true).expect("decodes");
+        assert_eq!(
+            white.as_bytes(0).expect("pixels")[..4],
+            [255, 255, 255, 255]
+        );
+        assert!(device_icon(&[1, 2, 3], 16, false).is_none());
+        let mut wide = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(
+            MAX_DEVICE_ICON_SOURCE * 2,
+            MAX_DEVICE_ICON_SOURCE / 2,
+            image::Rgba([200, 10, 30, 255]),
+        )
+        .write_to(&mut wide, image::ImageFormat::Png)
+        .expect("encodes");
+        let fitted = device_icon(&wide.into_inner(), 16, false).expect("decodes");
+        assert_eq!(side(&fitted), (16, 4));
+    }
+
+    #[test]
+    fn downscaling_keeps_edges_free_of_dark_fringes() {
+        let big = image::RgbaImage::from_fn(144, 144, |x, y| {
+            let inside = (24..120).contains(&x) && (40..104).contains(&y);
+            if inside {
+                image::Rgba([234, 51, 35, 255])
+            } else {
+                image::Rgba([0, 0, 0, 0])
+            }
+        });
+        let small = downscaled(&big, 32, 32);
+        assert_eq!(small.dimensions(), (32, 32));
+        for pixel in small.pixels() {
+            let [r, g, b, a] = pixel.0;
+            if a >= 16 {
+                assert!(r >= 220, "a dark fringe crept in: {:?}", pixel.0);
+                assert!(g <= 70 && b <= 55, "{:?}", pixel.0);
+            }
+        }
+        assert_eq!(small.get_pixel(0, 0).0[3], 0);
+        assert_eq!(small.get_pixel(16, 16).0, [234, 51, 35, 255]);
+    }
 
     const DOT: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 

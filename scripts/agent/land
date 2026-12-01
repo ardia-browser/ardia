@@ -38,6 +38,7 @@ BOARD_REMOTE = os.environ.get("LAND_BOARD_REMOTE") or f"https://github.com/{REPO
 BOARD_BRANCH = "pr-board"
 FETCH_EVERY = float(os.environ.get("LAND_FETCH_EVERY", "60"))
 ASK_EVERY = float(os.environ.get("LAND_ASK_EVERY", "600"))
+LOCK_WAIT = float(os.environ.get("LAND_LOCK_WAIT", "75"))
 STALE_AFTER = float(os.environ.get("LAND_STALE_AFTER", str(20 * 60)))
 NOW = float(os.environ["LAND_NOW"]) if os.environ.get("LAND_NOW") else None
 EXIT_LANDED, EXIT_BOARD, EXIT_NEEDS_YOU, EXIT_CLOSED, EXIT_DEADLINE = 0, 2, 3, 4, 124
@@ -68,7 +69,15 @@ def fetch_board():
     cache = os.path.join(CACHE, hashlib.sha256(BOARD_REMOTE.encode()).hexdigest()[:16])
     os.makedirs(cache, exist_ok=True)
     with open(os.path.join(cache, ".lock"), "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        waited_until = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= waited_until:
+                    raise BoardUnavailable(f"another fetch of the board held its cache for {int(LOCK_WAIT)} s")
+                time.sleep(0.2)
         if not os.path.exists(os.path.join(cache, "HEAD")):
             init = git("init", "--bare", "-q", cache)
             if init.returncode:
@@ -118,6 +127,8 @@ def find(board, number):
 
 def needs_you(entry, default_branch):
     reasons = []
+    if entry.get("draft"):
+        reasons.append("it's a draft: mark it ready for review")
     if entry.get("base") != default_branch:
         reasons.append(f"based on {entry.get('base')}, not {default_branch}")
     if entry.get("mergeable") == "CONFLICTING":

@@ -222,3 +222,22 @@ test("a board with no readable time is refused with exit 2", () => {
   assert.equal(result.status, 2);
   assert.match(result.out, /no readable generatedAt/);
 });
+
+test("a draft needs the agent instead of waiting out the deadline", () => {
+  const { env } = setup({ prs: [entry({ draft: true, gate: "pending", gateReasons: ["Draft: mark it ready for review"] })] });
+  const result = run(["--watch", "7", "--deadline", "5"], env);
+  assert.equal(result.status, 3);
+  assert.match(result.out, /draft/);
+});
+
+test("a board cache held by another fetch is given up on with exit 2, not waited on forever", () => {
+  const dir = join(scratch, "locked");
+  const env = { ...process.env, LAND_BOARD_REMOTE: join(dir, "none.git"), LAND_BOARD_CACHE: dir, LAND_NOW: String(NOW), LAND_LOCK_WAIT: "0.3" };
+  delete env.LAND_BOARD_FILE;
+  run(["--status", "7"], env);
+  const cacheDir = spawnSync("bash", ["-c", `ls -d ${dir}/*/ | head -1`], { encoding: "utf8" }).stdout.trim();
+  const holder = spawnSync("python3", ["-c", `import fcntl,time,subprocess,sys\nf=open("${cacheDir}.lock","w")\nfcntl.flock(f,fcntl.LOCK_EX)\nr=subprocess.run(sys.argv[1:],capture_output=True,text=True)\nprint(r.returncode)\nprint(r.stderr)`, land, "--status", "7"], { env, encoding: "utf8", timeout: 15000 });
+  const [code, ...rest] = holder.stdout.split("\n");
+  assert.equal(code, "2", holder.stdout + holder.stderr);
+  assert.match(rest.join("\n"), /held its cache/);
+});

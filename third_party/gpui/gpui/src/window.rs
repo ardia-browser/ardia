@@ -3951,6 +3951,7 @@ impl Window {
 
     pub(crate) fn appearance_changed(&mut self, cx: &mut App) {
         self.appearance = self.platform_window.appearance();
+        self.refresh();
 
         self.appearance_observers
             .clone()

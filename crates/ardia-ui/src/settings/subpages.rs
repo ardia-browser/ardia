@@ -1574,11 +1574,14 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
         settings_rows.push(
             row("ext-options", &p)
                 .title_line("Extension options")
-                .child(button(
-                    view,
-                    "ext-options-open",
-                    "Open",
-                    panes::open_page_owned(view, url.clone()),
+                .child(tagged(
+                    "ext-options-open".into(),
+                    button(
+                        view,
+                        "ext-options-open",
+                        "Open",
+                        panes::open_page_in_profile(profile, url.clone()),
+                    ),
                 ))
                 .into_any_element(),
         );
@@ -1587,11 +1590,14 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
         settings_rows.push(
             row("ext-store", &p)
                 .title_line("View in Chrome Web Store")
-                .child(button(
-                    view,
-                    "ext-store-open",
-                    "Open",
-                    panes::open_page_owned(view, url.clone()),
+                .child(tagged(
+                    "ext-store-open".into(),
+                    button(
+                        view,
+                        "ext-store-open",
+                        "Open",
+                        panes::open_page_in_profile(profile, url.clone()),
+                    ),
                 ))
                 .into_any_element(),
         );

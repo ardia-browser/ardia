@@ -929,6 +929,7 @@ pub(crate) fn main_busy_ended(at_ns: u64) {
     stall(since, us, culprit, counted);
 }
 
+#[cfg(test)]
 pub(crate) fn note_stall(at_ns: u64, us: u64, culprit: &'static str) {
     stall(at_ns, us, culprit, began_this_period(at_ns));
 }

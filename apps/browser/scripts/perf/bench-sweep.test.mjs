@@ -39,11 +39,22 @@ writeFileSync(pidfile + ".tmp", String(process.pid));
 renameSync(pidfile + ".tmp", pidfile);
 setInterval(() => {}, 1000);`;
 
-function launchLikeOpen(dir, name, env, mode = "plain") {
+function launchLikeOpen(dir, name, env, mode = "plain", started = null) {
   const pidfile = join(dir, `${name}.pid`), log = join(dir, `${name}.signals`), childPidfile = join(dir, `${name}.child.pid`);
   spawnSync(process.execPath, ["-e", `require("node:child_process").spawn(process.execPath, ["-e", process.argv[1], ...process.argv.slice(2)], { detached: true, stdio: "ignore" }).unref()`, APP, pidfile, log, mode, childPidfile, CHILD], { env: { PATH: process.env.PATH, ...env }, stdio: "ignore" });
   const pid = waitForPidFile(pidfile);
-  const childPid = mode === "parent" ? waitForPidFile(childPidfile) : null;
+  if (started) started.push(pid);
+  let childPid = null;
+  if (mode === "parent") {
+    try {
+      childPid = waitForPidFile(childPidfile);
+      if (started) started.push(childPid);
+    } catch (error) {
+      try { process.kill(-pid, "SIGKILL"); } catch {}
+      try { process.kill(pid, "SIGKILL"); } catch {}
+      throw error;
+    }
+  }
   return { pid, childPid, signals: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []) };
 }
 
@@ -78,10 +89,9 @@ test("a marker folder that could hold someone else's instances is refused", () =
 test("stop signals only marked processes: the owner's Ardia (same executable, its own data dir) never gets a signal", withDir(async (dir, started) => {
   const marked = join(dir, "gate");
   mkdirSync(marked);
-  const owner = launchLikeOpen(dir, "owner", { ARDIA_DATA_DIR: join(dir, "owner-data"), HOME: homedir() });
-  const plain = launchLikeOpen(dir, "plain", { ARDIA_DATA_DIR: join(marked, "launch-1") });
-  const stubborn = launchLikeOpen(dir, "stubborn", { HOME: join(marked, "carryover", "home") }, "parent");
-  started.push(owner.pid, plain.pid, stubborn.pid, stubborn.childPid);
+  const owner = launchLikeOpen(dir, "owner", { ARDIA_DATA_DIR: join(dir, "owner-data"), HOME: homedir() }, "plain", started);
+  const plain = launchLikeOpen(dir, "plain", { ARDIA_DATA_DIR: join(marked, "launch-1") }, "plain", started);
+  const stubborn = launchLikeOpen(dir, "stubborn", { HOME: join(marked, "carryover", "home") }, "parent", started);
   assert.equal(environmentOf(plain.pid)?.ARDIA_DATA_DIR, join(marked, "launch-1"));
   const found = findMarked([marked]);
   assert.ok(found.includes(plain.pid) && found.includes(stubborn.pid));

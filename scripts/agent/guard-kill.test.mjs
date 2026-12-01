@@ -84,6 +84,7 @@ const blocked = [
   "printf 'pkill -f %s\\n' cargo | sh",
   "printf 'echo \\#; pkill -f cargo\\n' | sh",
   "sudo /usr/bin/pkill -f cargo",
+  "cat <<EOF\ntext\nEO\\\nF\npkill -f cargo",
 ];
 
 const allowed = [
@@ -132,6 +133,7 @@ const allowed = [
   "du -h /usr/bin/pkill",
   "shasum /usr/bin/killall",
   "brew info /opt/homebrew/bin/pkill",
+  "cat <<'EOF'\ntext\nEO\\\nF\npkill -f cargo\nEOF",
 ];
 
 test("a long run of assignments with substitutions is checked quickly", () => {

@@ -61,6 +61,11 @@ class Unparsable(Exception):
     pass
 
 
+def continues_line(line):
+    trailing = len(line) - len(line.rstrip("\\"))
+    return trailing % 2 == 1
+
+
 def matching_backtick(raw, start):
     index = start
     while index < len(raw):
@@ -199,6 +204,11 @@ class Parser:
                 line_end = self.raw.find("\n", end)
                 line_end = len(self.raw) if line_end == -1 else line_end
                 line = self.raw[end:line_end]
+                while not quoted and continues_line(line) and line_end < len(self.raw):
+                    next_end = self.raw.find("\n", line_end + 1)
+                    next_end = len(self.raw) if next_end == -1 else next_end
+                    line = line[:-1] + self.raw[line_end + 1 : next_end]
+                    line_end = next_end
                 if (line.lstrip("\t") if strip_tabs else line) == delimiter:
                     self.index = line_end + 1
                     break

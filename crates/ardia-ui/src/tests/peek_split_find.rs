@@ -1332,3 +1332,79 @@ fn escape_closes_peeks_find_bar_before_closing_peek(cx: &mut TestAppContext) {
         "second Escape closes Peek"
     );
 }
+
+#[gpui::test]
+fn closing_peek_find_over_new_tab_does_not_focus_the_source_hero(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.keys(cx, "cmd-t");
+    assert!(
+        browser.view(cx, |view| view.panel.is_hero()),
+        "new tab opens the hero search box"
+    );
+    browser.act(
+        cx,
+        Action::OpenPeek {
+            window: browser.window.clone(),
+            url: "https://peek-over-ntp.example/".into(),
+            source: None,
+        },
+    );
+    browser.open_peek_fully(cx);
+    let peek_tab = browser
+        .state()
+        .shown_peek(browser.window.as_str())
+        .expect("peek open")
+        .tab_id
+        .clone();
+    browser.act(
+        cx,
+        Action::SetFind {
+            tab: peek_tab.clone(),
+            find: ardia_state::tabs::FindState {
+                open: true,
+                query: "needle".into(),
+                ..ardia_state::tabs::FindState::default()
+            },
+        },
+    );
+    browser
+        .handle
+        .update(cx, |view, window, cx| {
+            window.focus(&view.focus, cx);
+        })
+        .expect("focus window");
+    cx.run_until_parked();
+
+    browser.keys(cx, "escape");
+    browser.settle_peek(cx);
+
+    let after = browser.state();
+    assert!(
+        !after.tab(peek_tab.as_str()).unwrap().live.find.open,
+        "Escape closes Peek's find bar"
+    );
+    assert!(
+        after.shown_peek(browser.window.as_str()).is_some(),
+        "Peek remains open after closing its find bar"
+    );
+    let hero_focused = browser
+        .handle
+        .update(cx, |view, window, cx| {
+            view.panel.input.read(cx).is_focused(window)
+        })
+        .expect("read hero focus");
+    assert!(
+        !hero_focused,
+        "closing Peek's find bar must not move focus to the source new-tab hero behind Peek"
+    );
+
+    browser.keys(cx, "escape");
+    browser.settle_peek(cx);
+    assert!(
+        browser
+            .state()
+            .shown_peek(browser.window.as_str())
+            .is_none(),
+        "second Escape closes Peek even over a new-tab hero"
+    );
+}

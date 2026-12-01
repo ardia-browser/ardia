@@ -1,0 +1,288 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join, posix } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const read = (path) => readFileSync(join(root, path), "utf8");
+const matches = (text, pattern) => [...text.matchAll(pattern)].map((match) => match[1]);
+const quoted = (text) => matches(text, /"([^"\n]+)"/g);
+const withoutComments = (text) => text.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+  (token) => token.startsWith("/") ? token.replace(/[^\n]/g, " ") : token);
+
+function files(dir, filter) {
+  return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((entry) => {
+    const path = `${dir}/${entry.name}`;
+    if (entry.isDirectory() && !["node_modules", "tests", "race_lab", "fixtures"].includes(entry.name)) return files(path, filter);
+    return entry.isFile() && filter(path) ? [path] : [];
+  }).sort();
+}
+
+function block(text, pattern, name) {
+  const match = pattern.exec(text);
+  assert.ok(match?.[1]?.trim(), `cannot read ${name}`);
+  return match[1];
+}
+
+function requireParity(wanted, actual, exceptions = {}) {
+  assert.ok(wanted.length, "the source declares at least one item");
+  const missing = new Set(wanted.filter((key) => !actual.has(key)));
+  assert.deepEqual([...missing].filter((key) => !exceptions[key]).sort(), [], "missing GPUI equivalents");
+  assert.deepEqual(Object.keys(exceptions).filter((key) => !missing.has(key)), [], "remove unused parity exemptions");
+}
+
+const rust = (dir) => files(dir, (path) => /\.rs$/.test(path) && !/(?:^|\/)[^/]*tests?\.rs$/.test(path));
+const app = "crates/ardia-app/src";
+const ui = "crates/ardia-ui/src";
+const state = "crates/ardia-state/src";
+const desktop = "apps/desktop/src";
+const browser = "apps/browser/src";
+const production = (text) => withoutComments(text.split(/^#\[cfg\(test\)\]\s*\nmod tests\b/m)[0]);
+
+const settingsTargets = () => {
+  const rows = read(`${ui}/settings/rows.rs`);
+  const detail = read(`${ui}/settings/destination.rs`);
+  return new Set([
+    ...matches(block(rows, /pub const fn title[\s\S]*?match self \{([\s\S]*?)\n        \}/, "GPUI pane titles"), /=> "([^"]+)"/g),
+    ...matches(block(rows, /const SECTION_ALIASES[^=]+=[^\[]*\[([\s\S]*?)\];/, "GPUI pane aliases"), /\("([^"]+)", Pane::/g),
+    ...matches(block(detail, /pub fn from_section[\s\S]*?match lower\.as_str\(\) \{([\s\S]*?)\n            _ =>/, "GPUI Settings destinations"), /"([a-z]+)"(?=[ |])/g),
+  ].map((name) => name.toLowerCase()));
+};
+
+const tsSources = (dir) => files(dir, (path) => /\.tsx?$/.test(path) && !/\.(?:test|spec|d)\.tsx?$/.test(path));
+const explicitRoutes = (source) => matches(source, /(?:["'`])ardia:\/\/([a-z][a-z\d-]*(?:\/[a-z][a-z\d-]*)?)(?=[/?#"'\x60\\])/gi);
+const isDestination = (route, native, sections) => {
+  const [host, section] = route.toLowerCase().split("/");
+  return native.has(host) && (host !== "settings" || !section || sections.has(section));
+};
+
+test("desktop internal URLs are routed and native routes render through the GPUI page dispatcher", () => {
+  const core = read("packages/core/src/appUrls.ts");
+  const rnPages = quoted(block(read(`${browser}/state/pages/urls.ts`), /INTERNAL_PAGES[^=]+=(\s*\{[\s\S]*?\n\});/, "desktop page catalog"));
+  const appPages = quoted(block(core, /APP_PAGE_HOSTS\s*=\s*\[([^\]]+)\]/, "desktop app URL hosts"));
+  assert.equal(rnPages.length, appPages.length, "every typed desktop page has a catalog entry");
+  const router = read(`${state}/omnibox/url.rs`);
+  const appHosts = quoted(block(router, /const APP_PAGES[^=]+=[^\[]*\[([^\]]+)\]/, "GPUI app URL hosts"));
+  const renderHosts = matches(block(read(`${ui}/pages/mod.rs`), /pub fn of\([\s\S]*?match host\.as_str\(\) \{([\s\S]*?)\n        \}/, "GPUI page dispatcher"), /"([a-z-]+)"\s*=>/g);
+  const destinations = settingsTargets();
+  const native = new Set([...appHosts.filter((host) => renderHosts.includes(host)), ...renderHosts.filter((host) => host === "newtab"), "settings"]);
+  const desktopRouter = block(core, /export function appUrlRoute[\s\S]*?\{\n([\s\S]*?)^\}/m, "desktop app URL router");
+  const gpuiRouter = block(router, /pub fn app_url_route[\s\S]*?\{\n([\s\S]*?)^\}/m, "GPUI app URL router");
+  const builtin = matches(desktopRouter, /parts\.host === "([^"]+)"/g);
+  for (const host of builtin) assert.match(gpuiRouter, new RegExp(`"${host}"\\s*=>`));
+  requireParity([...appPages, ...builtin], native);
+  const exceptions = {
+    "crates/ardia-ui/src/pages/history_model.rs#flags": "Chromium diagnostic WebUI",
+    "apps/browser/src/lib/legacy.ts#game": "Legacy game URL retained for data migration",
+    "crates/ardia-app/src/sync_engine/adapters/mod.rs#game": "Legacy game URL retained for data migration",
+    "crates/ardia-app/src/control_ops.rs#ardia-fixture-unknown": "Negative route fixture under cfg(test)",
+  };
+  const unrouted = [];
+  for (const path of [...tsSources(desktop), ...tsSources(browser), ...rust(ui), ...rust(app)]) {
+    for (const url of explicitRoutes(production(read(path)))) {
+      if (exceptions[`${path}#${url}`] || isDestination(url, native, destinations)) continue;
+      unrouted.push(`${path} → ardia://${url}`);
+    }
+  }
+  assert.deepEqual([...new Set(unrouted)], []);
+});
+
+test("desktop settings panes, sections and deep-link targets have a native counterpart", () => {
+  const rows = read(`${ui}/settings/rows.rs`);
+  const sections = new Set(matches(rows, /\brow\(\s*"([a-z]+)\.[^"]+"\s*,\s*\w+\s*,\s*"[^"]+"/g));
+  requireParity(matches(read(`${browser}/components/settings/settingsIndex.ts`), /^  ([a-z]+): \{ title:/gm), sections);
+  const nativeSections = new Set([...rows.matchAll(/\brow\(\s*"([a-z]+)\.[^"]+"\s*,\s*\w+\s*,\s*"([^"]+)"/g)].map(([, pane, title]) => `${pane}/${title}`));
+  const rnSections = tsSources(`${browser}/components/settings/rows`).flatMap((path) => {
+    const text = read(path);
+    const pane = matches(text, /^  ([a-z]+): \[/gm)[0];
+    return matches(text, /\bsection:\s*"([^"]+)"/g).map((title) => `${pane}/${title}`);
+  });
+  requireParity(rnSections, nativeSections, {
+    "appearance/Window buttons": "Desktop compositor-specific title bar controls",
+    "profiles/For all profiles": "GPUI places the shared profile controls in their feature sections",
+  });
+  const sectionLinks = [...tsSources(browser), ...tsSources(desktop)].flatMap((path) =>
+    matches(withoutComments(read(path)), /\b(?:openSettings|showSettings)\(\s*"([a-zA-Z]+)"\s*(?=[,)])/g));
+  for (const section of sectionLinks) assert.ok(settingsTargets().has(section.toLowerCase()), `Settings destination ${section}`);
+});
+
+test("desktop default shortcuts and native menu actions are registered in GPUI", () => {
+  const catalog = read(`${browser}/state/commands/commandCatalog.ts`);
+  const tsSpecs = [...catalog.matchAll(/^  (\w+): \{([\s\S]*?)(?=^  \w+: \{|^\} as const)/gm)];
+  const rustCatalog = read(`${state}/commands.rs`);
+  const ids = new Map([...rustCatalog.matchAll(/^    (\w+) = "([^"]+)",/gm)].map(([, variant, id]) => [variant, id]));
+  const rustSpecs = [...rustCatalog.matchAll(/\bspec\(\s*Command::(\w+),([\s\S]*?)(?=\bspec\(\s*Command::|^\];)/gm)];
+  const nativeKeys = new Set(rustSpecs.flatMap(([, id, spec]) => matches(spec, /\.keys\(\s*&\[([^\]]+)\]/g).flatMap(quoted).map((key) => `${ids.get(id)} ${key}`)));
+  const nativeMenus = production(read("crates/ardia-engine/src/macos/menu.rs"));
+  const actions = new Set(matches(nativeMenus, /\bcommand\(\s*(?:&?format!\([^\n]+?\)|&entry\.title|"[^"]+")\s*,\s*"([^"]+)"/g));
+  for (const id of matches(nativeMenus, /\bentries\(\s*&context\.\w+\s*,\s*"([^"]+)"/g)) actions.add(id);
+  const rnActions = matches(read(`${desktop}/appMenu.ts`), /\b(?:cmd|entry)\(\s*"([a-zA-Z]+)"/g);
+  requireParity(rnActions, actions, {
+    addFolderToSidebar: "GPUI offers the action on folders in its bookmarks view",
+    openBookmark: "GPUI opens bookmarks in its bookmarks view and bookmarks bar",
+    restoreArcFolders: "GPUI restores Arc folders in its bookmarks view",
+  });
+  const expected = tsSpecs.flatMap(([, id, spec]) => matches(spec.split("variants:")[0], /\bkeys:\s*\[([^\]]+)\]/g).flatMap(quoted).map((key) => `${id} ${key}`));
+  const macSwitcher = block(rustCatalog, /const SWITCHER: [^=]+=[^\[]*\[([\s\S]*?)\];/, "GPUI tab switcher variants");
+  for (const [, variant, keys] of macSwitcher.matchAll(/variant\("([^"]+)", [^\n]+?\.keys\(&\[([^\]]+)\]/g)) {
+    for (const key of quoted(keys)) nativeKeys.add(`tabSwitcher:${variant} ${key}`);
+  }
+  const rnSwitcher = tsSpecs.find(([, id]) => id === "tabSwitcher")?.[2] ?? "";
+  for (const [, variant, keys] of rnSwitcher.matchAll(/^(?: +)([a-z]+): \{ title: [^\n]+?keys: \[([^\]]+)\]/gm)) {
+    expected.push(...quoted(keys).map((key) => `tabSwitcher:${variant} ${key}`));
+  }
+  assert.ok(expected.some((key) => key.startsWith("tabSwitcher:")), "the desktop declares tab switcher keys");
+  requireParity(expected, nativeKeys);
+});
+
+function expressionAt(source, start) {
+  let depth = 0;
+  for (let at = start; at < source.length; at++) {
+    const c = source[at];
+    if (c === "(") depth++;
+    if (c === ")" && --depth === 0) return source.slice(start, at + 1);
+  }
+  return "";
+}
+
+function threadTimers(source) {
+  const code = production(source).replace(/"(?:\\.|[^"\\])*"/g, '""');
+  return [...code.matchAll(/\b(?:thread\s*::\s*spawn|(?:Builder::new\(\)[^;]*?|\bthread_builder)\s*\.\s*spawn)\s*\(/g)].flatMap((m) => {
+    const body = expressionAt(code, m.index + m[0].length - 1);
+    return /\b(?:sleep|park_timeout|recv_timeout)\s*\(|\b(?:loop\s*\{|while\s+(?:true|let)\b)/.test(body) ? [code.slice(0, m.index).split("\n").length] : [];
+  });
+}
+
+test("app and UI timers and loops never add a dedicated worker thread", () => {
+  const dedicatedWorkers = {
+    "calendar.rs": 1,
+    "context_menu_share.rs": 1,
+    "control_decide.rs": 1,
+    "control_events.rs": 3,
+    "control_holds.rs": 1,
+    "control_signals.rs": 1,
+    "control_workspace.rs": 1,
+    "counted.rs": 1,
+    "import_run.rs": 1,
+    "intro_music.rs": 1,
+    "native_messaging.rs": 1,
+    "net.rs": 1,
+    "plugins/official.rs": 1,
+    "plugins/service.rs": 5,
+    "plugins/service/hooks.rs": 1,
+    "plugins/service/official_updates.rs": 1,
+    "plugins/service/program_links.rs": 1,
+    "report.rs": 2,
+    "scripting.rs": 1,
+    "shutdown_watchdog.rs": 1,
+    "symbols.rs": 1,
+    "tab_lifecycle.rs": 1,
+    "telemetry_events.rs": 1,
+    "translate/mod.rs": 1,
+    "webkit/notifications.rs": 2,
+    "webkit/tabs.rs": 1,
+  };
+  const extra = [];
+  for (const path of [...rust(app), ...rust(ui)]) {
+    const lines = threadTimers(read(path));
+    const allowed = dedicatedWorkers[path.slice(app.length + 1)] ?? 0;
+    if (lines.length !== allowed) extra.push(`${path}${lines.map((line) => `:${line}`).join(",")} (${lines.length} workers, ${allowed} allowed)`);
+  }
+  assert.deepEqual(extra, [], "use TimerWheel, the runtime or an approved worker pool");
+});
+
+function unbudgetedRows(source, horizontalByDefault = false) {
+  const code = production(source).replace(/"(?:\\.|[^"\\])*"/g, '""');
+  return [...code.matchAll(/\bdiv\(\)/g)].flatMap((match) => {
+    let end = match.index + match[0].length;
+    const methods = new Set();
+    for (;;) {
+      const method = /\s*\.(\w+)\(/y;
+      method.lastIndex = end;
+      const call = method.exec(code);
+      if (!call) break;
+      const args = expressionAt(code, method.lastIndex - 1);
+      if (!args) break;
+      methods.add(call[1]);
+      end = method.lastIndex + args.length - 1;
+    }
+    const horizontal = methods.has("flex_row") ||
+      (horizontalByDefault && methods.has("flex") && methods.has("children") && !methods.has("flex_col"));
+    const bounded = ["w", "w_full", "max_w", "overflow_hidden", "overflow_x_hidden", "overflow_x_scroll"].some((name) => methods.has(name));
+    return methods.has("flex_none") && horizontal && !bounded ? [code.slice(0, match.index).split("\n").length] : [];
+  });
+}
+
+test("sidebar and toolbar rows reserve width or clip horizontal overflow", () => {
+  const filesToCheck = [...rust(`${ui}/sidebar`), ...rust(`${ui}/content`)];
+  const violations = filesToCheck.flatMap((path) => {
+    const header = /\/(?:header|toolbar)\.rs$/.test(path);
+    return unbudgetedRows(read(path), header).map((line) => `${path}:${line}`);
+  });
+  assert.deepEqual(violations, []);
+});
+
+const releaseSmoke = ".claude/skills/release/scripts";
+const shell = (line) => line.replace(/(?:^|\s)#.*$/, "");
+const scriptFiles = () => [
+  ...files(".github/workflows", (path) => /\.ya?ml$/.test(path)),
+  ...files(releaseSmoke, (path) => /(?:smoke|check)\.(?:mjs|sh)$/.test(path)),
+  ...files("scripts", (path) => /(?:smoke|ux-invariants)(?:\.[^.]+)*\.(?:sh|mjs|py)$/.test(path) && !path.includes(".test.")),
+];
+
+function unsafeLaunches(source) {
+  return source.split("\n").flatMap((line, i, lines) => {
+    const code = shell(line);
+    const beforeEnd = lines[i + 1] ?? "";
+    const launch = /(?:^|[;&|]\s*|\brun:\s+)(?:env +)?\s*(?:\/usr\/bin\/)?open\s+/.test(code);
+    const scripted = /(?:execFile(?:Sync)?|spawn(?:Sync)?)\(\s*["'](?:\/usr\/bin\/)?open["']/.test(code);
+    const clipboard = /(?:^|[\s"'])(?:pbpaste|pbcopy|NSPasteboard\.general|kAXPasteboard)(?=$|[\s"'.])/.test(code);
+    const profile = /(?:~|\$HOME|\$\{HOME\})\/Library\/(?:Application Support|Documents)\/(?:Ardia|Netnyahoo)(?=[/"'\s]|$)/.test(code);
+    const hidden = /(?:^|\s)-[a-z]*g[a-z]*(?=\s|["'])/.test(code) && /ARDIA_BACKGROUND=1/.test(code + beforeEnd);
+    return ((launch || scripted) && !hidden) || clipboard || profile ? [i + 1] : [];
+  });
+}
+
+test("smoke scripts never launch in the foreground or touch live profiles or the pasteboard", () => {
+  const violations = scriptFiles().flatMap((path) => unsafeLaunches(read(path)).map((line) => `${path}:${line}`));
+  assert.deepEqual(violations, []);
+});
+
+function localPaths(source, path) {
+  const repo = /(?:^|[\s"'=`(])((?:\.\/)?(?:scripts|\.github\/(?:workflows|release|actions)|\.claude\/skills)\/[\w./-]+\.(?:mjs|cjs|js|sh|ps1|py|swift|ya?ml|json|plist|html|png|svg|icns))(?=[\s"'\x60;),:|]|$)/gm;
+  const paths = matches(source, repo);
+  for (const action of matches(source, /\buses:\s*\.\/([^\s#"']+)/g)) {
+    if (!action.endsWith(".yml") && !action.endsWith(".yaml")) {
+      paths.push(existsSync(join(root, action, "action.yaml")) ? `${action}/action.yaml` : `${action}/action.yml`);
+    } else {
+      paths.push(action);
+    }
+  }
+  if (!path.startsWith(".github/workflows/")) {
+    paths.push(...matches(source, /(?:\bfrom\s+|\bnew URL\()"((?:\.\.\/|\.\/)[^"\n]+\.(?:mjs|js|swift|json|html|png|svg))"/g)
+      .map((name) => posix.join(dirname(path), name)));
+    paths.push(...matches(source, /\$\{?here\}?\/([\w./-]+\.(?:mjs|sh|py|swift|json|html|png|svg))(?=[\s"';)|]|$)/gm)
+      .map((name) => posix.join(dirname(path), name)));
+  }
+  return paths;
+}
+
+test("workflow and smoke commands reference existing repository files", () => {
+  const missing = scriptFiles().flatMap((path) => {
+    const source = read(path).split("\n").map(shell).join("\n");
+    return localPaths(source, path).filter((target) => !existsSync(join(root, target))).map((target) => `${path} → ${target}`);
+  });
+  assert.deepEqual([...new Set(missing)], []);
+});
+
+test("the lint rules reject the nightly regressions they target", () => {
+  assert.deepEqual(threadTimers("std::thread::spawn(move || loop { std::thread::sleep(t); });"), [1]);
+  assert.deepEqual(threadTimers("thread::Builder::new().name(name).spawn(move || dispatch_once());"), []);
+  assert.equal(unbudgetedRows("div().flex().flex_row().flex_none().child(action),").length, 1);
+  assert.equal(unbudgetedRows("div().flex_row().child(action).flex_none(),").length, 1);
+  assert.equal(unbudgetedRows("div().flex().flex_none().children(actions),", true).length, 1);
+  assert.equal(unbudgetedRows("div().flex_row().flex_none().max_w(width).child(action),").length, 0);
+  assert.deepEqual(unsafeLaunches('open "$bundle"\npbpaste\nopen -ng --env ARDIA_BACKGROUND=1 "$bundle"'), [1, 2]);
+  assert.deepEqual(localPaths('node scripts/missing.mjs\n"$here/gone.sh"', "scripts/release/smoke.sh"), ["scripts/missing.mjs", "scripts/release/gone.sh"]);
+});

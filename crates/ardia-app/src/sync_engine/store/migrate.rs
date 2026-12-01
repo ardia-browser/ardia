@@ -126,8 +126,17 @@ pub fn still_deferred(fs: &dyn Durable, data_dir: &Path) -> io::Result<bool> {
         return Ok(false);
     };
     let legacy = parse_legacy_doc(&bytes);
-    if !matches!(legacy, LegacyDoc::Doc(_)) {
-        return Ok(false);
+    match &legacy {
+        LegacyDoc::Doc(_) => {}
+        LegacyDoc::Unsupported => {
+            return Err(io::Error::other(
+                "sync.json is from a newer version of Ardia",
+            ));
+        }
+        LegacyDoc::Unreadable => {
+            return Err(io::Error::other("sync.json is unreadable"));
+        }
+        LegacyDoc::Missing | LegacyDoc::Stub => return Ok(false),
     }
     let head = super::read_head_doc(fs, data_dir)
         .map_err(|problem| io::Error::other(problem.to_string()))?;
@@ -3973,6 +3982,18 @@ mod tests {
             "an unreadable marker isn't taken as 'not consumed'"
         );
         assert!(plan(&RealFs, dir.path(), None, &|_| None).is_err());
+    }
+
+    #[test]
+    fn a_newer_legacy_document_does_not_allow_an_older_head_to_take_over() {
+        let dir = tempfile::tempdir().unwrap();
+        fixture("with-device", dir.path());
+        let path = dir.path().join(LEGACY_DOC);
+        let mut doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        doc["v"] = json!(DOCUMENT_VERSION + 1);
+        std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+        assert!(still_deferred(&RealFs, dir.path()).is_err());
+        assert!(current_doc(&RealFs, dir.path()).is_err());
     }
 
     #[test]

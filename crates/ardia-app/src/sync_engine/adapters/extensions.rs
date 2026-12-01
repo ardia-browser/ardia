@@ -215,8 +215,7 @@ impl IntentStore {
         self.path = Some(path.clone());
         let read = crate::sync_engine::store::durable::read_capped(&path, MAX_INTENTS_FILE);
         let saved = match read {
-            Ok(None) => Value::Null,
-            Ok(Some(bytes)) if bytes.iter().all(u8::is_ascii_whitespace) => Value::Null,
+            Ok(None) => return,
             Ok(Some(bytes)) => match serde_json::from_slice::<Value>(&bytes) {
                 Ok(saved) => saved,
                 Err(problem) => {
@@ -229,9 +228,6 @@ impl IntentStore {
                 return;
             }
         };
-        if saved.is_null() {
-            return;
-        }
         let Some(obj) = saved.as_object() else {
             self.refuse_saves("the intents document is not an object".to_owned());
             return;
@@ -724,7 +720,7 @@ impl ExtensionsAdapter {
                     ardia_telemetry::counts::add(HOLD_UNSAVED, 1);
                     return false;
                 }
-            } else if clamp_inc && record.inc && !here.inc && !held_inc {
+            } else if !held_here && clamp_inc && record.inc && !here.inc && !held_inc {
                 let profile = self.engine_profile.clone();
                 if !self.with_intents(|store| store.hold_kind(&profile, id, HELD_INC)) {
                     ardia_telemetry::counts::add(HOLD_UNSAVED, 1);
@@ -757,7 +753,7 @@ impl ExtensionsAdapter {
             id: id.to_owned(),
             record: arrives_off(record),
         });
-        if outcome == ApplyOutcome::Applied && !held_here {
+        if outcome == ApplyOutcome::Applied {
             ardia_telemetry::counts::add(HELD_INSTALLS, 1);
         }
         outcome != ApplyOutcome::Failed

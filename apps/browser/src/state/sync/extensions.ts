@@ -71,11 +71,6 @@ function stored(): Intents {
     }
     const read = readSaved(raw, DOC_VERSION, DOC_MIGRATIONS);
     if ("problem" in read) {
-      if (read.problem === "empty") {
-        unreadable = false;
-        intents = { generation: 0, profiles: {} };
-        return intents;
-      }
       unreadable = true;
       intents = { generation: 0, profiles: {} };
       return intents;

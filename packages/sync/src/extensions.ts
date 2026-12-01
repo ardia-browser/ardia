@@ -128,7 +128,7 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
           host.countHoldUnsaved?.();
           return false;
         }
-      } else if (clampInc && record.inc && !here.inc && !heldInc) {
+      } else if (!heldHere && clampInc && record.inc && !here.inc && !heldInc) {
         if (!(await host.hold(id, "held_inc"))) {
           host.countHoldUnsaved?.();
           return false;
@@ -150,7 +150,7 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
       return false;
     }
     const outcome = await run({ kind: "install", id, record: arrivesOff(record) });
-    if (outcome === true && !heldHere) host.countHeldInstall?.();
+    if (outcome === true) host.countHeldInstall?.();
     return outcome !== false;
   };
 

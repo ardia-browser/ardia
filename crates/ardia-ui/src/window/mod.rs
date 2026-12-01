@@ -4,6 +4,7 @@ pub mod chrome;
 pub mod command_home;
 pub mod commands;
 pub mod forget;
+pub mod frame_drag;
 pub mod frozen_page;
 pub mod full_screen_restore;
 pub mod hover_hold;

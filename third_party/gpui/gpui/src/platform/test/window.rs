@@ -51,6 +51,7 @@ pub(crate) struct TestWindowState {
     insets_callback: Option<Box<dyn FnMut(WindowInsets)>>,
     virtual_keyboard_requests: usize,
     virtual_keyboard_dismissals: usize,
+    window_moves: usize,
     moved_callback: Option<Box<dyn FnMut()>>,
     display_changed_callback: Option<Box<dyn FnMut()>>,
     appearance_change_callback: Option<Box<dyn FnMut()>>,
@@ -147,6 +148,7 @@ impl TestWindow {
             insets: WindowInsets::default(),
             insets_callback: None,
             virtual_keyboard_requests: 0,
+            window_moves: 0,
             virtual_keyboard_dismissals: 0,
             moved_callback: None,
             display_changed_callback: None,
@@ -277,6 +279,10 @@ impl TestWindow {
 
     pub fn virtual_keyboard_requests(&self) -> usize {
         self.0.lock().virtual_keyboard_requests
+    }
+
+    pub fn window_moves(&self) -> usize {
+        self.0.lock().window_moves
     }
 
     pub fn virtual_keyboard_dismissals(&self) -> usize {
@@ -924,7 +930,7 @@ impl PlatformWindow for TestWindow {
     }
 
     fn start_window_move(&self) {
-        unimplemented!()
+        self.0.lock().window_moves += 1;
     }
 
     fn can_start_external_drag(&self) -> bool {

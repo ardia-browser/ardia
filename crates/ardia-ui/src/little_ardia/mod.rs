@@ -1211,6 +1211,15 @@ impl LittleArdiaWindowView {
                 MouseButton::Navigate(gpui::NavigationDirection::Back),
                 cx.listener(Self::on_navigate_back),
             )
+            .child(crate::window::frame_drag::frame_drag_layer(
+                crate::window::frame_drag::FrameDragArea {
+                    claimed: vec![
+                        card,
+                        crate::window::layout::Rect::new(0.0, 0.0, width, card.y),
+                    ],
+                },
+                page_full || window.is_fullscreen(),
+            ))
             .child(
                 div()
                     .id("little-ardia-swipe")
@@ -1447,7 +1456,7 @@ fn little_bar(
                     .rounded(px(small_chrome::FIELD_RADIUS))
                     .when(bar.panel_open, |this| this.opacity(0.0))
                     .hover(move |style| style.bg(p.toolbar_hover))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .map(crate::sidebar::header::drag_moves_window)
                     .on_click(c.emit.click(Msg::OpenCommandPanel {
                         new_tab: false,
                         text: None,

@@ -275,6 +275,10 @@ impl BrowserWindowView {
                         && settings.address_bar == AddressBar::Sidebar)
             }
             Command::OpenProfileMenu => incognito,
+            Command::ToggleToolbar => !crate::content::hidden_toolbar::window_has_toolbar_row(
+                &self.state,
+                self.window_id.as_str(),
+            ),
             _ => false,
         }
     }
@@ -1502,7 +1506,8 @@ impl BrowserWindowView {
             | Command::ToggleCompactToolbar
             | Command::ToggleFullUrl
             | Command::ToggleJavaScriptFromAppleEvents
-            | Command::ToggleMinimalism => {
+            | Command::ToggleMinimalism
+            | Command::ToggleToolbar => {
                 log::debug!("{id} needs a choice the window doesn't have")
             }
             Command::Quit

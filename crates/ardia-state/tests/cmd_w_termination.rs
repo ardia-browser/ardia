@@ -514,8 +514,12 @@ fn verify_cmd_w_terminates(w: &mut World, win: &WindowId, label: &str) -> Result
                 "{label}: prematurely closed window on non-empty page {active} beside pinned items at step {step} | trace={trace:?}"
             ));
         }
-        if was_pinned && w.state.tabs.get(&active).is_some_and(|t| t.is_unloaded()) {
-            unloaded.insert(active.clone());
+        if w.state.windows.contains_key(win) {
+            for t in w.state.view_tabs(win.as_str(), None) {
+                if w.state.in_pinned_container(t.id.as_str()) && t.is_unloaded() {
+                    unloaded.insert(t.id.clone());
+                }
+            }
         }
         if keep && was_tile {
             left_top_apps.insert(active);
@@ -1137,6 +1141,87 @@ fn cmd_w_on_top_app_split_with_asleep_regular_partner_selects_awake_regular_tab(
         );
         assert_eq!(w.state.tabs[&asleep_partner].page.kind, PageKind::Asleep);
         assert!(w.state.splits.is_empty());
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
+fn cmd_w_in_split_prefers_loaded_pane_over_more_recent_discarded_pane() {
+    let mut w = World::new();
+    let win = w.open();
+    let blank = w.order(&win)[0].clone();
+    let a = w.open_tab(&win, "https://a.example/");
+    let discarded = w.open_tab(&win, "https://discarded.example/");
+    let loaded = w.open_tab(&win, "https://loaded.example/");
+    for id in [&a, &discarded, &loaded] {
+        set_loaded(&mut w, id);
+    }
+    w.close(&[&blank]);
+    w.act(Action::SplitTabs {
+        tabs: vec![a.clone(), discarded.clone(), loaded.clone()],
+        orientation: Orientation::Horizontal,
+    });
+    w.act(Action::ActivateTab {
+        tab: loaded.clone(),
+    });
+    w.act(Action::ActivateTab {
+        tab: discarded.clone(),
+    });
+    w.act(Action::ActivateTab { tab: a.clone() });
+    set_page_kind(
+        &mut w,
+        std::slice::from_ref(&discarded),
+        PageKind::Asleep,
+        true,
+    );
+    w.act(Action::CloseTabs {
+        tabs: vec![a],
+        last_closes_window: false,
+    });
+    assert_eq!(
+        w.active(&win),
+        loaded,
+        "awake split survivor beats a more recently used discarded split survivor"
+    );
+    assert_eq!(w.state.tabs[&discarded].page.kind, PageKind::Asleep);
+    check_invariants(&w.state);
+}
+
+#[test]
+fn cmd_w_directional_pinned_close_prefers_awake_row_over_closer_discarded_row() {
+    for b_discarded in [true, false] {
+        let mut w = World::new();
+        w.act(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("afterClosingTab", AfterClosingTab::TabBelow),
+            from_sync: false,
+        });
+        let win = w.open();
+        let blank = w.order(&win)[0].clone();
+        let a = w.open_tab(&win, "https://a.example/");
+        let b = w.open_tab(&win, "https://b.example/");
+        let c = w.open_tab(&win, "https://c.example/");
+        w.act(Action::PinTabs {
+            tabs: vec![a.clone(), b.clone(), c.clone()],
+            pin: Some(TabPin::Row),
+        });
+        for id in [&a, &b, &c] {
+            set_loaded(&mut w, id);
+        }
+        w.close(&[&blank]);
+        w.act(Action::ActivateTab { tab: a.clone() });
+        if b_discarded {
+            set_page_kind(&mut w, std::slice::from_ref(&b), PageKind::Asleep, true);
+        }
+        w.act(Action::CloseTabs {
+            tabs: vec![a],
+            last_closes_window: false,
+        });
+        let expected = if b_discarded { c.clone() } else { b.clone() };
+        assert_eq!(
+            w.active(&win),
+            expected,
+            "b_discarded={b_discarded}: awake directional match beats closer discarded row while loaded B still wins"
+        );
         check_invariants(&w.state);
     }
 }

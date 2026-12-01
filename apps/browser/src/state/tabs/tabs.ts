@@ -240,7 +240,9 @@ export function removeTabs(
 
 function otherPane(s: BrowserState, closedId: string, gone: Set<string>): string | undefined {
   const panes = splitTabIdsOf(splitOf(s, closedId))?.filter((id) => !gone.has(id) && s.tabs[id] && !isAsleep(s.tabs[id])) ?? [];
-  return panes.reduce<string | undefined>((best, id) => (!best || s.tabs[id]!.lastActiveAt > s.tabs[best]!.lastActiveAt ? id : best), undefined);
+  const awake = panes.filter((id) => !sleepsNow(s, id));
+  const pool = awake.length ? awake : panes;
+  return pool.reduce<string | undefined>((best, id) => (!best || s.tabs[id]!.lastActiveAt > s.tabs[best]!.lastActiveAt ? id : best), undefined);
 }
 
 function adoptOrphans(tabs: Record<string, Tab>, before: Record<string, Tab>, gone: Set<string>): Record<string, Tab> {

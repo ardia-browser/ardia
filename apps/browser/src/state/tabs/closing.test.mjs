@@ -593,6 +593,7 @@ test("with Top Apps kept running, ⌘W on a regular page beside a running Top Ap
 
 test("with Top Apps kept running and a cold idle Top App, repeated ⌘W never wakes unloaded pinned or bookmarked tabs", async () => {
   const { userClose } = await import("./closeActivation.ts");
+  const { inPinnedContainer } = await import("../browser/model.ts");
   for (const afterClosingTab of ["previouslyActive", "tabAbove", "tabBelow"]) {
     const { w, ids: [app, row, g1, g2, reg] } = windowWith("app", "row", "g1", "g2", "reg");
     S().pinTabs([app], true);
@@ -603,19 +604,26 @@ test("with Top Apps kept running and a cold idle Top App, repeated ⌘W never wa
       tabs: {
         ...s.tabs,
         [app]: { ...s.tabs[app], page: { kind: "idle" } },
+        [g2]: { ...s.tabs[g2], page: { kind: "asleep" } },
       },
     }));
     S().updateSettings({ keepTopAppsRunning: true, afterClosingTab });
     S().activate(g1);
     S().activate(row);
     S().activate(reg);
-    const unloaded = new Set();
+    const initialActive = activeTabId(S(), w);
+    const unloaded = new Set(
+      viewTabIds(S(), w).filter((id) => id !== initialActive && inPinnedContainer(S(), id) && S().tabs[id]?.page.kind === "asleep"),
+    );
     for (let step = 0; step < 15 && S().windows[w]; step++) {
       const aid = activeTabId(S(), w);
       assert.ok(!unloaded.has(aid), `${afterClosingTab}: woke unloaded pin ${aid} at step ${step}`);
-      const wasPin = S().tabs[aid]?.pin || [g1, g2].includes(aid);
       S().closeTab(aid, userClose([aid], { consent: null }));
-      if (wasPin && S().tabs[aid]?.page.kind === "asleep") unloaded.add(aid);
+      if (S().windows[w]) {
+        for (const id of viewTabIds(S(), w)) {
+          if (inPinnedContainer(S(), id) && S().tabs[id]?.page.kind === "asleep") unloaded.add(id);
+        }
+      }
     }
     assert.equal(S().windows[w], undefined, `${afterClosingTab}: repeated ⌘W terminated`);
     S().updateSettings({ keepTopAppsRunning: false, afterClosingTab: "previouslyActive" });
@@ -623,6 +631,7 @@ test("with Top Apps kept running and a cold idle Top App, repeated ⌘W never wa
 });
 
 test("with Top Apps kept running and a cold tile, closeTab keeps the window then warns before closing another profile's tab", async () => {
+  const { shellNativeModules } = await import("../../test-native/shell.ts");
   const { w, ids: [app, last] } = windowWith("app", "last");
   const otherProfile = S().createProfile({ name: "Work" });
   S().switchProfile(w, otherProfile);
@@ -636,19 +645,32 @@ test("with Top Apps kept running and a cold tile, closeTab keeps the window then
   });
   useBrowser.setState((s) => ({ tabs: { ...s.tabs, [app]: { ...s.tabs[app], page: { kind: "idle" } } } }));
   S().activate(last);
-  await closeTab(last);
-  assert.ok(S().windows[w], "closing the last page keeps the window open on a New Tab");
-  assert.equal(shownTab(w).url, "");
-  assert.equal(S().tabs[app].page.kind, "idle");
-  assert.ok(S().tabs[workTab], "the other profile's tab is preserved");
-  await closeTab(shownTab(w).id);
-  assert.ok(S().windows[w], "closing the New Tab asks before dropping another profile's tab and stays open when declined");
-  assert.ok(S().tabs[workTab]);
-  S().updateSettings({
-    keepTopAppsRunning: false,
-    warnBeforeClosingLastTab: false,
-    warnBeforeClosingWindow: false,
-  });
+  const dialogs = [];
+  const originalConfirm = shellNativeModules.ArdiaDialogs.confirm;
+  shellNativeModules.ArdiaDialogs.confirm = (options) => {
+    dialogs.push(options);
+    return Promise.resolve({ confirmed: false, suppressed: false });
+  };
+  try {
+    await closeTab(last);
+    assert.equal(dialogs.length, 0, "closing the last page beside a pinned tile asks nothing");
+    assert.ok(S().windows[w], "closing the last page keeps the window open on a New Tab");
+    assert.equal(shownTab(w).url, "");
+    assert.equal(S().tabs[app].page.kind, "idle");
+    assert.ok(S().tabs[workTab], "the other profile's tab is preserved");
+    await closeTab(shownTab(w).id);
+    assert.equal(dialogs.length, 1, "closing the New Tab asks before dropping another profile's tab");
+    assert.match(dialogs[0].message, /Work/);
+    assert.ok(S().windows[w], "declining the confirmation keeps the window open");
+    assert.ok(S().tabs[workTab]);
+  } finally {
+    shellNativeModules.ArdiaDialogs.confirm = originalConfirm;
+    S().updateSettings({
+      keepTopAppsRunning: false,
+      warnBeforeClosingLastTab: false,
+      warnBeforeClosingWindow: false,
+    });
+  }
 });
 
 test("with Top Apps kept running and lastTabKeepsWindow enabled, a cold tile never causes the window to close", async () => {

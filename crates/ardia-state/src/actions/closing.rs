@@ -55,13 +55,14 @@ impl Tx<'_> {
         gone: &HashSet<TabId>,
     ) -> Option<TabId> {
         if let Some(split) = self.s.split_of(closed.as_str()) {
-            let other = split
-                .tab_ids()
-                .into_iter()
+            let panes = split.tab_ids();
+            let eligible: Vec<&TabId> = panes
+                .iter()
                 .filter(|p| {
-                    !gone.contains(p) && self.s.tabs.get(p).is_some_and(|t| !t.is_unloaded())
+                    !gone.contains(*p) && self.s.tabs.get(*p).is_some_and(|t| !t.is_unloaded())
                 })
-                .max_by_key(|p| self.s.tabs[p].last_active_at);
+                .collect();
+            let other = self.most_recent(self.awake_first(eligible).into_iter());
             if other.is_some() {
                 return other;
             }
@@ -731,9 +732,13 @@ impl Tx<'_> {
             .split_of(id.as_str())
             .map(|s| s.tab_ids())
             .unwrap_or_default();
-        self.most_recent(panes.iter().filter(|p| {
-            !closing.contains(*p) && self.s.tabs.get(*p).is_some_and(|t| !t.is_unloaded())
-        }))
+        let eligible: Vec<&TabId> = panes
+            .iter()
+            .filter(|p| {
+                !closing.contains(*p) && self.s.tabs.get(*p).is_some_and(|t| !t.is_unloaded())
+            })
+            .collect();
+        self.most_recent(self.awake_first(eligible).into_iter())
     }
 
     pub(super) fn last_regular_tab(
@@ -832,20 +837,23 @@ impl Tx<'_> {
             })
             .collect();
         let at = order.iter().position(|t| *t == id)?;
-        let eligible = |t: &&TabId| {
+        let eligible = |t: &&TabId, awake_only: bool| {
             !closing.contains(*t)
                 && self.s.tabs.get(*t).is_some_and(|tab| tab.holds_page())
+                && (!awake_only || !self.is_asleep(t))
                 && !(skip_top_apps && self.kept_with_top_app(t))
                 && !self.hidden_in_collapsed_group(t)
         };
-        let pick_above = || order[..at].iter().rev().find(|t| eligible(t));
-        let pick_below = || order[at + 1..].iter().find(|t| eligible(t));
-        if above {
-            pick_above().or_else(pick_below)
-        } else {
-            pick_below().or_else(pick_above)
-        }
-        .map(|t| (*t).clone())
+        let pick = |awake_only: bool| {
+            let pick_above = || order[..at].iter().rev().find(|t| eligible(t, awake_only));
+            let pick_below = || order[at + 1..].iter().find(|t| eligible(t, awake_only));
+            if above {
+                pick_above().or_else(pick_below)
+            } else {
+                pick_below().or_else(pick_above)
+            }
+        };
+        pick(true).or_else(|| pick(false)).map(|t| (*t).clone())
     }
 
     pub(super) fn last_live_pinned_tab(

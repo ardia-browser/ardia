@@ -4006,8 +4006,13 @@ fn sharing_an_already_loaded_profile_rebinds_its_engine_profile_and_retires_old_
 fn closing_an_audible_pinned_tab_retires_its_page_and_stays_unloaded() {
     let h = Harness::new();
     let window = h.window();
+    let blank = h.active(&window);
     let yt = h.open(&window, "https://www.youtube.com/watch?v=1");
     let other = h.open(&window, "https://other.example/");
+    h.app.dispatch(Action::CloseTabs {
+        tabs: vec![blank],
+        last_closes_window: false,
+    });
     h.app.dispatch(Action::PinTabs {
         tabs: vec![yt.clone()],
         pin: Some(ardia_state::model::TabPin::Row),
@@ -4041,8 +4046,13 @@ fn closing_an_audible_pinned_tab_retires_its_page_and_stays_unloaded() {
 fn scripting_close_retires_audible_pinned_tab() {
     let h = Harness::new();
     let window = h.window();
+    let blank = h.active(&window);
     let yt = h.open(&window, "https://www.youtube.com/watch?v=2");
     let other = h.open(&window, "https://other.example/");
+    h.app.dispatch(Action::CloseTabs {
+        tabs: vec![blank],
+        last_closes_window: false,
+    });
     h.app.dispatch(Action::PinTabs {
         tabs: vec![yt.clone()],
         pin: Some(ardia_state::model::TabPin::Row),
@@ -4082,8 +4092,13 @@ fn scripting_close_retires_audible_pinned_tab() {
 fn closing_discarded_pinned_tab_retires_its_engine_binding() {
     let h = Harness::new();
     let window = h.window();
+    let blank = h.active(&window);
     let tab = h.open(&window, "https://discarded.example/");
     let other = h.open(&window, "https://other.example/");
+    h.app.dispatch(Action::CloseTabs {
+        tabs: vec![blank],
+        last_closes_window: false,
+    });
     let engine_tab = h.live(&tab);
     h.app.dispatch(Action::ActivateTab { tab: other.clone() });
     h.app.dispatch(Action::SleepTabs {

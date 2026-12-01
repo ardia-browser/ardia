@@ -109,9 +109,10 @@ test("a row and tiles in a folder pinned on one Mac arrive on the other as a row
   assert.equal((await b.sync()).published, 0, "settled");
 });
 
-test("a remote unpin reaches the tile when only another window has its copy", () => {
+for (const homePin of ["missing", "stale row"]) test(`a remote unpin removes all tile copies when the home pin is ${homePin}`, () => {
   S().hydrate({});
   const other = S().createWindow({ url: "https://other.example/" });
+  S().createWindow({ url: "https://second.example/" });
   const home = S().createWindow({ url: "https://home.example/" });
   const pin = S().newTab(other, { url: "https://mail.example/", background: true });
   S().pinTabs([pin], true);
@@ -119,8 +120,12 @@ test("a remote unpin reaches the tile when only another window has its copy", ()
   const key = pinKeyOf(S().tabs[pin]);
   const missing = S().windows[home].tabIds.find((id) => pinKeyOf(S().tabs[id]) === key);
   assert.ok(missing);
-  S().windows[home].tabIds = S().windows[home].tabIds.filter((id) => id !== missing);
-  delete S().tabs[missing];
+  if (homePin === "missing") {
+    S().windows[home].tabIds = S().windows[home].tabIds.filter((id) => id !== missing);
+    delete S().tabs[missing];
+  } else {
+    S().tabs[missing] = { ...S().tabs[missing], pin: { as: "row" } };
+  }
   applyPinned("default", new Map(), new Set([`${PIN_TAB}${key}`]), () => undefined, { now: 1, horizon: 1, known: () => true });
   assert.ok(Object.values(S().tabs).every((tab) => !tab.pin || pinKeyOf(tab) !== key));
 });

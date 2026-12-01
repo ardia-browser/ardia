@@ -483,6 +483,7 @@ pub struct LifecycleBook {
     pending_busy: Option<BusySample>,
     tick_queued: bool,
     memory_saver_sent: Option<Value>,
+    memory_saver_retry_at: Option<Millis>,
     pub(crate) battery_saver: Option<bool>,
     battery_saver_when: Option<BatterySaverWhen>,
     low_battery_held: bool,
@@ -879,14 +880,21 @@ impl AppCoordinator {
         else {
             return;
         };
-        self.bridge.lock().lifecycle.memory_saver_sent = Some(request.clone());
+        {
+            let mut bridge = self.bridge.lock();
+            bridge.lifecycle.memory_saver_sent = Some(request.clone());
+            bridge.lifecycle.memory_saver_retry_at = None;
+        }
         let reply = engine.call_service("ac_memory_saver", &folder, &request.to_string());
         let me = self.weak();
         self.spawn(async move {
             if let Err(problem) = reply.await {
                 log::debug!("Memory Saver didn't take the settings: {problem}");
                 if let Some(me) = me.upgrade() {
-                    me.bridge.lock().lifecycle.memory_saver_sent = None;
+                    let mut bridge = me.bridge.lock();
+                    bridge.lifecycle.memory_saver_sent = None;
+                    bridge.lifecycle.memory_saver_retry_at =
+                        Some(ardia_state::store::now_ms() + LIFECYCLE_TICK.as_millis() as Millis);
                 }
             }
         });
@@ -979,7 +987,7 @@ impl AppCoordinator {
         now: Millis,
     ) -> bool {
         let book = &bridge.lifecycle;
-        if book.system != Some(system) {
+        if book.system != Some(system) || book.memory_saver_retry_at.is_some_and(|at| now >= at) {
             return true;
         }
         if !book.audible.is_empty()
@@ -2806,7 +2814,6 @@ pub(crate) mod tests {
     #[test]
     fn an_idle_lifecycle_tick_skips_the_main_thread_until_state_changes_or_work_is_due() {
         let world = World::new(2);
-        let now = ardia_state::store::now_ms();
         let steady = SystemState {
             on_battery: false,
             battery_level: Some(1.0),
@@ -2815,17 +2822,37 @@ pub(crate) mod tests {
             physical_memory: 16 << 30,
         };
         world.app.lifecycle_tick_with(steady, None);
+        let checked = world
+            .app
+            .bridge
+            .lock()
+            .lifecycle
+            .profiles
+            .last_check_at
+            .expect("profile check stamped");
         let state = world.app.store().snapshot();
-        assert!(!world.app.lifecycle_needs_main(&state, steady, now));
+        assert!(!world.app.lifecycle_needs_main(&state, steady, checked));
         let battery = SystemState {
             on_battery: true,
             ..steady
         };
-        assert!(world.app.lifecycle_needs_main(&state, battery, now));
+        assert!(world.app.lifecycle_needs_main(&state, battery, checked));
+        world.app.bridge.lock().lifecycle.memory_saver_retry_at = Some(checked + 5_000);
+        assert!(
+            !world
+                .app
+                .lifecycle_needs_main(&state, steady, checked + 4_999)
+        );
+        assert!(
+            world
+                .app
+                .lifecycle_needs_main(&state, steady, checked + 5_000)
+        );
+        world.app.bridge.lock().lifecycle.memory_saver_retry_at = None;
         assert!(world.app.lifecycle_needs_main(
             &state,
             steady,
-            now + crate::idle_profiles::CHECK_EVERY_MS
+            checked + crate::idle_profiles::CHECK_EVERY_MS
         ));
     }
 

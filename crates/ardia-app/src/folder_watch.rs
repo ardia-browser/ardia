@@ -249,9 +249,8 @@ mod platform {
                     .iter()
                     .map(|r| (&r.real, &r.stream))
                     .eq(state.roots.iter().map(|r| (&r.real, &r.stream)));
-                if !same {
+                if !same && restart(inner, &mut state, &next) {
                     state.roots = next;
-                    restart(inner, &mut state);
                 }
             }
             hit
@@ -278,12 +277,22 @@ mod platform {
         state.stream = 0;
     }
 
-    fn restart(inner: &Inner, state: &mut State) {
-        stop_stream(state);
-        if state.roots.is_empty() {
-            return;
+    fn restart(inner: &Inner, state: &mut State, roots: &[Root]) -> bool {
+        if roots.is_empty() {
+            stop_stream(state);
+            return true;
         }
-        let names: Vec<_> = stream_paths(&state.roots)
+        let since = if state.stream != 0 {
+            let latest = unsafe { FSEventStreamGetLatestEventId(state.stream as Stream) };
+            if latest != 0 {
+                latest
+            } else {
+                state.last_event
+            }
+        } else {
+            state.last_event
+        };
+        let names: Vec<_> = stream_paths(roots)
             .iter()
             .map(|path| NSString::from_str(path))
             .collect();
@@ -301,23 +310,25 @@ mod platform {
                 changed,
                 &mut context,
                 &*array as *const NSArray<NSString> as *const c_void,
-                state.last_event,
+                since,
                 LATENCY,
                 FILE_EVENTS | WATCH_ROOT | NO_DEFER,
             )
         };
         if stream.is_null() {
-            return;
+            return false;
         }
         unsafe {
             FSEventStreamSetDispatchQueue(stream, inner.queue as Queue);
             if FSEventStreamStart(stream) == 0 {
                 FSEventStreamInvalidate(stream);
                 FSEventStreamRelease(stream);
-                return;
+                return false;
             }
         }
+        stop_stream(state);
         state.stream = stream as usize;
+        true
     }
 
     impl FolderWatcher {
@@ -366,9 +377,10 @@ mod platform {
                     .map(|r| (&r.real, &r.stream))
                     .eq(state.roots.iter().map(|r| (&r.real, &r.stream)));
                 let missing = state.stream == 0 && !next.is_empty();
-                state.roots = next;
-                if !same || missing {
-                    restart(inner, &mut state);
+                if (!same || missing) && restart(inner, &mut state, &next) {
+                    state.roots = next;
+                } else if same && !missing {
+                    state.roots = next;
                 }
             });
         }

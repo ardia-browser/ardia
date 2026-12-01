@@ -109,7 +109,7 @@ async function fixtureServer() {
     const background = colors[key];
     if (!background) return response.writeHead(404).end();
     response.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
-    response.end(`<!doctype html><title>Fixture ${key}</title><style>html{background:${background};color:white;color-scheme:dark}body{margin:32px}</style><h1>Fixture ${key}</h1><input value="focus stays with this page">`);
+    response.end(`<!doctype html><title>Fixture ${key}</title><style>html{background:${background};color:white;color-scheme:dark}body{margin:32px}${key === "float" ? "input{position:fixed;left:20%;top:25%;width:60%;height:50%}" : ""}</style><h1>Fixture ${key}</h1><input id="fixture-input" value="focus stays with this page">`);
   });
   await new Promise((done, fail) => {
     app.once("error", fail);
@@ -177,12 +177,18 @@ async function recorder(probe, pid, refresh) {
       return rows.some((row) => row.ready);
     };
     await until("window recorder", ready);
-    await until("window recorder's painted fixture", async () => {
-      ready();
-      if (rows.some((row) => colorIn(row, "blue"))) return true;
-      await refresh();
-      return false;
-    });
+    try {
+      await until("window recorder's painted fixture", async () => {
+        ready();
+        if (rows.some((row) => colorIn(row, "blue"))) return true;
+        await refresh();
+        return false;
+      });
+    } catch (problem) {
+      const frames = rows.filter((row) => row.total);
+      const blue = Math.max(0, ...frames.map((row) => Math.round(100 * row.blue / row.total)));
+      throw new Error(`${problem.message} (${frames.length} frames, peak fixture color ${blue}%)`);
+    }
     return { rows, stop };
   } catch (problem) {
     await stop().catch(() => {});
@@ -293,11 +299,18 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
     return;
   }
 
-  let hover = false;
-  const capture = await recorder(probe, instance.pid, () => {
-    hover = !hover;
-    return input([{ type: "move", x: 100, y: hover ? 20 : 80 }]);
-  });
+  const activePage = await instance.page(fixture.url("page"));
+  let dark = false;
+  let capture;
+  try {
+    capture = await recorder(probe, instance.pid, () => {
+      dark = !dark;
+      return activePage.eval(`document.documentElement.style.backgroundColor = "${dark ? "#2e5891" : "#305c9a"}"`,
+        { timeout: 2_000 });
+    });
+  } finally {
+    activePage.close();
+  }
   try {
     let newTab;
     await recordCheck(failures, "open New Tab without flashing", () =>
@@ -356,9 +369,20 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
   await recordCheck(failures, "Esc closes Little Ardia with a loaded page", async () => {
     const little = await rpc("littleArdia.open", { url: fixture.url("float"), profile: "default" });
     await until("Little Ardia has a loaded page", () => pageReady("float"));
-    const floatingCount = await describeWindows();
-    assert.ok(floatingCount.some((window) => window.id === little.id), "Little Ardia is open before Esc");
-    await input([{ type: "key", key: "escape", native: true }], little.id);
+    assert.ok((await describeWindows()).some((window) => window.id === little.id), "Little Ardia is open before Esc");
+    const { frame } = await until("native Little Ardia geometry", async () => {
+      const geometry = await rpc("windows.geometry", { window: little.id });
+      return geometry.visible && geometry.frame?.[2] > 0 ? geometry : null;
+    });
+    const page = await instance.page(fixture.url("float"));
+    try {
+      await input([{ type: "click", x: frame[2] / 2, y: frame[3] / 2, native: true }], little.id);
+      await until("native click focuses the fixture input", () =>
+        page.eval('document.activeElement.id === "fixture-input"', { timeout: 2_000 }));
+      await input([{ type: "key", key: "escape", native: true }], little.id);
+    } finally {
+      page.close();
+    }
     await until("Esc closes loaded Little Ardia", async () => !(await describeWindows()).some((window) => window.id === little.id));
   });
 

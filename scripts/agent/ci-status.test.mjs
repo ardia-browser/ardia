@@ -356,7 +356,7 @@ test("a wait on the PR checked out here waits for this checkout's HEAD, never th
   waiter.stdout.on("data", (chunk) => (out += chunk));
   const exited = new Promise((resolve) => waiter.on("exit", resolve));
   setPrs(pr(7, { state: "PENDING", head: pushed, checks: [["build", "IN_PROGRESS", null]] }));
-  await until(() => readFileSync(join(env.AC_CI_CACHE, "example--repo", "status.json"), "utf8").includes(pushed), 15_000, "the poller to see the pushed head");
+  await until(() => readFileSync(join(cacheOf(env), "status.json"), "utf8").includes(pushed), 15_000, "the poller to see the pushed head");
   setPrs(pr(7, { state: "SUCCESS", head: pushed, checks: [["build", "COMPLETED", "SUCCESS"]] }));
   assert.equal(await exited, 0);
   assert.match(out, new RegExp(`head ${pushed.slice(0, 12)}`));
@@ -384,7 +384,7 @@ test("a fork PR with the same branch name, or a checkout tracking a local branch
 
 test("an older poller's records: first sight counts from the reader's first look, and a missing fork flag isn't 'not a fork'", async (t) => {
   const { env, dir, run } = fixture(t);
-  const cache = join(env.AC_CI_CACHE, "example--repo");
+  const cache = cacheOf(env);
   mkdirSync(cache, { recursive: true });
   const checkout = join(dir, "checkout");
   mkdirSync(checkout);
@@ -420,7 +420,7 @@ while time.time() < started + 40:
 
 test("a wait on a PR not checked out here trusts only checks fetched after it started", (t) => {
   const { env, setPrs, run } = fixture(t);
-  const cache = join(env.AC_CI_CACHE, "example--repo");
+  const cache = cacheOf(env);
   mkdirSync(cache, { recursive: true });
   const now = Date.now() / 1000;
   writeFileSync(join(cache, "status.json"), JSON.stringify({ repo: "example/repo", fetched_at: now, errors: [], failed: [], poll: 1, runs: {}, prs: { 7: { number: 7, branch: "branch-7", head: pr(7).headRefOid, rollup: "SUCCESS", counts: { success: 1 }, checks: [{ workflow: "CI", name: "build", state: "SUCCESS", at: "" }], detailed_at: now - 1, fetched_at: now } } }));
@@ -441,7 +441,7 @@ test("a new head isn't green until its checks have had time to register", async 
 
 test("checks fetched before the settle period ends, or from a poller that doesn't record first sight, aren't green yet", async (t) => {
   const { env, run } = fixture(t);
-  const cache = join(env.AC_CI_CACHE, "example--repo");
+  const cache = cacheOf(env);
   mkdirSync(cache, { recursive: true });
   const now = Date.now() / 1000;
   const entry = (extra) => ({ number: 7, branch: "branch-7", head: pr(7).headRefOid, rollup: "SUCCESS", counts: { success: 1 }, checks: [{ workflow: "CI", name: "build", state: "SUCCESS", at: "" }], ...extra });
@@ -460,7 +460,7 @@ test("checks fetched before the settle period ends, or from a poller that doesn'
 
 test("an answer to a request sent before the wait began doesn't count as fetched after it", async (t) => {
   const { env, run } = fixture(t);
-  const cache = join(env.AC_CI_CACHE, "example--repo");
+  const cache = cacheOf(env);
   mkdirSync(cache, { recursive: true });
   const holder = spawn("python3", ["-c", "import fcntl, sys, time; f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(30)", join(cache, "poller.lock")], { stdio: ["ignore", "pipe", "ignore"] });
   t.after(() => holder.kill("SIGKILL"));

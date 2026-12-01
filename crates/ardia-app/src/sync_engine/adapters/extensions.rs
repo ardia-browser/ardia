@@ -455,6 +455,7 @@ impl IntentStore {
 struct Memory {
     tried: HashMap<String, i64>,
     unsettled: HashSet<String>,
+    first_sight_ids: HashSet<String>,
 }
 
 const INTENTS_SLOT: &str = "extensions:intents";
@@ -779,11 +780,13 @@ impl Adapter for ExtensionsAdapter {
 
     fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
         let local = self.read().filter(|l| l.ready)?;
+        self.with_memory(|m| m.first_sight_ids.clear());
         let (intents, unreadable) = self.intents_state();
         let unsettled = self.with_memory(|m| m.unsettled.clone());
         let mut values = IndexMap::new();
         let mut captured: BTreeMap<String, u64> = BTreeMap::new();
         let mut installed = HashSet::new();
+        let mut first_sight = HashSet::new();
         let settling: HashSet<&String> = local
             .pending
             .iter()
@@ -814,6 +817,9 @@ impl Adapter for ExtensionsAdapter {
             if !explicit && ((cx.known(&key) && stored.is_none()) || is_removal(stored.as_ref())) {
                 continue;
             }
+            if stored.is_none() {
+                first_sight.insert(e.id.clone());
+            }
             let mut state = e.state();
             if intents.get(&e.id).is_some_and(|i| i.kind == HELD_INC) {
                 let base_inc = extension_state(stored.as_ref()).is_some_and(|s| s.inc);
@@ -841,6 +847,9 @@ impl Adapter for ExtensionsAdapter {
             }
             values.insert(extension_key(id), json!({ "removed": true }));
             captured.insert(id.clone(), intent.g);
+        }
+        if !first_sight.is_empty() {
+            self.with_memory(|m| m.first_sight_ids = first_sight);
         }
         let mine: HashSet<String> = values.keys().cloned().collect();
         let republish_ids: HashSet<String> = captured
@@ -887,10 +896,15 @@ impl Adapter for ExtensionsAdapter {
             .filter(|k| is_state_key(k))
             .map(|k| id_of(k).to_owned())
             .collect();
+        let first_sight_ids = self.with_memory(|m| std::mem::take(&mut m.first_sight_ids));
         let mut ok = true;
         for id in ids {
             let key = extension_key(&id);
-            let prior_base = records.base(&key);
+            let prior_base = if first_sight_ids.contains(&id) {
+                None
+            } else {
+                records.base(&key)
+            };
             ok = self.reconcile_one(
                 &id,
                 visible.get(&key),

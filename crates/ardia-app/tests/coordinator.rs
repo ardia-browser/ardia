@@ -3347,3 +3347,132 @@ fn a_shared_top_app_keeps_its_engine_page_across_space_switches_while_separate_p
         "moving a tab to a separate-data profile still retires its old engine tab"
     );
 }
+
+#[test]
+fn sharing_an_already_loaded_profile_rebinds_its_engine_profile_and_retires_old_pages() {
+    let h = Harness::new();
+    let window = h.window();
+    let default = h
+        .state()
+        .window(window.as_str())
+        .unwrap()
+        .profile_id
+        .clone();
+    let default_engine = h
+        .app
+        .engine_profile(&default)
+        .expect("default engine profile is loaded");
+    let work = h
+        .app
+        .dispatch_action(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap()
+        .profile
+        .unwrap();
+    h.app
+        .dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
+    h.pump();
+    let old_work_engine = h
+        .app
+        .engine_profile(&work)
+        .expect("work engine profile loaded before sharing");
+    assert_ne!(old_work_engine, default_engine);
+    let old_work_tab = h.open(&window, "https://old-work.example/");
+    let old_engine_tab = h.live(&old_work_tab);
+    assert_eq!(
+        h.engine.tab_info(old_engine_tab).unwrap().profile,
+        Some(old_work_engine)
+    );
+
+    h.app
+        .dispatch_action(Action::ShareProfileData {
+            profile: work.clone(),
+            with: default.clone(),
+        })
+        .unwrap();
+    for profile in [&default, &work] {
+        h.app
+            .dispatch_action(Action::UpdateProfile {
+                profile: profile.clone(),
+                patch: ardia_state::actions::ProfilePatch {
+                    share_top_apps: Some(true),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+    }
+    h.pump();
+
+    assert_eq!(
+        h.app.engine_profile(&work),
+        Some(default_engine),
+        "sharing an already-loaded profile refreshes its engine profile to the shared storage"
+    );
+    let reopened_tab = h.live(&old_work_tab);
+    assert_ne!(
+        reopened_tab, old_engine_tab,
+        "tabs opened in the old separate storage retire when the profile starts sharing data"
+    );
+    assert_eq!(
+        h.engine.tab_info(reopened_tab).unwrap().profile,
+        Some(default_engine),
+        "the reopened tab runs in the shared storage profile"
+    );
+
+    let fresh_work_tab = h.open(&window, "https://fresh-work.example/");
+    assert_eq!(
+        h.engine.tab_info(h.live(&fresh_work_tab)).unwrap().profile,
+        Some(default_engine),
+        "new tabs opened in Work after sharing use the shared storage profile"
+    );
+
+    h.app
+        .dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: default,
+        })
+        .unwrap();
+    h.pump();
+    let video = h.open(&window, "https://video.example/watch?v=2");
+    h.app
+        .dispatch_action(Action::PinTabs {
+            tabs: vec![video.clone()],
+            pin: Some(ardia_state::model::TabPin::TILE),
+        })
+        .unwrap();
+    h.pump();
+    let video_engine = h.live(&video);
+    h.app
+        .dispatch_action(Action::SwitchProfile {
+            window,
+            profile: work.clone(),
+        })
+        .unwrap();
+    let work_mirror = h
+        .state()
+        .tabs
+        .values()
+        .find(|t| t.profile_id == work && t.pin.as_ref().is_some_and(|p| p.is_tile()))
+        .map(|t| t.id.clone())
+        .expect("work mirrors the shared top app");
+    h.app
+        .dispatch_action(Action::ActivateTab { tab: work_mirror })
+        .unwrap();
+    h.pump();
+    assert_eq!(
+        h.live(&video),
+        video_engine,
+        "shared Top App keeps its live page once both spaces share the same engine profile"
+    );
+    assert_eq!(
+        h.engine.tab_info(video_engine).unwrap().profile,
+        Some(default_engine)
+    );
+}

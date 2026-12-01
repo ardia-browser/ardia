@@ -122,6 +122,7 @@ impl AppCoordinator {
             return;
         }
         self.take_in_strays(&state, &engine);
+        self.refresh_profile_bindings(&state);
         self.adopt_moved_tabs(&state, &engine);
         self.close_vanished_tabs(&state, &engine);
         self.close_vanished_windows(&state, &engine);
@@ -421,6 +422,44 @@ impl AppCoordinator {
         }
     }
 
+    fn refresh_profile_bindings(&self, state: &BrowserState) {
+        let mut bridge = self.bridge.lock();
+        let stale: Vec<ProfileId> = bridge
+            .profile_keys
+            .iter()
+            .filter(|(profile, key)| {
+                !profile.is_incognito()
+                    && (!state.profiles.contains_key(*profile)
+                        || state.engine_profile(profile) != **key)
+            })
+            .map(|(profile, _)| profile.clone())
+            .collect();
+        for profile in &stale {
+            bridge.profiles.forget(profile);
+            bridge.profile_keys.remove(profile);
+            bridge.profile_paths.remove(profile);
+            bridge.profile_failures.remove(profile);
+            bridge.profile_waits.remove(profile);
+            bridge.history_loaded.remove(profile);
+        }
+        if !stale.is_empty() {
+            let keep_private = |profile: &ProfileId| !stale.contains(&profile.incognito_original());
+            bridge.profiles.retain_private(keep_private);
+            bridge
+                .profile_keys
+                .retain(|profile, _| !profile.is_incognito() || keep_private(profile));
+            bridge
+                .profile_paths
+                .retain(|profile, _| !profile.is_incognito() || keep_private(profile));
+            bridge
+                .profile_failures
+                .retain(|profile, _| !profile.is_incognito() || keep_private(profile));
+            bridge
+                .profile_waits
+                .retain(|profile| !profile.is_incognito() || keep_private(profile));
+        }
+    }
+
     fn close_vanished_tabs(&self, state: &BrowserState, engine: &Arc<dyn BrowserEngine>) {
         let current = self.store().snapshot();
         let gone: Vec<(TabId, EngineTabId)> = {
@@ -432,8 +471,10 @@ impl AppCoordinator {
                     state.tab(tab.as_str()).is_none()
                         || changed_profile(
                             &current,
+                            &bridge.profiles,
+                            &bridge.profile_keys,
                             tab,
-                            bridge.tab_profiles.get(*tab).map(String::as_str),
+                            bridge.tab_profiles.get(*tab).copied(),
                         )
                 })
                 .map(|(tab, engine_tab)| (tab.clone(), *engine_tab))
@@ -537,6 +578,9 @@ impl AppCoordinator {
                 .any(|window| &window.profile_id == profile)
         };
         bridge.profiles.retain_private(open_private);
+        bridge
+            .profile_keys
+            .retain(|profile, _| !profile.is_incognito() || open_private(profile));
         bridge
             .profile_paths
             .retain(|profile, _| !profile.is_incognito() || open_private(profile));
@@ -664,6 +708,10 @@ impl AppCoordinator {
     }
 
     pub(crate) fn resolve_profile(&self, profile: &ProfileId) -> Option<EngineProfileId> {
+        let state = self.store().snapshot();
+        if !profile.is_incognito() {
+            self.refresh_profile_bindings(&state);
+        }
         if let Some(known) = self.engine_profile(profile) {
             return Some(known);
         }
@@ -676,34 +724,54 @@ impl AppCoordinator {
             }
         }
         let engine = self.engine()?;
-        let reply: Reply<EngineProfileId> = if profile.is_incognito() {
-            let original = self.resolve_profile(&profile.incognito_original())?;
-            engine.off_the_record_profile(original)
-        } else {
-            let folder = self.store().snapshot().engine_profile(profile);
-            let wanted = chromium_profile_folder(&folder);
-            let startup = engine.default_profile().ok().filter(|id| {
-                engine.profile_info(*id).is_ok_and(|info| {
-                    std::path::Path::new(&info.path)
-                        .file_name()
-                        .is_some_and(|name| name == wanted.as_str())
-                })
-            });
-            if let Some(id) = startup {
-                self.bridge.lock().profiles.insert(profile.clone(), id);
-                self.content_blocker_profile_loaded(profile, id);
-                return Some(id);
-            }
-            self.note_profile_reopening(&folder);
-            engine.load_profile(&wanted)
-        };
+        let (reply, expected_folder): (Reply<EngineProfileId>, Option<String>) =
+            if profile.is_incognito() {
+                let original = self.resolve_profile(&profile.incognito_original())?;
+                (engine.off_the_record_profile(original), None)
+            } else {
+                let folder = state.engine_profile(profile);
+                let shared = {
+                    let bridge = self.bridge.lock();
+                    bridge.profile_keys.iter().find_map(|(other, key)| {
+                        (!other.is_incognito() && *key == folder)
+                            .then(|| bridge.profiles.engine_of(other))
+                            .flatten()
+                    })
+                };
+                if let Some(id) = shared {
+                    let mut bridge = self.bridge.lock();
+                    bridge.profiles.insert(profile.clone(), id);
+                    bridge.profile_keys.insert(profile.clone(), folder);
+                    drop(bridge);
+                    self.content_blocker_profile_loaded(profile, id);
+                    return Some(id);
+                }
+                let wanted = chromium_profile_folder(&folder);
+                let startup = engine.default_profile().ok().filter(|id| {
+                    engine.profile_info(*id).is_ok_and(|info| {
+                        std::path::Path::new(&info.path)
+                            .file_name()
+                            .is_some_and(|name| name == wanted.as_str())
+                    })
+                });
+                if let Some(id) = startup {
+                    let mut bridge = self.bridge.lock();
+                    bridge.profiles.insert(profile.clone(), id);
+                    bridge.profile_keys.insert(profile.clone(), folder);
+                    drop(bridge);
+                    self.content_blocker_profile_loaded(profile, id);
+                    return Some(id);
+                }
+                self.note_profile_reopening(&folder);
+                (engine.load_profile(&wanted), Some(folder))
+            };
         self.bridge.lock().profile_waits.insert(profile.clone());
         let me = self.weak();
         let wanted = profile.clone();
         self.spawn(async move {
             let result = reply.await;
             if let Some(me) = me.upgrade() {
-                me.profile_ready(&wanted, result);
+                me.profile_ready(&wanted, expected_folder, result);
             }
         });
         self.engine_profile(profile)
@@ -728,12 +796,28 @@ impl AppCoordinator {
     pub(crate) fn profile_ready(
         &self,
         profile: &ProfileId,
+        expected_folder: Option<String>,
         result: Result<EngineProfileId, EngineError>,
     ) {
         self.bridge.lock().profile_waits.remove(profile);
         match result {
             Ok(id) => {
-                self.bridge.lock().profiles.insert(profile.clone(), id);
+                if let Some(expected) = &expected_folder {
+                    let current = self.store().snapshot();
+                    if !current.profiles.contains_key(profile)
+                        || current.engine_profile(profile) != *expected
+                    {
+                        self.mark_dirty();
+                        return;
+                    }
+                }
+                {
+                    let mut bridge = self.bridge.lock();
+                    bridge.profiles.insert(profile.clone(), id);
+                    if let Some(expected) = expected_folder {
+                        bridge.profile_keys.insert(profile.clone(), expected);
+                    }
+                }
                 self.content_blocker_profile_loaded(profile, id);
                 self.mark_dirty();
                 self.note_profile_loaded(profile);
@@ -1035,10 +1119,19 @@ impl AppCoordinator {
     }
 
     pub(crate) fn bind_tab(&self, tab: &TabId, engine_tab: EngineTabId, window: &WindowId) {
-        let snapshot = self.store().snapshot();
-        let profile = snapshot
+        let listed_profile = self
+            .store()
+            .snapshot()
             .tab(tab.as_str())
-            .map(|listed| snapshot.engine_profile(&listed.profile_id));
+            .map(|listed| listed.profile_id.clone());
+        let cached_profile = listed_profile
+            .as_ref()
+            .and_then(|profile| self.bridge.lock().profiles.engine_of(profile));
+        let profile = cached_profile.or_else(|| {
+            self.engine()
+                .and_then(|engine| engine.tab_info(engine_tab).ok())
+                .and_then(|info| info.profile)
+        });
         {
             let mut bridge = self.bridge.lock();
             bridge.tabs.insert(tab.clone(), engine_tab);
@@ -1227,11 +1320,26 @@ impl crate::coordinator::Bridge {
     }
 }
 
-fn changed_profile(state: &BrowserState, tab: &TabId, bound: Option<&str>) -> bool {
+fn changed_profile(
+    state: &BrowserState,
+    profiles: &crate::maps::ProfileMap,
+    profile_keys: &std::collections::HashMap<ProfileId, String>,
+    tab: &TabId,
+    bound: Option<EngineProfileId>,
+) -> bool {
     bound.is_some_and(|bound| {
-        state
-            .tab(tab.as_str())
-            .is_some_and(|listed| state.engine_profile(&listed.profile_id) != bound)
+        state.tab(tab.as_str()).is_some_and(|listed| {
+            if let Some(target) = profiles.engine_of(&listed.profile_id) {
+                target != bound
+            } else {
+                let wanted = state.engine_profile(&listed.profile_id);
+                !profile_keys.iter().any(|(other, key)| {
+                    !other.is_incognito()
+                        && *key == wanted
+                        && profiles.engine_of(other) == Some(bound)
+                })
+            }
+        })
     })
 }
 

@@ -2,10 +2,10 @@
 
 #include <cstring>
 #include <iterator>
+#include <time.h>
 
 #include "base/functional/bind.h"
 #include "base/location.h"
-#include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "content/public/browser/browser_task_traits.h"
@@ -56,7 +56,7 @@ void CountForApp(EngineCount count) {
   content::GetUIThreadTaskRunner({})->PostTask(
       FROM_HERE,
       base::BindOnce(&SendCount, count,
-                     base::Time::Now().InMillisecondsFSinceUnixEpoch()));
+                     static_cast<double>(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1000000)));
 }
 
 void InstallEngineCounts() {

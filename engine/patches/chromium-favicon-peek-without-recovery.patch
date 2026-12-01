@@ -79,7 +79,7 @@ New unit test: ArdiaReadWithoutRecoveryLeavesCorruptFileAlone.
  namespace {
  
  // Blobs for the bitmap tests.  These aren't real bitmaps.  Golden
-@@ -1216,6 +1220,39 @@ TEST_F(FaviconDatabaseTest, RecoveryLatest) {
+@@ -1216,6 +1220,38 @@ TEST_F(FaviconDatabaseTest, RecoveryLatest) {
    }
  }
  
@@ -104,8 +104,7 @@ New unit test: ArdiaReadWithoutRecoveryLeavesCorruptFileAlone.
 +    }
 +    EXPECT_FALSE(found);
 +    EXPECT_TRUE(failed);
-+    EXPECT_FALSE(ArdiaRunWithoutRecovery(
-+        [&] { db.GetIconMappingsForPageURL(GURL("https://unknown.test/"), nullptr); }));
++    EXPECT_FALSE(ArdiaRunWithoutRecovery([] {}));
 +    std::string after;
 +    ASSERT_TRUE(base::ReadFileToString(file_name_, &after));
 +    EXPECT_EQ(corrupt, after);

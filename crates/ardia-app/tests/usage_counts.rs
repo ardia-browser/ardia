@@ -321,12 +321,6 @@ fn engine_counts_app(launch: &str) -> (Arc<MockBrowserEngine>, Arc<AppCoordinato
     (engine, app)
 }
 
-fn wall_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as u64)
-}
-
 fn engine_counts(at: serde_json::Value, counts: serde_json::Value) -> ardia_engine::EngineEvent {
     ardia_engine::EngineEvent::Service(ardia_engine::ServiceEvent {
         topic: "engine.counts".into(),
@@ -336,9 +330,9 @@ fn engine_counts(at: serde_json::Value, counts: serde_json::Value) -> ardia_engi
     })
 }
 
-fn after_a_tick() -> u64 {
+fn after_a_tick() -> i64 {
     std::thread::sleep(std::time::Duration::from_millis(5));
-    let at = wall_ms();
+    let at = ardia_telemetry::consent::engine_clock_ms();
     std::thread::sleep(std::time::Duration::from_millis(5));
     at
 }

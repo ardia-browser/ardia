@@ -84,11 +84,19 @@ using BackendRead =
     base::OnceCallback<std::vector<favicon_base::FaviconRawBitmapResult>(
         history::HistoryBackend*)>;
 
+using BitmapReadCallback =
+    base::OnceCallback<void(const favicon_base::FaviconRawBitmapResult&, bool)>;
+
+void ForwardBitmap(BitmapReadCallback done,
+                   const favicon_base::FaviconRawBitmapResult& result) {
+  std::move(done).Run(result, false);
+}
+
 class ReadWithoutRecovery : public history::HistoryDBTask {
  public:
   ReadWithoutRecovery(BackendRead read,
                       int size,
-                      favicon_base::FaviconRawBitmapCallback done)
+                      BitmapReadCallback done)
       : read_(std::move(read)),
         size_(size),
         done_(std::move(done)),
@@ -101,7 +109,7 @@ class ReadWithoutRecovery : public history::HistoryDBTask {
     if (done_) {
       reply_runner_->PostTask(
           FROM_HERE, base::BindOnce(std::move(done_),
-                                    favicon_base::FaviconRawBitmapResult()));
+                                    favicon_base::FaviconRawBitmapResult(), true));
     }
   }
 
@@ -116,13 +124,14 @@ class ReadWithoutRecovery : public history::HistoryDBTask {
     std::move(done_).Run(
         failed_ || found_.empty()
             ? favicon_base::FaviconRawBitmapResult()
-            : favicon_base::ResizeFaviconBitmapResult(size_, found_));
+            : favicon_base::ResizeFaviconBitmapResult(size_, found_),
+        failed_);
   }
 
  private:
   BackendRead read_;
   const int size_;
-  favicon_base::FaviconRawBitmapCallback done_;
+  BitmapReadCallback done_;
   scoped_refptr<base::SequencedTaskRunner> reply_runner_;
   std::vector<favicon_base::FaviconRawBitmapResult> found_;
   bool failed_ = false;
@@ -158,10 +167,10 @@ class Source {
                 const favicon_base::IconTypeSet& types,
                 int size,
                 bool fallback_to_host,
-                favicon_base::FaviconRawBitmapCallback done) const {
+                BitmapReadCallback done) const {
     if (!history_ || DrawnWithoutTheDatabase(page)) {
       favicons_->GetRawFaviconForPageURL(page, types, size, fallback_to_host,
-                                         std::move(done), &Tracker());
+                                         base::BindOnce(&ForwardBitmap, std::move(done)), &Tracker());
       return;
     }
     Read(base::BindOnce(
@@ -175,10 +184,10 @@ class Source {
 
   void Icon(const GURL& icon,
             int size,
-            favicon_base::FaviconRawBitmapCallback done) const {
+            BitmapReadCallback done) const {
     if (!history_) {
       favicons_->GetRawFavicon(icon, favicon_base::IconType::kFavicon, size,
-                               std::move(done), &Tracker());
+                               base::BindOnce(&ForwardBitmap, std::move(done)), &Tracker());
       return;
     }
     Read(base::BindOnce(
@@ -196,7 +205,7 @@ class Source {
 
   void Read(BackendRead read,
             int size,
-            favicon_base::FaviconRawBitmapCallback done) const {
+            BitmapReadCallback done) const {
     history_->ScheduleDBTask(FROM_HERE,
                              std::make_unique<ReadWithoutRecovery>(
                                  std::move(read), size, std::move(done)),
@@ -260,6 +269,7 @@ void Found(Results& r,
 
 struct SiteLookup {
   std::array<favicon_base::FaviconRawBitmapResult, 3> found;
+  bool failed = false;
 
   const favicon_base::FaviconRawBitmapResult& Best() const {
     for (const auto& result : found) {
@@ -271,14 +281,15 @@ struct SiteLookup {
   }
 };
 
-favicon_base::FaviconRawBitmapCallback Into(std::shared_ptr<SiteLookup> lookup,
+BitmapReadCallback Into(std::shared_ptr<SiteLookup> lookup,
                                             size_t i,
                                             base::RepeatingClosure all) {
   return base::BindOnce(
       [](std::shared_ptr<SiteLookup> lookup, size_t i,
          base::RepeatingClosure all,
-         const favicon_base::FaviconRawBitmapResult& result) {
+         const favicon_base::FaviconRawBitmapResult& result, bool failed) {
         lookup->found[i] = result;
+        lookup->failed |= failed;
         all.Run();
       },
       std::move(lookup), i, std::move(all));
@@ -297,7 +308,9 @@ void LookUpSite(const Source& source,
       base::BindOnce(
           [](std::shared_ptr<Results> r, std::string page,
              std::shared_ptr<SiteLookup> lookup, base::RepeatingClosure done) {
-            Found(*r, page, lookup->Best());
+            if (!lookup->failed) {
+              Found(*r, page, lookup->Best());
+            }
             done.Run();
           },
           r, std::move(page), lookup, std::move(done)));
@@ -340,10 +353,11 @@ void LookUp(Call& call, Profile* profile, Use use) {
             [](base::WeakPtr<Profile> profile, Use use, bool site, GURL url,
                int size, std::shared_ptr<Results> r, std::string page,
                base::RepeatingClosure done,
-               const favicon_base::FaviconRawBitmapResult& result) {
+               const favicon_base::FaviconRawBitmapResult& result, bool failed) {
               std::optional<Source> source =
-                  site && !result.is_valid() ? Source::For(profile.get(), use)
-                                             : std::nullopt;
+                  site && !failed && !result.is_valid()
+                      ? Source::For(profile.get(), use)
+                      : std::nullopt;
               if (source) {
                 LookUpSite(*source, url, size, std::move(r), std::move(page),
                            std::move(done));
@@ -360,8 +374,8 @@ void LookUp(Call& call, Profile* profile, Use use) {
         base::BindOnce(
             [](std::shared_ptr<Results> r, std::string icon,
                base::RepeatingClosure done,
-               const favicon_base::FaviconRawBitmapResult& result) {
-              if (result.is_valid()) {
+               const favicon_base::FaviconRawBitmapResult& result, bool failed) {
+              if (!failed && result.is_valid()) {
                 r->used.push_back(result.icon_url);
                 r->icons.Set(icon, base::DictValue().Set("png", Png(result)));
               }

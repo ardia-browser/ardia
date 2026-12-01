@@ -1423,12 +1423,15 @@ pub(crate) fn note_engine_counts(payload: &Value) {
     else {
         return;
     };
-    if at <= ardia_telemetry::consent::period_began_ms() as f64 {
+    let Some(consent) = ardia_telemetry::consent::consent_for_engine_count(at) else {
+        return;
+    };
+    if ardia_telemetry::counts::consent_in_scope().as_ref() != Some(&consent) {
         return;
     }
     for (key, field) in ENGINE_COUNTS {
         if let Some(by) = counts.get(key).and_then(Value::as_u64) {
-            ardia_telemetry::counts::add(field, by.min(MOST_PER_ENGINE_COUNT));
+            ardia_telemetry::counts::add_for(Some(&consent), field, by.min(MOST_PER_ENGINE_COUNT));
         }
     }
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { animations } from "react-native";
-const { clampWidth, grabbedWidth, resizeGesture, rubberBand, unstretch } = await import("./resizeDrag.ts");
+const { clampWidth, grabbedWidth, resizeGesture, rubberBand, sidebarResizeEnabled, unstretch } = await import("./resizeDrag.ts");
 
 const bounds = { min: 160, max: 400 };
 
@@ -24,6 +24,7 @@ function sidebarDrag(saved = 190) {
     press: (fromEdge) => gesture.onPanResponderGrant({ fromEdge }),
     move: (dx) => gesture.onPanResponderMove({}, { dx }),
     release: (dx) => gesture.onPanResponderRelease({}, { dx }),
+    cancel: () => gesture.cancel(),
   };
 }
 
@@ -92,4 +93,27 @@ test("past min and max the width stretches and settles back inside", () => {
   assert.ok(Math.abs(unstretch(rubberBand(450, bounds), bounds) - 450) < 1e-6);
   assert.equal(clampWidth(450, bounds), 400);
   assert.equal(clampWidth(100, bounds), 160);
+});
+
+test("onboarding disables sidebar resizing only in its own window", () => {
+  assert.equal(sidebarResizeEnabled("w1", "w1"), false);
+  assert.equal(sidebarResizeEnabled("w2", "w1"), true);
+  assert.equal(sidebarResizeEnabled("w1", null), true);
+});
+
+test("canceling an interrupted resize clears the live width without committing", () => {
+  const drag = sidebarDrag();
+  animations.held = true;
+  try {
+    drag.press(0);
+    drag.move(300);
+    drag.release(300);
+    assert.ok(drag.shown.at(-1) > 400);
+    drag.cancel();
+    assert.equal(drag.shown.at(-1), null);
+    assert.deepEqual(drag.commits, []);
+  } finally {
+    animations.held = false;
+    animations.running = [];
+  }
 });

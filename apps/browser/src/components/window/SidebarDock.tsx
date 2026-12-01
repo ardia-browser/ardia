@@ -11,7 +11,7 @@ import { useSidebarDockState } from "../../state/windows/hooks";
 import { useShownSidebarWidth } from "../../state/sidebar/shownWidth";
 import { useCardTopInset, useSidebarControlsRowIn, useToolbarLightsCenter } from "../../state/windows/layout";
 import { Sidebar } from "../sidebar/Sidebar";
-import { ResizeHandle } from "../sidebar/ResizeHandle";
+import { OnboardingAwareResizeHandle, ResizeDragCursor } from "../sidebar/ResizeHandle";
 import { dismissHoverIn } from "../../state/sidebar/hover";
 import { sidebarUi, useSidebarUi } from "../../state/sidebar/sidebarUi";
 import { peekHeld, watchHolds } from "../../state/app/transientUi";
@@ -186,7 +186,7 @@ export function DockedLayout({
           windowWidth={windowWidth}
         />
       )}
-      {dragWidth !== undefined && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { cursor: "col-resize" }]} />}
+      <ResizeDragCursor windowId={windowId} />
     </>
   );
 }
@@ -392,7 +392,7 @@ function SidebarDock({
           )}
           <View style={[{ flex: 1, paddingTop: controlsRow }, peeking ? { borderRadius: peekAt.radius, overflow: "hidden" } : null]}>{sidebar}</View>
           {strip.current && peeking ? <PeekEdge side={edgeSide} bleed={bleed} right={right} radius={peekAt.radius} shown={panelOn} /> : null}
-          <ResizeHandle windowId={windowId} />
+          <OnboardingAwareResizeHandle windowId={windowId} />
         </Animated.View>
       </Animated.View>
     </>

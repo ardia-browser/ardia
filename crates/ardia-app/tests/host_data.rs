@@ -940,6 +940,13 @@ fn unclaimed_escape_from_a_focused_peek_page_closes_the_peek() {
     assert!(!policy.handle_key(
         engine_window,
         &KeyEvent {
+            modifiers: Modifiers::SHIFT,
+            ..esc.clone()
+        }
+    ));
+    assert!(!policy.handle_key(
+        engine_window,
+        &KeyEvent {
             is_repeat: true,
             ..esc.clone()
         }

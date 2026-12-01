@@ -200,7 +200,8 @@ fn is_unmodified_escape(event: &ardia_engine::KeyEvent) -> bool {
     }
     let blocked = ardia_engine::Modifiers::COMMAND
         | ardia_engine::Modifiers::OPTION
-        | ardia_engine::Modifiers::CONTROL;
+        | ardia_engine::Modifiers::CONTROL
+        | ardia_engine::Modifiers::SHIFT;
     if (event.modifiers.0 & blocked.0) != 0 {
         return false;
     }

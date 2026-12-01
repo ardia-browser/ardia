@@ -251,7 +251,7 @@ impl AppCoordinator {
                 .is_some_and(|tab| tab.live.find.open)
             {
                 self.post(move |coordinator| {
-                    ardia_ui::host::UiHost::stop_finding(coordinator, peek_tab);
+                    coordinator.close_find_bar(peek_tab);
                 });
                 return true;
             }
@@ -273,7 +273,7 @@ impl AppCoordinator {
         {
             let tab_id = active.id.clone();
             self.post(move |coordinator| {
-                ardia_ui::host::UiHost::stop_finding(coordinator, tab_id);
+                coordinator.close_find_bar(tab_id);
             });
             return true;
         }
@@ -287,6 +287,25 @@ impl AppCoordinator {
             return true;
         }
         false
+    }
+
+    fn close_find_bar(&self, tab: ardia_state::TabId) {
+        let find = self
+            .store()
+            .snapshot()
+            .tab(tab.as_str())
+            .map(|entry| entry.live.find.clone())
+            .unwrap_or_default();
+        ardia_ui::host::UiHost::stop_finding(self, tab.clone());
+        self.dispatch_quietly(ardia_state::Action::SetFind {
+            tab,
+            find: ardia_state::tabs::FindState {
+                open: false,
+                count: None,
+                active: 0,
+                ..find
+            },
+        });
     }
     pub fn popups_open_as_tabs(&self) -> bool {
         let state = self.store().snapshot();

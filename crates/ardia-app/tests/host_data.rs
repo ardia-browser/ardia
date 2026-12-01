@@ -985,7 +985,9 @@ fn unclaimed_escape_from_a_focused_peek_page_closes_the_peek() {
     );
     h.app.pump();
     let after_find = h.app.store().snapshot();
-    assert!(!after_find.tab(peek_tab.as_str()).unwrap().live.find.open);
+    let peek_find = &after_find.tab(peek_tab.as_str()).unwrap().live.find;
+    assert!(!peek_find.open);
+    assert_eq!(peek_find.query, "needle");
     assert!(
         after_find.shown_peek(window.as_str()).is_some(),
         "Peek stays open after closing its find bar"

@@ -1686,6 +1686,7 @@ pub struct Window {
     pub(crate) refreshing: bool,
     pub(crate) view_cache_disabled: usize,
     force_render_epoch: u64,
+    pending_asset_loads: u64,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -2978,6 +2979,7 @@ impl Window {
             refreshing: false,
             view_cache_disabled: 0,
             force_render_epoch: 0,
+            pending_asset_loads: 0,
             activation_observers: SingleSubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -5645,6 +5647,11 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn pending_asset_loads(&self) -> u64 {
+        self.pending_asset_loads
+    }
+
+    #[allow(missing_docs)]
     pub fn capture_debug_bounds<R>(
         &mut self,
         f: impl FnOnce(&mut Self) -> R,
@@ -6013,7 +6020,11 @@ impl Window {
     /// Note that the multiple calls to this method will only result in one `Asset::load` call at a
     /// time.
     pub fn use_asset<A: Asset>(&mut self, source: &A::Source, cx: &mut App) -> Option<A::Output> {
-        cx.asset_entry::<A>(source).use_by(self.current_view())
+        let output = cx.asset_entry::<A>(source).use_by(self.current_view());
+        if output.is_none() {
+            self.pending_asset_loads = self.pending_asset_loads.wrapping_add(1);
+        }
+        output
     }
 
     /// Asynchronously load an asset, if the asset hasn't finished loading or doesn't exist this will return None.
@@ -6022,7 +6033,11 @@ impl Window {
     /// Note that the multiple calls to this method will only result in one `Asset::load` call at a
     /// time.
     pub fn get_asset<A: Asset>(&mut self, source: &A::Source, cx: &mut App) -> Option<A::Output> {
-        cx.fetch_asset::<A>(source)
+        let output = cx.fetch_asset::<A>(source);
+        if output.is_none() {
+            self.pending_asset_loads = self.pending_asset_loads.wrapping_add(1);
+        }
+        output
     }
     /// Obtain the current element offset. This method should only be called during the
     /// prepaint phase of element drawing.

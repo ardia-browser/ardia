@@ -1251,13 +1251,17 @@ impl Element for CachedSlidingPage {
             return Some(SlidingPrepaint::Live(element));
         }
         let capture_mask = slide_capture_mask(bounds.size);
+        let window_key = self.slot_key.split(':').next().unwrap_or("");
         let settle_before = crate::primitives::virtual_list::settle_generation();
+        let assets_before = window.pending_asset_loads();
         let (_, debug_bounds) = window.capture_debug_bounds(|window| {
             window.prepaint_inert_for_snapshot(capture_mask, |window| {
                 element.prepaint_at(gpui::point(px(0.0), px(0.0)), window, cx);
             });
         });
-        let cacheable = crate::primitives::virtual_list::settle_generation() == settle_before;
+        let cacheable = crate::primitives::virtual_list::settle_generation() == settle_before
+            && window.pending_asset_loads() == assets_before
+            && !list_motion::in_motion(window_key);
         let handle = scroll_edge::handle(&self.slot_key);
         let (scroll_bounds, scroll_child_bounds) = handle.bounds_snapshot();
         handle.set_bounds_translated(scroll_bounds, &scroll_child_bounds, bounds.origin);
@@ -1294,6 +1298,8 @@ impl Element for CachedSlidingPage {
                 cacheable,
             )) => {
                 let capture_mask = slide_capture_mask(bounds.size);
+                let window_key = self.slot_key.split(':').next().unwrap_or("");
+                let assets_before = window.pending_asset_loads();
                 let ((snapshot, paint_debug_bounds), painted_log) = paint_log::capture(|| {
                     window.capture_debug_bounds(|window| {
                         window.capture_scene_snapshot(capture_mask, |window| {
@@ -1311,7 +1317,10 @@ impl Element for CachedSlidingPage {
                 let painted_log = std::rc::Rc::new(painted_log);
                 let scale = window.scale_factor().to_bits();
                 let epoch = window.scene_snapshot_epoch();
-                if cacheable {
+                if cacheable
+                    && window.pending_asset_loads() == assets_before
+                    && !list_motion::in_motion(window_key)
+                {
                     PAGE_SNAPSHOTS.with(|m| {
                         m.borrow_mut().insert(
                             self.slot_key.clone(),
@@ -1326,6 +1335,10 @@ impl Element for CachedSlidingPage {
                                 painted_log: std::rc::Rc::clone(&painted_log),
                             },
                         );
+                    });
+                } else {
+                    PAGE_SNAPSHOTS.with(|m| {
+                        m.borrow_mut().remove(&self.slot_key);
                     });
                 }
                 paint_log::replay_translated(&painted_log, bounds.origin, clip);
@@ -1382,6 +1395,7 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
             && !handle.has_pending_scroll()
             && folding.is_none()
             && !has_plugin_sidebar
+            && !list_motion::in_motion(c.window.id.as_str())
             && !crate::sidebar::live_folders::has_folders(&profile)
             && c.host.sidebar_player_tab(&c.window.id, &profile).is_none();
         if can_snapshot {
@@ -1496,6 +1510,9 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
                     .into_any_element(),
             );
         }
+        PAGE_SNAPSHOTS.with(|m| {
+            m.borrow_mut().remove(&slot_key);
+        });
         let body = if profile == current {
             page(c, &profile, page_height)
         } else {

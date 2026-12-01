@@ -825,6 +825,10 @@ impl AppCoordinator {
                 self.note_profile_loaded(profile);
                 self.note_profile_reloaded(profile);
                 self.page_icons_profile_opened();
+                #[cfg(target_os = "macos")]
+                if !profile.is_incognito() {
+                    self.fetch_extensions(profile);
+                }
                 return Some(id);
             }
             self.note_profile_reopening(&folder);
@@ -920,6 +924,10 @@ impl AppCoordinator {
                     return;
                 }
                 self.content_blocker_profile_loaded(profile, id);
+                #[cfg(target_os = "macos")]
+                if !profile.is_incognito() {
+                    self.fetch_extensions(profile);
+                }
                 self.mark_dirty();
                 self.note_profile_loaded(profile);
                 self.note_profile_reloaded(profile);

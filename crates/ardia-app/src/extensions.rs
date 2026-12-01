@@ -775,6 +775,8 @@ impl AppCoordinator {
             };
             me.password_app_lists_changed();
             me.refresh_snapshots();
+            #[cfg(target_os = "macos")]
+            me.wake();
             if reload {
                 me.fetch_extensions(&profile);
             }
@@ -2083,6 +2085,7 @@ mod tests {
         }
         let state = coordinator.store.snapshot();
         assert!(crate::menu_bridge::focused_window(&state).is_some());
+        coordinator.bridge.lock().extension_lists.clear();
 
         assert!(coordinator.menu_extensions(&state).is_empty());
         assert!(coordinator.bridge.lock().snapshots_pending.is_empty());

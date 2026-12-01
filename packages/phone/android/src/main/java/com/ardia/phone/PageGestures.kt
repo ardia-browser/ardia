@@ -15,6 +15,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.ardia.browser.Page
+import com.ardia.browser.PageState
 import com.ardia.browser.R
 import com.ardia.browser.TouchScrollers
 import com.ardia.browsing.PageSwipe
@@ -27,6 +28,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -133,6 +135,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
     private var crossed = false
     private var busy = false
     private var settle: Job? = null
+    private var animation: ValueAnimator? = null
 
     fun install() {
         val match = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -318,7 +321,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
                         PageSwipe.commits(PageSwipe.signed(dx, swiped), PageSwipe.signed(velocity, swiped), PageSwipe.COMMIT_DP * density, PageSwipe.FLICK_COMMIT_DP * density)
                     finishSwipe(commits, current)
                 } else {
-                    finishPull(current)
+                    finishPull(current.takeIf { ended })
                 }
                 tracker?.recycle()
                 tracker = null
@@ -329,6 +332,12 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
 
     fun detach() {
         scope.cancel()
+        stopAnimation()
+        deciding = false
+        decided = null
+        pending = null
+        tracker?.recycle()
+        tracker = null
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         reset()
     }
@@ -427,35 +436,46 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
     }
 
     private fun finishPull(current: Page?) {
-        if (current == null || !PullToRefreshRules.triggers(pull)) {
+        val state = current?.state?.value
+        if (current == null || state == null || state.isLoading || !PullToRefreshRules.triggers(pull)) {
             animate(pull, 0f, PageSettle.pull.durationMillis, ::showPull, PageSettle.pull.interpolator) { reset() }
             return
         }
         indicator.refreshing = true
         current.reload()
-        animate(pull, PullToRefreshRules.HOLD_DP, PageSettle.pull.durationMillis, ::showPull, PageSettle.pull.interpolator) {
-            settle = scope.launch {
-                try {
-                    withTimeoutOrNull(PullToRefreshRules.TIMEOUT_MILLIS) {
-                        current.state.first { it.isLoading }
-                        current.state.first { !it.isLoading }
-                    }
-                } finally {
-                    indicator.refreshing = false
-                }
-                animate(pull, 0f, PageSettle.pull.durationMillis, ::showPull, PageSettle.pull.interpolator) { reset() }
+        animate(pull, PullToRefreshRules.HOLD_DP, PageSettle.pull.durationMillis, ::showPull, PageSettle.pull.interpolator) {}
+        settle = scope.launch {
+            val completed = current.state.awaitPullReload(state.loadCompletions)
+            if (!completed && !current.isPrivate) {
+                PendingCounts.counter(context.applicationContext, "pull_refresh_timeouts")()
             }
+            indicator.refreshing = false
+            animate(pull, 0f, PageSettle.pull.durationMillis, ::showPull, PageSettle.pull.interpolator) { reset() }
         }
     }
 
+    private fun stopAnimation() {
+        animation?.apply {
+            removeAllListeners()
+            removeAllUpdateListeners()
+            cancel()
+        }
+        animation = null
+    }
+
     private fun animate(from: Float, to: Float, millis: Long, step: (Float) -> Unit, curve: android.animation.TimeInterpolator? = null, done: () -> Unit) {
+        stopAnimation()
         ValueAnimator.ofFloat(from, to).apply {
             duration = millis
             if (curve != null) interpolator = curve
             addUpdateListener { step(it.animatedValue as Float) }
             addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) = done()
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    this@PageGestures.animation = null
+                    done()
+                }
             })
+            animation = this
             start()
         }
     }
@@ -587,6 +607,11 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
         val ACCENT_DARK = 0xFF4A77D4.toInt()
     }
 }
+
+internal suspend fun StateFlow<PageState>.awaitPullReload(previousCompletions: Long): Boolean =
+    withTimeoutOrNull(PullToRefreshRules.TIMEOUT_MILLIS) {
+        first { it.loadCompletions != previousCompletions }
+    } != null
 
 internal object PageSettle {
     const val SWIPE_RESPONSE_SECONDS = 0.15

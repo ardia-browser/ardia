@@ -2776,7 +2776,9 @@ everywhere. Every motion value that was picked by platform now takes the iPhone'
 - natively (`PageGestures.kt`, `PageSettle`): a history swipe settles on a critically damped curve that lands in about
   220 ms, as UIKit's 0.22 s spring does (an ease-in-out 220 ms timing before), and pull to refresh settles on a
   critically damped 0.3 s spring (Compose's 0.3 s at 0.86, which overshot). On Android, the Material Refresh icon
-  turns as you pull and gives way to a spinner while the page reloads.
+  turns as you pull and gives way to a spinner while the page reloads. Completed loads stay recorded in page
+  state, so even a reload that finishes during the pull animation dismisses the spinner. Watch
+  `usage_counts.pull_refresh_timeouts` for pulls that reach the eight-second timeout.
 
 Kept per platform on purpose: Remove animations snaps on Android (`reducedMotionMs`); Android opens a card in the
 column layout through the deck card in Reanimated (`cardOpen`), because iPhone's opening card is a Core Animation

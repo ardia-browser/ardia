@@ -754,6 +754,10 @@ def run_by_rest(top, run_id):
 SHARED_CI_FRESH_FOR = 300
 
 
+def shared_run_order(run):
+    return (str(run.get("updated_at") or ""), float(run.get("fetched_at") or 0))
+
+
 def shared_ci_runs(top):
     url = output_of(top, "remote", "get-url", "origin") or ""
     found = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
@@ -771,7 +775,7 @@ def shared_ci_runs(top):
                 status = json.load(cache)
             found = status.get("runs", {}) if status.get("repo") == repo else {}
             for key, run in found.items():
-                if isinstance(run, dict) and float(run.get("fetched_at") or 0) > float(runs.get(key, {}).get("fetched_at") or 0):
+                if isinstance(run, dict) and shared_run_order(run) > shared_run_order(runs.get(key, {})):
                     runs[key] = run
         except (OSError, ValueError, AttributeError, TypeError):
             continue

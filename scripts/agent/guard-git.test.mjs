@@ -688,6 +688,13 @@ test("a passing Agent check run in this Mac's shared CI status cache counts with
   const beforeOlder = ghCalls(fixture).length;
   assert.equal(pushWithGh(fixture), "allowed", "a cache kept by a poller from other code still counts");
   assert.doesNotMatch(ghCalls(fixture).slice(beforeOlder), /4242|graphql/);
+  const record = (folder, conclusion, updatedAt, age) => {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "status.json"), JSON.stringify({ repo: "ardia-browser/ardia", runs: { 4242: { id: 4242, path: ".github/workflows/agent-check.yml", event: "workflow_dispatch", status: "completed", conclusion, head_branch: "main", display_title: title, updated_at: updatedAt, fetched_at: Date.now() / 1000 - age } } }));
+  };
+  record(cache, "failure", "2026-11-30T12:00:40Z", 30);
+  record(olderCode, "success", "2026-11-30T12:00:10Z", 10);
+  assert.equal(pushWithGh(fixture), "blocked", "a rerun's newer failure wins over an earlier success a poller wrote later");
 });
 
 function guardOutput(command) {

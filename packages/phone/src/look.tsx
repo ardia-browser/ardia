@@ -1,6 +1,6 @@
 import { createElement, type ComponentType, type ReactNode } from "react";
 import { requireNativeViewManager, requireOptionalNativeModule } from "expo-modules-core";
-import { View, type ViewProps } from "react-native";
+import { Platform, View, type ViewProps } from "react-native";
 
 export const INCOGNITO_LOOK = "incognito";
 
@@ -33,13 +33,19 @@ export type LookDynamicColor = { dynamic: { light: string; dark: string } };
 
 export type ClassicChrome = { fill?: string | LookDynamicColor; edgeWidth?: number; edge?: string | LookDynamicColor; shadowRadius?: number; shadowY?: number; shadow?: string | LookDynamicColor };
 
-export type GlassProps = FrostProps & { shape?: GlassShape; tint?: string; interactive?: boolean; surface?: GlassSurface; tinted?: boolean; barShadow?: boolean; classicChrome?: ClassicChrome; shown?: boolean; shownMs?: number; sampleHold?: string | null; privately?: boolean; overlay?: boolean };
+export type GlassProps = FrostProps & { shape?: GlassShape; tint?: string; interactive?: boolean; surface?: GlassSurface; tinted?: boolean; barShadow?: boolean; classicChrome?: ClassicChrome; shown?: boolean; shownMs?: number; fadesWithReduceMotion?: boolean; carriesContent?: boolean; shownTravel?: number; onShownEnd?: (event: { nativeEvent: { shown: boolean } }) => void; sampleHold?: string | null; privately?: boolean; overlay?: boolean; tellsTone?: boolean; clarity?: number };
 
 export type NativeGlassRender = "lens" | "frost" | "clear" | "solid";
 
+export type LaunchLookSlot = { look?: ThemeLook; dark: boolean };
+
+export type SavedLaunchLook = { color?: string; themeColors: string[]; darkThemeColors?: string[]; themeLooks: { light: LaunchLookSlot; dark: LaunchLookSlot } };
+
 type LookNative = {
   hasGlass?: () => boolean;
+  hasDeckPark?: () => boolean;
   glassRender?: () => string;
+  rememberLaunchLook?: (saved: SavedLaunchLook) => boolean;
   setPageFrost?: (mode: "live" | "solid") => string;
   probeFrosts?: () => void;
   setLookOff?: (off: boolean) => boolean;
@@ -77,6 +83,8 @@ export type LookCounts = {
   strips?: number;
   retints?: number;
   restingLayerHolds?: number;
+  deckParks?: number;
+  parkedDraws?: number;
   restingLayered?: number;
 };
 
@@ -119,6 +127,8 @@ function look<P extends ViewProps>(name: string) {
 
 export const lookIsNative = () => hasNativeLook;
 
+export const rememberLaunchLook = (saved: SavedLaunchLook): boolean => lookNative?.rememberLaunchLook?.(saved) ?? false;
+
 const hasNativeGlass = hasNativeLook && lookNative?.hasGlass?.() === true;
 
 export const glassIsNative = () => hasNativeGlass;
@@ -129,6 +139,8 @@ export function nativeGlassRender(): NativeGlassRender | null {
 }
 
 export const DeckBackdrop = look<DeckBackdropProps>("DeckBackdrop");
+
+export const DeckPark: ComponentType<ViewProps> = Platform.OS === "android" && lookNative?.hasDeckPark?.() === true ? requireNativeViewManager<ViewProps>("ArdiaPhoneLook", "DeckPark") : View;
 
 export const ProfileBackdrop = look<ProfileBackdropProps>("ProfileBackdrop");
 
@@ -148,7 +160,7 @@ const NativeGlass = look<GlassProps>("Glass");
 
 export function Glass(props: GlassProps) {
   if (hasNativeGlass) return createElement(NativeGlass, props);
-  const { shape, tint, interactive, surface, tinted, barShadow, shown, shownMs, sampleHold, privately, overlay, ...frost } = props;
+  const { shape, tint, interactive, surface, tinted, barShadow, shown, shownMs, fadesWithReduceMotion, carriesContent, shownTravel, onShownEnd, sampleHold, privately, overlay, tellsTone, clarity, ...frost } = props;
   const cornerRadius = frost.cornerRadius ?? (shape === "rounded" ? 0 : 999);
   const classic = surface === "classic" || frost.reduceTransparency === true;
   return createElement(Frost, { ...frost, variant: frost.variant ?? "glass", cornerRadius, reduceTransparency: classic ? true : frost.reduceTransparency });

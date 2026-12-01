@@ -90,9 +90,20 @@ class PageViewModule : Module() {
             main.post { PhonePages.permissionAsks.pump() }
         }
 
+        OnActivityEntersBackground {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                PhonePages.leftForeground()
+            } else {
+                android.os.Handler(android.os.Looper.getMainLooper()).post { if (!PhonePages.hostIsResumed()) PhonePages.leftForeground() }
+            }
+        }
+
         OnActivityDestroys {
             PhonePages.permissionAsks.lost()
-            appContext.currentActivity?.let(PhonePages::detach)
+            appContext.currentActivity?.let { activity ->
+                val main = android.os.Handler(android.os.Looper.getMainLooper())
+                ForegroundAttach.dispatch(android.os.Looper.myLooper() == android.os.Looper.getMainLooper(), main::post) { PhonePages.detach(activity) }
+            }
         }
 
         OnActivityResult { _, payload ->
@@ -187,7 +198,7 @@ class PageViewModule : Module() {
 
         AsyncFunction("setDesktopSite") { pageId: String, enabled: Boolean -> PhonePages.require(pageId).setDesktopSite(enabled) }.runOnQueue(Queues.MAIN)
 
-        AsyncFunction("download") { pageId: String, url: String -> PhonePages.require(pageId).download(url) }.runOnQueue(Queues.MAIN)
+        AsyncFunction("download") { pageId: String, url: String, fileName: String? -> PhonePages.require(pageId).download(url, fileName) }.runOnQueue(Queues.MAIN)
 
         AsyncFunction("print") { pageId: String ->
             val activity = PhonePages.hostActivity() ?: return@AsyncFunction false
@@ -260,6 +271,8 @@ class PageViewModule : Module() {
 
         AsyncFunction("livePageIds") { -> PhonePages.livePageIds() }.runOnQueue(Queues.MAIN)
 
+        AsyncFunction("setShownPage") { pageId: String? -> PhonePages.setShownPage(pageId) }.runOnQueue(Queues.MAIN)
+
         AsyncFunction("saveState") { pageId: String -> PhonePages.saveState(pageId) }.runOnQueue(Queues.MAIN)
 
         AsyncFunction("answerRequest") { pageId: String, requestId: String, answer: RequestAnswerRecord, promise: Promise ->
@@ -324,6 +337,14 @@ class PageViewModule : Module() {
                 "siteMode" to host?.let { preferences.siteNightShade(it, isPrivate == true)?.raw },
                 "mode" to preferences.nightShade(host?.let(PhoneSitePreferences::siteKey), isPrivate == true).raw,
             )
+        }.runOnQueue(Queues.MAIN)
+
+        AsyncFunction("setPageScheme") { scheme: String? ->
+            if (scheme != null && scheme != PhoneSitePreferences.PAGE_LIGHT && scheme != PhoneSitePreferences.PAGE_DARK) throw PagePayloads.badArgs("Unknown page scheme $scheme")
+            val engine = PhonePages.engine(context)
+            PhonePages.sitePreferences.pageScheme = scheme
+            engine.pageNight = PhonePages.sitePreferences.pageNight
+            engine.pageIsNight
         }.runOnQueue(Queues.MAIN)
 
         AsyncFunction("setNightShade") { mode: String?, host: String?, isPrivate: Boolean? ->

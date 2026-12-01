@@ -5,6 +5,7 @@ import { HISTORY_RETENTION_MS } from "../history/historySummary";
 import { useLibrary } from "../library/store";
 import {
   clearTone,
+  closeWarmPage,
   isRefusedSnapshot,
   livePageIds,
   listenToPages,
@@ -16,17 +17,21 @@ import {
   type SnapshotTiming,
   storeTone,
   type PageEngineEvent,
+  type PageProcessOutcome,
   type PageState,
   type PageTone,
+  warmPageInBackground,
 } from "../pages/store";
-import type { VisitKind } from "../../platform/pages";
+import { whenIdle } from "../../lib/whenIdle";
+import { neighboursToWarm } from "./neighbourWarmth";
+import { pageReportsHosted, type VisitKind } from "../../platform/pages";
 import { showOnboarding, useOnboarding } from "../onboarding/store";
 import { pageUi } from "../page/store";
 import { settingsNav } from "../settings/nav";
 import { refreshDefaultBrowser } from "../settings/defaultBrowser";
 import { forgetPosition, frontScrollCameToRest, saveTabPosition, watchFrontScroll } from "./positions";
-import { noteLocalChange, showSpace } from "../sync/store";
-import { isSplit, spaceToShow, tabsInSpace } from "../tabs/spaces";
+import { noteLocalChange, pickSpace, syncData } from "../sync/store";
+import { isSplit, spaceToPick, tabsInSpace } from "../tabs/spaces";
 import { currentPreferences, loadPreferences, setPreference } from "../settings/store";
 import type { VisitTransition, Visit } from "../store/browserDatabase";
 import { enterTarget, rowTarget, resolve, type TrayRow } from "../search/omnibox";
@@ -49,6 +54,7 @@ import {
   selectTabById,
   setIncognito,
   rewriteTab,
+  tabSavedState,
   updateTabById,
   useTabs,
 } from "../tabs/store";
@@ -73,8 +79,9 @@ import { useScreenLayout } from "../app/screenLayout";
 import { dropEarlyStandby } from "../search/standbyReveal";
 import { beginInteraction, cutInteraction, INTERACTION_WINDOW_MS, markNextUiFrame, markTiming } from "../app/interactionPerf";
 import { refreshHiddenDeck, wantDeckStandby } from "./deckStandby";
+import { launchOpensPage } from "../app/launchFlags";
 import { sendDeckCommand } from "./deckCommands";
-import { countUsage } from "../telemetry/telemetry";
+import { countUsage, reportLaunchPage } from "../telemetry/telemetry";
 import { startBrowseForMe } from "../browseForMe/store";
 import { rememberPageTones, restorePageTones } from "../pages/toneMemory";
 import { followColorInWidgets } from "../settings/widgetColor";
@@ -113,10 +120,12 @@ export function startBrowser(beforeOpening: () => void = () => undefined) {
   onTabWritesStalled(() => showToast(tabWords.notSaved, "warning"));
   if (!SCROLL_REST_IS_REPORTED) watchFrontScroll(frontPageId, pictureScrolledOrQuietPage);
   if (!currentPreferences().hasFinishedOnboarding) showOnboarding();
-  else if (currentPreferences().autoOpensKeyboard) presentSearch("home", "", useTabs.getState().incognito, null, "atRest");
+  else if (currentPreferences().autoOpensKeyboard && !launchOpensPage()) presentSearch("home", "", useTabs.getState().incognito, null, "atRest");
 }
 
 let appActive = true;
+
+export const appIsActive = () => appActive;
 
 const SCROLL_REST_IS_REPORTED = Platform.OS === "ios";
 
@@ -143,9 +152,12 @@ let archiveTimer: ReturnType<typeof setInterval> | null = null;
 
 const AUTO_ARCHIVE_CHECK_MS = 15 * 60_000;
 
-export function appBecameActive() {
-  appActive = true;
-  if (tabWritesPending()) flushTabWrites();
+const RESUME_BOOKKEEPING_AFTER_MS = 400;
+const RESUME_BOOKKEEPING_IDLE_MS = 600;
+
+let resumeBookkeeping: (() => void) | null = null;
+
+function keepBooksAfterResume() {
   if (pruneExpiredArchive() > 0) loadArchive();
   if (archiveTimer) clearInterval(archiveTimer);
   archiveTimer = setInterval(archiveDueTabs, AUTO_ARCHIVE_CHECK_MS);
@@ -155,8 +167,21 @@ export function appBecameActive() {
   archiveDueTabs();
 }
 
+export function appBecameActive() {
+  appActive = true;
+  if (tabWritesPending()) flushTabWrites();
+  resumeBookkeeping?.();
+  resumeBookkeeping = whenIdle(() => {
+    resumeBookkeeping = null;
+    if (appActive) keepBooksAfterResume();
+  }, RESUME_BOOKKEEPING_AFTER_MS, RESUME_BOOKKEEPING_IDLE_MS);
+}
+
 export function appWillResignActive() {
+  resumeBookkeeping?.();
+  resumeBookkeeping = null;
   appActive = false;
+  tabFromAnotherApp = null;
   if (archiveTimer) clearInterval(archiveTimer);
   archiveTimer = null;
   const selected = currentTabs().selectedId;
@@ -177,6 +202,30 @@ export function openPage(url: string, origin: TabOrigin) {
   const tab = openNewTab({ url, origin });
   if (origin === "search" && !tab.isPrivate) countUsage("searches");
   useBrowse.setState({ surface: "browsing", sheet: null, frozenOrder: null });
+  return tab;
+}
+
+let tabFromAnotherApp: string | null = null;
+
+export function openPageFromAnotherApp(url: string, origin: TabOrigin) {
+  tabFromAnotherApp = openPage(url, origin).id;
+}
+
+export function forgetTabFromAnotherApp() {
+  tabFromAnotherApp = null;
+}
+
+useTabs.subscribe((tabs) => {
+  if (tabFromAnotherApp !== null && tabs.selectedId !== tabFromAnotherApp) tabFromAnotherApp = null;
+});
+
+export function closeTabBackToOpeningApp(id: string): boolean {
+  if (tabFromAnotherApp !== id) return false;
+  tabFromAnotherApp = null;
+  const closing = findTab(currentTabs(), id);
+  closeTabGoingBack(id);
+  if (closing && !closing.isPrivate) countUsage("tabs_returned_to_app");
+  return true;
 }
 
 export function submitSearch(text: string): boolean {
@@ -226,14 +275,14 @@ function copyCalculation(value: string) {
   showToast(`Copied ${value}`, "calculation");
 }
 
-function showSpaceOf(id: string) {
+function pickSpaceOf(id: string) {
   const data = currentTabs();
-  const space = spaceToShow(data.spaces, findTab(data, id));
-  if (space) showSpace(space);
+  const space = spaceToPick(data.spaces, findTab(data, id), syncData().pickedProfileId);
+  if (space) pickSpace(space);
 }
 
 export function beginOpeningTab(id: string, veiled = false, cardWidth: number | null = null) {
-  showSpaceOf(id);
+  pickSpaceOf(id);
   setIncognito(isPrivateTab(currentTabs(), id));
   selectTabById(id);
   cancelArrivalWait();
@@ -250,7 +299,68 @@ const drawnWaiters = new Map<string, () => void>();
 
 const drawnPages = new Map<string, number | null>();
 
-export const notePageHosted = (id: string) => void drawnPages.delete(id);
+export function notePageHosted(id: string) {
+  drawnPages.delete(id);
+  if (loading.get(id) === false && !pageNavigation(id)?.failure && currentTabs().selectedId === id) warmNeighboursSoon(id);
+  if (!warmedPages.delete(id)) return;
+  countUsage("tab_switches_warm");
+  const held = heldVisits.get(id) ?? [];
+  heldVisits.delete(id);
+  const tab = findTab(currentTabs(), id);
+  if (tab) for (const visit of held) recordVisit(id, tab, visit.url, visit.title, visit.transition);
+}
+
+const NEIGHBOUR_WARM_QUIET_MS = 800;
+const NEIGHBOUR_WARM_IDLE_CAP_MS = 2_000;
+const warmedPages = new Set<string>();
+const heldVisits = new Map<string, { url: string; title: string; transition: VisitTransition }[]>();
+let neighboursWarmedFor: string | null = null;
+let neighbourWarmPending: { key: string; stop: () => void } | null = null;
+
+const wantedNeighbours = (shown: string) => neighboursToWarm(swipeOrder(), shown, (id) => findTab(currentTabs(), id) ?? null, isSyncableUrl);
+
+const neighbourKey = (shown: string, wanted: readonly string[]) => [shown, ...wanted].join("|");
+
+function warmNeighboursSoon(shown: string) {
+  const key = neighbourKey(shown, wantedNeighbours(shown));
+  if (neighboursWarmedFor === key || neighbourWarmPending?.key === key) return;
+  neighbourWarmPending?.stop();
+  const stop = whenIdle(
+    () => {
+      if (neighbourWarmPending?.key === key) neighbourWarmPending = null;
+      void warmNeighbours(shown);
+    },
+    NEIGHBOUR_WARM_QUIET_MS,
+    NEIGHBOUR_WARM_IDLE_CAP_MS,
+  );
+  neighbourWarmPending = { key, stop };
+}
+
+function forgetWarmPage(id: string) {
+  warmedPages.delete(id);
+  heldVisits.delete(id);
+}
+
+async function warmNeighbours(shown: string) {
+  if (currentTabs().selectedId !== shown || loading.get(shown) !== false || useBrowse.getState().surface !== "browsing") return;
+  const wanted = wantedNeighbours(shown);
+  const key = neighbourKey(shown, wanted);
+  neighboursWarmedFor = key;
+  for (const id of [...warmedPages]) {
+    if (wanted.includes(id) || id === currentTabs().selectedId) continue;
+    forgetWarmPage(id);
+    void closeWarmPage(id);
+  }
+  const live = new Set(await livePageIds());
+  for (const id of wanted) {
+    const tab = findTab(currentTabs(), id);
+    if (!tab || live.has(id) || warmedPages.has(id) || currentTabs().selectedId === id || neighboursWarmedFor !== key) continue;
+    warmedPages.add(id);
+    labTrace(`PAGELAB neighbour ${id} warmed beside ${shown}`);
+    if (await warmPageInBackground(id, tab.url, tab.title, tabSavedState(id))) countUsage("tab_neighbours_warmed");
+    else forgetWarmPage(id);
+  }
+}
 
 export const pageWasDrawn = (id: string) => drawnPages.has(id);
 
@@ -357,6 +467,7 @@ function coverMatches(expected: string | null, cover: string | undefined, found:
 }
 
 export function pageCoverHidden(id: string, reason: "drawn" | "cap", cover?: string, found = true, document?: number) {
+  if (found || reason === "cap") void reportLaunchPage(Date.now(), reason);
   const waiting = coverWaiters.get(id);
   if (!waiting || waiting.size === 0) {
     earlyCoverHides.set(id, { cover, reason, found, document });
@@ -369,23 +480,57 @@ let openingSeq = 0;
 
 let arrivalSeq = 0;
 
-const laidOutWaiters = new Map<string, (laidOut: boolean) => void>();
+type LaidOutWait = { laidOut: boolean; done: (inPlace: boolean) => void };
 
-export function whenPageLaidOut(id: string, capMs: number, then: (laidOut: boolean) => void) {
-  laidOutWaiters.get(id)?.(false);
+const laidOutWaiters = new Map<string, LaidOutWait>();
+
+const nativelyHostedPages = new Set<string>();
+
+export function whenPageLaidOut(id: string, capMs: number, then: (inPlace: boolean) => void) {
+  laidOutWaiters.get(id)?.done(false);
   let called = false;
-  const done = (laidOut: boolean) => {
-    if (called) return;
-    called = true;
-    clearTimeout(cap);
-    if (laidOutWaiters.get(id) === done) laidOutWaiters.delete(id);
-    then(laidOut);
+  const wait: LaidOutWait = {
+    laidOut: false,
+    done: (inPlace) => {
+      if (called) return;
+      called = true;
+      clearTimeout(cap);
+      if (laidOutWaiters.get(id) === wait) laidOutWaiters.delete(id);
+      then(inPlace);
+    },
   };
-  const cap = setTimeout(() => done(false), capMs);
-  laidOutWaiters.set(id, done);
+  const cap = setTimeout(() => wait.done(false), capMs);
+  laidOutWaiters.set(id, wait);
+  if (laidOutPage !== id) return;
+  wait.laidOut = true;
+  releaseIfInPlace(id);
 }
 
-export const pageLaidOut = (id: string) => laidOutWaiters.get(id)?.(true);
+let laidOutPage: string | null = null;
+
+export function pageLayoutLeft(id: string) {
+  if (laidOutPage === id) laidOutPage = null;
+}
+
+function releaseIfInPlace(id: string) {
+  const wait = laidOutWaiters.get(id);
+  if (wait?.laidOut && (nativelyHostedPages.has(id) || !pageReportsHosted())) wait.done(true);
+}
+
+export function pageLaidOut(id: string) {
+  laidOutPage = id;
+  const wait = laidOutWaiters.get(id);
+  if (!wait) return;
+  wait.laidOut = true;
+  releaseIfInPlace(id);
+}
+
+export function pageHostedNatively(id: string) {
+  nativelyHostedPages.add(id);
+  releaseIfInPlace(id);
+}
+
+export const forgetNativeHosting = (id: string) => void nativelyHostedPages.delete(id);
 
 export function stopOpeningTab(id: string) {
   if (useBrowse.getState().opening === id) useBrowse.setState({ opening: null, veiled: null, covered: null });
@@ -454,7 +599,7 @@ export function openTab(id: string) {
   takeLeavingPicture(id);
   hideArchiveCard();
   dismissSearch();
-  showSpaceOf(id);
+  pickSpaceOf(id);
   if (!setIncognito(isPrivateTab(currentTabs(), id))) {
     closePrivateTabs();
     useBrowse.setState({ surface: "start", sheet: null, opening: null, veiled: null, covered: null });
@@ -925,10 +1070,14 @@ export function swipedPastHistory(id: string, direction: "back" | "forward") {
     return;
   }
   const closing = findTab(currentTabs(), id);
+  closeTabGoingBack(id);
+  if (closing && !closing.isPrivate) countUsage("tabs_swiped_closed");
+}
+
+function closeTabGoingBack(id: string) {
   const previous = tabBefore(currentTabs(), id);
   if (previous) selectTabById(previous.id);
   closeTabById(id);
-  if (closing && !closing.isPrivate) countUsage("tabs_swiped_closed");
   if (previous) openTab(previous.id);
   else show("start");
 }
@@ -963,6 +1112,11 @@ export const closeArchive = () => {
 
 export const openSpaces = () => {
   if (syncOffered()) useBrowse.setState({ sheet: "spaces" });
+};
+
+export const openSpacesFromDeck = () => {
+  if (!useTabs.getState().incognito) countUsage("deck_spaces_button_taps");
+  openSpaces();
 };
 
 export function reopenArchived(tab: BrowserTab) {
@@ -1079,6 +1233,14 @@ function pageVisited(id: string, url: string, reported: string, kind: VisitKind)
   if (isSyncableUrl(url)) updateTabById(id, { url, title: title.trim() ? title : undefined });
   const transition = transitions[kind];
   if (!transition || tab.isPrivate) return;
+  if (warmedPages.has(id) && currentTabs().selectedId !== id) {
+    heldVisits.set(id, [...(heldVisits.get(id) ?? []), { url, title, transition }]);
+    return;
+  }
+  recordVisit(id, tab, url, title, transition);
+}
+
+function recordVisit(id: string, tab: BrowserTab, url: string, title: string, transition: VisitTransition) {
   const visit = history().record(url, title, transition, tab.profileSyncId, Date.now());
   if (visit) {
     lastVisits.set(id, visit);
@@ -1090,6 +1252,7 @@ function pageEvent(event: PageEngineEvent) {
   if (event.name === "page.visited") pageVisited(event.pageId, event.url, event.title, event.kind);
   else if (event.name === "page.state" && currentTabs().selectedId !== event.pageId) backgroundPageState(event.pageId, event.state);
   else if (event.name === "page.closeRequested") closeTabById(event.pageId);
+  else if (event.name === "page.processEnded") pageProcessEnded(event.pageId, event.outcome);
   else if (event.name === "page.snapshotLanded") snapshotLanded(event.pageId, event.uri, event.generation);
   else if (event.name === "page.viewMoved") noteViewMoved(event.pageId, event.viewId, event.view);
   else if (event.name === "page.scrollSettled") frontScrollCameToRest(event.pageId, event.y, frontPageId(), pictureScrolledOrQuietPage);
@@ -1101,6 +1264,10 @@ const snapshotTimers = new Map<string, ReturnType<typeof setTimeout>>();
 function takeLeavingPicture(nextId: string | null) {
   const leaving = currentTabs().selectedId;
   if (!leaving || leaving === nextId || useBrowse.getState().surface !== "browsing" || loading.get(leaving) !== false || !coverIsCapturable(true, pageCovered())) return;
+  if (pictureIsCurrent(leaving)) {
+    labTrace(`PAGELAB snapshot ${leaving} kept on leaving: its picture is current`);
+    return;
+  }
   clearTimeout(snapshotTimers.get(leaving));
   snapshotTimers.delete(leaving);
   void captureSnapshot(leaving);
@@ -1226,7 +1393,6 @@ function scheduleSnapshot(id: string, tries = SNAPSHOT_RETRIES) {
 function backgroundPageState(id: string, state: PageState) {
   const tab = findTab(currentTabs(), id);
   if (!tab) return;
-  noteCrash(tab, state);
   keepTitleThroughFailure(tab, state);
   const patch = pageStatePatch(tab, state, false);
   if (patch) updateTabById(id, patch);
@@ -1234,8 +1400,6 @@ function backgroundPageState(id: string, state: PageState) {
   loading.set(id, state.isLoading);
   if (wasLoading && !state.isLoading) scheduleSnapshot(id);
 }
-
-const crashedPages = new Set<string>();
 
 const titlesBeforeLoad = new Map<string, string>();
 
@@ -1247,21 +1411,17 @@ function keepTitleThroughFailure(tab: BrowserTab, state: PageState) {
   if (title !== null) updateTabById(tab.id, { title });
 }
 
-function noteCrash(tab: BrowserTab, state: PageState) {
-  if (state.failure?.kind !== "crashed") {
-    crashedPages.delete(tab.id);
-    return;
-  }
-  if (crashedPages.has(tab.id)) return;
-  crashedPages.add(tab.id);
-  if (!tab.isPrivate) countUsage("page_processes_gone");
+const PROCESS_OUTCOME_COUNTS = { gone: "page_processes_gone", recovered: "page_processes_recovered", failed: "page_process_recoveries_failed" } as const;
+
+function pageProcessEnded(id: string, outcome: PageProcessOutcome) {
+  const tab = findTab(currentTabs(), id);
+  if (tab && !tab.isPrivate) countUsage(PROCESS_OUTCOME_COUNTS[outcome]);
 }
 
 export function pageStateChanged(id: string, state: PageState) {
   storeNavigation(id, state);
   const tab = findTab(currentTabs(), id);
   if (!tab) return;
-  noteCrash(tab, state);
   keepTitleThroughFailure(tab, state);
   const title = state.failure ? null : state.title.trim() ? state.title : null;
   const patch = pageStatePatch(tab, state, true);
@@ -1271,6 +1431,7 @@ export function pageStateChanged(id: string, state: PageState) {
   const wasLoading = loading.get(id);
   loading.set(id, state.isLoading);
   if (wasLoading && !state.isLoading) scheduleSnapshot(id);
+  if (!state.isLoading && !state.failure && currentTabs().selectedId === id) warmNeighboursSoon(id);
 }
 
 export function pageToneChanged(id: string, tone: PageTone) {
@@ -1305,6 +1466,9 @@ useTabs.subscribe((tabs) => {
     clearTimeout(snapshotTimers.get(id));
     snapshotTimers.delete(id);
   }
+  for (const id of [...warmedPages]) if (!findTab(tabs, id)) forgetWarmPage(id);
+  const shown = tabs.selectedId;
+  if (shown && loading.get(shown) === false && !pageNavigation(shown)?.failure && useBrowse.getState().surface === "browsing") warmNeighboursSoon(shown);
 });
 
 export function goBackToStartIfEmpty() {

@@ -9,8 +9,11 @@ public enum LaunchBackdrop {
   static let holdAfterReady: TimeInterval = 0.05
   static let fadeOut: TimeInterval = 0.15
   static let readyCap: Duration = .seconds(4)
+  static let launchColorName = "LaunchBackground"
 
   private static var host: UIHostingController<AnyView>?
+  private static weak var tintedRoot: UIView?
+  private static var rootColorBefore: UIColor?
   private static var observer: NSObjectProtocol?
   private static var contentShown = false
   private static var interfaceReady = false
@@ -30,7 +33,8 @@ public enum LaunchBackdrop {
     capTask = nil
     contentShown = false
     fading = false
-    let host = UIHostingController(rootView: AnyView(LaunchProfileBackdrop(recalled: LaunchLook.recalled()).ignoresSafeArea()))
+    let recalled = LaunchLook.recalled()
+    let host = UIHostingController(rootView: AnyView(LaunchProfileBackdrop(recalled: recalled).ignoresSafeArea()))
     host.view.backgroundColor = .clear
     host.view.frame = rootView.bounds
     host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -38,7 +42,13 @@ public enum LaunchBackdrop {
     host.view.accessibilityElementsHidden = true
     rootView.insertSubview(host.view, at: 0)
     self.host = host
+    if let launchColor = UIColor(named: launchColorName) {
+      rootColorBefore = rootView.backgroundColor
+      tintedRoot = rootView
+      rootView.backgroundColor = launchColor
+    }
     shown.withLock { $0 = Date().timeIntervalSince1970 * 1000 }
+    WebKitWarmUp.queue()
     observer = NotificationCenter.default.addObserver(forName: contentDidAppear, object: nil, queue: .main) { _ in
       MainActor.assumeIsolated { contentAppeared() }
     }
@@ -74,6 +84,9 @@ public enum LaunchBackdrop {
     } completion: { _ in
       view.removeFromSuperview()
       host = nil
+      tintedRoot?.backgroundColor = rootColorBefore
+      tintedRoot = nil
+      rootColorBefore = nil
     }
   }
 }
@@ -87,5 +100,6 @@ private struct LaunchProfileBackdrop: View {
     let drawn = recalled.drawn(appDark: colorScheme == .dark)
     ProfileBackdrop(look: drawn.colors.look, themeLook: drawn.colors.themeLook, themed: true)
       .environment(\.colorScheme, drawn.dark.map { $0 ? .dark : .light } ?? colorScheme)
+      .onAppear { LaunchLookWrites.noteShown(recalled, appDark: colorScheme == .dark) }
   }
 }

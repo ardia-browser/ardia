@@ -69,6 +69,7 @@ export const SETTING_SPECS = {
   hideToolbarWhileScrolling: flag(false, SYNCED),
   newTabPosition: oneOf(["top", "bottom", "nextToCurrent"], "bottom", SYNCED),
   newTabButtonPosition: oneOf(["top", "bottom"], "bottom", SYNCED),
+  tabStripMode: oneOf(["classic", "simple", "genius"], "simple", SYNCED),
   showTabMenuButton: flag(true, SYNCED),
   appLinksFirst: flag(false, SYNCED),
   newTabOpens: oneOf(["page", "commandBar"], "page", SYNCED),
@@ -103,7 +104,7 @@ export const SETTING_SPECS = {
   unreadHiddenSites: shaped<string[]>([], isStringList, STRING_LIST, SYNCED),
   neverTranslateSites: shaped<Record<string, string[]>>({}, (v) => isRecordOf(v, isStringList), recordOf(STRING_LIST)),
   developerModeSites: shaped<Record<string, boolean>>({}, (v) => isRecordOf(v, (on) => typeof on === "boolean"), recordOf({ type: "boolean" }), SYNCED),
-  autoPictureInPicture: flag(true, SYNCED), pictureInPictureButton: flag(false, SYNCED),
+  autoPictureInPicture: flag(true, SYNCED),
   playingNowAcrossProfiles: flag(false, SYNCED),
   sidebarMediaControls: flag(true, SYNCED),
   commandScrollZoom: flag(true, SYNCED),
@@ -144,6 +145,7 @@ export const SETTING_SPECS = {
   bookmarksBar: oneOf(["always", "newTab", "never"], "never", SYNCED),
   bookmarksImportDismissed: flag(false),
   appearance: oneOf(["auto", "light", "dark"], "auto", SYNCED),
+  pageScrollBars: oneOf(["system", "thin"], "system", SYNCED),
   addressBar: oneOf(["toolbar", "sidebar"], "toolbar", SYNCED),
   compactToolbar: flag(false, SYNCED),
   addressBarButtons: oneOf(["hover", "always"], "hover", SYNCED),
@@ -162,7 +164,7 @@ export const SETTING_SPECS = {
   spacesFollowAppearance: flag(true),
   adaptTextToColor: flag(true, SYNCED),
   defaultProfileId: text(DEFAULT_PROFILE_ID),
-  showProfileDots: flag(true, SYNCED),
+  showProfileDots: flag(true, SYNCED), mouseButtonsSwitchProfiles: flag(true, SYNCED),
   shortcuts: shaped<Record<string, string[]>>({}, (v) => isRecordOf(v, isStringList), recordOf(STRING_LIST), SYNCED),
   mouseShortcuts: shaped<Record<string, string[]>>({}, (v) => isRecordOf(v, isStringList), recordOf(STRING_LIST), SYNCED),
   openLinksInLittleArdia: flag(true),
@@ -255,7 +257,10 @@ export function searchUrlPrefix(settings: Settings): string {
   return defaultSearchEngine(settings).url;
 }
 
-export const resolveTyped = (settings: Settings, input: string): string => resolveInput(fromLegacyUrl(input.trim()), searchUrlPrefix(settings));
+export const resolveTyped = (settings: Settings, input: string): string => {
+  const typed = fromLegacyUrl(input.trim());
+  return /^(?:view-source:)?chrome:\/\/settings(?:[/?#]|$)/i.test(typed) ? typed : resolveInput(typed, searchUrlPrefix(settings));
+};
 
 export function customNewTabUrl(settings: Pick<Settings, "newTabOpens" | "minimalismMode" | "newTabUrl">): string | undefined {
   if (newTabOpensOf(settings) !== "page") return undefined;

@@ -66,6 +66,14 @@ Counted per file.
 assignment (plus `listen` and `addListener`); every `userContentController(` handler. Names here are matched by text, not
 resolved, and destructured aliases and computed names in these scripts are not guaranteed.
 
+**Rust in `crates/` (the GPUI port), by pattern**, outside `tests/` folders and `tests.rs` files: per file, a count of
+WebKit script message handlers (`method(userContentController:didReceiveScriptMessage:…)` or the same selector in
+`sel!(…)`), of URL scheme handlers (`webView:startURLSchemeTask:`) and of `ExternalPaths`/`ExternalItems` (files, links
+and text dropped or pasted from another app); a row per `impl Adapter for <Type>` sync adapter; and per area, a count
+of the control socket's `MethodSpec` entries in `control_protocol.rs` and its `SocketMethod` table entries in
+`control_ops/` (by the area before the first dot of `name`). Other Rust entry points (plugin channel
+methods, page message kinds inside a handler, Apple Events) need a hand-kept row.
+
 **Other tables, by pattern:** `ShellEvents.Channel` cases, exported sync adapters, `case "…":` in the plugin channel,
 `SOCKET_FAMILIES`, and spreads of the settings object outside the settings writer.
 
@@ -172,7 +180,8 @@ tests:
   verification (`packages/shell/plugin-tests`), import readers (`packages/import`), native messaging cleanup and the
   launch environment. The boundary table lists them so a change there is still reviewed.
 - Linux's and Windows' native sinks. The Linux C++ guard has its own scenarios in `engine/ardiacore-linux/tests`;
-  Windows has none yet.
+  on Windows only the pure policies in `scripts/windows/engine/tests` (the updater, window policy and `tab.command`
+  `evaluate` reply) run here, from `hostileInputs.test.mjs`, and the rest of the host needs a Windows build.
 - Anything that needs a real origin, such as the Chrome Web Store helper, or an OS prompt.
 - Timing: races between a check and a use, and stale state across navigations.
 

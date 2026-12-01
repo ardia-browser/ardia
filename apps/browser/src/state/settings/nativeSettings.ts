@@ -1,5 +1,5 @@
 import { setAppearance, setThinScrollBars } from "../../platform/app";
-import { setAutoPictureInPicture, setPictureInPictureButton, setVideoUpscaling } from "../../platform/media";
+import { setAutoPictureInPicture, setVideoUpscaling } from "../../platform/media";
 import { setCommandScrollZoom } from "../../platform/siteSettings";
 import { setWebKitFraudWarnings } from "../../platform/webkit";
 import { setPopupsOpenAsTabs } from "../../platform/pageOptions";
@@ -16,8 +16,8 @@ const mirror = <K extends keyof Settings>(key: K, send: (value: Settings[K]) => 
 
 const NATIVE_SETTINGS: Mirror[] = [
   mirror("appearance", setAppearance),
+  mirror("pageScrollBars", (bars) => setThinScrollBars(bars === "thin")),
   mirror("autoPictureInPicture", setAutoPictureInPicture),
-  ...(PLATFORM_FEATURES.pictureInPictureButton ? [mirror("pictureInPictureButton", setPictureInPictureButton)] : []),
   mirror("videoUpscaling", setVideoUpscaling),
   ...(PLATFORM_FEATURES.webKit ? [mirror("webKitFraudWarnings", setWebKitFraudWarnings)] : []),
   mirror("popupsOpenAsTabs", setPopupsOpenAsTabs),
@@ -28,7 +28,6 @@ const NATIVE_SETTINGS: Mirror[] = [
 
 export function startNativeSettings() {
   startInterfaceScale();
-  void setThinScrollBars(false);
   const sent = new Map<keyof Settings, unknown>();
   const sync = (settings: Settings) => {
     for (const { key, send } of NATIVE_SETTINGS) {

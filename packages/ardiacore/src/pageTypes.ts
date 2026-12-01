@@ -151,7 +151,7 @@ export type DisplayMediaSource = {
 export type DisplayMediaAudio = { tab: boolean; screen: boolean; window: "application" | "system" | null };
 export type DisplayMediaRequest = { id: string; origin: string; frameOrigin?: string; audio: DisplayMediaAudio | null; sources: DisplayMediaSource[]; controller?: boolean };
 
-export type ZoomState = { zoom: number; host: string; isDefault: boolean; pinchScale: number; user: boolean };
+export type ZoomState = { zoom: number; host: string; isDefault: boolean; pinchScale: number; user: boolean; scroll?: "" | "wheel" | "merged" };
 export type ContentBlockedState = { count: number; url: string };
 
 export type PasswordPrompt = {
@@ -250,7 +250,6 @@ export type WebViewProps = ViewProps & {
   onScroll?: (state: ScrollState) => void;
   onProtectedMedia?: (request: ProtectedMediaRequest) => void;
   onAutoplayBlocked?: (count: number) => void;
-  onPictureInPictureButtonPress?: () => void;
   onReady?: () => void;
   onDiscarded?: (url: string, reason: DiscardReason | null) => void;
   onPasswordPrompt?: (prompt: PasswordPrompt) => void;

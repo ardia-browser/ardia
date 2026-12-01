@@ -28,6 +28,12 @@ export const tabRows = {
           description: "Tabs slide away until you point at the edge.",
           keywords: ["hide tabs", "hide sidebar", "show sidebar", "toggle sidebar", "sidebar shortcut", "cmd s", "change shortcut", "hide tab bar", "tab strip", "top tabs", "focus mode", "full screen", "zen", "window edge", "slide", "one window"],
         },
+        tabStripMode: {
+          title: "Tabs across the top",
+          description: "Simple gives every tab one width and a count that opens the list. Genius adds tabs beside their source, folded sleeping tabs and the playing tab at the edge.",
+          keywords: ["simple", "genius", "classic", "tab width", "tab strip", "horizontal tabs", "top tabs", "too many tabs", "scroll tabs", "tab count", "fold", "playing", "same width", "overflow"],
+          shown: (_, env) => env.top,
+        },
         hideToolbarWhileScrolling: {
           title: "Hide toolbar while scrolling",
           description: "Scrolling down shrinks the toolbar to a thin strip.",
@@ -112,12 +118,6 @@ export const tabRows = {
           title: "Automatic Picture in Picture",
           description: "Videos and calls pop out when you switch tabs or leave the window.",
           keywords: ["pip", "video", "floating", "mini player"],
-        },
-        pictureInPictureButton: {
-          title: "Picture in Picture button on videos",
-          description: "Point at a video to show a button that pops it out.",
-          keywords: ["pip button", "video button", "pop out", "overlay"],
-          shown: () => PLATFORM_FEATURES.pictureInPictureButton,
         },
         playingNowAcrossProfiles: {
           title: "Keep Playing now across profiles",

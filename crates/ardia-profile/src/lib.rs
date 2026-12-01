@@ -1084,6 +1084,7 @@ pub(crate) mod tests {
         let _guard = lock();
         record::reset_for_tests();
         mark_main_thread();
+        record::main_busy_began(now_ns());
         let slow = span(Span::SessionSave);
         slow.end_after(Duration::from_millis(450));
         keystroke_began();
@@ -1091,8 +1092,8 @@ pub(crate) mod tests {
         keystroke_began();
         let leaked_open = window_opening(FrameSlot::Main);
         leaked_open.opened(99);
-        record::main_busy_began(now_ns());
         std::mem::forget(span(Span::SyncCycle));
+        assert!(record::has_culprit());
 
         record::reset_for_tests();
 
@@ -1126,8 +1127,10 @@ pub(crate) mod tests {
         mark_main_thread();
         let slow = span(Span::SessionSave);
         slow.end_after(Duration::from_millis(450));
+        assert!(record::has_culprit());
 
         record::reset_for_tests();
+        assert!(!record::has_culprit());
         mark_main_thread();
         record::main_busy_began(now_ns());
         record(Span::SessionSave, Duration::from_millis(30));

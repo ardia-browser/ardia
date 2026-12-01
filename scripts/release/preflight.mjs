@@ -179,6 +179,7 @@ function archFacts(root, version) {
 }
 
 export const releaseDay = (now = new Date()) => now.toISOString().slice(0, 10);
+const dayBefore = (day) => releaseDay(new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000));
 
 export async function preflight({ version, mode = "release", today = releaseDay(), feed, feedOut, valuesOut, allowNoFeed = false, root = ROOT, fetchImpl = globalThis.fetch }) {
   const results = [];
@@ -206,7 +207,7 @@ export async function preflight({ version, mode = "release", today = releaseDay(
       const parsed = releaseNote(notesPath);
       if (!parsed.body.trim()) fail(`${notesName} has frontmatter but no notes under it`);
       else pass(`${notesName}: "${parsed.headline}"`);
-      if (parsed.date !== today) {
+      if (parsed.date !== today && parsed.date !== dayBefore(today)) {
         const message = `${notesName} is dated ${parsed.date}, but it ships today, ${today} (UTC): set its date to the publish day`;
         if (mode === "release") fail(message);
         else results.push({ level: "warn", message });

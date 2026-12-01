@@ -177,6 +177,14 @@ test("notes dated other than the publish day fail a release and warn a dry run",
   const dryRun = await run({ version: "1.2.3", root: fixture({ notes }), mode: "dry-run", today: "2026-11-30" });
   assert.match(dryRun.warns.join("\n"), /is dated 2026-12-01/);
   assert.doesNotMatch(dryRun.fails.join("\n"), /is dated/);
+  const stale = await run({ version: "1.2.3", root: fixture({ notes: notes.replace("2026-12-01", "2026-11-28") }), mode: "release", today: "2026-11-30" });
+  assert.match(stale.fails.join("\n"), /is dated 2026-11-28/);
+});
+
+test("a release that crosses midnight UTC between its preflights still passes", async () => {
+  const notes = "---\ndate: 2026-11-30\nheadline: Hi.\n---\n\n- x\n";
+  const result = await run({ version: "1.2.3", root: fixture({ notes }), mode: "release", today: "2026-12-01" });
+  assert.doesNotMatch(result.fails.join("\n"), /is dated/);
 });
 
 test("the release day is the UTC calendar day", () => {

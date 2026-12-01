@@ -952,14 +952,28 @@ fn verified_torn_stub(fs: &dyn Durable, data_dir: &Path, bytes: &[u8]) -> io::Re
     let Some((generation, marks)) = committed_marker(fs, data_dir)? else {
         return Ok(false);
     };
-    let Some(archived) = fs.read_regular(&legacy_aside(data_dir, generation).join(LEGACY_DOC))?
-    else {
-        return Ok(false);
-    };
-    if !matches!(parse_legacy_doc(&archived), LegacyDoc::Doc(_)) {
-        return Ok(false);
+    let aside = legacy_aside(data_dir, generation);
+    let mut copies = vec![aside.join(LEGACY_DOC)];
+    for input in &marks.inputs {
+        let Some(hash) = input
+            .get(LEGACY_DOC)
+            .and_then(|hash| hash.get(..12))
+            .filter(|hash| hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        else {
+            continue;
+        };
+        let name = format!("{KEPT_COPY}{hash}.json");
+        copies.extend([data_dir.join(&name), aside.join(&name)]);
     }
-    matches_recorded_inputs(fs, data_dir, &archived, &marks.inputs)
+    for path in copies {
+        if let Some(archived) = fs.read_regular(&path)?
+            && matches!(parse_legacy_doc(&archived), LegacyDoc::Doc(_))
+            && matches_recorded_inputs(fs, data_dir, &archived, &marks.inputs)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn write_marker(
@@ -1468,6 +1482,9 @@ fn retire_legacy(
     let aside = legacy_aside(data_dir, generation);
     let doc = fs.read(&data_dir.join(LEGACY_DOC))?;
     let stubbed = doc.as_deref().is_some_and(is_stub);
+    let replace_doc = doc
+        .as_deref()
+        .is_some_and(|bytes| !bytes.iter().all(u8::is_ascii_whitespace));
     let present: HashSet<String> = fs.list(data_dir)?.into_iter().collect();
     let mut root = None;
     let mut archived = Vec::new();
@@ -1482,7 +1499,7 @@ fn retire_legacy(
         }
         Ok(())
     };
-    if let Some(bytes) = doc.filter(|_| !stubbed) {
+    if let Some(bytes) = doc.filter(|_| !stubbed && replace_doc) {
         keep(LEGACY_DOC, &bytes)?;
     }
     let mut leftovers = Vec::new();
@@ -1531,7 +1548,7 @@ fn retire_legacy(
             kept = Barrier::Weak;
         }
     }
-    let stub = if stubbed {
+    let stub = if stubbed || !replace_doc {
         if leftovers.is_empty() {
             return Ok(Retired::Done);
         }
@@ -2461,6 +2478,44 @@ mod tests {
             original
         );
         assert_eq!(std::fs::read(dir.path().join(LEGACY_DOC)).unwrap(), stub);
+    }
+
+    #[test]
+    fn a_torn_stub_can_be_repaired_from_the_stop_fallback_copy() {
+        let _quiet = quiet();
+        let dir = tempfile::tempdir().unwrap();
+        fixture("with-device", dir.path());
+        let path = dir.path().join(LEGACY_DOC);
+        let original = std::fs::read(&path).unwrap();
+        let handle = shared(dir.path(), Arc::new(RealFs)).unwrap();
+        let blocked = legacy_aside(dir.path(), 1);
+        std::fs::write(&blocked, b"not a dir").unwrap();
+        let mut off = legacy_doc(&RealFs, dir.path()).unwrap();
+        off.enabled = false;
+        stop_unmigrated(&handle, dir.path(), &RealFs, off, None).unwrap();
+        std::fs::remove_file(blocked).unwrap();
+        let stub = stub_bytes();
+        let name = format!(
+            "{KEPT_COPY}{}.json",
+            &super::super::codec::hash_hex(&original)[..12]
+        );
+        assert_eq!(std::fs::read(dir.path().join(&name)).unwrap(), original);
+
+        for _ in 0..2 {
+            std::fs::write(&path, &stub[..stub.len() / 2]).unwrap();
+            assert_eq!(migrate(dir.path()), Outcome::Current);
+            assert_eq!(std::fs::read(&path).unwrap(), stub);
+        }
+    }
+
+    #[test]
+    fn a_fresh_store_does_not_write_a_stub_without_legacy_input() {
+        let _quiet = quiet();
+        let dir = tempfile::tempdir().unwrap();
+        assert!(open(dir.path(), Arc::new(RealFs), &key_for_dev).is_ok());
+        assert!(!dir.path().join(LEGACY_DOC).exists());
+        assert_eq!(migrate(dir.path()), Outcome::Current);
+        assert!(!dir.path().join(LEGACY_DOC).exists());
     }
 
     #[test]

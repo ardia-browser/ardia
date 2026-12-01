@@ -527,35 +527,21 @@ mod bar {
 
     #[test]
     fn deep_bookmark_folders_keep_their_bookmarks_in_the_menu() {
-        let h = Harness::new();
-        let profile = ProfileId::new("default");
-        let Some(bar) = h.state().bookmarks_of(&profile).map(|t| t.bar()) else {
-            return;
-        };
-        let mut parent = bar;
+        let now = 1_795_000_000_000;
+        let mut state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), now);
+        let key = state.engine_profile(&ProfileId::new("default"));
+        let ids = IdGen::with_launch("deep-bookmark-menu");
+        let mut tree = ardia_state::bookmarks::BookmarkTree::new(&key, now);
+        let mut parent = tree.bar();
         for level in 0..9 {
-            parent = h
-                .app
-                .dispatch_action(Action::AddBookmarkFolder {
-                    profile: profile.clone(),
-                    parent: Some(parent),
-                    title: format!("Level {level}"),
-                    index: None,
-                })
-                .unwrap()
-                .bookmark
+            parent = tree
+                .add_folder(&ids, &parent, None, &format!("Level {level}"), now)
                 .unwrap();
         }
-        h.app
-            .dispatch_action(Action::AddBookmark {
-                profile,
-                parent: Some(parent),
-                title: "Deep".into(),
-                url: "https://deep.example/".into(),
-            })
+        tree.add_url(&ids, &parent, None, "Deep", "https://deep.example/", now)
             .unwrap();
-        h.pump();
-        let context = native::menu_context(&h.state(), &[]);
+        Arc::make_mut(&mut state.bookmarks).insert(key, Arc::new(tree));
+        let context = native::menu_context(&state, &[]);
         let mut rows = &context.bookmarks.bar;
         for level in 0..9 {
             let folder = rows

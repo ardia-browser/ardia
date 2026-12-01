@@ -523,22 +523,66 @@ fn popup_url(states: &ExtensionActionStates, extension_id: &str) -> Option<Strin
 
 pub(crate) struct ExtensionLoad {
     request: Arc<()>,
-    pending: bool,
+    stage: ExtensionLoadStage,
+}
+
+#[derive(Clone, Copy)]
+enum ExtensionLoadStage {
+    Listing { refresh: bool },
+    ReadingManifests,
 }
 
 impl crate::coordinator::Bridge {
-    fn finish_extension_load(&mut self, profile: &ProfileId, request: &Arc<()>) -> bool {
-        let Some(load) = self.extension_loads.get_mut(profile) else {
-            return false;
-        };
-        if !load.pending || !Arc::ptr_eq(&load.request, request) {
-            return false;
+    fn begin_extension_load(&mut self, profile: &ProfileId, refresh: bool) -> Option<Arc<()>> {
+        if let Some(load) = self.extension_loads.get_mut(profile) {
+            match &mut load.stage {
+                ExtensionLoadStage::Listing { refresh: again } => {
+                    *again |= refresh;
+                    return None;
+                }
+                ExtensionLoadStage::ReadingManifests if !refresh => return None,
+                ExtensionLoadStage::ReadingManifests => {}
+            }
         }
-        load.pending = false;
-        true
+        let request = Arc::new(());
+        self.extension_loads.insert(
+            profile.clone(),
+            ExtensionLoad {
+                request: request.clone(),
+                stage: ExtensionLoadStage::Listing { refresh: false },
+            },
+        );
+        Some(request)
     }
 
-    pub(crate) fn is_latest_extension_load(&self, profile: &ProfileId, request: &Arc<()>) -> bool {
+    fn advance_extension_load(&mut self, profile: &ProfileId, request: &Arc<()>) -> Option<bool> {
+        let load = self.extension_loads.get_mut(profile)?;
+        let ExtensionLoadStage::Listing { refresh } = load.stage else {
+            return None;
+        };
+        if !Arc::ptr_eq(&load.request, request) {
+            return None;
+        }
+        if refresh {
+            self.extension_loads.remove(profile);
+        } else {
+            load.stage = ExtensionLoadStage::ReadingManifests;
+        }
+        Some(refresh)
+    }
+
+    pub(crate) fn finish_extension_load(&mut self, profile: &ProfileId, request: &Arc<()>) -> bool {
+        let matches = self.extension_loads.get(profile).is_some_and(|load| {
+            Arc::ptr_eq(&load.request, request)
+                && matches!(load.stage, ExtensionLoadStage::ReadingManifests)
+        });
+        if matches {
+            self.extension_loads.remove(profile);
+        }
+        matches
+    }
+
+    fn is_latest_extension_load(&self, profile: &ProfileId, request: &Arc<()>) -> bool {
         self.extension_loads
             .get(profile)
             .is_some_and(|load| Arc::ptr_eq(&load.request, request))
@@ -547,8 +591,8 @@ impl crate::coordinator::Bridge {
     pub(crate) fn forget_extension_load(&mut self, profile: &ProfileId) {
         self.extension_watched.remove(profile);
         self.extension_loads.remove(profile);
-        self.extension_reload.remove(profile);
         self.extension_lists.remove(profile);
+        self.new_tab_pages.forget_extension_list(profile);
     }
 }
 
@@ -723,27 +767,23 @@ impl AppCoordinator {
     }
 
     pub(crate) fn fetch_extensions(&self, profile: &ProfileId) {
+        self.load_extensions(profile, false);
+    }
+
+    fn reload_extensions(&self, profile: &ProfileId) {
+        self.load_extensions(profile, true);
+    }
+
+    fn load_extensions(&self, profile: &ProfileId, refresh: bool) {
         let (Some(engine), Some(dir)) = (self.engine(), self.service_profile_dir(profile)) else {
             return;
         };
-        let request = Arc::new(());
-        let watch = {
+        let (request, watch) = {
             let mut bridge = self.bridge.lock();
-            if bridge
-                .extension_loads
-                .get(profile)
-                .is_some_and(|load| load.pending)
-            {
+            let Some(request) = bridge.begin_extension_load(profile, refresh) else {
                 return;
-            }
-            bridge.extension_loads.insert(
-                profile.clone(),
-                ExtensionLoad {
-                    request: request.clone(),
-                    pending: true,
-                },
-            );
-            bridge.extension_watched.insert(profile.clone())
+            };
+            (request, bridge.extension_watched.insert(profile.clone()))
         };
         let services = Services::new(engine.as_ref(), &dir);
         if watch {
@@ -815,48 +855,45 @@ impl AppCoordinator {
                     Vec::new()
                 }
             };
-            let reload = {
+            {
                 let mut bridge = me.bridge.lock();
-                if !bridge.finish_extension_load(&profile, &request) {
+                let Some(refresh) = bridge.advance_extension_load(&profile, &request) else {
+                    return;
+                };
+                if refresh {
+                    drop(bridge);
+                    me.reload_extensions(&profile);
                     return;
                 }
                 bridge.extension_lists.insert(profile.clone(), items);
                 bridge.action_states.clear();
-                bridge.extension_reload.remove(&profile)
-            };
+            }
             me.read_new_tab_list(&profile, listed.ok(), profile_dir, request);
             me.password_app_lists_changed();
             me.refresh_snapshots();
             #[cfg(target_os = "macos")]
             me.wake();
-            if reload {
-                me.fetch_extensions(&profile);
-            }
         });
     }
 
     pub(crate) fn refresh_toolbar_extensions(&self) {
-        let stale: Vec<ProfileId> = {
+        let profiles = {
             let mut bridge = self.bridge.lock();
             bridge.action_states.clear();
             bridge.action_refresh_pending = false;
             bridge.action_refresh_gen = bridge.action_refresh_gen.wrapping_add(1);
             bridge.action_refresh_at = Some(std::time::Instant::now());
-            let loading: Vec<ProfileId> = bridge
+            let profiles: std::collections::HashSet<_> = bridge
                 .extension_loads
-                .iter()
-                .filter(|(_, load)| load.pending)
-                .map(|(profile, _)| profile.clone())
+                .keys()
+                .chain(bridge.extension_lists.keys())
+                .cloned()
                 .collect();
-            bridge.extension_reload.extend(loading);
-            bridge
-                .extension_lists
-                .drain()
-                .map(|(profile, _)| profile)
-                .collect()
+            bridge.extension_lists.clear();
+            profiles
         };
-        for profile in stale {
-            self.fetch_extensions(&profile);
+        for profile in profiles {
+            self.reload_extensions(&profile);
         }
         self.refresh_snapshots();
     }
@@ -968,7 +1005,7 @@ impl AppCoordinator {
                 );
             }
             me.bridge.lock().extension_lists.remove(&profile);
-            me.fetch_extensions(&profile);
+            me.reload_extensions(&profile);
         });
     }
 
@@ -1157,7 +1194,7 @@ impl AppCoordinator {
                 log::warn!("{id} couldn't be removed: {problem}");
             }
             me.bridge.lock().extension_lists.remove(&profile);
-            me.fetch_extensions(&profile);
+            me.reload_extensions(&profile);
         });
     }
 
@@ -1213,7 +1250,7 @@ impl AppCoordinator {
             if let Err(problem) = configured {
                 log::warn!("{id} couldn't move: {problem}");
                 me.bridge.lock().extension_lists.remove(&profile);
-                me.fetch_extensions(&profile);
+                me.reload_extensions(&profile);
             }
         });
     }
@@ -2152,31 +2189,50 @@ mod tests {
     fn a_late_extension_reply_leaves_the_reopened_profiles_request_pending() {
         let mut bridge = crate::coordinator::Bridge::default();
         let profile = ProfileId::new("work");
-        let old = Arc::new(());
-        let current = Arc::new(());
-        bridge.extension_loads.insert(
-            profile.clone(),
-            ExtensionLoad {
-                request: old.clone(),
-                pending: true,
-            },
-        );
-        assert!(bridge.finish_extension_load(&profile, &old));
-        assert!(bridge.is_latest_extension_load(&profile, &old));
-        bridge.forget_extension_load(&profile);
-        bridge.extension_loads.insert(
-            profile.clone(),
-            ExtensionLoad {
-                request: current.clone(),
-                pending: true,
-            },
-        );
+        let old = bridge.begin_extension_load(&profile, false).unwrap();
+        assert_eq!(bridge.advance_extension_load(&profile, &old), Some(false));
 
+        bridge.forget_extension_load(&profile);
+        let current = bridge.begin_extension_load(&profile, false).unwrap();
+        assert_eq!(bridge.advance_extension_load(&profile, &old), None);
         assert!(!bridge.finish_extension_load(&profile, &old));
-        assert!(!bridge.is_latest_extension_load(&profile, &old));
+        assert_eq!(
+            bridge.advance_extension_load(&profile, &current),
+            Some(false)
+        );
+        assert!(!bridge.finish_extension_load(&profile, &old));
         assert!(bridge.finish_extension_load(&profile, &current));
-        assert!(bridge.is_latest_extension_load(&profile, &current));
-        assert!(!bridge.finish_extension_load(&profile, &current));
+    }
+
+    #[test]
+    fn new_tab_demand_coalesces_through_manifest_read_and_refresh_can_replace_it() {
+        let mut bridge = crate::coordinator::Bridge::default();
+        let profile = ProfileId::new("work");
+        let first = bridge.begin_extension_load(&profile, false).unwrap();
+        assert!(bridge.begin_extension_load(&profile, false).is_none());
+        assert_eq!(bridge.advance_extension_load(&profile, &first), Some(false));
+        assert!(bridge.begin_extension_load(&profile, false).is_none());
+
+        let refresh = bridge.begin_extension_load(&profile, true).unwrap();
+        assert!(!bridge.finish_extension_load(&profile, &first));
+        assert!(bridge.begin_extension_load(&profile, false).is_none());
+        assert_eq!(
+            bridge.advance_extension_load(&profile, &refresh),
+            Some(false)
+        );
+        assert!(bridge.finish_extension_load(&profile, &refresh));
+        assert!(bridge.begin_extension_load(&profile, false).is_some());
+    }
+
+    #[test]
+    fn registry_changes_during_the_list_request_skip_stale_manifest_reads() {
+        let mut bridge = crate::coordinator::Bridge::default();
+        let profile = ProfileId::new("work");
+        let listed = bridge.begin_extension_load(&profile, false).unwrap();
+        assert!(bridge.begin_extension_load(&profile, true).is_none());
+        assert_eq!(bridge.advance_extension_load(&profile, &listed), Some(true));
+        assert!(!bridge.finish_extension_load(&profile, &listed));
+        assert!(bridge.begin_extension_load(&profile, true).is_some());
     }
 
     #[cfg(unix)]

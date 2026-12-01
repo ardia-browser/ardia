@@ -1034,7 +1034,7 @@ pub mod native {
                     id: id.to_string(),
                     title: title.clone(),
                     url: None,
-                    children: Some(if depth < 6 {
+                    children: Some(if depth < ardia_state::bookmarks::MAX_BOOKMARK_DEPTH {
                         menu_bookmark_rows(tree, id.as_str(), depth + 1)
                     } else {
                         Vec::new()

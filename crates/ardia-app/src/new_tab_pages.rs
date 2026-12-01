@@ -30,6 +30,12 @@ pub struct NewTabPages {
     overridable: OverridableTabs<TabId>,
 }
 
+impl NewTabPages {
+    pub(crate) fn forget_extension_list(&mut self, profile: &ProfileId) {
+        self.book.forget_list(profile);
+    }
+}
+
 fn store_folder(profile_dir: &Path, id: &str, version: Option<&str>) -> Option<PathBuf> {
     let version = version.filter(|v| !v.is_empty())?;
     if !is_extension_id(id) {
@@ -239,9 +245,7 @@ impl AppCoordinator {
         let me = self.weak();
         let profile = profile.clone();
         self.spawn(async move {
-            let Some(list) = read_new_tab_candidates(listed, profile_dir).await else {
-                return;
-            };
+            let list = read_new_tab_candidates(listed, profile_dir).await;
             if let Some(me) = me.upgrade() {
                 me.new_tab_list_arrived(profile, list, &request);
             }
@@ -251,15 +255,18 @@ impl AppCoordinator {
     fn new_tab_list_arrived(
         &self,
         profile: ProfileId,
-        list: Vec<NewTabCandidate>,
+        list: Option<Vec<NewTabCandidate>>,
         request: &Arc<()>,
     ) {
         let now = ardia_state::store::now_ms();
         let due = {
             let mut bridge = self.bridge.lock();
-            if !bridge.is_latest_extension_load(&profile, request) {
+            if !bridge.finish_extension_load(&profile, request) {
                 return;
             }
+            let Some(list) = list else {
+                return;
+            };
             bridge.new_tab_pages.book.set_list(profile, list, now)
         };
         for late in due {

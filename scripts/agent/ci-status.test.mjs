@@ -269,7 +269,7 @@ test("a watched old run survives the 400-run cap, and one failed lookup doesn't 
 
 for (const counted of [false, true]) test(`a wait whose run a running poller never refreshes falls back with 2 instead of hanging to its deadline${counted ? " (a poller that counts its polls, from a cold cache)" : ""}`, async (t) => {
   const { env } = fixture(t);
-  const cache = join(env.AC_CI_CACHE, "example--repo");
+  const cache = cacheOf(env);
   mkdirSync(cache, { recursive: true });
   const stuckPoller = spawn(
     "python3",

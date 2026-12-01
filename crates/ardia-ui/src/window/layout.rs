@@ -55,6 +55,7 @@ pub struct LayoutInput {
     pub field_hidden: bool,
     pub window_radius: f32,
     pub window_edge_radius: f32,
+    pub page_clears_peek: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,6 +87,7 @@ pub struct ChromeLayout {
     pub edge_band: f32,
     pub resize: Option<Rect>,
     pub(crate) dock_left_room: f32,
+    pub page_clears_peek: bool,
 }
 
 pub const DOCK_ROOM_SHARE: f32 = 0.6;
@@ -461,6 +463,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
             edge_band: frame.edge_watch_band(),
             resize: None,
             dock_left_room: 0.0,
+            page_clears_peek: false,
         };
     }
     let dock = ease(input.dock);
@@ -574,6 +577,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         edge_band: frame.edge_watch_band(),
         resize,
         dock_left_room: 0.0,
+        page_clears_peek: input.page_clears_peek && peek_rect.is_some(),
     }
 }
 
@@ -724,6 +728,7 @@ pub(crate) fn floating_for_tests(trailing: bool, peek: f32) -> ChromeLayout {
         field_hidden: false,
         window_radius: WINDOW_CORNER_RADIUS,
         window_edge_radius: WINDOW_CORNER_RADIUS,
+        page_clears_peek: false,
     })
 }
 
@@ -805,6 +810,7 @@ mod tests {
             field_hidden: false,
             window_radius: WINDOW_CORNER_RADIUS,
             window_edge_radius: WINDOW_CORNER_RADIUS,
+            page_clears_peek: false,
         }
     }
 

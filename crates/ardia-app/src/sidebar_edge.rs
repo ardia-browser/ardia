@@ -8,7 +8,7 @@ pub fn window_needs_global(
     active: bool,
     visible: bool,
     over: bool,
-    hold: f64,
+    hold: f32,
     beside_edge: bool,
 ) -> bool {
     visible && (active || over || hold > 0.0 || beside_edge)

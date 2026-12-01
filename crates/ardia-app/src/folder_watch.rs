@@ -504,7 +504,8 @@ mod platform {
                 return;
             }
         };
-        if !counts(event.kind) {
+        let rescan = event.need_rescan();
+        if !rescan && !counts(event.kind) {
             return;
         }
         let moved = matches!(
@@ -518,9 +519,13 @@ mod platform {
             .map(|path| (path.to_string_lossy().into_owned(), flags))
             .collect();
         let roots = shared.roots.lock();
-        let hit = hits(&roots, &changed);
+        let hit = if rescan {
+            roots.iter().map(|root| root.watched.clone()).collect()
+        } else {
+            hits(&roots, &changed)
+        };
         let refresh = moved
-            || event.need_rescan()
+            || rescan
             || (matches!(event.kind, EventKind::Create(_))
                 && changed
                     .iter()
@@ -696,6 +701,31 @@ mod platform {
         pub fn watching(&self) -> bool {
             self.shared.state.lock().watcher.is_some()
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_pathless_rescan_reports_every_watched_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots: Vec<_> = ["plugins", "themes"]
+            .into_iter()
+            .map(|name| {
+                let path = dir.path().join(name);
+                std::fs::create_dir(&path).unwrap();
+                path.to_str().unwrap().to_owned()
+            })
+            .collect();
+        let (send, received) = mpsc::channel();
+        let watcher = FolderWatcher::new(Box::new(move |paths| send.send(paths).unwrap()));
+        watcher.watch(roots.clone());
+        let event = notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        noticed(&watcher.shared, Ok(event));
+        assert_eq!(
+            received
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap(),
+            roots
+        );
     }
 
     impl Drop for FolderWatcher {

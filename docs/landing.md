@@ -5,8 +5,9 @@ whether a PR can go in. The design and the settings it needs are in #5613.
 
 ## How a PR lands
 
-1. Open the PR (it closes an issue, as always), then run `scripts/agent/land <pr>`. It queues GitHub's auto-merge
-   with a squash (two GraphQL calls). It never merges on the spot: when GitHub would merge at once (before the
+1. Open the PR (it closes an issue, as always). Once it's truly done (CI green, threads resolved, its review round and
+   any real-input check finished, no owner decision pending), run `scripts/agent/land <pr>`. It adds the `land`
+   label, the author's opt-in to the merge queue, then queues GitHub's auto-merge with a squash (two GraphQL calls). It never merges on the spot: when GitHub would merge at once (before the
    Land gate is required), it says so, merges nothing and exits 3.
 2. The **Land gate** check (`.github/workflows/land.yml`, `.github/land/gate.cjs`) is green only when all of these hold:
    - the latest run of every other check and status on the head passed or was skipped, and none is running;
@@ -14,7 +15,7 @@ whether a PR can go in. The design and the settings it needs are in #5613.
    - only the newest run of each workflow counts, and every workflow run on the head has finished;
    - `Linked issue` checked the head, and Vouch labelled the author `vouch:trusted`;
    - Greptile's `Greptile Review` check passed on the head (or the PR has `greptile-waived`);
-   - the PR has no `hold` label and isn't a draft;
+   - the PR carries `land`, has no `hold` label and isn't a draft;
    - its author isn't unvouched or denounced. An unvouched author's PR lands only by a maintainer's hand, even after
      `run-ci`.
    - When several open PRs share a head, they share the strictest verdict.
@@ -27,9 +28,11 @@ whether a PR can go in. The design and the settings it needs are in #5613.
 
    It costs no API quota until the PR leaves the board.
 
-## Holds and waivers
+## Opt-in, holds and waivers
 
-- `hold`: the Land gate fails while it's on. Take it off and the PR lands as soon as it's green.
+- `land`: the author's opt-in. Without it the Land gate fails and the shepherd leaves the PR alone (no stall note,
+  no JSON merge, no flake re-run). `scripts/agent/land <pr>` adds it.
+- `hold`: overrides `land`. The Land gate fails while it's on. Take it off and the PR lands as soon as it's green.
 - `greptile-waived`: land without a passing Greptile review of the head. Use it only when Greptile skipped, failed to
   run or is down.
 - A draft never lands. Mark it ready for review.

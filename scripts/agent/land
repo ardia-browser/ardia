@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Land a pull request: turn on GitHub auto-merge, then read its state from the PR board instead of polling GitHub.
+"""Land a pull request: add the land label, queue GitHub auto-merge, then read its state from the PR board, not GitHub.
 
-  scripts/agent/land <pr>                         queue GitHub auto-merge (squash; it never merges on the spot) and print where the PR stands
+  scripts/agent/land <pr>                         add the land label (the author's opt-in: only when the PR is done), queue
+                                                  GitHub auto-merge (squash; it never merges on the spot), print where it stands
   scripts/agent/land --status <pr> [--json]       where the PR stands, from the board only
   scripts/agent/land --watch <pr> [--head SHA] [--deadline SECS]
                                                   wait until the PR lands or needs you (run it with run_in_background)
@@ -37,6 +38,8 @@ BOARD_FILE = os.environ.get("LAND_BOARD_FILE")
 BOARD_REMOTE = os.environ.get("LAND_BOARD_REMOTE") or f"https://github.com/{REPO}.git"
 BOARD_BRANCH = "pr-board"
 FETCH_EVERY = float(os.environ.get("LAND_FETCH_EVERY", "60"))
+UNQUEUED_PREFIX = "Not in the merge queue"
+LAND_LABEL = "land"
 ASK_EVERY = float(os.environ.get("LAND_ASK_EVERY", "600"))
 LOCK_WAIT = float(os.environ.get("LAND_LOCK_WAIT", "75"))
 STALE_AFTER = float(os.environ.get("LAND_STALE_AFTER", str(20 * 60)))
@@ -99,13 +102,17 @@ def fetch_board():
         raise BoardUnavailable(f"the board isn't JSON: {error}")
 
 
-def board_age(board):
+def board_time(board):
     stamp = board.get("generatedAt", "")
     try:
-        written = calendar.timegm(time.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S"))
-    except ValueError:
-        return float("inf")
-    return now() - written
+        return calendar.timegm(time.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, TypeError):
+        return None
+
+
+def board_age(board):
+    written = board_time(board)
+    return float("inf") if written is None else now() - written
 
 
 def checked_board():
@@ -125,9 +132,15 @@ def find(board, number):
     return None
 
 
-def needs_you(entry, board):
+def queued_since_board(board, labelled_at):
+    written = board_time(board)
+    return labelled_at is not None and written is not None and written < labelled_at
+
+
+def needs_you(entry, board, labelled_at=None):
     default_branch = board.get("defaultBranch", "main")
     reasons = []
+    unqueued_is_stale = queued_since_board(board, labelled_at)
     if entry.get("draft"):
         reasons.append("it's a draft: mark it ready for review")
     if entry.get("base") != default_branch:
@@ -137,7 +150,8 @@ def needs_you(entry, board):
     if entry.get("threads"):
         reasons.append(f"{entry['threads']} unresolved review thread(s)")
     if entry.get("gate") == "failure":
-        reasons.extend(entry.get("gateReasons") or ["the Land gate failed"])
+        gate_reasons = [reason for reason in (entry.get("gateReasons") or ["the Land gate failed"]) if not (unqueued_is_stale and reason.startswith(UNQUEUED_PREFIX))]
+        reasons.extend(gate_reasons)
     if entry.get("gate") == "success" and not entry.get("autoMerge") and board.get("autoMergeAllowed") and not reasons:
         reasons.append(f"it's green but auto-merge is off: run scripts/agent/land {entry['number']}")
     for reason in entry.get("stalled") or []:
@@ -146,12 +160,12 @@ def needs_you(entry, board):
     return reasons
 
 
-def describe(entry, board):
+def describe(entry, board, labelled_at=None):
     gate = entry.get("gate", "unknown")
     lines = [f"#{entry['number']} {entry.get('title', '')}".rstrip(), f"  head {entry.get('head', '')[:9]}  gate {gate}  auto-merge {'on' if entry.get('autoMerge') else 'off'}"]
     for reason in entry.get("gateReasons") or []:
         lines.append(f"  gate: {reason}")
-    for reason in needs_you(entry, board):
+    for reason in needs_you(entry, board, labelled_at):
         if reason not in (entry.get("gateReasons") or []):
             lines.append(f"  needs you: {reason}")
     return "\n".join(lines)
@@ -169,6 +183,13 @@ def gh_graphql(query, **variables):
     for key, value in variables.items():
         args += ["-F" if isinstance(value, int) else "-f", f"{key}={value}"]
     return subprocess.run(args, capture_output=True, text=True, timeout=60)
+
+
+def add_land_label(number):
+    result = subprocess.run(["gh", "api", "-X", "POST", f"repos/{REPO}/issues/{number}/labels", "-f", f"labels[]={LAND_LABEL}"], capture_output=True, text=True, timeout=60)
+    if result.returncode == 0:
+        return True, f"labelled {LAND_LABEL}: it's in the merge queue"
+    return False, f"couldn't add the {LAND_LABEL} label: {(result.stdout + result.stderr).strip()[:300]}"
 
 
 def enable_auto_merge(number):
@@ -194,7 +215,8 @@ def enable_auto_merge(number):
     return False, message[:300]
 
 
-def watch(number, head, deadline):
+def watch(number, head, deadline, labelled_at=None):
+    labelled_at = labelled_at if labelled_at is not None else now()
     end = time.monotonic() + deadline
     last = None
     asked_at = None
@@ -220,11 +242,11 @@ def watch(number, head, deadline):
                 print(f"#{number}: the board still shows head {entry.get('head', '')[:9]}, waiting for {head[:9]}")
             last = "head"
         else:
-            reasons = needs_you(entry, board)
+            reasons = needs_you(entry, board, labelled_at)
             if reasons:
-                print(describe(entry, board))
+                print(describe(entry, board, labelled_at))
                 return EXIT_NEEDS_YOU
-            summary = describe(entry, board)
+            summary = describe(entry, board, labelled_at)
             if summary != last:
                 print(summary, flush=True)
             last = summary
@@ -259,7 +281,13 @@ def main(argv):
         if args.watch:
             return watch(args.pr, args.head, args.deadline)
         ok = True
+        labelled_at = None
         if not args.status:
+            labelled, message = add_land_label(args.pr)
+            print(f"#{args.pr}: {message}")
+            if not labelled:
+                return EXIT_NEEDS_YOU
+            labelled_at = now()
             ok, message = enable_auto_merge(args.pr)
             print(f"#{args.pr}: {message}")
         board = checked_board()
@@ -270,8 +298,8 @@ def main(argv):
         if args.json:
             print(json.dumps(entry, indent=1))
         else:
-            print(describe(entry, board))
-        if needs_you(entry, board) or not ok:
+            print(describe(entry, board, labelled_at))
+        if needs_you(entry, board, labelled_at) or not ok:
             return EXIT_NEEDS_YOU
         return 0
     except (BoardUnavailable, subprocess.TimeoutExpired) as error:

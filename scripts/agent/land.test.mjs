@@ -21,9 +21,10 @@ function entry(overrides = {}) {
 
 const MUTATION_OK = '{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":{"enabledAt":"now"}}}}}';
 
-function ghScript({ mutation = MUTATION_OK, view = "{}" }) {
+function ghScript({ mutation = MUTATION_OK, view = "{}", label = "ok" }) {
   return [
     'case "$*" in',
+    `  *"/labels"*) [ "${label}" = ok ] && echo '[{"name":"land"}]' || { echo '${label}' >&2; exit 1; } ;;`,
     `  *enablePullRequestAutoMerge*) echo '${mutation}' ;;`,
     `  *"pullRequest(number"*) echo '{"data":{"repository":{"pullRequest":{"id":"PR_7"}}}}' ;;`,
     `  "pr view"*) echo '${view}' ;;`,
@@ -251,4 +252,31 @@ test("a green PR with auto-merge off needs the agent once the repository allows 
   assert.match(result.out, /auto-merge is off: run scripts\/agent\/land 7/);
   const notYet = setup({ prs: [entry({ autoMerge: false })] });
   assert.equal(run(["--status", "7"], notYet.env).status, 0);
+});
+
+test("land adds the land label, the author's opt-in, before it queues auto-merge", () => {
+  const { dir, env } = setup();
+  assert.equal(run(["7"], env).status, 0);
+  const log = spawnSync("cat", [join(dir, "gh.log")], { encoding: "utf8" }).stdout.split("\n");
+  const labelled = log.findIndex((line) => /^api -X POST repos\/ardia-browser\/ardia\/issues\/7\/labels -f labels\[\]=land$/.test(line));
+  const queued = log.findIndex((line) => line.includes("enablePullRequestAutoMerge"));
+  assert.ok(labelled !== -1 && queued > labelled, log.join("\n"));
+});
+
+test("a label that couldn't be added needs the agent, and nothing is queued", () => {
+  const { dir, env } = setup({ gh: ghScript({ label: "HTTP 403" }) });
+  const result = run(["7"], env);
+  assert.equal(result.status, 3);
+  assert.match(result.out, /couldn't add the land label/);
+  assert.doesNotMatch(spawnSync("cat", [join(dir, "gh.log")], { encoding: "utf8" }).stdout, /enablePullRequestAutoMerge/);
+});
+
+test("right after land, a board written before the label still says not queued, and that doesn't stop the watch", () => {
+  const unqueued = entry({ gate: "failure", gateReasons: ["Not in the merge queue: its author adds the `land` label (`scripts/agent/land <pr>`) once it's done"], labels: ["vouch:trusted"] });
+  const { env } = setup({ prs: [unqueued], generatedAt: "2026-11-30T19:58:00Z" });
+  const watched = run(["--watch", "7", "--deadline", "0.3"], { ...env, LAND_NOW: String(NOW) });
+  assert.equal(watched.status, 124, watched.out);
+  assert.equal(run(["--status", "7"], env).status, 3, "a board read without land says it needs the agent");
+  const fresh = setup({ prs: [unqueued], generatedAt: "2026-11-30T20:01:00Z" });
+  assert.equal(run(["--watch", "7", "--deadline", "5"], { ...fresh.env, LAND_NOW: String(NOW) }).status, 3, "a board newer than the watch that still lacks land does");
 });

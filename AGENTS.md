@@ -181,7 +181,8 @@ For the architecture and the test tooling, read `docs/agent-brief.md`.
     build back) on the Agent check workflow, which only reads caches, and a passing CI `gpui-checks` run counts for the push guard.
   - **Land with auto-merge, read PRs from the board, never poll GitHub.** Every agent shares one GitHub token (5,000 REST
     calls an hour), and per-agent polling ran it dry four times on 2026-11-30, blocking every push, merge and reply.
-    Once a PR is open, run `scripts/agent/land <pr>`: GitHub merges it server-side when its Land gate is green and its
+    Once a PR is truly done (the bar in "Add your PR to the merge queue yourself"), run `scripts/agent/land <pr>`: it
+    adds the `land` label and queues auto-merge, and GitHub merges it server-side when its Land gate is green and its
     threads are resolved. Then run `scripts/agent/land --watch <pr> --deadline 3600` with `run_in_background` instead
     of ending the turn "waiting on CI". It reads the PR board (the `pr-board` branch, no API quota) and exits when the
     PR lands or needs you, saying why. A hold is the `hold` label, never a list on a Mac (`docs/landing.md`).

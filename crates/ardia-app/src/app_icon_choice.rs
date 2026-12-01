@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub const DEFAULTS_KEY: &str = "ACAppIcon";
@@ -206,37 +206,67 @@ pub fn shown_for(
     }
 }
 
-const UNSET_INDEX: usize = usize::MAX;
-static CURRENT_INDEX: AtomicUsize = AtomicUsize::new(UNSET_INDEX);
-static CURRENT_GEN: AtomicU64 = AtomicU64::new(0);
-static CURRENT_LOCK: Mutex<()> = Mutex::new(());
+const UNSET_SLOT: u32 = u32::MAX;
+static CURRENT_STATE: AtomicU64 = AtomicU64::new(UNSET_SLOT as u64);
+
+fn pack_current(epoch: u32, slot: u32) -> u64 {
+    ((epoch as u64) << 32) | (slot as u64)
+}
+
+fn unpack_current(packed: u64) -> (u32, u32) {
+    ((packed >> 32) as u32, packed as u32)
+}
 
 fn index_of(id: &str) -> Option<usize> {
     VARIANTS.iter().position(|variant| variant.id == id)
 }
 
+fn invalidate_state(state: &AtomicU64) {
+    let mut cur = state.load(Ordering::Acquire);
+    loop {
+        let (epoch, _) = unpack_current(cur);
+        let next = pack_current(epoch.wrapping_add(1), UNSET_SLOT);
+        match state.compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return,
+            Err(observed) => cur = observed,
+        }
+    }
+}
+
+fn try_publish_state(state: &AtomicU64, epoch: u32, idx: u32) -> bool {
+    state
+        .compare_exchange(
+            pack_current(epoch, UNSET_SLOT),
+            pack_current(epoch, idx),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
+}
+
 pub(crate) fn invalidate_current_cache() {
-    CURRENT_GEN.fetch_add(1, Ordering::AcqRel);
-    CURRENT_INDEX.store(UNSET_INDEX, Ordering::Release);
+    invalidate_state(&CURRENT_STATE);
 }
 
 fn load_current_index() -> usize {
     loop {
-        let epoch = CURRENT_GEN.load(Ordering::Acquire);
+        let observed = CURRENT_STATE.load(Ordering::Acquire);
+        let (epoch, slot) = unpack_current(observed);
+        if (slot as usize) < VARIANTS.len() {
+            return slot as usize;
+        }
         let id = checked(platform::saved().as_deref());
-        let idx = index_of(id).unwrap_or(0);
-        let _guard = CURRENT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        if CURRENT_GEN.load(Ordering::Acquire) == epoch {
-            CURRENT_INDEX.store(idx, Ordering::Release);
-            return idx;
+        let idx = index_of(id).unwrap_or(0) as u32;
+        if try_publish_state(&CURRENT_STATE, epoch, idx) {
+            return idx as usize;
         }
     }
 }
 
 pub fn current() -> &'static str {
-    let idx = CURRENT_INDEX.load(Ordering::Acquire);
-    let idx = if idx < VARIANTS.len() {
-        idx
+    let (_, slot) = unpack_current(CURRENT_STATE.load(Ordering::Acquire));
+    let idx = if (slot as usize) < VARIANTS.len() {
+        slot as usize
     } else {
         load_current_index()
     };
@@ -582,11 +612,15 @@ mod platform {
             #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
             fn observe(
                 &self,
-                _key: Option<&NSString>,
+                key: Option<&NSString>,
                 _object: Option<&AnyObject>,
                 _change: Option<&AnyObject>,
                 _context: *mut c_void,
             ) {
+                if key.is_some_and(|key| key.to_string() == DEFAULTS_KEY) {
+                    super::invalidate_current_cache();
+                    return;
+                }
                 ICON_STYLE_CHANGES.fetch_add(1, Ordering::Relaxed);
                 unsafe {
                     let _: () = msg_send![
@@ -630,6 +664,10 @@ mod platform {
             return;
         };
         if let Some(watcher) = observe_icon_style(&defaults) {
+            let icon_key = NSString::from_str(DEFAULTS_KEY);
+            let _: () = unsafe {
+                msg_send![&*defaults, addObserver: &*watcher, forKeyPath: &*icon_key, options: 0usize, context: std::ptr::null_mut::<c_void>()]
+            };
             let center: Option<Retained<AnyObject>> =
                 unsafe { msg_send![class!(NSNotificationCenter), defaultCenter] };
             if let Some(center) = center {
@@ -843,6 +881,24 @@ mod tests {
         assert_eq!(shown_for("plum", Some("ClearLight"), None), "default");
         assert_eq!(shown_for("plum", Some("RegularDark"), None), "plum");
         assert_eq!(shown_for("plum", None, Some(DEV_BUNDLE_ICON)), "default");
+    }
+
+    #[test]
+    fn stale_publication_after_invalidation_is_rejected() {
+        let state = AtomicU64::new(pack_current(0, UNSET_SLOT));
+        let (stale_epoch, slot) = unpack_current(state.load(Ordering::Acquire));
+        assert_eq!(stale_epoch, 0);
+        assert_eq!(slot, UNSET_SLOT);
+
+        invalidate_state(&state);
+        assert!(!try_publish_state(&state, stale_epoch, 2));
+        let (fresh_epoch, slot) = unpack_current(state.load(Ordering::Acquire));
+        assert_eq!(fresh_epoch, 1);
+        assert_eq!(slot, UNSET_SLOT);
+
+        assert!(try_publish_state(&state, fresh_epoch, 3));
+        assert_eq!(unpack_current(state.load(Ordering::Acquire)), (1, 3));
+        assert!(!try_publish_state(&state, fresh_epoch, 4));
     }
 
     #[test]

@@ -99,6 +99,39 @@ pub fn has_regular_custom_icon(bundle: &Path) -> bool {
     std::fs::symlink_metadata(custom_icon_path(bundle)).is_ok_and(|meta| meta.file_type().is_file())
 }
 
+fn has_valid_icns_payload(payload: &[u8]) -> bool {
+    if payload.len() < 16 || !payload.starts_with(b"icns") {
+        return false;
+    }
+    let declared = u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;
+    if declared < 16 || declared > payload.len() {
+        return false;
+    }
+    let mut offset = 8usize;
+    while offset + 8 <= declared {
+        let elem_len = u32::from_be_bytes([
+            payload[offset + 4],
+            payload[offset + 5],
+            payload[offset + 6],
+            payload[offset + 7],
+        ]) as usize;
+        if elem_len <= 8 {
+            return false;
+        }
+        let Some(next) = offset.checked_add(elem_len) else {
+            return false;
+        };
+        if next > declared {
+            return false;
+        }
+        if &payload[offset..offset + 4] != b"TOC " {
+            return true;
+        }
+        offset = next;
+    }
+    false
+}
+
 pub fn has_valid_icon_resource(rsrc: &[u8]) -> bool {
     if rsrc.len() < 286 {
         return false;
@@ -215,7 +248,7 @@ pub fn has_valid_icon_resource(rsrc: &[u8]) -> bool {
             }
             if tag == b"icns" {
                 let payload = &rsrc[res_len_off + 4..res_end];
-                if payload.len() >= 8 && payload.starts_with(b"icns") {
+                if has_valid_icns_payload(payload) {
                     return true;
                 }
             } else {
@@ -416,29 +449,31 @@ impl SyncQueue {
         job: SyncJob,
         spawn: impl FnOnce(Arc<Self>) -> std::io::Result<()>,
     ) -> bool {
-        let should_spawn = {
-            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-            state
-                .pending
-                .retain(|queued| !Arc::ptr_eq(&queued.get().writer, &job.writer));
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(existing) = state
+            .pending
+            .iter_mut()
+            .find(|queued| Arc::ptr_eq(&queued.get().writer, &job.writer))
+        {
+            if job.ticket >= existing.get().ticket {
+                *existing = crate::counted::Counted::new(job);
+            }
+        } else {
             state.pending.push_back(crate::counted::Counted::new(job));
-            if state.running {
-                false
-            } else {
+        }
+        if state.running {
+            return true;
+        }
+        match spawn(Arc::clone(self)) {
+            Ok(()) => {
                 state.running = true;
                 true
             }
-        };
-        if !should_spawn {
-            return true;
+            Err(problem) => {
+                log::warn!("the bundle icon worker didn't start: {problem}");
+                false
+            }
         }
-        if let Err(problem) = spawn(Arc::clone(self)) {
-            let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-            state.running = false;
-            log::warn!("the bundle icon worker didn't start: {problem}");
-            return false;
-        }
-        true
     }
 
     fn enqueue(self: &Arc<Self>, job: SyncJob) {
@@ -782,8 +817,7 @@ mod tests {
         fork
     }
 
-    fn minimal_icns_resource_fork() -> Vec<u8> {
-        let icns = [b'i', b'c', b'n', b's', 0, 0, 0, 8];
+    fn icns_resource_fork(icns: &[u8]) -> Vec<u8> {
         let data_len = 4 + icns.len();
         let data_off = 256usize;
         let map_off = data_off + data_len;
@@ -794,7 +828,7 @@ mod tests {
         fork[8..12].copy_from_slice(&(data_len as u32).to_be_bytes());
         fork[12..16].copy_from_slice(&(map_len as u32).to_be_bytes());
         fork[data_off..data_off + 4].copy_from_slice(&(icns.len() as u32).to_be_bytes());
-        fork[data_off + 4..data_off + 4 + icns.len()].copy_from_slice(&icns);
+        fork[data_off + 4..data_off + 4 + icns.len()].copy_from_slice(icns);
         fork[map_off + 24..map_off + 26].copy_from_slice(&28u16.to_be_bytes());
         fork[map_off + 26..map_off + 28].copy_from_slice(&50u16.to_be_bytes());
         let type_list = map_off + 28;
@@ -808,9 +842,24 @@ mod tests {
         fork
     }
 
+    fn header_only_icns_resource_fork() -> Vec<u8> {
+        icns_resource_fork(&[b'i', b'c', b'n', b's', 0, 0, 0, 8])
+    }
+
+    fn minimal_icns_resource_fork() -> Vec<u8> {
+        let mut icns = Vec::new();
+        icns.extend_from_slice(b"icns");
+        icns.extend_from_slice(&20u32.to_be_bytes());
+        icns.extend_from_slice(b"ic07");
+        icns.extend_from_slice(&12u32.to_be_bytes());
+        icns.extend_from_slice(b"PNG!");
+        icns_resource_fork(&icns)
+    }
+
     #[test]
     fn damaged_icon_self_heals_on_relaunch_and_default_pick() {
         assert!(!has_valid_icon_resource(&empty_carbon_resource_fork()));
+        assert!(!has_valid_icon_resource(&header_only_icns_resource_fork()));
         assert!(!has_valid_icon_resource(&vec![0u8; 286]));
         assert!(!has_valid_icon_resource(&[]));
         assert!(has_valid_icon_resource(&minimal_icns_resource_fork()));
@@ -1068,5 +1117,112 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(panic_disk.icon.lock().unwrap().as_deref(), Some("daylight"));
+    }
+
+    #[test]
+    fn failed_spawn_does_not_strand_concurrent_enqueue() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        let queue = SyncQueue::new();
+        let disk_a = fake(None, true);
+        let disk_b = fake(None, true);
+        let writer_a = BundleIconWriter::new(disk_a.clone());
+        let writer_b = BundleIconWriter::new(disk_b.clone());
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+
+        let q1 = Arc::clone(&queue);
+        let wa = Arc::clone(&writer_a);
+        let t1 = std::thread::spawn(move || {
+            let ticket = wa.ticket(true);
+            q1.enqueue_with(
+                SyncJob {
+                    writer: wa,
+                    ticket,
+                    shown: "midnight".to_owned(),
+                },
+                move |_| {
+                    entered_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "boom"))
+                },
+            )
+        });
+
+        entered_rx.recv().unwrap();
+
+        let (t2_ready_tx, t2_ready_rx) = mpsc::channel();
+        let q2 = Arc::clone(&queue);
+        let wb = Arc::clone(&writer_b);
+        let t2 = std::thread::spawn(move || {
+            let ticket = wb.ticket(true);
+            t2_ready_tx.send(()).unwrap();
+            q2.enqueue_with(
+                SyncJob {
+                    writer: wb,
+                    ticket,
+                    shown: "plum".to_owned(),
+                },
+                SyncQueue::spawn_drain,
+            )
+        });
+
+        t2_ready_rx.recv().unwrap();
+        for _ in 0..8 {
+            std::thread::yield_now();
+        }
+        release_tx.send(()).unwrap();
+
+        assert!(!t1.join().unwrap());
+        assert!(t2.join().unwrap());
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if disk_a.icon.lock().unwrap().as_deref() == Some("midnight")
+                && disk_b.icon.lock().unwrap().as_deref() == Some("plum")
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert_eq!(disk_a.icon.lock().unwrap().as_deref(), Some("midnight"));
+        assert_eq!(disk_b.icon.lock().unwrap().as_deref(), Some("plum"));
+    }
+
+    #[test]
+    fn out_of_order_enqueue_keeps_newer_ticket() {
+        let queue = SyncQueue::new();
+        let disk = fake(None, true);
+        let writer = BundleIconWriter::new(disk.clone());
+
+        let t1 = writer.ticket(true);
+        let t2 = writer.ticket(false);
+
+        {
+            let mut state = queue.state.lock().unwrap();
+            state.running = true;
+        }
+        assert!(queue.enqueue_with(
+            SyncJob {
+                writer: Arc::clone(&writer),
+                ticket: t2,
+                shown: "plum".to_owned(),
+            },
+            |_| unreachable!(),
+        ));
+        assert!(queue.enqueue_with(
+            SyncJob {
+                writer: Arc::clone(&writer),
+                ticket: t1,
+                shown: "midnight".to_owned(),
+            },
+            |_| unreachable!(),
+        ));
+
+        Arc::clone(&queue).drain();
+        assert_eq!(disk.icon.lock().unwrap().as_deref(), Some("plum"));
     }
 }

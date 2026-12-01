@@ -184,6 +184,8 @@ fn message_sends(a: &mut Audit) {
     inst!(a, c"NSPopUpButton", "sizeToFit", () -> ());
     inst!(a, c"NSPopUpButton", "indexOfSelectedItem", () -> isize);
     inst!(a, c"NSObject", "isKindOfClass:", (&objc2::runtime::AnyClass) -> Bool);
+    class!(a, c"NSArray", "arrayWithArray:", (Object) -> Got);
+    class!(a, c"NSString", "stringWithString:", (Object) -> Got);
     class!(a, c"NSTextField", "labelWithString:", (&NSString) -> Got);
     class!(a, c"NSStackView", "stackViewWithViews:", (Object) -> Got);
     inst!(a, c"NSStackView", "setEdgeInsets:", (objc2_foundation::NSEdgeInsets) -> ());

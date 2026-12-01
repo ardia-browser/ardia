@@ -172,9 +172,15 @@ pub(crate) mod mac {
         if !is_list.as_bool() {
             return Vec::new();
         }
-        let list: Retained<NSArray<AnyObject>> = unsafe { Retained::cast_unchecked(found) };
+        let list: Retained<NSArray<AnyObject>> =
+            unsafe { msg_send![class!(NSArray), arrayWithArray: &*found] };
         list.iter()
-            .filter_map(|item| item.downcast::<NSString>().ok().map(|s| s.to_string()))
+            .filter_map(|item| {
+                let item = item.downcast::<NSString>().ok()?;
+                let copy: Retained<NSString> =
+                    unsafe { msg_send![class!(NSString), stringWithString: &*item] };
+                Some(copy.to_string())
+            })
             .collect()
     }
 

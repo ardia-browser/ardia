@@ -2262,10 +2262,11 @@ fn capture_scene_snapshot_does_not_corrupt_cached_view_paint_ranges(cx: &mut Tes
                                 .into_any_element();
                             el.layout_as_root(crate::Size::from(bounds.size), window, cx);
                             if capture {
-                                window.prepaint_inert_for_snapshot(
+                                let (_, dropped_deferred) = window.prepaint_inert_for_snapshot(
                                     Bounds::new(point(px(0.), px(0.)), bounds.size),
                                     |window| el.prepaint_at(point(px(0.), px(0.)), window, cx),
                                 );
+                                assert!(!dropped_deferred);
                             } else {
                                 el.prepaint_at(bounds.origin, window, cx);
                             }
@@ -2326,4 +2327,46 @@ fn capture_scene_snapshot_does_not_corrupt_cached_view_paint_ranges(cx: &mut Tes
             .expect("quads");
         assert_eq!(count, 1);
     }
+}
+
+#[crate::test]
+fn prepaint_inert_for_snapshot_reports_dropped_deferred_draws(cx: &mut TestAppContext) {
+    let saw_dropped = Rc::new(Cell::new(false));
+    struct DeferredWrapper {
+        saw_dropped: Rc<Cell<bool>>,
+    }
+    impl Render for DeferredWrapper {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let saw_dropped = self.saw_dropped.clone();
+            crate::canvas(
+                move |bounds, window, cx| {
+                    let mut el = div()
+                        .size_full()
+                        .child(crate::deferred(
+                            div().w(px(20.)).h(px(20.)).bg(rgb(0xaa0055)),
+                        ))
+                        .into_any_element();
+                    el.layout_as_root(crate::Size::from(bounds.size), window, cx);
+                    let (_, dropped) = window.prepaint_inert_for_snapshot(
+                        Bounds::new(point(px(0.), px(0.)), bounds.size),
+                        |window| el.prepaint_at(point(px(0.), px(0.)), window, cx),
+                    );
+                    saw_dropped.set(dropped);
+                    el
+                },
+                |_, _, _, _| {},
+            )
+            .w(px(100.))
+            .h(px(40.))
+        }
+    }
+    let window = cx.open_window(size(px(300.), px(300.)), {
+        let saw_dropped = saw_dropped.clone();
+        move |_, _| DeferredWrapper { saw_dropped }
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.draw(cx).clear(cx);
+    })
+    .expect("draw");
+    assert!(saw_dropped.get());
 }

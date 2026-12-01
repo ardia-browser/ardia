@@ -5726,7 +5726,7 @@ impl Window {
         &mut self,
         bounds: Bounds<Pixels>,
         f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
+    ) -> (R, bool) {
         self.invalidator.debug_assert_prepaint();
         struct Guard<'a> {
             window: &'a mut Window,
@@ -5789,7 +5789,11 @@ impl Window {
             cursor_styles_len,
             deferred_draws_len,
         };
-        f(guard.window)
+        let result = f(guard.window);
+        let dropped_deferred =
+            guard.window.next_frame.deferred_draws.len() > guard.deferred_draws_len;
+        drop(guard);
+        (result, dropped_deferred)
     }
 
     #[allow(missing_docs)]

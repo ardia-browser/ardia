@@ -1136,6 +1136,13 @@ fn color_bits(color: gpui::Hsla) -> [u32; 4] {
     ]
 }
 
+fn motion_busy(window_key: &str) -> bool {
+    list_motion::in_motion(window_key)
+        || crate::sidebar::drag_motion::busy(window_key)
+        || crate::sidebar::dock_drag::active(window_key)
+        || crate::sidebar::dock_drag::moving(window_key, crate::sidebar::motion_clock::now())
+}
+
 const SLIDE_CAPTURE_MARGIN: f32 = 16_384.0;
 
 fn slide_capture_mask(size: gpui::Size<Pixels>) -> Bounds<Pixels> {
@@ -1254,14 +1261,15 @@ impl Element for CachedSlidingPage {
         let window_key = self.slot_key.split(':').next().unwrap_or("");
         let settle_before = crate::primitives::virtual_list::settle_generation();
         let assets_before = window.pending_asset_loads();
-        let (_, debug_bounds) = window.capture_debug_bounds(|window| {
+        let ((_, dropped_deferred), debug_bounds) = window.capture_debug_bounds(|window| {
             window.prepaint_inert_for_snapshot(capture_mask, |window| {
                 element.prepaint_at(gpui::point(px(0.0), px(0.0)), window, cx);
-            });
+            })
         });
-        let cacheable = crate::primitives::virtual_list::settle_generation() == settle_before
+        let cacheable = !dropped_deferred
+            && crate::primitives::virtual_list::settle_generation() == settle_before
             && window.pending_asset_loads() == assets_before
-            && !list_motion::in_motion(window_key);
+            && !motion_busy(window_key);
         let handle = scroll_edge::handle(&self.slot_key);
         let (scroll_bounds, scroll_child_bounds) = handle.bounds_snapshot();
         handle.set_bounds_translated(scroll_bounds, &scroll_child_bounds, bounds.origin);
@@ -1319,7 +1327,7 @@ impl Element for CachedSlidingPage {
                 let epoch = window.scene_snapshot_epoch();
                 if cacheable
                     && window.pending_asset_loads() == assets_before
-                    && !list_motion::in_motion(window_key)
+                    && !motion_busy(window_key)
                 {
                     PAGE_SNAPSHOTS.with(|m| {
                         m.borrow_mut().insert(
@@ -1389,13 +1397,25 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
                 .map(f32::to_bits);
         let has_plugin_sidebar = !c.window.profile_id.is_incognito()
             && crate::plugins::overlays::mounted_sidebar(&c.window.id).is_some();
+        let page_active_tab = if profile == current {
+            c.active
+        } else {
+            page_active(c, &profile)
+        };
         let can_snapshot = sliding
             && !c.ui.a11y_active
             && c.ui.rename.is_none()
             && !handle.has_pending_scroll()
             && folding.is_none()
             && !has_plugin_sidebar
-            && !list_motion::in_motion(c.window.id.as_str())
+            && !motion_busy(c.window.id.as_str())
+            && !crate::sidebar::drag::active(c)
+            && !crate::sidebar::hover_card::has_overlay(c.window.id.as_str())
+            && !crate::sidebar::selected_pill::active_on_page(
+                c,
+                &slot_key,
+                page_active_tab.map(|t| &t.id),
+            )
             && !crate::sidebar::live_folders::has_folders(&profile)
             && c.host.sidebar_player_tab(&c.window.id, &profile).is_none();
         if can_snapshot {
@@ -1404,7 +1424,7 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
                 if profile == current {
                     (
                         c.sections.generation,
-                        c.active.map(|t| t.id.clone()),
+                        page_active_tab.map(|t| t.id.clone()),
                         c.look.dark,
                         c.look.glass,
                         color_bits(c.p.text),
@@ -1418,7 +1438,7 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
                     let ink = look.ink();
                     (
                         other.generation,
-                        page_active(c, &profile).map(|t| t.id.clone()),
+                        page_active_tab.map(|t| t.id.clone()),
                         ink.dark,
                         ink.glass,
                         color_bits(ink.p.text),

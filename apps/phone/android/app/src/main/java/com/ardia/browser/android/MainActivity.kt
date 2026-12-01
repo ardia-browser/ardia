@@ -3,10 +3,12 @@ package com.ardia.browser.android
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.ardia.phone.FirstScreenDrawn
 import com.ardia.phone.InsetHold
 import com.ardia.phone.InsetsLab
 import com.ardia.phone.JsProfiler
+import com.ardia.phone.LaunchSplash
 import com.ardia.phone.LookBudget
 import com.ardia.phone.PhoneSystemLinks
 import com.ardia.phone.ReactBack
@@ -23,6 +25,9 @@ class MainActivity : ReactActivity() {
     private val reactBack = ReactBack { onBackPressed() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
+        LaunchSplash.begin()
+        splashScreen.setKeepOnScreenCondition { LaunchSplash.shouldKeepOnScreen() }
         JsProfiler.profileStart(this)
         RestorableState.restore(savedInstanceState)
         super.onCreate(null)

@@ -2,10 +2,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_engine::{ArmedPanel, EngineTabId, EngineWindowId, FileChooserAsk, FilePanelAsk};
-use ardia_state::BrowserState;
-use ardia_state::TabId;
 use ardia_state::downloads::Download;
 use ardia_state::tabs::Tab;
+use ardia_state::{BrowserState, TabId, WindowId};
 use serde_json::{Value, json};
 
 use super::kit::{STOPPED, bad, failed, now, refused, tab_of};
@@ -333,7 +332,7 @@ impl AppCoordinator {
         let engine_tab = self.engine_tab(tab)?;
         let info = self.engine()?.tab_info(engine_tab).ok()?;
         Some(Document {
-            engine_tab: engine_tab.0,
+            engine_tab: engine_tab.get(),
             count: info.committed_document_count,
             origin: info.document_origin.filter(|o| !o.is_empty())?,
         })
@@ -342,7 +341,7 @@ impl AppCoordinator {
     fn tab_document_version(&self, tab: &TabId) -> Option<(u64, i32)> {
         let engine_tab = self.engine_tab(tab)?;
         let info = self.engine()?.tab_info(engine_tab).ok()?;
-        Some((engine_tab.0, info.committed_document_count))
+        Some((engine_tab.get(), info.committed_document_count))
     }
 
     fn end_upload_arms_for_new_documents(&self) {
@@ -367,7 +366,7 @@ impl AppCoordinator {
         let state = self.store().snapshot();
         let chooser = Chooser {
             tab: state_tab.as_str(),
-            engine_tab: tab.0,
+            engine_tab: tab.get(),
             window: state_window.as_ref().map(|w| w.as_str()),
             multiple: ask.multiple,
             files: ask.files,

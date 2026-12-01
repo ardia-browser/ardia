@@ -247,29 +247,36 @@ fn chooser_enforces_engine_tab_window_and_folder_contract() {
     let scratch = Scratch::new();
     let arms = FileArms::default();
     let a = scratch.file("a.txt", "a");
-    let state = BrowserState::from_session(
-        serde_json::from_value::<SessionData>(json!({
-            "windows": [{ "id": "w1", "kind": "normal", "profileId": "default", "tabIds": ["t1"], "activeTabId": "t1" }],
-            "tabs": { "t1": { "id": "t1", "windowId": "w1", "profileId": "default", "url": "https://a.example/", "title": "A" } },
-            "profiles": [{ "id": "default", "name": "Home" }]
-        }))
-        .expect("session"),
-        LoadOptions::default(),
+    let store = ardia_state::BrowserStore::in_memory(
+        BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0),
+        ardia_state::ids::IdGen::with_launch("arms"),
     );
-    arm(
-        &arms,
-        &scratch,
-        spec("f-m1", Kind::Upload, Some("t1"), &[&a], true),
-        T0,
-    )
-    .expect("armed");
+    store
+        .dispatch(ardia_state::actions::Action::OpenWindow {
+            kind: ardia_state::windows::WindowKind::Main,
+            profile: None,
+            url: Some("https://a.example/".into()),
+            frame: None,
+        })
+        .expect("window");
+    let state = store.snapshot();
+    let win_id = state.window_order[0].as_str().to_owned();
+    let tab_id = state.window(&win_id).expect("window").tab_ids[0]
+        .as_str()
+        .to_owned();
+    let tab_spec = |id: &str| {
+        let mut s = spec(id, Kind::Upload, Some(&tab_id), &[&a], true);
+        s.window = Some(win_id.clone());
+        s
+    };
+    arm(&arms, &scratch, tab_spec("f-m1"), T0).expect("armed");
     let replaced = arms
         .answer_chooser(
             &state,
             &Chooser {
-                tab: "t1",
+                tab: &tab_id,
                 engine_tab: 2,
-                window: Some("w1"),
+                window: Some(&win_id),
                 multiple: false,
                 files: true,
                 origin: "https://a.example",
@@ -283,20 +290,14 @@ fn chooser_enforces_engine_tab_window_and_folder_contract() {
     assert_eq!(view(&arms, "f-m1", T0)["state"], "cleared");
     assert_eq!(view(&arms, "f-m1", T0)["reason"], "navigated");
 
-    arm(
-        &arms,
-        &scratch,
-        spec("f-m2", Kind::Upload, Some("t1"), &[&a], true),
-        T0 + 1.0,
-    )
-    .expect("armed");
+    arm(&arms, &scratch, tab_spec("f-m2"), T0 + 1.0).expect("armed");
     let moved = arms
         .answer_chooser(
             &state,
             &Chooser {
-                tab: "t1",
+                tab: &tab_id,
                 engine_tab: 1,
-                window: Some("w2"),
+                window: Some("other-window"),
                 multiple: false,
                 files: true,
                 origin: "https://a.example",
@@ -310,20 +311,35 @@ fn chooser_enforces_engine_tab_window_and_folder_contract() {
     assert_eq!(view(&arms, "f-m2", T0 + 1.0)["state"], "cleared");
     assert_eq!(view(&arms, "f-m2", T0 + 1.0)["reason"], "tabMoved");
 
-    arm(
-        &arms,
-        &scratch,
-        spec("f-m3", Kind::Upload, Some("t1"), &[&a], true),
-        T0 + 2.0,
-    )
-    .expect("armed");
+    arm(&arms, &scratch, tab_spec("f-m2b"), T0 + 1.5).expect("armed");
+    let unmapped = arms
+        .answer_chooser(
+            &state,
+            &Chooser {
+                tab: &tab_id,
+                engine_tab: 1,
+                window: None,
+                multiple: false,
+                files: true,
+                origin: "https://a.example",
+                documents: 1,
+            },
+            T0 + 1.5,
+        )
+        .finish()
+        .0;
+    assert_eq!(unmapped, None);
+    assert_eq!(view(&arms, "f-m2b", T0 + 1.5)["state"], "cleared");
+    assert_eq!(view(&arms, "f-m2b", T0 + 1.5)["reason"], "tabMoved");
+
+    arm(&arms, &scratch, tab_spec("f-m3"), T0 + 2.0).expect("armed");
     let folder = arms
         .answer_chooser(
             &state,
             &Chooser {
-                tab: "t1",
+                tab: &tab_id,
                 engine_tab: 1,
-                window: Some("w1"),
+                window: Some(&win_id),
                 multiple: false,
                 files: false,
                 origin: "https://a.example",

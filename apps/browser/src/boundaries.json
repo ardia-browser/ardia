@@ -396,10 +396,11 @@
   {
    "id": "gpui-file-chooser:armedFileChooser",
    "source": "frame",
-   "guard": "ArdiaCore's ACWebContentsDelegate::RunFileChooser asks the host only for an active frame in the tab's primary page, sending the tab, the frame's committed origin (empty when opaque) and the tab's main-frame document count; FileChooserAsk::from_question takes only open and openMultiple choosers with a document count; FileArms::answer_chooser hands staged copies only to the upload arm of that very tab, in the window it was armed in, for the document and top-level origin recorded when it was armed, and a new document ends the arm (navigated); a window's open panel is never answered",
+   "guard": "ArdiaCore's ACWebContentsDelegate::RunFileChooser asks the host only for an active, non-fenced frame in the tab's primary page (checked with ChromeSelectFilePolicy), sending the tab, native window, the frame's committed origin (empty when opaque) and the tab's main-frame document count; FileChooserAsk::from_question takes open, openMultiple and folder choosers with a document count; both GPUI's FileArms::answer_chooser and the RN host's ArmedFileChooserPicks hand staged copies only to the upload arm of that very tab, confirming its native window, engine tab, main-frame document count and top-level origin, cancelling folder choosers as wantsFolder, and ending the arm when the tab navigates or moves to another window; a window's open panel is never answered",
    "detected": false,
    "checks": [
     "engine/ardiacore/src/ardia/core/ac_web_contents_delegate.mm#AnswerFileChooserFromHost",
+    "packages/ardiacore/ios/ArdiaFileArms.mm#ArmedFileChooserPicks",
     "crates/ardia-engine/src/policy.rs#pub fn from_question",
     "crates/ardia-app/src/file_arms/mod.rs#pub fn answer_chooser",
     "crates/ardia-app/tests/control_areas.rs#files_arm_upload_answers_only_the_armed_tabs_own_document",

@@ -1038,7 +1038,7 @@ impl AppCoordinator {
             .map(|listed| listed.profile_id.clone());
         let replaced = {
             let mut bridge = self.bridge.lock();
-            let prev = bridge.tabs.engine_of(tab);
+            let prev = bridge.tabs.by_left(tab).copied();
             bridge.tabs.insert(tab.clone(), engine_tab);
             bridge.tab_homes.insert(tab.clone(), window.clone());
             match profile {

@@ -79,7 +79,10 @@ BOOL IsBlankAddress(NSString *url) {
   source.hostChanges--;
   controller.hostChanges--;
   _life.moving = NO;
-  if (adoption == ArdiaCoreAdoptionAdopted && _tabIndex >= 0) [self placeTab];
+  if (adoption == ArdiaCoreAdoptionAdopted) {
+    ardia_host::EndUploadArmsForMovedTab(_tab, controller.appWindowId);
+    if (_tabIndex >= 0) [self placeTab];
+  }
   return adoption;
 }
 

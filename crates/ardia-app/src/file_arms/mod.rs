@@ -617,9 +617,7 @@ fn match_chooser(arm: &Arm, tab: &ardia_state::tabs::Tab, chooser: &Chooser<'_>)
     if arm.window.as_deref() != Some(tab.window_id.as_str()) {
         return ChooserMatch::Moved;
     }
-    if let Some(window) = chooser.window
-        && arm.window.as_deref() != Some(window)
-    {
+    if chooser.window.is_none() || arm.window.as_deref() != chooser.window {
         return ChooserMatch::Moved;
     }
     let Some(document) = &arm.document else {

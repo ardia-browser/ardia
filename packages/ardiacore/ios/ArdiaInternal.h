@@ -45,6 +45,7 @@ void SweepFileArmsAtLaunch();
 NSArray<NSURL *> *_Nullable ArmedPanelPicks(NSSavePanel *panel, NSWindow *_Nullable parent, bool *handled, NSString *_Nullable *_Nonnull armId);
 NSArray<NSString *> *_Nullable ArmedFileChooserPicks(ArdiaCoreTab *tab, NSDictionary<NSString *, id> *chooser);
 void EndUploadArmsForDocument(ArdiaCoreTab *tab, int documents);
+void EndUploadArmsForMovedTab(ArdiaCoreTab *tab, NSString *_Nullable windowId);
 void InstallActivationGuardsLate();
 bool Background();
 void LogActivation(NSString *what);

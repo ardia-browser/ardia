@@ -313,6 +313,21 @@ void EndUploadArmsForDocument(ArdiaCoreTab *tab, int documents) {
   PurgeAll(purge);
 }
 
+void EndUploadArmsForMovedTab(ArdiaCoreTab *tab, NSString *windowId) {
+  if (!tab) return;
+  NSString *appTabId = AppTabIdOf(tab);
+  if (!appTabId.length) return;
+  NSMutableArray<NSString *> *purge = [NSMutableArray array];
+  Locked([&] {
+    for (ArdiaFileArm *arm in Arms()) {
+      if (!Active(arm) || ![arm.kind isEqualToString:@"upload"]) continue;
+      if (![arm.tabId isEqualToString:appTabId]) continue;
+      if (!windowId.length || ![arm.windowId isEqualToString:windowId]) End(arm, @"cleared", @"tabMoved", purge);
+    }
+  });
+  PurgeAll(purge);
+}
+
 NSArray<NSString *> *_Nullable ArmedFileChooserPicks(ArdiaCoreTab *tab, NSDictionary<NSString *, id> *chooser) {
   if (!tab || tab.closed || !tab.profile || tab.profile.offTheRecord || ![chooser isKindOfClass:NSDictionary.class]) return nil;
   NSString *appTabId = AppTabIdOf(tab);
@@ -455,57 +470,62 @@ using namespace ardia_host::file_arms;
       }
       [staged addObject:copy];
     }
-    __block BOOL stillSame = NO;
+  NSMutableArray<NSString *> *purge = [NSMutableArray array];
+  auto registerLocked = [&]() -> NSDictionary * {
+    NSString *busyWith = nil;
+    return Locked([&]() -> NSDictionary * {
+      [purge addObjectsFromArray:SweepLocked()];
+      if (generation != gGeneration) return Refused(@"stopped", nil);
+      if (ArmNamed(armId)) return Refused(@"badId", nil);
+      NSUInteger active = 0;
+      for (ArdiaFileArm *arm in Arms()) {
+        if (!Active(arm)) continue;
+        active += 1;
+        if (upload && [arm.kind isEqualToString:@"upload"] && [arm.tabId isEqualToString:tabId]) busyWith = arm.armId;
+      }
+      if (busyWith) return @{@"ok" : @NO, @"reason" : @"tabBusy", @"arm" : busyWith};
+      if (active >= kMaxActiveArms) return Refused(@"tooMany", nil);
+      ArdiaFileArm *arm = [ArdiaFileArm new];
+      arm.armId = armId;
+      arm.kind = kind;
+      arm.tabId = tabId;
+      arm.windowId = windowId;
+      arm.coreTabId = capturedCoreTabId;
+      arm.documentCount = capturedDocCount;
+      arm.documentOrigin = capturedOrigin;
+      arm.paths = resolved;
+      arm.staged = staged;
+      arm.uploadFolder = uploadFolder;
+      arm.folder = folder;
+      arm.once = onlyOnce;
+      arm.armedAt = Now();
+      arm.expiresAt = arm.armedAt + ttl;
+      arm.state = @"armed";
+      arm.landed = @[];
+      arm.stagingFolders = [NSMutableArray array];
+      arm.claims = [NSMutableDictionary dictionary];
+      arm.stagedNames = [NSMutableDictionary dictionary];
+      [Arms() addObject:arm];
+      return @{@"ok" : @YES, @"arm" : Row(arm)};
+    });
+  };
+  __block NSDictionary *result = nil;
+  if (upload) {
     dispatch_sync(dispatch_get_main_queue(), ^{
       ArdiaCoreTab *coreTab = TabWithAppTabId(tabId);
       ArdiaWindowController *holder = coreTab ? [ArdiaWindowController holding:coreTab] : nil;
       NSString *origin = coreTab ? coreTab.documentOrigin : nil;
-      if (coreTab && !coreTab.closed && coreTab.tabId == capturedCoreTabId && coreTab.committedDocumentCount == capturedDocCount &&
-          RegularWindow(holder) && [holder.appWindowId isEqualToString:windowId] && origin.length && [origin isEqualToString:capturedOrigin])
-        stillSame = YES;
+      if (coreTab && !coreTab.closed && coreTab.profile && !coreTab.profile.offTheRecord && coreTab.tabId == capturedCoreTabId &&
+          coreTab.committedDocumentCount == capturedDocCount && RegularWindow(holder) && [holder.appWindowId isEqualToString:windowId] &&
+          origin.length && [origin isEqualToString:capturedOrigin]) {
+        result = registerLocked();
+      } else {
+        result = Refused(@"navigated", nil);
+      }
     });
-    if (!stillSame) {
-      Purge(uploadFolder);
-      return Refused(@"navigated", nil);
-    }
+  } else {
+    result = registerLocked();
   }
-  NSString *busyWith = nil;
-  NSMutableArray<NSString *> *purge = [NSMutableArray array];
-  NSDictionary *result = Locked([&]() -> NSDictionary * {
-    [purge addObjectsFromArray:SweepLocked()];
-    if (generation != gGeneration) return Refused(@"stopped", nil);
-    if (ArmNamed(armId)) return Refused(@"badId", nil);
-    NSUInteger active = 0;
-    for (ArdiaFileArm *arm in Arms()) {
-      if (!Active(arm)) continue;
-      active += 1;
-      if (upload && [arm.kind isEqualToString:@"upload"] && [arm.tabId isEqualToString:tabId]) busyWith = arm.armId;
-    }
-    if (busyWith) return @{@"ok" : @NO, @"reason" : @"tabBusy", @"arm" : busyWith};
-    if (active >= kMaxActiveArms) return Refused(@"tooMany", nil);
-    ArdiaFileArm *arm = [ArdiaFileArm new];
-    arm.armId = armId;
-    arm.kind = kind;
-    arm.tabId = tabId;
-    arm.windowId = windowId;
-    arm.coreTabId = capturedCoreTabId;
-    arm.documentCount = capturedDocCount;
-    arm.documentOrigin = capturedOrigin;
-    arm.paths = resolved;
-    arm.staged = staged;
-    arm.uploadFolder = uploadFolder;
-    arm.folder = folder;
-    arm.once = onlyOnce;
-    arm.armedAt = Now();
-    arm.expiresAt = arm.armedAt + ttl;
-    arm.state = @"armed";
-    arm.landed = @[];
-    arm.stagingFolders = [NSMutableArray array];
-    arm.claims = [NSMutableDictionary dictionary];
-    arm.stagedNames = [NSMutableDictionary dictionary];
-    [Arms() addObject:arm];
-    return @{@"ok" : @YES, @"arm" : Row(arm)};
-  });
   if (![result[@"ok"] boolValue] && uploadFolder) [purge addObject:uploadFolder];
   PurgeAll(purge);
   return result;

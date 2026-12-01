@@ -102,7 +102,7 @@ pub enum ShellEffect {
         window: WindowId,
     },
     OpenUtility(UtilityWindowKind),
-    OpenSettings(Option<ardia_ui::settings::rows::Pane>),
+    OpenSettings(Option<ardia_ui::settings::SettingsDestination>),
     OpenPluginSettings(String),
     ConfirmCloseWithDownloads {
         window: Option<WindowId>,
@@ -247,6 +247,9 @@ pub struct Bridge {
     pub extension_reload: HashSet<ProfileId>,
     pub extension_watched: HashSet<ProfileId>,
     pub action_states: HashMap<TabId, ardia_engine::ExtensionActionStates>,
+    pub action_refresh_at: Option<std::time::Instant>,
+    pub action_refresh_pending: bool,
+    pub action_refresh_gen: u64,
     pub toolbar_snapshots: HashMap<WindowId, (Option<TabId>, ExtensionList)>,
     pub snapshots_pending: HashSet<WindowId>,
     pub popups: HashMap<WindowId, crate::extensions::PopupEntry>,
@@ -1539,12 +1542,12 @@ impl AppCoordinator {
                 }
                 Some(crate::control_decide::Opening::Url(_)) | None => url,
             };
-            if let Some(AppLinkAction::Settings(pane)) = app_link_action(&url) {
+            if let Some(AppLinkAction::Settings(destination)) = app_link_action(&url) {
                 return me.settle_link(
                     batch,
                     Some(Box::new(move |me: &AppCoordinator| {
                         ardia_telemetry::counts::count("incoming_links_settings");
-                        me.effect(ShellEffect::OpenSettings(pane));
+                        me.effect(ShellEffect::OpenSettings(destination));
                     })),
                 );
             }
@@ -3128,6 +3131,15 @@ impl UiHost for AppCoordinator {
     }
 
     fn toast_command(&self, command: &str) -> bool {
+        if command == ardia_ui::popovers::toast::ENGINE_VIDEO_SETTINGS_ACTION {
+            crate::webkit::telemetry::note_engine_mode_video_notice(true);
+            self.effect(ShellEffect::OpenSettings(Some(
+                ardia_ui::settings::SettingsDestination::pane(
+                    ardia_ui::settings::rows::Pane::General,
+                ),
+            )));
+            return true;
+        }
         crate::config_problems::toast_command(command)
             || self.password_app_toast_command(command)
             || self.busy_toast_command(command)

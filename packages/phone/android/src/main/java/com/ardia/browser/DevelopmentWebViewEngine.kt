@@ -125,7 +125,7 @@ class DevelopmentWebViewEngine(
 
     private val shownPage = ShownPage()
     private val webViewLifecycle = WebViewLifecyclePause(
-        live = { roster.liveIds.mapNotNull { roster.page(it)?.webViewOrNull } },
+        live = { roster.allPages.mapNotNull { it.webViewOrNull } },
         pauseView = WebView::onPause,
         resumeView = WebView::onResume,
         pauseTimers = WebView::pauseTimers,
@@ -280,6 +280,10 @@ class DevelopmentWebViewEngine(
         if (isPrivate) WebViewCompat.setProfile(webView, privateProfile())
         webViewLifecycle.viewReady(webView)
         return webView
+    }
+
+    internal fun beforeDestroyWebView(webView: WebView) {
+        webViewLifecycle.beforeDestroy(webView)
     }
 
     override fun cookieHeader(url: String, isPrivate: Boolean): String? {

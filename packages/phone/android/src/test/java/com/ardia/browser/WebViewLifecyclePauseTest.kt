@@ -70,4 +70,32 @@ class WebViewLifecyclePauseTest {
         lifecycle.enterFront()
         assertEquals(listOf("resumeTimers:a", "resume:a"), events)
     }
+
+    @Test
+    fun resumesTimersBeforeLastLiveViewIsDestroyedWhilePaused() {
+        val views = mutableListOf("a", "b")
+        val events = mutableListOf<String>()
+        val lifecycle = WebViewLifecyclePause(
+            live = { views.toList() },
+            pauseView = { events += "pause:$it" },
+            resumeView = { events += "resume:$it" },
+            pauseTimers = { events += "pauseTimers:$it" },
+            resumeTimers = { events += "resumeTimers:$it" },
+        )
+
+        lifecycle.leaveFront()
+        events.clear()
+
+        lifecycle.beforeDestroy("a")
+        views.remove("a")
+        assertEquals(emptyList<String>(), events)
+
+        lifecycle.beforeDestroy("b")
+        views.remove("b")
+        assertEquals(listOf("resumeTimers:b"), events)
+
+        events.clear()
+        lifecycle.enterFront()
+        assertEquals(emptyList<String>(), events)
+    }
 }

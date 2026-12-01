@@ -44,4 +44,12 @@ internal class WebViewLifecyclePause<W>(
             timersPaused = false
         }
     }
+
+    fun beforeDestroy(view: W) {
+        if (!timersPaused) return
+        if (live().none { it !== view }) {
+            resumeTimers(view)
+            timersPaused = false
+        }
+    }
 }

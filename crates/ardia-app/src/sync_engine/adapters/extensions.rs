@@ -889,6 +889,9 @@ impl Adapter for ExtensionsAdapter {
     }
 
     fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
+        if !data_engine::profile_open(&self.cx, &self.profile) {
+            return None;
+        }
         let local = self.read().filter(|l| l.ready)?;
         let (intents, unreadable) = self.intents_state();
         let unsettled = self.with_memory(|m| m.unsettled.clone());

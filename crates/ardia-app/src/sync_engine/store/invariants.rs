@@ -294,7 +294,21 @@ pub fn check_growth_bound(samples: &[GrowthSample], limits: &GrowthLimits) -> Re
         return Err(Broken::new(10, "no growth samples were recorded"));
     }
     let mut baseline: Option<&GrowthSample> = None;
+    let mut prev_cycle: Option<usize> = None;
+    let mut compared = 0usize;
     for sample in samples {
+        if let Some(prev) = prev_cycle
+            && sample.cycle <= prev
+        {
+            return Err(Broken::new(
+                10,
+                format!(
+                    "growth sample cycle {} is not strictly greater than previous cycle {prev}",
+                    sample.cycle
+                ),
+            ));
+        }
+        prev_cycle = Some(sample.cycle);
         if sample.max_active_batches_per_prefix > limits.max_batches_per_prefix {
             return Err(Broken::new(
                 10,
@@ -335,6 +349,7 @@ pub fn check_growth_bound(samples: &[GrowthSample], limits: &GrowthLimits) -> Re
         if sample.cycle <= limits.settle_after {
             continue;
         }
+        compared += 1;
         if sample.applying_batches > base.applying_batches {
             return Err(Broken::new(
                 10,
@@ -470,6 +485,15 @@ pub fn check_growth_bound(samples: &[GrowthSample], limits: &GrowthLimits) -> Re
             10,
             format!(
                 "growth samples never reached settle_after cycle {}",
+                limits.settle_after
+            ),
+        ));
+    }
+    if compared == 0 {
+        return Err(Broken::new(
+            10,
+            format!(
+                "no growth samples after settle_after cycle {} were compared",
                 limits.settle_after
             ),
         ));

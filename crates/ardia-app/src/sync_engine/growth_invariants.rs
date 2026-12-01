@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ use ardia_state::model::TabPin;
 use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::sync::{ProfileLink, SyncDoc};
-use ardia_state::sync_engine::apply_batches::{ApplyBatch, chunks_of};
+use ardia_state::sync_engine::apply_batches::{ApplyBatch, NATIVE_SAVE_MS, chunks_of};
 use ardia_state::sync_engine::scope::{
     Adapter, ApplyRecords, ExtractContext, Extraction, ScopeOptions, ScopeState, SyncRecord,
     SyncScopeArgs, sync_scope,
@@ -39,6 +40,22 @@ use super::{APP_SCOPE, SyncEngine, profile_scope};
 
 const CYCLES: usize = 50;
 const RELAUNCHES: usize = 10;
+
+thread_local! {
+    static TEST_MONOTONIC_MS: Cell<f64> = const { Cell::new(1_000.0) };
+}
+
+fn test_monotonic() -> f64 {
+    TEST_MONOTONIC_MS.with(Cell::get)
+}
+
+fn reset_monotonic() {
+    TEST_MONOTONIC_MS.with(|clock| clock.set(1_000.0));
+}
+
+fn advance_monotonic(ms: f64) {
+    TEST_MONOTONIC_MS.with(|clock| clock.set(clock.get() + ms));
+}
 const ALL_SYNC_TYPES: [&str; 7] = [
     "settings",
     "pinned",
@@ -236,6 +253,7 @@ fn node_with_ubiquity(name: &str, ubiquity: Arc<dyn Ubiquity>) -> Node {
     let fake = FakeEngine::new();
     wire_fake_engine(&fake, data.clone());
     install_fake(&engine, fake.clone());
+    engine.hooks.lock().monotonic = Some(test_monotonic);
     engine.prepare();
     Node {
         engine,
@@ -277,7 +295,11 @@ fn reopen_node(
         .extend(failing.iter().map(|s| (*s).to_owned()));
     fake.closed.lock().extend(closed.iter().cloned());
     install_fake(&engine, fake.clone());
-    engine.hooks.lock().launch = Some(launch.to_owned());
+    {
+        let mut hooks = engine.hooks.lock();
+        hooks.launch = Some(launch.to_owned());
+        hooks.monotonic = Some(test_monotonic);
+    }
     engine.prepare();
     (engine, fake)
 }
@@ -412,19 +434,37 @@ fn profile_scope_of(engine: &SyncEngine) -> String {
 
 #[test]
 fn closed_profile_waits_untried_with_o1_growth_then_applies_once_on_open() {
+    reset_monotonic();
     let folder = tempfile::tempdir().unwrap();
     let a = node("Closed A");
     let b = node("Closed B");
     pair(&a, &b, folder.path());
 
     let default = ProfileId::default_profile();
+    let settled_ext = ext_id(10);
+    a.data.lock().extensions.push(ext_entry(&settled_ext));
+    a.engine.run_cycle_now(false, true);
+    b.engine.run_cycle_now(false, true);
+    let scope_name = profile_scope_of(&b.engine);
+    assert!(
+        head_of(&b.engine).scopes[&scope_name]
+            .base
+            .contains_key(&extension_key(&settled_ext)),
+        "settled extension key should be in base before closing profile"
+    );
+    {
+        let mut data_b = b.data.lock();
+        data_b.extensions.clear();
+        data_b.installing_extensions.clear();
+        data_b.extension_applies.clear();
+    }
+
     b.fake.closed.lock().push(default.clone());
     b.fake.calls.lock().clear();
 
     seed_remote_engine_data(&a, 100, 25, 5, 5);
     a.engine.run_cycle_now(false, true);
 
-    let scope_name = profile_scope_of(&b.engine);
     let before_close_batches = head_of(&b.engine).scopes[&scope_name]
         .applying
         .iter()
@@ -445,11 +485,12 @@ fn closed_profile_waits_untried_with_o1_growth_then_applies_once_on_open() {
             .iter()
             .flatten()
             .filter(|batch| matches!(batch.p.as_str(), "h:" | "bm:" | "ext:" | "pws:"))
+            .filter(|batch| batch.ok.is_none())
             .map(|batch| batch.p.as_str())
             .collect();
         assert!(
             engine_batches.is_empty(),
-            "cycle {cycle}: closed profile journaled applying batches for {engine_batches:?}"
+            "cycle {cycle}: closed profile journaled active applying batches for {engine_batches:?}"
         );
         assert!(
             head.scopes[&scope_name].applying.iter().flatten().count() <= before_close_batches,
@@ -469,20 +510,10 @@ fn closed_profile_waits_untried_with_o1_growth_then_applies_once_on_open() {
             "expected pending {prefix} keys while profile is closed: {waiting:?}"
         );
     }
-    let write_calls: Vec<String> = b
-        .fake
-        .names()
-        .into_iter()
-        .filter(|name| {
-            matches!(
-                name.as_str(),
-                "ac_history_add" | "ac_extensions_sync_apply" | "ac_passwords_replace"
-            )
-        })
-        .collect();
+    let closed_calls = b.fake.names();
     assert!(
-        write_calls.is_empty(),
-        "closed profile must not call native apply RPCs: {write_calls:?}"
+        closed_calls.is_empty(),
+        "closed profile must not call any native engine RPCs: {closed_calls:?}"
     );
 
     b.fake.closed.lock().clear();
@@ -493,7 +524,24 @@ fn closed_profile_waits_untried_with_o1_growth_then_applies_once_on_open() {
     for i in 1..=25 {
         assert!(bm.get(&bookmark_uuid(i)).is_some(), "missing bookmark {i}");
     }
-    assert_eq!(b.data.lock().extension_applies.len(), 5);
+    let applied_ext_ids: BTreeSet<String> = b
+        .data
+        .lock()
+        .extension_applies
+        .iter()
+        .filter_map(|args| args.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    assert!(
+        applied_ext_ids.contains(&settled_ext),
+        "already-settled extension missing locally must reconcile once profile opens: {applied_ext_ids:?}"
+    );
+    for i in 0..5 {
+        assert!(
+            applied_ext_ids.contains(&ext_id(i)),
+            "waiting extension {i} must install once profile opens"
+        );
+    }
+    assert_eq!(b.data.lock().extension_applies.len(), 6);
     assert_eq!(b.data.lock().logins.len(), 5);
 
     let after_open = head_of(&b.engine);
@@ -511,16 +559,28 @@ fn closed_profile_waits_untried_with_o1_growth_then_applies_once_on_open() {
         b.engine.run_cycle_now(false, false);
         steady.push(sample_of(cycle, &b.engine, Some(folder.path())));
     }
-    invariants::check_growth_bound(&steady, &GrowthLimits::strict_settled(2, 1)).unwrap();
+    invariants::check_growth_bound(&steady, &GrowthLimits::strict_settled(2, 0)).unwrap();
     assert_eq!(
         b.data.lock().extension_applies.len(),
         applies_after_open,
         "opened profile changes must apply only once"
     );
+
+    let before_retire = steady.last().unwrap().clone();
+    assert!(before_retire.applying_batches > 0);
+    advance_monotonic(NATIVE_SAVE_MS + 1_000.0);
+    b.engine.run_cycle_now(false, false);
+    let after_retire = sample_of(1, &b.engine, Some(folder.path()));
+    assert_eq!(
+        after_retire.applying_batches, 0,
+        "completed batches should retire once NATIVE_SAVE_MS elapses"
+    );
+    assert!(after_retire.snapshot_bytes < before_retire.snapshot_bytes);
 }
 
 #[test]
 fn persistent_apply_refusal_stays_o1_across_50_cycles_and_10_relaunches() {
+    reset_monotonic();
     let folder = tempfile::tempdir().unwrap();
     let a = node("Refuse A");
     let b = node("Refuse B");
@@ -582,9 +642,14 @@ fn persistent_apply_refusal_stays_o1_across_50_cycles_and_10_relaunches() {
             &refusing_rpcs,
             &[],
         );
-        for _ in 0..5 {
+        let mut pre_compact = Vec::new();
+        for cycle in 1..=5 {
             reopened.run_cycle_now(false, false);
+            let head = head_of(&reopened);
+            invariants::bounded_applying(&head, 3).unwrap();
+            pre_compact.push(sample_of(cycle, &reopened, Some(folder.path())));
         }
+        invariants::check_growth_bound(&pre_compact, &GrowthLimits::strict_settled(2, 3)).unwrap();
         compact_engine_store(&reopened);
         let head = head_of(&reopened);
         invariants::bounded_applying(&head, 3).unwrap();
@@ -643,6 +708,7 @@ fn persistent_apply_refusal_stays_o1_across_50_cycles_and_10_relaunches() {
 
 #[test]
 fn partial_failure_settles_succeeding_keys_and_keeps_retrying_keys_o1() {
+    reset_monotonic();
     let folder = tempfile::tempdir().unwrap();
     let a = node("Partial A");
     let b = node("Partial B");
@@ -850,6 +916,7 @@ impl Ubiquity for HeldUbiquity {
 
 #[test]
 fn persistent_vault_and_transport_failure_keeps_local_edits_and_store_o1() {
+    reset_monotonic();
     let folder = tempfile::tempdir().unwrap();
     let a = node("Net A");
     let b = node("Net B");
@@ -968,12 +1035,45 @@ fn persistent_vault_and_transport_failure_keeps_local_edits_and_store_o1() {
         }
     }
     assert!(!held.lock().is_empty());
+    let wanted_cli_pill = !c.store.snapshot().settings.show_cli_pill;
+    c.store
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("showCliPill", wanted_cli_pill),
+            from_sync: false,
+        })
+        .unwrap();
     let mut held_samples = Vec::new();
     for cycle in 1..=CYCLES {
         c.engine.run_cycle_now(false, false);
+        let published = c.engine.published();
+        assert!(
+            published.status.pending > 0,
+            "cycle {cycle} must report pending downloads while held"
+        );
+        assert!(
+            published.view.first_sync,
+            "cycle {cycle} must remain in first_sync while downloads are held"
+        );
         held_samples.push(sample_of(cycle, &c.engine, Some(folder.path())));
     }
     invariants::check_growth_bound(&held_samples, &GrowthLimits::strict_settled(2, 0)).unwrap();
+
+    held.lock().clear();
+    for _ in 0..4 {
+        c.engine.run_cycle_now(false, true);
+        a.engine.run_cycle_now(false, true);
+    }
+    let recovered = c.engine.published();
+    assert_eq!(recovered.status.pending, 0);
+    assert_eq!(recovered.status.state, SyncState::Updated);
+    assert!(!recovered.joining);
+    assert_eq!(c.store.snapshot().settings.search_engine, "kagi");
+    assert_eq!(c.store.snapshot().history_of(&default).unwrap().len(), 20);
+    assert_eq!(
+        a.store.snapshot().settings.show_cli_pill,
+        wanted_cli_pill,
+        "pending local edit made while held must sync to peers once downloads finish"
+    );
 }
 
 fn duplicate_history_batches(count: usize, keys_per_batch: usize, now: i64) -> Vec<ApplyBatch> {
@@ -1003,6 +1103,7 @@ fn duplicate_history_batches(count: usize, keys_per_batch: usize, now: i64) -> V
 
 #[test]
 fn upgrading_bloated_store_collapses_50_duplicate_batches_to_o1() {
+    reset_monotonic();
     let now = ardia_state::store::now_ms();
     let folder = tempfile::tempdir().unwrap();
     let a = node("Upgrade A");
@@ -1350,6 +1451,7 @@ fn run_boxed_into_store<'b>(
     let options = ScopeOptions {
         persist_applying: Some(Box::new(persist_applying)),
         launch: launch.to_owned(),
+        monotonic: test_monotonic,
         ..ScopeOptions::default()
     };
     sync_scope(SyncScopeArgs {
@@ -1393,6 +1495,7 @@ fn run_boxed_into_store<'b>(
 
 #[test]
 fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
+    reset_monotonic();
     let folder = tempfile::tempdir().unwrap();
     let a = node("All A");
     let b = node("All B");
@@ -1681,7 +1784,7 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
             clock: None,
             effects: Vec::new(),
             carry_effects: false,
-            keys: Some(keys),
+            keys: Some(keys.clone()),
         })
         .unwrap();
 
@@ -1745,8 +1848,16 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
 
     let mut relaunch_all = Vec::new();
     for r in 1..=6 {
+        store.close();
+        drop(store);
+        store = SyncStore::open(dir.path(), Arc::new(RealFs)).unwrap();
+        store.unlock(keys.clone()).unwrap();
+        app_state = store.head().scopes[APP_SCOPE].clone();
+        prof_state = store.head().scopes[&prof_scope].clone();
+
         let launch_id = format!("all-adapters-relaunch-{r}");
-        for _ in 0..3 {
+        let mut pre_compact = Vec::new();
+        for cycle in 1..=5 {
             let cx = {
                 let inner = a.engine.inner.lock();
                 a.engine.context(&inner, &device, None)
@@ -1784,7 +1895,16 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
                 &launch_id,
                 &now,
             );
+            let head = store.head().clone();
+            invariants::bounded_applying(&head, 3).unwrap();
+            pre_compact.push(GrowthSample::measure(
+                cycle,
+                &head,
+                &store_root(dir.path()),
+                None,
+            ));
         }
+        invariants::check_growth_bound(&pre_compact, &GrowthLimits::strict_settled(2, 3)).unwrap();
         let base = store.head().id;
         store.compact(base).unwrap();
         let head = store.head().clone();
@@ -1928,4 +2048,65 @@ fn growth_bound_invariant_catches_single_duplicate_batch_per_cycle() {
         invariants::check_growth_bound(&frame_bloat, &GrowthLimits::strict_settled(2, 0))
             .expect_err("check_growth_bound must reject steady-state snapshot byte growth");
     assert_eq!(snap_err.invariant, 10);
+
+    let empty_window_err =
+        invariants::check_growth_bound(&frame_bloat[..2], &GrowthLimits::strict_settled(2, 0))
+            .expect_err("check_growth_bound must reject an empty post-settle_after window");
+    assert_eq!(empty_window_err.invariant, 10);
+
+    let repeated_cycle = vec![
+        GrowthSample {
+            cycle: 1,
+            snapshot_bytes: 2048,
+            store_files: 3,
+            store_bytes: 4096,
+            ..GrowthSample::default()
+        },
+        GrowthSample {
+            cycle: 2,
+            snapshot_bytes: 2048,
+            store_files: 3,
+            store_bytes: 4096,
+            ..GrowthSample::default()
+        },
+        GrowthSample {
+            cycle: 2,
+            snapshot_bytes: 2048,
+            store_files: 3,
+            store_bytes: 4096,
+            ..GrowthSample::default()
+        },
+    ];
+    let repeat_err =
+        invariants::check_growth_bound(&repeated_cycle, &GrowthLimits::strict_settled(2, 0))
+            .expect_err("check_growth_bound must reject repeated cycle numbers");
+    assert_eq!(repeat_err.invariant, 10);
+
+    let descending_cycle = vec![
+        GrowthSample {
+            cycle: 1,
+            snapshot_bytes: 2048,
+            store_files: 3,
+            store_bytes: 4096,
+            ..GrowthSample::default()
+        },
+        GrowthSample {
+            cycle: 3,
+            snapshot_bytes: 2048,
+            store_files: 3,
+            store_bytes: 4096,
+            ..GrowthSample::default()
+        },
+        GrowthSample {
+            cycle: 2,
+            snapshot_bytes: 2048,
+            store_files: 3,
+            store_bytes: 4096,
+            ..GrowthSample::default()
+        },
+    ];
+    let order_err =
+        invariants::check_growth_bound(&descending_cycle, &GrowthLimits::strict_settled(2, 0))
+            .expect_err("check_growth_bound must reject non-increasing cycle numbers");
+    assert_eq!(order_err.invariant, 10);
 }

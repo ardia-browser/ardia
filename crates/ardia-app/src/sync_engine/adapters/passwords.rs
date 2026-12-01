@@ -447,6 +447,9 @@ impl Adapter for PasswordsAdapter {
     }
 
     fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
+        if !data_engine::profile_open(&self.cx, &self.profile) {
+            return None;
+        }
         let now = ardia_state::store::now_ms();
         let (quiet_until, last_read) = self.with_memory(|m| (m.quiet_until, m.last_read));
         if now < quiet_until || (now - last_read < READ_INTERVAL_MS && !self.forced) {

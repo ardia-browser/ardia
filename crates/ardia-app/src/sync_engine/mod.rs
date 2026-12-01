@@ -150,6 +150,7 @@ struct TestHooks {
     snapshot_taken: Option<TestHook>,
     vault_taken: Option<TestHook>,
     launch: Option<String>,
+    monotonic: Option<fn() -> f64>,
 }
 
 const SYNC_FOLDERS_UNSUPPORTED: &str = "Sync folders need Ardia on macOS or Linux for now.";
@@ -1580,8 +1581,14 @@ impl SyncEngine {
                 ..ScopeOptions::default()
             };
             #[cfg(test)]
-            if let Some(launch) = self.hooks.lock().launch.clone() {
-                options.launch = launch;
+            {
+                let hooks = self.hooks.lock();
+                if let Some(launch) = hooks.launch.clone() {
+                    options.launch = launch;
+                }
+                if let Some(monotonic) = hooks.monotonic {
+                    options.monotonic = monotonic;
+                }
             }
             sync_scope(SyncScopeArgs {
                 scope,

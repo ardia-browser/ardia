@@ -178,7 +178,7 @@ if (!window[KEY]) {
           block(e);
           if (e.button !== 0) return;
           const el = current || target(e.clientX, e.clientY);
-          if (el) pick(el);
+          if (el) pick(el, "click", e);
         };
         const onKey = (e) => {
           if (e.key === "Escape") {
@@ -201,7 +201,7 @@ if (!window[KEY]) {
             }
           } else if (e.key === "Enter" && current) {
             block(e);
-            pick(current);
+            pick(current, "return", e);
           }
         };
         const onKeyUp = (e) => e.key === "Escape" && block(e);
@@ -227,13 +227,13 @@ if (!window[KEY]) {
           adopt(cursor, false);
           resolve(result);
         };
-        const pick = (el) => {
+        const pick = (el, input, event) => {
           const selector = selectorFor(el);
           if (!selector) return finish({ refused: true, notUnique: true });
           el.style.setProperty("display", "none", "important");
           rules.add(selector);
           writeRules();
-          finish({ selector });
+          finish({ selector, input, inputTime: performance.timeOrigin + event.timeStamp });
         };
         const session = { finish };
         p.session = session;

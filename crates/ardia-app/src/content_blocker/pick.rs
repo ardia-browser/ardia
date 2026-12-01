@@ -1,39 +1,70 @@
 use std::cell::RefCell;
 
 use ardia_engine::NativeViewHandle;
+use serde_json::Value;
 
 #[cfg(all(target_os = "macos", not(test)))]
 use objc2::rc::{Retained, Weak};
 #[cfg(all(target_os = "macos", not(test)))]
-use objc2::runtime::AnyObject;
+use objc2_app_kit::NSView;
+
+#[cfg(any(target_os = "macos", test))]
+struct NativeInput {
+    kind: &'static str,
+    timestamp_ms: f64,
+    observed: std::time::Instant,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl NativeInput {
+    fn matches(&self, result: &Value) -> bool {
+        self.observed.elapsed() < std::time::Duration::from_secs(2)
+            && result.get("input").and_then(Value::as_str) == Some(self.kind)
+            && result
+                .get("inputTime")
+                .and_then(Value::as_f64)
+                .is_some_and(|time| (time - self.timestamp_ms).abs() <= 12.0)
+    }
+}
 
 #[derive(Default)]
 struct Confirmation {
     generation: u64,
     active: Option<u64>,
-    input: bool,
     #[cfg(all(target_os = "macos", not(test)))]
-    page: Option<Weak<AnyObject>>,
+    page: Option<Weak<NSView>>,
+    #[cfg(all(target_os = "macos", not(test)))]
+    input: Option<NativeInput>,
+    #[cfg(all(target_os = "macos", not(test)))]
+    left_press: bool,
 }
 
 impl Confirmation {
     fn arm(&mut self) -> u64 {
         self.generation = self.generation.wrapping_add(1);
         self.active = Some(self.generation);
-        self.input = false;
         self.generation
     }
 
-    fn take(&mut self, generation: u64) -> Option<bool> {
+    fn take(&mut self, generation: u64, result: Option<&Value>) -> bool {
         if self.active != Some(generation) {
-            return None;
+            return false;
         }
         self.active = None;
         #[cfg(all(target_os = "macos", not(test)))]
         {
+            gpui_macos::observe_native_view_input(None);
             self.page = None;
+            self.input
+                .take()
+                .zip(result)
+                .is_some_and(|(input, result)| input.matches(result))
         }
-        Some(std::mem::take(&mut self.input))
+        #[cfg(any(not(target_os = "macos"), test))]
+        {
+            let _ = result;
+            true
+        }
     }
 }
 
@@ -42,14 +73,16 @@ thread_local! {
 }
 
 pub fn arm(page: Option<NativeViewHandle>) -> u64 {
-    install_monitor();
     CONFIRMATION.with(|current| {
         let mut current = current.borrow_mut();
         #[cfg(all(target_os = "macos", not(test)))]
         {
+            gpui_macos::observe_native_view_input(Some(note_native_input));
+            current.input = None;
+            current.left_press = false;
             current.page = page.and_then(|page| {
                 objc2::MainThreadMarker::new()?;
-                let view = unsafe { Retained::retain(page.0.cast::<AnyObject>()) }?;
+                let view = unsafe { Retained::retain(page.0.cast::<NSView>()) }?;
                 Some(Weak::from_retained(&view))
             });
         }
@@ -59,133 +92,102 @@ pub fn arm(page: Option<NativeViewHandle>) -> u64 {
     })
 }
 
-pub fn take(generation: u64) -> bool {
-    CONFIRMATION
-        .with(|current| current.borrow_mut().take(generation))
-        .is_some_and(|input| input || !monitors_input())
+pub fn take(generation: u64, result: Option<&Value>) -> bool {
+    CONFIRMATION.with(|current| current.borrow_mut().take(generation, result))
 }
 
 #[cfg(all(target_os = "macos", not(test)))]
-fn monitors_input() -> bool {
-    true
-}
+fn note_native_input(view: Option<&NSView>, event: &objc2::runtime::AnyObject) {
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-#[cfg(any(not(target_os = "macos"), test))]
-fn monitors_input() -> bool {
-    false
-}
-
-#[cfg(all(target_os = "macos", not(test)))]
-fn note_native_input(event: &AnyObject, mouse: bool) {
     use objc2::{class, msg_send};
-    use objc2_foundation::NSPoint;
+    use objc2_app_kit::NSEventType;
 
-    let armed = CONFIRMATION.with(|current| {
-        let current = current.borrow();
-        Some((current.active?, current.page.as_ref()?.load()?))
-    });
-    let Some((generation, view)) = armed else {
-        return;
-    };
-    let matches = unsafe {
-        let window: *mut AnyObject = msg_send![event, window];
-        let owner: *mut AnyObject = msg_send![&*view, window];
-        let hidden: bool = msg_send![&*view, isHiddenOrHasHiddenAncestor];
-        if window.is_null() || window != owner || hidden {
-            return;
-        }
-        let target: *mut AnyObject = if mouse {
-            let content: *mut AnyObject = msg_send![window, contentView];
-            if content.is_null() {
+    let event_type: NSEventType = unsafe { msg_send![event, type] };
+    CONFIRMATION.with(|current| {
+        let mut current = current.borrow_mut();
+        let page = current.page.as_ref().and_then(Weak::load);
+        let same_page = page
+            .as_deref()
+            .zip(view)
+            .is_some_and(|(page, view)| std::ptr::eq(page, view));
+        let kind = match event_type {
+            NSEventType::LeftMouseDown => {
+                current.left_press = same_page;
                 return;
             }
-            let frame: *mut AnyObject = msg_send![content, superview];
-            let frame = if frame.is_null() { content } else { frame };
-            let point: NSPoint = msg_send![event, locationInWindow];
-            msg_send![frame, hitTest: point]
-        } else {
-            msg_send![window, firstResponder]
-        };
-        let is_view: bool = !target.is_null() && msg_send![target, isKindOfClass: class!(NSView)];
-        is_view && (std::ptr::eq(target, &*view) || msg_send![target, isDescendantOf: &*view])
-    };
-    if matches {
-        CONFIRMATION.with(|current| {
-            let mut current = current.borrow_mut();
-            if current.active == Some(generation) {
-                current.input = true;
-            }
-        });
-    }
-}
-
-#[cfg(all(target_os = "macos", not(test)))]
-fn install_monitor() {
-    use std::sync::Once;
-
-    use block2::RcBlock;
-    use objc2::runtime::AnyClass;
-    use objc2::{msg_send, sel};
-
-    const LEFT_MOUSE_UP: usize = 2;
-    const KEY_DOWN: usize = 10;
-    const RETURN_KEY: u16 = 36;
-    const ENTER_KEY: u16 = 76;
-    static INSTALL: Once = Once::new();
-    INSTALL.call_once(|| {
-        let Some(class) = AnyClass::get(c"NSEvent") else {
-            return;
-        };
-        if !class
-            .metaclass()
-            .responds_to(sel!(addLocalMonitorForEventsMatchingMask:handler:))
-        {
-            return;
-        }
-        let handler = RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {
-            if let Some(seen) = unsafe { event.as_ref() } {
-                let kind: usize = unsafe { msg_send![seen, type] };
-                if kind == LEFT_MOUSE_UP {
-                    note_native_input(seen, true);
-                } else if kind == KEY_DOWN {
-                    let code: u16 = unsafe { msg_send![seen, keyCode] };
-                    if code == RETURN_KEY || code == ENTER_KEY {
-                        note_native_input(seen, false);
-                    }
+            NSEventType::LeftMouseUp => {
+                let pressed = std::mem::take(&mut current.left_press);
+                if !pressed || !same_page {
+                    return;
                 }
+                "click"
             }
-            event
-        });
-        let mask: u64 = (1 << LEFT_MOUSE_UP) | (1 << KEY_DOWN);
-        let monitor: *mut AnyObject = unsafe {
-            msg_send![class, addLocalMonitorForEventsMatchingMask: mask, handler: &*handler]
+            NSEventType::KeyDown if same_page => {
+                let code: u16 = unsafe { msg_send![event, keyCode] };
+                if !matches!(code, 36 | 76) {
+                    return;
+                }
+                "return"
+            }
+            _ => return,
         };
-        if !monitor.is_null() {
-            let _: *mut AnyObject = unsafe { msg_send![monitor, retain] };
-        }
-        std::mem::forget(handler);
+        let Ok(wall) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+            return;
+        };
+        let (uptime, timestamp): (f64, f64) = unsafe {
+            let process_info: *mut objc2::runtime::AnyObject =
+                msg_send![class!(NSProcessInfo), processInfo];
+            (
+                msg_send![process_info, systemUptime],
+                msg_send![event, timestamp],
+            )
+        };
+        current.input = Some(NativeInput {
+            kind,
+            timestamp_ms: (wall.as_secs_f64() + timestamp - uptime) * 1000.0,
+            observed: Instant::now(),
+        });
     });
 }
-
-#[cfg(any(not(target_os = "macos"), test))]
-fn install_monitor() {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn confirmation_matches_the_reported_input_and_its_time() {
+        use serde_json::json;
+        use std::time::{Duration, Instant};
+
+        let now = Instant::now();
+        let input = NativeInput {
+            kind: "click",
+            timestamp_ms: 1000.0,
+            observed: now,
+        };
+        let reply = json!({"input":"click", "inputTime":1000.2});
+        assert!(input.matches(&reply));
+        assert!(!input.matches(&json!({"input":"return", "inputTime":1000.2})));
+        assert!(!input.matches(&json!({"input":"click", "inputTime":900})));
+        let expired = NativeInput {
+            observed: now - Duration::from_secs(3),
+            ..input
+        };
+        assert!(!expired.matches(&reply));
+    }
+
+    #[test]
     fn an_armed_pick_consumes_only_its_confirmation() {
         let mut state = Confirmation::default();
         let first = state.arm();
-        assert_eq!(state.take(first), Some(false));
-        assert_eq!(state.take(first), None);
+        assert!(state.take(first, None));
+        assert!(!state.take(first, None));
 
         let older = state.arm();
         let current = state.arm();
-        state.input = true;
-        assert_eq!(state.take(older), None);
-        assert_eq!(state.take(current), Some(true));
-        assert_eq!(state.take(current), None);
+        assert!(!state.take(older, None));
+        assert!(state.take(current, None));
+        assert!(!state.take(current, None));
     }
 }

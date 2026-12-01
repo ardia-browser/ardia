@@ -379,9 +379,10 @@ fn strict_split_valid(raw_split: &Value) -> bool {
     let Some(slots) = obj.get("slots").and_then(Value::as_array) else {
         return false;
     };
-    if slots.len() < 2 {
+    if slots.is_empty() {
         return false;
     }
+    let mut panes = 0usize;
     for slot in slots {
         let Some(slot_obj) = slot.as_object() else {
             return false;
@@ -393,12 +394,15 @@ fn strict_split_valid(raw_split: &Value) -> bool {
             if tab_id.as_str().is_none_or(str::is_empty) {
                 return false;
             }
-            if slot_obj.get("stackSizes").is_some_and(|v| !v.is_null()) {
+            if slot_obj.get("stack").is_some_and(|v| !v.is_null())
+                || slot_obj.get("stackSizes").is_some_and(|v| !v.is_null())
+            {
                 return false;
             }
-        } else if let Some(tab_ids) = slot_obj.get("tabIds").and_then(Value::as_array) {
-            if tab_ids.is_empty()
-                || !tab_ids
+            panes += 1;
+        } else if let Some(stack) = slot_obj.get("stack").and_then(Value::as_array) {
+            if stack.len() != 2
+                || !stack
                     .iter()
                     .all(|v| v.as_str().is_some_and(|s| !s.is_empty()))
             {
@@ -410,15 +414,16 @@ fn strict_split_valid(raw_split: &Value) -> bool {
                 let Some(sizes) = sizes.as_array() else {
                     return false;
                 };
-                if sizes.len() != tab_ids.len() || !sizes.iter().all(positive_finite) {
+                if sizes.len() != 2 || !sizes.iter().all(positive_finite) {
                     return false;
                 }
             }
+            panes += 2;
         } else {
             return false;
         }
     }
-    true
+    panes >= 2
 }
 
 fn strict_parse_backups(rows: &[Value]) -> Option<Vec<Value>> {
@@ -1147,7 +1152,7 @@ mod tests {
     fn partially_damaged_stack_sizes_in_archive_are_preserved_byte_for_byte() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = DataDir::new(tmp.path());
-        let damaged = br#"{"version":1,"backups":[{"at":1,"dropped":{"default":1},"pins":{"default":{"tabs":[],"groups":[],"splits":[{"orientation":"horizontal","slots":[{"size":0.5,"tabIds":["a","b"],"stackSizes":[0.8,"bad"]},{"size":0.5,"tabId":"c"}]}]}}}]}"#;
+        let damaged = br#"{"version":1,"backups":[{"at":1,"dropped":{"default":1},"pins":{"default":{"tabs":[],"groups":[],"splits":[{"orientation":"horizontal","slots":[{"size":0.5,"stack":["a","b"],"stackSizes":[0.8,"bad"]},{"size":0.5,"tabId":"c"}]}]}}}]}"#;
         dir.write_atomic(PINS_BACKUP, damaged).unwrap();
         let (initial, ids, win, default_profile, _work) = base_state();
         let now = 1_795_000_009_000;
@@ -1237,5 +1242,129 @@ mod tests {
                 "case {i}: load_pin_backups returns beside-written entry"
             );
         }
+    }
+
+    #[test]
+    fn valid_stacked_split_backup_appends_to_primary_archive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(tmp.path());
+        let (mut initial, ids, win, default_profile, _work) = base_state();
+        let now = 1_795_000_020_000;
+        let (s0, out_a) = initial
+            .reduce(
+                Action::NewTab {
+                    window: win.clone(),
+                    tab: NewTab {
+                        url: Some("https://a.example/".into()),
+                        profile: Some(default_profile.clone()),
+                        pin: Some(crate::model::TabPin::Row),
+                        background: true,
+                        ..NewTab::default()
+                    },
+                },
+                now,
+                &ids,
+            )
+            .unwrap();
+        let row_a = out_a.tab.unwrap();
+        let (s1, out_b) = s0
+            .reduce(
+                Action::NewTab {
+                    window: win.clone(),
+                    tab: NewTab {
+                        url: Some("https://b.example/".into()),
+                        profile: Some(default_profile.clone()),
+                        pin: Some(crate::model::TabPin::Row),
+                        background: true,
+                        ..NewTab::default()
+                    },
+                },
+                now,
+                &ids,
+            )
+            .unwrap();
+        let row_b = out_b.tab.unwrap();
+        let (s2, out_c) = s1
+            .reduce(
+                Action::NewTab {
+                    window: win.clone(),
+                    tab: NewTab {
+                        url: Some("https://c.example/".into()),
+                        profile: Some(default_profile.clone()),
+                        pin: Some(crate::model::TabPin::Row),
+                        background: true,
+                        ..NewTab::default()
+                    },
+                },
+                now,
+                &ids,
+            )
+            .unwrap();
+        let row_c = out_c.tab.unwrap();
+        initial = s2;
+        let stacked = crate::splits::SplitView::new(
+            crate::ids::SplitId::new("sp-stack"),
+            win,
+            crate::model::Orientation::Horizontal,
+            vec![
+                crate::splits::SplitSlot::Stack {
+                    size: 0.5,
+                    stack: [row_a.clone(), row_b.clone()],
+                    stack_sizes: [0.4, 0.6],
+                },
+                crate::splits::SplitSlot::Pane {
+                    size: 0.5,
+                    tab_id: row_c,
+                },
+            ],
+        );
+        Arc::make_mut(&mut initial.splits).insert(stacked.id.clone(), Arc::new(stacked));
+        let mut guard = PinGuard::new(Arc::new(initial.clone()));
+        let (after_a, _) = initial
+            .reduce(
+                Action::SetPin {
+                    tab: row_a,
+                    pin: None,
+                },
+                now + 10,
+                &ids,
+            )
+            .unwrap();
+        let after_a = Arc::new(after_a);
+        assert_eq!(
+            guard.prepare(&dir, &after_a, now + 10).unwrap(),
+            PinBackupOutcome::BackedUp {
+                pins: 1,
+                beside: false
+            }
+        );
+        guard.commit(Arc::clone(&after_a));
+        let (after_b, _) = after_a
+            .reduce(
+                Action::SetPin {
+                    tab: row_b,
+                    pin: None,
+                },
+                now + 20,
+                &ids,
+            )
+            .unwrap();
+        assert_eq!(
+            guard.prepare(&dir, &Arc::new(after_b), now + 20).unwrap(),
+            PinBackupOutcome::BackedUp {
+                pins: 1,
+                beside: false
+            }
+        );
+        assert!(dir.list("pins-backup-").is_empty());
+        let backups = load_pin_backups(&dir);
+        assert_eq!(backups.len(), 2);
+        assert_eq!(
+            backups[0].pins[default_profile.as_str()]
+                .splits
+                .as_ref()
+                .map(Vec::len),
+            Some(1)
+        );
     }
 }

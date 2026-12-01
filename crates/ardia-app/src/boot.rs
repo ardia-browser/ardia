@@ -380,8 +380,12 @@ fn pin_backup_counts(
     let store = Arc::clone(store);
     let last = parking_lot::Mutex::new(store.pin_backup_stats());
     move || {
-        let now = store.pin_backup_stats();
-        let before = std::mem::replace(&mut *last.lock(), now);
+        let (before, now) = {
+            let mut last = last.lock();
+            let now = store.pin_backup_stats();
+            let before = std::mem::replace(&mut *last, now);
+            (before, now)
+        };
         serde_json::Map::from_iter([
             (
                 "session_pin_backups".to_owned(),

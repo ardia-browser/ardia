@@ -483,9 +483,24 @@ impl Tx<'_> {
                     }
                 }
                 if let Some(old_splits) = &existing.splits {
+                    let current_split_panes: HashSet<String> = pins
+                        .splits
+                        .iter()
+                        .flatten()
+                        .flat_map(|s| s.slots.iter().flat_map(|slot| slot.tab_ids()))
+                        .map(|id| id.as_str().to_owned())
+                        .collect();
                     let out = pins.splits.get_or_insert_with(Vec::new);
                     for s in old_splits {
-                        if !out.contains(s) {
+                        let panes: Vec<String> = s
+                            .slots
+                            .iter()
+                            .flat_map(|slot| slot.tab_ids())
+                            .map(|id| id.as_str().to_owned())
+                            .collect();
+                        let all_in_current = panes.iter().all(|p| tab_ids.contains(p));
+                        let conflicts = panes.iter().any(|p| current_split_panes.contains(p));
+                        if !all_in_current && !conflicts && !out.contains(s) {
                             out.push(s.clone());
                         }
                     }
@@ -499,7 +514,7 @@ impl Tx<'_> {
         self.out.changes.note(Topics::PINS, false);
     }
 
-    pub(super) fn adopt_parked_pins(&mut self, window: &WindowId, profile: &ProfileId) {
+    pub(super) fn adopt_parked_pins(&mut self, window: &WindowId, profile: &ProfileId) -> u64 {
         if profile.is_incognito()
             || !self.s.profiles.contains_key(profile)
             || self
@@ -508,10 +523,10 @@ impl Tx<'_> {
                 .get(window)
                 .is_none_or(|w| w.kind != WindowKind::Main)
         {
-            return;
+            return 0;
         }
         let Some(parked) = self.s.persisted.parked_pins.get(profile).cloned() else {
-            return;
+            return 0;
         };
         Arc::make_mut(&mut self.s.persisted)
             .parked_pins
@@ -560,7 +575,7 @@ impl Tx<'_> {
             .collect();
         let mut made: Vec<(Option<String>, TabId)> = Vec::new();
         let mut tab_of: HashMap<String, TabId> = HashMap::new();
-        let mut inserted = 0usize;
+        let mut adopted = 0u64;
         for parked_tab in &parked.tabs {
             if let Some(held_id) = held_pins.get(&parked_tab.id) {
                 if split_panes.contains(&parked_tab.id)
@@ -592,8 +607,12 @@ impl Tx<'_> {
                 }
                 continue;
             }
+            let resolved_group = parked_tab
+                .group_id
+                .as_deref()
+                .filter(|gid| parked_group_ids.contains(*gid));
             let mut snapshot = parked_tab.snapshot.clone();
-            if parked_tab.group_id.is_some() {
+            if resolved_group.is_some() {
                 snapshot.pin = None;
             } else if snapshot.pin.is_none() {
                 snapshot.pin = Some(TabPin::TILE);
@@ -603,11 +622,11 @@ impl Tx<'_> {
                 NewTab {
                     profile: Some(profile.clone()),
                     background: true,
-                    index: Some(inserted),
+                    index: None,
                     ..NewTab::restoring(snapshot)
                 },
             ) {
-                inserted += 1;
+                adopted += 1;
                 let wake = parked_tab
                     .restore_from
                     .as_deref()
@@ -622,7 +641,7 @@ impl Tx<'_> {
                     t.unseen = false;
                 }
                 tab_of.insert(parked_tab.id.clone(), id.clone());
-                made.push((parked_tab.group_id.clone(), id));
+                made.push((resolved_group.map(str::to_owned), id));
             }
         }
         let parent_of: HashMap<&str, &str> = parked
@@ -753,8 +772,15 @@ impl Tx<'_> {
                 .as_deref()
                 .and_then(|p| group_of.get(p))
                 .cloned();
-            if let Some(group) = Arc::make_mut(&mut self.s.groups).get_mut(id) {
+            if self
+                .s
+                .groups
+                .get(id)
+                .is_some_and(|group| group.parent_id != parent)
+                && let Some(group) = Arc::make_mut(&mut self.s.groups).get_mut(id)
+            {
                 Arc::make_mut(group).parent_id = parent;
+                self.out.changes.note(Topics::GROUPS, false);
             }
         }
         self.settle_groups();
@@ -777,6 +803,7 @@ impl Tx<'_> {
             self.splits_mut().insert(view.id.clone(), Arc::new(view));
         }
         self.reorder_window(window);
+        adopted
     }
 
     pub(super) fn open_window(
@@ -987,7 +1014,12 @@ impl Tx<'_> {
             self.leave_profile_chrome(window, profile);
         }
         if w.kind == WindowKind::Main {
-            self.adopt_parked_pins(window, profile);
+            let adopted = self.adopt_parked_pins(window, profile);
+            if adopted > 0 {
+                self.out
+                    .counts
+                    .push(("profile_switch_parked_pins_adopted", adopted));
+            }
         }
         let remembered = w
             .active_tab_ids

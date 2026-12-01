@@ -1100,3 +1100,399 @@ fn adopt_parked_pins_moves_reused_tab_out_of_stale_parked_folder_regardless_of_g
     );
     check_invariants(&w.state);
 }
+
+#[test]
+fn park_pins_does_not_resurrect_old_split_when_current_window_unsplit_both_panes() {
+    let mut w = World::new();
+    let work = w
+        .act(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .expect("work profile");
+    let win = w.open();
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work.clone(),
+    });
+    let a = w.open_tab(&win, "https://a.work/");
+    let b = w.open_tab(&win, "https://b.work/");
+    w.act(Action::SetPin {
+        tab: a.clone(),
+        pin: Some(TabPin::Row),
+    });
+    w.act(Action::SetPin {
+        tab: b.clone(),
+        pin: Some(TabPin::Row),
+    });
+    std::sync::Arc::make_mut(&mut w.state.tabs)
+        .get_mut(&a)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("row-a".into());
+    std::sync::Arc::make_mut(&mut w.state.tabs)
+        .get_mut(&b)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("row-b".into());
+
+    let old_park: ardia_state::closed::ParkedPins = serde_json::from_value(serde_json::json!({
+        "tabs": [
+            {"id": "row-a", "url": "https://a.work/", "pinnedUrl": "https://a.work/", "profileId": work.as_str(), "pin": {"as": "row"}, "groupId": null},
+            {"id": "row-b", "url": "https://b.work/", "pinnedUrl": "https://b.work/", "profileId": work.as_str(), "pin": {"as": "row"}, "groupId": null},
+            {"id": "row-c", "url": "https://c.work/", "pinnedUrl": "https://c.work/", "profileId": work.as_str(), "pin": {"as": "row"}, "groupId": null},
+            {"id": "row-d", "url": "https://d.work/", "pinnedUrl": "https://d.work/", "profileId": work.as_str(), "pin": {"as": "row"}, "groupId": null}
+        ],
+        "groups": [],
+        "splits": [
+            {"orientation": "horizontal", "slots": [{"size": 0.5, "tabId": "row-a"}, {"size": 0.5, "tabId": "row-b"}]},
+            {"orientation": "horizontal", "slots": [{"size": 0.5, "tabId": "row-c"}, {"size": 0.5, "tabId": "row-d"}]}
+        ]
+    }))
+    .unwrap();
+    std::sync::Arc::make_mut(&mut w.state.persisted)
+        .parked_pins
+        .insert(work.clone(), old_park);
+
+    w.act(Action::CloseWindow { window: win });
+
+    let parked = &w.state.persisted.parked_pins[&work];
+    let splits = parked
+        .splits
+        .as_ref()
+        .expect("stranded split (c, d) is kept");
+    assert_eq!(
+        splits.len(),
+        1,
+        "old split (a, b) covered by the unsplit closing window is dropped while (c, d) stays"
+    );
+    let kept_panes: Vec<String> = splits[0]
+        .slots
+        .iter()
+        .flat_map(|slot| slot.tab_ids().into_iter().map(|id| id.as_str().to_owned()))
+        .collect();
+    assert_eq!(kept_panes, vec!["row-c", "row-d"]);
+    check_invariants(&w.state);
+}
+
+#[test]
+fn adopt_parked_pins_keeps_explicit_row_pin_when_parked_group_is_missing() {
+    let mut w = World::new();
+    let work = w
+        .act(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .expect("work profile");
+    let win = w.open();
+    let park: ardia_state::closed::ParkedPins = serde_json::from_value(serde_json::json!({
+        "tabs": [
+            {"id": "row-1", "url": "https://row.work/", "pinnedUrl": "https://row.work/", "profileId": work.as_str(), "pin": {"as": "row"}, "groupId": "missing-group"}
+        ],
+        "groups": []
+    }))
+    .unwrap();
+    std::sync::Arc::make_mut(&mut w.state.persisted)
+        .parked_pins
+        .insert(work.clone(), park);
+
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work.clone(),
+    });
+
+    let restored = w.state.windows[&win]
+        .tab_ids
+        .iter()
+        .map(|id| &w.state.tabs[id])
+        .find(|t| t.profile_id == work && t.url == "https://row.work/")
+        .expect("restored tab");
+    assert_eq!(
+        restored.pin,
+        Some(TabPin::Row),
+        "explicit row pin must survive when its parked groupId is missing"
+    );
+    check_invariants(&w.state);
+}
+
+#[test]
+fn adopt_parked_pins_preserves_parked_row_order_when_window_already_holds_tiles() {
+    let mut w = World::new();
+    let work = w
+        .act(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .expect("work profile");
+    let win = w.open();
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work.clone(),
+    });
+    let t1 = w.open_tab(&win, "https://t1.work/");
+    let t2 = w.open_tab(&win, "https://t2.work/");
+    w.act(Action::SetPin {
+        tab: t1,
+        pin: Some(TabPin::TILE),
+    });
+    w.act(Action::SetPin {
+        tab: t2,
+        pin: Some(TabPin::TILE),
+    });
+
+    let park: ardia_state::closed::ParkedPins = serde_json::from_value(serde_json::json!({
+        "tabs": [
+            {"id": "row-a", "url": "https://a.work/", "pinnedUrl": "https://a.work/", "profileId": work.as_str(), "pin": {"as": "row"}, "groupId": null},
+            {"id": "row-b", "url": "https://b.work/", "pinnedUrl": "https://b.work/", "profileId": work.as_str(), "pin": {"as": "row"}, "groupId": null}
+        ],
+        "groups": []
+    }))
+    .unwrap();
+    std::sync::Arc::make_mut(&mut w.state.persisted)
+        .parked_pins
+        .insert(work.clone(), park);
+
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work.clone(),
+    });
+
+    let row_urls: Vec<&str> = w.state.windows[&win]
+        .tab_ids
+        .iter()
+        .map(|id| &w.state.tabs[id])
+        .filter(|t| t.profile_id == work && t.pin == Some(TabPin::Row))
+        .map(|t| t.url.as_str())
+        .collect();
+    assert_eq!(row_urls, vec!["https://a.work/", "https://b.work/"]);
+    check_invariants(&w.state);
+}
+
+#[test]
+fn adopt_parked_pins_parent_only_update_triggers_group_settlement() {
+    let mut w = World::new();
+    let work = w
+        .act(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .expect("work profile");
+    let win = w.open();
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work.clone(),
+    });
+    let tab_a = w.open_tab(&win, "https://a.work/");
+    let tab_b = w.open_tab(&win, "https://b.work/");
+    let group_a = folder(&mut w, &[&tab_a], "A");
+    let group_b = folder(&mut w, &[&tab_b], "B");
+    std::sync::Arc::make_mut(&mut w.state.groups)
+        .get_mut(&group_a)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("ga".into());
+    std::sync::Arc::make_mut(&mut w.state.groups)
+        .get_mut(&group_b)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("gb".into());
+
+    let park: ardia_state::closed::ParkedPins = serde_json::from_value(serde_json::json!({
+        "tabs": [],
+        "groups": [
+            {"id": "gb", "name": "B", "icon": null, "color": null, "collapsed": false, "parentId": null},
+            {"id": "ga", "name": "A", "icon": null, "color": null, "collapsed": false, "parentId": "gb"}
+        ]
+    }))
+    .unwrap();
+    std::sync::Arc::make_mut(&mut w.state.persisted)
+        .parked_pins
+        .insert(work.clone(), park);
+
+    w.act(Action::SwitchProfile {
+        window: win,
+        profile: work,
+    });
+
+    assert_eq!(w.state.groups[&group_a].parent_id, Some(group_b.clone()));
+    assert!(
+        w.state.groups[&group_b].tab_ids.contains(&tab_a),
+        "settling a parent-only update must propagate child tabs into the parent group"
+    );
+    check_invariants(&w.state);
+}
+
+#[test]
+fn adopt_parked_pins_keeps_folder_contiguous_and_ordered_with_cross_lane_split() {
+    let mut w = World::new();
+    let work = w
+        .act(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .expect("work profile");
+    let win = w.open();
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work.clone(),
+    });
+    let tab_b = w.open_tab(&win, "https://b.work/");
+    let tab_a = w.open_tab(&win, "https://a.work/");
+    let tab_x = w.open_tab(&win, "https://x.work/");
+    let group_id = folder(&mut w, &[&tab_b, &tab_a], "Folder");
+    w.act(Action::SetPin {
+        tab: tab_x.clone(),
+        pin: Some(TabPin::Row),
+    });
+    std::sync::Arc::make_mut(&mut w.state.tabs)
+        .get_mut(&tab_a)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("pin-a".into());
+    std::sync::Arc::make_mut(&mut w.state.tabs)
+        .get_mut(&tab_b)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("pin-b".into());
+    std::sync::Arc::make_mut(&mut w.state.groups)
+        .get_mut(&group_id)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("folder-1".into());
+    let split = ardia_state::splits::SplitView::new(
+        ardia_state::ids::SplitId::new("sp-ax"),
+        win.clone(),
+        Orientation::Horizontal,
+        vec![
+            ardia_state::splits::SplitSlot::Pane {
+                size: 0.5,
+                tab_id: tab_a.clone(),
+            },
+            ardia_state::splits::SplitSlot::Pane {
+                size: 0.5,
+                tab_id: tab_x.clone(),
+            },
+        ],
+    );
+    std::sync::Arc::make_mut(&mut w.state.splits)
+        .insert(split.id.clone(), std::sync::Arc::new(split));
+    if let Some(window) = std::sync::Arc::make_mut(&mut w.state.windows).get_mut(&win) {
+        let window = std::sync::Arc::make_mut(window);
+        window.tab_ids.retain(|id| id != &tab_x);
+        let after_a = window
+            .tab_ids
+            .iter()
+            .position(|id| id == &tab_a)
+            .expect("tab_a in window")
+            + 1;
+        window.tab_ids.insert(after_a, tab_x.clone());
+    }
+    let before_strip: Vec<&str> = w.state.windows[&win]
+        .tab_ids
+        .iter()
+        .filter(|id| {
+            [*id == &tab_a, *id == &tab_b, *id == &tab_x]
+                .into_iter()
+                .any(|b| b)
+        })
+        .map(|id| w.state.tabs[id].url.as_str())
+        .collect();
+    assert_eq!(
+        before_strip,
+        vec!["https://b.work/", "https://a.work/", "https://x.work/"]
+    );
+
+    let park: ardia_state::closed::ParkedPins = serde_json::from_value(serde_json::json!({
+        "tabs": [
+            {"id": "pin-a", "url": "https://a.work/", "pinnedUrl": "https://a.work/", "profileId": work.as_str(), "pin": null, "groupId": "folder-1"},
+            {"id": "pin-b", "url": "https://b.work/", "pinnedUrl": "https://b.work/", "profileId": work.as_str(), "pin": null, "groupId": "folder-1"}
+        ],
+        "groups": [
+            {"id": "folder-1", "name": "Folder", "icon": null, "color": null, "collapsed": false}
+        ]
+    }))
+    .unwrap();
+    std::sync::Arc::make_mut(&mut w.state.persisted)
+        .parked_pins
+        .insert(work.clone(), park);
+
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work,
+    });
+
+    let strip: Vec<&str> = w.state.windows[&win]
+        .tab_ids
+        .iter()
+        .filter(|id| {
+            [*id == &tab_a, *id == &tab_b, *id == &tab_x]
+                .into_iter()
+                .any(|b| b)
+        })
+        .map(|id| w.state.tabs[id].url.as_str())
+        .collect();
+    assert_eq!(
+        strip,
+        vec!["https://x.work/", "https://a.work/", "https://b.work/"],
+        "split stays adjacent, folder stays contiguous, and parked order [A, B] holds"
+    );
+    assert_eq!(
+        hosts(&w, &w.state.groups[&group_id].tab_ids),
+        vec!["a.work", "b.work"]
+    );
+    check_invariants(&w.state);
+}
+
+#[test]
+fn switch_profile_counts_adopted_parked_pins() {
+    let mut w = World::new();
+    let work = w
+        .act(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .expect("work profile");
+    let win = w.open();
+    let park: ardia_state::closed::ParkedPins = serde_json::from_value(serde_json::json!({
+        "tabs": [
+            {"id": "tile-1", "url": "https://one.work/", "pinnedUrl": "https://one.work/", "profileId": work.as_str(), "pin": {"as": "tile"}, "groupId": null},
+            {"id": "row-1", "url": "https://two.work/", "pinnedUrl": "https://two.work/", "profileId": work.as_str(), "pin": {"as": "row"}, "groupId": null}
+        ],
+        "groups": []
+    }))
+    .unwrap();
+    std::sync::Arc::make_mut(&mut w.state.persisted)
+        .parked_pins
+        .insert(work.clone(), park);
+
+    let first = w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work.clone(),
+    });
+    let count_of = |out: &ardia_state::actions::Outcome| -> u64 {
+        out.counts
+            .iter()
+            .filter(|(k, _)| *k == "profile_switch_parked_pins_adopted")
+            .map(|(_, v)| *v)
+            .sum()
+    };
+    assert_eq!(count_of(&first), 2);
+    let second = w.act(Action::SwitchProfile {
+        window: win,
+        profile: work,
+    });
+    assert_eq!(count_of(&second), 0);
+    check_invariants(&w.state);
+}

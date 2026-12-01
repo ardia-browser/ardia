@@ -157,9 +157,9 @@ fn note_batch(
     keys: &[String],
     now: Millis,
     launch: &str,
-) -> (Option<ApplyBatch>, Vec<i64>) {
+) -> (Option<ApplyBatch>, Vec<HeldBatch>) {
     let held = held_steps(state, prefix, launch);
-    let mut covering: Vec<i64> = Vec::new();
+    let mut covering: Vec<HeldBatch> = Vec::new();
     let mut k = IndexMap::new();
     for key in keys {
         if !key.starts_with(prefix) {
@@ -174,8 +174,14 @@ fn note_batch(
         if let Some((id, prior)) = held.get(key)
             && *prior == step
         {
-            if !covering.contains(id) {
-                covering.push(*id);
+            match covering.iter_mut().find(|c| c.id == *id) {
+                Some(found) => {
+                    found.keys.insert(key.clone());
+                }
+                None => covering.push(HeldBatch {
+                    id: *id,
+                    keys: HashSet::from([key.clone()]),
+                }),
             }
             continue;
         }
@@ -213,9 +219,14 @@ fn drop_batch(state: &mut ScopeState, id: i64) {
 
 pub type PersistApplying<'a> = dyn FnMut(&ApplyBatch) -> Result<(), TransportError> + 'a;
 
+pub struct HeldBatch {
+    pub id: i64,
+    pub keys: HashSet<String>,
+}
+
 pub struct WriteAhead {
     pub batch: Option<i64>,
-    pub held: Vec<i64>,
+    pub held: Vec<HeldBatch>,
     pub failed: bool,
 }
 
@@ -322,21 +333,29 @@ pub fn finish_batch(state: &mut ScopeState, batch: Option<i64>, applied: bool, m
     }
 }
 
+pub fn held_raced(held: &[HeldBatch], raced: &HashSet<String>) -> bool {
+    held.iter()
+        .any(|h| h.keys.iter().any(|key| raced.contains(key)))
+}
+
 pub fn finish_held(
     state: &mut ScopeState,
-    held: &[i64],
+    held: &[HeldBatch],
     applied: bool,
-    keys: &indexmap::IndexSet<String>,
+    deferred: &HashSet<String>,
     monotonic: f64,
 ) {
-    for id in held {
+    for found in held {
         let whole = state
             .applying
             .iter()
             .flatten()
-            .find(|b| b.id == *id)
-            .is_some_and(|b| b.k.keys().all(|key| keys.contains(key)));
-        finish_batch(state, Some(*id), applied && whole, monotonic);
+            .find(|b| b.id == found.id)
+            .is_some_and(|b| {
+                b.k.keys()
+                    .all(|key| found.keys.contains(key) && !deferred.contains(key))
+            });
+        finish_batch(state, Some(found.id), applied && whole, monotonic);
     }
 }
 
@@ -385,12 +404,11 @@ pub fn take_steps_dropped(state: &mut ScopeState) -> u64 {
 
 pub fn start_applying(state: &mut ScopeState, now: Millis, launch: Launch) {
     state.runtime.reapplied = 0;
-    let Some(mut list) = state.applying.take() else {
+    let Some(list) = state.applying.take() else {
         return;
     };
-    state.runtime.steps_dropped += drop_repeated_steps(&mut list, launch.id);
     let retrying: HashSet<&String> = state.unapplied.iter().collect();
-    let live: Vec<ApplyBatch> = list
+    let mut live: Vec<ApplyBatch> = list
         .into_iter()
         .filter(|b| {
             if b.l == launch.id && b.f.is_some() && b.k.keys().any(|k| retrying.contains(k)) {
@@ -404,6 +422,7 @@ pub fn start_applying(state: &mut ScopeState, now: Millis, launch: Launch) {
             b.r.is_none() || now - b.at < UNSEEN_KEPT_MS
         })
         .collect();
+    state.runtime.steps_dropped += drop_repeated_steps(&mut live, launch.id);
     state.applying = (!live.is_empty()).then_some(live);
 }
 

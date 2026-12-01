@@ -1771,6 +1771,22 @@ pub fn compact(
     Ok(true)
 }
 
+fn settle_apply_mode(state: &mut ScopeState, prefix: &str) -> String {
+    let joined_now = state.joined;
+    state
+        .apply_as
+        .get_or_insert_with(IndexMap::new)
+        .entry(prefix.to_owned())
+        .or_insert_with(|| {
+            if joined_now {
+                "joined".into()
+            } else {
+                "joining".into()
+            }
+        })
+        .clone()
+}
+
 fn apply_adapter(
     state: &mut ScopeState,
     adapter: &mut dyn Adapter,
@@ -1790,18 +1806,7 @@ fn apply_adapter(
         return true;
     }
     let view = state.visible(&prefix);
-    let joined_now = state.joined;
-    let apply_as = state.apply_as.get_or_insert_with(IndexMap::new);
-    let mode = apply_as
-        .entry(prefix.clone())
-        .or_insert_with(|| {
-            if joined_now {
-                "joined".into()
-            } else {
-                "joining".into()
-            }
-        })
-        .clone();
+    let mode = settle_apply_mode(state, &prefix);
     let rebasing_now = rebasing(state, adapter);
     let (ok, landed, deferred_here) = if held() {
         (false, HashSet::new(), HashSet::new())
@@ -1987,6 +1992,9 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         let adapter_waits = !held_apply && !rebase_waits && adapter.apply_waits();
         if adapter_waits {
             state.runtime.applies_waited += 1;
+            if keys.iter().any(|k| k.starts_with(&prefix)) {
+                settle_apply_mode(state, &prefix);
+            }
         }
         let ahead = if held_apply || rebase_waits || adapter_waits {
             super::apply_batches::WriteAhead::none()
@@ -2000,7 +2008,7 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
                 &mut options,
             )
         };
-        let cancelled = ahead.batch.is_some() && {
+        let cancelled = (ahead.batch.is_some() || !ahead.held.is_empty()) && {
             let raced = publish_adapter(
                 state,
                 adapter.as_mut(),
@@ -2013,7 +2021,9 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
             for key in &raced {
                 keys.shift_remove(key);
             }
+            let held_raced = super::apply_batches::held_raced(&ahead.held, &raced);
             super::apply_batches::cancel_if_raced(state, ahead.batch, &raced, &mut options)
+                || held_raced
         };
         journal_failed = journal_failed || ahead.failed;
         held_apply = held_apply || ahead.failed;
@@ -2036,7 +2046,7 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
             state,
             &ahead.held,
             applied,
-            &keys,
+            &deferred,
             (options.monotonic)(),
         );
         if applied && deferred.is_empty() && !held {

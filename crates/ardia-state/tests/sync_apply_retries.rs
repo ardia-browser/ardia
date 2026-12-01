@@ -273,6 +273,9 @@ struct CountingRefusals {
     tries: Rc<Cell<usize>>,
     accepts: Rc<Cell<bool>>,
     waits: Rc<Cell<bool>>,
+    extracts: Rc<Cell<usize>>,
+    edit_from: Rc<Cell<usize>>,
+    defers: Rc<RefCell<Vec<String>>>,
 }
 
 impl Adapter for CountingRefusals {
@@ -281,7 +284,12 @@ impl Adapter for CountingRefusals {
     }
 
     fn extract(&mut self, _cx: &ExtractContext) -> Option<Extraction> {
-        Some(Extraction::of(self.local.clone()))
+        self.extracts.set(self.extracts.get() + 1);
+        let mut local = self.local.clone();
+        if self.extracts.get() >= self.edit_from.get() {
+            local.insert(key(0), json!({ "n": 0, "v": "edited here" }));
+        }
+        Some(Extraction::of(local))
     }
 
     fn apply_waits(&self) -> bool {
@@ -292,8 +300,11 @@ impl Adapter for CountingRefusals {
         &mut self,
         _visible: &IndexMap<String, Value>,
         _changed: &IndexSet<String>,
-        _records: &ApplyRecords,
+        records: &ApplyRecords,
     ) -> bool {
+        for key in self.defers.borrow().iter() {
+            records.defer(key);
+        }
         self.tries.set(self.tries.get() + 1);
         self.accepts.get()
     }
@@ -307,6 +318,9 @@ struct Night {
     written_ahead: Rc<Cell<usize>>,
     accepts: Rc<Cell<bool>>,
     waits: Rc<Cell<bool>>,
+    extracts: Rc<Cell<usize>>,
+    edit_from: Rc<Cell<usize>>,
+    defers: Rc<RefCell<Vec<String>>>,
 }
 
 impl Night {
@@ -320,6 +334,9 @@ impl Night {
             written_ahead: Rc::new(Cell::new(0)),
             accepts: Rc::new(Cell::new(false)),
             waits: Rc::new(Cell::new(false)),
+            extracts: Rc::new(Cell::new(0)),
+            edit_from: Rc::new(Cell::new(usize::MAX)),
+            defers: Rc::new(RefCell::new(Vec::new())),
         }
     }
 
@@ -330,6 +347,9 @@ impl Night {
             tries: self.tries.clone(),
             accepts: self.accepts.clone(),
             waits: self.waits.clone(),
+            extracts: self.extracts.clone(),
+            edit_from: self.edit_from.clone(),
+            defers: self.defers.clone(),
         })];
         let mut clock = Clock::with_now("ME", None, now);
         let written = self.written_ahead.clone();
@@ -414,4 +434,87 @@ fn a_held_batch_that_finally_applies_is_marked_applied_not_failed() {
         .map(|b| (b.ok.is_some(), b.f.is_some()))
         .collect();
     assert_eq!(batches, vec![(true, false)]);
+}
+
+#[test]
+fn a_recovered_step_keeps_the_copy_young_enough_to_stay() {
+    let (mut state, _) = remote_changes_waiting();
+    let day = 86_400_000;
+    let recovered = |id: i64| {
+        let mut batch = failed_batch(id, "an-earlier-launch", &[0], new);
+        batch["r"] = json!(1);
+        batch
+    };
+    let two_days_old = recovered(now() - 2 * day);
+    let an_hour_old = recovered(now() - 3_600_000);
+    state.applying = Some(valid_batches(Some(&json!([two_days_old, an_hour_old]))));
+    start_applying(
+        &mut state,
+        now(),
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let kept: Vec<(i64, usize)> = state
+        .applying
+        .iter()
+        .flatten()
+        .map(|b| (b.id, b.k.len()))
+        .collect();
+    assert_eq!(kept, vec![(now() - 3_600_000, 1)]);
+}
+
+#[test]
+fn a_profile_that_waits_through_its_first_sync_still_applies_as_joining() {
+    let mut night = Night::new();
+    night.state.joined = false;
+    night.waits.set(true);
+    night.cycle_after(CYCLE_MS);
+    assert!(night.state.joined, "the cycle marks the scope joined");
+    assert_eq!(
+        night
+            .state
+            .apply_as
+            .as_ref()
+            .and_then(|modes| modes.get("kv:"))
+            .map(String::as_str),
+        Some("joining"),
+        "the mode is settled before the wait, as a first apply would"
+    );
+}
+
+#[test]
+fn a_raced_key_in_a_reused_batch_counts_as_a_race() {
+    use ardia_state::sync_engine::apply_batches::{HeldBatch, held_raced};
+    use std::collections::HashSet;
+    let held = vec![HeldBatch {
+        id: 7,
+        keys: HashSet::from([key(0), key(1)]),
+    }];
+    assert!(held_raced(&held, &HashSet::from([key(1)])));
+    assert!(!held_raced(&held, &HashSet::from([key(2)])));
+    assert!(!held_raced(&[], &HashSet::from([key(0)])));
+}
+
+#[test]
+fn a_held_batch_with_a_deferred_key_is_not_marked_applied() {
+    let mut night = Night::new();
+    night.cycle_after(CYCLE_MS);
+    night.accepts.set(true);
+    night.defers.borrow_mut().push(key(0));
+    night.cycle_after(CYCLE_MS);
+    let flags: Vec<(bool, bool)> = night
+        .state
+        .applying
+        .iter()
+        .flatten()
+        .map(|b| (b.ok.is_some(), b.f.is_some()))
+        .collect();
+    assert_eq!(
+        flags,
+        vec![(false, true)],
+        "a deferred key keeps the batch's partial-apply evidence"
+    );
 }

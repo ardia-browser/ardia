@@ -26,13 +26,28 @@ Ardia can be set up from plain files in a config folder, so you can keep your se
   </TabContent>
 </Tabs>
 
-```bash
-config.json          settings and the theme choice
-hooks.json           automation hooks
-themes/<name>.json   your themes
-plugins/<name>/      plugins (macOS)
-*.schema.json        written by Ardia, for your editor
-```
+<FileTree>
+
+- config.json
+- hooks.json
+- themes/
+  - my-theme.json
+- plugins/
+  - my-plugin/
+    - plugin.json
+- config.schema.json
+- theme.schema.json
+- plugin.schema.json
+
+</FileTree>
+
+| File | What it's for |
+| --- | --- |
+| `config.json` | Settings and the theme choice. |
+| `hooks.json` | Automation hooks. |
+| `themes/` | Your themes, one `.json` file each. |
+| `plugins/` | Your own plugins, one folder each (macOS). |
+| `*.schema.json` | Written by Ardia so your editor can check the other files as you type. |
 
 Ardia never creates the folder. Create it yourself, or run `ardia config init`, which also writes a starter `config.json` and the schemas. `ardia config path` prints where it is. The folder and the files in it may be symlinks.
 

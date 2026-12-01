@@ -369,6 +369,8 @@ impl gpui::Asset for DeviceIcon {
     }
 }
 
+pub const WHITE_GLYPHS_KEPT: usize = 64;
+
 type WhiteGlyphs = HashMap<(u64, u32), Option<Arc<gpui::RenderImage>>>;
 
 thread_local! {
@@ -377,8 +379,11 @@ thread_local! {
 
 fn white_glyph_image(source: &Image, device_side: u32) -> Option<Arc<gpui::RenderImage>> {
     WHITE_GLYPHS.with(|glyphs| {
+        let mut glyphs = glyphs.borrow_mut();
+        if glyphs.len() >= WHITE_GLYPHS_KEPT && !glyphs.contains_key(&(source.id, device_side)) {
+            glyphs.clear();
+        }
         glyphs
-            .borrow_mut()
             .entry((source.id, device_side))
             .or_insert_with(|| {
                 let made = device_icon(&source.bytes, device_side, true);
@@ -615,6 +620,19 @@ pub fn render_favicon(favicon: &Favicon, side: f32, p: &Palette) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_white_glyph_cache_keeps_at_most_its_bound() {
+        for shade in 0..=(WHITE_GLYPHS_KEPT * 2) as u8 {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(4, 4, image::Rgba([shade, 0, 0, 255]))
+                .write_to(&mut png, image::ImageFormat::Png)
+                .expect("encodes");
+            let source = Image::from_bytes(ImageFormat::Png, png.into_inner());
+            assert!(white_glyph_image(&source, 16).is_some());
+            assert!(WHITE_GLYPHS.with(|glyphs| glyphs.borrow().len()) <= WHITE_GLYPHS_KEPT);
+        }
+    }
 
     #[test]
     fn icons_shrink_to_the_device_pixels_they_fill_in_gpui_channel_order() {

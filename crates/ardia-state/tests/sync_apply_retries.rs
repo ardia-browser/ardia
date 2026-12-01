@@ -1354,3 +1354,71 @@ fn compact_earlier_applying_expires_old_recovered_batches_before_deduping() {
         "expired recovered batch 1 is dropped before dedupe while recent recovered batch 3 and old unrecovered batch 4 stay"
     );
 }
+
+#[test]
+fn drop_repeated_steps_does_not_extend_unrelated_recovered_step_deadline() {
+    let hour_ms = 3_600_000;
+    let t = 200 * hour_ms;
+    let rec = |id: i64, at: i64, keys: &[usize]| {
+        let k: serde_json::Map<String, Value> = keys
+            .iter()
+            .map(|&i| (key(i), json!([canonical(&old(i)), canonical(&new(i))])))
+            .collect();
+        json!({ "id": id, "p": "kv:", "l": "earlier", "at": at, "done": 1.0, "r": 1, "f": 1, "k": k })
+    };
+    let (mut state, _) = remote_changes_waiting();
+    state.applying = Some(valid_batches(Some(&json!([
+        rec(1, t - 23 * hour_ms, &[0, 1]),
+        rec(2, t - hour_ms, &[0]),
+        rec(3, t - 45 * 60_000, &[2]),
+        rec(4, t - 30 * 60_000, &[0])
+    ]))));
+    start_applying(
+        &mut state,
+        t,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let after_first: Vec<(i64, Vec<String>, i64)> = state
+        .applying
+        .iter()
+        .flatten()
+        .map(|b| (b.id, b.k.keys().cloned().collect(), b.at))
+        .collect();
+    assert_eq!(
+        after_first,
+        vec![
+            (1, vec![key(0), key(1)], t - 23 * hour_ms),
+            (2, vec![key(0)], t - 30 * 60_000),
+            (3, vec![key(2)], t - 45 * 60_000),
+        ],
+        "batch 1 keeps its original 23h deadline so unrelated key 1 is not extended, while later repeats of key 0 still collapse into batch 2"
+    );
+
+    start_applying(
+        &mut state,
+        t + 2 * hour_ms,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let surviving_keys: Vec<String> = state
+        .applying
+        .iter()
+        .flatten()
+        .flat_map(|b| b.k.keys().cloned())
+        .collect();
+    assert!(
+        !surviving_keys.contains(&key(1)),
+        "key 1 expires at its original 24h deadline"
+    );
+    assert!(
+        surviving_keys.contains(&key(0)),
+        "key 0 remains eligible under its newer batch deadline"
+    );
+}

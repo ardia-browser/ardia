@@ -76,13 +76,22 @@ impl BrowserDefinition {
     }
 
     fn data_dir(&self, home: &Path) -> Option<PathBuf> {
+        self.data_dir_at(home, configured_local_app_data().as_deref())
+    }
+
+    fn data_dir_at(&self, home: &Path, local: Option<&Path>) -> Option<PathBuf> {
         if cfg!(target_os = "macos") {
             Some(
                 home.join("Library/Application Support")
                     .join(self.data_path?),
             )
         } else if cfg!(windows) {
-            Some(local_app_data(home).join(windows_data_path(self.id)?))
+            Some(
+                local
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| home.join("AppData/Local"))
+                    .join(windows_data_path(self.id)?),
+            )
         } else {
             Some(home.join(self.linux_path?))
         }
@@ -364,11 +373,10 @@ pub fn windows_data_path(id: &str) -> Option<&'static str> {
     })
 }
 
-fn local_app_data(home: &Path) -> PathBuf {
+fn configured_local_app_data() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home.join("AppData").join("Local"))
 }
 
 pub fn user_home() -> Option<PathBuf> {
@@ -947,8 +955,8 @@ pub fn firefox_profiles(
     Vec::new()
 }
 
-pub fn detect_browsers(home: &Path) -> Vec<ImportBrowser> {
-    detect_browsers_with(home, &|bundles: &[&str]| {
+pub fn detect_browsers(home: &Path, local: Option<&Path>) -> Vec<ImportBrowser> {
+    detect_browsers_at(home, local, &|bundles: &[&str]| {
         bundles
             .iter()
             .any(|bundle| crate::app_icons::app_path_for_bundle(bundle).is_some())
@@ -957,6 +965,14 @@ pub fn detect_browsers(home: &Path) -> Vec<ImportBrowser> {
 
 pub fn detect_browsers_with(
     home: &Path,
+    installed: &dyn Fn(&[&str]) -> bool,
+) -> Vec<ImportBrowser> {
+    detect_browsers_at(home, None, installed)
+}
+
+fn detect_browsers_at(
+    home: &Path,
+    local: Option<&Path>,
     installed: &dyn Fn(&[&str]) -> bool,
 ) -> Vec<ImportBrowser> {
     BROWSERS
@@ -969,9 +985,11 @@ pub fn detect_browsers_with(
                     }
                     Vec::new()
                 }
-                Family::Firefox => firefox_profiles(definition, &definition.data_dir(home)?),
+                Family::Firefox => {
+                    firefox_profiles(definition, &definition.data_dir_at(home, local)?)
+                }
                 Family::Chromium | Family::Arc => {
-                    let root = definition.data_dir(home)?;
+                    let root = definition.data_dir_at(home, local)?;
                     let mut found = chromium_profiles(definition, &root);
                     if definition.family == Family::Arc {
                         attach_arc_spaces(home, &mut found);
@@ -1002,7 +1020,7 @@ pub fn detect_browsers_with(
             }
             let needs_full_disk_access = definition.family != Family::Safari
                 && profiles.is_empty()
-                && definition.data_dir(home).is_some_and(|root| {
+                && definition.data_dir_at(home, local).is_some_and(|root| {
                     is_access_denied(&root)
                         && ["Local State", "Default", "profiles.ini"]
                             .iter()
@@ -1048,7 +1066,10 @@ pub fn refresh_browsers(coordinator: &AppCoordinator) {
         .name("ardia-import-browsers".into())
         .spawn(move || {
             let _counting = carried.enter();
-            let found = home.as_deref().map(detect_browsers).unwrap_or_default();
+            let found = home
+                .as_deref()
+                .map(|home| detect_browsers(home, configured_local_app_data().as_deref()))
+                .unwrap_or_default();
             if let Some(coordinator) = me.upgrade() {
                 coordinator.post(move |coordinator| {
                     coordinator.bridge.lock().import_browsers = Some(found);

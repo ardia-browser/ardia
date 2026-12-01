@@ -7,7 +7,7 @@ use base64::Engine as _;
 use gpui::Image;
 use serde_json::{Value, json};
 
-use crate::coordinator::AppCoordinator;
+use crate::coordinator::{AppCoordinator, Bridge};
 use crate::favicons;
 
 pub const PAGE_ICON_BATCH: usize = 100;
@@ -53,6 +53,22 @@ pub fn forget_unanswered(
         if matches!(asked.get(&key), Some(None)) {
             asked.remove(&key);
         }
+    }
+}
+
+impl Bridge {
+    fn remember_page_icon(&mut self, key: String, entry: Option<favicons::IconEntry>) {
+        let image = entry.as_ref().map(|entry| Arc::clone(&entry.image));
+        let inked = inked_page_icon_key(&key);
+        if let Some(entry) =
+            entry.filter(|entry| entry.template.is_some() || entry.dark_contrast.is_some())
+        {
+            self.icons
+                .settle(&inked, Some(entry), std::time::Instant::now());
+        } else if self.icons.remove_ready(&inked) {
+            ardia_telemetry::counts::count("page_favicon_stale_variants_dropped");
+        }
+        self.page_icons.insert(key, image);
     }
 }
 
@@ -159,18 +175,7 @@ impl AppCoordinator {
                         let mut bridge = me.bridge.lock();
                         for (page, bytes) in found {
                             let key = page_icon_key(&profile, &page);
-                            let entry = favicons::prepare(&bytes);
-                            let image = entry.as_ref().map(|entry| Arc::clone(&entry.image));
-                            if let Some(entry) = entry.filter(|entry| {
-                                entry.template.is_some() || entry.dark_contrast.is_some()
-                            }) {
-                                bridge.icons.settle(
-                                    &inked_page_icon_key(&key),
-                                    Some(entry),
-                                    std::time::Instant::now(),
-                                );
-                            }
-                            bridge.page_icons.insert(key, image);
+                            bridge.remember_page_icon(key, favicons::prepare(&bytes));
                         }
                     }
                     for window in me.store.snapshot().window_order.iter() {
@@ -186,6 +191,69 @@ impl AppCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_colorful_page_icon_replaces_the_dark_shape_after_cache_rollover() {
+        use ardia_ui::primitives::favicon::{Favicon, FaviconInker, page_favicon_of};
+
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_ui::mock::fresh_state(),
+            ardia_state::ids::IdGen::with_launch("page-icons"),
+        ));
+        let coordinator = AppCoordinator::new(
+            store,
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::coordinator::CoordinatorConfig::default(),
+        );
+        let profile = ProfileId::default_profile();
+        let page = "https://a.example/";
+        let key = page_icon_key(&profile, page);
+        let dark = page_icon_fixture([8, 8, 8, 255], [0, 0, 0, 0]);
+        coordinator
+            .bridge
+            .lock()
+            .remember_page_icon(key.clone(), Some(dark));
+        assert!(matches!(
+            page_favicon_of(coordinator.as_ref(), &profile, page),
+            Some(Favicon::Template {
+                inker: FaviconInker::DarkClassic(_),
+                ..
+            })
+        ));
+        {
+            let mut bridge = coordinator.bridge.lock();
+            for n in 1..MAX_PAGE_ICONS {
+                bridge.page_icons.insert(format!("page-{n}"), None);
+            }
+        }
+        assert!(
+            coordinator
+                .page_favicon(&profile, "https://b.example/")
+                .is_none()
+        );
+        assert!(coordinator.page_favicon(&profile, page).is_none());
+
+        let replacement = page_icon_fixture([255, 0, 0, 255], [0, 0, 255, 255]);
+        let image = Arc::clone(&replacement.image);
+        let inked = inked_page_icon_key(&key);
+        coordinator
+            .bridge
+            .lock()
+            .remember_page_icon(key, Some(replacement));
+        assert!(matches!(
+            page_favicon_of(coordinator.as_ref(), &profile, page),
+            Some(Favicon::Image(shown)) if Arc::ptr_eq(&shown, &image)
+        ));
+        assert!(coordinator.bridge.lock().icons.get(&inked).is_none());
+    }
+
+    fn page_icon_fixture(left: [u8; 4], right: [u8; 4]) -> favicons::IconEntry {
+        let image =
+            image::RgbaImage::from_fn(8, 8, |x, _| image::Rgba(if x < 4 { left } else { right }));
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        favicons::prepare(png.get_ref()).unwrap()
+    }
 
     #[test]
     fn page_icon_replies_decode_and_skip_garbage() {

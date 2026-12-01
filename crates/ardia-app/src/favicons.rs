@@ -408,6 +408,15 @@ impl IconCache {
         }
     }
 
+    pub(crate) fn remove_ready(&mut self, url: &str) -> bool {
+        if self.ready.remove(url).is_none() {
+            return false;
+        }
+        self.order.retain(|cached| cached != url);
+        self.inked.retain(|(cached, _), _| cached != url);
+        true
+    }
+
     pub fn len(&self) -> usize {
         self.ready.len()
     }

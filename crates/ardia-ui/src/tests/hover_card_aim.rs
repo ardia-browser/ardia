@@ -215,6 +215,13 @@ fn a_calendar_preview_stays_reachable_across_the_top_of_the_next_tile(cx: &mut T
     visual.simulate_mouse_move(crossing, None, Modifiers::none());
     visual.run_until_parked();
     assert_eq!(shown_tab(browser.window.as_str()), Some(calendar.clone()));
+    visual.executor().advance_clock(Duration::from_millis(245));
+    visual.run_until_parked();
+    assert_eq!(
+        shown_tab(browser.window.as_str()),
+        Some(calendar.clone()),
+        "the preview remains available during the 245 ms crossing"
+    );
     visual.simulate_mouse_move(preview.center(), None, Modifiers::none());
     visual.run_until_parked();
     visual.executor().advance_clock(Duration::from_millis(250));

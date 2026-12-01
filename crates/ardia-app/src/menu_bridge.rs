@@ -363,6 +363,10 @@ impl AppCoordinator {
                     self.dismiss_command_bar_to_close(window);
                     return ran;
                 }
+                if untargeted && state.shown_peek(window.as_str()).is_some() {
+                    ardia_telemetry::counts::count("close_tab_closed_peek");
+                    return act(Action::ClosePeek { window });
+                }
                 if state
                     .window(window.as_str())
                     .is_some_and(|w| w.kind == WindowKind::LittleArdia)

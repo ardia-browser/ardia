@@ -86,11 +86,14 @@ mod macos {
         unsafe {
             let _: () = msg_send![app, setDelegate: &*host_delegate];
         }
-        if let Some(films) = std::env::args()
-            .find_map(|arg| arg.strip_prefix(FILM_HIDDEN_ARG).map(|films| films == "on"))
+        if let Some(mode) =
+            std::env::args().find_map(|arg| arg.strip_prefix(FILM_HIDDEN_ARG).map(HiddenMode::of))
         {
             for (tap, deep_color) in [(0, false), (1, true)] {
-                a_hidden_window_runs_its_display_link_only_when_filmed(films, tap, deep_color);
+                a_hidden_window_runs_its_display_link_only_when_drawn(mode, tap, deep_color);
+            }
+            if mode == HiddenMode::Drawn {
+                a_drawn_hosted_window_stops_its_display_link_when_its_host_closes();
             }
             return;
         }
@@ -152,30 +155,67 @@ mod macos {
 
     const FILM_HIDDEN_ARG: &str = "--film-hidden=";
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum HiddenMode {
+        Off,
+        Drawn,
+        Filmed,
+    }
+
+    impl HiddenMode {
+        fn of(word: &str) -> Self {
+            match word {
+                "on" => HiddenMode::Filmed,
+                "draw" => HiddenMode::Drawn,
+                _ => HiddenMode::Off,
+            }
+        }
+
+        fn word(self) -> &'static str {
+            match self {
+                HiddenMode::Off => "off",
+                HiddenMode::Drawn => "draw",
+                HiddenMode::Filmed => "on",
+            }
+        }
+    }
+
     fn the_frame_tap_films_hidden_windows_only_when_switched_on() {
         let exe = std::env::current_exe().expect("the harness executable");
         let dir = std::env::temp_dir().join(format!("gpui-frame-tap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for films in [false, true] {
+        for mode in [HiddenMode::Off, HiddenMode::Drawn, HiddenMode::Filmed] {
             let mut child = std::process::Command::new("/usr/bin/caffeinate");
             child
                 .args(["-d", "-u", "-t", "60"])
                 .arg(&exe)
-                .arg(format!(
-                    "{FILM_HIDDEN_ARG}{}",
-                    if films { "on" } else { "off" }
-                ))
+                .arg(format!("{FILM_HIDDEN_ARG}{}", mode.word()))
                 .env_remove("ARDIA_FRAME_TAP")
+                .env_remove("ARDIA_DRAW_HIDDEN")
                 .env_remove("ARDIA_BACKGROUND");
-            if films {
-                child
-                    .env("ARDIA_FRAME_TAP", &dir)
-                    .env("ARDIA_BACKGROUND", "1");
+            match mode {
+                HiddenMode::Off => {}
+                HiddenMode::Drawn => {
+                    child
+                        .env("ARDIA_DRAW_HIDDEN", "1")
+                        .env("ARDIA_BACKGROUND", "1");
+                }
+                HiddenMode::Filmed => {
+                    child
+                        .env("ARDIA_FRAME_TAP", &dir)
+                        .env("ARDIA_BACKGROUND", "1");
+                }
             }
-            let status = child.status().expect("the filming check runs");
-            assert!(status.success(), "the filming check (films {films}) failed");
-            if !films {
-                assert!(!dir.exists(), "nothing is filmed without the switch");
+            let status = child.status().expect("the hidden window check runs");
+            assert!(
+                status.success(),
+                "the hidden window check ({mode:?}) failed"
+            );
+            if mode != HiddenMode::Filmed {
+                assert!(
+                    !dir.exists(),
+                    "nothing is filmed without the frame tap ({mode:?})"
+                );
             }
         }
         for (window, deep_color) in [(0, false), (1, true)] {
@@ -270,11 +310,13 @@ mod macos {
             .unwrap_or(0)
     }
 
-    fn a_hidden_window_runs_its_display_link_only_when_filmed(
-        films: bool,
+    fn a_hidden_window_runs_its_display_link_only_when_drawn(
+        mode: HiddenMode,
         tap: usize,
         deep_color: bool,
     ) {
+        let draws = mode != HiddenMode::Off;
+        let films = mode == HiddenMode::Filmed;
         let platform = MacPlatform::new_attached();
         let handle = WindowHandle::<Blank>::new(WindowId::from(80 + tap as u64)).into();
         let window = platform
@@ -310,7 +352,7 @@ mod macos {
         run_main_queue(0.3);
         let before = ticks.get();
         let started = std::time::Instant::now();
-        if films {
+        if draws {
             while ticks.get() - before < HIDDEN_FILM_TICKS
                 && started.elapsed() < HIDDEN_FILM_DEADLINE
             {
@@ -328,17 +370,31 @@ mod macos {
             "the window is occluded: {state}"
         );
         assert_eq!(
-            state["films_while_hidden"].as_bool(),
-            Some(films),
+            state["draws_while_hidden"].as_bool(),
+            Some(draws),
             "{state}"
         );
-        if films {
+        if draws {
             assert_eq!(state["frame_source"]["kind"], "CVDisplayLink", "{state}");
             assert!(
                 ticked >= HIDDEN_FILM_TICKS,
-                "a filmed hidden window keeps its display link ticking, got {ticked} ticks in {:?}: {state}",
+                "a hidden window drawn ({mode:?}) keeps its display link ticking, got {ticked} ticks in {:?}: {state}",
                 started.elapsed()
             );
+            assert!(
+                window.draw(&scene),
+                "a hidden window drawn ({mode:?}) presents its frame while occluded: {state}"
+            );
+            run_main_queue(0.1);
+            assert_eq!(
+                window.debug_state()["renderer"]["unpresented_frames"].as_u64(),
+                Some(0),
+                "{state}"
+            );
+        } else {
+            assert_eq!(ticked, 0, "a hidden window runs no display link: {state}");
+        }
+        if films {
             let dir = gpui::frame_tap::frame_tap_dir().expect("the frame tap is switched on");
             let log = filmed_log(dir, tap);
             let filming = std::time::Instant::now();
@@ -358,14 +414,69 @@ mod macos {
                 "attached_macos: the frame tap (deep color {deep_color}) logged {logged} frames in {:?}",
                 filming.elapsed()
             );
-        } else {
-            assert_eq!(ticked, 0, "a hidden window runs no display link: {state}");
         }
         println!(
-            "attached_macos: hidden window films {films} (deep color {deep_color}): {ticked} display link ticks, {rate:.1}/s"
+            "attached_macos: hidden window {mode:?} (deep color {deep_color}): {ticked} display link ticks, {rate:.1}/s"
         );
         drop(window);
         run_main_queue(0.5);
+    }
+
+    fn a_drawn_hosted_window_stops_its_display_link_when_its_host_closes() {
+        let platform = MacPlatform::new_attached();
+        let host = host_window(class!(NSWindow));
+        let (window, _) = open_hosted(&platform, 90, &host, None);
+        let (ticks, mut tick) = counter();
+        window.on_request_frame(Box::new(move |_| tick()));
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(scaled(0., 0., 200., 200.), gpui::red()));
+        scene.finish();
+        window.draw(&scene);
+        unsafe {
+            let name = ns_string(c"NSWindowDidChangeOcclusionStateNotification");
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let _: () = msg_send![center, postNotificationName: &*name, object: &*host];
+        }
+        let started = std::time::Instant::now();
+        while ticks.get() < HIDDEN_FILM_TICKS && started.elapsed() < HIDDEN_FILM_DEADLINE {
+            run_main_queue(0.05);
+        }
+        assert!(
+            ticks.get() >= HIDDEN_FILM_TICKS,
+            "a hidden hosted window drawn while hidden ticks, got {}: {}",
+            ticks.get(),
+            window.debug_state()
+        );
+        let attached = |window: &dyn PlatformWindow| {
+            window.debug_state()["frame_source"]["attached"].as_bool()
+        };
+        assert_eq!(
+            attached(&*window),
+            Some(true),
+            "the hidden hosted window's link is attached before its host closes: {}",
+            window.debug_state()
+        );
+        unsafe {
+            let _: () = msg_send![&*host, close];
+        }
+        assert_eq!(
+            attached(&*window),
+            Some(false),
+            "closing the host detaches the link at once, while the handle lives: {}",
+            window.debug_state()
+        );
+        run_main_queue(0.2);
+        let closed_at = ticks.get();
+        run_main_queue(0.5);
+        assert_eq!(
+            ticks.get(),
+            closed_at,
+            "a hosted window's display link stops when its host closes, while its handle lives: {}",
+            window.debug_state()
+        );
+        println!("attached_macos: a drawn hosted window stopped ticking when its host closed");
+        drop(window);
+        run_main_queue(0.3);
     }
 
     fn class_name(object: *mut AnyObject) -> String {

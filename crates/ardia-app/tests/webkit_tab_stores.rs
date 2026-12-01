@@ -16,7 +16,7 @@ mod macos {
         WebKitEvent, WebKitNavigation, WebKitSink, page, services::PageMessage,
     };
     use ardia_app::{AppCoordinator, CoordinatorConfig};
-    use ardia_engine::{BrowserEngine, EngineBackend, MockBrowserEngine};
+    use ardia_engine::{BrowserEngine, EngineBackend, EngineEvent, MockBrowserEngine};
     use ardia_state::actions::{Action, NewTab};
     use ardia_state::ids::IdGen;
     use ardia_state::model::{PageEngine, PageKind};
@@ -30,9 +30,11 @@ mod macos {
 
     const SITE: &str = "http://127.0.0.1:9/";
     const PINNED: &str = "http://127.0.0.1:9/home";
+    const CHROMIUM: &str = "http://localhost:9/";
 
     struct Harness {
         app: Arc<AppCoordinator>,
+        engine: Arc<MockBrowserEngine>,
         _dir: tempfile::TempDir,
     }
 
@@ -46,11 +48,11 @@ mod macos {
                 ),
                 IdGen::with_launch("stores"),
             ));
-            let engine: Arc<dyn BrowserEngine> =
-                Arc::new(MockBrowserEngine::started().reporting(EngineBackend::Mac));
+            let engine = Arc::new(MockBrowserEngine::started().reporting(EngineBackend::Mac));
+            let shared: Arc<dyn BrowserEngine> = engine.clone();
             let app = AppCoordinator::new(
                 store,
-                engine,
+                shared,
                 CoordinatorConfig {
                     scratch: true,
                     data_dir: Some(dir.path().to_path_buf()),
@@ -60,7 +62,11 @@ mod macos {
             app.set_waker(|| {});
             app.start();
             app.install_webkit_services();
-            let h = Harness { app, _dir: dir };
+            let h = Harness {
+                app,
+                engine,
+                _dir: dir,
+            };
             h.act(Action::UpdateSettings {
                 patch: SettingsPatch::new()
                     .set("warnBeforeMovingTabsToProfile", false)
@@ -116,6 +122,21 @@ mod macos {
             })
             .tab
             .expect("tab")
+        }
+
+        fn sleep_background_tab(&self, tab: &TabId) {
+            if let Some(engine_tab) = self.app.engine_tab(tab) {
+                assert!(
+                    self.engine
+                        .discard(engine_tab)
+                        .expect("discard Chromium page")
+                );
+                self.pump();
+            } else {
+                self.act(Action::SleepTabs {
+                    tabs: vec![tab.clone()],
+                });
+            }
         }
 
         fn profile(&self, name: &str) -> ProfileId {
@@ -292,26 +313,41 @@ mod macos {
         page::close(&other);
     }
 
-    fn a_scripted_navigation_wakes_webkit_media_in_the_background(run: &mut Run) {
+    fn scripted_navigation_recovers_background_webkit_media(
+        run: &mut Run,
+        source: &str,
+        reload: bool,
+    ) {
         let h = Harness::new();
-        let tab = h.new_tab(SITE);
-        let old_sink = sink_of(&tab).expect("the original WebKit sink");
+        h.app
+            .set_website_engine(CHROMIUM, Some(PageEngine::Chromium));
+        let tab = h.new_tab(source);
+        let old_sink = sink_of(&tab);
         let before = page::generation(&tab);
         let front = h.new_tab(&format!("{SITE}front"));
-        h.act(Action::SleepTabs {
-            tabs: vec![tab.clone()],
-        });
+        h.sleep_background_tab(&tab);
         run.check(
-            "sleep discards the background WebKit page",
+            "sleep discards the page before scripted navigation to WebKit",
             !page::has(&tab)
                 && h.state()
                     .tab(tab.as_str())
                     .is_some_and(|t| t.page.is_asleep() && t.live.discarded),
         );
 
-        let request = ScriptRequest::SetUrl {
-            tab: tab.to_string(),
-            url: format!("{SITE}resumed"),
+        let target = if reload {
+            source.to_owned()
+        } else {
+            format!("{SITE}resumed")
+        };
+        let request = if reload {
+            ScriptRequest::Reload {
+                tab: tab.to_string(),
+            }
+        } else {
+            ScriptRequest::SetUrl {
+                tab: tab.to_string(),
+                url: target.clone(),
+            }
         };
         assert_eq!(
             futures::executor::block_on(scripting::run(&h.app, request)),
@@ -326,16 +362,30 @@ mod macos {
                     .is_some_and(|t| t.id == front),
         );
         let new_sink = sink_of(&tab).expect("the fresh WebKit sink");
-        old_sink(tab.clone(), WebKitEvent::Committed);
-        h.app.pump();
-        run.check(
-            "a commit from the retired WebKit page leaves the discard state alone",
-            h.state()
-                .tab(tab.as_str())
-                .is_some_and(|t| t.live.discarded),
-        );
+        if let Some(old_sink) = old_sink {
+            old_sink(
+                tab.clone(),
+                WebKitEvent::Committed {
+                    url: source.to_owned(),
+                    finished_pending: false,
+                },
+            );
+            h.app.pump();
+            run.check(
+                "a commit from the retired WebKit page leaves the discard state alone",
+                h.state()
+                    .tab(tab.as_str())
+                    .is_some_and(|t| t.live.discarded),
+            );
+        }
 
-        new_sink(tab.clone(), WebKitEvent::Committed);
+        new_sink(
+            tab.clone(),
+            WebKitEvent::Committed {
+                url: target,
+                finished_pending: false,
+            },
+        );
         new_sink(tab.clone(), WebKitEvent::Media { audible: true });
         new_sink(
             tab.clone(),
@@ -366,6 +416,99 @@ mod macos {
                     .is_some_and(|t| t.id == front),
         );
         page::close(&tab);
+        page::close(&front);
+    }
+
+    fn scripted_navigation_recovers_background_chromium_media(
+        run: &mut Run,
+        source: &str,
+        reload: bool,
+    ) {
+        let h = Harness::new();
+        h.app
+            .set_website_engine(CHROMIUM, Some(PageEngine::Chromium));
+        let tab = h.new_tab(source);
+        let front = h.new_tab(&format!("{SITE}front"));
+        let original_engine_tab = h.app.engine_tab(&tab);
+        h.sleep_background_tab(&tab);
+        run.check(
+            "sleep discards the page before scripted navigation to Chromium",
+            !page::has(&tab)
+                && h.state()
+                    .tab(tab.as_str())
+                    .is_some_and(|t| t.page.is_asleep() && t.live.discarded),
+        );
+
+        let chromium = if reload {
+            source.to_owned()
+        } else {
+            format!("{CHROMIUM}resumed")
+        };
+        let request = if reload {
+            ScriptRequest::Reload {
+                tab: tab.to_string(),
+            }
+        } else {
+            ScriptRequest::SetUrl {
+                tab: tab.to_string(),
+                url: chromium.clone(),
+            }
+        };
+        assert_eq!(
+            futures::executor::block_on(scripting::run(&h.app, request)),
+            Ok(ScriptReply::Done)
+        );
+        h.pump();
+        let live = h.app.engine_tab(&tab).expect("a fresh Chromium binding");
+        let info = h.engine.tab_info(live).expect("the bound page");
+        run.check(
+            "scripted navigation binds a live Chromium page without selecting it",
+            original_engine_tab.is_none_or(|old| old == live)
+                && !info.discarded
+                && !info.closed
+                && info.url == chromium
+                && !page::has(&tab)
+                && h.state()
+                    .active_tab(h.window().as_str())
+                    .is_some_and(|t| t.id == front),
+        );
+
+        h.engine.emit(EngineEvent::AudioChanged {
+            tab: live,
+            audible: true,
+            muted: false,
+        });
+        h.engine.emit(EngineEvent::PageMessage {
+            tab: live,
+            message: ardia_engine::PageMessage {
+                kind: "nowPlaying".into(),
+                json: r#"{"title":"Chromium media","playbackState":"playing","controllable":true}"#
+                    .into(),
+                frame_id: "main".into(),
+                main_frame: true,
+                origin: None,
+            },
+        });
+        h.pump();
+        run.check(
+            "Chromium resumes background audibility after navigation",
+            h.state()
+                .tab(tab.as_str())
+                .is_some_and(|t| !t.live.discarded && t.live.audible),
+        );
+        run.check(
+            "the new Chromium page reports Now Playing before selection",
+            h.app
+                .media_session(&tab)
+                .is_some_and(|session| session.now.title == "Chromium media")
+                && h.state()
+                    .active_tab(h.window().as_str())
+                    .is_some_and(|t| t.id == front),
+        );
+        h.act(Action::CloseTabs {
+            tabs: vec![tab],
+            last_closes_window: false,
+        });
         page::close(&front);
     }
 
@@ -667,7 +810,12 @@ mod macos {
         a_moved_tab_reopens_in_the_new_profiles_store(&mut run);
         an_unloaded_pinned_tab_closes_its_page_and_reopens_at_its_pinned_url(&mut run);
         an_audible_pinned_webkit_tab_retires_when_closed(&mut run);
-        a_scripted_navigation_wakes_webkit_media_in_the_background(&mut run);
+        scripted_navigation_recovers_background_webkit_media(&mut run, SITE, false);
+        scripted_navigation_recovers_background_webkit_media(&mut run, CHROMIUM, false);
+        scripted_navigation_recovers_background_webkit_media(&mut run, SITE, true);
+        scripted_navigation_recovers_background_chromium_media(&mut run, SITE, false);
+        scripted_navigation_recovers_background_chromium_media(&mut run, CHROMIUM, false);
+        scripted_navigation_recovers_background_chromium_media(&mut run, CHROMIUM, true);
         an_event_from_the_page_before_a_move_is_not_applied_after_it(&mut run);
         a_popup_held_in_another_profiles_store_opens_fresh_in_the_tabs_store(&mut run);
         a_close_the_webkit_page_queued_before_a_switch_to_chromium_leaves_the_tab_open(&mut run);

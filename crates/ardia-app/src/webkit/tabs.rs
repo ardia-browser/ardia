@@ -715,7 +715,7 @@ impl AppCoordinator {
                 url,
                 finished_pending,
             } => {
-                if listed.live.discarded && listed.page.has_page() {
+                if crate::media::can_resume_discarded_page(&listed) {
                     self.dispatch_quietly(Action::UpdatePage {
                         tab: tab.clone(),
                         update: PageUpdate {

@@ -1278,17 +1278,20 @@ impl AppCoordinator {
         known_profile: Option<EngineProfileId>,
     ) {
         let state = self.store().snapshot();
+        let engine = self.engine();
+        let listed = state.tab(tab.as_str());
+        let resuming = listed.is_some_and(|tab| crate::media::can_resume_discarded_page(tab));
+        let native = if known_profile.is_none() || resuming {
+            engine
+                .as_ref()
+                .and_then(|engine| engine.tab_info(engine_tab).ok())
+        } else {
+            None
+        };
         let profile = known_profile
-            .or_else(|| {
-                self.engine()
-                    .and_then(|engine| engine.tab_info(engine_tab).ok())
-                    .and_then(|info| info.profile)
-            })
-            .or_else(|| {
-                let listed_profile = &state.tab(tab.as_str())?.profile_id;
-                self.bridge.lock().profiles.engine_of(listed_profile)
-            });
-        let replaced = {
+            .or_else(|| native.as_ref().and_then(|info| info.profile))
+            .or_else(|| self.bridge.lock().profiles.engine_of(&listed?.profile_id));
+        let (replaced, woke) = {
             let mut bridge = self.bridge.lock();
             let prev = bridge.tabs.by_left(tab).copied();
             bridge.tabs.insert(tab.clone(), engine_tab);
@@ -1297,39 +1300,59 @@ impl AppCoordinator {
                 Some(profile) => bridge.tab_profiles.insert(tab.clone(), profile),
                 None => bridge.tab_profiles.remove(tab),
             };
-            bridge.applied.entry(tab.clone()).or_default();
+            let fresh = prev != Some(engine_tab);
+            let replaced = prev.is_some() && fresh;
+            let woke = fresh
+                && resuming
+                && native
+                    .as_ref()
+                    .is_some_and(|info| !info.closed && !info.discarded);
+            let applied = bridge.applied.entry(tab.clone()).or_default();
+            if woke {
+                applied.asleep = false;
+            }
             bridge.pending_restores.remove(tab);
-            let replaced = prev.is_some_and(|old| old != engine_tab);
-            if replaced {
+            if replaced || woke {
                 bridge.media.waiting_for_wake.remove(tab);
             }
-            replaced
+            if fresh
+                && resuming
+                && native
+                    .as_ref()
+                    .is_some_and(|info| info.discarded && !info.closed)
+            {
+                bridge.media.waiting_for_wake.insert(tab.clone());
+            }
+            (replaced, woke)
         };
         if replaced {
             self.end_upload_arms_for_unbound_tab(tab);
             self.clear_page_media(tab);
         }
-        if let Some(engine) = self.engine() {
-            if self.backend() == EngineBackend::Mac {
-                let color = contents_background(&state, window, self.system_dark());
-                let applied = apply_contents_background(engine.as_ref(), engine_tab, color);
-                if let Some(settings) = self.bridge.lock().applied.get_mut(tab) {
-                    settings.contents_background = applied.then_some(color);
-                }
-                if applied {
-                    ardia_telemetry::counts::count("tab_loading_backdrops_applied");
-                }
+        if let Some(engine) = engine.as_ref()
+            && self.backend() == EngineBackend::Mac
+        {
+            let color = contents_background(&state, window, self.system_dark());
+            let applied = apply_contents_background(engine.as_ref(), engine_tab, color);
+            if let Some(settings) = self.bridge.lock().applied.get_mut(tab) {
+                settings.contents_background = applied.then_some(color);
             }
-            let _ = engine.tab_command(engine_tab, TabCommand::DeliverHeldPageMessages);
+            if applied {
+                ardia_telemetry::counts::count("tab_loading_backdrops_applied");
+            }
         }
         self.note_tab_had_page(tab);
         self.dispatch_quietly(Action::UpdatePage {
             tab: tab.clone(),
             update: PageUpdate {
                 engine_tab_id: Some(Some(engine_tab.to_string())),
+                discarded: woke.then_some(false),
                 ..PageUpdate::default()
             },
         });
+        if let Some(engine) = engine {
+            let _ = engine.tab_command(engine_tab, TabCommand::DeliverHeldPageMessages);
+        }
         self.mark_dirty();
     }
 

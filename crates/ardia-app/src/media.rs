@@ -6,6 +6,8 @@ use ardia_engine::{
     BrowserEngine, EngineEvent, EngineTabId, PageMessage, PipKind, Services, TabCommand,
 };
 use ardia_state::actions::{Action, PageUpdate};
+use ardia_state::model::PageKind;
+use ardia_state::tabs::Tab;
 use ardia_state::{ProfileId, TabId, WindowId};
 use ardia_ui::host_data::HostTopics;
 use ardia_ui::media::mini_player::now_ms;
@@ -17,6 +19,10 @@ use ardia_ui::media::session::{
 use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
+
+pub(crate) fn can_resume_discarded_page(tab: &Tab) -> bool {
+    tab.live.discarded && !matches!(tab.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
+}
 
 fn url_origin(url: &str) -> String {
     url::Url::parse(url)

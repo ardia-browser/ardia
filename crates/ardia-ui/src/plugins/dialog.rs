@@ -6,20 +6,18 @@ use gpui::{
 
 use super::tokens::dialog;
 use crate::look::Palette;
-use crate::primitives::sheets::{SheetFocus, panel_surface};
-
-pub type SheetDismissHandler = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+use crate::primitives::sheets::{DismissHandler, SheetFocus, panel_surface};
 use crate::scale::px;
 
 #[allow(clippy::too_many_arguments)]
-pub fn dialog_frame(
+pub(crate) fn dialog_frame(
     id: &'static str,
     width: f32,
     pad: f32,
     max_height: Option<gpui::Length>,
     p: &Palette,
     content: AnyElement,
-    sheet_dismiss: Option<SheetDismissHandler>,
+    sheet_dismiss: Option<DismissHandler>,
     on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let surface = panel_surface(p, radius::sheet(), shadow::DIALOG)

@@ -323,6 +323,7 @@ impl Render for ConsentView {
                     selected == Some(ConsentButton::Cancel),
                     p.form_accent,
                     PushButton::new("plugin-consent-cancel", "Cancel", &p)
+                        .keyboard_managed_by_parent()
                         .on_click(cx.listener(|view, _, _, cx| view.answer(false, cx)))
                         .into_any_element(),
                 ),
@@ -330,6 +331,7 @@ impl Render for ConsentView {
                     selected == Some(ConsentButton::Install),
                     p.form_accent,
                     PushButton::new("plugin-consent-confirm", button, &p)
+                        .keyboard_managed_by_parent()
                         .kind(ButtonKind::Primary)
                         .disabled(request.changed)
                         .on_click(cx.listener(|view, _, _, cx| view.answer(true, cx)))

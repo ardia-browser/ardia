@@ -167,7 +167,7 @@ impl RenderOnce for SheetFocus {
     }
 }
 
-type DismissHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type DismissHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct Dialog {

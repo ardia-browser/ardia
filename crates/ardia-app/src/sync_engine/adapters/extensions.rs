@@ -1213,14 +1213,16 @@ mod tests {
     fn first_sight_after_join_and_approval_only_keys_never_turn_on_a_disabled_copy() {
         let transport = MemoryTransport::default();
         let profile = ProfileId::default_profile();
-        let (a, _, _) = mac(
-            "AAAA",
-            vec![
-                json!({ "id": E1, "syncable": true, "version": "1.0", "approved": true, "fingerprint": "fp", "incognito": true }),
-            ],
+        let key = extension_key(E1);
+        transport.inject_at(
+            "p:x",
+            "ZZZZ",
+            ardia_state::store::now_ms() + 60_000,
+            vec![(
+                key.as_str(),
+                json!({ "on": true, "inc": true, "pin": false }),
+            )],
         );
-        let mut sa = joined();
-        run_cycle(&transport, "p:x", &mut sa, "AAAA", adapter(&a, &profile));
         let (b, ib, applied_b) = mac(
             "BBBB",
             vec![

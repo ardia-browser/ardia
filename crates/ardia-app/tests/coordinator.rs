@@ -4476,3 +4476,76 @@ fn stale_profile_during_tab_restore_preserves_saved_history_until_retry_succeeds
     );
     assert!(!entry_present.load(Ordering::SeqCst));
 }
+
+#[test]
+fn tab_moved_between_shared_spaces_closes_cleanly_when_engine_closes_it() {
+    let h = Harness::new();
+    let window = h.window();
+    let first = h
+        .app
+        .dispatch_action(Action::CreateProfile {
+            name: "First".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap()
+        .profile
+        .expect("first profile");
+    let second = h
+        .app
+        .dispatch_action(Action::CreateProfile {
+            name: "Second".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap()
+        .profile
+        .expect("second profile");
+    h.app
+        .dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: first.clone(),
+        })
+        .unwrap();
+    let _first_tab = h.open(&window, "https://first.example/");
+    h.app
+        .dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: second.clone(),
+        })
+        .unwrap();
+    let _second_seed = h.open(&window, "https://seed.example/");
+
+    h.app
+        .dispatch_action(Action::ShareProfileData {
+            profile: second,
+            with: first.clone(),
+        })
+        .unwrap();
+    h.pump();
+
+    let moved = h.open(&window, "https://moved.example/");
+    let engine_tab = h.live(&moved);
+    h.app
+        .dispatch_action(Action::MoveTabsToProfile {
+            tabs: vec![moved.clone()],
+            profile: first,
+            before: None,
+            background: false,
+        })
+        .unwrap();
+    h.pump();
+    assert_eq!(
+        h.app.engine_tab(&moved),
+        Some(engine_tab),
+        "moving between spaces sharing data keeps the live engine tab"
+    );
+
+    h.engine.emit(EngineEvent::TabWillClose { tab: engine_tab });
+    h.pump();
+    assert!(
+        h.state().tab(moved.as_str()).is_none(),
+        "a moved shared-data tab closed by the engine must close its row instead of reopening"
+    );
+    assert_eq!(h.app.engine_tab(&moved), None);
+}

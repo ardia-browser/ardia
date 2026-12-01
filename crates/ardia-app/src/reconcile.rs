@@ -1654,15 +1654,13 @@ impl AppCoordinator {
             let prev = bridge.tabs.by_left(tab).copied();
             bridge.tabs.insert(tab.clone(), engine_tab);
             bridge.tab_homes.insert(tab.clone(), window.clone());
-            let generation = listed_profile
-                .as_ref()
-                .map_or(0, |profile| bridge.profile_generation(profile));
             match engine_profile {
                 Some(engine_profile) => {
                     bridge.tab_profiles.insert(tab.clone(), engine_profile);
+                    let epoch = bridge.profiles.epoch(engine_profile);
                     bridge
                         .tab_engine_profiles
-                        .insert(tab.clone(), (engine_profile, generation));
+                        .insert(tab.clone(), (engine_profile, epoch));
                 }
                 None => {
                     bridge.tab_profiles.remove(tab);

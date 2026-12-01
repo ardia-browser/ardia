@@ -197,7 +197,7 @@ pub struct Bridge {
     pub tabs: BiMap<TabId, EngineTabId>,
     pub tab_homes: HashMap<TabId, WindowId>,
     pub tab_profiles: HashMap<TabId, EngineProfileId>,
-    pub tab_engine_profiles: HashMap<TabId, (EngineProfileId, u64)>,
+    pub tab_engine_profiles: HashMap<TabId, (EngineProfileId, Option<u64>)>,
     pub profiles: ProfileMap,
     pub profile_keys: HashMap<ProfileId, String>,
     pub profile_paths: HashMap<ProfileId, String>,

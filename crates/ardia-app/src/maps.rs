@@ -105,9 +105,18 @@ impl ProfileOwner {
 pub struct ProfileMap {
     engine: HashMap<ProfileId, EngineProfileId>,
     owners: HashMap<EngineProfileId, ProfileOwner>,
+    epochs: HashMap<EngineProfileId, u64>,
+    next_epoch: u64,
 }
 
 impl ProfileMap {
+    fn ensure_epoch(&mut self, engine_profile: EngineProfileId) -> u64 {
+        *self.epochs.entry(engine_profile).or_insert_with(|| {
+            self.next_epoch += 1;
+            self.next_epoch
+        })
+    }
+
     fn retire_owner(&mut self, profile: &ProfileId, engine_profile: EngineProfileId) {
         let mut remaining: Vec<ProfileId> = self
             .engine
@@ -117,6 +126,7 @@ impl ProfileMap {
             .collect();
         if remaining.is_empty() {
             self.owners.remove(&engine_profile);
+            self.epochs.remove(&engine_profile);
             return;
         }
         let dropped = ProfileOwner::of(profile);
@@ -144,6 +154,7 @@ impl ProfileMap {
         {
             self.retire_owner(&profile, previous);
         }
+        self.ensure_epoch(engine_profile);
         let keep = owner.is_private() && self.owners.contains_key(&engine_profile);
         if !keep {
             self.owners.insert(engine_profile, owner);
@@ -157,6 +168,7 @@ impl ProfileMap {
         {
             self.retire_owner(&profile, previous);
         }
+        self.ensure_epoch(engine_profile);
     }
 
     pub fn note_owner(&mut self, engine_profile: EngineProfileId, owner: ProfileOwner) {
@@ -182,7 +194,12 @@ impl ProfileMap {
             self.engine.remove(profile);
         }
         self.owners.remove(&engine_profile);
+        self.epochs.remove(&engine_profile);
         forgotten
+    }
+
+    pub fn epoch(&self, engine_profile: EngineProfileId) -> Option<u64> {
+        self.epochs.get(&engine_profile).copied()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&ProfileId, EngineProfileId)> {

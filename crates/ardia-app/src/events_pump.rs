@@ -1977,8 +1977,9 @@ impl AppCoordinator {
         let Some(listed) = state.tab(state_tab.as_str()) else {
             return;
         };
-        let current_gen = self.bridge.lock().profile_generation(&listed.profile_id);
-        if bound_engine_profile.is_some_and(|(_, bound_gen)| bound_gen != current_gen) {
+        if let Some((bound_profile, Some(bound_epoch))) = bound_engine_profile
+            && self.bridge.lock().profiles.epoch(bound_profile) != Some(bound_epoch)
+        {
             self.mark_dirty();
             return;
         }

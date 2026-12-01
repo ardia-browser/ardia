@@ -253,6 +253,11 @@ thread_local! {
     static LISTS: RefCell<HashMap<SharedString, Memory>> = RefCell::new(HashMap::new());
     static HANDLES: RefCell<HashMap<SharedString, ScrollHandle>> = RefCell::new(HashMap::new());
     static OWNERS: RefCell<HashMap<SharedString, SharedString>> = RefCell::new(HashMap::new());
+    static SETTLE_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+pub fn settle_generation() -> u64 {
+    SETTLE_GENERATION.with(std::cell::Cell::get)
 }
 
 fn with_memory<R>(key: &SharedString, f: impl FnOnce(&mut Memory) -> R) -> R {
@@ -427,7 +432,8 @@ pub fn band(key: &str, item: &str) -> Option<(f32, f32)> {
         } else {
             m.viewport_hint.filter(|&h| h > 0.0)?
         };
-        let view_top = -points(handle.offset().y) - m.content_top.unwrap_or(0.0);
+        let content_top = m.content_top?;
+        let view_top = -points(handle.offset().y) - content_top;
         Some((
             view_top - top - OVERSCAN,
             view_top + viewport - top + OVERSCAN,
@@ -817,6 +823,7 @@ impl<'a> VirtualList<'a> {
                     }
                 });
                 if settle {
+                    SETTLE_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
                     window.on_next_frame(move |window, cx| redraw.run(window, cx));
                 }
             })

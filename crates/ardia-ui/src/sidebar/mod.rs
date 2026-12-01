@@ -220,7 +220,6 @@ thread_local! {
     static LIST_OFFSETS: RefCell<HashMap<String, (f32, Instant)>> = RefCell::new(HashMap::new());
     static LIST_CADENCE: RefCell<ScrollCadence> = RefCell::new(ScrollCadence::default());
     static PAGE_SNAPSHOTS: RefCell<HashMap<String, CachedPageSnapshot>> = RefCell::new(HashMap::new());
-    static LAST_A11Y_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 const NEW_SCROLL_GAP_MS: f32 = 250.0;
@@ -1167,6 +1166,7 @@ enum SlidingPrepaint {
         Bounds<Pixels>,
         Vec<Bounds<Pixels>>,
         Vec<(String, Bounds<Pixels>)>,
+        bool,
     ),
 }
 
@@ -1214,7 +1214,6 @@ impl Element for CachedSlidingPage {
         let scale = window.scale_factor().to_bits();
         let epoch = window.scene_snapshot_epoch();
         let a11y_active = window.is_a11y_active();
-        LAST_A11Y_ACTIVE.with(|flag| flag.set(a11y_active));
         if let Some((
             cached_scale,
             cached_epoch,
@@ -1252,11 +1251,13 @@ impl Element for CachedSlidingPage {
             return Some(SlidingPrepaint::Live(element));
         }
         let capture_mask = slide_capture_mask(bounds.size);
+        let settle_before = crate::primitives::virtual_list::settle_generation();
         let (_, debug_bounds) = window.capture_debug_bounds(|window| {
             window.prepaint_inert_for_snapshot(capture_mask, |window| {
                 element.prepaint_at(gpui::point(px(0.0), px(0.0)), window, cx);
             });
         });
+        let cacheable = crate::primitives::virtual_list::settle_generation() == settle_before;
         let handle = scroll_edge::handle(&self.slot_key);
         let (scroll_bounds, scroll_child_bounds) = handle.bounds_snapshot();
         handle.set_bounds_translated(scroll_bounds, &scroll_child_bounds, bounds.origin);
@@ -1266,6 +1267,7 @@ impl Element for CachedSlidingPage {
             scroll_bounds,
             scroll_child_bounds,
             debug_bounds,
+            cacheable,
         ))
     }
 
@@ -1289,6 +1291,7 @@ impl Element for CachedSlidingPage {
                 scroll_bounds,
                 scroll_child_bounds,
                 mut debug_bounds,
+                cacheable,
             )) => {
                 let capture_mask = slide_capture_mask(bounds.size);
                 let ((snapshot, paint_debug_bounds), painted_log) = paint_log::capture(|| {
@@ -1308,21 +1311,23 @@ impl Element for CachedSlidingPage {
                 let painted_log = std::rc::Rc::new(painted_log);
                 let scale = window.scale_factor().to_bits();
                 let epoch = window.scene_snapshot_epoch();
-                PAGE_SNAPSHOTS.with(|m| {
-                    m.borrow_mut().insert(
-                        self.slot_key.clone(),
-                        CachedPageSnapshot {
-                            key: self.snap_key.clone(),
-                            scale,
-                            epoch,
-                            snapshot: std::rc::Rc::clone(&snapshot),
-                            scroll_bounds,
-                            scroll_child_bounds: std::rc::Rc::clone(&scroll_child_bounds),
-                            debug_bounds: std::rc::Rc::clone(&debug_bounds),
-                            painted_log: std::rc::Rc::clone(&painted_log),
-                        },
-                    );
-                });
+                if cacheable {
+                    PAGE_SNAPSHOTS.with(|m| {
+                        m.borrow_mut().insert(
+                            self.slot_key.clone(),
+                            CachedPageSnapshot {
+                                key: self.snap_key.clone(),
+                                scale,
+                                epoch,
+                                snapshot: std::rc::Rc::clone(&snapshot),
+                                scroll_bounds,
+                                scroll_child_bounds: std::rc::Rc::clone(&scroll_child_bounds),
+                                debug_bounds: std::rc::Rc::clone(&debug_bounds),
+                                painted_log: std::rc::Rc::clone(&painted_log),
+                            },
+                        );
+                    });
+                }
                 paint_log::replay_translated(&painted_log, bounds.origin, clip);
                 window.replay_scene_snapshot_translated(&snapshot, bounds.origin, clip);
             }
@@ -1372,11 +1377,12 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
         let has_plugin_sidebar = !c.window.profile_id.is_incognito()
             && crate::plugins::overlays::mounted_sidebar(&c.window.id).is_some();
         let can_snapshot = sliding
-            && !LAST_A11Y_ACTIVE.with(std::cell::Cell::get)
+            && !c.ui.a11y_active
             && c.ui.rename.is_none()
             && !handle.has_pending_scroll()
             && folding.is_none()
             && !has_plugin_sidebar
+            && !crate::sidebar::live_folders::has_folders(&profile)
             && c.host.sidebar_player_tab(&c.window.id, &profile).is_none();
         if can_snapshot {
             let scroll_y = crate::scale::points(handle.offset().y).to_bits();
@@ -1432,7 +1438,10 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
             };
             let cached = PAGE_SNAPSHOTS.with(|m| {
                 m.borrow().get(&slot_key).and_then(|entry| {
-                    (entry.key == snap_key).then(|| {
+                    let valid = entry.key == snap_key
+                        && entry.scale == c.ui.scale_bits
+                        && entry.epoch == c.ui.snapshot_epoch;
+                    valid.then(|| {
                         (
                             entry.scale,
                             entry.epoch,

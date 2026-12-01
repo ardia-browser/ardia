@@ -778,7 +778,16 @@ impl GlassLayout {
             .regions
             .iter()
             .filter(|(_, _, placement)| placement.group.is_none())
-            .map(|(id, order, placement)| (*order, *id, 0, 0, 0, placement.frame))
+            .map(|(id, order, placement)| {
+                let [x0, y0, x1, y1] = placement.shown();
+                let visible = [
+                    placement.frame[0] + x0,
+                    placement.frame[1] + y0,
+                    (x1 - x0).max(0.),
+                    (y1 - y0).max(0.),
+                ];
+                (*order, *id, 0, 0, 0, visible)
+            })
             .chain(self.groups.iter().map(|(key, order, bounds)| {
                 let left = key.clip[0].max(bounds[0]);
                 let bottom = key.clip[1].max(bounds[1]);
@@ -800,11 +809,49 @@ impl GlassLayout {
     }
 }
 
+fn rects_overlap(a: [f64; 4], b: [f64; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+fn group_member_orders(layout: &GlassLayout) -> Vec<(GroupKey, Vec<(u64, [f64; 4])>)> {
+    layout
+        .groups
+        .iter()
+        .map(|(group, ..)| {
+            let members = layout
+                .regions
+                .iter()
+                .filter(|(_, _, placement)| placement.group == Some(*group))
+                .map(|(id, _, placement)| (*id, placement.frame))
+                .collect();
+            (*group, members)
+        })
+        .collect()
+}
+
+fn member_restacks_overlap(previous: &[(u64, [f64; 4])], next: &[(u64, [f64; 4])]) -> bool {
+    for (i, (id_a, frame_a)) in next.iter().enumerate() {
+        let Some(prev_a) = previous.iter().position(|(id, _)| id == id_a) else {
+            continue;
+        };
+        for (id_b, frame_b) in &next[i + 1..] {
+            let Some(prev_b) = previous.iter().position(|(id, _)| id == id_b) else {
+                continue;
+            };
+            if prev_a > prev_b && rects_overlap(*frame_a, *frame_b) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[derive(Default)]
 pub(super) struct GlassHost {
     views: Pool<Retained<NSView>, u64, GlassPlacement>,
     groups: Pool<GroupView, GroupKey, GroupPlacement>,
     slot_members: Vec<(*const NSView, Vec<*const NSView>)>,
+    group_orders: Vec<(GroupKey, Vec<(u64, [f64; 4])>)>,
 }
 
 impl GlassHost {
@@ -821,6 +868,12 @@ impl GlassHost {
                         || prev.holes != next.holes
                         || prev.group != next.group
                 })
+            || group_member_orders(layout).iter().any(|(group, members)| {
+                self.group_orders
+                    .iter()
+                    .find(|(key, _)| key == group)
+                    .is_some_and(|(_, prev)| member_restacks_overlap(prev, members))
+            })
     }
 
     pub(super) fn sync(
@@ -879,6 +932,7 @@ impl GlassHost {
             }
         }
         self.slot_members = slot_members;
+        self.group_orders = group_member_orders(layout);
         let mut dirty_groups = group_ops.changed;
         dirty_groups.extend(membership_changed_groups);
         for group_key in &glass_ops.changed_groups {

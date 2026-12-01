@@ -334,8 +334,12 @@ impl PaintTransform {
     }
 
     pub(crate) fn animation(&self, mut animation: SpriteAnimation) -> SpriteAnimation {
-        if self.rotates() || !self.is_uniform() {
-            animation.paint_matrix = Some(self.matrix_of_transform());
+        if animation.paint_matrix.is_some() || self.rotates() || !self.is_uniform() {
+            let matrix = self.matrix_of_transform();
+            animation.paint_matrix = Some(match animation.paint_matrix {
+                Some(inner) => matrix.compose(inner),
+                None => matrix,
+            });
             return animation;
         }
         let scale_factor = animation.scale_factor * self.scale.x;

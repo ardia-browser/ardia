@@ -707,6 +707,7 @@ impl Scene {
             Primitive::NativeView(mut native_view) => {
                 native_view.bounds = transform.bounds(native_view.bounds);
                 native_view.content_mask = transform.content_mask(native_view.content_mask);
+                native_view.hole_corner_radii = transform.corners(native_view.hole_corner_radii);
                 let scales = transform.scale();
                 if transform.is_uniform() {
                     native_view.scale *= scales.x;

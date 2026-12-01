@@ -490,7 +490,10 @@ impl MetalFrames {
                 .frame_committed
                 .borrow()
                 .store(committed.to_bits(), Ordering::Relaxed);
-            gesture.presenter.borrow_mut().presented(started, committed);
+            gesture
+                .presenter
+                .borrow_mut()
+                .presented(started.max(committed), committed);
         }
     }
 

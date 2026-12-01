@@ -405,7 +405,18 @@ impl EffectLayout {
             .regions
             .iter()
             .filter(|(_, _, placement)| placement.layer.is_none())
-            .map(|(id, order, placement)| (*order, *id, placement.frame))
+            .map(|(id, order, placement)| {
+                let visible = match placement.mask {
+                    EffectMask::Shaped { clip, .. } => [
+                        placement.frame[0] + clip[0],
+                        placement.frame[1] + clip[1],
+                        clip[2],
+                        clip[3],
+                    ],
+                    _ => placement.frame,
+                };
+                (*order, *id, visible)
+            })
             .collect::<Vec<_>>();
         entries.sort_by_key(|(order, ..)| *order);
         entries

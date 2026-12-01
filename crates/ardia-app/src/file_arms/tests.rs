@@ -269,7 +269,7 @@ fn chooser_enforces_engine_tab_window_and_folder_contract() {
         s.window = Some(win_id.clone());
         s
     };
-    arm(&arms, &scratch, tab_spec("f-m1"), T0).expect("armed");
+    arm(&arms, &scratch, tab_spec("f-e1"), T0).expect("armed");
     let replaced = arms
         .answer_chooser(
             &state,
@@ -287,10 +287,10 @@ fn chooser_enforces_engine_tab_window_and_folder_contract() {
         .finish()
         .0;
     assert_eq!(replaced, None);
-    assert_eq!(view(&arms, "f-m1", T0)["state"], "cleared");
-    assert_eq!(view(&arms, "f-m1", T0)["reason"], "navigated");
+    assert_eq!(view(&arms, "f-e1", T0)["state"], "cleared");
+    assert_eq!(view(&arms, "f-e1", T0)["reason"], "navigated");
 
-    arm(&arms, &scratch, tab_spec("f-m2"), T0 + 1.0).expect("armed");
+    arm(&arms, &scratch, tab_spec("f-e2"), T0 + 1.0).expect("armed");
     let moved = arms
         .answer_chooser(
             &state,
@@ -308,10 +308,10 @@ fn chooser_enforces_engine_tab_window_and_folder_contract() {
         .finish()
         .0;
     assert_eq!(moved, None);
-    assert_eq!(view(&arms, "f-m2", T0 + 1.0)["state"], "cleared");
-    assert_eq!(view(&arms, "f-m2", T0 + 1.0)["reason"], "tabMoved");
+    assert_eq!(view(&arms, "f-e2", T0 + 1.0)["state"], "cleared");
+    assert_eq!(view(&arms, "f-e2", T0 + 1.0)["reason"], "tabMoved");
 
-    arm(&arms, &scratch, tab_spec("f-m2b"), T0 + 1.5).expect("armed");
+    arm(&arms, &scratch, tab_spec("f-e2b"), T0 + 1.5).expect("armed");
     let unmapped = arms
         .answer_chooser(
             &state,
@@ -329,10 +329,10 @@ fn chooser_enforces_engine_tab_window_and_folder_contract() {
         .finish()
         .0;
     assert_eq!(unmapped, None);
-    assert_eq!(view(&arms, "f-m2b", T0 + 1.5)["state"], "cleared");
-    assert_eq!(view(&arms, "f-m2b", T0 + 1.5)["reason"], "tabMoved");
+    assert_eq!(view(&arms, "f-e2b", T0 + 1.5)["state"], "cleared");
+    assert_eq!(view(&arms, "f-e2b", T0 + 1.5)["reason"], "tabMoved");
 
-    arm(&arms, &scratch, tab_spec("f-m3"), T0 + 2.0).expect("armed");
+    arm(&arms, &scratch, tab_spec("f-e3"), T0 + 2.0).expect("armed");
     let folder = arms
         .answer_chooser(
             &state,
@@ -350,8 +350,8 @@ fn chooser_enforces_engine_tab_window_and_folder_contract() {
         .finish()
         .0;
     assert_eq!(folder, Some(None));
-    assert_eq!(view(&arms, "f-m3", T0 + 2.0)["state"], "failed");
-    assert_eq!(view(&arms, "f-m3", T0 + 2.0)["reason"], "wantsFolder");
+    assert_eq!(view(&arms, "f-e3", T0 + 2.0)["state"], "failed");
+    assert_eq!(view(&arms, "f-e3", T0 + 2.0)["reason"], "wantsFolder");
 }
 
 #[test]

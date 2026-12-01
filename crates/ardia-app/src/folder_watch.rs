@@ -377,9 +377,7 @@ mod platform {
                     .map(|r| (&r.real, &r.stream))
                     .eq(state.roots.iter().map(|r| (&r.real, &r.stream)));
                 let missing = state.stream == 0 && !next.is_empty();
-                if (!same || missing) && restart(inner, &mut state, &next) {
-                    state.roots = next;
-                } else if same && !missing {
+                if (same && !missing) || restart(inner, &mut state, &next) {
                     state.roots = next;
                 }
             });

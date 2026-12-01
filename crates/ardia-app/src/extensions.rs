@@ -2376,8 +2376,8 @@ mod tests {
             ),
             ardia_state::ids::IdGen::with_launch("ext-coalesce"),
         ));
-        let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
-        let shared: Arc<dyn ardia_engine::BrowserEngine> = engine.clone();
+        let shared: Arc<dyn ardia_engine::BrowserEngine> =
+            Arc::new(ardia_engine::MockBrowserEngine::started());
         let app = AppCoordinator::new(store, shared, crate::CoordinatorConfig::default());
         app.start();
         app.pump();

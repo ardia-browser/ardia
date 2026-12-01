@@ -569,7 +569,8 @@ fn arranging_a_pinned_group_keeps_members_with_stale_tile_replicas() {
         Some(TabPin::TILE);
     w.act(Action::ArrangeTabs {
         window: main.clone(),
-        tabs: vec![wiki, mail],
+        tabs: vec![wiki.clone(), mail.clone()],
+        moved: vec![wiki, mail],
     });
     for window in [&main, &other] {
         assert!(profile_tiles(&w.state, window, &ProfileId::default_profile()).is_empty());

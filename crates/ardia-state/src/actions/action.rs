@@ -281,6 +281,7 @@ pub enum Action {
     ArrangeTabs {
         window: WindowId,
         tabs: Vec<TabId>,
+        moved: Vec<TabId>,
     },
     CleanUpTabs {
         tabs: Vec<TabId>,

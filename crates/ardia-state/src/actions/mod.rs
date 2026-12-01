@@ -576,7 +576,11 @@ impl<'a> Tx<'a> {
             Action::ToggleReopenAtPinnedUrl { tab } => self.toggle_reopen_at_pinned_url(&tab),
             Action::ClearUnpinned { window } => self.clear_unpinned(&window).map(|_| ()),
             Action::CloseDuplicateTabs { window } => self.close_duplicate_tabs(&window).map(|_| ()),
-            Action::ArrangeTabs { window, tabs } => self.arrange_tabs(&window, &tabs),
+            Action::ArrangeTabs {
+                window,
+                tabs,
+                moved,
+            } => self.arrange_tabs(&window, &tabs, moved),
             Action::CleanUpTabs { tabs } => {
                 self.clean_up_tabs(&tabs);
                 Ok(())

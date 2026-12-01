@@ -628,7 +628,7 @@ impl SyncEngine {
         if let Some(baseline) = inner.writer.deferred_baseline() {
             let saved = handle.lock().head().doc.clone();
             let mut live = inner.doc.lock();
-            match migrate::replay_tab_closes(baseline, &live, &saved) {
+            match store::migrate::replay_tab_closes(baseline, &live, &saved) {
                 Ok(Some(closes)) => {
                     live.extra.insert("tabCloses".into(), closes);
                 }

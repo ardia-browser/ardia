@@ -222,6 +222,9 @@ fn patch_value(
             let saved = raw
                 .entry(key.clone())
                 .or_insert_with(|| Value::Object(Map::new()));
+            if path.len() == 1 && key == "types" && saved.is_null() {
+                *saved = Value::Object(Map::new());
+            }
             let saved = saved
                 .as_object_mut()
                 .ok_or_else(|| problem("isn't an object"))?;

@@ -659,6 +659,62 @@ fn peek_cast_native_dialog_closes_after_a_direct_foreground_link() {
 }
 
 #[test]
+fn peek_cast_retries_after_an_open_report_without_a_mapped_tab() {
+    let h = Harness::new(CoordinatorConfig::default(), |_| {});
+    let peek = open_peek_for_cast(&h);
+    h.engine.emit(EngineEvent::CastDialog {
+        tab: None,
+        dialog: CastDialog {
+            id: 7,
+            open: true,
+            ..CastDialog::default()
+        },
+    });
+    h.app.pump();
+    assert_eq!(cast_popover(&h), None);
+    report_cast(&h, &peek, 7);
+    assert_eq!(cast_popover(&h), Some(Popover::Cast(peek, 7)));
+}
+
+#[test]
+fn peek_cast_rejected_by_settlement_is_dismissed() {
+    let h = Harness::new(CoordinatorConfig::default(), |_| {});
+    let peek = open_peek_for_cast(&h);
+    h.app
+        .dispatch_action(Action::NewTab {
+            window: h.window(),
+            tab: ardia_state::actions::NewTab {
+                url: Some("https://replacement.example/".into()),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let outcome = h
+        .app
+        .store()
+        .dispatch(Action::SetPopover {
+            window: h.window(),
+            popover: Some(Popover::Cast(peek.clone(), 7)),
+        })
+        .unwrap();
+    assert_eq!(cast_popover(&h), None);
+    assert_eq!(outcome.changes.closed_cast_dialogs, [7]);
+
+    report_cast(&h, &h.active(), 8);
+    let outcome = h
+        .app
+        .store()
+        .dispatch(Action::SetPopover {
+            window: h.window(),
+            popover: Some(Popover::Cast(peek, 9)),
+        })
+        .unwrap();
+    let mut dismissed = outcome.changes.closed_cast_dialogs;
+    dismissed.sort_unstable();
+    assert_eq!(dismissed, [8, 9]);
+}
+
+#[test]
 fn imports_stream_progress_per_stage_and_report_failures() {
     let h = Harness::new(CoordinatorConfig::default(), |_| {});
     let (hits, _subscription) = h.counter(HostTopics::IMPORT);

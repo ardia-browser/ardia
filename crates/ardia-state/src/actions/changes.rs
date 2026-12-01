@@ -97,20 +97,21 @@ pub(crate) fn settle_cast_popovers<'a>(
         let shown = cast
             .filter(|(tab, _)| after.tab_is_active_or_peek(window.as_str(), tab))
             .map(|(_, id)| id);
-        if cast.is_some()
-            && shown.is_none()
-            && let Some(w) = Arc::make_mut(&mut after.windows).get_mut(window)
-        {
-            Arc::make_mut(w).chrome.popover = None;
-            changed = true;
-        }
         if let Some(Popover::Cast(_, previous)) = before
             .windows
             .get(window)
             .and_then(|w| w.chrome.popover.as_ref())
             && shown != Some(*previous)
         {
-            dismissed.push(*previous);
+            push_unique(dismissed, previous);
+        }
+        if let Some((_, id)) = cast
+            && shown.is_none()
+            && let Some(w) = Arc::make_mut(&mut after.windows).get_mut(window)
+        {
+            Arc::make_mut(w).chrome.popover = None;
+            push_unique(dismissed, &id);
+            changed = true;
         }
     }
     changed

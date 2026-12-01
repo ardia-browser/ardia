@@ -144,6 +144,10 @@ impl AppCoordinator {
         dialog: &CastDialog,
         event: EngineEvent,
     ) {
+        let tab = engine_tab.and_then(|id| self.state_tab(id));
+        if dialog.open && tab.is_none() {
+            return;
+        }
         let key = PromptKey::CastDialog(dialog.id);
         let opened = {
             let mut bridge = self.bridge.lock();
@@ -156,7 +160,7 @@ impl AppCoordinator {
                 false
             }
         };
-        let Some(tab) = engine_tab.and_then(|tab| self.state_tab(tab)) else {
+        let Some(tab) = tab else {
             return;
         };
         let state = self.store.snapshot();

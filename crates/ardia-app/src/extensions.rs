@@ -692,7 +692,11 @@ impl AppCoordinator {
     }
 
     pub(crate) fn fetch_extensions(&self, profile: &ProfileId) {
-        let (Some(engine), Some(dir)) = (self.engine(), self.service_profile_dir(profile)) else {
+        let (Some(engine), Some(engine_profile), Some(dir)) = (
+            self.engine(),
+            self.engine_profile(profile),
+            self.service_profile_dir(profile),
+        ) else {
             return;
         };
         let watch = {
@@ -745,6 +749,9 @@ impl AppCoordinator {
             let Some(me) = me.upgrade() else {
                 return;
             };
+            if me.engine_profile(&profile) != Some(engine_profile) {
+                return;
+            }
             me.read_new_tab_list(&profile, listed.as_ref().ok().cloned(), profile_dir);
             let items = match listed {
                 Ok(value) => {

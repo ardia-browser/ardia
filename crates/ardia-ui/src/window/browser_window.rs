@@ -3062,6 +3062,7 @@ impl BrowserWindowView {
             field_hidden: self.state.minimalism_in(id)
                 || ardia_theme::theme_look::hides("addressField")
                 || ardia_theme::theme_look::address_field_bottom(),
+            page_clears_peek: self.sidebar_edge.empty.shown,
         });
         self.layout = Some(computed);
         computed
@@ -3549,6 +3550,13 @@ impl BrowserWindowView {
         let window_full = self.window_full_screen(window);
         let page_full = self.full_screen_page().is_some();
         let mut layout = self.compute_layout(window, now);
+        self.sidebar_edge.empty.note_new_tab_room(
+            is_new_tab_page(
+                state
+                    .active_tab(self.window_id.as_str())
+                    .map(|t| t.as_ref()),
+            ) && crate::ntp::moves_for_peek(&layout),
+        );
         crate::sidebar::drag::note_sidebar_shown(
             self.window_id.as_str(),
             layout.sidebar.or(layout.peek).map(|rect| (rect.x, rect.w)),

@@ -22,11 +22,19 @@ impl Browser {
     }
 
     pub fn open_with(cx: &mut TestAppContext, prepare: impl FnOnce(&MockUiHost)) -> Browser {
+        Self::open_on(cx, |_| {}, Some("https://example.com/docs/start"), prepare)
+    }
+
+    pub fn open_on(
+        cx: &mut TestAppContext,
+        before: impl FnOnce(&MockUiHost),
+        url: Option<&str>,
+        prepare: impl FnOnce(&MockUiHost),
+    ) -> Browser {
         cx.update(bind_global_keybindings);
         let host = MockUiHost::fresh();
-        let window = host
-            .open_window(WindowKind::Main, Some("https://example.com/docs/start"))
-            .expect("a window");
+        before(&host);
+        let window = host.open_window(WindowKind::Main, url).expect("a window");
         prepare(&host);
         let shared: Arc<dyn UiHost> = host.clone();
         let handle = cx

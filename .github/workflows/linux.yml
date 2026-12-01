@@ -37,6 +37,7 @@ on:
       - "third_party/liquid-glass/**"
       - "packages/ardiacore/prebuilt-engines-linux.tsv"
       - "packages/ardiacore/tests/ubo-scriptlets.test.mjs"
+      - "packages/ardiacore/tests/ubo-unbreak.test.mjs"
       - "packages/shaders/assets/meadow/**"
       - "packages/shaders/windows/**"
       - "engine/ardiacore-linux/**"
@@ -289,7 +290,7 @@ jobs:
             (cd "$RUNNER_TEMP/dist" && sha256sum "$PACKAGE_NAME.$built" > "$PACKAGE_NAME.$built.sha256")
           done
       - name: Content blocker patches
-        run: node --test packages/ardiacore/tests/ubo-scriptlets.test.mjs
+        run: node --test packages/ardiacore/tests/ubo-scriptlets.test.mjs packages/ardiacore/tests/ubo-unbreak.test.mjs
       - name: Smoke
         run: |
           set -euo pipefail

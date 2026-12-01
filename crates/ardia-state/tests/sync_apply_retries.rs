@@ -546,3 +546,38 @@ fn a_waiting_adapter_with_nothing_pending_counts_no_wait() {
     night.cycle_after(CYCLE_MS);
     assert_eq!(night.last.as_ref().map(|c| c.applies_waited), Some(1));
 }
+
+#[test]
+fn recovered_copies_each_keep_their_own_retention_across_cycles() {
+    let (mut state, _) = remote_changes_waiting();
+    let hour = 3_600_000;
+    let recovered = |id: i64| {
+        let mut batch = failed_batch(id, "an-earlier-launch", &[0], new);
+        batch["r"] = json!(1);
+        batch
+    };
+    let young = now() - hour;
+    state.applying = Some(valid_batches(Some(&json!([
+        recovered(now() - 23 * hour),
+        recovered(young)
+    ]))));
+    let launch = ardia_state::sync_engine::apply_batches::Launch {
+        id: LAUNCH,
+        monotonic: later(),
+        native_save_ms: 30_000.0,
+    };
+    start_applying(&mut state, now(), launch);
+    assert_eq!(state.applying.iter().flatten().count(), 2);
+    start_applying(&mut state, now() + 2 * hour, launch);
+    let kept: Vec<(i64, usize)> = state
+        .applying
+        .iter()
+        .flatten()
+        .map(|b| (b.id, b.k.len()))
+        .collect();
+    assert_eq!(
+        kept,
+        vec![(young, 1)],
+        "the younger copy outlives the older one"
+    );
+}

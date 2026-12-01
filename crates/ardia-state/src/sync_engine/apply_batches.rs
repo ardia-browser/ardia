@@ -372,7 +372,8 @@ fn drop_repeated_steps(list: &mut Vec<ApplyBatch>, launch: &str) -> u64 {
                 let id = (list[i].p.clone(), key.clone());
                 let alike = latest.get(&id).is_some_and(|(prior, prior_step)| {
                     list[*prior].ok.is_some() == list[i].ok.is_some()
-                        && list[*prior].r.is_some() == list[i].r.is_some()
+                        && list[*prior].r.is_none()
+                        && list[i].r.is_none()
                         && prior_step == step
                 });
                 if alike {

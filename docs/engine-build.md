@@ -2,7 +2,7 @@
 
 Ardia runs on ArdiaCore: Chrome's own framework (`//chrome:chrome_framework`) built from our Chromium tree, with our
 layers linked in (`docs/ardiacore-spike.md`). The tree is **Chromium 158.0.8127.88** (`CHROMIUM_VERSION` in
-`env.sh`), plus **Helium** 0.22.4 (helium-chromium) and 0.22.4.1 (helium-macos) minus a short skip list, then our
+`env.sh`), plus **Helium** 0.22.5 (helium-chromium) and 0.22.5.1 (helium-macos) minus a short skip list, then our
 patch series. Nothing of CEF's is checked out or built. CEF left the tree
 on 2026-10-09: its 117 patches to Chrome are gone, except a few kept as `chromium-cef-carryover.patch`
 ([below](#cefs-117-patches)), and the seams of theirs ArdiaCore used are our own hooks H1–H6
@@ -681,7 +681,7 @@ Rules for editing the tree after the first build:
      checkout first and syncing again took 3.5 minutes in all, so do that up front.
   5. Step 3's `guard` stage fails when a skipped patch has left Helium's series (check what replaced it) or an
      applied one now touches what a skip protects (Safe Storage, password saving, Sparkle, the product dir, mDNS);
-     `GUARD_ALLOWED` in `03-helium.py` lists the hits reviewed for 0.19.4 (unchanged through 0.22.4). A patch that no longer applies without
+     `GUARD_ALLOWED` in `03-helium.py` lists the hits reviewed for 0.19.4 (unchanged through 0.22.5). A patch that no longer applies without
      fuzz fails `patches`, and names any skipped patch that shares its files.
   6. Our patches and the hooks may need their context refreshed; `series.py check` and `apply.sh --check` say
      which. A patch whose file moved is rewritten for the new path, and the new path's file goes into the series
@@ -690,7 +690,7 @@ Rules for editing the tree after the first build:
 ## Helium
 
 [Helium](https://github.com/imputnet/helium-chromium) is built on ungoogled-chromium. Step 3 (`03-helium.py`) applies
-helium-chromium 0.22.4's series and then helium-macos 0.22.4.1's, as `patch -p1 -l -N` with no fuzz (Helium allows 2).
+helium-chromium 0.22.5's series and then helium-macos 0.22.5.1's, as `patch -p1 -l -N` with no fuzz (Helium allows 2).
 Helium's build-time downloads (its uBlock Origin, the onboarding page, the non-free search engine data) are never
 fetched, and the hunks of its patches that edit them are left out.
 
@@ -708,6 +708,7 @@ fetched, and the hunks of its patches that edit them are left out.
 | `helium/core/use-system-python3`, `helium/core/rbe-nativelink-config`, `helium/macos/rbe-linux-clang-wrapper` | Helium's build setup (`.gn`'s `script_executable` would rerun every action; its remote build) |
 | `helium/macos/chromium-signing` | Helium's signing flow; `scripts/release.sh` signs Ardia |
 | `helium/core/pins/{pin-state,pin-sync,sync-splits,sync-drags,hibernate-on-close,pinned-url,open-links-outside,migrate-legacy-pins,persistent-pins-pref}`, `helium/ui/{pins-ui,drag-to-pin}` | Helium 0.22.2's shared pinned tabs (and 0.22.4's pref that turns them off), their tab-strip UI and 0.22.4's pinning by drag in that tab strip; Ardia keeps its own pins in the sidebar |
+| `helium/core/clear-data-on-exit`, `helium/settings/clear-data-on-exit-settings` | Helium 0.22.5's "On exit" choices in the Clear browsing data dialog delete data when a profile's last Browser closes, and Ardia closes every Browser of a profile it unloads when idle (`ardiacore_engine_idle_profiles.mm`), so a background profile would lose its cookies or history with Ardia still open |
 
 The `guard` stage checks, before anything is applied, that every skipped patch is still in Helium's series and that no
 applied patch's added lines touch what a skip protects, beyond the reviewed hits in `GUARD_ALLOWED`. Some patches
@@ -747,7 +748,8 @@ Helium host; `helium-check-build.py` fails a build whose binary or paks name one
 **What our series undoes** (each patch is in the table above):
 
 - `chromium-webstore-direct`: Web Store installs and extension updates go straight to Google again, not through
-  Helium's proxy.
+  Helium's proxy. Store extensions update through Chrome's update service with Chrome's own request (Helium 0.22.5's
+  `proxy-extension-downloads` sends a trimmed one, to its proxy alone).
 - `chromium-extension-updates` and `chromium-component-updater-security-only`: the extension and component updaters
   check Google's servers (Helium leaves their URLs empty), every component registers again, the component updater
   fetches only CRLSet, PKI Metadata and the SSL error assistant, and CUP is back on.
@@ -815,6 +817,56 @@ step is checked against the bot's own comments, so a run that failed halfway is 
 repeated comment. Run it locally with `GITHUB_TOKEN=$(gh auth token) node scripts/engine/upstream-pins.mjs` (add
 `--issue --dry-run` with `GITHUB_REPOSITORY` to see the issue plan; real writes come only from the workflow), or
 dispatch the workflow with `dry_run`. The script and the workflow sit outside every engine key.
+
+### 0.22.4 → 0.22.5 (Chromium 158.0.8127.88, 2026-11-29)
+
+A Helium-only release on the same Chromium: helium-chromium 0.22.5 (`8998435`), helium-macos, helium-linux and
+helium-windows 0.22.5.1 (each one's `helium-chromium` submodule is exactly that tag). What changed in Helium, and what
+we did:
+
+- **Series.** helium-chromium added `upstream-fixes/protocol-handlers-radio-selection` (Chromium's fix for
+  chrome://settings/handlers, whose radio buttons showed neither choice and flipped handlers off),
+  `helium/core/clear-data-on-exit` with `helium/settings/clear-data-on-exit-settings` (an "On exit" choice per data
+  type in the Clear browsing data dialog, all off by default, run by Chrome's own `ClearBrowsingDataOnExitList`
+  machinery when a profile's last Browser closes, now also when that was an Incognito window), and
+  `helium/ui/fix-fractional-scale-gap`; it
+  renamed `helium/ui/center-window-on-launch` to `default-window-bounds` (a new window's default size is 16:10, at
+  most 960 tall) and moved `vault-store` after `loopback-server-in-memory`. Changed patches: its sync vault (deltas
+  from entity versions), `proxy-extension-downloads` (store extensions update through `update_client`), a scrollable
+  horizontal tab strip behind a flag (`unified-tab-strip`), and animations, the progress bar and the frame background
+  on compositor frames. helium-macos, helium-linux and helium-windows only moved their submodule and refreshed context.
+  `deps.ini`, `flags.gn` and `domsub-keep-store.txt`'s matches are unchanged.
+- **Skips and guards.** `SKIP` adds both clear-on-exit patches: Ardia closes every Browser of a profile it unloads
+  when idle, which is the trigger they use, so turning a choice on would delete a background profile's data mid-session
+  (the dialog's choices go with them). Both are leaves: the later settings patches that share their files
+  (`helium-noise-settings`, `ui-density-settings`, `web-push-settings`) only moved by a few lines, and the series
+  applies with no fuzz without them. The other entries are still in the series and still leaves. The `guard` stage
+  passes with the same reviewed hits (mac: 25 skips, 373 applied patches, 4 hits; linux: 21 skips, 362 applied patches, 3 hits). The new UI
+  patches only change Chrome's own frame, tab strip and toolbar, which ArdiaCore never shows, so they stay applied.
+- **Patches.** `chromium-helium-branding-mac` and `-linux` are remade for the new `unified-tab-strip` flag ("Ardia
+  flag.", and its description no longer offers pinning by drag, which `drag-to-pin` would add). `chromium-webstore-direct` follows `proxy-extension-downloads`: its `extension_updater.cc` hunks that turned
+  the update service back on are Helium's own code now, so it keeps Chrome's `CanUseUpdateService` (any installed store
+  extension, at the store's update URL) instead of Helium's (only extensions whose URL is Helium's proxy, which in
+  Ardia is the unresolvable placeholder). It keeps Helium's new check that an extension queued at a URL other than the
+  store's, like a policy's own server, stays with ExtensionDownloader. It puts `chrome_update_client_config.cc` back as
+  0.22.4 had it: Chrome's update URL (then Google's, `chromium-extension-updates`), Chrome's full browser version and
+  Chrome's full request instead of Helium's trimmed one (which keeps `acceptformat` but sends an empty `prodversion`
+  and no platform, made for its proxy). The file ends byte-identical to the 0.22.4 tree's.
+  The rest of the series applies unchanged; `series.py check` reproduces all 318 touched paths.
+- **Validated** in a copy-on-write clone of `mbp2`'s `~/chromium-build-158-88` (repos reset, `out/` left behind):
+  step 3 6 min, step 4 seconds, `series.py check` reproduces all 318 touched paths (`series.py apply` again took
+  `chromium-helium-behavior-switches-off` for applied; it went in with `git apply`). 51 files differed from the live
+  tree, plus 6 series-base copies; only those were copied in for the build, and put back afterwards.
+- **Mac build** (2026-11-29, `mbp2`): the first build of this tree under engine-build's capped gn relinked and
+  regenerated nearly everything (14,276 steps run, 1 h 14 min, though `--dry-run` planned 390: the tree had last been
+  built at `--read-workers=3`), then 1,357 steps (8 min) for the final patches. `helium-check-build.py` passes.
+- **Checked in hidden instances**, the 0.2.49 release candidate against the same app with the new framework:
+  chrome://version says 158.0.8127.88 in both; chrome://settings/handlers had neither radio button checked and
+  `selected` null before, and the default one checked (`"true"`) after; chrome://flags lists "Scrollable horizontal
+  tab strip … Ardia flag." and no "Helium flag"; `browser.clear_data.cookies_on_exit` doesn't exist (skipped); the net
+  log shows update checks only to `update.googleapis.com/service/update2/json` and no Helium host; quit is clean and a
+  cookie survives a relaunch. The store extension path itself wasn't exercised (a scratch profile has no store
+  extension); `chrome_update_client_config.cc` matches the 0.22.4 tree byte for byte.
 
 ### 0.22.2 → 0.22.4 (Chromium 158.0.8127.88, 2026-11-24)
 

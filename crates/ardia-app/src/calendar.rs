@@ -1473,7 +1473,16 @@ mod tests {
             ),
             ardia_state::ids::IdGen::with_launch("cal-quiet"),
         ));
-        let window = store.snapshot().window_order[0].clone();
+        let window = store
+            .dispatch(Action::OpenWindow {
+                kind: ardia_state::windows::WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .expect("window")
+            .window
+            .expect("id");
         let live = LiveHub::new(
             Some(dir.path().to_path_buf()),
             SecretStore::isolated(dir.path().to_path_buf()),

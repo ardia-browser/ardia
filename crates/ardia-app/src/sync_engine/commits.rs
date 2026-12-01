@@ -170,6 +170,12 @@ impl Writer {
         self.deferred.is_some()
     }
 
+    pub fn deferred_baseline(&self) -> Option<&SyncDoc> {
+        self.deferred
+            .as_ref()
+            .map(|deferred| &deferred.live_baseline)
+    }
+
     pub fn migrated(&mut self) {
         self.deferred = None;
     }

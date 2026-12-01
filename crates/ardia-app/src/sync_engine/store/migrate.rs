@@ -159,6 +159,7 @@ fn legacy_preserved(raw: &Value, decoded: &Value) -> bool {
             }
         }
         "types" => match (raw_val, dec_map.get(name)) {
+            (Value::Null, _) => true,
             (Value::Object(rm), Some(Value::Object(dm))) => {
                 rm.iter().all(|(k, v)| dm.get(k) == Some(v))
             }
@@ -272,6 +273,26 @@ fn legacy_preserved_profile(saved: &Value, was: &Value) -> bool {
                     was.len() == saved.len() + 1
                         && saved.iter().all(|(key, val)| was.get(key) == Some(val))
                 }))
+}
+
+pub fn replay_tab_closes(
+    baseline: &SyncDoc,
+    local: &SyncDoc,
+    migrated: &SyncDoc,
+) -> Result<Option<Value>, String> {
+    let queue = |doc: &SyncDoc| {
+        doc.extra.get("tabCloses").map_or_else(Map::new, |value| {
+            Map::from_iter([("tabCloses".to_owned(), value.clone())])
+        })
+    };
+    let mut result = queue(migrated);
+    patch_value(
+        &mut result,
+        &queue(baseline),
+        &queue(local),
+        &mut Vec::new(),
+    )?;
+    Ok(result.shift_remove("tabCloses"))
 }
 
 pub fn waiting_legacy_doc(fs: &dyn Durable, data_dir: &Path) -> Result<SyncDoc, String> {
@@ -861,6 +882,21 @@ fn consumed(
         .get("generation")
         .and_then(Value::as_u64)
         .ok_or_else(|| io::Error::other("LEGACY marker has no generation"))?;
+    if marker
+        .get(LEGACY_STOPPED)
+        .is_some_and(|device| device.as_str().is_none_or(str::is_empty))
+        || marker.get(LEGACY_INPUT).is_some_and(|input| {
+            input.as_object().is_none_or(|input| {
+                input
+                    .values()
+                    .any(|hash| hash.as_str().is_none_or(str::is_empty))
+            })
+        })
+    {
+        return Err(io::Error::other(
+            "LEGACY marker has invalid input or device",
+        ));
+    }
     let current = fs.read(&root.join(super::codec::CURRENT))?;
     let current_generation = current
         .as_deref()
@@ -1497,7 +1533,7 @@ fn failed(consent: Option<&Consent>, problem: OpenError) -> OpenError {
     problem
 }
 
-fn read_held_keys(fs: &dyn Durable, data_dir: &Path) -> io::Result<Vec<String>> {
+pub fn read_held_keys(fs: &dyn Durable, data_dir: &Path) -> io::Result<Vec<String>> {
     fs.read(&store_root(data_dir).join(KEYS_HELD))?
         .map(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other))
         .transpose()
@@ -1683,10 +1719,9 @@ pub fn complete(
     data_dir: &Path,
     fs: &dyn Durable,
     keys: Arc<SyncKeys>,
-) -> Result<bool, OpenError> {
+) -> Result<Outcome, OpenError> {
     let key_for = move |_: &str| Some(keys.clone());
-    let outcome = settle(&mut handle.lock(), data_dir, fs, &key_for)?;
-    Ok(matches!(outcome, Outcome::Migrated(_)))
+    settle(&mut handle.lock(), data_dir, fs, &key_for)
 }
 
 pub fn stop_unmigrated(
@@ -2251,7 +2286,10 @@ mod tests {
                 .as_deref(),
             Some("DEV")
         );
-        assert!(complete(&handle, dir.path(), &RealFs, keys()).unwrap());
+        assert!(matches!(
+            complete(&handle, dir.path(), &RealFs, keys()),
+            Ok(Outcome::Migrated(_))
+        ));
         assert!(!deferred(&RealFs, dir.path()));
         assert!(
             handle.lock().head().scopes[APP_SCOPE]
@@ -3929,6 +3967,59 @@ mod tests {
             "an unreadable marker isn't taken as 'not consumed'"
         );
         assert!(plan(&RealFs, dir.path(), None, &|_| None).is_err());
+    }
+
+    #[test]
+    fn a_marker_with_a_malformed_input_never_authorizes_migration() {
+        let _quiet = quiet();
+        let dir = tempfile::tempdir().unwrap();
+        fixture("with-device", dir.path());
+        let root = store_root(dir.path());
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join(MARKER),
+            br#"{"v":1,"generation":1,"legacyInput":[]}"#,
+        )
+        .unwrap();
+        assert!(plan(&RealFs, dir.path(), None, &key_for_dev).is_err());
+        assert!(still_deferred(&RealFs, dir.path()).is_err());
+    }
+
+    #[test]
+    fn omitted_and_null_legacy_types_can_migrate_with_defaults() {
+        let _quiet = quiet();
+        for types in [None, Some(Value::Null)] {
+            let dir = tempfile::tempdir().unwrap();
+            fixture("with-device", dir.path());
+            let path = dir.path().join(LEGACY_DOC);
+            let mut raw: Map<String, Value> =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            raw.shift_remove("types");
+            if let Some(types) = types {
+                raw.insert("types".into(), types);
+            }
+            std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+            assert!(matches!(
+                plan(&RealFs, dir.path(), None, &key_for_dev),
+                Ok(Plan::Migrate(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn deferred_tab_closes_replay_only_this_writers_changes() {
+        let with = |value| {
+            let mut doc = SyncDoc::default();
+            doc.extra.insert("tabCloses".into(), value);
+            doc
+        };
+        let baseline = with(json!({"p:1":["sent", "old"]}));
+        let local = with(json!({"p:1":["old", "mine"]}));
+        let migrated = with(json!({"p:1":["sent", "old", "another writer"]}));
+        assert_eq!(
+            replay_tab_closes(&baseline, &local, &migrated).unwrap(),
+            Some(json!({"p:1":["old", "another writer", "mine"]}))
+        );
     }
 
     #[test]

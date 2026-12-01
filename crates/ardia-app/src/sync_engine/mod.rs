@@ -609,19 +609,40 @@ impl SyncEngine {
         let mut inner = self.inner.lock();
         let deferred = inner.writer.deferred() || !handle.lock().initialized();
         if deferred {
-            if let Err(problem) =
-                store::migrate::complete(&handle, &self.data_dir, self.fs.as_ref(), keys.clone())
+            match store::migrate::complete(&handle, &self.data_dir, self.fs.as_ref(), keys.clone())
             {
-                log::warn!(
-                    "[sync] sync's saved state couldn't be moved to its new format: {problem}"
-                );
-                return false;
+                Ok(store::migrate::Outcome::Deferred) => return false,
+                Ok(_) => {}
+                Err(problem) => {
+                    log::warn!(
+                        "[sync] sync's saved state couldn't be moved to its new format: {problem}"
+                    );
+                    return false;
+                }
             }
-            inner.writer.migrated();
         }
         if let Err(problem) = handle.lock().unlock(keys) {
             log::warn!("[sync] sync's saved state couldn't be opened: {problem}");
             return false;
+        }
+        if let Some(baseline) = inner.writer.deferred_baseline() {
+            let saved = handle.lock().head().doc.clone();
+            let mut live = inner.doc.lock();
+            match migrate::replay_tab_closes(baseline, &live, &saved) {
+                Ok(Some(closes)) => {
+                    live.extra.insert("tabCloses".into(), closes);
+                }
+                Ok(None) => {
+                    live.extra.shift_remove("tabCloses");
+                }
+                Err(problem) => {
+                    log::warn!("[sync] queued tab closes couldn't be moved: {problem}");
+                    return false;
+                }
+            }
+        }
+        if deferred {
+            inner.writer.migrated();
         }
         let folder = handle.lock().head().doc.folder.clone();
         inner

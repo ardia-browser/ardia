@@ -23,6 +23,11 @@ const patched =
     return patch ? { ...s, ...patch } : null;
   };
 
+const mirrorPinnedSections: SettleStep = (authored, prev) => {
+  const mirrored = mirrorPins(authored, prev) ?? authored;
+  return mirrorTopApps(mirrored, prev, authored) ?? (mirrored === authored ? null : mirrored);
+};
+
 export const SETTLE_STEPS: readonly (readonly [string, SettleStep])[] = [
   ["splitsWhereUnavailable", patched((s) => splitsWhereUnavailable(s))],
   ["forgetClosedWindowMutes", patched(forgetClosedWindowMutes)],
@@ -37,8 +42,7 @@ export const SETTLE_STEPS: readonly (readonly [string, SettleStep])[] = [
   ["pagesIntoSplits", pagesIntoSplits],
   ["settleSharedPins", settleSharedPins],
   ["settleTileFolders", settleTileFolders],
-  ["mirrorPins", mirrorPins],
-  ["mirrorTopApps", mirrorTopApps],
+  ["mirrorPinnedSections", mirrorPinnedSections],
   ["mirrorTabs", mirrorTabs],
   ["pinnedTabsLeaveLive", patched(pinnedTabsLeaveLive)],
 ];
@@ -58,11 +62,13 @@ export class SettleDidNotConverge extends Error {
 export function settle(next: BrowserState, prev: BrowserState, steps = SETTLE_STEPS): BrowserState {
   let s = next;
   let base = prev;
+  let pinsBase = prev;
   for (let round = 0; round < SETTLE_ROUNDS; round++) {
     const input = s;
     const changed: string[] = [];
     for (const [name, step] of steps) {
-      const out = step(s, base);
+      const out = step(s, step === mirrorPinnedSections ? pinsBase : base);
+      if (step === mirrorPinnedSections) pinsBase = out ?? s;
       if (!out || out === s) continue;
       s = out;
       changed.push(name);

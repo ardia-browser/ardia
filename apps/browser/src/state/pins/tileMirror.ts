@@ -81,10 +81,11 @@ export function withTileChanges(target: Item[], before: Item[], after: Item[], b
 }
 
 function legacyTileCopies(parts: Item[][]): Item[][] {
+  const explicit = new Set(parts.flat().flatMap(({ tab }) => tab.pinKey ? [tab.pinKey] : []));
   const earlier: Item[] = [];
   return parts.map((part) => {
-    const distinct = part.filter(({ tab }) => tab.pinKey || !earlier.some(({ tab: other }) =>
-      !other.pinKey && pinKeyOf(tab) !== pinKeyOf(other) &&
+    const distinct = part.filter(({ tab }) => explicit.has(pinKeyOf(tab)) || !earlier.some(({ tab: other }) =>
+      !explicit.has(pinKeyOf(other)) && pinKeyOf(tab) !== pinKeyOf(other) &&
       samePage(pinHomeOf(tab), pinHomeOf(other)) &&
       EDITABLE.every((f) => f === "pinnedUrl" || sameField(tab[f], other[f]))
     ));
@@ -93,8 +94,7 @@ function legacyTileCopies(parts: Item[][]): Item[][] {
   });
 }
 
-export function mirroredTiles(ordered: string[], before: Map<string, Section>, sections: Map<string, Section>, sidebar: Item[]): Item[] {
-  const blocked = new Set(sidebar.map(({ tab }) => pinKeyOf(tab)));
+export function mirroredTiles(ordered: string[], before: Map<string, Section>, sections: Map<string, Section>, blocked: Set<string>): Item[] {
   const tiles = new Map(ordered.map((id) => [id, topAppItems(sections.get(id)!)]));
   const prior = new Map([...before].map(([id, was]) => [id, topAppItems(was)]));
   const parts = ordered.map((id) => prior.get(id) ?? tiles.get(id)!).sort((a, b) => b.length - a.length);

@@ -95,7 +95,7 @@ function keepEmptiedParks(s: BrowserState, prev: BrowserState, circles: string[]
   return { ...s, parkedPins: { ...s.parkedPins, ...Object.fromEntries(emptied.map((p) => [p, { tabs: [], groups: [] }])) } };
 }
 
-export function mirrorTopApps(s: BrowserState, prev: BrowserState): BrowserState | null {
+export function mirrorTopApps(s: BrowserState, prev: BrowserState, authored: BrowserState = s): BrowserState | null {
   const key = circlesKey(s);
   const recorded = key !== s.topAppsMerged ? { ...s, topAppsMerged: key } : s;
   const onlyRecorded = recorded === s ? null : recorded;
@@ -109,6 +109,7 @@ export function mirrorTopApps(s: BrowserState, prev: BrowserState): BrowserState
   if (!joining.size && !pinsMayDiffer(s, prev) && s.parkedPins === prev.parkedPins) return onlyRecorded;
   const order = [...new Set([...s.ui.focusOrder, ...s.windowOrder])].filter((id) => isRegularWindow(s.windows[id]));
   const prevGroups = pinnedGroupsOf(prev);
+  const authoredGroups = pinnedGroupsOf(authored);
   const hadPlace = (p: string) => shownAnywhere(prev, p);
   let next: BrowserState = kept ?? recorded;
   const copiedProfiles = new Set<string>();
@@ -143,19 +144,10 @@ export function mirrorTopApps(s: BrowserState, prev: BrowserState): BrowserState
       return !hadPlace(p) && prev.parkedPins[p] ? parkedSection(prev, p) : null;
     });
     const old = beforeSections.flatMap((section, i) => section ? [i] : []);
-    const previousTiles = new Map<string, Set<string>>();
-    for (const i of old) {
-      const p = members[i]!.profileId;
-      const keys = previousTiles.get(p) ?? new Set<string>();
-      for (const item of topAppItems(beforeSections[i]!)) keys.add(pinKeyOf(item.tab));
-      previousTiles.set(p, keys);
-    }
     const edits = turnedOn ? [] : old.flatMap((i) => {
-      const section = beforeSections[i]!;
-      const local = new Set(section.items.map(({ tab }) => pinKeyOf(tab)));
-      const profileTiles = previousTiles.get(members[i]!.profileId)!;
-      const before = topAppItems(section);
-      const after = topAppItems(sections[i]!).filter(({ tab }) => local.has(pinKeyOf(tab)) || !profileTiles.has(pinKeyOf(tab)));
+      const { window: w, profileId: p } = members[i]!;
+      const before = topAppItems(beforeSections[i]!);
+      const after = topAppItems(w ? sectionOf(authored, authored.windows[w]!, p, authoredGroups) : parkedSection(authored, p));
       if (tilesSig(before) === tilesSig(after)) return [];
       const present = new Set(after.map(({ tab }) => pinKeyOf(tab)));
       return [{ i, before, after, removed: before.some(({ tab }) => !present.has(pinKeyOf(tab))) }];

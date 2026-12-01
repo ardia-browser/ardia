@@ -204,7 +204,7 @@ impl Tx<'_> {
         }
     }
 
-    pub(crate) fn mirror_top_apps(&mut self, prev: &BrowserState) {
+    pub(crate) fn mirror_top_apps(&mut self, prev: &BrowserState, authored: &BrowserState) {
         let key = circles_key(self.s);
         let merged_before = self.s.persisted.top_apps_merged.clone();
         let recorded = key != merged_before;
@@ -317,35 +317,9 @@ impl Tx<'_> {
                 .enumerate()
                 .filter_map(|(i, section)| section.as_ref().map(|_| i))
                 .collect();
-            let mut previous_tiles: HashMap<&ProfileId, HashSet<&str>> = HashMap::new();
-            for &i in &old {
-                previous_tiles
-                    .entry(&members[i].profile)
-                    .or_default()
-                    .extend(
-                        previous[i]
-                            .iter()
-                            .flat_map(|section| section.items.iter())
-                            .filter(|item| is_top_app_item(item))
-                            .map(|item| item.tab.pin_key()),
-                    );
-            }
             let mut edits = old.iter().copied().filter_map(|i| {
-                let previous = previous[i].as_ref()?;
-                let local: HashSet<_> = previous
-                    .items
-                    .iter()
-                    .map(|item| item.tab.pin_key())
-                    .collect();
-                let profile_tiles = &previous_tiles[&members[i].profile];
-                let before = top_app_items(previous);
-                let after: Vec<_> = top_app_items(&sections[i])
-                    .into_iter()
-                    .filter(|item| {
-                        let key = item.tab.pin_key();
-                        local.contains(key) || !profile_tiles.contains(key)
-                    })
-                    .collect();
+                let before = top_app_items(previous[i].as_ref()?);
+                let after = top_app_items(&section_now(authored, &members[i]));
                 (tiles_sig(&before) != tiles_sig(&after)).then_some((i, before, after))
             });
             let edit = if turned_on {

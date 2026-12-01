@@ -136,6 +136,24 @@ test("repairing one profile's replica does not restore a tile another profile un
   assert.deepEqual(topApps(main, work), []);
 });
 
+for (const stale of ["title", "row"]) test(`repairing a stale ${stale} does not rewrite another profile's Top App`, () => {
+  reset();
+  const { w: main, work } = spaces();
+  const other = S().createWindow({});
+  const groupTab = S().newTab(main, { url: "https://sidebar.example/" });
+  const workTile = tileOf(main, work, "https://mail.com");
+  writes.fromSync(() => S().updateTab(workTile, { customTitle: "Work renamed through Sync" }));
+  const from = tileOf(main, "default", "https://mail.com");
+  const donor = tileOf(other, "default", "https://mail.com");
+  if (stale === "row") S().tabs[from] = { ...S().tabs[from], pin: { as: "row" } };
+  else S().tabs[donor] = { ...S().tabs[donor], customTitle: "Old replica name" };
+  S().groupTabs([groupTab], { pinned: true });
+  assert.deepEqual(topApps(main, "default"), ["https://mail.com"]);
+  assert.deepEqual(topApps(other, "default"), ["https://mail.com"]);
+  assert.deepEqual(topApps(main, work), ["https://mail.com"]);
+  assert.equal(S().tabs[workTile].customTitle, "Work renamed through Sync");
+});
+
 test("one Sync commit can edit different tiles in separate windows", () => {
   reset();
   const a = S().createWindow({});

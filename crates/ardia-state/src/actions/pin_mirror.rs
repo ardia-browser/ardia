@@ -145,6 +145,11 @@ pub(super) enum TileReentry {
 }
 
 fn legacy_tile_copies(parts: &[&[Item]]) -> Vec<Vec<Item>> {
+    let explicit: HashSet<_> = parts
+        .iter()
+        .flat_map(|part| part.iter())
+        .filter_map(|item| item.tab.pin_key.as_deref())
+        .collect();
     let mut earlier: Vec<&Tab> = Vec::new();
     parts
         .iter()
@@ -153,9 +158,9 @@ fn legacy_tile_copies(parts: &[&[Item]]) -> Vec<Vec<Item>> {
                 .iter()
                 .filter(|item| {
                     let tab = &item.tab;
-                    tab.pin_key.is_some()
+                    explicit.contains(tab.pin_key())
                         || !earlier.iter().any(|other| {
-                            other.pin_key.is_none()
+                            !explicit.contains(other.pin_key())
                                 && tab.pin_key() != other.pin_key()
                                 && same_page(pin_home(tab), pin_home(other))
                                 && editable(tab)[1..] == editable(other)[1..]
@@ -1199,19 +1204,31 @@ impl Tx<'_> {
                 .iter()
                 .map(|(_, section)| sidebar(section.clone()))
                 .collect();
-            let mut spec = before
+            let source = before
                 .iter()
-                .find(|(i, was)| signature(&sidebar((*was).clone())) != signature(&sidebars[**i]))
+                .find(|(i, was)| signature(&sidebar((*was).clone())) != signature(&sidebars[**i]));
+            let mut spec = source
                 .map(|(i, _)| sidebars[*i].clone())
                 .unwrap_or_else(|| {
                     let parts: Vec<_> = ordered.iter().map(|i| sidebars[*i].clone()).collect();
                     union(&parts, true)
                 });
-            let blocked: HashSet<String> = spec
-                .items
-                .iter()
-                .map(|item| item.tab.pin_key().to_owned())
-                .collect();
+            let mut blocked = HashSet::new();
+            if let Some((_, was)) = source {
+                let old_sidebar = sidebar(was.clone());
+                let old: HashSet<_> = old_sidebar
+                    .items
+                    .iter()
+                    .map(|item| item.tab.pin_key())
+                    .collect();
+                blocked.extend(
+                    spec.items
+                        .iter()
+                        .map(|item| item.tab.pin_key())
+                        .filter(|key| !old.contains(key))
+                        .map(str::to_owned),
+                );
+            }
             let tiles: Vec<_> = sections
                 .iter()
                 .map(|(_, section)| top_app_items(section))
@@ -1245,6 +1262,8 @@ impl Tx<'_> {
                 apply(edit);
             }
             merged.retain(|item| !blocked.contains(item.tab.pin_key()));
+            let keys: HashSet<_> = merged.iter().map(|item| item.tab.pin_key()).collect();
+            spec.items.retain(|item| !keys.contains(item.tab.pin_key()));
             merged.append(&mut spec.items);
             spec.items = merged;
             let want = signature(&spec);

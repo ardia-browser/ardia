@@ -698,9 +698,9 @@ pub fn pinned_state(
     for key in gone_keys {
         let id = tid(&mut ids, &s, profile, &key);
         if contained(&s, &id)
-            && s.tabs
-                .get(id.as_str())
-                .is_some_and(|t| scope.contains(&t.window_id))
+            && s.tabs.get(id.as_str()).is_some_and(|t| {
+                scope.contains(&t.window_id) || t.pin.as_ref().is_some_and(TabPin::is_tile)
+            })
         {
             gone_tabs.push(id);
         }

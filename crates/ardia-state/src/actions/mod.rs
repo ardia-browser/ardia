@@ -806,8 +806,9 @@ impl BrowserState {
             }
         }
         tx.settle_pin_homes(&empty);
+        let authored_pins = tx.s.clone();
         tx.mirror_pins(&empty);
-        tx.mirror_top_apps(&empty);
+        tx.mirror_top_apps(&empty, &authored_pins);
         tx.activate_shown_at_load();
         self
     }
@@ -866,8 +867,9 @@ impl BrowserState {
         tx.settle_groups();
         tx.settle_windows();
         tx.settle_pin_homes(prev);
+        let authored_pins = tx.s.clone();
         tx.mirror_pins(prev);
-        tx.mirror_top_apps(prev);
+        tx.mirror_top_apps(prev, &authored_pins);
         tx.pages_into_splits(prev);
         tx.mirror_tabs(prev);
         tx.unshare_tabs(prev);

@@ -214,7 +214,7 @@ export function applyPinned(
   const tileOrder = areaSlots.filter((x) => !x.group).map((x) => x.id);
   const memberOrder = new Map([...all].map((g) => [g, memberRange.has(g) ? memberIds.slice(...memberRange.get(g)!) : []]));
 
-  const goneTabs = [...changed].filter((k) => k.startsWith(PIN_TAB) && !visible.has(k)).map((k) => tid(k.slice(PIN_TAB.length))).filter((id) => contained(id) && scope.has(s.tabs[id]!.windowId));
+  const goneTabs = [...changed].filter((k) => k.startsWith(PIN_TAB) && !visible.has(k)).map((k) => tid(k.slice(PIN_TAB.length))).filter((id) => contained(id) && (scope.has(s.tabs[id]!.windowId) || s.tabs[id]!.pin?.as === "tile"));
   const removable = goneTabs.filter((id) => {
     const t = s.tabs[id]!;
     const w = s.windows[t.windowId];

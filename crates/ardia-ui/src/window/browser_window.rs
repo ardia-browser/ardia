@@ -3255,6 +3255,9 @@ impl BrowserWindowView {
             if page.is_some() {
                 self.natives.round(&tab.id, false, shape, window, cx);
             }
+            if devtools.is_some() {
+                self.natives.round(&tab.id, true, shape, window, cx);
+            }
             if let Some((outgoing, _)) = held.as_ref().filter(|(_, incoming)| *incoming == tab.id)
                 && let Some(view) = self.natives.view_of(outgoing, self.gpui_window, cx)
             {
@@ -3277,6 +3280,25 @@ impl BrowserWindowView {
                     .map(|split| split.tab_ids())
             })
             .unwrap_or_default()
+    }
+
+    fn devtools_page_rect(&self, tab: &TabId, slot: Rect) -> Rect {
+        let scale = f64::from(crate::scale::current());
+        let size = ardia_engine::Size {
+            width: f64::from(slot.w) * scale,
+            height: f64::from(slot.h) * scale,
+        };
+        self.host.devtools_page_rect(tab.clone(), size).map_or(
+            Rect::new(0.0, 0.0, slot.w, slot.h),
+            |page| {
+                Rect::new(
+                    (page.x / scale) as f32,
+                    (page.y / scale) as f32,
+                    (page.width / scale) as f32,
+                    (page.height / scale) as f32,
+                )
+            },
+        )
     }
 
     fn page_content(
@@ -3341,6 +3363,7 @@ impl BrowserWindowView {
                 );
             }
             let (page_view, devtools) = natives.get(&tab.id).cloned().unwrap_or((None, None));
+            let devtools = devtools.map(|view| (view, self.devtools_page_rect(&tab.id, rect)));
             if let Some(old) = natives
                 .get(&retiring_slot(&tab.id))
                 .and_then(|(view, _)| view.clone())

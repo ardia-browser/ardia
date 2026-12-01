@@ -12,6 +12,7 @@ mod browser;
 mod close_tab_entry;
 mod command_routes;
 mod config_matrix;
+mod devtools_dock;
 mod download_files;
 mod downloads_press;
 mod drag_autohide;

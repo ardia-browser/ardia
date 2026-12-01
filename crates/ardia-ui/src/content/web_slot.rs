@@ -10,6 +10,7 @@ use crate::look::Palette;
 use crate::primitives::controls::spinner;
 use crate::primitives::favicon::render_favicon;
 use crate::window::chrome::{Chrome, tab_title};
+use crate::window::layout::Rect;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SlotCorners {
@@ -85,7 +86,7 @@ pub fn web_slot(
     c: &Chrome,
     tab: &Tab,
     page: Option<NativeView>,
-    devtools: Option<NativeView>,
+    devtools: Option<(NativeView, Rect)>,
     corners: SlotCorners,
 ) -> AnyElement {
     if let Some(internal) = crate::pages::InternalPage::of(&tab.url)
@@ -102,23 +103,25 @@ pub fn web_slot(
     let Some(page) = page else {
         return placeholder(c, tab, corners);
     };
-    div()
+    let slot = div()
         .size_full()
-        .flex()
+        .relative()
         .rounded_t(px(corners.top))
         .rounded_b(px(corners.bottom))
-        .overflow_hidden()
-        .child(div().flex_1().min_w_0().h_full().child(page))
-        .when_some(devtools, |this, devtools| {
-            this.child(
+        .overflow_hidden();
+    match devtools {
+        None => slot.child(page),
+        Some((devtools, at)) => slot
+            .child(div().absolute().inset_0().child(devtools))
+            .child(
                 div()
-                    .flex_none()
-                    .w(relative(0.38))
-                    .h_full()
-                    .border_l(px(1.))
-                    .border_color(c.p.divider)
-                    .child(devtools),
-            )
-        })
-        .into_any_element()
+                    .absolute()
+                    .left(px(at.x))
+                    .top(px(at.y))
+                    .w(px(at.w))
+                    .h(px(at.h))
+                    .child(page),
+            ),
+    }
+    .into_any_element()
 }

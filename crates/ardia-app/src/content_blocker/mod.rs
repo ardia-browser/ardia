@@ -40,7 +40,7 @@ type ProfileLock = Arc<futures::lock::Mutex<()>>;
 pub struct BlockerBook {
     extension: Option<Option<PathBuf>>,
     loaded: HashMap<EngineProfileId, String>,
-    pages: HashMap<EngineProfileId, EngineTabId>,
+    pages: HashMap<EngineProfileId, (EngineWindowId, EngineTabId)>,
     locks: HashMap<EngineProfileId, ProfileLock>,
     uses: HashMap<EngineProfileId, u64>,
     default_profile: Option<EngineProfileId>,
@@ -65,7 +65,7 @@ impl BlockerBook {
     }
 
     pub fn is_page(&self, tab: EngineTabId) -> bool {
-        self.pages.values().any(|known| *known == tab)
+        self.pages.values().any(|(_, known)| *known == tab)
     }
 
     fn keys(&mut self) -> Arc<PickerKeys> {
@@ -459,7 +459,12 @@ impl AppCoordinator {
     ) -> Result<EngineTabId, String> {
         let engine = self.engine().ok_or("unavailable")?;
         let known = self.bridge.lock().blocker.pages.get(&profile).copied();
-        if let Some(tab) = known
+        if let Some((owner, tab)) = known
+            && owner == window
+            && engine
+                .tabs_for_profile(window, profile)
+                .map_err(|problem| problem.to_string())?
+                .contains(&tab)
             && engine.tab_info(tab).is_ok_and(|info| !info.closed)
         {
             return Ok(tab);
@@ -474,7 +479,11 @@ impl AppCoordinator {
         );
         let tab = opened.map_err(|problem| problem.to_string())?;
         self.hidden_tab_added(window, tab);
-        self.bridge.lock().blocker.pages.insert(profile, tab);
+        self.bridge
+            .lock()
+            .blocker
+            .pages
+            .insert(profile, (window, tab));
         Ok(tab)
     }
 
@@ -483,7 +492,11 @@ impl AppCoordinator {
             return;
         }
         let tab = self.bridge.lock().blocker.pages.remove(&profile);
-        if let (Some(tab), Some(engine)) = (tab, self.engine()) {
+        if let (Some((window, tab)), Some(engine)) = (tab, self.engine())
+            && engine
+                .tabs_for_profile(window, profile)
+                .is_ok_and(|tabs| tabs.contains(&tab))
+        {
             let _ = engine.tab_command(tab, TabCommand::CloseNow);
         }
     }
@@ -908,8 +921,10 @@ impl AppCoordinator {
         self.spawn(async move {
             let result = call.await;
             note_blocker_write(adds_list, removes_list, &result);
-            if let Some(me) = me.upgrade() {
-                me.blocker_changed(follow && result.is_ok());
+            if let Some(me) = me.upgrade()
+                && (result.is_ok() || crate::request_ticket::live())
+            {
+                crate::request_ticket::under(None, || me.blocker_changed(follow && result.is_ok()));
             }
             let _ = answer.send(result);
         });

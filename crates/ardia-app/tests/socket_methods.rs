@@ -2453,16 +2453,20 @@ fn a_tab_whose_removal_was_lost_while_listing_failed_is_settled_once_the_listing
     owns_from_shown_slots(&r);
     let (_hidden, page) = moved_off_screen(&r, "https://hidden.example");
     let offscreen = offscreen_window_of(&r).expect("an off-screen window");
+    control_status(&r, 1);
     r.engine.fail_tab_listing(offscreen, true);
     r.engine.remove_tab_losing_its_events(page);
-    r.app.begin_offscreen_cleanup();
+    r.engine.emit(EngineEvent::EventsDropped {
+        count: 1,
+        resync: true,
+    });
     pump(&r.app);
     r.app.tick_hidden_windows_at(r.later());
     pump(&r.app);
     assert_eq!(
         hidden(&r, offscreen),
-        Some(HiddenState::Closing),
-        "a stale tab id and a failed listing leave it closing, never gone"
+        Some(HiddenState::Idle),
+        "a failed listing leaves an idle window until a retry can confirm it is empty"
     );
     r.engine.fail_tab_listing(offscreen, false);
     r.app.tick_hidden_windows_at(r.later());

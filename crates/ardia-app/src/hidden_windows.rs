@@ -28,15 +28,6 @@ pub enum Ask {
     CloseWindow(EngineWindowId),
 }
 
-impl Ask {
-    fn items(&self) -> u64 {
-        match self {
-            Ask::CloseTabs(tabs) => tabs.len() as u64,
-            Ask::CloseWindow(_) => 1,
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct Hidden {
     pub profile: EngineProfileId,
@@ -45,7 +36,7 @@ pub struct Hidden {
     pub tabs: HashSet<EngineTabId>,
     next_check: Option<Instant>,
     wait: Duration,
-    asks: u32,
+    asked_window: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,7 +115,7 @@ impl HiddenWindows {
             tabs: HashSet::new(),
             next_check: None,
             wait: FIRST_RETRY,
-            asks: 0,
+            asked_window: false,
         });
     }
 
@@ -229,7 +220,7 @@ impl HiddenWindows {
             State::Idle => {
                 hidden.state = State::Closing;
                 hidden.wait = FIRST_RETRY;
-                hidden.asks = 0;
+                hidden.asked_window = false;
                 hidden.next_check = Some(now);
                 true
             }
@@ -276,29 +267,35 @@ impl HiddenWindows {
 
     pub fn defer(&mut self, window: EngineWindowId, now: Instant) {
         if let Some(hidden) = self.windows.get_mut(&window)
-            && (hidden.state == State::Closing
-                || (hidden.state == State::Idle && hidden.tabs.is_empty()))
+            && !matches!(hidden.state, State::Reserved(_))
         {
             hidden.next_check = Some(now + hidden.wait);
         }
     }
 
-    pub fn ask(&mut self, window: EngineWindowId, now: Instant) -> Option<(Ask, bool)> {
+    pub fn ask(&mut self, window: EngineWindowId, now: Instant) -> Option<Ask> {
         let hidden = self.windows.get_mut(&window)?;
         if hidden.state != State::Closing {
             return None;
         }
         hidden.next_check = Some(now + hidden.wait);
         hidden.wait = (hidden.wait * 2).min(LONGEST_RETRY);
-        hidden.asks += 1;
-        let again = hidden.asks > 1;
         if hidden.tabs.is_empty() {
-            return Some((Ask::CloseWindow(window), again));
+            return Some(Ask::CloseWindow(window));
         }
         let mut tabs: Vec<EngineTabId> = hidden.tabs.iter().copied().collect();
         tabs.sort_by_key(|tab| tab.get());
-        self.asked.extend(tabs.iter().map(|tab| (window, *tab)));
-        Some((Ask::CloseTabs(tabs), again))
+        Some(Ask::CloseTabs(tabs))
+    }
+
+    fn note_tab_ask(&mut self, window: EngineWindowId, tab: EngineTabId) -> bool {
+        !self.asked.insert((window, tab))
+    }
+
+    fn note_window_ask(&mut self, window: EngineWindowId) -> bool {
+        self.windows
+            .get_mut(&window)
+            .is_some_and(|hidden| std::mem::replace(&mut hidden.asked_window, true))
     }
 
     pub fn closed(&mut self, window: EngineWindowId) -> Option<Gone> {
@@ -312,7 +309,7 @@ impl HiddenWindows {
         Some(Gone {
             profile: hidden.profile,
             purpose: hidden.purpose,
-            asked: hidden.state == State::Closing,
+            asked: hidden.asked_window,
             last_of_profile,
         })
     }
@@ -629,12 +626,9 @@ impl AppCoordinator {
         if !self.may_close_hidden() || (attached && !tabs.is_empty()) {
             return self.hidden(|book| book.defer(window, now));
         }
-        let Some((ask, again)) = self.hidden(|book| book.ask(window, now)) else {
+        let Some(ask) = self.hidden(|book| book.ask(window, now)) else {
             return;
         };
-        if again && purpose == Purpose::Offscreen {
-            add("cli_offscreen_close_reasks", ask.items());
-        }
         match ask {
             Ask::CloseTabs(tabs) => {
                 for tab in tabs {
@@ -644,11 +638,19 @@ impl AppCoordinator {
                             .tabs_for_profile(window, profile)
                             .is_ok_and(|current| current.contains(&tab))
                     {
+                        let again = self.hidden(|book| book.note_tab_ask(window, tab));
+                        if again && purpose == Purpose::Offscreen {
+                            add("cli_offscreen_close_reasks", 1);
+                        }
                         let _ = engine.close(tab);
                     }
                 }
             }
             Ask::CloseWindow(window) => {
+                let again = self.hidden(|book| book.note_window_ask(window));
+                if again && purpose == Purpose::Offscreen {
+                    add("cli_offscreen_close_reasks", 1);
+                }
                 let _ = engine.close_window(window);
             }
         }
@@ -849,10 +851,8 @@ mod tests {
         book.add(window(1), profile(1), Purpose::Offscreen);
         book.tab_in(window(1), tab(7));
         assert!(book.close(window(1), now));
-        assert_eq!(
-            book.ask(window(1), now),
-            Some((Ask::CloseTabs(vec![tab(7)]), false))
-        );
+        assert_eq!(book.ask(window(1), now), Some(Ask::CloseTabs(vec![tab(7)])));
+        assert!(!book.note_tab_ask(window(1), tab(7)));
         (book, now)
     }
 
@@ -884,10 +884,8 @@ mod tests {
             })
         );
         book.wake(window(1), now);
-        assert_eq!(
-            book.ask(window(1), now),
-            Some((Ask::CloseWindow(window(1)), true))
-        );
+        assert_eq!(book.ask(window(1), now), Some(Ask::CloseWindow(window(1))));
+        assert!(!book.note_window_ask(window(1)));
         assert!(book.profile_busy(profile(1)), "asking isn't closing");
         let gone = book.closed(window(1)).expect("owned");
         assert!(gone.last_of_profile && gone.asked);
@@ -935,10 +933,7 @@ mod tests {
             waits.push(next - at);
             at = next;
             assert_eq!(book.due_windows(at), vec![window(1)]);
-            assert_eq!(
-                book.ask(window(1), at),
-                Some((Ask::CloseTabs(vec![tab(7)]), true))
-            );
+            assert_eq!(book.ask(window(1), at), Some(Ask::CloseTabs(vec![tab(7)])));
         }
         assert_eq!(waits[0], FIRST_RETRY);
         assert_eq!(waits[1], FIRST_RETRY * 2);

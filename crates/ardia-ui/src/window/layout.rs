@@ -48,6 +48,7 @@ pub struct LayoutInput {
     pub page_full_screen: bool,
     pub has_sidebar: bool,
     pub field_hidden: bool,
+    pub page_clears_peek: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,6 +70,7 @@ pub struct ChromeLayout {
     pub peek: Option<Rect>,
     pub edge_band: f32,
     pub resize: Option<Rect>,
+    pub page_clears_peek: bool,
 }
 
 impl ChromeLayout {
@@ -177,6 +179,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
             peek: None,
             edge_band: frame.edge_watch_band(),
             resize: None,
+            page_clears_peek: false,
         };
     }
     let dock = ease(input.dock);
@@ -253,6 +256,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         peek: peek_rect,
         edge_band: frame.edge_watch_band(),
         resize,
+        page_clears_peek: input.page_clears_peek && peek_rect.is_some(),
     }
 }
 
@@ -288,6 +292,7 @@ mod tests {
             page_full_screen: false,
             has_sidebar: true,
             field_hidden: false,
+            page_clears_peek: false,
         }
     }
 

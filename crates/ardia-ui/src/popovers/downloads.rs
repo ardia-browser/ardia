@@ -1284,6 +1284,7 @@ mod tests {
             page_full_screen: false,
             has_sidebar: true,
             field_hidden: false,
+            page_clears_peek: false,
         })
     }
 

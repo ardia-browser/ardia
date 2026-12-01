@@ -1,8 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ardia_engine::{ArmedPanel, EngineWindowId, FilePanelAsk};
+use ardia_engine::{ArmedPanel, EngineTabId, EngineWindowId, FileChooserAsk, FilePanelAsk};
 use ardia_state::BrowserState;
+use ardia_state::TabId;
 use ardia_state::downloads::Download;
 use ardia_state::tabs::Tab;
 use serde_json::{Value, json};
@@ -13,8 +14,8 @@ use super::table::{Done, Run, SocketMethod};
 use crate::coordinator::AppCoordinator;
 use crate::file_arms::paths::{clipped, path_problem};
 use crate::file_arms::{
-    Count, DEFAULT_ARM_SECONDS, Kind, MAX_ARMS, PanelAsk, PanelPlace, Refusal, Settle, Spec,
-    UNSUPPORTED, now_seconds, stage, supported,
+    Chooser, Count, DEFAULT_ARM_SECONDS, Document, Kind, MAX_ARMS, PanelAsk, PanelPlace, Refusal,
+    Settle, Spec, UNSUPPORTED, now_seconds, stage, supported,
 };
 use crate::ipc::ControlError;
 
@@ -59,8 +60,8 @@ fn refusal(r: &Refusal) -> ControlError {
         ),
         "unsupported" => refused(UNSUPPORTED),
         "stopped" => failed(STOPPED),
-        "windowBusy" => refused(format!(
-            "Upload arm {} already waits in this tab's window, and a file chooser names only its window; clear it with files.disarm first.",
+        "tabBusy" => refused(format!(
+            "Upload arm {} already waits in this tab; clear it with files.disarm first.",
             r.arm.as_deref().unwrap_or("another arm")
         )),
         other => match reason_text(other) {
@@ -149,11 +150,16 @@ fn arm(
         return done(Err(failed("Ardia couldn't arm that (random).")));
     };
     let s = now(c);
+    let document = match (kind, &tab) {
+        (Kind::Upload, Some(tab)) => c.tab_document(&tab.id),
+        _ => None,
+    };
     let spec = Spec {
         id,
         kind,
         tab: tab.as_ref().map(|t| t.id.as_str().to_owned()),
         window: tab.as_ref().map(|t| t.window_id.as_str().to_owned()),
+        document,
         paths,
         once: p.get("once").and_then(Value::as_bool).unwrap_or(true),
         seconds: p
@@ -266,6 +272,55 @@ impl AppCoordinator {
                     .finish()
                     .1,
             );
+        }
+        if self.file_arms.watches_documents() {
+            self.post(|c| c.end_upload_arms_for_new_documents());
+        }
+    }
+
+    fn tab_document(&self, tab: &TabId) -> Option<Document> {
+        let info = self.engine()?.tab_info(self.engine_tab(tab)?).ok()?;
+        Some(Document {
+            count: info.committed_document_count,
+            origin: info.committed_origin.filter(|o| !o.is_empty())?,
+        })
+    }
+
+    fn end_upload_arms_for_new_documents(&self) {
+        let documents = |tab: &str| self.tab_document(&TabId::new(tab)).map(|d| d.count);
+        record(
+            self.file_arms
+                .end_for_new_documents(&documents, now_seconds())
+                .finish()
+                .1,
+        );
+    }
+
+    pub(crate) fn answer_armed_chooser(
+        &self,
+        tab: EngineTabId,
+        ask: &FileChooserAsk,
+    ) -> ArmedPanel {
+        let Some(state_tab) = self.state_tab(tab) else {
+            return ArmedPanel::NotArmed;
+        };
+        let state = self.store().snapshot();
+        let chooser = Chooser {
+            tab: state_tab.as_str(),
+            multiple: ask.multiple,
+            origin: &ask.origin,
+            documents: ask.documents,
+        };
+        let (answer, counts) = self
+            .file_arms
+            .answer_chooser(&state, &chooser, now_seconds())
+            .finish();
+        record(counts);
+        self.sweep_file_arm_copies_later();
+        match answer {
+            None => ArmedPanel::NotArmed,
+            Some(None) => ArmedPanel::Cancel,
+            Some(Some(paths)) => ArmedPanel::Chose(paths),
         }
     }
 

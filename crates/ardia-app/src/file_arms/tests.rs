@@ -42,6 +42,10 @@ fn spec(id: &str, kind: Kind, tab: Option<&str>, paths: &[&str], once: bool) -> 
         kind,
         tab: tab.map(str::to_owned),
         window: tab.map(|_| "w1".to_owned()),
+        document: tab.map(|_| Document {
+            count: 1,
+            origin: "https://a.example".into(),
+        }),
         paths: paths.iter().map(|p| (*p).to_owned()).collect(),
         once,
         seconds: DEFAULT_ARM_SECONDS,
@@ -132,7 +136,7 @@ fn hostile_paths_are_refused_before_any_file_is_touched() {
 }
 
 #[test]
-fn a_second_upload_arm_in_one_window_is_refused_and_names_the_first() {
+fn a_second_upload_arm_in_one_tab_is_refused_and_names_the_first() {
     let scratch = Scratch::new();
     let arms = FileArms::default();
     let a = scratch.file("a.txt", "a");
@@ -149,15 +153,69 @@ fn a_second_upload_arm_in_one_window_is_refused_and_names_the_first() {
     let again = arm(
         &arms,
         &scratch,
-        spec("f-a2", Kind::Upload, Some("t2"), &[&a], true),
+        spec("f-a2", Kind::Upload, Some("t1"), &[&a], true),
         T0,
     );
     let busy = again.expect_err("refused");
-    assert_eq!(busy.reason, "windowBusy");
+    assert_eq!(busy.reason, "tabBusy");
     assert_eq!(busy.arm.as_deref(), Some("f-a1"));
     assert!(
         !std::path::Path::new(&join(&scratch.uploads(), "f-a2")).exists(),
         "the refused arm's copies are gone"
+    );
+    arm(
+        &arms,
+        &scratch,
+        spec("f-a3", Kind::Upload, Some("t2"), &[&a], true),
+        T0,
+    )
+    .expect("a sibling tab in the same window arms on its own");
+}
+
+#[test]
+fn an_upload_arm_needs_the_tabs_committed_document() {
+    let scratch = Scratch::new();
+    let a = scratch.file("a.txt", "a");
+    for document in [
+        None,
+        Some(Document {
+            count: 1,
+            origin: String::new(),
+        }),
+    ] {
+        let mut made = spec("f-b1", Kind::Upload, Some("t1"), &[&a], true);
+        made.document = document;
+        let refused = stage(made, Some(&scratch.uploads()));
+        assert_eq!(refused.err().map(|r| r.reason), Some("noTab".into()));
+    }
+}
+
+#[test]
+fn an_upload_arm_ends_once_its_tab_shows_another_document() {
+    let scratch = Scratch::new();
+    let arms = FileArms::default();
+    let a = scratch.file("a.txt", "a");
+    arm(
+        &arms,
+        &scratch,
+        spec("f-c1", Kind::Upload, Some("t1"), &[&a], true),
+        T0,
+    )
+    .expect("armed");
+    assert!(arms.watches_documents());
+    arms.end_for_new_documents(&|_| Some(1), T0).finish();
+    assert_eq!(view(&arms, "f-c1", T0)["state"], "armed");
+    arms.end_for_new_documents(&|_| None, T0).finish();
+    assert_eq!(view(&arms, "f-c1", T0)["state"], "armed");
+    arms.end_for_new_documents(&|tab| (tab == "t1").then_some(2), T0 + 1.0)
+        .finish();
+    let shown = view(&arms, "f-c1", T0 + 1.0);
+    assert_eq!(shown["state"], "cleared");
+    assert_eq!(shown["reason"], "navigated");
+    assert!(!arms.watches_documents());
+    assert!(
+        !std::path::Path::new(&join(&scratch.uploads(), "f-c1")).exists(),
+        "an unused arm's copies go with it"
     );
 }
 

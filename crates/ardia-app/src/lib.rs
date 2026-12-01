@@ -112,6 +112,7 @@ pub mod page_swipe;
 pub mod password_app_pairing;
 pub mod peek_links;
 pub mod pin_handoff;
+pub mod pip_button;
 pub mod pip_telemetry;
 pub mod plugins;
 pub mod pointer_hold;

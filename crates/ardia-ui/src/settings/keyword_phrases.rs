@@ -809,6 +809,10 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         &["pip", "video", "floating", "mini player"],
     ),
     (
+        "tabs.pictureInPictureButton",
+        &["pip button", "video button", "pop out", "overlay"],
+    ),
+    (
         "tabs.playingNowAcrossProfiles",
         &[
             "playing now",

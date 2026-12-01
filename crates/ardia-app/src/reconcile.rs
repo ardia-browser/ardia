@@ -168,6 +168,7 @@ impl AppCoordinator {
         self.apply_video_upscaling(state.settings.video_upscaling, &engine);
         self.sync_global_hotkey();
         self.apply_command_scroll_zoom(state.settings.command_scroll_zoom);
+        self.apply_pip_button(state.settings.picture_in_picture_button);
         self.apply_page_scroll_bars(state.settings.page_scroll_bars);
     }
 

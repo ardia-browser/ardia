@@ -832,6 +832,9 @@ pub const ROWS: &[Row] = &[
     row("tabs.autoPictureInPicture", Tabs, "Tabs and Top Apps", "Automatic Picture in Picture", Toggle("autoPictureInPicture"))
         .says("Videos and calls pop out when you switch tabs or leave the window.")
         .keys("pip video floating mini player"),
+    row("tabs.pictureInPictureButton", Tabs, "Tabs and Top Apps", "Picture in Picture button on videos", Toggle("pictureInPictureButton"))
+        .says("Point at a video to show a button that pops it out.")
+        .keys("pip button video button pop out overlay"),
     row("tabs.playingNowAcrossProfiles", Tabs, "Tabs and Top Apps", "Keep Playing now across profiles", Toggle("playingNowAcrossProfiles"))
         .explains("Media playing in one profile shows in every profile's sidebar.")
         .keys("playing now now playing media card media controls sidebar player music spotify youtube spaces every profile"),

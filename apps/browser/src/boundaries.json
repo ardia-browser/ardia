@@ -347,6 +347,15 @@
    ]
   },
   {
+   "id": "gpui-page-message:pipButtonPress",
+   "source": "frame",
+   "guard": "Takes no data; adds one to a usage count only while Settings › Tabs › Picture in Picture button on videos is on, and opens nothing",
+   "detected": false,
+   "checks": [
+    "crates/ardia-app/src/pip_button.rs#counts_press"
+   ]
+  },
+  {
    "id": "page-script-listener:pointerlockchange",
    "source": "page",
    "guard": "enum state only"

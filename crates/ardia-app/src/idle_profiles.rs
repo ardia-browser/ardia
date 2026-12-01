@@ -1216,7 +1216,7 @@ mod tests {
         .unwrap();
         let _ = app
             .dispatch_action(Action::NewTab {
-                window: window.clone(),
+                window,
                 tab: NewTab {
                     url: Some("https://work.example/".into()),
                     profile: Some(work.clone()),

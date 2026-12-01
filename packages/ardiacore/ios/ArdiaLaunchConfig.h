@@ -10,6 +10,11 @@ NS_SWIFT_NAME(LaunchConfig)
 - (instancetype)initWithEnvironment:(NSDictionary<NSString *, NSString *> *)environment
                           arguments:(NSArray<NSString *> *)arguments
                       homeDirectory:(NSString *)homeDirectory
+              signedForDistribution:(BOOL (^)(void))signedForDistribution;
+- (instancetype)initWithEnvironment:(NSDictionary<NSString *, NSString *> *)environment
+                          arguments:(NSArray<NSString *> *)arguments
+                      homeDirectory:(NSString *)homeDirectory
+               accountHomeDirectory:(NSString *)accountHomeDirectory
               signedForDistribution:(BOOL (^)(void))signedForDistribution NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
@@ -21,11 +26,14 @@ NS_SWIFT_NAME(LaunchConfig)
 @property(readonly, nullable) NSString *feedbackURL;
 @property(readonly) BOOL isolated;
 @property(readonly) BOOL testInstance;
+@property(readonly) BOOL refusedDataDirectory;
 @property(readonly) BOOL webUIShell;
 @property(readonly) BOOL webUIDataDirectoryDefaulted;
 @property(readonly, nullable) NSString *webUIHostApp;
 @property(readonly) BOOL webUIHandedOff;
 @property(readonly) BOOL webUIRefusedDataDirectory;
+
+- (BOOL)recheckDataDirectory NS_SWIFT_NAME(recheckDataDirectory());
 
 - (nullable NSString *)instance:(NSString *)key NS_SWIFT_NAME(instance(_:));
 - (BOOL)instanceFlag:(NSString *)key NS_SWIFT_NAME(instanceFlag(_:));

@@ -6,7 +6,12 @@ import ArdiaSync
 ArdiaHost.markMainStarted()
 
 let config = LaunchConfig.shared
+if config.refusedDataDirectory {
+  WebUIShellLaunch.routeIfRequested(config)
+  exit(1)
+}
 if config.prewarm { exit(0) }
+if !config.recheckDataDirectory() { exit(1) }
 WebUIShellLaunch.routeIfRequested(config)
 
 LegacyMigration.moveToNewName()

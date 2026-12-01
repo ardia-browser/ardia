@@ -11,16 +11,37 @@
 
 #include "launch_args.h"
 
-static const char* ArdiaHomeDirectory(void) {
-  const char* home = getenv("HOME");
-  if (home && *home) {
-    return home;
-  }
+static const char* ArdiaAccountHomeDirectory(void) {
+  static char account_home[kArdiaLaunchPathLimit];
   const struct passwd* account = getpwuid(getuid());
-  return account ? account->pw_dir : NULL;
+  if (!account || !account->pw_dir || !*account->pw_dir) {
+    return NULL;
+  }
+  if (strlen(account->pw_dir) >= sizeof(account_home)) {
+    return account->pw_dir;
+  }
+  memcpy(account_home, account->pw_dir, strlen(account->pw_dir) + 1);
+  return account_home;
+}
+
+static const char* ArdiaHomeDirectory(const char* account_home) {
+  const char* home = getenv("HOME");
+  return home && *home ? home : account_home;
 }
 
 int main(int argc, const char* argv[]) {
+  const char** args = calloc((size_t)argc + kArdiaLaunchExtraArgs + 1, sizeof(char*));
+  static ArdiaLaunchStorage storage;
+  if (!args) {
+    return 1;
+  }
+  const char* account_home = ArdiaAccountHomeDirectory();
+  const int count = ArdiaBuildLaunchArgs(argc, argv, getenv("ARDIA_DATA_DIR"), ArdiaHomeDirectory(account_home), account_home,
+                                         getenv("ARDIA_BACKGROUND"), &storage, args);
+  if (count == kArdiaLaunchRefused) {
+    fprintf(stderr, "Ardia WebUI Dev: the data dir (ARDIA_DATA_DIR, --user-data-dir or --ardia-data-dir) points into the installed app's profile; refusing to start. Pass a copy in a scratch directory\n");
+    return 1;
+  }
   char executable[PATH_MAX];
   uint32_t size = sizeof(executable);
   if (_NSGetExecutablePath(executable, &size) != 0) {
@@ -41,12 +62,5 @@ int main(int argc, const char* argv[]) {
     fprintf(stderr, "Ardia WebUI Dev: no ChromeMain in %s\n", framework);
     return 1;
   }
-  const char** args = calloc((size_t)argc + kArdiaLaunchExtraArgs + 1, sizeof(char*));
-  static ArdiaLaunchStorage storage;
-  if (!args) {
-    return 1;
-  }
-  const int count = ArdiaBuildLaunchArgs(argc, argv, getenv("ARDIA_DATA_DIR"), ArdiaHomeDirectory(),
-                                         getenv("ARDIA_BACKGROUND"), &storage, args);
   return chrome_main(count, args);
 }

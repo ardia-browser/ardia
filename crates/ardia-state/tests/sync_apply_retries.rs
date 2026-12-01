@@ -809,9 +809,14 @@ fn a_held_only_retry_refreshes_and_publishes_a_concurrent_local_edit_before_appl
     run(&mut state, &mut clock, true);
     assert_eq!(persisted.get(), 1, "held-only retry writes no new batch");
     assert_eq!(refreshed.get(), 1, "held-only retry refreshes before apply");
-    assert!(
-        !applied_keys.borrow().contains(&key(0)),
-        "the concurrently edited key is published and excluded from apply"
+    let expected_applied: Vec<String> = (1..KEYS).map(key).collect();
+    let mut actual_applied = applied_keys.borrow().clone();
+    actual_applied.sort();
+    let mut expected_sorted = expected_applied;
+    expected_sorted.sort();
+    assert_eq!(
+        actual_applied, expected_sorted,
+        "the concurrently edited key is excluded while every remaining queued key still applies"
     );
     assert_eq!(
         state.records.get(&key(0)).map(|r| &r.v),
@@ -965,17 +970,22 @@ fn drop_repeated_steps_preserves_interleaved_prefixes_and_unrecovered_retention(
     );
 
     let (mut state_23_22, _) = remote_changes_waiting();
-    let rec = |id: i64, at: i64, keys: &[usize]| {
+    let rec = |id: i64, p: &str, at: i64, keys: &[usize]| {
         let k: serde_json::Map<String, Value> = keys
             .iter()
-            .map(|&i| (key(i), json!([canonical(&old(i)), canonical(&new(i))])))
+            .map(|&i| {
+                (
+                    format!("{p}{i:02}"),
+                    json!([canonical(&old(i)), canonical(&new(i))]),
+                )
+            })
             .collect();
-        json!({ "id": id, "p": "kv:", "l": "earlier", "at": at, "done": 1.0, "r": 1, "f": 1, "k": k })
+        json!({ "id": id, "p": p, "l": "earlier", "at": at, "done": 1.0, "r": 1, "f": 1, "k": k })
     };
     let before_23_22 = valid_batches(Some(&json!([
-        rec(1, t - 23 * hour_ms, &[0]),
-        rec(2, t - 22 * hour_ms - 600_000, &[1]),
-        rec(3, t - 22 * hour_ms, &[0])
+        rec(1, "kv:", t - 23 * hour_ms, &[0]),
+        rec(2, "tab:", t - 22 * hour_ms - 600_000, &[1]),
+        rec(3, "kv:", t - 22 * hour_ms, &[0])
     ])));
     state_23_22.applying = Some(before_23_22.clone());
     start_applying(
@@ -1007,8 +1017,8 @@ fn drop_repeated_steps_preserves_interleaved_prefixes_and_unrecovered_retention(
         .collect();
     assert_eq!(
         surviving,
-        vec![1, 2],
-        "interleaved 23h and 22h recovered copies survive 90 minutes later even across journal reload"
+        vec![2, 3],
+        "interleaved-prefix 23h and 22h recovered copies keep the newer 22h copy and survive 90 minutes later even across journal reload"
     );
 }
 
@@ -1359,19 +1369,24 @@ fn compact_earlier_applying_expires_old_recovered_batches_before_deduping() {
 fn drop_repeated_steps_does_not_extend_unrelated_recovered_step_deadline() {
     let hour_ms = 3_600_000;
     let t = 200 * hour_ms;
-    let rec = |id: i64, at: i64, keys: &[usize]| {
+    let rec = |id: i64, p: &str, at: i64, keys: &[usize]| {
         let k: serde_json::Map<String, Value> = keys
             .iter()
-            .map(|&i| (key(i), json!([canonical(&old(i)), canonical(&new(i))])))
+            .map(|&i| {
+                (
+                    format!("{p}{i:02}"),
+                    json!([canonical(&old(i)), canonical(&new(i))]),
+                )
+            })
             .collect();
-        json!({ "id": id, "p": "kv:", "l": "earlier", "at": at, "done": 1.0, "r": 1, "f": 1, "k": k })
+        json!({ "id": id, "p": p, "l": "earlier", "at": at, "done": 1.0, "r": 1, "f": 1, "k": k })
     };
     let (mut state, _) = remote_changes_waiting();
     state.applying = Some(valid_batches(Some(&json!([
-        rec(1, t - 23 * hour_ms, &[0, 1]),
-        rec(2, t - hour_ms, &[0]),
-        rec(3, t - 45 * 60_000, &[2]),
-        rec(4, t - 30 * 60_000, &[0])
+        rec(1, "kv:", t - 23 * hour_ms, &[0, 1]),
+        rec(2, "kv:", t - hour_ms, &[0]),
+        rec(3, "tab:", t - 45 * 60_000, &[2]),
+        rec(4, "kv:", t - 30 * 60_000, &[0])
     ]))));
     start_applying(
         &mut state,
@@ -1392,10 +1407,10 @@ fn drop_repeated_steps_does_not_extend_unrelated_recovered_step_deadline() {
         after_first,
         vec![
             (1, vec![key(0), key(1)], t - 23 * hour_ms),
-            (2, vec![key(0)], t - 30 * 60_000),
-            (3, vec![key(2)], t - 45 * 60_000),
+            (3, vec!["tab:02".to_owned()], t - 45 * 60_000),
+            (4, vec![key(0)], t - 30 * 60_000),
         ],
-        "batch 1 keeps its original 23h deadline so unrelated key 1 is not extended, while later repeats of key 0 still collapse into batch 2"
+        "batch 1 keeps its original 23h deadline so unrelated key 1 is not extended, while later repeats of key 0 still collapse"
     );
 
     start_applying(
@@ -1420,5 +1435,89 @@ fn drop_repeated_steps_does_not_extend_unrelated_recovered_step_deadline() {
     assert!(
         surviving_keys.contains(&key(0)),
         "key 0 remains eligible under its newer batch deadline"
+    );
+}
+
+#[test]
+fn drop_repeated_steps_does_not_reorder_recovered_repeat_across_same_prefix_batch() {
+    let hour_ms = 3_600_000;
+    let t = 200 * hour_ms;
+    let rec = |id: i64, at: i64, keys: &[usize]| {
+        let k: serde_json::Map<String, Value> = keys
+            .iter()
+            .map(|&i| (key(i), json!([canonical(&old(i)), canonical(&new(i))])))
+            .collect();
+        json!({ "id": id, "p": "kv:", "l": "earlier", "at": at, "done": 1.0, "r": 1, "f": 1, "k": k })
+    };
+    let (mut state, _) = remote_changes_waiting();
+    state.applying = Some(valid_batches(Some(&json!([
+        rec(1, t - 23 * hour_ms, &[0]),
+        rec(2, t - 20 * hour_ms, &[1]),
+        rec(3, t - hour_ms, &[0])
+    ]))));
+    start_applying(
+        &mut state,
+        t,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    start_applying(
+        &mut state,
+        t + 2 * hour_ms,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let surviving: Vec<(i64, Vec<String>)> = state
+        .applying
+        .iter()
+        .flatten()
+        .map(|b| (b.id, b.k.keys().cloned().collect()))
+        .collect();
+    assert_eq!(
+        surviving,
+        vec![(2, vec![key(1)]), (3, vec![key(0)])],
+        "after batch 1 expires, Y stays before X so a Y-landed, X-prior state remains a valid prefix hypothesis"
+    );
+}
+
+#[test]
+fn superseded_key_stays_out_of_failed_targets_after_newer_batch_expires() {
+    let (mut state, _) = remote_changes_waiting();
+    let failed = failed_batch(10, LAUNCH, &[0, 1], new);
+    let newer_c = json!({
+        "id": 11, "p": "kv:", "l": LAUNCH, "at": 11,
+        "k": { key(0): [canonical(&old(0)), canonical(&json!({"n": 0, "v": "c"}))] }
+    });
+    state.applying = Some(valid_batches(Some(&json!([failed, newer_c]))));
+    state.unapplied = vec![key(1)];
+    ardia_state::sync_engine::apply_batches::finish_batch(&mut state, Some(11), true, 1_000.0);
+    start_applying(
+        &mut state,
+        20_000,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: 100_000.0,
+            native_save_ms: 30_000.0,
+        },
+    );
+    let ids: Vec<i64> = state.applying.iter().flatten().map(|b| b.id).collect();
+    assert_eq!(ids, vec![10], "batch 11 expires while batch 10 stays for Y");
+    let batch10 = state.applying.as_ref().unwrap().first().unwrap();
+    assert!(
+        batch10.ok.is_none(),
+        "superseded key X does not mark batch 10 applied"
+    );
+    let targets = ardia_state::sync_engine::apply_batches::failed_targets(&state, "kv:", LAUNCH)
+        .expect("Y remains suppressed while waiting");
+    assert!(targets.contains_key(&key(1)));
+    assert!(
+        !targets.contains_key(&key(0)),
+        "superseded key X stays out of failed_targets even after batch 11 expires"
     );
 }

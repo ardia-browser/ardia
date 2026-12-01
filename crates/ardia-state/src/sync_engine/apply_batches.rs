@@ -33,6 +33,8 @@ pub struct ApplyBatch {
     pub k: IndexMap<String, Step>,
     #[serde(skip)]
     pub settled: HashSet<String>,
+    #[serde(skip)]
+    pub superseded: HashSet<String>,
 }
 
 fn json_or_null(v: &Value) -> bool {
@@ -121,6 +123,7 @@ pub fn batch_of(v: &Value) -> Option<ApplyBatch> {
             })
             .collect(),
         settled: HashSet::new(),
+        superseded: HashSet::new(),
     })
 }
 
@@ -160,7 +163,7 @@ fn held_steps(state: &ScopeState, prefix: &str, launch: &str) -> HashMap<String,
     for batch in same {
         if batch.f.is_some() {
             for (key, step) in &batch.k {
-                if batch.settled.contains(key) {
+                if batch.settled.contains(key) || batch.superseded.contains(key) {
                     held.remove(key);
                 } else {
                     held.insert(key.clone(), (batch.id, step.clone()));
@@ -244,6 +247,7 @@ fn note_batch(
         cut: None,
         k,
         settled: HashSet::new(),
+        superseded: HashSet::new(),
     };
     batches.push(batch.clone());
     NotedBatch {
@@ -367,9 +371,30 @@ pub fn settle_owed_retirements(state: &mut ScopeState, options: &mut ScopeOption
     }
 }
 
+fn mark_superseded(
+    state: &mut ScopeState,
+    launch: &str,
+    prefix: &str,
+    after_id: i64,
+    keys: &HashSet<String>,
+) {
+    if keys.is_empty() {
+        return;
+    }
+    for batch in state.applying.iter_mut().flatten() {
+        if batch.l == launch && batch.p == prefix && batch.id < after_id && batch.f.is_some() {
+            for key in keys {
+                if batch.k.contains_key(key) {
+                    batch.superseded.insert(key.clone());
+                }
+            }
+        }
+    }
+}
+
 pub fn finish_batch(state: &mut ScopeState, batch: Option<i64>, applied: bool, monotonic: f64) {
     let Some(id) = batch else { return };
-    if let Some(found) = state
+    let superseded_info = if let Some(found) = state
         .applying
         .as_mut()
         .and_then(|l| l.iter_mut().find(|b| b.id == id))
@@ -379,9 +404,20 @@ pub fn finish_batch(state: &mut ScopeState, batch: Option<i64>, applied: bool, m
             found.ok = Some(1);
             found.f = None;
             found.settled.clear();
+            Some((
+                found.l.clone(),
+                found.p.clone(),
+                found.k.keys().cloned().collect::<HashSet<String>>(),
+            ))
         } else {
             found.f = Some(1);
+            None
         }
+    } else {
+        None
+    };
+    if let Some((launch, prefix, keys)) = superseded_info {
+        mark_superseded(state, &launch, &prefix, id, &keys);
     }
 }
 
@@ -397,21 +433,30 @@ pub fn finish_batch_with_deferred(
         finish_batch(state, Some(id), false, monotonic);
         return;
     }
+    let mut newly_settled = None;
     let whole = if let Some(found) = state
         .applying
         .as_mut()
         .and_then(|l| l.iter_mut().find(|b| b.id == id))
     {
+        let mut keys = HashSet::new();
         for key in found.k.keys() {
             if !deferred.contains(key) {
                 found.settled.insert(key.clone());
+                keys.insert(key.clone());
             }
+        }
+        if !keys.is_empty() {
+            newly_settled = Some((found.l.clone(), found.p.clone(), keys));
         }
         found.k.keys().all(|key| found.settled.contains(key))
     } else {
         false
     };
     finish_batch(state, Some(id), whole, monotonic);
+    if !whole && let Some((launch, prefix, keys)) = newly_settled {
+        mark_superseded(state, &launch, &prefix, id, &keys);
+    }
 }
 
 pub fn finish_held(
@@ -427,21 +472,30 @@ pub fn finish_held(
             finish_batch(state, Some(*id), false, monotonic);
             continue;
         }
+        let mut newly_settled = None;
         let whole = if let Some(found) = state
             .applying
             .as_mut()
             .and_then(|l| l.iter_mut().find(|b| b.id == *id))
         {
+            let mut applied_now = HashSet::new();
             for key in found.k.keys() {
                 if matched.contains(key) && keys.contains(key) && !deferred.contains(key) {
                     found.settled.insert(key.clone());
+                    applied_now.insert(key.clone());
                 }
+            }
+            if !applied_now.is_empty() {
+                newly_settled = Some((found.l.clone(), found.p.clone(), applied_now));
             }
             found.k.keys().all(|key| found.settled.contains(key))
         } else {
             false
         };
         finish_batch(state, Some(*id), whole, monotonic);
+        if !whole && let Some((launch, prefix, applied_now)) = newly_settled {
+            mark_superseded(state, &launch, &prefix, *id, &applied_now);
+        }
     }
 }
 
@@ -468,6 +522,7 @@ fn drop_repeated_steps(list: &mut Vec<ApplyBatch>, launch: &str) -> u64 {
     }
     let (cut_from, bump_at) = {
         let mut latest: HashMap<(&str, &str), usize> = HashMap::new();
+        let mut prev_nonempty: HashMap<&str, usize> = HashMap::new();
         let mut cut_from: HashMap<usize, Vec<String>> = HashMap::new();
         let mut bump_at: HashMap<usize, Millis> = HashMap::new();
         for &i in &earlier {
@@ -478,6 +533,7 @@ fn drop_repeated_steps(list: &mut Vec<ApplyBatch>, launch: &str) -> u64 {
             let ok_set = list[i].ok.is_some();
             let prefix = list[i].p.as_str();
             let at = list[i].at;
+            let prev_same_prefix = prev_nonempty.get(prefix).copied();
             let mut covers_prior: HashMap<usize, bool> = HashMap::new();
             for (key, step) in &list[i].k {
                 let id = (prefix, key.as_str());
@@ -487,13 +543,14 @@ fn drop_repeated_steps(list: &mut Vec<ApplyBatch>, launch: &str) -> u64 {
                         && list[prior].k.get(key.as_str()) == Some(step)
                         && (!r_set
                             || at <= list[prior].at
-                            || *covers_prior.entry(prior).or_insert_with(|| {
-                                list[prior].k.len() <= list[i].k.len()
-                                    && list[prior]
-                                        .k
-                                        .iter()
-                                        .all(|(pk, ps)| list[i].k.get(pk) == Some(ps))
-                            }))
+                            || (prev_same_prefix == Some(prior)
+                                && *covers_prior.entry(prior).or_insert_with(|| {
+                                    list[prior].k.len() <= list[i].k.len()
+                                        && list[prior]
+                                            .k
+                                            .iter()
+                                            .all(|(pk, ps)| list[i].k.get(pk) == Some(ps))
+                                })))
                 });
                 if let Some(prior) = alike {
                     cut_from.entry(i).or_default().push(key.clone());
@@ -507,6 +564,7 @@ fn drop_repeated_steps(list: &mut Vec<ApplyBatch>, launch: &str) -> u64 {
                     latest.insert(id, i);
                 }
             }
+            prev_nonempty.insert(prefix, i);
         }
         (cut_from, bump_at)
     };
@@ -562,9 +620,9 @@ pub fn start_applying(state: &mut ScopeState, now: Millis, launch: Launch) {
         .filter(|b| {
             if b.l == launch.id
                 && b.f.is_some()
-                && b.k
-                    .keys()
-                    .any(|k| !b.settled.contains(k) && retrying.contains(k))
+                && b.k.keys().any(|k| {
+                    !b.settled.contains(k) && !b.superseded.contains(k) && retrying.contains(k)
+                })
             {
                 return true;
             }
@@ -627,7 +685,7 @@ pub fn failed_targets(
     for batch in same {
         if batch.f.is_some() {
             for (key, (_, to)) in &batch.k {
-                if batch.settled.contains(key) {
+                if batch.settled.contains(key) || batch.superseded.contains(key) {
                     targets.remove(key);
                 } else {
                     targets

@@ -2229,6 +2229,8 @@ mod rest_value_tests {
             ok: None,
             cut: None,
             k: IndexMap::from([("t:1".into(), (None, Some("1".into())))]),
+            settled: HashSet::new(),
+            superseded: HashSet::new(),
         }]);
         state.snapshot_at = 800;
         state.pending = 2;

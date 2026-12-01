@@ -170,6 +170,10 @@ pub enum Action {
         tab: TabId,
         pin: Option<TabPin>,
     },
+    DropPinnedRows {
+        tabs: Vec<TabId>,
+        before: Option<TabId>,
+    },
     PinTabs {
         tabs: Vec<TabId>,
         pin: Option<TabPin>,

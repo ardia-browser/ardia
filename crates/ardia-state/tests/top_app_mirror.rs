@@ -448,7 +448,7 @@ fn only_the_moved_sidebar_rows_can_override_a_stale_pin_type() {
     let b_url = "https://b.example/";
     let mail_url = "https://mail.example/";
     let profile = ProfileId::default_profile();
-    for edit in ["group", "move_b", "move_mail"] {
+    for edit in ["group", "move_b", "move_mail", "pin_mail", "drop_rows"] {
         let mut w = World::new();
         let main = w.open();
         let other = w.open();
@@ -481,6 +481,14 @@ fn only_the_moved_sidebar_rows_can_override_a_stale_pin_type() {
                 window: main.clone(),
                 before: Some(a),
             },
+            "drop_rows" => Action::DropPinnedRows {
+                tabs: vec![a, mail],
+                before: None,
+            },
+            "pin_mail" => Action::PinTabs {
+                tabs: vec![mail],
+                pin: Some(TabPin::Row),
+            },
             _ => Action::MoveTabs {
                 tabs: vec![mail],
                 window: main.clone(),
@@ -497,9 +505,12 @@ fn only_the_moved_sidebar_rows_can_override_a_stale_pin_type() {
                 .filter(|tab| tab.pin.as_ref().is_some_and(TabPin::is_row))
                 .map(|tab| tab.url.as_str())
                 .collect();
-            if edit == "move_mail" {
+            if matches!(edit, "move_mail" | "pin_mail") {
                 assert!(tiles.is_empty());
                 assert_eq!(rows, [a_url, b_url, mail_url]);
+            } else if edit == "drop_rows" {
+                assert!(tiles.is_empty());
+                assert_eq!(rows, [b_url, a_url, mail_url]);
             } else {
                 assert_eq!(tiles, [mail_url], "{edit}");
                 if edit == "move_b" {
@@ -521,6 +532,55 @@ fn only_the_moved_sidebar_rows_can_override_a_stale_pin_type() {
             }
         }
         check_invariants(&w.state);
+    }
+}
+
+#[test]
+fn arranging_a_pinned_group_keeps_members_with_stale_tile_replicas() {
+    let mut w = World::new();
+    let main = w.open();
+    let other = w.open();
+    let mail = w.open_tab(&main, "https://mail.example/");
+    let wiki = w.open_tab(&main, "https://wiki.example/");
+    let group = w
+        .act(Action::GroupTabs {
+            tabs: vec![mail.clone(), wiki.clone()],
+            name: "Both".into(),
+            pinned: true,
+        })
+        .group
+        .unwrap();
+    w.act(Action::FocusWindow {
+        window: main.clone(),
+    });
+    let copy = w
+        .state
+        .groups
+        .values()
+        .find(|g| g.window_id == other && g.name == "Both")
+        .unwrap()
+        .id
+        .clone();
+    let stale = w.state.groups[&copy].tab_ids[0].clone();
+    Arc::make_mut(Arc::make_mut(&mut w.state.groups).get_mut(&copy).unwrap())
+        .tab_ids
+        .remove(0);
+    Arc::make_mut(Arc::make_mut(&mut w.state.tabs).get_mut(&stale).unwrap()).pin =
+        Some(TabPin::TILE);
+    w.act(Action::ArrangeTabs {
+        window: main.clone(),
+        tabs: vec![wiki, mail],
+    });
+    for window in [&main, &other] {
+        assert!(profile_tiles(&w.state, window, &ProfileId::default_profile()).is_empty());
+    }
+    for id in [&group, &copy] {
+        let urls: Vec<_> = w.state.groups[id]
+            .tab_ids
+            .iter()
+            .map(|id| w.state.tabs[id].url.as_str())
+            .collect();
+        assert_eq!(urls, ["https://wiki.example/", "https://mail.example/"]);
     }
 }
 

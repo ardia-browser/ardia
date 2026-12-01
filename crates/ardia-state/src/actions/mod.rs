@@ -453,6 +453,9 @@ impl<'a> Tx<'a> {
                 before,
             } => self.move_tabs(&tabs, &window, before.as_ref()),
             Action::SetPin { tab, pin } => self.set_pin(&tab, pin),
+            Action::DropPinnedRows { tabs, before } => {
+                self.drop_pinned_rows(&tabs, before.as_ref())
+            }
             Action::PinTabs { tabs, pin } => self.pin_tabs(&tabs, pin),
             Action::MoveTabsToProfile {
                 tabs,

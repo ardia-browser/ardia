@@ -405,6 +405,39 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn drop_pinned_rows(
+        &mut self,
+        ids: &[TabId],
+        before: Option<&TabId>,
+    ) -> Result<(), ActionError> {
+        let Some(first) = ids.first() else {
+            return Ok(());
+        };
+        let lead = self.require_listed_tab(first)?;
+        let window = self.require_window(&lead.window_id)?;
+        let wanted: HashSet<_> = crate::tidy::with_split_rows(self.s, ids)
+            .into_iter()
+            .collect();
+        let moving: Vec<_> = window
+            .tab_ids
+            .iter()
+            .filter(|id| {
+                wanted.contains(*id)
+                    && self
+                        .s
+                        .tabs
+                        .get(*id)
+                        .is_some_and(|t| t.profile_id == lead.profile_id)
+            })
+            .cloned()
+            .collect();
+        if before.is_some_and(|id| moving.contains(id)) {
+            return Ok(());
+        }
+        self.pin_tabs(&moving, Some(TabPin::Row))?;
+        self.move_tabs(&moving, &window.id, before)
+    }
+
     pub(super) fn pin_tabs(
         &mut self,
         ids: &[TabId],
@@ -510,6 +543,7 @@ impl Tx<'_> {
         if let Some(w) = self.window_mut(&window) {
             w.tab_ids = rest;
         }
+        self.sidebar_moves.extend(moving);
         self.reorder_window(&window);
         Ok(())
     }

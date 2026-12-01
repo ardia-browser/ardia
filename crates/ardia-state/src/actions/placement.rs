@@ -355,6 +355,7 @@ impl Tx<'_> {
         if let Some(w) = self.window_mut(window) {
             w.tab_ids = arranged;
         }
+        self.sidebar_moves.extend(tabs.iter().cloned());
         self.reorder_window(window);
         Ok(())
     }

@@ -84,4 +84,45 @@ mod tests {
         let cancel = AtomicBool::new(true);
         assert_eq!(read_cancellable(&profile, &cancel).unwrap_err(), CANCELLED);
     }
+
+    #[test]
+    fn cancelling_mid_history_order_by_interrupts_query_and_allows_subsequent_read() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicUsize;
+
+        let dir = tempfile::tempdir().unwrap();
+        let sql = "CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, hidden INTEGER, last_visit_time INTEGER);\
+                   WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000) \
+                   INSERT INTO urls SELECT i, 'https://example.com/' || i, 'Page ' || i, 1, 0, \
+                   13300000000000000 + ((i * 2654435761) % 3000) * 1000000 FROM n;";
+        let made = std::process::Command::new("/usr/bin/sqlite3")
+            .arg(dir.path().join("History"))
+            .arg(sql)
+            .status()
+            .unwrap();
+        assert!(made.success());
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hook_hits = Arc::clone(&hits);
+        let cancel = AtomicBool::new(false);
+        let error = super::super::sqlite::with_progress_hook(
+            move |flag| {
+                if hook_hits.fetch_add(1, Ordering::Relaxed) >= 1 {
+                    flag.store(true, Ordering::Release);
+                }
+            },
+            || read_cancellable(dir.path(), &cancel),
+        )
+        .unwrap_err();
+        assert_eq!(error, CANCELLED);
+        assert!(hits.load(Ordering::Relaxed) >= 2);
+
+        let entries = read(dir.path()).unwrap();
+        assert_eq!(entries.len(), 3000);
+        assert!(
+            entries
+                .windows(2)
+                .all(|w| w[0].last_visit_ms >= w[1].last_visit_ms)
+        );
+    }
 }

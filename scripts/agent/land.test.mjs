@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const land = join(here, "land");
@@ -287,4 +288,28 @@ test("a board written before land queued auto-merge doesn't send the agent back 
   const landed = run(["7"], env);
   assert.equal(landed.status, 0, landed.out);
   assert.equal(run(["--watch", "7", "--deadline", "0.3"], env).status, 124);
+});
+
+const gate = createRequire(import.meta.url)("../../.github/land/gate.cjs");
+const gateCheck = (workflow, name, extra = {}) => ({ kind: "check", id: 1, suiteId: 1, app: "github-actions", workflow, event: workflow === "Linked issue" ? "pull_request_target" : "pull_request", runId: 1, name, status: "COMPLETED", conclusion: "SUCCESS", title: "", ...extra });
+const gateGreen = () => [gateCheck("Conventions", "conventions"), gateCheck("Linked issue", "linked-issue"), { ...gateCheck("", "Greptile Review"), app: "greptile-apps", workflow: "", event: "" }];
+
+test("a stale not-queued reason beside checks still running keeps the watch waiting, using the gate's own words", () => {
+  const verdict = gate.evaluate({ labels: ["vouch:trusted"], contexts: [...gateGreen(), gateCheck("Mac", "build", { id: 2, suiteId: 2, status: "IN_PROGRESS", conclusion: "" })] });
+  assert.equal(verdict.state, "failure");
+  assert.ok(verdict.reasons.some((reason) => reason.startsWith("Running:")));
+  const { env } = setup({ prs: [entry({ gate: verdict.state, gateReasons: verdict.reasons, labels: ["vouch:trusted"] })], generatedAt: "2026-11-30T19:58:00Z" });
+  assert.equal(run(["--watch", "7", "--deadline", "0.3"], env).status, 124);
+});
+
+test("every reason the gate waits on reads as waiting to land, and every reason it fails on still needs the agent", () => {
+  const waiting = gate.evaluate({ labels: ["land"], contexts: [gateCheck("Mac", "build", { status: "IN_PROGRESS", conclusion: "" })], complete: false, labelsComplete: false, suitesComplete: false });
+  const failing = gate.evaluate({ labels: ["vouch:trusted", "land"], contexts: [...gateGreen(), gateCheck("Mac", "build", { id: 3, suiteId: 3, conclusion: "FAILURE" })] });
+  const fresh = "2026-11-30T20:01:00Z";
+  const waitOnly = setup({ prs: [entry({ gate: "failure", gateReasons: waiting.reasons, labels: ["land"] })], generatedAt: fresh });
+  assert.equal(run(["--status", "7"], waitOnly.env).status, 0, waiting.reasons.join(" | "));
+  const failed = setup({ prs: [entry({ gate: "failure", gateReasons: [...failing.reasons, ...waiting.reasons], labels: ["land"] })], generatedAt: fresh });
+  const result = run(["--status", "7"], failed.env);
+  assert.equal(result.status, 3);
+  assert.match(result.out, /Failed: Mac \/ build/);
 });

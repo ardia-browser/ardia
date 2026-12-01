@@ -26,6 +26,7 @@ import argparse
 import calendar
 import fcntl
 import hashlib
+import re
 import json
 import os
 import subprocess
@@ -39,6 +40,8 @@ BOARD_REMOTE = os.environ.get("LAND_BOARD_REMOTE") or f"https://github.com/{REPO
 BOARD_BRANCH = "pr-board"
 FETCH_EVERY = float(os.environ.get("LAND_FETCH_EVERY", "60"))
 UNQUEUED_PREFIX = "Not in the merge queue"
+WAITING_PREFIXES = ("Running:", "Draft:", "More than ", "Vouch hasn't labelled", "Conventions hasn't started", "Linked issue hasn't checked", "Greptile hasn't reviewed")
+SIBLING_PREFIX = re.compile(r"^#\d+: ")
 LAND_LABEL = "land"
 ASK_EVERY = float(os.environ.get("LAND_ASK_EVERY", "600"))
 LOCK_WAIT = float(os.environ.get("LAND_LOCK_WAIT", "75"))
@@ -150,8 +153,11 @@ def needs_you(entry, board, labelled_at=None):
     if entry.get("threads"):
         reasons.append(f"{entry['threads']} unresolved review thread(s)")
     if entry.get("gate") == "failure":
-        gate_reasons = [reason for reason in (entry.get("gateReasons") or ["the Land gate failed"]) if not (unqueued_is_stale and reason.startswith(UNQUEUED_PREFIX))]
-        reasons.extend(gate_reasons)
+        for reason in entry.get("gateReasons") or ["the Land gate failed"]:
+            bare = SIBLING_PREFIX.sub("", reason)
+            if bare.startswith(WAITING_PREFIXES) or (unqueued_is_stale and bare.startswith(UNQUEUED_PREFIX)):
+                continue
+            reasons.append(reason)
     if entry.get("gate") == "success" and not entry.get("autoMerge") and board.get("autoMergeAllowed") and not reasons and not unqueued_is_stale:
         reasons.append(f"it's green but auto-merge is off: run scripts/agent/land {entry['number']}")
     for reason in entry.get("stalled") or []:

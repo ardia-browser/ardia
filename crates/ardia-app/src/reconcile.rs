@@ -1115,13 +1115,6 @@ impl AppCoordinator {
             return;
         }
         let state = self.store().snapshot();
-        let still_mapped = state
-            .profiles
-            .keys()
-            .any(|other| canonical_profile_folder(&state, other) == folder);
-        if still_mapped {
-            return;
-        }
         let still_referenced = {
             let bridge = self.bridge.lock();
             bridge.profiles.iter().any(|(_, id)| id == engine_profile)
@@ -1131,6 +1124,24 @@ impl AppCoordinator {
                 })
         };
         if still_referenced {
+            return;
+        }
+        let still_mapped = state
+            .profiles
+            .keys()
+            .any(|other| canonical_profile_folder(&state, other) == folder);
+        if still_mapped {
+            let mut bridge = self.bridge.lock();
+            bridge
+                .lifecycle
+                .profiles
+                .orphaned
+                .insert(folder.to_owned(), engine_profile);
+            bridge
+                .lifecycle
+                .profiles
+                .had_pages
+                .insert(folder.to_owned());
             return;
         }
         let engine = self.engine().filter(|engine| engine.is_started());

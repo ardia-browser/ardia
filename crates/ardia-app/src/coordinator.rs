@@ -1194,7 +1194,11 @@ impl AppCoordinator {
                 let mut unloaded: Vec<TabId> = state
                     .tabs
                     .values()
-                    .filter(|tab| &tab.profile_id == profile)
+                    .filter(|tab| {
+                        &tab.profile_id == profile
+                            || (tab.profile_id.is_incognito()
+                                && &tab.profile_id.incognito_original() == profile)
+                    })
                     .map(|tab| tab.id.clone())
                     .collect();
                 unloaded.sort();

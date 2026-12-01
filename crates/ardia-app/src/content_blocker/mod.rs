@@ -86,7 +86,6 @@ impl BlockerBook {
     pub(crate) fn forget_profile(&mut self, profile: EngineProfileId) {
         self.loaded.remove(&profile);
         self.pages.remove(&profile);
-        self.windows.remove(&profile);
         self.locks.remove(&profile);
         self.uses.remove(&profile);
         self.waiting.retain(|id| *id != profile);

@@ -1659,6 +1659,24 @@ mod tests {
         let old_work_engine = app.engine_profile(&work).expect("work loaded");
         assert!(app.engine_profile(&side).is_none());
 
+        let private_tab = app
+            .store()
+            .snapshot()
+            .tabs
+            .values()
+            .find(|tab| tab.profile_id == private_profile)
+            .expect("private tab")
+            .id
+            .clone();
+        let closing = app.pages_closed_by(&Action::ShareProfileData {
+            profile: work.clone(),
+            with: ProfileId::default_profile(),
+        });
+        assert!(
+            closing.unloaded.contains(&private_tab),
+            "sharing profile data must include associated private tabs in leave confirmation"
+        );
+
         app.dispatch_action(Action::ShareProfileData {
             profile: work,
             with: ProfileId::default_profile(),
@@ -1684,6 +1702,69 @@ mod tests {
             "moving an unloaded sibling off an orphaned folder must release the abandoned engine handle"
         );
 
+        let late_a = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Late A".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("late a");
+        let late_b = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Late B".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("late b");
+        app.dispatch_action(Action::ShareProfileData {
+            profile: late_b.clone(),
+            with: late_a.clone(),
+        })
+        .unwrap();
+        let late_raw = app.store().snapshot().engine_profile(&late_a);
+        let late_folder =
+            crate::reconcile::canonical_profile_folder(&app.store().snapshot(), &late_a);
+        let late_wait = {
+            let mut bridge = app.bridge.lock();
+            bridge.next_profile_wait = bridge.next_profile_wait.wrapping_add(1).max(1);
+            bridge.next_profile_wait
+        };
+        app.dispatch_action(Action::ShareProfileData {
+            profile: late_a.clone(),
+            with: ProfileId::default_profile(),
+        })
+        .unwrap();
+        let late_handle = futures::executor::block_on(world.engine.load_profile(&late_folder))
+            .expect("late handle");
+        app.profile_ready(
+            &late_a,
+            late_wait,
+            crate::reconcile::ExpectedProfile::Regular(late_raw),
+            Ok(late_handle),
+        );
+        app.dispatch_action(Action::ShareProfileData {
+            profile: late_b,
+            with: ProfileId::default_profile(),
+        })
+        .unwrap();
+        world.pump();
+        assert!(
+            world.engine.profile_info(late_handle).is_err(),
+            "a late load completing while a sibling stays unloaded must be orphaned and released once that sibling moves off"
+        );
+
+        let extension_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let extension_counter = extension_calls.clone();
+        world
+            .engine
+            .set_service_handler("ac_extensions_list", move |_, _| {
+                extension_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(serde_json::json!({ "extensions": [] }))
+            });
         let third = app
             .dispatch_action(Action::CreateProfile {
                 name: "Third".into(),
@@ -1722,5 +1803,12 @@ mod tests {
             "stale engine profile recovery must preserve pending New Tab override waiters"
         );
         world.engine.gate().stop_holding();
+        let before_reload = extension_calls.load(std::sync::atomic::Ordering::SeqCst);
+        let _ = app.resolve_profile(&third);
+        world.pump();
+        assert!(
+            extension_calls.load(std::sync::atomic::Ordering::SeqCst) > before_reload,
+            "reloading the recovered profile must re-fetch extensions to fulfill the preserved New Tab waiter"
+        );
     }
 }

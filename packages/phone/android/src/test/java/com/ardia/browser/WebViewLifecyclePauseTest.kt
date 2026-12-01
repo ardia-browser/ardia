@@ -98,4 +98,39 @@ class WebViewLifecyclePauseTest {
         lifecycle.enterFront()
         assertEquals(emptyList<String>(), events)
     }
+
+    @Test
+    fun aHoldKeepsTimersRunningWhileAwayAndItsReleasePausesThem() {
+        val views = mutableListOf("a")
+        val events = mutableListOf<String>()
+        var held = true
+        val lifecycle = WebViewLifecyclePause(
+            live = { views.toList() },
+            pauseView = { events += "pause:$it" },
+            resumeView = { events += "resume:$it" },
+            pauseTimers = { events += "pauseTimers:$it" },
+            resumeTimers = { events += "resumeTimers:$it" },
+            timersHeld = { held },
+        )
+
+        lifecycle.leaveFront()
+        assertEquals("sound playing when the app leaves keeps the timers its page feeds it with", listOf("pause:a"), events)
+
+        events.clear()
+        held = false
+        lifecycle.holdsChanged()
+        assertEquals(listOf("pauseTimers:a"), events)
+
+        events.clear()
+        held = true
+        lifecycle.holdsChanged()
+        lifecycle.holdsChanged()
+        assertEquals(listOf("resumeTimers:a"), events)
+
+        events.clear()
+        lifecycle.enterFront()
+        held = false
+        lifecycle.holdsChanged()
+        assertEquals("back in front nothing pauses the timers, whatever the holds do", listOf("resume:a"), events)
+    }
 }

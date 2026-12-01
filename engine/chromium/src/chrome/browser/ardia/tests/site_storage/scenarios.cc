@@ -105,7 +105,27 @@ void APutAlreadySentWhenTheClearRunsIsTheLast() {
   test::RunAll();
   Expect(cleared.ok, scenario, "the clear finished");
   Expect(area.puts == 2, scenario, "the put on its way lands, nothing after it, " + std::to_string(area.puts));
+  Expect(area.items.empty(), scenario,
+         "even the in-flight put is wiped before the clear completes, " + std::to_string(area.items.size()) + " left");
   Expect(Stopped(outcome), scenario, "the write says a clear stopped it");
+}
+
+void APutAlreadySentWhenClearSiteDataRunsIsRemovedByTheClear() {
+  const std::string scenario = "a put already queued on StorageArea when Clear Site Data runs";
+  Profile profile;
+  blink::mojom::StorageArea& area = AreaOf(profile, "https://app.example.com");
+  ardia::Outcome cleared;
+  area.after_put = [&] {
+    if (area.puts == 1) test::Post([&] { ClearSiteData(profile, "https://app.example.com", &cleared); });
+  };
+  ardia::Outcome outcome;
+  Write(profile, "https://app.example.com", Pairs(5, "k"), &outcome);
+  test::RunAll();
+  Expect(cleared.ok && cleared.result.FindBool("storage") == true, scenario, "the site clear finished");
+  Expect(area.puts == 2, scenario, "only the already-queued put ran, " + std::to_string(area.puts));
+  Expect(area.items.empty(), scenario,
+         "the already-queued put does not survive Clear Site Data, " + std::to_string(area.items.size()) + " left");
+  Expect(Stopped(outcome), scenario, "the carry write reports stoppedByClear");
 }
 
 void APageWriteAfterTheClearIsKept() {
@@ -116,7 +136,7 @@ void APageWriteAfterTheClearIsKept() {
   area.after_put = [&] {
     if (area.puts == 1) {
       ClearBrowsingData(profile, "siteData", &cleared);
-      test::Post([&] { area.items[{1, 'k', '0'}] = {1, 'p'}; });
+      test::Post([&] { test::Post([&] { area.items[{1, 'k', '0'}] = {1, 'p'}; }); });
     }
   };
   ardia::Outcome outcome;
@@ -289,6 +309,7 @@ int main() {
   AWriteWithNoClearLandsWhole();
   ClearBrowsingDataStopsARunningWrite();
   APutAlreadySentWhenTheClearRunsIsTheLast();
+  APutAlreadySentWhenClearSiteDataRunsIsRemovedByTheClear();
   APageWriteAfterTheClearIsKept();
   ClearingOnlyHistoryLeavesAWriteRunning();
   ClearSiteDataStopsEveryOriginOfThatSiteOnly();

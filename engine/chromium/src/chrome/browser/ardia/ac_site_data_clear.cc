@@ -171,20 +171,44 @@ AC_PROFILE_CALL(ac_site_data_clear, ardia::OffTheRecord::kAllow) {
                                     .Set("storage", false)
                                     .Set("domain", std::move(domain)));
                           }
-                          content::BrowsingDataRemover* remover =
-                              profile->GetBrowsingDataRemover();
-                          auto filter = ardia::SiteFilter(domain);
-                          remover->RemoveWithFilterAndReply(
-                              base::Time(), base::Time::Max(),
-                              ardia::kSiteDataTypes,
-                              content::BrowsingDataRemover::
-                                      ORIGIN_TYPE_UNPROTECTED_WEB |
-                                  content::BrowsingDataRemover::
-                                      ORIGIN_TYPE_PROTECTED_WEB,
-                              std::move(filter),
-                              new ardia::SiteDataCleared(
-                                  remover, std::move(reply), deleted,
-                                  std::move(domain), std::move(fence)));
+                          const std::string target_domain = domain;
+                          ardia::StateFor<ardia::StorageClears>(profile.get())
+                              .WhenSiteWritesDrained(
+                                  target_domain,
+                                  base::BindOnce(
+                                      [](ardia::Reply reply,
+                                         base::WeakPtr<Profile> profile,
+                                         std::string domain,
+                                         ardia::SiteClearFence fence,
+                                         uint32_t deleted) {
+                                        if (!profile) {
+                                          return reply.Send(
+                                              base::DictValue()
+                                                  .Set("cookies",
+                                                       static_cast<int>(deleted))
+                                                  .Set("storage", false)
+                                                  .Set("domain",
+                                                       std::move(domain)));
+                                        }
+                                        content::BrowsingDataRemover* remover =
+                                            profile->GetBrowsingDataRemover();
+                                        auto filter = ardia::SiteFilter(domain);
+                                        remover->RemoveWithFilterAndReply(
+                                            base::Time(), base::Time::Max(),
+                                            ardia::kSiteDataTypes,
+                                            content::BrowsingDataRemover::
+                                                    ORIGIN_TYPE_UNPROTECTED_WEB |
+                                                content::BrowsingDataRemover::
+                                                    ORIGIN_TYPE_PROTECTED_WEB,
+                                            std::move(filter),
+                                            new ardia::SiteDataCleared(
+                                                remover, std::move(reply),
+                                                deleted, std::move(domain),
+                                                std::move(fence)));
+                                      },
+                                      std::move(reply), profile,
+                                      std::move(domain), std::move(fence),
+                                      deleted));
                         },
                         std::move(reply), profile, domain, std::move(fence),
                         own));

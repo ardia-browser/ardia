@@ -548,9 +548,6 @@ impl AppCoordinator {
                 .snapshot()
                 .tab(tab.as_str())
                 .is_some_and(|now| model::site_origin(&now.url).as_deref() == Some(&origin));
-            if still_there {
-                me.reload(tab.clone(), false);
-            }
             let note = match (cookies, storage) {
                 (Some(count), true) if count > 0 => format!(
                     "Cleared {count} cookie{} and site data",
@@ -563,7 +560,10 @@ impl AppCoordinator {
                 ),
                 _ => "Some site data couldn't be cleared".to_owned(),
             };
-            me.store_panel(&tab, |panel| panel.cleared = Some(note));
+            if still_there {
+                me.reload(tab.clone(), false);
+                me.store_panel(&tab, |panel| panel.cleared = Some(note));
+            }
         });
     }
 

@@ -1065,9 +1065,11 @@ pub fn forget_site_bases(
     profile: &str,
     target_site: &str,
     resolved: &HashMap<String, String>,
+    cookies: bool,
+    storage: bool,
 ) {
     let target = bare_domain(target_site);
-    if target.is_empty() {
+    if target.is_empty() || (!cookies && !storage) {
         return;
     }
     let changed = with_ledger(data_dir, |ledger| {
@@ -1076,11 +1078,15 @@ pub fn forget_site_bases(
         };
         let cookies_before = p.cookies.len();
         let storage_before = p.storage.len();
-        p.cookies
-            .retain(|key, _| !same_registrable_site_in(domain_of_key(key), &target, resolved));
-        p.storage.retain(|origin, _| {
-            !same_registrable_site_in(&host_of_origin(origin), &target, resolved)
-        });
+        if cookies {
+            p.cookies
+                .retain(|key, _| !same_registrable_site_in(domain_of_key(key), &target, resolved));
+        }
+        if storage {
+            p.storage.retain(|origin, _| {
+                !same_registrable_site_in(&host_of_origin(origin), &target, resolved)
+            });
+        }
         p.cookies.len() != cookies_before || p.storage.len() != storage_before
     });
     if changed {
@@ -1602,12 +1608,23 @@ impl AppCoordinator {
                     let (deleted, webkit_ok) =
                         execute_webkit_site_clear(wk_snapshot, &target_site, &resolved).await;
                     wk_cookies = deleted;
-                    forget_site_bases(data_dir.as_deref(), &carry_profile, &target_site, &resolved);
-                    local_ok = drained
-                        && site_resolved
-                        && listed_ok
-                        && all_candidates_resolved
-                        && webkit_ok;
+                    let chromium_cookies_ok =
+                        value.get("cookies").and_then(Value::as_u64).is_some();
+                    let chromium_storage_ok = value
+                        .get("storage")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let scope_ok =
+                        site_resolved && listed_ok && all_candidates_resolved && webkit_ok;
+                    forget_site_bases(
+                        data_dir.as_deref(),
+                        &carry_profile,
+                        &target_site,
+                        &resolved,
+                        chromium_cookies_ok && scope_ok,
+                        chromium_storage_ok && scope_ok,
+                    );
+                    local_ok = drained && scope_ok;
                 }
                 if let Some(obj) = value.as_object_mut() {
                     if let Some(n) = obj.get("cookies").and_then(Value::as_u64) {
@@ -3728,10 +3745,23 @@ mod tests {
         mock.set_service_handler("ac_site_data_clear", |_, _| {
             Ok(json!({ "cookies": 0, "storage": false, "domain": "failed-clear.test" }))
         });
+        with_ledger(None, |ledger| {
+            let p = ledger.entry(profile.clone()).or_default();
+            p.cookies
+                .insert("sid\u{1}.failed-clear.test\u{1}/".into(), "f|1".into());
+            p.storage.insert(
+                "https://failed-clear.test".into(),
+                [("k".into(), "v".into())].into(),
+            );
+        });
         let engine: Arc<dyn ardia_engine::BrowserEngine> = mock;
         let dir = app.profile_dir_of(&profile).expect("the profile's folder");
-        let mut clear =
-            app.clear_one_site(engine, dir, profile, "https://failed-clear.test".into());
+        let mut clear = app.clear_one_site(
+            engine,
+            dir,
+            profile.clone(),
+            "https://failed-clear.test".into(),
+        );
         let deadline = Instant::now() + Duration::from_secs(5);
         let outcome = loop {
             if let Some(answer) = (&mut clear).now_or_never() {
@@ -3744,6 +3774,17 @@ mod tests {
         };
         let value = outcome.expect("the clear answers");
         assert_eq!(value["storage"], json!(false));
+        with_ledger(None, |ledger| {
+            let p = &ledger[&profile];
+            assert!(
+                !p.cookies.contains_key("sid\u{1}.failed-clear.test\u{1}/"),
+                "cookie baseline is cleared when cookies succeeded"
+            );
+            assert!(
+                p.storage.contains_key("https://failed-clear.test"),
+                "storage baseline must stay intact when Chromium reported storage: false"
+            );
+        });
     }
 
     #[test]

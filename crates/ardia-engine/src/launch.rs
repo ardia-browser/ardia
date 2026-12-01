@@ -31,15 +31,18 @@ pub struct LaunchOptions {
 }
 
 pub fn instance_flag(instance: Option<&str>, key: &str) -> bool {
-    instance.is_some_and(|list| {
-        list.split(',').map(str::trim).any(|entry| {
-            entry == key
-                || entry
-                    .strip_prefix(key)
-                    .and_then(|rest| rest.strip_prefix('='))
-                    .is_some_and(|value| !matches!(value.trim(), "" | "0" | "false"))
+    let Some(list) = instance else {
+        return false;
+    };
+    list.split(',')
+        .map(str::trim)
+        .filter_map(|entry| match entry.split_once('=') {
+            Some((name, value)) if name.trim() == key => Some(value.trim()),
+            None if entry == key => Some("1"),
+            _ => None,
         })
-    })
+        .last()
+        .is_some_and(|value| !matches!(value, "" | "0" | "off" | "false"))
 }
 
 pub fn is_background() -> bool {
@@ -750,6 +753,18 @@ mod tests {
         assert!(!instance_flag(Some("allowOcclusion=0"), "allowOcclusion"));
         assert!(!instance_flag(Some("allowAudioX"), "allowAudio"));
         assert!(!instance_flag(None, "allowAudio"));
+    }
+
+    #[test]
+    fn instance_flags_take_the_old_apps_false_words_and_the_last_entry() {
+        assert!(!instance_flag(Some("allowAudio=off"), "allowAudio"));
+        assert!(!instance_flag(Some("allowAudio=false"), "allowAudio"));
+        assert!(!instance_flag(
+            Some("allowAudio,allowAudio=0"),
+            "allowAudio"
+        ));
+        assert!(instance_flag(Some("allowAudio=0,allowAudio"), "allowAudio"));
+        assert!(instance_flag(Some("allowAudio=on"), "allowAudio"));
     }
 
     #[test]

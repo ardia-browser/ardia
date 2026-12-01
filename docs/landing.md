@@ -51,8 +51,7 @@ whether a PR can go in. The design and the settings it needs are in #5613.
      "added": "2026-11-30", "expires": "2026-12-14" }]
   ```
 - **JSON-only conflicts.** A trusted, same-repository branch whose only conflicts are in
-  `crates/ardia-telemetry/port-fields.json`, `crates/ardia-ui/src/settings/whats_sent.json` or
-  `apps/browser/src/boundaries.json` gets `main` merged in by `.github/land/json-merge.cjs`. That three-way merge
+  `crates/ardia-ui/src/settings/whats_sent.json` or `apps/browser/src/boundaries.json` gets `main` merged in by `.github/land/json-merge.cjs`. That three-way merge
   takes keys and list items both sides added, and stops on a key both sides changed. The push uses the ardia-agents
   App token so CI runs on it, and leaves a note: pull before your next push (`git pull --no-rebase`).
 - **Stalled PRs.** A team PR that has been quiet for 30 minutes and isn't landing gets the `stalled` label and one

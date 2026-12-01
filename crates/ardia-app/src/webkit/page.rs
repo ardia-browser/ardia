@@ -264,6 +264,10 @@ pub fn swallows_paused_video_click(class_name: &str) -> bool {
     class_name == "VKCImageSubjectHighlightView"
 }
 
+pub fn is_fullscreen_window_class(class_name: &str) -> bool {
+    class_name.contains("FullScreenWindow")
+}
+
 pub fn count_script(query: &str) -> String {
     let quoted = serde_json::Value::String(query.to_owned()).to_string();
     format!(
@@ -332,6 +336,7 @@ mod mac {
         queued: Cell<bool>,
         watching: RefCell<Vec<&'static str>>,
         fullscreen: Cell<bool>,
+        fullscreen_exit_waiters: RefCell<Vec<Box<dyn FnOnce() + Send>>>,
         find: RefCell<FindState>,
         muted: Cell<bool>,
         held_decisions: RefCell<Vec<HeldDecision>>,
@@ -379,6 +384,7 @@ mod mac {
                 queued: Cell::new(false),
                 watching: RefCell::new(Vec::new()),
                 fullscreen: Cell::new(false),
+                fullscreen_exit_waiters: RefCell::new(Vec::new()),
                 find: RefCell::new(FindState::default()),
                 muted: Cell::new(false),
                 held_decisions: RefCell::new(Vec::new()),
@@ -800,6 +806,11 @@ mod mac {
                                 crate::webkit::telemetry::note_webkit_count("fullscreen");
                             }
                             self.emit(WebKitEvent::Fullscreen(on));
+                        }
+                        if state == 0 {
+                            for waiter in self.ivars().fullscreen_exit_waiters.take() {
+                                waiter();
+                            }
                         }
                         crate::webkit::media::page_full_screen_changed();
                     }
@@ -1517,6 +1528,10 @@ mod mac {
         }
     }
 
+    thread_local! {
+        static COUNTED_OVERLAYS: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    }
+
     define_class!(
         #[unsafe(super(WKWebView, NSView, NSResponder, NSObject))]
         #[thread_kind = MainThreadOnly]
@@ -1532,6 +1547,18 @@ mod mac {
                 if let Some(view) = unsafe { hit.as_ref() } {
                     let name = view.class().name().to_string_lossy();
                     if swallows_paused_video_click(&name) {
+                        let fresh = COUNTED_OVERLAYS.with(|seen| {
+                            let mut seen = seen.borrow_mut();
+                            if seen.len() >= 256 {
+                                seen.clear();
+                            }
+                            seen.insert(hit as usize)
+                        });
+                        if fresh {
+                            ardia_telemetry::counts::count(
+                                "webkit_paused_video_overlay_clicks_passed",
+                            );
+                        }
                         return (self as *const Self).cast::<NSView>().cast_mut();
                     }
                 }
@@ -1936,6 +1963,9 @@ mod mac {
         end_page(&page.web);
         page.web.removeFromSuperview();
         *page.delegate.ivars().sink.borrow_mut() = None;
+        for waiter in page.delegate.ivars().fullscreen_exit_waiters.take() {
+            waiter();
+        }
     }
 
     fn fullscreen_state_of(web: &WKWebView) -> isize {
@@ -1950,18 +1980,15 @@ mod mac {
             return None;
         }
         unsafe {
-            if responds(web, sel!(_fullScreenWindow)) {
-                let window: Option<Retained<AnyObject>> = msg_send![web, _fullScreenWindow];
-                if window.is_some() {
-                    return window;
-                }
-            }
             let superview: Option<Retained<AnyObject>> = msg_send![web, superview];
             let superview = superview?;
             if NSString::from_class(superview.class()).to_string() == "GPUINativeViewContainer" {
                 return None;
             }
-            msg_send![web, window]
+            let window: Option<Retained<AnyObject>> = msg_send![web, window];
+            let window = window?;
+            let name = window.class().name().to_string_lossy();
+            is_fullscreen_window_class(&name).then_some(window)
         }
     }
 
@@ -2005,6 +2032,25 @@ mod mac {
         with_page(tab, |page| exit_fullscreen_view(&page.web)).unwrap_or(false)
     }
 
+    pub fn when_fullscreen_exits(tab: &TabId, then: impl FnOnce() + Send + 'static) -> bool {
+        let mut callback = Some(then);
+        with_page(tab, |page| {
+            if fullscreen_state_of(&page.web) == 0 {
+                return false;
+            }
+            if let Some(cb) = callback.take() {
+                page.delegate
+                    .ivars()
+                    .fullscreen_exit_waiters
+                    .borrow_mut()
+                    .push(Box::new(cb));
+                return true;
+            }
+            false
+        })
+        .unwrap_or(false)
+    }
+
     pub fn focus_fullscreen_window(
         tab: &TabId,
         owner_window: Option<ardia_engine::NativeWindowHandle>,
@@ -2038,6 +2084,7 @@ mod mac {
                 }
                 let _: () =
                     msg_send![&*fs_window, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+                ardia_telemetry::counts::count("webkit_fullscreen_focus_restored_on_activate");
                 true
             }
         })
@@ -2659,7 +2706,7 @@ pub use mac::{clear_browsing_data, hold_retiring, release_retiring, retiring_vie
 #[cfg(target_os = "macos")]
 pub use mac::{
     exit_fullscreen, focus_fullscreen_window, is_held_in_fullscreen, is_in_fullscreen,
-    page_under_press, shown_in_window,
+    page_under_press, shown_in_window, when_fullscreen_exits,
 };
 
 #[cfg(not(target_os = "macos"))]
@@ -2728,6 +2775,11 @@ mod stub {
 
     pub fn exit_fullscreen(tab: &TabId) -> bool {
         let _ = tab;
+        false
+    }
+
+    pub fn when_fullscreen_exits(tab: &TabId, then: impl FnOnce() + Send + 'static) -> bool {
+        let _ = (tab, then);
         false
     }
 
@@ -2932,6 +2984,15 @@ mod tests {
         assert!(!swallows_paused_video_click("VKImageAnalysisButton"));
         assert!(!swallows_paused_video_click("WKWebView"));
         assert!(!swallows_paused_video_click(""));
+    }
+
+    #[test]
+    fn fullscreen_window_class_matches_only_fullscreen_windows() {
+        assert!(is_fullscreen_window_class("WebCoreFullScreenWindow"));
+        assert!(is_fullscreen_window_class("WKFullScreenWindow"));
+        assert!(!is_fullscreen_window_class("GPUIWindow"));
+        assert!(!is_fullscreen_window_class("NSWindow"));
+        assert!(!is_fullscreen_window_class(""));
     }
 
     #[test]

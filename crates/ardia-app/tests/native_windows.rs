@@ -676,6 +676,9 @@ mod macos {
                 );
                 close(fs_window);
                 pump(Duration::from_millis(20));
+                unsafe {
+                    let _: () = msg_send![fs_window, release];
+                }
             }
         }
         let not_a_window: *mut AnyObject = unsafe { msg_send![class!(NSObject), new] };

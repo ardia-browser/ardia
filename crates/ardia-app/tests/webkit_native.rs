@@ -1238,10 +1238,33 @@ true"#,
                         && hit_overlay == web
                         && hit_button == Retained::as_ptr(&button).cast::<AnyObject>().cast_mut()
                 });
+            let app_windows = || -> usize {
+                unsafe {
+                    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                    if app.is_null() {
+                        return 0;
+                    }
+                    let list: *mut AnyObject = msg_send![app, windows];
+                    if list.is_null() {
+                        return 0;
+                    }
+                    msg_send![list, count]
+                }
+            };
+            let windows_before = app_windows();
+            let held = page::is_held_in_fullscreen(&hit_tab);
+            let exited = page::exit_fullscreen(&hit_tab);
+            let focused = page::focus_fullscreen_window(&hit_tab, None);
+            let waited = page::when_fullscreen_exits(&hit_tab, || {});
+            let windows_after = app_windows();
             page::close(&hit_tab);
             run.check(
                 "paused video subject overlay passes clicks through to WKWebView while other subviews keep hit testing",
                 passed,
+            );
+            run.check(
+                "fullscreen queries on a non-fullscreen WKWebView return false without allocating a window",
+                !held && !exited && !focused && !waited && windows_before == windows_after,
             );
         }
 

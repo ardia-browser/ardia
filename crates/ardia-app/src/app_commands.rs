@@ -240,6 +240,29 @@ pub fn leaves_webkit_full_screen(command: Command) -> bool {
     )
 }
 
+pub fn defers_until_webkit_full_screen_exits(command: Command) -> bool {
+    use Command::*;
+    matches!(
+        command,
+        NewWindow
+            | NewIncognitoWindow
+            | NewLittleArdia
+            | CloseWindow
+            | OpenSettings
+            | ImportBrowserData
+            | KeyboardShortcuts
+            | ShowOnboarding
+            | ManageExtensions
+            | ManagePlugins
+            | Autofill
+            | Minimize
+            | Print
+            | PrintWithSystemDialog
+            | SavePage
+            | OpenFile
+    )
+}
+
 impl AppCoordinator {
     pub fn run_menu_command(
         &self,
@@ -252,13 +275,27 @@ impl AppCoordinator {
             Some(window) => {
                 if let Some(cmd) = parsed
                     && leaves_webkit_full_screen(cmd)
-                    && self.leave_webkit_full_screen_in(&window)
                 {
-                    self.effect(ShellEffect::FocusWindow {
-                        window: window.clone(),
-                    });
-                    if cmd == Command::ToggleFullScreen {
-                        return Ok(CommandOutcome::Ran);
+                    let exited_tabs = self.leave_webkit_full_screen_in(&window);
+                    if !exited_tabs.is_empty() {
+                        ardia_telemetry::counts::count("webkit_fullscreen_exited_for_command");
+                        if cmd == Command::ToggleFullScreen {
+                            self.effect(ShellEffect::FocusWindow { window });
+                            return Ok(CommandOutcome::Ran);
+                        }
+                        if defers_until_webkit_full_screen_exits(cmd) {
+                            ardia_telemetry::counts::count("menu_commands_run_in_window");
+                            self.run_after_webkit_full_screen_exits(
+                                window,
+                                exited_tabs,
+                                command.to_owned(),
+                                arg.map(str::to_owned),
+                            );
+                            return Ok(CommandOutcome::ForUi);
+                        }
+                        self.effect(ShellEffect::FocusWindow {
+                            window: window.clone(),
+                        });
                     }
                 }
                 ardia_telemetry::counts::count("menu_commands_run_in_window");
@@ -268,18 +305,82 @@ impl AppCoordinator {
         }
     }
 
-    fn leave_webkit_full_screen_in(&self, window_id: &WindowId) -> bool {
+    fn leave_webkit_full_screen_in(&self, window_id: &WindowId) -> Vec<TabId> {
         let state = self.store().snapshot();
         let Some(window) = state.window(window_id.as_str()) else {
-            return false;
+            return Vec::new();
         };
-        let mut exited = false;
+        let mut exited = Vec::new();
         for tab in crate::reconcile::shown_tabs(&state, window) {
             if crate::webkit::page::exit_fullscreen(&tab) {
-                exited = true;
+                exited.push(tab);
             }
         }
         exited
+    }
+
+    fn run_after_webkit_full_screen_exits(
+        &self,
+        window: WindowId,
+        tabs: Vec<TabId>,
+        command: String,
+        arg: Option<String>,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Weak};
+
+        type Pending = Arc<
+            parking_lot::Mutex<Option<(Weak<AppCoordinator>, WindowId, String, Option<String>)>>,
+        >;
+
+        let pending: Pending = Arc::new(parking_lot::Mutex::new(Some((
+            self.weak(),
+            window,
+            command,
+            arg,
+        ))));
+        let fire = |pending: &Pending| {
+            let Some((weak, window, command, arg)) = pending.lock().take() else {
+                return;
+            };
+            if let Some(coordinator) = weak.upgrade() {
+                crate::webkit::services::later(
+                    &coordinator,
+                    std::time::Duration::ZERO,
+                    move |coordinator| {
+                        if coordinator
+                            .store()
+                            .snapshot()
+                            .window(window.as_str())
+                            .is_some()
+                        {
+                            let _ = coordinator.for_ui(Some(window), &command, arg.as_deref());
+                        }
+                    },
+                );
+            }
+        };
+        let remaining = Arc::new(AtomicUsize::new(0));
+        for tab in &tabs {
+            remaining.fetch_add(1, Ordering::AcqRel);
+            let pending_cb = pending.clone();
+            let remaining_cb = remaining.clone();
+            let registered = crate::webkit::page::when_fullscreen_exits(tab, move || {
+                if remaining_cb.fetch_sub(1, Ordering::AcqRel) == 1 {
+                    fire(&pending_cb);
+                }
+            });
+            if !registered {
+                remaining.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        if remaining.load(Ordering::Acquire) == 0 {
+            fire(&pending);
+            return;
+        }
+        crate::webkit::services::later(self, std::time::Duration::from_millis(1500), move |_| {
+            fire(&pending);
+        });
     }
 
     fn window_for_menu(&self, id: &str) -> Option<WindowId> {
@@ -835,7 +936,7 @@ mod tests {
 
         #[test]
         fn navigation_and_tab_commands_leave_webkit_full_screen_while_playback_commands_stay() {
-            use super::super::leaves_webkit_full_screen;
+            use super::super::{defers_until_webkit_full_screen_exits, leaves_webkit_full_screen};
             use ardia_state::commands::Command;
             assert!(leaves_webkit_full_screen(Command::NewTab));
             assert!(leaves_webkit_full_screen(Command::FocusCommandBar));
@@ -851,6 +952,30 @@ mod tests {
             assert!(!leaves_webkit_full_screen(Command::Reload));
             assert!(!leaves_webkit_full_screen(Command::CopyUrl));
             assert!(!leaves_webkit_full_screen(Command::ZoomIn));
+            assert!(defers_until_webkit_full_screen_exits(Command::NewWindow));
+            assert!(defers_until_webkit_full_screen_exits(
+                Command::NewIncognitoWindow
+            ));
+            assert!(defers_until_webkit_full_screen_exits(
+                Command::NewLittleArdia
+            ));
+            assert!(defers_until_webkit_full_screen_exits(Command::OpenSettings));
+            assert!(defers_until_webkit_full_screen_exits(
+                Command::ImportBrowserData
+            ));
+            assert!(defers_until_webkit_full_screen_exits(
+                Command::KeyboardShortcuts
+            ));
+            assert!(defers_until_webkit_full_screen_exits(Command::CloseWindow));
+            assert!(defers_until_webkit_full_screen_exits(Command::Minimize));
+            assert!(!defers_until_webkit_full_screen_exits(Command::NewTab));
+            assert!(!defers_until_webkit_full_screen_exits(
+                Command::FocusCommandBar
+            ));
+            assert!(!defers_until_webkit_full_screen_exits(Command::CloseTab));
+            assert!(!defers_until_webkit_full_screen_exits(
+                Command::ToggleFullScreen
+            ));
         }
     }
 }

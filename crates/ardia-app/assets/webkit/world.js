@@ -61,30 +61,33 @@
   const report = () => {
     queued = false;
     const list = allMedia();
-    post("media", { playing: list.some(audible), muted });
     const m = active(list);
     const session = navigator.mediaSession;
     const fromSession = sessionState();
-    if (!m || (m.paused && !m.currentTime && fromSession === "none")) return post("nowPlaying", null);
-    const meta = session && session.metadata;
-    const art = meta && meta.artwork && meta.artwork.length ? meta.artwork[meta.artwork.length - 1].src : null;
-    const state = fromSession !== "none" ? fromSession : playing(m) ? "playing" : "paused";
-    const duration = pagePosition && pagePosition.duration > 0 ? pagePosition.duration : m.duration;
-    post("nowPlaying", {
-      title: (meta && meta.title) || document.title || "",
-      artist: (meta && meta.artist) || "",
-      album: (meta && meta.album) || "",
-      artwork: art,
-      playbackState: state,
-      position: positionOf(m, state),
-      duration: isFinite(duration) ? duration : null,
-      playbackRate: pagePosition ? pagePosition.playbackRate : m.playbackRate || 1,
-      timestamp: Date.now(),
-      hasVideo: m.tagName === "VIDEO" && m.videoWidth > 0,
-      actions: pageActions,
-      controllable: fromSession !== "none" || !(m.duration > 0 && m.duration <= 5),
-      loop: !pagePosition && m.loop,
-    });
+    if (!m || (m.paused && !m.currentTime && fromSession === "none")) {
+      post("nowPlaying", null);
+    } else {
+      const meta = session && session.metadata;
+      const art = meta && meta.artwork && meta.artwork.length ? meta.artwork[meta.artwork.length - 1].src : null;
+      const state = fromSession !== "none" ? fromSession : playing(m) ? "playing" : "paused";
+      const duration = pagePosition && pagePosition.duration > 0 ? pagePosition.duration : m.duration;
+      post("nowPlaying", {
+        title: (meta && meta.title) || document.title || "",
+        artist: (meta && meta.artist) || "",
+        album: (meta && meta.album) || "",
+        artwork: art,
+        playbackState: state,
+        position: positionOf(m, state),
+        duration: isFinite(duration) ? duration : null,
+        playbackRate: pagePosition ? pagePosition.playbackRate : m.playbackRate || 1,
+        timestamp: Date.now(),
+        hasVideo: m.tagName === "VIDEO" && m.videoWidth > 0,
+        actions: pageActions,
+        controllable: fromSession !== "none" || !(m.duration > 0 && m.duration <= 5),
+        loop: !pagePosition && m.loop,
+      });
+    }
+    post("media", { playing: list.some(audible), muted });
   };
   const schedule = () => {
     if (queued) return;
@@ -187,16 +190,26 @@
     );
   let pipVideo = null;
   let pipEnded = false;
+  let pipSrc = "";
+  let pipRolledAt = 0;
+  const srcOf = (v) => (v && (v.currentSrc || v.src)) || "";
   const pip = (video, on) => {
     if (on ? pipVideo === video : pipVideo !== video) return;
     pipVideo = on ? video : null;
     if (on) {
       pipEnded = false;
+      pipRolledAt = 0;
+      pipSrc = srcOf(video);
       post("pip", { active: true });
       return;
     }
-    const ended = pipEnded || !!(video && (video.ended || !video.isConnected || video.readyState === 0));
+    const nextSrc = srcOf(video);
+    const srcChanged = !!(pipSrc && nextSrc && nextSrc !== pipSrc);
+    const recentRollover = pipRolledAt > 0 && Date.now() - pipRolledAt < 500;
+    const ended = pipEnded || srcChanged || recentRollover || !!(video && (video.ended || !video.isConnected || video.readyState === 0));
     pipEnded = false;
+    pipRolledAt = 0;
+    pipSrc = "";
     post("pip", { active: false, ended });
     if (ended) schedule();
   };
@@ -204,7 +217,17 @@
   document.addEventListener("leavepictureinpicture", (e) => e.isTrusted && pip(e.target, false), true);
   document.addEventListener("ended", (e) => e.isTrusted && e.target === pipVideo && (pipEnded = true), true);
   document.addEventListener("emptied", (e) => e.isTrusted && e.target === pipVideo && (pipEnded = true), true);
-  document.addEventListener("playing", (e) => e.isTrusted && e.target === pipVideo && (pipEnded = false), true);
+  document.addEventListener(
+    "playing",
+    (e) => {
+      if (!e.isTrusted || e.target !== pipVideo) return;
+      const nextSrc = srcOf(e.target);
+      if (pipEnded || (pipSrc && nextSrc && nextSrc !== pipSrc)) pipRolledAt = Date.now();
+      pipEnded = false;
+      pipSrc = nextSrc;
+    },
+    true,
+  );
   document.addEventListener(
     "webkitpresentationmodechanged",
     (e) => e.isTrusted && e.target instanceof HTMLVideoElement && pip(e.target, e.target.webkitPresentationMode === "picture-in-picture"),
@@ -215,6 +238,8 @@
     if (pipVideo) {
       pipVideo = null;
       pipEnded = false;
+      pipRolledAt = 0;
+      pipSrc = "";
       post("pip", { active: false, unloaded: true });
     }
     if (isTop) return;

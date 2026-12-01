@@ -373,10 +373,20 @@ mod mac {
                 if let Some(text) = v.downcast_ref::<NSString>() {
                     return Some(Value::String(text.to_string()));
                 }
-                let number: Option<f64> = v
-                    .downcast_ref::<objc2_foundation::NSNumber>()
-                    .map(|n| n.as_f64());
-                number.map(Value::from)
+                if let Some(number) = v.downcast_ref::<objc2_foundation::NSNumber>() {
+                    unsafe extern "C" {
+                        fn CFGetTypeID(cf: *const std::ffi::c_void) -> usize;
+                        fn CFBooleanGetTypeID() -> usize;
+                    }
+                    let is_bool = unsafe {
+                        CFGetTypeID((v as *const AnyObject).cast()) == CFBooleanGetTypeID()
+                    };
+                    if is_bool {
+                        return Some(Value::Bool(number.as_bool()));
+                    }
+                    return Some(Value::from(number.as_f64()));
+                }
+                None
             });
             done(value);
         });

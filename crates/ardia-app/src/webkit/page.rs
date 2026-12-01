@@ -642,6 +642,38 @@ mod mac {
                         !active
                     }
                 };
+                unsafe {
+                    let superview: Option<Retained<AnyObject>> = msg_send![web, superview];
+                    let mut target_window: Option<Retained<AnyObject>> = msg_send![web, window];
+                    if let Some(container) = superview.as_ref()
+                        && container.class().name().to_string_lossy() == "GPUINativeViewContainer"
+                    {
+                        let hidden: bool = msg_send![&**container, isHidden];
+                        if hidden {
+                            let _: () = msg_send![&**container, setHidden: false];
+                        }
+                        if target_window.is_none() {
+                            target_window = msg_send![&**container, window];
+                        }
+                    }
+                    let web_hidden: bool = msg_send![web, isHidden];
+                    if web_hidden {
+                        let _: () = msg_send![web, setHidden: false];
+                    }
+                    if !background()
+                        && let Some(window) = target_window.as_ref()
+                    {
+                        let mini: bool = msg_send![&**window, isMiniaturized];
+                        if mini {
+                            let _: () =
+                                msg_send![&**window, deminiaturize: std::ptr::null::<AnyObject>()];
+                        }
+                        let _: () = msg_send![
+                            &**window,
+                            makeKeyAndOrderFront: std::ptr::null::<AnyObject>()
+                        ];
+                    }
+                }
                 self.emit(WebKitEvent::ActivateForPictureInPicture { from_other_app });
             }
 

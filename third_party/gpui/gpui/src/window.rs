@@ -3379,12 +3379,10 @@ impl Window {
         }
     }
 
-    /// Move focus to the next tab stop inside `scope`, wrapping around within it.
     pub fn focus_next_in(&mut self, scope: &FocusHandle, cx: &mut App) {
         self.focus_in_scope(scope, false, cx)
     }
 
-    /// Move focus to the previous tab stop inside `scope`, wrapping around within it.
     pub fn focus_prev_in(&mut self, scope: &FocusHandle, cx: &mut App) {
         self.focus_in_scope(scope, true, cx)
     }

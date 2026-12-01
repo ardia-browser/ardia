@@ -537,9 +537,14 @@ impl AppCoordinator {
             {
                 unique.push(orphaned);
             }
+            let pending_links: Vec<EngineTabId> =
+                self.bridge.lock().pending_links.keys().copied().collect();
             let mut all_released = true;
             for engine_profile in unique {
-                if self.bridge.lock().blocker.is_busy(engine_profile) {
+                let has_pending_link = pending_links.iter().any(|tab| {
+                    engine.tab_info(*tab).ok().and_then(|info| info.profile) == Some(engine_profile)
+                });
+                if self.bridge.lock().blocker.is_busy(engine_profile) || has_pending_link {
                     all_released = false;
                     continue;
                 }
@@ -591,7 +596,12 @@ impl AppCoordinator {
                 .insert(folder.to_owned());
             return;
         };
-        if self.bridge.lock().blocker.is_busy(engine_profile) {
+        let pending_links: Vec<EngineTabId> =
+            self.bridge.lock().pending_links.keys().copied().collect();
+        let has_pending_link = pending_links.iter().any(|tab| {
+            engine.tab_info(*tab).ok().and_then(|info| info.profile) == Some(engine_profile)
+        });
+        if self.bridge.lock().blocker.is_busy(engine_profile) || has_pending_link {
             let mut bridge = self.bridge.lock();
             bridge
                 .lifecycle

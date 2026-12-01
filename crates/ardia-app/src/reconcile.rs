@@ -2055,6 +2055,20 @@ mod little_frame_tests {
             .unwrap()
             .profile
             .unwrap();
+        let work_sibling = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work Sibling".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        app.dispatch_action(Action::ShareProfileData {
+            profile: work_sibling,
+            with: work.clone(),
+        })
+        .unwrap();
         app.dispatch_action(Action::SwitchProfile {
             window: window.clone(),
             profile: work.clone(),

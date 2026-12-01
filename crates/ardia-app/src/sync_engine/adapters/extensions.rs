@@ -184,6 +184,7 @@ pub struct IntentStore {
     generation: u64,
     profiles: BTreeMap<String, BTreeMap<String, Intent>>,
     unreadable: Option<String>,
+    needs_flush: bool,
 }
 
 fn valid_intent_kind(kind: &str) -> bool {
@@ -312,8 +313,18 @@ impl IntentStore {
         self.unreadable = Some(problem);
     }
 
-    fn save(&self) -> bool {
-        self.save_outcome(MAX_INTENTS_FILE) == SaveOutcome::Saved
+    fn save(&mut self) -> bool {
+        match self.save_outcome(MAX_INTENTS_FILE) {
+            SaveOutcome::Saved => {
+                self.needs_flush = false;
+                true
+            }
+            SaveOutcome::FailedVisible => {
+                self.needs_flush = true;
+                false
+            }
+            SaveOutcome::FailedHidden => false,
+        }
     }
 
     #[cfg(test)]
@@ -322,6 +333,14 @@ impl IntentStore {
     }
 
     fn save_outcome(&self, cap: u64) -> SaveOutcome {
+        self.save_outcome_with(&crate::sync_engine::store::durable::RealFs, cap)
+    }
+
+    fn save_outcome_with(
+        &self,
+        fs: &dyn crate::sync_engine::store::durable::Durable,
+        cap: u64,
+    ) -> SaveOutcome {
         if self.in_memory && self.path.is_none() {
             return if self.unreadable.is_none() {
                 SaveOutcome::Saved
@@ -365,12 +384,7 @@ impl IntentStore {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             return SaveOutcome::FailedHidden;
         };
-        match crate::sync_engine::store::durable::write_visible(
-            &crate::sync_engine::store::durable::RealFs,
-            dir,
-            name,
-            text.as_bytes(),
-        ) {
+        match crate::sync_engine::store::durable::write_visible(fs, dir, name, text.as_bytes()) {
             Ok(_) => SaveOutcome::Saved,
             Err(failure) if failure.visible => SaveOutcome::FailedVisible,
             Err(_) => SaveOutcome::FailedHidden,
@@ -378,6 +392,21 @@ impl IntentStore {
     }
 
     fn hold_kind(&mut self, profile: &str, id: &str, kind: &str) -> bool {
+        self.hold_kind_with(
+            &crate::sync_engine::store::durable::RealFs,
+            profile,
+            id,
+            kind,
+        )
+    }
+
+    fn hold_kind_with(
+        &mut self,
+        fs: &dyn crate::sync_engine::store::durable::Durable,
+        profile: &str,
+        id: &str,
+        kind: &str,
+    ) -> bool {
         if self.is_unreadable() {
             return false;
         }
@@ -387,7 +416,16 @@ impl IntentStore {
             .and_then(|by_id| by_id.get(id))
             .is_some_and(|i| i.kind == kind)
         {
-            return true;
+            if !self.needs_flush {
+                return true;
+            }
+            return match self.save_outcome_with(fs, MAX_INTENTS_FILE) {
+                SaveOutcome::Saved => {
+                    self.needs_flush = false;
+                    true
+                }
+                SaveOutcome::FailedVisible | SaveOutcome::FailedHidden => false,
+            };
         }
         let prev_gen = self.generation;
         self.generation += 1;
@@ -399,9 +437,15 @@ impl IntentStore {
                 g,
             },
         );
-        match self.save_outcome(MAX_INTENTS_FILE) {
-            SaveOutcome::Saved => true,
-            SaveOutcome::FailedVisible => false,
+        match self.save_outcome_with(fs, MAX_INTENTS_FILE) {
+            SaveOutcome::Saved => {
+                self.needs_flush = false;
+                true
+            }
+            SaveOutcome::FailedVisible => {
+                self.needs_flush = true;
+                false
+            }
             SaveOutcome::FailedHidden => {
                 self.generation = prev_gen;
                 if let Some(by_id) = self.profiles.get_mut(profile) {
@@ -421,6 +465,21 @@ impl IntentStore {
     }
 
     fn release_kind(&mut self, profile: &str, id: &str, kind: &str) -> bool {
+        self.release_kind_with(
+            &crate::sync_engine::store::durable::RealFs,
+            profile,
+            id,
+            kind,
+        )
+    }
+
+    fn release_kind_with(
+        &mut self,
+        fs: &dyn crate::sync_engine::store::durable::Durable,
+        profile: &str,
+        id: &str,
+        kind: &str,
+    ) -> bool {
         if self.is_unreadable() {
             return false;
         }
@@ -432,11 +491,26 @@ impl IntentStore {
             }
         });
         let Some(prev) = prev else {
-            return true;
+            if !self.needs_flush {
+                return true;
+            }
+            return match self.save_outcome_with(fs, MAX_INTENTS_FILE) {
+                SaveOutcome::Saved => {
+                    self.needs_flush = false;
+                    true
+                }
+                SaveOutcome::FailedVisible | SaveOutcome::FailedHidden => false,
+            };
         };
-        match self.save_outcome(MAX_INTENTS_FILE) {
-            SaveOutcome::Saved => true,
-            SaveOutcome::FailedVisible => false,
+        match self.save_outcome_with(fs, MAX_INTENTS_FILE) {
+            SaveOutcome::Saved => {
+                self.needs_flush = false;
+                true
+            }
+            SaveOutcome::FailedVisible => {
+                self.needs_flush = true;
+                false
+            }
             SaveOutcome::FailedHidden => {
                 self.profiles
                     .entry(profile.to_owned())
@@ -457,7 +531,9 @@ impl IntentStore {
                 g,
             },
         );
-        let _ = self.save();
+        if !self.save() {
+            self.needs_flush = true;
+        }
     }
 
     fn of(&self, profile: &str) -> BTreeMap<String, Intent> {
@@ -470,8 +546,8 @@ impl IntentStore {
         };
         let before = by_id.len();
         by_id.retain(|id, i| published.get(id) != Some(&i.g));
-        if by_id.len() != before {
-            let _ = self.save();
+        if by_id.len() != before && !self.save() {
+            self.needs_flush = true;
         }
     }
 }
@@ -754,6 +830,9 @@ impl ExtensionsAdapter {
                 }
             }
             if !same_state(wanted, here) {
+                if held() {
+                    return false;
+                }
                 let omit_on = clamp_on && record.on && !here.on;
                 let omit_inc = clamp_inc && record.inc && !here.inc;
                 return self.run(Change::Reconcile {
@@ -776,6 +855,9 @@ impl ExtensionsAdapter {
         let profile = self.engine_profile.clone();
         if !self.with_intents(|store| store.hold(&profile, id)) {
             ardia_telemetry::counts::add(HOLD_UNSAVED, 1);
+            return false;
+        }
+        if held() {
             return false;
         }
         let outcome = self.run(Change::Install {
@@ -1458,5 +1540,84 @@ mod tests {
         );
         assert!(!store.release_kind("p1", E1, HELD));
         assert_eq!(store.of("p1")[E1].kind, HELD);
+    }
+
+    #[test]
+    fn a_visible_save_failure_retries_before_trusting_the_hold() {
+        use std::io;
+        use std::path::Path;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use crate::sync_engine::store::durable::{Durable, RealFs};
+
+        struct FlakyDirSync {
+            fail_dir_sync: AtomicBool,
+        }
+
+        impl Durable for FlakyDirSync {
+            fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
+                RealFs.read(path)
+            }
+            fn list(&self, dir: &Path) -> io::Result<Vec<String>> {
+                RealFs.list(dir)
+            }
+            fn exists(&self, path: &Path) -> bool {
+                RealFs.exists(path)
+            }
+            fn create_dir(&self, path: &Path) -> io::Result<()> {
+                RealFs.create_dir(path)
+            }
+            fn write_tmp(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+                RealFs.write_tmp(path, bytes)
+            }
+            fn fsync(&self, path: &Path) -> io::Result<()> {
+                RealFs.fsync(path)
+            }
+            fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+                RealFs.rename(from, to)
+            }
+            fn fsync_dir(&self, dir: &Path) -> io::Result<()> {
+                if self.fail_dir_sync.load(Ordering::Relaxed) {
+                    return Err(io::Error::other("dir sync failed"));
+                }
+                RealFs.fsync_dir(dir)
+            }
+            fn remove(&self, path: &Path) -> io::Result<()> {
+                RealFs.remove(path)
+            }
+            fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
+                RealFs.remove_dir_all(path)
+            }
+            fn lock(&self, path: &Path) -> io::Result<Box<dyn Send + Sync>> {
+                RealFs.lock(path)
+            }
+            fn ubiquitous(&self, dir: &Path) -> bool {
+                RealFs.ubiquitous(dir)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sync-extension-intents.json");
+        let fs = FlakyDirSync {
+            fail_dir_sync: AtomicBool::new(true),
+        };
+        let mut store = IntentStore::default();
+        store.load(Some(path));
+        assert!(!store.hold_kind_with(&fs, "p1", E1, HELD));
+        assert_eq!(store.of("p1")[E1].kind, HELD);
+        assert!(store.needs_flush);
+        assert!(!store.hold_kind_with(&fs, "p1", E1, HELD));
+        fs.fail_dir_sync.store(false, Ordering::Relaxed);
+        assert!(store.hold_kind_with(&fs, "p1", E1, HELD));
+        assert!(!store.needs_flush);
+
+        fs.fail_dir_sync.store(true, Ordering::Relaxed);
+        assert!(!store.release_kind_with(&fs, "p1", E1, HELD));
+        assert!(!store.of("p1").contains_key(E1));
+        assert!(store.needs_flush);
+        assert!(!store.release_kind_with(&fs, "p1", E1, HELD));
+        fs.fail_dir_sync.store(false, Ordering::Relaxed);
+        assert!(store.release_kind_with(&fs, "p1", E1, HELD));
+        assert!(!store.needs_flush);
     }
 }

@@ -384,7 +384,9 @@ fn the_google_sign_in_tab_closes_without_leaving_its_code_in_recently_closed() {
 
 #[test]
 fn google_redirect_match_requires_path_boundary() {
-    assert!(super::oauth::is_google_redirect(super::oauth::GOOGLE_REDIRECT));
+    assert!(super::oauth::is_google_redirect(
+        super::oauth::GOOGLE_REDIRECT
+    ));
     assert!(super::oauth::is_google_redirect(&format!(
         "{}?code=abc&state=123",
         super::oauth::GOOGLE_REDIRECT

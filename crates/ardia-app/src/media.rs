@@ -457,11 +457,11 @@ impl AppCoordinator {
         self.clear_page_media(tab);
     }
 
-    pub(crate) fn resume_media_after_discard(&self, tab: &TabId) {
+    pub(crate) fn resume_media_after_discard(&self, tab: &TabId) -> bool {
         {
             let mut bridge = self.bridge.lock();
             if !bridge.media.waiting_for_wake.remove(tab) {
-                return;
+                return false;
             }
             if let Some(applied) = bridge.applied.get_mut(tab) {
                 applied.asleep = false;
@@ -472,6 +472,7 @@ impl AppCoordinator {
         {
             self.mark_page_awake(listed);
         }
+        true
     }
 
     fn set_now_playing(&self, tab: &TabId, report: Option<NowPlaying>) {

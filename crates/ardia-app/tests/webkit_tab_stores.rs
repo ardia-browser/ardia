@@ -221,6 +221,7 @@ mod macos {
             "the pinned tab still has its page out of sight before it's unloaded",
             page::has(&tab),
         );
+        let old_sink = sink_of(&tab).expect("the original WebKit sink");
         let old_web = page::web_of(&tab);
         let before = old_web
             .as_ref()
@@ -264,6 +265,24 @@ mod macos {
                 && after != before
                 && reopened_at.as_deref() == Some(PINNED)
                 && url.as_deref().is_none_or(|url| url == PINNED),
+        );
+        let current_sink = sink_of(&tab).expect("the reopened WebKit sink");
+        current_sink(tab.clone(), WebKitEvent::Media { audible: false });
+        old_sink(tab.clone(), WebKitEvent::Media { audible: true });
+        h.pump();
+        run.check(
+            "retired WebKit media does not mark the reopened pin audible",
+            h.state()
+                .tab(tab.as_str())
+                .is_some_and(|tab| !tab.live.audible),
+        );
+        current_sink(tab.clone(), WebKitEvent::Media { audible: true });
+        h.pump();
+        run.check(
+            "the reopened WebKit page can report audible media",
+            h.state()
+                .tab(tab.as_str())
+                .is_some_and(|tab| tab.live.audible),
         );
         page::close(&tab);
         page::close(&other);

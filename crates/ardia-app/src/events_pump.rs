@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -311,6 +311,8 @@ impl PageBatch {
     }
 }
 
+type MediaReportFrames = HashMap<EngineTabId, HashSet<String>>;
+
 fn drop_retired_media_reports(events: &mut Vec<crate::counted::Counted<EngineEvent>>) {
     let mut retired = HashSet::new();
     events.reverse();
@@ -350,10 +352,23 @@ impl AppCoordinator {
         &self,
         mut events: Vec<crate::counted::Counted<EngineEvent>>,
     ) {
+        let mut media_report_frames = MediaReportFrames::new();
         if events.first().is_some_and(|event| {
             matches!(event.get(), EngineEvent::EventsDropped { resync: true, .. })
         }) {
             drop_retired_media_reports(&mut events);
+            for event in &events {
+                if let EngineEvent::PageMessage { tab, message } = event.get()
+                    && message.kind == "nowPlaying"
+                    && !message.main_frame
+                    && !message.frame_id.is_empty()
+                {
+                    media_report_frames
+                        .entry(*tab)
+                        .or_default()
+                        .insert(message.frame_id.clone());
+                }
+            }
         }
         let outer = {
             let mut ahead = self.events_ahead.lock();
@@ -409,7 +424,7 @@ impl AppCoordinator {
             }
             self.flush_pages(&mut batch);
             self.report_commits(&mut commits);
-            self.apply_event(event);
+            self.apply_event(event, &mut media_report_frames);
         }
         self.flush_pages(&mut batch);
         self.report_commits(&mut commits);
@@ -557,7 +572,7 @@ impl AppCoordinator {
         }
     }
 
-    fn apply_event(&self, event: EngineEvent) {
+    fn apply_event(&self, event: EngineEvent, media_report_frames: &mut MediaReportFrames) {
         match event {
             EngineEvent::Started => self.on_started(),
             EngineEvent::WillShutDown if !self.engine_still_shutting_down() => {
@@ -569,6 +584,7 @@ impl AppCoordinator {
                 log::warn!("the engine dropped {count} events");
                 if resync {
                     self.resync();
+                    self.refresh_resynced_media(std::mem::take(media_report_frames));
                 }
                 self.hidden_reconcile();
                 self.post(|coordinator| {
@@ -2591,7 +2607,6 @@ impl AppCoordinator {
             .iter()
             .map(|(tab, engine_tab)| (tab.clone(), *engine_tab))
             .collect();
-        let mut waking = Vec::new();
         for (tab, engine_tab) in mapped {
             let Ok(info) = engine.tab_info(engine_tab) else {
                 self.unbind_tab(&tab);
@@ -2599,8 +2614,6 @@ impl AppCoordinator {
             };
             if info.discarded {
                 self.mark_slept(&tab);
-            } else if self.bridge.lock().media.waiting_for_wake.contains(&tab) {
-                waking.push((tab.clone(), engine_tab));
             }
             let app_page = self.internal_page_of(&tab).is_some() || self.shows_plugin_page(&tab);
             if !app_page {
@@ -2640,23 +2653,47 @@ impl AppCoordinator {
             }
         }
         self.apply_counted_events(held);
-        if !waking.is_empty() {
-            self.post(move |app| {
-                let Some(engine) = app.engine() else {
-                    return;
-                };
-                for (tab, engine_tab) in waking {
-                    if app.engine_tab(&tab) == Some(engine_tab)
-                        && engine
-                            .tab_info(engine_tab)
-                            .is_ok_and(|info| !info.discarded)
-                    {
-                        app.resume_media_after_discard(&tab);
-                    }
-                }
-            });
-        }
         self.mark_dirty();
+    }
+
+    fn refresh_resynced_media(&self, report_frames: MediaReportFrames) {
+        let waking: Vec<_> = {
+            let bridge = self.bridge.lock();
+            bridge
+                .media
+                .waiting_for_wake
+                .iter()
+                .filter_map(|tab| Some((tab.clone(), *bridge.tabs.by_left(tab)?)))
+                .collect()
+        };
+        if waking.is_empty() {
+            return;
+        }
+        self.post(move |app| {
+            let Some(engine) = app.engine() else {
+                return;
+            };
+            for (tab, live) in waking {
+                if app.engine_tab(&tab) != Some(live) {
+                    continue;
+                }
+                let Ok(info) = engine.tab_info(live) else {
+                    continue;
+                };
+                if info.closed || info.discarded || !app.resume_media_after_discard(&tab) {
+                    continue;
+                }
+                if app.engine_media_tab(live).is_none() {
+                    continue;
+                }
+                app.on_audio(live, info.audible, info.muted);
+                let report = r#"{"action":"report"}"#;
+                let _ = engine.call_page(live, "media", report);
+                for frame in report_frames.get(&live).into_iter().flatten() {
+                    let _ = engine.call_frame(live, frame, "media", report);
+                }
+            }
+        });
     }
 }
 

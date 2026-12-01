@@ -2989,6 +2989,59 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn losing_the_wake_event_requests_a_fresh_media_report_from_the_resumed_frame() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let live = world.engine_tab(tab);
+        assert!(world.engine.discard(live).unwrap());
+        world.pump();
+        assert!(world.asleep(tab));
+        world
+            .engine
+            .tab_command(live, ardia_engine::TabCommand::LoadIfNeeded)
+            .unwrap();
+        overflow_engine_feed(&world);
+
+        let report = ardia_engine::EngineEvent::PageMessage {
+            tab: live,
+            message: ardia_engine::PageMessage {
+                kind: "nowPlaying".into(),
+                json: r#"{"title":"Resumed","playbackState":"playing","controllable":true}"#.into(),
+                frame_id: "resumed-frame".into(),
+                main_frame: false,
+                origin: None,
+            },
+        };
+        world.engine.emit(report.clone());
+        world.pump();
+
+        assert!(!world.asleep(tab));
+        assert!(
+            world
+                .engine
+                .page_calls(live)
+                .iter()
+                .any(|(kind, frame, json)| {
+                    kind == "media"
+                        && frame == "resumed-frame"
+                        && serde_json::from_str::<Value>(json)
+                            .is_ok_and(|data| data["action"] == "report")
+                })
+        );
+        world.engine.emit(report);
+        world.pump();
+        assert!(world.app.media_session_of(tab).is_some());
+    }
+
+    fn overflow_engine_feed(world: &World) {
+        for n in 0..(ardia_engine::DEFAULT_EVENT_CAPACITY as u64 * 4 + 1) {
+            world.engine.emit(ardia_engine::EngineEvent::TabWillClose {
+                tab: EngineTabId::from_raw(10_000_000 + n).unwrap(),
+            });
+        }
+    }
+
+    #[test]
     fn a_hard_overflow_cannot_let_a_retired_page_displace_paused_media() {
         assert_media_survives_overflow(true);
     }
@@ -3019,11 +3072,7 @@ pub(crate) mod tests {
             world.pump();
         }
 
-        for n in 0..(ardia_engine::DEFAULT_EVENT_CAPACITY as u64 * 4 + 1) {
-            world.engine.emit(ardia_engine::EngineEvent::TabWillClose {
-                tab: EngineTabId::from_raw(10_000_000 + n).unwrap(),
-            });
-        }
+        overflow_engine_feed(&world);
         playing_events(&world, retired_engine);
         if !discard_seen {
             assert!(world.engine.discard(retired_engine).unwrap());

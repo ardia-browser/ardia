@@ -896,3 +896,90 @@ fn a_suggestion_request_nobody_waits_for_stops_its_engine_fetch() {
         "the kept request still gets its answer"
     );
 }
+
+#[test]
+fn extensions_action_registry_event_refetches_pinned_extensions_and_updates_toolbar() {
+    let pinned = Arc::new(parking_lot::Mutex::new(false));
+    let listed = Arc::clone(&pinned);
+    let h = Harness::new(CoordinatorConfig::default(), move |engine| {
+        engine.set_service_handler("ac_extensions_list", move |_, _| {
+            let is_pinned = *listed.lock();
+            Ok(json!({"extensions": [
+                {"id": "alpha", "name": "Alpha", "enabled": true, "pinned": is_pinned,
+                 "pinnedIndex": is_pinned.then_some(0), "hasAction": true}
+            ]}))
+        });
+        engine.set_service_handler("ac_extensions_watch_actions", |_, _| {
+            Ok(json!({"ok": true}))
+        });
+    });
+    let window = h.window();
+    let initial = loaded_list(&h, &window);
+    assert!(initial.toolbar().is_empty());
+
+    let before_action = h.service_calls("ac_extensions_list").len();
+    h.engine.emit(EngineEvent::Service(ServiceEvent {
+        topic: "extensions.action".into(),
+        profile: None,
+        off_the_record: false,
+        payload: json!({"id": "alpha", "kind": "action"}),
+    }));
+    h.app.pump();
+    assert_eq!(
+        h.service_calls("ac_extensions_list").len(),
+        before_action,
+        "a plain action update does not refetch the list"
+    );
+
+    *pinned.lock() = true;
+    h.engine.emit(EngineEvent::Service(ServiceEvent {
+        topic: "extensions.action".into(),
+        profile: None,
+        off_the_record: false,
+        payload: json!({"id": "", "kind": "registry"}),
+    }));
+    h.pump_until(|app| !app.extensions(&window).toolbar().is_empty());
+    let updated = h.app.extensions(&window);
+    let ids: Vec<&str> = updated.toolbar().iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(ids, ["alpha"]);
+}
+
+#[test]
+fn pinning_from_settings_refreshes_the_toolbar_extension_list() {
+    use ardia_ui::settings::data::SettingsCall;
+    let pinned = Arc::new(parking_lot::Mutex::new(false));
+    let listed = Arc::clone(&pinned);
+    let configured = Arc::clone(&pinned);
+    let h = Harness::new(CoordinatorConfig::default(), move |engine| {
+        engine.set_service_handler("ac_extensions_list", move |_, _| {
+            let is_pinned = *listed.lock();
+            Ok(json!({"extensions": [
+                {"id": "alpha", "name": "Alpha", "enabled": true, "pinned": is_pinned,
+                 "pinnedIndex": is_pinned.then_some(0), "hasAction": true}
+            ]}))
+        });
+        engine.set_service_handler("ac_extensions_configure", move |_, args| {
+            if let Some(value) = args["options"]["pinned"].as_bool() {
+                *configured.lock() = value;
+            }
+            Ok(json!({"ok": true}))
+        });
+        engine.set_service_handler("ac_extensions_watch_actions", |_, _| {
+            Ok(json!({"ok": true}))
+        });
+    });
+    let window = h.window();
+    let profile = ProfileId::from(h.app.store().snapshot().settings.default_profile_id.clone());
+    assert!(loaded_list(&h, &window).toolbar().is_empty());
+
+    let reply = h.app.settings_call(SettingsCall::ConfigureExtension {
+        profile,
+        id: "alpha".into(),
+        options: json!({"pinned": true}),
+    });
+    h.pump_until(|app| !app.extensions(&window).toolbar().is_empty());
+    assert!(futures::executor::block_on(reply).is_ok());
+    let updated = h.app.extensions(&window);
+    let ids: Vec<&str> = updated.toolbar().iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(ids, ["alpha"]);
+}

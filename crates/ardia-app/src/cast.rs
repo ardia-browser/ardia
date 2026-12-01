@@ -164,7 +164,7 @@ impl AppCoordinator {
             .snapshot()
             .window(window.as_str())
             .and_then(|w| w.chrome.popover.clone());
-        if current == Some(Popover::Cast) && next != Some(&Popover::Cast) {
+        if matches!(current, Some(Popover::Cast(_))) && !matches!(next, Some(Popover::Cast(_))) {
             self.close_cast_dialogs_of(window);
         }
         if next.is_some() {

@@ -293,3 +293,36 @@ fn page_commands_with_a_peek_open_run_on_the_peek() {
         ["peeked.example"]
     );
 }
+
+#[test]
+fn the_native_mute_title_follows_the_same_peek_as_the_command() {
+    let h = Harness::new();
+    let window = h.window();
+    let under = h.open(&window, "https://under.example/");
+    h.app
+        .dispatch_action(Action::ActivateTab { tab: under.clone() })
+        .unwrap();
+    h.app.run_command("toggleMute", Some("site")).unwrap();
+    let mute_title = || {
+        h.app
+            .menu_titles(&h.app.store().snapshot())
+            .into_iter()
+            .find_map(|(command, title)| (command == "toggleMute").then_some(title))
+    };
+    assert_eq!(mute_title(), Some("Unmute Site"));
+    h.app
+        .dispatch_action(Action::OpenPeek {
+            window,
+            url: "https://peeked.example/".into(),
+            source: Some(under),
+        })
+        .unwrap();
+    h.pump();
+    assert_eq!(mute_title(), None);
+    h.app.run_command("toggleMute", None).unwrap();
+    assert_eq!(mute_title(), Some("Unmute Tab"));
+    assert_eq!(
+        h.app.store().snapshot().settings.muted_sites,
+        ["under.example"]
+    );
+}

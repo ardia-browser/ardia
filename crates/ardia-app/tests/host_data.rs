@@ -429,7 +429,7 @@ fn cast_devices_list_and_casting_starts_and_stops() {
             .snapshot()
             .window(window.as_str())
             .and_then(|w| w.chrome.popover.clone()),
-        Some(Popover::Cast)
+        Some(Popover::Cast(tab.clone()))
     );
     let panel = h.app.cast_panel(&tab).expect("the dialog is open");
     assert_eq!(panel.devices.len(), 3);

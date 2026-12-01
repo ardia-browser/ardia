@@ -730,18 +730,24 @@ impl AppCoordinator {
             EngineEvent::DeviceChooser { tab, ref chooser } => {
                 let open = chooser.open;
                 self.hold_or_release(event.clone(), open);
-                self.set_tab_popover(
-                    tab,
-                    open.then(|| Popover::Custom(format!("deviceChooser:{}", chooser.id))),
-                    |popover| matches!(popover, Popover::Custom(name) if name.starts_with("deviceChooser:")),
-                );
+                if let Some(tab) = tab.and_then(|tab| self.state_tab(tab)) {
+                    self.set_tab_popover(
+                        &tab,
+                        open.then(|| Popover::Custom(format!("deviceChooser:{}", chooser.id))),
+                        |popover| matches!(popover, Popover::Custom(name) if name.starts_with("deviceChooser:")),
+                    );
+                }
             }
             EngineEvent::CastDialog { tab, ref dialog } => {
                 let open = dialog.open;
                 self.hold_or_release(event.clone(), open);
-                self.set_tab_popover(tab, open.then_some(Popover::Cast), |popover| {
-                    *popover == Popover::Cast
-                });
+                if let Some(tab) = tab.and_then(|tab| self.state_tab(tab)) {
+                    self.set_tab_popover(
+                        &tab,
+                        open.then(|| Popover::Cast(tab.clone())),
+                        |popover| matches!(popover, Popover::Cast(owner) if *owner == tab),
+                    );
+                }
                 self.signal.emit(ardia_ui::host_data::HostTopics::CAST);
             }
             EngineEvent::CastRoutes { routes, .. } => {
@@ -1078,14 +1084,11 @@ impl AppCoordinator {
 
     fn set_tab_popover(
         &self,
-        tab: Option<EngineTabId>,
+        tab: &TabId,
         popover: Option<Popover>,
         ours: impl Fn(&Popover) -> bool,
     ) {
-        let Some(window) = tab
-            .and_then(|tab| self.state_tab(tab))
-            .and_then(|tab| self.window_of(&tab))
-        else {
+        let Some(window) = self.window_of(tab) else {
             return;
         };
         let state = self.store.snapshot();

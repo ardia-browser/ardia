@@ -1,5 +1,6 @@
 import { hostOf } from "@ardia/core";
 import { useSyncExternalStore } from "react";
+import { secureRandomHex } from "../../platform/secureRandom";
 import { engineProfile, isIncognitoProfile } from "../browser/model";
 import { useBrowser, type BrowserState } from "../browser/store";
 import { searchEngines } from "../settings/settings";
@@ -39,7 +40,7 @@ export const TYPED_INTENT_MS = 20_000;
 export const LANDING_SETTLE_MS = 10_000;
 
 type TypedLoad = { url: string; engine: string; at: number; chosen: boolean; shownBefore: string; loading: boolean };
-type Landing = { url: string; targetUrl: string; engine: string; document: string; until: number };
+type Landing = { url: string; targetUrl: string; engine: string; document: string; visitAt: number; visitId: string; until: number };
 export type CommitReport = { url: string; title: string; committedUrl: string | undefined; committedAt: number | undefined; isLoading?: boolean };
 export type TypedLoadStart = { shownBefore?: string; navigationBefore?: number; at?: number };
 
@@ -123,8 +124,8 @@ function startedByTypedLoad(load: TypedLoad, page: CommitReport, landed: string)
 
 function updateLanding(tabId: string, landing: Landing, title: string, favicon: string | null) {
   if (!title && !favicon) return;
-  if (updateTypedRedirectLanding(landing.engine, landing.url, landing.targetUrl, { title, favicon })) return;
-  if (!typedRedirectsForEngine(landing.engine).some((r) => r.url === landing.url && r.targetUrl === landing.targetUrl)) landings.delete(tabId);
+  if (updateTypedRedirectLanding(landing.engine, landing.url, landing.targetUrl, { title, favicon, visitAt: landing.visitAt, visitId: landing.visitId })) return;
+  if (!typedRedirectsForEngine(landing.engine).some((r) => r.url === landing.url && r.targetUrl === landing.targetUrl && r.lastVisit === landing.visitAt && r.visitId === landing.visitId)) landings.delete(tabId);
 }
 
 function settle(tabId: string, load: TypedLoad, page: CommitReport, landed: string, document: string, now: number) {
@@ -137,9 +138,10 @@ function settle(tabId: string, load: TypedLoad, page: CommitReport, landed: stri
   if (!leavesTheSite(load.url, landed)) return;
   if (timedDocument(page) === null && load.shownBefore && !leavesTheSite(load.shownBefore, landed)) return;
   const title = usableTitle(page.title, page.url, landed);
-  if (!recordTypedRedirectVisit(load.engine, { url: load.url, targetUrl: landed, title, favicon: null, at: now })) return;
+  const visitId = secureRandomHex(32);
+  if (!recordTypedRedirectVisit(load.engine, { url: load.url, targetUrl: landed, title, favicon: null, at: now, visitId })) return;
   noteTypedRedirectRecorded(consent);
-  landings.set(tabId, { url: load.url, targetUrl: landed, engine: load.engine, document, until: now + LANDING_SETTLE_MS });
+  landings.set(tabId, { url: load.url, targetUrl: landed, engine: load.engine, document, visitAt: now, visitId, until: now + LANDING_SETTLE_MS });
 }
 
 export function noteTypedRedirectCommit(tabId: string, page: CommitReport, now = Date.now()) {

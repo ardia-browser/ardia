@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import { build } from "vite";
+import { build, createServer } from "vite";
 import { inputAdapters, rawBookmarkAdapter } from "../inputAdapters.ts";
 import { posixFilePath } from "../desktopPaths.ts";
 
@@ -35,6 +35,19 @@ const productionGraph = (mode = "linux") => productions.get(mode) ?? productions
   return { graph, ids: [...graph.keys()], chunks };
 })()).get(mode);
 const only = (ids, id) => ids.filter((candidate) => candidate.split("?")[0] === id);
+
+test("redirect transactions use cross-window reads on Windows and Linux and the cached adapter on Mac", async () => {
+  for (const mode of ["win", "linux", "mac"]) {
+    const server = await createServer({ root, configFile: `${root}vite.config.ts`, mode, server: { middlewareMode: true }, logLevel: "error" });
+    try {
+      const source = `${browser}platform/documentTransactions.ts`;
+      const resolved = await server.pluginContainer.resolveId(source, `${browser}state/omnibox/typedRedirectsStore.ts`);
+      assert.equal(resolved.id, mode === "mac" ? source : `${desktop}documentTransactions.ts`, mode);
+    } finally {
+      await server.close();
+    }
+  }
+});
 
 const ADAPTER_REPLACEMENTS = [
   ["components/sidebar/HoverCard.tsx", "SidebarHoverCard.tsx", ["HoverCard"]],
@@ -251,6 +264,16 @@ test("production graph selects canonical Live persistence and one shared Live st
   assert.ok(graph.get(store).importedIds.includes(binding));
   for (const id of [store, binding]) assert.equal(chunks.filter((chunk) => id in chunk.modules).length, 1, id);
   assert.equal(chunks.some((chunk) => defaultBinding in chunk.modules), false);
+});
+
+test("production graph saves typed redirects through the cross-window document transactions", { timeout: 120000 }, async () => {
+  const { graph, ids } = await productionGraph();
+  const store = `${browser}state/omnibox/typedRedirectsStore.ts`;
+  const binding = `${desktop}documentTransactions.ts`;
+  assert.deepEqual(only(ids, binding), [binding]);
+  assert.equal(graph.has(`${browser}platform/documentTransactions.ts`), false);
+  assert.ok(graph.get(store).importedIds.includes(binding));
+  assert.ok(graph.get(binding).importedIds.includes(`${desktop}shims/shellBase.tsx`));
 });
 
 test("production graph routes command state, Settings, sidebar, top tabs and bookmarks through the Linux input boundaries", { timeout: 120000 }, async () => {

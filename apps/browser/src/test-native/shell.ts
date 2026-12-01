@@ -49,6 +49,7 @@ export const refusedSyncs = { on: false };
 export const linkedButUnsynced = { on: false };
 export const heldCopies = { on: false, queue: [] as (() => void)[] };
 export const heldSaves = { on: false, queue: [] as (() => void)[] };
+export const deferredSaves = { on: false };
 export const refusedSaves = { on: false, of: new Set<string>() };
 export const refusedWrites = { on: false, returnsFalse: false, landingFails: false };
 export const bangListServer: { reply: ((etag: string | null) => Promise<BangListReply>) | null } = { reply: null };
@@ -273,20 +274,24 @@ const documents: Modules["ArdiaDocuments"] = {
   },
   saveDocument: (name, contents) =>
     new Promise((resolve, reject) => {
-      if (refusedSaves.of.has(name)) return reject(new Error("save refused"));
-      stagedDocs.set(name, contents);
-      if (refusedSaves.on) return reject(new Error("save refused"));
-      const land = () => {
-        try {
-          docs.set(name, contents);
-        } finally {
-          if (stagedDocs.get(name) === contents) stagedDocs.delete(name);
-        }
-        unreadableDocs.delete(name);
-        resolve();
+      const stage = () => {
+        if (refusedSaves.of.has(name)) return reject(new Error("save refused"));
+        stagedDocs.set(name, contents);
+        if (refusedSaves.on) return reject(new Error("save refused"));
+        const land = () => {
+          try {
+            docs.set(name, contents);
+          } finally {
+            if (stagedDocs.get(name) === contents) stagedDocs.delete(name);
+          }
+          unreadableDocs.delete(name);
+          resolve();
+        };
+        if (heldSaves.on) heldSaves.queue.push(land);
+        else land();
       };
-      if (heldSaves.on) heldSaves.queue.push(land);
-      else land();
+      if (deferredSaves.on) queueMicrotask(stage);
+      else stage();
     }),
   documentSaved: (name) => (refusedWrites.on || refusedWrites.landingFails || refusedSaves.of.has(name) ? Promise.reject(new Error("save refused")) : Promise.resolve()),
   removeDocument: (name) => void (docs.delete(name), stagedDocs.delete(name), unreadableDocs.delete(name)),

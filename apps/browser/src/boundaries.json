@@ -24,6 +24,16 @@
  },
  "rows": [
   {
+   "id": "desktop-broadcast:document-commits",
+   "source": "native",
+   "guard": "A same-origin window can request a refresh only for the exact document already being watched: committedName accepts only a string name from an object, the listener compares it with the registered name and reload reads that registered name under the shared Web Lock. The message supplies no contents or write operation, and quiesced producers ignore it.",
+   "checks": [
+    "apps/desktop/src/hostDocumentTransactions.ts#committedName",
+    "apps/desktop/src/hostDocumentTransactions.test.mjs"
+   ],
+   "detected": false
+  },
+  {
    "id": "chromium-page-message:appBadge",
    "source": "frame",
    "guard": "Main frame only, browser-verified origin; sets the badge for that origin's installed app",

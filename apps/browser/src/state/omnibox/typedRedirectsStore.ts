@@ -1,5 +1,8 @@
 import { asciiHostOf, pageKey, withRootSlash } from "@ardia/core";
-import { readDocument, saveDocument } from "../../platform/documents";
+import { updateDocument, watchDocumentCommits } from "../../platform/documentTransactions";
+import { readDocument } from "../../platform/documents";
+import { noteTypedRedirectSaveFailed } from "../telemetry/inlineCompletionCounts";
+import { consentToken } from "../telemetry/consentPeriod";
 
 export type TypedRedirect = {
   url: string;
@@ -8,9 +11,10 @@ export type TypedRedirect = {
   favicon: string | null;
   visits: number;
   lastVisit: number;
+  visitId?: string;
 };
 
-export type RedirectVisit = { url: string; targetUrl: string; title: string; favicon: string | null; at: number };
+export type RedirectVisit = { url: string; targetUrl: string; title: string; favicon: string | null; at: number; visitId: string };
 
 export const TYPED_REDIRECTS_DOCUMENT = "omnibox-redirects.json";
 export const TYPED_REDIRECTS_VERSION = 1;
@@ -87,6 +91,7 @@ function parseEntry(raw: unknown): TypedRedirect | null {
     favicon: icon && isHttpUrl(icon) ? icon : null,
     visits: visits === null ? 1 : Math.max(1, Math.min(Math.floor(visits), MAX_VISITS)),
     lastVisit: lastVisit === null ? 0 : Math.floor(Math.min(lastVisit, Number.MAX_SAFE_INTEGER)),
+    ...(typeof r.visitId === "string" && /^[A-Za-z0-9-]{1,128}$/.test(r.visitId) ? { visitId: r.visitId } : {}),
   };
 }
 
@@ -149,53 +154,20 @@ export function writableTypedRedirects(profiles: Map<string, TypedRedirect[]>, l
   return text;
 }
 
-let byEngine: Map<string, TypedRedirect[]> | null = null;
-let writable = true;
-const listeners = new Set<() => void>();
+type RedirectLanding = { title: string; favicon: string | null; visitAt: number; visitId: string };
 
-function notify() {
-  for (const listener of listeners) listener();
-}
+export type TypedRedirectChange =
+  | { kind: "visit"; engine: string; visit: RedirectVisit }
+  | { kind: "landing"; engine: string; url: string; targetUrl: string; landing: RedirectLanding }
+  | { kind: "remove"; engine: string; urls: readonly string[] }
+  | { kind: "clear"; engine: string; from: number; until: number }
+  | { kind: "forget"; engine: string };
 
-export function subscribeTypedRedirects(listener: () => void) {
-  listeners.add(listener);
-  return () => void listeners.delete(listener);
-}
-
-function load(): Map<string, TypedRedirect[]> {
-  if (byEngine) return byEngine;
-  let text: string | null = null;
-  try {
-    text = readDocument(TYPED_REDIRECTS_DOCUMENT) ?? null;
-  } catch {}
-  const read = readTypedRedirects(text);
-  byEngine = read.profiles;
-  writable = read.writable;
-  return byEngine;
-}
-
-function changed() {
-  if (!byEngine) return;
-  if (writable) void Promise.resolve(saveDocument(TYPED_REDIRECTS_DOCUMENT, writableTypedRedirects(byEngine))).catch(() => {});
-  notify();
-}
-
-export function typedRedirectsForEngine(engine: string | null): TypedRedirect[] {
-  if (engine === null) return NO_TYPED_REDIRECTS;
-  return load().get(engine) ?? NO_TYPED_REDIRECTS;
-}
-
-export function hasTypedRedirect(engine: string, url: string): boolean {
-  const key = pageKey(normalizeRedirectUrl(url));
-  return typedRedirectsForEngine(engine).some((row) => pageKey(row.url) === key);
-}
-
-export function recordTypedRedirectVisit(engine: string, visit: RedirectVisit): boolean {
+function recordVisit(profiles: Map<string, TypedRedirect[]>, engine: string, visit: RedirectVisit): boolean {
   const url = normalizeRedirectUrl(visit.url);
-  if (!writable || utf8Bytes(url) > MAX_REDIRECT_URL_BYTES || utf8Bytes(visit.targetUrl) > MAX_REDIRECT_URL_BYTES || !leavesTheSite(url, visit.targetUrl)) return false;
-  const map = load();
-  if (!map.has(engine) && map.size >= MAX_REDIRECT_PROFILES) return false;
-  const prev = map.get(engine) ?? NO_TYPED_REDIRECTS;
+  if (utf8Bytes(url) > MAX_REDIRECT_URL_BYTES || utf8Bytes(visit.targetUrl) > MAX_REDIRECT_URL_BYTES || !leavesTheSite(url, visit.targetUrl)) return false;
+  if (!profiles.has(engine) && profiles.size >= MAX_REDIRECT_PROFILES) return false;
+  const prev = profiles.get(engine) ?? NO_TYPED_REDIRECTS;
   const at = prev.findIndex((r) => r.url === url);
   const existing = at >= 0 ? prev[at] : undefined;
   const sameLanding = existing?.targetUrl === visit.targetUrl;
@@ -207,57 +179,170 @@ export function recordTypedRedirectVisit(engine: string, visit: RedirectVisit): 
     favicon: offered && isHttpUrl(offered) ? offered : sameLanding ? existing!.favicon : null,
     visits: existing ? Math.min(existing.visits + 1, MAX_VISITS) : 1,
     lastVisit: visit.at,
+    visitId: visit.visitId,
   };
   const next = at >= 0 ? prev.map((r, i) => (i === at ? updated : r)) : [updated, ...prev];
-  map.set(engine, newestFirst(next));
-  changed();
+  profiles.set(engine, newestFirst(next));
   return true;
 }
 
-export function updateTypedRedirectLanding(engine: string, url: string, targetUrl: string, landing: { title: string; favicon: string | null }): boolean {
-  const rows = load().get(engine);
-  const at = rows ? rows.findIndex((r) => r.url === url && r.targetUrl === targetUrl) : -1;
+function updateLanding(profiles: Map<string, TypedRedirect[]>, engine: string, url: string, targetUrl: string, landing: RedirectLanding): boolean {
+  const rows = profiles.get(engine);
+  const at = rows ? rows.findIndex((r) => r.url === url && r.targetUrl === targetUrl && r.lastVisit === landing.visitAt && r.visitId === landing.visitId) : -1;
   if (!rows || at < 0) return false;
   const row = rows[at]!;
   const offered = landing.favicon !== null ? boundedUrl(landing.favicon) : null;
   const title = landing.title ? boundedTitle(landing.title) : row.title;
   const favicon = offered && isHttpUrl(offered) ? offered : row.favicon;
   if (title === row.title && favicon === row.favicon) return false;
-  load().set(engine, rows.map((r, i) => (i === at ? { ...row, title, favicon } : r)));
-  changed();
+  profiles.set(engine, rows.map((r, i) => (i === at ? { ...row, title, favicon } : r)));
   return true;
 }
 
-function retain(engine: string, keep: (row: TypedRedirect) => boolean): boolean {
-  const map = load();
-  const prev = map.get(engine);
+function retain(profiles: Map<string, TypedRedirect[]>, engine: string, keep: (row: TypedRedirect) => boolean): boolean {
+  const prev = profiles.get(engine);
   if (!prev?.length) return false;
   const kept = prev.filter(keep);
   if (kept.length === prev.length) return false;
-  if (kept.length) map.set(engine, kept);
-  else map.delete(engine);
-  changed();
+  if (kept.length) profiles.set(engine, kept);
+  else profiles.delete(engine);
   return true;
 }
 
-export function removeTypedRedirects(engine: string, urls: readonly string[]) {
-  if (!urls.length) return;
-  const gone = new Set(urls.map((url) => pageKey(normalizeRedirectUrl(url))));
-  retain(engine, (row) => !gone.has(pageKey(row.url)) && !gone.has(pageKey(normalizeRedirectUrl(row.targetUrl))));
+export function applyTypedRedirectChange(profiles: Map<string, TypedRedirect[]>, change: TypedRedirectChange): boolean {
+  switch (change.kind) {
+    case "visit":
+      return recordVisit(profiles, change.engine, change.visit);
+    case "landing":
+      return updateLanding(profiles, change.engine, change.url, change.targetUrl, change.landing);
+    case "remove": {
+      const gone = new Set(change.urls.map((url) => pageKey(normalizeRedirectUrl(url))));
+      return retain(profiles, change.engine, (row) => !gone.has(pageKey(row.url)) && !gone.has(pageKey(normalizeRedirectUrl(row.targetUrl))));
+    }
+    case "clear":
+      return retain(profiles, change.engine, (row) => row.lastVisit < change.from || row.lastVisit > change.until);
+    case "forget":
+      return profiles.delete(change.engine);
+    default: {
+      const _exhaustive: never = change;
+      return _exhaustive;
+    }
+  }
 }
 
-export function clearTypedRedirects(engine: string, since?: number, until = Infinity) {
-  const from = since ?? -Infinity;
-  retain(engine, (row) => row.lastVisit < from || row.lastVisit > until);
+export type TypedRedirectsDocuments = {
+  read(name: string): string | null | undefined;
+  update(name: string, change: (stored: string | null) => string | null): Promise<string | null>;
+  watch(name: string, adopt: (stored: string | null) => void): () => void;
+};
+
+export function createTypedRedirectsStore(documents: TypedRedirectsDocuments, onSaveFailed: () => void = () => {}) {
+  let stored: TypedRedirectsDocument | null = null;
+  let byEngine: Map<string, TypedRedirect[]> | null = null;
+  let pending: TypedRedirectChange[] = [];
+  let stopWatching: (() => void) | null = null;
+  let generation = 0;
+  const listeners = new Set<() => void>();
+
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+
+  const rebuild = (committed: TypedRedirectsDocument) => {
+    stored = committed;
+    const view = new Map(committed.profiles);
+    if (committed.writable) for (const change of pending) applyTypedRedirectChange(view, change);
+    byEngine = view;
+    return view;
+  };
+
+  const adopt = (text: string | null) => {
+    rebuild(readTypedRedirects(text));
+    notify();
+  };
+
+  const load = (): Map<string, TypedRedirect[]> => {
+    if (byEngine) return byEngine;
+    let committed: TypedRedirectsDocument;
+    try {
+      committed = readTypedRedirects(documents.read(TYPED_REDIRECTS_DOCUMENT) ?? null);
+    } catch {
+      committed = { profiles: new Map(), writable: false };
+    }
+    stopWatching ??= documents.watch(TYPED_REDIRECTS_DOCUMENT, adopt);
+    return rebuild(committed);
+  };
+
+  const commit = (change: TypedRedirectChange) => {
+    const started = generation;
+    pending.push(change);
+    const settle = (text: string | null | undefined) => {
+      if (started !== generation) return;
+      pending = pending.filter((queued) => queued !== change);
+      if (text === undefined) onSaveFailed();
+      rebuild(text === undefined ? stored! : readTypedRedirects(text));
+      notify();
+    };
+    void documents
+      .update(TYPED_REDIRECTS_DOCUMENT, (text) => {
+        const fresh = readTypedRedirects(text);
+        return fresh.writable && applyTypedRedirectChange(fresh.profiles, change) ? writableTypedRedirects(fresh.profiles) : null;
+      })
+      .then(settle, () => settle(undefined));
+  };
+
+  const change = (next: TypedRedirectChange): boolean => {
+    const view = load();
+    const changed = stored!.writable && applyTypedRedirectChange(view, next);
+    if (changed || next.kind === "remove" || next.kind === "clear" || next.kind === "forget") commit(next);
+    if (changed) notify();
+    return changed;
+  };
+
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    forEngine: (engine: string | null): TypedRedirect[] => (engine === null ? NO_TYPED_REDIRECTS : load().get(engine) ?? NO_TYPED_REDIRECTS),
+    recordVisit: (engine: string, visit: RedirectVisit) => change({ kind: "visit", engine, visit }),
+    updateLanding: (engine: string, url: string, targetUrl: string, landing: RedirectLanding) => change({ kind: "landing", engine, url, targetUrl, landing }),
+    remove: (engine: string, urls: readonly string[]) => void (urls.length && change({ kind: "remove", engine, urls: [...urls] })),
+    clear: (engine: string, since?: number, until = Infinity) => void change({ kind: "clear", engine, from: since ?? -Infinity, until }),
+    forget: (engine: string) => void change({ kind: "forget", engine }),
+    reset() {
+      generation++;
+      stopWatching?.();
+      stopWatching = null;
+      stored = null;
+      byEngine = null;
+      pending = [];
+    },
+  };
 }
 
-export function forgetTypedRedirectsProfile(engine: string) {
-  const map = load();
-  if (!map.delete(engine)) return;
-  changed();
-}
+const store = createTypedRedirectsStore({
+  read: (name) => readDocument(name),
+  update: (name, change) => {
+    const consent = consentToken();
+    return updateDocument(name, change).catch((error: unknown) => {
+      noteTypedRedirectSaveFailed(consent);
+      throw error;
+    });
+  },
+  watch: (name, adopt) => watchDocumentCommits(name, adopt),
+});
 
-export function resetTypedRedirectsStoreForTests() {
-  byEngine = null;
-  writable = true;
+export const subscribeTypedRedirects = store.subscribe;
+export const typedRedirectsForEngine = store.forEngine;
+export const recordTypedRedirectVisit = store.recordVisit;
+export const updateTypedRedirectLanding = store.updateLanding;
+export const removeTypedRedirects = store.remove;
+export const clearTypedRedirects = store.clear;
+export const forgetTypedRedirectsProfile = store.forget;
+export const resetTypedRedirectsStoreForTests = store.reset;
+
+export function hasTypedRedirect(engine: string, url: string): boolean {
+  const key = pageKey(normalizeRedirectUrl(url));
+  return typedRedirectsForEngine(engine).some((row) => pageKey(row.url) === key);
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { buildSuggestions } from "@ardia/core";
 import { readDocument, removeDocument, saveDocument } from "../../platform/documents.ts";
+import { deferredSaves, refusedSaves } from "../../test-native/index.ts";
 import { useBrowser } from "../browser/store.ts";
 import { setConsentPeriod } from "../telemetry/consentPeriod.ts";
 import { takeInlineCompletionCounts } from "../telemetry/inlineCompletionCounts.ts";
@@ -31,6 +32,23 @@ const INBOX = "https://mail.google.com/mail/u/0/#inbox";
 const GMAIL_ICON = "https://ssl.gstatic.com/ui/v1/icons/mail/rfr/gmail.ico";
 
 const blankTab = (id, profileId = "default") => ({ id, windowId: "w1", profileId, url: "", title: "", favicon: null, pinned: false, loading: false, page: { kind: "loaded", nav: { url: "", seq: 1 } } });
+
+test("failed redirect saves count only in the consent period in which they started", async () => {
+  for (const [started, settled, expected] of [[null, "new", 0], ["old", "new", 0], ["same", "same", 1]]) {
+    resetTypedRedirectsForTests();
+    setConsentPeriod(started !== null, started);
+    takeInlineCompletionCounts();
+    refusedSaves.of.add(TYPED_REDIRECTS_DOCUMENT);
+    try {
+      recordTypedRedirectVisit("", { url: GMAIL, targetUrl: INBOX, title: "", favicon: null, at: 100 });
+      setConsentPeriod(true, settled);
+      await new Promise(setImmediate);
+      assert.equal(takeInlineCompletionCounts().command_bar_typed_redirects_save_failed, expected);
+    } finally {
+      refusedSaves.of.delete(TYPED_REDIRECTS_DOCUMENT);
+    }
+  }
+});
 
 beforeEach(() => {
   removeDocument(TYPED_REDIRECTS_DOCUMENT);
@@ -359,4 +377,47 @@ test("a search template with the terms in the host doesn't turn the feature off"
 test("an oversized document is never written over", () => {
   const huge = JSON.stringify({ version: 2, profiles: {}, pad: "x".repeat(16 * 1024 * 1024) });
   assert.equal(readTypedRedirects(huge).writable, false);
+});
+
+test("when the native save is staged after the call returns, as Expo's async bridge does, back-to-back changes all land", async () => {
+  const stored = () => parseTypedRedirects(readDocument(TYPED_REDIRECTS_DOCUMENT)).get("")?.map((row) => row.url) ?? [];
+  const landed = () => new Promise(setImmediate);
+  deferredSaves.on = true;
+  try {
+    recordTypedRedirectVisit("", { url: GMAIL, targetUrl: INBOX, title: "", favicon: null, at: 100 });
+    recordTypedRedirectVisit("", { url: "https://fb.com/", targetUrl: "https://www.facebook.com/", title: "", favicon: null, at: 200 });
+    await landed();
+    assert.deepEqual(stored(), ["https://fb.com/", GMAIL], "the second visit keeps the first");
+    recordTypedRedirectVisit("", { url: "https://twitter.com/", targetUrl: "https://x.com/", title: "", favicon: null, at: 300 });
+    removeTypedRedirects("", ["https://twitter.com/"]);
+    await landed();
+    assert.deepEqual(stored(), ["https://fb.com/", GMAIL], "a removal right after its visit stays removed");
+    resetTypedRedirectsForTests();
+    assert.deepEqual(rows().map((row) => row[0]), ["https://fb.com/", GMAIL]);
+  } finally {
+    deferredSaves.on = false;
+  }
+});
+
+test("a late title from a tab whose visit was overtaken by a newer visit to the same address leaves the newer row alone", () => {
+  typedLoad("t1", "https://gmail.com", { at: 1_000 });
+  commit("t1", INBOX, 1_100);
+  typedLoad("hn", "https://gmail.com", { at: 1_500 });
+  commit("hn", INBOX, 1_600, "Inbox (newer)");
+  noteTypedRedirectCommit("t1", { url: INBOX, title: "Inbox (older)", committedUrl: INBOX, committedAt: 1_100 }, 1_700);
+  assert.deepEqual(rows(), [[GMAIL, INBOX, "Inbox (newer)", null]]);
+  assert.equal(typedRedirectsOf(S(), "default")[0].lastVisit, 1_600);
+});
+
+test("same-millisecond visits and remove/relearn keep the newest landing's identity", () => {
+  for (const remove of [false, true]) {
+    resetTypedRedirectsForTests();
+    typedLoad("t1", "https://gmail.com", { at: 1_000 });
+    commit("t1", INBOX, 1_100, "Older inbox");
+    if (remove) removeTypedRedirects("", [GMAIL]);
+    typedLoad("hn", "https://gmail.com", { at: 1_001 });
+    commit("hn", INBOX, 1_100, "Newer inbox");
+    noteTypedRedirectCommit("t1", { url: INBOX, title: "Stale inbox", committedUrl: INBOX, committedAt: 1_100 }, 1_200);
+    assert.deepEqual(rows(), [[GMAIL, INBOX, "Newer inbox", null]]);
+  }
 });

@@ -119,6 +119,7 @@ function desktopComponents(mode: DesktopMode): Plugin {
       const resolved = await this.resolve(source, rawImporter, { ...options, skipSelf: true });
       if (!resolved) return null;
       const id = pathKey(resolved.id);
+      if (mode !== "mac" && id === pathKey(here("../browser/src/platform/documentTransactions.ts"))) return here("./src/documentTransactions.ts");
       if (id === passwordSaveSource && passwordSaveImporters.has(importer)) return importedPasswordSave.replacement;
       const scoped = importerReplacementsByKey.get(`${id}\0${importer}`);
       if (scoped) return scoped;

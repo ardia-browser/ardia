@@ -518,7 +518,7 @@ impl AppCoordinator {
                 self.engine_profile(profile)
                     .is_some_and(|engine_profile| self.hidden_profile_busy(engine_profile))
             })
-            .map(|profile| state.engine_profile(profile))
+            .map(|profile| crate::reconcile::canonical_profile_folder(state, profile))
             .collect();
         in_use.extend(hidden_busy);
         let releasing: Vec<String> = {
@@ -558,7 +558,10 @@ impl AppCoordinator {
                 let has_pending_link = pending_links.iter().any(|tab| {
                     engine.tab_info(*tab).ok().and_then(|info| info.profile) == Some(engine_profile)
                 });
-                if self.bridge.lock().blocker.is_busy(engine_profile) || has_pending_link {
+                if self.bridge.lock().blocker.is_busy(engine_profile)
+                    || has_pending_link
+                    || self.hidden_profile_busy(engine_profile)
+                {
                     all_released = false;
                     continue;
                 }
@@ -615,7 +618,11 @@ impl AppCoordinator {
         let has_pending_link = pending_links.iter().any(|tab| {
             engine.tab_info(*tab).ok().and_then(|info| info.profile) == Some(engine_profile)
         });
-        if self.bridge.lock().blocker.is_busy(engine_profile) || has_pending_link {
+        let hidden_busy = self.hidden_profile_busy(engine_profile);
+        if self.bridge.lock().blocker.is_busy(engine_profile) || has_pending_link || hidden_busy {
+            if hidden_busy {
+                self.release_hidden_of_profile(engine_profile);
+            }
             let mut bridge = self.bridge.lock();
             bridge
                 .lifecycle
@@ -963,6 +970,135 @@ mod tests {
             "the profile's tabs keep their pages while a request holds its hidden window"
         );
         drop(held);
+    }
+
+    #[test]
+    fn periodic_release_keeps_a_profile_alive_while_a_hidden_window_owns_it() {
+        use ardia_engine::BrowserEngine;
+        use ardia_state::actions::Action;
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (world, work, engine_profile, hidden) = unload_world();
+        world.app.set_hidden_timers(false);
+        let tab = world.hidden[0].clone();
+        world.app.dispatch_quietly(Action::MoveTabsToProfile {
+            tabs: vec![tab.clone()],
+            profile: work.clone(),
+            before: None,
+            background: true,
+        });
+        world.pump();
+        assert!(world.app.engine_tab(&tab).is_some());
+        world.app.dispatch_quietly(Action::CloseTabs {
+            tabs: vec![tab],
+            last_closes_window: false,
+        });
+        world.pump();
+
+        let held = world
+            .app
+            .reserve_hidden(
+                engine_profile,
+                crate::hidden_windows::Purpose::Offscreen,
+                || None,
+                |_| true,
+            )
+            .expect("the existing hidden window");
+        assert_eq!(held.window, hidden);
+        world
+            .app
+            .release_unused_profiles(&world.app.store().snapshot());
+        assert_eq!(
+            world.app.engine_profile(&work),
+            Some(engine_profile),
+            "reserved hidden window keeps the normal space profile bound"
+        );
+        assert!(
+            world.engine.profile_info(engine_profile).is_ok(),
+            "reserved hidden window keeps the engine profile alive"
+        );
+
+        world.engine.hold_window_closes(hidden, true);
+        drop(held);
+        world.app.close_hidden(hidden);
+        assert_eq!(
+            world.app.hidden_state(hidden),
+            Some(crate::hidden_windows::State::Closing)
+        );
+        world
+            .app
+            .release_unused_profiles(&world.app.store().snapshot());
+        assert_eq!(
+            world.app.engine_profile(&work),
+            Some(engine_profile),
+            "a hidden window awaiting close confirmation still keeps the profile bound"
+        );
+        assert!(
+            world.engine.profile_info(engine_profile).is_ok(),
+            "a hidden window awaiting close confirmation still keeps the engine profile alive"
+        );
+
+        world.engine.hold_window_closes(hidden, false);
+        world.app.tick_hidden_windows_at(
+            std::time::Instant::now() + crate::hidden_windows::LONGEST_RETRY,
+        );
+        world.pump();
+        assert_eq!(world.app.hidden_state(hidden), None);
+        assert_eq!(
+            world.app.engine_profile(&work),
+            None,
+            "once the hidden window closes, the unused profile releases cleanly"
+        );
+        assert!(world.engine.profile_info(engine_profile).is_err());
+    }
+
+    #[test]
+    fn orphaned_engine_profile_waits_for_hidden_window_before_releasing() {
+        use ardia_engine::BrowserEngine;
+        use ardia_state::actions::Action;
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (world, work, old_engine_profile, hidden) = unload_world();
+        world.app.set_hidden_timers(false);
+        let personal = ProfileId::default_profile();
+        let held = world
+            .app
+            .reserve_hidden(
+                old_engine_profile,
+                crate::hidden_windows::Purpose::Offscreen,
+                || None,
+                |_| true,
+            )
+            .expect("the existing hidden window");
+        assert_eq!(held.window, hidden);
+
+        world.app.dispatch_quietly(Action::ShareProfileData {
+            profile: work.clone(),
+            with: personal,
+        });
+        world.pump();
+        assert!(
+            world.engine.profile_info(old_engine_profile).is_ok(),
+            "abandoning a profile must not release it while a hidden window still owns it"
+        );
+
+        world
+            .app
+            .release_unused_profiles(&world.app.store().snapshot());
+        assert!(
+            world.engine.profile_info(old_engine_profile).is_ok(),
+            "periodic release must not drop an orphaned profile owned by a hidden window"
+        );
+
+        drop(held);
+        world.app.close_hidden(hidden);
+        world.app.tick_hidden_windows_at(
+            std::time::Instant::now() + crate::hidden_windows::LONGEST_RETRY,
+        );
+        world.pump();
+        assert_eq!(world.app.hidden_state(hidden), None);
+        assert!(
+            world.engine.profile_info(old_engine_profile).is_err(),
+            "once the hidden window closes, the orphaned profile releases"
+        );
     }
 
     #[test]

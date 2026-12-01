@@ -5,8 +5,8 @@ use ardia_state::sync_engine::apply_batches::{
     ApplyBatch, batches_from_rest, start_applying, valid_batches,
 };
 use ardia_state::sync_engine::scope::{
-    Adapter, ApplyRecords, ExtractContext, Extraction, Listing, ScopeOptions, ScopeState,
-    SyncRecord, SyncScopeArgs, Transport, TransportError, sync_scope,
+    Adapter, ApplyRecords, CycleResult, ExtractContext, Extraction, Listing, ScopeOptions,
+    ScopeState, SyncRecord, SyncScopeArgs, Transport, TransportError, sync_scope,
 };
 use ardia_state::sync_engine::{Clock, IndexMap, IndexSet, canonical};
 use serde_json::{Value, json};
@@ -321,6 +321,7 @@ struct Night {
     extracts: Rc<Cell<usize>>,
     edit_from: Rc<Cell<usize>>,
     defers: Rc<RefCell<Vec<String>>>,
+    last: Option<CycleResult>,
 }
 
 impl Night {
@@ -337,6 +338,7 @@ impl Night {
             extracts: Rc::new(Cell::new(0)),
             edit_from: Rc::new(Cell::new(usize::MAX)),
             defers: Rc::new(RefCell::new(Vec::new())),
+            last: None,
         }
     }
 
@@ -364,7 +366,7 @@ impl Night {
         };
         let at = self.at.clone();
         let scope_now = move || at.get();
-        sync_scope(SyncScopeArgs {
+        let result = sync_scope(SyncScopeArgs {
             scope: "app",
             state: &mut self.state,
             transport: &Empty,
@@ -375,6 +377,7 @@ impl Night {
             options,
         })
         .unwrap();
+        self.last = Some(result);
     }
 }
 
@@ -517,4 +520,29 @@ fn a_held_batch_with_a_deferred_key_is_not_marked_applied() {
         vec![(false, true)],
         "a deferred key keeps the batch's partial-apply evidence"
     );
+}
+
+#[test]
+fn a_waiting_adapter_with_nothing_pending_counts_no_wait() {
+    let mut night = Night::new();
+    night.waits.set(true);
+    night.state.unapplied.clear();
+    for i in 0..KEYS {
+        night.state.put_base(&key(i), canonical(&new(i)));
+    }
+    night.local = (0..KEYS).map(|i| (key(i), new(i))).collect();
+    night.cycle_after(CYCLE_MS);
+    assert!(night.state.unapplied.is_empty());
+    assert_eq!(night.last.as_ref().map(|c| c.applies_waited), Some(0));
+    night.state.put_record(
+        &key(0),
+        SyncRecord {
+            h: "0mwwsalit.0000.REMOTE".into(),
+            v: json!({ "n": 0, "v": "newer" }),
+            o: ("REMOTE".into(), 2),
+        },
+    );
+    night.state.unapplied.push(key(0));
+    night.cycle_after(CYCLE_MS);
+    assert_eq!(night.last.as_ref().map(|c| c.applies_waited), Some(1));
 }

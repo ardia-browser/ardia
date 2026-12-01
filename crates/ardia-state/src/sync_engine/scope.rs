@@ -1990,11 +1990,9 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         let mut deferred = HashSet::new();
         let pending: Vec<String> = keys.iter().cloned().collect();
         let adapter_waits = !held_apply && !rebase_waits && adapter.apply_waits();
-        if adapter_waits {
+        if adapter_waits && keys.iter().any(|k| k.starts_with(&prefix)) {
             state.runtime.applies_waited += 1;
-            if keys.iter().any(|k| k.starts_with(&prefix)) {
-                settle_apply_mode(state, &prefix);
-            }
+            settle_apply_mode(state, &prefix);
         }
         let ahead = if held_apply || rebase_waits || adapter_waits {
             super::apply_batches::WriteAhead::none()

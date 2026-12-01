@@ -228,7 +228,7 @@ if (!window[KEY]) {
           resolve(result);
         };
         const pick = (el, input, event) => {
-          const inputAtMs = Date.now() - (performance.now() - event.timeStamp);
+          const inputAtMs = window.__ardiaPickerInputTime?.(event);
           const selector = selectorFor(el);
           if (!selector) return finish({ refused: true, notUnique: true });
           el.style.setProperty("display", "none", "important");

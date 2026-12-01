@@ -183,7 +183,7 @@ fn clear_data(c: &AppCoordinator, _: u64, p: Value, done: Done) {
     later(c, done, async move {
         let cleared = reply
             .await
-            .map_err(|_| crate::control_ops::err("cancelled", "clear did not finish"))?
+            .map_err(|_| failed("clear did not finish"))?
             .map_err(engine_failed)?;
         Ok(json!({
             "site": site,

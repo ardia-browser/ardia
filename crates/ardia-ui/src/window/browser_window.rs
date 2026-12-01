@@ -2406,6 +2406,13 @@ impl BrowserWindowView {
         self.refocus_page_restoring(None, window, cx);
     }
 
+    fn page_focus_target(&self) -> Option<Arc<ardia_state::tabs::Tab>> {
+        self.state
+            .shown_peek(self.window_id.as_str())
+            .and_then(|peek| self.state.tab(peek.tab_id.as_str()).cloned())
+            .or_else(|| self.active_tab())
+    }
+
     fn refocus_page_restoring(
         &mut self,
         restore: Option<Option<ardia_telemetry::consent::Consent>>,
@@ -2416,12 +2423,7 @@ impl BrowserWindowView {
             self.panel.focus_hero(false, window, cx);
             return;
         }
-        let target = self
-            .state
-            .shown_peek(self.window_id.as_str())
-            .and_then(|peek| self.state.tab(peek.tab_id.as_str()).cloned())
-            .or_else(|| self.active_tab());
-        let Some(target) = target else {
+        let Some(target) = self.page_focus_target() else {
             window.focus(&self.focus, cx);
             return;
         };
@@ -2525,7 +2527,7 @@ impl BrowserWindowView {
         let Some((tab, since)) = self.pending_page_focus.take() else {
             return;
         };
-        let moved_on = self.active_tab().map(|t| t.id.clone()) != Some(tab.clone());
+        let moved_on = self.page_focus_target().map(|t| t.id.clone()) != Some(tab.clone());
         let late = !moved_on && since.elapsed() > PAGE_FOCUS_RESTORE_WINDOW;
         if moved_on || late || !self.chrome_free_for_page(window, cx) {
             if let Some(consent) = self.webkit_focus_restore.take()

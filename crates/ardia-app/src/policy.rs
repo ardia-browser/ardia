@@ -280,6 +280,7 @@ impl AppCoordinator {
         }
         if browser.kind == WindowKind::LittleArdia
             && state.fullscreen_tab(state_window.as_str()).is_none()
+            && !browser.is_full_screen()
         {
             self.post(move |coordinator| {
                 ardia_telemetry::counts::count("little_ardia_escape_closes");

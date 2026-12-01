@@ -22,9 +22,18 @@ mod macos {
     };
     use ardia_engine::ArmedPanel;
     use ardia_state::TabId;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
+    use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObjectProtocol};
+    use objc2::{ClassType, MainThreadOnly, class, define_class, msg_send};
+    use objc2_app_kit::NSView;
     use serde_json::Value;
+
+    fn fake_native_view_container_class() -> &'static AnyClass {
+        AnyClass::get(c"GPUINativeViewContainer").unwrap_or_else(|| {
+            ClassBuilder::new(c"GPUINativeViewContainer", class!(NSView))
+                .expect("register GPUINativeViewContainer")
+                .register()
+        })
+    }
 
     type Seen = Arc<Mutex<Vec<(TabId, WebKitEvent)>>>;
 
@@ -898,20 +907,9 @@ mod macos {
         );
 
         {
+            use objc2::MainThreadMarker;
             use objc2::rc::{Allocated, Retained};
-            use objc2::runtime::{AnyClass, NSObjectProtocol};
-            use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class};
-            use objc2_app_kit::NSView;
             use objc2_foundation::{NSPoint, NSRect, NSSize};
-
-            define_class!(
-                #[unsafe(super(NSView))]
-                #[thread_kind = MainThreadOnly]
-                #[name = "GPUINativeViewContainer"]
-                struct FakeNativeViewContainer;
-
-                unsafe impl NSObjectProtocol for FakeNativeViewContainer {}
-            );
 
             let pip_seen: Seen = Arc::new(Mutex::new(Vec::new()));
             let pip_tab = TabId::new("native-pip-return");
@@ -932,8 +930,7 @@ mod macos {
                     ];
                     let _: () = msg_send![win, setReleasedWhenClosed: false];
                     let _: () = msg_send![win, setAlphaValue: 0.0f64];
-                    let container_class = AnyClass::get(c"GPUINativeViewContainer")
-                        .unwrap_or_else(FakeNativeViewContainer::class);
+                    let container_class = fake_native_view_container_class();
                     let container_alloc: Allocated<AnyObject> = msg_send![container_class, alloc];
                     let container: Retained<AnyObject> =
                         msg_send![container_alloc, initWithFrame: frame];
@@ -1311,10 +1308,8 @@ true"#,
         );
 
         {
+            use objc2::MainThreadMarker;
             use objc2::rc::{Allocated, Retained};
-            use objc2::runtime::{AnyClass, NSObjectProtocol};
-            use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class};
-            use objc2_app_kit::NSView;
             use objc2_foundation::{NSPoint, NSRect, NSSize};
 
             define_class!(
@@ -1404,15 +1399,6 @@ true"#,
             );
 
             define_class!(
-                #[unsafe(super(NSView))]
-                #[thread_kind = MainThreadOnly]
-                #[name = "GPUINativeViewContainer"]
-                struct FakeNativeViewContainer;
-
-                unsafe impl NSObjectProtocol for FakeNativeViewContainer {}
-            );
-
-            define_class!(
                 #[unsafe(super(NSWindow))]
                 #[thread_kind = MainThreadOnly]
                 #[name = "FakeWebCoreFullScreenWindow"]
@@ -1449,8 +1435,7 @@ true"#,
                 ];
                 let _: () = msg_send![normal_win, setReleasedWhenClosed: false];
                 let _: () = msg_send![normal_win, setAlphaValue: 0.0f64];
-                let container_class = AnyClass::get(c"GPUINativeViewContainer")
-                    .unwrap_or_else(FakeNativeViewContainer::class);
+                let container_class = fake_native_view_container_class();
                 let container_alloc: Allocated<AnyObject> = msg_send![container_class, alloc];
                 let container: Retained<AnyObject> =
                     msg_send![container_alloc, initWithFrame: frame];

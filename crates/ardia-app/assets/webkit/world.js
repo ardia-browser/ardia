@@ -25,6 +25,8 @@
   };
   const playing = (m) => !m.paused && !m.ended;
   const audible = (m) => playing(m) && !m.muted && m.volume > 0;
+  const hasAudibleAudio = (list) => list.some((el) => el.tagName === "AUDIO" && audible(el));
+  const autoPipVideo = (videos, list) => videos.find(audible) || (hasAudibleAudio(list) ? videos.find(playing) : null);
   const applyMute = (m) => {
     if (muted && !m.muted) {
       m.muted = true;
@@ -87,9 +89,10 @@
         loop: !pagePosition && m.loop,
       });
     }
+    const videos = list.filter((el) => el.tagName === "VIDEO");
     post("media", {
       playing: list.some(audible),
-      hasVideo: list.some((el) => el.tagName === "VIDEO" && audible(el)),
+      hasVideo: Boolean(autoPipVideo(videos, list)),
       muted,
     });
   };
@@ -1457,7 +1460,7 @@
       }
       const videos = Array.from(document.querySelectorAll("video"));
       const largest = () => videos.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
-      const v = automatic ? videos.find(audible) : videos.find(playing) || largest();
+      const v = automatic ? autoPipVideo(videos, allMedia()) : videos.find(playing) || largest();
       if (!v) return automatic ? "nothingPlaying" : false;
       if (automatic && !overFullScreen && shownFullScreen()) return false;
       if (v.webkitSupportsPresentationMode) {

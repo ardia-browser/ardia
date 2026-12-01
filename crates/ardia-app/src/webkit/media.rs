@@ -146,6 +146,26 @@ pub fn pick_pip_frame(
     selected.map(str::to_owned)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AutoPipAnswer {
+    Opened,
+    NotReady,
+    NothingPlaying,
+    Failed,
+}
+
+fn auto_pip_answer(answer: Option<&Value>) -> AutoPipAnswer {
+    if answer_opened(answer) {
+        AutoPipAnswer::Opened
+    } else if answer.and_then(Value::as_str) == Some("notReady") {
+        AutoPipAnswer::NotReady
+    } else if answer.and_then(Value::as_str) == Some("nothingPlaying") {
+        AutoPipAnswer::NothingPlaying
+    } else {
+        AutoPipAnswer::Failed
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutoPip {
     seen: bool,
@@ -298,10 +318,26 @@ impl AutoPip {
         not_ready: bool,
         frame: Option<&str>,
     ) -> bool {
+        let answer = if opened {
+            AutoPipAnswer::Opened
+        } else if not_ready {
+            AutoPipAnswer::NotReady
+        } else {
+            AutoPipAnswer::Failed
+        };
+        self.answered_open_in_frame(request, answer, frame)
+    }
+
+    pub fn answered_open_in_frame(
+        &mut self,
+        request: u64,
+        answer: AutoPipAnswer,
+        frame: Option<&str>,
+    ) -> bool {
         if request != self.open_requests {
             return false;
         }
-        if opened {
+        if answer == AutoPipAnswer::Opened {
             self.not_ready_retries = 0;
             return false;
         }
@@ -310,7 +346,8 @@ impl AutoPip {
             self.cancelled_request = None;
             return false;
         }
-        if not_ready && !self.seen && !self.reported_active && !self.held_until_back {
+        let still_away = !self.seen && !self.reported_active && !self.held_until_back;
+        if answer == AutoPipAnswer::NotReady && still_away {
             self.awaiting_next_play_frame = Some(frame.unwrap_or_default().to_owned());
             if self.not_ready_retries < NOT_READY_MAX_RETRIES {
                 self.not_ready_retries += 1;
@@ -320,6 +357,13 @@ impl AutoPip {
         }
         if self.pending_next_video_reopen_request == Some(request) {
             self.pending_next_video_reopen_request = None;
+            if answer == AutoPipAnswer::NothingPlaying
+                && still_away
+                && self.awaiting_next_video_after_end
+            {
+                self.awaiting_next_play_frame = Some(frame.unwrap_or_default().to_owned());
+                return false;
+            }
             self.awaiting_next_video_after_end = false;
         }
         false
@@ -1010,20 +1054,18 @@ impl AppCoordinator {
                 if !automatic {
                     return;
                 }
-                let opened = answer_opened(answer.as_ref());
-                let not_ready = answer.as_ref().and_then(Value::as_str) == Some("notReady");
+                let reply = auto_pip_answer(answer.as_ref());
                 let schedule_retry = with_book(|book| {
                     book.tabs.get_mut(&tab_again).is_some_and(|media| {
                         if media.document_generation != doc_gen {
                             return false;
                         }
-                        let retry = media.rule.answered_with_retry_in_frame(
+                        let retry = media.rule.answered_open_in_frame(
                             request,
-                            opened,
-                            not_ready,
+                            reply,
                             target_frame.as_deref(),
                         );
-                        if opened {
+                        if reply == AutoPipAnswer::Opened {
                             media.not_ready_scheduled = false;
                         }
                         retry && !std::mem::replace(&mut media.not_ready_scheduled, true)
@@ -1050,7 +1092,7 @@ impl AppCoordinator {
                         },
                     );
                 }
-                if answer.as_ref().and_then(Value::as_str) == Some("nothingPlaying") {
+                if reply == AutoPipAnswer::NothingPlaying {
                     ardia_telemetry::counts::add_for(
                         consent.as_ref(),
                         "auto_pip_nothing_playing",
@@ -1982,27 +2024,33 @@ mod tests {
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 const source = readFileSync(process.argv[1], "utf8");
-class VideoElement {}
-function pageWithVideos(videos, shown = {}, parent = null) {
+class VideoElement { addEventListener() {} }
+function pageWithVideos(videos, shown = {}, parent = null, audios = []) {
   const noop = () => {};
+  const timers = [];
   const listenerLists = {};
   const listeners = new Proxy({}, { get: (_, name) => (event) => { for (const fn of listenerLists[name] || []) fn(event); } });
   const posted = [];
-  const document = { readyState: "complete", addEventListener: (name, run) => (listenerLists[name] ??= []).push(run), removeEventListener: noop, querySelectorAll: (s) => (s === "video" ? videos.slice() : []), dispatchEvent: () => true, pictureInPictureElement: null, body: null, documentElement: {}, ...shown };
+  const document = { readyState: "complete", addEventListener: (name, run) => (listenerLists[name] ??= []).push(run), removeEventListener: noop, querySelectorAll: (s) => (s === "video" ? videos.slice() : s === "video, audio" ? videos.concat(audios) : []), dispatchEvent: () => true, pictureInPictureElement: null, body: null, documentElement: {}, ...shown };
   const windowListeners = {};
-  const window = { document, addEventListener: (name, run) => (windowListeners[name] ??= []).push(run), location: { protocol: "https:", hostname: "example.test", origin: "https://example.test" }, navigator: {}, performance: { now: () => 0 }, setTimeout: noop, requestAnimationFrame: noop, EventTarget: class { addEventListener() {} }, HTMLMediaElement: VideoElement, HTMLVideoElement: VideoElement, webkit: { messageHandlers: { ardia: { postMessage: (m) => posted.push(m) } } } };
+  const window = { document, addEventListener: (name, run) => (windowListeners[name] ??= []).push(run), location: { protocol: "https:", hostname: "example.test", origin: "https://example.test" }, navigator: {}, performance: { now: () => 0 }, setTimeout: (fn) => timers.push(fn), requestAnimationFrame: noop, EventTarget: class { addEventListener() {} }, HTMLMediaElement: VideoElement, HTMLVideoElement: VideoElement, webkit: { messageHandlers: { ardia: { postMessage: (m) => posted.push(m) } } } };
   window.window = window;
   window.parent = parent ?? window;
   window.top = parent ? (parent.top ?? parent) : window;
   runInNewContext(source, window);
   const pips = () => posted.filter((m) => m.kind === "pip").map((m) => m.data);
-  return { ardia: window.__ardia, listeners, windowListeners, pips };
+  const media = () => posted.filter((m) => m.kind === "media").map((m) => m.data);
+  const flush = () => { while (timers.length) timers.shift()(); };
+  return { ardia: window.__ardia, listeners, windowListeners, pips, media, flush };
 }
 function video(name, { paused, muted = false, volume = 1 }) {
-  const v = Object.assign(new VideoElement(), { name, paused, muted, volume, ended: false, clientWidth: 640, clientHeight: 360, webkitPresentationMode: "inline", entered: false });
+  const v = Object.assign(new VideoElement(), { tagName: "VIDEO", isConnected: true, name, paused, muted, volume, ended: false, clientWidth: 640, clientHeight: 360, webkitPresentationMode: "inline", entered: false });
   v.webkitSupportsPresentationMode = (mode) => mode === "picture-in-picture";
   v.webkitSetPresentationMode = (mode) => { v.webkitPresentationMode = mode; v.entered = mode === "picture-in-picture"; };
   return v;
+}
+function audio(name, { paused, muted = false, volume = 1 }) {
+  return Object.assign(new VideoElement(), { tagName: "AUDIO", isConnected: true, name, paused, muted, volume, ended: false });
 }
 const out = {};
 for (const key of ["fullscreenElement", "webkitFullscreenElement"]) {
@@ -2106,6 +2154,25 @@ const autoPick = pageWithVideos([mutedPreview, audibleEpisode]).ardia.pictureInP
 const manualMuted = video("manual-preview", { paused: false, muted: true });
 const manualPick = pageWithVideos([manualMuted]).ardia.pictureInPicture(true, false);
 out.auto_skips_muted_preview = { autoPick, previewEntered: mutedPreview.entered, episodeEntered: audibleEpisode.entered, manualPick, manualEntered: manualMuted.entered };
+const splitVideo = video("split-video", { paused: false, muted: true });
+const splitAudio = audio("split-audio", { paused: false, muted: false });
+const splitPage = pageWithVideos([splitVideo], {}, null, [splitAudio]);
+splitPage.listeners.playing({ type: "playing", target: splitAudio });
+splitPage.flush();
+const splitPick = splitPage.ardia.pictureInPicture(true, true);
+out.separate_audio_auto_pip = { media: splitPage.media(), splitPick, splitEntered: splitVideo.entered };
+const splitPreview = video("split-preview", { paused: false, muted: true });
+const splitMain = video("split-main", { paused: false, muted: false });
+const splitExtraAudio = audio("split-extra-audio", { paused: false, muted: false });
+const splitPrefersAudible = pageWithVideos([splitPreview, splitMain], {}, null, [splitExtraAudio]).ardia.pictureInPicture(true, true);
+out.separate_audio_prefers_audible_video = { splitPrefersAudible, previewEntered: splitPreview.entered, mainEntered: splitMain.entered };
+const silentVideo = video("silent-video", { paused: false, muted: true });
+const silentAudio = audio("silent-audio", { paused: false, muted: true });
+const silentPage = pageWithVideos([silentVideo], {}, null, [silentAudio]);
+silentPage.listeners.playing({ type: "playing", target: silentVideo });
+silentPage.flush();
+const silentPick = silentPage.ardia.pictureInPicture(true, true);
+out.muted_only_skips_auto_pip = { media: silentPage.media(), silentPick, silentEntered: silentVideo.entered };
 process.stdout.write(JSON.stringify(out));
 "#;
 
@@ -2188,6 +2255,25 @@ process.stdout.write(JSON.stringify(out));
                     "episodeEntered": true,
                     "manualPick": true,
                     "manualEntered": true
+                },
+                "separate_audio_auto_pip": {
+                    "media": [
+                        {"playing": true, "hasVideo": true, "muted": false}
+                    ],
+                    "splitPick": true,
+                    "splitEntered": true
+                },
+                "separate_audio_prefers_audible_video": {
+                    "splitPrefersAudible": true,
+                    "previewEntered": false,
+                    "mainEntered": true
+                },
+                "muted_only_skips_auto_pip": {
+                    "media": [
+                        {"playing": false, "hasVideo": false, "muted": false}
+                    ],
+                    "silentPick": "nothingPlaying",
+                    "silentEntered": false
                 }
             })
         );
@@ -2575,5 +2661,95 @@ process.stdout.write(JSON.stringify(out));
             assert_eq!(media.document_generation, 1);
         });
         app.webkit_media_closed(&tab);
+    }
+
+    #[test]
+    fn nothing_playing_keeps_next_video_reopen_pending_without_scheduling_retry() {
+        let mut initial = AutoPip::default();
+        assert_eq!(away(&mut initial, false, false), Open);
+        assert!(!initial.answered_open_in_frame(
+            initial.open_requests(),
+            AutoPipAnswer::NothingPlaying,
+            Some("main"),
+        ));
+        assert!(!initial.awaiting_next_play());
+        assert_eq!(look(&mut initial, false, true, true), Nothing);
+
+        let mut rule = AutoPip::default();
+        assert_eq!(away(&mut rule, false, false), Open);
+        assert_eq!(
+            rule.report(&serde_json::json!({"active": true}), "embed-1"),
+            Some((true, Reported::default()))
+        );
+        assert_eq!(
+            rule.report(
+                &serde_json::json!({"active": false, "ended": true}),
+                "embed-1"
+            ),
+            Some((false, Reported::default()))
+        );
+        assert_eq!(look(&mut rule, false, true, true), Open);
+        assert!(!rule.awaiting_next_play());
+        assert!(!rule.answered_open_in_frame(
+            rule.open_requests(),
+            AutoPipAnswer::NothingPlaying,
+            Some("embed-1"),
+        ));
+        assert_eq!(rule.awaiting_next_play_frame(), Some("embed-1"));
+        assert_eq!(look(&mut rule, false, true, false), Nothing);
+        assert_eq!(look(&mut rule, false, true, true), Open);
+        let reopened = rule
+            .report(&serde_json::json!({"active": true}), "embed-1")
+            .expect("reopened active");
+        assert!(reopened.1.reopened_next_video);
+
+        let mut unloaded = AutoPip::default();
+        assert_eq!(away(&mut unloaded, false, false), Open);
+        assert_eq!(
+            unloaded.report(&serde_json::json!({"active": true}), "embed-2"),
+            Some((true, Reported::default()))
+        );
+        assert_eq!(
+            unloaded.report(
+                &serde_json::json!({"active": false, "ended": true}),
+                "embed-2"
+            ),
+            Some((false, Reported::default()))
+        );
+        assert_eq!(look(&mut unloaded, false, true, true), Open);
+        assert!(!unloaded.answered_open_in_frame(
+            unloaded.open_requests(),
+            AutoPipAnswer::NothingPlaying,
+            Some("embed-2"),
+        ));
+        assert_eq!(unloaded.awaiting_next_play_frame(), Some("embed-2"));
+        assert_eq!(
+            unloaded.report(
+                &serde_json::json!({"active": false, "unloaded": true}),
+                "embed-2"
+            ),
+            None
+        );
+        assert!(!unloaded.awaiting_next_play());
+        assert_eq!(look(&mut unloaded, false, true, true), Nothing);
+
+        let mut failed = AutoPip::default();
+        assert_eq!(away(&mut failed, false, false), Open);
+        assert_eq!(
+            failed.report(&serde_json::json!({"active": true}), "main"),
+            Some((true, Reported::default()))
+        );
+        assert_eq!(
+            failed.report(&serde_json::json!({"active": false, "ended": true}), "main"),
+            Some((false, Reported::default()))
+        );
+        assert_eq!(look(&mut failed, false, true, true), Open);
+        assert!(!failed.answered_open_in_frame(
+            failed.open_requests(),
+            AutoPipAnswer::Failed,
+            Some("main"),
+        ));
+        assert!(!failed.awaiting_next_play());
+        assert_eq!(look(&mut failed, false, true, true), Nothing);
     }
 }

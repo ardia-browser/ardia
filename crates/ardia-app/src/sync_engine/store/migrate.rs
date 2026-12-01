@@ -367,6 +367,7 @@ pub struct Migration {
 
 pub enum Plan {
     Current,
+    RepairStub,
     Locked,
     Migrate(Box<Migration>),
 }
@@ -893,12 +894,12 @@ fn consumed(
         return Ok(true);
     }
     match committed_marker(fs, data_dir)? {
-        Some((_, marks)) => legacy_consumed(fs, data_dir, legacy, bytes, &marks),
+        Some(marks) => legacy_consumed(fs, data_dir, legacy, bytes, &marks),
         None => Ok(false),
     }
 }
 
-fn committed_marker(fs: &dyn Durable, data_dir: &Path) -> io::Result<Option<(u64, Marks)>> {
+fn committed_marker(fs: &dyn Durable, data_dir: &Path) -> io::Result<Option<Marks>> {
     let root = store_root(data_dir);
     let Some(marker) = fs.read(&root.join(MARKER))? else {
         return Ok(None);
@@ -926,35 +927,70 @@ fn committed_marker(fs: &dyn Durable, data_dir: &Path) -> io::Result<Option<(u64
             "LEGACY marker has invalid input or device",
         ));
     }
-    let current = fs.read(&root.join(super::codec::CURRENT))?;
-    let current_generation = current
-        .as_deref()
-        .map(|bytes| {
-            super::codec::decode_current(bytes)
-                .ok_or_else(|| io::Error::other("CURRENT has an invalid generation"))
-        })
-        .transpose()?;
-    if current_generation.is_some_and(|current| current >= generation) {
+    if current_generation(fs, data_dir)?.is_some_and(|current| current >= generation) {
         let mut marks = Marks::default();
         add_marks(&mut marks, &marker);
-        Ok(Some((generation, marks)))
+        Ok(Some(marks))
     } else {
         Ok(None)
     }
 }
 
-fn verified_torn_stub(fs: &dyn Durable, data_dir: &Path, bytes: &[u8]) -> io::Result<bool> {
+fn current_generation(fs: &dyn Durable, data_dir: &Path) -> io::Result<Option<u64>> {
+    fs.read(&store_root(data_dir).join(super::codec::CURRENT))?
+        .as_deref()
+        .map(|bytes| {
+            super::codec::decode_current(bytes)
+                .ok_or_else(|| io::Error::other("CURRENT has an invalid generation"))
+        })
+        .transpose()
+}
+
+fn verified_torn_stub(
+    fs: &dyn Durable,
+    data_dir: &Path,
+    bytes: &[u8],
+    head: &SyncDoc,
+) -> io::Result<bool> {
     let stub = stub_bytes();
     let prefix = format!("{{\"v\":{},\"move", DOCUMENT_VERSION + 1);
     if !bytes.starts_with(prefix.as_bytes()) || !stub.starts_with(bytes) {
         return Ok(false);
     }
-    let Some((generation, marks)) = committed_marker(fs, data_dir)? else {
+    let Some(current) = current_generation(fs, data_dir)? else {
         return Ok(false);
     };
-    let aside = legacy_aside(data_dir, generation);
-    let mut copies = vec![aside.join(LEGACY_DOC)];
-    for input in &marks.inputs {
+    let mut head_marks = Marks::default();
+    add_marks(&mut head_marks, &head.extra);
+    if archived_input_matches(fs, data_dir, current, &head_marks.inputs)? {
+        return Ok(true);
+    }
+    match committed_marker(fs, data_dir)? {
+        Some(marks) => archived_input_matches(fs, data_dir, current, &marks.inputs),
+        None => Ok(false),
+    }
+}
+
+fn archived_input_matches(
+    fs: &dyn Durable,
+    data_dir: &Path,
+    current: u64,
+    inputs: &[InputSet],
+) -> io::Result<bool> {
+    if inputs.is_empty() {
+        return Ok(false);
+    }
+    let root = store_root(data_dir);
+    let mut archives: Vec<PathBuf> = fs
+        .list(&root)?
+        .into_iter()
+        .filter(|name| legacy_copy_generation(name).is_some_and(|generation| generation <= current))
+        .map(|name| root.join(name))
+        .collect();
+    archives.sort();
+    let mut copies = Vec::new();
+    let mut archived_fallbacks = Vec::new();
+    for input in inputs {
         let Some(hash) = input
             .get(LEGACY_DOC)
             .and_then(|hash| hash.get(..12))
@@ -963,12 +999,15 @@ fn verified_torn_stub(fs: &dyn Durable, data_dir: &Path, bytes: &[u8]) -> io::Re
             continue;
         };
         let name = format!("{KEPT_COPY}{hash}.json");
-        copies.extend([data_dir.join(&name), aside.join(&name)]);
+        copies.push(data_dir.join(&name));
+        archived_fallbacks.extend(archives.iter().map(|dir| dir.join(&name)));
     }
+    copies.extend(archives.iter().map(|dir| dir.join(LEGACY_DOC)));
+    copies.extend(archived_fallbacks);
     for path in copies {
         if let Some(archived) = fs.read_regular(&path)?
             && matches!(parse_legacy_doc(&archived), LegacyDoc::Doc(_))
-            && matches_recorded_inputs(fs, data_dir, &archived, &marks.inputs)?
+            && matches_recorded_inputs(fs, data_dir, &archived, inputs)?
         {
             return Ok(true);
         }
@@ -1061,11 +1100,11 @@ pub fn plan(
             return Err("sync.json is from a newer version of Ardia".into());
         }
         LegacyDoc::Unreadable => {
-            if initialized
-                && verified_torn_stub(fs, data_dir, bytes.as_deref().unwrap_or_default())
+            if let (Some(head), Some(bytes)) = (head, bytes.as_deref())
+                && verified_torn_stub(fs, data_dir, bytes, head)
                     .map_err(|e| format!("the migration stub couldn't be checked: {e}"))?
             {
-                return Ok(Plan::Current);
+                return Ok(Plan::RepairStub);
             }
             return Err("sync.json couldn't be decoded".into());
         }
@@ -1433,8 +1472,11 @@ fn discard_unread_kept(fs: &dyn Durable, data_dir: &Path) -> io::Result<()> {
 }
 
 fn is_legacy_copy(name: &str) -> bool {
-    name.strip_prefix("legacy-g")
-        .is_some_and(|n| n.parse::<u64>().is_ok())
+    legacy_copy_generation(name).is_some()
+}
+
+fn legacy_copy_generation(name: &str) -> Option<u64> {
+    name.strip_prefix("legacy-g").and_then(|n| n.parse().ok())
 }
 
 pub fn holds_unread_parts(fs: &dyn Durable, dir: &Path) -> bool {
@@ -1731,6 +1773,17 @@ pub fn settle(
     let outcome = match planned {
         Plan::Locked => return Ok(Outcome::Deferred),
         Plan::Current => Outcome::Current,
+        Plan::RepairStub => {
+            if !store.durable() {
+                return Err(failed(
+                    consent,
+                    OpenError::Io("the migrated Sync head isn't durable yet".into()),
+                ));
+            }
+            write_atomic(fs, data_dir, LEGACY_DOC, &stub_bytes())
+                .map_err(|problem| failed(consent, OpenError::Io(problem.to_string())))?;
+            Outcome::Current
+        }
         Plan::Migrate(migration) => {
             let Migration {
                 mut generation,
@@ -2478,6 +2531,51 @@ mod tests {
             original
         );
         assert_eq!(std::fs::read(dir.path().join(LEGACY_DOC)).unwrap(), stub);
+    }
+
+    #[test]
+    fn a_torn_stub_can_use_the_committed_head_when_the_marker_is_missing() {
+        let _quiet = quiet();
+        let dir = tempfile::tempdir().unwrap();
+        fixture("with-device", dir.path());
+        let path = dir.path().join(LEGACY_DOC);
+        let original = std::fs::read(&path).unwrap();
+        migrate(dir.path());
+        std::fs::remove_file(store_root(dir.path()).join(MARKER)).unwrap();
+        let stub = stub_bytes();
+        std::fs::write(&path, &stub[..stub.len() / 2]).unwrap();
+
+        assert_eq!(migrate(dir.path()), Outcome::Current);
+        assert_eq!(std::fs::read(&path).unwrap(), stub);
+        assert_eq!(
+            std::fs::read(legacy_aside(dir.path(), 1).join(LEGACY_DOC)).unwrap(),
+            original
+        );
+    }
+
+    #[test]
+    fn a_verified_stub_is_repaired_without_retiring_oversized_legacy_files() {
+        let _quiet = quiet();
+        let dir = tempfile::tempdir().unwrap();
+        fixture("with-device", dir.path());
+        terabyte_state(dir.path());
+        let path = dir.path().join(LEGACY_DOC);
+        let handle = shared(dir.path(), Arc::new(RealFs)).unwrap();
+        let mut off = legacy_doc(&RealFs, dir.path()).unwrap();
+        off.enabled = false;
+        stop_unmigrated(&handle, dir.path(), &RealFs, off, None).unwrap();
+        let stub = stub_bytes();
+        std::fs::write(&path, &stub[..stub.len() / 2]).unwrap();
+
+        assert_eq!(migrate(dir.path()), Outcome::Current);
+        assert_eq!(std::fs::read(&path).unwrap(), stub);
+        assert!(!current_doc(&RealFs, dir.path()).unwrap().unwrap().enabled);
+        assert_eq!(
+            std::fs::metadata(dir.path().join(LEGACY_STATE))
+                .unwrap()
+                .len(),
+            1 << 40
+        );
     }
 
     #[test]

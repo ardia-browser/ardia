@@ -2131,6 +2131,15 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
     }
 
     fn load_profile(&self, directory_name: &str) -> Reply<EngineProfileId> {
+        let bad = directory_name.is_empty()
+            || directory_name == "."
+            || directory_name == ".."
+            || directory_name.contains(['/', '\\', '\0']);
+        if bad {
+            return Reply::err(EngineError::bad_argument(
+                "a profile is a folder name inside the data folder",
+            ));
+        }
         let mut state = self.shared.state.lock();
         if !state.started {
             return Reply::err(EngineError::NotStarted);
@@ -5631,5 +5640,19 @@ void ac_engine_call(const char *name, const char *profile, const char *args, voi
             "a closed-window host error must not evict the shared profile"
         );
         assert!(engine.tab_info(third_tab).is_err());
+    }
+
+    #[test]
+    fn load_profile_rejects_invalid_folder_names() {
+        let (engine, _host, _window, _profile) = desktop();
+        for invalid in ["", ".", "..", "Profile team/a", r"Profile team\a", "a\0b"] {
+            assert!(
+                matches!(
+                    block_on(engine.load_profile(invalid)),
+                    Err(EngineError::BadArgument(_))
+                ),
+                "expected BadArgument for {invalid:?}"
+            );
+        }
     }
 }

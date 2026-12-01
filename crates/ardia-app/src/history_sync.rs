@@ -98,12 +98,22 @@ pub(crate) fn event_engine_profile(event: &ServiceEvent) -> &str {
     ardia_state::downloads::engine_profile_of_folder(named)
 }
 
-fn owner_of(state: &BrowserState, engine_profile: &str) -> Option<ProfileId> {
+fn owners_of(state: &BrowserState, engine_profile: &str) -> Vec<ProfileId> {
+    let canonical = crate::reconcile::chromium_profile_folder(engine_profile);
     state
         .profile_order
         .iter()
-        .find(|profile| state.engine_profile(profile) == engine_profile)
+        .filter(|profile| {
+            !profile.is_incognito()
+                && crate::reconcile::canonical_profile_folder(state, profile) == canonical
+        })
         .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+fn owner_of(state: &BrowserState, engine_profile: &str) -> Option<ProfileId> {
+    owners_of(state, engine_profile).into_iter().next()
 }
 
 impl AppCoordinator {
@@ -170,18 +180,29 @@ impl AppCoordinator {
     pub(crate) fn engine_history_changed(&self, event: &ServiceEvent) {
         let state = self.store.snapshot();
         let engine_profile = event_engine_profile(event);
-        let Some(profile) = owner_of(&state, engine_profile) else {
+        let owners = owners_of(&state, engine_profile);
+        if owners.is_empty() {
             return;
-        };
+        }
         let Some(changes) = event.payload.get("changes").and_then(Value::as_array) else {
             return;
         };
+        let mut distinct_owners: Vec<ProfileId> = Vec::new();
+        let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for profile in &owners {
+            if seen_keys.insert(state.engine_profile(profile)) {
+                distinct_owners.push(profile.clone());
+            }
+        }
         for change in changes {
             if change.get("kind").and_then(Value::as_str) != Some("deleted") {
                 continue;
             }
             if change.get("all").and_then(Value::as_bool) == Some(true) {
-                self.bridge.lock().history_loaded.remove(&profile);
+                let mut bridge = self.bridge.lock();
+                for profile in &owners {
+                    bridge.history_loaded.remove(profile);
+                }
                 continue;
             }
             let urls: Vec<String> = change
@@ -195,10 +216,12 @@ impl AppCoordinator {
                 })
                 .unwrap_or_default();
             if !urls.is_empty() {
-                self.dispatch_quietly(Action::RemoveHistoryPages {
-                    profile: profile.clone(),
-                    urls,
-                });
+                for profile in &distinct_owners {
+                    self.dispatch_quietly(Action::RemoveHistoryPages {
+                        profile: profile.clone(),
+                        urls: urls.clone(),
+                    });
+                }
             }
         }
     }

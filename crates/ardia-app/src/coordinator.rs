@@ -1134,23 +1134,46 @@ impl AppCoordinator {
                         )
                     });
                     if let Some(old_engine) = previous_engine {
-                        if !still_used {
+                        let bound_elsewhere = self
+                            .bridge
+                            .lock()
+                            .profiles
+                            .iter()
+                            .any(|(_, id)| id == old_engine);
+                        if !still_used && !bound_elsewhere {
                             self.release_abandoned_engine_profile(
                                 &previous_folder,
                                 old_engine,
                                 engine.as_deref(),
                             );
-                        } else if crate::idle_profiles::unloadable(&previous_folder) {
+                        } else if !bound_elsewhere
+                            && crate::idle_profiles::unloadable(&previous_folder)
+                        {
                             let mut bridge = self.bridge.lock();
-                            if !bridge.profiles.iter().any(|(_, id)| id == old_engine) {
-                                bridge
-                                    .lifecycle
-                                    .profiles
-                                    .orphaned
-                                    .insert(previous_folder.clone(), old_engine);
-                                bridge.lifecycle.profiles.had_pages.insert(previous_folder);
-                            }
+                            bridge
+                                .lifecycle
+                                .profiles
+                                .orphaned
+                                .insert(previous_folder.clone(), old_engine);
+                            bridge.lifecycle.profiles.had_pages.insert(previous_folder);
                         }
+                    }
+                } else {
+                    let current_key = state.engine_profile(&profile);
+                    let key_changed = {
+                        let mut bridge = self.bridge.lock();
+                        let changed = bridge
+                            .profile_keys
+                            .get(&profile)
+                            .is_some_and(|key| key != &current_key);
+                        if changed {
+                            bridge.profile_keys.insert(profile.clone(), current_key);
+                            bridge.history_loaded.remove(&profile);
+                        }
+                        changed
+                    };
+                    if key_changed {
+                        self.signal.emit(ardia_ui::host_data::HostTopics::SYNC);
                     }
                 }
             }
@@ -2911,28 +2934,40 @@ impl Intent {
                 let state = coordinator.store.snapshot();
                 let folder = crate::reconcile::canonical_profile_folder(&state, profile);
                 let engine = coordinator.engine();
+                let current_engine = coordinator
+                    .engine_profile(profile)
+                    .map(|id| (folder.clone(), id))
+                    .or_else(|| {
+                        coordinator
+                            .bridge
+                            .lock()
+                            .lifecycle
+                            .profiles
+                            .orphaned
+                            .iter()
+                            .find(|(other, _)| {
+                                crate::idle_profiles::same_folder(other, &folder, engine.as_deref())
+                            })
+                            .map(|(other, id)| (other.clone(), *id))
+                    });
                 let shared = state.profiles.keys().any(|other| {
                     other != profile
-                        && crate::idle_profiles::same_profile_folder(
+                        && (crate::idle_profiles::same_profile_folder(
                             &state,
                             other,
                             &folder,
                             engine.as_deref(),
-                        )
+                        ) || current_engine.as_ref().is_some_and(|(owner_folder, id)| {
+                            coordinator.engine_profile(other) == Some(*id)
+                                || crate::idle_profiles::same_profile_folder(
+                                    &state,
+                                    other,
+                                    owner_folder,
+                                    engine.as_deref(),
+                                )
+                        }))
                 });
-                let current_engine = coordinator.engine_profile(profile).or_else(|| {
-                    coordinator
-                        .bridge
-                        .lock()
-                        .lifecycle
-                        .profiles
-                        .orphaned
-                        .iter()
-                        .find(|(other, _)| {
-                            crate::idle_profiles::same_folder(other, &folder, engine.as_deref())
-                        })
-                        .map(|(_, id)| *id)
-                });
+                let current_engine = current_engine.map(|(_, id)| id);
                 Intent::DeleteProfile {
                     profile: profile.clone(),
                     folder,

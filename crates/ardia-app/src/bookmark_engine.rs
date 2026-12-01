@@ -687,15 +687,22 @@ impl AppCoordinator {
     }
 
     pub(crate) fn engine_bookmarks_changed(&self, event: &ardia_engine::ServiceEvent) {
-        let engine = crate::history_sync::event_engine_profile(event).to_owned();
-        let known = self
+        let canonical = crate::reconcile::chromium_profile_folder(
+            crate::history_sync::event_engine_profile(event),
+        );
+        let engines: Vec<String> = self
             .bridge
             .lock()
             .bookmark_sync
             .engines
-            .get(&engine)
-            .is_some_and(|e| e.shadow.is_some());
-        if known {
+            .iter()
+            .filter(|(key, entry)| {
+                entry.shadow.is_some()
+                    && crate::reconcile::chromium_profile_folder(key) == canonical
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for engine in engines {
             self.read_engine_bookmarks(&engine);
         }
     }

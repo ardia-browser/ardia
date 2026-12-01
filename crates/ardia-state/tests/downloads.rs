@@ -260,3 +260,42 @@ fn a_profile_folder_names_the_engine_profile_the_old_app_did() {
     let list = DownloadList::from_saved(vec![a, b]);
     assert_eq!(list.len(), 1);
 }
+
+#[test]
+fn prefixed_profile_data_id_still_shows_its_downloads() {
+    use ardia_state::ids::IdGen;
+    use ardia_state::profiles::Profile;
+    use ardia_state::{BrowserState, BrowserStore};
+    use ardia_theme::ProfileColor;
+
+    let mut state = BrowserState::default();
+    let prefixed = ProfileId::new("Profile work");
+    std::sync::Arc::make_mut(&mut state.profiles).insert(
+        prefixed.clone(),
+        std::sync::Arc::new(Profile::new(
+            prefixed.clone(),
+            "Work",
+            ProfileColor::Blue,
+            0,
+        )),
+    );
+    std::sync::Arc::make_mut(&mut state.profile_order).push(prefixed.clone());
+    let store = BrowserStore::in_memory(state, IdGen::with_launch("prefixed-dl"));
+    let window = store
+        .dispatch(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: Some(prefixed),
+            url: None,
+            frame: None,
+        })
+        .unwrap()
+        .window
+        .expect("window");
+    let item = download(
+        "work-dl",
+        Some("/data/Chromium/Profile work"),
+        None,
+        "finished",
+    );
+    assert!(download_visible_in(&store.snapshot(), &item, &window));
+}

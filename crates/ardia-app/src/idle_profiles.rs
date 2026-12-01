@@ -156,20 +156,32 @@ pub enum UnloadOutcome {
     Settling,
 }
 
+fn single_folder_component(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
+}
+
 #[cfg(unix)]
-fn same_dir_identity(a: &std::path::Path, b: &std::path::Path) -> bool {
+fn dir_identity_match(a: &std::path::Path, b: &std::path::Path) -> Option<bool> {
     use std::os::unix::fs::MetadataExt;
-    let (Ok(meta_a), Ok(meta_b)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
-        return false;
-    };
-    meta_a.dev() == meta_b.dev() && meta_a.ino() == meta_b.ino()
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(meta_a), Ok(meta_b)) => {
+            Some(meta_a.dev() == meta_b.dev() && meta_a.ino() == meta_b.ino())
+        }
+        (Ok(_), Err(err)) | (Err(err), Ok(_)) if err.kind() == std::io::ErrorKind::NotFound => {
+            Some(false)
+        }
+        _ => None,
+    }
 }
 
 #[cfg(not(unix))]
-fn same_dir_identity(a: &std::path::Path, b: &std::path::Path) -> bool {
+fn dir_identity_match(a: &std::path::Path, b: &std::path::Path) -> Option<bool> {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(ca), Ok(cb)) => ca == cb,
-        _ => false,
+        (Ok(ca), Ok(cb)) => Some(ca == cb),
+        (Ok(_), Err(err)) | (Err(err), Ok(_)) if err.kind() == std::io::ErrorKind::NotFound => {
+            Some(false)
+        }
+        _ => None,
     }
 }
 
@@ -178,22 +190,25 @@ pub(crate) fn same_folder(
     b: &str,
     engine: Option<&dyn ardia_engine::BrowserEngine>,
 ) -> bool {
-    if a.eq_ignore_ascii_case(b) {
+    if a == b {
         return true;
     }
-    let Some(user_data_dir) = engine
-        .and_then(|engine| engine.default_profile().ok().map(|id| (engine, id)))
-        .and_then(|(engine, id)| engine.profile_info(id).ok())
-        .and_then(|info| {
-            std::path::Path::new(&info.path)
-                .parent()
-                .filter(|dir| dir.is_absolute())
-                .map(std::path::Path::to_path_buf)
-        })
-    else {
-        return false;
-    };
-    same_dir_identity(&user_data_dir.join(a), &user_data_dir.join(b))
+    if single_folder_component(a)
+        && single_folder_component(b)
+        && let Some(user_data_dir) = engine
+            .and_then(|engine| engine.default_profile().ok().map(|id| (engine, id)))
+            .and_then(|(engine, id)| engine.profile_info(id).ok())
+            .and_then(|info| {
+                std::path::Path::new(&info.path)
+                    .parent()
+                    .filter(|dir| dir.is_absolute())
+                    .map(std::path::Path::to_path_buf)
+            })
+        && let Some(same) = dir_identity_match(&user_data_dir.join(a), &user_data_dir.join(b))
+    {
+        return same;
+    }
+    a.eq_ignore_ascii_case(b)
 }
 
 pub(crate) fn same_profile_folder(
@@ -2221,6 +2236,145 @@ mod tests {
         assert!(
             extension_calls.load(std::sync::atomic::Ordering::SeqCst) > before_reload,
             "reloading the recovered profile must re-fetch extensions to fulfill the preserved New Tab waiter"
+        );
+    }
+
+    #[test]
+    fn symlink_and_distinct_case_directories_respect_filesystem_identity() {
+        let dir = std::env::temp_dir().join(format!(
+            "ardia-dir-identity-{}-{}",
+            std::process::id(),
+            ardia_state::store::now_ms()
+        ));
+        let work = dir.join("Profile work");
+        let other = dir.join("Profile other");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        assert_eq!(dir_identity_match(&work, &other), Some(false));
+        assert_eq!(
+            dir_identity_match(&work, &dir.join("Profile missing")),
+            Some(false)
+        );
+        #[cfg(unix)]
+        {
+            let office = dir.join("Profile Office");
+            std::os::unix::fs::symlink(&work, &office).unwrap();
+            assert_eq!(dir_identity_match(&work, &office), Some(true));
+            assert_eq!(dir_identity_match(&other, &office), Some(false));
+        }
+        let upper = dir.join("Profile Work");
+        if std::fs::metadata(&upper).is_err() {
+            std::fs::create_dir_all(&upper).unwrap();
+            assert_eq!(dir_identity_match(&work, &upper), Some(false));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sharing_between_same_canonical_folder_aliases_refreshes_history_and_routes_events() {
+        use ardia_engine::BrowserEngine;
+        use ardia_state::actions::Action;
+        use ardia_state::profiles::Profile;
+        use ardia_theme::ProfileColor;
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let mut state = BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(Default::default()),
+            0,
+        );
+        let lower = ProfileId::new("work");
+        let prefixed = ProfileId::new("Profile work");
+        for (id, name, color) in [
+            (lower.clone(), "work", ProfileColor::Blue),
+            (prefixed.clone(), "Profile work", ProfileColor::Purple),
+        ] {
+            std::sync::Arc::make_mut(&mut state.profiles).insert(
+                id.clone(),
+                std::sync::Arc::new(Profile::new(id.clone(), name, color, 0)),
+            );
+            std::sync::Arc::make_mut(&mut state.profile_order).push(id);
+        }
+        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
+            state,
+            ardia_state::ids::IdGen::with_launch("share-alias-history"),
+        ));
+        let engine = std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
+        engine.set_service_handler("ac_history_query", |_, _| {
+            Ok(serde_json::json!({
+                "entries": [{
+                    "u": "https://work.example/page",
+                    "t": "Work Page",
+                    "n": 1,
+                    "v": [1_795_000_000_000_i64]
+                }]
+            }))
+        });
+        let shared: std::sync::Arc<dyn BrowserEngine> = engine;
+        let app = crate::coordinator::AppCoordinator::new(
+            store,
+            shared,
+            crate::coordinator::CoordinatorConfig::default(),
+        );
+        app.start();
+        let _window = app
+            .dispatch_action(Action::OpenWindow {
+                kind: ardia_state::windows::WindowKind::Main,
+                profile: Some(lower.clone()),
+                url: Some("https://work.example/".into()),
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .expect("window");
+        for _ in 0..12 {
+            app.poll_parked();
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+        assert!(
+            app.store()
+                .snapshot()
+                .history_of(&lower)
+                .is_some_and(|h| h.entries().any(|e| e.url == "https://work.example/page"))
+        );
+
+        app.dispatch_action(Action::ShareProfileData {
+            profile: lower.clone(),
+            with: prefixed,
+        })
+        .unwrap();
+        for _ in 0..12 {
+            app.poll_parked();
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+        assert!(
+            app.store()
+                .snapshot()
+                .history_of(&lower)
+                .is_some_and(|h| h.entries().any(|e| e.url == "https://work.example/page")),
+            "sharing work with Profile work must reload history under the new key"
+        );
+
+        app.engine_history_changed(&ardia_engine::ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some("/mock/Profile work".into()),
+            off_the_record: false,
+            payload: serde_json::json!({
+                "profile": "/mock/Profile work",
+                "changes": [{
+                    "kind": "deleted",
+                    "urls": ["https://work.example/page"]
+                }]
+            }),
+        });
+        assert!(
+            app.store()
+                .snapshot()
+                .history_of(&lower)
+                .is_none_or(|h| h.entries().all(|e| e.url != "https://work.example/page")),
+            "history deletion events for Profile work must reach spaces keyed by Profile work"
         );
     }
 }

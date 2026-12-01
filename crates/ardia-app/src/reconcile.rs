@@ -1245,11 +1245,16 @@ impl AppCoordinator {
                     }
                     if let ExpectedProfile::Regular(_) = &expected
                         && !info.path.is_empty()
-                        && std::path::Path::new(&info.path)
-                            .file_name()
-                            .is_some_and(|name| name != canonical.as_str())
+                        && std::path::Path::new(&info.path).file_name()
+                            != Some(std::ffi::OsStr::new(canonical.as_str()))
                     {
-                        self.mark_dirty();
+                        self.profile_failed(
+                            profile,
+                            &EngineError::failed(format!(
+                                "profile path {} does not match {canonical}",
+                                info.path
+                            )),
+                        );
                         return;
                     }
                 }
@@ -2497,5 +2502,40 @@ mod tests {
         let info = world.engine.tab_info(world.engine_tab(tab)).unwrap();
         assert_eq!(info.url, pinned);
         assert!(!consumed.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn mismatched_profile_path_counts_as_a_load_failure() {
+        let world = World::new(1);
+        let work = world
+            .app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("work profile");
+        let default_engine = world.engine.default_profile().unwrap();
+        let wait_id = 77;
+        world
+            .app
+            .bridge
+            .lock()
+            .profile_waits
+            .insert(work.clone(), wait_id);
+        world.app.profile_ready(
+            &work,
+            wait_id,
+            ExpectedProfile::Regular(work.as_str().to_owned()),
+            Ok(default_engine),
+        );
+        assert_eq!(
+            world.app.bridge.lock().profile_failures.get(&work).copied(),
+            Some(1),
+            "a mismatched profile path basename must count toward the retry limit"
+        );
+        assert_eq!(world.app.engine_profile(&work), None);
     }
 }

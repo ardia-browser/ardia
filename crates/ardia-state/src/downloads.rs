@@ -257,9 +257,9 @@ impl TrashRequest {
 }
 
 pub fn private_session(state: &BrowserState, profile: &ProfileId) -> Option<String> {
-    profile
-        .is_incognito()
-        .then(|| state.engine_profile(&profile.incognito_original()))
+    profile.is_incognito().then(|| {
+        engine_profile_of_folder(&state.engine_profile(&profile.incognito_original())).to_owned()
+    })
 }
 
 pub fn engine_profile_of_folder(profile: &str) -> &str {
@@ -301,7 +301,8 @@ pub fn download_visible_in(state: &BrowserState, download: &Download, window: &W
         return session.is_some() && session == private_session(state, &shown.profile_id);
     }
     session.is_none()
-        && download_engine_profile(download) == state.engine_profile(&shown.profile_id)
+        && download_engine_profile(download)
+            == engine_profile_of_folder(&state.engine_profile(&shown.profile_id))
 }
 
 fn finite_start(download: &Download) -> Option<f64> {

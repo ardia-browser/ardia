@@ -556,7 +556,7 @@ fn sidebar_item_signature(section: &Section, item: &Item) -> Vec<String> {
 
 fn edited_sidebar_keys(
     before: &Section,
-    after: &Section,
+    after_pins: &Section,
     moved: &HashSet<TabId>,
 ) -> HashSet<String> {
     let old: HashMap<_, _> = before
@@ -565,14 +565,28 @@ fn edited_sidebar_keys(
         .enumerate()
         .map(|(index, item)| (item.tab.pin_key(), (index, item)))
         .collect();
-    let mut edited = HashSet::new();
+    let still_pinned: HashSet<_> = after_pins
+        .items
+        .iter()
+        .map(|item| item.tab.pin_key())
+        .collect();
+    let mut edited: HashSet<_> = old
+        .keys()
+        .filter(|key| !still_pinned.contains(**key))
+        .map(|key| (*key).to_owned())
+        .collect();
+    let rows = after_pins
+        .items
+        .iter()
+        .filter(|item| !is_top_app_item(item));
     let mut greatest = 0;
-    for item in &after.items {
+    for item in rows.clone() {
         let key = item.tab.pin_key();
         match old.get(key) {
             Some((index, was)) => {
                 if (moved.contains(&item.tab.id) && *index < greatest)
-                    || sidebar_item_signature(before, was) != sidebar_item_signature(after, item)
+                    || sidebar_item_signature(before, was)
+                        != sidebar_item_signature(after_pins, item)
                 {
                     edited.insert(key.to_owned());
                 }
@@ -584,7 +598,7 @@ fn edited_sidebar_keys(
         }
     }
     let mut lowest = before.items.len();
-    for item in after.items.iter().rev() {
+    for item in rows.rev() {
         let key = item.tab.pin_key();
         if let Some((index, _)) = old.get(key) {
             if moved.contains(&item.tab.id) && *index > lowest {
@@ -1275,7 +1289,7 @@ impl Tx<'_> {
                     union(&parts, true)
                 });
             let blocked = source
-                .map(|(_, was)| edited_sidebar_keys(&sidebar(was.clone()), &spec, moved))
+                .map(|(i, was)| edited_sidebar_keys(&sidebar(was.clone()), &sections[*i].1, moved))
                 .unwrap_or_default();
             let tiles: Vec<_> = sections
                 .iter()

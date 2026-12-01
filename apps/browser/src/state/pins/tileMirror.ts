@@ -17,24 +17,26 @@ export const tilesSig = (tiles: Item[]) => tiles.map(({ tab }) => tileSig(tab)).
 
 const keyOf = (i: Item) => pinKeyOf(i.tab);
 
-export function editedSidebarKeys(before: Section, after: Section, moved: ReadonlySet<string>, signature: (section: Section) => string): Set<string> {
+export function editedSidebarKeys(before: Section, afterPins: Section, moved: ReadonlySet<string>, signature: (section: Section) => string): Set<string> {
   const old = new Map(before.items.map((item, index) => [keyOf(item), { item, index }]));
   const single = (section: Section, item: Item) => signature({
     ...section,
     items: [item],
     splits: section.splits?.filter((split) => splitTabIds(split).includes(keyOf(item))),
   });
-  const edited = new Set<string>();
+  const stillPinned = new Set(afterPins.items.map(keyOf));
+  const edited = new Set([...old.keys()].filter((key) => !stillPinned.has(key)));
+  const rows = sidebarSection(afterPins).items;
   let greatest = 0;
-  for (const item of after.items) {
+  for (const item of rows) {
     const key = keyOf(item);
     const was = old.get(key);
-    if (!was || (moved.has(item.tab.id) && was.index < greatest) || single(before, was.item) !== single(after, item)) edited.add(key);
+    if (!was || (moved.has(item.tab.id) && was.index < greatest) || single(before, was.item) !== single(afterPins, item)) edited.add(key);
     if (was) greatest = Math.max(greatest, was.index);
   }
   let lowest = before.items.length;
-  for (let i = after.items.length - 1; i >= 0; i--) {
-    const item = after.items[i]!;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const item = rows[i]!;
     const key = keyOf(item);
     const was = old.get(key);
     if (!was) continue;

@@ -279,6 +279,29 @@ for (const edit of ["group", "reorder"]) {
   });
 }
 
+test("unpinning a row removes its stale tile replica without removing other Top Apps", () => {
+  reset();
+  const main = S().createWindow({});
+  const other = S().createWindow({});
+  const mail = S().newTab(main, { url: "https://mail.example/" });
+  const docs = S().newTab(main, { url: "https://docs.example/" });
+  S().placeTabs([mail], { pinned: true, row: true });
+  S().placeTabs([docs], { pinned: true, row: false });
+  S().activate(mail);
+  S().setFocusedWindow(main);
+  const stale = tileOf(other, "default", "https://mail.example/");
+  S().tabs[stale] = { ...S().tabs[stale], pin: model.TILE_PIN };
+
+  S().placeTabs([mail], { pinned: false });
+
+  assert.equal(shown(main), mail);
+  assert.equal(S().tabs[mail].pin, null);
+  for (const window of [main, other]) {
+    assert.deepEqual(rows(window, "default"), []);
+    assert.deepEqual(topApps(window, "default"), ["https://docs.example/"]);
+  }
+});
+
 test("converting a row to a tile keeps its metadata over stale tile copies", () => {
   reset();
   const main = S().createWindow({});

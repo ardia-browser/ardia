@@ -586,6 +586,53 @@ fn arranging_a_pinned_group_keeps_members_with_stale_tile_replicas() {
 }
 
 #[test]
+fn unpinning_a_row_removes_only_its_stale_tile_replica() {
+    let mut w = World::new();
+    let main = w.open();
+    let other = w.open();
+    let mail = w.open_tab(&main, "https://mail.example/");
+    w.act(Action::SetPin {
+        tab: mail.clone(),
+        pin: Some(TabPin::Row),
+    });
+    pin_tile(&mut w, &main, "https://docs.example/");
+    w.act(Action::ActivateTab { tab: mail.clone() });
+    w.act(Action::FocusWindow {
+        window: main.clone(),
+    });
+    let stale = w.state.windows[&other]
+        .tab_ids
+        .iter()
+        .find(|id| w.state.tabs[*id].pin_key() == w.state.tabs[&mail].pin_key())
+        .unwrap()
+        .clone();
+    Arc::make_mut(Arc::make_mut(&mut w.state.tabs).get_mut(&stale).unwrap()).pin =
+        Some(TabPin::TILE);
+
+    w.act(Action::SetPin {
+        tab: mail.clone(),
+        pin: None,
+    });
+
+    let profile = ProfileId::default_profile();
+    assert_eq!(w.state.windows[&main].active_tab_ids[&profile], mail);
+    assert!(w.state.tabs[&mail].pin.is_none());
+    for window in [&main, &other] {
+        assert_eq!(
+            profile_tiles(&w.state, window, &profile),
+            ["https://docs.example/"]
+        );
+        assert!(
+            w.state.windows[window]
+                .tab_ids
+                .iter()
+                .all(|id| { !w.state.tabs[id].pin.as_ref().is_some_and(TabPin::is_row) })
+        );
+    }
+    check_invariants(&w.state);
+}
+
+#[test]
 fn converting_a_row_to_a_tile_keeps_its_metadata_over_stale_tile_copies() {
     let mut w = World::new();
     let main = w.open();

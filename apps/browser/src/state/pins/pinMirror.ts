@@ -336,7 +336,7 @@ export function mirrorPins(s: BrowserState, prev: BrowserState, moved: ReadonlyS
     const sidebars = new Map(ids.map((id) => [id, sidebarSection(sections.get(id)!)]));
     const source = [...before].find(([id, was]) => signature(sidebarSection(was)) !== signature(sidebars.get(id)!));
     const section = source ? sidebars.get(source[0])! : union(ordered.map((id) => sidebars.get(id)!));
-    const blocked = source ? editedSidebarKeys(sidebarSection(source[1]), section, moved, signature) : new Set<string>();
+    const blocked = source ? editedSidebarKeys(sidebarSection(source[1]), sections.get(source[0])!, moved, signature) : new Set<string>();
     const tiles = mirroredTiles(ordered, before, sections, blocked);
     const keys = new Set(tiles.map(({ tab }) => pinKeyOf(tab)));
     const spec = { ...section, items: [...tiles, ...section.items.filter(({ tab }) => !keys.has(pinKeyOf(tab)))] };

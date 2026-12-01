@@ -881,6 +881,9 @@ fn consumed(
         return Ok(false);
     };
     let marker: Map<String, Value> = serde_json::from_slice(&marker).map_err(io::Error::other)?;
+    if marker.get("v").and_then(Value::as_u64) != Some(1) {
+        return Err(io::Error::other("LEGACY marker has an unsupported version"));
+    }
     let generation = marker
         .get("generation")
         .and_then(Value::as_u64)

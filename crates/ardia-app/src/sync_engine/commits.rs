@@ -203,7 +203,6 @@ impl Writer {
             Ok(true) => {}
             Ok(false) => {
                 drop(held);
-                self.deferred = None;
                 return Err(self.failed(CommitError::Stale));
             }
             Err(problem) => {
@@ -253,7 +252,6 @@ impl Writer {
             Ok(true) => {}
             Ok(false) => {
                 drop(held);
-                self.deferred = None;
                 return Err(self.failed(CommitError::Stale));
             }
             Err(problem) => {

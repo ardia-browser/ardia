@@ -321,7 +321,16 @@ impl SyncEngine {
                 }
             }
             Ok((handle, _)) => (Ok(handle), None),
-            Err(problem) => (Err(problem), None),
+            Err(problem) => {
+                let recoverable = store::migrate::still_deferred(fs.as_ref(), data_dir)
+                    .ok()
+                    .filter(|waiting| *waiting)
+                    .and_then(|_| store::migrate::waiting_legacy_doc(fs.as_ref(), data_dir).ok());
+                (
+                    Err(problem),
+                    recoverable.map(|doc| (data_dir.to_path_buf(), fs.clone(), doc)),
+                )
+            }
         };
         let shown = legacy.as_ref().map(|(_, _, doc)| doc.clone());
         let unmigrated = legacy.is_some();
@@ -625,21 +634,12 @@ impl SyncEngine {
             log::warn!("[sync] sync's saved state couldn't be opened: {problem}");
             return false;
         }
-        if let Some(baseline) = inner.writer.deferred_baseline() {
-            let saved = handle.lock().head().doc.clone();
-            let mut live = inner.doc.lock();
-            match store::migrate::replay_tab_closes(baseline, &live, &saved) {
-                Ok(Some(closes)) => {
-                    live.extra.insert("tabCloses".into(), closes);
-                }
-                Ok(None) => {
-                    live.extra.shift_remove("tabCloses");
-                }
-                Err(problem) => {
-                    log::warn!("[sync] queued tab closes couldn't be moved: {problem}");
-                    return false;
-                }
-            }
+        if !Self::carry_deferred_tab_closes(
+            &inner.writer,
+            &mut inner.doc.lock(),
+            &handle.lock().head().doc,
+        ) {
+            return false;
         }
         if deferred {
             inner.writer.migrated();
@@ -649,6 +649,25 @@ impl SyncEngine {
             .writer
             .outside()
             .using(Some(device), folder.as_deref());
+        true
+    }
+
+    fn carry_deferred_tab_closes(writer: &Writer, live: &mut SyncDoc, saved: &SyncDoc) -> bool {
+        let Some(baseline) = writer.deferred_baseline() else {
+            return true;
+        };
+        match store::migrate::replay_tab_closes(baseline, live, saved) {
+            Ok(Some(closes)) => {
+                live.extra.insert("tabCloses".into(), closes);
+            }
+            Ok(None) => {
+                live.extra.shift_remove("tabCloses");
+            }
+            Err(problem) => {
+                log::warn!("[sync] queued tab closes couldn't be moved: {problem}");
+                return false;
+            }
+        }
         true
     }
 
@@ -663,6 +682,12 @@ impl SyncEngine {
         let Some(head) = writer.adopt_head() else {
             return false;
         };
+        if writer.deferred() {
+            if !Self::carry_deferred_tab_closes(writer, &mut doc.lock(), &head.doc) {
+                return false;
+            }
+            writer.migrated();
+        }
         let mut meta = (*head.doc).clone();
         *scopes = (*head.scopes).clone();
         let device = meta.device_id.clone().unwrap_or_default();
@@ -687,13 +712,14 @@ impl SyncEngine {
     fn reload_from_head(&self) {
         let mut inner = self.inner.lock();
         let mine = inner.doc.lock().clone();
+        let was_deferred = inner.writer.deferred();
         let before = inner.writer.based_on().clone();
         if !SyncEngine::adopt_head(&mut inner) {
             return;
         }
         inner.writer.count("sync_reloads_after_stale_commits");
         let now = inner.writer.based_on().clone();
-        if now.setup == before.setup {
+        if !was_deferred && now.setup == before.setup {
             let replayed = commits::replay_edits(&before.doc, &mine, &now.doc);
             merge_back(&mut inner.doc.lock(), replayed);
         }

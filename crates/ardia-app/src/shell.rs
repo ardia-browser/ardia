@@ -731,6 +731,15 @@ impl Shell {
                 }
             }
         };
+        #[cfg(target_os = "macos")]
+        if kind == UtilityWindowKind::Settings {
+            let _ = handle.update(cx, |_, window, _| {
+                if let Some(native) = crate::window_frames::utility_native(window) {
+                    self.coordinator
+                        .register_settings_window(handle.window_id(), native);
+                }
+            });
+        }
         self.utility.insert(kind, handle);
     }
 
@@ -946,6 +955,8 @@ pub fn install(
     {
         let coordinator = coordinator.clone();
         cx.on_window_closed(move |_, closed| {
+            #[cfg(target_os = "macos")]
+            coordinator.unregister_settings_window(closed);
             if let Some(window) = coordinator.state_window_for_gpui(closed) {
                 coordinator.unregister_gpui_window(window);
             }

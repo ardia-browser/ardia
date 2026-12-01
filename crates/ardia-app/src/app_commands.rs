@@ -182,10 +182,7 @@ impl AppCoordinator {
         command: &str,
         arg: Option<&str>,
     ) -> Result<CommandOutcome, String> {
-        if command == Command::FindInPage.id()
-            && arg.is_none()
-            && self.key_utility() == Some(UtilityWindowKind::Settings)
-        {
+        if command == Command::FindInPage.id() && arg.is_none() && self.settings_is_key() {
             ardia_telemetry::counts::count("menu_find_in_settings");
             self.effect(ShellEffect::UtilityCommand {
                 kind: UtilityWindowKind::Settings,

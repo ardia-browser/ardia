@@ -313,7 +313,7 @@ void APartitionedCookieStopsWhenItsTopLevelSiteClears() {
     ardia::Call call(&profile,
                      base::DictValue()
                          .Set("cookies",
-                              Entries(PartitionedWebKit("embed", "w", "other.net", "https://sub.example.com"),
+                              Entries(PartitionedWebKit("embed", "w", "other.net", "https://example.com"),
                                       WebKit("plain", "w", "other.net", "lax")))
                          .Set("replaceOlder", true),
                      &outcome);
@@ -326,6 +326,13 @@ void APartitionedCookieStopsWhenItsTopLevelSiteClears() {
          scenario, "the partitioned cookie isn't written");
   Expect(std::ranges::any_of(manager.cookies, [](const CanonicalCookie& c) { return c.Name() == "plain"; }),
          scenario, "an unpartitioned cookie on other.net is still written");
+}
+
+void NonCanonicalPartitionKeyIsRejected() {
+  const std::string scenario = "a partitioned cookie with a non-canonical subdomain top-level site";
+  Carry carry = CarryBack({}, Entries(PartitionedWebKit("embed", "w", "other.net", "https://sub.example.com")));
+  Expect(Count(carry, "rejected") == 1, scenario, "the non-canonical partition key is rejected");
+  Expect(carry.after.empty(), scenario, "nothing is written");
 }
 
 void APartitionedCookieStopsWhileItsTopLevelSiteIsClearing() {
@@ -376,6 +383,7 @@ int main() {
   ACookieImportedWhileASiteIsClearingWaits();
   APartitionedCookieStopsWhenItsTopLevelSiteClears();
   APartitionedCookieStopsWhileItsTopLevelSiteIsClearing();
+  NonCanonicalPartitionKeyIsRejected();
   if (failures) {
     std::printf("%d failures\n", failures);
     return 1;

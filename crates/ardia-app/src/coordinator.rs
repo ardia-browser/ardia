@@ -2562,15 +2562,14 @@ impl AppCoordinator {
                 return;
             };
             let carry_profile = me.store.snapshot().engine_profile(&profile);
-            let reply = crate::webkit::site_data::clear_one_site(
-                engine,
-                dir,
-                carry_profile,
-                origin.clone(),
-            );
-            if let Err(problem) = reply.await {
-                log::debug!("site data for {origin} wasn't cleared: {problem}");
-                return;
+            let reply = me.clear_one_site(engine, dir, carry_profile, origin.clone());
+            match reply.await {
+                Ok(Ok(_)) => {}
+                Ok(Err(problem)) => {
+                    log::debug!("site data for {origin} wasn't cleared: {problem}");
+                    return;
+                }
+                Err(_) => return,
             }
             let now = me.store.snapshot();
             let same = now

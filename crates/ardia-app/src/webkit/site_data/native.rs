@@ -19,7 +19,7 @@ use objc2_foundation::{
 };
 use objc2_web_kit::{
     WKContentWorld, WKHTTPCookieStore, WKNavigation, WKNavigationDelegate, WKWebView,
-    WKWebViewConfiguration, WKWebsiteDataStore,
+    WKWebViewConfiguration, WKWebsiteDataRecord, WKWebsiteDataStore,
 };
 
 use super::{
@@ -281,6 +281,92 @@ pub fn read(
             storage.insert(origin, items);
         }
         Some(WebKitRead { cookies, storage })
+    }
+    .boxed_local()
+}
+
+pub fn clear_site(profile: &str, domains: &[String]) -> LocalBoxFuture<'static, (u64, bool)> {
+    let wanted: Vec<String> = domains
+        .iter()
+        .map(|d| d.to_lowercase())
+        .filter(|d| !d.is_empty())
+        .collect();
+    let (Some(mtm), Some(store)) = (
+        MainThreadMarker::new(),
+        store(profile).filter(|_| !wanted.is_empty()),
+    ) else {
+        return futures::future::ready((0, false)).boxed_local();
+    };
+    close(profile);
+    let types = unsafe { WKWebsiteDataStore::allWebsiteDataTypes(mtm) };
+    async move {
+        let cookie_store = unsafe { store.httpCookieStore() };
+        let deleted = match all_cookies(&cookie_store).await {
+            Ok(all) => {
+                let doomed: Vec<&Retained<NSHTTPCookie>> = all
+                    .iter()
+                    .filter(|cookie| super::covered_by(&cookie.domain().to_string(), &wanted))
+                    .collect();
+                let count = doomed.len() as u64;
+                if !doomed.is_empty() {
+                    let (finished, wait) = oneshot::channel::<()>();
+                    let finished = RefCell::new(Some(finished));
+                    let tick = after_each(doomed.len(), move || {
+                        if let Some(finished) = finished.borrow_mut().take() {
+                            let _ = finished.send(());
+                        }
+                    });
+                    for cookie in doomed {
+                        let tick = tick.clone();
+                        let block = RcBlock::new(move || tick());
+                        unsafe {
+                            cookie_store.deleteCookie_completionHandler(cookie, Some(&block))
+                        };
+                    }
+                    let _ = wait.await;
+                }
+                count
+            }
+            Err(_) => 0,
+        };
+        let (fetched_tx, fetched_rx) = oneshot::channel::<Vec<Retained<WKWebsiteDataRecord>>>();
+        let fetched_tx = RefCell::new(Some(fetched_tx));
+        let fetch_block = RcBlock::new(move |records: NonNull<NSArray<WKWebsiteDataRecord>>| {
+            let list = unsafe { records.as_ref() }.to_vec();
+            if let Some(tx) = fetched_tx.borrow_mut().take() {
+                let _ = tx.send(list);
+            }
+        });
+        unsafe { store.fetchDataRecordsOfTypes_completionHandler(&types, &fetch_block) };
+        let records = fetched_rx.await.unwrap_or_default();
+        let matching: Vec<&WKWebsiteDataRecord> = records
+            .iter()
+            .filter(|record| {
+                let name = unsafe { record.displayName() }.to_string();
+                super::covered_by(&name, &wanted)
+            })
+            .map(|record| &**record)
+            .collect();
+        let had_records = !matching.is_empty();
+        if had_records {
+            let to_remove = NSArray::from_slice(&matching);
+            let (removed_tx, removed_rx) = oneshot::channel::<()>();
+            let removed_tx = RefCell::new(Some(removed_tx));
+            let remove_block = RcBlock::new(move || {
+                if let Some(tx) = removed_tx.borrow_mut().take() {
+                    let _ = tx.send(());
+                }
+            });
+            unsafe {
+                store.removeDataOfTypes_forDataRecords_completionHandler(
+                    &types,
+                    &to_remove,
+                    &remove_block,
+                );
+            }
+            let _ = removed_rx.await;
+        }
+        (deleted, had_records)
     }
     .boxed_local()
 }

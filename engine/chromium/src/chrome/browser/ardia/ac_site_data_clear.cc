@@ -29,9 +29,9 @@ net::CookiePartitionKeyCollection PartitionsOf(const std::string& domain) {
   base::flat_set<net::CookiePartitionKey> keys;
   for (const char* scheme : {"https://", "http://"}) {
     const net::SchemefulSite top_level(GURL(scheme + domain));
-    for (const net::CookiePartitionKey& key :
-         net::CookiePartitionKeyCollection::MatchesSite(top_level)
-             .PartitionKeys()) {
+    const net::CookiePartitionKeyCollection matched =
+        net::CookiePartitionKeyCollection::MatchesSite(top_level);
+    for (const net::CookiePartitionKey& key : matched.PartitionKeys()) {
       keys.insert(key);
     }
   }

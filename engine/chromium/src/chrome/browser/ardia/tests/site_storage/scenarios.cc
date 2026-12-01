@@ -239,6 +239,26 @@ std::string DomainOf(const std::string& host) {
   return (*domains)[0].GetString();
 }
 
+void ClearSiteDataDeletesFirstPartyAndPartitionedCookiesOnly() {
+  const std::string scenario = "Clear Site Data deletes first-party and embedded cookies under the site only";
+  Profile profile;
+  profile.partition.cookie_manager.cookies = {
+      {"own", "app.example.com", ""},
+      {"embed", "other.net", "https://example.com"},
+      {"other", "other.net", ""},
+      {"other_embed", "other.net", "https://other.net"},
+  };
+  ardia::Outcome cleared;
+  ClearSiteData(profile, "https://app.example.com", &cleared);
+  test::RunAll();
+  Expect(cleared.ok && cleared.result.FindInt("cookies") == 2, scenario,
+         "first-party and partitioned cookies count as deleted, got " +
+             std::to_string(cleared.result.FindInt("cookies").value_or(-1)));
+  const auto& left = profile.partition.cookie_manager.cookies;
+  Expect(left.size() == 2 && left[0].name == "other" && left[1].name == "other_embed", scenario,
+         "only unrelated cookies survive");
+}
+
 void RegistrableDomainsCanonicalizeHosts() {
   const std::string scenario = "registrable domains of hosts in any spelling";
   for (const auto& [host, want] : std::vector<std::pair<std::string, std::string>>{
@@ -270,6 +290,7 @@ int main() {
   AWriteStartedWhileEverySiteClearsIsStopped();
   AWriteAfterAClearIsNotStopped();
   AClosedProfileEndsTheWriteAsClosed();
+  ClearSiteDataDeletesFirstPartyAndPartitionedCookiesOnly();
   RegistrableDomainsCanonicalizeHosts();
   if (failures) {
     std::printf("%d failures\n", failures);

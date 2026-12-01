@@ -531,20 +531,16 @@ impl AppCoordinator {
             if !asked.await.unwrap_or(false) {
                 return;
             }
-            let reply = crate::webkit::site_data::clear_one_site(
-                engine,
-                dir,
-                carry_profile,
-                origin.clone(),
-            );
-            let cookies = reply
-                .await
-                .ok()
-                .and_then(|value| value.get("cookies").and_then(Value::as_u64))
-                .unwrap_or(0);
             let Some(me) = me.upgrade() else {
                 return;
             };
+            let reply = me.clear_one_site(engine, dir, carry_profile, origin.clone());
+            let cookies = reply
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .and_then(|value| value.get("cookies").and_then(Value::as_u64))
+                .unwrap_or(0);
             let still_there = me
                 .store
                 .snapshot()

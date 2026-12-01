@@ -179,14 +179,12 @@ fn clear_data(c: &AppCoordinator, _: u64, p: Value, done: Done) {
         return;
     };
     let carry_profile = c.store().snapshot().engine_profile(&t.profile);
-    let reply = crate::webkit::site_data::clear_one_site(
-        t.engine,
-        t.dir,
-        carry_profile,
-        format!("https://{site}"),
-    );
+    let reply = c.clear_one_site(t.engine, t.dir, carry_profile, format!("https://{site}"));
     later(c, done, async move {
-        let cleared = reply.await.map_err(engine_failed)?;
+        let cleared = reply
+            .await
+            .map_err(|_| crate::control_ops::err("cancelled", "clear did not finish"))?
+            .map_err(engine_failed)?;
         Ok(json!({
             "site": site,
             "cookies": cleared.get("cookies").cloned().unwrap_or(json!(false)),

@@ -6,7 +6,6 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -16,6 +15,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.ardia.browser.Page
+import com.ardia.browser.R
 import com.ardia.browser.TouchScrollers
 import com.ardia.browsing.PageSwipe
 import com.ardia.browsing.PullToRefreshRules
@@ -503,7 +503,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
             strokeWidth = 2 * density
             strokeCap = Paint.Cap.ROUND
         }
-        private val head = Path()
+        private val refreshIcon = checkNotNull(context.getDrawable(R.drawable.phone_refresh)).mutate()
         private val bounds = RectF()
         private var spin: ValueAnimator? = null
         private var spinAngle = 0f
@@ -538,10 +538,17 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
 
         init {
             visibility = INVISIBLE
-            contentDescription = context.getString(com.ardia.browser.R.string.phone_reloading)
+            contentDescription = context.getString(R.string.phone_reloading)
         }
 
         internal val isSpinning: Boolean get() = spin?.isRunning == true
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            val left = (w - refreshIcon.intrinsicWidth) / 2
+            val top = (h - refreshIcon.intrinsicHeight) / 2
+            refreshIcon.setBounds(left, top, left + refreshIcon.intrinsicWidth, top + refreshIcon.intrinsicHeight)
+        }
 
         override fun onVisibilityChanged(changedView: View, visibility: Int) {
             super.onVisibilityChanged(changedView, visibility)
@@ -550,24 +557,18 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
 
         override fun onDraw(canvas: Canvas) {
             val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-            paint.color = if (dark) ACCENT_DARK else ACCENT_LIGHT
-            val inset = 6 * density
-            bounds.set(inset, inset, width - inset, height - inset)
+            val color = if (dark) ACCENT_DARK else ACCENT_LIGHT
             if (refreshing) {
+                paint.color = color
+                val inset = 6 * density
+                bounds.set(inset, inset, width - inset, height - inset)
                 canvas.drawArc(bounds, spinAngle, 270f, false, paint)
                 return
             }
+            refreshIcon.setTint(color)
             canvas.save()
-            canvas.rotate(turn * 300f, width / 2f, height / 2f)
-            canvas.drawArc(bounds, -60f, 300f, false, paint)
-            val radius = bounds.width() / 2f
-            val endX = width / 2f + radius * kotlin.math.cos(Math.toRadians(-60.0)).toFloat()
-            val endY = height / 2f + radius * kotlin.math.sin(Math.toRadians(-60.0)).toFloat()
-            head.reset()
-            head.moveTo(endX - 4 * density, endY - 1 * density)
-            head.lineTo(endX, endY)
-            head.lineTo(endX - 1 * density, endY + 4 * density)
-            canvas.drawPath(head, paint)
+            canvas.rotate(turn * 360f, refreshIcon.bounds.exactCenterX(), refreshIcon.bounds.exactCenterY())
+            refreshIcon.draw(canvas)
             canvas.restore()
         }
 

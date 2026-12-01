@@ -44,37 +44,45 @@ pub(crate) fn newest_closed_window_in<'a>(
     state: &'a ardia_state::BrowserState,
     window: Option<&WindowId>,
 ) -> Option<&'a EntryId> {
-    let offered = recently_closed_in(state, window);
+    let listed = closed_profile_filter(state, window);
     state
         .closed
         .windows
         .iter()
         .rev()
-        .find(|closed| offered.iter().any(|(id, _)| id == &closed.id))
+        .find(|closed| listed(closed.window.profile_id.as_ref()))
         .map(|closed| &closed.id)
+}
+
+fn closed_profile_filter<'a>(
+    state: &'a BrowserState,
+    window: Option<&WindowId>,
+) -> impl Fn(Option<&ProfileId>) -> bool + 'a {
+    let target = window.and_then(|id| state.window(id.as_str()));
+    let every_profile =
+        target.is_none_or(|w| w.kind == WindowKind::Incognito || w.profile_id.is_incognito());
+    move |profile| {
+        !profile.is_some_and(ProfileId::is_incognito)
+            && (every_profile
+                || target.is_some_and(|w| {
+                    let owner = profile
+                        .filter(|profile| state.profile(profile.as_str()).is_some())
+                        .map(ProfileId::as_str)
+                        .unwrap_or(&state.settings.default_profile_id);
+                    w.profile_id.as_str() == owner
+                }))
+    }
 }
 
 pub fn recently_closed_in(
     state: &BrowserState,
     window: Option<&WindowId>,
 ) -> Vec<(EntryId, String)> {
-    let target = window.and_then(|id| state.window(id.as_str()));
-    let every_profile =
-        target.is_none_or(|w| w.kind == WindowKind::Incognito || w.profile_id.is_incognito());
-    let default_profile = ProfileId::new(&state.settings.default_profile_id);
-    let listed = |profile: Option<&ProfileId>| {
-        if every_profile {
-            return true;
-        }
-        let owner = profile
-            .filter(|profile| state.profile(profile.as_str()).is_some())
-            .unwrap_or(&default_profile);
-        target.is_some_and(|w| &w.profile_id == owner)
-    };
+    let listed = closed_profile_filter(state, window);
     let mut entries: Vec<(ardia_state::Millis, EntryId, String)> = Vec::new();
     for closed in state.closed.tabs.iter() {
         let profile = &closed.tab.profile_id;
-        if profile.is_incognito() || !listed(Some(profile)) {
+        if !listed(Some(profile)) {
             continue;
         }
         let title = if closed.tab.title.is_empty() {
@@ -94,7 +102,7 @@ pub fn recently_closed_in(
     }
     for closed in state.closed.windows.iter() {
         let profile = closed.window.profile_id.as_ref();
-        if profile.is_some_and(ProfileId::is_incognito) || !listed(profile) {
+        if !listed(profile) {
             continue;
         }
         entries.push((

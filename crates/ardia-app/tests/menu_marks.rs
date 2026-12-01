@@ -9,6 +9,7 @@ use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, BrowserStore, ProfileId, TabId, WindowId};
+use ardia_ui::UiHost;
 
 struct Harness {
     app: Arc<AppCoordinator>,
@@ -566,4 +567,74 @@ mod bar {
         let context = native::menu_context(&h.state(), &[]);
         assert_eq!(context.show_onboarding, cfg!(debug_assertions));
     }
+}
+
+#[test]
+fn menu_folder_actions_need_a_browser_window() {
+    let h = Harness::new();
+    let window = h.window();
+    assert!(h.app.command_enabled("addFolderToSidebar", Some("folder")));
+    assert!(h.app.command_enabled("restoreArcFolders", Some("folder")));
+    h.app
+        .store()
+        .dispatch(Action::CloseWindow { window })
+        .unwrap();
+    h.pump();
+    assert!(h.mains().is_empty());
+    assert!(!h.app.command_enabled("addFolderToSidebar", Some("folder")));
+    assert!(!h.app.command_enabled("restoreArcFolders", Some("folder")));
+}
+
+#[test]
+fn menu_reopens_a_window_beyond_the_recent_history_limit() {
+    let h = Harness::new();
+    let first = h.window();
+    h.app.run_command("newWindow", None).unwrap();
+    h.pump();
+    let closed_window = h.mains().into_iter().find(|id| *id != first).unwrap();
+    h.app
+        .dispatch_action(Action::NewTab {
+            window: closed_window.clone(),
+            tab: NewTab {
+                url: Some("https://closed-window.example/".into()),
+                ..NewTab::default()
+            },
+        })
+        .unwrap();
+    h.app.request_window_close(closed_window);
+    h.pump();
+    let closed = h
+        .state()
+        .closed
+        .windows
+        .last()
+        .expect("the closed window")
+        .clone();
+    for offset in 1..=11 {
+        let tab = h.open(&format!("https://closed-tab-{offset}.example/"));
+        h.app
+            .store()
+            .dispatch_at(
+                Action::CloseTabs {
+                    tabs: vec![tab],
+                    last_closes_window: false,
+                },
+                closed.closed_at + offset,
+            )
+            .unwrap();
+    }
+    h.pump();
+    let state = h.state();
+    let history = ardia_app::menu_bridge::recently_closed_in(&state, Some(&first));
+    assert_eq!(history.len(), 10);
+    assert!(history.iter().all(|(id, _)| *id != closed.id));
+    assert!(h.app.command_enabled("reopenClosedWindow", None));
+    h.app.run_command("reopenClosedWindow", None).unwrap();
+    h.pump();
+    assert!(
+        h.state()
+            .tabs
+            .values()
+            .any(|tab| tab.url == "https://closed-window.example/")
+    );
 }

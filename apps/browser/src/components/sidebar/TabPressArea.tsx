@@ -25,6 +25,7 @@ type TabPressProps = {
   selected?: boolean;
   onSwitch?: () => void;
   onDoubleClick?: TileDoubleClick;
+  takesRowPlace?: boolean;
   children: ReactNode | ((state: { pressed: boolean }) => ReactNode);
 };
 
@@ -45,6 +46,7 @@ export function tabPressView({
   selected = false,
   onSwitch,
   onDoubleClick,
+  takesRowPlace,
   children,
   press,
   inSplit,
@@ -67,7 +69,7 @@ export function tabPressView({
         onPressIn={(e) => {
           onPressChange?.(true);
           const before = press.current;
-          press.current = holdTabPress(windowId, tab.id, e, before);
+          press.current = holdTabPress(windowId, tab.id, e, before, takesRowPlace);
           if (press.current !== before && press.current.switched) onSwitch?.();
         }}
         onPress={(e) => clickHeldTabPress(windowId, tab.id, e, press.current, onDoubleClick)}

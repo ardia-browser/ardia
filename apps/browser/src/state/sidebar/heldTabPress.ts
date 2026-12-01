@@ -9,6 +9,7 @@ import { webviewMount } from "../../platform/webviews";
 import type { TabPage } from "../browser/types";
 import { focusedWindowOf } from "../windows/ui";
 import { clickTab } from "./actions";
+import { pressTabClose } from "./closeControl";
 import { dismissHover } from "./hover";
 import {
   notePressAnswered,
@@ -16,6 +17,7 @@ import {
   notePressOutAnswered,
   notePressOutUnanswered,
   notePressStarted,
+  noteRowCloseRun,
   noteRowPress,
   settleUnansweredPressOut,
   type TabPressDrift,
@@ -43,6 +45,7 @@ export type TabPress = {
   dragged: boolean;
   page: PageInstance;
   pin: string;
+  closed: boolean;
 };
 
 type PageInstance = { state: TabPage | undefined; mount: object | undefined };
@@ -52,6 +55,8 @@ export type TileDoubleClick = (wasShown: boolean) => void;
 export const DOUBLE_CLICK_MS = 500;
 
 let lastPlainClick: { press: TabPress; endedAt: number; shown: boolean } | null = null;
+
+let lastRowClose: { windowId: string; tabId: string; at: TabPress["at"]; closedAt: number } | null = null;
 
 const near = (a: TabPress["at"], b: TabPress["at"]) => !!a && !!b && Math.hypot(a.x - b.x, a.y - b.y) < TAB_CLICK_SLOP;
 
@@ -171,6 +176,24 @@ function switchesOnPress(windowId: string, tabId: string, press: GestureResponde
   return !(s.selection[windowId] ?? []).includes(tabId);
 }
 
+function closeRow(windowId: string, tabId: string, at: TabPress["at"]) {
+  pressTabClose(tabId);
+  lastPlainClick = null;
+  lastRowClose = { windowId, tabId, at, closedAt: performance.now() };
+}
+
+export function pressRowClose(tabId: string, e: GestureResponderEvent) {
+  const windowId = useBrowser.getState().tabs[tabId]?.windowId;
+  if (windowId) closeRow(windowId, tabId, pointOf(e));
+}
+
+function takesClosedRowsPlace(windowId: string, tabId: string, press: GestureResponderEvent) {
+  const last = lastRowClose;
+  if (!last || last.windowId !== windowId || last.tabId === tabId || !plainPress(press)) return false;
+  if (useBrowser.getState().windows[windowId]?.tabIds.includes(last.tabId)) return false;
+  return performance.now() - last.closedAt < DOUBLE_CLICK_MS && near(last.at, pointOf(press));
+}
+
 export function noteRowPressIn(windowId: string) {
   const s = useBrowser.getState();
   const shown = activeTabId(s, windowId);
@@ -180,7 +203,7 @@ export function noteRowPressIn(windowId: string) {
 const sameGesture = (previous: TabPress | null, startedAt: number | undefined, tabId: string): previous is TabPress =>
   !!previous && previous.tabId === tabId && startedAt !== undefined && previous.startedAt === startedAt;
 
-export function holdTabPress(windowId: string, tabId: string, press: GestureResponderEvent, previous: TabPress | null = null) {
+export function holdTabPress(windowId: string, tabId: string, press: GestureResponderEvent, previous: TabPress | null = null, takesRowPlace = false) {
   const startedAt = pressStart(press);
   if (sameGesture(previous, startedAt, tabId)) {
     previous.out = false;
@@ -191,8 +214,16 @@ export function holdTabPress(windowId: string, tabId: string, press: GestureResp
   noteRowPressIn(windowId);
   const nativePress = claimPress(tabId, startedAt);
   const wasShown = shownAndAwake(windowId, tabId);
-  const switched = switchesOnPress(windowId, tabId, press);
-  const held: TabPress = { windowId, tabId, startedAt, switched, nativePress, at: pointOf(press), windowKey: windowIsKey(windowId), answered: false, out: false, drift: "unknown", plain: plainPress(press), wasShown, heldAt: performance.now(), dragged: false, page: pageInstance(tabId), pin: pinOf(tabId) };
+  const closes = takesRowPlace && takesClosedRowsPlace(windowId, tabId, press);
+  const switched = !closes && switchesOnPress(windowId, tabId, press);
+  const held: TabPress = { windowId, tabId, startedAt, switched, nativePress, at: pointOf(press), windowKey: windowIsKey(windowId), answered: closes, out: false, drift: "unknown", plain: plainPress(press), wasShown, heldAt: performance.now(), dragged: false, page: pageInstance(tabId), pin: pinOf(tabId), closed: closes };
+  if (closes) {
+    pressLeftTabBehind(nativePress);
+    releasePress();
+    void noteRowCloseRun();
+    closeRow(windowId, tabId, held.at);
+    return held;
+  }
   heldPress = held;
   notePressStarted(switched, held.windowKey, held);
   if (switched) {
@@ -205,6 +236,7 @@ export function holdTabPress(windowId: string, tabId: string, press: GestureResp
 }
 
 export function clickHeldTabPress(windowId: string, tabId: string, release: GestureResponderEvent, press: TabPress | null = null, onDoubleClick?: TileDoubleClick) {
+  if (press?.closed) return;
   const held = heldPress;
   const first = secondOfPair(press, release);
   releasePress();
@@ -228,7 +260,7 @@ export function endPressGesture(press: TabPress | null) {
 }
 
 export function pressOutTabPress(press: TabPress | null, e: GestureResponderEvent) {
-  if (!press || press.out) return;
+  if (!press || press.out || press.closed) return;
   press.out = true;
   press.drift = driftBetween(press.at, pointOf(e));
   if (press.answered) notePressOutAnswered(press);

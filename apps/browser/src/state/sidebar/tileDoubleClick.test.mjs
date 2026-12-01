@@ -443,5 +443,8 @@ test("Top Apps and the top strip's pinned dock pass their double-click through t
     assert.doesNotMatch(src, /^\s+onDoubleClick=/m, `${file} has no view-level double-click to swallow the release`);
   }
   assert.match(read("../../components/sidebar/TabPressArea.tsx"), /clickHeldTabPress\(windowId, tab\.id, e, press\.current, onDoubleClick\)/);
-  assert.match(read("../../components/sidebar/TabRow.tsx"), /onDoubleClick=\{\(\) => void startRename\(/, "rows keep double-click to rename");
+  assert.match(read("../../components/sidebar/TabPressArea.tsx"), /holdTabPress\(windowId, tab\.id, e, before, takesRowPlace\)/);
+  assert.match(read("../../components/sidebar/TabRow.tsx"), /<TabPressArea windowId=\{windowId\} tab=\{tab\} hitSlop=\{rowGapSlop\(SPLIT_PANE\.inset\)\} takesRowPlace>/, "a split row's panes take a closed row's place too");
+  assert.match(read("../../components/sidebar/TabRow.tsx"), /tabPressView\(\{[^}]*onDoubleClick: \(\) => void renameRowByDoubleClick\(windowId, tabId\)/, "rows rename on a pair of their own presses");
+  assert.doesNotMatch(read("../../components/sidebar/TabRow.tsx"), /^\s+onDoubleClick=/m, "rows have no view-level double-click either");
 });

@@ -3,7 +3,7 @@ import { StyleSheet, View } from "react-native";
 import { concentric, continuousCorners } from "../ui";
 import { layout } from "../ui/theme";
 import { iconButton } from "../ui/tokens";
-import { pressTabClose } from "../../state/sidebar/closeControl";
+import { pressRowClose } from "../../state/sidebar/heldTabPress";
 import { useCellHovered, type RowHoverCell } from "./hoverController";
 import { RowCloseButton } from "./RowCloseButton";
 
@@ -26,7 +26,7 @@ export const RowCloseSlot = memo(function RowCloseSlot({ cell, tabId, renaming, 
           </View>
         </View>
       ) : null}
-      {hovered ? <RowCloseButton tabId={tabId} radius={closeRadius} style={status ? OVER_STATUS : undefined} onPress={() => pressTabClose(tabId)} /> : null}
+      {hovered ? <RowCloseButton tabId={tabId} radius={closeRadius} style={status ? OVER_STATUS : undefined} onPress={(e) => pressRowClose(tabId, e)} /> : null}
     </>
   );
 });

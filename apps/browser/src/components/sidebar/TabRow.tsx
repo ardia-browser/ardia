@@ -14,7 +14,7 @@ import { ActivitySpinner, continuousCorners, FadeLabel, HoverSwap, ink, OutsideP
 import { isPinnedRow, tabTitle } from "../../state/browser/model";
 import { awayFromPin, rowAwayTitle } from "../../state/pins/organize";
 import { hidesRowIcon } from "../../state/pins/rowIcons";
-import { commitRename, endRename, startRename } from "../../state/sidebar/actions";
+import { commitRename, endRename, renameRowByDoubleClick } from "../../state/sidebar/actions";
 import { useDragItem } from "./DragProvider";
 import { SplitDropHalf } from "./DropMarks";
 import { PreviewFade, previewFade, SplitPreview, useSplitPreview } from "./SplitPreview";
@@ -155,51 +155,47 @@ export const TabRow = memo(function TabRow({
   const titleColor = quiet ? hex(withAlpha(theme.textTab, active ? tokens.quietActiveText : tokens.quietText)) : active ? theme.rowSelectedText : theme.textTab;
 
   return (
-    <View
-      {...moved}
-      ref={movedRef}
-      {...hoverProps}
-      style={moved.style as object}
-      onDoubleClick={() => void startRename(windowId, { kind: "tab", id: tabId })}
-    >
-      {tabPressView({ windowId, tab, hitSlop: rowGapSlop(0), selected, press, inSplit: !!(flags & IN_SPLIT), plainTooltip, onPressChange: setPressed, children: (
-        <>
-          <RowHoverFill cell={cell} pressed={pressed} color={pressed ? pressedFill : hoverFill} radius={radius.chrome} />
-          {surface}
-          {previewFade(preview, <>
-            {iconSlot}
-            {pip && (
-              <StatusIconButton icon="pip" color={theme.textTab} tooltip="Exit Picture in Picture" onPress={togglePip} />
-            )}
-            {(playingAudio || mute) && (
-              <StatusIconButton icon={mute ? "speaker.slash" : "speaker.wave.2"} color={theme.textTab} tooltip={muteTitle(mute)} onPress={() => toggleMute(tab.id)} />
-            )}
-            {renaming ? (
-              <RenameField
-                initial={tab.customTitle ?? tab.title}
-                placeholder={tab.title || "Tab name"}
-                color={active ? theme.rowSelectedText : theme.textPrimary}
-                surface={fill}
-                stockSurface={active && !quiet ? arcSelectedFill[theme.dark ? "dark" : "light"] : fill}
-                onDone={(text) => (text === null ? endRename({ kind: "tab", id: tabId }) : commitRename({ kind: "tab", id: tabId }, text))}
-              />
-            ) : away ? (
-              <AwayTitleLabel away={away} color={titleColor} fontSize={quiet ? SIDEBAR_TYPE.compact : SIDEBAR_TYPE.title} height={TAB_ROW.titleHeight} struck={struck} style={AWAY_FRAME} />
-            ) : (
-              <SidebarRowLabel text={title} color={titleColor} compact={quiet} struck={struck && !resetting} />
-            )}
-            <RowCloseSlot cell={cell} tabId={tab.id} renaming={renaming} radius={radius.chrome}>
-              {loading || showsUnread ? (
-                <>
-                  {loading && <ActivitySpinner style={{ width: 12, height: 12, marginRight: space.xxs }} />}
-                  {showsUnread && <UnreadCount unread={unread} ink={active ? theme.rowSelectedText : theme.textTab} onDrawn={setUnreadDrawn} />}
-                </>
-              ) : null}
-            </RowCloseSlot>
-            </>, rowSurfaceFrame(textOnly ? TAB_ROW.contentLeft - TAB_ROW.titleGap : TAB_ROW.contentLeft))}
-        </>
-      ) })}
-      {preview.values ? <SplitPreview panes={SINGLE(tabId)} values={preview.values} rowActive={active && !quiet} /> : null}
+    <View {...hoverProps}>
+      <View {...moved} ref={movedRef} style={moved.style as object}>
+        {tabPressView({ windowId, tab, hitSlop: rowGapSlop(0), selected, press, inSplit: !!(flags & IN_SPLIT), plainTooltip, onPressChange: setPressed, onDoubleClick: () => void renameRowByDoubleClick(windowId, tabId), takesRowPlace: true, children: (
+          <>
+            <RowHoverFill cell={cell} pressed={pressed} color={pressed ? pressedFill : hoverFill} radius={radius.chrome} />
+            {surface}
+            {previewFade(preview, <>
+              {iconSlot}
+              {pip && (
+                <StatusIconButton icon="pip" color={theme.textTab} tooltip="Exit Picture in Picture" onPress={togglePip} />
+              )}
+              {(playingAudio || mute) && (
+                <StatusIconButton icon={mute ? "speaker.slash" : "speaker.wave.2"} color={theme.textTab} tooltip={muteTitle(mute)} onPress={() => toggleMute(tab.id)} />
+              )}
+              {renaming ? (
+                <RenameField
+                  initial={tab.customTitle ?? tab.title}
+                  placeholder={tab.title || "Tab name"}
+                  color={active ? theme.rowSelectedText : theme.textPrimary}
+                  surface={fill}
+                  stockSurface={active && !quiet ? arcSelectedFill[theme.dark ? "dark" : "light"] : fill}
+                  onDone={(text) => (text === null ? endRename({ kind: "tab", id: tabId }) : commitRename({ kind: "tab", id: tabId }, text))}
+                />
+              ) : away ? (
+                <AwayTitleLabel away={away} color={titleColor} fontSize={quiet ? SIDEBAR_TYPE.compact : SIDEBAR_TYPE.title} height={TAB_ROW.titleHeight} struck={struck} style={AWAY_FRAME} />
+              ) : (
+                <SidebarRowLabel text={title} color={titleColor} compact={quiet} struck={struck && !resetting} />
+              )}
+              <RowCloseSlot cell={cell} tabId={tab.id} renaming={renaming} radius={radius.chrome}>
+                {loading || showsUnread ? (
+                  <>
+                    {loading && <ActivitySpinner style={{ width: 12, height: 12, marginRight: space.xxs }} />}
+                    {showsUnread && <UnreadCount unread={unread} ink={active ? theme.rowSelectedText : theme.textTab} onDrawn={setUnreadDrawn} />}
+                  </>
+                ) : null}
+              </RowCloseSlot>
+              </>, rowSurfaceFrame(textOnly ? TAB_ROW.contentLeft - TAB_ROW.titleGap : TAB_ROW.contentLeft))}
+          </>
+        ) })}
+        {preview.values ? <SplitPreview panes={SINGLE(tabId)} values={preview.values} rowActive={active && !quiet} /> : null}
+      </View>
     </View>
   );
 });
@@ -361,7 +357,7 @@ function SplitPane({ tabId, windowId, rowActive }: { tabId: string; windowId: st
   const iconGivesWay = closeShown && width < space.s + ROW_GLYPH.box + space.xs + shape.closeBox + SPLIT_PANE.closeInset * 2;
   return (
     <View {...hoverProps} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ flex: 1, minWidth: 0 }}>
-      <TabPressArea windowId={windowId} tab={tab} hitSlop={rowGapSlop(SPLIT_PANE.inset)}>
+      <TabPressArea windowId={windowId} tab={tab} hitSlop={rowGapSlop(SPLIT_PANE.inset)} takesRowPlace>
         {({ pressed }) => (
           <View
             style={{

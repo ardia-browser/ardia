@@ -14,7 +14,7 @@ import { groupLabel, groupOf } from "../pins/tabGrouping";
 import type { Tab } from "../browser/types";
 import { awaitsFirstPage } from "../tabs/pendingAddress";
 import { noteUrlCopied } from "../telemetry/urlCopies";
-import { noteRangeSelect, noteTileDoubleClick, type TileDoubleClick } from "../telemetry/tabPresses";
+import { noteRangeSelect, noteRowDoubleRename, noteTileDoubleClick, type TileDoubleClick } from "../telemetry/tabPresses";
 import { samePage } from "../../lib/url";
 import { liveOf, shownLiveOf } from "../tabs/tabLive";
 import { withLivePage } from "../tabs/livePage";
@@ -108,6 +108,11 @@ function refreshShownPage(windowId: string, tabId: string, wasShown: boolean, co
         () => outcome("missed"),
       );
   }).then((reached) => reached || outcome("missed"));
+}
+
+export function renameRowByDoubleClick(windowId: string, tabId: string) {
+  void noteRowDoubleRename();
+  return startRename(windowId, { kind: "tab", id: tabId });
 }
 
 export async function startRename(windowId: string, target: Target) {

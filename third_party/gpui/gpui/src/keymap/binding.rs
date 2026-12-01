@@ -160,7 +160,7 @@ impl KeyBinding {
             || !typed.key_char.as_ref().is_some_and(|glyph| {
                 glyph
                     .chars()
-                    .map(|c| c.to_lowercase().next().unwrap_or(c))
+                    .flat_map(char::to_lowercase)
                     .eq(target.key.chars())
             })
         {

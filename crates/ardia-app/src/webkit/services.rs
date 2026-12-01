@@ -444,13 +444,30 @@ mod mac {
                 })
         })
     }
+
+    pub fn is_main_frame(tab: &TabId, key: &str) -> bool {
+        if key.is_empty() {
+            return true;
+        }
+        FRAMES.with(|frames| {
+            frames
+                .borrow()
+                .get(&(tab.clone(), key.to_owned()))
+                .is_some_and(|info| unsafe { info.isMainFrame() })
+        })
+    }
 }
 
 #[cfg(target_os = "macos")]
 pub use mac::{
-    forget_frames, frame_count, frame_is_secure, install, page_loading, page_secure, page_url,
-    route, run, web_rect,
+    forget_frames, frame_count, frame_is_secure, install, is_main_frame, page_loading, page_secure,
+    page_url, route, run, web_rect,
 };
+
+#[cfg(not(target_os = "macos"))]
+pub fn is_main_frame(_: &TabId, key: &str) -> bool {
+    key.is_empty()
+}
 
 #[cfg(not(target_os = "macos"))]
 pub fn forget_frames(_: &TabId) {}

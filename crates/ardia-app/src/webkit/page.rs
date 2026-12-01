@@ -616,6 +616,35 @@ mod mac {
                 ask_display(self, web, origin, handler.copy());
             }
 
+            #[unsafe(method(_webViewFullscreenMayReturnToInline:))]
+            fn fullscreen_may_return_to_inline(&self, web: &WKWebView) {
+                let Some(ours) = self.web() else {
+                    return;
+                };
+                if !std::ptr::eq(Retained::as_ptr(&ours), web) {
+                    return;
+                }
+                let from_other_app = unsafe {
+                    let app: *mut AnyObject =
+                        msg_send![objc2::class!(NSApplication), sharedApplication];
+                    if app.is_null() {
+                        false
+                    } else {
+                        let active: bool = msg_send![app, isActive];
+                        if !active && !background() {
+                            let current: *mut AnyObject =
+                                msg_send![objc2::class!(NSRunningApplication), currentApplication];
+                            if !current.is_null() {
+                                let _: bool = msg_send![current, activateWithOptions: 3usize];
+                            }
+                            let _: () = msg_send![app, activateIgnoringOtherApps: true];
+                        }
+                        !active
+                    }
+                };
+                self.emit(WebKitEvent::ActivateForPictureInPicture { from_other_app });
+            }
+
             #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
             fn observe(
                 &self,
@@ -2752,6 +2781,7 @@ mod tests {
                     "webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:",
                     "v@:@@@@?",
                 ),
+                ("_webViewFullscreenMayReturnToInline:", "v@:@"),
             ],
         );
     }

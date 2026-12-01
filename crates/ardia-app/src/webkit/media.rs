@@ -28,6 +28,7 @@ pub struct Reported {
 pub struct PipReport {
     pub active: bool,
     pub unloaded: bool,
+    pub ended: bool,
 }
 
 pub fn pip_report(data: &Value) -> Option<PipReport> {
@@ -36,7 +37,34 @@ pub fn pip_report(data: &Value) -> Option<PipReport> {
         None => false,
         Some(flag) => flag.as_bool()?,
     };
-    Some(PipReport { active, unloaded })
+    let ended = match data.get("ended") {
+        None => false,
+        Some(flag) => flag.as_bool()?,
+    };
+    Some(PipReport {
+        active,
+        unloaded,
+        ended,
+    })
+}
+
+pub const PIP_RETURN_POLL_MS: u64 = 16;
+pub const PIP_RETURN_MAX_RETRIES: u8 = 15;
+pub const NOT_READY_RETRY_MS: u64 = 250;
+pub const NOT_READY_MAX_RETRIES: u8 = 8;
+
+pub fn should_defer_pip_close(
+    shown_in_window: Option<bool>,
+    held_in_full_screen: Option<bool>,
+    view_seen: bool,
+    pip_open: bool,
+    retries: u8,
+) -> bool {
+    shown_in_window == Some(true)
+        && held_in_full_screen.is_none()
+        && !view_seen
+        && pip_open
+        && retries < PIP_RETURN_MAX_RETRIES
 }
 
 pub fn full_screen_on(state: isize) -> bool {
@@ -92,6 +120,8 @@ pub struct AutoPip {
     seen_in_full_screen: bool,
     open_requests: u64,
     held_until_back: bool,
+    awaiting_next_play: bool,
+    not_ready_retries: u8,
     close_asked: bool,
     held_while_away: bool,
     cancelled_request: Option<u64>,
@@ -110,6 +140,8 @@ impl Default for AutoPip {
             seen_in_full_screen: false,
             open_requests: 0,
             held_until_back: false,
+            awaiting_next_play: false,
+            not_ready_retries: 0,
             close_asked: false,
             held_while_away: false,
             cancelled_request: None,
@@ -132,6 +164,14 @@ impl AutoPip {
         self.held_until_back
     }
 
+    pub fn awaiting_next_play(&self) -> bool {
+        self.awaiting_next_play
+    }
+
+    pub fn active_or_opening(&self) -> bool {
+        self.reported_active || self.auto_opened
+    }
+
     pub fn reported_active(&self) -> bool {
         self.reported_active
     }
@@ -143,7 +183,10 @@ impl AutoPip {
     pub fn report(&mut self, data: &Value, frame: &str) -> Option<(bool, Reported)> {
         let report = pip_report(data)?;
         let active = self.picture_in_picture(frame, report.active)?;
-        Some((active, self.reported(active, !report.unloaded)))
+        Some((
+            active,
+            self.reported(active, !report.unloaded && !report.ended),
+        ))
     }
 
     pub fn page_full_screen(&mut self, on: bool, tab: &TabId) {
@@ -161,13 +204,33 @@ impl AutoPip {
     }
 
     pub fn answered(&mut self, request: u64, opened: bool) {
-        if request != self.open_requests || opened {
-            return;
+        self.answered_with_retry(request, opened, false);
+    }
+
+    pub fn answered_with_retry(&mut self, request: u64, opened: bool, not_ready: bool) -> bool {
+        if request != self.open_requests {
+            return false;
+        }
+        if opened {
+            self.not_ready_retries = 0;
+            return false;
         }
         self.auto_opened = false;
         if self.cancelled_request == Some(request) {
             self.cancelled_request = None;
+            return false;
         }
+        if not_ready
+            && !self.seen
+            && !self.reported_active
+            && !self.held_until_back
+            && self.not_ready_retries < NOT_READY_MAX_RETRIES
+        {
+            self.not_ready_retries += 1;
+            self.awaiting_next_play = true;
+            return true;
+        }
+        false
     }
 
     pub fn sight(
@@ -216,7 +279,23 @@ impl AutoPip {
     }
 
     fn follow(&mut self, now_seen: bool, enabled: bool, playing: bool) -> SightAction {
+        if now_seen {
+            self.awaiting_next_play = false;
+            self.not_ready_retries = 0;
+        }
         if now_seen == self.seen {
+            if !now_seen
+                && self.awaiting_next_play
+                && enabled
+                && playing
+                && !self.reported_active
+                && !self.auto_opened
+            {
+                self.awaiting_next_play = false;
+                self.auto_opened = true;
+                self.open_requests += 1;
+                return SightAction::Open;
+            }
             return SightAction::None;
         }
         self.seen = now_seen;
@@ -224,6 +303,7 @@ impl AutoPip {
             if !enabled || !playing || self.reported_active {
                 return SightAction::None;
             }
+            self.awaiting_next_play = false;
             self.auto_opened = true;
             self.open_requests += 1;
             return SightAction::Open;
@@ -267,12 +347,19 @@ impl AutoPip {
 
     pub fn reported(&mut self, active: bool, dismissed: bool) -> Reported {
         let mut result = Reported::default();
+        if active {
+            self.awaiting_next_play = false;
+            self.not_ready_retries = 0;
+        }
         if !active && self.reported_active {
             self.auto_opened = false;
             self.cancelled_request = None;
             if dismissed && !self.close_asked && !self.seen && !self.held_until_back {
                 self.held_until_back = true;
+                self.awaiting_next_play = false;
                 result.held_now = true;
+            } else if !dismissed && !self.close_asked && !self.seen && !self.held_until_back {
+                self.awaiting_next_play = true;
             }
         }
         if active
@@ -292,6 +379,8 @@ impl AutoPip {
         self.picture_in_picture_frames.clear();
         self.reported_active = false;
         self.auto_opened = false;
+        self.awaiting_next_play = false;
+        self.not_ready_retries = 0;
         self.close_asked = false;
         was_active
     }
@@ -304,6 +393,8 @@ struct TabMedia {
     held_in_sight: bool,
     full_screen_state: isize,
     kept_shown_counted: bool,
+    pip_return_retries: u8,
+    pip_return_scheduled: bool,
 }
 
 #[derive(Default)]
@@ -609,10 +700,15 @@ impl AppCoordinator {
             }
             "pip" => {
                 let (was_held, reported) = with_book(|book| {
-                    let rule = &mut book.tabs.entry(tab.clone()).or_default().rule;
-                    let was_held = rule.held_until_back();
-                    let reported = rule.report(&message.data, &message.frame);
-                    (was_held && !rule.held_until_back(), reported)
+                    let media = book.tabs.entry(tab.clone()).or_default();
+                    let was_held = media.rule.held_until_back();
+                    let reported = media.rule.report(&message.data, &message.frame);
+                    if reported.is_some_and(|(active, _)| !active)
+                        && media.rule.awaiting_next_play()
+                    {
+                        media.playing.remove(&message.frame);
+                    }
+                    (was_held && !media.rule.held_until_back(), reported)
                 });
                 let Some((active, reported)) = reported else {
                     return;
@@ -694,6 +790,7 @@ impl AppCoordinator {
                 .unwrap_or_default()
         });
         let tab_again = tab.clone();
+        let me = self.weak();
         services::run(
             tab,
             frame.as_deref(),
@@ -703,11 +800,22 @@ impl AppCoordinator {
                     return;
                 }
                 let opened = answer_opened(answer.as_ref());
-                with_book(|book| {
-                    if let Some(media) = book.tabs.get_mut(&tab_again) {
-                        media.rule.answered(request, opened);
-                    }
+                let not_ready = answer.as_ref().and_then(Value::as_str) == Some("notReady");
+                let retry = with_book(|book| {
+                    book.tabs.get_mut(&tab_again).is_some_and(|media| {
+                        media.rule.answered_with_retry(request, opened, not_ready)
+                    })
                 });
+                if retry && let Some(c) = me.upgrade() {
+                    let tab_later = tab_again.clone();
+                    services::later(
+                        &c,
+                        std::time::Duration::from_millis(NOT_READY_RETRY_MS),
+                        move |c| {
+                            c.webkit_update_sight(&tab_later);
+                        },
+                    );
+                }
                 if answer.as_ref().and_then(Value::as_str) == Some("nothingPlaying") {
                     ardia_telemetry::counts::add_for(
                         consent.as_ref(),
@@ -728,7 +836,9 @@ impl AppCoordinator {
                 .unwrap_or_default()
         });
         for frame in frames {
-            services::run(tab, Some(&frame), &code, None);
+            if !services::is_main_frame(tab, &frame) {
+                services::run(tab, Some(&frame), &code, None);
+            }
         }
         services::run(tab, None, &code, answered);
         if self.bridge.lock().media.book.set_pip(tab, false) {
@@ -781,6 +891,38 @@ impl AppCoordinator {
         ) else {
             return;
         };
+        let (defer, schedule_retry) = with_book(|book| {
+            let media = book.tabs.entry(tab.clone()).or_default();
+            if seen
+                && should_defer_pip_close(
+                    shown_in_window,
+                    held_in_full_screen,
+                    view_seen,
+                    media.rule.active_or_opening(),
+                    media.pip_return_retries,
+                )
+            {
+                media.pip_return_retries = media.pip_return_retries.saturating_add(1);
+                let schedule = !std::mem::replace(&mut media.pip_return_scheduled, true);
+                (true, schedule)
+            } else {
+                media.pip_return_retries = 0;
+                (false, false)
+            }
+        });
+        if defer {
+            if schedule_retry {
+                let tab_again = tab.clone();
+                services::later(
+                    self,
+                    std::time::Duration::from_millis(PIP_RETURN_POLL_MS),
+                    move |c| {
+                        c.webkit_retry_pip_return(&tab_again);
+                    },
+                );
+            }
+            return;
+        }
         let (action, held, kept_shown, over_full_screen) = with_book(|book| {
             let media = book.tabs.entry(tab.clone()).or_default();
             let playing = !media.playing.is_empty();
@@ -833,6 +975,15 @@ impl AppCoordinator {
             }
             SightAction::None => {}
         }
+    }
+
+    fn webkit_retry_pip_return(&self, tab: &TabId) {
+        with_book(|book| {
+            if let Some(media) = book.tabs.get_mut(tab) {
+                media.pip_return_scheduled = false;
+            }
+        });
+        self.webkit_update_sight(tab);
     }
 
     pub(crate) fn webkit_media_committed(&self, tab: &TabId) {
@@ -1350,14 +1501,16 @@ mod tests {
             pip_report(&serde_json::json!({"active": true})),
             Some(PipReport {
                 active: true,
-                unloaded: false
+                unloaded: false,
+                ended: false,
             })
         );
         assert_eq!(
             pip_report(&serde_json::json!({"active": false, "unloaded": true})),
             Some(PipReport {
                 active: false,
-                unloaded: true
+                unloaded: true,
+                ended: false,
             })
         );
         for hostile in [
@@ -1476,11 +1629,12 @@ const source = readFileSync(process.argv[1], "utf8");
 class VideoElement {}
 function pageWithVideos(videos, shown = {}, parent = null) {
   const noop = () => {};
-  const listeners = {};
+  const listenerLists = {};
+  const listeners = new Proxy({}, { get: (_, name) => (event) => { for (const fn of listenerLists[name] || []) fn(event); } });
   const posted = [];
-  const document = { readyState: "complete", addEventListener: (name, run) => (listeners[name] = run), removeEventListener: noop, querySelectorAll: (s) => (s === "video" ? videos.slice() : []), dispatchEvent: () => true, pictureInPictureElement: null, body: null, documentElement: {}, ...shown };
+  const document = { readyState: "complete", addEventListener: (name, run) => (listenerLists[name] ??= []).push(run), removeEventListener: noop, querySelectorAll: (s) => (s === "video" ? videos.slice() : []), dispatchEvent: () => true, pictureInPictureElement: null, body: null, documentElement: {}, ...shown };
   const windowListeners = {};
-  const window = { document, addEventListener: (name, run) => (windowListeners[name] ??= []).push(run), location: { protocol: "https:", hostname: "example.test", origin: "https://example.test" }, navigator: {}, performance: { now: () => 0 }, setTimeout: noop, requestAnimationFrame: noop, EventTarget: class { addEventListener() {} }, HTMLVideoElement: VideoElement, webkit: { messageHandlers: { ardia: { postMessage: (m) => posted.push(m) } } } };
+  const window = { document, addEventListener: (name, run) => (windowListeners[name] ??= []).push(run), location: { protocol: "https:", hostname: "example.test", origin: "https://example.test" }, navigator: {}, performance: { now: () => 0 }, setTimeout: noop, requestAnimationFrame: noop, EventTarget: class { addEventListener() {} }, HTMLMediaElement: VideoElement, HTMLVideoElement: VideoElement, webkit: { messageHandlers: { ardia: { postMessage: (m) => posted.push(m) } } } };
   window.window = window;
   window.parent = parent ?? window;
   window.top = parent ? (parent.top ?? parent) : window;
@@ -1540,6 +1694,31 @@ presented.listeners.webkitpresentationmodechanged({ target: shown, isTrusted: tr
 shown.webkitPresentationMode = "inline";
 presented.listeners.webkitpresentationmodechanged({ target: shown, isTrusted: false });
 out.presented = presented.pips();
+let exitPipCalls = 0;
+let setModeCalls = [];
+const smooth = video("smooth", { paused: false });
+smooth.webkitPresentationMode = "picture-in-picture";
+smooth.webkitSetPresentationMode = (mode) => { setModeCalls.push(mode); smooth.webkitPresentationMode = mode; };
+const smoothPage = pageWithVideos([smooth], { pictureInPictureElement: smooth, exitPictureInPicture: () => { exitPipCalls++; } });
+smoothPage.ardia.pictureInPicture(false);
+out.close_webkit_only = { exitPipCalls, setModeCalls };
+const nextVid = Object.assign(video("next", { paused: false }), { isConnected: true, readyState: 4 });
+const nextPage = pageWithVideos([nextVid]);
+nextPage.listeners.enterpictureinpicture({ target: nextVid, isTrusted: true });
+nextVid.ended = true;
+nextPage.listeners.ended?.({ target: nextVid, isTrusted: true });
+nextVid.ended = false;
+nextVid.readyState = 1;
+nextPage.listeners.leavepictureinpicture({ target: nextVid, isTrusted: true });
+out.ended_report = nextPage.pips();
+const dismissedVid = Object.assign(video("dismissed", { paused: false }), { isConnected: true, readyState: 4 });
+const dismissedPage = pageWithVideos([dismissedVid]);
+dismissedPage.listeners.enterpictureinpicture({ target: dismissedVid, isTrusted: true });
+dismissedPage.listeners.leavepictureinpicture({ target: dismissedVid, isTrusted: true });
+out.dismissed_report = dismissedPage.pips();
+const loadingVid = Object.assign(video("loading", { paused: false }), { readyState: 1 });
+loadingVid.webkitSupportsPresentationMode = () => false;
+out.not_ready_auto = pageWithVideos([loadingVid]).ardia.pictureInPicture(true, true);
 process.stdout.write(JSON.stringify(out));
 "#;
 
@@ -1587,7 +1766,20 @@ process.stdout.write(JSON.stringify(out));
                 "presented_forged_enter": [],
                 "presented": [
                     {"active": true}
-                ]
+                ],
+                "close_webkit_only": {
+                    "exitPipCalls": 0,
+                    "setModeCalls": ["inline"]
+                },
+                "ended_report": [
+                    {"active": true},
+                    {"active": false, "ended": true}
+                ],
+                "dismissed_report": [
+                    {"active": true},
+                    {"active": false, "ended": false}
+                ],
+                "not_ready_auto": "notReady"
             })
         );
     }
@@ -1607,5 +1799,101 @@ process.stdout.write(JSON.stringify(out));
             pip_script(true, true, true),
             "window.__ardia ? window.__ardia.pictureInPicture(true, true, true) : false"
         );
+    }
+
+    #[test]
+    fn pip_report_parses_ended_flag_and_rejects_non_booleans() {
+        assert_eq!(
+            pip_report(&serde_json::json!({"active": false, "ended": true})),
+            Some(PipReport {
+                active: false,
+                unloaded: false,
+                ended: true,
+            })
+        );
+        assert_eq!(
+            pip_report(&serde_json::json!({"active": false, "ended": false})),
+            Some(PipReport {
+                active: false,
+                unloaded: false,
+                ended: false,
+            })
+        );
+        assert_eq!(
+            pip_report(&serde_json::json!({"active": false, "ended": "yes"})),
+            None
+        );
+    }
+
+    #[test]
+    fn video_ending_in_picture_in_picture_while_away_reopens_when_the_next_video_plays() {
+        let mut rule = AutoPip::default();
+        assert_eq!(away(&mut rule, false, true), Open);
+        assert_eq!(
+            rule.report(&serde_json::json!({"active": true}), "main"),
+            Some((true, Reported::default()))
+        );
+        assert_eq!(
+            rule.report(&serde_json::json!({"active": false, "ended": true}), "main"),
+            Some((false, Reported::default()))
+        );
+        assert!(!rule.held_until_back());
+        assert!(rule.awaiting_next_play());
+        assert_eq!(look(&mut rule, false, true, false), Nothing);
+        assert_eq!(look(&mut rule, false, true, true), Open);
+        rule.answered_with_retry(rule.open_requests(), false, true);
+        assert!(rule.awaiting_next_play());
+        assert_eq!(look(&mut rule, false, true, true), Open);
+        assert!(!rule.awaiting_next_play());
+        assert_eq!(look(&mut rule, true, true, true), SightAction::Close);
+    }
+
+    #[test]
+    fn user_closing_picture_in_picture_while_away_still_holds_and_never_reopens_on_next_play() {
+        let mut rule = AutoPip::default();
+        assert_eq!(away(&mut rule, false, false), Open);
+        assert_eq!(
+            rule.report(&serde_json::json!({"active": true}), "main"),
+            Some((true, Reported::default()))
+        );
+        let closed = rule
+            .report(
+                &serde_json::json!({"active": false, "ended": false}),
+                "main",
+            )
+            .expect("close report");
+        assert!(closed.1.held_now);
+        assert!(rule.held_until_back());
+        assert!(!rule.awaiting_next_play());
+        assert_eq!(look(&mut rule, false, true, true), Nothing);
+    }
+
+    #[test]
+    fn returning_to_a_tab_whose_view_is_still_hidden_defers_closing_picture_in_picture() {
+        assert!(should_defer_pip_close(Some(true), None, false, true, 0));
+        assert!(should_defer_pip_close(
+            Some(true),
+            None,
+            false,
+            true,
+            PIP_RETURN_MAX_RETRIES - 1
+        ));
+        assert!(!should_defer_pip_close(
+            Some(true),
+            None,
+            false,
+            true,
+            PIP_RETURN_MAX_RETRIES
+        ));
+        assert!(!should_defer_pip_close(Some(true), None, true, true, 0));
+        assert!(!should_defer_pip_close(Some(true), None, false, false, 0));
+        assert!(!should_defer_pip_close(
+            Some(true),
+            Some(false),
+            false,
+            true,
+            0
+        ));
+        assert!(!should_defer_pip_close(Some(false), None, false, true, 0));
     }
 }

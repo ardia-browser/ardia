@@ -9,7 +9,7 @@
   };
   let muted = false;
   const mutedByUs = new WeakSet();
-  const mediaEvents = ["play", "playing", "pause", "ended", "volumechange", "emptied", "loadedmetadata", "seeked", "ratechange"];
+  const mediaEvents = ["play", "playing", "pause", "ended", "volumechange", "emptied", "loadedmetadata", "loadeddata", "seeked", "ratechange"];
   const detached = new Set();
   const listened = new WeakSet();
   const heard = new WeakSet();
@@ -186,13 +186,25 @@
       true,
     );
   let pipVideo = null;
+  let pipEnded = false;
   const pip = (video, on) => {
     if (on ? pipVideo === video : pipVideo !== video) return;
     pipVideo = on ? video : null;
-    post("pip", { active: on });
+    if (on) {
+      pipEnded = false;
+      post("pip", { active: true });
+      return;
+    }
+    const ended = pipEnded || !!(video && (video.ended || !video.isConnected || video.readyState === 0));
+    pipEnded = false;
+    post("pip", { active: false, ended });
+    if (ended) schedule();
   };
   document.addEventListener("enterpictureinpicture", (e) => e.isTrusted && pip(e.target, true), true);
   document.addEventListener("leavepictureinpicture", (e) => e.isTrusted && pip(e.target, false), true);
+  document.addEventListener("ended", (e) => e.isTrusted && e.target === pipVideo && (pipEnded = true), true);
+  document.addEventListener("emptied", (e) => e.isTrusted && e.target === pipVideo && (pipEnded = true), true);
+  document.addEventListener("playing", (e) => e.isTrusted && e.target === pipVideo && (pipEnded = false), true);
   document.addEventListener(
     "webkitpresentationmodechanged",
     (e) => e.isTrusted && e.target instanceof HTMLVideoElement && pip(e.target, e.target.webkitPresentationMode === "picture-in-picture"),
@@ -202,6 +214,7 @@
     if (!e.isTrusted) return;
     if (pipVideo) {
       pipVideo = null;
+      pipEnded = false;
       post("pip", { active: false, unloaded: true });
     }
     if (isTop) return;
@@ -1398,8 +1411,14 @@
         }
       };
       if (!on) {
-        if (document.pictureInPictureElement) document.exitPictureInPicture();
-        for (const v of document.querySelectorAll("video")) if (v.webkitPresentationMode === "picture-in-picture") v.webkitSetPresentationMode("inline");
+        let exited = false;
+        for (const v of document.querySelectorAll("video")) {
+          if (v.webkitPresentationMode === "picture-in-picture") {
+            v.webkitSetPresentationMode("inline");
+            exited = true;
+          }
+        }
+        if (!exited && document.pictureInPictureElement) document.exitPictureInPicture();
         return true;
       }
       const videos = Array.from(document.querySelectorAll("video"));
@@ -1407,8 +1426,14 @@
       const v = videos.find(playing) || (automatic ? null : largest());
       if (!v) return automatic ? "nothingPlaying" : false;
       if (automatic && !overFullScreen && shownFullScreen()) return false;
-      if (v.webkitSupportsPresentationMode && v.webkitSupportsPresentationMode("picture-in-picture")) v.webkitSetPresentationMode("picture-in-picture");
-      else if (v.requestPictureInPicture) v.requestPictureInPicture();
+      if (v.webkitSupportsPresentationMode) {
+        if (v.webkitSupportsPresentationMode("picture-in-picture")) {
+          v.webkitSetPresentationMode("picture-in-picture");
+          return true;
+        }
+        return automatic && v.readyState < 2 ? "notReady" : false;
+      }
+      if (v.requestPictureInPicture) v.requestPictureInPicture();
       else return false;
       return true;
     },

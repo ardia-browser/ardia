@@ -132,6 +132,7 @@ pub struct ProfileUnloading {
     pub unloaded: HashSet<String>,
     pub had_pages: HashSet<String>,
     pub orphaned: HashMap<String, EngineProfileId>,
+    pub pending_deletes: HashMap<String, EngineProfileId>,
     pub last_check_at: Option<Millis>,
     pub last_release_at: Option<Millis>,
     pub eager_loaded: bool,
@@ -489,14 +490,67 @@ impl AppCoordinator {
         self.mark_dirty();
     }
 
+    pub(crate) fn delete_engine_profile(&self, engine_profile: EngineProfileId) {
+        self.close_blocker_for_profile(engine_profile);
+        if let Some(engine) = self.engine() {
+            let reply = engine.delete_profile(engine_profile);
+            let consent = crate::counted::token();
+            self.spawn(async move {
+                let result = reply.await;
+                let removed = matches!(result, Ok(true));
+                ardia_telemetry::counts::add_for(
+                    consent.as_ref(),
+                    if removed {
+                        "profile_data_removed"
+                    } else {
+                        "profile_data_left"
+                    },
+                    1,
+                );
+                if let Err(problem) = result {
+                    log::warn!("the engine kept a deleted profile's data: {problem}");
+                }
+            });
+        }
+    }
+
     pub(crate) fn release_unused_profiles(&self, state: &BrowserState) {
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
             return;
         };
+        let pending_deletes: Vec<(String, EngineProfileId)> = self
+            .bridge
+            .lock()
+            .lifecycle
+            .profiles
+            .pending_deletes
+            .iter()
+            .map(|(folder, id)| (folder.clone(), *id))
+            .collect();
+        for (folder, engine_profile) in pending_deletes {
+            if !self.bridge.lock().blocker.is_busy(engine_profile) {
+                self.close_blocker_for_profile(engine_profile);
+            }
+            if self.bridge.lock().blocker.is_busy(engine_profile)
+                || self.hidden_profile_busy(engine_profile)
+            {
+                if self.hidden_profile_busy(engine_profile) {
+                    self.release_hidden_of_profile(engine_profile);
+                }
+                continue;
+            }
+            {
+                let mut bridge = self.bridge.lock();
+                bridge.lifecycle.profiles.pending_deletes.remove(&folder);
+                bridge.lifecycle.profiles.had_pages.remove(&folder);
+            }
+            self.delete_engine_profile(engine_profile);
+        }
         let mut in_use: HashSet<String> = shown_engine_profiles(state);
         in_use.extend(cli_held_engine_profiles(state));
         {
             let bridge = self.bridge.lock();
+            in_use.extend(bridge.lifecycle.profiles.pending_deletes.keys().cloned());
             for (tab, _) in bridge.tabs.iter() {
                 if let Some(listed) = state.tab(tab.as_str()) {
                     in_use.insert(crate::reconcile::canonical_profile_folder(
@@ -1098,6 +1152,98 @@ mod tests {
         assert!(
             world.engine.profile_info(old_engine_profile).is_err(),
             "once the hidden window closes, the orphaned profile releases"
+        );
+    }
+
+    #[test]
+    fn deleting_last_sharing_space_waits_for_hidden_window_before_deleting_profile() {
+        use ardia_engine::BrowserEngine;
+        use ardia_state::actions::Action;
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (world, work, old_engine_profile, hidden) = unload_world();
+        world.app.set_hidden_timers(false);
+        let personal = ProfileId::default_profile();
+        let side = world
+            .app
+            .dispatch_quietly(Action::CreateProfile {
+                name: "Side".into(),
+                color: None,
+                icon: None,
+            })
+            .and_then(|outcome| outcome.profile)
+            .expect("side profile");
+        world.app.dispatch_quietly(Action::ShareProfileData {
+            profile: side.clone(),
+            with: work.clone(),
+        });
+        world.pump();
+
+        let held = world
+            .app
+            .reserve_hidden(
+                old_engine_profile,
+                crate::hidden_windows::Purpose::Offscreen,
+                || None,
+                |_| true,
+            )
+            .expect("the existing hidden window");
+        assert_eq!(held.window, hidden);
+
+        world.app.dispatch_quietly(Action::ShareProfileData {
+            profile: work,
+            with: personal,
+        });
+        world.pump();
+
+        world
+            .app
+            .dispatch_quietly(Action::DeleteProfile { profile: side });
+        world.pump();
+        assert!(
+            world.engine.profile_info(old_engine_profile).is_ok(),
+            "deleting the last space must not invalidate a profile while a hidden window still owns it"
+        );
+        assert!(
+            world
+                .app
+                .bridge
+                .lock()
+                .lifecycle
+                .profiles
+                .pending_deletes
+                .values()
+                .any(|id| *id == old_engine_profile),
+            "deferred delete should track the profile until the hidden window closes"
+        );
+
+        world
+            .app
+            .release_unused_profiles(&world.app.store().snapshot());
+        assert!(
+            world.engine.profile_info(old_engine_profile).is_ok(),
+            "periodic release must keep a pending-delete profile alive while the hidden window is open"
+        );
+
+        drop(held);
+        world.app.close_hidden(hidden);
+        world.app.tick_hidden_windows_at(
+            std::time::Instant::now() + crate::hidden_windows::LONGEST_RETRY,
+        );
+        world.pump();
+        assert_eq!(world.app.hidden_state(hidden), None);
+        assert!(
+            world.engine.profile_info(old_engine_profile).is_err(),
+            "once the hidden window closes, the pending delete completes"
+        );
+        assert!(
+            world
+                .app
+                .bridge
+                .lock()
+                .lifecycle
+                .profiles
+                .pending_deletes
+                .is_empty()
         );
     }
 

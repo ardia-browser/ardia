@@ -1390,7 +1390,7 @@ impl AppCoordinator {
         let reply = engine.call_service(
             "ac_tab_restore_take",
             &folder,
-            &json!({ "key": key }).to_string(),
+            &json!({ "key": key, "keep": true }).to_string(),
         );
         let me = self.weak();
         let tab = tab.clone();
@@ -1435,6 +1435,10 @@ impl AppCoordinator {
             .and_then(|value| value.get("state"))
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty());
+        let entry = saved
+            .as_ref()
+            .and_then(|value| value.get("entry"))
+            .and_then(Value::as_i64);
         let into_empty_strip = self.strip_is_empty(&state, &listed.window_id, &listed.profile_id);
         let reopening = listed.page.pending_restore().is_some();
         let restored = match state_text {
@@ -1457,6 +1461,19 @@ impl AppCoordinator {
         };
         if let Some(engine_tab) = restored {
             let _ = engine.tab_command(engine_tab, ardia_engine::TabCommand::LoadIfNeeded);
+            if let (Some(entry), Some(dir)) = (entry, self.service_profile_dir(&listed.profile_id))
+            {
+                let reply = engine.call_service(
+                    "ac_tab_restore_forget",
+                    &dir,
+                    &json!({ "entry": entry }).to_string(),
+                );
+                self.spawn(async move {
+                    if let Err(problem) = reply.await {
+                        log::debug!("the restored entry couldn't be forgotten: {problem}");
+                    }
+                });
+            }
         }
         let navigation = listed.live.navigation.clone().filter(|url| !url.is_empty());
         let internal = ardia_ui::InternalPage::of(navigation.as_deref().unwrap_or(&listed.url));

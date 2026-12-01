@@ -4389,3 +4389,90 @@ fn moving_last_space_off_folder_releases_abandoned_engine_profile() {
     );
     assert!(h.app.engine_tab(&tab).is_some());
 }
+
+#[test]
+fn stale_profile_during_tab_restore_preserves_saved_history_until_retry_succeeds() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let entry_present = Arc::new(AtomicBool::new(true));
+    let forgot = Arc::new(AtomicUsize::new(0));
+    let take_present = Arc::clone(&entry_present);
+    let forget_present = Arc::clone(&entry_present);
+    let forget_count = Arc::clone(&forgot);
+    let h = Harness::with_engine(move |engine| {
+        engine.set_service_handler("ac_tab_restore_take", move |_, args| {
+            if !take_present.load(Ordering::SeqCst) {
+                return Ok(json!({"state": null}));
+            }
+            if args.get("keep").and_then(Value::as_bool) != Some(true) {
+                take_present.store(false, Ordering::SeqCst);
+            }
+            Ok(json!({"state": "[\"https://a.example/1\",\"https://a.example/2\"]", "entry": 42}))
+        });
+        engine.set_service_handler("ac_tab_restore_forget", move |_, args| {
+            if args.get("entry").and_then(Value::as_i64) == Some(42) {
+                forget_present.store(false, Ordering::SeqCst);
+                forget_count.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(json!({}))
+        });
+        engine.set_service_handler("ac_tab_restore_tag", |_, _| Ok(json!({"ok": true})));
+    });
+    let window = h.window();
+    let work = h
+        .app
+        .dispatch_action(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap()
+        .profile
+        .expect("work profile");
+    h.app
+        .dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
+    let tab = h.open(&window, "https://a.example/2");
+    let old_profile = h.app.engine_profile(&work).expect("work profile loaded");
+    h.app.dispatch(Action::CloseTabs {
+        tabs: vec![tab],
+        last_closes_window: false,
+    });
+    h.pump();
+
+    h.engine.gate().hold_services(&["ac_tab_restore_take"]);
+    h.app.run_command("reopenClosedTab", None).unwrap();
+    h.pump();
+
+    h.engine.release_profile(old_profile).unwrap();
+    h.engine.gate().stop_holding();
+    assert_eq!(h.engine.gate().release_all(), 1);
+    h.pump();
+
+    let state = h.state();
+    let reopened = state
+        .tabs
+        .values()
+        .find(|t| t.profile_id == work && t.url == "https://a.example/2")
+        .map(|t| t.id.clone())
+        .expect("the reopened tab is present");
+    let engine_tab = h.live(&reopened);
+    let history = h.engine.navigation_entries(engine_tab).unwrap();
+    assert_eq!(
+        history.len(),
+        2,
+        "stale profile recovery must retain the restore entry and replay full back/forward history"
+    );
+    assert!(
+        state.tab(reopened.as_str()).unwrap().live.can_go_back,
+        "restored tab must retain back navigation after stale profile retry"
+    );
+    assert_eq!(
+        forgot.load(Ordering::SeqCst),
+        1,
+        "saved restore entry must be forgotten once restore succeeds"
+    );
+    assert!(!entry_present.load(Ordering::SeqCst));
+}

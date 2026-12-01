@@ -1055,26 +1055,30 @@ impl AppCoordinator {
             } => {
                 self.forget_profile_binding(&profile);
                 if let Some(engine_profile) = engine_profile {
-                    self.close_blocker_for_profile(engine_profile);
-                    if let Some(engine) = self.engine() {
-                        let reply = engine.delete_profile(engine_profile);
-                        let consent = crate::counted::token();
-                        self.spawn(async move {
-                            let result = reply.await;
-                            let removed = matches!(result, Ok(true));
-                            ardia_telemetry::counts::add_for(
-                                consent.as_ref(),
-                                if removed {
-                                    "profile_data_removed"
-                                } else {
-                                    "profile_data_left"
-                                },
-                                1,
-                            );
-                            if let Err(problem) = result {
-                                log::warn!("the engine kept a deleted profile's data: {problem}");
-                            }
-                        });
+                    self.bridge
+                        .lock()
+                        .lifecycle
+                        .profiles
+                        .orphaned
+                        .retain(|_, current| *current != engine_profile);
+                    if !self.bridge.lock().blocker.is_busy(engine_profile) {
+                        self.close_blocker_for_profile(engine_profile);
+                    }
+                    if self.bridge.lock().blocker.is_busy(engine_profile)
+                        || self.hidden_profile_busy(engine_profile)
+                    {
+                        if self.hidden_profile_busy(engine_profile) {
+                            self.release_hidden_of_profile(engine_profile);
+                        }
+                        let mut bridge = self.bridge.lock();
+                        bridge
+                            .lifecycle
+                            .profiles
+                            .pending_deletes
+                            .insert(folder.clone(), engine_profile);
+                        bridge.lifecycle.profiles.had_pages.insert(folder);
+                    } else {
+                        self.delete_engine_profile(engine_profile);
                     }
                 } else if let Some(shared_engine) = shared_engine
                     && crate::idle_profiles::unloadable(&folder)

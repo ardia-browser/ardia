@@ -504,25 +504,27 @@ impl AppCoordinator {
         else {
             return;
         };
-        let muted = self
-            .store()
-            .snapshot()
-            .tab(tab.as_str())
-            .is_some_and(|t| t.muted);
-        let host = origin
-            .trim_start_matches("https://")
-            .split(':')
-            .next()
+        let state = self.store().snapshot();
+        let Some(page) = state.tab(tab.as_str()) else {
+            return;
+        };
+        let muted = page.muted;
+        let private = page.profile_id.is_incognito();
+        let top_host = url::Url::parse(&page.url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
             .unwrap_or_default();
         let blocker_active = self
             .content_blocker_view()
-            .is_some_and(|view| view.enabled && !view.allows(host));
+            .is_some_and(|view| view.enabled && !view.allows(&top_host));
         note_webkit_media_fault(reason, muted, blocker_active);
-        self.bridge
-            .lock()
-            .media
-            .webkit_faults
-            .note(reason, site, muted, blocker_active);
+        if !private {
+            self.bridge
+                .lock()
+                .media
+                .webkit_faults
+                .note(reason, site, muted, blocker_active);
+        }
     }
 
     pub(crate) fn webkit_services_committed(&self, tab: &TabId) {
@@ -570,7 +572,24 @@ mod tests {
             engine,
             crate::coordinator::CoordinatorConfig::default(),
         );
-        let tab = super::TabId::new("canal-tab");
+        app.start();
+        app.pump();
+        app.dispatch_action(ardia_state::Action::OpenWindow {
+            kind: ardia_state::windows::WindowKind::Main,
+            profile: None,
+            url: Some("https://www.canalplus.com/live".into()),
+            frame: None,
+        })
+        .expect("a window");
+        app.pump();
+        let state = app.store().snapshot();
+        let tab = state
+            .tabs
+            .values()
+            .next()
+            .expect("the window's tab")
+            .id
+            .clone();
         assert!(super::OWNED_KINDS.contains(&"mediaFault"));
         assert!(
             app.diagnostics()

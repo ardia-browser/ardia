@@ -7,6 +7,7 @@ pub use context::*;
 use crate::{Action, AsKeystroke, Keystroke, Unbind, is_no_action, is_unbind};
 use collections::{HashSet, TypeIdHashMap};
 use smallvec::SmallVec;
+use std::cmp::Reverse;
 
 /// An opaque identifier of which version of the keymap is currently active.
 /// The keymap's version is changed whenever bindings are added or removed.
@@ -195,11 +196,12 @@ impl Keymap {
         context_stack: &[KeyContext],
         keymap_bindings: impl IntoIterator<Item = (usize, &'a KeyBinding)>,
     ) -> (SmallVec<[(BindingIndex, &'a KeyBinding); 1]>, bool) {
-        let mut matched_bindings = SmallVec::<[(usize, BindingIndex, &KeyBinding); 1]>::new();
+        let mut matched_bindings =
+            SmallVec::<[(usize, KeyMatch, BindingIndex, &KeyBinding); 1]>::new();
         let mut pending_bindings = SmallVec::<[(BindingIndex, &KeyBinding); 1]>::new();
 
         for (ix, binding) in keymap_bindings {
-            let Some(pending) = binding.match_keystrokes(input) else {
+            let Some((pending, key_match)) = binding.key_match(input) else {
                 continue;
             };
             let Some(depth) = self.binding_enabled(binding, context_stack) else {
@@ -207,14 +209,20 @@ impl Keymap {
             };
 
             if !pending {
-                matched_bindings.push((depth, BindingIndex(ix), binding));
+                matched_bindings.push((depth, key_match, BindingIndex(ix), binding));
             } else {
                 pending_bindings.push((BindingIndex(ix), binding));
             }
         }
 
-        matched_bindings.sort_by(|(depth_a, ix_a, _), (depth_b, ix_b, _)| {
-            depth_b.cmp(depth_a).then(ix_b.cmp(ix_a))
+        let prefer_exact_keys = matched_bindings.iter().any(|(_, key_match, _, _)| {
+            matches!(
+                key_match,
+                KeyMatch::ModifiedText | KeyMatch::ShiftConsumedText
+            )
+        });
+        matched_bindings.sort_by_key(|(depth, key_match, ix, _)| {
+            Reverse((*depth, prefer_exact_keys.then_some(*key_match), *ix))
         });
 
         let mut bindings: SmallVec<[_; 1]> = SmallVec::new();
@@ -226,7 +234,7 @@ impl Keymap {
         // Bindings without a meta are treated as user bindings.
         let mut no_action_meta: Option<u32> = None;
 
-        for (_, ix, binding) in matched_bindings {
+        for (_, _, ix, binding) in matched_bindings {
             let meta = binding.meta.map_or(0, |meta| meta.0);
             if is_no_action(&*binding.action) {
                 no_action_meta = Some(no_action_meta.map_or(meta, |existing| existing.min(meta)));

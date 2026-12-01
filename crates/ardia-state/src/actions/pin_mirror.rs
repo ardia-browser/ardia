@@ -1216,17 +1216,18 @@ impl Tx<'_> {
             let mut blocked = HashSet::new();
             if let Some((_, was)) = source {
                 let old_sidebar = sidebar(was.clone());
-                let old: HashSet<_> = old_sidebar
+                let old: HashMap<_, _> = old_sidebar
                     .items
                     .iter()
-                    .map(|item| item.tab.pin_key())
+                    .map(|item| (item.tab.pin_key(), item.group.as_deref()))
                     .collect();
                 blocked.extend(
                     spec.items
                         .iter()
-                        .map(|item| item.tab.pin_key())
-                        .filter(|key| !old.contains(key))
-                        .map(str::to_owned),
+                        .filter(|item| {
+                            old.get(item.tab.pin_key()).copied() != Some(item.group.as_deref())
+                        })
+                        .map(|item| item.tab.pin_key().to_owned()),
                 );
             }
             let tiles: Vec<_> = sections

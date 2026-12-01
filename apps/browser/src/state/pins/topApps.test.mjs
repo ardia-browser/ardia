@@ -196,6 +196,24 @@ test("a sidebar edit preserves the combined order of three compatible partial ti
   for (const w of windows) assert.deepEqual(topApps(w, "default"), ["a", "c", "b", "d"].map((name) => `https://${name}.example/`));
 });
 
+test("moving an existing row into a pinned group wins over a stale tile copy", () => {
+  reset();
+  const main = S().createWindow({});
+  const other = S().createWindow({});
+  const row = S().newTab(main, { url: "https://mail.example/" });
+  const second = S().newTab(main, { url: "https://sidebar.example/" });
+  S().placeTabs([row], { pinned: true, row: true });
+  S().setFocusedWindow(main);
+  const stale = tileOf(other, "default", "https://mail.example/");
+  S().tabs[stale] = { ...S().tabs[stale], pin: model.TILE_PIN };
+  S().groupTabs([row, second], { name: "Both", pinned: true });
+  for (const w of [main, other]) {
+    assert.deepEqual(topApps(w, "default"), []);
+    const group = Object.values(S().groups).find((g) => g.windowId === w && g.name === "Both");
+    assert.equal(group?.tabIds.length, 2);
+  }
+});
+
 test("converting a row to a tile keeps its metadata over stale tile copies", () => {
   reset();
   const main = S().createWindow({});

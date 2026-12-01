@@ -336,9 +336,9 @@ export function mirrorPins(s: BrowserState, prev: BrowserState): BrowserState | 
     const sidebars = new Map(ids.map((id) => [id, sidebarSection(sections.get(id)!)]));
     const source = [...before].find(([id, was]) => signature(sidebarSection(was)) !== signature(sidebars.get(id)!));
     const section = source ? sidebars.get(source[0])! : union(ordered.map((id) => sidebars.get(id)!));
-    const oldRows = new Set(source && sidebarSection(source[1]).items.map(({ tab }) => pinKeyOf(tab)));
-    const newRows = new Set(source ? section.items.map(({ tab }) => pinKeyOf(tab)).filter((key) => !oldRows.has(key)) : []);
-    const tiles = mirroredTiles(ordered, before, sections, newRows);
+    const oldRows = new Map(source && sidebarSection(source[1]).items.map(({ tab, group }) => [pinKeyOf(tab), group]));
+    const movedRows = new Set(source ? section.items.filter(({ tab, group }) => oldRows.get(pinKeyOf(tab)) !== group).map(({ tab }) => pinKeyOf(tab)) : []);
+    const tiles = mirroredTiles(ordered, before, sections, movedRows);
     const keys = new Set(tiles.map(({ tab }) => pinKeyOf(tab)));
     const spec = { ...section, items: [...tiles, ...section.items.filter(({ tab }) => !keys.has(pinKeyOf(tab)))] };
     const want = signature(spec);

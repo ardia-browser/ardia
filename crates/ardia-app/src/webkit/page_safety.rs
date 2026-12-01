@@ -1531,15 +1531,7 @@ fn remove_trash(
 }
 
 fn empty_history_trash(tabs: &std::path::Path) -> std::io::Result<()> {
-    match std::fs::symlink_metadata(tabs) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-        Ok(meta) if !meta.is_dir() => {
-            return Err(std::io::Error::other("tab history isn't a plain folder"));
-        }
-        Ok(_) => {}
-    }
-    let root = match crate::plugins::beneath::Folder::open_chosen(tabs) {
+    let root = match crate::plugins::beneath::Folder::open_read_only(tabs) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         root => root?,
     };
@@ -2887,6 +2879,27 @@ mod history_tests {
         queue_history(HistoryJob::EmptyTrash(tabs));
         queue_history(HistoryJob::Remove(folder));
         assert!(history_saved_by(soon()).succeeded);
+    }
+
+    #[test]
+    fn launch_cleanup_never_follows_a_linked_history_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let outside = elsewhere
+            .path()
+            .join("p41.trash-0F6A3C2E-9B1D-4E7A-8C55-1D2E3F4A5B6C");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("keep"), "not this profile's history").unwrap();
+        let tabs = dir.path().join("WebKit Tab History");
+        std::os::unix::fs::symlink(elsewhere.path(), &tabs).unwrap();
+        assert!(
+            empty_history_trash(&tabs).is_err(),
+            "a linked history folder is refused"
+        );
+        assert!(
+            outside.join("keep").exists(),
+            "launch cleanup followed a link out of the history folder"
+        );
     }
 
     #[test]

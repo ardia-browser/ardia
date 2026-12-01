@@ -207,6 +207,11 @@ fn patch_value(
         }
         path.push(key.clone());
         let problem = |why| format!("sync.json {} {why}", path.join("."));
+        let remove_queue = path.len() == 1 && key == "tabCloses" && next.is_none();
+        let empty_queue = Map::new();
+        let updated_object = next
+            .and_then(Value::as_object)
+            .or_else(|| remove_queue.then_some(&empty_queue));
         if path.len() == 2
             && path[0] == "tabCloses"
             && was.is_none_or(Value::is_array)
@@ -231,7 +236,7 @@ fn patch_value(
             if list.is_empty() && next.is_none() {
                 raw.remove(key);
             }
-        } else if let Some(Value::Object(updated)) = next
+        } else if let Some(updated) = updated_object
             && was.is_none_or(Value::is_object)
         {
             let previous = was.and_then(Value::as_object).cloned().unwrap_or_default();
@@ -251,6 +256,9 @@ fn patch_value(
                 return Err(problem("was linked again by another writer"));
             }
             patch_value(saved, &previous, updated, path)?;
+            if remove_queue && saved.is_empty() {
+                raw.remove(key);
+            }
         } else {
             let saved = raw.get(key);
             let same = saved == was
@@ -320,6 +328,30 @@ pub fn waiting_legacy_doc(fs: &dyn Durable, data_dir: &Path) -> Result<SyncDoc, 
         Ok(_) => Err("sync.json isn't waiting to move anymore".into()),
         Err(problem) => Err(format!("sync.json couldn't be read: {problem}")),
     }
+}
+
+pub fn check_absent_legacy_profile(
+    fs: &dyn Durable,
+    data_dir: &Path,
+    profile: &str,
+) -> Result<(), String> {
+    let bytes = fs
+        .read(&data_dir.join(LEGACY_DOC))
+        .map_err(|problem| format!("sync.json couldn't be read: {problem}"))?
+        .ok_or_else(|| "sync.json is gone".to_owned())?;
+    if !matches!(parse_legacy_doc(&bytes), LegacyDoc::Doc(_)) {
+        return Err("sync.json isn't waiting to move anymore".into());
+    }
+    let raw: Value = serde_json::from_slice(&bytes)
+        .map_err(|problem| format!("sync.json couldn't be read: {problem}"))?;
+    if raw.get("profiles").is_some_and(|profiles| {
+        profiles
+            .as_object()
+            .is_none_or(|profiles| profiles.contains_key(profile))
+    }) {
+        return Err("the profile link in sync.json couldn't be read".into());
+    }
+    Ok(())
 }
 
 pub fn patch_legacy_doc(
@@ -4312,6 +4344,35 @@ mod tests {
         assert_eq!(
             replay_tab_closes(&baseline, &local, &migrated).unwrap(),
             Some(json!({"p:1":["old", "another writer", "mine"]}))
+        );
+    }
+
+    #[test]
+    fn draining_the_last_deferred_tab_close_preserves_concurrent_additions() {
+        let with = |queue| {
+            let mut doc = SyncDoc::default();
+            doc.extra.insert("tabCloses".into(), queue);
+            doc
+        };
+        let baseline = with(json!({"p:1":["sent"]}));
+        let local = SyncDoc::default();
+        let migrated = with(json!({"p:1":["sent", "concurrent"], "p:2":["other"]}));
+        assert_eq!(
+            replay_tab_closes(&baseline, &local, &migrated).unwrap(),
+            Some(json!({"p:1":["concurrent"], "p:2":["other"]}))
+        );
+        assert_eq!(
+            replay_tab_closes(&baseline, &local, &baseline).unwrap(),
+            None
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(LEGACY_DOC);
+        std::fs::write(&path, serde_json::to_vec(&migrated.to_value()).unwrap()).unwrap();
+        patch_legacy_doc(&RealFs, dir.path(), &baseline, &local).unwrap();
+        assert_eq!(
+            waiting_legacy_doc(&RealFs, dir.path()).unwrap().extra["tabCloses"],
+            json!({"p:1":["concurrent"], "p:2":["other"]})
         );
     }
 

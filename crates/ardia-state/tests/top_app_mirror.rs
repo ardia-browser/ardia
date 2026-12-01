@@ -479,3 +479,61 @@ fn converting_a_row_to_a_tile_keeps_its_metadata_over_stale_tile_copies() {
         );
     }
 }
+
+#[test]
+fn repairing_a_window_does_not_recreate_another_profiles_synced_unpin() {
+    let (mut w, work) = with_work_profile();
+    let main = w.open();
+    let other = w.open();
+    let personal = ProfileId::default_profile();
+    share_top_apps(&mut w);
+    pin_tile(&mut w, &main, "https://mail.example/");
+    w.act(Action::SwitchProfile {
+        window: main.clone(),
+        profile: work.clone(),
+    });
+    w.act(Action::SwitchProfile {
+        window: main.clone(),
+        profile: personal.clone(),
+    });
+    let group_tab = w.open_tab(&main, "https://sidebar.example/");
+    let find = |state: &BrowserState, profile: &ProfileId| {
+        state.windows[&main]
+            .tab_ids
+            .iter()
+            .find(|id| {
+                let tab = &state.tabs[*id];
+                &tab.profile_id == profile && tab.pin.as_ref().is_some_and(TabPin::is_tile)
+            })
+            .unwrap()
+            .clone()
+    };
+    let work_pin = find(&w.state, &work);
+    ardia_state::sync_writes::from_sync(|| {
+        w.act(Action::SetPin {
+            tab: work_pin,
+            pin: None,
+        })
+    });
+    assert!(profile_tiles(&w.state, &main, &work).is_empty());
+    let missing = find(&w.state, &personal);
+    Arc::make_mut(Arc::make_mut(&mut w.state.windows).get_mut(&main).unwrap())
+        .tab_ids
+        .retain(|id| id != &missing);
+    Arc::make_mut(&mut w.state.tabs).shift_remove(&missing);
+    w.act(Action::GroupTabs {
+        tabs: vec![group_tab],
+        name: "Sidebar".into(),
+        pinned: true,
+    });
+    assert_eq!(
+        profile_tiles(&w.state, &main, &personal),
+        ["https://mail.example/"]
+    );
+    assert_eq!(
+        profile_tiles(&w.state, &other, &personal),
+        ["https://mail.example/"]
+    );
+    assert!(profile_tiles(&w.state, &main, &work).is_empty());
+    check_invariants(&w.state);
+}

@@ -1,7 +1,9 @@
-import { isPinnedRow, pinKeyOf, pinSection } from "../browser/model";
+import { isPinnedRow, pinHomeOf, pinKeyOf, pinSection } from "../browser/model";
 import type { Tab } from "../browser/types";
 import type { Item, Section } from "./pinMirror";
 import { tileFolderOf } from "./tileFolders";
+import { writingFromSync } from "./syncWrites";
+import { samePage } from "../../lib/url";
 
 export const memberSig = (t: Tab) => `${pinKeyOf(t)}\u0001${t.pinnedUrl ?? ""}\u0001${t.customTitle ?? ""}\u0001${t.customIcon ?? ""}\u0001${t.tileLetters ?? ""}\u0001${t.reopenAtPinnedUrl ?? ""}`;
 export const tileSig = (t: Tab) =>
@@ -18,24 +20,29 @@ const EDITABLE = ["pinnedUrl", "customTitle", "customIcon", "tileLetters", "reop
 const sameField = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 function mergeTiles(parts: Item[][]): Item[] {
-  const merged: Item[] = [];
-  const keys = new Set<string>();
+  const items = new Map<string, Item>();
+  for (const part of parts) for (const tile of part) if (!items.has(keyOf(tile))) items.set(keyOf(tile), tile);
+  const successors = new Map([...items.keys()].map((key) => [key, new Set<string>()]));
+  const incoming = new Map([...items.keys()].map((key) => [key, 0]));
   for (const part of parts) {
-    part.forEach((item, i) => {
-      const key = keyOf(item);
-      if (keys.has(key)) return;
-      keys.add(key);
-      const position = (anchor: Item) => merged.findIndex((other) => keyOf(other) === keyOf(anchor));
-      let at = -1;
-      for (let before = i - 1; before >= 0 && at < 0; before--) {
-        const previous = position(part[before]!);
-        if (previous >= 0) at = previous + 1;
-      }
-      for (let after = i + 1; after < part.length && at < 0; after++) at = position(part[after]!);
-      merged.splice(at < 0 ? merged.length : at, 0, item);
-    });
+    for (let i = 1; i < part.length; i++) {
+      const from = keyOf(part[i - 1]!);
+      const to = keyOf(part[i]!);
+      const edges = successors.get(from)!;
+      if (from === to || edges.has(to)) continue;
+      edges.add(to);
+      incoming.set(to, incoming.get(to)! + 1);
+    }
   }
-  return merged;
+  const pending = new Set(items.keys());
+  const ordered: Item[] = [];
+  while (pending.size) {
+    const key = [...pending].find((key) => incoming.get(key) === 0) ?? pending.values().next().value!;
+    pending.delete(key);
+    ordered.push(items.get(key)!);
+    for (const to of successors.get(key)!) incoming.set(to, incoming.get(to)! - 1);
+  }
+  return ordered;
 }
 
 export function withTileChanges(target: Item[], before: Item[], after: Item[], blocked: Set<string>, reentry: "keepDetails" | "useSource"): Item[] {
@@ -73,13 +80,27 @@ export function withTileChanges(target: Item[], before: Item[], after: Item[], b
   return out;
 }
 
+function legacyTileCopies(parts: Item[][]): Item[][] {
+  const earlier: Item[] = [];
+  return parts.map((part) => {
+    const distinct = part.filter(({ tab }) => tab.pinKey || !earlier.some(({ tab: other }) =>
+      !other.pinKey && pinKeyOf(tab) !== pinKeyOf(other) &&
+      samePage(pinHomeOf(tab), pinHomeOf(other)) &&
+      EDITABLE.every((f) => f === "pinnedUrl" || sameField(tab[f], other[f]))
+    ));
+    earlier.push(...distinct);
+    return distinct;
+  });
+}
+
 export function mirroredTiles(ordered: string[], before: Map<string, Section>, sections: Map<string, Section>, sidebar: Item[]): Item[] {
   const blocked = new Set(sidebar.map(({ tab }) => pinKeyOf(tab)));
   const tiles = new Map(ordered.map((id) => [id, topAppItems(sections.get(id)!)]));
   const prior = new Map([...before].map(([id, was]) => [id, topAppItems(was)]));
   const parts = ordered.map((id) => prior.get(id) ?? tiles.get(id)!).sort((a, b) => b.length - a.length);
-  const merged = mergeTiles(parts);
-  const edited = [...prior].find(([id, was]) => tilesSig(was) !== tilesSig(tiles.get(id)!));
-  const wanted = edited ? withTileChanges(merged, edited[1], tiles.get(edited[0])!, blocked, "useSource") : merged;
+  const edited = [...prior].filter(([id, was]) => tilesSig(was) !== tilesSig(tiles.get(id)!));
+  const changes = writingFromSync() ? edited.reverse() : edited.slice(0, 1);
+  const merged = mergeTiles(before.size ? parts : legacyTileCopies(parts));
+  const wanted = changes.reduce((merged, [id, was]) => withTileChanges(merged, was, tiles.get(id)!, blocked, "useSource"), merged);
   return wanted.filter(({ tab }) => !blocked.has(pinKeyOf(tab)));
 }

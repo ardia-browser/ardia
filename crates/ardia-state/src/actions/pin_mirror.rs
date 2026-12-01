@@ -1,6 +1,7 @@
 use super::*;
 use crate::omnibox::url::same_page;
 use crate::splits::SplitSlot;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Item {
@@ -143,30 +144,66 @@ pub(super) enum TileReentry {
     UseSource,
 }
 
-fn merge_tiles(parts: &[&[Item]]) -> Vec<Item> {
-    let mut merged: Vec<Item> = Vec::new();
-    let mut keys = HashSet::new();
-    for part in parts {
-        for (i, item) in part.iter().enumerate() {
-            if !keys.insert(item.tab.pin_key()) {
-                continue;
-            }
-            let position = |anchor: &Item| {
-                merged
-                    .iter()
-                    .position(|existing| existing.tab.pin_key() == anchor.tab.pin_key())
-            };
-            let at = part[..i]
+fn legacy_tile_copies(parts: &[&[Item]]) -> Vec<Vec<Item>> {
+    let mut earlier: Vec<&Tab> = Vec::new();
+    parts
+        .iter()
+        .map(|part| {
+            let distinct: Vec<_> = part
                 .iter()
-                .rev()
-                .find_map(position)
-                .map(|at| at + 1)
-                .or_else(|| part[i + 1..].iter().find_map(position))
-                .unwrap_or(merged.len());
-            merged.insert(at, item.clone());
+                .filter(|item| {
+                    let tab = &item.tab;
+                    tab.pin_key.is_some()
+                        || !earlier.iter().any(|other| {
+                            other.pin_key.is_none()
+                                && tab.pin_key() != other.pin_key()
+                                && same_page(pin_home(tab), pin_home(other))
+                                && editable(tab)[1..] == editable(other)[1..]
+                        })
+                })
+                .collect();
+            earlier.extend(distinct.iter().map(|&item| item.tab.as_ref()));
+            distinct.into_iter().cloned().collect()
+        })
+        .collect()
+}
+
+fn merge_tiles(parts: &[&[Item]]) -> Vec<Item> {
+    let mut items: IndexMap<&str, &Item> = IndexMap::new();
+    for part in parts {
+        for tile in *part {
+            items.entry(tile.tab.pin_key()).or_insert(tile);
         }
     }
-    merged
+    let mut successors: Vec<HashSet<usize>> = vec![HashSet::new(); items.len()];
+    let mut incoming = vec![0; items.len()];
+    for part in parts {
+        for pair in part.windows(2) {
+            let from = items.get_index_of(pair[0].tab.pin_key()).expect("tile key");
+            let to = items.get_index_of(pair[1].tab.pin_key()).expect("tile key");
+            if from != to && successors[from].insert(to) {
+                incoming[to] += 1;
+            }
+        }
+    }
+    let mut pending: BTreeSet<_> = (0..items.len()).collect();
+    let mut available: BTreeSet<_> = pending
+        .iter()
+        .copied()
+        .filter(|i| incoming[*i] == 0)
+        .collect();
+    let mut ordered = Vec::with_capacity(items.len());
+    while let Some(i) = available.pop_first().or_else(|| pending.first().copied()) {
+        pending.remove(&i);
+        ordered.push(items[i].clone());
+        for &to in &successors[i] {
+            incoming[to] -= 1;
+            if incoming[to] == 0 && pending.contains(&to) {
+                available.insert(to);
+            }
+        }
+    }
+    ordered
 }
 
 pub(super) fn with_tile_changes(
@@ -1153,17 +1190,6 @@ impl Tx<'_> {
                         .then(|| (i, pinned_section(prev, window, profile)))
                 })
                 .collect();
-            if before.is_empty() {
-                let ordered: Vec<_> = sections
-                    .iter()
-                    .map(|(_, section)| section.clone())
-                    .collect();
-                let spec = union(&ordered, true);
-                for (id, _) in &sections {
-                    self.conform(id, profile, &spec);
-                }
-                continue;
-            }
             let ordered: Vec<_> = before
                 .keys()
                 .copied()
@@ -1199,13 +1225,24 @@ impl Tx<'_> {
                 .map(|i| prior.get(i).unwrap_or(&tiles[*i]).as_slice())
                 .collect();
             parts.sort_by_key(|part| std::cmp::Reverse(part.len()));
-            let mut merged = merge_tiles(&parts);
-            if let Some((i, was)) = prior
+            let mut merged = if before.is_empty() {
+                let distinct = legacy_tile_copies(&parts);
+                let slices: Vec<_> = distinct.iter().map(Vec::as_slice).collect();
+                merge_tiles(&slices)
+            } else {
+                merge_tiles(&parts)
+            };
+            let mut edits = prior
                 .iter()
-                .find(|(i, was)| tiles_sig(was) != tiles_sig(&tiles[**i]))
-            {
+                .filter(|(i, was)| tiles_sig(was) != tiles_sig(&tiles[**i]));
+            let mut apply = |(i, was): (&usize, &Vec<Item>)| {
                 merged =
                     with_tile_changes(&merged, was, &tiles[*i], &blocked, TileReentry::UseSource);
+            };
+            if crate::sync_writes::writing_from_sync() {
+                edits.rev().for_each(apply);
+            } else if let Some(edit) = edits.next() {
+                apply(edit);
             }
             merged.retain(|item| !blocked.contains(item.tab.pin_key()));
             merged.append(&mut spec.items);

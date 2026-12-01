@@ -332,15 +332,11 @@ export function mirrorPins(s: BrowserState, prev: BrowserState): BrowserState | 
     if (new Set(sigs.values()).size === 1) continue;
     const before = new Map(ids.filter((id) => isRegularWindow(prev.windows[id]) && profilesOf(prev, prev.windows[id]!).has(profileId))
       .map((id) => [id, withSplits(prev, prev.windows[id]!, sectionOf(prev, prev.windows[id]!, profileId, prevGroups))]));
-    let spec: Section;
-    if (!before.size) spec = union(ids.map((id) => sections.get(id)!));
-    else {
-      const ordered = [...before.keys(), ...ids.filter((id) => !before.has(id))];
-      const sidebars = new Map(ids.map((id) => [id, sidebarSection(sections.get(id)!)]));
-      const source = [...before].find(([id, was]) => signature(sidebarSection(was)) !== signature(sidebars.get(id)!));
-      const section = source ? sidebars.get(source[0])! : union(ordered.map((id) => sidebars.get(id)!));
-      spec = { ...section, items: [...mirroredTiles(ordered, before, sections, section.items), ...section.items] };
-    }
+    const ordered = [...before.keys(), ...ids.filter((id) => !before.has(id))];
+    const sidebars = new Map(ids.map((id) => [id, sidebarSection(sections.get(id)!)]));
+    const source = [...before].find(([id, was]) => signature(sidebarSection(was)) !== signature(sidebars.get(id)!));
+    const section = source ? sidebars.get(source[0])! : union(ordered.map((id) => sidebars.get(id)!));
+    const spec = { ...section, items: [...mirroredTiles(ordered, before, sections, section.items), ...section.items] };
     const want = signature(spec);
     for (const id of ids) if (sigs.get(id) !== want) next = conform(next, id, profileId, spec);
   }

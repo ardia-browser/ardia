@@ -296,60 +296,73 @@ impl Tx<'_> {
             if sigs.iter().all(|s| *s == sigs[0]) {
                 continue;
             }
-            let section_before = |m: &Member| -> Section {
-                match m.window.as_ref().and_then(|w| regular(prev.windows.get(w))) {
-                    Some(before) if profiles_of(prev, before).contains(&m.profile) => {
-                        section_of(prev, before, &m.profile)
+            let previous: Vec<Option<Section>> = members
+                .iter()
+                .map(|member| {
+                    if let Some(win) = member
+                        .window
+                        .as_ref()
+                        .and_then(|w| regular(prev.windows.get(w)))
+                        .filter(|w| profiles_of(prev, w).contains(&member.profile))
+                    {
+                        return Some(section_of(prev, win, &member.profile));
                     }
-                    _ => parked_section(prev, &m.profile),
-                }
-            };
-            let was_parked = |p: &ProfileId| -> Option<String> {
-                (!had_place(p) && prev.persisted.parked_pins.contains_key(p))
-                    .then(|| top_app_sig(&parked_section(prev, p)))
-            };
-            let was = |m: &Member| -> Option<String> {
-                match &m.window {
-                    None => (!had_place(&m.profile)
-                        && prev.persisted.parked_pins.contains_key(&m.profile))
-                    .then(|| top_app_sig(&parked_section(prev, &m.profile))),
-                    Some(w) => match regular(prev.windows.get(w)) {
-                        Some(before) if profiles_of(prev, before).contains(&m.profile) => {
-                            Some(top_app_sig(&section_of(prev, before, &m.profile)))
-                        }
-                        _ => was_parked(&m.profile),
-                    },
-                }
-            };
-            let mut changed = members
-                .iter()
-                .enumerate()
-                .filter(|(i, member)| was(member).is_some_and(|b| b != sigs[*i]));
-            let source = (!turned_on)
-                .then(|| {
-                    changed
-                        .clone()
-                        .find(|(i, member)| {
-                            let present: HashSet<_> = sections[*i]
-                                .items
-                                .iter()
-                                .filter(|item| is_top_app_item(item))
-                                .map(|item| item.tab.pin_key())
-                                .collect();
-                            top_app_items(&section_before(member))
-                                .iter()
-                                .any(|item| !present.contains(item.tab.pin_key()))
-                        })
-                        .or_else(|| changed.next())
-                        .map(|(i, _)| i)
+                    (!had_place(&member.profile)
+                        && prev.persisted.parked_pins.contains_key(&member.profile))
+                    .then(|| parked_section(prev, &member.profile))
                 })
-                .flatten();
-            let old: Vec<usize> = members
+                .collect();
+            let old: Vec<_> = previous
                 .iter()
                 .enumerate()
-                .filter(|(_, m)| was(m).is_some())
-                .map(|(i, _)| i)
+                .filter_map(|(i, section)| section.as_ref().map(|_| i))
                 .collect();
+            let mut previous_tiles: HashMap<&ProfileId, HashSet<&str>> = HashMap::new();
+            for &i in &old {
+                previous_tiles
+                    .entry(&members[i].profile)
+                    .or_default()
+                    .extend(
+                        previous[i]
+                            .iter()
+                            .flat_map(|section| section.items.iter())
+                            .filter(|item| is_top_app_item(item))
+                            .map(|item| item.tab.pin_key()),
+                    );
+            }
+            let mut edits = old.iter().copied().filter_map(|i| {
+                let previous = previous[i].as_ref()?;
+                let local: HashSet<_> = previous
+                    .items
+                    .iter()
+                    .map(|item| item.tab.pin_key())
+                    .collect();
+                let profile_tiles = &previous_tiles[&members[i].profile];
+                let before = top_app_items(previous);
+                let after: Vec<_> = top_app_items(&sections[i])
+                    .into_iter()
+                    .filter(|item| {
+                        let key = item.tab.pin_key();
+                        local.contains(key) || !profile_tiles.contains(key)
+                    })
+                    .collect();
+                (tiles_sig(&before) != tiles_sig(&after)).then_some((i, before, after))
+            });
+            let edit = if turned_on {
+                None
+            } else {
+                edits
+                    .clone()
+                    .find(|(_, before, after)| {
+                        let present: HashSet<_> =
+                            after.iter().map(|item| item.tab.pin_key()).collect();
+                        before
+                            .iter()
+                            .any(|item| !present.contains(item.tab.pin_key()))
+                    })
+                    .or_else(|| edits.next())
+            };
+            let source = edit.as_ref().map(|(i, _, _)| *i);
             let receives =
                 |i: usize| source.is_some() || turned_on || (!old.is_empty() && !old.contains(&i));
             let merged_items: Vec<Item> = if source.is_some() {
@@ -372,13 +385,6 @@ impl Tx<'_> {
                     .collect();
                 top_app_items(&union(&parts, true))
             };
-            let (before_items, after_items) = match source {
-                Some(src) => (
-                    top_app_items(&section_before(&members[src])),
-                    top_app_items(&sections[src]),
-                ),
-                None => (Vec::new(), Vec::new()),
-            };
             for (i, member) in members.iter().enumerate() {
                 if Some(i) == source || !receives(i) {
                     continue;
@@ -397,14 +403,8 @@ impl Tx<'_> {
                     }
                 }
                 let own = top_app_items(&sections[i]);
-                let tiles: Vec<Item> = if source.is_some() {
-                    with_tile_changes(
-                        &own,
-                        &before_items,
-                        &after_items,
-                        &blocked,
-                        TileReentry::KeepDetails,
-                    )
+                let tiles: Vec<Item> = if let Some((_, before, after)) = &edit {
+                    with_tile_changes(&own, before, after, &blocked, TileReentry::KeepDetails)
                 } else {
                     merged_items
                         .iter()

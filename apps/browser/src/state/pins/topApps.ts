@@ -137,35 +137,39 @@ export function mirrorTopApps(s: BrowserState, prev: BrowserState): BrowserState
     const sections = members.map(sectionNow);
     const sigs = sections.map(topAppSig);
     if (new Set(sigs).size === 1) continue;
-    const sectionBefore = ({ window: w, profileId: p }: Member): Section => {
+    const beforeSections = members.map(({ window: w, profileId: p }) => {
       const before = w ? prev.windows[w] : undefined;
-      return isRegularWindow(before) && profilesOf(prev, before).has(p) ? sectionOf(prev, before, p, prevGroups) : parkedSection(prev, p);
-    };
-    const wasParked = (p: string) => (!hadPlace(p) && prev.parkedPins[p] ? topAppSig(parkedSection(prev, p)) : null);
-    const was = ({ window: w, profileId: p }: Member) => {
-      if (!w) return hadPlace(p) || !prev.parkedPins[p] ? null : topAppSig(parkedSection(prev, p));
-      const before = prev.windows[w];
-      return isRegularWindow(before) && profilesOf(prev, before).has(p) ? topAppSig(sectionOf(prev, before, p, prevGroups)) : wasParked(p);
-    };
-    const changed = turnedOn ? [] : members.flatMap((m, i) => {
-      const before = was(m);
-      return before !== null && before !== sigs[i] ? [i] : [];
+      if (isRegularWindow(before) && profilesOf(prev, before).has(p)) return sectionOf(prev, before, p, prevGroups);
+      return !hadPlace(p) && prev.parkedPins[p] ? parkedSection(prev, p) : null;
     });
-    const source = changed.find((i) => {
-      const present = new Set(topAppItems(sections[i]!).map(({ tab }) => pinKeyOf(tab)));
-      return topAppItems(sectionBefore(members[i]!)).some(({ tab }) => !present.has(pinKeyOf(tab)));
-    }) ?? changed[0] ?? -1;
-    const old = members.map((m, i) => (was(m) === null ? null : i)).filter((i): i is number => i !== null);
+    const old = beforeSections.flatMap((section, i) => section ? [i] : []);
+    const previousTiles = new Map<string, Set<string>>();
+    for (const i of old) {
+      const p = members[i]!.profileId;
+      const keys = previousTiles.get(p) ?? new Set<string>();
+      for (const item of topAppItems(beforeSections[i]!)) keys.add(pinKeyOf(item.tab));
+      previousTiles.set(p, keys);
+    }
+    const edits = turnedOn ? [] : old.flatMap((i) => {
+      const section = beforeSections[i]!;
+      const local = new Set(section.items.map(({ tab }) => pinKeyOf(tab)));
+      const profileTiles = previousTiles.get(members[i]!.profileId)!;
+      const before = topAppItems(section);
+      const after = topAppItems(sections[i]!).filter(({ tab }) => local.has(pinKeyOf(tab)) || !profileTiles.has(pinKeyOf(tab)));
+      if (tilesSig(before) === tilesSig(after)) return [];
+      const present = new Set(after.map(({ tab }) => pinKeyOf(tab)));
+      return [{ i, before, after, removed: before.some(({ tab }) => !present.has(pinKeyOf(tab))) }];
+    });
+    const edit = edits.find(({ removed }) => removed) ?? edits[0];
+    const source = edit?.i ?? -1;
     const receives = (i: number) => source >= 0 || turnedOn || (old.length > 0 && !old.includes(i));
     const merged = source >= 0 ? [] : topAppItems(union((old.length ? old : members.map((_, i) => i)).map((i) => ({ ...sections[i]!, items: topAppItems(sections[i]!) }))));
-    const before = source >= 0 ? topAppItems(sectionBefore(members[source]!)) : [];
-    const after = source >= 0 ? topAppItems(sections[source]!) : [];
     members.forEach(({ window: w, profileId: p }, i) => {
       if (i === source || !receives(i)) return;
       const blocked = new Set(sections[i]!.items.filter((x) => !isTopAppItem(x)).map((x) => pinKeyOf(x.tab)));
       if (!w) for (const e of next.parkedPins[p]?.tabs ?? []) if (!isParkedTile(e)) blocked.add(e.id);
       const own = topAppItems(sections[i]!);
-      const tiles = source >= 0 ? withTileChanges(own, before, after, blocked, "keepDetails") : merged.filter((x) => !blocked.has(pinKeyOf(x.tab)));
+      const tiles = edit ? withTileChanges(own, edit.before, edit.after, blocked, "keepDetails") : merged.filter((x) => !blocked.has(pinKeyOf(x.tab)));
       if (tilesSig(tiles) === sigs[i]) return;
       if (!w) {
         next = withParkedTiles(next, p, tiles);

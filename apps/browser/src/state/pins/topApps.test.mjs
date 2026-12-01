@@ -120,6 +120,64 @@ for (const missing of [9, 1, 2]) test(`pinned group edits preserve shared Top Ap
   assert.deepEqual(topApps(main, independent), independentTiles);
 });
 
+test("repairing one profile's replica does not restore a tile another profile unpinned through Sync", () => {
+  reset();
+  const { w: main, work } = spaces();
+  const other = S().createWindow({});
+  const groupTab = S().newTab(main, { url: "https://sidebar.example/" });
+  syncRemoves(tileOf(main, work, "https://mail.com"));
+  assert.deepEqual(topApps(main, work), []);
+  const incomplete = tileOf(main, "default", "https://mail.com");
+  S().windows[main].tabIds = S().windows[main].tabIds.filter((id) => id !== incomplete);
+  delete S().tabs[incomplete];
+  S().groupTabs([groupTab], { pinned: true });
+  assert.deepEqual(topApps(main, "default"), ["https://mail.com"]);
+  assert.deepEqual(topApps(other, "default"), ["https://mail.com"]);
+  assert.deepEqual(topApps(main, work), []);
+});
+
+test("one Sync commit can edit different tiles in separate windows", () => {
+  reset();
+  const a = S().createWindow({});
+  const b = S().createWindow({});
+  for (const name of ["a", "b"]) {
+    S().pinTabs([S().newTab(a, { url: `https://${name}.example/` })], true);
+  }
+  const first = tileOf(a, "default", "https://a.example/");
+  const second = tileOf(b, "default", "https://b.example/");
+  const missing = tileOf(b, "default", "https://a.example/");
+  S().setFocusedWindow(b);
+  S().windows[b].tabIds = S().windows[b].tabIds.filter((id) => id !== missing);
+  delete S().tabs[missing];
+  writes.fromSync(() => useBrowser.setState((s) => ({ tabs: {
+    ...s.tabs,
+    [first]: { ...s.tabs[first], customTitle: "First" },
+    [second]: { ...s.tabs[second], customTitle: "Second" },
+  } })));
+  for (const w of [a,b]) {
+    assert.equal(S().tabs[tileOf(w, "default", "https://a.example/")].customTitle, "First");
+    assert.equal(S().tabs[tileOf(w, "default", "https://b.example/")].customTitle, "Second");
+  }
+});
+
+test("a sidebar edit preserves the combined order of three compatible partial tile copies", () => {
+  reset();
+  const windows = Array.from({ length: 3 }, () => S().createWindow({}));
+  const [main] = windows;
+  const pin = (name) => S().pinTabs([S().newTab(main, { url: `https://${name}.example/` })], true);
+  for (const name of ["a", "c", "b", "d"]) pin(name);
+  const sidebar = S().newTab(main, { url: "https://sidebar.example/" });
+  S().setFocusedWindow(main);
+  windows.forEach((w, i) => {
+    const absent = ["b", "c", "ad"][i];
+    const missing = [...absent].map((name) => tileOf(w, "default", `https://${name}.example/`));
+    S().windows[w].tabIds = S().windows[w].tabIds.filter((id) => !missing.includes(id));
+    for (const id of missing) delete S().tabs[id];
+  });
+  S().groupTabs([sidebar], { pinned: true });
+  for (const w of windows) assert.deepEqual(topApps(w, "default"), ["a", "c", "b", "d"].map((name) => `https://${name}.example/`));
+});
+
 test("converting a row to a tile keeps its metadata over stale tile copies", () => {
   reset();
   const main = S().createWindow({});

@@ -754,6 +754,9 @@ impl AppCoordinator {
                 });
             }
             WebKitEvent::Fullscreen(on) => {
+                if on {
+                    self.webkit_watch_sight();
+                }
                 self.dispatch_quietly(Action::UpdatePage {
                     tab,
                     update: PageUpdate {

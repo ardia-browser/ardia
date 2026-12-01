@@ -59,25 +59,50 @@ constexpr uint64_t kSiteDataTypes =
     chrome_browsing_data_remover::DATA_TYPE_SITE_DATA &
     ~chrome_browsing_data_remover::DATA_TYPE_EXTERNAL_PROTOCOL_DATA;
 
+class SiteClearFence {
+ public:
+  SiteClearFence(base::WeakPtr<Profile> profile, std::string domain)
+      : profile_(std::move(profile)), domain_(std::move(domain)) {
+    if (profile_) {
+      StateFor<StorageClears>(profile_.get()).BeganSite(domain_);
+    }
+  }
+  SiteClearFence(SiteClearFence&& other) noexcept
+      : profile_(std::move(other.profile_)),
+        domain_(std::move(other.domain_)) {
+    other.profile_ = base::WeakPtr<Profile>();
+  }
+  SiteClearFence& operator=(const SiteClearFence&) = delete;
+  SiteClearFence(const SiteClearFence&) = delete;
+  ~SiteClearFence() { End(); }
+
+  void End() {
+    if (profile_) {
+      StateFor<StorageClears>(profile_.get()).EndedSite(domain_);
+      profile_ = base::WeakPtr<Profile>();
+    }
+  }
+
+ private:
+  base::WeakPtr<Profile> profile_;
+  std::string domain_;
+};
+
 class SiteDataCleared : public content::BrowsingDataRemover::Observer {
  public:
   SiteDataCleared(content::BrowsingDataRemover* remover,
                   Reply reply,
                   uint32_t cookies,
-                  base::WeakPtr<Profile> profile,
-                  std::string domain)
+                  SiteClearFence fence)
       : reply_(std::move(reply)),
         cookies_(cookies),
-        profile_(std::move(profile)),
-        domain_(std::move(domain)) {
+        fence_(std::move(fence)) {
     observation_.Observe(remover);
   }
 
   void OnBrowsingDataRemoverDone(uint64_t failed_data_types) override {
     observation_.Reset();
-    if (profile_) {
-      StateFor<StorageClears>(profile_.get()).EndedSite(domain_);
-    }
+    fence_.End();
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(
                        [](Reply reply, uint32_t cookies, bool storage) {
@@ -92,8 +117,7 @@ class SiteDataCleared : public content::BrowsingDataRemover::Observer {
  private:
   Reply reply_;
   const uint32_t cookies_;
-  base::WeakPtr<Profile> profile_;
-  const std::string domain_;
+  SiteClearFence fence_;
   base::ScopedObservation<content::BrowsingDataRemover,
                           content::BrowsingDataRemover::Observer>
       observation_{this};
@@ -109,7 +133,7 @@ AC_PROFILE_CALL(ac_site_data_clear, ardia::OffTheRecord::kAllow) {
         base::DictValue().Set("cookies", false).Set("storage", false));
   }
   const std::string domain = ardia::RegistrableDomainOf(site);
-  ardia::StateFor<ardia::StorageClears>(call.profile()).BeganSite(domain);
+  ardia::SiteClearFence fence(call.profile()->GetWeakPtr(), domain);
   network::mojom::CookieManager* cookies =
       call.profile()->GetDefaultStoragePartition()
           ->GetCookieManagerForBrowserProcess();
@@ -117,7 +141,7 @@ AC_PROFILE_CALL(ac_site_data_clear, ardia::OffTheRecord::kAllow) {
       ardia::SiteFilter(domain)->BuildCookieDeletionFilter(),
       base::BindOnce(
           [](ardia::Reply reply, base::WeakPtr<Profile> profile,
-             std::string domain, uint32_t own) {
+             std::string domain, ardia::SiteClearFence fence, uint32_t own) {
             if (!profile) {
               return reply.Send(base::DictValue()
                                     .Set("cookies", static_cast<int>(own))
@@ -129,8 +153,8 @@ AC_PROFILE_CALL(ac_site_data_clear, ardia::OffTheRecord::kAllow) {
                     ardia::CookiesPartitionedUnder(domain),
                     base::BindOnce(
                         [](ardia::Reply reply, base::WeakPtr<Profile> profile,
-                           std::string domain, uint32_t own,
-                           uint32_t embedded) {
+                           std::string domain, ardia::SiteClearFence fence,
+                           uint32_t own, uint32_t embedded) {
                           const uint32_t deleted = own + embedded;
                           if (!profile) {
                             return reply.Send(
@@ -149,10 +173,12 @@ AC_PROFILE_CALL(ac_site_data_clear, ardia::OffTheRecord::kAllow) {
                                       ORIGIN_TYPE_PROTECTED_WEB,
                               ardia::SiteFilter(domain),
                               new ardia::SiteDataCleared(
-                                  remover, std::move(reply), deleted, profile,
-                                  domain));
+                                  remover, std::move(reply), deleted,
+                                  std::move(fence)));
                         },
-                        std::move(reply), profile, domain, own));
+                        std::move(reply), profile, domain, std::move(fence),
+                        own));
           },
-          call.TakeReply(), call.profile()->GetWeakPtr(), domain));
+          call.TakeReply(), call.profile()->GetWeakPtr(), domain,
+          std::move(fence)));
 }

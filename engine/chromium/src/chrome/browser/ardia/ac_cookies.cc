@@ -24,6 +24,7 @@
 #include "chrome/browser/ardia/ac_sensitive_args.h"
 #include "chrome/browser/ardia/ac_storage_clears.h"
 #include "content/public/browser/storage_partition.h"
+#include "net/base/schemeful_site.h"
 #include "net/cookies/canonical_cookie.h"
 #include "net/cookies/cookie_access_result.h"
 #include "net/cookies/cookie_constants.h"
@@ -94,6 +95,8 @@ struct Imported {
   bool dated = false;
   std::string site;
   StorageClears::Mark mark;
+  std::string partition_site;
+  StorageClears::Mark partition_mark;
 };
 
 std::optional<Imported> ToCookie(const base::Value& entry, base::Time now) {
@@ -171,7 +174,8 @@ std::optional<Imported> ToCookie(const base::Value& entry, base::Time now) {
     return std::nullopt;
   }
   return Imported{std::move(cookie), std::move(source_url),
-                  created.has_value(), std::string(), StorageClears::Mark()};
+                  created.has_value(), std::string(), StorageClears::Mark(),
+                  std::string(), StorageClears::Mark()};
 }
 
 struct Counts {
@@ -331,7 +335,10 @@ void WriteNew(base::WeakPtr<Profile> profile,
   const StorageClears& clears = StateFor<StorageClears>(profile.get());
   for (Imported* newest : NewestOfEachCookie(cookies, counts)) {
     Imported& imported = *newest;
-    if (!clears.StillAsMarked(imported.site, imported.mark)) {
+    if (!clears.StillAsMarked(imported.site, imported.mark) ||
+        (!imported.partition_site.empty() &&
+         !clears.StillAsMarked(imported.partition_site,
+                               imported.partition_mark))) {
       ++counts.stopped_by_clear;
       continue;
     }
@@ -406,6 +413,16 @@ AC_PROFILE_CALL(ac_cookies_import, ardia::Sensitive{ardia::kMaxArgsBytes}) {
     if (cookie) {
       cookie->site = ardia::RegistrableDomainOf(cookie->source_url);
       cookie->mark = clears.MarkFor(cookie->site);
+      if (const std::optional<net::CookiePartitionKey>& key =
+              cookie->cookie->PartitionKey();
+          key.has_value() && key->IsSerializeable()) {
+        std::string partition_site =
+            ardia::RegistrableDomainOf(key->site().GetURL());
+        if (!partition_site.empty() && partition_site != cookie->site) {
+          cookie->partition_mark = clears.MarkFor(partition_site);
+          cookie->partition_site = std::move(partition_site);
+        }
+      }
       cookies.push_back(std::move(*cookie));
     } else {
       ++counts.rejected;

@@ -1001,6 +1001,16 @@ pub fn begin_site_data_clear(profile: &str) -> LocalBoxFuture<'static, bool> {
     .boxed_local()
 }
 
+struct SiteClearGuard(Option<String>);
+
+impl Drop for SiteClearGuard {
+    fn drop(&mut self) {
+        if let Some(profile) = self.0.take() {
+            end_site_data_clear(None, &profile, false, false);
+        }
+    }
+}
+
 pub fn clear_one_site(
     engine: Arc<dyn ardia_engine::BrowserEngine>,
     dir: String,
@@ -1008,14 +1018,14 @@ pub fn clear_one_site(
     origin: String,
 ) -> LocalBoxFuture<'static, ardia_engine::EngineResult<Value>> {
     let settled = begin_site_data_clear(&carry_profile);
+    let guard = SiteClearGuard(Some(carry_profile));
     async move {
+        let _guard = guard;
         let _ = settled.await;
-        let cleared = Services::new(engine.as_ref(), &dir)
+        Services::new(engine.as_ref(), &dir)
             .sites()
             .clear_data(&origin)
-            .await;
-        end_site_data_clear(None, &carry_profile, false, false);
-        cleared
+            .await
     }
     .boxed_local()
 }
@@ -3221,6 +3231,22 @@ mod tests {
         assert!(
             write_allowed(&profile, clear_epoch(&profile)),
             "carries planned after the clear write again"
+        );
+    }
+
+    #[test]
+    fn dropping_a_site_clear_releases_its_fence() {
+        let (app, mock, profile, _page) = carry_app("site-clear-drop");
+        let engine: Arc<dyn ardia_engine::BrowserEngine> = mock;
+        let dir = app.profile_dir_of(&profile).expect("the profile's folder");
+        let before = clear_epoch(&profile);
+        let clear = clear_one_site(engine, dir, profile.clone(), "https://example.com".into());
+        assert!(!write_allowed(&profile, clear_epoch(&profile)));
+        drop(clear);
+        assert!(clear_epoch(&profile) > before);
+        assert!(
+            write_allowed(&profile, clear_epoch(&profile)),
+            "a dropped site clear does not leave carries blocked"
         );
     }
 

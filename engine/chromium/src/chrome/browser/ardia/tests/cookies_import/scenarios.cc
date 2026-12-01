@@ -288,6 +288,63 @@ void ACookieImportedWhileASiteIsClearingWaits() {
   Expect(Count(carry, "stoppedByClear") == 1, scenario, "it counts as stopped");
 }
 
+base::DictValue PartitionedWebKit(std::string name,
+                                  std::string value,
+                                  std::string domain,
+                                  std::string top_level_site) {
+  base::DictValue entry = WebKit(std::move(name), std::move(value), std::move(domain), "none", true);
+  entry.Set("partitionKey", base::DictValue()
+                                .Set("topLevelSite", std::move(top_level_site))
+                                .Set("crossSite", true));
+  return entry;
+}
+
+void APartitionedCookieStopsWhenItsTopLevelSiteClears() {
+  const std::string scenario = "a partitioned cookie whose top-level site clears while cookies are read";
+  Profile profile;
+  network::mojom::CookieManager& manager = profile.partition.cookie_manager;
+  manager.before_answer = [&] {
+    ardia::StorageClears& clears = ardia::StateFor<ardia::StorageClears>(&profile);
+    clears.BeganSite("example.com");
+    clears.EndedSite("example.com");
+  };
+  ardia::Outcome outcome;
+  {
+    ardia::Call call(&profile,
+                     base::DictValue()
+                         .Set("cookies",
+                              Entries(PartitionedWebKit("embed", "w", "other.net", "https://sub.example.com"),
+                                      WebKit("plain", "w", "other.net", "lax")))
+                         .Set("replaceOlder", true),
+                     &outcome);
+    ac_cookies_import(call);
+  }
+  Expect(outcome.result.FindInt("stoppedByClear") == 1, scenario,
+         "the partitioned cookie is stopped, " +
+             std::to_string(outcome.result.FindInt("stoppedByClear").value_or(-1)));
+  Expect(std::ranges::none_of(manager.cookies, [](const CanonicalCookie& c) { return c.Name() == "embed"; }),
+         scenario, "the partitioned cookie isn't written");
+  Expect(std::ranges::any_of(manager.cookies, [](const CanonicalCookie& c) { return c.Name() == "plain"; }),
+         scenario, "an unpartitioned cookie on other.net is still written");
+}
+
+void APartitionedCookieStopsWhileItsTopLevelSiteIsClearing() {
+  const std::string scenario = "a partitioned cookie imported while its top-level site is clearing";
+  Profile profile;
+  ardia::StateFor<ardia::StorageClears>(&profile).BeganSite("example.com");
+  Carry carry;
+  network::mojom::CookieManager& manager = profile.partition.cookie_manager;
+  {
+    ardia::Call call(&profile,
+                     base::DictValue().Set("cookies",
+                                           Entries(PartitionedWebKit("embed", "w", "other.net", "https://example.com"))),
+                     &carry.outcome);
+    ac_cookies_import(call);
+  }
+  Expect(manager.cookies.empty(), scenario, "nothing is written while the top-level site is clearing");
+  Expect(Count(carry, "stoppedByClear") == 1, scenario, "it counts as stopped");
+}
+
 void ADatedCopyBeatsAnUndatedOne() {
   const std::string scenario = "an undated copy and a dated copy of one cookie";
   Carry carry = CarryBack({Chromium("sid", "c1", "example.com", CookieSameSite::LAX_MODE)},
@@ -317,6 +374,8 @@ int main() {
   AClearWhileChromiumsCookiesAreReadStopsThatSite(false);
   AClearWhileChromiumsCookiesAreReadStopsThatSite(true);
   ACookieImportedWhileASiteIsClearingWaits();
+  APartitionedCookieStopsWhenItsTopLevelSiteClears();
+  APartitionedCookieStopsWhileItsTopLevelSiteIsClearing();
   if (failures) {
     std::printf("%d failures\n", failures);
     return 1;

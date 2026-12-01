@@ -53,11 +53,11 @@ class Done : public content::BrowsingDataRemover::Observer {
     observation_.Observe(remover);
   }
 
+  ~Done() override { End(); }
+
   void OnBrowsingDataRemoverDone(uint64_t failed_data_types) override {
     observation_.Reset();
-    if (fenced_) {
-      StateFor<StorageClears>(fenced_.get()).EndedEverySite();
-    }
+    End();
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(
                        [](Reply reply, bool ok) {
@@ -68,6 +68,12 @@ class Done : public content::BrowsingDataRemover::Observer {
   }
 
  private:
+  void End() {
+    if (fenced_) {
+      StateFor<StorageClears>(fenced_.get()).EndedEverySite();
+      fenced_ = base::WeakPtr<Profile>();
+    }
+  }
   Reply reply_;
   base::WeakPtr<Profile> fenced_;
   base::ScopedObservation<content::BrowsingDataRemover,

@@ -34,7 +34,9 @@ pub fn armed(tab: &TabId, ask: &UploadAsk) -> ArmedPanel {
     answerer.map_or(ArmedPanel::NotArmed, |answer| answer(tab, ask))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+pub const MAX_ACCEPTED: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Accepted {
     Identifier(&'static str),
     Mime(String),
@@ -59,13 +61,12 @@ pub fn accepted(mimes: &[String], extensions: &[String]) -> Vec<Accepted> {
         let ext = ext.strip_prefix('.').unwrap_or(ext);
         (!ext.is_empty()).then(|| Accepted::Extension(ext.to_owned()))
     });
-    let mut out: Vec<Accepted> = Vec::new();
-    for item in by_mime.chain(by_extension) {
-        if !out.contains(&item) {
-            out.push(item);
-        }
-    }
-    out
+    let mut seen = std::collections::HashSet::new();
+    by_mime
+        .chain(by_extension)
+        .filter(|item| seen.insert(item.clone()))
+        .take(MAX_ACCEPTED)
+        .collect()
 }
 
 pub fn picks(paths: Vec<String>, multiple: bool) -> Option<Vec<String>> {
@@ -333,6 +334,8 @@ mod tests {
             ]
         );
         assert!(accepted(&[], &[]).is_empty());
+        let many: Vec<String> = (0..100_000).map(|n| format!(".x{n}")).collect();
+        assert_eq!(accepted(&[], &many).len(), MAX_ACCEPTED);
     }
 
     #[test]

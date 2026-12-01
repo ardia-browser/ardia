@@ -110,7 +110,7 @@ mod macos {
                 "",
                 b"<title>popper</title><script>window.open(\"/popup\");</script>".to_vec(),
             ),
-            "/upload" => ("200 OK", "text/html", "", UPLOAD.as_bytes().to_vec()),
+            "/upload" | "/upload?again" => ("200 OK", "text/html", "", UPLOAD.as_bytes().to_vec()),
             "/popup" | "/allowed-popup" => ("200 OK", "text/html", "", b"<title>popup</title>".to_vec()),
             "/cookie-popper" => (
                 "200 OK",
@@ -298,7 +298,7 @@ mod macos {
         unsafe {
             let view: *mut AnyObject = view.0.cast();
             let frame = objc2_foundation::NSRect::new(
-                objc2_foundation::NSPoint::new(0.0, 0.0),
+                objc2_foundation::NSPoint::new(-20000.0, -20000.0),
                 objc2_foundation::NSSize::new(800.0, 600.0),
             );
             let window: *mut AnyObject = msg_send![class!(NSWindow), alloc];
@@ -314,11 +314,12 @@ mod macos {
             let content: *mut AnyObject = msg_send![&*window, contentView];
             let _: () = msg_send![content, addSubview: view];
             let _: () = msg_send![view, setFrame: frame];
+            let _: () = msg_send![&*window, orderBack: std::ptr::null::<AnyObject>()];
             Some(window)
         }
     }
 
-    fn uploads_reach_the_page(run: &mut Run, tab: &TabId, dir: &Path) {
+    fn uploads_reach_the_page(run: &mut Run, tab: &TabId, dir: &Path, base: &str, seen: &Seen) {
         let asks: Asks = Arc::new(Mutex::new(Vec::new()));
         let answers: Answers = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let (seen_asks, queued) = (asks.clone(), answers.clone());
@@ -384,6 +385,27 @@ mod macos {
             cancelled_quietly
                 && wait(5, || picked_names(tab, "one").as_deref() == Some("b.txt"))
                 && asked().len() == 4,
+        );
+        answer(ArmedPanel::NotArmed);
+        click_field(tab, "one");
+        let sheet_up = wait(5, || {
+            let sheet: Option<objc2::rc::Retained<AnyObject>> =
+                unsafe { msg_send![&*window, attachedSheet] };
+            sheet.is_some_and(|sheet| unsafe {
+                let open: objc2::runtime::Bool =
+                    msg_send![&*sheet, isKindOfClass: class!(NSOpenPanel)];
+                open.as_bool()
+            })
+        });
+        page::load(tab, &format!("{base}/upload?again"));
+        let sheet_gone = wait(5, || {
+            let sheet: Option<objc2::rc::Retained<AnyObject>> =
+                unsafe { msg_send![&*window, attachedSheet] };
+            sheet.is_none()
+        });
+        run.check(
+            "an unarmed chooser shows the open panel as a sheet, and leaving the page takes it away",
+            sheet_up && sheet_gone && wait(10, titled(seen, "upload")),
         );
         unsafe {
             let view: *mut AnyObject = page::view(tab).map_or(std::ptr::null_mut(), |v| v.0.cast());
@@ -861,7 +883,7 @@ mod macos {
 
         page::load(&tab, &format!("{base}/upload"));
         if wait(10, titled(&seen, "upload")) {
-            uploads_reach_the_page(&mut run, &tab, &scratch);
+            uploads_reach_the_page(&mut run, &tab, &scratch, &base, &seen);
         } else {
             run.check("the upload page loads", false);
         }

@@ -286,6 +286,9 @@ impl AppCoordinator {
         tab: &ardia_state::TabId,
         ask: crate::webkit::file_panel::UploadAsk,
     ) -> ArmedPanel {
+        if ask.directories {
+            return ArmedPanel::NotArmed;
+        }
         let state = self.store().snapshot();
         if !crate::control_methods::eligible_tab(&state, tab.as_str()) {
             return ArmedPanel::NotArmed;
@@ -296,7 +299,7 @@ impl AppCoordinator {
         let ask = FilePanelAsk {
             save: false,
             multiple: ask.multiple,
-            files: !ask.directories,
+            files: true,
             ..FilePanelAsk::default()
         };
         self.answer_armed_panel_in(&state, window.as_str(), &ask)

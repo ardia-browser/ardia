@@ -984,7 +984,7 @@ fn files_arm_upload_answers_the_tabs_next_chooser_with_its_own_copies() {
 }
 
 #[test]
-fn a_webkit_folder_chooser_turns_an_upload_arm_down_and_a_file_chooser_takes_one() {
+fn a_webkit_folder_chooser_leaves_an_upload_arm_for_the_next_file_chooser() {
     use ardia_app::webkit::file_panel::UploadAsk;
     let mut rig = files_rig();
     let (_scratch, real) = real_dir();
@@ -1005,14 +1005,16 @@ fn a_webkit_folder_chooser_turns_an_upload_arm_down_and_a_file_chooser_takes_one
             directories: true,
         },
     );
-    assert!(
-        !matches!(folder, ArmedPanel::Chose(_)),
-        "a folder chooser never gets an armed file"
+    assert_eq!(
+        folder,
+        ArmedPanel::NotArmed,
+        "a folder chooser is never answered, so the person's own panel shows"
     );
-    let row = rig.arm_row(&first);
-    assert_eq!(row["state"], "failed");
-    assert_eq!(row["reason"], "wantsFolder");
-    let second = arm(&mut rig);
+    assert_eq!(
+        rig.arm_row(&first)["state"],
+        "armed",
+        "and the arm waits on"
+    );
     let ArmedPanel::Chose(picked) = rig.app.answer_armed_webkit_panel(
         &tab,
         UploadAsk {
@@ -1024,7 +1026,7 @@ fn a_webkit_folder_chooser_turns_an_upload_arm_down_and_a_file_chooser_takes_one
     };
     assert_eq!(picked.len(), 1);
     assert!(picked[0].ends_with("/0/report.pdf"));
-    assert_eq!(rig.arm_row(&second)["state"], "answered");
+    assert_eq!(rig.arm_row(&first)["state"], "answered");
 }
 
 #[test]

@@ -137,6 +137,7 @@ pub enum Sheet {
         offer: Option<String>,
         edits: u64,
         consent: Option<ardia_telemetry::Consent>,
+        sheet: u64,
     },
     EngineRule {
         site: Option<String>,
@@ -1866,6 +1867,7 @@ fn save_sheet(
             saving: false,
             offer: None,
             edits: asked,
+            sheet: asked_sheet,
             ..
         }) => {
             let typed = field_text(view, 0, cx);
@@ -1926,11 +1928,15 @@ fn save_sheet(
                         saving,
                         offer,
                         edits,
+                        sheet,
                         ..
                     }) = view.sub.sheet.as_mut()
                     else {
                         return;
                     };
+                    if *sheet != asked_sheet {
+                        return;
+                    }
                     *saving = false;
                     if *edits != asked {
                         return;
@@ -2722,6 +2728,7 @@ fn run_parameterised(
                 offer: None,
                 edits: 0,
                 consent: None,
+                sheet: next_site_sheet(),
             },
             &[("example.com", String::new())],
             window,
@@ -2747,6 +2754,7 @@ fn allow_subdomains(
         offer: Some(pattern),
         edits: asked,
         consent,
+        sheet: asked_sheet,
         ..
     }) = view.sub.sheet.clone()
     else {
@@ -2783,11 +2791,15 @@ fn allow_subdomains(
                 saving,
                 offer,
                 edits,
+                sheet,
                 ..
             }) = view.sub.sheet.as_mut()
             else {
                 return;
             };
+            if *sheet != asked_sheet {
+                return;
+            }
             *saving = false;
             if *edits != asked {
                 return;
@@ -2812,6 +2824,12 @@ fn allow_subdomains(
         },
     );
     cx.notify();
+}
+
+static SITE_SHEETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn next_site_sheet() -> u64 {
+    SITE_SHEETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }
 
 pub const GRANT_FAILED: &str = "Ardia couldn't give the extension access to that site.";

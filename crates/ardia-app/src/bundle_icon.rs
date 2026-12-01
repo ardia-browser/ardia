@@ -1,5 +1,6 @@
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use sha2::{Digest, Sha256};
 
@@ -148,6 +149,66 @@ pub struct Synced {
     pub ok: bool,
 }
 
+struct SyncJob {
+    writer: Arc<BundleIconWriter>,
+    ticket: u64,
+    shown: String,
+}
+
+struct SyncWorker {
+    pending: Mutex<VecDeque<crate::counted::Counted<SyncJob>>>,
+    wake: Condvar,
+}
+
+impl SyncWorker {
+    fn shared() -> &'static Arc<Self> {
+        static WORKER: OnceLock<Arc<SyncWorker>> = OnceLock::new();
+        WORKER.get_or_init(|| {
+            let worker = Arc::new(SyncWorker {
+                pending: Mutex::new(VecDeque::new()),
+                wake: Condvar::new(),
+            });
+            let loop_worker = Arc::clone(&worker);
+            let carried = crate::counted::carried();
+            let spawned = std::thread::Builder::new()
+                .name("ardia-bundle-icon".into())
+                .spawn(move || {
+                    let _counting = carried.enter();
+                    loop {
+                        let job = {
+                            let mut queue = loop_worker
+                                .pending
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner());
+                            while queue.is_empty() {
+                                queue = loop_worker
+                                    .wake
+                                    .wait(queue)
+                                    .unwrap_or_else(|p| p.into_inner());
+                            }
+                            queue.pop_front()
+                        };
+                        if let Some(job) = job {
+                            job.run(|job| {
+                                job.writer.sync_now(job.ticket, &job.shown);
+                            });
+                        }
+                    }
+                });
+            if let Err(problem) = spawned {
+                log::warn!("the bundle icon worker didn't start: {problem}");
+            }
+            worker
+        })
+    }
+
+    fn enqueue(&self, job: SyncJob) {
+        let mut queue = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        queue.push_back(crate::counted::Counted::new(job));
+        self.wake.notify_one();
+    }
+}
+
 impl BundleIconWriter {
     pub fn new(disk: Arc<dyn IconDisk>) -> Arc<Self> {
         Arc::new(BundleIconWriter {
@@ -209,18 +270,11 @@ impl BundleIconWriter {
 
     pub fn sync(self: &Arc<Self>, shown: &str, chosen: bool) {
         let ticket = self.ticket(chosen);
-        let me = Arc::clone(self);
-        let shown = shown.to_owned();
-        let carried = crate::counted::carried();
-        let spawned = std::thread::Builder::new()
-            .name("ardia-bundle-icon".into())
-            .spawn(move || {
-                let _counting = carried.enter();
-                me.sync_now(ticket, &shown);
-            });
-        if let Err(problem) = spawned {
-            log::warn!("the bundle icon sync didn't start: {problem}");
-        }
+        SyncWorker::shared().enqueue(SyncJob {
+            writer: Arc::clone(self),
+            ticket,
+            shown: shown.to_owned(),
+        });
     }
 }
 
@@ -383,5 +437,84 @@ mod tests {
             })
         );
         assert_eq!(*disk.icon.lock().unwrap(), None);
+    }
+
+    #[test]
+    fn concurrent_writers_serialize_disk_writes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::{Duration, Instant};
+
+        struct SerialDisk {
+            icon: Mutex<Option<String>>,
+            written: Mutex<Vec<(String, String)>>,
+            active: Arc<AtomicUsize>,
+            peak: Arc<AtomicUsize>,
+        }
+
+        impl IconDisk for SerialDisk {
+            fn written(&self) -> Vec<(String, String)> {
+                self.written.lock().unwrap().clone()
+            }
+            fn remember(&self, written: Vec<(String, String)>) {
+                *self.written.lock().unwrap() = written;
+            }
+            fn fingerprint(&self) -> Option<String> {
+                self.icon
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|id| format!("fp-{id}"))
+            }
+            fn writable(&self) -> bool {
+                true
+            }
+            fn set_icon(&self, id: Option<&str>) -> bool {
+                let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+                self.peak.fetch_max(now, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(2));
+                *self.icon.lock().unwrap() = id.map(str::to_owned);
+                self.active.fetch_sub(1, Ordering::SeqCst);
+                true
+            }
+        }
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let disks: Vec<Arc<SerialDisk>> = (0..3)
+            .map(|_| {
+                Arc::new(SerialDisk {
+                    icon: Mutex::new(None),
+                    written: Mutex::new(Vec::new()),
+                    active: Arc::clone(&active),
+                    peak: Arc::clone(&peak),
+                })
+            })
+            .collect();
+        let writers: Vec<Arc<BundleIconWriter>> = disks
+            .iter()
+            .map(|disk| BundleIconWriter::new(Arc::clone(disk) as Arc<dyn IconDisk>))
+            .collect();
+
+        for id in ["midnight", "daylight", "plum", "ocean", "noir", "plum"] {
+            for writer in &writers {
+                writer.sync(id, true);
+            }
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if disks
+                .iter()
+                .all(|disk| disk.icon.lock().unwrap().as_deref() == Some("plum"))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        for disk in &disks {
+            assert_eq!(disk.icon.lock().unwrap().as_deref(), Some("plum"));
+        }
+        assert_eq!(peak.load(Ordering::SeqCst), 1);
     }
 }

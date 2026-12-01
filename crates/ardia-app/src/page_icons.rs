@@ -92,7 +92,15 @@ impl AppCoordinator {
         url: &str,
     ) -> Option<ardia_ui::primitives::favicon::FaviconInker> {
         let inked = inked_page_icon_key(&page_icon_key(profile, url));
-        self.bridge.lock().icons.get(&inked)?.template.as_ref()?;
+        let bridge = self.bridge.lock();
+        let entry = bridge.icons.get(&inked)?;
+        if let Some(image) = &entry.dark_contrast {
+            return Some(ardia_ui::primitives::favicon::FaviconInker::DarkClassic(
+                Arc::clone(image),
+            ));
+        }
+        entry.template.as_ref()?;
+        drop(bridge);
         let me = self.weak();
         Some(ardia_ui::primitives::favicon::FaviconInker::new(
             move |color| me.upgrade()?.bridge.lock().icons.inked(&inked, color),
@@ -153,7 +161,9 @@ impl AppCoordinator {
                             let key = page_icon_key(&profile, &page);
                             let entry = favicons::prepare(&bytes);
                             let image = entry.as_ref().map(|entry| Arc::clone(&entry.image));
-                            if let Some(entry) = entry.filter(|entry| entry.template.is_some()) {
+                            if let Some(entry) = entry.filter(|entry| {
+                                entry.template.is_some() || entry.dark_contrast.is_some()
+                            }) {
                                 bridge.icons.settle(
                                     &inked_page_icon_key(&key),
                                     Some(entry),

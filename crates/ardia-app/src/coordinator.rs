@@ -3764,6 +3764,20 @@ impl UiHost for AppCoordinator {
         self.media_pip_open_for(tab_id)
     }
 
+    fn pip_window_is_key(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            unsafe extern "C" {
+                fn ardia_pip_window_is_key() -> bool;
+            }
+            unsafe { ardia_pip_window_is_key() }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
     fn toggle_media_pip(&self, tab_id: TabId) {
         self.toggle_pip_for(tab_id);
     }

@@ -713,6 +713,15 @@ pub(crate) mod tests {
         note_input(FrameSlot::Main, 5);
         frame(FrameSlot::Main, 5, Instant::now(), [1, 1, 1]);
         assert_eq!(input_to_frame(), 1);
+        note_input(FrameSlot::Main, 5);
+        record::period_began_at(now_ns());
+        note_input(FrameSlot::Main, 5);
+        frame(FrameSlot::Main, 5, Instant::now(), [1, 1, 1]);
+        assert_eq!(
+            input_to_frame(),
+            2,
+            "input still pending from the earlier period doesn't hide the first one in this period"
+        );
     }
 
     #[test]
@@ -729,6 +738,39 @@ pub(crate) mod tests {
         assert!(
             record::take_queued_hangs().is_empty(),
             "its freeze event belongs to the earlier period"
+        );
+        assert_eq!(recent_hangs().len(), 1, "the stall is still a recent hang");
+    }
+
+    #[test]
+    fn a_main_thread_turn_whose_clock_reading_races_a_period_change_stays_out_of_it() {
+        let _guard = lock();
+        record::reset_for_tests();
+        mark_main_thread();
+        let busy_since = record::main_busy_began_while_a_period_begins();
+        record::main_busy_ended(busy_since + 450_000_000);
+        assert_eq!(span_count(Span::MainBusy), 0, "main-thread turn");
+        assert_eq!(report::totals().stalls, [0; 6], "its stall");
+        assert!(record::take_queued_hangs().is_empty());
+    }
+
+    #[test]
+    fn a_slow_span_whose_stall_callback_crosses_a_period_change_stays_out_of_the_new_period() {
+        fn rotate_period() -> &'static str {
+            record::begin_hang_period();
+            "rotate"
+        }
+
+        let _guard = lock();
+        record::reset_for_tests();
+        mark_main_thread();
+        set_action_in_flight(rotate_period);
+        let slow = span(Span::SessionSave);
+        slow.end_after(Duration::from_millis(450));
+        assert_eq!(span_count(Span::SessionSave), 0, "slow span");
+        assert!(
+            record::take_queued_hangs().is_empty(),
+            "freeze event after rotation belongs to the earlier period"
         );
         assert_eq!(recent_hangs().len(), 1, "the stall is still a recent hang");
     }

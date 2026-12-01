@@ -234,22 +234,45 @@ pub fn span(span: Span) -> SpanGuard {
     }
 }
 
-impl Drop for SpanGuard {
+impl SpanGuard {
     #[inline]
-    fn drop(&mut self) {
-        let Some(start) = self.start else {
-            return;
-        };
-        let end = Instant::now();
-        let counted = began_in_period(ns_at(start), self.period);
+    fn finish_at(&mut self, start: Instant, end: Instant) {
         if self.previous != OFF_MAIN {
             CURRENT_SPAN.store(self.previous, Relaxed);
             let us = end.saturating_duration_since(start).as_micros() as u64;
             if us >= STALL_FLOOR_US {
-                blocked_main(ns_at(start), ns_at(end), us, self.span.name(), counted);
+                blocked_main(
+                    ns_at(start),
+                    ns_at(end),
+                    us,
+                    self.span.name(),
+                    Some(self.period),
+                );
             }
         }
-        finish(self.span, start, end, counted);
+        finish(
+            self.span,
+            start,
+            end,
+            began_in_period(ns_at(start), self.period),
+        );
+    }
+
+    #[cfg(test)]
+    pub(crate) fn end_after(mut self, elapsed: Duration) {
+        if let Some(start) = self.start.take() {
+            self.finish_at(start, start + elapsed);
+        }
+    }
+}
+
+impl Drop for SpanGuard {
+    #[inline]
+    fn drop(&mut self) {
+        let Some(start) = self.start.take() else {
+            return;
+        };
+        self.finish_at(start, Instant::now());
     }
 }
 
@@ -266,6 +289,14 @@ fn began_this_period(start_ns: u64) -> bool {
 #[inline]
 fn began_in_period(start_ns: u64, period: u64) -> bool {
     period == current_period() && began_this_period(start_ns)
+}
+
+#[inline]
+fn in_period(start_ns: u64, period: Option<u64>) -> bool {
+    match period {
+        Some(period) => began_in_period(start_ns, period),
+        None => began_this_period(start_ns),
+    }
 }
 
 #[inline]
@@ -599,7 +630,7 @@ pub fn note_input(slot: FrameSlot, window: u64) {
     let period = current_period();
     let now = now_ns();
     with_window(window, Some(slot), |entry| {
-        if entry.input_ns == 0 {
+        if (entry.input_ns == 0 || entry.input_period < period) && period == current_period() {
             entry.input_ns = now;
             entry.input_period = period;
         }
@@ -770,12 +801,12 @@ pub struct Opening {
 }
 
 pub fn window_opening(slot: FrameSlot) -> Opening {
-    let period = current_period();
+    let span = span(slot.open_span());
     Opening {
         slot,
-        started_ns: if ENABLED { now_ns() } else { 0 },
-        period,
-        span: span(slot.open_span()),
+        started_ns: span.start.map_or(0, ns_at),
+        period: span.period,
+        span,
     }
 }
 
@@ -869,18 +900,40 @@ pub const HANG_EVENT_FLOOR_US: u64 = 400_000;
 static REPORTED_UNTIL_NS: AtomicU64 = AtomicU64::new(0);
 
 #[cold]
-fn blocked_main(start_ns: u64, end_ns: u64, us: u64, name: &'static str, counted: bool) {
+fn blocked_main(start_ns: u64, end_ns: u64, us: u64, name: &'static str, period: Option<u64>) {
     if start_ns < REPORTED_UNTIL_NS.load(Relaxed) {
         return;
     }
     REPORTED_UNTIL_NS.fetch_max(end_ns, Relaxed);
-    stall(start_ns, us, name, counted);
+    stall(start_ns, us, name, period);
 }
 
-pub(crate) fn main_busy_began(at_ns: u64) {
+pub(crate) fn main_busy_began_now() {
+    main_busy_began_reading(now_ns);
+}
+
+fn main_busy_began_reading(clock: impl FnOnce() -> u64) {
+    let period = current_period();
+    let at_ns = clock();
     INPUT_WAIT_NS.store(0, Relaxed);
-    BUSY_PERIOD.store(current_period(), Relaxed);
+    BUSY_PERIOD.store(period, Relaxed);
     BUSY_SINCE_NS.store(at_ns, Relaxed);
+}
+
+#[cfg(test)]
+pub(crate) fn main_busy_began(at_ns: u64) {
+    main_busy_began_reading(|| at_ns);
+}
+
+#[cfg(test)]
+pub(crate) fn main_busy_began_while_a_period_begins() -> u64 {
+    let mut began = 0;
+    main_busy_began_reading(|| {
+        began = now_ns();
+        period_began_at(began);
+        began
+    });
+    began
 }
 
 pub fn input_waited(waited: Duration) {
@@ -912,8 +965,8 @@ pub(crate) fn main_busy_ended(at_ns: u64) {
         return;
     }
     let us = (at_ns - since) / 1_000;
-    let counted = began_in_period(since, BUSY_PERIOD.load(Relaxed));
-    if counted {
+    let period = BUSY_PERIOD.load(Relaxed);
+    if began_in_period(since, period) {
         SPANS[Span::MainBusy as usize].record_us(us);
     }
     if us < STALL_FLOOR_US || since < REPORTED_UNTIL_NS.load(Relaxed) {
@@ -926,21 +979,21 @@ pub(crate) fn main_busy_ended(at_ns: u64) {
         .map(Culprit::name)
         .or_else(|| current_span().map(Span::name))
         .unwrap_or("unattributed");
-    stall(since, us, culprit, counted);
+    stall(since, us, culprit, Some(period));
 }
 
 #[cfg(test)]
 pub(crate) fn note_stall(at_ns: u64, us: u64, culprit: &'static str) {
-    stall(at_ns, us, culprit, began_this_period(at_ns));
+    stall(at_ns, us, culprit, None);
 }
 
-fn stall(at_ns: u64, us: u64, culprit: &'static str, counted: bool) {
+fn stall(at_ns: u64, us: u64, culprit: &'static str, period: Option<u64>) {
     let bucket = STALL_LIMITS_US
         .iter()
         .position(|limit| us < *limit)
         .unwrap_or(STALL_LIMITS_US.len());
     LONGEST_STALL_US.fetch_max(us, Relaxed);
-    if counted {
+    if in_period(at_ns, period) {
         STALLS[bucket].fetch_add(1, Relaxed);
         PERIOD_LONGEST_STALL_US.fetch_max(us, Relaxed);
     }
@@ -966,7 +1019,8 @@ fn stall(at_ns: u64, us: u64, culprit: &'static str, counted: bool) {
     hangs.recent[slot] = Some(hang);
     hangs.next = (slot + 1) % MAX_HANGS;
     hangs.total += 1;
-    if counted && us >= HANG_EVENT_FLOOR_US && hangs.queued_ever < MAX_HANG_EVENTS {
+    if in_period(at_ns, period) && us >= HANG_EVENT_FLOOR_US && hangs.queued_ever < MAX_HANG_EVENTS
+    {
         hangs.queued_ever += 1;
         hangs.queued.push(hang);
     }
@@ -990,9 +1044,10 @@ pub(crate) fn take_period_longest_stall() -> u64 {
 }
 
 pub(crate) fn begin_hang_period() {
+    let hangs = HANGS.lock();
     PERIOD_STARTED_NS.store(now_ns(), Relaxed);
     PERIOD.fetch_add(1, Release);
-    if let Ok(mut hangs) = HANGS.lock() {
+    if let Ok(mut hangs) = hangs {
         hangs.queued.clear();
         hangs.queued_ever = 0;
     }

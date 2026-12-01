@@ -84,6 +84,7 @@ pub struct Outcome {
     pub closed_windows: Vec<WindowId>,
     pub bookmark: Option<BookmarkId>,
     pub ended_downloads: Vec<Download>,
+    pub closed_cast_dialogs: Vec<i32>,
     pub counts: Vec<(&'static str, u64)>,
 }
 
@@ -892,15 +893,30 @@ impl BrowserState {
         }
         let mut cast_dismissed = false;
         for window in &out.changes.windows {
-            let Some(w) = next.windows.get(window) else {
-                continue;
-            };
-            if let Some(Popover::Cast(tab, _)) = &w.chrome.popover
-                && !next.tab_is_active_or_peek(window.as_str(), tab)
+            let cast = next
+                .windows
+                .get(window)
+                .and_then(|w| match &w.chrome.popover {
+                    Some(Popover::Cast(tab, id)) => Some((tab, *id)),
+                    _ => None,
+                });
+            let shown = cast
+                .filter(|(tab, _)| next.tab_is_active_or_peek(window.as_str(), tab))
+                .map(|(_, id)| id);
+            if cast.is_some()
+                && shown.is_none()
                 && let Some(w) = Arc::make_mut(&mut next.windows).get_mut(window)
             {
                 Arc::make_mut(w).chrome.popover = None;
                 cast_dismissed = true;
+            }
+            if let Some(Popover::Cast(_, previous)) = prev
+                .windows
+                .get(window)
+                .and_then(|w| w.chrome.popover.as_ref())
+                && shown != Some(*previous)
+            {
+                out.closed_cast_dialogs.push(*previous);
             }
         }
         if cast_dismissed {

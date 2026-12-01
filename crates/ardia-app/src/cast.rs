@@ -1,7 +1,7 @@
 use ardia_engine::{CastDialog, CastSink, EngineEvent, EngineTabId, GlobalCommand, PromptKey};
 use ardia_state::Action;
+use ardia_state::TabId;
 use ardia_state::windows::Popover;
-use ardia_state::{TabId, WindowId};
 use ardia_ui::host_data::{
     CastDevice, CastDeviceKind, CastDeviceState, CastPanel, HostTopics, cast_mode,
 };
@@ -176,11 +176,6 @@ impl AppCoordinator {
                 window: window.id.clone(),
                 popover: Some(Popover::Cast(tab, dialog.id)),
             });
-            if let Some(Popover::Cast(_, previous)) = current
-                && *previous != dialog.id
-            {
-                self.close_cast_dialog(*previous);
-            }
         } else if !dialog.open
             && matches!(current, Some(Popover::Cast(_, shown)) if *shown == dialog.id)
         {
@@ -191,26 +186,13 @@ impl AppCoordinator {
         }
     }
 
-    fn close_cast_dialog(&self, id: i32) {
-        if let Some(engine) = self.engine()
+    pub(crate) fn close_cast_dialog(&self, id: i32) {
+        let held = self.bridge.lock().prompts.holds(&PromptKey::CastDialog(id));
+        if held
+            && let Some(engine) = self.engine()
             && let Err(problem) = engine.global(GlobalCommand::CloseCastDialog { dialog_id: id })
         {
             log::debug!("the Cast dialog was already closed: {problem}");
-        }
-    }
-
-    pub(crate) fn note_popover_change(&self, window: &WindowId, next: Option<&Popover>) {
-        let state = self.store.snapshot();
-        let current = state
-            .window(window.as_str())
-            .and_then(|w| w.chrome.popover.as_ref());
-        if let Some(Popover::Cast(_, id)) = current
-            && current != next
-        {
-            self.close_cast_dialog(*id);
-        }
-        if next.is_some() {
-            self.close_popup(window);
         }
     }
 }

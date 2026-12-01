@@ -591,6 +591,42 @@ fn peek_cast_ignores_updates_from_an_older_dialog() {
 }
 
 #[test]
+fn peek_cast_native_dialog_closes_when_its_owner_is_hidden() {
+    let h = Harness::new(CoordinatorConfig::default(), |_| {});
+    let peek = open_peek_for_cast(&h);
+    let alternate = h
+        .app
+        .dispatch_action(Action::NewTab {
+            window: h.window(),
+            tab: ardia_state::actions::NewTab {
+                url: Some("https://elsewhere.example/".into()),
+                background: true,
+                ..Default::default()
+            },
+        })
+        .unwrap()
+        .tab
+        .unwrap();
+    report_cast(&h, &peek, 7);
+    assert_eq!(cast_popover(&h), Some(Popover::Cast(peek.clone(), 7)));
+    h.app
+        .dispatch_action(Action::ActivateTab { tab: alternate })
+        .unwrap();
+    assert_eq!(cast_popover(&h), None);
+    assert!(
+        h.app.engine_tab(&peek).is_some(),
+        "the hidden Peek remains live"
+    );
+    assert!(
+        h.engine
+            .calls()
+            .contains(&MockCall::Global(GlobalCommand::CloseCastDialog {
+                dialog_id: 7
+            }))
+    );
+}
+
+#[test]
 fn imports_stream_progress_per_stage_and_report_failures() {
     let h = Harness::new(CoordinatorConfig::default(), |_| {});
     let (hits, _subscription) = h.counter(HostTopics::IMPORT);

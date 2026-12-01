@@ -897,7 +897,7 @@ impl AppCoordinator {
         let name = action_name(&action);
         match self.store.dispatch(action) {
             Ok(outcome) => {
-                self.cancel_ended_downloads(&outcome);
+                self.apply_engine_dismissals(&outcome);
                 Some(outcome)
             }
             Err(problem) => {
@@ -907,7 +907,10 @@ impl AppCoordinator {
         }
     }
 
-    fn cancel_ended_downloads(&self, outcome: &Outcome) {
+    fn apply_engine_dismissals(&self, outcome: &Outcome) {
+        for id in &outcome.closed_cast_dialogs {
+            self.close_cast_dialog(*id);
+        }
         for ended in &outcome.ended_downloads {
             self.command_download(
                 ended.id.to_string(),
@@ -1003,7 +1006,7 @@ impl AppCoordinator {
         let intent = Intent::of(&action, self);
         let counted = dispatched_counts(&action);
         let outcome = self.store.dispatch(action)?;
-        self.cancel_ended_downloads(&outcome);
+        self.apply_engine_dismissals(&outcome);
         for (field, by) in counted.into_iter().chain(outcome.counts.iter().copied()) {
             ardia_telemetry::counts::add(field, by);
         }
@@ -2994,8 +2997,12 @@ impl UiHost for AppCoordinator {
     }
 
     fn dispatch(&self, action: Action) {
-        if let Action::SetPopover { window, popover } = &action {
-            self.note_popover_change(window, popover.as_ref());
+        if let Action::SetPopover {
+            window,
+            popover: Some(_),
+        } = &action
+        {
+            self.close_popup(window);
         }
         if let Action::ActivateTab { tab } = &action {
             crate::launch_journey::note_switch_asked(&self.store.snapshot(), tab);

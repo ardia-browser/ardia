@@ -256,6 +256,10 @@ pub fn download_visible_in(state: &BrowserState, download: &Download, window: &W
         && download_engine_profile(download) == state.engine_profile(&shown.profile_id)
 }
 
+fn finite_start(download: &Download) -> Option<f64> {
+    download.start_time.filter(|t| t.is_finite())
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DownloadList {
     items: Vec<Download>,
@@ -314,24 +318,22 @@ impl DownloadList {
     }
 
     pub fn upsert(&mut self, download: Download) {
-        match self.items.iter_mut().find(|d| d.id == download.id) {
-            Some(existing) => *existing = download,
-            None => {
-                let at = match download.start_time.filter(|t| t.is_finite()) {
-                    Some(start) => self
-                        .items
-                        .iter()
-                        .position(|d| {
-                            d.start_time
-                                .filter(|t| t.is_finite())
-                                .is_some_and(|other| start >= other)
-                        })
-                        .unwrap_or(self.items.len()),
-                    None => 0,
-                };
-                self.items.insert(at, download);
+        if let Some(index) = self.items.iter().position(|d| d.id == download.id) {
+            if finite_start(&self.items[index]) == finite_start(&download) {
+                self.items[index] = download;
+                return;
             }
+            self.items.remove(index);
         }
+        let at = match finite_start(&download) {
+            Some(start) => self
+                .items
+                .iter()
+                .rposition(|d| finite_start(d).is_some_and(|other| other > start))
+                .map_or(0, |last_newer| last_newer + 1),
+            None => 0,
+        };
+        self.items.insert(at, download);
     }
 
     pub fn remove(&mut self, id: &str) -> bool {
@@ -611,5 +613,47 @@ mod tests {
         list.upsert(row("m", Some(2_000.0)));
         let ids: Vec<&str> = list.items().iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, ["u", "a", "m", "b"]);
+    }
+
+    #[test]
+    fn upsert_places_new_timed_downloads_above_untimed_history() {
+        let row = |id: &str, start_time: Option<f64>| {
+            let mut d: Download = serde_json::from_value(real_row()).unwrap();
+            d.id = DownloadId::new(id);
+            d.filename = format!("{id}.zip");
+            d.path = format!("/Users/me/Downloads/{id}.zip");
+            d.url = format!("https://x.example/{id}.zip");
+            d.start_time = start_time;
+            d
+        };
+        let mut list = DownloadList::from_saved(vec![row("u1", None), row("u2", None)]);
+        list.upsert(row("fresh", Some(3_000.0)));
+        list.upsert(row("older", Some(1_000.0)));
+        let ids: Vec<&str> = list.items().iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, ["fresh", "older", "saved-0", "saved-1"]);
+    }
+
+    #[test]
+    fn upsert_repositions_existing_download_when_start_time_changes() {
+        let row = |id: &str, start_time: Option<f64>| {
+            let mut d: Download = serde_json::from_value(real_row()).unwrap();
+            d.id = DownloadId::new(id);
+            d.filename = format!("{id}.zip");
+            d.path = format!("/Users/me/Downloads/{id}.zip");
+            d.url = format!("https://x.example/{id}.zip");
+            d.start_time = start_time;
+            d
+        };
+        let mut list = DownloadList::default();
+        list.upsert(row("a", Some(1_000.0)));
+        list.upsert(row("b", Some(2_000.0)));
+        fn ids(list: &DownloadList) -> Vec<&str> {
+            list.items().iter().map(|d| d.id.as_str()).collect()
+        }
+        assert_eq!(ids(&list), ["b", "a"]);
+        list.upsert(row("a", Some(3_000.0)));
+        assert_eq!(ids(&list), ["a", "b"]);
+        list.upsert(row("a", Some(500.0)));
+        assert_eq!(ids(&list), ["b", "a"]);
     }
 }

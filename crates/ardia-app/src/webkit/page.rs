@@ -638,6 +638,9 @@ mod mac {
                 if !std::ptr::eq(Retained::as_ptr(&ours), web) {
                     return;
                 }
+                if self.ivars().tab.borrow().is_none() || self.ivars().sink.borrow().is_none() {
+                    return;
+                }
                 let from_other_app = unsafe {
                     let app: *mut AnyObject =
                         msg_send![objc2::class!(NSApplication), sharedApplication];

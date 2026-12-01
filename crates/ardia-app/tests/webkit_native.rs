@@ -943,20 +943,40 @@ mod macos {
                     let _: () = msg_send![delegate, _webViewFullscreenMayReturnToInline: web];
                     let hidden_after: bool = msg_send![web, isHiddenOrHasHiddenAncestor];
                     let container_hidden_after: bool = msg_send![&*container, isHidden];
+                    let _: () = msg_send![&*container, setHidden: true];
+                    let _: () = msg_send![web, setHidden: true];
+                    let held_retiring = page::hold_retiring(&pip_tab).is_some();
+                    let _: () = msg_send![delegate, _webViewFullscreenMayReturnToInline: web];
+                    let held_container_stays_hidden: bool = msg_send![&*container, isHidden];
+                    let held_web_stays_hidden: bool = msg_send![web, isHidden];
                     let _: () = msg_send![web, removeFromSuperview];
                     let _: () = msg_send![win, close];
                     let _: () = msg_send![win, release];
-                    hidden_before && !hidden_after && !container_hidden_after
+                    hidden_before
+                        && !hidden_after
+                        && !container_hidden_after
+                        && held_retiring
+                        && held_container_stays_hidden
+                        && held_web_stays_hidden
                 });
-            let activated = wait(3, || {
+            let activate_count = if wait(3, || {
                 any(&pip_seen, |e| {
                     matches!(e, WebKitEvent::ActivateForPictureInPicture { .. })
                 })
-            });
-            page::close(&pip_tab);
+            }) {
+                pip_seen
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(_, e)| matches!(e, WebKitEvent::ActivateForPictureInPicture { .. }))
+                    .count()
+            } else {
+                0
+            };
+            page::release_retiring(&pip_tab);
             run.check(
-                "Picture in Picture return-to-inline unhides the tab container synchronously before returning to WebKit",
-                passed && activated,
+                "Picture in Picture return-to-inline unhides active tabs synchronously and ignores held retiring tabs",
+                passed && activate_count == 1,
             );
         }
 

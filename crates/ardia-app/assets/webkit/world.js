@@ -15,6 +15,7 @@
   const heard = new WeakSet();
   let lastMedia = null;
   let lastHeard = null;
+  let lastPipVideo = null;
   let pageActions = [];
   let pagePosition = null;
   const handlers = Object.create(null);
@@ -26,7 +27,16 @@
   const playing = (m) => !m.paused && !m.ended;
   const audible = (m) => playing(m) && !m.muted && m.volume > 0;
   const hasAudibleAudio = (list) => list.some((el) => el.tagName === "AUDIO" && audible(el));
-  const autoPipVideo = (videos, list) => videos.find(audible) || (hasAudibleAudio(list) ? videos.find(playing) : null);
+  const autoPipVideo = (videos, list) => {
+    const known = lastPipVideo && videos.includes(lastPipVideo) ? lastPipVideo : null;
+    if (known && audible(known)) return known;
+    const direct = videos.find(audible);
+    if (direct) return direct;
+    if (!hasAudibleAudio(list)) return null;
+    if (known) return playing(known) ? known : null;
+    const activeVideos = videos.filter(playing);
+    return activeVideos.length === 1 ? activeVideos[0] : null;
+  };
   const applyMute = (m) => {
     if (muted && !m.muted) {
       m.muted = true;
@@ -208,6 +218,7 @@
     if (on ? pipVideo === video : pipVideo !== video) return;
     pipVideo = on ? video : null;
     if (on) {
+      lastPipVideo = video;
       pipEnded = false;
       pipEndedPending = false;
       pipSrc = srcOf(video);
@@ -244,6 +255,7 @@
   );
   addEventListener("pagehide", (e) => {
     if (!e.isTrusted) return;
+    lastPipVideo = null;
     if (pipVideo || pipEndedPending) {
       pipVideo = null;
       pipEnded = false;

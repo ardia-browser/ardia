@@ -251,6 +251,8 @@ impl AutoPip {
     }
 
     pub fn committed(&mut self) {
+        self.auto_opened = false;
+        self.cancelled_request = None;
         self.awaiting_next_play_frame = None;
         self.awaiting_next_video_after_end = false;
         self.pending_next_video_reopen_request = None;
@@ -2173,6 +2175,37 @@ silentPage.listeners.playing({ type: "playing", target: silentVideo });
 silentPage.flush();
 const silentPick = silentPage.ardia.pictureInPicture(true, true);
 out.muted_only_skips_auto_pip = { media: silentPage.media(), silentPick, silentEntered: silentVideo.entered };
+const splitCompPreview = video("comp-preview", { paused: false, muted: true });
+const splitCompEpisode = video("comp-episode", { paused: false, muted: true });
+const splitCompAudio = audio("comp-audio", { paused: false, muted: false });
+const splitCompPage = pageWithVideos([splitCompPreview, splitCompEpisode], {}, null, [splitCompAudio]);
+splitCompPage.listeners.playing({ type: "playing", target: splitCompAudio });
+splitCompPage.flush();
+const ambiguousPick = splitCompPage.ardia.pictureInPicture(true, true);
+out.separate_audio_ambiguous_skips_preview = {
+  media: splitCompPage.media(),
+  ambiguousPick,
+  previewEntered: splitCompPreview.entered,
+  episodeEntered: splitCompEpisode.entered,
+};
+splitCompPage.listeners.enterpictureinpicture({ target: splitCompEpisode, isTrusted: true });
+splitCompEpisode.ended = true;
+splitCompPage.listeners.ended?.({ target: splitCompEpisode, isTrusted: true });
+splitCompPage.listeners.leavepictureinpicture({ target: splitCompEpisode, isTrusted: true });
+splitCompEpisode.ended = false;
+splitCompEpisode.paused = true;
+const pausedEpisodePick = splitCompPage.ardia.pictureInPicture(true, true);
+splitCompEpisode.paused = false;
+splitCompPage.listeners.playing({ type: "playing", target: splitCompEpisode });
+splitCompPage.flush();
+const knownEpisodePick = splitCompPage.ardia.pictureInPicture(true, true);
+out.separate_audio_reopen_prefers_known_episode = {
+  pausedEpisodePick,
+  knownEpisodePick,
+  previewEntered: splitCompPreview.entered,
+  episodeEntered: splitCompEpisode.entered,
+  lastMedia: splitCompPage.media().at(-1),
+};
 process.stdout.write(JSON.stringify(out));
 "#;
 
@@ -2274,6 +2307,21 @@ process.stdout.write(JSON.stringify(out));
                     ],
                     "silentPick": "nothingPlaying",
                     "silentEntered": false
+                },
+                "separate_audio_ambiguous_skips_preview": {
+                    "media": [
+                        {"playing": true, "hasVideo": false, "muted": false}
+                    ],
+                    "ambiguousPick": "nothingPlaying",
+                    "previewEntered": false,
+                    "episodeEntered": false
+                },
+                "separate_audio_reopen_prefers_known_episode": {
+                    "pausedEpisodePick": "nothingPlaying",
+                    "knownEpisodePick": true,
+                    "previewEntered": false,
+                    "episodeEntered": true,
+                    "lastMedia": {"playing": true, "hasVideo": true, "muted": false}
                 }
             })
         );
@@ -2751,5 +2799,59 @@ process.stdout.write(JSON.stringify(out));
         ));
         assert!(!failed.awaiting_next_play());
         assert_eq!(look(&mut failed, false, true, true), Nothing);
+    }
+
+    #[test]
+    fn document_commit_clears_in_flight_auto_open_without_dropping_reported_active_pip() {
+        let mut in_flight = AutoPip::default();
+        assert_eq!(away(&mut in_flight, false, false), Open);
+        assert!(in_flight.active_or_opening());
+        in_flight.committed();
+        assert!(!in_flight.active_or_opening());
+        assert_eq!(look(&mut in_flight, true, true, false), Nothing);
+
+        let mut active = AutoPip::default();
+        assert_eq!(away(&mut active, false, false), Open);
+        assert_eq!(
+            active.report(&serde_json::json!({"active": true}), "main"),
+            Some((true, Reported::default()))
+        );
+        active.committed();
+        assert!(active.active_or_opening());
+        assert_eq!(look(&mut active, true, true, true), SightAction::Close);
+    }
+
+    #[test]
+    fn autoplay_next_stays_scoped_to_ended_frame_and_ignores_unrelated_iframe() {
+        let mut rule = AutoPip::default();
+        assert_eq!(away(&mut rule, false, false), Open);
+        assert_eq!(
+            rule.report(&serde_json::json!({"active": true}), "embed-1"),
+            Some((true, Reported::default()))
+        );
+        assert_eq!(
+            rule.report(
+                &serde_json::json!({"active": false, "ended": true}),
+                "embed-1"
+            ),
+            Some((false, Reported::default()))
+        );
+        let mut playing_videos = HashSet::new();
+        playing_videos.insert("ad-iframe".to_owned());
+        let expected = rule.awaiting_next_play_frame().map(str::to_owned);
+        assert_eq!(expected.as_deref(), Some("embed-1"));
+        assert!(
+            !expected
+                .as_deref()
+                .is_some_and(|frame| playing_videos.contains(frame))
+        );
+        assert_eq!(look(&mut rule, false, true, false), Nothing);
+        playing_videos.insert("embed-1".to_owned());
+        assert!(
+            expected
+                .as_deref()
+                .is_some_and(|frame| playing_videos.contains(frame))
+        );
+        assert_eq!(look(&mut rule, false, true, true), Open);
     }
 }

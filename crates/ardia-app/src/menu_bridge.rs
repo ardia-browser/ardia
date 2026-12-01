@@ -40,6 +40,20 @@ pub fn closed_window_title(tabs: usize) -> String {
     }
 }
 
+pub(crate) fn newest_closed_window_in<'a>(
+    state: &'a ardia_state::BrowserState,
+    window: Option<&WindowId>,
+) -> Option<&'a EntryId> {
+    let offered = recently_closed_in(state, window);
+    state
+        .closed
+        .windows
+        .iter()
+        .rev()
+        .find(|closed| offered.iter().any(|(id, _)| id == &closed.id))
+        .map(|closed| &closed.id)
+}
+
 pub fn recently_closed_in(
     state: &BrowserState,
     window: Option<&WindowId>,
@@ -458,14 +472,8 @@ impl AppCoordinator {
             }
             "reopenClosedTab" => act(Action::ReopenClosed { window }),
             "reopenClosedWindow" => {
-                let offered = recently_closed_in(&state, window.as_ref());
-                let entry = state
-                    .closed
-                    .windows
-                    .iter()
-                    .rev()
-                    .find(|closed| offered.iter().any(|(id, _)| id == &closed.id))
-                    .map(|closed| closed.id.clone())
+                let entry = newest_closed_window_in(&state, window.as_ref())
+                    .cloned()
                     .ok_or("no window was closed")?;
                 act(Action::RestoreClosed {
                     id: entry,

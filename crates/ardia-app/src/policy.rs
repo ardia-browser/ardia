@@ -421,7 +421,9 @@ impl AppCoordinator {
                 tab.is_some_and(|t| t.pin.as_ref().is_some_and(|pin| !pin.is_tile()))
             }
             "reopenClosedTab" => state.newest_closed(window).is_some(),
-            "reopenClosedWindow" => !state.closed.windows.is_empty(),
+            "reopenClosedWindow" => {
+                crate::menu_bridge::newest_closed_window_in(state, window).is_some()
+            }
             "clearRecentlyClosed" => {
                 !ardia_state::closed::recently_closed_to_clear(state, window).is_empty()
             }

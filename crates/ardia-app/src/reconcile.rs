@@ -481,9 +481,11 @@ impl AppCoordinator {
                 let keep_private =
                     |profile: &ProfileId| !stale.contains(&profile.incognito_original());
                 bridge.profiles.retain_private(keep_private);
-                let closed_loads: Vec<_> = bridge
+                let closed_loads: HashSet<_> = bridge
                     .extension_loads
                     .keys()
+                    .chain(bridge.extension_watched.iter())
+                    .chain(bridge.extension_lists.keys())
                     .filter(|profile| profile.is_incognito() && !keep_private(profile))
                     .cloned()
                     .collect();
@@ -1677,6 +1679,7 @@ mod little_frame_tests {
             let mut bridge = app.bridge.lock();
             bridge.next_profile_wait += 1;
             let id = bridge.next_profile_wait;
+            bridge.extension_watched.insert(private_work.clone());
             bridge.profile_waits.insert(private_work.clone(), id);
             id
         };
@@ -1691,6 +1694,8 @@ mod little_frame_tests {
                 break;
             }
         }
+
+        assert!(!app.bridge.lock().extension_watched.contains(&private_work));
 
         let newer_wait_id = {
             let mut bridge = app.bridge.lock();

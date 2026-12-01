@@ -562,7 +562,8 @@ impl RenderOnce for HistoryNav {
             .child(self.child)
             .when(enabled, |this| gesture.attach(this, state, reduce))
             .when(!enabled, |this| {
-                this.on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             })
     }
 }

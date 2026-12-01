@@ -282,7 +282,9 @@ pub(crate) mod mac {
             choose_kinds(&panel, ask.directories);
             let shown = panel.clone();
             let done = RefCell::new(Some(done));
+            let carried = crate::counted::carried();
             let block = block2::RcBlock::new(move |response: isize| {
+                let _counting = carried.enter();
                 let Some(done) = done.borrow_mut().take() else {
                     return;
                 };

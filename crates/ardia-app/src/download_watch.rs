@@ -8,6 +8,7 @@ use ardia_state::{BrowserState, WindowId};
 use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
+use crate::counted::Counted;
 use crate::events_pump::state_download;
 
 pub const SCRATCH_DOWNLOADS: &str = "Downloads";
@@ -178,27 +179,21 @@ impl AppCoordinator {
             else {
                 continue;
             };
-            if !self.bridge.lock().downloads_watched.insert(dir.clone()) {
-                continue;
+            let retry = self.bridge.lock().downloads_relist_pending.remove(&dir);
+            if let Some(retry) = retry {
+                retry.run(|()| self.list_engine_downloads(engine, dir, false));
+            } else if self.bridge.lock().downloads_watched.insert(dir.clone()) {
+                self.list_engine_downloads(engine, dir, true);
             }
-            self.list_engine_downloads(engine, dir, true);
         }
     }
 
     pub(crate) fn relist_engine_downloads(&self) {
-        let Some(engine) = self.engine() else {
-            return;
-        };
-        let watched: Vec<String> = self
-            .bridge
-            .lock()
-            .downloads_watched
-            .iter()
-            .cloned()
-            .collect();
-        for dir in watched {
-            self.list_engine_downloads(engine.clone(), dir, false);
-        }
+        let mut bridge = self.bridge.lock();
+        let watched = bridge.downloads_watched.clone();
+        bridge
+            .downloads_relist_pending
+            .extend(watched.into_iter().map(|dir| (dir, Counted::new(()))));
     }
 
     fn list_engine_downloads(
@@ -232,8 +227,14 @@ impl AppCoordinator {
                 }
                 Err(problem) => {
                     log::warn!("the engine's downloads weren't listed: {problem}");
+                    let mut bridge = me.bridge.lock();
                     if first {
-                        me.bridge.lock().downloads_watched.remove(&dir);
+                        bridge.downloads_watched.remove(&dir);
+                    } else {
+                        bridge
+                            .downloads_relist_pending
+                            .entry(dir)
+                            .or_insert_with(|| Counted::new(()));
                     }
                 }
             }

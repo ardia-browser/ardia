@@ -1898,9 +1898,14 @@ fn the_control_socket_never_deletes_a_regular_file_or_hangs_on_drop() {
     std::fs::remove_file(&path).unwrap();
     let server = ardia_app::ipc::socket::ControlServer::start(path.clone(), &h.app).unwrap();
     std::fs::remove_file(&path).unwrap();
+    h.app
+        .answer_control("subscribe", &json!({ "events": ["tab.navigated"] }))
+        .expect("subscribed in the test's scope");
+    assert!(ardia_app::control_events::subscribed(0));
     let (done, finished) = std::sync::mpsc::channel();
+    let scope = ardia_app::control_scope::ControlScope::current();
     std::thread::spawn(move || {
-        drop(server);
+        scope.run(|| drop(server));
         let _ = done.send(());
     });
     assert!(
@@ -1909,6 +1914,7 @@ fn the_control_socket_never_deletes_a_regular_file_or_hangs_on_drop() {
             .is_ok(),
         "dropping the server returns even when its socket file is gone"
     );
+    assert!(!ardia_app::control_events::subscribed(0));
 }
 
 #[cfg(unix)]

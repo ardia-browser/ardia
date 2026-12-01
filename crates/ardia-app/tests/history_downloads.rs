@@ -254,7 +254,13 @@ fn a_finished_download_lost_in_an_overflow_is_shown_finished_after_the_engine_li
     engine.run_with_args(&[]).expect("the mock starts");
     let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let listed = finished.clone();
+    let fail_once = std::sync::atomic::AtomicBool::new(true);
     engine.set_service_handler("ac_downloads_list", move |_, _| {
+        if listed.load(std::sync::atomic::Ordering::SeqCst)
+            && fail_once.swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(ardia_engine::EngineError::failed("transient listing failure"));
+        }
         Ok(if listed.load(std::sync::atomic::Ordering::SeqCst) {
             serde_json::json!({ "downloads": [{ "id": "dl-9", "filename": "b.zip", "state": "finished" }] })
         } else {
@@ -306,8 +312,10 @@ fn a_finished_download_lost_in_an_overflow_is_shown_finished_after_the_engine_li
         });
     }
     finished.store(true, std::sync::atomic::Ordering::SeqCst);
+    let lists_before = list_calls(&h);
     h.pump();
     h.pump();
+    assert_eq!(list_calls(&h), lists_before + 2);
     assert_eq!(
         shown(&h),
         Some(ardia_state::downloads::DownloadState::Finished),

@@ -585,6 +585,7 @@ impl AppCoordinator {
                     if let Some(window) = window {
                         self.touch(window);
                     }
+                    self.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
                 }
             }
             EngineEvent::FullscreenChanged {
@@ -734,6 +735,22 @@ impl AppCoordinator {
                 tab,
                 ref prompt,
             } => {
+                if let Some(source) = tab
+                    && self
+                        .state_tab(source)
+                        .and_then(|t| self.window_of(&t))
+                        .is_none()
+                {
+                    if let Some(engine) = self.engine()
+                        && let Err(problem) =
+                            engine.resolve_extension_install(&prompt.request_id, false)
+                    {
+                        log::debug!(
+                            "the late extension install prompt was already gone: {problem}"
+                        );
+                    }
+                    return;
+                }
                 ardia_telemetry::counts::count("extension_install_prompts");
                 self.note_password_app_prompt(profile, tab, prompt);
                 self.bridge.lock().prompts.hold(event);
@@ -812,7 +829,15 @@ impl AppCoordinator {
                             log::debug!("an internal page didn't open: {problem}");
                         }
                     }
-                    _ => self.open_app_url(&url),
+                    (_, tab) => {
+                        let profile = tab.and_then(|id| {
+                            self.store
+                                .snapshot()
+                                .tab(id.as_str())
+                                .map(|t| t.profile_id.clone())
+                        });
+                        self.open_app_url(&url, profile);
+                    }
                 }
             }
             EngineEvent::Download(DownloadEvent::Changed { profile, item }) => {
@@ -1842,6 +1867,7 @@ impl AppCoordinator {
     fn on_tab_will_close(&self, tab: EngineTabId) {
         self.note_shown_tab_closing(tab);
         self.forget_page_notes_of(tab);
+        self.drop_tab_held_prompts(tab);
         if self.is_popup_tab(tab) {
             self.popup_tab_gone(tab);
             return;
@@ -2354,7 +2380,13 @@ impl AppCoordinator {
         });
     }
 
-    fn open_app_url(&self, url: &str) {
+    fn open_app_url(&self, url: &str, profile: Option<ardia_state::ProfileId>) {
+        if let Some(destination) =
+            ardia_ui::settings::SettingsDestination::from_app_url(url, profile)
+        {
+            self.effect(ShellEffect::OpenSettings(destination));
+            return;
+        }
         let page = url
             .strip_prefix("ardia://")
             .unwrap_or_default()

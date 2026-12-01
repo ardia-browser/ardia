@@ -512,6 +512,7 @@ fn header_tools(c: &Chrome) -> Vec<AnyElement> {
                 HistoryDirection::Back,
                 back,
                 IconButton::new("arc-back-face", glyph, p)
+                    .passes_press()
                     .weight(weight)
                     .disabled(!back)
                     .tooltip(with_shortcut("Back", hint(c.state, "back")), p),
@@ -521,6 +522,7 @@ fn header_tools(c: &Chrome) -> Vec<AnyElement> {
                 HistoryDirection::Forward,
                 forward,
                 IconButton::new("arc-forward-face", glyph, p)
+                    .passes_press()
                     .weight(weight)
                     .disabled(!forward)
                     .tooltip(with_shortcut("Forward", hint(c.state, "forward")), p),

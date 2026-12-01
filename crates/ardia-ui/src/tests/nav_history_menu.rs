@@ -137,3 +137,23 @@ fn holding_back_opens_its_history_menu_and_does_not_go_back(cx: &mut TestAppCont
         );
     }
 }
+
+#[gpui::test]
+fn a_short_click_on_back_still_goes_back_in_every_layout(cx: &mut TestAppContext) {
+    for (name, layout, back) in LAYOUTS {
+        let browser = with_history(cx, layout);
+        browser.host.take_calls();
+        browser.click(cx, back);
+        let backs = browser
+            .host
+            .take_calls()
+            .iter()
+            .filter(|call| matches!(call, crate::mock::HostCall::Back(_)))
+            .count();
+        assert_eq!(backs, 1, "{name}: clicking {back} goes back once");
+        assert!(
+            browser.bounds(cx, "history-menu").is_none(),
+            "{name}: a short click doesn't open the menu"
+        );
+    }
+}

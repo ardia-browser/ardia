@@ -22,6 +22,7 @@ pub const BOOKMARK_COMMANDS: &[&str] = &[
 ];
 
 const PRIVATE_WINDOW_OFF: &[&str] = &[
+    "mergeAllWindows",
     "moveTabToProfile",
     "moveTabToWindow",
     "switchProfile",
@@ -450,7 +451,7 @@ impl crate::AppCoordinator {
         self.extension_list(&window)
             .items
             .iter()
-            .filter(|item| item.enabled)
+            .filter(|item| item.enabled && item.has_action)
             .map(|item| ardia_engine::macos::menu::MenuEntry {
                 id: item.id.clone(),
                 title: item.name.clone(),

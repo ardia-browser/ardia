@@ -270,7 +270,7 @@ fn has_group_links(nodes: &[MenuBookmark]) -> bool {
         Some(children) => has_group_links(children),
         None => {
             let url = node.url.as_deref().unwrap_or("").to_ascii_lowercase();
-            url.starts_with("http:") || url.starts_with("https:") || url.starts_with("file:")
+            url.starts_with("http://") || url.starts_with("https://")
         }
     })
 }
@@ -1061,6 +1061,17 @@ mod tests {
             }],
             ..MenuContext::default()
         }
+    }
+
+    #[test]
+    fn bookmark_groups_require_an_http_or_https_page() {
+        let bookmark = |url: &str| MenuBookmark {
+            url: Some(url.to_owned()),
+            ..MenuBookmark::default()
+        };
+        assert!(!has_group_links(&[bookmark("file:///tmp/held-ui.html")]));
+        assert!(!has_group_links(&[bookmark("https:incomplete")]));
+        assert!(has_group_links(&[bookmark("HTTPS://example.com/")]));
     }
 
     #[test]

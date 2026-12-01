@@ -131,6 +131,24 @@ fn settings_choices_and_toggles_are_checked_in_the_menu() {
 }
 
 #[test]
+fn merge_all_windows_is_disabled_when_incognito_is_key() {
+    let h = Harness::new();
+    for kind in [WindowKind::Main, WindowKind::Incognito] {
+        h.app
+            .dispatch_action(Action::OpenWindow {
+                kind,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .unwrap();
+        h.pump();
+    }
+    assert!(h.mains().len() >= 2);
+    assert!(!h.app.command_enabled("mergeAllWindows", None));
+}
+
+#[test]
 fn page_and_window_commands_grey_out_where_they_cannot_run() {
     let h = Harness::new();
     assert!(!h.app.command_enabled("mergeAllWindows", None));

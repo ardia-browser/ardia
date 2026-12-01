@@ -168,17 +168,10 @@ pub struct SecretServiceKeyStore;
 #[cfg(target_os = "linux")]
 impl KeyStore for SecretServiceKeyStore {
     fn load(&self, account: &str) -> Option<Zeroizing<Vec<u8>>> {
-        use crate::os_secrets::secret_service::{SYNC_KEY, lookup};
-        if !plain_account(account) {
-            return None;
-        }
-        match lookup(&SYNC_KEY, account) {
-            Ok(found) => hex_decode(&found?),
-            Err(failure) => {
-                log::warn!("[sync] the sync key couldn't be read: {failure}");
-                None
-            }
-        }
+        self.lookup(account)
+            .inspect_err(|problem| log::warn!("[sync] the sync key couldn't be read: {problem}"))
+            .ok()
+            .flatten()
     }
 
     fn save(&self, secret: &[u8], account: &str) -> bool {
@@ -227,11 +220,7 @@ impl SealedKeyStore {
 #[cfg(any(windows, test))]
 impl KeyStore for SealedKeyStore {
     fn load(&self, account: &str) -> Option<Zeroizing<Vec<u8>>> {
-        if !plain_account(account) {
-            return None;
-        }
-        self.folder
-            .load(account)
+        self.lookup(account)
             .inspect_err(|problem| log::warn!("[sync] the sync key couldn't be read: {problem}"))
             .ok()
             .flatten()
@@ -257,13 +246,46 @@ impl KeyStore for SealedKeyStore {
     }
 }
 
-pub struct AdoptingKeyStore {
-    secure: Box<dyn KeyStore>,
+#[cfg(any(target_os = "linux", windows, test))]
+trait SecureKeyStore: KeyStore {
+    fn lookup(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>;
+}
+
+#[cfg(target_os = "linux")]
+impl SecureKeyStore for SecretServiceKeyStore {
+    fn lookup(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        use crate::os_secrets::secret_service::{SYNC_KEY, lookup};
+        if !plain_account(account) {
+            return Err("invalid sync key account".into());
+        }
+        lookup(&SYNC_KEY, account)
+            .map_err(|problem| problem.to_string())?
+            .map(|stored| {
+                hex_decode(&stored).ok_or_else(|| "invalid key in the system keyring".into())
+            })
+            .transpose()
+    }
+}
+
+#[cfg(any(windows, test))]
+impl SecureKeyStore for SealedKeyStore {
+    fn lookup(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        if !plain_account(account) {
+            return Err("invalid sync key account".into());
+        }
+        self.folder.load(account)
+    }
+}
+
+#[cfg(any(target_os = "linux", windows, test))]
+struct AdoptingKeyStore {
+    secure: Box<dyn SecureKeyStore>,
     legacy: FileKeyStore,
 }
 
+#[cfg(any(target_os = "linux", windows, test))]
 impl AdoptingKeyStore {
-    pub fn new(secure: Box<dyn KeyStore>, legacy_directory: &Path) -> Self {
+    fn new(secure: Box<dyn SecureKeyStore>, legacy_directory: &Path) -> Self {
         AdoptingKeyStore {
             secure,
             legacy: FileKeyStore::new(legacy_directory),
@@ -271,9 +293,15 @@ impl AdoptingKeyStore {
     }
 }
 
+#[cfg(any(target_os = "linux", windows, test))]
 impl KeyStore for AdoptingKeyStore {
     fn load(&self, account: &str) -> Option<Zeroizing<Vec<u8>>> {
-        if let Some(found) = self.secure.load(account) {
+        let secure = self
+            .secure
+            .lookup(account)
+            .inspect_err(|problem| log::warn!("[sync] the sync key couldn't be read: {problem}"))
+            .ok()?;
+        if let Some(found) = secure {
             if self
                 .legacy
                 .load(account)
@@ -478,7 +506,18 @@ mod tests {
         assert!(store.load("DEVICE1").is_none());
     }
 
-    struct Refusing;
+    struct Refusing {
+        read_fails: bool,
+    }
+
+    impl SecureKeyStore for Refusing {
+        fn lookup(&self, _account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+            if self.read_fails {
+                return Err("temporarily locked".into());
+            }
+            Ok(None)
+        }
+    }
 
     impl KeyStore for Refusing {
         fn load(&self, _account: &str) -> Option<Zeroizing<Vec<u8>>> {
@@ -486,6 +525,10 @@ mod tests {
         }
 
         fn save(&self, _secret: &[u8], _account: &str) -> bool {
+            assert!(
+                !self.read_fails,
+                "migration wrote after a failed secure read"
+            );
             false
         }
 
@@ -504,7 +547,7 @@ mod tests {
                 Box::new(crate::os_secrets::sealed_folder::MixingSealer),
             ))
         };
-        let refusing = AdoptingKeyStore::new(Box::new(Refusing), dir.path());
+        let refusing = AdoptingKeyStore::new(Box::new(Refusing { read_fails: false }), dir.path());
         assert_eq!(refusing.load("DEVICE3").unwrap().as_slice(), &[4u8; 32]);
         assert!(dir.path().join("sync-key-DEVICE3").is_file());
         let adopting = AdoptingKeyStore::new(sealed(), dir.path());
@@ -522,6 +565,16 @@ mod tests {
         adopting.delete("DEVICE3");
         assert!(adopting.load("DEVICE3").is_none());
         assert!(!dir.path().join("sync-key-DEVICE3").exists());
+    }
+
+    #[test]
+    fn a_failed_secure_read_never_migrates_an_older_plaintext_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = FileKeyStore::new(dir.path());
+        assert!(legacy.save(&[4u8; 32], "DEVICE3"));
+        let adopting = AdoptingKeyStore::new(Box::new(Refusing { read_fails: true }), dir.path());
+        assert!(adopting.load("DEVICE3").is_none());
+        assert_eq!(legacy.load("DEVICE3").unwrap().as_slice(), &[4u8; 32]);
     }
 
     #[cfg(windows)]

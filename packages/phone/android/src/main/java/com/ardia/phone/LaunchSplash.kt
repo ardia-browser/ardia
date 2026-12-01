@@ -1,6 +1,8 @@
 package com.ardia.phone
 
+import android.app.Activity
 import android.os.SystemClock
+import com.facebook.react.ReactRootView
 
 object LaunchSplash {
     const val MAX_HOLD_MILLIS = 5_000L
@@ -20,6 +22,9 @@ object LaunchSplash {
         ready = true
     }
 
-    fun shouldKeepOnScreen(nowMillis: Long = SystemClock.uptimeMillis()): Boolean =
-        !ready && (nowMillis - startedAt) < MAX_HOLD_MILLIS
+    fun shouldKeepOnScreen(activity: Activity): Boolean =
+        shouldKeepOnScreen(mounted = FirstScreenDrawn.hasMountedRoot(activity.window.decorView) { it is ReactRootView })
+
+    internal fun shouldKeepOnScreen(mounted: Boolean = true, nowMillis: Long = SystemClock.uptimeMillis()): Boolean =
+        !(ready && mounted) && (nowMillis - startedAt) < MAX_HOLD_MILLIS
 }

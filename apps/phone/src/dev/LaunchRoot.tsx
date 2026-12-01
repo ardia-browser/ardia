@@ -37,7 +37,8 @@ export function LaunchRoot() {
   }, [mode]);
   useEffect(() => {
     if (Platform.OS !== "android" || mode !== "lab") return;
-    markInterfaceDrawn();
+    const frame = requestAnimationFrame(markInterfaceDrawn);
+    return () => cancelAnimationFrame(frame);
   }, [mode]);
   return mode === "lab" ? <PageLab /> : <App />;
 }

@@ -27,7 +27,7 @@ class MainActivity : ReactActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         LaunchSplash.begin()
-        splashScreen.setKeepOnScreenCondition { LaunchSplash.shouldKeepOnScreen() }
+        splashScreen.setKeepOnScreenCondition { LaunchSplash.shouldKeepOnScreen(this) }
         JsProfiler.profileStart(this)
         RestorableState.restore(savedInstanceState)
         super.onCreate(null)

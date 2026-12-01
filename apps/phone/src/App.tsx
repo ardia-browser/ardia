@@ -116,10 +116,6 @@ export default function App() {
   const drawnSomething = ready || importFailed;
   useEffect(() => {
     if (!drawnSomething) return;
-    if (Platform.OS === "android") {
-      markInterfaceDrawn();
-      return;
-    }
     const frame = requestAnimationFrame(markInterfaceDrawn);
     return () => cancelAnimationFrame(frame);
   }, [drawnSomething]);

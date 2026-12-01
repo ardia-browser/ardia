@@ -1208,3 +1208,54 @@ fn cmd_w_with_a_peek_open_closes_only_the_peek(cx: &mut TestAppContext) {
     );
     assert_eq!(browser.tab_count(), before);
 }
+
+#[gpui::test]
+fn escape_closes_peeks_find_bar_before_closing_peek(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.act(
+        cx,
+        Action::OpenPeek {
+            window: browser.window.clone(),
+            url: "https://peek-find-esc.example/".into(),
+            source: None,
+        },
+    );
+    browser.open_peek_fully(cx);
+    let peek_tab = browser
+        .state()
+        .shown_peek(browser.window.as_str())
+        .expect("peek open")
+        .tab_id
+        .clone();
+    browser.act(
+        cx,
+        Action::SetFind {
+            tab: peek_tab.clone(),
+            find: ardia_state::tabs::FindState {
+                open: true,
+                query: "hello".into(),
+                ..ardia_state::tabs::FindState::default()
+            },
+        },
+    );
+    browser.keys(cx, "escape");
+    browser.settle_peek(cx);
+    let after_first = browser.state();
+    assert!(
+        !after_first.tab(peek_tab.as_str()).unwrap().live.find.open,
+        "first Escape closes Peek's find bar"
+    );
+    assert!(
+        after_first.shown_peek(browser.window.as_str()).is_some(),
+        "Peek stays open when its find bar closes"
+    );
+    browser.keys(cx, "escape");
+    browser.settle_peek(cx);
+    assert!(
+        browser
+            .state()
+            .shown_peek(browser.window.as_str())
+            .is_none(),
+        "second Escape closes Peek"
+    );
+}

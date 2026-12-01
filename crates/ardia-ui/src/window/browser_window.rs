@@ -2254,11 +2254,16 @@ impl BrowserWindowView {
             cx.notify();
             return;
         }
-        if self.active_tab().is_some_and(|t| t.live.find.open) {
-            self.find(FindMsg::Close, window, cx);
-            return;
-        }
-        if self.state.shown_peek(self.window_id.as_str()).is_some() {
+        if let Some(peek) = self.state.shown_peek(self.window_id.as_str()) {
+            let peek_tab = peek.tab_id.clone();
+            if self
+                .state
+                .tab(peek_tab.as_str())
+                .is_some_and(|t| t.live.find.open)
+            {
+                self.find_in(peek_tab, FindMsg::Close, window, cx);
+                return;
+            }
             self.dispatch(
                 Action::ClosePeek {
                     window: self.window_id.clone(),
@@ -2266,6 +2271,10 @@ impl BrowserWindowView {
                 window,
                 cx,
             );
+            return;
+        }
+        if self.active_tab().is_some_and(|t| t.live.find.open) {
+            self.find(FindMsg::Close, window, cx);
             return;
         }
         if !browser.chrome.selection.is_empty() {

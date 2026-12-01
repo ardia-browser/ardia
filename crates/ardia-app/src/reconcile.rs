@@ -776,7 +776,7 @@ impl AppCoordinator {
             bridge.extension_watched.remove(profile);
             bridge.settings_services.forget_profile(profile);
             bridge.settings_data.forget_profile(profile);
-            bridge.new_tab_pages.forget_profile(profile);
+            bridge.new_tab_pages.invalidate_profile(profile);
             bridge.toolbar_snapshots.retain(|window, _| {
                 state
                     .window(window.as_str())
@@ -818,9 +818,44 @@ impl AppCoordinator {
                 .window(window.as_str())
                 .is_none_or(|listed| &listed.profile_id != profile)
         });
-        bridge
-            .window_profiles
-            .retain(|_, current| current != profile);
+        if !profile.is_incognito() {
+            let keep_private = |other: &ProfileId| other.incognito_original() != *profile;
+            bridge.profiles.retain_private(keep_private);
+            bridge
+                .profile_keys
+                .retain(|other, _| !other.is_incognito() || keep_private(other));
+            bridge
+                .profile_paths
+                .retain(|other, _| !other.is_incognito() || keep_private(other));
+            bridge
+                .profile_failures
+                .retain(|other, _| !other.is_incognito() || keep_private(other));
+            bridge
+                .stale_profile_recoveries
+                .retain(|other, _| !other.is_incognito() || keep_private(other));
+            bridge
+                .profile_waits
+                .retain(|other, _| !other.is_incognito() || keep_private(other));
+            let private_ids: Vec<ProfileId> = state
+                .windows
+                .values()
+                .filter(|window| {
+                    window.profile_id.is_incognito() && !keep_private(&window.profile_id)
+                })
+                .map(|window| window.profile_id.clone())
+                .collect();
+            for private in &private_ids {
+                bridge.bump_profile_generation(private);
+            }
+            bridge.window_profiles.retain(|_, current| {
+                current != profile
+                    && !(current.is_incognito() && current.incognito_original() == *profile)
+            });
+        } else {
+            bridge
+                .window_profiles
+                .retain(|_, current| current != profile);
+        }
     }
 
     pub(crate) fn clear_profile_failures(&self, profile: &ProfileId) {

@@ -306,6 +306,14 @@ impl<T> NewTabExtensions<T> {
         self.waiters.len()
     }
 
+    pub fn invalidate_profile(&mut self, profile: &ProfileId) {
+        self.lists.remove(profile);
+    }
+
+    pub fn has_waiter(&self, profile: &ProfileId) -> bool {
+        self.waiters.iter().any(|waiter| &waiter.profile == profile)
+    }
+
     pub fn forget_profile(&mut self, profile: &ProfileId) {
         self.lists.remove(profile);
         self.waiters.retain(|waiter| &waiter.profile != profile);

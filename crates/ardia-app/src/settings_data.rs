@@ -188,17 +188,20 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_profile_loaded(&self, profile: &ProfileId) {
-        let waited = {
+        let (waited, waiting_new_tab) = {
             let mut bridge = self.bridge.lock();
-            let data = &mut bridge.settings_data;
-            let waited = data.waiting.remove(profile);
+            let waited = bridge.settings_data.waiting.remove(profile);
             if waited {
-                data.asked.remove(profile);
+                bridge.settings_data.asked.remove(profile);
             }
-            waited
+            let waiting_new_tab = bridge.new_tab_pages.has_waiter(profile);
+            (waited, waiting_new_tab)
         };
         if waited {
             self.fetch_download_settings(profile.clone());
+        }
+        if waiting_new_tab {
+            self.fetch_extensions(profile);
         }
     }
 

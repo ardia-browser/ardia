@@ -1437,4 +1437,132 @@ mod tests {
             "an explicit user action must reset the bounded recovery counter"
         );
     }
+
+    #[test]
+    fn private_window_rebinds_unloaded_sibling_releases_handle_and_recovery_keeps_new_tab_waiter() {
+        use ardia_engine::BrowserEngine;
+        use ardia_state::actions::{Action, NewTab};
+        use ardia_state::windows::WindowKind;
+
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let app = &world.app;
+        let window = app.store().snapshot().window_order[0].clone();
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("work profile");
+        let side = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Side".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("side profile");
+        app.dispatch_action(Action::ShareProfileData {
+            profile: side.clone(),
+            with: work.clone(),
+        })
+        .unwrap();
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
+        world.pump();
+
+        let private_window = app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Incognito,
+                profile: Some(work.clone()),
+                url: Some("https://private.example/".into()),
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .expect("private window");
+        world.pump();
+        let private_profile = app
+            .store()
+            .snapshot()
+            .window(private_window.as_str())
+            .expect("private window in state")
+            .profile_id
+            .clone();
+        let old_private_engine = app
+            .engine_profile(&private_profile)
+            .expect("old private profile loaded");
+        let old_work_engine = app.engine_profile(&work).expect("work loaded");
+        assert!(app.engine_profile(&side).is_none());
+
+        app.dispatch_action(Action::ShareProfileData {
+            profile: work,
+            with: ProfileId::default_profile(),
+        })
+        .unwrap();
+        world.pump();
+        let new_private_engine = app
+            .engine_profile(&private_profile)
+            .expect("rebound private profile loaded");
+        assert_ne!(
+            new_private_engine, old_private_engine,
+            "sharing a space's data must rebind existing private windows to the new data folder"
+        );
+
+        app.dispatch_action(Action::ShareProfileData {
+            profile: side,
+            with: ProfileId::default_profile(),
+        })
+        .unwrap();
+        world.pump();
+        assert!(
+            world.engine.profile_info(old_work_engine).is_err(),
+            "moving an unloaded sibling off an orphaned folder must release the abandoned engine handle"
+        );
+
+        let third = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Third".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("third profile");
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: third.clone(),
+        })
+        .unwrap();
+        world.pump();
+        let third_engine = app.engine_profile(&third).expect("third loaded");
+        let pending_tab = app
+            .dispatch_action(Action::NewTab {
+                window: window.clone(),
+                tab: NewTab {
+                    url: Some("about:blank".into()),
+                    profile: Some(third.clone()),
+                    ..NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .expect("new tab");
+        world.engine.gate().hold_services(&["ac_extensions_list"]);
+        app.bridge.lock().new_tab_pages.forget_profile(&third);
+        app.settle_new_tab_page(&window, &pending_tab);
+        assert!(app.bridge.lock().new_tab_pages.has_waiter(&third));
+        app.forget_engine_profile(third_engine);
+        assert!(
+            app.bridge.lock().new_tab_pages.has_waiter(&third),
+            "stale engine profile recovery must preserve pending New Tab override waiters"
+        );
+        world.engine.gate().stop_holding();
+    }
 }

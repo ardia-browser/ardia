@@ -1032,7 +1032,9 @@ impl AppCoordinator {
             }
             Intent::DeleteProfile {
                 profile,
+                folder,
                 engine_profile,
+                shared_engine,
             } => {
                 self.forget_profile_binding(&profile);
                 if let Some(engine_profile) = engine_profile {
@@ -1057,6 +1059,18 @@ impl AppCoordinator {
                             }
                         });
                     }
+                } else if let Some(shared_engine) = shared_engine
+                    && crate::idle_profiles::unloadable(&folder)
+                {
+                    let mut bridge = self.bridge.lock();
+                    if !bridge.profiles.iter().any(|(_, id)| id == shared_engine) {
+                        bridge
+                            .lifecycle
+                            .profiles
+                            .orphaned
+                            .insert(folder.clone(), shared_engine);
+                        bridge.lifecycle.profiles.had_pages.insert(folder);
+                    }
                 }
             }
             Intent::ShareProfileData {
@@ -1076,9 +1090,11 @@ impl AppCoordinator {
                             .tabs
                             .iter()
                             .filter(|(tab, _)| {
-                                state
-                                    .tab(tab.as_str())
-                                    .is_some_and(|listed| listed.profile_id == profile)
+                                state.tab(tab.as_str()).is_some_and(|listed| {
+                                    listed.profile_id == profile
+                                        || (listed.profile_id.is_incognito()
+                                            && listed.profile_id.incognito_original() == profile)
+                                })
                             })
                             .map(|(tab, engine_tab)| (tab.clone(), *engine_tab))
                             .collect()
@@ -1092,12 +1108,24 @@ impl AppCoordinator {
                     let still_used = state.profiles.keys().any(|other| {
                         crate::reconcile::canonical_profile_folder(&state, other) == previous_folder
                     });
-                    if !still_used && let Some(old_engine) = previous_engine {
-                        self.release_abandoned_engine_profile(
-                            &previous_folder,
-                            old_engine,
-                            engine.as_deref(),
-                        );
+                    if let Some(old_engine) = previous_engine {
+                        if !still_used {
+                            self.release_abandoned_engine_profile(
+                                &previous_folder,
+                                old_engine,
+                                engine.as_deref(),
+                            );
+                        } else if crate::idle_profiles::unloadable(&previous_folder) {
+                            let mut bridge = self.bridge.lock();
+                            if !bridge.profiles.iter().any(|(_, id)| id == old_engine) {
+                                bridge
+                                    .lifecycle
+                                    .profiles
+                                    .orphaned
+                                    .insert(previous_folder.clone(), old_engine);
+                                bridge.lifecycle.profiles.had_pages.insert(previous_folder);
+                            }
+                        }
                     }
                 }
             }
@@ -2824,7 +2852,9 @@ enum Intent {
     Duplicate(TabId),
     DeleteProfile {
         profile: ProfileId,
+        folder: String,
         engine_profile: Option<EngineProfileId>,
+        shared_engine: Option<EngineProfileId>,
     },
     ShareProfileData {
         profile: ProfileId,
@@ -2846,21 +2876,44 @@ impl Intent {
                     other != profile
                         && crate::reconcile::canonical_profile_folder(&state, other) == folder
                 });
+                let current_engine = coordinator.engine_profile(profile).or_else(|| {
+                    coordinator
+                        .bridge
+                        .lock()
+                        .lifecycle
+                        .profiles
+                        .orphaned
+                        .get(&folder)
+                        .copied()
+                });
                 Intent::DeleteProfile {
                     profile: profile.clone(),
-                    engine_profile: (!shared)
-                        .then(|| coordinator.engine_profile(profile))
-                        .flatten(),
+                    folder,
+                    engine_profile: (!shared).then_some(current_engine).flatten(),
+                    shared_engine: shared.then_some(current_engine).flatten(),
                 }
             }
-            Action::ShareProfileData { profile, .. } => Intent::ShareProfileData {
-                profile: profile.clone(),
-                previous_folder: crate::reconcile::canonical_profile_folder(
+            Action::ShareProfileData { profile, .. } => {
+                let previous_folder = crate::reconcile::canonical_profile_folder(
                     &coordinator.store.snapshot(),
                     profile,
-                ),
-                previous_engine: coordinator.engine_profile(profile),
-            },
+                );
+                let previous_engine = coordinator.engine_profile(profile).or_else(|| {
+                    coordinator
+                        .bridge
+                        .lock()
+                        .lifecycle
+                        .profiles
+                        .orphaned
+                        .get(&previous_folder)
+                        .copied()
+                });
+                Intent::ShareProfileData {
+                    profile: profile.clone(),
+                    previous_folder,
+                    previous_engine,
+                }
+            }
             _ => Intent::None,
         }
     }

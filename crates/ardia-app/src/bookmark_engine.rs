@@ -620,14 +620,6 @@ fn mark_read(engine: &str) {
         .insert(engine.to_owned());
 }
 
-fn profile_of(state: &BrowserState, engine: &str) -> Option<ProfileId> {
-    state
-        .profile_order
-        .iter()
-        .find(|p| !p.is_incognito() && state.engine_profile(p) == engine)
-        .cloned()
-}
-
 fn adopt(coordinator: &AppCoordinator, engine: &str, flat: &Flat) {
     let state = coordinator.store.snapshot();
     let previous = state.bookmarks.get(engine).cloned();
@@ -646,6 +638,19 @@ fn adopt(coordinator: &AppCoordinator, engine: &str, flat: &Flat) {
 }
 
 impl AppCoordinator {
+    fn loaded_bookmark_profile(&self, state: &BrowserState, engine: &str) -> Option<ProfileId> {
+        let canonical = crate::reconcile::chromium_profile_folder(engine);
+        state
+            .profile_order
+            .iter()
+            .find(|p| {
+                !p.is_incognito()
+                    && crate::reconcile::canonical_profile_folder(state, p) == canonical
+                    && self.engine_profile(p).is_some()
+            })
+            .cloned()
+    }
+
     pub(crate) fn engine_bookmarks_read(&self, engine: &str) -> bool {
         self.bridge
             .lock()
@@ -751,11 +756,17 @@ impl AppCoordinator {
             }
         };
         let Some(read) = take else { return };
-        let Some(profile) = profile_of(&self.store.snapshot(), engine) else {
+        let Some(profile) = self.loaded_bookmark_profile(&self.store.snapshot(), engine) else {
+            if read && let Some(entry) = self.bridge.lock().bookmark_sync.engines.get_mut(engine) {
+                entry.started = false;
+            }
             self.finish_bookmark_work(engine, false);
             return;
         };
         let (Some(core), Some(dir)) = (self.engine(), self.service_profile_dir(&profile)) else {
+            if read && let Some(entry) = self.bridge.lock().bookmark_sync.engines.get_mut(engine) {
+                entry.started = false;
+            }
             self.finish_bookmark_work(engine, false);
             return;
         };
@@ -1091,6 +1102,107 @@ mod tests {
                 .iter()
                 .any(|op| op.get("u").and_then(Value::as_str) == Some("https://offline.example/")),
             "unloaded bookmark edits must be pushed to Chrome after reload"
+        );
+    }
+
+    #[test]
+    fn bookmark_sync_resumes_when_only_a_sharing_sibling_reopens() {
+        use ardia_state::actions::Action;
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let app = &world.app;
+        let window = app.store().snapshot().window_order[0].clone();
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("work profile");
+        let side = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Side".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("side profile");
+        app.dispatch_action(Action::ShareProfileData {
+            profile: side.clone(),
+            with: work.clone(),
+        })
+        .unwrap();
+
+        let key = app.store().snapshot().engine_profile(&work);
+        let (bar, other) = roots_for(&key);
+        let initial = json!({
+            "bar": { "id": bar, "k": "f", "t": "Bookmarks Bar", "a": 1, "c": [
+                { "id": "bm-1", "k": "u", "t": "Initial", "u": "https://initial.example/", "a": 2 }
+            ] },
+            "other": { "id": other, "k": "f", "t": "Other Bookmarks", "a": 1, "c": [] }
+        });
+        let applied_ops = std::sync::Arc::new(Mutex::new(Vec::<Value>::new()));
+        let applied_capture = applied_ops.clone();
+        world
+            .engine
+            .set_service_handler("ac_bookmarks_watch", |_, _| Ok(json!({ "ok": true })));
+        world
+            .engine
+            .set_service_handler("ac_bookmarks_tree", move |_, _| Ok(initial.clone()));
+        world
+            .engine
+            .set_service_handler("ac_bookmarks_apply", move |_, args| {
+                if let Some(ops) = args.get("ops").and_then(Value::as_array) {
+                    applied_capture.lock().extend(ops.iter().cloned());
+                }
+                Ok(json!({ "ok": true, "failed": [] }))
+            });
+
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
+        world.pump();
+        assert!(app.engine_bookmarks_read(&key));
+
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: ProfileId::default_profile(),
+        })
+        .unwrap();
+        world.pump();
+        let shared_engine = app.engine_profile(&work).expect("work loaded");
+        app.forget_engine_profile(shared_engine);
+        assert!(app.engine_profile(&work).is_none());
+        assert!(app.engine_profile(&side).is_none());
+
+        let bar_id = BookmarkId::new(roots_for(&key).0.as_str());
+        app.dispatch_action(Action::AddBookmark {
+            profile: side.clone(),
+            parent: Some(bar_id),
+            title: "Sibling Edit".into(),
+            url: "https://sibling.example/".into(),
+        })
+        .unwrap();
+        world.pump();
+
+        app.dispatch_action(Action::SwitchProfile {
+            window,
+            profile: side.clone(),
+        })
+        .unwrap();
+        world.pump();
+        assert!(app.engine_profile(&work).is_none());
+        assert!(app.engine_profile(&side).is_some());
+        assert!(
+            applied_ops
+                .lock()
+                .iter()
+                .any(|op| op.get("u").and_then(Value::as_str) == Some("https://sibling.example/")),
+            "reopening only a sharing sibling must sync unloaded bookmark edits to Chrome"
         );
     }
 }

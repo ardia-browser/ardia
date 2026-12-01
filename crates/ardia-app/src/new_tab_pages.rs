@@ -29,6 +29,14 @@ pub struct NewTabPages {
 }
 
 impl NewTabPages {
+    pub fn invalidate_profile(&mut self, profile: &ProfileId) {
+        self.book.invalidate_profile(profile);
+    }
+
+    pub fn has_waiter(&self, profile: &ProfileId) -> bool {
+        self.book.has_waiter(profile)
+    }
+
     pub fn forget_profile(&mut self, profile: &ProfileId) {
         self.book.forget_profile(profile);
     }

@@ -281,8 +281,9 @@ const y = box.top + box.height / 2;
 const picker = window[Symbol.for("ardia.elementPicker")];
 picker.start([x, y]).then((r) => {{
   const found = r && r.selector ? [...document.querySelectorAll(r.selector)] : [];
+  const allShown = [...document.querySelectorAll("main *")].every((node) => getComputedStyle(node).display !== "none");
   if (r && r.selector) picker.unhide([r.selector]);
-  post("result", JSON.stringify({{ selector: (r && r.selector) || null, refused: !!(r && r.refused), matches: found.length, own: found.includes(el), shown: getComputedStyle(el).display !== "none" }}));
+  post("result", JSON.stringify({{ selector: (r && r.selector) || null, refused: !!(r && r.refused), notUnique: !!(r && r.notUnique), matches: found.length, own: found.includes(el), allShown }}));
 }});
 document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y }}));"#,
             text = serde_json::to_string(text).ok()?,
@@ -310,9 +311,12 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             );
         }
         let refused = pick_rule(tab, "too deep");
-        let turned_down = refused
-            .as_ref()
-            .is_some_and(|p| p["refused"] == true && p["selector"].is_null() && p["shown"] == true);
+        let turned_down = refused.as_ref().is_some_and(|p| {
+            p["refused"] == true
+                && p["notUnique"] == true
+                && p["selector"].is_null()
+                && p["allShown"] == true
+        });
         if !turned_down {
             eprintln!("picked too deep: {refused:?}");
         }

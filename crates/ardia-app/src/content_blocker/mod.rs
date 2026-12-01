@@ -1240,7 +1240,8 @@ impl AppCoordinator {
         if let Some(engine) = self.engine() {
             let _ = engine.tab_command(engine_tab, TabCommand::Focus);
         }
-        let armed = pick::arm();
+        let page = self.tab_views(tab).and_then(|views| views.page_view);
+        let armed = pick::arm(page);
         let Some(start) = self.picker(tab, PickerOp::Start, &menu_pick::start_args(point)) else {
             return;
         };

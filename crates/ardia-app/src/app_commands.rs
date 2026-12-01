@@ -176,19 +176,110 @@ fn joined(command: &str, arg: Option<&str>) -> String {
     }
 }
 
+pub fn leaves_webkit_full_screen(command: Command) -> bool {
+    use Command::*;
+    matches!(
+        command,
+        NewTab
+            | NewWindow
+            | NewIncognitoWindow
+            | NewLittleArdia
+            | ReopenClosedTab
+            | FocusCommandBar
+            | CloseTab
+            | CloseAllTabs
+            | CloseDuplicateTabs
+            | CloseTabGroup
+            | CloseWindow
+            | NextTab
+            | PreviousTab
+            | SelectTab
+            | SelectLastTab
+            | DuplicateTab
+            | TabSwitcher
+            | SearchTabs
+            | NewTabInGroup
+            | ToggleSidebar
+            | ToggleFullScreen
+            | OpenSplitPane
+            | OpenSplitPaneBelow
+            | FocusNextPane
+            | FocusPreviousPane
+            | FindInPage
+            | FindNext
+            | FindPrevious
+            | FindAndReplace
+            | DevTools
+            | ToggleDevTools
+            | JavaScriptConsole
+            | InspectElements
+            | ViewSource
+            | OpenSettings
+            | ImportBrowserData
+            | ShowHistory
+            | ClearBrowsingData
+            | ManageBookmarks
+            | Downloads
+            | KeyboardShortcuts
+            | ShowOnboarding
+            | ToolTour
+            | ManageExtensions
+            | ManagePlugins
+            | Autofill
+            | ReportProblem
+            | SwitchProfile
+            | NextProfile
+            | PreviousProfile
+            | NewProfile
+            | OpenProfileMenu
+            | Minimize
+            | Print
+            | PrintWithSystemDialog
+            | SavePage
+            | OpenFile
+    )
+}
+
 impl AppCoordinator {
     pub fn run_menu_command(
         &self,
         command: &str,
         arg: Option<&str>,
     ) -> Result<CommandOutcome, String> {
-        match self.window_for_menu(&joined(command, arg)) {
+        let full_id = joined(command, arg);
+        let parsed = Command::parse_id(&full_id).map(|(cmd, _)| cmd);
+        match self.window_for_menu(&full_id) {
             Some(window) => {
+                if let Some(cmd) = parsed
+                    && leaves_webkit_full_screen(cmd)
+                    && self.leave_webkit_full_screen_in(&window)
+                {
+                    self.effect(ShellEffect::FocusWindow {
+                        window: window.clone(),
+                    });
+                    if cmd == Command::ToggleFullScreen {
+                        return Ok(CommandOutcome::Ran);
+                    }
+                }
                 ardia_telemetry::counts::count("menu_commands_run_in_window");
                 self.for_ui(Some(window), command, arg)
             }
             None => self.run_command(command, arg),
         }
+    }
+
+    fn leave_webkit_full_screen_in(&self, window_id: &WindowId) -> bool {
+        let state = self.store().snapshot();
+        let Some(window) = state.window(window_id.as_str()) else {
+            return false;
+        };
+        let mut exited = false;
+        for tab in crate::reconcile::shown_tabs(&state, window) {
+            if crate::webkit::page::exit_fullscreen(&tab) {
+                exited = true;
+            }
+        }
+        exited
     }
 
     fn window_for_menu(&self, id: &str) -> Option<WindowId> {
@@ -740,6 +831,26 @@ mod tests {
                 .active_tab(window.as_str())
                 .map(|t| t.url.clone());
             assert_eq!(shown.as_deref(), Some("https://home.example/"));
+        }
+
+        #[test]
+        fn navigation_and_tab_commands_leave_webkit_full_screen_while_playback_commands_stay() {
+            use super::super::leaves_webkit_full_screen;
+            use ardia_state::commands::Command;
+            assert!(leaves_webkit_full_screen(Command::NewTab));
+            assert!(leaves_webkit_full_screen(Command::FocusCommandBar));
+            assert!(leaves_webkit_full_screen(Command::CloseTab));
+            assert!(leaves_webkit_full_screen(Command::CloseWindow));
+            assert!(leaves_webkit_full_screen(Command::NextTab));
+            assert!(leaves_webkit_full_screen(Command::SelectTab));
+            assert!(leaves_webkit_full_screen(Command::ToggleSidebar));
+            assert!(leaves_webkit_full_screen(Command::ToggleFullScreen));
+            assert!(leaves_webkit_full_screen(Command::FindInPage));
+            assert!(leaves_webkit_full_screen(Command::OpenSettings));
+            assert!(!leaves_webkit_full_screen(Command::ToggleMute));
+            assert!(!leaves_webkit_full_screen(Command::Reload));
+            assert!(!leaves_webkit_full_screen(Command::CopyUrl));
+            assert!(!leaves_webkit_full_screen(Command::ZoomIn));
         }
     }
 }

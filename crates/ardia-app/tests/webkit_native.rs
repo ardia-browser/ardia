@@ -989,6 +989,54 @@ mod macos {
             answers_stay_with_the_asked_origin(&base, &origin),
         );
 
+        {
+            use objc2::rc::{Allocated, Retained};
+            use objc2::runtime::{AnyClass, NSObjectProtocol};
+            use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class};
+            use objc2_app_kit::NSView;
+            use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+            define_class!(
+                #[unsafe(super(NSView))]
+                #[thread_kind = MainThreadOnly]
+                #[name = "VKCImageSubjectHighlightView"]
+                struct FakeSubjectHighlightView;
+
+                unsafe impl NSObjectProtocol for FakeSubjectHighlightView {}
+            );
+
+            let hit_seen: Seen = Arc::new(Mutex::new(Vec::new()));
+            let hit_tab = TabId::new("native-hit-overlay");
+            let opened = page::open(spec(&hit_tab, "about:blank".into(), &hit_seen));
+            let passed = MainThreadMarker::new()
+                .zip(opened)
+                .is_some_and(|(mtm, handle)| unsafe {
+                    let web = handle.0.cast::<AnyObject>();
+                    let class_name = (*web).class().name().to_string_lossy().into_owned();
+                    let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0));
+                    let overlay_class = AnyClass::get(c"VKCImageSubjectHighlightView")
+                        .unwrap_or_else(FakeSubjectHighlightView::class);
+                    let overlay_alloc: Allocated<AnyObject> = msg_send![overlay_class, alloc];
+                    let overlay: Retained<AnyObject> =
+                        msg_send![overlay_alloc, initWithFrame: frame];
+                    let _: () = msg_send![web, addSubview: &*overlay];
+                    let hit_overlay: *mut AnyObject =
+                        msg_send![web, hitTest: NSPoint::new(400.0, 300.0)];
+                    let button = NSView::initWithFrame(NSView::alloc(mtm), frame);
+                    let _: () = msg_send![web, addSubview: &*button];
+                    let hit_button: *mut AnyObject =
+                        msg_send![web, hitTest: NSPoint::new(400.0, 300.0)];
+                    class_name.contains("WKWebView")
+                        && hit_overlay == web
+                        && hit_button == Retained::as_ptr(&button).cast::<AnyObject>().cast_mut()
+                });
+            page::close(&hit_tab);
+            run.check(
+                "paused video subject overlay passes clicks through to WKWebView while other subviews keep hit testing",
+                passed,
+            );
+        }
+
         let _ = std::fs::remove_dir_all(&scratch);
         eprintln!("{} passed, {} failed", run.passed, run.failures.len());
         if run.failures.is_empty() { 0 } else { 1 }

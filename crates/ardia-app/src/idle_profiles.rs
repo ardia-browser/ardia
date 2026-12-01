@@ -157,14 +157,63 @@ pub enum UnloadOutcome {
     Settling,
 }
 
+#[cfg(unix)]
+fn same_dir_identity(a: &std::path::Path, b: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(meta_a), Ok(meta_b)) = (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b))
+    else {
+        return false;
+    };
+    meta_a.dev() == meta_b.dev() && meta_a.ino() == meta_b.ino()
+}
+
+#[cfg(not(unix))]
+fn same_dir_identity(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+fn live_profile_folders(state: &BrowserState) -> Vec<String> {
+    let mut folders: Vec<String> = state
+        .profiles
+        .keys()
+        .map(|profile| crate::reconcile::canonical_profile_folder(state, profile))
+        .collect();
+    folders.push("Default".to_owned());
+    folders
+}
+
+fn matches_live_folder(
+    folder: &str,
+    user_data_dir: Option<&std::path::Path>,
+    live: &[String],
+) -> bool {
+    if !unloadable(folder)
+        || folder.eq_ignore_ascii_case("Default")
+        || live.iter().any(|other| other.eq_ignore_ascii_case(folder))
+    {
+        return true;
+    }
+    let Some(user_data_dir) = user_data_dir else {
+        return false;
+    };
+    let target = user_data_dir.join(folder);
+    live.iter()
+        .any(|other| same_dir_identity(&target, &user_data_dir.join(other)))
+}
+
 pub fn existing_orphaned_profile_folders(
     state: &BrowserState,
     user_data_dir: &std::path::Path,
 ) -> Vec<String> {
+    let live = live_profile_folders(state);
     orphaned_profile_candidates(state)
         .into_iter()
         .filter(|folder| {
             std::fs::symlink_metadata(user_data_dir.join(folder)).is_ok_and(|meta| meta.is_dir())
+                && !matches_live_folder(folder, Some(user_data_dir), &live)
         })
         .collect()
 }
@@ -173,11 +222,7 @@ fn orphaned_profile_candidates(state: &BrowserState) -> Vec<String> {
     if state.persisted.orphaned_profile_data.is_empty() {
         return Vec::new();
     }
-    let in_use: HashSet<String> = state
-        .profiles
-        .keys()
-        .map(|profile| crate::reconcile::canonical_profile_folder(state, profile))
-        .collect();
+    let live = live_profile_folders(state);
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
     for raw in &state.persisted.orphaned_profile_data {
@@ -185,11 +230,10 @@ fn orphaned_profile_candidates(state: &BrowserState) -> Vec<String> {
             continue;
         }
         let folder = crate::reconcile::chromium_profile_folder(raw);
-        if unloadable(&folder)
-            && !folder.contains('/')
+        if !folder.contains('/')
             && !folder.contains('\\')
-            && !in_use.contains(&folder)
-            && seen.insert(folder.clone())
+            && !matches_live_folder(&folder, None, &live)
+            && seen.insert(folder.to_ascii_lowercase())
         {
             candidates.push(folder);
         }
@@ -586,6 +630,7 @@ impl AppCoordinator {
         else {
             return;
         };
+        let live = live_profile_folders(&state);
         let me = self.weak();
         let started = crate::counted::thread_under(
             "orphaned-profile-scan",
@@ -596,6 +641,7 @@ impl AppCoordinator {
                     .filter(|folder| {
                         std::fs::symlink_metadata(user_data_dir.join(folder))
                             .is_ok_and(|meta| meta.is_dir())
+                            && !matches_live_folder(folder, Some(&user_data_dir), &live)
                     })
                     .collect();
                 if !existing.is_empty()
@@ -619,18 +665,25 @@ impl AppCoordinator {
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
             return;
         };
+        let user_data_dir = engine
+            .default_profile()
+            .ok()
+            .and_then(|id| engine.profile_info(id).ok())
+            .and_then(|info| {
+                std::path::Path::new(&info.path)
+                    .parent()
+                    .filter(|dir| dir.is_absolute())
+                    .map(std::path::Path::to_path_buf)
+            });
         let state = self.store().snapshot();
-        let in_use: HashSet<String> = state
-            .profiles
-            .keys()
-            .map(|profile| crate::reconcile::canonical_profile_folder(&state, profile))
-            .collect();
+        let live = live_profile_folders(&state);
         for folder in folders {
-            if !unloadable(&folder) || in_use.contains(&folder) {
+            if matches_live_folder(&folder, user_data_dir.as_deref(), &live) {
                 continue;
             }
             let reply = engine.load_profile(&folder);
             let me = self.weak();
+            let user_data_dir = user_data_dir.clone();
             self.spawn(async move {
                 let Ok(engine_profile) = reply.await else {
                     return;
@@ -641,11 +694,39 @@ impl AppCoordinator {
                 if me.is_shutting_down() {
                     return;
                 }
+                let Some(engine) = me.engine().filter(|engine| engine.is_started()) else {
+                    return;
+                };
+                if engine.default_profile().ok() == Some(engine_profile) {
+                    return;
+                }
+                if me
+                    .bridge
+                    .lock()
+                    .profiles
+                    .iter()
+                    .any(|(_, id)| id == engine_profile)
+                {
+                    return;
+                }
                 let state = me.store().snapshot();
-                let still_unused = !state.profiles.keys().any(|profile| {
-                    crate::reconcile::canonical_profile_folder(&state, profile) == folder
-                });
-                if still_unused && !me.hidden_profile_busy(engine_profile) {
+                let live = live_profile_folders(&state);
+                if matches_live_folder(&folder, user_data_dir.as_deref(), &live) {
+                    return;
+                }
+                if let (Ok(info), Some(root)) = (
+                    engine.profile_info(engine_profile),
+                    user_data_dir.as_deref(),
+                ) {
+                    let loaded_path = std::path::Path::new(&info.path);
+                    if live
+                        .iter()
+                        .any(|other| same_dir_identity(loaded_path, &root.join(other)))
+                    {
+                        return;
+                    }
+                }
+                if !me.hidden_profile_busy(engine_profile) {
                     me.delete_engine_profile(engine_profile);
                 }
             });
@@ -1448,6 +1529,75 @@ mod tests {
             "shutdown must not invoke engine.delete_profile during PostMainMessageLoopRun"
         );
         drop(held);
+    }
+
+    #[test]
+    fn case_insensitive_surviving_space_and_alias_delete_protect_shared_data() {
+        use ardia_state::actions::Action;
+        use ardia_state::profiles::Profile;
+        use ardia_theme::ProfileColor;
+        let mut state = BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(Default::default()),
+            0,
+        );
+        let lower = ProfileId::new("work");
+        let upper = ProfileId::new("Work");
+        let prefixed = ProfileId::new("Profile work");
+        std::sync::Arc::make_mut(&mut state.profiles).insert(
+            upper.clone(),
+            std::sync::Arc::new(Profile::new(upper.clone(), "Work", ProfileColor::Blue, 0)),
+        );
+        std::sync::Arc::make_mut(&mut state.profile_order).push(upper);
+        std::sync::Arc::make_mut(&mut state.persisted)
+            .orphaned_profile_data
+            .push("work".into());
+        let user_data = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(user_data.path().join("Profile Work")).unwrap();
+        assert!(
+            existing_orphaned_profile_folders(&state, user_data.path()).is_empty(),
+            "a surviving space matching case-insensitively or by filesystem identity must never be scheduled for deletion"
+        );
+
+        let mut alias_state = BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(Default::default()),
+            0,
+        );
+        std::sync::Arc::make_mut(&mut alias_state.profiles).insert(
+            lower.clone(),
+            std::sync::Arc::new(Profile::new(lower.clone(), "Work", ProfileColor::Blue, 0)),
+        );
+        std::sync::Arc::make_mut(&mut alias_state.profiles).insert(
+            prefixed.clone(),
+            std::sync::Arc::new(Profile::new(
+                prefixed.clone(),
+                "Prefixed",
+                ProfileColor::Green,
+                0,
+            )),
+        );
+        std::sync::Arc::make_mut(&mut alias_state.profile_order).push(lower.clone());
+        std::sync::Arc::make_mut(&mut alias_state.profile_order).push(prefixed.clone());
+        let store = ardia_state::BrowserStore::in_memory(
+            alias_state,
+            ardia_state::ids::IdGen::with_launch("alias-orphan"),
+        );
+        store
+            .dispatch(Action::DeleteProfile { profile: lower })
+            .unwrap();
+        assert!(
+            store.snapshot().persisted.orphaned_profile_data.is_empty(),
+            "deleting one alias of a shared canonical folder must not record an orphan deletion marker"
+        );
+        store
+            .dispatch(Action::ShareProfileData {
+                profile: prefixed,
+                with: ProfileId::default_profile(),
+            })
+            .unwrap();
+        assert!(
+            store.snapshot().persisted.orphaned_profile_data.is_empty(),
+            "rebinding the surviving alias to Personal must not leave a stale orphan deletion marker"
+        );
     }
 
     #[test]

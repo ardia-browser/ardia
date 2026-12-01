@@ -9,8 +9,10 @@ use gpui::{
 use super::model::{Anchor, PluginHost, Tone, ToolbarBadge, ToolbarEntry};
 use super::shortcuts::{toolbar_badge_text, toolbar_badge_text_number};
 use super::tokens::{icon_named, toolbar_item};
+use crate::host::UiHost;
 use crate::look::Palette;
 use crate::primitives::controls::IconButton;
+use crate::primitives::pop_up_menu::{self, PopUpChoice};
 use crate::scale::px;
 
 pub fn label_of(entry: &ToolbarEntry) -> Option<String> {
@@ -42,6 +44,27 @@ pub fn items_width(items: &[ToolbarEntry], button: f32) -> f32 {
         .map(|entry| item_width(entry, button) + toolbar_item::GAP)
         .sum();
     total - toolbar_item::GAP + toolbar_item::EDGE
+}
+
+fn sidebar_fit(
+    items: &mut [ToolbarEntry],
+    button: f32,
+    room: f32,
+    has_menu: bool,
+) -> (usize, bool, f32) {
+    let full_width = (items_width(items, button) - toolbar_item::EDGE).max(0.0);
+    if full_width <= room {
+        return (items.len(), false, full_width);
+    }
+    let pitch = button + toolbar_item::GAP;
+    let slots = (((room + toolbar_item::GAP) / pitch).floor().max(0.0) as usize).min(items.len());
+    let overflow = has_menu && slots > 0 && slots < items.len();
+    let direct = slots - usize::from(overflow);
+    for entry in &mut items[..direct] {
+        entry.state.label = None;
+    }
+    let width = (slots as f32 * pitch - toolbar_item::GAP).max(0.0);
+    (direct, overflow, width)
 }
 
 fn tone_color(tone: Option<Tone>, p: &Palette) -> Option<Hsla> {
@@ -182,22 +205,36 @@ pub fn toolbar_items(
     place: &ToolbarPlace,
     p: &Palette,
 ) -> Option<(AnyElement, f32)> {
+    render_items(plugins, window, place, p, None)
+}
+
+fn render_items(
+    plugins: &Arc<dyn PluginHost>,
+    window: &WindowId,
+    place: &ToolbarPlace,
+    p: &Palette,
+    sidebar: Option<(&Arc<dyn UiHost>, f32)>,
+) -> Option<(AnyElement, f32)> {
     if !plugins.window_eligible(window) {
         forget_shown_anchors(window);
         return None;
     }
-    let items = plugins.toolbar_items();
-    if items.is_empty() {
+    let mut items = plugins.toolbar_items();
+    let (direct, overflow, width) = match sidebar {
+        Some((host, room)) => sidebar_fit(&mut items, place.button, room, host.native_menus()),
+        None => (items.len(), false, items_width(&items, place.button)),
+    };
+    if direct == 0 && !overflow {
         forget_shown_anchors(window);
         return None;
     }
-    let width = items_width(&items, place.button);
     let open = plugins.popover(window);
     let anchors = place
         .position
         .map(|position| anchors(&items, position, place.button));
     let keys: Vec<String> = items
         .iter()
+        .take(if overflow { items.len() } else { direct })
         .map(|entry| format!("{}:{}", entry.plugin, entry.id))
         .collect();
     let (shown_window, button) = (window.clone(), place.button);
@@ -213,19 +250,98 @@ pub fn toolbar_items(
         .items_center()
         .gap(px(toolbar_item::GAP))
         .on_children_prepainted(move |buttons, window, _| {
-            if note_shown_anchors(&shown_window, &keys, &drawn_anchors(&buttons, button)) {
+            let mut anchors = drawn_anchors(&buttons, button);
+            if overflow && let Some(anchor) = anchors.last().copied() {
+                anchors.resize(keys.len(), anchor);
+            }
+            if note_shown_anchors(&shown_window, &keys, &anchors) {
                 window.on_next_frame(|window, _| window.refresh());
             }
         })
-        .children(items.iter().enumerate().map(|(index, entry)| {
+        .children(items[..direct].iter().enumerate().map(|(index, entry)| {
             let anchor = anchors.as_ref().map(|anchors| anchors[index]);
             let active = open
                 .as_ref()
                 .is_some_and(|o| o.plugin == entry.plugin && o.item == entry.id);
             item_button(plugins, window, entry, anchor, active, place, p)
         }))
+        .children(sidebar.filter(|_| overflow).map(|(host, _)| {
+            overflow_button(
+                host,
+                plugins,
+                window,
+                &items[direct..],
+                open.as_ref(),
+                place.button,
+                p,
+            )
+        }))
         .into_any_element();
     Some((element, width))
+}
+
+fn item_symbol(entry: &ToolbarEntry) -> &str {
+    entry
+        .state
+        .icon
+        .as_deref()
+        .or(entry.icon.as_deref())
+        .unwrap_or("puzzlepiece")
+}
+
+fn overflow_button(
+    host: &Arc<dyn UiHost>,
+    plugins: &Arc<dyn PluginHost>,
+    window: &WindowId,
+    items: &[ToolbarEntry],
+    open: Option<&super::model::PluginPopover>,
+    button: f32,
+    p: &Palette,
+) -> IconButton {
+    let choices: Vec<_> = items
+        .iter()
+        .map(|entry| {
+            let active = open.is_some_and(|o| o.plugin == entry.plugin && o.item == entry.id);
+            PopUpChoice::new(
+                label_of(entry).map_or_else(
+                    || entry.title.clone(),
+                    |label| format!("{} — {label}", entry.title),
+                ),
+                active,
+                Vec::new(),
+            )
+            .symbol(item_symbol(entry).to_owned())
+        })
+        .collect();
+    let active = choices.iter().any(|choice| choice.checked);
+    let items: Vec<_> = items
+        .iter()
+        .map(|entry| (entry.plugin.clone(), entry.id.clone()))
+        .collect();
+    let host = Arc::clone(host);
+    let plugins = Arc::clone(plugins);
+    let window_id = window.clone();
+    toolbar_icon_button(
+        "plugin-toolbar-overflow",
+        "ellipsis",
+        button,
+        None,
+        active,
+        "More Plugin Buttons".to_owned(),
+        p,
+    )
+    .on_click(move |_, window, cx| {
+        let plugins = Arc::clone(&plugins);
+        let window_id = window_id.clone();
+        let items = items.clone();
+        pop_up_menu::show_native(&host, &choices, window, cx, move |index, _, _| {
+            if let Some((plugin, item)) = items.get(index)
+                && let Some(anchor) = shown_anchor(&window_id, plugin, item)
+            {
+                plugins.run_toolbar_item(&window_id, plugin, item, anchor);
+            }
+        });
+    })
 }
 
 fn toolbar_icon_button(
@@ -258,11 +374,7 @@ fn item_button(
 ) -> AnyElement {
     let state = &entry.state;
     let role = tone_color(state.tone, p);
-    let glyph = state
-        .icon
-        .clone()
-        .or_else(|| entry.icon.clone())
-        .unwrap_or_else(|| "puzzlepiece".into());
+    let glyph = item_symbol(entry);
     let tooltip = state
         .tooltip
         .clone()
@@ -292,7 +404,7 @@ fn item_button(
             div()
                 .relative()
                 .child(
-                    toolbar_icon_button(&key, &glyph, place.button, role, active, tooltip, p)
+                    toolbar_icon_button(&key, glyph, place.button, role, active, tooltip, p)
                         .on_click(move |_, _, _| press()),
                 )
                 .when_some(badge, |this, badge| match badge_text(&badge) {
@@ -367,25 +479,31 @@ pub fn mount(
     )
 }
 
-pub fn mount_sidebar(c: &crate::window::chrome::Chrome, shown: bool) -> Option<(AnyElement, f32)> {
-    if !shown
-        && !c
-            .host
-            .plugins()
-            .is_some_and(|plugins| plugins.popover(&c.window.id).is_some())
-    {
+pub fn mount_sidebar(
+    c: &crate::window::chrome::Chrome,
+    shown: bool,
+    room: f32,
+) -> Option<(AnyElement, f32)> {
+    let plugins = c
+        .host
+        .plugins()
+        .filter(|plugins| shown || plugins.popover(&c.window.id).is_some());
+    let Some(plugins) = plugins else {
         forget_shown_anchors(&c.window.id);
         return None;
-    }
+    };
     let ink = crate::content::toolbar::ink_for(c, None);
-    mount_at(
-        c,
-        ToolbarPlace {
+    render_items(
+        &plugins,
+        &c.window.id,
+        &ToolbarPlace {
             position: None,
             button: crate::sidebar::FIELD_CONTROL_BOX,
             pill: ink.pill,
             ink: ink.text,
         },
+        c.p,
+        Some((c.host, room)),
     )
 }
 
@@ -415,6 +533,40 @@ mod tests {
                 ..ToolbarUpdate::default()
             },
         }
+    }
+
+    #[test]
+    fn sidebar_labels_compact_and_extra_buttons_overflow_without_using_the_extension_slot() {
+        use ardia_theme::layout::{DEFAULT_SIDEBAR_WIDTH, SIDEBAR_MIN_WIDTH, toolbar};
+
+        let button = crate::sidebar::FIELD_CONTROL_BOX;
+        let controls = crate::sidebar::field_buttons(true, false, false);
+        let plugin_room = |width| {
+            crate::sidebar::field_accessory_room(width, Some(controls)) - button - toolbar::ITEM_GAP
+        };
+        let long_label = "A toolbar label that reaches the maximum width";
+        let mut pair = vec![entry(Some(long_label)); 2];
+        let room = plugin_room(DEFAULT_SIDEBAR_WIDTH);
+        assert_eq!(items_width(&pair, button) - toolbar_item::EDGE, 250.0);
+        let (direct, overflow, width) = sidebar_fit(&mut pair, button, room, true);
+        assert_eq!((direct, overflow, width), (2, false, 50.0));
+        assert!(width <= room);
+        assert!(pair.iter().all(|item| label_of(item).is_none()));
+
+        let mut three = vec![entry(Some(long_label)); 3];
+        let (direct, overflow, width) = sidebar_fit(&mut three, button, room, true);
+        assert_eq!((direct, overflow, width), (1, true, 50.0));
+        assert!(width <= room);
+        assert_eq!(label_of(&three[1]).as_deref(), Some(long_label));
+
+        let room = plugin_room(SIDEBAR_MIN_WIDTH);
+        let (direct, overflow, width) = sidebar_fit(&mut three, button, room, true);
+        assert_eq!((direct, overflow, width), (0, true, 24.0));
+        assert!(width <= room);
+        assert_eq!(
+            sidebar_fit(&mut three, button, button - 1.0, true),
+            (0, false, 0.0)
+        );
     }
 
     #[test]

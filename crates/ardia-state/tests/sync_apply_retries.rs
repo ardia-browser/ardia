@@ -423,7 +423,7 @@ fn an_adapter_that_waits_for_its_native_side_is_neither_tried_nor_journaled_and_
 }
 
 #[test]
-fn a_held_batch_that_finally_applies_is_marked_applied_not_failed() {
+fn a_held_batch_that_finally_applies_is_marked_applied_and_reads_back_the_same() {
     let mut night = Night::new();
     for _ in 0..3 {
         night.cycle_after(CYCLE_MS);
@@ -432,14 +432,34 @@ fn a_held_batch_that_finally_applies_is_marked_applied_not_failed() {
     night.accepts.set(true);
     night.cycle_after(CYCLE_MS);
     assert!(night.state.unapplied.is_empty());
-    let batches: Vec<(bool, bool)> = night
-        .state
-        .applying
+    let flags = |list: &[ApplyBatch]| -> Vec<(bool, bool)> {
+        list.iter()
+            .map(|b| (b.ok.is_some(), b.f.is_some()))
+            .collect()
+    };
+    let live = night.state.applying.clone().unwrap_or_default();
+    assert_eq!(flags(&live), vec![(true, true)]);
+    assert!(
+        ardia_state::sync_engine::apply_batches::failed_targets(&night.state, "kv:", LAUNCH)
+            .is_none(),
+        "an applied batch no longer counts as failed"
+    );
+    let mut rest = serde_json::Map::new();
+    ardia_state::sync_engine::apply_batches::rest_with_applying(&night.state, &mut rest);
+    let written: Vec<ApplyBatch> = live
         .iter()
-        .flatten()
-        .map(|b| (b.ok.is_some(), b.f.is_some()))
+        .map(|b| ApplyBatch {
+            ok: None,
+            f: Some(1),
+            ..b.clone()
+        })
         .collect();
-    assert_eq!(batches, vec![(true, false)]);
+    let reread = batches_from_rest(&rest, Some(&written)).unwrap_or_default();
+    assert_eq!(
+        flags(&reread),
+        flags(&live),
+        "the saved state reads back as the live one"
+    );
 }
 
 #[test]
@@ -618,4 +638,57 @@ fn copies_recovery_marks_later_keep_the_youngest_retention() {
         vec![young],
         "once recovered, the step lives as long as its youngest copy"
     );
+}
+
+#[test]
+fn a_race_on_a_held_key_retires_the_fresh_batch_too() {
+    use ardia_state::sync_engine::apply_batches::{HeldBatch, WriteAhead, cancel_raced};
+    use std::collections::HashSet;
+    let (mut state, _) = remote_changes_waiting();
+    state.applying = Some(valid_batches(Some(&json!([
+        failed_batch(10, LAUNCH, &[0], new),
+        failed_batch(11, LAUNCH, &[5], new)
+    ]))));
+    let retired = Rc::new(RefCell::new(Vec::new()));
+    let seen = retired.clone();
+    let mut options = ScopeOptions {
+        persist_applying: Some(Box::new(move |batch: &ApplyBatch| {
+            seen.borrow_mut().push((batch.id, batch.k.len()));
+            Ok(())
+        })),
+        launch: LAUNCH.to_owned(),
+        monotonic: later,
+        ..ScopeOptions::default()
+    };
+    let ahead = WriteAhead {
+        batch: Some(11),
+        held: vec![HeldBatch {
+            id: 10,
+            keys: HashSet::from([key(0)]),
+        }],
+        failed: false,
+    };
+    assert!(cancel_raced(
+        &mut state,
+        &ahead,
+        &HashSet::from([key(0)]),
+        &mut options
+    ));
+    let ids: Vec<i64> = state.applying.iter().flatten().map(|b| b.id).collect();
+    assert_eq!(
+        ids,
+        vec![10],
+        "the fresh batch is dropped, the held one stays"
+    );
+    assert_eq!(
+        *retired.borrow(),
+        vec![(11, 0)],
+        "and its retirement is written"
+    );
+    assert!(!cancel_raced(
+        &mut state,
+        &WriteAhead::none(),
+        &HashSet::from([key(0)]),
+        &mut options
+    ));
 }

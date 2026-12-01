@@ -2019,9 +2019,7 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
             for key in &raced {
                 keys.shift_remove(key);
             }
-            let held_raced = super::apply_batches::held_raced(&ahead.held, &raced);
-            super::apply_batches::cancel_if_raced(state, ahead.batch, &raced, &mut options)
-                || held_raced
+            super::apply_batches::cancel_raced(state, &ahead, &raced, &mut options)
         };
         journal_failed = journal_failed || ahead.failed;
         held_apply = held_apply || ahead.failed;

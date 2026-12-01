@@ -139,7 +139,7 @@ fn held_steps(state: &ScopeState, prefix: &str, launch: &str) -> HashMap<String,
         .applying
         .iter()
         .flatten()
-        .filter(|b| b.f.is_some() && b.l == launch && b.p == prefix)
+        .filter(|b| failed_unapplied(b) && b.l == launch && b.p == prefix)
         .collect();
     failed.sort_by_key(|b| b.id);
     let mut held = HashMap::new();
@@ -287,10 +287,10 @@ fn retire(state: &mut ScopeState, batch: ApplyBatch, options: &mut ScopeOptions)
     }
 }
 
-pub fn cancel_if_raced(
+fn cancel_batch(
     state: &mut ScopeState,
     batch: Option<i64>,
-    raced: &HashSet<String>,
+    raced: Option<&HashSet<String>>,
     options: &mut ScopeOptions,
 ) -> bool {
     let Some(id) = batch else { return false };
@@ -302,12 +302,40 @@ pub fn cancel_if_raced(
     else {
         return false;
     };
-    if !found.k.keys().any(|k| raced.contains(k)) {
+    if raced.is_some_and(|raced| !found.k.keys().any(|k| raced.contains(k))) {
         return false;
     }
     drop_batch(state, id);
     retire(state, found, options);
     true
+}
+
+pub fn cancel_if_raced(
+    state: &mut ScopeState,
+    batch: Option<i64>,
+    raced: &HashSet<String>,
+    options: &mut ScopeOptions,
+) -> bool {
+    cancel_batch(state, batch, Some(raced), options)
+}
+
+pub fn cancel_raced(
+    state: &mut ScopeState,
+    ahead: &WriteAhead,
+    raced: &HashSet<String>,
+    options: &mut ScopeOptions,
+) -> bool {
+    if cancel_if_raced(state, ahead.batch, raced, options) {
+        return true;
+    }
+    held_raced(&ahead.held, raced) && {
+        cancel_batch(state, ahead.batch, None, options);
+        true
+    }
+}
+
+pub fn failed_unapplied(batch: &ApplyBatch) -> bool {
+    batch.f.is_some() && batch.ok.is_none()
 }
 
 pub fn settle_owed_retirements(state: &mut ScopeState, options: &mut ScopeOptions) {
@@ -326,7 +354,6 @@ pub fn finish_batch(state: &mut ScopeState, batch: Option<i64>, applied: bool, m
         found.done = Some(monotonic);
         if applied {
             found.ok = Some(1);
-            found.f = None;
         } else {
             found.f = Some(1);
         }
@@ -430,7 +457,7 @@ pub fn start_applying(state: &mut ScopeState, now: Millis, launch: Launch) {
     let mut live: Vec<ApplyBatch> = list
         .into_iter()
         .filter(|b| {
-            if b.l == launch.id && b.f.is_some() && b.k.keys().any(|k| retrying.contains(k)) {
+            if b.l == launch.id && failed_unapplied(b) && b.k.keys().any(|k| retrying.contains(k)) {
                 return true;
             }
             if b.l == launch.id {
@@ -483,7 +510,7 @@ pub fn failed_targets(
 ) -> Option<HashMap<String, HashSet<String>>> {
     let mut targets: Option<HashMap<String, HashSet<String>>> = None;
     for batch in state.applying.iter().flatten() {
-        if batch.f.is_none() || batch.l != launch || batch.p != prefix {
+        if !failed_unapplied(batch) || batch.l != launch || batch.p != prefix {
             continue;
         }
         let map = targets.get_or_insert_with(HashMap::new);

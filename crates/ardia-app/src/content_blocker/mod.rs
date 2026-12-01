@@ -81,6 +81,12 @@ impl BlockerBook {
         self.session.get(profile).map_or(&[], Vec::as_slice)
     }
 
+    pub(crate) fn is_busy(&self, profile: EngineProfileId) -> bool {
+        self.locks
+            .get(&profile)
+            .is_some_and(|lock| lock.try_lock().is_none())
+    }
+
     pub(crate) fn forget_profile(&mut self, profile: EngineProfileId) {
         self.loaded.remove(&profile);
         self.pages.remove(&profile);
@@ -481,6 +487,12 @@ impl AppCoordinator {
             .map_err(|e| e.to_string())?;
         self.bridge.lock().blocker.pages.insert(profile, tab);
         Ok(tab)
+    }
+
+    pub(crate) fn close_blocker_for_profile(&self, profile: EngineProfileId) {
+        self.close_blocker_page(profile);
+        self.close_blocker_window(profile);
+        self.bridge.lock().blocker.forget_profile(profile);
     }
 
     fn close_blocker_page(&self, profile: EngineProfileId) {

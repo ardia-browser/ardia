@@ -233,8 +233,10 @@ impl AppCoordinator {
                             || (!w.profile_id.is_incognito()
                                 && state.profiles.contains_key(owner)
                                 && state.profiles.contains_key(&w.profile_id)
-                                && state.engine_profile(&w.profile_id)
-                                    == state.engine_profile(owner))
+                                && crate::reconcile::canonical_profile_folder(
+                                    &state,
+                                    &w.profile_id,
+                                ) == crate::reconcile::canonical_profile_folder(&state, owner))
                             || !state.view_tabs(w.id.as_str(), Some(owner)).is_empty())
                 }
             })?;

@@ -1066,7 +1066,7 @@ impl AppCoordinator {
         let owner_folder = state
             .profiles
             .contains_key(&owner)
-            .then(|| state.engine_profile(&owner));
+            .then(|| crate::reconcile::canonical_profile_folder(&state, &owner));
         let bridge = self.bridge.lock();
         let shares = |profile: &ProfileId| {
             *profile == owner
@@ -1074,7 +1074,7 @@ impl AppCoordinator {
                 || owner_folder.as_deref().is_some_and(|folder| {
                     !profile.is_incognito()
                         && state.profiles.contains_key(profile)
-                        && state.engine_profile(profile) == folder
+                        && crate::reconcile::canonical_profile_folder(&state, profile) == folder
                 })
         };
         let chosen = candidates.into_iter().find(|profile| shares(profile));
@@ -1107,7 +1107,7 @@ impl AppCoordinator {
                 let owner_folder = state
                     .profiles
                     .contains_key(owner)
-                    .then(|| state.engine_profile(owner));
+                    .then(|| crate::reconcile::canonical_profile_folder(&state, owner));
                 let bridge = self.bridge.lock();
                 let front = focused
                     .into_iter()
@@ -1119,7 +1119,8 @@ impl AppCoordinator {
                             || owner_folder.as_deref().is_some_and(|folder| {
                                 !profile.is_incognito()
                                     && state.profiles.contains_key(profile)
-                                    && state.engine_profile(profile) == folder
+                                    && crate::reconcile::canonical_profile_folder(&state, profile)
+                                        == folder
                             })
                     });
                 drop(bridge);
@@ -1907,6 +1908,14 @@ impl AppCoordinator {
         let Some(listed) = state.tab(state_tab.as_str()) else {
             return;
         };
+        if let (Some(engine), Some(engine_profile)) =
+            (self.engine(), self.engine_profile(&listed.profile_id))
+            && !crate::reconcile::engine_profile_live(engine.as_ref(), engine_profile)
+        {
+            self.recover_stale_engine_profile(engine_profile, &listed.profile_id);
+            let _ = self.resolve_profile(&listed.profile_id);
+            return;
+        }
         let single = state
             .window(listed.window_id.as_str())
             .is_some_and(|w| w.kind == WindowKind::LittleArdia);

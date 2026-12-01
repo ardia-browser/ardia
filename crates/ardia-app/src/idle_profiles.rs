@@ -24,7 +24,7 @@ pub fn profile_unload_delay(settings: &Settings) -> Option<Millis> {
 }
 
 pub fn unloadable(engine_profile: &str) -> bool {
-    engine_profile != PERSONAL && !engine_profile.contains('@')
+    engine_profile != PERSONAL && engine_profile != "Default" && !engine_profile.contains('@')
 }
 
 pub fn shown_engine_profiles(state: &BrowserState) -> HashSet<String> {
@@ -40,7 +40,7 @@ pub fn shown_engine_profiles(state: &BrowserState) -> HashSet<String> {
             state
                 .profiles
                 .contains_key(&profile)
-                .then(|| state.engine_profile(&profile))
+                .then(|| crate::reconcile::canonical_profile_folder(state, &profile))
         })
         .collect()
 }
@@ -49,7 +49,7 @@ pub fn cli_held_engine_profiles(state: &BrowserState) -> HashSet<String> {
     crate::control_tabs::holds_left()
         .into_iter()
         .filter_map(|held| state.tab(held.tab.as_str()))
-        .map(|tab| state.engine_profile(&tab.profile_id))
+        .map(|tab| crate::reconcile::canonical_profile_folder(state, &tab.profile_id))
         .collect()
 }
 
@@ -63,7 +63,7 @@ pub fn engine_profile_count(state: &BrowserState) -> usize {
     state
         .profiles
         .keys()
-        .map(|profile| state.engine_profile(profile))
+        .map(|profile| crate::reconcile::canonical_profile_folder(state, profile))
         .collect::<HashSet<_>>()
         .len()
 }
@@ -151,10 +151,11 @@ impl AppCoordinator {
         state: &BrowserState,
         folder: &str,
     ) -> Vec<(ProfileId, EngineProfileId)> {
+        let folder = crate::reconcile::chromium_profile_folder(folder);
         state
             .profiles
             .keys()
-            .filter(|profile| state.engine_profile(profile) == folder)
+            .filter(|profile| crate::reconcile::canonical_profile_folder(state, profile) == folder)
             .filter_map(|profile| self.engine_profile(profile).map(|id| (profile.clone(), id)))
             .collect()
     }
@@ -164,7 +165,7 @@ impl AppCoordinator {
             .profiles
             .keys()
             .filter(|profile| self.engine_profile(profile).is_some())
-            .map(|profile| state.engine_profile(profile))
+            .map(|profile| crate::reconcile::canonical_profile_folder(state, profile))
             .collect()
     }
 
@@ -179,7 +180,7 @@ impl AppCoordinator {
         if profile.is_incognito() {
             return;
         }
-        let folder = state.engine_profile(&profile);
+        let folder = crate::reconcile::canonical_profile_folder(&state, &profile);
         let mut bridge = self.bridge.lock();
         bridge.lifecycle.profiles.had_pages.insert(folder.clone());
         bridge.lifecycle.profiles.unloaded.remove(&folder);
@@ -320,40 +321,45 @@ impl AppCoordinator {
         now: Millis,
         settled: bool,
     ) -> UnloadOutcome {
+        let folder = crate::reconcile::chromium_profile_folder(folder);
         let state = self.store().snapshot();
         let delay = profile_unload_delay(&state.settings);
-        let in_use = profiles_in_use(&state).contains(folder);
+        let in_use = profiles_in_use(&state).contains(&folder);
         let due = self
             .bridge
             .lock()
             .lifecycle
             .profiles
             .idle
-            .due(folder, now, delay);
-        if !unloadable(folder) || in_use || !due {
+            .due(&folder, now, delay);
+        if !unloadable(&folder) || in_use || !due {
             return UnloadOutcome::Busy("notDue".into());
         }
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
             return UnloadOutcome::Busy("profile".into());
         };
-        let ids = self.engine_ids_of(&state, folder);
+        let ids = self.engine_ids_of(&state, &folder);
         let Some(&(_, engine_profile)) = ids.first() else {
             return UnloadOutcome::Unloaded;
         };
         let profiles: HashSet<ProfileId> = state
             .profiles
             .keys()
-            .filter(|profile| state.engine_profile(profile) == folder)
+            .filter(|profile| crate::reconcile::canonical_profile_folder(&state, profile) == folder)
             .cloned()
             .collect();
-        if self
-            .bridge
-            .lock()
-            .profile_waits
-            .iter()
-            .any(|waiting| profiles.contains(waiting))
         {
-            return UnloadOutcome::Busy("loading".into());
+            let bridge = self.bridge.lock();
+            if bridge
+                .profile_waits
+                .keys()
+                .any(|waiting| profiles.contains(waiting))
+            {
+                return UnloadOutcome::Busy("loading".into());
+            }
+            if bridge.blocker.is_busy(engine_profile) {
+                return UnloadOutcome::Busy("blocker".into());
+            }
         }
         let shown: HashSet<TabId> = crate::tab_lifecycle::shown_everywhere(&state);
         let hosted: Vec<(TabId, EngineTabId)> = self
@@ -376,7 +382,6 @@ impl AppCoordinator {
         let engine_tabs: Vec<EngineTabId> = hosted.iter().map(|(_, tab)| *tab).collect();
         match engine.sleep_idle_profile(engine_profile, &engine_tabs) {
             Ok(Some(held_by)) if held_by == "sleeping" && !settled => {
-                let folder = folder.to_owned();
                 self.later_under(
                     "ardia-profile-unload",
                     crate::counted::token(),
@@ -412,6 +417,7 @@ impl AppCoordinator {
             self.bridge.lock().lifecycle.history_bound.remove(tab);
             unloaded_tabs.push(tab.clone());
         }
+        self.close_blocker_for_profile(engine_profile);
         let status = engine
             .unload_idle_profile(engine_profile)
             .unwrap_or_else(|_| "busy".into());
@@ -430,19 +436,20 @@ impl AppCoordinator {
             .lifecycle
             .profiles
             .unloaded
-            .insert(folder.to_owned());
+            .insert(folder);
         ardia_telemetry::counts::count("profiles_unloaded");
         log::info!("an idle profile was unloaded to save memory");
         UnloadOutcome::Unloaded
     }
 
     pub(crate) fn note_profile_reopening(&self, folder: &str) {
+        let folder = crate::reconcile::chromium_profile_folder(folder);
         let reopened = {
             let mut bridge = self.bridge.lock();
             let book = &mut bridge.lifecycle.profiles;
-            let reopened = book.unloaded.remove(folder);
+            let reopened = book.unloaded.remove(&folder);
             if reopened {
-                book.reopened_at.insert(folder.to_owned(), Instant::now());
+                book.reopened_at.insert(folder, Instant::now());
             }
             reopened
         };
@@ -452,7 +459,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_profile_reloaded(&self, profile: &ProfileId) {
-        let folder = self.store().snapshot().engine_profile(profile);
+        let folder = crate::reconcile::canonical_profile_folder(&self.store().snapshot(), profile);
         let reopened = self
             .bridge
             .lock()
@@ -479,37 +486,34 @@ impl AppCoordinator {
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
             return;
         };
-        let mut in_use: HashSet<String> = state
-            .windows
-            .values()
-            .map(|window| state.engine_profile(&window.profile_id))
-            .collect();
+        let mut in_use: HashSet<String> = shown_engine_profiles(state);
+        in_use.extend(cli_held_engine_profiles(state));
         {
             let bridge = self.bridge.lock();
             for (tab, _) in bridge.tabs.iter() {
                 if let Some(listed) = state.tab(tab.as_str()) {
-                    in_use.insert(state.engine_profile(&listed.profile_id));
+                    in_use.insert(crate::reconcile::canonical_profile_folder(
+                        state,
+                        &listed.profile_id,
+                    ));
                 }
             }
-            for waiting in &bridge.profile_waits {
+            for waiting in bridge.profile_waits.keys() {
                 if state.profiles.contains_key(waiting) {
-                    in_use.insert(state.engine_profile(waiting));
+                    in_use.insert(crate::reconcile::canonical_profile_folder(state, waiting));
                 }
             }
         }
         let releasing: Vec<String> = {
-            let mut bridge = self.bridge.lock();
-            let book = &mut bridge.lifecycle.profiles;
-            let releasing: Vec<String> = book
+            let bridge = self.bridge.lock();
+            bridge
+                .lifecycle
+                .profiles
                 .had_pages
                 .iter()
                 .filter(|folder| unloadable(folder) && !in_use.contains(*folder))
                 .cloned()
-                .collect();
-            for folder in &releasing {
-                book.had_pages.remove(folder);
-            }
-            releasing
+                .collect()
         };
         for folder in releasing {
             let mut unique: Vec<EngineProfileId> = Vec::new();
@@ -518,7 +522,13 @@ impl AppCoordinator {
                     unique.push(engine_profile);
                 }
             }
+            let mut all_released = true;
             for engine_profile in unique {
+                if self.bridge.lock().blocker.is_busy(engine_profile) {
+                    all_released = false;
+                    continue;
+                }
+                self.close_blocker_for_profile(engine_profile);
                 match engine.release_profile(engine_profile) {
                     Ok(()) => {
                         self.forget_engine_profile(engine_profile);
@@ -527,9 +537,18 @@ impl AppCoordinator {
                         self.forget_engine_profile(engine_profile);
                     }
                     Err(problem) => {
+                        all_released = false;
                         log::debug!("{engine_profile} stayed loaded: {problem}");
                     }
                 }
+            }
+            if all_released {
+                self.bridge
+                    .lock()
+                    .lifecycle
+                    .profiles
+                    .had_pages
+                    .remove(&folder);
             }
         }
     }
@@ -646,7 +665,7 @@ mod tests {
         world.pump();
         let state = app.store().snapshot();
         assert_eq!(state.tab(tab.as_str()).map(|t| &t.profile_id), Some(&work));
-        let folder = state.engine_profile(&work);
+        let folder = crate::reconcile::canonical_profile_folder(&state, &work);
         assert!(!shown_engine_profiles(&state).contains(&folder));
         assert!(app.resolve_profile(&work).is_some(), "work is loaded");
         crate::control_tabs::hold_tabs_for_tests("agent", vec![tab.clone()]);
@@ -926,10 +945,16 @@ mod tests {
         world.pump();
 
         let delay = 5 * 60_000;
-        let folder = app.store().snapshot().engine_profile(&work);
+        let folder = crate::reconcile::canonical_profile_folder(&app.store().snapshot(), &work);
         assert!(app.resolve_profile(&work).is_some());
         world.pump();
-        app.bridge.lock().profile_waits.insert(side.clone());
+        {
+            let mut bridge = app.bridge.lock();
+            let generation = bridge.profile_generation(&side);
+            bridge
+                .profile_waits
+                .insert(side.clone(), (generation, folder.clone()));
+        }
         app.check_idle_profiles(&app.store().snapshot(), 1_000_000);
         assert_eq!(
             app.unload_idle_profile(&folder, 1_000_000 + delay, false),
@@ -990,12 +1015,41 @@ mod tests {
         .unwrap();
         world.pump();
 
+        let folder = crate::reconcile::canonical_profile_folder(&app.store().snapshot(), &side);
         for _ in 0..4 {
+            let generation = {
+                let mut bridge = app.bridge.lock();
+                let generation = bridge.profile_generation(&side);
+                bridge
+                    .profile_waits
+                    .insert(side.clone(), (generation, folder.clone()));
+                generation
+            };
             app.profile_ready(
                 &side,
+                generation,
+                &folder,
                 Err(ardia_engine::EngineError::failed("transient failure")),
             );
         }
+
+        let current_gen = app.bridge.lock().profile_generation(&side);
+        app.bridge
+            .lock()
+            .profile_waits
+            .insert(side.clone(), (current_gen + 1, folder.clone()));
+        app.profile_ready(
+            &side,
+            current_gen,
+            "Profile stale",
+            Err(ardia_engine::EngineError::failed("obsolete failure")),
+        );
+        assert_eq!(
+            app.bridge.lock().profile_waits.get(&side),
+            Some(&(current_gen + 1, folder)),
+            "an obsolete completion must not clear a newer load wait"
+        );
+        app.bridge.lock().profile_waits.remove(&side);
 
         app.dispatch_action(Action::SwitchProfile {
             window: window.clone(),

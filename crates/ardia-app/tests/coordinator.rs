@@ -3441,3 +3441,70 @@ fn a_shared_space_recovers_when_its_cached_engine_profile_dies_and_when_its_data
         "active tab must rematerialize on the newly shared engine profile"
     );
 }
+
+#[test]
+fn canonical_folder_aliasing_and_cached_service_dir_recovery_keep_spaces_safe() {
+    let h = Harness::new();
+    let window = h.window();
+    let short = ProfileId::new("work");
+    let prefixed = ProfileId::new("Profile work");
+    h.app
+        .dispatch_action(Action::CreateProfileAs {
+            id: short.clone(),
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap();
+    h.app
+        .dispatch_action(Action::CreateProfileAs {
+            id: prefixed.clone(),
+            name: "Work Prefixed".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap();
+    h.app
+        .dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: short.clone(),
+        })
+        .unwrap();
+    let _ = h.open(&window, "https://work.example/");
+    let engine_id = h.app.engine_profile(&short).expect("work loaded");
+    assert!(h.app.service_profile_dir(&short).is_some());
+
+    h.app
+        .dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: prefixed.clone(),
+        })
+        .unwrap();
+    let _ = h.open(&window, "https://prefixed.example/");
+    assert_eq!(
+        h.app.engine_profile(&prefixed),
+        Some(engine_id),
+        "spaces whose ids normalize to the same native folder share one engine profile"
+    );
+    assert!(h.app.service_profile_dir(&prefixed).is_some());
+
+    h.app
+        .dispatch_action(Action::DeleteProfile { profile: short })
+        .unwrap();
+    h.pump();
+    assert!(
+        h.engine.profile_info(engine_id).is_ok(),
+        "deleting work must not delete Chromium data still used by Profile work"
+    );
+
+    h.engine.release_profile(engine_id).unwrap();
+    assert!(
+        h.app.service_profile_dir(&prefixed).is_none(),
+        "cached service_profile_dir must detect a released engine profile"
+    );
+    h.pump();
+    assert!(
+        h.app.service_profile_dir(&prefixed).is_some(),
+        "stale cached service_profile_dir recovery must reload the profile"
+    );
+}

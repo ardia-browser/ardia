@@ -787,6 +787,23 @@ fn chromium_tab_id(answer: &Value) -> Option<i32> {
         .and_then(|tab| i32::try_from(tab).ok())
 }
 
+fn is_missing_profile_error(error: &EngineError) -> bool {
+    match error {
+        EngineError::UnknownProfile(_) => true,
+        EngineError::Failed(message) => {
+            let lower = message.to_ascii_lowercase();
+            lower.contains("profile")
+                && (lower.contains("not loaded")
+                    || lower.contains("unknown")
+                    || lower.contains("missing")
+                    || lower.contains("destroyed")
+                    || lower.contains("released")
+                    || lower.contains("closed"))
+        }
+        _ => false,
+    }
+}
+
 fn acknowledged(verb: &str, answer: &Value) -> EngineResult<()> {
     if answer.get("ok").and_then(Value::as_bool) == Some(true) {
         Ok(())
@@ -1361,6 +1378,11 @@ impl DesktopShared {
         let settled = match answer {
             Err(error) => {
                 log::warn!("the desktop host couldn't open {tab}: {error}");
+                if let Some(profile) = entry.info.profile
+                    && is_missing_profile_error(&error)
+                {
+                    state.profiles.remove(&profile);
+                }
                 state.forget_tab(tab, &mut events);
                 Settled::Release
             }
@@ -2140,7 +2162,11 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         match command {
             ProfileCommand::Release => {
                 self.require_host("release profiles")?;
-                self.fire("profile.release", json!({ "profile": name }), 0)
+                let result = self.fire("profile.release", json!({ "profile": name }), 0);
+                if result.is_ok() {
+                    self.shared.state.lock().profiles.remove(&profile);
+                }
+                result
             }
             _ => Err(EngineError::Unsupported(
                 "change that profile setting on this platform",

@@ -598,6 +598,12 @@ pub struct BookmarkSync {
     engines: HashMap<String, EngineState>,
 }
 
+impl BookmarkSync {
+    pub(crate) fn forget_engine(&mut self, key: &str) {
+        self.engines.remove(key);
+    }
+}
+
 static READ: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 pub fn engine_read(engine: &str) -> bool {

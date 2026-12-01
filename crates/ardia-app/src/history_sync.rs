@@ -123,6 +123,8 @@ impl AppCoordinator {
                 self.bridge.lock().history_loaded.remove(profile);
                 continue;
             };
+            let expected_folder = crate::reconcile::canonical_profile_folder(&state, profile);
+            let expected_gen = self.bridge.lock().profile_generation(profile);
             let watch = Services::new(engine.as_ref(), &profile_dir)
                 .history()
                 .watch();
@@ -137,12 +139,18 @@ impl AppCoordinator {
                 let Some(me) = me.upgrade() else {
                     return;
                 };
+                let current_state = me.store.snapshot();
+                if !current_state.profiles.contains_key(&profile)
+                    || crate::reconcile::canonical_profile_folder(&current_state, &profile)
+                        != expected_folder
+                    || me.bridge.lock().profile_generation(&profile) != expected_gen
+                {
+                    return;
+                }
                 match answer {
                     Ok(answer) => {
                         let engine = engine_entries(&answer);
-                        let kept: Vec<HistoryEntry> = me
-                            .store
-                            .snapshot()
+                        let kept: Vec<HistoryEntry> = current_state
                             .history_of(&profile)
                             .map(|history| history.entries().cloned().collect())
                             .unwrap_or_default();

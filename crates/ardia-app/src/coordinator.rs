@@ -185,7 +185,9 @@ pub struct Bridge {
     pub tab_profiles: HashMap<TabId, ProfileId>,
     pub profiles: ProfileMap,
     pub profile_paths: HashMap<ProfileId, String>,
-    pub profile_waits: HashSet<ProfileId>,
+    pub profile_waits: HashMap<ProfileId, (u64, String)>,
+    pub profile_generations: HashMap<ProfileId, u64>,
+    pub recovering_stale_folders: HashSet<String>,
     pub profile_failures: HashMap<ProfileId, u32>,
     pub pending_tabs: HashSet<TabId>,
     pub launch_cards: HashSet<TabId>,
@@ -951,9 +953,10 @@ impl AppCoordinator {
             return Ok(Outcome::default());
         }
         let intent = Intent::of(&action, self);
-        let retry_profile = self.profile_retried_by(&action);
+        let retry_hint = self.profile_retried_by(&action);
         let counted = dispatched_counts(&action);
         let outcome = self.store.dispatch(action)?;
+        let retry_profile = self.resolved_retry_profile(retry_hint, &outcome);
         if let Some(profile) = retry_profile {
             self.clear_profile_failures(&profile);
         }
@@ -991,7 +994,7 @@ impl AppCoordinator {
             } => {
                 self.forget_profile_binding(&profile);
                 if let Some(engine_profile) = engine_profile {
-                    self.bridge.lock().blocker.forget_profile(engine_profile);
+                    self.close_blocker_for_profile(engine_profile);
                     if let Some(engine) = self.engine() {
                         let reply = engine.delete_profile(engine_profile);
                         let consent = crate::counted::token();
@@ -1019,8 +1022,11 @@ impl AppCoordinator {
                 previous_folder,
             } => {
                 let state = self.store.snapshot();
-                if state.engine_profile(&profile) != previous_folder {
+                if crate::reconcile::canonical_profile_folder(&state, &profile) != previous_folder {
                     self.forget_profile_binding(&profile);
+                    self.signal
+                        .emit(ardia_ui::host_data::HostTopics::EXTENSIONS);
+                    self.signal.emit(ardia_ui::host_data::HostTopics::SYNC);
                     let moved_tabs: Vec<(TabId, EngineTabId)> = {
                         let bridge = self.bridge.lock();
                         bridge
@@ -1057,17 +1063,51 @@ impl AppCoordinator {
                 .snapshot()
                 .tab(tab.as_str())
                 .map(|listed| listed.profile_id.clone()),
-            Action::NewTab { window, tab } => tab.profile.clone().or_else(|| {
-                self.store
-                    .snapshot()
-                    .window(window.as_str())
-                    .map(|listed| listed.profile_id.clone())
-            }),
             _ => None,
         }
     }
 
+    fn resolved_retry_profile(
+        &self,
+        hint: Option<ProfileId>,
+        outcome: &Outcome,
+    ) -> Option<ProfileId> {
+        let state = self.store.snapshot();
+        if let Some(tab) = outcome.tab.as_ref().and_then(|id| state.tab(id.as_str())) {
+            return Some(tab.profile_id.clone());
+        }
+        if let Some(window) = outcome
+            .window
+            .as_ref()
+            .and_then(|id| state.window(id.as_str()))
+        {
+            return Some(window.profile_id.clone());
+        }
+        hint
+    }
+
     pub(crate) fn pages_closed_by(&self, action: &Action) -> ClosingPages {
+        if let Action::ShareProfileData { profile, with } = action {
+            let state = self.store.snapshot();
+            if state.profiles.contains_key(profile)
+                && state.profiles.contains_key(with)
+                && crate::reconcile::canonical_profile_folder(&state, profile)
+                    != crate::reconcile::canonical_profile_folder(&state, with)
+            {
+                let mut unloaded: Vec<TabId> = state
+                    .tabs
+                    .values()
+                    .filter(|tab| &tab.profile_id == profile)
+                    .map(|tab| tab.id.clone())
+                    .collect();
+                unloaded.sort();
+                return ClosingPages {
+                    unloaded,
+                    ..ClosingPages::default()
+                };
+            }
+            return ClosingPages::default();
+        }
         let closes = match action {
             Action::CloseTabs { .. }
             | Action::UnloadTopApp { .. }
@@ -1172,7 +1212,10 @@ impl AppCoordinator {
         let me = self.weak();
         let action = action.clone();
         let consent = ardia_telemetry::counts::consent_in_scope();
-        let all_or_nothing = matches!(action, Action::SwitchProfile { .. });
+        let all_or_nothing = matches!(
+            action,
+            Action::SwitchProfile { .. } | Action::ShareProfileData { .. }
+        );
         self.spawn(ardia_telemetry::counts::counting_in(consent, async move {
             let mut staying = Vec::new();
             let mut leaving = Vec::new();
@@ -1340,7 +1383,10 @@ impl AppCoordinator {
         };
         let matches_expected =
             |candidate: &Action| same_tabs(&self.pages_closed_by(candidate).all(), expected);
-        if matches!(action, Action::SwitchProfile { .. }) {
+        if matches!(
+            action,
+            Action::SwitchProfile { .. } | Action::ShareProfileData { .. }
+        ) {
             return (staying.is_empty() && matches_expected(&action)).then_some(action);
         }
         let replay = match &action {
@@ -2513,11 +2559,11 @@ impl Intent {
             Action::DuplicateTab { tab } => Intent::Duplicate(tab.clone()),
             Action::DeleteProfile { profile } => {
                 let state = coordinator.store.snapshot();
-                let folder = state.engine_profile(profile);
-                let shared = state
-                    .profiles
-                    .keys()
-                    .any(|other| other != profile && state.engine_profile(other) == folder);
+                let folder = crate::reconcile::canonical_profile_folder(&state, profile);
+                let shared = state.profiles.keys().any(|other| {
+                    other != profile
+                        && crate::reconcile::canonical_profile_folder(&state, other) == folder
+                });
                 Intent::DeleteProfile {
                     profile: profile.clone(),
                     engine_profile: (!shared)
@@ -2527,7 +2573,10 @@ impl Intent {
             }
             Action::ShareProfileData { profile, .. } => Intent::ShareProfileData {
                 profile: profile.clone(),
-                previous_folder: coordinator.store.snapshot().engine_profile(profile),
+                previous_folder: crate::reconcile::canonical_profile_folder(
+                    &coordinator.store.snapshot(),
+                    profile,
+                ),
             },
             _ => Intent::None,
         }

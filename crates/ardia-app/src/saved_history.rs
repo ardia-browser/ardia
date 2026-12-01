@@ -93,7 +93,15 @@ impl AppCoordinator {
         if !file.is_file() {
             return false;
         }
-        self.bridge.lock().pending_tabs.insert(tab.clone());
+        let expected_folder = crate::reconcile::canonical_profile_folder(
+            &self.store().snapshot(),
+            &listed.profile_id,
+        );
+        let expected_gen = {
+            let mut bridge = self.bridge.lock();
+            bridge.pending_tabs.insert(tab.clone());
+            bridge.profile_generation(&listed.profile_id)
+        };
         let generation = engine.call_service("ac_tab_history_generation", &folder, "{}");
         let url = listed.url.clone();
         let me = self.weak();
@@ -120,7 +128,12 @@ impl AppCoordinator {
                 if state.is_none() && me.plugin_page_title(&url).is_none() {
                     ardia_telemetry::counts::count(LAUNCH_HISTORY_MISSING);
                 }
-                me.finish_restore(&tab, state.map(|state| json!({ "state": state })));
+                me.finish_restore(
+                    &tab,
+                    &expected_folder,
+                    expected_gen,
+                    state.map(|state| json!({ "state": state })),
+                );
             }
         });
         true

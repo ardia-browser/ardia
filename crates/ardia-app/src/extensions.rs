@@ -638,6 +638,9 @@ impl AppCoordinator {
         let default_profile =
             self.store().snapshot().settings.default_profile_id == profile.as_str();
         let consent = crate::counted::token();
+        let expected_folder =
+            crate::reconcile::canonical_profile_folder(&self.store().snapshot(), profile);
+        let expected_gen = self.bridge.lock().profile_generation(profile);
         let reply = services.extensions().list();
         let me = self.weak();
         let profile = profile.clone();
@@ -664,6 +667,14 @@ impl AppCoordinator {
             let Some(me) = me.upgrade() else {
                 return;
             };
+            let current_state = me.store().snapshot();
+            if !current_state.profiles.contains_key(&profile)
+                || crate::reconcile::canonical_profile_folder(&current_state, &profile)
+                    != expected_folder
+                || me.bridge.lock().profile_generation(&profile) != expected_gen
+            {
+                return;
+            }
             me.read_new_tab_list(&profile, listed.as_ref().ok().cloned(), profile_dir);
             let items = match listed {
                 Ok(value) => {

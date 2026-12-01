@@ -59,9 +59,12 @@ export const PROFILE_SYMBOLS: { name: string; title: string }[] = [
 
 export const switcherCellWidth = (icon: string | null) => (icon ? profileSwitcher.iconCell : profileSwitcher.dotCell);
 
-export function switcherIcons(icons: (string | null)[], room: number): (string | null)[] {
-  const fits = icons.reduce((width, icon) => width + switcherCellWidth(icon), 0) <= room;
-  return fits ? icons : icons.map(() => null);
+const switcherRowWidth = (icons: (string | null)[]) => icons.reduce((width, icon) => width + switcherCellWidth(icon), 0);
+
+export function switcherIcons(icons: (string | null)[], room: number, active: number): (string | null)[] {
+  if (switcherRowWidth(icons) <= room) return icons;
+  const activeOnly = icons.map((icon, i) => (i === active ? icon : null));
+  return switcherRowWidth(activeOnly) <= room ? activeOnly : icons.map(() => null);
 }
 
 export function SwitcherMark({ icon, color, scale = 1 }: { icon: string | null; color: string; scale?: number }) {

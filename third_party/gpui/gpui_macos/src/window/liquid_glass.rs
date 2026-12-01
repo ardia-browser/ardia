@@ -283,15 +283,34 @@ impl<V: Clone, K: PoolKey, P: Clone + PartialEq> Pool<V, K, P> {
 
 fn is_finite(region: &LiquidGlassRegion) -> bool {
     let bounds = region.bounds;
-    [
+    let mask = region.content_mask;
+    let values_finite = [
         bounds.origin.x,
         bounds.origin.y,
         bounds.size.width,
         bounds.size.height,
+        mask.origin.x,
+        mask.origin.y,
+        mask.size.width,
+        mask.size.height,
         region.corner_radius,
     ]
     .iter()
-    .all(|value| value.0.is_finite())
+    .all(|value| value.0.is_finite());
+    if !values_finite
+        || bounds.size.width.0 <= 0.
+        || bounds.size.height.0 <= 0.
+        || region.corner_radius.0 < 0.
+    {
+        return false;
+    }
+    let visible = region.visible_bounds();
+    visible.origin.x.0.is_finite()
+        && visible.origin.y.0.is_finite()
+        && visible.size.width.0.is_finite()
+        && visible.size.height.0.is_finite()
+        && visible.size.width.0 > 0.
+        && visible.size.height.0 > 0.
 }
 
 fn native_alpha(region: &LiquidGlassRegion) -> f32 {
@@ -580,6 +599,12 @@ impl GlassLayout {
         groups_available: bool,
     ) -> Self {
         let mut layout = Self::default();
+        if !scale_factor.is_finite()
+            || scale_factor <= 0.
+            || !gpui_frame.iter().all(|value| value.is_finite())
+        {
+            return layout;
+        }
         let mut runs = GroupRuns::default();
         let mut occluders = occluders.into_iter().peekable();
         let mut assigned = Vec::new();
@@ -1179,8 +1204,11 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
             previous.is_none_or(|previous| previous.frame[2..4] != placement.frame[2..4]);
         if previous.is_none_or(|previous| previous.frame != placement.frame) {
             note("frame");
-            mutated = true;
-            view.setFrame(rect(placement.frame));
+            let target = rect(placement.frame);
+            if view.frame() != target {
+                mutated = true;
+                view.setFrame(target);
+            }
         }
         if previous.is_none_or(|previous| previous.appearance != placement.appearance) {
             note("appearance");
@@ -1304,8 +1332,11 @@ impl PoolOps<GroupView, GroupPlacement> for GroupOps<'_> {
         }
         if previous.is_none_or(|previous| previous.clip != placement.clip) {
             note("group frame");
-            mutated = true;
-            group.clip.setFrame(rect(placement.clip));
+            let target = rect(placement.clip);
+            if group.clip.frame() != target {
+                mutated = true;
+                group.clip.setFrame(target);
+            }
         }
         let container_frame = [
             placement.bounds[0] - placement.clip[0],
@@ -1323,8 +1354,20 @@ impl PoolOps<GroupView, GroupPlacement> for GroupOps<'_> {
         });
         if previous_container_frame != Some(container_frame) {
             note("group container");
-            mutated = true;
-            group.container.setFrame(rect(container_frame));
+            let target = rect(container_frame);
+            if group.container.frame() != target {
+                mutated = true;
+                group.container.setFrame(target);
+            }
+            let translates: Bool =
+                unsafe { msg_send![&*group.slot, translatesAutoresizingMaskIntoConstraints] };
+            if translates.as_bool() {
+                let bounds = group.container.bounds();
+                if group.slot.frame() != bounds {
+                    mutated = true;
+                    group.slot.setFrame(bounds);
+                }
+            }
         }
         if previous.is_none_or(|previous| previous.bounds[2..4] != placement.bounds[2..4]) {
             mutated = true;
@@ -2025,6 +2068,72 @@ mod tests {
             ungrouped.units(&views, &[]),
             [(1, "two"), (3, "one"), (4, "four"), (5, "three")]
         );
+    }
+
+    #[test]
+    fn glass_layout_rejects_non_finite_mask_and_non_positive_size() {
+        let mut nan_mask = masked(region(1, 1, 0., Some(9)), sidebar_mask());
+        nan_mask.content_mask.size.width = ScaledPixels(f32::NAN);
+
+        let mut zero_width = region(2, 2, 0., None);
+        zero_width.bounds.size.width = ScaledPixels(0.);
+
+        let mut negative_height = region(3, 3, 0., None);
+        negative_height.bounds.size.height = ScaledPixels(-10.);
+
+        let mut negative_radius = region(4, 4, 0., None);
+        negative_radius.corner_radius = ScaledPixels(-2.);
+
+        let empty_clip = masked(
+            region(5, 5, 500., None),
+            Bounds {
+                origin: point(ScaledPixels(0.), ScaledPixels(0.)),
+                size: size(ScaledPixels(100.), ScaledPixels(100.)),
+            },
+        );
+
+        let valid = region(6, 6, 20., None);
+        let regions = [
+            nan_mask,
+            zero_width,
+            negative_height,
+            negative_radius,
+            empty_clip,
+            valid,
+        ];
+        let layout = GlassLayout::with_groups(&regions, [], 2., [0., 0., 800., 600.], None, true);
+        assert_eq!(layout.regions.len(), 1);
+        assert_eq!(layout.regions[0].0, 6);
+    }
+
+    #[test]
+    fn group_apply_respects_autolayout_managed_slot() {
+        let mut fixture = GlassFixture::new();
+        if group_class().is_none() {
+            return;
+        }
+        let regions = [
+            masked(region(1, 1, 0., Some(9)), sidebar_mask()),
+            masked(region(2, 2, 240., Some(9)), sidebar_mask()),
+        ];
+        let layout = GlassLayout::new(&regions, [], 2., [0., 0., 400., 300.], None);
+        let units = with_disabled_actions(|| {
+            fixture
+                .glass
+                .sync(&layout, &fixture.host, &fixture.gpui_view)
+        });
+        assert_eq!(units.len(), 1);
+        let (_, container) = &units[0];
+        let slot: Retained<NSView> = unsafe { msg_send![&**container, contentView] };
+        let translates: Bool =
+            unsafe { msg_send![&*slot, translatesAutoresizingMaskIntoConstraints] };
+        assert!(!translates.as_bool());
+        assert_ne!(slot.frame().size.width, 140.);
+        unsafe {
+            let _: () = msg_send![&**container, layoutSubtreeIfNeeded];
+        }
+        assert_eq!(slot.frame().size.width, 140.);
+        fixture.glass.remove();
     }
 
     #[test]

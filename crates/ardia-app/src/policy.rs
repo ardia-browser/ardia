@@ -4,6 +4,7 @@ use ardia_engine::{
     ArmedPanel, DefaultPolicy, EngineProfileId, EngineTabId, EngineWindowId, FileChooserAsk,
     FilePanelAsk, HostPolicy, KeyChord, NewBrowserKind, NewBrowserWindow,
 };
+use ardia_state::WindowId;
 use ardia_state::windows::WindowKind;
 
 use crate::coordinator::AppCoordinator;

@@ -167,6 +167,7 @@ pub struct WebKitBook {
     pub engine_back: HashMap<TabId, (PageEngine, String)>,
     real_can_go_back: HashMap<TabId, bool>,
     webkit_sites: HashMap<TabId, String>,
+    pub(crate) committed_sites: super::site_sync::WebKitVisits,
     policies_loaded: bool,
     private_sessions: HashSet<String>,
 }
@@ -348,6 +349,7 @@ impl AppCoordinator {
 
     pub(crate) fn forget_webkit_page(&self, tab: &TabId) {
         self.end_upload_arms_for_unbound_tab(tab);
+        self.leave_webkit_site(tab);
         self.webkit_services_closed(tab);
         let mut bridge = self.bridge.lock();
         bridge.webkit.visited.remove(tab);
@@ -675,6 +677,13 @@ impl AppCoordinator {
                     tab: tab.clone(),
                     update,
                 });
+                if !listed.is_incognito() {
+                    self.note_webkit_commit(
+                        &tab,
+                        &state.engine_profile(&listed.profile_id),
+                        &nav.committed_url,
+                    );
+                }
                 self.note_webkit_visit(&tab, &nav);
                 crate::control_events::note_webkit_navigation(
                     &self.store().snapshot(),

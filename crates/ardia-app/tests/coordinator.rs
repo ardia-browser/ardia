@@ -4449,7 +4449,12 @@ fn stale_profile_during_tab_restore_preserves_saved_history_until_retry_succeeds
     h.engine.release_profile(old_profile).unwrap();
     h.engine.gate().stop_holding();
     assert_eq!(h.engine.gate().release_all(), 1);
-    h.pump();
+    for _ in 0..12 {
+        h.app.poll_parked();
+        if h.app.pump().rounds == 0 && h.app.poll_parked() == 0 {
+            break;
+        }
+    }
 
     let state = h.state();
     let reopened = state

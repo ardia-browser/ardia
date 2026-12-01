@@ -606,10 +606,8 @@ impl AppCoordinator {
             Err(_) => return self.hidden(|book| book.defer(window, now)),
             Ok(_) => {}
         }
-        let tabs = match engine.tabs_for_profile(window, profile) {
-            Ok(tabs) => tabs,
-            Err(problem) if problem.is_gone() => Vec::new(),
-            Err(_) => return self.hidden(|book| book.defer(window, now)),
+        let Ok(tabs) = engine.tabs_for_profile(window, profile) else {
+            return self.hidden(|book| book.defer(window, now));
         };
         let departures = self.hidden(|book| book.settle(window, &tabs));
         self.confirm_departures(departures, now);

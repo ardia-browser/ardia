@@ -132,7 +132,7 @@ pub struct ProfileUnloading {
     pub unloaded: HashSet<String>,
     pub had_pages: HashSet<String>,
     pub orphaned: HashMap<String, EngineProfileId>,
-    pub pending_deletes: HashMap<String, EngineProfileId>,
+    pub(crate) pending_deletes: HashMap<String, crate::counted::Counted<EngineProfileId>>,
     pub last_check_at: Option<Millis>,
     pub last_release_at: Option<Millis>,
     pub eager_loaded: bool,
@@ -525,7 +525,7 @@ impl AppCoordinator {
             .profiles
             .pending_deletes
             .iter()
-            .map(|(folder, id)| (folder.clone(), *id))
+            .map(|(folder, id)| (folder.clone(), *id.get()))
             .collect();
         for (folder, engine_profile) in pending_deletes {
             if !self.bridge.lock().blocker.is_busy(engine_profile) {
@@ -539,12 +539,14 @@ impl AppCoordinator {
                 }
                 continue;
             }
-            {
+            let queued = {
                 let mut bridge = self.bridge.lock();
-                bridge.lifecycle.profiles.pending_deletes.remove(&folder);
                 bridge.lifecycle.profiles.had_pages.remove(&folder);
+                bridge.lifecycle.profiles.pending_deletes.remove(&folder)
+            };
+            if let Some(queued) = queued {
+                queued.run(|engine_profile| self.delete_engine_profile(engine_profile));
             }
-            self.delete_engine_profile(engine_profile);
         }
         let mut in_use: HashSet<String> = shown_engine_profiles(state);
         in_use.extend(cli_held_engine_profiles(state));
@@ -1212,7 +1214,7 @@ mod tests {
                 .profiles
                 .pending_deletes
                 .values()
-                .any(|id| *id == old_engine_profile),
+                .any(|id| *id.get() == old_engine_profile),
             "deferred delete should track the profile until the hidden window closes"
         );
 

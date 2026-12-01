@@ -1075,7 +1075,7 @@ impl AppCoordinator {
                             .lifecycle
                             .profiles
                             .pending_deletes
-                            .insert(folder.clone(), engine_profile);
+                            .insert(folder.clone(), crate::counted::Counted::new(engine_profile));
                         bridge.lifecycle.profiles.had_pages.insert(folder);
                     } else {
                         self.delete_engine_profile(engine_profile);

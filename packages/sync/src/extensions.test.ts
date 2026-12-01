@@ -200,7 +200,11 @@ test("an extension installed on one Mac arrives on the other turned off, with no
   assert.deepEqual([a.state.seq, b.state.seq], seq, "nothing echoes back");
   b.chrome.installed.get(E1)!.userDisabled = false;
   await rounds([b, a]);
-  assert.equal(b.chrome.intents[E1], undefined, "turning it on there ends the hold");
+  assert.equal(b.chrome.intents[E1]?.kind, "held_inc", "turning it on without incognito keeps the private-window hold");
+  assert.equal(a.chrome.installed.get(E1)!.incognito, true, "A keeps its private-window permission");
+  b.chrome.installed.get(E1)!.incognito = true;
+  await rounds([b, a]);
+  assert.equal(b.chrome.intents[E1], undefined, "allowing incognito ends the remaining hold");
   a.chrome.installed.get(E1)!.userDisabled = true;
   await rounds([a, b]);
   assert.equal(b.chrome.installed.get(E1)!.userDisabled, true, "from then on its state follows");
@@ -658,27 +662,46 @@ test("failed async hold save, unreadable intents, and malformed IDs fail closed"
     new Map([["ext:bad-id", { on: true, inc: false, pin: false }]]),
     new Set(["ext:bad-id", extensionApprovalKey(E1)]),
     () => undefined,
-    { joined: true, held: () => false },
+    {
+      known: () => false,
+      now: 0,
+      horizon: 0,
+      joined: true,
+      held: () => false,
+      landed: () => {},
+      defer: () => {},
+    },
   );
   assert.equal(ok, true);
   assert.deepEqual(c.chrome.changes, []);
   assert.equal(c.chrome.intents["bad-id"], undefined);
 });
 
-test("first sight after join never enables a locally disabled copy even when extract precedes pull", async () => {
+test("first sight after join never enables a locally disabled copy even across failed-hold retries", async () => {
   const folder = new Folder();
   const a = new Mac("devA", folder);
   const b = new Mac("devB", folder);
+  const kindOf = (id: string) => b.chrome.intents[id]?.kind;
   a.chrome.userInstall(E1, { incognito: true });
   b.chrome.userInstall(E1, { userDisabled: true });
   b.chrome.intents = {};
+  b.chrome.holdFails = true;
   folder.now += 60_000;
   await a.sync();
   folder.now -= 60_000;
   await b.sync();
   assert.equal(b.chrome.installed.get(E1)!.userDisabled, true);
-  assert.equal(b.chrome.intents[E1]?.kind, "held");
+  assert.equal(kindOf(E1), undefined);
   assert.deepEqual(b.chrome.changes, []);
+  b.chrome.holdFails = false;
+  await b.sync();
+  assert.equal(b.chrome.installed.get(E1)!.userDisabled, true);
+  assert.equal(kindOf(E1), "held");
+  assert.deepEqual(b.chrome.changes, []);
+  b.chrome.installed.get(E1)!.userDisabled = false;
+  await rounds([b, a], 2);
+  assert.equal(kindOf(E1), "held_inc");
+  assert.equal(a.chrome.installed.get(E1)!.incognito, true, "enabling normally on B keeps A's incognito setting");
   b.chrome.userInstall(E2, { userDisabled: true });
   b.chrome.intents = {};
   await b.sync();

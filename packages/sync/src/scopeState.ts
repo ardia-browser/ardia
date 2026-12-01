@@ -89,7 +89,6 @@ export type ApplyRecords = {
   joined: boolean;
   held(): boolean;
   rebasing?: boolean;
-  newlyBaselined?: (key: string) => boolean;
   landed(key: string): void;
   defer(key: string): void;
 };

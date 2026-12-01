@@ -146,9 +146,14 @@ async function change(profile: string, c: ExtensionChange): Promise<ExtensionCha
 
 export function extensionsAdapterFor(profileId: string): ExtensionsAdapter {
   const profile = () => engineProfile(useBrowser.getState(), profileId);
+  let holdConsent = consentToken();
+  let installConsent = consentToken();
   return extensionsAdapter({
     read: async () => (profileOpened(profile()) ? readLocal(profile()) : null),
-    change: (c) => change(profile(), c),
+    change: (c) => {
+      installConsent = consentToken();
+      return change(profile(), c);
+    },
     intents: () => ({ ...stored().profiles[profile()] }),
     unreadable: () => {
       stored();
@@ -167,6 +172,7 @@ export function extensionsAdapterFor(profileId: string): ExtensionsAdapter {
     },
     keepInstalled: (id) => note(profile(), id, "installed"),
     hold: async (id: string, kind: ExtensionHoldKind = "held") => {
+      holdConsent = consentToken();
       const all = stored();
       if (unreadable) return false;
       const p = profile();
@@ -197,8 +203,8 @@ export function extensionsAdapterFor(profileId: string): ExtensionsAdapter {
       }
       return true;
     },
-    countHeldInstall: () => noteExtensionHeldInstall(consentToken()),
-    countHoldUnsaved: () => noteExtensionHoldUnsaved(consentToken()),
+    countHeldInstall: () => noteExtensionHeldInstall(installConsent),
+    countHoldUnsaved: () => noteExtensionHoldUnsaved(holdConsent),
   });
 }
 

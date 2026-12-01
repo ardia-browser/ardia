@@ -162,17 +162,14 @@ async function candidateStamps(state: ScopeState, adapter: Adapter, clock: Clock
   return new Map((found?.changes ?? []).map((change) => [change.key, { json: change.json, h: stampOf(state, adapter, clock, change) }]));
 }
 
-async function publishAdapter(state: ScopeState, adapter: Adapter, clock: Clock, device: string, now: number, options: ScopeOptions | undefined, stamps?: Stamps, newlyBaselined?: Set<string>): Promise<Set<string>> {
+async function publishAdapter(state: ScopeState, adapter: Adapter, clock: Clock, device: string, now: number, options: ScopeOptions | undefined, stamps?: Stamps): Promise<Set<string>> {
   const published = new Set<string>();
   const found = await changesOf(state, adapter, now, options);
   if (!found) return published;
   for (const change of found.changes) {
     const { key, value, json } = change;
     if (value === null) dropBase(state, key);
-    else {
-      if (!(key in state.base)) newlyBaselined?.add(key);
-      putBase(state, key, json);
-    }
+    else putBase(state, key, json);
     const candidate = stamps?.get(key);
     const h = candidate?.json === json ? candidate.h : stampOf(state, adapter, clock, change);
     const known = state.records[key];
@@ -257,7 +254,7 @@ export async function pull(state: ScopeState, transport: Transport, scope: strin
   return changed;
 }
 
-async function applyAdapter(state: ScopeState, adapter: Adapter, keys: Set<string>, now: number, horizon: number, held: () => boolean, deferred: Set<string>, newlyBaselined: Set<string>): Promise<boolean> {
+async function applyAdapter(state: ScopeState, adapter: Adapter, keys: Set<string>, now: number, horizon: number, held: () => boolean, deferred: Set<string>): Promise<boolean> {
   const mine = new Set([...keys].filter((k) => k.startsWith(adapter.prefix)));
   if (!mine.size) return true;
   const view = visible(state, adapter.prefix);
@@ -278,7 +275,6 @@ async function applyAdapter(state: ScopeState, adapter: Adapter, keys: Set<strin
       joined: applyAs[adapter.prefix] === "joined",
       held,
       rebasing: rebasing(state, adapter),
-      newlyBaselined: (key: string) => newlyBaselined.has(key),
       landed: (key: string) => void landed.add(key),
       defer: (key: string) => void (mine.has(key) && deferred.add(key)),
     };
@@ -346,10 +342,9 @@ export async function syncScope(args: {
   sessionWritesAtStart.set(state, { prefixes: sessionPrefixes, before: sessionPrefixes.map((prefix) => baseWritesUnder(state, prefix)) });
   let published = 0;
   const stamps = new Map<Adapter, Stamps>();
-  const newlyBaselined = new Set<string>();
   for (const adapter of adapters) {
     if (publishesLate(state, adapter)) stamps.set(adapter, await candidateStamps(state, adapter, clock, now(), options));
-    else published += (await publishAdapter(state, adapter, clock, device, now(), options, undefined, newlyBaselined)).size;
+    else published += (await publishAdapter(state, adapter, clock, device, now(), options)).size;
   }
   await flush(state, transport, scope, device, now(), options);
   const changed = await pull(state, transport, scope, clock, now(), options);
@@ -362,7 +357,7 @@ export async function syncScope(args: {
   const applyHeld = () => !!options?.holdApply?.();
   for (const adapter of adapters) {
     const publishLate = async () => {
-      const late = publishesLate(state, adapter) && held ? new Set<string>() : await publishAdapter(state, adapter, clock, device, now(), options, stamps.get(adapter), newlyBaselined);
+      const late = publishesLate(state, adapter) && held ? new Set<string>() : await publishAdapter(state, adapter, clock, device, now(), options, stamps.get(adapter));
       published += late.size;
       for (const key of late) keys.delete(key);
       return late;
@@ -376,7 +371,7 @@ export async function syncScope(args: {
     const cancelled = !!ahead?.batch && (await cancelIfRaced(state, ahead.batch, await publishLate(), options));
     journalFailed ||= !!ahead?.failed;
     heldApply ||= !!ahead?.failed;
-    const applied = !heldApply && !rebaseWaits && !cancelled && (await applyAdapter(state, adapter, keys, now(), 2 * (options?.tombstoneTTL ?? DEFAULTS.tombstoneTTL), applyHeld, deferred, newlyBaselined));
+    const applied = !heldApply && !rebaseWaits && !cancelled && (await applyAdapter(state, adapter, keys, now(), 2 * (options?.tombstoneTTL ?? DEFAULTS.tombstoneTTL), applyHeld, deferred));
     finishBatch(ahead?.batch ?? null, applied, options);
     if (applied && !deferred.size && !held) noteRebased(state, adapter);
     heldApply ||= applyHeld();

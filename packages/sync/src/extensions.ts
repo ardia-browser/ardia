@@ -75,6 +75,7 @@ const arrivesOff = (record: ExtensionState): ExtensionState => ({ on: false, inc
 export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
   const tried = new Map<string, number>();
   const unsettled = new Set<string>();
+  const firstSightIds = new Set<string>();
   const run = async (change: ExtensionChange): Promise<ExtensionChangeOutcome> => {
     const outcome = await host.change(change);
     if (outcome !== false) unsettled.delete(change.id);
@@ -135,6 +136,7 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
         }
       }
       if (!sameState(wanted, here)) {
+        if (held()) return false;
         const omitOn = clampOn && record.on && !here.on;
         const omitInc = clampInc && record.inc && !here.inc;
         const patch: { on?: boolean; inc?: boolean; pin: boolean } = { pin: wanted.pin };
@@ -142,6 +144,7 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
         if (!omitInc) patch.inc = wanted.inc;
         return (await run({ kind: "reconcile", id, record: patch, noEnableOn: clampOn, noEnableInc: clampInc })) !== false;
       }
+      unsettled.delete(id);
       return true;
     }
     if (intents[id]?.kind === "uninstalled") return true;
@@ -149,6 +152,7 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
       host.countHoldUnsaved?.();
       return false;
     }
+    if (held()) return false;
     const outcome = await run({ kind: "install", id, record: arrivesOff(record) });
     if (outcome === true) host.countHeldInstall?.();
     return outcome !== false;
@@ -157,7 +161,7 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
   return {
     prefix: EXTENSION_PREFIX,
     adoptRemoteOnJoin: true,
-    extract: async (base, queued, _now, known) => {
+    extract: async (base, queued, _now, known, remote) => {
       const local = await host.read();
       if (!local?.ready) return null;
       const intents = host.intents();
@@ -171,20 +175,34 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
         installed.add(e.id);
         if (settling.has(e.id)) continue;
         if (unreadable && e.userDisabled) continue;
-        if (intents[e.id]?.kind === "held") {
-          if (e.userDisabled) continue;
-          await host.release(e.id, "held");
-        }
         const key = extensionKey(e.id);
         const stored = base(key);
+        const baseInc = isExtensionState(stored) && stored.inc;
+        let holdInc = intents[e.id]?.kind === "held_inc";
+        if (intents[e.id]?.kind === "held") {
+          if (e.userDisabled) continue;
+          if (!e.incognito && baseInc) {
+            if (!(await host.hold(e.id, "held_inc"))) continue;
+            holdInc = true;
+          } else {
+            await host.release(e.id, "held");
+          }
+        }
         const explicit = intents[e.id]?.kind === "installed";
         if (!explicit && ((known(key) && stored === undefined) || isRemoval(stored))) continue;
+        if (stored === undefined) {
+          firstSightIds.add(e.id);
+        } else {
+          const current = remote(key);
+          if (isExtensionState(current) && isExtensionState(stored) && sameState(current, stored)) {
+            firstSightIds.delete(e.id);
+          }
+        }
         let state = localState(e);
-        if (intents[e.id]?.kind === "held_inc") {
-          const baseInc = isExtensionState(stored) && stored.inc;
+        if (holdInc) {
           if (state.inc || !baseInc) await host.release(e.id, "held_inc");
           else state = { ...state, inc: true };
-        } else if (unreadable && !state.inc && isExtensionState(stored) && stored.inc) {
+        } else if (unreadable && !state.inc && baseInc) {
           state = { ...state, inc: true };
         }
         values.set(key, state);
@@ -213,8 +231,11 @@ export function extensionsAdapter(host: ExtensionsHost): ExtensionsAdapter {
       let ok = true;
       for (const id of new Set([...changed].filter(isStateKey).map(extensionIdOf))) {
         const key = extensionKey(id);
-        const priorBase = records.newlyBaselined?.(key) ? undefined : base(key);
-        ok = (await reconcileOne(id, visible.get(key), local, intents, records.joined, priorBase, unreadable, records.held)) && ok;
+        const wasFirstSight = firstSightIds.has(id);
+        const priorBase = wasFirstSight ? undefined : base(key);
+        const applied = await reconcileOne(id, visible.get(key), local, intents, records.joined, priorBase, unreadable, records.held);
+        if (applied && wasFirstSight) firstSightIds.delete(id);
+        ok = applied && ok;
       }
       return ok && !records.held();
     },

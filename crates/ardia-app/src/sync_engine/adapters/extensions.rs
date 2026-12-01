@@ -199,6 +199,13 @@ fn valid_non_neg_int(v: &Value) -> Option<u64> {
         .then_some(f as u64)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SaveOutcome {
+    Saved,
+    FailedVisible,
+    FailedHidden,
+}
+
 impl IntentStore {
     fn is_unreadable(&self) -> bool {
         self.unreadable.is_some() || (!self.in_memory && self.path.is_none())
@@ -306,18 +313,26 @@ impl IntentStore {
     }
 
     fn save(&self) -> bool {
-        self.save_within(MAX_INTENTS_FILE)
+        self.save_outcome(MAX_INTENTS_FILE) == SaveOutcome::Saved
     }
 
     fn save_within(&self, cap: u64) -> bool {
+        self.save_outcome(cap) == SaveOutcome::Saved
+    }
+
+    fn save_outcome(&self, cap: u64) -> SaveOutcome {
         if self.in_memory && self.path.is_none() {
-            return self.unreadable.is_none();
+            return if self.unreadable.is_none() {
+                SaveOutcome::Saved
+            } else {
+                SaveOutcome::FailedHidden
+            };
         }
         let Some(path) = &self.path else {
-            return false;
+            return SaveOutcome::FailedHidden;
         };
         if self.unreadable.is_some() {
-            return false;
+            return SaveOutcome::FailedHidden;
         }
         let profiles: Map<String, Value> = self
             .profiles
@@ -341,21 +356,24 @@ impl IntentStore {
                 "[sync] the extension intents would be {} bytes, over the {cap} a start reads back, so they aren't written",
                 text.len()
             );
-            return false;
+            return SaveOutcome::FailedHidden;
         }
         let Some(dir) = path.parent() else {
-            return false;
+            return SaveOutcome::FailedHidden;
         };
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            return false;
+            return SaveOutcome::FailedHidden;
         };
-        crate::sync_engine::store::durable::write_atomic(
+        match crate::sync_engine::store::durable::write_visible(
             &crate::sync_engine::store::durable::RealFs,
             dir,
             name,
             text.as_bytes(),
-        )
-        .is_ok()
+        ) {
+            Ok(_) => SaveOutcome::Saved,
+            Err(failure) if failure.visible => SaveOutcome::FailedVisible,
+            Err(_) => SaveOutcome::FailedHidden,
+        }
     }
 
     fn hold_kind(&mut self, profile: &str, id: &str, kind: &str) -> bool {
@@ -380,18 +398,21 @@ impl IntentStore {
                 g,
             },
         );
-        if !self.save_within(MAX_INTENTS_FILE) {
-            self.generation = prev_gen;
-            if let Some(by_id) = self.profiles.get_mut(profile) {
-                if let Some(old) = prev {
-                    by_id.insert(id.to_owned(), old);
-                } else {
-                    by_id.remove(id);
+        match self.save_outcome(MAX_INTENTS_FILE) {
+            SaveOutcome::Saved => true,
+            SaveOutcome::FailedVisible => false,
+            SaveOutcome::FailedHidden => {
+                self.generation = prev_gen;
+                if let Some(by_id) = self.profiles.get_mut(profile) {
+                    if let Some(old) = prev {
+                        by_id.insert(id.to_owned(), old);
+                    } else {
+                        by_id.remove(id);
+                    }
                 }
+                false
             }
-            return false;
         }
-        true
     }
 
     fn hold(&mut self, profile: &str, id: &str) -> bool {
@@ -412,14 +433,17 @@ impl IntentStore {
         let Some(prev) = prev else {
             return true;
         };
-        if !self.save() {
-            self.profiles
-                .entry(profile.to_owned())
-                .or_default()
-                .insert(id.to_owned(), prev);
-            return false;
+        match self.save_outcome(MAX_INTENTS_FILE) {
+            SaveOutcome::Saved => true,
+            SaveOutcome::FailedVisible => false,
+            SaveOutcome::FailedHidden => {
+                self.profiles
+                    .entry(profile.to_owned())
+                    .or_default()
+                    .insert(id.to_owned(), prev);
+                false
+            }
         }
-        true
     }
 
     pub fn note(&mut self, profile: &str, id: &str, kind: &str) {
@@ -455,6 +479,7 @@ impl IntentStore {
 struct Memory {
     tried: HashMap<String, i64>,
     unsettled: HashSet<String>,
+    first_sight_ids: HashSet<String>,
 }
 
 const INTENTS_SLOT: &str = "extensions:intents";
@@ -530,7 +555,6 @@ pub struct ExtensionsAdapter {
     profile: ProfileId,
     engine_profile: String,
     slot: String,
-    first_sight_ids: HashSet<String>,
 }
 
 pub fn adapter(cx: &CycleContext, profile: &ProfileId) -> Vec<Box<dyn Adapter>> {
@@ -545,7 +569,6 @@ impl ExtensionsAdapter {
             profile: profile.clone(),
             engine_profile,
             slot: format!("extensions:{profile}"),
-            first_sight_ids: HashSet::new(),
         }
     }
 
@@ -741,6 +764,9 @@ impl ExtensionsAdapter {
                     no_enable_inc: clamp_inc,
                 }) != ApplyOutcome::Failed;
             }
+            self.with_memory(|m| {
+                m.unsettled.remove(id);
+            });
             return true;
         }
         if intents.get(id).is_some_and(|i| i.kind == "uninstalled") {
@@ -786,6 +812,8 @@ impl Adapter for ExtensionsAdapter {
         let mut values = IndexMap::new();
         let mut captured: BTreeMap<String, u64> = BTreeMap::new();
         let mut installed = HashSet::new();
+        let mut first_sight_insert = HashSet::new();
+        let mut first_sight_clear = HashSet::new();
         let settling: HashSet<&String> = local
             .pending
             .iter()
@@ -803,25 +831,39 @@ impl Adapter for ExtensionsAdapter {
             if unreadable && !e.state().on {
                 continue;
             }
+            let key = extension_key(&e.id);
+            let stored = cx.base(&key);
+            let base_inc = extension_state(stored.as_ref()).is_some_and(|s| s.inc);
+            let mut hold_inc = intents.get(&e.id).is_some_and(|i| i.kind == HELD_INC);
             if intents.get(&e.id).is_some_and(|i| i.kind == HELD) {
                 if !e.state().on {
                     continue;
                 }
                 let profile = self.engine_profile.clone();
-                let _ = self.with_intents(|store| store.release_kind(&profile, &e.id, HELD));
+                if !e.state().inc && base_inc {
+                    if !self.with_intents(|store| store.hold_kind(&profile, &e.id, HELD_INC)) {
+                        continue;
+                    }
+                    hold_inc = true;
+                } else {
+                    let _ = self.with_intents(|store| store.release_kind(&profile, &e.id, HELD));
+                }
             }
-            let key = extension_key(&e.id);
-            let stored = cx.base(&key);
             let explicit = intents.get(&e.id).is_some_and(|i| i.kind == "installed");
             if !explicit && ((cx.known(&key) && stored.is_none()) || is_removal(stored.as_ref())) {
                 continue;
             }
             if stored.is_none() {
-                self.first_sight_ids.insert(e.id.clone());
+                first_sight_insert.insert(e.id.clone());
+            } else if let (Some(current), Some(base_state)) = (
+                extension_state(cx.remote(&key)),
+                extension_state(stored.as_ref()),
+            ) && same_state(current, base_state)
+            {
+                first_sight_clear.insert(e.id.clone());
             }
             let mut state = e.state();
-            if intents.get(&e.id).is_some_and(|i| i.kind == HELD_INC) {
-                let base_inc = extension_state(stored.as_ref()).is_some_and(|s| s.inc);
+            if hold_inc {
                 if state.inc || !base_inc {
                     let profile = self.engine_profile.clone();
                     let _ =
@@ -829,16 +871,21 @@ impl Adapter for ExtensionsAdapter {
                 } else {
                     state.inc = true;
                 }
-            } else if unreadable
-                && !state.inc
-                && extension_state(stored.as_ref()).is_some_and(|s| s.inc)
-            {
+            } else if unreadable && !state.inc && base_inc {
                 state.inc = true;
             }
             values.insert(key, state.to_value());
             if explicit {
                 captured.insert(e.id.clone(), intents[&e.id].g);
             }
+        }
+        if !first_sight_insert.is_empty() || !first_sight_clear.is_empty() {
+            self.with_memory(|m| {
+                for id in &first_sight_clear {
+                    m.first_sight_ids.remove(id);
+                }
+                m.first_sight_ids.extend(first_sight_insert);
+            });
         }
         for (id, intent) in &intents {
             if intent.kind != "uninstalled" || installed.contains(id) {
@@ -892,15 +939,17 @@ impl Adapter for ExtensionsAdapter {
             .filter(|k| is_state_key(k))
             .map(|k| id_of(k).to_owned())
             .collect();
+        let first_sight_ids = self.with_memory(|m| m.first_sight_ids.clone());
         let mut ok = true;
         for id in ids {
             let key = extension_key(&id);
-            let prior_base = if self.first_sight_ids.remove(&id) {
+            let was_first_sight = first_sight_ids.contains(&id);
+            let prior_base = if was_first_sight {
                 None
             } else {
                 records.base(&key)
             };
-            ok = self.reconcile_one(
+            let applied = self.reconcile_one(
                 &id,
                 visible.get(&key),
                 &local,
@@ -909,7 +958,13 @@ impl Adapter for ExtensionsAdapter {
                 prior_base.as_ref(),
                 unreadable,
                 &held,
-            ) && ok;
+            );
+            if applied && was_first_sight {
+                self.with_memory(|m| {
+                    m.first_sight_ids.remove(&id);
+                });
+            }
+            ok = applied && ok;
         }
         ok && !records.held()
     }

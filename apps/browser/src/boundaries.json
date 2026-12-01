@@ -1404,7 +1404,7 @@
     "engine/chromium/src/chrome/browser/ardia/ac_cli_token_policy.cc#TokenTargetRefused",
     "engine/chromium/src/chrome/browser/ardia/ac_cli_token_policy.cc#Refusal",
     "engine/chromium/src/chrome/browser/ardia/ac_cli_token_policy_events.cc#FilterTargetEvent",
-    "engine/chromium/src/chrome/browser/ardia/ac_cli_control.cc#GrantFor"
+    "engine/chromium/src/chrome/browser/ardia/ac_cli_control.cc#MatchFor"
    ],
    "detected": false
   },

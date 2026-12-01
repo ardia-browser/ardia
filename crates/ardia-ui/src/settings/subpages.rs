@@ -135,6 +135,8 @@ pub enum Sheet {
         error: Option<String>,
         saving: bool,
         offer: Option<String>,
+        edits: u64,
+        consent: Option<ardia_telemetry::Consent>,
     },
     EngineRule {
         site: Option<String>,
@@ -1740,9 +1742,15 @@ fn new_field(
                     Some(Sheet::Card { error, .. }) | Some(Sheet::Engine { error, .. }) => {
                         *error = None
                     }
-                    Some(Sheet::AddSite { error, offer, .. }) => {
+                    Some(Sheet::AddSite {
+                        error,
+                        offer,
+                        edits,
+                        ..
+                    }) => {
                         *error = None;
                         *offer = None;
+                        *edits += 1;
                     }
                     _ => {}
                 }
@@ -1857,6 +1865,7 @@ fn save_sheet(
         Some(Sheet::AddSite {
             saving: false,
             offer: None,
+            edits: asked,
             ..
         }) => {
             let typed = field_text(view, 0, cx);
@@ -1873,10 +1882,16 @@ fn save_sheet(
                 cx.notify();
                 return;
             };
-            if let Some(Sheet::AddSite { saving, .. }) = view.sub.sheet.as_mut() {
-                *saving = true;
-            }
             let consent = ardia_telemetry::counts::consent_in_scope();
+            if let Some(Sheet::AddSite {
+                saving,
+                consent: kept,
+                ..
+            }) = view.sub.sheet.as_mut()
+            {
+                *saving = true;
+                *kept = consent.clone();
+            }
             call(
                 view,
                 SettingsCall::ConfigureExtension {
@@ -1885,57 +1900,61 @@ fn save_sheet(
                     options: serde_json::json!({ "siteAccess": "specificSites", "grantSite": site }),
                 },
                 cx,
-                move |view, result, cx| {
-                    if field_text(view, 0, cx) != typed {
-                        if let Some(Sheet::AddSite { saving, .. }) = view.sub.sheet.as_mut() {
-                            *saving = false;
-                        }
+                move |view, result, _| {
+                    let offered = match &result {
+                        Ok(_) => None,
+                        Err(problem) => (extension_rules::engine_refusal(problem)
+                            == extension_rules::NOT_ASKED)
+                            .then(|| extension_rules::extension_site_with_subdomains(&site))
+                            .flatten(),
+                    };
+                    match (&result, &offered) {
+                        (Ok(_), _) => ardia_telemetry::counts::add_for(
+                            consent.as_ref(),
+                            "extension_sites_added",
+                            1,
+                        ),
+                        (Err(_), None) => ardia_telemetry::counts::add_for(
+                            consent.as_ref(),
+                            "extension_site_change_failures",
+                            1,
+                        ),
+                        (Err(_), Some(_)) => {}
+                    }
+                    let Some(Sheet::AddSite {
+                        error,
+                        saving,
+                        offer,
+                        edits,
+                        ..
+                    }) = view.sub.sheet.as_mut()
+                    else {
+                        return;
+                    };
+                    *saving = false;
+                    if *edits != asked {
                         return;
                     }
                     match result {
                         Ok(_) => {
-                            ardia_telemetry::counts::add_for(
-                                consent.as_ref(),
-                                "extension_sites_added",
-                                1,
-                            );
                             view.sub.sheet = None;
                             view.sub.fields.clear();
                         }
                         Err(problem) => {
-                            let offered = (extension_rules::engine_refusal(&problem)
-                                == extension_rules::NOT_ASKED)
-                                .then(|| extension_rules::extension_site_with_subdomains(&site))
-                                .flatten();
                             if offered.is_some() {
                                 ardia_telemetry::counts::add_for(
                                     consent.as_ref(),
                                     "extension_site_subdomain_offers",
                                     1,
                                 );
-                            } else {
-                                ardia_telemetry::counts::add_for(
-                                    consent.as_ref(),
-                                    "extension_site_change_failures",
-                                    1,
-                                );
                             }
-                            if let Some(Sheet::AddSite {
-                                error,
-                                saving,
-                                offer,
-                                ..
-                            }) = view.sub.sheet.as_mut()
-                            {
-                                *error = Some(match offered {
-                                    Some(_) => extension_rules::subdomain_offer(
-                                        &extension_rules::extension_site_label(&site),
-                                    ),
-                                    None => site_change_reason(&problem, GRANT_FAILED),
-                                });
-                                *offer = offered;
-                                *saving = false;
-                            }
+                            *error = Some(match offered {
+                                Some(_) => extension_rules::subdomain_offer(
+                                    &extension_rules::extension_site_label(&site),
+                                ),
+                                None => site_change_reason(&problem, GRANT_FAILED),
+                            });
+                            *offer = offered;
                         }
                     }
                 },
@@ -2701,6 +2720,8 @@ fn run_parameterised(
                 error: None,
                 saving: false,
                 offer: None,
+                edits: 0,
+                consent: None,
             },
             &[("example.com", String::new())],
             window,
@@ -2724,13 +2745,13 @@ fn allow_subdomains(
     let Some(Sheet::AddSite {
         saving: false,
         offer: Some(pattern),
+        edits: asked,
+        consent,
         ..
     }) = view.sub.sheet.clone()
     else {
         return;
     };
-    let typed = field_text(view, 0, cx);
-    let consent = ardia_telemetry::counts::consent_in_scope();
     if let Some(Sheet::AddSite { saving, .. }) = view.sub.sheet.as_mut() {
         *saving = true;
     }
@@ -2742,49 +2763,50 @@ fn allow_subdomains(
             options: serde_json::json!({ "siteAccess": "specificSites", "grantSite": pattern }),
         },
         cx,
-        move |view, result, cx| {
-            if field_text(view, 0, cx) != typed {
-                if let Some(Sheet::AddSite { saving, .. }) = view.sub.sheet.as_mut() {
-                    *saving = false;
-                }
+        move |view, result, _| {
+            if result.is_ok() {
+                ardia_telemetry::counts::add_for(consent.as_ref(), "extension_sites_added", 1);
+                ardia_telemetry::counts::add_for(
+                    consent.as_ref(),
+                    "extension_sites_added_with_subdomains",
+                    1,
+                );
+            } else {
+                ardia_telemetry::counts::add_for(
+                    consent.as_ref(),
+                    "extension_site_change_failures",
+                    1,
+                );
+            }
+            let Some(Sheet::AddSite {
+                error,
+                saving,
+                offer,
+                edits,
+                ..
+            }) = view.sub.sheet.as_mut()
+            else {
+                return;
+            };
+            *saving = false;
+            if *edits != asked {
                 return;
             }
             match result {
                 Ok(_) => {
-                    ardia_telemetry::counts::add_for(consent.as_ref(), "extension_sites_added", 1);
-                    ardia_telemetry::counts::add_for(
-                        consent.as_ref(),
-                        "extension_sites_added_with_subdomains",
-                        1,
-                    );
                     view.sub.sheet = None;
                     view.sub.fields.clear();
                 }
                 Err(problem) => {
-                    ardia_telemetry::counts::add_for(
-                        consent.as_ref(),
-                        "extension_site_change_failures",
-                        1,
-                    );
                     let said = extension_rules::engine_refusal(&problem);
-                    let message = if said == extension_rules::NOT_ASKED {
+                    *error = Some(if said == extension_rules::NOT_ASKED {
                         extension_rules::NOT_ASKED_WITH_SUBDOMAINS.to_owned()
                     } else if said.starts_with(extension_rules::COVERS_EVERY_SITE) {
                         extension_rules::TOO_WIDE.to_owned()
                     } else {
                         site_change_reason(&problem, GRANT_FAILED)
-                    };
-                    if let Some(Sheet::AddSite {
-                        error,
-                        saving,
-                        offer,
-                        ..
-                    }) = view.sub.sheet.as_mut()
-                    {
-                        *error = Some(message);
-                        *offer = None;
-                        *saving = false;
-                    }
+                    });
+                    *offer = None;
                 }
             }
         },
@@ -3146,6 +3168,7 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
             error,
             saving,
             offer,
+            ..
         } => {
             let empty = fields
                 .first()

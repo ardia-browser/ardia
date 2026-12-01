@@ -484,6 +484,11 @@ impl AppCoordinator {
                         .window(window.as_str())
                         .is_none_or(|listed| &listed.profile_id != profile)
                 });
+                bridge.pending_restores.retain(|tab, _| {
+                    state
+                        .tab(tab.as_str())
+                        .is_none_or(|listed| &listed.profile_id != profile)
+                });
                 cleared_settings |= bridge.settings_data.forget_profile(profile);
             }
             if !stale.is_empty() {
@@ -551,9 +556,11 @@ impl AppCoordinator {
         }
         let mut bridge = self.bridge.lock();
         bridge.forget_closed_tabs(|tab| state.tab(tab.as_str()).is_some());
-        bridge
-            .pending_tabs
-            .retain(|tab| state.tab(tab.as_str()).is_some());
+        bridge.pending_restores.retain(|tab, _| {
+            state
+                .tab(tab.as_str())
+                .is_some_and(|listed| !listed.page.is_asleep())
+        });
         bridge
             .closing_rows
             .retain(|tab| state.tab(tab.as_str()).is_some());
@@ -812,6 +819,11 @@ impl AppCoordinator {
             bridge
                 .window_profiles
                 .retain(|_, current| current != profile);
+            bridge.pending_restores.retain(|tab, _| {
+                state
+                    .tab(tab.as_str())
+                    .is_none_or(|listed| &listed.profile_id != profile)
+            });
             if state.profiles.contains_key(profile) {
                 let raw = state.engine_profile(profile);
                 let canonical = chromium_profile_folder(&raw);
@@ -840,6 +852,11 @@ impl AppCoordinator {
         bridge.toolbar_snapshots.retain(|window, _| {
             state
                 .window(window.as_str())
+                .is_none_or(|listed| &listed.profile_id != profile)
+        });
+        bridge.pending_restores.retain(|tab, _| {
+            state
+                .tab(tab.as_str())
                 .is_none_or(|listed| &listed.profile_id != profile)
         });
         if !profile.is_incognito() {
@@ -890,6 +907,11 @@ impl AppCoordinator {
             bridge
                 .window_profiles
                 .retain(|_, current| current != profile);
+            bridge.pending_restores.retain(|tab, _| {
+                state
+                    .tab(tab.as_str())
+                    .is_none_or(|listed| &listed.profile_id != profile)
+            });
         }
     }
 
@@ -1309,7 +1331,7 @@ impl AppCoordinator {
         }
         {
             let bridge = self.bridge.lock();
-            if bridge.pending_tabs.contains(tab)
+            if bridge.pending_restores.contains_key(tab)
                 || bridge.closing_rows.contains(tab)
                 || bridge.placeholders.get(window) == Some(tab)
             {
@@ -1373,6 +1395,14 @@ impl AppCoordinator {
         }
     }
 
+    pub(crate) fn begin_restore(&self, tab: &TabId) -> u64 {
+        let mut bridge = self.bridge.lock();
+        bridge.next_restore += 1;
+        let generation = bridge.next_restore;
+        bridge.pending_restores.insert(tab.clone(), generation);
+        generation
+    }
+
     fn restore_through_engine(
         &self,
         tab: &TabId,
@@ -1383,24 +1413,32 @@ impl AppCoordinator {
         let Some(folder) = self.service_profile_dir(profile) else {
             return;
         };
-        let state = self.store().snapshot();
-        let expected_folder = canonical_profile_folder(&state, profile);
-        let expected_gen = {
-            let mut bridge = self.bridge.lock();
-            bridge.pending_tabs.insert(tab.clone());
-            bridge.profile_generation(profile)
-        };
+        let generation = self.begin_restore(tab);
         let reply = engine.call_service(
             "ac_tab_restore_take",
             &folder,
             &json!({ "key": key, "keep": true }).to_string(),
         );
+        let engine = engine.clone();
         let me = self.weak();
         let tab = tab.clone();
         self.spawn(async move {
-            let saved = reply.await;
-            if let Some(me) = me.upgrade() {
-                me.finish_restore(&tab, &expected_folder, expected_gen, saved.ok());
+            let saved = reply.await.ok();
+            let entry = saved
+                .as_ref()
+                .and_then(|reply| reply.get("entry"))
+                .and_then(Value::as_i64);
+            if let Some(me) = me.upgrade()
+                && me.finish_restore(&tab, generation, saved)
+                && let Some(entry) = entry
+            {
+                let _ = engine
+                    .call_service(
+                        "ac_tab_restore_forget",
+                        &folder,
+                        &json!({ "entry": entry }).to_string(),
+                    )
+                    .await;
             }
         });
     }
@@ -1408,40 +1446,38 @@ impl AppCoordinator {
     pub(crate) fn finish_restore(
         &self,
         tab: &TabId,
-        expected_folder: &str,
-        expected_gen: u64,
+        generation: u64,
         saved: Option<Value>,
-    ) {
-        self.bridge.lock().pending_tabs.remove(tab);
+    ) -> bool {
+        {
+            let mut bridge = self.bridge.lock();
+            if bridge.pending_restores.get(tab).copied() != Some(generation) {
+                return false;
+            }
+            bridge.pending_restores.remove(tab);
+        }
         let state = self.store().snapshot();
         let (Some(listed), Some(engine)) = (state.tab(tab.as_str()), self.engine()) else {
-            return;
+            return false;
         };
-        if self.engine_tab(tab).is_some() || !engine.is_started() {
-            return;
-        }
-        let current_folder = canonical_profile_folder(&state, &listed.profile_id);
-        let current_gen = self.bridge.lock().profile_generation(&listed.profile_id);
-        if current_folder != expected_folder || current_gen != expected_gen {
-            self.mark_dirty();
-            return;
+        if matches!(listed.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
+            || self.engine_tab(tab).is_some()
+            || !engine.is_started()
+        {
+            return false;
         }
         let (Some(engine_window), Some(profile)) = (
             self.engine_window(&listed.window_id),
             self.engine_profile(&listed.profile_id),
         ) else {
             self.mark_dirty();
-            return;
+            return false;
         };
         let state_text = saved
             .as_ref()
             .and_then(|value| value.get("state"))
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty());
-        let entry = saved
-            .as_ref()
-            .and_then(|value| value.get("entry"))
-            .and_then(Value::as_i64);
         let into_empty_strip = self.strip_is_empty(&state, &listed.window_id, &listed.profile_id);
         let reopening = listed.page.pending_restore().is_some();
         let restored = match state_text {
@@ -1455,7 +1491,7 @@ impl AppCoordinator {
                         &listed.profile_id,
                         &problem,
                     ) {
-                        return;
+                        return false;
                     }
                     None
                 }
@@ -1464,19 +1500,6 @@ impl AppCoordinator {
         };
         if let Some(engine_tab) = restored {
             let _ = engine.tab_command(engine_tab, ardia_engine::TabCommand::LoadIfNeeded);
-            if let (Some(entry), Some(dir)) = (entry, self.service_profile_dir(&listed.profile_id))
-            {
-                let reply = engine.call_service(
-                    "ac_tab_restore_forget",
-                    &dir,
-                    &json!({ "entry": entry }).to_string(),
-                );
-                self.spawn(async move {
-                    if let Err(problem) = reply.await {
-                        log::debug!("the restored entry couldn't be forgotten: {problem}");
-                    }
-                });
-            }
         }
         let navigation = listed.live.navigation.clone().filter(|url| !url.is_empty());
         let internal = ardia_ui::InternalPage::of(navigation.as_deref().unwrap_or(&listed.url));
@@ -1557,6 +1580,7 @@ impl AppCoordinator {
             }
         }
         self.mark_dirty();
+        restored.is_some()
     }
 
     pub(crate) fn note_reopened_page(&self, event: &EngineEvent) {
@@ -1638,66 +1662,90 @@ impl AppCoordinator {
         known_profile: Option<EngineProfileId>,
     ) {
         let state = self.store().snapshot();
-        let listed_profile = state
-            .tab(tab.as_str())
-            .map(|listed| listed.profile_id.clone());
-        let engine_profile = known_profile
-            .or_else(|| {
-                self.engine()
-                    .and_then(|engine| engine.tab_info(engine_tab).ok())
-                    .and_then(|info| info.profile)
-            })
-            .or_else(|| {
-                listed_profile
-                    .as_ref()
-                    .and_then(|profile| self.bridge.lock().profiles.engine_of(profile))
-            });
-        let replaced = {
+        let engine = self.engine();
+        let listed = state.tab(tab.as_str());
+        let resuming = listed.is_some_and(|tab| crate::media::can_resume_discarded_page(tab));
+        let native = if known_profile.is_none() || resuming {
+            engine
+                .as_ref()
+                .and_then(|engine| engine.tab_info(engine_tab).ok())
+        } else {
+            None
+        };
+        let profile = known_profile
+            .or_else(|| native.as_ref().and_then(|info| info.profile))
+            .or_else(|| self.bridge.lock().profiles.engine_of(&listed?.profile_id));
+        let (replaced, woke) = {
             let mut bridge = self.bridge.lock();
             let prev = bridge.tabs.by_left(tab).copied();
             bridge.tabs.insert(tab.clone(), engine_tab);
             bridge.tab_homes.insert(tab.clone(), window.clone());
-            match engine_profile {
-                Some(engine_profile) => {
-                    bridge.tab_profiles.insert(tab.clone(), engine_profile);
-                    let epoch = bridge.profiles.epoch(engine_profile);
+            match profile {
+                Some(profile) => {
+                    bridge.tab_profiles.insert(tab.clone(), profile);
+                    let epoch = bridge.profiles.epoch(profile);
                     bridge
                         .tab_engine_profiles
-                        .insert(tab.clone(), (engine_profile, epoch));
+                        .insert(tab.clone(), (profile, epoch));
                 }
                 None => {
                     bridge.tab_profiles.remove(tab);
                     bridge.tab_engine_profiles.remove(tab);
                 }
             }
-            bridge.applied.entry(tab.clone()).or_default();
-            bridge.pending_tabs.remove(tab);
-            prev.is_some_and(|old| old != engine_tab)
+            let fresh = prev != Some(engine_tab);
+            let replaced = prev.is_some() && fresh;
+            let woke = fresh
+                && resuming
+                && native
+                    .as_ref()
+                    .is_some_and(|info| !info.closed && !info.discarded);
+            let applied = bridge.applied.entry(tab.clone()).or_default();
+            if woke {
+                applied.asleep = false;
+            }
+            bridge.pending_restores.remove(tab);
+            if replaced || woke {
+                bridge.media.waiting_for_wake.remove(tab);
+            }
+            if fresh
+                && resuming
+                && native
+                    .as_ref()
+                    .is_some_and(|info| info.discarded && !info.closed)
+            {
+                bridge.media.waiting_for_wake.insert(tab.clone());
+            }
+            (replaced, woke)
         };
         if replaced {
             self.end_upload_arms_for_unbound_tab(tab);
+            self.clear_page_media(tab);
         }
-        if let Some(engine) = self.engine() {
-            if self.backend() == EngineBackend::Mac {
-                let color = contents_background(&state, window, self.system_dark());
-                let applied = apply_contents_background(engine.as_ref(), engine_tab, color);
-                if let Some(settings) = self.bridge.lock().applied.get_mut(tab) {
-                    settings.contents_background = applied.then_some(color);
-                }
-                if applied {
-                    ardia_telemetry::counts::count("tab_loading_backdrops_applied");
-                }
+        if let Some(engine) = engine.as_ref()
+            && self.backend() == EngineBackend::Mac
+        {
+            let color = contents_background(&state, window, self.system_dark());
+            let applied = apply_contents_background(engine.as_ref(), engine_tab, color);
+            if let Some(settings) = self.bridge.lock().applied.get_mut(tab) {
+                settings.contents_background = applied.then_some(color);
             }
-            let _ = engine.tab_command(engine_tab, TabCommand::DeliverHeldPageMessages);
+            if applied {
+                ardia_telemetry::counts::count("tab_loading_backdrops_applied");
+            }
         }
         self.note_tab_had_page(tab);
         self.dispatch_quietly(Action::UpdatePage {
             tab: tab.clone(),
             update: PageUpdate {
                 engine_tab_id: Some(Some(engine_tab.to_string())),
+                discarded: woke.then_some(false),
                 ..PageUpdate::default()
             },
         });
+        if let Some(engine) = engine {
+            let _ = engine.tab_command(engine_tab, TabCommand::DeliverHeldPageMessages);
+        }
         self.mark_dirty();
     }
 
@@ -1709,12 +1757,13 @@ impl AppCoordinator {
             bridge.tab_profiles.remove(tab);
             bridge.tab_engine_profiles.remove(tab);
             bridge.applied.remove(tab);
+            bridge.media.waiting_for_wake.remove(tab);
             bridge.icon_themes.remove(tab);
             bridge.icon_urls.remove(tab);
             bridge.favicon_pages.remove(tab);
             bridge.readers.remove(tab);
             bridge.devtools_open.remove(tab);
-            bridge.pending_tabs.remove(tab);
+            bridge.pending_restores.remove(tab);
             for shown in bridge.shown.values_mut() {
                 shown.retain(|known| known != tab);
             }
@@ -1725,6 +1774,9 @@ impl AppCoordinator {
             }
             engine_tab
         };
+        if engine_tab.is_some() {
+            self.clear_page_media(tab);
+        }
         if let Some(engine_tab) = engine_tab {
             self.drop_tab_held_prompts(engine_tab);
             if let Some(side) = self.side() {
@@ -1843,8 +1895,8 @@ impl AppCoordinator {
             if asleep && !applied.asleep {
                 if listed.page.kind == PageKind::Asleep {
                     stays_asleep = self.sleep_when_asked(listed, engine_tab, engine);
-                } else {
-                    let _ = engine.discard(engine_tab);
+                } else if engine.discard(engine_tab).unwrap_or(false) {
+                    self.suspend_media_for_discard(&tab);
                 }
             }
             next.asleep = stays_asleep;
@@ -2357,5 +2409,82 @@ mod little_frame_tests {
             engine.tab_info(replacement).unwrap().profile,
             Some(default_engine)
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tab_lifecycle::tests::World;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn a_restore_from_before_close_cannot_load_a_pins_previous_url() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let old_url = "https://away.example/";
+        world
+            .app
+            .dispatch_action(Action::SetPin {
+                tab: tab.clone(),
+                pin: Some(ardia_state::model::TabPin::Row),
+            })
+            .unwrap();
+        let pinned = world.app.store().snapshot().tabs[tab].url.clone();
+        world
+            .app
+            .dispatch_action(Action::Navigate {
+                tab: tab.clone(),
+                input: old_url.into(),
+            })
+            .unwrap();
+        world.pump();
+        let profile = world.app.store().snapshot().tabs[tab].profile_id.clone();
+        assert_eq!(world.app.store().snapshot().tabs[tab].url, old_url);
+        world.app.unbind_tab(tab);
+
+        let consumed = Arc::new(AtomicBool::new(false));
+        let consumed_by_take = consumed.clone();
+        world
+            .engine
+            .set_service_handler("ac_tab_restore_take", move |_, args| {
+                let keep = args["keep"].as_bool().unwrap_or(false);
+                consumed_by_take.store(!keep, Ordering::Relaxed);
+                Ok(json!({ "state": json!([old_url]).to_string(), "entry": 41 }))
+            });
+        let consumed_by_forget = consumed.clone();
+        world
+            .engine
+            .set_service_handler("ac_tab_restore_forget", move |_, _| {
+                consumed_by_forget.store(true, Ordering::Relaxed);
+                Ok(json!({}))
+            });
+        world.engine.gate().hold_services(&["ac_tab_restore_take"]);
+        let engine: Arc<dyn BrowserEngine> = world.engine.clone();
+        world
+            .app
+            .restore_through_engine(tab, "old-history", &profile, &engine);
+        let held = world.engine.gate().held();
+        assert_eq!(held.len(), 1);
+
+        world
+            .app
+            .dispatch_action(Action::CloseTabs {
+                tabs: vec![tab.clone()],
+                last_closes_window: false,
+            })
+            .unwrap();
+        assert!(world.app.store().snapshot().tabs[tab].page.is_asleep());
+        world
+            .app
+            .dispatch_action(Action::ActivateTab { tab: tab.clone() })
+            .unwrap();
+        assert!(world.engine.gate().release(held[0].id));
+        world.app.poll_parked();
+        world.pump();
+
+        let info = world.engine.tab_info(world.engine_tab(tab)).unwrap();
+        assert_eq!(info.url, pinned);
+        assert!(!consumed.load(Ordering::Relaxed));
     }
 }

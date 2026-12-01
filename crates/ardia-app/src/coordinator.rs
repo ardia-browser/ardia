@@ -207,7 +207,8 @@ pub struct Bridge {
     pub stale_profile_recoveries: HashMap<ProfileId, u32>,
     pub recovering_stale_folders: HashSet<String>,
     pub profile_failures: HashMap<ProfileId, u32>,
-    pub pending_tabs: HashSet<TabId>,
+    pub pending_restores: HashMap<TabId, u64>,
+    pub next_restore: u64,
     pub launch_cards: HashSet<TabId>,
     pub placeholders: HashMap<WindowId, TabId>,
     pub(crate) pending_links:
@@ -496,6 +497,13 @@ impl AppCoordinator {
         self.backend
     }
 
+    pub fn hands_out_page_views(&self) -> bool {
+        matches!(
+            self.backend,
+            EngineBackend::Mac | EngineBackend::Windows | EngineBackend::Linux
+        )
+    }
+
     pub fn config(&self) -> &CoordinatorConfig {
         &self.config
     }
@@ -698,6 +706,13 @@ impl AppCoordinator {
     }
 
     fn note_store_update(&self, update: &Update) {
+        for &id in &update.changes.closed_cast_dialogs {
+            if self.side.is_owner() {
+                self.close_cast_dialog(id);
+            } else {
+                self.post(move |coordinator| coordinator.close_cast_dialog(id));
+            }
+        }
         {
             let mut touched = self.touched.lock();
             touched.extend(update.changes.windows.iter().cloned());
@@ -1545,13 +1560,17 @@ impl AppCoordinator {
             .iter()
             .filter(|tab| state.tab(tab.as_str()).is_some_and(|t| t.is_unloaded()))
         {
-            if let Some(engine) = &engine
-                && let Some(engine_tab) = self.engine_tab(tab)
-            {
+            self.bridge.lock().pending_restores.remove(tab);
+            let chromium = engine.as_ref().zip(self.engine_tab(tab));
+            let webkit = self.is_webkit_page(tab);
+            if let Some((engine, engine_tab)) = chromium {
                 self.retire_engine_tab(tab, engine_tab, engine);
             }
-            if crate::webkit::page::has(tab) {
+            if webkit {
                 self.close_webkit_page(tab);
+            }
+            if chromium.is_none() && !webkit {
+                self.clear_page_media(tab);
             }
         }
     }
@@ -2176,7 +2195,7 @@ impl AppCoordinator {
             page_view: None,
             devtools_view: None,
         };
-        if self.backend != EngineBackend::Mac {
+        if !self.hands_out_page_views() {
             return Some(empty);
         }
         let engine_tab = self.engine_tab(tab)?;
@@ -3214,8 +3233,12 @@ impl UiHost for AppCoordinator {
     }
 
     fn dispatch(&self, action: Action) {
-        if let Action::SetPopover { window, popover } = &action {
-            self.note_popover_change(window, popover.as_ref());
+        if let Action::SetPopover {
+            window,
+            popover: Some(_),
+        } = &action
+        {
+            self.close_popup(window);
         }
         if let Action::ActivateTab { tab } = &action {
             crate::launch_journey::note_switch_asked(&self.store.snapshot(), tab);

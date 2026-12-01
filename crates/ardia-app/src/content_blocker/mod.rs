@@ -41,7 +41,6 @@ pub struct BlockerBook {
     extension: Option<Option<PathBuf>>,
     loaded: HashMap<EngineProfileId, String>,
     pages: HashMap<EngineProfileId, EngineTabId>,
-    windows: HashMap<EngineProfileId, EngineWindowId>,
     locks: HashMap<EngineProfileId, ProfileLock>,
     uses: HashMap<EngineProfileId, u64>,
     default_profile: Option<EngineProfileId>,
@@ -67,10 +66,6 @@ impl BlockerBook {
 
     pub fn is_page(&self, tab: EngineTabId) -> bool {
         self.pages.values().any(|known| *known == tab)
-    }
-
-    pub fn is_page_window(&self, window: EngineWindowId) -> bool {
-        self.windows.values().any(|known| *known == window)
     }
 
     fn keys(&mut self) -> Arc<PickerKeys> {
@@ -426,10 +421,41 @@ impl AppCoordinator {
         }
     }
 
+    fn blocker_window(
+        &self,
+        profile: EngineProfileId,
+    ) -> Result<crate::hidden_windows::HiddenReservation, String> {
+        let engine = self.engine().ok_or("unavailable")?;
+        let mut made_error = None;
+        self.reserve_hidden(
+            profile,
+            crate::hidden_windows::Purpose::Blocker,
+            || match engine.create_window(Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 300.0,
+            }) {
+                Ok(window) => Some(window),
+                Err(problem) => {
+                    made_error = Some(problem.to_string());
+                    None
+                }
+            },
+            |window| {
+                engine
+                    .window_command(window, WindowCommand::SetInternal { on: true })
+                    .is_ok()
+            },
+        )
+        .ok_or_else(|| made_error.unwrap_or_else(|| "no hidden window".to_owned()))
+    }
+
     fn blocker_page(
         &self,
         profile: EngineProfileId,
         extension: &str,
+        window: EngineWindowId,
     ) -> Result<EngineTabId, String> {
         let engine = self.engine().ok_or("unavailable")?;
         let known = self.bridge.lock().blocker.pages.get(&profile).copied();
@@ -438,40 +464,24 @@ impl AppCoordinator {
         {
             return Ok(tab);
         }
-        let window = {
-            let existing = self.bridge.lock().blocker.windows.get(&profile).copied();
-            match existing.filter(|window| engine.window_info(*window).is_ok()) {
-                Some(window) => window,
-                None => {
-                    let window = engine
-                        .create_window(Rect {
-                            x: 0.0,
-                            y: 0.0,
-                            width: 400.0,
-                            height: 300.0,
-                        })
-                        .map_err(|e| e.to_string())?;
-                    let _ = engine.window_command(window, WindowCommand::SetInternal { on: true });
-                    self.bridge.lock().blocker.windows.insert(profile, window);
-                    window
-                }
-            }
-        };
-        let tab = engine
-            .open_tab(
-                window,
-                OpenTab {
-                    url: format!("{}{}", scripts::origin_of(extension), scripts::PAGE_FILE),
-                    profile,
-                    foreground: true,
-                },
-            )
-            .map_err(|e| e.to_string())?;
+        let opened = engine.open_tab(
+            window,
+            OpenTab {
+                url: format!("{}{}", scripts::origin_of(extension), scripts::PAGE_FILE),
+                profile,
+                foreground: true,
+            },
+        );
+        let tab = opened.map_err(|problem| problem.to_string())?;
+        self.hidden_tab_added(window, tab);
         self.bridge.lock().blocker.pages.insert(profile, tab);
         Ok(tab)
     }
 
     fn close_blocker_page(&self, profile: EngineProfileId) {
+        if !self.may_close_hidden() {
+            return;
+        }
         let tab = self.bridge.lock().blocker.pages.remove(&profile);
         if let (Some(tab), Some(engine)) = (tab, self.engine()) {
             let _ = engine.tab_command(tab, TabCommand::CloseNow);
@@ -479,9 +489,10 @@ impl AppCoordinator {
     }
 
     fn close_blocker_window(&self, profile: EngineProfileId) {
-        let window = self.bridge.lock().blocker.windows.remove(&profile);
-        if let (Some(window), Some(engine)) = (window, self.engine()) {
-            let _ = engine.window_command(window, WindowCommand::Close);
+        for window in self.hidden(|book| {
+            book.windows_of(Some(profile), Some(crate::hidden_windows::Purpose::Blocker))
+        }) {
+            self.close_hidden(window);
         }
     }
 
@@ -505,7 +516,6 @@ impl AppCoordinator {
                 (unchanged, bridge.blocker.lock_for(profile))
             };
             if unchanged && let Some(_idle) = lock.try_lock() {
-                me.close_blocker_page(profile);
                 me.close_blocker_window(profile);
             }
         });
@@ -521,10 +531,17 @@ impl AppCoordinator {
         let lock = self.bridge.lock().blocker.lock_for(profile);
         async move {
             let _turn = lock.lock().await;
-            let deadline = Instant::now() + OP_SECONDS;
+            let deadline = upgrade(&me)?.clock_now() + OP_SECONDS;
             let mut attempts = ATTEMPTS;
+            let mut held: Option<crate::hidden_windows::HiddenReservation> = None;
             let outcome = loop {
                 let coordinator = upgrade(&me)?;
+                if let Err(problem) = crate::request_ticket::admit_write() {
+                    break Err(problem.message);
+                }
+                if coordinator.clock_now() >= deadline {
+                    break Err("the call timed out".to_owned());
+                }
                 if !loads_profile
                     && !coordinator
                         .bridge
@@ -540,7 +557,23 @@ impl AppCoordinator {
                     Err(error) => break Err(error),
                 };
                 let origin = scripts::origin_of(&extension);
-                let tab = match coordinator.blocker_page(profile, &extension) {
+                if held
+                    .as_ref()
+                    .is_some_and(|reservation| !coordinator.hidden_window_open(reservation.window))
+                {
+                    held = None;
+                }
+                if held.is_none() {
+                    match coordinator.blocker_window(profile) {
+                        Ok(reservation) => held = Some(reservation),
+                        Err(error) => break Err(error),
+                    }
+                }
+                let window = held.as_ref().map(|reservation| reservation.window);
+                let tab = match window
+                    .ok_or_else(|| "no hidden window".to_owned())
+                    .and_then(|window| coordinator.blocker_page(profile, &extension, window))
+                {
                     Ok(tab) => tab,
                     Err(error) => break Err(error),
                 };
@@ -548,7 +581,13 @@ impl AppCoordinator {
                 let attempt = match page_loaded(&me, tab, &origin).await {
                     Ok(()) => {
                         let coordinator = upgrade(&me)?;
-                        let left = deadline.saturating_duration_since(Instant::now());
+                        if let Err(problem) = crate::request_ticket::admit_write() {
+                            break Err(problem.message);
+                        }
+                        let left = deadline.saturating_duration_since(coordinator.clock_now());
+                        if left.is_zero() {
+                            break Err("the call timed out".to_owned());
+                        }
                         let fail_next =
                             std::mem::take(&mut coordinator.bridge.lock().blocker.fail_next)
                                 && expression != "null";
@@ -589,9 +628,10 @@ impl AppCoordinator {
                             .loaded
                             .contains_key(&profile);
                         coordinator.close_blocker_page(profile);
+                        let now = coordinator.clock_now();
                         drop(coordinator);
                         if attempts > 0
-                            && Instant::now() < deadline
+                            && now < deadline
                             && loaded
                             && scripts::retriable(&error, on_own_page)
                         {
@@ -609,6 +649,7 @@ impl AppCoordinator {
                 }
                 coordinator.close_blocker_page_when_idle(profile);
             }
+            drop(held);
             outcome
         }
     }
@@ -1318,16 +1359,12 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_blocker_event(&self, event: &EngineEvent) {
-        match event {
-            EngineEvent::LoadingChanged {
-                tab,
-                loading: false,
-            } => self.apply_session_hiding(*tab),
-            EngineEvent::WindowClosed { window } => {
-                let mut bridge = self.bridge.lock();
-                bridge.blocker.windows.retain(|_, known| known != window);
-            }
-            _ => {}
+        if let EngineEvent::LoadingChanged {
+            tab,
+            loading: false,
+        } = event
+        {
+            self.apply_session_hiding(*tab);
         }
     }
 

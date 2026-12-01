@@ -25,6 +25,7 @@ type ProbedFolder = (Option<String>, SyncFolderState, bool);
 #[derive(Default)]
 pub struct FolderProbe {
     known: Option<ProbedFolder>,
+    wanted: Option<Option<String>>,
     stale: bool,
     probing: bool,
 }
@@ -33,6 +34,19 @@ impl FolderProbe {
     pub fn mark_stale(&mut self) {
         self.stale = true;
     }
+
+    pub fn settled(&self, folder: Option<&str>) -> bool {
+        !self.probing
+            && !self.stale
+            && self
+                .known
+                .as_ref()
+                .is_some_and(|(probed, _, _)| probed.as_deref() == folder)
+    }
+}
+
+pub fn folder_probe_settled(coordinator: &AppCoordinator, folder: Option<&str>) -> bool {
+    coordinator.bridge.lock().sync_folder_probe.settled(folder)
 }
 
 fn probe_folder(folder: Option<&str>) -> (SyncFolderState, bool) {
@@ -47,6 +61,7 @@ pub fn probed_folder(
 ) -> (SyncFolderState, bool) {
     let mut bridge = coordinator.bridge.lock();
     let probe = &mut bridge.sync_folder_probe;
+    probe.wanted = Some(folder.map(str::to_owned));
     let known = probe
         .known
         .as_ref()
@@ -55,32 +70,50 @@ pub fn probed_folder(
     if (known.is_none() || probe.stale) && !probe.probing {
         probe.probing = true;
         probe.stale = false;
-        let folder = folder.map(str::to_owned);
+        let mut target = folder.map(str::to_owned);
         let me = coordinator.weak();
         let carried = crate::counted::carried();
         let spawned = std::thread::Builder::new()
             .name("ardia-sync-folder".into())
             .spawn(move || {
                 let _counting = carried.enter();
-                let (state, exists) = probe_folder(folder.as_deref());
-                let Some(coordinator) = me.upgrade() else {
-                    return;
-                };
-                let changed = {
-                    let mut bridge = coordinator.bridge.lock();
-                    let probe = &mut bridge.sync_folder_probe;
-                    probe.probing = false;
-                    let next = (folder, state, exists);
-                    let changed = probe.known.as_ref() != Some(&next);
-                    probe.known = Some(next);
-                    changed
-                };
-                if changed {
-                    coordinator.signal.emit(HostTopics::SYNC);
+                loop {
+                    let (state, exists) = probe_folder(target.as_deref());
+                    let Some(coordinator) = me.upgrade() else {
+                        return;
+                    };
+                    let (changed, next_target) = {
+                        let mut bridge = coordinator.bridge.lock();
+                        let probe = &mut bridge.sync_folder_probe;
+                        let next = (target.clone(), state, exists);
+                        let changed = probe.known.as_ref() != Some(&next);
+                        probe.known = Some(next);
+                        let retry = probe.stale
+                            || probe
+                                .wanted
+                                .as_ref()
+                                .is_some_and(|wanted| *wanted != target);
+                        if retry {
+                            probe.stale = false;
+                            let next_target = probe.wanted.clone().unwrap_or(target);
+                            (changed, Some(next_target))
+                        } else {
+                            probe.probing = false;
+                            (changed, None)
+                        }
+                    };
+                    if changed {
+                        coordinator.signal.emit(HostTopics::SYNC);
+                    }
+                    match next_target {
+                        Some(again) => target = again,
+                        None => break,
+                    }
                 }
             });
         if spawned.is_err() {
             bridge.sync_folder_probe.probing = false;
+            bridge.sync_folder_probe.stale = true;
         }
     }
     known.unwrap_or(fallback)
@@ -181,8 +214,13 @@ impl AppCoordinator {
             });
             return;
         };
-        if std::mem::replace(&mut self.bridge.lock().sync_refreshing, true) {
-            return;
+        {
+            let mut bridge = self.bridge.lock();
+            if bridge.sync_refreshing {
+                bridge.sync_refresh_queued = true;
+                return;
+            }
+            bridge.sync_refreshing = true;
         }
         let me = self.weak();
         let carried = crate::counted::carried();
@@ -193,13 +231,22 @@ impl AppCoordinator {
                 let status = read_status(&data_dir);
                 if let Some(coordinator) = me.upgrade() {
                     coordinator.post(move |coordinator| {
-                        coordinator.bridge.lock().sync_refreshing = false;
+                        let again = {
+                            let mut bridge = coordinator.bridge.lock();
+                            bridge.sync_refreshing = false;
+                            std::mem::take(&mut bridge.sync_refresh_queued)
+                        };
                         coordinator.set_sync_status(status);
+                        if again {
+                            coordinator.refresh_sync();
+                        }
                     });
                 }
             });
         if let Err(problem) = spawned {
-            self.bridge.lock().sync_refreshing = false;
+            let mut bridge = self.bridge.lock();
+            bridge.sync_refreshing = false;
+            bridge.sync_refresh_queued = false;
             log::warn!("the sync status couldn't be read: {problem}");
         }
     }
@@ -307,5 +354,19 @@ mod tests {
         assert_eq!(status.folder_state, SyncFolderState::Missing);
         assert_eq!(status.errors.len(), 1);
         assert_eq!(folder_state(Some("  ")), SyncFolderState::Unset);
+    }
+
+    #[test]
+    fn folder_probe_is_only_settled_when_idle_fresh_and_matching() {
+        let mut probe = FolderProbe::default();
+        assert!(!probe.settled(Some("/vault")));
+        probe.known = Some((Some("/vault".to_owned()), SyncFolderState::Reachable, true));
+        assert!(probe.settled(Some("/vault")));
+        assert!(!probe.settled(Some("/other")));
+        probe.probing = true;
+        assert!(!probe.settled(Some("/vault")));
+        probe.probing = false;
+        probe.mark_stale();
+        assert!(!probe.settled(Some("/vault")));
     }
 }

@@ -280,6 +280,8 @@ struct Recorded {
     views: HashMap<TabId, (usize, usize)>,
     page_focus_refused: std::collections::HashSet<TabId>,
     page_frames: HashMap<TabId, ardia_engine::PageFrame>,
+    devtools_pages: HashMap<TabId, ardia_engine::Rect>,
+    devtools_slots: HashMap<TabId, ardia_engine::Size>,
     page_overlays: HashMap<TabId, crate::window::page_overlays::PageOverlay>,
     icon_themes: HashMap<TabId, IconTheme>,
     find_matches: u32,
@@ -626,6 +628,14 @@ impl MockUiHost {
         let page = page.map_or(0, |view| view.as_ptr() as usize);
         let devtools = devtools.map_or(0, |view| view.as_ptr() as usize);
         self.recorded.lock().views.insert(tab, (page, devtools));
+    }
+
+    pub fn set_devtools_page(&self, tab: TabId, page: ardia_engine::Rect) {
+        self.recorded.lock().devtools_pages.insert(tab, page);
+    }
+
+    pub fn devtools_slot(&self, tab: &TabId) -> Option<ardia_engine::Size> {
+        self.recorded.lock().devtools_slots.get(tab).copied()
     }
 
     pub fn set_page_frame(&self, tab: TabId, frame: Option<ardia_engine::PageFrame>) {
@@ -1279,6 +1289,16 @@ impl UiHost for MockUiHost {
             page_view: handle(page),
             devtools_view: handle(devtools),
         })
+    }
+
+    fn devtools_page_rect(
+        &self,
+        tab_id: TabId,
+        slot: ardia_engine::Size,
+    ) -> Option<ardia_engine::Rect> {
+        let mut recorded = self.recorded.lock();
+        recorded.devtools_slots.insert(tab_id.clone(), slot);
+        recorded.devtools_pages.get(&tab_id).copied()
     }
 
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {

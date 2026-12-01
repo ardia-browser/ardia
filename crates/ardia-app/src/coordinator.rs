@@ -3106,6 +3106,17 @@ impl UiHost for AppCoordinator {
         self.tab_views(&tab_id)
     }
 
+    fn devtools_page_rect(&self, tab_id: TabId, slot: ardia_engine::Size) -> Option<Rect> {
+        let engine_tab = self.engine_tab(&tab_id)?;
+        match self.engine()?.devtools_layout(engine_tab, slot) {
+            Ok(layout) => Some(layout.page),
+            Err(problem) => {
+                log::debug!("{tab_id} has no DevTools layout: {problem}");
+                None
+            }
+        }
+    }
+
     fn page_frame(&self, tab_id: &TabId) -> Option<ardia_engine::PageFrame> {
         if self.backend != EngineBackend::Mac {
             return None;

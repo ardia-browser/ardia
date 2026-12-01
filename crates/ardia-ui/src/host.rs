@@ -60,6 +60,13 @@ pub trait UiHost: Send + Sync + 'static {
     fn show_cast(&self, tab_id: TabId);
     fn share_tab(&self, tab_id: TabId);
     fn tab_native_views(&self, tab_id: TabId) -> Option<HostTabView>;
+    fn devtools_page_rect(
+        &self,
+        _tab_id: TabId,
+        _slot: ardia_engine::Size,
+    ) -> Option<ardia_engine::Rect> {
+        None
+    }
     fn icon_theme_for(&self, tab_id: TabId) -> Option<IconTheme>;
     fn download_command(&self, download_id: String, command: DownloadCommand);
     fn reveal_path(&self, path: String);

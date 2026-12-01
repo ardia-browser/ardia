@@ -3774,7 +3774,9 @@ mod tests {
             std::fs::remove_file(dir.join(LEGACY_DOC)).unwrap();
             for name in RealFs.list(&from).unwrap() {
                 if is_legacy_part(&name) || name == LEGACY_STATE {
-                    std::fs::copy(from.join(&name), dir.join(&name)).unwrap();
+                    let mut bytes = std::fs::read(from.join(&name)).unwrap();
+                    bytes.push(0x5a);
+                    std::fs::write(dir.join(&name), bytes).unwrap();
                 }
             }
         }));

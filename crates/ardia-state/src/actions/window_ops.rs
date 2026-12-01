@@ -568,15 +568,27 @@ impl Tx<'_> {
                 {
                     tab_of.insert(parked_tab.id.clone(), held_id.clone());
                 }
-                if let Some(group_key) = &parked_tab.group_id
-                    && parked_group_ids.contains(group_key.as_str())
-                {
-                    if let Some(tab) = self.tab_mut(held_id)
-                        && tab.pin.is_some()
-                    {
-                        tab.pin = None;
+                match &parked_tab.group_id {
+                    Some(group_key) if parked_group_ids.contains(group_key.as_str()) => {
+                        if let Some(tab) = self.tab_mut(held_id)
+                            && tab.pin.is_some()
+                        {
+                            tab.pin = None;
+                            self.out.changes.note(Topics::TABS, false);
+                        }
+                        made.push((Some(group_key.clone()), held_id.clone()));
                     }
-                    made.push((Some(group_key.clone()), held_id.clone()));
+                    None => {
+                        let desired_pin = parked_tab.snapshot.pin.clone().unwrap_or(TabPin::TILE);
+                        if let Some(tab) = self.tab_mut(held_id)
+                            && tab.pin.is_none()
+                        {
+                            tab.pin = Some(desired_pin);
+                            self.out.changes.note(Topics::TABS, false);
+                        }
+                        made.push((None, held_id.clone()));
+                    }
+                    Some(_) => {}
                 }
                 continue;
             }
@@ -629,32 +641,27 @@ impl Tx<'_> {
             }
             false
         };
-        let mut moved_tabs: Vec<TabId> = Vec::new();
-        for (gid, tid) in &made {
-            if gid.is_some() {
-                moved_tabs.push(tid.clone());
-            }
-        }
-        if !moved_tabs.is_empty() {
-            let group_ids: Vec<GroupId> = self
+        if !made.is_empty() {
+            let group_ids: Vec<(GroupId, String)> = self
                 .s
                 .groups
                 .values()
-                .filter(|g| {
-                    g.pinned
-                        && g.window_id == *window
-                        && &g.profile_id == profile
-                        && !parked_group_ids.contains(g.pin_key())
-                })
-                .map(|g| g.id.clone())
+                .filter(|g| g.pinned && g.window_id == *window && &g.profile_id == profile)
+                .map(|g| (g.id.clone(), g.pin_key().to_owned()))
                 .collect();
-            for gid in group_ids {
+            for (gid, gkey) in group_ids {
+                let stale: HashSet<&TabId> = made
+                    .iter()
+                    .filter(|(target, _)| !within(target.as_deref(), &gkey))
+                    .map(|(_, tid)| tid)
+                    .collect();
+                if stale.is_empty() {
+                    continue;
+                }
                 if let Some(group) = Arc::make_mut(&mut self.s.groups).get_mut(&gid)
-                    && group.tab_ids.iter().any(|t| moved_tabs.contains(t))
+                    && group.tab_ids.iter().any(|t| stale.contains(t))
                 {
-                    Arc::make_mut(group)
-                        .tab_ids
-                        .retain(|t| !moved_tabs.contains(t));
+                    Arc::make_mut(group).tab_ids.retain(|t| !stale.contains(t));
                     self.out.changes.note(Topics::GROUPS, false);
                 }
             }

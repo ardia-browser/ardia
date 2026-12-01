@@ -968,3 +968,135 @@ fn adopt_parked_pins_reuses_held_pin_moved_between_folders_without_duplicating()
     );
     check_invariants(&w.state);
 }
+
+#[test]
+fn adopt_parked_pins_restores_standalone_top_app_when_held_in_a_pinned_folder() {
+    let mut w = World::new();
+    let work = w
+        .act(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .expect("work profile");
+    let win = w.open();
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work.clone(),
+    });
+    let tab_a = w.open_tab(&win, "https://app.work/");
+    let tab_keep = w.open_tab(&win, "https://keep.work/");
+    let live_folder = folder(&mut w, &[&tab_a, &tab_keep], "Folder");
+    std::sync::Arc::make_mut(&mut w.state.tabs)
+        .get_mut(&tab_a)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("top-app-a".into());
+
+    let park: ardia_state::closed::ParkedPins = serde_json::from_value(serde_json::json!({
+        "tabs": [
+            {"id": "top-app-a", "url": "https://app.work/", "pinnedUrl": "https://app.work/", "profileId": work.as_str(), "pin": {"as": "tile"}, "groupId": null}
+        ],
+        "groups": []
+    }))
+    .unwrap();
+    std::sync::Arc::make_mut(&mut w.state.persisted)
+        .parked_pins
+        .insert(work.clone(), park);
+
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work,
+    });
+
+    assert_eq!(
+        w.state.tabs[&tab_a].pin,
+        Some(TabPin::TILE),
+        "standalone parked Top App must restore TabPin::TILE on the reused tab"
+    );
+    assert!(
+        !w.state.groups[&live_folder].tab_ids.contains(&tab_a),
+        "standalone parked Top App must be removed from its previous pinned folder"
+    );
+    assert_eq!(
+        hosts(&w, &w.state.groups[&live_folder].tab_ids),
+        vec!["keep.work"]
+    );
+    check_invariants(&w.state);
+}
+
+#[test]
+fn adopt_parked_pins_moves_reused_tab_out_of_stale_parked_folder_regardless_of_group_order() {
+    let mut w = World::new();
+    let work = w
+        .act(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .expect("work profile");
+    let win = w.open();
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work.clone(),
+    });
+    let tab_target = w.open_tab(&win, "https://target.work/");
+    let tab_a = w.open_tab(&win, "https://a.work/");
+    let tab_stale = w.open_tab(&win, "https://stale.work/");
+    let target_folder = folder(&mut w, &[&tab_target], "Target");
+    let stale_folder = folder(&mut w, &[&tab_a, &tab_stale], "Stale");
+    std::sync::Arc::make_mut(&mut w.state.tabs)
+        .get_mut(&tab_target)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("pin-target".into());
+    std::sync::Arc::make_mut(&mut w.state.tabs)
+        .get_mut(&tab_a)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("pin-a".into());
+    std::sync::Arc::make_mut(&mut w.state.groups)
+        .get_mut(&target_folder)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("g-target".into());
+    std::sync::Arc::make_mut(&mut w.state.groups)
+        .get_mut(&stale_folder)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("g-stale".into());
+
+    let park: ardia_state::closed::ParkedPins = serde_json::from_value(serde_json::json!({
+        "tabs": [
+            {"id": "pin-a", "url": "https://a.work/", "pinnedUrl": "https://a.work/", "profileId": work.as_str(), "pin": null, "groupId": "g-target"},
+            {"id": "pin-target", "url": "https://target.work/", "pinnedUrl": "https://target.work/", "profileId": work.as_str(), "pin": null, "groupId": "g-target"}
+        ],
+        "groups": [
+            {"id": "g-target", "name": "Target", "icon": null, "color": null, "collapsed": false},
+            {"id": "g-stale", "name": "Stale", "icon": null, "color": null, "collapsed": false}
+        ]
+    }))
+    .unwrap();
+    std::sync::Arc::make_mut(&mut w.state.persisted)
+        .parked_pins
+        .insert(work.clone(), park);
+
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work,
+    });
+
+    assert_eq!(
+        hosts(&w, &w.state.groups[&target_folder].tab_ids),
+        vec!["a.work", "target.work"],
+        "reused tab must move into Target even when Stale appears later in groups order"
+    );
+    assert_eq!(
+        hosts(&w, &w.state.groups[&stale_folder].tab_ids),
+        vec!["stale.work"],
+        "reused tab must be removed from Stale even when Stale has zero parked members"
+    );
+    check_invariants(&w.state);
+}

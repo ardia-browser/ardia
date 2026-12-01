@@ -9,6 +9,7 @@ Pass --input <dump.txt> to filter an existing `cmd package dump-profiles` output
 import argparse
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -102,7 +103,7 @@ def capture_from_device(serial, pkg, apk, runs, url):
         subprocess.run(adb_cmd(serial, "shell", "am", "force-stop", pkg), check=True)
         wait_for(time.monotonic() + 5.0, lambda: not subprocess.run(adb_cmd(serial, "shell", "pidof", pkg), capture_output=True, text=True).stdout.strip())
         subprocess.run(
-            adb_cmd(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", url, pkg),
+            adb_cmd(serial, "shell", shlex.join(["am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", url, pkg])),
             check=True,
             stdout=subprocess.DEVNULL,
         )
@@ -140,6 +141,10 @@ def self_test():
     assert "HSLcom/ardia/phone/MainActivity;->onCreate(Landroid/os/Bundle;)V" in lines, lines
     assert "SLcom/facebook/react/bridge/Catalyst;->init([Ljava/lang/String;Z)I" in lines, lines
     assert not any("ExternalSynthetic" in line or "androidx" in line or "Rare" in line for line in lines), lines
+    empty_lines, empty_cls, empty_meth = parse_profile_dump("")
+    assert empty_lines == [] and empty_cls == 0 and empty_meth == 0
+    quoted = shlex.join(["am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "https://example.com/?a=1&b=2", DEFAULT_PACKAGE])
+    assert "'https://example.com/?a=1&b=2'" in quoted, quoted
     print("self-test passed")
 
 
@@ -166,6 +171,8 @@ def main():
         sys.exit(0)
     raw = pathlib.Path(args.input).read_text() if args.input else capture_from_device(args.serial, args.package, args.apk, args.runs, args.url)
     lines, cls_count, meth_count = parse_profile_dump(raw)
+    if meth_count == 0:
+        sys.exit("no hot/startup methods matched; refusing to overwrite existing profile")
     out_path = pathlib.Path(args.output)
     out_path.write_text("\n".join(lines) + "\n")
     print(f"wrote {out_path}: {cls_count} classes, {meth_count} exact H/S methods ({len(lines)} lines)")

@@ -600,7 +600,9 @@ pub struct BookmarkSync {
 
 impl BookmarkSync {
     pub(crate) fn forget_engine(&mut self, key: &str) {
-        self.engines.remove(key);
+        if let Some(entry) = self.engines.get_mut(key) {
+            entry.started = false;
+        }
     }
 }
 
@@ -668,7 +670,7 @@ impl AppCoordinator {
                     .entry(engine.clone())
                     .or_default();
                 let first = !std::mem::replace(&mut entry.started, true);
-                if first {
+                if first && entry.shadow.is_none() {
                     entry.shown = state.bookmarks.get(&engine).map(|t| flat_from_tree(t));
                 }
                 first
@@ -982,5 +984,97 @@ mod tests {
         assert!(bookmark_ops(&to, &to, "").is_empty());
         assert!(!keeps_url("javascript"));
         assert!(keeps_url("https://x"));
+    }
+
+    #[test]
+    fn forgetting_a_released_engine_preserves_bookmark_shadow_for_unloaded_edits() {
+        use ardia_state::actions::Action;
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let app = &world.app;
+        let window = app.store().snapshot().window_order[0].clone();
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("work profile");
+        app.dispatch_action(Action::SwitchProfile {
+            window,
+            profile: work.clone(),
+        })
+        .unwrap();
+        world.pump();
+
+        let key = app.store().snapshot().engine_profile(&work);
+        let (bar, other) = roots_for(&key);
+        let initial = json!({
+            "bar": { "id": bar, "k": "f", "t": "Bookmarks Bar", "a": 1, "c": [
+                { "id": "bm-1", "k": "u", "t": "Initial", "u": "https://initial.example/", "a": 2 }
+            ] },
+            "other": { "id": other, "k": "f", "t": "Other Bookmarks", "a": 1, "c": [] }
+        });
+        let applied_ops = std::sync::Arc::new(Mutex::new(Vec::<Value>::new()));
+        let applied_capture = applied_ops.clone();
+        world
+            .engine
+            .set_service_handler("ac_bookmarks_watch", |_, _| Ok(json!({ "ok": true })));
+        world
+            .engine
+            .set_service_handler("ac_bookmarks_tree", move |_, _| Ok(initial.clone()));
+        world
+            .engine
+            .set_service_handler("ac_bookmarks_apply", move |_, args| {
+                if let Some(ops) = args.get("ops").and_then(Value::as_array) {
+                    applied_capture.lock().extend(ops.iter().cloned());
+                }
+                Ok(json!({ "ok": true, "failed": [] }))
+            });
+
+        app.load_engine_bookmarks();
+        world.pump();
+        assert!(app.engine_bookmarks_read(&key));
+
+        let work_engine = app.engine_profile(&work).expect("work loaded");
+        app.forget_engine_profile(work_engine);
+
+        let bar_id = BookmarkId::new(roots_for(&key).0.as_str());
+        app.dispatch_action(Action::AddBookmark {
+            profile: work.clone(),
+            parent: Some(bar_id),
+            title: "Offline Edit".into(),
+            url: "https://offline.example/".into(),
+        })
+        .unwrap();
+
+        let _ = app.resolve_profile(&work);
+        world.pump();
+        app.load_engine_bookmarks();
+        world.pump();
+
+        let tree = app
+            .store()
+            .snapshot()
+            .bookmarks
+            .get(&key)
+            .cloned()
+            .expect("bookmark tree");
+        let has_offline = flat_from_tree(&tree)
+            .nodes
+            .values()
+            .any(|node| node.url.as_deref() == Some("https://offline.example/"));
+        assert!(
+            has_offline,
+            "bookmark edits made while a space was unloaded must survive reload"
+        );
+        assert!(
+            applied_ops
+                .lock()
+                .iter()
+                .any(|op| op.get("u").and_then(Value::as_str) == Some("https://offline.example/")),
+            "unloaded bookmark edits must be pushed to Chrome after reload"
+        );
     }
 }

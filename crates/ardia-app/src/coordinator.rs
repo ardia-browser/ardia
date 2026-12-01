@@ -695,6 +695,13 @@ impl AppCoordinator {
     }
 
     fn note_store_update(&self, update: &Update) {
+        for &id in &update.changes.closed_cast_dialogs {
+            if self.side.is_owner() {
+                self.close_cast_dialog(id);
+            } else {
+                self.post(move |coordinator| coordinator.close_cast_dialog(id));
+            }
+        }
         {
             let mut touched = self.touched.lock();
             touched.extend(update.changes.windows.iter().cloned());
@@ -897,7 +904,7 @@ impl AppCoordinator {
         let name = action_name(&action);
         match self.store.dispatch(action) {
             Ok(outcome) => {
-                self.apply_engine_dismissals(&outcome);
+                self.cancel_ended_downloads(&outcome);
                 Some(outcome)
             }
             Err(problem) => {
@@ -907,10 +914,7 @@ impl AppCoordinator {
         }
     }
 
-    fn apply_engine_dismissals(&self, outcome: &Outcome) {
-        for id in &outcome.closed_cast_dialogs {
-            self.close_cast_dialog(*id);
-        }
+    fn cancel_ended_downloads(&self, outcome: &Outcome) {
         for ended in &outcome.ended_downloads {
             self.command_download(
                 ended.id.to_string(),
@@ -1006,7 +1010,7 @@ impl AppCoordinator {
         let intent = Intent::of(&action, self);
         let counted = dispatched_counts(&action);
         let outcome = self.store.dispatch(action)?;
-        self.apply_engine_dismissals(&outcome);
+        self.cancel_ended_downloads(&outcome);
         for (field, by) in counted.into_iter().chain(outcome.counts.iter().copied()) {
             ardia_telemetry::counts::add(field, by);
         }

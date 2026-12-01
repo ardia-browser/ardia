@@ -627,6 +627,38 @@ fn peek_cast_native_dialog_closes_when_its_owner_is_hidden() {
 }
 
 #[test]
+fn peek_cast_native_dialog_closes_after_a_direct_foreground_link() {
+    let h = Harness::new(CoordinatorConfig::default(), |_| {});
+    let peek = open_peek_for_cast(&h);
+    report_cast(&h, &peek, 7);
+    assert_eq!(cast_popover(&h), Some(Popover::Cast(peek.clone(), 7)));
+    h.app
+        .store()
+        .dispatch(Action::NewTab {
+            window: h.window(),
+            tab: ardia_state::actions::NewTab {
+                url: Some("https://foreground-link.example/".into()),
+                opener: Some(h.active()),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    h.app.pump();
+    assert_eq!(cast_popover(&h), None);
+    assert!(
+        h.app.engine_tab(&peek).is_some(),
+        "the hidden Peek remains live"
+    );
+    assert!(
+        h.engine
+            .calls()
+            .contains(&MockCall::Global(GlobalCommand::CloseCastDialog {
+                dialog_id: 7
+            }))
+    );
+}
+
+#[test]
 fn imports_stream_progress_per_stage_and_report_failures() {
     let h = Harness::new(CoordinatorConfig::default(), |_| {});
     let (hits, _subscription) = h.counter(HostTopics::IMPORT);

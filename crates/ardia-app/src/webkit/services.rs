@@ -516,7 +516,8 @@ impl AppCoordinator {
             .unwrap_or_default();
         let blocker_active = self
             .content_blocker_view()
-            .is_some_and(|view| view.enabled && !view.allows(&top_host));
+            .is_some_and(|view| view.enabled && !view.allows(&top_host))
+            && crate::webkit::content_rules::is_filtering();
         note_webkit_media_fault(reason, muted, blocker_active);
         if !private {
             self.bridge

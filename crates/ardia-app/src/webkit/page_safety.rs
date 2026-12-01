@@ -1457,14 +1457,14 @@ fn run_history_job(job: HistoryJob) -> HistoryOutcome {
         },
         HistoryJob::Remove(folder) => match remove_history(&folder, None) {
             Ok(()) => HistoryOutcome::Cleared(folder),
-            Err(problem) => {
+            Err(not_removed) => {
                 log::warn!(
-                    "[webkit] tab history for a cleared profile is still on disk: {problem}"
+                    "[webkit] tab history for a cleared profile is still on disk: {not_removed}"
                 );
-                if std::fs::symlink_metadata(&folder).is_ok() {
-                    HistoryOutcome::StillOnDisk(folder)
-                } else {
+                if not_removed.moved {
                     HistoryOutcome::StillInTrash(folder)
+                } else {
+                    HistoryOutcome::StillOnDisk(folder)
                 }
             }
         },
@@ -1531,6 +1531,14 @@ fn remove_trash(
 }
 
 fn empty_history_trash(tabs: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(tabs) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+        Ok(meta) if !meta.is_dir() => {
+            return Err(std::io::Error::other("tab history isn't a plain folder"));
+        }
+        Ok(_) => {}
+    }
     let root = match crate::plugins::beneath::Folder::open_chosen(tabs) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         root => root?,
@@ -1679,6 +1687,7 @@ impl HistoryQueue {
                 backlog.in_trash.insert(folder);
             }
             HistoryOutcome::TrashEmptied(tabs) => {
+                backlog.uncleared.remove(&tabs);
                 backlog.in_trash.retain(|folder| !folder.starts_with(&tabs));
             }
         }
@@ -1838,10 +1847,30 @@ fn history_parent(
     Ok(Some((parent, name)))
 }
 
+struct NotRemoved {
+    problem: std::io::Error,
+    moved: bool,
+}
+
+impl From<std::io::Error> for NotRemoved {
+    fn from(problem: std::io::Error) -> Self {
+        NotRemoved {
+            problem,
+            moved: false,
+        }
+    }
+}
+
+impl std::fmt::Display for NotRemoved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.problem.fmt(f)
+    }
+}
+
 fn remove_history(
     folder: &std::path::Path,
     since: Option<std::time::SystemTime>,
-) -> std::io::Result<()> {
+) -> Result<(), NotRemoved> {
     let Some((parent, name)) = history_parent(folder, false)? else {
         return Ok(());
     };
@@ -1851,9 +1880,7 @@ fn remove_history(
     if entry.st_mode & libc::S_IFMT != libc::S_IFDIR {
         parent.remove(&name);
         return match parent.entry(&name)? {
-            Some(_) => Err(std::io::Error::other(
-                "a link in place of tab history stayed",
-            )),
+            Some(_) => Err(std::io::Error::other("a link in place of tab history stayed").into()),
             None => Ok(()),
         };
     }
@@ -1863,7 +1890,10 @@ fn remove_history(
             objc2_foundation::NSUUID::new().UUIDString()
         );
         if parent.rename(&name, &trash).is_ok() {
-            return remove_trash(&parent, &trash);
+            return remove_trash(&parent, &trash).map_err(|problem| NotRemoved {
+                problem,
+                moved: true,
+            });
         }
     }
     let own = parent.folder_at(&name)?;
@@ -1872,7 +1902,7 @@ fn remove_history(
             continue;
         };
         if info.st_mode & libc::S_IFMT == libc::S_IFDIR {
-            return Err(std::io::Error::other("a folder inside tab history"));
+            return Err(std::io::Error::other("a folder inside tab history").into());
         }
         let saved_before = own
             .regular_modified(&file)?
@@ -1883,7 +1913,7 @@ fn remove_history(
         }
         own.remove(&file);
         if own.entry(&file)?.is_some() {
-            return Err(std::io::Error::other("a tab history file stayed"));
+            return Err(std::io::Error::other("a tab history file stayed").into());
         }
     }
     if since.is_none() {
@@ -2072,8 +2102,6 @@ fn clear_history(profile: &str, since_ms: Option<f64>) {
     if let Ok(mut writes) = history_writes().lock() {
         if marked.is_err() {
             writes.unmarked.insert(folder.clone());
-        } else {
-            writes.unmarked.remove(&folder);
         }
         writes.epochs.insert(folder.clone(), Some(epoch));
     }

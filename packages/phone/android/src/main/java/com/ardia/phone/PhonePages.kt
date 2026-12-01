@@ -218,7 +218,7 @@ object PhonePages {
         if (pageId != null && hostIsResumed()) engine.enterFront()
     }
 
-    private fun hostIsResumed(): Boolean {
+    internal fun hostIsResumed(): Boolean {
         val activity = host?.get() as? androidx.lifecycle.LifecycleOwner ?: return false
         return activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
     }

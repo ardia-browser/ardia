@@ -91,8 +91,11 @@ class PageViewModule : Module() {
         }
 
         OnActivityEntersBackground {
-            val main = android.os.Handler(android.os.Looper.getMainLooper())
-            ForegroundAttach.dispatch(android.os.Looper.myLooper() == android.os.Looper.getMainLooper(), main::post) { PhonePages.leftForeground() }
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                PhonePages.leftForeground()
+            } else {
+                android.os.Handler(android.os.Looper.getMainLooper()).post { if (!PhonePages.hostIsResumed()) PhonePages.leftForeground() }
+            }
         }
 
         OnActivityDestroys {

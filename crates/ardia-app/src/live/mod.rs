@@ -1054,8 +1054,12 @@ fn worker(hub: std::sync::Weak<LiveHub>, jobs: Receiver<crate::counted::Counted<
             next_tick = now + TICK.as_millis() as i64;
             live.refresh_folders(live.due_folders(None), false);
         }
+        let idle = !has_folders && next_timer.is_none();
+        if idle {
+            live.forget_shared_fetches();
+        }
         drop(live);
-        let received = if !has_folders && next_timer.is_none() {
+        let received = if idle {
             match jobs.recv() {
                 Ok(job) => Ok(job),
                 Err(_) => return,

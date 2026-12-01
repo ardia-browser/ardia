@@ -14,7 +14,6 @@ const REVIEWED: &[(&str, &str)] = &[
     ("acted_full_screen.rs watch block", "per-event"),
     ("acted_full_screen.rs watch block", "per-event"),
     ("boot.rs schedule dispatch", "per-event"),
-    ("busy_tabs.rs tend_busy_tabs thread", "no-telemetry"),
     ("calendar.rs on_change block", "per-event"),
     ("calendar.rs start thread", "per-event"),
     ("content_blocker/mod.rs delay thread", "no-telemetry"),

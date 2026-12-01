@@ -699,6 +699,7 @@ impl AppCoordinator {
             let mut bridge = self.bridge.lock();
             bridge.action_states.clear();
             bridge.action_refresh_pending = false;
+            bridge.action_refresh_gen = bridge.action_refresh_gen.wrapping_add(1);
             bridge.action_refresh_at = Some(std::time::Instant::now());
             bridge
                 .extension_lists
@@ -729,26 +730,29 @@ impl AppCoordinator {
                         return;
                     }
                     bridge.action_refresh_pending = true;
-                    Some(coalesce.saturating_sub(elapsed))
+                    bridge.action_refresh_gen = bridge.action_refresh_gen.wrapping_add(1);
+                    Some((coalesce.saturating_sub(elapsed), bridge.action_refresh_gen))
                 } else {
                     bridge.action_refresh_at = Some(now);
                     bridge.action_refresh_pending = false;
+                    bridge.action_refresh_gen = bridge.action_refresh_gen.wrapping_add(1);
                     None
                 }
             } else {
                 bridge.action_refresh_at = Some(now);
                 bridge.action_refresh_pending = false;
+                bridge.action_refresh_gen = bridge.action_refresh_gen.wrapping_add(1);
                 None
             }
         };
-        if let Some(wait) = schedule {
+        if let Some((wait, generation)) = schedule {
             if !self.later_under(
                 "ardia-extension-actions",
                 crate::counted::token(),
                 wait,
-                |me| me.flush_extension_actions_changed(),
+                move |me| me.flush_extension_actions_changed(generation),
             ) {
-                self.flush_extension_actions_changed();
+                self.flush_extension_actions_changed(generation);
             }
             return;
         }
@@ -756,12 +760,13 @@ impl AppCoordinator {
         self.refresh_snapshots();
     }
 
-    fn flush_extension_actions_changed(&self) {
+    fn flush_extension_actions_changed(&self, generation: u64) {
         let should_refresh = {
             let mut bridge = self.bridge.lock();
-            if !std::mem::replace(&mut bridge.action_refresh_pending, false) {
+            if !bridge.action_refresh_pending || bridge.action_refresh_gen != generation {
                 return;
             }
+            bridge.action_refresh_pending = false;
             bridge.action_refresh_at = Some(std::time::Instant::now());
             bridge.action_states.clear();
             !bridge.toolbar_snapshots.is_empty()
@@ -2363,20 +2368,20 @@ mod tests {
     #[test]
     fn rapid_extension_action_bursts_coalesce_instead_of_refreshing_each_event() {
         let started = crate::telemetry::test_client::start_isolated(true);
-        let consent = started.consent();
-        let store = Arc::new(ardia_state::BrowserStore::new());
-        let window = store
-            .dispatch(ardia_state::Action::NewWindow {
-                profile: None,
-                incognito: false,
-                frame: None,
-                kind: None,
-                empty: false,
-            })
-            .expect("window")
-            .window
-            .expect("id");
-        let app = AppCoordinator::new(store, crate::coordinator::AppConfig::default());
+        let consent = ardia_telemetry::consent_now();
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_state::BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(Default::default()),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("ext-coalesce"),
+        ));
+        let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
+        let shared: Arc<dyn ardia_engine::BrowserEngine> = engine.clone();
+        let app = AppCoordinator::new(store, shared, crate::CoordinatorConfig::default());
+        app.start();
+        app.pump();
+        let window = app.focused_window().expect("a window");
         app.bridge
             .lock()
             .toolbar_snapshots
@@ -2390,6 +2395,12 @@ mod tests {
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(0);
         assert_eq!(immediate, 1);
+        let current_gen = app.bridge.lock().action_refresh_gen;
+        app.flush_extension_actions_changed(current_gen.wrapping_sub(1));
+        assert!(
+            app.bridge.lock().action_refresh_pending,
+            "a stale timer callback must not consume a newer burst"
+        );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         let mut trailing = 0;
         while std::time::Instant::now() < deadline && trailing == 0 {

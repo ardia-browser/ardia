@@ -20,8 +20,8 @@ pub use record::{
     LATENCY_BAND_NAMES, LATENCY_BANDS_US, Opening, PresentedFrame, STALL_FLOOR_US, SpanGuard,
     WindowFrames, actions, command, current_span, hang_total, input_waited, keystroke_began,
     keystroke_handled, latency_band, main_busy_for, mark_main_thread, note_input,
-    note_window_input, now_ns, recent_hangs, record, record_input_latency, record_since,
-    set_action_in_flight, span, static_bytes, window_opening,
+    note_window_input, now_ns, recent_hangs, record, record_input_latency, record_latency_since,
+    record_since, set_action_in_flight, span, static_bytes, window_opening,
 };
 
 pub const ENV: &str = "ARDIA_PROFILE";
@@ -500,10 +500,17 @@ pub(crate) mod tests {
         record::main_busy_began(now_ns());
         record(Span::EngineReply, Duration::from_millis(700));
         record(Span::WebkitReply, Duration::from_millis(650));
+        record_latency_since(
+            Span::SettingsQuery,
+            Instant::now()
+                .checked_sub(Duration::from_millis(600))
+                .unwrap_or_else(Instant::now),
+        );
         record(Span::SessionSave, Duration::from_millis(300));
         record::main_busy_ended(now_ns() + 500_000_000);
         let hang = recent_hangs()[0];
         assert_eq!(hang.culprit, "session.save");
+        assert!(report::totals().spans[Span::SettingsQuery as usize].count >= 1);
         let fields = report::freeze_event(&hang, Duration::from_secs(60));
         assert_eq!(fields["activity"], "session_save");
         for span in Span::ALL {

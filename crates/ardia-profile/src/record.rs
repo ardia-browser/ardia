@@ -255,6 +255,7 @@ impl SpanGuard {
             start,
             end,
             began_in_period(ns_at(start), self.period),
+            true,
         );
     }
 
@@ -300,12 +301,12 @@ fn in_period(start_ns: u64, period: Option<u64>) -> bool {
 }
 
 #[inline]
-fn finish(span: Span, start: Instant, end: Instant, counted: bool) {
+fn finish(span: Span, start: Instant, end: Instant, counted: bool, claim_culprit: bool) {
     let elapsed = end.saturating_duration_since(start);
     if counted {
         SPANS[span as usize].record(elapsed);
     }
-    if span.is_main_work() {
+    if claim_culprit && span.is_main_work() {
         offer_culprit(Culprit::Span(span), elapsed.as_micros() as u64);
     }
     #[cfg(debug_assertions)]
@@ -324,7 +325,7 @@ pub fn record(span: Span, elapsed: Duration) {
     }
     let end = Instant::now();
     let start = end.checked_sub(elapsed).unwrap_or(end);
-    finish(span, start, end, began_this_period(ns_at(start)));
+    finish(span, start, end, began_this_period(ns_at(start)), true);
 }
 
 #[inline]
@@ -332,7 +333,27 @@ pub fn record_since(span: Span, start: Instant) {
     if !ENABLED {
         return;
     }
-    finish(span, start, Instant::now(), began_this_period(ns_at(start)));
+    finish(
+        span,
+        start,
+        Instant::now(),
+        began_this_period(ns_at(start)),
+        true,
+    );
+}
+
+#[inline]
+pub fn record_latency_since(span: Span, start: Instant) {
+    if !ENABLED {
+        return;
+    }
+    finish(
+        span,
+        start,
+        Instant::now(),
+        began_this_period(ns_at(start)),
+        false,
+    );
 }
 
 pub fn current_span() -> Option<Span> {

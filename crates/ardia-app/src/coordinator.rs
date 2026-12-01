@@ -246,6 +246,7 @@ pub struct Bridge {
     pub action_states: HashMap<TabId, ardia_engine::ExtensionActionStates>,
     pub action_refresh_at: Option<std::time::Instant>,
     pub action_refresh_pending: bool,
+    pub action_refresh_gen: u64,
     pub toolbar_snapshots: HashMap<WindowId, (Option<TabId>, ExtensionList)>,
     pub snapshots_pending: HashSet<WindowId>,
     pub popups: HashMap<WindowId, crate::extensions::PopupEntry>,

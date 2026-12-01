@@ -66,12 +66,17 @@ fn stream_paths(roots: &[Root]) -> Vec<String> {
     paths
 }
 
-fn hits(roots: &[Root], changed: &[String]) -> Vec<String> {
+const ROOT_CHANGED: u32 = 0x20;
+const MOUNT: u32 = 0x40;
+const UNMOUNT: u32 = 0x80;
+const REANCHOR_FLAGS: u32 = ROOT_CHANGED | MOUNT | UNMOUNT;
+
+fn hits(roots: &[Root], changed: &[(String, u32)]) -> Vec<String> {
     roots
         .iter()
         .filter(|root| {
             let waiting_for_root = root.stream != root.real;
-            changed.iter().any(|path| {
+            changed.iter().any(|(path, flags)| {
                 let path = path.trim_end_matches('/');
                 if !touches(path, &root.real) {
                     return false;
@@ -82,7 +87,8 @@ fn hits(roots: &[Root], changed: &[String]) -> Vec<String> {
                         .strip_prefix(path)
                         .is_some_and(|rest| rest.starts_with('/'))
                 {
-                    return std::fs::symlink_metadata(&root.real).is_ok();
+                    return (flags & REANCHOR_FLAGS) != 0
+                        || std::fs::symlink_metadata(&root.real).is_ok();
                 }
                 true
             })
@@ -201,7 +207,7 @@ mod platform {
         info: *mut c_void,
         count: usize,
         paths: *mut c_void,
-        _flags: *const u32,
+        flags: *const u32,
         _ids: *const u64,
     ) {
         if info.is_null() || paths.is_null() {
@@ -209,17 +215,47 @@ mod platform {
         }
         let inner = unsafe { &*(info as *const Inner) };
         let paths = paths as *const *const c_char;
-        let changed: Vec<String> = (0..count)
+        let changed: Vec<(String, u32)> = (0..count)
             .filter_map(|i| {
                 let path = unsafe { *paths.add(i) };
                 (!path.is_null()).then(|| {
-                    unsafe { CStr::from_ptr(path) }
-                        .to_string_lossy()
-                        .into_owned()
+                    let flag = if flags.is_null() {
+                        0
+                    } else {
+                        unsafe { *flags.add(i) }
+                    };
+                    (
+                        unsafe { CStr::from_ptr(path) }
+                            .to_string_lossy()
+                            .into_owned(),
+                        flag,
+                    )
                 })
             })
             .collect();
-        let hit = hits(&inner.state.lock().roots, &changed);
+        let needs_reanchor = changed
+            .iter()
+            .any(|(_, flag)| (*flag & REANCHOR_FLAGS) != 0);
+        let hit = {
+            let mut state = inner.state.lock();
+            let hit = hits(&state.roots, &changed);
+            if needs_reanchor && !state.roots.is_empty() {
+                let next: Vec<Root> = state
+                    .roots
+                    .iter()
+                    .map(|r| Root::new(r.watched.clone()))
+                    .collect();
+                let same = next
+                    .iter()
+                    .map(|r| (&r.real, &r.stream))
+                    .eq(state.roots.iter().map(|r| (&r.real, &r.stream)));
+                if !same {
+                    state.roots = next;
+                    restart(inner, &mut state);
+                }
+            }
+            hit
+        };
         if !hit.is_empty() {
             on_queue(|| (inner.on_change)(hit));
         }
@@ -461,8 +497,11 @@ mod tests {
             real: "/r/x".into(),
             stream: "/r/x".into(),
         }];
-        assert_eq!(hits(&roots, &["/r/x/one".into()]), vec!["/w/x".to_owned()]);
-        assert!(hits(&roots, &["/r/y".into()]).is_empty());
+        assert_eq!(
+            hits(&roots, &[("/r/x/one".into(), 0)]),
+            vec!["/w/x".to_owned()]
+        );
+        assert!(hits(&roots, &[("/r/y".into(), 0)]).is_empty());
     }
 
     #[cfg(target_os = "macos")]
@@ -512,25 +551,59 @@ mod tests {
             format!("{}/config/plugins", resolved(dir.to_str().unwrap()))
         );
         assert_eq!(stream_paths(&[root.clone(), root.clone()]).len(), 1);
-        let beside = format!("{}/session.json", root.stream);
+        let beside = (format!("{}/session.json", root.stream), 0);
         assert!(hits(std::slice::from_ref(&root), &[beside]).is_empty());
-        assert!(
+        assert!(hits(std::slice::from_ref(&root), &[(root.stream.clone(), 0)]).is_empty());
+        assert_eq!(
             hits(
                 std::slice::from_ref(&root),
-                std::slice::from_ref(&root.stream)
-            )
-            .is_empty()
+                &[(root.stream.clone(), ROOT_CHANGED)]
+            ),
+            vec![missing.to_str().unwrap().to_owned()]
         );
-        let inside = format!("{}/agent-inbox/plugin.json", root.real);
+        let inside = (format!("{}/agent-inbox/plugin.json", root.real), 0);
         assert_eq!(
             hits(std::slice::from_ref(&root), &[inside]),
             vec![missing.to_str().unwrap().to_owned()]
         );
         std::fs::create_dir_all(&missing).unwrap();
         assert_eq!(
-            hits(&[root.clone()], std::slice::from_ref(&root.stream)),
+            hits(std::slice::from_ref(&root), &[(root.stream.clone(), 0)]),
             vec![missing.to_str().unwrap().to_owned()]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn renaming_a_watched_ancestor_reanchors_before_the_leaf_appears() {
+        let dir = std::env::temp_dir().join(format!("ardia-watch-reanchor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let parent = dir.join("config");
+        let moved = dir.join("config-old");
+        let missing = parent.join("plugins");
+        std::fs::create_dir_all(&parent).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let tx = parking_lot::Mutex::new(tx);
+        let watcher = FolderWatcher::new(Box::new(move |paths| {
+            let _ = tx.lock().send(paths);
+        }));
+        let watched = missing.to_str().unwrap().to_owned();
+        watcher.watch(vec![watched.clone()]);
+        assert!(watcher.watching());
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::rename(&parent, &moved).unwrap();
+        let root_changed = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("root event");
+        assert_eq!(root_changed, vec![watched.clone()]);
+        while rx.try_recv().is_ok() {}
+        std::fs::create_dir_all(missing.join("demo")).unwrap();
+        let got = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("leaf event");
+        assert_eq!(got, vec![watched]);
+        drop(watcher);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

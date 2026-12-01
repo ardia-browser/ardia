@@ -524,6 +524,7 @@ impl AppCoordinator {
         self.busy_tick_read(readings, now, generation);
     }
 
+    #[cfg(test)]
     pub(crate) fn tend_busy_tabs(&self, state: &BrowserState, now: Millis) {
         let Some(generation) = self.begin_busy_tick(state, now) else {
             return;

@@ -685,11 +685,14 @@ impl CalendarHub {
                         return;
                     };
                     since_refresh += ALERT_EVERY;
-                    let view = hub.view();
-                    if since_refresh >= REFRESH_EVERY && view.access.connected() {
+                    let (connected, has_events) = {
+                        let view = hub.view();
+                        (view.access.connected(), !view.events.is_empty())
+                    };
+                    if since_refresh >= REFRESH_EVERY && connected {
                         since_refresh = Duration::ZERO;
                         hub.refresh();
-                    } else if view.access.connected() || !view.events.is_empty() {
+                    } else if connected || has_events {
                         hub.check_alerts();
                     }
                     if hub.needs_meeting_tick() {
@@ -1463,22 +1466,18 @@ mod tests {
     #[test]
     fn needs_meeting_tick_is_quiet_without_meeting_tabs_or_groups() {
         let dir = tempfile::tempdir().expect("dir");
-        let store = Arc::new(BrowserStore::new());
-        let window = store
-            .dispatch(Action::NewWindow {
-                profile: None,
-                incognito: false,
-                frame: None,
-                kind: None,
-                empty: false,
-            })
-            .expect("window")
-            .window
-            .expect("id");
+        let store = Arc::new(BrowserStore::in_memory(
+            ardia_state::BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(Default::default()),
+                now_ms(),
+            ),
+            ardia_state::ids::IdGen::with_launch("cal-quiet"),
+        ));
+        let window = store.snapshot().window_order[0].clone();
         let live = LiveHub::new(
             Some(dir.path().to_path_buf()),
             SecretStore::isolated(dir.path().to_path_buf()),
-            Some(store.clone()),
+            None,
             Endpoints { mock: None },
             None,
         );
@@ -1489,7 +1488,7 @@ mod tests {
             )),
             live,
             Some(store.clone()),
-            Arc::new(crate::notifications::mock::MockNotifier::default()),
+            Arc::new(crate::notifications::Silent),
         );
         assert!(!hub.needs_meeting_tick());
         store

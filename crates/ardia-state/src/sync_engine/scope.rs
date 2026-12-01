@@ -865,6 +865,7 @@ pub struct ScopeOptions<'a> {
     pub persist: Option<Box<Persist<'a>>>,
     pub hold_apply: Option<&'a dyn Fn() -> bool>,
     pub persist_applying: Option<Box<super::apply_batches::PersistApplying<'a>>>,
+    pub before_apply: Option<Box<dyn FnMut() + 'a>>,
     pub before_durable: Option<Box<BeforeDurable<'a>>>,
     pub launch: String,
     pub monotonic: fn() -> f64,
@@ -908,6 +909,7 @@ impl Default for ScopeOptions<'_> {
             persist: None,
             hold_apply: None,
             persist_applying: None,
+            before_apply: None,
             before_durable: None,
             launch: this_launch().to_owned(),
             monotonic: steady_ms,
@@ -1956,6 +1958,7 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
     let mut unapplied: Vec<String> = Vec::new();
     let mut held_apply = false;
     let mut journal_failed = false;
+    let mut waited_this_cycle = false;
     let hold = |options: &ScopeOptions| options.held();
     for (i, adapter) in adapters.iter_mut().enumerate() {
         let late = if publishes_late(state, adapter.as_ref()) && held {
@@ -1986,7 +1989,7 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         let has_mine = keys.iter().any(|k| k.starts_with(&prefix));
         let adapter_waits = !held_apply && !rebase_waits && has_mine && adapter.apply_waits();
         if adapter_waits {
-            state.runtime.applies_waited += 1;
+            waited_this_cycle = true;
             let joined_now = state.joined;
             state
                 .apply_as
@@ -2013,7 +2016,12 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
                 &mut options,
             )
         };
-        let cancelled = ahead.batch.is_some() && {
+        let cancelled = (ahead.batch.is_some() || (!ahead.failed && !ahead.held.is_empty())) && {
+            if ahead.batch.is_none()
+                && let Some(before) = options.before_apply.as_mut()
+            {
+                before();
+            }
             let raced = publish_adapter(
                 state,
                 adapter.as_mut(),
@@ -2044,15 +2052,15 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
                 &held_fn,
                 &mut deferred,
             );
-        super::apply_batches::finish_batch(state, ahead.batch, applied, (options.monotonic)());
-        super::apply_batches::finish_held(
+        let done_at = (options.monotonic)();
+        super::apply_batches::finish_batch_with_deferred(
             state,
-            &ahead.held,
+            ahead.batch,
             applied,
-            &keys,
             &deferred,
-            (options.monotonic)(),
+            done_at,
         );
+        super::apply_batches::finish_held(state, &ahead.held, applied, &keys, &deferred, done_at);
         if applied && deferred.is_empty() && !held {
             note_rebased(state, adapter.as_ref());
         }
@@ -2062,6 +2070,9 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         } else {
             unapplied.extend(deferred);
         }
+    }
+    if waited_this_cycle {
+        state.runtime.applies_waited += 1;
     }
     let prefixes: Vec<String> = adapters.iter().map(|a| a.prefix().to_owned()).collect();
     unapplied.extend(

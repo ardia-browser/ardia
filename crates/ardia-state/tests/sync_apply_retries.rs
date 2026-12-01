@@ -723,3 +723,300 @@ fn finish_held_keeps_a_held_batch_failed_when_a_key_is_deferred_or_superseded() 
         "a held batch with a superseded step must not be marked ok"
     );
 }
+
+#[test]
+fn a_held_only_retry_refreshes_and_publishes_a_concurrent_local_edit_before_apply() {
+    struct RacingAdapter {
+        local: Rc<RefCell<IndexMap<String, Value>>>,
+        applied_keys: Rc<RefCell<Vec<String>>>,
+        accepts: Rc<Cell<bool>>,
+    }
+
+    impl Adapter for RacingAdapter {
+        fn prefix(&self) -> &str {
+            "kv:"
+        }
+
+        fn extract(&mut self, _cx: &ExtractContext) -> Option<Extraction> {
+            Some(Extraction::of(self.local.borrow().clone()))
+        }
+
+        fn apply(
+            &mut self,
+            _visible: &IndexMap<String, Value>,
+            changed: &IndexSet<String>,
+            _records: &ApplyRecords,
+        ) -> bool {
+            if !self.accepts.get() {
+                return false;
+            }
+            self.applied_keys
+                .borrow_mut()
+                .extend(changed.iter().cloned());
+            true
+        }
+    }
+
+    let (mut state, initial_local) = remote_changes_waiting();
+    let local = Rc::new(RefCell::new(initial_local));
+    let applied_keys = Rc::new(RefCell::new(Vec::new()));
+    let accepts = Rc::new(Cell::new(false));
+    let persisted = Rc::new(Cell::new(0usize));
+    let refreshed = Rc::new(Cell::new(0usize));
+    let mut clock = Clock::with_now("ME", Some("0mwwsalis.0000.REMOTE"), now);
+
+    let run = |state: &mut ScopeState, clock: &mut Clock, mutate_on_refresh: bool| {
+        let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(RacingAdapter {
+            local: local.clone(),
+            applied_keys: applied_keys.clone(),
+            accepts: accepts.clone(),
+        })];
+        let count = persisted.clone();
+        let ref_count = refreshed.clone();
+        let local_ref = local.clone();
+        sync_scope(SyncScopeArgs {
+            scope: "app",
+            state,
+            transport: &Empty,
+            adapters: &mut adapters,
+            clock,
+            device: "ME",
+            now: &now,
+            options: ScopeOptions {
+                persist_applying: Some(Box::new(move |_| {
+                    count.set(count.get() + 1);
+                    Ok(())
+                })),
+                before_apply: Some(Box::new(move || {
+                    ref_count.set(ref_count.get() + 1);
+                    if mutate_on_refresh {
+                        local_ref
+                            .borrow_mut()
+                            .insert(key(0), json!({ "n": 0, "v": "local-edit" }));
+                    }
+                })),
+                launch: LAUNCH.to_owned(),
+                monotonic: later,
+                ..ScopeOptions::default()
+            },
+        })
+        .unwrap();
+    };
+
+    run(&mut state, &mut clock, false);
+    assert_eq!(persisted.get(), 1);
+    accepts.set(true);
+    run(&mut state, &mut clock, true);
+    assert_eq!(persisted.get(), 1, "held-only retry writes no new batch");
+    assert_eq!(refreshed.get(), 1, "held-only retry refreshes before apply");
+    assert!(
+        !applied_keys.borrow().contains(&key(0)),
+        "the concurrently edited key is published and excluded from apply"
+    );
+    assert_eq!(
+        state.records.get(&key(0)).map(|r| &r.v),
+        Some(&json!({ "n": 0, "v": "local-edit" }))
+    );
+}
+
+#[test]
+fn held_steps_do_not_reuse_a_failed_batch_across_intervening_succeeded_writes() {
+    let (mut state, local) = remote_changes_waiting();
+    let failed = failed_batch(10, LAUNCH, &[0, 1], new);
+    let ok_mid = json!({
+        "id": 11, "p": "kv:", "l": LAUNCH, "at": 11, "done": later(), "ok": 1,
+        "k": { key(0): [canonical(&old(0)), canonical(&json!({"n": 0, "v": "mid"}))] }
+    });
+    state.applying = Some(valid_batches(Some(&json!([failed, ok_mid]))));
+    let persisted = Rc::new(Cell::new(0));
+    cycle(&mut state, &local, &persisted);
+    assert_eq!(persisted.get(), 1);
+    let newest = state
+        .applying
+        .iter()
+        .flatten()
+        .max_by_key(|b| b.id)
+        .expect("new batch");
+    assert!(
+        newest.k.contains_key(&key(0)),
+        "key 0 must be re-journaled after an intervening succeeded batch"
+    );
+    assert!(
+        !newest.k.contains_key(&key(1)),
+        "key 1 with no intervening write still reuses the failed batch"
+    );
+}
+
+#[test]
+fn drop_repeated_steps_preserves_interleaved_prefixes_and_unrecovered_retention() {
+    let hour_ms: i64 = 3_600_000;
+    let t = now();
+    let batch = |id: i64, at: i64, keys: &[usize]| {
+        let k: serde_json::Map<String, Value> = keys
+            .iter()
+            .map(|&i| (key(i), json!([canonical(&old(i)), canonical(&new(i))])))
+            .collect();
+        json!({ "id": id, "p": "kv:", "l": "earlier", "at": at, "done": 1.0, "f": 1, "k": k })
+    };
+
+    let (mut state_adj, _) = remote_changes_waiting();
+    state_adj.applying = Some(valid_batches(Some(&json!([
+        batch(1, t - 48 * hour_ms, &[0]),
+        batch(2, t - hour_ms, &[0])
+    ]))));
+    start_applying(
+        &mut state_adj,
+        t,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let ids: Vec<i64> = state_adj.applying.iter().flatten().map(|b| b.id).collect();
+    assert_eq!(
+        ids,
+        vec![2],
+        "adjacent unrecovered duplicates keep the newer timestamp"
+    );
+
+    let (mut state_interleaved, _) = remote_changes_waiting();
+    state_interleaved.applying = Some(valid_batches(Some(&json!([
+        batch(1, t - 2 * hour_ms, &[0]),
+        batch(2, t - hour_ms, &[1]),
+        batch(3, t - hour_ms + 1_000, &[0])
+    ]))));
+    start_applying(
+        &mut state_interleaved,
+        t,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let kept: Vec<(i64, Vec<String>)> = state_interleaved
+        .applying
+        .iter()
+        .flatten()
+        .map(|b| (b.id, b.k.keys().cloned().collect()))
+        .collect();
+    assert_eq!(
+        kept,
+        vec![(1, vec![key(0)]), (2, vec![key(1)])],
+        "interleaved recent duplicates keep the earlier position for recovery prefixes"
+    );
+
+    let (mut state_old_interleaved, _) = remote_changes_waiting();
+    state_old_interleaved.applying = Some(valid_batches(Some(&json!([
+        batch(1, t - 20 * hour_ms, &[0]),
+        batch(2, t - 19 * hour_ms, &[1]),
+        batch(3, t - hour_ms, &[0]),
+        batch(4, t - hour_ms + 1_000, &[0])
+    ]))));
+    start_applying(
+        &mut state_old_interleaved,
+        t,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let kept_old: Vec<i64> = state_old_interleaved
+        .applying
+        .iter()
+        .flatten()
+        .map(|b| b.id)
+        .collect();
+    assert_eq!(
+        kept_old,
+        vec![1, 2, 4],
+        "interleaved old-and-fresh duplicates preserve both the earlier prefix and a fresh anchor while collapsing newer repeats"
+    );
+}
+
+#[test]
+fn a_fresh_batch_with_a_deferred_key_is_reused_instead_of_rewritten_every_cycle() {
+    struct AlwaysDeferFirst {
+        local: IndexMap<String, Value>,
+    }
+
+    impl Adapter for AlwaysDeferFirst {
+        fn prefix(&self) -> &str {
+            "kv:"
+        }
+
+        fn extract(&mut self, _cx: &ExtractContext) -> Option<Extraction> {
+            Some(Extraction::of(self.local.clone()))
+        }
+
+        fn apply(
+            &mut self,
+            _visible: &IndexMap<String, Value>,
+            _changed: &IndexSet<String>,
+            records: &ApplyRecords,
+        ) -> bool {
+            records.defer(&key(0));
+            true
+        }
+    }
+
+    let (mut state, local) = remote_changes_waiting();
+    let persisted = Rc::new(Cell::new(0usize));
+    let mut clock = Clock::with_now("ME", None, now);
+    for _ in 0..10 {
+        let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(AlwaysDeferFirst {
+            local: local.clone(),
+        })];
+        let count = persisted.clone();
+        sync_scope(SyncScopeArgs {
+            scope: "app",
+            state: &mut state,
+            transport: &Empty,
+            adapters: &mut adapters,
+            clock: &mut clock,
+            device: "ME",
+            now: &now,
+            options: ScopeOptions {
+                persist_applying: Some(Box::new(move |_| {
+                    count.set(count.get() + 1);
+                    Ok(())
+                })),
+                launch: LAUNCH.to_owned(),
+                monotonic: later,
+                ..ScopeOptions::default()
+            },
+        })
+        .unwrap();
+    }
+    assert_eq!(
+        persisted.get(),
+        1,
+        "a deferred key keeps its initial batch failed and reuses it on later cycles"
+    );
+    assert_eq!(state.unapplied, vec![key(0)]);
+}
+
+#[test]
+fn non_integer_batch_ids_and_timestamps_are_rejected() {
+    let valid = failed_batch(10, LAUNCH, &[0], new);
+    assert!(ardia_state::sync_engine::apply_batches::is_apply_batch(
+        &valid
+    ));
+    let mut frac_id = valid.clone();
+    frac_id["id"] = json!(10.5);
+    assert!(!ardia_state::sync_engine::apply_batches::is_apply_batch(
+        &frac_id
+    ));
+    let mut frac_at = valid.clone();
+    frac_at["at"] = json!(10.5);
+    assert!(!ardia_state::sync_engine::apply_batches::is_apply_batch(
+        &frac_at
+    ));
+    let mut huge_id = valid;
+    huge_id["id"] = json!(1e30);
+    assert!(!ardia_state::sync_engine::apply_batches::is_apply_batch(
+        &huge_id
+    ));
+}

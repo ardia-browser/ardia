@@ -1358,6 +1358,9 @@ fn release_or_log(store: &mut SyncStore, fs: &dyn Durable, data_dir: &Path) {
 }
 
 fn commit_migration(store: &mut SyncStore, mut next: Generation) -> Result<HeadId, OpenError> {
+    for state in next.scopes.values_mut() {
+        ardia_state::sync_engine::apply_batches::compact_earlier_applying(state);
+    }
     let written = if store.initialized() {
         next.effects.extend(superseded_key(store, &next));
         let base = store.head().id;

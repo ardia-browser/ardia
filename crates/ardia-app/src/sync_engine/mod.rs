@@ -1452,6 +1452,11 @@ impl SyncEngine {
                 }
                 written
             };
+            let before_apply = view.map(|view| {
+                Box::new(move || {
+                    view.refresh();
+                }) as Box<dyn FnMut()>
+            });
             let before_durable = |durable: ardia_state::sync_engine::scope::Durable| {
                 let mut held = held.borrow_mut();
                 session_marks::moved(&mut doc.lock(), held.0, durable.session_writes);
@@ -1463,6 +1468,7 @@ impl SyncEngine {
                 persist: Some(Box::new(persist)),
                 hold_apply: Some(&hold),
                 persist_applying: Some(Box::new(persist_applying)),
+                before_apply,
                 before_durable: Some(Box::new(before_durable)),
                 ..ScopeOptions::default()
             };

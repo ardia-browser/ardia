@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { blankFrame } from "./gpui-ux-invariants.mjs";
+import { blankFrame, runScenario } from "./gpui-ux-invariants.mjs";
 
 test("one white, black or transparent compositor frame counts as a flash", () => {
   const fixture = { total: 10_000, white: 110, black: 340, transparent: 0 };
@@ -12,4 +12,19 @@ test("one white, black or transparent compositor frame counts as a flash", () =>
   }
   assert.equal(blankFrame({ blank: "capture returned no window content" }), "capture returned no window content");
   assert.equal(blankFrame({ ready: true }), undefined);
+});
+
+test("a pending launch can finish after cancellation without starting checks or the next launch", async (t) => {
+  const controller = new AbortController();
+  const { promise, resolve } = Promise.withResolvers();
+  const launch = t.mock.fn(() => promise);
+  const check = t.mock.fn();
+  const running = runScenario(controller.signal, launch, check);
+  assert.equal(launch.mock.callCount(), 1);
+  controller.abort();
+  resolve({});
+  await running;
+  await runScenario(controller.signal, launch, check);
+  assert.equal(check.mock.callCount(), 0);
+  assert.equal(launch.mock.callCount(), 1);
 });

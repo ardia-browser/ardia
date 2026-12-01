@@ -150,7 +150,7 @@ function threadTimers(source) {
   const code = production(source).replace(/"(?:\\.|[^"\\])*"/g, '""');
   return [...code.matchAll(/\b(?:thread\s*::\s*spawn|(?:Builder::new\(\)[^;]*?|\bthread_builder)\s*\.\s*spawn)\s*\(/g)].flatMap((m) => {
     const body = expressionAt(code, m.index + m[0].length - 1);
-    if (!/\b(?:sleep|park_timeout|recv_timeout)\s*\(|\b(?:loop\s*\{|while\s+(?:true|let)\b)/.test(body)) return [];
+    if (!/\b(?:sleep|park_timeout|recv_timeout)\s*\(|\b(?:loop\s*\{|while\b)/.test(body)) return [];
     const before = code.slice(0, m.index);
     const owner = matches(before, /\bfn\s+(\w+)\s*(?=[(<])/g).at(-1) ?? "<module>";
     return [{ owner, line: before.split("\n").length }];
@@ -245,17 +245,39 @@ const scriptFiles = () => [
   ...files("scripts", (path) => /(?:smoke|ux-invariants)(?:\.[^.]+)*\.(?:sh|mjs|py)$/.test(path) && !path.includes(".test.")),
 ];
 
+function hiddenOpen(args) {
+  const end = args.findIndex((arg) => arg === "--args" || arg === "--");
+  const options = end === -1 ? args : args.slice(0, end);
+  const background = options.filter((arg, i) => options[i - 1] === "--env" && arg.startsWith("ARDIA_BACKGROUND=")).at(-1);
+  return background === "ARDIA_BACKGROUND=1" && options.some((arg) => /^-[a-z]*g[a-z]*$/.test(arg));
+}
+
 function unsafeLaunches(source) {
-  return source.split("\n").flatMap((line, i, lines) => {
-    const code = shell(line);
-    const beforeEnd = lines[i + 1] ?? "";
-    const launch = /(?:^|[;&|]\s*|\brun:\s+)(?:env +)?\s*(?:\/usr\/bin\/)?open\s+/.test(code);
-    const scripted = /(?:execFile(?:Sync)?|spawn(?:Sync)?)\(\s*["'](?:\/usr\/bin\/)?open["']/.test(code);
-    const clipboard = /(?:^|[\s"'])(?:pbpaste|pbcopy|NSPasteboard\.general|kAXPasteboard)(?=$|[\s"'.])/.test(code);
-    const profile = /(?:~|\$HOME|\$\{HOME\})\/Library\/(?:Application Support|Documents)\/(?:Ardia|Netnyahoo)(?=[/"'\s]|$)/.test(code);
-    const hidden = /(?:^|\s)-[a-z]*g[a-z]*(?=\s|["'])/.test(code) && /ARDIA_BACKGROUND=1/.test(code + beforeEnd);
-    return ((launch || scripted) && !hidden) || clipboard || profile ? [i + 1] : [];
-  });
+  const code = source.split("\n").map(shell).join("\n");
+  const violations = new Set();
+  const lineAt = (index) => code.slice(0, index).split("\n").length;
+  for (const command of code.matchAll(/(?:[^;&|\n"'\\]|\\(?:\r?\n|.)|'[^']*'|"(?:\\[\s\S]|[^"\\])*")+/g)) {
+    const joined = command[0].replace(/\\\r?\n/g, " ");
+    const launch = /^\s*(?:run:\s+)?(?:env\s+)?(?:\/usr\/bin\/)?open(?=\s|$)/.exec(joined);
+    if (!launch) continue;
+    const args = [...joined.slice(launch[0].length).matchAll(/'([^']*)'|"((?:\\.|[^"\\])*)"|([^\s"']+)/g)]
+      .map(([, single, double, plain]) => single ?? double ?? plain);
+    if (!hiddenOpen(args)) violations.add(lineAt(command.index));
+  }
+  const scripted = withoutComments(code);
+  const calls = /\b(?:execFile(?:Sync)?|spawn(?:Sync)?)\s*\(\s*(["'])(?:\/usr\/bin\/)?open\1\s*,/g;
+  for (const call of scripted.matchAll(calls)) {
+    const argv = /^\s*\[((?:[^[\]"']|"(?:(?:\\.)|[^"\\])*"|'(?:(?:\\.)|[^'\\])*')*)\]/.exec(scripted.slice(call.index + call[0].length))?.[1];
+    const args = argv === undefined ? [] : [...argv.matchAll(/\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^,"']+?))\s*(?:,|$)/g)]
+      .map(([, double, single, plain]) => double ?? single ?? plain);
+    if (!hiddenOpen(args)) violations.add(lineAt(call.index));
+  }
+  for (const [i, line] of code.split("\n").entries()) {
+    const clipboard = /(?:^|[\s"'])(?:pbpaste|pbcopy|NSPasteboard\.general|kAXPasteboard)(?=$|[\s"'.])/.test(line);
+    const profile = /(?:~|\$HOME|\$\{HOME\})\/Library\/(?:Application Support|Documents)\/(?:Ardia|Netnyahoo)(?=[/"'\s]|$)/.test(line);
+    if (clipboard || profile) violations.add(i + 1);
+  }
+  return [...violations].sort((a, b) => a - b);
 }
 
 test("smoke scripts never launch in the foreground or touch live profiles or the pasteboard", () => {
@@ -299,4 +321,23 @@ test("the lint rules reject the nightly regressions they target", () => {
   assert.equal(unbudgetedRows("div().flex_row().flex_none().max_w(width).child(action),").length, 0);
   assert.deepEqual(unsafeLaunches('open "$bundle"\npbpaste\nopen -ng --env ARDIA_BACKGROUND=1 "$bundle"'), [1, 2]);
   assert.deepEqual(localPaths('node scripts/missing.mjs\n"$here/gone.sh"', "scripts/release/smoke.sh"), ["scripts/missing.mjs", "scripts/release/gone.sh"]);
+});
+
+test("a worker with an ordinary while condition is detected", () => {
+  assert.deepEqual(threadTimers("thread::spawn(move || { while running.load(Ordering::Relaxed) { poll_once(); } });"),
+    [{ owner: "<module>", line: 1 }]);
+  assert.deepEqual(threadTimers("thread::spawn(move || dispatch_once());"), []);
+});
+
+test("JavaScript open calls are checked across line boundaries", () => {
+  assert.deepEqual(unsafeLaunches('const bundle = getBundle();\nspawn(\n  "open",\n  [bundle]\n);'), [2]);
+  assert.deepEqual(unsafeLaunches('execFile(\n  "/usr/bin/open",\n  ["-g", "--env", "ARDIA_BACKGROUND=1", bundle]\n);'), []);
+  assert.deepEqual(unsafeLaunches('spawn("open", ["-g", bundle]); spawn("other", ["--env", "ARDIA_BACKGROUND=1"]);'), [1]);
+});
+
+test("background mode belongs to the shell open command", () => {
+  assert.deepEqual(unsafeLaunches('open -g "$bundle"\nARDIA_BACKGROUND=1'), [1]);
+  assert.deepEqual(unsafeLaunches('open -g "$bundle"; ARDIA_BACKGROUND=1'), [1]);
+  assert.deepEqual(unsafeLaunches('open -g "$bundle" --args --env ARDIA_BACKGROUND=1'), [1]);
+  assert.deepEqual(unsafeLaunches('open -g -n \\\n  --env "ARDIA_BACKGROUND=1" "$bundle"'), []);
 });

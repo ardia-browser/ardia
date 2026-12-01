@@ -404,6 +404,12 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
   });
 }
 
+export async function runScenario(signal, launchScenario, checkScenario) {
+  if (signal.aborted) return;
+  const instance = await launchScenario();
+  if (!signal.aborted) await checkScenario(instance);
+}
+
 export async function main(args) {
   if (args.includes("--help") || args.includes("-h")) {
     console.log("Usage: node scripts/gpui-ux-invariants.mjs <GPUI .app> [private data parent] [--strict-flashes]");
@@ -419,9 +425,12 @@ export async function main(args) {
   let fixture;
   let app;
   let instance;
-  const stopOnSignal = (signal) => {
+  const cancellation = new AbortController();
+  const { signal } = cancellation;
+  const stopOnSignal = (name) => {
+    cancellation.abort();
+    process.exitCode = name === "SIGINT" ? 130 : 143;
     instance?.kill("SIGTERM");
-    process.exitCode = signal === "SIGINT" ? 130 : 143;
   };
   process.once("SIGINT", stopOnSignal);
   process.once("SIGTERM", stopOnSignal);
@@ -431,15 +440,19 @@ export async function main(args) {
     app = copyBundle(resolve(source), dir);
     fixture = await fixtureServer();
     for (const width of sidebarWidths) {
+      if (signal.aborted) return;
       const data = width === sidebarWidths[0] ? dir : privateRun(resolve(base));
       const launched = performance.now();
       try {
-        instance = await launch(app, {
-          data, session: seed(width, fixture.url), js: "none", ready: false, onboarded: true,
-          env: { ARDIA_TEST_INPUT: "1", ...(width === sidebarWidths[0] ? { ARDIA_FRAME_TAP: join(dir, "frames") } : {}) }, startTimeout: 25_000,
-        });
-        await checkWidth(instance, probe, width, fixture, data, width === sidebarWidths[0], failures, launched, strictFlashes);
+        await runScenario(signal, async () => {
+          instance = await launch(app, {
+            data, session: seed(width, fixture.url), js: "none", ready: false, onboarded: true,
+            env: { ARDIA_TEST_INPUT: "1", ...(width === sidebarWidths[0] ? { ARDIA_FRAME_TAP: join(dir, "frames") } : {}) }, startTimeout: 25_000,
+          });
+          return instance;
+        }, (acquired) => checkWidth(acquired, probe, width, fixture, data, width === sidebarWidths[0], failures, launched, strictFlashes));
       } catch (error) {
+        if (signal.aborted) return;
         const tail = instance?.output().split("\n").slice(-18).join("\n");
         if (tail?.trim()) console.error(tail);
         failures.push(error);
@@ -450,7 +463,7 @@ export async function main(args) {
         if (data !== dir) rmSync(data, { recursive: true, force: true });
       }
     }
-    assert.equal(failures.length, 0, `${failures.length} GPUI UX checks failed`);
+    if (!signal.aborted) assert.equal(failures.length, 0, `${failures.length} GPUI UX checks failed`);
   } finally {
     fixture?.app.closeAllConnections();
     fixture?.app.close();

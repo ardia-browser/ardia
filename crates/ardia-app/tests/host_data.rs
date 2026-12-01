@@ -429,7 +429,7 @@ fn cast_devices_list_and_casting_starts_and_stops() {
             .snapshot()
             .window(window.as_str())
             .and_then(|w| w.chrome.popover.clone()),
-        Some(Popover::Cast(tab.clone()))
+        Some(Popover::Cast(tab.clone(), 7))
     );
     let panel = h.app.cast_panel(&tab).expect("the dialog is open");
     assert_eq!(panel.devices.len(), 3);
@@ -512,6 +512,82 @@ fn cast_devices_list_and_casting_starts_and_stops() {
         h.app.cast_panel(&tab).is_none(),
         "dismissing closes the dialog"
     );
+}
+
+fn open_peek_for_cast(h: &Harness) -> TabId {
+    let peek = h
+        .app
+        .dispatch_action(Action::OpenPeek {
+            window: h.window(),
+            url: "https://peek-cast.example/".into(),
+            source: Some(h.active()),
+        })
+        .unwrap()
+        .tab
+        .unwrap();
+    h.pump_until(|app| app.engine_tab(&peek).is_some());
+    peek
+}
+
+fn report_cast(h: &Harness, tab: &TabId, id: i32) {
+    h.engine.emit(EngineEvent::CastDialog {
+        tab: h.app.engine_tab(tab),
+        dialog: CastDialog {
+            id,
+            open: true,
+            ..CastDialog::default()
+        },
+    });
+    h.app.pump();
+}
+
+fn cast_popover(h: &Harness) -> Option<Popover> {
+    h.app
+        .store()
+        .snapshot()
+        .window(h.window().as_str())
+        .and_then(|window| window.chrome.popover.clone())
+}
+
+#[test]
+fn peek_cast_closes_with_its_owner() {
+    let h = Harness::new(CoordinatorConfig::default(), |_| {});
+    let peek = open_peek_for_cast(&h);
+    report_cast(&h, &peek, 7);
+    assert_eq!(cast_popover(&h), Some(Popover::Cast(peek, 7)));
+    h.app
+        .dispatch_action(Action::ClosePeek { window: h.window() })
+        .unwrap();
+    assert_eq!(cast_popover(&h), None);
+}
+
+#[test]
+fn peek_cast_ignores_updates_from_an_older_dialog() {
+    let h = Harness::new(CoordinatorConfig::default(), |_| {});
+    let source = h.active();
+    let peek = open_peek_for_cast(&h);
+    report_cast(&h, &source, 7);
+    assert_eq!(cast_popover(&h), Some(Popover::Cast(source.clone(), 7)));
+    report_cast(&h, &peek, 8);
+    assert_eq!(cast_popover(&h), Some(Popover::Cast(peek.clone(), 8)));
+    assert!(
+        h.engine
+            .calls()
+            .contains(&MockCall::Global(GlobalCommand::CloseCastDialog {
+                dialog_id: 7
+            }))
+    );
+    report_cast(&h, &source, 7);
+    assert_eq!(cast_popover(&h), Some(Popover::Cast(peek.clone(), 8)));
+    h.engine.emit(EngineEvent::CastDialog {
+        tab: h.app.engine_tab(&source),
+        dialog: CastDialog {
+            id: 7,
+            ..CastDialog::default()
+        },
+    });
+    h.app.pump();
+    assert_eq!(cast_popover(&h), Some(Popover::Cast(peek, 8)));
 }
 
 #[test]

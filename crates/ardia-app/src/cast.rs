@@ -1,4 +1,5 @@
 use ardia_engine::{CastDialog, CastSink, EngineEvent, EngineTabId, GlobalCommand, PromptKey};
+use ardia_state::Action;
 use ardia_state::windows::Popover;
 use ardia_state::{TabId, WindowId};
 use ardia_ui::host_data::{
@@ -43,10 +44,18 @@ impl AppCoordinator {
     }
 
     fn cast_dialog_for(&self, tab: &TabId) -> Option<CastDialog> {
+        let state = self.store.snapshot();
+        let window = state.window(state.tab(tab.as_str())?.window_id.as_str())?;
+        let Some(Popover::Cast(owner, id)) = &window.chrome.popover else {
+            return None;
+        };
+        if owner != tab {
+            return None;
+        }
         let engine_tab = self.engine_tab(tab)?;
         self.open_cast_dialogs()
             .into_iter()
-            .find(|(owner, _)| *owner == Some(engine_tab))
+            .find(|(owner, dialog)| *owner == Some(engine_tab) && dialog.id == *id)
             .map(|(_, dialog)| dialog)
     }
 
@@ -129,43 +138,76 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn close_cast_dialogs_of(&self, window: &WindowId) {
-        let Some(engine) = self.engine() else {
+    pub(crate) fn update_cast_dialog(
+        &self,
+        engine_tab: Option<EngineTabId>,
+        dialog: &CastDialog,
+        event: EngineEvent,
+    ) {
+        let key = PromptKey::CastDialog(dialog.id);
+        let opened = {
+            let mut bridge = self.bridge.lock();
+            if dialog.open {
+                let first_report = !bridge.prompts.holds(&key);
+                bridge.prompts.hold(event);
+                first_report
+            } else {
+                bridge.prompts.release(&key);
+                false
+            }
+        };
+        let Some(tab) = engine_tab.and_then(|tab| self.state_tab(tab)) else {
             return;
         };
-        let mut closed = false;
-        for (tab, dialog) in self.open_cast_dialogs() {
-            let owned = tab
-                .and_then(|tab| self.state_tab(tab))
-                .and_then(|tab| self.window_of(&tab))
-                .is_none_or(|owner| owner == *window);
-            if !owned {
-                continue;
+        let state = self.store.snapshot();
+        let Some(window) = state
+            .tab(tab.as_str())
+            .and_then(|tab| state.window(tab.window_id.as_str()))
+        else {
+            return;
+        };
+        let current = window.chrome.popover.as_ref();
+        if opened {
+            if !state.tab_is_active_or_peek(window.id.as_str(), &tab) {
+                self.close_cast_dialog(dialog.id);
+                return;
             }
-            if let Err(problem) = engine.global(GlobalCommand::CloseCastDialog {
-                dialog_id: dialog.id,
-            }) {
-                log::debug!("the Cast dialog was already closed: {problem}");
+            self.dispatch_quietly(Action::SetPopover {
+                window: window.id.clone(),
+                popover: Some(Popover::Cast(tab, dialog.id)),
+            });
+            if let Some(Popover::Cast(_, previous)) = current
+                && *previous != dialog.id
+            {
+                self.close_cast_dialog(*previous);
             }
-            self.bridge
-                .lock()
-                .prompts
-                .release(&PromptKey::CastDialog(dialog.id));
-            closed = true;
+        } else if !dialog.open
+            && matches!(current, Some(Popover::Cast(_, shown)) if *shown == dialog.id)
+        {
+            self.dispatch_quietly(Action::SetPopover {
+                window: window.id.clone(),
+                popover: None,
+            });
         }
-        if closed {
-            self.signal.emit(HostTopics::CAST);
+    }
+
+    fn close_cast_dialog(&self, id: i32) {
+        if let Some(engine) = self.engine()
+            && let Err(problem) = engine.global(GlobalCommand::CloseCastDialog { dialog_id: id })
+        {
+            log::debug!("the Cast dialog was already closed: {problem}");
         }
     }
 
     pub(crate) fn note_popover_change(&self, window: &WindowId, next: Option<&Popover>) {
-        let current = self
-            .store
-            .snapshot()
+        let state = self.store.snapshot();
+        let current = state
             .window(window.as_str())
-            .and_then(|w| w.chrome.popover.clone());
-        if matches!(current, Some(Popover::Cast(_))) && !matches!(next, Some(Popover::Cast(_))) {
-            self.close_cast_dialogs_of(window);
+            .and_then(|w| w.chrome.popover.as_ref());
+        if let Some(Popover::Cast(_, id)) = current
+            && current != next
+        {
+            self.close_cast_dialog(*id);
         }
         if next.is_some() {
             self.close_popup(window);

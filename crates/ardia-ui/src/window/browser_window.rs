@@ -3970,7 +3970,7 @@ impl BrowserWindowView {
             || popup.is_some()
             || matches!(
                 popover,
-                Some(Popover::SiteControls | Popover::Extensions | Popover::Cast(_))
+                Some(Popover::SiteControls | Popover::Extensions | Popover::Cast(..))
             )
             || popover.as_ref().is_some_and(|popover| {
                 crate::site::render::closes_on_outside_press(popover, self.site.zoom_bubble)
@@ -4293,7 +4293,7 @@ impl BrowserWindowView {
                         1.0,
                     )
                 })),
-                Popover::Cast(tab)
+                Popover::Cast(tab, _)
                     if active
                         .iter()
                         .chain(peek_tab.iter())

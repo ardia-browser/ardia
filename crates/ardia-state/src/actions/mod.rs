@@ -890,6 +890,22 @@ impl BrowserState {
             out.changes.note_settled(next, &settled);
             *next = settled;
         }
+        let mut cast_dismissed = false;
+        for window in &out.changes.windows {
+            let Some(w) = next.windows.get(window) else {
+                continue;
+            };
+            if let Some(Popover::Cast(tab, _)) = &w.chrome.popover
+                && !next.tab_is_active_or_peek(window.as_str(), tab)
+                && let Some(w) = Arc::make_mut(&mut next.windows).get_mut(window)
+            {
+                Arc::make_mut(w).chrome.popover = None;
+                cast_dismissed = true;
+            }
+        }
+        if cast_dismissed {
+            out.changes.note(Topics::CHROME, false);
+        }
         crate::closed::fingerprint_fresh_clears(next, prev);
         if crate::pin_tables::settle_pin_tables(next, prev) {
             out.changes.note(Topics::PINS, false);

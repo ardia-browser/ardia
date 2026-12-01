@@ -1127,7 +1127,7 @@ fn trailing_row(
                             .color(c.p.accent)
                             .fills(ink.hover, ink.pressed)
                             .toggled(
-                                popover_is(c, &Popover::Cast(tab.id.clone()))
+                                matches!(&c.window.chrome.popover, Some(Popover::Cast(owner, _)) if *owner == tab.id)
                                     .then_some(ink.pressed),
                             )
                             .tooltip(

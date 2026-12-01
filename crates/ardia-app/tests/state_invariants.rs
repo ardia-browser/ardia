@@ -888,12 +888,20 @@ fn multi_window_and_shared_data_spaces_preserve_top_apps_and_pins_without_loss()
         })
         .cloned()
         .expect("shared top app mirrored into shared-data work space");
+    let activation_events = h.engine.subscribe();
     h.app
         .dispatch_action(Action::ActivateTab { tab: work_mirror })
         .unwrap();
     h.pump();
     assert_state_invariants(&h.state(), "after activating top app in shared work space");
     let after_work_activate = h.state();
+    assert_eq!(
+        after_work_activate
+            .window(w1.as_str())
+            .map(|w| &w.profile_id),
+        Some(&work),
+        "w1 must display Work after switching to Work and activating the shared top app mirror"
+    );
     assert_eq!(
         after_work_activate
             .window(w1.as_str())
@@ -912,6 +920,15 @@ fn multi_window_and_shared_data_spaces_preserve_top_apps_and_pins_without_loss()
         h.app.engine_tab(&top_app),
         Some(live_top_app_engine),
         "shared top app keeps its live engine page across shared-data spaces"
+    );
+    let inserted_during_activation: Vec<_> = activation_events
+        .drain()
+        .into_iter()
+        .filter(|event| matches!(event, ardia_engine::EngineEvent::TabInserted { .. }))
+        .collect();
+    assert!(
+        inserted_during_activation.is_empty(),
+        "activating shared top app mirror in shared-data space must not open any engine page during activation: {inserted_during_activation:?}"
     );
     let live_music_pages: Vec<_> = h
         .state()
@@ -938,15 +955,25 @@ fn multi_window_and_shared_data_spaces_preserve_top_apps_and_pins_without_loss()
         })
         .unwrap();
     h.pump();
-    assert_state_invariants(&h.state(), "after switching w1 to isolated space");
-    let has_isolated_tiles = h
-        .state()
+    let after_isolated_switch = h.state();
+    assert_state_invariants(
+        &after_isolated_switch,
+        "after switching w1 to isolated space",
+    );
+    assert_eq!(
+        after_isolated_switch
+            .window(w1.as_str())
+            .map(|w| &w.profile_id),
+        Some(&isolated),
+        "w1 must switch to the isolated profile before checking its tiles"
+    );
+    let has_isolated_tiles = after_isolated_switch
         .window(w1.as_str())
         .unwrap()
         .tab_ids
         .iter()
         .any(|t| {
-            h.state().tab(t.as_str()).is_some_and(|tab| {
+            after_isolated_switch.tab(t.as_str()).is_some_and(|tab| {
                 tab.profile_id == isolated && tab.pin.as_ref().is_some_and(TabPin::is_tile)
             })
         });
@@ -994,6 +1021,7 @@ fn multi_window_and_shared_data_spaces_preserve_top_apps_and_pins_without_loss()
         .any(|t| {
             h.state().tab(t.as_str()).is_some_and(|tab| {
                 tab.url == "https://music.example/stream"
+                    && tab.profile_id == default
                     && tab.pin.as_ref().is_some_and(TabPin::is_tile)
             })
         });

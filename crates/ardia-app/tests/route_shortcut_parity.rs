@@ -164,10 +164,18 @@ fn every_internal_route_and_settings_section_resolves_and_unsafe_app_urls_are_re
             "section {section} detail"
         );
         let url = format!("ardia://settings/{section}");
-        assert!(
-            app_link_action(&url).is_some(),
-            "app_link_action must resolve {url}"
-        );
+        match app_link_action(&url) {
+            Some(AppLinkAction::Settings(Some(dispatched))) => {
+                assert_eq!(dispatched.pane, *expected_pane, "{url} dispatched pane");
+                assert_eq!(
+                    dispatched.detail, *expected_detail,
+                    "{url} dispatched detail"
+                );
+            }
+            other => {
+                panic!("app_link_action({url:?}) must return Settings(Some(...)), got {other:?}")
+            }
+        }
         assert!(
             admit_incoming_url(&url).is_some(),
             "admit_incoming_url must admit {url}"
@@ -294,6 +302,10 @@ fn settings_key_menu_commands_route_to_settings_without_touching_browser_window_
             None,
             "{command} must not open a popover on the browser window behind Settings"
         );
+        assert!(
+            !state.tab(tab.as_str()).unwrap().live.find.open,
+            "{command} must not open the browser tab's Find bar behind Settings"
+        );
     }
 
     h.app.follow_key_utility(None);
@@ -305,6 +317,17 @@ fn settings_key_menu_commands_route_to_settings_without_touching_browser_window_
             .iter()
             .any(|effect| matches!(effect, ShellEffect::UtilityCommand { .. })),
         "without Settings in front, Find routes back to the browser window"
+    );
+    assert_eq!(
+        h.app
+            .store()
+            .snapshot()
+            .window(window.as_str())
+            .unwrap()
+            .chrome
+            .popover,
+        Some(Popover::Custom("command:findInPage".into())),
+        "without Settings in front, findInPage must route to the browser window via for_ui"
     );
 }
 

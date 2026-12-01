@@ -253,17 +253,24 @@ fn split_cfg_args(expr: &str) -> Vec<&str> {
     args
 }
 
+fn strip_cfg_call<'a>(expr: &'a str, name: &str) -> Option<&'a str> {
+    expr.strip_prefix(name)?
+        .trim_start()
+        .strip_prefix('(')?
+        .strip_suffix(')')
+}
+
 fn cfg_expr_requires_test(expr: &str) -> bool {
     let expr = expr.trim();
     if expr == "test" {
         return true;
     }
-    if let Some(inner) = expr.strip_prefix("all(").and_then(|s| s.strip_suffix(')')) {
+    if let Some(inner) = strip_cfg_call(expr, "all") {
         return split_cfg_args(inner)
             .into_iter()
             .any(cfg_expr_requires_test);
     }
-    if let Some(inner) = expr.strip_prefix("any(").and_then(|s| s.strip_suffix(')')) {
+    if let Some(inner) = strip_cfg_call(expr, "any") {
         let args = split_cfg_args(inner);
         return !args.is_empty() && args.into_iter().all(cfg_expr_requires_test);
     }

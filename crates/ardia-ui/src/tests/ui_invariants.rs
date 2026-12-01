@@ -251,44 +251,88 @@ fn disabled_control_buttons_and_forms_block_left_right_and_middle_click_leaks(
     let _ = handle;
 }
 
+struct BrowserMiddleClickObserver {
+    child: gpui::Entity<crate::BrowserWindowView>,
+    parent_middle: Arc<AtomicUsize>,
+}
+
+impl Render for BrowserMiddleClickObserver {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let parent_middle = Arc::clone(&self.parent_middle);
+        div()
+            .size_full()
+            .on_mouse_down(MouseButton::Middle, move |_, _, _| {
+                parent_middle.fetch_add(1, Ordering::SeqCst);
+            })
+            .child(self.child.clone())
+    }
+}
+
 #[gpui::test]
 fn disabled_arc_reload_and_history_buttons_do_not_leak_right_click_to_sidebar_header(
     cx: &mut TestAppContext,
 ) {
-    let browser = Browser::open(cx);
-    browser.new_tab(cx, "");
-    browser.act(
-        cx,
-        Action::UpdateSettings {
+    cx.update(crate::bind_global_keybindings);
+    let host = crate::mock::MockUiHost::fresh();
+    let window_id = host
+        .open_window(WindowKind::Main, Some(""))
+        .expect("a window");
+    let shared: Arc<dyn crate::UiHost> = host.clone();
+    let parent_middle = Arc::new(AtomicUsize::new(0));
+    let (handle, visual) = cx.add_window_view({
+        let parent_middle = Arc::clone(&parent_middle);
+        move |window, cx| {
+            let child = cx.new(|cx| crate::BrowserWindowView::new(shared, window_id, window, cx));
+            BrowserMiddleClickObserver {
+                child,
+                parent_middle,
+            }
+        }
+    });
+    visual.update(|window, _| window.activate_window());
+    host.store()
+        .dispatch(Action::UpdateSettings {
             patch: SettingsPatch::new()
                 .set("addressBar", "sidebar")
                 .set("sidebarWidth", 240),
             from_sync: false,
-        },
-    );
-    browser.redraw(cx);
+        })
+        .unwrap();
+    visual.refresh().unwrap();
+    visual.run_until_parked();
 
     for selector in ["arc-back", "arc-forward", "arc-reload"] {
-        let at = browser
-            .bounds(cx, selector)
+        let at = visual
+            .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} must be visible in wide Arc sidebar"))
             .center();
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
         for button in [MouseButton::Right, MouseButton::Middle] {
             visual.simulate_mouse_down(at, button, Modifiers::none());
             visual.simulate_mouse_up(at, button, Modifiers::none());
             visual.run_until_parked();
         }
-        browser.redraw(cx);
-        let menu_open = browser
-            .handle
-            .read_with(cx, |view, _| view.ui.menu.is_some())
-            .expect("open");
+        visual.refresh().unwrap();
+        let menu_open = visual.update(|_, cx| handle.read(cx).child.read(cx).ui.menu.is_some());
         assert!(
             !menu_open,
-            "disabled {selector} must not leak right/middle-click to sidebar-header context menu"
+            "disabled {selector} must not leak right-click to sidebar-header context menu"
+        );
+        assert_eq!(
+            parent_middle.load(Ordering::SeqCst),
+            0,
+            "disabled {selector} must not leak middle-click to parent container"
         );
     }
+
+    let back_bounds = visual.debug_bounds("arc-back").expect("arc-back");
+    let probe = gpui::point(back_bounds.origin.x - gpui::px(8.0), back_bounds.center().y);
+    visual.simulate_mouse_down(probe, MouseButton::Middle, Modifiers::none());
+    visual.simulate_mouse_up(probe, MouseButton::Middle, Modifiers::none());
+    visual.run_until_parked();
+    assert!(
+        parent_middle.load(Ordering::SeqCst) > 0,
+        "parent middle-click observer must observe unstopped middle clicks on the sidebar header"
+    );
 }
 
 #[gpui::test]
@@ -913,17 +957,24 @@ fn split_cfg_args_ui(expr: &str) -> Vec<&str> {
     args
 }
 
+fn strip_cfg_call_ui<'a>(expr: &'a str, name: &str) -> Option<&'a str> {
+    expr.strip_prefix(name)?
+        .trim_start()
+        .strip_prefix('(')?
+        .strip_suffix(')')
+}
+
 fn cfg_expr_requires_test_ui(expr: &str) -> bool {
     let expr = expr.trim();
     if expr == "test" {
         return true;
     }
-    if let Some(inner) = expr.strip_prefix("all(").and_then(|s| s.strip_suffix(')')) {
+    if let Some(inner) = strip_cfg_call_ui(expr, "all") {
         return split_cfg_args_ui(inner)
             .into_iter()
             .any(cfg_expr_requires_test_ui);
     }
-    if let Some(inner) = expr.strip_prefix("any(").and_then(|s| s.strip_suffix(')')) {
+    if let Some(inner) = strip_cfg_call_ui(expr, "any") {
         let args = split_cfg_args_ui(inner);
         return !args.is_empty() && args.into_iter().all(cfg_expr_requires_test_ui);
     }
@@ -1036,8 +1087,10 @@ fn has_unsorted_window_rect_hit_test(source: &str) -> bool {
     let prod = strip_cfg_test_items_ui(source);
     let compact: String = prod.chars().filter(|c| !c.is_whitespace()).collect();
     let has_window_rect_map = compact.contains("HashMap<WindowId,ScreenRect>")
+        || compact.contains("HashMap<WindowId,ScreenRect,>")
         || compact.contains("HashMap<WindowId,Bounds<")
-        || compact.contains("HashMap<String,ScreenRect>");
+        || compact.contains("HashMap<String,ScreenRect>")
+        || compact.contains("HashMap<String,ScreenRect,>");
     has_window_rect_map
         && (compact.contains(".iter().find(")
             || compact.contains(".iter().find_map(")
@@ -1058,11 +1111,33 @@ fn no_new_unsorted_hashmap_window_rect_hit_test_in_ardia_ui() {
         "guard must recognize whitespace-separated #[cfg (test)] attributes"
     );
 
-    let values_find = "fn hit(rects: &HashMap<WindowId, ScreenRect>) { let _ = rects.values().find(|_| true); }\n";
-    assert!(
-        has_unsorted_window_rect_hit_test(values_find),
-        "guard must detect unordered HashMap selection via .values().find(...)"
+    let spaced_all_cfg_test = concat!(
+        "#[cfg(all (test, unix))]\n",
+        "fn helper(rects: &HashMap<WindowId, ScreenRect>) { let _ = rects.values().find(|_| true); }\n",
     );
+    assert!(
+        !has_unsorted_window_rect_hit_test(spaced_all_cfg_test),
+        "guard must recognize whitespace before nested all(...) predicate parens"
+    );
+
+    let spaced_any_prod_cfg = concat!(
+        "#[cfg(any (test, target_os = \"macos\"))]\n",
+        "fn prod_hit(rects: &HashMap<WindowId, ScreenRect>) { let _ = rects.values().find(|_| true); }\n",
+    );
+    assert!(
+        has_unsorted_window_rect_hit_test(spaced_any_prod_cfg),
+        "guard must keep any (test, target_os = \"macos\") visible as production code"
+    );
+
+    for values_find in [
+        "fn hit(rects: &HashMap<WindowId, ScreenRect>) { let _ = rects.values().find(|_| true); }\n",
+        "fn hit(rects: &HashMap<WindowId, ScreenRect,>) { let _ = rects.values().find(|_| true); }\n",
+    ] {
+        assert!(
+            has_unsorted_window_rect_hit_test(values_find),
+            "guard must detect unordered HashMap selection via .values().find(...) for {values_find}"
+        );
+    }
 
     for (first_id, second_id) in [("overlap-a", "overlap-b"), ("overlap-b", "overlap-a")] {
         let front = ardia_state::WindowId::new(first_id);

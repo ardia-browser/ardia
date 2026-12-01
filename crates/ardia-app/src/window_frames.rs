@@ -803,6 +803,18 @@ mod mac {
         unwatch(key);
     }
 
+    fn forget_registration(key: usize, registration: u64) {
+        let matches = BOOK.with(|book| {
+            book.borrow()
+                .watched
+                .get(&key)
+                .is_some_and(|w| w.registration == registration)
+        });
+        if matches {
+            forget(key);
+        }
+    }
+
     pub fn watch(
         handle: NativeWindowHandle,
         window: WindowId,
@@ -847,7 +859,7 @@ mod mac {
                     });
                     if matches {
                         flush_key(key);
-                        forget(key);
+                        forget_registration(key, registration);
                     }
                 });
             });
@@ -937,6 +949,18 @@ mod mac {
     fn forget_aux(key: usize) {
         let tokens = BOOK.with(|book| book.borrow_mut().aux.remove(&key).map(|aux| aux.tokens));
         remove(tokens.unwrap_or_default());
+    }
+
+    fn forget_aux_registration(key: usize, registration: u64) {
+        let matches = BOOK.with(|book| {
+            book.borrow()
+                .aux
+                .get(&key)
+                .is_some_and(|aux| aux.registration == registration)
+        });
+        if matches {
+            forget_aux(key);
+        }
     }
 
     unsafe fn visible_size(window: *mut AnyObject) -> Option<[f64; 2]> {
@@ -1132,7 +1156,7 @@ mod mac {
                     });
                     if matches {
                         save_aux(key);
-                        forget_aux(key);
+                        forget_aux_registration(key, registration);
                     }
                 });
             });

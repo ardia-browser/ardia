@@ -478,13 +478,16 @@ mod macos {
         use std::cell::Cell;
         use std::rc::Rc;
 
-        let reported = Rc::new(Cell::new(0usize));
-        let reported_sink = reported.clone();
-        let sink: ardia_app::window_frames::FrameSink = Rc::new(move |_, _, _| {
-            reported_sink.set(reported_sink.get() + 1);
-        });
+        let reported_frame = Rc::new(Cell::new(None));
+        let reported_sink = reported_frame.clone();
         let closing_id = WindowId::new("window-frames-close-sync");
-        let (closed_flushed_synchronously, main_gone) = autoreleasepool(|_| {
+        let sink_id = closing_id.clone();
+        let sink: ardia_app::window_frames::FrameSink = Rc::new(move |window, reported, _| {
+            if window == sink_id {
+                reported_sink.set(Some(reported));
+            }
+        });
+        let (closed_flushed_synchronously, expected_frame, main_gone) = autoreleasepool(|_| {
             let owned = unsafe {
                 Retained::from_raw(window(140.0, 140.0, 720.0, 520.0, TITLED)).expect("window")
             };
@@ -502,10 +505,20 @@ mod macos {
             unsafe {
                 let _: () = msg_send![raw, setFrame: moved, display: false];
             }
+            let expected = frame(raw);
             close(raw);
             let still_pending = ardia_app::window_frames::flush(&closing_id);
             drop(owned);
-            (!still_pending, weak)
+            (
+                !still_pending,
+                Frame::new(
+                    expected.origin.x,
+                    expected.origin.y,
+                    expected.size.width,
+                    expected.size.height,
+                ),
+                weak,
+            )
         });
         let main_deallocated = main_gone.load().is_none();
         let successor = window(200.0, 200.0, 720.0, 520.0, TITLED);
@@ -581,7 +594,7 @@ mod macos {
         run.check(
             "closing and freeing a watched or utility window cleans up synchronously without touching freed handles",
             closed_flushed_synchronously
-                && reported.get() >= 1
+                && reported_frame.get() == Some(expected_frame)
                 && main_deallocated
                 && aux_deallocated
                 && dropped_deallocated

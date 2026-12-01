@@ -708,7 +708,16 @@ impl AppCoordinator {
                     self.dispatch_quietly(Action::UpdatePage { tab, update });
                 }
             }
-            WebKitEvent::Committed => {
+            WebKitEvent::Committed {
+                url,
+                finished_pending,
+            } => {
+                if !listed.is_incognito() {
+                    self.note_webkit_commit(&tab, &state.engine_profile(&listed.profile_id), &url);
+                }
+                if finished_pending {
+                    self.finish_webkit_load(&tab);
+                }
                 self.note_document(&tab, PageEngine::Webkit);
                 self.note_document_committed_for_file_arms();
                 crate::control_events::note_webkit_commit(&tab);
@@ -716,6 +725,7 @@ impl AppCoordinator {
                 self.bridge.lock().webkit.visited.remove(&tab);
                 self.webkit_services_committed(&tab);
             }
+            WebKitEvent::PendingLoadEnded => self.finish_webkit_load(&tab),
             WebKitEvent::Message(message) => self.on_webkit_message(&tab, message),
             WebKitEvent::Zoom(zoom) => {
                 self.bridge
@@ -800,6 +810,7 @@ impl AppCoordinator {
                 self.mark_dirty();
             }
             WebKitEvent::Crashed => {
+                self.finish_webkit_load(&tab);
                 self.dispatch_quietly(Action::UpdatePage {
                     tab,
                     update: PageUpdate {

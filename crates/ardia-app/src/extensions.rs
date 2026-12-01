@@ -1547,6 +1547,7 @@ impl AppCoordinator {
                 return;
             };
             match installed {
+                Ok(result) if result["canceled"].as_bool() == Some(true) => {}
                 Ok(_) => me.extensions_changed(),
                 Err(problem) => me.notify(
                     ardia_state::windows::ToastKind::Error,

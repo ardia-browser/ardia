@@ -435,15 +435,20 @@ AC_PROFILE_CALL(ac_extensions_install_crx) {
       extensions::CrxInstaller::OffStoreInstallAllowedFromSettingsPage);
   installer->AddInstallerCallback(base::BindOnce(
       [](Reply reply, scoped_refptr<extensions::CrxInstaller> installer,
-         const std::optional<extensions::CrxInstallError>& error) {
+         bool page_drop, const std::optional<extensions::CrxInstallError>& error) {
         if (error) {
+          using Detail = extensions::CrxInstallErrorDetail;
+          if (page_drop && (error->detail() == Detail::USER_CANCELED ||
+                            error->detail() == Detail::USER_ABORTED)) {
+            return reply.Send(base::DictValue().Set("canceled", true));
+          }
           return reply.Error(base::UTF16ToUTF8(error->message()));
         }
         reply.Send(base::DictValue().Set(
             "id", installer->extension() ? installer->extension()->id()
                                          : installer->expected_id()));
       },
-      call.TakeReply(), installer));
+      call.TakeReply(), installer, tab != nullptr));
   installer->InstallCrx(base::FilePath(path));
 }
 

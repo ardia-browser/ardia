@@ -5,7 +5,10 @@ use ardia_state::actions::ProfilePatch;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, ProfileId};
-use gpui::{Bounds, Hsla, Pixels, Quad, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{
+    Bounds, Hsla, Modifiers, MouseButton, Pixels, Quad, TestAppContext, VisualTestContext,
+    WindowHandle,
+};
 
 use super::support::Browser;
 use crate::mock::MockUiHost;
@@ -155,4 +158,34 @@ fn settings_follow_the_app_appearance_whatever_the_profile_theme(cx: &mut TestAp
             .expect("settings open");
         cx.run_until_parked();
     }
+}
+
+#[gpui::test]
+fn renaming_a_sidebar_row_types_in_the_sidebar_ink(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| seed(host, "dark", "dark"));
+    let tab = browser.new_tab(cx, "https://example.org/");
+    let selector: &'static str = Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str());
+    let row = browser.bounds(cx, selector).expect("the row");
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: row.center(),
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.run_until_parked();
+    let (typed, label) = browser
+        .handle
+        .read_with(cx, |view, app| {
+            (
+                view.rename_input.read(app).style().text,
+                view.look().ink().p.text,
+            )
+        })
+        .expect("open");
+    assert_eq!(
+        typed, label,
+        "the name being edited uses the row's dark ink on the bright green, not the window's light text"
+    );
 }

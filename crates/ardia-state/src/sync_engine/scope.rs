@@ -2141,11 +2141,9 @@ mod rest_value_tests {
         state.put_record(
             "t:1",
             SyncRecord {
+                h: "000000000000100:0000:dev-a".into(),
                 v: json!({"url": "https://example.com", "title": "Example"}),
-                ts: 100,
-                by: "dev-a".into(),
-                op: 1,
-                other: Fields::new(),
+                o: ("dev-a".into(), 1),
             },
         );
         state.put_base("t:1", "{\"url\":\"https://example.com\"}".into());
@@ -2155,10 +2153,12 @@ mod rest_value_tests {
         state.files.insert(
             "s-1".into(),
             FileMeta {
+                d: "dev-a".into(),
+                k: FileKind::Snapshot,
+                s: Some(1),
+                vv: None,
+                at: 200,
                 b: Some(256),
-                t: Some(200),
-                k: Some("snap".into()),
-                other: Fields::new(),
             },
         );
         state.damaged.insert("bad".into(), 300);

@@ -471,7 +471,7 @@ fn closed_profile_waits_untried_with_o1_growth_then_applies_once_on_open() {
         .count();
     let mut samples = Vec::new();
     for cycle in 1..=CYCLES {
-        b.engine.run_cycle_now(false, false);
+        b.engine.run_cycle_now(false, cycle == 1 || cycle == CYCLES);
         let head = head_of(&b.engine);
         let sample = sample_of(cycle, &b.engine, Some(folder.path()));
         assert_eq!(
@@ -1925,6 +1925,8 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
         store.unlock(keys.clone()).unwrap();
         app_state = store.head().scopes[APP_SCOPE].clone();
         prof_state = store.head().scopes[&prof_scope].clone();
+        refused_app.lock().clear();
+        refused_prof.lock().clear();
 
         let launch_id = format!("all-adapters-relaunch-{r}");
         let mut pre_compact = Vec::new();
@@ -1979,10 +1981,42 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
                 None,
             ));
         }
+        assert_eq!(
+            *refused_app.lock(),
+            expected_app,
+            "relaunch {r}: every registered app adapter must observe refusal after reopen"
+        );
+        assert_eq!(
+            *refused_prof.lock(),
+            expected_profile,
+            "relaunch {r}: every registered profile adapter must observe refusal after reopen"
+        );
         invariants::check_growth_bound(&pre_compact, &GrowthLimits::strict_settled(2, 3)).unwrap();
         let base = store.head().id;
         store.compact(base).unwrap();
         let head = store.head().clone();
+        let compacted_app_prefixes: BTreeSet<String> = head.scopes[APP_SCOPE]
+            .applying
+            .iter()
+            .flatten()
+            .filter(|b| b.ok.is_none())
+            .map(|b| b.p.clone())
+            .collect();
+        let compacted_prof_prefixes: BTreeSet<String> = head.scopes[&prof_scope]
+            .applying
+            .iter()
+            .flatten()
+            .filter(|b| b.ok.is_none())
+            .map(|b| b.p.clone())
+            .collect();
+        assert_eq!(
+            compacted_app_prefixes, expected_app,
+            "relaunch {r}: every app adapter must retain pending work after compaction"
+        );
+        assert_eq!(
+            compacted_prof_prefixes, expected_profile,
+            "relaunch {r}: every profile adapter must retain pending work after compaction"
+        );
         invariants::bounded_applying(&head, 3).unwrap();
         relaunch_all.push(GrowthSample::measure(
             r,
@@ -2151,11 +2185,23 @@ fn growth_bound_invariant_catches_single_duplicate_batch_per_cycle() {
             store_bytes: 4096,
             ..GrowthSample::default()
         },
+        GrowthSample {
+            cycle: 4,
+            snapshot_bytes: 2048,
+            store_files: 3,
+            store_bytes: 4096,
+            ..GrowthSample::default()
+        },
     ];
     let repeat_err =
         invariants::check_growth_bound(&repeated_cycle, &GrowthLimits::strict_settled(2, 0))
             .expect_err("check_growth_bound must reject repeated cycle numbers");
     assert_eq!(repeat_err.invariant, 10);
+    assert!(
+        repeat_err.detail.contains("strictly greater"),
+        "unexpected error detail: {}",
+        repeat_err.detail
+    );
 
     let descending_cycle = vec![
         GrowthSample {
@@ -2179,11 +2225,23 @@ fn growth_bound_invariant_catches_single_duplicate_batch_per_cycle() {
             store_bytes: 4096,
             ..GrowthSample::default()
         },
+        GrowthSample {
+            cycle: 4,
+            snapshot_bytes: 2048,
+            store_files: 3,
+            store_bytes: 4096,
+            ..GrowthSample::default()
+        },
     ];
     let order_err =
         invariants::check_growth_bound(&descending_cycle, &GrowthLimits::strict_settled(2, 0))
             .expect_err("check_growth_bound must reject non-increasing cycle numbers");
     assert_eq!(order_err.invariant, 10);
+    assert!(
+        order_err.detail.contains("strictly greater"),
+        "unexpected error detail: {}",
+        order_err.detail
+    );
 
     let head = store.head().clone();
     let missing_store = dir.path().join("does-not-exist");

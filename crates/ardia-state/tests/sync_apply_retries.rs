@@ -923,16 +923,154 @@ fn drop_repeated_steps_preserves_interleaved_prefixes_and_unrecovered_retention(
             native_save_ms: 30_000.0,
         },
     );
-    let kept_old: Vec<i64> = state_old_interleaved
+    let kept_old: Vec<(i64, i64)> = state_old_interleaved
+        .applying
+        .iter()
+        .flatten()
+        .map(|b| (b.id, b.at))
+        .collect();
+    assert_eq!(
+        kept_old,
+        vec![(1, t - hour_ms + 1_000), (2, t - 19 * hour_ms)],
+        "interleaved old-and-fresh duplicates keep the earlier prefix while bumping its retention timestamp to the newest copy"
+    );
+
+    let (mut state_overlap, _) = remote_changes_waiting();
+    state_overlap.applying = Some(valid_batches(Some(&json!([
+        batch(1, t - 2 * hour_ms, &[0, 1]),
+        batch(2, t - hour_ms, &[0, 2])
+    ]))));
+    start_applying(
+        &mut state_overlap,
+        t,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let overlap_kept: Vec<(i64, Vec<String>, i64)> = state_overlap
+        .applying
+        .iter()
+        .flatten()
+        .map(|b| (b.id, b.k.keys().cloned().collect(), b.at))
+        .collect();
+    assert_eq!(
+        overlap_kept,
+        vec![
+            (1, vec![key(0), key(1)], t - hour_ms),
+            (2, vec![key(2)], t - hour_ms)
+        ],
+        "adjacent overlapping batches preserve the intermediate (key0, key1) state while bumping retention"
+    );
+
+    let (mut state_23_22, _) = remote_changes_waiting();
+    let rec = |id: i64, at: i64, keys: &[usize]| {
+        let k: serde_json::Map<String, Value> = keys
+            .iter()
+            .map(|&i| (key(i), json!([canonical(&old(i)), canonical(&new(i))])))
+            .collect();
+        json!({ "id": id, "p": "kv:", "l": "earlier", "at": at, "done": 1.0, "r": 1, "f": 1, "k": k })
+    };
+    let before_23_22 = valid_batches(Some(&json!([
+        rec(1, t - 23 * hour_ms, &[0]),
+        rec(2, t - 22 * hour_ms - 1_800_000, &[1]),
+        rec(3, t - 22 * hour_ms, &[0])
+    ])));
+    state_23_22.applying = Some(before_23_22.clone());
+    start_applying(
+        &mut state_23_22,
+        t,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let mut rest_bumped = serde_json::Map::new();
+    ardia_state::sync_engine::apply_batches::rest_with_applying(&state_23_22, &mut rest_bumped);
+    state_23_22.applying = batches_from_rest(&rest_bumped, Some(&before_23_22));
+    start_applying(
+        &mut state_23_22,
+        t + 90 * 60_000,
+        ardia_state::sync_engine::apply_batches::Launch {
+            id: LAUNCH,
+            monotonic: later(),
+            native_save_ms: 30_000.0,
+        },
+    );
+    let surviving: Vec<i64> = state_23_22
         .applying
         .iter()
         .flatten()
         .map(|b| b.id)
         .collect();
     assert_eq!(
-        kept_old,
-        vec![1, 2, 4],
-        "interleaved old-and-fresh duplicates preserve both the earlier prefix and a fresh anchor while collapsing newer repeats"
+        surviving,
+        vec![1, 2],
+        "interleaved 23h and 22h recovered copies survive 90 minutes later even across journal reload"
+    );
+}
+
+#[test]
+fn failed_targets_clears_a_key_after_a_later_succeeded_batch_touches_it() {
+    let (mut state, _) = remote_changes_waiting();
+    let failed = failed_batch(10, LAUNCH, &[0, 1], new);
+    let ok_later = json!({
+        "id": 11, "p": "kv:", "l": LAUNCH, "at": 11, "done": later(), "ok": 1,
+        "k": { key(0): [canonical(&new(0)), canonical(&json!({"n": 0, "v": "b"}))] }
+    });
+    state.applying = Some(valid_batches(Some(&json!([failed, ok_later]))));
+    let targets = ardia_state::sync_engine::apply_batches::failed_targets(&state, "kv:", LAUNCH)
+        .expect("key 1 still failed");
+    assert!(
+        !targets.contains_key(&key(0)),
+        "key 0 was superseded by a later succeeded batch and must not suppress local edits"
+    );
+    assert!(targets.contains_key(&key(1)));
+}
+
+#[test]
+fn large_batch_ids_round_trip_without_f64_loss_and_i64_max_fails_write_ahead_instead_of_colliding()
+{
+    let big_id: i64 = (1i64 << 53) + 1;
+    let (mut state, _) = remote_changes_waiting();
+    let batch = failed_batch(big_id, LAUNCH, &[0], new);
+    let before = valid_batches(Some(&json!([batch])));
+    assert_eq!(before[0].id, big_id);
+    state.applying = Some(before.clone());
+    let mut rest = serde_json::Map::new();
+    ardia_state::sync_engine::apply_batches::rest_with_applying(&state, &mut rest);
+    let reloaded = batches_from_rest(&rest, Some(&before)).expect("big id survives reload");
+    assert_eq!(reloaded[0].id, big_id);
+
+    let (mut state_max, local_max) = remote_changes_waiting();
+    state_max.applying = Some(valid_batches(Some(&json!([failed_batch(
+        i64::MAX,
+        LAUNCH,
+        &[0],
+        new
+    )]))));
+    let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(Refusing { local: local_max })];
+    let mut clock = Clock::with_now("ME", None, now);
+    let err = sync_scope(SyncScopeArgs {
+        scope: "app",
+        state: &mut state_max,
+        transport: &Empty,
+        adapters: &mut adapters,
+        clock: &mut clock,
+        device: "ME",
+        now: &now,
+        options: ScopeOptions {
+            persist_applying: Some(Box::new(|_| Ok(()))),
+            launch: LAUNCH.to_owned(),
+            monotonic: later,
+            ..ScopeOptions::default()
+        },
+    });
+    assert!(
+        err.is_err(),
+        "exhausting i64::MAX fails write-ahead instead of colliding with an existing batch id"
     );
 }
 

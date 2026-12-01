@@ -174,7 +174,7 @@ fn note_batch(
     keys: &[String],
     now: Millis,
     launch: &str,
-) -> (Option<ApplyBatch>, Vec<(i64, HashSet<String>)>) {
+) -> (Option<ApplyBatch>, Vec<(i64, HashSet<String>)>, bool) {
     let held = held_steps(state, prefix, launch);
     let mut covering: IndexMap<i64, HashSet<String>> = IndexMap::new();
     let mut k = IndexMap::new();
@@ -198,13 +198,17 @@ fn note_batch(
     }
     let covering: Vec<(i64, HashSet<String>)> = covering.into_iter().collect();
     if k.is_empty() {
-        return (None, covering);
+        return (None, covering, false);
     }
-    let batches = state.applying.get_or_insert_with(Vec::new);
-    let id = batches
+    let Some(id) = state
+        .applying
         .iter()
-        .map(|b| b.id.saturating_add(1))
-        .fold(now, i64::max);
+        .flatten()
+        .try_fold(now, |acc, b| b.id.checked_add(1).map(|next| acc.max(next)))
+    else {
+        return (None, covering, true);
+    };
+    let batches = state.applying.get_or_insert_with(Vec::new);
     let batch = ApplyBatch {
         id,
         p: prefix.to_owned(),
@@ -218,7 +222,7 @@ fn note_batch(
         k,
     };
     batches.push(batch.clone());
-    (Some(batch), covering)
+    (Some(batch), covering, false)
 }
 
 fn drop_batch(state: &mut ScopeState, id: i64) {
@@ -259,7 +263,14 @@ pub fn write_ahead(
     if options.persist_applying.is_none() {
         return WriteAhead::none();
     }
-    let (batch, held) = note_batch(state, prefix, keys, now, launch);
+    let (batch, held, id_exhausted) = note_batch(state, prefix, keys, now, launch);
+    if id_exhausted {
+        return WriteAhead {
+            batch: None,
+            held,
+            failed: true,
+        };
+    }
     let Some(batch) = batch else {
         return WriteAhead {
             batch: None,
@@ -387,41 +398,62 @@ pub fn finish_held(
 fn drop_repeated_steps(list: &mut Vec<ApplyBatch>, launch: &str) -> u64 {
     let mut earlier: Vec<usize> = (0..list.len()).filter(|&i| list[i].l != launch).collect();
     earlier.sort_by_key(|&i| list[i].id);
-    let mut prefix_seq: HashMap<String, usize> = HashMap::new();
-    let mut latest: HashMap<(String, String), (usize, usize, Step)> = HashMap::new();
+    let mut dropped = 0u64;
+    let mut prev_by_prefix: HashMap<String, usize> = HashMap::new();
+    for &i in &earlier {
+        let prefix = list[i].p.clone();
+        if let Some(&prior) = prev_by_prefix.get(&prefix) {
+            let subsumed = !list[prior].k.is_empty()
+                && list[prior].ok.is_some() == list[i].ok.is_some()
+                && list[prior].r.is_some() == list[i].r.is_some()
+                && list[prior]
+                    .k
+                    .iter()
+                    .all(|(key, step)| list[i].k.get(key) == Some(step));
+            if subsumed {
+                let prior_at = list[prior].at;
+                dropped += list[prior].k.len() as u64;
+                list[prior].k.clear();
+                list[i].at = list[i].at.max(prior_at);
+            }
+        }
+        prev_by_prefix.insert(prefix, i);
+    }
+    let mut latest: HashMap<(String, String), (usize, Step)> = HashMap::new();
     let mut cut_from: HashMap<usize, Vec<String>> = HashMap::new();
+    let mut bump_at: HashMap<usize, Millis> = HashMap::new();
     for i in earlier {
+        if list[i].k.is_empty() {
+            continue;
+        }
         let r_set = list[i].r.is_some();
         let ok_set = list[i].ok.is_some();
         let prefix = list[i].p.clone();
-        let seq = {
-            let slot = prefix_seq.entry(prefix.clone()).or_insert(0);
-            *slot += 1;
-            *slot
-        };
+        let at = list[i].at;
         for (key, step) in &list[i].k {
             let id = (prefix.clone(), key.clone());
-            let alike = latest.get(&id).and_then(|(prior, prior_seq, prior_step)| {
+            let alike = latest.get(&id).and_then(|(prior, prior_step)| {
                 (list[*prior].ok.is_some() == ok_set
                     && list[*prior].r.is_some() == r_set
                     && prior_step == step)
-                    .then_some((*prior, *prior_seq))
+                    .then_some(*prior)
             });
-            if let Some((prior, prior_seq)) = alike {
-                if seq == prior_seq + 1 {
-                    cut_from.entry(prior).or_default().push(key.clone());
-                    latest.insert(id, (i, seq, step.clone()));
-                } else if list[i].at.saturating_sub(list[prior].at) >= UNSEEN_KEPT_MS / 2 {
-                    latest.insert(id, (i, seq, step.clone()));
-                } else {
-                    cut_from.entry(i).or_default().push(key.clone());
+            if let Some(prior) = alike {
+                cut_from.entry(i).or_default().push(key.clone());
+                if at > list[prior].at {
+                    bump_at
+                        .entry(prior)
+                        .and_modify(|seen| *seen = (*seen).max(at))
+                        .or_insert(at);
                 }
             } else {
-                latest.insert(id, (i, seq, step.clone()));
+                latest.insert(id, (i, step.clone()));
             }
         }
     }
-    let mut dropped = 0u64;
+    for (prior, at) in bump_at {
+        list[prior].at = list[prior].at.max(at);
+    }
     for (i, repeated) in cut_from {
         dropped += repeated.len() as u64;
         let gone: HashSet<&String> = repeated.iter().collect();
@@ -516,19 +548,29 @@ pub fn failed_targets(
     prefix: &str,
     launch: &str,
 ) -> Option<HashMap<String, HashSet<String>>> {
-    let mut targets: Option<HashMap<String, HashSet<String>>> = None;
-    for batch in state.applying.iter().flatten() {
-        if batch.f.is_none() || batch.l != launch || batch.p != prefix {
-            continue;
-        }
-        let map = targets.get_or_insert_with(HashMap::new);
-        for (key, (_, to)) in &batch.k {
-            map.entry(key.clone())
-                .or_default()
-                .insert(to.clone().unwrap_or_else(|| ABSENT.to_owned()));
+    let mut same: Vec<&ApplyBatch> = state
+        .applying
+        .iter()
+        .flatten()
+        .filter(|b| b.l == launch && b.p == prefix)
+        .collect();
+    same.sort_by_key(|b| b.id);
+    let mut targets: HashMap<String, HashSet<String>> = HashMap::new();
+    for batch in same {
+        if batch.f.is_some() {
+            for (key, (_, to)) in &batch.k {
+                targets
+                    .entry(key.clone())
+                    .or_default()
+                    .insert(to.clone().unwrap_or_else(|| ABSENT.to_owned()));
+            }
+        } else {
+            for key in batch.k.keys() {
+                targets.remove(key);
+            }
         }
     }
-    targets
+    (!targets.is_empty()).then_some(targets)
 }
 
 pub fn take_reapplied(state: &mut ScopeState) -> u64 {
@@ -800,16 +842,16 @@ pub fn rest_with_applying(state: &ScopeState, rest: &mut serde_json::Map<String,
     let mut trimmed = serde_json::Map::new();
     for b in applying {
         let cut = b.cut.clone().unwrap_or_default();
-        if cut.is_empty() && b.r.is_none() && b.f.is_none() && b.ok.is_none() {
-            continue;
-        }
         let kept: Vec<String> = b.k.keys().cloned().collect();
         let mut t = serde_json::Map::new();
-        if cut.len() < kept.len() {
-            t.insert("e".into(), cut.into());
-        } else {
-            t.insert("k".into(), kept.into());
+        if !cut.is_empty() {
+            if cut.len() < kept.len() {
+                t.insert("e".into(), cut.into());
+            } else {
+                t.insert("k".into(), kept.into());
+            }
         }
+        t.insert("at".into(), b.at.into());
         for (flag, on) in [("r", b.r), ("f", b.f), ("ok", b.ok)] {
             if on.is_some() {
                 t.insert(flag.into(), 1.into());
@@ -833,12 +875,10 @@ pub fn batches_from_rest(
     rest: &serde_json::Map<String, Value>,
     before: Option<&Vec<ApplyBatch>>,
 ) -> Option<Vec<ApplyBatch>> {
-    let ids: Option<HashSet<i64>> = rest.get("applyingIds").and_then(Value::as_array).map(|l| {
-        l.iter()
-            .filter_map(Value::as_f64)
-            .map(|f| f as i64)
-            .collect()
-    });
+    let ids: Option<HashSet<i64>> = rest
+        .get("applyingIds")
+        .and_then(Value::as_array)
+        .map(|l| l.iter().filter_map(int_i64).collect());
     let trims = rest.get("applyingTrimmed").and_then(Value::as_object);
     let mut out = Vec::new();
     for batch in before.into_iter().flatten() {
@@ -852,7 +892,8 @@ pub fn batches_from_rest(
             out.push(batch.clone());
             continue;
         };
-        let kept = key_list(trim.get("k"));
+        let kept: Option<HashSet<String>> =
+            key_list(trim.get("k")).map(|l| l.into_iter().collect());
         let cut_keys: HashSet<String> = key_list(trim.get("e"))
             .unwrap_or_default()
             .into_iter()
@@ -866,13 +907,17 @@ pub fn batches_from_rest(
             continue;
         }
         let mut all_cut = batch.cut.clone().unwrap_or_default();
+        let mut seen_cut: HashSet<String> = all_cut.iter().cloned().collect();
         for key in batch.k.keys() {
-            if !next.k.contains_key(key) && !all_cut.contains(key) {
+            if !next.k.contains_key(key) && seen_cut.insert(key.clone()) {
                 all_cut.push(key.clone());
             }
         }
         if !all_cut.is_empty() {
             next.cut = Some(all_cut);
+        }
+        if let Some(at) = trim.get("at").and_then(int_i64) {
+            next.at = at;
         }
         for (flag, slot) in [("r", &mut next.r), ("f", &mut next.f), ("ok", &mut next.ok)] {
             *slot = trim.get(flag).map(|_| 1);

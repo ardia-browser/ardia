@@ -332,9 +332,13 @@ impl AppCoordinator {
         if self.is_webkit_page(tab) {
             let origin = crate::webkit::services::page_url(tab)
                 .and_then(|url| crate::webkit::site_settings::origin_of(&url))?;
+            let count = crate::webkit::file_panel::document_count(tab);
+            if count == 0 {
+                return None;
+            }
             return Some(Document {
                 engine_tab: 0,
-                count: self.webkit_document_count(tab),
+                count,
                 origin,
             });
         }
@@ -349,7 +353,8 @@ impl AppCoordinator {
 
     fn tab_document_version(&self, tab: &TabId) -> Option<(u64, i32)> {
         if self.is_webkit_page(tab) {
-            return Some((0, self.webkit_document_count(tab)));
+            let count = crate::webkit::file_panel::document_count(tab);
+            return (count != 0).then_some((0, count));
         }
         let engine_tab = self.engine_tab(tab)?;
         let info = self.engine()?.tab_info(engine_tab).ok()?;
@@ -425,7 +430,11 @@ impl AppCoordinator {
         let Some(window) = state.tab(tab.as_str()).map(|t| t.window_id.clone()) else {
             return ArmedPanel::NotArmed;
         };
-        let Some((engine_tab, documents)) = self.tab_document_version(tab) else {
+        let Some((engine_tab, documents)) = (match ask.documents {
+            Some(0) => None,
+            Some(count) => Some((0, count)),
+            None => self.tab_document_version(tab),
+        }) else {
             return ArmedPanel::NotArmed;
         };
         let chooser = Chooser {

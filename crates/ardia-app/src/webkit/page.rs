@@ -858,6 +858,7 @@ mod mac {
             }
             self.ivars().find.borrow_mut().active = 0;
             if let Some(tab) = self.ivars().tab.borrow().as_ref() {
+                crate::webkit::file_panel::note_committed(tab);
                 crate::webkit::services::forget_frames(tab);
                 drop_capture_requests(tab);
             }
@@ -2013,12 +2014,14 @@ mod mac {
     }
 
     pub fn close(tab: &TabId) {
+        crate::webkit::file_panel::forget_tab(tab);
         if let Some(page) = PAGES.with(|pages| pages.borrow_mut().remove(tab)) {
             retire(page);
         }
     }
 
     pub fn hold_retiring(tab: &TabId) -> Option<NativeViewHandle> {
+        crate::webkit::file_panel::forget_tab(tab);
         let page = PAGES.with(|pages| pages.borrow_mut().remove(tab))?;
         *page.delegate.ivars().sink.borrow_mut() = None;
         let handle = handle_of(&page.web);

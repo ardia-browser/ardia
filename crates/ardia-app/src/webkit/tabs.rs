@@ -1110,10 +1110,6 @@ impl AppCoordinator {
             .or_default() += 1;
     }
 
-    pub(crate) fn webkit_document_count(&self, tab: &TabId) -> i32 {
-        self.document_of(tab) as i32
-    }
-
     fn document_of(&self, tab: &TabId) -> u64 {
         self.bridge
             .lock()

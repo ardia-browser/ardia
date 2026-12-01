@@ -661,7 +661,8 @@ fn run_open_panel(
     if with_safety(delegate, |s| s.file_panel.is_some()) {
         return answer.give(None);
     }
-    let ask = panels::ask_of(parameters, frame);
+    let mut ask = panels::ask_of(parameters, frame);
+    ask.documents = Some(file_panel::document_count(&tab));
     crate::webkit::telemetry::note_webkit_count("filePanel");
     match file_panel::armed(&tab, &ask) {
         ArmedPanel::Chose(paths) => return answer.give(file_panel::picks(paths, ask.multiple)),

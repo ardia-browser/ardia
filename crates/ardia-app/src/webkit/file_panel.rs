@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 use ardia_engine::ArmedPanel;
 use ardia_state::TabId;
@@ -20,6 +22,32 @@ pub struct UploadAsk {
     pub multiple: bool,
     pub directories: bool,
     pub origin: String,
+    pub documents: Option<i32>,
+}
+
+static NEXT_DOCUMENT: AtomicI32 = AtomicI32::new(1);
+static DOCUMENTS: Mutex<Option<HashMap<TabId, i32>>> = Mutex::new(None);
+
+pub fn note_committed(tab: &TabId) -> i32 {
+    let next = NEXT_DOCUMENT.fetch_add(1, Ordering::Relaxed);
+    let mut map = DOCUMENTS.lock();
+    map.get_or_insert_with(HashMap::new)
+        .insert(tab.clone(), next);
+    next
+}
+
+pub fn document_count(tab: &TabId) -> i32 {
+    DOCUMENTS
+        .lock()
+        .as_ref()
+        .and_then(|map| map.get(tab).copied())
+        .unwrap_or(0)
+}
+
+pub fn forget_tab(tab: &TabId) {
+    if let Some(map) = DOCUMENTS.lock().as_mut() {
+        map.remove(tab);
+    }
 }
 
 pub fn frame_origin(protocol: &str, host: &str, port: isize) -> String {
@@ -243,6 +271,7 @@ pub(crate) mod mac {
                 multiple: multiple.as_bool(),
                 directories: directories.as_bool(),
                 origin,
+                documents: None,
             }
         }
     }

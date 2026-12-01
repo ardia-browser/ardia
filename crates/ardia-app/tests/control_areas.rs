@@ -1098,6 +1098,7 @@ fn a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser() {
             multiple: false,
             directories: true,
             origin: "https://a.example".into(),
+            documents: None,
         },
     );
     assert_eq!(
@@ -1116,6 +1117,7 @@ fn a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser() {
             multiple: false,
             directories: false,
             origin: "https://evil.example".into(),
+            documents: None,
         },
     );
     assert_eq!(
@@ -1132,6 +1134,7 @@ fn a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser() {
                 multiple: false,
                 directories: false,
                 origin: "https://b.example".into(),
+                documents: None,
             },
         ),
         ArmedPanel::NotArmed,
@@ -1144,6 +1147,7 @@ fn a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser() {
             multiple: false,
             directories: false,
             origin: "https://a.example".into(),
+            documents: None,
         },
     ) else {
         panic!("a WebKit file chooser in the tab takes the arm");
@@ -1152,7 +1156,7 @@ fn a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser() {
     assert!(picked[0].ends_with("/0/report.pdf"));
     assert_eq!(rig.arm_row(&first)["state"], "answered");
     let second = arm(&mut rig);
-    rig.navigate(&tab, "https://a.example/");
+    let next_doc = ardia_app::webkit::file_panel::note_committed(&tab);
     assert_eq!(
         rig.app.answer_armed_webkit_panel(
             &tab,
@@ -1160,12 +1164,14 @@ fn a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser() {
                 multiple: false,
                 directories: false,
                 origin: "https://a.example".into(),
+                documents: Some(next_doc),
             },
         ),
         ArmedPanel::NotArmed,
-        "a WebKit upload arm ends once the tab leaves its armed document"
+        "a native WebKit commit ends the arm before any queued event runs"
     );
     assert_eq!(rig.arm_row(&second)["reason"], "navigated");
+    ardia_app::webkit::file_panel::forget_tab(&tab);
 }
 
 #[test]

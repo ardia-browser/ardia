@@ -1,7 +1,6 @@
 process-wide-view-state crates/ardia-ui/src/window/native_views.rs::RETIRED_LATEST AppKit page views retired across every window; one queue per process
 process-wide-view-state crates/ardia-ui/src/window/native_views.rs::RETIRED_PAGES AppKit page views retired across every window; one queue per process
 process-wide-view-state crates/ardia-ui/src/window/native_views.rs::HELD_ELSEWHERE native views a window lends another; shared by design
-process-wide-view-state crates/ardia-ui/src/press_telemetry.rs::PRESSES the app's one press-telemetry tally; no test reads it
 process-wide-view-state crates/ardia-ui/src/press_telemetry.rs::SWITCHER the app's one press-telemetry tally; no test reads it
 process-wide-view-state crates/ardia-ui/src/press_telemetry.rs::WATCHING the app's one press-telemetry tally; no test reads it
 process-wide-view-state crates/ardia-ui/src/launch_frames.rs::WATCHING the app launches once; launch frame timings

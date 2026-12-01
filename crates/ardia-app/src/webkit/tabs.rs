@@ -347,6 +347,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn forget_webkit_page(&self, tab: &TabId) {
+        self.end_upload_arms_for_unbound_tab(tab);
         self.webkit_services_closed(tab);
         let mut bridge = self.bridge.lock();
         bridge.webkit.visited.remove(tab);
@@ -700,6 +701,7 @@ impl AppCoordinator {
             }
             WebKitEvent::Committed => {
                 self.note_document(&tab, PageEngine::Webkit);
+                self.note_document_committed_for_file_arms();
                 crate::control_events::note_webkit_commit(&tab);
                 self.note_plugin_webkit_commit(&tab);
                 self.bridge.lock().webkit.visited.remove(&tab);
@@ -1106,6 +1108,10 @@ impl AppCoordinator {
             .documents
             .entry(tab.clone())
             .or_default() += 1;
+    }
+
+    pub(crate) fn webkit_document_count(&self, tab: &TabId) -> i32 {
+        self.document_of(tab) as i32
     }
 
     fn document_of(&self, tab: &TabId) -> u64 {

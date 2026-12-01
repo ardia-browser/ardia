@@ -329,6 +329,15 @@ impl AppCoordinator {
     }
 
     fn tab_document(&self, tab: &TabId) -> Option<Document> {
+        if self.is_webkit_page(tab) {
+            let origin = crate::webkit::services::page_url(tab)
+                .and_then(|url| crate::webkit::site_settings::origin_of(&url))?;
+            return Some(Document {
+                engine_tab: 0,
+                count: self.webkit_document_count(tab),
+                origin,
+            });
+        }
         let engine_tab = self.engine_tab(tab)?;
         let info = self.engine()?.tab_info(engine_tab).ok()?;
         Some(Document {
@@ -339,6 +348,9 @@ impl AppCoordinator {
     }
 
     fn tab_document_version(&self, tab: &TabId) -> Option<(u64, i32)> {
+        if self.is_webkit_page(tab) {
+            return Some((0, self.webkit_document_count(tab)));
+        }
         let engine_tab = self.engine_tab(tab)?;
         let info = self.engine()?.tab_info(engine_tab).ok()?;
         Some((engine_tab.get(), info.committed_document_count))
@@ -395,6 +407,56 @@ impl AppCoordinator {
             return ArmedPanel::NotArmed;
         };
         let state = self.store().snapshot();
+        self.answer_armed_panel_in(&state, state_window.as_str(), None, ask)
+    }
+
+    pub fn answer_armed_webkit_panel(
+        &self,
+        tab: &ardia_state::TabId,
+        ask: &crate::webkit::file_panel::UploadAsk,
+    ) -> ArmedPanel {
+        if ask.directories {
+            return ArmedPanel::NotArmed;
+        }
+        let state = self.store().snapshot();
+        if !crate::control_methods::eligible_tab(&state, tab.as_str()) {
+            return ArmedPanel::NotArmed;
+        }
+        let Some(window) = state.tab(tab.as_str()).map(|t| t.window_id.clone()) else {
+            return ArmedPanel::NotArmed;
+        };
+        let Some((engine_tab, documents)) = self.tab_document_version(tab) else {
+            return ArmedPanel::NotArmed;
+        };
+        let chooser = Chooser {
+            tab: tab.as_str(),
+            engine_tab,
+            window: Some(window.as_str()),
+            multiple: ask.multiple,
+            files: true,
+            origin: ask.origin.as_str(),
+            documents,
+        };
+        let (answer, counts) = self
+            .file_arms
+            .answer_chooser(&state, &chooser, now_seconds())
+            .finish();
+        record(counts);
+        self.sweep_file_arm_copies_later();
+        match answer {
+            None => ArmedPanel::NotArmed,
+            Some(None) => ArmedPanel::Cancel,
+            Some(Some(paths)) => ArmedPanel::Chose(paths),
+        }
+    }
+
+    fn answer_armed_panel_in(
+        &self,
+        state: &BrowserState,
+        state_window: &str,
+        tab: Option<&str>,
+        ask: &FilePanelAsk,
+    ) -> ArmedPanel {
         let fallback = self.config.data_dir.as_ref().map(|dir| {
             dir.join(DOWNLOAD_STAGING_ROOT)
                 .to_string_lossy()
@@ -409,8 +471,9 @@ impl AppCoordinator {
             name: ask.name.clone(),
         };
         let place = PanelPlace {
-            state: &state,
-            window: state_window.as_str(),
+            state,
+            window: state_window,
+            tab,
             fallback_root: fallback.as_deref(),
         };
         let (answer, counts) = self

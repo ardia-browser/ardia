@@ -205,7 +205,21 @@ static BOOL InTabPage(id responder) {
 
 - (void)acceptDropsIfShown {
   const BOOL accept = _visible && (_standalone || ![ArdiaWebView revealGapIn:self.window]);
-  for (NSView *sub in self.subviews) AcceptDrops(sub, accept);
+  AcceptDropsInViews(self.subviews, accept);
+}
+
+static BOOL AnyRegisteredDragTypes(NSView *root) {
+  if (root.registeredDraggedTypes.count) return YES;
+  for (NSView *sub in root.subviews)
+    if (AnyRegisteredDragTypes(sub)) return YES;
+  return NO;
+}
+
+- (NSString *)dropRefusalPage {
+  if (AnyRegisteredDragTypes(self)) return @"page_registered";
+  if (!_visible) return @"page_stripped_visible_off";
+  if (!_standalone && [ArdiaWebView revealGapIn:self.window]) return @"page_stripped_reveal_gap";
+  return @"page_stripped_other";
 }
 
 + (void)revealGapChangedIn:(NSWindow *)window {

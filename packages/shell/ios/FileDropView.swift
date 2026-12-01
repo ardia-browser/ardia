@@ -10,6 +10,7 @@ final class FileDropView: ExpoView {
   let onDropUpdate = EventDispatcher()
   var accepts = "links"
   private var count = 0
+  private var refusal: FileDropRefusal.Tracker?
 
   private static let droppedTypes: [NSPasteboard.PasteboardType] = [.fileURL, .URL, .string]
 
@@ -48,24 +49,37 @@ final class FileDropView: ExpoView {
 
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
     count = enabled ? dropped(sender.draggingPasteboard).count : 0
-    guard count > 0 else { return [] }
+    refusal = nil
+    guard count > 0 else {
+      if accepts == "extensionPackages", FileDropRefusal.holdsFiles(sender.draggingPasteboard) {
+        let tracker = FileDropRefusal.Tracker()
+        refusal = tracker
+        if let page = tracker.next(at: sender.draggingLocation, in: window) { reportRefusal(page) }
+      }
+      return []
+    }
     emit("enter", sender)
     return operation(sender)
   }
 
   override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    guard count > 0, enabled else { return [] }
+    guard count > 0, enabled else {
+      if let page = refusal?.next(at: sender.draggingLocation, in: window) { reportRefusal(page) }
+      return []
+    }
     emit("move", sender)
     return operation(sender)
   }
 
   override func draggingExited(_ sender: NSDraggingInfo?) {
+    refusal = nil
     guard count > 0 else { return }
     if let sender { emit("exit", sender) } else { onDropUpdate(["phase": "exit", "x": 0, "y": 0, "count": count, "items": []]) }
     count = 0
   }
 
   override func draggingEnded(_ sender: NSDraggingInfo) {
+    refusal = nil
     guard count > 0 else { return }
     emit("exit", sender)
     count = 0
@@ -84,6 +98,10 @@ final class FileDropView: ExpoView {
     emit("drop", sender, items: items)
     count = 0
     return !items.isEmpty
+  }
+
+  private func reportRefusal(_ page: String) {
+    ShellEvents.send(.app, ArdiaConsentStamp.begin().onto(["type": "fileDropRefused", "phase": "refused", "page": page]))
   }
 
 }

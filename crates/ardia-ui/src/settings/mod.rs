@@ -401,7 +401,12 @@ impl SettingsWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.stop_recording(cx);
         self.drop_search(cx);
+        if self.automations.has_sheet() {
+            automations::close_sheet(self, cx);
+            window.focus(&self.focus, cx);
+        }
         if self.rename_sheet.is_some() || self.site_sheet.is_some() || self.clean_up_sheet.is_some()
         {
             self.close_sheets(window, cx);

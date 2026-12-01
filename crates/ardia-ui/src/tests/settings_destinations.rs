@@ -611,6 +611,46 @@ fn destination_arrival_dismisses_clean_up_sheet(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn destination_arrival_stops_shortcut_recording(cx: &mut TestAppContext) {
+    let (browser, _) = second_profile_browser(cx);
+    let settings = open_settings_for(&browser.host, cx);
+    settings
+        .update(cx, |view, window, cx| {
+            view.handle(Msg::command("keyboardShortcuts"), window, cx);
+            view.handle(
+                Msg::Recording(Some(gpui::SharedString::from("newTab"))),
+                window,
+                cx,
+            );
+        })
+        .expect("open");
+    cx.run_until_parked();
+    assert_eq!(
+        settings
+            .read_with(cx, |v, _| v.recording().cloned())
+            .expect("open"),
+        Some(gpui::SharedString::from("newTab"))
+    );
+
+    settings
+        .update(cx, |view, window, cx| {
+            view.handle(Msg::command("openSettings:advanced"), window, cx);
+        })
+        .expect("open");
+    cx.run_until_parked();
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.pane()).expect("open"),
+        Pane::Advanced
+    );
+    assert_eq!(
+        settings
+            .read_with(cx, |v, _| v.recording().cloned())
+            .expect("open"),
+        None
+    );
+}
+
+#[gpui::test]
 fn settings_window_handles_targeted_commands_in_place(cx: &mut TestAppContext) {
     let (browser, work) = second_profile_browser(cx);
     let settings = open_settings_for(&browser.host, cx);

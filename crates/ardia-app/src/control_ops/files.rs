@@ -281,7 +281,7 @@ impl AppCoordinator {
         self.answer_armed_panel_in(&state, state_window.as_str(), ask)
     }
 
-    pub(crate) fn answer_armed_webkit_panel(
+    pub fn answer_armed_webkit_panel(
         &self,
         tab: &ardia_state::TabId,
         ask: crate::webkit::file_panel::UploadAsk,

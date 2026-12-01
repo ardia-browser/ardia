@@ -449,6 +449,7 @@ mod mac {
                 if let Some(tab) = self.ivars().tab.borrow().as_ref() {
                     crate::webkit::media::page_gone(tab);
                 }
+                cancel_dialogs(self);
                 self.emit(WebKitEvent::Crashed);
                 self.queue_navigation();
             }

@@ -984,6 +984,50 @@ fn files_arm_upload_answers_the_tabs_next_chooser_with_its_own_copies() {
 }
 
 #[test]
+fn a_webkit_folder_chooser_turns_an_upload_arm_down_and_a_file_chooser_takes_one() {
+    use ardia_app::webkit::file_panel::UploadAsk;
+    let mut rig = files_rig();
+    let (_scratch, real) = real_dir();
+    let report = real.join("report.pdf");
+    std::fs::write(&report, "pdf").expect("write");
+    let tab = rig.open("https://a.example/");
+    let arm = |rig: &mut Rig| {
+        rig.result(
+            "files.armUpload",
+            json!({ "tab": tab.as_str(), "paths": [text(&report)] }),
+        )
+    };
+    let first = arm(&mut rig);
+    let folder = rig.app.answer_armed_webkit_panel(
+        &tab,
+        UploadAsk {
+            multiple: false,
+            directories: true,
+        },
+    );
+    assert!(
+        !matches!(folder, ArmedPanel::Chose(_)),
+        "a folder chooser never gets an armed file"
+    );
+    let row = rig.arm_row(&first);
+    assert_eq!(row["state"], "failed");
+    assert_eq!(row["reason"], "wantsFolder");
+    let second = arm(&mut rig);
+    let ArmedPanel::Chose(picked) = rig.app.answer_armed_webkit_panel(
+        &tab,
+        UploadAsk {
+            multiple: false,
+            directories: false,
+        },
+    ) else {
+        panic!("a WebKit file chooser in the tab takes the arm");
+    };
+    assert_eq!(picked.len(), 1);
+    assert!(picked[0].ends_with("/0/report.pdf"));
+    assert_eq!(rig.arm_row(&second)["state"], "answered");
+}
+
+#[test]
 fn files_arm_upload_refuses_bad_paths_and_tabs_before_copying_anything() {
     let mut rig = files_rig();
     let (_scratch, real) = real_dir();

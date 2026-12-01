@@ -47,7 +47,6 @@ struct Safety {
     waiting: VecDeque<DialogRequest>,
     shown: Option<ShownDialog>,
     file_panel: Option<FilePanelSlot>,
-    file_panel_seq: u64,
     script_dialogs: usize,
     suppressed: bool,
     retry_queued: bool,
@@ -74,6 +73,7 @@ thread_local! {
     static EXTERNAL_GRANTS: RefCell<HashSet<ExternalGrant>> = RefCell::new(HashSet::new());
     static NEXT_EXTERNAL: Cell<u64> = const { Cell::new(0) };
     static NEXT_TRUST: Cell<u64> = const { Cell::new(0) };
+    static FILE_PANEL_SEQ: Cell<u64> = const { Cell::new(0) };
     static HISTORY_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static PUMP: RefCell<Option<Retained<MainPump>>> = const { RefCell::new(None) };
 }
@@ -524,14 +524,16 @@ fn run_open_panel(
         log::info!("[webkit] file panel (background mode, not shown)");
         return answer.give(None);
     }
-    let id = with_safety(delegate, |s| {
-        s.file_panel_seq += 1;
+    let id = FILE_PANEL_SEQ.with(|seq| {
+        seq.set(seq.get() + 1);
+        seq.get()
+    });
+    with_safety(delegate, |s| {
         s.file_panel = Some(FilePanelSlot {
-            id: s.file_panel_seq,
+            id,
             answer: answer.clone(),
             panel: None,
-        });
-        s.file_panel_seq
+        })
     });
     let key = key(delegate);
     let release = move || {

@@ -1189,7 +1189,8 @@ pub mod native {
                         if marks.is_checked(&command.command, arg) {
                             command.checked = true;
                         }
-                        if marks.is_disabled(&command.command, arg) {
+                        let follows_key_window = command.command == "findInPage" && arg.is_none();
+                        if !follows_key_window && marks.is_disabled(&command.command, arg) {
                             command.enabled = false;
                             if crate::menu_marks::HIDDEN_WHEN_DISABLED
                                 .contains(&command.command.as_str())

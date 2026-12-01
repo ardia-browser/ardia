@@ -333,7 +333,7 @@ impl AppCoordinator {
         use crate::control_methods::{
             DEVTOOLS_ENDPOINT_CALL, LEFT, endpoint_from_engine, endpoint_from_status,
         };
-        let Some(scope) = self.control_token_scope(connection) else {
+        let Some(scope) = self.claim_control_token_scope(connection) else {
             return done(Err(ControlError::new("failed", LEFT)));
         };
         let Some(engine) = self.engine() else {
@@ -354,7 +354,7 @@ impl AppCoordinator {
                 crate::control_doorbell::TokenScope::Server => None,
             };
             let read = match secret.await {
-                Ok(reply) => endpoint_from_engine(reply.expose()),
+                Ok(reply) => endpoint_from_engine(reply.expose(), granted.as_deref()),
                 Err(_) if granted.is_some() => Err(crate::control_methods::UNREADABLE),
                 Err(_) => {
                     let Some(engine) = weak.upgrade().and_then(|c| c.engine()) else {
@@ -370,13 +370,14 @@ impl AppCoordinator {
                 return done(Err(ControlError::new("failed", LEFT)));
             };
             if !coordinator.program_control_on() {
+                if let Some(id) = granted {
+                    coordinator.revoke_devtools_grant(id);
+                }
                 return done(Err(ControlError::new("failed", CONTROL_OFF)));
             }
             if !coordinator.control_connection_live(connection) {
-                let per_connection =
-                    crate::control_doorbell::token_grant_for_connection(connection);
-                if granted.as_deref() == Some(per_connection.as_str()) {
-                    coordinator.revoke_devtools_grant(per_connection);
+                if let Some(id) = granted {
+                    coordinator.revoke_devtools_grant(id);
                 }
                 return done(Err(ControlError::new("failed", LEFT)));
             }

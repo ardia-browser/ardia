@@ -43,6 +43,17 @@ std::optional<std::string> TokenGrants::Issue(std::string_view grant,
                                               std::optional<double> until,
                                               double now,
                                               std::string fresh_token) {
+  std::optional<Issued> issued =
+      IssueInstance(grant, until, now, std::move(fresh_token));
+  return issued ? std::optional<std::string>(std::move(issued->token))
+                : std::nullopt;
+}
+
+std::optional<TokenGrants::Issued> TokenGrants::IssueInstance(
+    std::string_view grant,
+    std::optional<double> until,
+    double now,
+    std::string fresh_token) {
   if (!ValidGrantId(grant) || fresh_token.empty() || !std::isfinite(now) ||
       (until && (!std::isfinite(*until) || *until <= now))) {
     return std::nullopt;
@@ -50,10 +61,12 @@ std::optional<std::string> TokenGrants::Issue(std::string_view grant,
   auto found = grants_.find(grant);
   if (found != grants_.end() && LiveAt(found->second.until, now)) {
     found->second.until = until;
-    return found->second.token;
+    return Issued{found->second.token, found->second.generation, false};
   }
+  bool replaced_expired = false;
   if (found != grants_.end()) {
     grants_.erase(found);
+    replaced_expired = true;
   }
   if (grants_.size() >= kMaxTokenGrants) {
     return std::nullopt;
@@ -63,9 +76,11 @@ std::optional<std::string> TokenGrants::Issue(std::string_view grant,
       return std::nullopt;
     }
   }
+  const uint64_t generation = next_generation_++;
   std::string token = fresh_token;
-  grants_.emplace(std::string(grant), Grant{std::move(fresh_token), until});
-  return token;
+  grants_.emplace(std::string(grant),
+                  Grant{std::move(fresh_token), until, generation});
+  return Issued{std::move(token), generation, replaced_expired};
 }
 
 bool TokenGrants::Revoke(std::string_view grant) {
@@ -79,13 +94,20 @@ bool TokenGrants::Revoke(std::string_view grant) {
 
 std::optional<std::string> TokenGrants::GrantFor(std::string_view token,
                                                  double now) const {
-  std::optional<std::string> match;
+  std::optional<Match> match = MatchFor(token, now);
+  return match ? std::optional<std::string>(std::move(match->grant))
+               : std::nullopt;
+}
+
+std::optional<TokenGrants::Match> TokenGrants::MatchFor(std::string_view token,
+                                                        double now) const {
+  std::optional<Match> match;
   for (const auto& [id, held] : grants_) {
     const bool same = held.token.size() == token.size() &&
                       crypto::SecureMemEqual(base::as_byte_span(held.token),
                                              base::as_byte_span(token));
     if (same && !match && LiveAt(held.until, now)) {
-      match = id;
+      match = Match{id, held.generation};
     }
   }
   return match;
@@ -94,6 +116,14 @@ std::optional<std::string> TokenGrants::GrantFor(std::string_view token,
 bool TokenGrants::Live(std::string_view grant, double now) const {
   auto found = grants_.find(grant);
   return found != grants_.end() && LiveAt(found->second.until, now);
+}
+
+bool TokenGrants::LiveInstance(std::string_view grant,
+                               uint64_t generation,
+                               double now) const {
+  auto found = grants_.find(grant);
+  return found != grants_.end() && found->second.generation == generation &&
+         LiveAt(found->second.until, now);
 }
 
 std::vector<std::string> TokenGrants::TakeExpired(double now) {

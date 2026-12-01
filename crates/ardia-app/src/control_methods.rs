@@ -591,12 +591,20 @@ impl AppCoordinator {
     }
 }
 
-pub fn endpoint_from_engine(reply: &Value) -> Result<Value, &'static str> {
+pub fn endpoint_from_engine(
+    reply: &Value,
+    expected_grant: Option<&str>,
+) -> Result<Value, &'static str> {
     let port = whole(reply.get("port")).filter(|p| (1..=65535).contains(p));
     let generation = whole(reply.get("generation")).filter(|g| *g > 0);
     let (Some(port), Some(generation)) = (port, generation) else {
         return Err(SERVER_OFF);
     };
+    if let Some(expected) = expected_grant
+        && reply.get("grant").and_then(Value::as_str) != Some(expected)
+    {
+        return Err(UNREADABLE);
+    }
     let token = reply
         .get("token")
         .and_then(Value::as_str)
@@ -728,15 +736,35 @@ mod tests {
     fn devtools_endpoints_are_checked_like_the_old_app() {
         let token = "a".repeat(32);
         assert_eq!(
-            endpoint_from_engine(&json!({ "port": 9222, "generation": 3, "token": token })),
+            endpoint_from_engine(
+                &json!({ "port": 9222, "generation": 3, "token": token }),
+                None
+            ),
             Ok(json!({ "port": 9222, "generation": 3, "token": token }))
         );
         assert_eq!(
-            endpoint_from_engine(&json!({ "port": 0, "generation": 3, "token": token })),
+            endpoint_from_engine(
+                &json!({ "port": 9222, "generation": 3, "token": token, "grant": "c7" }),
+                Some("c7")
+            ),
+            Ok(json!({ "port": 9222, "generation": 3, "token": token }))
+        );
+        assert_eq!(
+            endpoint_from_engine(
+                &json!({ "port": 9222, "generation": 3, "token": token }),
+                Some("c7")
+            ),
+            Err(UNREADABLE)
+        );
+        assert_eq!(
+            endpoint_from_engine(&json!({ "port": 0, "generation": 3, "token": token }), None),
             Err(SERVER_OFF)
         );
         assert_eq!(
-            endpoint_from_engine(&json!({ "port": 9222, "generation": 3, "token": "short" })),
+            endpoint_from_engine(
+                &json!({ "port": 9222, "generation": 3, "token": "short" }),
+                None
+            ),
             Err(UNREADABLE)
         );
         assert_eq!(

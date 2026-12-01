@@ -244,19 +244,31 @@ class ControlServer {
       content::DevToolsAgentHost* host,
       base::RepeatingClosure close) {
     ControlServer& self = Get();
-    std::optional<std::string> grant = self.GrantFor(factory, token);
-    if (!grant) {
+    std::optional<TokenGrants::Match> match = self.MatchFor(factory, token);
+    if (!match) {
       return nullptr;
     }
-    return CreateTokenClient(client, host, std::move(*grant), std::move(close));
+    base::RepeatingCallback<bool()> still_live;
+    if (!match->grant.empty()) {
+      still_live = base::BindRepeating(&ControlServer::GrantInstanceLive,
+                                       base::Unretained(&self), match->grant,
+                                       match->generation);
+    }
+    return CreateTokenClient(client, host, std::move(match->grant),
+                             std::move(still_live), std::move(close));
   }
 
   static bool Accepts(const content::DevToolsSocketFactory* factory,
                       std::string_view token) {
-    return Get().GrantFor(factory, token).has_value();
+    return Get().MatchFor(factory, token).has_value();
   }
 
-  std::optional<std::string> GrantFor(
+  bool GrantInstanceLive(const std::string& grant, uint64_t generation) const {
+    return state_ == State::kRunning &&
+           grants_.LiveInstance(grant, generation, Now());
+  }
+
+  std::optional<TokenGrants::Match> MatchFor(
       const content::DevToolsSocketFactory* factory,
       std::string_view token) const {
     if (!factory || factory != factory_ || state_ != State::kRunning ||
@@ -266,9 +278,9 @@ class ControlServer {
     if (!token_.empty() && token.size() == token_.size() &&
         crypto::SecureMemEqual(base::as_byte_span(token),
                                base::as_byte_span(token_))) {
-      return std::string();
+      return TokenGrants::Match{std::string(), 0};
     }
-    return grants_.GrantFor(token, Now());
+    return grants_.MatchFor(token, Now());
   }
 
   static double Now() {
@@ -314,9 +326,14 @@ class ControlServer {
       return reply.Send(base::DictValue().Set("state", "off"));
     }
     std::string token = token_;
-    if (const base::Value* grant_value = args.Find("grant")) {
+    std::string issued_grant;
+    const base::Value* grant_value = args.Find("grant");
+    const base::Value* until_value = args.Find("until");
+    if (!grant_value && until_value && !until_value->is_none()) {
+      return reply.Error("until needs grant");
+    }
+    if (grant_value) {
       const std::string* grant = grant_value->GetIfString();
-      const base::Value* until_value = args.Find("until");
       std::optional<double> until;
       if (until_value && !until_value->is_none()) {
         if (!until_value->is_double() && !until_value->is_int()) {
@@ -327,12 +344,16 @@ class ControlServer {
       if (!grant || !TokenGrants::ValidGrantId(*grant)) {
         return reply.Error("bad grant");
       }
-      std::optional<std::string> issued =
-          grants_.Issue(*grant, until, Now(), FreshToken());
+      std::optional<TokenGrants::Issued> issued =
+          grants_.IssueInstance(*grant, until, Now(), FreshToken());
       if (!issued) {
         return reply.Error("no grant");
       }
-      token = std::move(*issued);
+      if (issued->replaced_expired) {
+        CloseTokenClientsOf(*grant);
+      }
+      token = std::move(issued->token);
+      issued_grant = *grant;
       ArmGrantExpiry();
     }
     if (token.empty()) {
@@ -343,13 +364,17 @@ class ControlServer {
     answer.Set("port", port_);
     answer.Set("generation", static_cast<int>(generation_));
     answer.Set("token", std::move(token));
+    if (!issued_grant.empty()) {
+      answer.Set("grant", std::move(issued_grant));
+    }
     reply.SendSecret(std::move(answer));
   }
 
-  int RevokeGrant(std::string_view grant) {
-    grants_.Revoke(grant);
+  base::DictValue RevokeGrant(std::string_view grant) {
+    const bool revoked = grants_.Revoke(grant);
     ArmGrantExpiry();
-    return CloseTokenClientsOf(grant);
+    const int closed = CloseTokenClientsOf(grant);
+    return base::DictValue().Set("revoked", revoked).Set("closed", closed);
   }
 
  private:
@@ -582,8 +607,7 @@ AC_ARGS_CALL(ac_cli_token_revoke) {
   if (!ardia::TokenGrants::ValidGrantId(grant)) {
     return out.Error("bad grant");
   }
-  out.Send(base::DictValue().Set(
-      "closed", ardia::ControlServer::Get().RevokeGrant(grant)));
+  out.Send(ardia::ControlServer::Get().RevokeGrant(grant));
 }
 
 AC_ARGS_CALL(ac_cli_owns_tab) {

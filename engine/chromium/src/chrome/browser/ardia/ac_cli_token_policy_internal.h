@@ -42,6 +42,7 @@ inline constexpr size_t kMaxWithheld = 4096;
 
 bool NeedsResponse(std::string_view method);
 bool TargetIdRefused(const std::string* target_id);
+bool AnyPrivateProfile();
 uint64_t& RefusedTotal();
 uint64_t& ClosedTotal();
 bool OffTheRecord(content::BrowserContext* context);
@@ -62,10 +63,12 @@ class TokenClient : public ArdiaDevToolsTokenClient {
   TokenClient(content::DevToolsAgentHostClient* client,
               content::DevToolsAgentHost* host,
               std::string grant,
+              base::RepeatingCallback<bool()> still_live,
               base::RepeatingClosure close);
   ~TokenClient() override;
 
   const std::string& grant() const { return grant_; }
+  bool closed() const { return closed_; }
   void Close();
 
   bool FilterCommand(std::string& message, std::string* reply) override;
@@ -75,16 +78,20 @@ class TokenClient : public ArdiaDevToolsTokenClient {
   bool MayAttachToRenderFrameHost(content::RenderFrameHost* frame) override;
 
  private:
+  bool CheckLive();
   void ForgetSession(const std::string& session);
   void ForgetSessionTree(const std::string& session);
   void NoteTargetEvent(std::string_view method, const std::string& message);
   bool FilterTargetEvent(std::string_view method, std::string& message);
-  void Withhold(const std::string& target_id);
+  bool Withhold(const std::string& session, const std::string& target_id);
   std::optional<std::string_view> Refusal(const std::string& method,
                                           const std::string& session,
                                           const base::DictValue* params) const;
   bool OnBrowserTarget(const std::string& session) const;
-  bool FilterResponse(int id, const std::string& method, std::string& message);
+  bool FilterResponse(int id,
+                      const std::string& session,
+                      const std::string& method,
+                      std::string& message);
   bool StartPageSignal(int id,
                        const std::string& session,
                        const std::string& method,
@@ -97,12 +104,14 @@ class TokenClient : public ArdiaDevToolsTokenClient {
   const raw_ptr<content::DevToolsAgentHostClient> client_;
   const scoped_refptr<content::DevToolsAgentHost> host_;
   const std::string grant_;
+  base::RepeatingCallback<bool()> still_live_;
   base::RepeatingClosure close_;
   std::map<std::string, std::string> targets_;
   std::map<std::string, std::string> parents_;
   std::map<std::pair<std::string, int>, std::string> outstanding_;
   std::map<std::pair<std::string, int>, base::ScopedClosureRunner> running_;
-  std::set<std::string> withheld_;
+  std::set<std::pair<std::string, std::string>> withheld_;
+  bool tracing_active_ = false;
   bool wedged_ = false;
   bool closed_ = false;
   base::WeakPtrFactory<TokenClient> weak_factory_{this};

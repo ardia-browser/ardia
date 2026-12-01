@@ -440,18 +440,20 @@ fn token_engine(rig: &Rig) -> (Seen, Seen) {
     rig.engine
         .set_service_handler("ac_cli_devtools_endpoint", move |_, args| {
             asks.lock().push(args.clone());
-            let token = if args.get("grant").is_some() {
-                PROGRAM_TOKEN
+            let mut reply = serde_json::json!({ "state": "on", "port": 9333, "generation": 3 });
+            if let Some(grant) = args.get("grant").and_then(Value::as_str) {
+                reply["token"] = Value::from(PROGRAM_TOKEN);
+                reply["grant"] = Value::from(grant);
             } else {
-                SERVER_TOKEN
-            };
-            Ok(serde_json::json!({ "state": "on", "port": 9333, "generation": 3, "token": token }))
+                reply["token"] = Value::from(SERVER_TOKEN);
+            }
+            Ok(reply)
         });
     let revokes = revoked.clone();
     rig.engine
         .set_service_handler("ac_cli_token_revoke", move |_, args| {
             revokes.lock().push(args.clone());
-            Ok(serde_json::json!({ "closed": 1 }))
+            Ok(serde_json::json!({ "revoked": true, "closed": 1 }))
         });
     (asked, revoked)
 }
@@ -482,15 +484,62 @@ fn an_approved_program_gets_a_token_of_its_own_that_ends_with_its_approval() {
     let reply = ask_for_token(&rig, &mut client);
     assert_eq!(reply["result"]["token"], PROGRAM_TOKEN);
     let key = load(rig.file(), now_seconds()).entries[0].key.clone();
-    let grant = ardia_app::control_doorbell::token_grant_for_key(&key);
+    let grant = asked.lock()[0]["grant"]
+        .as_str()
+        .expect("a per-connection grant")
+        .to_owned();
+    assert!(grant.starts_with('c'));
     assert_eq!(
         asked.lock().as_slice(),
         &[serde_json::json!({ "grant": grant, "until": null })],
-        "the engine is asked for a token bound to this approval, never the server's"
+        "the engine is asked for a per-connection token, never the server's"
     );
     let _revoking = rig.app.settings_call(SettingsCall::RevokeApproval(key));
     let revokes = wait_for(&rig, &revoked, "removing the approval takes its token back");
     assert_eq!(revokes, vec![serde_json::json!({ "grant": grant })]);
+}
+
+#[test]
+fn disconnecting_an_approved_connection_or_turning_control_off_revokes_its_token() {
+    let rig = Rig::new(Policy::default());
+    let (asked, revoked) = token_engine(&rig);
+    let mut client = approve_always(&rig);
+    assert_eq!(
+        ask_for_token(&rig, &mut client)["result"]["token"],
+        PROGRAM_TOKEN
+    );
+    let grant = asked.lock()[0]["grant"].as_str().expect("grant").to_owned();
+    let _ = client.writer.shutdown(std::net::Shutdown::Both);
+    drop(client);
+    let revokes = wait_for(
+        &rig,
+        &revoked,
+        "closing an approved connection takes its token back",
+    );
+    assert_eq!(revokes, vec![serde_json::json!({ "grant": grant })]);
+
+    revoked.lock().clear();
+    let mut second = Client::open(&rig);
+    assert_eq!(
+        ask_for_token(&rig, &mut second)["result"]["token"],
+        PROGRAM_TOKEN
+    );
+    let second_grant = asked.lock()[1]["grant"].as_str().expect("grant").to_owned();
+    rig.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("cliControl", false),
+            from_sync: false,
+        })
+        .expect("control off");
+    let off_revokes = wait_for(
+        &rig,
+        &revoked,
+        "turning control off revokes every live DevTools token",
+    );
+    assert_eq!(
+        off_revokes,
+        vec![serde_json::json!({ "grant": second_grant })]
+    );
 }
 
 #[test]
@@ -509,11 +558,24 @@ fn a_half_hour_approval_hands_its_deadline_to_the_engine() {
     );
     let saved = load(rig.file(), now_seconds()).entries;
     let args = asked.lock()[0].clone();
-    assert_eq!(
-        args["grant"],
-        ardia_app::control_doorbell::token_grant_for_key(&saved[0].key)
-    );
+    assert!(args["grant"].as_str().is_some_and(|g| g.starts_with('c')));
     assert_eq!(args["until"].as_f64(), saved[0].until);
+}
+
+#[test]
+fn an_engine_that_ignores_grant_is_refused_for_a_program() {
+    let rig = Rig::new(Policy::default());
+    rig.engine
+        .set_service_handler("ac_cli_devtools_endpoint", move |_, _| {
+            Ok(serde_json::json!({ "state": "on", "port": 9333, "generation": 3, "token": SERVER_TOKEN }))
+        });
+    let mut client = approve_always(&rig);
+    let reply = ask_for_token(&rig, &mut client);
+    assert_eq!(reply["error"]["code"], "failed");
+    assert_eq!(
+        reply["error"]["message"],
+        "Ardia couldn't read the DevTools token."
+    );
 }
 
 #[test]

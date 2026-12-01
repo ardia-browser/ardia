@@ -55,15 +55,38 @@ void RevokingAGrantRefusesItsTokenAtOnce() {
 
 void AskingAgainKeepsTheTokenAndMovesTheDeadline() {
   ardia::TokenGrants grants;
-  grants.Issue("k-a", 130.0, 100.0, Token(1));
-  std::optional<std::string> again = grants.Issue("k-a", 200.0, 120.0, Token(2));
-  Expect(again == Token(1), "a live grant hands out the token it has");
+  std::optional<ardia::TokenGrants::Issued> first =
+      grants.IssueInstance("k-a", 130.0, 100.0, Token(1));
+  Expect(first && first->token == Token(1) && !first->replaced_expired,
+         "a new grant gets its own generation");
+  Expect(grants.LiveInstance("k-a", first->generation, 120.0),
+         "a live grant instance reports live before its deadline");
+  std::optional<ardia::TokenGrants::Issued> again =
+      grants.IssueInstance("k-a", 200.0, 120.0, Token(2));
+  Expect(again && again->token == Token(1) &&
+             again->generation == first->generation &&
+             !again->replaced_expired,
+         "a live grant hands out the token and generation it has");
   Expect(grants.GrantFor(Token(1), 150.0) == std::string("k-a"),
          "a renewed approval moves the deadline");
   Expect(!grants.GrantFor(Token(2), 150.0), "the unused fresh token isn't kept");
-  std::optional<std::string> after = grants.Issue("k-a", 400.0, 250.0, Token(3));
-  Expect(after == Token(3), "an expired grant gets a new token");
+  Expect(!grants.LiveInstance("k-a", first->generation, 200.0),
+         "an expired grant instance is no longer live at its deadline");
+  std::optional<ardia::TokenGrants::Issued> after =
+      grants.IssueInstance("k-a", 400.0, 250.0, Token(3));
+  Expect(after && after->token == Token(3) && after->replaced_expired &&
+             after->generation > first->generation,
+         "an expired grant gets a new token and a new generation");
+  Expect(!grants.LiveInstance("k-a", first->generation, 260.0),
+         "the replaced generation stays dead even while the grant id is reused");
+  Expect(grants.LiveInstance("k-a", after->generation, 260.0),
+         "the replacement generation is live");
   Expect(!grants.GrantFor(Token(1), 260.0), "the old token stays dead");
+  std::optional<ardia::TokenGrants::Match> matched =
+      grants.MatchFor(Token(3), 260.0);
+  Expect(matched && matched->grant == "k-a" &&
+             matched->generation == after->generation,
+         "matching returns both grant id and generation");
 }
 
 void HostileGrantsAndDeadlinesAreRefused() {

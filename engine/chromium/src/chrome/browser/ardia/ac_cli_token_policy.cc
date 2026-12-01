@@ -69,6 +69,13 @@ std::array<uint64_t, kCountedDomains.size() + 1>& CommandTotals() {
   return totals;
 }
 
+std::string Refused(const std::string& method, std::string_view reason) {
+  return base::StrCat(
+      {"ardia: ", method, " ", reason, " isn't allowed for the ardia command"});
+}
+
+}
+
 bool AnyPrivateProfile() {
   ProfileManager* profiles =
       g_browser_process ? g_browser_process->profile_manager() : nullptr;
@@ -81,13 +88,6 @@ bool AnyPrivateProfile() {
     }
   }
   return false;
-}
-
-std::string Refused(const std::string& method, std::string_view reason) {
-  return base::StrCat(
-      {"ardia: ", method, " ", reason, " isn't allowed for the ardia command"});
-}
-
 }
 
 uint64_t& RefusedTotal() {
@@ -168,12 +168,25 @@ void CountCommand(std::string_view method) {
 TokenClient::TokenClient(content::DevToolsAgentHostClient* client,
                          content::DevToolsAgentHost* host,
                          std::string grant,
+                         base::RepeatingCallback<bool()> still_live,
                          base::RepeatingClosure close)
     : client_(client),
       host_(host),
       grant_(std::move(grant)),
+      still_live_(std::move(still_live)),
       close_(std::move(close)) {
   Registry()[client_] = this;
+}
+
+bool TokenClient::CheckLive() {
+  if (closed_) {
+    return false;
+  }
+  if (still_live_ && !still_live_.Run()) {
+    Close();
+    return false;
+  }
+  return true;
 }
 
 void TokenClient::Close() {
@@ -207,16 +220,40 @@ std::optional<std::string_view> TokenClient::Refusal(
     const std::string& method,
     const std::string& session,
     const base::DictValue* params) const {
-  if (method.starts_with("Target.") && params && params->Find("targetId") &&
+  if (method == "Target.sendMessageToTarget" ||
+      method == "Target.exposeDevToolsProtocol" ||
+      method == "Target.createBrowserContext" ||
+      method == "Target.disposeBrowserContext" ||
+      method == "Target.getBrowserContexts") {
+    return "on a token connection";
+  }
+  if ((method == "Target.attachToTarget" ||
+       method == "Target.setAutoAttach") &&
+      (!params || !params->FindBool("flatten").value_or(false))) {
+    return "without flatten";
+  }
+  if (params && params->Find("browserContextId")) {
+    return "with browserContextId";
+  }
+  if (params && params->Find("targetId") &&
       TargetIdRefused(params->FindString("targetId"))) {
     return "on that target";
   }
   if (method == "Tracing.start" && AnyPrivateProfile()) {
     return "while a private window is open";
   }
-  if (method == "Fetch.enable" && OnBrowserTarget(session) &&
-      AnyPrivateProfile()) {
-    return "on the browser target while a private window is open";
+  if (OnBrowserTarget(session) &&
+      (method == "Fetch.enable" || method == "Security.enable" ||
+       method == "Browser.setDownloadBehavior" ||
+       method == "Browser.cancelDownload" ||
+       method == "Browser.grantPermissions" ||
+       method == "Browser.setPermission" ||
+       method == "Browser.resetPermissions" ||
+       method == "Storage.getCookies" || method == "Storage.setCookies" ||
+       method == "Storage.clearCookies" ||
+       method == "Network.getAllCookies" ||
+       method == "Network.clearBrowserCookies")) {
+    return "on the browser target";
   }
   return std::nullopt;
 }
@@ -226,7 +263,7 @@ TokenClient::~TokenClient() {
 }
 
 bool TokenClient::FilterCommand(std::string& message, std::string* reply) {
-  if (closed_) {
+  if (!CheckLive()) {
     *reply = ErrorReply(0, std::string(), kRefused,
                         "ardia: this connection's approval ended");
     return false;
@@ -296,6 +333,11 @@ bool TokenClient::FilterCommand(std::string& message, std::string* reply) {
   if (message.empty()) {
     outstanding_.erase(key);
     return false;
+  }
+  if (*method == "Tracing.start") {
+    tracing_active_ = true;
+  } else if (*method == "Tracing.end") {
+    tracing_active_ = false;
   }
   return true;
 }
@@ -435,9 +477,10 @@ std::unique_ptr<ArdiaDevToolsTokenClient> CreateTokenClient(
     content::DevToolsAgentHostClient* client,
     content::DevToolsAgentHost* host,
     std::string grant,
+    base::RepeatingCallback<bool()> still_live,
     base::RepeatingClosure close) {
   return std::make_unique<cli_token_policy_internal::TokenClient>(
-      client, host, std::move(grant), std::move(close));
+      client, host, std::move(grant), std::move(still_live), std::move(close));
 }
 
 bool IsTokenClient(content::DevToolsAgentHostClient* root_client) {
@@ -451,7 +494,7 @@ int CloseTokenClientsOf(std::string_view grant) {
   std::vector<cli_token_policy_internal::TokenClient*> closing;
   for (const auto& [client, token_client] :
        cli_token_policy_internal::Registry()) {
-    if (token_client->grant() == grant) {
+    if (token_client->grant() == grant && !token_client->closed()) {
       closing.push_back(token_client);
     }
   }

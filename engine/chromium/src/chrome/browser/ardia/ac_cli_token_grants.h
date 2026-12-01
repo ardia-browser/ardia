@@ -25,14 +25,33 @@ class TokenGrants {
 
   static bool ValidGrantId(std::string_view grant);
 
+  struct Issued {
+    std::string token;
+    uint64_t generation = 0;
+    bool replaced_expired = false;
+  };
+
+  struct Match {
+    std::string grant;
+    uint64_t generation = 0;
+  };
+
   std::optional<std::string> Issue(std::string_view grant,
                                    std::optional<double> until,
                                    double now,
                                    std::string fresh_token);
+  std::optional<Issued> IssueInstance(std::string_view grant,
+                                      std::optional<double> until,
+                                      double now,
+                                      std::string fresh_token);
   bool Revoke(std::string_view grant);
   std::optional<std::string> GrantFor(std::string_view token,
                                       double now) const;
+  std::optional<Match> MatchFor(std::string_view token, double now) const;
   bool Live(std::string_view grant, double now) const;
+  bool LiveInstance(std::string_view grant,
+                    uint64_t generation,
+                    double now) const;
   std::vector<std::string> TakeExpired(double now);
   std::optional<double> NextDeadline() const;
   void Clear();
@@ -42,8 +61,10 @@ class TokenGrants {
   struct Grant {
     std::string token;
     std::optional<double> until;
+    uint64_t generation = 0;
   };
 
+  uint64_t next_generation_ = 1;
   std::map<std::string, Grant, std::less<>> grants_;
 };
 

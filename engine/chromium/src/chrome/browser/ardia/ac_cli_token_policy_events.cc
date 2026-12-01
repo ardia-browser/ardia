@@ -67,6 +67,13 @@ std::optional<base::DictValue> ParseObject(const std::string& message) {
 }
 
 bool TokenClient::FilterEvent(std::string& message) {
+  if (!CheckLive()) {
+    return false;
+  }
+  if (tracing_active_ && AnyPrivateProfile()) {
+    Close();
+    return false;
+  }
   std::string_view view(message);
   constexpr std::string_view kEvent = R"({"method":")";
   if (view.starts_with(kEvent)) {
@@ -76,6 +83,20 @@ bool TokenClient::FilterEvent(std::string& message) {
     }
     const std::string_view method =
         view.substr(kEvent.size(), end - kEvent.size());
+    if (method == "Target.receivedMessageFromTarget") {
+      ++RefusedTotal();
+      return false;
+    }
+    if ((method == "Browser.downloadWillBegin" ||
+         method == "Browser.downloadProgress" ||
+         method.starts_with("Tracing.")) &&
+        AnyPrivateProfile()) {
+      ++RefusedTotal();
+      return false;
+    }
+    if (method == "Tracing.tracingComplete") {
+      tracing_active_ = false;
+    }
     if (!FilterTargetEvent(method, message)) {
       return false;
     }
@@ -115,13 +136,22 @@ bool TokenClient::FilterEvent(std::string& message) {
   if (method.empty()) {
     return true;
   }
-  return FilterResponse(*id, method, message);
+  return FilterResponse(*id, session, method, message);
 }
 
-void TokenClient::Withhold(const std::string& target_id) {
-  if (withheld_.size() < kMaxWithheld) {
-    withheld_.insert(target_id);
+bool TokenClient::Withhold(const std::string& session,
+                           const std::string& target_id) {
+  auto key = std::make_pair(session, target_id);
+  if (withheld_.contains(key)) {
+    return true;
   }
+  if (withheld_.size() >= kMaxWithheld) {
+    wedged_ = true;
+    Close();
+    return false;
+  }
+  withheld_.insert(std::move(key));
+  return true;
 }
 
 bool TokenClient::FilterTargetEvent(std::string_view method,
@@ -139,15 +169,22 @@ bool TokenClient::FilterTargetEvent(std::string_view method,
   if (!params) {
     return !described;
   }
+  const std::string* event_session = event->FindString("sessionId");
+  const std::string session = event_session ? *event_session : std::string();
   if (ending) {
     const std::string* target_id = params->FindString("targetId");
-    if (!target_id || !withheld_.contains(*target_id)) {
+    if (!target_id) {
       return true;
     }
-    if (method == "Target.targetDestroyed") {
-      withheld_.erase(*target_id);
+    const auto key = std::make_pair(session, *target_id);
+    const bool was_withheld = withheld_.contains(key);
+    if (was_withheld && method == "Target.targetDestroyed") {
+      withheld_.erase(key);
     }
-    return false;
+    if (was_withheld || TargetIdRefused(target_id)) {
+      return false;
+    }
+    return true;
   }
   const base::DictValue* info = params->FindDict("targetInfo");
   const std::string* found = info ? info->FindString("targetId") : nullptr;
@@ -157,7 +194,8 @@ bool TokenClient::FilterTargetEvent(std::string_view method,
   }
   const std::string target_id = *found;
   const bool refused = TargetIdRefused(&target_id);
-  const bool was_withheld = withheld_.contains(target_id);
+  const auto key = std::make_pair(session, target_id);
+  const bool was_withheld = withheld_.contains(key);
   if (method == "Target.attachedToTarget") {
     if (refused) {
       ++RefusedTotal();
@@ -166,7 +204,9 @@ bool TokenClient::FilterTargetEvent(std::string_view method,
   }
   if (refused) {
     ++RefusedTotal();
-    Withhold(target_id);
+    if (!Withhold(session, target_id)) {
+      return false;
+    }
     if (method != "Target.targetInfoChanged" || was_withheld) {
       return false;
     }
@@ -175,8 +215,8 @@ bool TokenClient::FilterTargetEvent(std::string_view method,
     base::DictValue rewritten;
     rewritten.Set("method", "Target.targetDestroyed");
     rewritten.Set("params", std::move(gone));
-    if (const std::string* session = event->FindString("sessionId")) {
-      rewritten.Set("sessionId", *session);
+    if (event_session) {
+      rewritten.Set("sessionId", *event_session);
     }
     std::optional<std::string> text = base::WriteJson(rewritten);
     if (!text) {
@@ -186,7 +226,7 @@ bool TokenClient::FilterTargetEvent(std::string_view method,
     return true;
   }
   if (was_withheld) {
-    withheld_.erase(target_id);
+    withheld_.erase(key);
     if (method == "Target.targetInfoChanged") {
       event->Set("method", "Target.targetCreated");
       std::optional<std::string> text = base::WriteJson(*event);
@@ -205,6 +245,9 @@ void TokenClient::ForgetSession(const std::string& session) {
   });
   std::erase_if(running_, [&](const auto& entry) {
     return entry.first.first == session;
+  });
+  std::erase_if(withheld_, [&](const auto& entry) {
+    return entry.first == session;
   });
 }
 
@@ -258,6 +301,7 @@ void TokenClient::NoteTargetEvent(std::string_view method,
 }
 
 bool TokenClient::FilterResponse(int id,
+                                 const std::string& session,
                                  const std::string& method,
                                  std::string& message) {
   std::optional<base::DictValue> response = ParseObject(message);
@@ -278,17 +322,21 @@ bool TokenClient::FilterResponse(int id,
   if (method == "Target.getTargets") {
     if (base::ListValue* infos = result->FindList("targetInfos")) {
       const size_t listed = infos->size();
+      bool wedged = false;
       infos->EraseIf([&](const base::Value& info) {
         const std::string* target_id =
             info.is_dict() ? info.GetDict().FindString("targetId") : nullptr;
         if (!TargetIdRefused(target_id)) {
           return false;
         }
-        if (target_id) {
-          Withhold(*target_id);
+        if (target_id && !Withhold(session, *target_id)) {
+          wedged = true;
         }
         return true;
       });
+      if (wedged) {
+        return false;
+      }
       if (infos->size() != listed) {
         RefusedTotal() += listed - infos->size();
         annotated = true;

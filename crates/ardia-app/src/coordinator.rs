@@ -790,7 +790,6 @@ impl AppCoordinator {
         self.prewarm_automation_rules();
         self.recover_download_moves_at_launch();
         self.reclaim_dropped_crx_at_launch();
-        self.clean_orphaned_profile_data_at_launch();
         self.after_first_windows(|_| crate::app_icon_choice::restore());
         crate::system_probe::prewarm_login_item();
         crate::system_probe::prewarm_default_browser();
@@ -1078,25 +1077,8 @@ impl AppCoordinator {
                         .profiles
                         .orphaned
                         .retain(|_, current| *current != engine_profile);
-                    if !self.bridge.lock().blocker.is_busy(engine_profile) {
-                        self.close_blocker_for_profile(engine_profile);
-                    }
-                    if self.bridge.lock().blocker.is_busy(engine_profile)
-                        || self.hidden_profile_busy(engine_profile)
-                    {
-                        if self.hidden_profile_busy(engine_profile) {
-                            self.release_hidden_of_profile(engine_profile);
-                        }
-                        let mut bridge = self.bridge.lock();
-                        bridge
-                            .lifecycle
-                            .profiles
-                            .pending_deletes
-                            .insert(folder.clone(), crate::counted::Counted::new(engine_profile));
-                        bridge.lifecycle.profiles.had_pages.insert(folder);
-                    } else {
-                        self.delete_engine_profile(engine_profile);
-                    }
+                    self.delete_engine_profile(engine_profile);
+                    self.release_hidden_of_profile(engine_profile);
                 } else if let Some(shared_engine) = shared_engine
                     && crate::idle_profiles::unloadable(&folder)
                 {
@@ -1144,7 +1126,12 @@ impl AppCoordinator {
                         }
                     }
                     let still_used = state.profiles.keys().any(|other| {
-                        crate::reconcile::canonical_profile_folder(&state, other) == previous_folder
+                        crate::idle_profiles::same_profile_folder(
+                            &state,
+                            other,
+                            &previous_folder,
+                            engine.as_deref(),
+                        )
                     });
                     if let Some(old_engine) = previous_engine {
                         if !still_used {
@@ -2923,9 +2910,15 @@ impl Intent {
             Action::DeleteProfile { profile } => {
                 let state = coordinator.store.snapshot();
                 let folder = crate::reconcile::canonical_profile_folder(&state, profile);
+                let engine = coordinator.engine();
                 let shared = state.profiles.keys().any(|other| {
                     other != profile
-                        && crate::reconcile::canonical_profile_folder(&state, other) == folder
+                        && crate::idle_profiles::same_profile_folder(
+                            &state,
+                            other,
+                            &folder,
+                            engine.as_deref(),
+                        )
                 });
                 let current_engine = coordinator.engine_profile(profile).or_else(|| {
                     coordinator
@@ -2934,8 +2927,11 @@ impl Intent {
                         .lifecycle
                         .profiles
                         .orphaned
-                        .get(&folder)
-                        .copied()
+                        .iter()
+                        .find(|(other, _)| {
+                            crate::idle_profiles::same_folder(other, &folder, engine.as_deref())
+                        })
+                        .map(|(_, id)| *id)
                 });
                 Intent::DeleteProfile {
                     profile: profile.clone(),
@@ -2949,6 +2945,7 @@ impl Intent {
                     &coordinator.store.snapshot(),
                     profile,
                 );
+                let engine = coordinator.engine();
                 let previous_engine = coordinator.engine_profile(profile).or_else(|| {
                     coordinator
                         .bridge
@@ -2956,8 +2953,15 @@ impl Intent {
                         .lifecycle
                         .profiles
                         .orphaned
-                        .get(&previous_folder)
-                        .copied()
+                        .iter()
+                        .find(|(other, _)| {
+                            crate::idle_profiles::same_folder(
+                                other,
+                                &previous_folder,
+                                engine.as_deref(),
+                            )
+                        })
+                        .map(|(_, id)| *id)
                 });
                 Intent::ShareProfileData {
                     profile: profile.clone(),

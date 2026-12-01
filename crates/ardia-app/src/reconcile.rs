@@ -466,7 +466,8 @@ impl AppCoordinator {
                 .filter(|(profile, key)| {
                     !profile.is_incognito()
                         && (!state.profiles.contains_key(*profile)
-                            || state.engine_profile(profile) != **key)
+                            || canonical_profile_folder(state, profile)
+                                != chromium_profile_folder(key))
                 })
                 .map(|(profile, _)| profile.clone())
                 .collect();
@@ -1090,6 +1091,11 @@ impl AppCoordinator {
                     bridge.profile_keys.insert(profile.clone(), folder);
                     bridge.profile_failures.remove(profile);
                     bridge.lifecycle.profiles.orphaned.remove(&wanted);
+                    bridge
+                        .lifecycle
+                        .profiles
+                        .orphaned
+                        .retain(|_, current| *current != id);
                 }
                 self.note_recovered_stale_profile(&wanted);
                 self.content_blocker_profile_loaded(profile, id);
@@ -1270,6 +1276,11 @@ impl AppCoordinator {
                         bridge.profiles.insert(profile.clone(), id);
                         bridge.profile_failures.remove(profile);
                         bridge.lifecycle.profiles.orphaned.remove(&canonical);
+                        bridge
+                            .lifecycle
+                            .profiles
+                            .orphaned
+                            .retain(|_, current| *current != id);
                         if let ExpectedProfile::Regular(folder) = &expected {
                             bridge.profile_keys.insert(profile.clone(), folder.clone());
                         }
@@ -1962,10 +1973,10 @@ fn changed_profile(
             if let Some(target) = profiles.engine_of(&listed.profile_id) {
                 target != bound
             } else {
-                let wanted = state.engine_profile(&listed.profile_id);
+                let wanted = canonical_profile_folder(state, &listed.profile_id);
                 !profile_keys.iter().any(|(other, key)| {
                     !other.is_incognito()
-                        && *key == wanted
+                        && chromium_profile_folder(key) == wanted
                         && profiles.engine_of(other) == Some(bound)
                 })
             }

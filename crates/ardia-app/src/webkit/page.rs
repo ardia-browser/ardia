@@ -330,6 +330,7 @@ mod mac {
         fullscreen: Cell<bool>,
         find: RefCell<FindState>,
         muted: Cell<bool>,
+        committed_document: Cell<i32>,
         held_decisions: RefCell<Vec<HeldDecision>>,
     }
 
@@ -377,6 +378,7 @@ mod mac {
                 fullscreen: Cell::new(false),
                 find: RefCell::new(FindState::default()),
                 muted: Cell::new(false),
+                committed_document: Cell::new(0),
                 held_decisions: RefCell::new(Vec::new()),
             }
         }
@@ -857,8 +859,9 @@ mod mac {
                 }
             }
             self.ivars().find.borrow_mut().active = 0;
+            let next = self.ivars().committed_document.get().saturating_add(1);
+            self.ivars().committed_document.set(next);
             if let Some(tab) = self.ivars().tab.borrow().as_ref() {
-                crate::webkit::file_panel::note_committed(tab);
                 crate::webkit::services::forget_frames(tab);
                 drop_capture_requests(tab);
             }
@@ -2013,15 +2016,17 @@ mod mac {
         with_page(tab, |_| ()).is_some()
     }
 
+    pub fn document_count(tab: &TabId) -> i32 {
+        with_page(tab, |page| page.delegate.ivars().committed_document.get()).unwrap_or(0)
+    }
+
     pub fn close(tab: &TabId) {
-        crate::webkit::file_panel::forget_tab(tab);
         if let Some(page) = PAGES.with(|pages| pages.borrow_mut().remove(tab)) {
             retire(page);
         }
     }
 
     pub fn hold_retiring(tab: &TabId) -> Option<NativeViewHandle> {
-        crate::webkit::file_panel::forget_tab(tab);
         let page = PAGES.with(|pages| pages.borrow_mut().remove(tab))?;
         *page.delegate.ivars().sink.borrow_mut() = None;
         let handle = handle_of(&page.web);
@@ -2521,7 +2526,7 @@ pub use mac::{
 #[cfg(target_os = "macos")]
 pub use mac::{clear_browsing_data, hold_retiring, release_retiring, retiring_view};
 #[cfg(target_os = "macos")]
-pub use mac::{page_under_press, shown_in_window};
+pub use mac::{document_count, page_under_press, shown_in_window};
 
 #[cfg(not(target_os = "macos"))]
 mod stub {
@@ -2580,6 +2585,11 @@ mod stub {
     pub fn has(tab: &TabId) -> bool {
         let _ = tab;
         false
+    }
+
+    pub fn document_count(tab: &TabId) -> i32 {
+        let _ = tab;
+        0
     }
 
     pub fn close(tab: &TabId) {

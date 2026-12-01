@@ -332,7 +332,7 @@ impl AppCoordinator {
         if self.is_webkit_page(tab) {
             let origin = crate::webkit::services::page_url(tab)
                 .and_then(|url| crate::webkit::site_settings::origin_of(&url))?;
-            let count = crate::webkit::file_panel::document_count(tab);
+            let count = crate::webkit::page::document_count(tab);
             if count == 0 {
                 return None;
             }
@@ -353,7 +353,7 @@ impl AppCoordinator {
 
     fn tab_document_version(&self, tab: &TabId) -> Option<(u64, i32)> {
         if self.is_webkit_page(tab) {
-            let count = crate::webkit::file_panel::document_count(tab);
+            let count = crate::webkit::page::document_count(tab);
             return (count != 0).then_some((0, count));
         }
         let engine_tab = self.engine_tab(tab)?;

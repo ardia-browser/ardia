@@ -306,17 +306,13 @@ impl IntentStore {
         let prev_gen = self.generation;
         self.generation += 1;
         let g = self.generation;
-        let prev = self
-            .profiles
-            .entry(profile.to_owned())
-            .or_default()
-            .insert(
-                id.to_owned(),
-                Intent {
-                    kind: HELD.to_owned(),
-                    g,
-                },
-            );
+        let prev = self.profiles.entry(profile.to_owned()).or_default().insert(
+            id.to_owned(),
+            Intent {
+                kind: HELD.to_owned(),
+                g,
+            },
+        );
         if self.path.is_some() && !self.save_within(MAX_INTENTS_FILE) {
             self.generation = prev_gen;
             if let Some(by_id) = self.profiles.get_mut(profile) {
@@ -379,17 +375,9 @@ struct Memory {
 const INTENTS_SLOT: &str = "extensions:intents";
 
 pub enum Change {
-    Install {
-        id: String,
-        record: ExtensionState,
-    },
-    Reconcile {
-        id: String,
-        record: ExtensionState,
-    },
-    Cancel {
-        id: String,
-    },
+    Install { id: String, record: ExtensionState },
+    Reconcile { id: String, record: ExtensionState },
+    Cancel { id: String },
 }
 
 impl Change {
@@ -797,7 +785,8 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_installed_on_one_mac_arrives_turned_off_on_the_other_and_a_removal_is_a_live_record() {
+    fn an_extension_installed_on_one_mac_arrives_turned_off_on_the_other_and_a_removal_is_a_live_record()
+     {
         let transport = MemoryTransport::default();
         let profile = ProfileId::default_profile();
         let (a, ia, _) = mac(
@@ -813,7 +802,10 @@ mod tests {
             sa.records["ext:abc"].v,
             json!({ "on": true, "inc": false, "pin": true })
         );
-        assert!(!sa.records.contains_key("ext:v:abc"), "no approval is published");
+        assert!(
+            !sa.records.contains_key("ext:v:abc"),
+            "no approval is published"
+        );
         run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
         assert_eq!(
             applied_b.lock()[0],
@@ -832,7 +824,10 @@ mod tests {
         ia.lock()[0]["userDisabled"] = json!(true);
         run_cycle(&transport, "p:x", &mut sa, "AAAA", adapter(&a, &profile));
         run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
-        assert!(!installed_on(&ib.lock()[0]), "once confirmed here, its state follows");
+        assert!(
+            !installed_on(&ib.lock()[0]),
+            "once confirmed here, its state follows"
+        );
         ia.lock()[0]["userDisabled"] = json!(false);
         run_cycle(&transport, "p:x", &mut sa, "AAAA", adapter(&a, &profile));
         run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));

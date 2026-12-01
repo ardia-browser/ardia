@@ -1898,6 +1898,7 @@ fn note_extensions_installed(profile: &ProfileId, listed: &[ExtensionItem]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardia_engine::BrowserEngine;
 
     fn a_crx_beside(root: &std::path::Path) -> std::path::PathBuf {
         let dropped = root.join("blocker.crx");

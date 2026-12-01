@@ -962,13 +962,16 @@ fn verified_torn_stub(
     };
     let mut head_marks = Marks::default();
     add_marks(&mut head_marks, &head.extra);
-    if archived_input_matches(fs, data_dir, current, &head_marks.inputs)? {
+    let head_proof = archived_input_matches(fs, data_dir, current, &head_marks.inputs);
+    if matches!(head_proof, Ok(true)) {
         return Ok(true);
     }
-    match committed_marker(fs, data_dir)? {
-        Some(marks) => archived_input_matches(fs, data_dir, current, &marks.inputs),
-        None => Ok(false),
+    if let Some(marks) = committed_marker(fs, data_dir)?
+        && archived_input_matches(fs, data_dir, current, &marks.inputs)?
+    {
+        return Ok(true);
     }
+    head_proof
 }
 
 fn archived_input_matches(
@@ -981,8 +984,11 @@ fn archived_input_matches(
         return Ok(false);
     }
     let root = store_root(data_dir);
-    let mut archives: Vec<PathBuf> = fs
-        .list(&root)?
+    let (names, mut failure) = match fs.list(&root) {
+        Ok(names) => (names, None),
+        Err(problem) => (Vec::new(), Some(problem)),
+    };
+    let mut archives: Vec<PathBuf> = names
         .into_iter()
         .filter(|name| legacy_copy_generation(name).is_some_and(|generation| generation <= current))
         .map(|name| root.join(name))
@@ -1005,14 +1011,21 @@ fn archived_input_matches(
     copies.extend(archives.iter().map(|dir| dir.join(LEGACY_DOC)));
     copies.extend(archived_fallbacks);
     for path in copies {
-        if let Some(archived) = fs.read_regular(&path)?
-            && matches!(parse_legacy_doc(&archived), LegacyDoc::Doc(_))
+        let archived = match fs.read_regular(&path) {
+            Ok(Some(archived)) => archived,
+            Ok(None) => continue,
+            Err(problem) => {
+                failure.get_or_insert(problem);
+                continue;
+            }
+        };
+        if matches!(parse_legacy_doc(&archived), LegacyDoc::Doc(_))
             && matches_recorded_inputs(fs, data_dir, &archived, inputs)?
         {
             return Ok(true);
         }
     }
-    Ok(false)
+    failure.map_or(Ok(false), Err)
 }
 
 fn write_marker(
@@ -2551,6 +2564,23 @@ mod tests {
             std::fs::read(legacy_aside(dir.path(), 1).join(LEGACY_DOC)).unwrap(),
             original
         );
+    }
+
+    #[test]
+    fn a_verified_newer_archive_can_repair_a_stub_even_when_an_older_copy_is_unreadable() {
+        let _quiet = quiet();
+        let dir = tempfile::tempdir().unwrap();
+        fixture("with-device", dir.path());
+        let path = dir.path().join(LEGACY_DOC);
+        migrate(dir.path());
+        let unreadable = legacy_aside(dir.path(), 0).join(LEGACY_DOC);
+        std::fs::create_dir_all(&unreadable).unwrap();
+        let stub = stub_bytes();
+        std::fs::write(&path, &stub[..stub.len() / 2]).unwrap();
+
+        assert_eq!(migrate(dir.path()), Outcome::Current);
+        assert_eq!(std::fs::read(&path).unwrap(), stub);
+        assert!(unreadable.is_dir());
     }
 
     #[test]

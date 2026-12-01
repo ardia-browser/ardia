@@ -749,7 +749,7 @@ impl AppCoordinator {
                 self.signal.emit(ardia_ui::host_data::HostTopics::CAST);
             }
             EngineEvent::MediaAccessChanged { tab, access } => {
-                if let Some(tab) = self.state_tab(tab) {
+                if let Some(tab) = self.engine_media_tab(tab) {
                     let mut bridge = self.bridge.lock();
                     let any = access.camera || access.microphone || access.screen;
                     let changed = if any {
@@ -848,13 +848,7 @@ impl AppCoordinator {
                     if pinned && reason.as_deref() == Some("proactive") {
                         ardia_telemetry::counts::count("pinned_tabs_slept_by_memory_saver");
                     }
-                    self.bridge
-                        .lock()
-                        .applied
-                        .entry(tab.clone())
-                        .or_default()
-                        .asleep = true;
-                    self.dispatch_quietly(Action::SleepTabs { tabs: vec![tab] });
+                    self.mark_slept(&tab);
                 }
             }
             EngineEvent::AppUrlRequested { tab, url, .. } => {
@@ -2214,7 +2208,7 @@ impl AppCoordinator {
     }
 
     fn on_audio(&self, tab: EngineTabId, audible: bool, muted: bool) {
-        let Some(state_tab) = self.state_tab(tab) else {
+        let Some(state_tab) = self.engine_media_tab(tab) else {
             return;
         };
         if !muted {

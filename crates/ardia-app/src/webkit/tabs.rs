@@ -764,13 +764,15 @@ impl AppCoordinator {
             }
             WebKitEvent::Page(event) => self.on_webkit_page_event(&tab, &listed, event),
             WebKitEvent::Media { audible } => {
-                self.dispatch_quietly(Action::UpdatePage {
-                    tab,
-                    update: PageUpdate {
-                        audible: Some(audible),
-                        ..PageUpdate::default()
-                    },
-                });
+                if self.media_tab_is_live(&tab) {
+                    self.dispatch_quietly(Action::UpdatePage {
+                        tab,
+                        update: PageUpdate {
+                            audible: Some(audible),
+                            ..PageUpdate::default()
+                        },
+                    });
+                }
             }
             WebKitEvent::Fullscreen(on) => {
                 if on {
@@ -822,6 +824,7 @@ impl AppCoordinator {
             }
             WebKitEvent::Crashed => {
                 self.finish_webkit_load(&tab);
+                self.webkit_media_closed(&tab);
                 self.dispatch_quietly(Action::UpdatePage {
                     tab,
                     update: PageUpdate {

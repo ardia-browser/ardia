@@ -2,13 +2,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ardia_engine::{BrowserEngine, EngineEvent, PageMessage, PipKind, Services, TabCommand};
+use ardia_engine::{
+    BrowserEngine, EngineEvent, EngineTabId, PageMessage, PipKind, Services, TabCommand,
+};
+use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::{ProfileId, TabId, WindowId};
 use ardia_ui::host_data::HostTopics;
 use ardia_ui::media::mini_player::now_ms;
 use ardia_ui::media::session::{
     FrameReports, MediaAction, MediaBook, MediaCommand, NowPlaying, Playback, Session,
-    resume_commands,
+    can_report_media, resume_commands,
 };
 
 use serde_json::Value;
@@ -171,33 +174,48 @@ pub fn autoplay_blocked_count(data: Option<&Value>) -> u64 {
 pub const CLOSE_DOCUMENT_PIP: &str = "window.documentPictureInPicture?.window?.close()";
 
 impl AppCoordinator {
+    pub(crate) fn media_tab_is_live(&self, tab: &TabId) -> bool {
+        let state = self.store.snapshot();
+        state.tab(tab.as_str()).is_some_and(|listed| {
+            state.window(listed.window_id.as_str()).is_some() && can_report_media(listed)
+        })
+    }
+
+    pub(crate) fn engine_media_tab(&self, engine_tab: EngineTabId) -> Option<TabId> {
+        let tab = {
+            let bridge = self.bridge.lock();
+            let tab = bridge.tabs.by_right(&engine_tab)?;
+            if bridge
+                .applied
+                .get(tab)
+                .is_some_and(|applied| applied.asleep)
+            {
+                return None;
+            }
+            tab.clone()
+        };
+        self.media_tab_is_live(&tab).then_some(tab)
+    }
+
     pub(crate) fn note_media_event(&self, event: &EngineEvent) {
         match event {
             EngineEvent::PageMessage { tab, message } => {
-                if let Some(tab) = self.state_tab(*tab) {
+                let tab = if message.kind == "nowPlaying" {
+                    self.engine_media_tab(*tab)
+                } else {
+                    self.state_tab(*tab)
+                };
+                if let Some(tab) = tab {
                     self.media_page_message(&tab, message);
                 }
             }
             EngineEvent::RendererGone { tab, .. } => {
                 if let Some(tab) = self.state_tab(*tab) {
-                    let had_card = self.bridge.lock().media.book.sessions.contains_key(&tab);
-                    self.reset_page_media(&tab);
-                    let cleared =
-                        had_card && !self.bridge.lock().media.book.sessions.contains_key(&tab);
-                    if cleared && !self.is_shutting_down() {
-                        ardia_telemetry::counts::count("media_cards_cleared");
-                    }
-                    let indicator = self.bridge.lock().media_access.remove(&tab).is_some();
-                    if indicator {
-                        if !self.is_shutting_down() {
-                            ardia_telemetry::counts::count("capture_indicators_cleared");
-                        }
-                        self.signal.emit(HostTopics::PAGE);
-                    }
+                    self.clear_page_media(&tab);
                 }
             }
             EngineEvent::PipChanged { tab, state } => {
-                if let Some(tab) = self.state_tab(*tab) {
+                if let Some(tab) = self.engine_media_tab(*tab) {
                     let changed = {
                         let mut bridge = self.bridge.lock();
                         if state.active {
@@ -388,6 +406,46 @@ impl AppCoordinator {
         }
     }
 
+    pub(crate) fn clear_page_media(&self, tab: &TabId) {
+        let (card, pip, capture) = {
+            let mut bridge = self.bridge.lock();
+            let media = &mut bridge.media;
+            media.frames.remove(tab);
+            media.waking.remove(tab);
+            media.autoplay_blocked_at.remove(tab);
+            media.full_screen_refused_at.remove(tab);
+            media.pip_kinds.remove(tab);
+            let pip = media.book.pip_open.contains(tab);
+            let card = media.book.forget(tab);
+            (card, pip, bridge.media_access.remove(tab).is_some())
+        };
+        if self
+            .store
+            .snapshot()
+            .tab(tab.as_str())
+            .is_some_and(|listed| listed.live.audible)
+        {
+            self.dispatch_quietly(Action::UpdatePage {
+                tab: tab.clone(),
+                update: PageUpdate {
+                    audible: Some(false),
+                    ..PageUpdate::default()
+                },
+            });
+        }
+        if !self.is_shutting_down() {
+            if card {
+                ardia_telemetry::counts::count("media_cards_cleared");
+            }
+            if capture {
+                ardia_telemetry::counts::count("capture_indicators_cleared");
+            }
+        }
+        if card || pip || capture {
+            self.signal.emit(HostTopics::PAGE);
+        }
+    }
+
     fn set_now_playing(&self, tab: &TabId, report: Option<NowPlaying>) {
         let state = self.store.snapshot();
         let now = now_ms();
@@ -406,9 +464,7 @@ impl AppCoordinator {
             if resume.is_some() {
                 media.waking.remove(tab);
             }
-            let changed = media.book.apply(&state, tab, report, now);
-            media.book.prune(&state);
-            (changed, resume)
+            (media.book.apply(&state, tab, report, now), resume)
         };
         for command in resume.unwrap_or_default() {
             self.send_media_command(tab, command);

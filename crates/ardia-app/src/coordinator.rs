@@ -1381,13 +1381,16 @@ impl AppCoordinator {
             .iter()
             .filter(|tab| state.tab(tab.as_str()).is_some_and(|t| t.is_unloaded()))
         {
-            if let Some(engine) = &engine
-                && let Some(engine_tab) = self.engine_tab(tab)
-            {
+            let chromium = engine.as_ref().zip(self.engine_tab(tab));
+            let webkit = self.is_webkit_page(tab);
+            if let Some((engine, engine_tab)) = chromium {
                 self.retire_engine_tab(tab, engine_tab, engine);
             }
-            if crate::webkit::page::has(tab) {
+            if webkit {
                 self.close_webkit_page(tab);
+            }
+            if chromium.is_none() && !webkit {
+                self.clear_page_media(tab);
             }
         }
     }

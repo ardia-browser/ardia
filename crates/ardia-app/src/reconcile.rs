@@ -1264,6 +1264,7 @@ impl AppCoordinator {
         };
         if replaced {
             self.end_upload_arms_for_unbound_tab(tab);
+            self.clear_page_media(tab);
         }
         if let Some(engine) = self.engine() {
             if self.backend() == EngineBackend::Mac {
@@ -1312,6 +1313,9 @@ impl AppCoordinator {
             }
             engine_tab
         };
+        if engine_tab.is_some() {
+            self.clear_page_media(tab);
+        }
         if let Some(engine_tab) = engine_tab {
             self.drop_tab_held_prompts(engine_tab);
             if let Some(side) = self.side() {
@@ -1430,8 +1434,8 @@ impl AppCoordinator {
             if asleep && !applied.asleep {
                 if listed.page.kind == PageKind::Asleep {
                     stays_asleep = self.sleep_when_asked(listed, engine_tab, engine);
-                } else {
-                    let _ = engine.discard(engine_tab);
+                } else if engine.discard(engine_tab).unwrap_or(false) {
+                    self.clear_page_media(&tab);
                 }
             }
             next.asleep = stays_asleep;

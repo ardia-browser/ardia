@@ -870,6 +870,9 @@ fn answer_opened(answer: Option<&Value>) -> bool {
 
 impl AppCoordinator {
     pub(crate) fn webkit_media_message(&self, tab: &TabId, message: &PageMessage) {
+        if !self.media_tab_is_live(tab) {
+            return;
+        }
         match message.kind.as_str() {
             "nowPlaying" => {
                 let page = ardia_engine::PageMessage {
@@ -1381,6 +1384,7 @@ impl AppCoordinator {
 
     pub(crate) fn webkit_media_closed(&self, tab: &TabId) {
         with_book(|book| book.tabs.remove(tab));
+        self.clear_page_media(tab);
     }
 }
 

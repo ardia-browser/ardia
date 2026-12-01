@@ -1331,6 +1331,7 @@ impl AppCoordinator {
             .entry(tab.clone())
             .or_default()
             .asleep = true;
+        self.clear_page_media(tab);
         self.dispatch_quietly(Action::SleepTabs {
             tabs: vec![tab.clone()],
         });
@@ -1519,6 +1520,7 @@ impl AppCoordinator {
             }
         }
         if slept {
+            self.clear_page_media(&listed.id);
             self.bridge.lock().lifecycle.note_slept_by_hand(&listed.id);
         } else {
             log::info!("{} stays awake: it's busy", listed.id);
@@ -2821,6 +2823,148 @@ pub(crate) mod tests {
             "nothing was left to clear"
         );
         drop(started);
+    }
+
+    fn playing_events(world: &World, engine_tab: EngineTabId) {
+        world.engine.emit(ardia_engine::EngineEvent::PageMessage {
+            tab: engine_tab,
+            message: ardia_engine::PageMessage {
+                kind: "nowPlaying".into(),
+                json: r#"{"title":"Song","playbackState":"playing","controllable":true}"#.into(),
+                frame_id: "frame".into(),
+                main_frame: true,
+                origin: None,
+            },
+        });
+        world.engine.emit(ardia_engine::EngineEvent::PipChanged {
+            tab: engine_tab,
+            state: ardia_engine::PipState {
+                active: true,
+                ..Default::default()
+            },
+        });
+        world
+            .engine
+            .emit(ardia_engine::EngineEvent::MediaAccessChanged {
+                tab: engine_tab,
+                access: ardia_engine::MediaAccess {
+                    camera: true,
+                    ..Default::default()
+                },
+            });
+        world.engine.emit(ardia_engine::EngineEvent::AudioChanged {
+            tab: engine_tab,
+            audible: true,
+            muted: false,
+        });
+    }
+
+    fn assert_media_ended(world: &World, tab: &TabId) {
+        let bridge = world.app.bridge.lock();
+        assert!(!bridge.media.book.sessions.contains_key(tab));
+        assert!(!bridge.media.frames.contains_key(tab));
+        assert!(!bridge.media.book.pip_open.contains(tab));
+        assert!(!bridge.media.pip_kinds.contains_key(tab));
+        assert!(!bridge.media_access.contains_key(tab));
+        drop(bridge);
+        assert!(
+            world
+                .app
+                .store()
+                .snapshot()
+                .tab(tab.as_str())
+                .is_none_or(|listed| !listed.live.audible)
+        );
+    }
+
+    #[test]
+    fn closing_a_playing_pin_clears_media_and_drops_reports_from_its_old_page() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        world.app.dispatch_quietly(Action::SetPin {
+            tab: tab.clone(),
+            pin: Some(ardia_state::model::TabPin::Row),
+        });
+        world.pump();
+        let engine_tab = world.engine_tab(tab);
+        playing_events(&world, engine_tab);
+        world.pump();
+        let window = world.app.window_of(tab).unwrap();
+        let profile = world.app.store().snapshot().tabs[tab].profile_id.clone();
+        assert_eq!(
+            world.app.sidebar_player_for(&window, &profile).as_ref(),
+            Some(tab)
+        );
+        world
+            .app
+            .dispatch_action(Action::CloseTabs {
+                tabs: vec![tab.clone()],
+                last_closes_window: false,
+            })
+            .unwrap();
+        assert!(world.asleep(tab));
+        assert_media_ended(&world, tab);
+        assert_eq!(world.app.sidebar_player_for(&window, &profile), None);
+
+        playing_events(&world, engine_tab);
+        world.pump();
+        assert_media_ended(&world, tab);
+    }
+
+    #[test]
+    fn a_discarded_page_cannot_restore_media_through_its_still_bound_engine_tab() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let engine_tab = world.engine_tab(tab);
+        playing_events(&world, engine_tab);
+        world.pump();
+        assert!(world.app.media_session_of(tab).is_some());
+        assert!(world.engine.discard(engine_tab).unwrap());
+        playing_events(&world, engine_tab);
+        world.pump();
+        assert!(world.asleep(tab));
+        assert_eq!(world.app.engine_tab(tab), Some(engine_tab));
+        assert_media_ended(&world, tab);
+    }
+
+    #[test]
+    fn retiring_a_webkit_page_clears_its_media_even_when_the_pin_survives() {
+        use crate::webkit::services::PageMessage;
+
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        world.app.dispatch_quietly(Action::SetPin {
+            tab: tab.clone(),
+            pin: Some(ardia_state::model::TabPin::Row),
+        });
+        world.app.unbind_tab(tab);
+        let now_playing = PageMessage {
+            kind: "nowPlaying".into(),
+            data: serde_json::json!({
+                "title": "Song",
+                "playbackState": "playing",
+                "controllable": true,
+            }),
+            frame: "webkit".into(),
+            main_frame: true,
+            origin: None,
+            autofill: false,
+            page_url: None,
+        };
+        world.app.webkit_media_message(tab, &now_playing);
+        assert!(
+            world
+                .app
+                .tab_in_use(&world.app.store().snapshot().tabs[tab])
+        );
+        world.app.dispatch_quietly(Action::CloseTabs {
+            tabs: vec![tab.clone()],
+            last_closes_window: false,
+        });
+        assert!(world.asleep(tab));
+        assert_media_ended(&world, tab);
+        world.app.webkit_media_message(tab, &now_playing);
+        assert_media_ended(&world, tab);
     }
 
     #[test]

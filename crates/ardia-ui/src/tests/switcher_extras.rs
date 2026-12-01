@@ -49,6 +49,64 @@ fn picture() -> Arc<gpui::RenderImage> {
     )]))
 }
 
+#[gpui::test]
+fn the_switcher_ignores_empty_cards_hidden_by_the_command_bar(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    setting(&browser, cx, "newTabOpens", "commandBar");
+    let empty = browser.new_tab(cx, "");
+    browser.act(cx, ardia_state::Action::ActivateTab { tab: first.clone() });
+    assert!(
+        browser
+            .state()
+            .hidden_empty_card(&browser.state().tabs[&empty])
+    );
+
+    for pin in [None, Some(ardia_state::model::TabPin::Row)] {
+        browser.act(
+            cx,
+            ardia_state::Action::SetPin {
+                tab: first.clone(),
+                pin,
+            },
+        );
+        browser.keys(cx, "ctrl-tab");
+        assert!(!tab_switcher::is_open(browser.window.as_str()));
+        assert_eq!(browser.active(), first);
+    }
+
+    let plain = browser.new_tab(cx, "https://second.example/");
+    browser.keys(cx, "ctrl-tab");
+    assert_eq!(
+        open_now(&browser).unwrap().ids,
+        [plain.clone(), first.clone()]
+    );
+    tab_switcher::cancel(browser.window.as_str());
+
+    browser.act(
+        cx,
+        ardia_state::Action::CloseTabs {
+            tabs: vec![first.clone()],
+            last_closes_window: false,
+        },
+    );
+    assert!(browser.state().tabs[&first].page.is_asleep());
+    browser.keys(cx, "ctrl-tab");
+    assert!(!tab_switcher::is_open(browser.window.as_str()));
+    assert_eq!(browser.active(), plain);
+}
+
+#[gpui::test]
+fn a_visible_new_tab_page_remains_a_switcher_candidate(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    setting(&browser, cx, "newTabOpens", "page");
+    let new_tab = browser.new_tab(cx, "");
+    browser.act(cx, ardia_state::Action::ActivateTab { tab: first.clone() });
+    browser.keys(cx, "ctrl-tab");
+    assert_eq!(open_now(&browser).unwrap().ids, [first, new_tab]);
+}
+
 fn wheel(browser: &Browser, cx: &mut TestAppContext, dx: f32, dy: f32) {
     let panel = browser
         .bounds(cx, "tab-switcher")

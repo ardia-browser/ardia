@@ -396,6 +396,17 @@ jobs:
         run: scripts/gpui-checks.sh test
       - name: Attached harness
         run: scripts/gpui-checks.sh attached
+      - name: Start-up dialogs
+        env:
+          REFUSAL_DIALOG_SHOT: ${{ runner.temp }}/refusal-dialog.png
+        run: scripts/gpui-checks.sh dialogs
+      - name: Start-up dialog screenshot
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: refusal-dialog-linux
+          path: ${{ runner.temp }}/refusal-dialog.png
+          if-no-files-found: ignore
       - name: Record cached source timestamps
         if: ${{ success() && steps.cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
         run: python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" target/gpui-source-times.json
@@ -458,6 +469,8 @@ jobs:
         env:
           GPUI_ATTACHED_CAPTURE_DIR: ${{ runner.temp }}/gpui-attached-captures
         run: scripts/gpui-checks.sh attached
+      - name: Start-up dialogs
+        run: scripts/gpui-checks.sh dialogs
       - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

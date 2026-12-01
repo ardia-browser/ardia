@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use ardia_engine::{BrowserEngine, EngineProfileId, EngineTabId, EngineWindowId};
 
 use crate::coordinator::AppCoordinator;
+use crate::counted::Counted;
 
 pub const FIRST_RETRY: Duration = Duration::from_secs(1);
 pub const LONGEST_RETRY: Duration = Duration::from_secs(30);
@@ -53,11 +54,6 @@ pub struct TabOut {
     pub purpose: Purpose,
 }
 
-struct Departure {
-    tab: TabOut,
-    consent: Option<ardia_telemetry::Consent>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gone {
     pub profile: EngineProfileId,
@@ -77,7 +73,7 @@ pub struct HiddenWindows {
     windows: HashMap<EngineWindowId, Hidden>,
     asked: HashSet<(EngineWindowId, EngineTabId)>,
     will_close: HashSet<(EngineWindowId, EngineTabId)>,
-    pending_departures: Vec<Departure>,
+    pending_departures: Vec<Counted<TabOut>>,
     next_confirmation: Option<Instant>,
     cleanup_wanted: bool,
     idle_checked: Option<Instant>,
@@ -409,13 +405,13 @@ fn confirmed(engine: &dyn BrowserEngine, out: TabOut) -> TabOut {
     TabOut { left, ..out }
 }
 
-fn count_tab_out(departure: Departure) {
-    let field = match departure.tab.left {
-        Left::Closed if departure.tab.asked => "cli_offscreen_tabs_closed",
+fn count_tab_out(tab: TabOut) {
+    let field = match tab.left {
+        Left::Closed if tab.asked => "cli_offscreen_tabs_closed",
         Left::Moved => "cli_offscreen_tabs_moved_out",
         _ => return,
     };
-    ardia_telemetry::counts::add_for(departure.consent.as_ref(), field, 1);
+    add(field, 1);
 }
 
 impl AppCoordinator {
@@ -688,29 +684,29 @@ impl AppCoordinator {
     }
 
     fn confirm_departures(&self, tabs: impl IntoIterator<Item = TabOut>, now: Instant) {
-        let consent = ardia_telemetry::counts::consent_in_scope();
         self.retry_departures(
             tabs.into_iter()
                 .filter(|tab| tab.purpose == Purpose::Offscreen)
-                .map(|tab| Departure {
-                    tab,
-                    consent: consent.clone(),
-                }),
+                .map(Counted::new),
             now,
         );
     }
 
-    fn retry_departures(&self, departures: impl IntoIterator<Item = Departure>, now: Instant) {
+    fn retry_departures(
+        &self,
+        departures: impl IntoIterator<Item = Counted<TabOut>>,
+        now: Instant,
+    ) {
         let engine = self.engine();
         let mut pending = Vec::new();
         for mut departure in departures {
             if let Some(engine) = &engine {
-                departure.tab = confirmed(engine.as_ref(), departure.tab);
+                *departure.get_mut() = confirmed(engine.as_ref(), *departure.get());
             }
-            if matches!(departure.tab.left, Left::Unconfirmed(_)) {
+            if matches!(departure.get().left, Left::Unconfirmed(_)) {
                 pending.push(departure);
             } else {
-                count_tab_out(departure);
+                departure.run(count_tab_out);
             }
         }
         if !pending.is_empty() {

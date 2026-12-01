@@ -746,7 +746,44 @@ impl AppCoordinator {
             .iter()
             .map(|(folder, id)| (folder.clone(), *id.get()))
             .collect();
+        let live_folders = live_profile_folders(state);
+        let user_data_dir = engine
+            .default_profile()
+            .ok()
+            .and_then(|id| engine.profile_info(id).ok())
+            .and_then(|info| {
+                std::path::Path::new(&info.path)
+                    .parent()
+                    .filter(|dir| dir.is_absolute())
+                    .map(std::path::Path::to_path_buf)
+            });
         for (folder, engine_profile) in pending_deletes {
+            let reused = matches_live_folder(&folder, user_data_dir.as_deref(), &live_folders)
+                || self
+                    .bridge
+                    .lock()
+                    .profiles
+                    .iter()
+                    .any(|(_, id)| id == engine_profile)
+                || engine
+                    .profile_info(engine_profile)
+                    .ok()
+                    .zip(user_data_dir.as_deref())
+                    .is_some_and(|(info, root)| {
+                        let loaded_path = std::path::Path::new(&info.path);
+                        live_folders
+                            .iter()
+                            .any(|other| same_dir_identity(loaded_path, &root.join(other)))
+                    });
+            if reused {
+                self.bridge
+                    .lock()
+                    .lifecycle
+                    .profiles
+                    .pending_deletes
+                    .remove(&folder);
+                continue;
+            }
             if !self.bridge.lock().blocker.is_busy(engine_profile) {
                 self.close_blocker_for_profile(engine_profile);
             }
@@ -1598,6 +1635,75 @@ mod tests {
             store.snapshot().persisted.orphaned_profile_data.is_empty(),
             "rebinding the surviving alias to Personal must not leave a stale orphan deletion marker"
         );
+    }
+
+    #[test]
+    fn pending_profile_delete_is_cancelled_if_a_new_space_reuses_the_folder() {
+        use ardia_engine::BrowserEngine;
+        use ardia_state::actions::Action;
+        use ardia_state::profiles::Profile;
+        use ardia_theme::ProfileColor;
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (world, work, engine_profile, hidden) = unload_world();
+        world.app.set_hidden_timers(false);
+        let work_folder =
+            crate::reconcile::canonical_profile_folder(&world.app.store().snapshot(), &work);
+        let held = world
+            .app
+            .reserve_hidden(
+                engine_profile,
+                crate::hidden_windows::Purpose::Offscreen,
+                || None,
+                |_| true,
+            )
+            .expect("the existing hidden window");
+        assert_eq!(held.window, hidden);
+
+        world
+            .app
+            .dispatch_quietly(Action::DeleteProfile { profile: work });
+        world.pump();
+        assert!(
+            world
+                .app
+                .bridge
+                .lock()
+                .lifecycle
+                .profiles
+                .pending_deletes
+                .contains_key(&work_folder)
+        );
+
+        let mut reused_state = (*world.app.store().snapshot()).clone();
+        let synced = ProfileId::new(work_folder);
+        std::sync::Arc::make_mut(&mut reused_state.profiles).insert(
+            synced.clone(),
+            std::sync::Arc::new(Profile::new(
+                synced.clone(),
+                "Synced",
+                ProfileColor::Blue,
+                0,
+            )),
+        );
+        std::sync::Arc::make_mut(&mut reused_state.profile_order).push(synced);
+
+        world.app.release_unused_profiles(&reused_state);
+        assert!(
+            world
+                .app
+                .bridge
+                .lock()
+                .lifecycle
+                .profiles
+                .pending_deletes
+                .is_empty(),
+            "a queued delete must be cancelled once another space reuses its canonical folder"
+        );
+        assert!(
+            world.engine.profile_info(engine_profile).is_ok(),
+            "cancelling the queued delete must keep the reused engine profile alive"
+        );
+        drop(held);
     }
 
     #[test]

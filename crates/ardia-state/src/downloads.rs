@@ -315,7 +315,21 @@ impl DownloadList {
     pub fn upsert(&mut self, download: Download) {
         match self.items.iter_mut().find(|d| d.id == download.id) {
             Some(existing) => *existing = download,
-            None => self.items.insert(0, download),
+            None => {
+                let at = match download.start_time.filter(|t| t.is_finite()) {
+                    Some(start) => self
+                        .items
+                        .iter()
+                        .position(|d| {
+                            d.start_time
+                                .filter(|t| t.is_finite())
+                                .is_none_or(|other| start >= other)
+                        })
+                        .unwrap_or(self.items.len()),
+                    None => 0,
+                };
+                self.items.insert(at, download);
+            }
         }
     }
 
@@ -519,5 +533,62 @@ mod tests {
         let list =
             DownloadList::from_saved(vec![mine.clone(), theirs, untimed.clone(), untimed, mine]);
         assert_eq!(list.len(), 4);
+    }
+
+    #[test]
+    fn upsert_prepends_newest_and_from_saved_preserves_newest_first_order() {
+        let row = |id: &str, name: &str, start_time: f64| {
+            let mut d: Download = serde_json::from_value(real_row()).unwrap();
+            d.id = DownloadId::new(id);
+            d.filename = name.into();
+            d.path = format!("/Users/me/Downloads/{name}");
+            d.url = format!("https://x.example/{name}");
+            d.start_time = Some(start_time);
+            d
+        };
+        let oldest = row("d1", "oldest.zip", 1_000.0);
+        let newer = row("d2", "newer.zip", 2_000.0);
+        let newest = row("d3", "newest.zip", 3_000.0);
+        let mut list = DownloadList::default();
+        list.upsert(oldest.clone());
+        list.upsert(newer);
+        list.upsert(newest);
+        let mut updated_oldest = oldest;
+        updated_oldest.received = 123.0;
+        list.upsert(updated_oldest);
+        fn names(items: &[Download]) -> Vec<&str> {
+            items.iter().map(|d| d.filename.as_str()).collect()
+        }
+        assert_eq!(
+            names(list.items()),
+            ["newest.zip", "newer.zip", "oldest.zip"]
+        );
+        let saved = list.saved();
+        assert_eq!(names(&saved), ["newest.zip", "newer.zip", "oldest.zip"]);
+        let reloaded = DownloadList::from_saved(saved);
+        assert_eq!(
+            names(reloaded.items()),
+            ["newest.zip", "newer.zip", "oldest.zip"]
+        );
+    }
+
+    #[test]
+    fn upsert_keeps_newest_first_when_older_download_arrives_after_newer_one() {
+        let row = |id: &str, start_time: f64| {
+            let mut d: Download = serde_json::from_value(real_row()).unwrap();
+            d.id = DownloadId::new(id);
+            d.filename = format!("{id}.zip");
+            d.path = format!("/Users/me/Downloads/{id}.zip");
+            d.url = format!("https://x.example/{id}.zip");
+            d.start_time = Some(start_time);
+            d
+        };
+        let mut list = DownloadList::default();
+        list.upsert(row("newest", 3_000.0));
+        list.upsert(row("oldest", 1_000.0));
+        list.upsert(row("middle", 2_000.0));
+        list.upsert(row("newest", 3_000.0));
+        let ids: Vec<&str> = list.items().iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, ["newest", "middle", "oldest"]);
     }
 }

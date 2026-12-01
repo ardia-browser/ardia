@@ -1,6 +1,6 @@
 import { showMenu, type MenuItem } from "../../platform/menus";
 import { showToast } from "../app/toasts";
-import { closeTab } from "../browser/actions";
+import { closeTab, switchToTab } from "../browser/actions";
 import { menuShortcut } from "../commands/commandShortcuts";
 import { withOptionAlternate } from "../app/menuSections";
 import { storeAction, useBrowser } from "../browser/store";
@@ -9,7 +9,7 @@ import { MAX_SPLIT_PANES, type OpenPaneOptions, splitOf, type SplitSide, splitTa
 import { canInsertPane, paneNeighbor, type PaneDirection } from "./layout";
 import { splitLane, type SplitLane, splitsOnRow } from "./lanes";
 import type { AdoptId, SplitView } from "../browser/types";
-import { noteSplit } from "../telemetry/usage";
+import { noteSelectionSplit, noteSplit } from "../telemetry/usage";
 import { returnFocusToPage } from "../sidebar/actions";
 import { PLATFORM_FEATURES } from "../../lib/platformFeatures";
 import { userClose, type ByUser } from "../tabs/closeActivation";
@@ -244,6 +244,18 @@ export async function showSplitMenu(tabId: string) {
     case "closeSplit":
       return closeSplitView(split.id, { consent });
   }
+}
+
+export function openSelectionInSplit(windowId: string, ids: string[], consent: ConsentToken | null = consentToken()): string {
+  const s = store();
+  const order = s.windows[windowId]?.tabIds ?? [];
+  const at = new Map(order.map((id, index) => [id, index]));
+  const panes = [...new Set(ids)].filter((id) => at.has(id)).sort((a, b) => at.get(a)! - at.get(b)!);
+  const made = panes.length >= 2 && panes.length <= MAX_SPLIT_PANES ? s.createSplit(panes) : "";
+  if (!made) return "";
+  switchToTab(panes[0]!);
+  noteSelectionSplit(panes.length, consent);
+  return made;
 }
 
 export const updateSplit = storeAction("updateSplit");

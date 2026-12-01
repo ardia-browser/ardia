@@ -1,4 +1,4 @@
-use ardia_state::model::TabPin;
+use ardia_state::model::{Orientation, TabPin};
 use ardia_state::settings::BookmarksBar;
 use ardia_state::{Action, BrowserState, GroupId, TabId};
 use gpui::{TestAppContext, point, px};
@@ -148,6 +148,7 @@ fn a_selection_gets_the_multi_tab_menu(cx: &mut TestAppContext) {
         [
             "Copy 2 Links",
             "Duplicate 2 Tabs",
+            "Open 2 Tabs in Split View",
             "-",
             "Pin 2 Tabs",
             "New Group with 2 Tabs",
@@ -170,6 +171,117 @@ fn a_selection_gets_the_multi_tab_menu(cx: &mut TestAppContext) {
         }
         other => panic!("{other:?}"),
     }
+}
+
+fn open_split_item(entries: &[MenuEntry]) -> &crate::popovers::context_menu::MenuItem {
+    entries
+        .iter()
+        .find_map(|entry| match entry {
+            MenuEntry::Item(item) if item.key.as_ref() == "splitSelection" => Some(item),
+            _ => None,
+        })
+        .expect("Open N Tabs in Split View")
+}
+
+#[gpui::test]
+fn open_in_split_view_dispatches_split_tabs_in_sidebar_order(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    let second = browser.new_tab(cx, "https://example.org/b");
+    let state = browser.state();
+    let entries = multi_tab_menu(
+        &state,
+        &window_of(&browser, &state),
+        &[second.clone(), first.clone()],
+    );
+    let item = open_split_item(&entries);
+    assert!(item.enabled);
+    assert_eq!(item.symbol_name().as_deref(), Some("rectangle.split.2x1"));
+    assert!(item.msgs.iter().any(|msg| matches!(
+        msg,
+        Msg::Store(Action::SplitTabs {
+            tabs,
+            orientation: Orientation::Horizontal,
+        }) if tabs == &vec![first.clone(), second.clone()]
+    )));
+    assert!(item.msgs.iter().any(|msg| matches!(
+        msg,
+        Msg::Store(Action::ActivateTab { tab }) if tab == &first
+    )));
+    assert!(item.msgs.contains(&Msg::Count("selection_splits")));
+    assert!(item.msgs.contains(&Msg::CountBy("selection_split_tabs", 2)));
+}
+
+#[gpui::test]
+fn three_panes_use_the_three_pane_symbol_and_four_stays_disabled(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    let second = browser.new_tab(cx, "https://example.org/b");
+    let third = browser.new_tab(cx, "https://example.net/c");
+    let fourth = browser.new_tab(cx, "https://example.net/d");
+    let state = browser.state();
+    let window = window_of(&browser, &state);
+    let three = multi_tab_menu(
+        &state,
+        &window,
+        &[first.clone(), second.clone(), third.clone()],
+    );
+    let item = open_split_item(&three);
+    assert!(item.enabled);
+    assert_eq!(item.title.as_ref(), "Open 3 Tabs in Split View");
+    assert_eq!(item.symbol_name().as_deref(), Some("rectangle.split.3x1"));
+    assert!(item.msgs.contains(&Msg::CountBy("selection_split_tabs", 3)));
+    let four = multi_tab_menu(&state, &window, &[first, second, third, fourth]);
+    let disabled = open_split_item(&four);
+    assert!(!disabled.enabled);
+    assert_eq!(disabled.title.as_ref(), "Open 4 Tabs in Split View");
+    assert_eq!(
+        disabled.symbol_name().as_deref(),
+        Some("rectangle.split.3x1")
+    );
+}
+
+#[gpui::test]
+fn a_tile_or_a_split_pane_hides_open_in_split_view(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    let second = browser.new_tab(cx, "https://example.org/b");
+    let third = browser.new_tab(cx, "https://example.net/c");
+    browser.act(
+        cx,
+        Action::SetPin {
+            tab: first.clone(),
+            pin: Some(TabPin::TILE),
+        },
+    );
+    let state = browser.state();
+    let window = window_of(&browser, &state);
+    let tiled = multi_tab_menu(&state, &window, &[first.clone(), second.clone()]);
+    assert!(tiled.iter().all(|entry| !matches!(
+        entry,
+        MenuEntry::Item(item) if item.key.as_ref() == "splitSelection"
+    )));
+    browser.act(
+        cx,
+        Action::SetPin {
+            tab: first.clone(),
+            pin: None,
+        },
+    );
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: vec![first, second.clone()],
+            orientation: Orientation::Horizontal,
+        },
+    );
+    let state = browser.state();
+    let window = window_of(&browser, &state);
+    let split = multi_tab_menu(&state, &window, &[second, third]);
+    assert!(split.iter().all(|entry| !matches!(
+        entry,
+        MenuEntry::Item(item) if item.key.as_ref() == "splitSelection"
+    )));
 }
 
 #[gpui::test]

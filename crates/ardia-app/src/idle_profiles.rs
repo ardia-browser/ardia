@@ -1875,7 +1875,7 @@ mod tests {
         .unwrap();
         world.pump();
 
-        app.new_tab_list_arrived(
+        app.bridge.lock().new_tab_pages.set_list(
             work.clone(),
             vec![NewTabCandidate {
                 id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
@@ -1883,6 +1883,7 @@ mod tests {
                 new_tab_page: Some("index.html".into()),
                 new_tab_rank: Some(1.0),
             }],
+            ardia_state::store::now_ms(),
         );
         assert_eq!(
             app.new_tab_page_choice(&window).url.as_deref(),

@@ -42,6 +42,11 @@ impl NewTabPages {
     pub(crate) fn forget_extension_list(&mut self, profile: &ProfileId) {
         self.book.forget_list(profile);
     }
+
+    #[cfg(test)]
+    pub(crate) fn set_list(&mut self, profile: ProfileId, list: Vec<NewTabCandidate>, now: i64) {
+        let _ = self.book.set_list(profile, list, now);
+    }
 }
 
 fn store_folder(profile_dir: &Path, id: &str, version: Option<&str>) -> Option<PathBuf> {

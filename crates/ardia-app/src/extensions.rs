@@ -533,7 +533,11 @@ enum ExtensionLoadStage {
 }
 
 impl crate::coordinator::Bridge {
-    fn begin_extension_load(&mut self, profile: &ProfileId, refresh: bool) -> Option<Arc<()>> {
+    pub(crate) fn begin_extension_load(
+        &mut self,
+        profile: &ProfileId,
+        refresh: bool,
+    ) -> Option<Arc<()>> {
         if let Some(load) = self.extension_loads.get_mut(profile) {
             match &mut load.stage {
                 ExtensionLoadStage::Listing { refresh: again } => {

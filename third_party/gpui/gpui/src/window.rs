@@ -1684,6 +1684,8 @@ pub struct Window {
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
     pub(crate) refreshing: bool,
+    pub(crate) view_cache_disabled: usize,
+    force_render_epoch: u64,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -2508,6 +2510,8 @@ impl Window {
                                 if force_render {
                                     // Bypass cached view reuse so we don't replay stale
                                     // atlas tile references after a GPU device recovery.
+                                    window.force_render_epoch =
+                                        window.force_render_epoch.wrapping_add(1);
                                     window.refresh();
                                 }
                                 let arena_clear_needed = window.draw(cx);
@@ -2972,6 +2976,8 @@ impl Window {
             long_press_timer: None,
             long_press_capture: None,
             refreshing: false,
+            view_cache_disabled: 0,
+            force_render_epoch: 0,
             activation_observers: SingleSubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -5624,6 +5630,245 @@ impl Window {
         let result = f(self);
         self.pop_transform(pushed);
         result
+    }
+
+    pub(crate) fn is_view_caching_disabled(&self) -> bool {
+        self.view_cache_disabled > 0
+    }
+
+    #[allow(missing_docs)]
+    pub fn scene_snapshot_epoch(&self) -> (u64, u64) {
+        (
+            self.force_render_epoch,
+            self.sprite_atlas.eviction_generation(),
+        )
+    }
+
+    #[allow(missing_docs)]
+    pub fn capture_debug_bounds<R>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> (R, Vec<(String, Bounds<Pixels>)>) {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            struct Guard<'a> {
+                window: &'a mut Window,
+                saved_bounds: FxHashMap<String, Bounds<Pixels>>,
+                saved_records: Vec<(String, Bounds<Pixels>)>,
+            }
+            impl Drop for Guard<'_> {
+                fn drop(&mut self) {
+                    std::mem::swap(
+                        &mut self.window.next_frame.debug_bounds,
+                        &mut self.saved_bounds,
+                    );
+                    std::mem::swap(
+                        &mut self.window.next_frame.debug_bounds_records,
+                        &mut self.saved_records,
+                    );
+                }
+            }
+            let mut saved_bounds = FxHashMap::default();
+            let mut saved_records = Vec::new();
+            std::mem::swap(&mut self.next_frame.debug_bounds, &mut saved_bounds);
+            std::mem::swap(
+                &mut self.next_frame.debug_bounds_records,
+                &mut saved_records,
+            );
+            let guard = Guard {
+                window: self,
+                saved_bounds,
+                saved_records,
+            };
+            let result = f(guard.window);
+            let captured = std::mem::take(&mut guard.window.next_frame.debug_bounds_records);
+            drop(guard);
+            (result, captured)
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            (f(self), Vec::new())
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn replay_debug_bounds_translated(
+        &mut self,
+        records: &[(String, Bounds<Pixels>)],
+        offset: Point<Pixels>,
+    ) {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            for (selector, bounds) in records {
+                let translated = Bounds {
+                    origin: bounds.origin + offset,
+                    size: bounds.size,
+                };
+                self.next_frame
+                    .record_debug_bounds(selector.clone(), translated);
+            }
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            let _ = (records, offset);
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn prepaint_inert_for_snapshot<R>(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_prepaint();
+        struct Guard<'a> {
+            window: &'a mut Window,
+            saved_transform: Option<crate::PaintTransform>,
+            saved_tab_stops: TabStopMap,
+            hitboxes_len: usize,
+            window_controls_len: usize,
+            tooltips_len: usize,
+            cursor_styles_len: usize,
+            deferred_draws_len: usize,
+        }
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                self.window.next_frame.hitboxes.truncate(self.hitboxes_len);
+                self.window
+                    .next_frame
+                    .window_control_hitboxes
+                    .truncate(self.window_controls_len);
+                self.window
+                    .next_frame
+                    .tooltip_requests
+                    .truncate(self.tooltips_len);
+                self.window
+                    .next_frame
+                    .cursor_styles
+                    .truncate(self.cursor_styles_len);
+                self.window
+                    .next_frame
+                    .deferred_draws
+                    .truncate(self.deferred_draws_len);
+                std::mem::swap(
+                    &mut self.window.next_frame.tab_stops,
+                    &mut self.saved_tab_stops,
+                );
+                self.window
+                    .next_frame
+                    .scene
+                    .set_paint_transform(self.saved_transform);
+                self.window.content_mask_stack.pop();
+                self.window.view_cache_disabled -= 1;
+            }
+        }
+        let hitboxes_len = self.next_frame.hitboxes.len();
+        let window_controls_len = self.next_frame.window_control_hitboxes.len();
+        let tooltips_len = self.next_frame.tooltip_requests.len();
+        let cursor_styles_len = self.next_frame.cursor_styles.len();
+        let deferred_draws_len = self.next_frame.deferred_draws.len();
+        let saved_transform = self.next_frame.scene.set_paint_transform(None);
+        let mut saved_tab_stops = TabStopMap::default();
+        std::mem::swap(&mut self.next_frame.tab_stops, &mut saved_tab_stops);
+        self.view_cache_disabled += 1;
+        self.content_mask_stack.push(ContentMask { bounds });
+        let guard = Guard {
+            window: self,
+            saved_transform,
+            saved_tab_stops,
+            hitboxes_len,
+            window_controls_len,
+            tooltips_len,
+            cursor_styles_len,
+            deferred_draws_len,
+        };
+        f(guard.window)
+    }
+
+    #[allow(missing_docs)]
+    pub fn capture_scene_snapshot(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        f: impl FnOnce(&mut Self),
+    ) -> crate::SceneSnapshot {
+        self.invalidator.debug_assert_paint();
+        struct Guard<'a> {
+            window: &'a mut Window,
+            saved_scene: Scene,
+            saved_tab_stops: TabStopMap,
+            mouse_listeners_len: usize,
+            input_handlers_len: usize,
+            cursor_styles_len: usize,
+        }
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                self.window
+                    .next_frame
+                    .mouse_listeners
+                    .truncate(self.mouse_listeners_len);
+                self.window
+                    .next_frame
+                    .input_handlers
+                    .truncate(self.input_handlers_len);
+                self.window
+                    .next_frame
+                    .cursor_styles
+                    .truncate(self.cursor_styles_len);
+                std::mem::swap(
+                    &mut self.window.next_frame.tab_stops,
+                    &mut self.saved_tab_stops,
+                );
+                self.window.content_mask_stack.pop();
+                std::mem::swap(&mut self.window.next_frame.scene, &mut self.saved_scene);
+                self.window.view_cache_disabled -= 1;
+            }
+        }
+        let mouse_listeners_len = self.next_frame.mouse_listeners.len();
+        let input_handlers_len = self.next_frame.input_handlers.len();
+        let cursor_styles_len = self.next_frame.cursor_styles.len();
+        let mut saved_scene = Scene::default();
+        let mut saved_tab_stops = TabStopMap::default();
+        self.view_cache_disabled += 1;
+        std::mem::swap(&mut self.next_frame.scene, &mut saved_scene);
+        std::mem::swap(&mut self.next_frame.tab_stops, &mut saved_tab_stops);
+        self.content_mask_stack.push(ContentMask { bounds });
+        let guard = Guard {
+            window: self,
+            saved_scene,
+            saved_tab_stops,
+            mouse_listeners_len,
+            input_handlers_len,
+            cursor_styles_len,
+        };
+        f(guard.window);
+        let captured = std::mem::take(&mut guard.window.next_frame.scene);
+        drop(guard);
+        captured.into_snapshot()
+    }
+
+    #[allow(missing_docs)]
+    pub fn replay_scene_snapshot_translated(
+        &mut self,
+        snapshot: &crate::SceneSnapshot,
+        offset: Point<Pixels>,
+        clip: Bounds<Pixels>,
+    ) {
+        self.invalidator.debug_assert_paint();
+        let scale = self.scale_factor();
+        let offset = offset.scale(scale);
+        let clip = match self.next_frame.scene.paint_transform() {
+            Some(parent) => {
+                parent
+                    .content_mask(ContentMask {
+                        bounds: clip.scale(scale),
+                    })
+                    .bounds
+            }
+            None => clip.scale(scale),
+        };
+        self.next_frame
+            .scene
+            .replay_snapshot_translated(snapshot, offset, clip);
     }
 
     fn push_paint_transform(&mut self, transform: Option<crate::PaintTransform>) -> PushedScale {

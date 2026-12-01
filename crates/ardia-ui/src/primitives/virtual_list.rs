@@ -244,6 +244,7 @@ struct Memory {
     tops: HashMap<SharedString, f32>,
     previous_tops: HashMap<SharedString, f32>,
     painted_all: bool,
+    viewport_hint: Option<f32>,
     scope: Option<SharedString>,
     rendered_at: Option<std::time::Instant>,
 }
@@ -421,10 +422,12 @@ pub fn band(key: &str, item: &str) -> Option<(f32, f32)> {
         let ix = *m.index.get(item)?;
         let top = m.plan.rows[m.plan.row_of(ix)?].top;
         let viewport = points(handle.bounds().size.height);
-        if viewport <= 0.0 {
-            return None;
-        }
-        let view_top = -points(handle.offset().y) - m.content_top?;
+        let viewport = if viewport > 0.0 {
+            viewport
+        } else {
+            m.viewport_hint.filter(|&h| h > 0.0)?
+        };
+        let view_top = -points(handle.offset().y) - m.content_top.unwrap_or(0.0);
         Some((
             view_top - top - OVERSCAN,
             view_top + viewport - top + OVERSCAN,
@@ -522,6 +525,7 @@ pub struct VirtualList<'a> {
     keep: HashSet<SharedString>,
     render_all: bool,
     small_list_rows: usize,
+    viewport_hint: Option<f32>,
     scope: Option<SharedString>,
     empty: Option<Empty<'a>>,
 }
@@ -537,6 +541,7 @@ pub fn virtual_list<'a>(key: impl Into<SharedString>, scroll: &ScrollHandle) -> 
         keep: HashSet::new(),
         render_all: false,
         small_list_rows: SMALL_LIST_ROWS,
+        viewport_hint: None,
         scope: None,
         empty: None,
     }
@@ -599,6 +604,11 @@ impl<'a> VirtualList<'a> {
         self
     }
 
+    pub fn viewport_hint(mut self, height: f32) -> Self {
+        self.viewport_hint = (height > 0.0).then_some(height);
+        self
+    }
+
     pub fn scope(mut self, scope: impl Into<SharedString>) -> Self {
         self.scope = Some(scope.into());
         self
@@ -620,6 +630,7 @@ impl<'a> VirtualList<'a> {
             keep,
             render_all,
             small_list_rows,
+            viewport_hint,
             scope,
             empty,
         } = self;
@@ -627,6 +638,7 @@ impl<'a> VirtualList<'a> {
         sync_items(&mut memory, items, items_with, shape);
         let m = &mut memory;
         m.scroll = Some(scroll.clone());
+        m.viewport_hint = viewport_hint;
         m.scope = scope;
         m.rendered_at = Some(std::time::Instant::now());
         if m.items.is_empty() {
@@ -642,7 +654,7 @@ impl<'a> VirtualList<'a> {
         let viewport = if viewport > 0.0 {
             viewport
         } else {
-            UNKNOWN_VIEWPORT
+            viewport_hint.unwrap_or(UNKNOWN_VIEWPORT)
         };
         let everything = render_all
             || (m.plan.rows.len() <= small_list_rows && m.plan.total <= viewport + 2.0 * overscan);

@@ -4005,7 +4005,7 @@ fn moving_last_space_off_folder_releases_abandoned_engine_profile() {
 
     h.app
         .dispatch_action(Action::ShareProfileData {
-            profile: work.clone(),
+            profile: work,
             with: ProfileId::default_profile(),
         })
         .unwrap();

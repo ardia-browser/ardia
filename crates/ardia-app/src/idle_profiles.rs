@@ -1184,7 +1184,7 @@ mod tests {
     fn reloading_and_rebinding_profiles_unwedge_settings_downloads_extensions_and_private_windows()
     {
         use ardia_state::actions::{Action, NewTab};
-        use ardia_state::model::WindowKind;
+        use ardia_state::windows::WindowKind;
         use ardia_ui::settings::data::SettingsQuery;
         use serde_json::json;
 
@@ -1279,7 +1279,7 @@ mod tests {
         let private_window = app
             .dispatch_action(Action::OpenWindow {
                 kind: WindowKind::Incognito,
-                profile: Some(work.incognito()),
+                profile: Some(work.clone()),
                 url: None,
                 frame: None,
             })

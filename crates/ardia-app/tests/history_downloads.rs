@@ -314,3 +314,62 @@ fn a_finished_download_lost_in_an_overflow_is_shown_finished_after_the_engine_li
         "the finished change was pushed out of the refusal lane; the list after the loss brings it back"
     );
 }
+
+#[test]
+fn a_download_the_user_cleared_stays_cleared_when_the_engine_lists_again_after_a_loss() {
+    let engine = MockBrowserEngine::with_bus(ardia_engine::EventBus::with_capacity(32));
+    engine.run_with_args(&[]).expect("the mock starts");
+    let listing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let lists = listing.clone();
+    engine.set_service_handler("ac_downloads_list", move |_, _| {
+        Ok(if lists.load(std::sync::atomic::Ordering::SeqCst) {
+            serde_json::json!({ "downloads": [{ "id": "dl-gone", "filename": "c.zip", "state": "finished" }] })
+        } else {
+            serde_json::json!({ "downloads": [] })
+        })
+    });
+    let h = Harness::on(engine);
+    h.engine.emit(EngineEvent::Download(DownloadEvent::Changed {
+        profile: None,
+        item: Box::new(DownloadItem {
+            id: "dl-gone".into(),
+            filename: "c.zip".into(),
+            state: "finished".into(),
+            ..DownloadItem::default()
+        }),
+    }));
+    h.pump();
+    assert!(h.app.store().snapshot().downloads.get("dl-gone").is_some());
+    h.app
+        .dispatch_action(Action::RemoveDownload {
+            id: "dl-gone".into(),
+        })
+        .expect("removed");
+    h.pump();
+    listing.store(true, std::sync::atomic::Ordering::SeqCst);
+    let lists_before = list_calls(&h);
+    let tab = ardia_engine::EngineTabId::from_raw(9_998).expect("an id");
+    for _ in 0..160 {
+        h.engine.emit(EngineEvent::Unresponsive { tab });
+    }
+    h.pump();
+    h.pump();
+    assert!(
+        list_calls(&h) > lists_before,
+        "the loss made the app list the engine's downloads again"
+    );
+    assert!(
+        h.app.store().snapshot().downloads.get("dl-gone").is_none(),
+        "a download the user cleared doesn't come back from the engine's list"
+    );
+}
+
+fn list_calls(h: &Harness) -> usize {
+    h.engine
+        .calls()
+        .iter()
+        .filter(
+            |call| matches!(call, MockCall::Service { name, .. } if name == "ac_downloads_list"),
+        )
+        .count()
+}

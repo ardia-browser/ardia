@@ -223,8 +223,11 @@ impl AppCoordinator {
             };
             match answer {
                 Ok(answer) => {
+                    let shown = me.store().snapshot().downloads.clone();
                     for item in listed_items(&answer) {
-                        me.engine_download_listed(Some(dir.clone()), item);
+                        if first || shown.get(&item.id).is_some() {
+                            me.engine_download_listed(Some(dir.clone()), item);
+                        }
                     }
                 }
                 Err(problem) => {

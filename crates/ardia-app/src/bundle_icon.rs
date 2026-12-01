@@ -99,8 +99,6 @@ pub fn has_regular_custom_icon(bundle: &Path) -> bool {
     std::fs::symlink_metadata(custom_icon_path(bundle)).is_ok_and(|meta| meta.file_type().is_file())
 }
 
-const ICNS_METADATA_TYPES: [[u8; 4]; 4] = [*b"TOC ", *b"icnV", *b"name", *b"info"];
-
 fn min_legacy_icon_len(tag: &[u8]) -> Option<usize> {
     match tag {
         b"ICN#" => Some(256),
@@ -109,9 +107,116 @@ fn min_legacy_icon_len(tag: &[u8]) -> Option<usize> {
         b"ics#" => Some(64),
         b"ics8" => Some(256),
         b"ics4" => Some(128),
-        b"il32" | b"is32" | b"it32" | b"ih32" => Some(4),
+        b"is32" => Some(12),
+        b"il32" => Some(48),
+        b"ih32" => Some(108),
+        b"it32" => Some(758),
         _ => None,
     }
+}
+
+#[cfg(target_os = "macos")]
+mod macos_icns {
+    use std::ffi::c_void;
+
+    type Ref = *const c_void;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFDataCreate(allocator: Ref, bytes: *const u8, length: isize) -> Ref;
+        fn CFRelease(object: Ref);
+    }
+
+    #[link(name = "ImageIO", kind = "framework")]
+    unsafe extern "C" {
+        fn CGImageSourceCreateWithData(data: Ref, options: Ref) -> Ref;
+        fn CGImageSourceGetCount(source: Ref) -> usize;
+        fn CGImageSourceCreateImageAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGImageGetWidth(image: *mut c_void) -> usize;
+        fn CGImageGetHeight(image: *mut c_void) -> usize;
+    }
+
+    struct Owned(Ref);
+
+    impl Owned {
+        fn new(object: Ref) -> Option<Self> {
+            (!object.is_null()).then_some(Self(object))
+        }
+    }
+
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            unsafe { CFRelease(self.0) };
+        }
+    }
+
+    pub(super) fn decodes_image(bytes: &[u8]) -> bool {
+        let Ok(length) = isize::try_from(bytes.len()) else {
+            return false;
+        };
+        let Some(data) =
+            Owned::new(unsafe { CFDataCreate(std::ptr::null(), bytes.as_ptr(), length) })
+        else {
+            return false;
+        };
+        let Some(source) =
+            Owned::new(unsafe { CGImageSourceCreateWithData(data.0, std::ptr::null()) })
+        else {
+            return false;
+        };
+        if unsafe { CGImageSourceGetCount(source.0) } == 0 {
+            return false;
+        }
+        let Some(image) =
+            Owned::new(unsafe { CGImageSourceCreateImageAtIndex(source.0, 0, std::ptr::null()) })
+        else {
+            return false;
+        };
+        unsafe {
+            CGImageGetWidth(image.0.cast_mut()) > 0 && CGImageGetHeight(image.0.cast_mut()) > 0
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn strip_empty_toc_chunks(icns: &[u8]) -> Option<Vec<u8>> {
+    let mut body = Vec::new();
+    let mut offset = 8usize;
+    let mut stripped = false;
+    while offset + 8 <= icns.len() {
+        let elem_len = u32::from_be_bytes([
+            icns[offset + 4],
+            icns[offset + 5],
+            icns[offset + 6],
+            icns[offset + 7],
+        ]) as usize;
+        if elem_len < 8 {
+            return None;
+        }
+        let next = offset.checked_add(elem_len)?;
+        if next > icns.len() {
+            return None;
+        }
+        if &icns[offset..offset + 4] == b"TOC " && elem_len == 8 {
+            stripped = true;
+        } else {
+            body.extend_from_slice(&icns[offset..next]);
+        }
+        offset = next;
+    }
+    if !stripped || offset != icns.len() || body.is_empty() {
+        return None;
+    }
+    let total = u32::try_from(8usize.checked_add(body.len())?).ok()?;
+    let mut out = Vec::with_capacity(total as usize);
+    out.extend_from_slice(b"icns");
+    out.extend_from_slice(&total.to_be_bytes());
+    out.extend_from_slice(&body);
+    Some(out)
 }
 
 fn has_valid_icns_payload(payload: &[u8]) -> bool {
@@ -122,30 +227,18 @@ fn has_valid_icns_payload(payload: &[u8]) -> bool {
     if declared < 16 || declared > payload.len() {
         return false;
     }
-    let mut offset = 8usize;
-    while offset + 8 <= declared {
-        let elem_len = u32::from_be_bytes([
-            payload[offset + 4],
-            payload[offset + 5],
-            payload[offset + 6],
-            payload[offset + 7],
-        ]) as usize;
-        if elem_len <= 8 {
-            return false;
-        }
-        let Some(next) = offset.checked_add(elem_len) else {
-            return false;
-        };
-        if next > declared {
-            return false;
-        }
-        let tag = &payload[offset..offset + 4];
-        if !ICNS_METADATA_TYPES.iter().any(|meta| meta == tag) {
+    let icns = &payload[..declared];
+    #[cfg(target_os = "macos")]
+    {
+        if macos_icns::decodes_image(icns) {
             return true;
         }
-        offset = next;
+        strip_empty_toc_chunks(icns).is_some_and(|stripped| macos_icns::decodes_image(&stripped))
     }
-    false
+    #[cfg(not(target_os = "macos"))]
+    {
+        icns.len() >= 16
+    }
 }
 
 pub fn has_valid_icon_resource(rsrc: &[u8]) -> bool {
@@ -858,57 +951,150 @@ mod tests {
         fork
     }
 
-    fn single_chunk_icns_resource_fork(tag: [u8; 4], body: &[u8]) -> Vec<u8> {
-        let total = (8 + 8 + body.len()) as u32;
-        let elem = (8 + body.len()) as u32;
+    fn solid_png(width: u32, height: u32) -> Vec<u8> {
+        let img =
+            image::RgbaImage::from_pixel(width, height, image::Rgba([0x80, 0x20, 0xc0, 0xff]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    fn icns_resource_fork(chunks: &[([u8; 4], &[u8])]) -> Vec<u8> {
+        let body_len: usize = chunks.iter().map(|(_, body)| 8 + body.len()).sum();
+        let total = (8 + body_len) as u32;
         let mut icns = Vec::with_capacity(total as usize);
         icns.extend_from_slice(b"icns");
         icns.extend_from_slice(&total.to_be_bytes());
-        icns.extend_from_slice(&tag);
-        icns.extend_from_slice(&elem.to_be_bytes());
-        icns.extend_from_slice(body);
+        for (tag, body) in chunks {
+            let elem = (8 + body.len()) as u32;
+            icns.extend_from_slice(tag);
+            icns.extend_from_slice(&elem.to_be_bytes());
+            icns.extend_from_slice(body);
+        }
         resource_fork_with(*b"icns", &icns)
     }
 
-    fn header_only_icns_resource_fork() -> Vec<u8> {
-        resource_fork_with(*b"icns", &[b'i', b'c', b'n', b's', 0, 0, 0, 8])
+    fn single_chunk_icns_resource_fork(tag: [u8; 4], body: &[u8]) -> Vec<u8> {
+        icns_resource_fork(&[(tag, body)])
     }
 
+    fn header_only_icns_resource_fork() -> Vec<u8> {
+        icns_resource_fork(&[])
+    }
+
+    #[cfg(target_os = "macos")]
     fn metadata_only_icns_resource_fork() -> Vec<u8> {
         single_chunk_icns_resource_fork(*b"icnV", &[0x41, 0x20, 0x00, 0x00])
     }
 
     fn minimal_icns_resource_fork() -> Vec<u8> {
-        single_chunk_icns_resource_fork(*b"ic07", b"PNG!")
+        let png = solid_png(128, 128);
+        single_chunk_icns_resource_fork(*b"ic07", &png)
     }
 
     #[test]
     fn damaged_icon_self_heals_on_relaunch_and_default_pick() {
+        let png128 = solid_png(128, 128);
+        let png36 = solid_png(36, 36);
+        let png24 = solid_png(24, 24);
+        let png48 = solid_png(48, 48);
+
         assert!(!has_valid_icon_resource(&empty_carbon_resource_fork()));
         assert!(!has_valid_icon_resource(&header_only_icns_resource_fork()));
-        assert!(!has_valid_icon_resource(&metadata_only_icns_resource_fork()));
+        assert!(!has_valid_icon_resource(&resource_fork_with(
+            *b"icns", &png128
+        )));
         assert!(!has_valid_icon_resource(&resource_fork_with(
             *b"ICN#", &[0u8; 1]
         )));
+        assert!(!has_valid_icon_resource(&resource_fork_with(
+            *b"it32", &[0u8; 4]
+        )));
+        assert!(!has_valid_icon_resource(&resource_fork_with(
+            *b"il32", &[0u8; 4]
+        )));
+        assert!(!has_valid_icon_resource(&resource_fork_with(
+            *b"is32", &[0u8; 4]
+        )));
+        assert!(!has_valid_icon_resource(&resource_fork_with(
+            *b"ih32", &[0u8; 4]
+        )));
         assert!(!has_valid_icon_resource(&vec![0u8; 286]));
         assert!(!has_valid_icon_resource(&[]));
+
         assert!(has_valid_icon_resource(&minimal_icns_resource_fork()));
         assert!(has_valid_icon_resource(&single_chunk_icns_resource_fork(
-            *b"icsB",
-            &[1, 2, 3, 4]
+            *b"icsB", &png36
         )));
         assert!(has_valid_icon_resource(&single_chunk_icns_resource_fork(
-            *b"sb24",
-            &[1, 2, 3, 4]
+            *b"sb24", &png24
         )));
         assert!(has_valid_icon_resource(&single_chunk_icns_resource_fork(
-            *b"SB24",
-            &[1, 2, 3, 4]
+            *b"SB24", &png48
         )));
+        assert!(has_valid_icon_resource(&icns_resource_fork(&[
+            (*b"TOC ", &[]),
+            (*b"ic07", &png128),
+        ])));
+        let mut toc_entry = Vec::with_capacity(8);
+        toc_entry.extend_from_slice(b"ic07");
+        toc_entry.extend_from_slice(&((8 + png128.len()) as u32).to_be_bytes());
+        assert!(has_valid_icon_resource(&icns_resource_fork(&[
+            (*b"TOC ", &toc_entry),
+            (*b"ic07", &png128),
+        ])));
         assert!(has_valid_icon_resource(&resource_fork_with(
             *b"ICN#",
             &[0u8; 256]
         )));
+        assert!(has_valid_icon_resource(&resource_fork_with(
+            *b"is32", &[0u8; 12]
+        )));
+        assert!(has_valid_icon_resource(&resource_fork_with(
+            *b"il32", &[0u8; 48]
+        )));
+        assert!(has_valid_icon_resource(&resource_fork_with(
+            *b"ih32",
+            &[0u8; 108]
+        )));
+        assert!(has_valid_icon_resource(&resource_fork_with(
+            *b"it32",
+            &[0u8; 758]
+        )));
+
+        #[cfg(target_os = "macos")]
+        {
+            assert!(!has_valid_icon_resource(&metadata_only_icns_resource_fork()));
+            assert!(!has_valid_icon_resource(&single_chunk_icns_resource_fork(
+                *b"TOC ",
+                &[]
+            )));
+            assert!(!has_valid_icon_resource(&single_chunk_icns_resource_fork(
+                *b"s8mk",
+                &[0xff; 256]
+            )));
+            assert!(!has_valid_icon_resource(&single_chunk_icns_resource_fork(
+                *b"xxxx", &png128
+            )));
+            assert!(!has_valid_icon_resource(&icns_resource_fork(&[
+                (*b"TOC ", &[]),
+                (*b"s8mk", &[0xff; 256]),
+            ])));
+            assert!(!has_valid_icon_resource(&single_chunk_icns_resource_fork(
+                *b"ic07",
+                &[]
+            )));
+            let mut truncated_icns = Vec::new();
+            truncated_icns.extend_from_slice(b"icns");
+            truncated_icns.extend_from_slice(&((16 + png128.len() + 64) as u32).to_be_bytes());
+            truncated_icns.extend_from_slice(b"ic07");
+            truncated_icns.extend_from_slice(&((8 + png128.len()) as u32).to_be_bytes());
+            truncated_icns.extend_from_slice(&png128);
+            assert!(!has_valid_icon_resource(&resource_fork_with(
+                *b"icns",
+                &truncated_icns
+            )));
+        }
 
         assert_eq!(step("default", &Disk::Damaged, false), Step::Clear);
         assert_eq!(step("default", &Disk::Damaged, true), Step::Clear);

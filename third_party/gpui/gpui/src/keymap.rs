@@ -251,6 +251,8 @@ impl Keymap {
             surviving.push((depth, key_match, ix, binding));
         }
 
+        let first_binding_index = surviving.first().map(|(_, _, ix, _)| *ix);
+
         if surviving.iter().any(|(_, key_match, _, _)| {
             matches!(
                 key_match,
@@ -264,7 +266,6 @@ impl Keymap {
             .into_iter()
             .map(|(_, _, ix, binding)| (ix, binding))
             .collect();
-        let first_binding_index = bindings.first().map(|(ix, _)| *ix);
 
         let mut pending = HashSet::default();
         for (ix, binding) in pending_bindings.into_iter().rev() {
@@ -1178,6 +1179,21 @@ mod tests {
 
         let (plain_i, _) = keymap.bindings_for_input(&[Keystroke::parse("alt-x->i").unwrap()], &[]);
         assert!(plain_i.is_empty());
+    }
+
+    #[test]
+    fn test_translated_match_shadows_older_pending_prefix() {
+        let keymap = Keymap::new(vec![
+            KeyBinding::new("alt-s", ActionAlpha {}, None),
+            KeyBinding::new("ß a", ActionBeta {}, None),
+            KeyBinding::new("alt-ß", ActionGamma {}, None).with_modified_text_key(),
+        ]);
+        let (matched, pending) =
+            keymap.bindings_for_input(&[Keystroke::parse("alt-s->ß").unwrap()], &[]);
+        assert!(!pending);
+        assert_eq!(matched.len(), 2);
+        assert!(matched[0].action.partial_eq(&ActionAlpha {}));
+        assert!(matched[1].action.partial_eq(&ActionGamma {}));
     }
 
     fn describe_bindings(bindings: &[KeyBinding]) -> Vec<(String, &'static str)> {

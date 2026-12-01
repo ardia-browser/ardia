@@ -183,9 +183,8 @@ impl AlertView {
             return;
         }
         match keystroke.key.as_str() {
-            "enter" => self.choose(self.spec.default, window, cx),
+            "enter" | "space" => self.choose(self.focused, window, cx),
             "escape" => self.choose(self.spec.cancel, window, cx),
-            "space" => self.choose(self.focused, window, cx),
             "tab" => self.move_focus(!modifiers.shift, cx),
             "left" | "up" => self.move_focus(false, cx),
             "right" | "down" => self.move_focus(true, cx),
@@ -335,12 +334,17 @@ pub fn placement(cx: &App) -> (Bounds<Pixels>, Pixels) {
         let bounds = Bounds::centered(None, size(width, px(FIRST_HEIGHT)), cx);
         return (bounds, gpui::px(NO_DISPLAY_MOST_HEIGHT));
     };
-    let area = display.visible_bounds();
-    let top = area.origin.y + area.size.height * TOP_FRACTION;
+    placement_in(display.visible_bounds())
+}
+
+fn placement_in(area: Bounds<Pixels>) -> (Bounds<Pixels>, Pixels) {
+    let width = px(WIDTH).min(area.size.width);
+    let least = gpui::px(LEAST_HEIGHT).min(area.size.height);
+    let top = (area.origin.y + area.size.height * TOP_FRACTION).min(area.bottom() - least);
     let left = area.origin.x + (area.size.width - width) / 2.0;
     let most = (area.bottom() - top - gpui::px(DISPLAY_EDGE))
         .min(px(MOST_HEIGHT))
-        .max(gpui::px(LEAST_HEIGHT));
+        .max(least);
     let first = px(FIRST_HEIGHT).min(most);
     (Bounds::new(point(left, top), size(width, first)), most)
 }
@@ -365,7 +369,10 @@ pub fn open_alert(
     cx: &mut App,
     spec: AlertSpec,
     on_choice: impl FnMut(usize, &mut App) -> AfterChoice + 'static,
+    on_closed: impl FnOnce(&mut App) + 'static,
 ) -> anyhow::Result<WindowHandle<AlertView>> {
+    #[cfg(target_os = "linux")]
+    anyhow::ensure!(!cx.displays().is_empty(), "an alert needs a display");
     anyhow::ensure!(!spec.buttons.is_empty(), "an alert needs a button");
     anyhow::ensure!(
         spec.default < spec.buttons.len() && spec.cancel < spec.buttons.len(),
@@ -375,7 +382,11 @@ pub fn open_alert(
     let on_choice: ChoiceHandler = Box::new(on_choice);
     let handle = cx.open_window(window_options(bounds), move |window, cx| {
         let p = default_palette(window.appearance());
-        let view = cx.new(|cx| AlertView::new(spec, p, on_choice, window, cx).most_height(most));
+        let view = cx.new(|cx| {
+            let view = AlertView::new(spec, p, on_choice, window, cx).most_height(most);
+            cx.on_release(move |_, cx| cx.defer(on_closed)).detach();
+            view
+        });
         let closing = view.downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             if let Some(view) = closing.upgrade() {
@@ -512,6 +523,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_short_work_area_contains_the_whole_alert() {
+        let area = Bounds::new(point(px(30.0), px(40.0)), size(px(880.0), gpui::px(320.0)));
+        let (bounds, most) = placement_in(area);
+        assert_eq!(most, gpui::px(LEAST_HEIGHT));
+        assert!(bounds.top() >= area.top());
+        assert!(bounds.top() + most <= area.bottom());
+    }
+
     #[gpui::test]
     fn a_short_detail_is_not_capped(cx: &mut TestAppContext) {
         let (view, cx, _) = open_with(cx, spec(), Some(gpui::px(600.0)));
@@ -566,7 +586,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn tab_moves_focus_and_space_presses_it(cx: &mut TestAppContext) {
+    fn enter_and_space_press_the_focused_button(cx: &mut TestAppContext) {
         let (view, mut cx, picks) = open(cx);
         assert_eq!(view.read_with(&cx, |view, _| view.focused()), 0);
         cx.simulate_keystrokes("tab tab");
@@ -574,7 +594,7 @@ mod tests {
         cx.simulate_keystrokes("space");
         assert_eq!(*picks.borrow(), vec![2]);
         assert!(!view.read_with(&cx, |view, _| view.answered()));
-        cx.simulate_keystrokes("shift-tab space");
+        cx.simulate_keystrokes("shift-tab enter");
         assert_eq!(*picks.borrow(), vec![2, 1]);
         assert!(view.read_with(&cx, |view, _| view.answered()));
     }

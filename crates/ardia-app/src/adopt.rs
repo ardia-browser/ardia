@@ -1529,29 +1529,13 @@ pub fn ask_in_window(
             }
         }
     };
-    match ardia_ui::alert::open_alert(cx, spec, on_choice) {
-        Ok(handle) => restore_quit_mode_once_closed(cx, handle.window_id(), quit_mode),
-        Err(problem) => {
-            log::error!("couldn't show the backup refusal dialog, so not starting: {problem:#}");
-            cx.set_quit_mode(quit_mode);
-            finish(Answer::Quit, cx);
-        }
+    if let Err(problem) = ardia_ui::alert::open_alert(cx, spec, on_choice, move |cx| {
+        cx.set_quit_mode(quit_mode);
+    }) {
+        log::error!("couldn't show the backup refusal dialog, so not starting: {problem:#}");
+        cx.set_quit_mode(quit_mode);
+        finish(Answer::Quit, cx);
     }
-}
-
-fn restore_quit_mode_once_closed(
-    cx: &mut gpui::App,
-    dialog: gpui::WindowId,
-    quit_mode: gpui::QuitMode,
-) {
-    let restored = std::rc::Rc::new(std::cell::Cell::new(false));
-    cx.on_window_closed(move |cx, closed| {
-        if closed != dialog || restored.replace(true) {
-            return;
-        }
-        cx.defer(move |cx| cx.set_quit_mode(quit_mode));
-    })
-    .detach();
 }
 
 pub fn take_for_start_in(

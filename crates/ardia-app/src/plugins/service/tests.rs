@@ -2508,11 +2508,14 @@ mod official_updates_flow {
     }
 
     fn wait_for_switch(service: &PluginService, sha: &str) {
+        let expected = crate::plugins::official::folder_id(sha);
         wait_for(|| {
-            service.official_store().active_sha("kit").as_deref() == Some(sha)
-                && service
-                    .settings_detail("kit")
-                    .is_some_and(|detail| detail.active)
+            let state = service.state.lock();
+            state
+                .listings
+                .get("kit")
+                .is_some_and(|listing| listing.folder_id == expected)
+                && state.active("kit").is_some()
         });
     }
 

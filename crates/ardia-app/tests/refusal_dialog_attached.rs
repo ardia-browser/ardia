@@ -201,6 +201,9 @@ mod harness {
 
         let (answered, shown) = open_dialog(&host, &app);
         host.click(&shown, shown.buttons[2]);
+        #[cfg(target_os = "linux")]
+        assert_eq!(host.clipboard_text(), refusal_details(&refusal()));
+        #[cfg(target_os = "windows")]
         host.pump_until(
             || {
                 app.update(|cx| cx.read_from_clipboard())
@@ -508,6 +511,83 @@ mod os {
                     .unwrap();
             }
             self.input.sync().unwrap();
+        }
+
+        pub fn clipboard_text(&self) -> String {
+            let atom = |name: &[u8]| {
+                self.input
+                    .intern_atom(false, name)
+                    .unwrap()
+                    .reply()
+                    .unwrap()
+                    .atom
+            };
+            let selection = atom(b"CLIPBOARD");
+            let target = atom(b"UTF8_STRING");
+            let property = atom(b"ARDIA_REFUSAL_TEST_CLIPBOARD");
+            let requestor = self.input.generate_id().unwrap();
+            self.input
+                .create_window(
+                    x11rb::COPY_DEPTH_FROM_PARENT,
+                    requestor,
+                    self.root(),
+                    0,
+                    0,
+                    1,
+                    1,
+                    0,
+                    xproto::WindowClass::INPUT_ONLY,
+                    x11rb::COPY_FROM_PARENT,
+                    &xproto::CreateWindowAux::new(),
+                )
+                .unwrap()
+                .check()
+                .unwrap();
+            self.pump_until(
+                || {
+                    self.input
+                        .get_selection_owner(selection)
+                        .unwrap()
+                        .reply()
+                        .unwrap()
+                        .owner
+                        != x11rb::NONE
+                },
+                "Copy Details to claim the X11 clipboard",
+            );
+            self.input
+                .convert_selection(requestor, selection, target, property, x11rb::CURRENT_TIME)
+                .unwrap()
+                .check()
+                .unwrap();
+            self.pump_until(
+                || {
+                    while let Some(event) = self.input.poll_for_event().unwrap() {
+                        if let x11rb::protocol::Event::SelectionNotify(reply) = event
+                            && reply.requestor == requestor
+                        {
+                            assert_eq!(reply.property, property, "the owner supplied UTF8_STRING");
+                            return true;
+                        }
+                    }
+                    false
+                },
+                "the clipboard owner to reply to the X11 client",
+            );
+            let clipboard = self
+                .input
+                .get_property(true, requestor, property, target, 0, u32::MAX)
+                .unwrap()
+                .reply()
+                .unwrap();
+            assert_eq!(clipboard.type_, target);
+            assert_eq!(clipboard.bytes_after, 0);
+            self.input
+                .destroy_window(requestor)
+                .unwrap()
+                .check()
+                .unwrap();
+            String::from_utf8(clipboard.value).expect("UTF8_STRING contains UTF-8")
         }
 
         pub fn capture(&self, shown: &Shown, path: &std::path::Path) {

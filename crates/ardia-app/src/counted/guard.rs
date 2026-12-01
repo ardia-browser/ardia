@@ -14,10 +14,6 @@ const REVIEWED: &[(&str, &str)] = &[
     ("acted_full_screen.rs watch block", "per-event"),
     ("acted_full_screen.rs watch block", "per-event"),
     ("adopt.rs ask_in_window executor", "token-captured"),
-    (
-        "adopt.rs restore_quit_mode_once_closed executor",
-        "no-telemetry",
-    ),
     ("boot.rs schedule dispatch", "per-event"),
     ("calendar.rs on_change block", "per-event"),
     ("calendar.rs start thread", "per-event"),

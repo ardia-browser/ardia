@@ -28,6 +28,12 @@ pub struct NewTabPages {
     overridable: OverridableTabs<TabId>,
 }
 
+impl NewTabPages {
+    pub fn forget_profile(&mut self, profile: &ProfileId) {
+        self.book.forget_profile(profile);
+    }
+}
+
 fn store_folder(profile_dir: &Path, id: &str, version: Option<&str>) -> Option<PathBuf> {
     let version = version.filter(|v| !v.is_empty())?;
     if !is_extension_id(id) {
@@ -233,15 +239,27 @@ impl AppCoordinator {
         listed: Option<Value>,
         profile_dir: String,
     ) {
+        let expected_folder =
+            crate::reconcile::canonical_profile_folder(&self.store().snapshot(), profile);
+        let expected_gen = self.bridge.lock().profile_generation(profile);
         let me = self.weak();
         let profile = profile.clone();
         self.spawn(async move {
             let Some(list) = read_new_tab_candidates(listed, profile_dir).await else {
                 return;
             };
-            if let Some(me) = me.upgrade() {
-                me.new_tab_list_arrived(profile, list);
+            let Some(me) = me.upgrade() else {
+                return;
+            };
+            let current_state = me.store().snapshot();
+            if !current_state.profiles.contains_key(&profile)
+                || crate::reconcile::canonical_profile_folder(&current_state, &profile)
+                    != expected_folder
+                || me.bridge.lock().profile_generation(&profile) != expected_gen
+            {
+                return;
             }
+            me.new_tab_list_arrived(profile, list);
         });
     }
 

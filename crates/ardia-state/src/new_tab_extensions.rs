@@ -305,6 +305,11 @@ impl<T> NewTabExtensions<T> {
     pub fn waiting(&self) -> usize {
         self.waiters.len()
     }
+
+    pub fn forget_profile(&mut self, profile: &ProfileId) {
+        self.lists.remove(profile);
+        self.waiters.retain(|waiter| &waiter.profile != profile);
+    }
 }
 
 pub struct OverridableTabs<K> {

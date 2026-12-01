@@ -188,6 +188,7 @@ pub struct Bridge {
     pub profile_paths: HashMap<ProfileId, String>,
     pub profile_waits: HashMap<ProfileId, (u64, String)>,
     pub profile_generations: HashMap<ProfileId, u64>,
+    pub stale_profile_recoveries: HashMap<ProfileId, u32>,
     pub recovering_stale_folders: HashSet<String>,
     pub profile_failures: HashMap<ProfileId, u32>,
     pub pending_tabs: HashSet<TabId>,

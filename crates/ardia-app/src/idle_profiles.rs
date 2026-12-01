@@ -1307,4 +1307,110 @@ mod tests {
         );
         let _ = private_window;
     }
+
+    #[test]
+    fn stale_recovery_is_bounded_late_abandoned_loads_release_and_new_tab_cache_clears_on_rebind() {
+        use ardia_engine::BrowserEngine;
+        use ardia_state::actions::Action;
+        use ardia_state::new_tab_extensions::NewTabCandidate;
+        use ardia_state::settings::SettingsPatch;
+
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let app = &world.app;
+        let window = app.store().snapshot().window_order[0].clone();
+        app.dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("newTabOpens", "page"),
+            from_sync: false,
+        })
+        .unwrap();
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("work profile");
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
+        world.pump();
+
+        app.new_tab_list_arrived(
+            work.clone(),
+            vec![NewTabCandidate {
+                id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+                enabled: true,
+                new_tab_page: Some("index.html".into()),
+                new_tab_rank: Some(1.0),
+            }],
+        );
+        assert_eq!(
+            app.new_tab_page_choice(&window).url.as_deref(),
+            Some("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index.html")
+        );
+
+        let old_folder = crate::reconcile::canonical_profile_folder(&app.store().snapshot(), &work);
+        let stale_gen = app.bridge.lock().profile_generation(&work);
+        app.dispatch_action(Action::ShareProfileData {
+            profile: work.clone(),
+            with: ProfileId::default_profile(),
+        })
+        .unwrap();
+        world.pump();
+
+        assert_ne!(
+            app.new_tab_page_choice(&window).url.as_deref(),
+            Some("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index.html"),
+            "rebinding a space must clear cached New Tab extension overrides from the old folder"
+        );
+
+        let late_loaded = futures::executor::block_on(world.engine.load_profile(&old_folder))
+            .expect("late profile");
+        assert!(world.engine.profile_info(late_loaded).is_ok());
+        app.profile_ready(&work, stale_gen, &old_folder, Ok(late_loaded));
+        assert!(
+            world.engine.profile_info(late_loaded).is_err(),
+            "a late load completion for an abandoned folder must release its handle"
+        );
+
+        let side = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Side".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("side profile");
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: side.clone(),
+        })
+        .unwrap();
+        world.pump();
+        for _ in 0..5 {
+            let current = app
+                .engine_profile(&side)
+                .unwrap_or_else(|| world.engine.default_profile().unwrap());
+            app.recover_stale_engine_profile(current, &side);
+        }
+        assert!(
+            app.resolve_profile(&side).is_none(),
+            "repeated consecutive stale-profile recoveries must stop instead of looping forever"
+        );
+        app.dispatch_action(Action::SwitchProfile {
+            window,
+            profile: side.clone(),
+        })
+        .unwrap();
+        world.pump();
+        assert!(
+            app.engine_profile(&side).is_some(),
+            "an explicit user action must reset the bounded recovery counter"
+        );
+    }
 }

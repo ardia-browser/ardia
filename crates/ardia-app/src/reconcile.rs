@@ -693,6 +693,7 @@ impl AppCoordinator {
             bridge.extension_watched.remove(profile);
             bridge.settings_services.forget_profile(profile);
             bridge.settings_data.forget_profile(profile);
+            bridge.new_tab_pages.forget_profile(profile);
             bridge.toolbar_snapshots.retain(|window, _| {
                 state
                     .window(window.as_str())
@@ -719,6 +720,7 @@ impl AppCoordinator {
         bridge.profile_paths.remove(profile);
         bridge.profile_waits.remove(profile);
         bridge.profile_failures.remove(profile);
+        bridge.stale_profile_recoveries.remove(profile);
         bridge.history_loaded.remove(profile);
         bridge.extension_lists.remove(profile);
         bridge.extension_loading.remove(profile);
@@ -726,6 +728,7 @@ impl AppCoordinator {
         bridge.extension_watched.remove(profile);
         bridge.settings_services.forget_profile(profile);
         bridge.settings_data.forget_profile(profile);
+        bridge.new_tab_pages.forget_profile(profile);
         bridge.toolbar_snapshots.retain(|window, _| {
             state
                 .window(window.as_str())
@@ -739,10 +742,11 @@ impl AppCoordinator {
     pub(crate) fn clear_profile_failures(&self, profile: &ProfileId) {
         let mut bridge = self.bridge.lock();
         bridge.profile_failures.remove(profile);
+        bridge.stale_profile_recoveries.remove(profile);
         if profile.is_incognito() {
-            bridge
-                .profile_failures
-                .remove(&profile.incognito_original());
+            let original = profile.incognito_original();
+            bridge.profile_failures.remove(&original);
+            bridge.stale_profile_recoveries.remove(&original);
         }
     }
 
@@ -758,13 +762,38 @@ impl AppCoordinator {
             canonical_profile_folder(&state, profile)
         };
         let forgotten = self.forget_engine_profile(engine_profile);
-        {
+        let exhausted = {
             let mut bridge = self.bridge.lock();
-            bridge.recovering_stale_folders.insert(folder);
-            bridge.profile_failures.remove(profile);
-            for space in &forgotten {
-                bridge.profile_failures.remove(space);
+            let attempts = bridge
+                .stale_profile_recoveries
+                .entry(profile.clone())
+                .or_insert(0);
+            *attempts += 1;
+            let exhausted = *attempts > PROFILE_ATTEMPTS;
+            if exhausted {
+                bridge.recovering_stale_folders.remove(&folder);
+                bridge
+                    .profile_failures
+                    .insert(profile.clone(), PROFILE_ATTEMPTS);
+                for space in &forgotten {
+                    bridge
+                        .profile_failures
+                        .insert(space.clone(), PROFILE_ATTEMPTS);
+                }
+            } else {
+                bridge.recovering_stale_folders.insert(folder);
+                bridge.profile_failures.remove(profile);
+                for space in &forgotten {
+                    bridge.profile_failures.remove(space);
+                }
             }
+            exhausted
+        };
+        if exhausted {
+            log::warn!(
+                "{profile} stopped recovering after {PROFILE_ATTEMPTS} consecutive stale engine profile failures"
+            );
+            return;
         }
         self.mark_dirty();
     }
@@ -943,6 +972,33 @@ impl AppCoordinator {
         Some(info.path)
     }
 
+    fn release_if_unreferenced_folder(&self, folder: &str, engine_profile: EngineProfileId) {
+        if !crate::idle_profiles::unloadable(folder) {
+            return;
+        }
+        let state = self.store().snapshot();
+        let still_mapped = state
+            .profiles
+            .keys()
+            .any(|other| canonical_profile_folder(&state, other) == folder);
+        if still_mapped {
+            return;
+        }
+        let still_referenced = {
+            let bridge = self.bridge.lock();
+            bridge.profiles.iter().any(|(_, id)| id == engine_profile)
+                || bridge
+                    .profile_waits
+                    .values()
+                    .any(|(_, waiting)| waiting == folder)
+        };
+        if still_referenced {
+            return;
+        }
+        let engine = self.engine().filter(|engine| engine.is_started());
+        self.release_abandoned_engine_profile(folder, engine_profile, engine.as_deref());
+    }
+
     pub(crate) fn profile_ready(
         &self,
         profile: &ProfileId,
@@ -950,15 +1006,23 @@ impl AppCoordinator {
         expected_folder: &str,
         result: Result<EngineProfileId, EngineError>,
     ) {
-        {
+        let matched = {
             let mut bridge = self.bridge.lock();
             let current = bridge.profile_waits.get(profile);
             if current.is_none_or(|(generation, folder)| {
                 *generation != expected_gen || folder != expected_folder
             }) {
-                return;
+                false
+            } else {
+                bridge.profile_waits.remove(profile);
+                true
             }
-            bridge.profile_waits.remove(profile);
+        };
+        if !matched {
+            if let Ok(id) = result {
+                self.release_if_unreferenced_folder(expected_folder, id);
+            }
+            return;
         }
         match result {
             Ok(id) => {
@@ -980,10 +1044,12 @@ impl AppCoordinator {
                     }
                 } else {
                     if !state.profiles.contains_key(profile) {
+                        self.release_if_unreferenced_folder(expected_folder, id);
                         return;
                     }
                     let wanted = canonical_profile_folder(&state, profile);
                     if wanted != expected_folder {
+                        self.release_if_unreferenced_folder(expected_folder, id);
                         self.mark_dirty();
                         return;
                     }

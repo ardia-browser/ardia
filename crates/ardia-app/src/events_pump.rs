@@ -1353,6 +1353,12 @@ impl AppCoordinator {
         };
         if let Some(known) = self.state_tab(tab) {
             let state = self.store.snapshot();
+            if let Some(listed) = state.tab(known.as_str()) {
+                self.bridge
+                    .lock()
+                    .stale_profile_recoveries
+                    .remove(&listed.profile_id);
+            }
             let moved = state
                 .tab(known.as_str())
                 .is_some_and(|t| t.window_id != state_window);

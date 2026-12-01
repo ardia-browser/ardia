@@ -87,7 +87,11 @@
         loop: !pagePosition && m.loop,
       });
     }
-    post("media", { playing: list.some(audible), muted });
+    post("media", {
+      playing: list.some(audible),
+      hasVideo: list.some((el) => el.tagName === "VIDEO" && audible(el)),
+      muted,
+    });
   };
   const schedule = () => {
     if (queued) return;
@@ -190,25 +194,28 @@
     );
   let pipVideo = null;
   let pipEnded = false;
+  let pipEndedPending = false;
   let pipSrc = "";
-  let pipRolledAt = 0;
   const srcOf = (v) => (v && (v.currentSrc || v.src)) || "";
+  const inPip = (v) =>
+    !!v &&
+    (document.pictureInPictureElement === v ||
+      (typeof v.webkitPresentationMode === "string" && v.webkitPresentationMode === "picture-in-picture"));
   const pip = (video, on) => {
     if (on ? pipVideo === video : pipVideo !== video) return;
     pipVideo = on ? video : null;
     if (on) {
       pipEnded = false;
-      pipRolledAt = 0;
+      pipEndedPending = false;
       pipSrc = srcOf(video);
       post("pip", { active: true });
       return;
     }
     const nextSrc = srcOf(video);
     const srcChanged = !!(pipSrc && nextSrc && nextSrc !== pipSrc);
-    const recentRollover = pipRolledAt > 0 && Date.now() - pipRolledAt < 500;
-    const ended = pipEnded || srcChanged || recentRollover || !!(video && (video.ended || !video.isConnected || video.readyState === 0));
+    const ended = pipEnded || srcChanged || !!(video && (video.ended || !video.isConnected || video.readyState === 0));
     pipEnded = false;
-    pipRolledAt = 0;
+    pipEndedPending = ended;
     pipSrc = "";
     post("pip", { active: false, ended });
     if (ended) schedule();
@@ -221,10 +228,9 @@
     "playing",
     (e) => {
       if (!e.isTrusted || e.target !== pipVideo) return;
-      const nextSrc = srcOf(e.target);
-      if (pipEnded || (pipSrc && nextSrc && nextSrc !== pipSrc)) pipRolledAt = Date.now();
+      if (!inPip(e.target)) return;
       pipEnded = false;
-      pipSrc = nextSrc;
+      pipSrc = srcOf(e.target);
     },
     true,
   );
@@ -235,10 +241,10 @@
   );
   addEventListener("pagehide", (e) => {
     if (!e.isTrusted) return;
-    if (pipVideo) {
+    if (pipVideo || pipEndedPending) {
       pipVideo = null;
       pipEnded = false;
-      pipRolledAt = 0;
+      pipEndedPending = false;
       pipSrc = "";
       post("pip", { active: false, unloaded: true });
     }
@@ -1443,8 +1449,11 @@
             exited = true;
           }
         }
-        if (!exited && document.pictureInPictureElement) document.exitPictureInPicture();
-        return true;
+        if (!exited && document.pictureInPictureElement) {
+          document.exitPictureInPicture();
+          exited = true;
+        }
+        return exited;
       }
       const videos = Array.from(document.querySelectorAll("video"));
       const largest = () => videos.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];

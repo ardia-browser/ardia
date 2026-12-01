@@ -153,6 +153,7 @@ class PageBlobs(
             if (targets.isEmpty()) throw DownloadRefused(DownloadFailure.Server)
             Request(token, url, origin, targets).also { requests[token] = it }
         }
+        WebViewTimerHolds.hold()
         try {
             call.register {
                 synchronized(lock) { request.finish(Piece.Cancelled) }
@@ -201,6 +202,7 @@ class PageBlobs(
             request.asked.filterKeys { it !== bound }.values.map { it.send to "cancel" } +
                 listOfNotNull(request.boundSend?.let { it to verb })
         }
+        WebViewTimerHolds.release()
         onMain(Runnable { for ((send, said) in sends) runCatching { send("${PageMadeDownloads.PREFIX}$said ${request.token}") } })
     }
 

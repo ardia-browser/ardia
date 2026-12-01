@@ -130,6 +130,7 @@ class DevelopmentWebViewEngine(
         resumeView = WebView::onResume,
         pauseTimers = WebView::pauseTimers,
         resumeTimers = WebView::resumeTimers,
+        timersHeld = { WebViewTimerHolds.held },
     )
 
     fun isShown(id: String): Boolean = shownPage.isShown(id)
@@ -153,6 +154,7 @@ class DevelopmentWebViewEngine(
     }
 
     init {
+        WebViewTimerHolds.changed = { mainHandler.post { webViewLifecycle.holdsChanged() } }
         Executors.newSingleThreadExecutor().also { executor ->
             executor.execute { runCatching { scripts.preload() } }
             executor.shutdown()

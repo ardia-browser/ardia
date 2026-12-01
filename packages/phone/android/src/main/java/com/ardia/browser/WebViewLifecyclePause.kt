@@ -6,6 +6,7 @@ internal class WebViewLifecyclePause<W>(
     private val resumeView: (W) -> Unit,
     private val pauseTimers: (W) -> Unit,
     private val resumeTimers: (W) -> Unit,
+    private val timersHeld: () -> Boolean = { false },
 ) {
     private var paused = false
     private var timersPaused = false
@@ -16,8 +17,7 @@ internal class WebViewLifecyclePause<W>(
         val views = live()
         if (views.isEmpty()) return
         for (view in views) pauseView(view)
-        pauseTimers(views.first())
-        timersPaused = true
+        settleTimers(views.first())
     }
 
     fun enterFront() {
@@ -32,13 +32,15 @@ internal class WebViewLifecyclePause<W>(
         for (view in views) resumeView(view)
     }
 
+    fun holdsChanged() {
+        if (!paused) return
+        live().firstOrNull()?.let(::settleTimers)
+    }
+
     fun viewReady(view: W) {
         if (paused) {
             pauseView(view)
-            if (!timersPaused) {
-                pauseTimers(view)
-                timersPaused = true
-            }
+            settleTimers(view)
         } else if (timersPaused) {
             resumeTimers(view)
             timersPaused = false
@@ -48,6 +50,17 @@ internal class WebViewLifecyclePause<W>(
     fun beforeDestroy(view: W) {
         if (!timersPaused) return
         if (live().none { it !== view }) {
+            resumeTimers(view)
+            timersPaused = false
+        }
+    }
+
+    private fun settleTimers(view: W) {
+        val held = timersHeld()
+        if (!held && !timersPaused) {
+            pauseTimers(view)
+            timersPaused = true
+        } else if (held && timersPaused) {
             resumeTimers(view)
             timersPaused = false
         }

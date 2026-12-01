@@ -475,7 +475,7 @@ fn typing_ardia_settings_urls_opens_settings_without_changing_tabs(cx: &mut Test
     browser
         .handle
         .update(cx, |view, window, cx| {
-            view.open_input("ardia://settings/shortcuts".into(), true, window, cx);
+            view.open_input("ARDIA://settings/shortcuts".into(), true, window, cx);
         })
         .expect("open");
     cx.run_until_parked();
@@ -489,6 +489,124 @@ fn typing_ardia_settings_urls_opens_settings_without_changing_tabs(cx: &mut Test
             .read_with(cx, |v, _| v.detail().cloned())
             .expect("open"),
         None
+    );
+
+    browser
+        .handle
+        .update(cx, |view, window, cx| {
+            view.open_input("chrome://settings/appearance".into(), false, window, cx);
+        })
+        .expect("open");
+    cx.run_until_parked();
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.pane()).expect("open"),
+        Pane::Shortcuts,
+        "chrome://settings stays in the browser tab instead of opening Ardia Settings"
+    );
+    assert_eq!(
+        browser
+            .state()
+            .active_tab(browser.window.as_str())
+            .map(|tab| tab.url.as_str()),
+        Some("ardia://settings/appearance")
+    );
+}
+
+#[gpui::test]
+fn history_back_and_forward_restore_profile_across_deep_links(cx: &mut TestAppContext) {
+    let (browser, work) = second_profile_browser(cx);
+    let personal = ProfileId::new("default");
+    let settings = open_settings_for(&browser.host, cx);
+
+    cx.update(|cx| {
+        crate::settings::destination::request(
+            SettingsDestination::site(personal.clone(), "https://alpha.example"),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(shown_profile(cx, settings), Some(personal.clone()));
+    assert_eq!(
+        settings
+            .read_with(cx, |v, _| v.detail().cloned())
+            .expect("open"),
+        Some(Detail::Site("https://alpha.example".into()))
+    );
+
+    cx.update(|cx| {
+        crate::settings::destination::request(
+            SettingsDestination::site(work.clone(), "https://beta.example"),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(shown_profile(cx, settings), Some(work.clone()));
+    assert_eq!(
+        settings
+            .read_with(cx, |v, _| v.detail().cloned())
+            .expect("open"),
+        Some(Detail::Site("https://beta.example".into()))
+    );
+
+    settings
+        .update(cx, |view, window, cx| {
+            view.handle(Msg::command("settings:back"), window, cx);
+        })
+        .expect("open");
+    cx.run_until_parked();
+    assert_eq!(shown_profile(cx, settings), Some(personal));
+    assert_eq!(
+        settings
+            .read_with(cx, |v, _| v.detail().cloned())
+            .expect("open"),
+        Some(Detail::Site("https://alpha.example".into()))
+    );
+
+    settings
+        .update(cx, |view, window, cx| {
+            view.handle(Msg::command("settings:forward"), window, cx);
+        })
+        .expect("open");
+    cx.run_until_parked();
+    assert_eq!(shown_profile(cx, settings), Some(work));
+    assert_eq!(
+        settings
+            .read_with(cx, |v, _| v.detail().cloned())
+            .expect("open"),
+        Some(Detail::Site("https://beta.example".into()))
+    );
+}
+
+#[gpui::test]
+fn destination_arrival_dismisses_clean_up_sheet(cx: &mut TestAppContext) {
+    let (browser, _) = second_profile_browser(cx);
+    let settings = open_settings_for(&browser.host, cx);
+    settings
+        .update(cx, |view, window, cx| {
+            view.open_clean_up_sheet(window, cx);
+        })
+        .expect("open");
+    cx.run_until_parked();
+    assert!(
+        settings
+            .read_with(cx, |v, _| v.clean_up_sheet.is_some())
+            .expect("open")
+    );
+
+    settings
+        .update(cx, |view, window, cx| {
+            view.handle(Msg::command("openSettings:advanced"), window, cx);
+        })
+        .expect("open");
+    cx.run_until_parked();
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.pane()).expect("open"),
+        Pane::Advanced
+    );
+    assert!(
+        settings
+            .read_with(cx, |v, _| v.clean_up_sheet.is_none())
+            .expect("open")
     );
 }
 

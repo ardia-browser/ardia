@@ -807,7 +807,15 @@ impl AppCoordinator {
                             log::debug!("an internal page didn't open: {problem}");
                         }
                     }
-                    _ => self.open_app_url(&url),
+                    (_, tab) => {
+                        let profile = tab.and_then(|id| {
+                            self.store
+                                .snapshot()
+                                .tab(id.as_str())
+                                .map(|t| t.profile_id.clone())
+                        });
+                        self.open_app_url(&url, profile);
+                    }
                 }
             }
             EngineEvent::Download(DownloadEvent::Changed { profile, item }) => {
@@ -2281,19 +2289,19 @@ impl AppCoordinator {
         });
     }
 
-    fn open_app_url(&self, url: &str) {
+    fn open_app_url(&self, url: &str, profile: Option<ardia_state::ProfileId>) {
+        if let Some(destination) =
+            ardia_ui::settings::SettingsDestination::from_app_url(url, profile)
+        {
+            self.effect(ShellEffect::OpenSettings(destination));
+            return;
+        }
         let page = url
             .strip_prefix("ardia://")
             .unwrap_or_default()
             .split(['/', '?', '#'])
             .next()
             .unwrap_or_default();
-        if let Some(crate::links::AppLinkAction::Settings(destination)) =
-            crate::links::app_link_action(url)
-        {
-            self.effect(ShellEffect::OpenSettings(destination));
-            return;
-        }
         let kind = match page {
             "settings" => ardia_ui::UtilityWindowKind::Settings,
             "import" => ardia_ui::UtilityWindowKind::Import,

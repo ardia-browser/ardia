@@ -719,6 +719,75 @@ mod tests {
         }
 
         #[test]
+        fn app_url_requested_carries_tab_profile_to_settings() {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let app = app(tabs_in_main_windows());
+            app.dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap();
+            let work = app
+                .store()
+                .snapshot()
+                .profiles
+                .values()
+                .find(|profile| profile.name == "Work")
+                .unwrap()
+                .id
+                .clone();
+            let window = app
+                .store()
+                .snapshot()
+                .main_window_for(None)
+                .unwrap()
+                .clone();
+            app.dispatch_action(Action::NewTab {
+                window,
+                tab: ardia_state::actions::NewTab {
+                    profile: Some(work.clone()),
+                    url: Some("https://work.example/".into()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+            settle(&app);
+            let state_tab = app
+                .store()
+                .snapshot()
+                .tabs
+                .values()
+                .find(|tab| tab.profile_id == work)
+                .unwrap()
+                .id
+                .clone();
+            let engine_tab = app
+                .engine_tab(&state_tab)
+                .expect("work tab synced to mock engine");
+            app.take_effects();
+            app.apply_counted_events(vec![crate::counted::Counted::under(
+                None,
+                ardia_engine::EngineEvent::AppUrlRequested {
+                    tab: engine_tab,
+                    url: "ardia://settings/passwords".into(),
+                    user_gesture: true,
+                },
+            )]);
+            let opened: Vec<ShellEffect> = app
+                .take_effects()
+                .into_iter()
+                .filter(|e| matches!(e, ShellEffect::OpenSettings(_)))
+                .collect();
+            assert_eq!(
+                opened,
+                [ShellEffect::OpenSettings(Some(
+                    ardia_ui::settings::SettingsDestination::passwords(work)
+                ))]
+            );
+        }
+
+        #[test]
         fn open_settings_command_and_video_toast_route_to_their_destinations() {
             let _scope = crate::control_scope::ControlScope::isolated();
             let app = app(tabs_in_main_windows());

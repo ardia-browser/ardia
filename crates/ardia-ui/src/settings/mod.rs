@@ -402,30 +402,41 @@ impl SettingsWindowView {
         cx: &mut Context<Self>,
     ) {
         self.drop_search(cx);
+        if self.rename_sheet.is_some() || self.site_sheet.is_some() || self.clean_up_sheet.is_some()
+        {
+            self.close_sheets(window, cx);
+        }
+        let current_profile = panes::selected_profile(self);
         let profile_changed = match &destination.profile {
-            Some(profile) if self.profile.as_ref() != Some(profile) => {
-                self.profile = Some(profile.clone());
-                true
-            }
-            _ => false,
+            Some(profile) => current_profile.as_ref() != Some(profile),
+            None => false,
         };
         let place_changed = destination.pane != self.pane || destination.detail != self.sub.detail;
-        if place_changed {
+        if place_changed || profile_changed {
             if destination.pane == Pane::General && self.pane != Pane::General {
                 self.host.refresh_sync_status();
             }
             self.save_new_tab_edit();
-            self.history
-                .visit((self.pane, self.sub.detail.take()), self.scroll.offset());
+            self.history.visit(
+                Place {
+                    pane: self.pane,
+                    profile: current_profile,
+                    detail: self.sub.detail.take(),
+                },
+                self.scroll.offset(),
+            );
+            if let Some(profile) = destination.profile {
+                self.profile = Some(profile);
+            }
             self.pane = destination.pane;
             self.menu = None;
             self.scroll.set_offset(gpui::point(px(0.), px(0.)));
             subpages::prepare_detail(self, destination.detail.as_ref(), window, cx);
             self.sub.detail = destination.detail;
-        } else if profile_changed {
-            self.menu = None;
-            subpages::prepare_detail(self, destination.detail.as_ref(), window, cx);
         } else {
+            if let Some(profile) = destination.profile {
+                self.profile = Some(profile);
+            }
             self.sub.sheet = None;
             self.menu = None;
         }
@@ -497,8 +508,14 @@ impl SettingsWindowView {
         }
         if pane != self.pane || self.sub.detail.is_some() {
             self.save_new_tab_edit();
-            self.history
-                .visit((self.pane, self.sub.detail.take()), self.scroll.offset());
+            self.history.visit(
+                Place {
+                    pane: self.pane,
+                    profile: panes::selected_profile(self),
+                    detail: self.sub.detail.take(),
+                },
+                self.scroll.offset(),
+            );
             self.sub.sheet = None;
             self.menu = None;
             self.scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -507,8 +524,12 @@ impl SettingsWindowView {
         cx.notify();
     }
 
-    fn step_history(&mut self, back: bool, cx: &mut Context<Self>) {
-        let current = (self.pane, self.sub.detail.clone());
+    fn step_history(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let current = Place {
+            pane: self.pane,
+            profile: panes::selected_profile(self),
+            detail: self.sub.detail.clone(),
+        };
         let offset = self.scroll.offset();
         let target = if back {
             self.history.back(current, offset)
@@ -516,7 +537,12 @@ impl SettingsWindowView {
             self.history.forward(current, offset)
         };
         if let Some(Stop {
-            place: (pane, detail),
+            place:
+                Place {
+                    pane,
+                    profile,
+                    detail,
+                },
             scroll,
         }) = target
         {
@@ -524,8 +550,11 @@ impl SettingsWindowView {
                 self.host.refresh_sync_status();
             }
             self.pane = pane;
+            if let Some(profile) = profile.filter(|id| self.state.profile(id.as_str()).is_some()) {
+                self.profile = Some(profile);
+            }
+            subpages::prepare_detail(self, detail.as_ref(), window, cx);
             self.sub.detail = detail;
-            self.sub.sheet = None;
             self.menu = None;
             self.restoring_scroll =
                 (scroll.y != px(0.)).then(|| (scroll.y, ardia_telemetry::consent_now()));
@@ -557,8 +586,14 @@ impl SettingsWindowView {
         if detail == self.sub.detail {
             return;
         }
-        self.history
-            .visit((self.pane, self.sub.detail.take()), self.scroll.offset());
+        self.history.visit(
+            Place {
+                pane: self.pane,
+                profile: panes::selected_profile(self),
+                detail: self.sub.detail.take(),
+            },
+            self.scroll.offset(),
+        );
         self.sub.detail = detail;
         self.menu = None;
         self.scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -567,7 +602,7 @@ impl SettingsWindowView {
 
     pub(crate) fn leave_detail(&mut self, cx: &mut Context<Self>) {
         if self.sub.detail.take().is_some() {
-            self.history.back.retain(|stop| stop.place.1.is_none());
+            self.history.back.retain(|stop| stop.place.detail.is_none());
             self.history.forward.clear();
             self.scroll.set_offset(gpui::point(px(0.), px(0.)));
             cx.notify();
@@ -1720,8 +1755,8 @@ impl SettingsWindowView {
                 self.host
                     .set_download_settings(profiles, None, Some(id.ends_with(":true")));
             }
-            "settings:back" => self.step_history(true, cx),
-            "settings:forward" => self.step_history(false, cx),
+            "settings:back" => self.step_history(true, window, cx),
+            "settings:forward" => self.step_history(false, window, cx),
             other if other.starts_with(automations::COMMAND) => {
                 automations::run(self, other, window, cx);
             }
@@ -2391,7 +2426,12 @@ struct PaneHistory {
     forward: Vec<Stop>,
 }
 
-type Place = (Pane, Option<subpages::Detail>);
+#[derive(Clone, Debug)]
+struct Place {
+    pane: Pane,
+    profile: Option<ardia_state::ProfileId>,
+    detail: Option<subpages::Detail>,
+}
 
 #[derive(Clone, Debug)]
 struct Stop {

@@ -1596,7 +1596,7 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
                 .into_any_element(),
         );
     }
-    if !ext.from_web_store {
+    if ext.source == ardia_state::extension_rules::ExtensionInstallSource::Unpacked {
         let mut reload = row("ext-reload", &p).title_line("Reload");
         if let Some(path) = &ext.path {
             reload = reload.description(path.clone());

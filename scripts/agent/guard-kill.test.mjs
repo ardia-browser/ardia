@@ -82,6 +82,8 @@ const blocked = [
   "stdbuf -o L kill $(pgrep -f cargo)",
   "arch -arm64 pkill -f cargo",
   "printf 'pkill -f %s\\n' cargo | sh",
+  "printf 'echo \\#; pkill -f cargo\\n' | sh",
+  "sudo /usr/bin/pkill -f cargo",
 ];
 
 const allowed = [
@@ -127,6 +129,9 @@ const allowed = [
   "docker kill abc123",
   "tmux kill-session -t x",
   "git commit -m 'stop the pkill loop'",
+  "du -h /usr/bin/pkill",
+  "shasum /usr/bin/killall",
+  "brew info /opt/homebrew/bin/pkill",
 ];
 
 test("a long run of assignments with substitutions is checked quickly", () => {

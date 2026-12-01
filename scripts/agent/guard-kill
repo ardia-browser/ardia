@@ -48,6 +48,7 @@ TEXT_TOOLS = {
     "tr", "ls", "find", "test", "[", "[[", "read", "export", "local", "declare", "typeset", "alias", "unalias",
     "hash", "complete", "compgen", "history", "fc", "ps", "lsof", "file", "stat", "diff", "cmp", "comm", "tee",
     "strings", "touch", "mkdir", "cp", "mv", "ln", "rm", "basename", "dirname", "realpath", "readlink",
+    "du", "df", "wc", "shasum", "md5", "otool", "nm", "codesign", "xattr", "mdls", "open", "pbcopy", "chmod",
 }
 PRINTERS = {"echo", "printf"}
 SSH_OPERANDS = "BbcDEeFIiJLlmOoPpQRSWw"
@@ -367,8 +368,8 @@ def resolve(words):
         found["argv"].append(args[args.index("--") + 1 :])
     elif name not in TEXT_TOOLS and name not in KILL_FAMILY:
         for position, arg in enumerate(args):
-            if os.path.basename(arg) in KILL_FAMILY:
-                return os.path.basename(arg), args[position + 1 :], found
+            if arg in KILL_FAMILY:
+                return arg, args[position + 1 :], found
     return name, args, found
 
 
@@ -421,7 +422,7 @@ def printf_output(args):
         def substitute(match):
             nonlocal consumed
             if match.group(2) is not None:
-                return PRINTF_ESCAPES.get(match.group(2), match.group(2))
+                return PRINTF_ESCAPES.get(match.group(2), "\\" + match.group(2))
             if match.group(1) == "%":
                 return "%"
             consumed = True

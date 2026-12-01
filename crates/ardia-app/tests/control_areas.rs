@@ -984,7 +984,7 @@ fn files_arm_upload_answers_the_tabs_next_chooser_with_its_own_copies() {
 }
 
 #[test]
-fn a_webkit_folder_chooser_leaves_an_upload_arm_for_the_next_file_chooser() {
+fn a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser() {
     use ardia_app::webkit::file_panel::UploadAsk;
     let mut rig = files_rig();
     let (_scratch, real) = real_dir();
@@ -1015,6 +1015,19 @@ fn a_webkit_folder_chooser_leaves_an_upload_arm_for_the_next_file_chooser() {
         "armed",
         "and the arm waits on"
     );
+    let other = rig.open("https://b.example/");
+    assert_eq!(
+        rig.app.answer_armed_webkit_panel(
+            &other,
+            UploadAsk {
+                multiple: false,
+                directories: false,
+            },
+        ),
+        ArmedPanel::NotArmed,
+        "another tab in the same window never takes an arm staged for this one"
+    );
+    assert_eq!(rig.arm_row(&first)["state"], "armed");
     let ArmedPanel::Chose(picked) = rig.app.answer_armed_webkit_panel(
         &tab,
         UploadAsk {

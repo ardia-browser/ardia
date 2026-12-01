@@ -278,7 +278,7 @@ impl AppCoordinator {
             return ArmedPanel::NotArmed;
         };
         let state = self.store().snapshot();
-        self.answer_armed_panel_in(&state, state_window.as_str(), ask)
+        self.answer_armed_panel_in(&state, state_window.as_str(), None, ask)
     }
 
     pub fn answer_armed_webkit_panel(
@@ -302,13 +302,14 @@ impl AppCoordinator {
             files: true,
             ..FilePanelAsk::default()
         };
-        self.answer_armed_panel_in(&state, window.as_str(), &ask)
+        self.answer_armed_panel_in(&state, window.as_str(), Some(tab.as_str()), &ask)
     }
 
     fn answer_armed_panel_in(
         &self,
         state: &BrowserState,
         state_window: &str,
+        tab: Option<&str>,
         ask: &FilePanelAsk,
     ) -> ArmedPanel {
         let fallback = self.config.data_dir.as_ref().map(|dir| {
@@ -327,6 +328,7 @@ impl AppCoordinator {
         let place = PanelPlace {
             state,
             window: state_window,
+            tab,
             fallback_root: fallback.as_deref(),
         };
         let (answer, counts) = self

@@ -397,6 +397,7 @@ mod macos {
                 open.as_bool()
             })
         });
+        let before = seen.lock().map(|events| events.len()).unwrap_or(0);
         page::load(tab, &format!("{base}/upload?again"));
         let sheet_gone = wait(5, || {
             let sheet: Option<objc2::rc::Retained<AnyObject>> =
@@ -405,7 +406,15 @@ mod macos {
         });
         run.check(
             "an unarmed chooser shows the open panel as a sheet, and leaving the page takes it away",
-            sheet_up && sheet_gone && wait(10, titled(seen, "upload")),
+            sheet_up
+                && sheet_gone
+                && wait(10, || {
+                    seen.lock().is_ok_and(|events| {
+                        events.iter().skip(before).any(|(_, e)| {
+                            matches!(e, WebKitEvent::Navigation(n) if n.url.ends_with("/upload?again") && !n.loading)
+                        })
+                    })
+                }),
         );
         unsafe {
             let view: *mut AnyObject = page::view(tab).map_or(std::ptr::null_mut(), |v| v.0.cast());

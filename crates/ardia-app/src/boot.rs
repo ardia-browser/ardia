@@ -330,7 +330,7 @@ fn persist_and_stop_by(
             .flatten()
     });
     if let Some((end, snapshot_saved)) = ending {
-        let finished_saved = end.finish_by(budget.finished_counter, telemetry_deadline);
+        let finished_saved = finish_telemetry_by(end, budget.finished_counter, telemetry_deadline);
         if !(snapshot_saved && finished_saved) {
             log::warn!(
                 "telemetry's quit counts weren't saved in time (started {snapshot_saved}, finished {finished_saved})"
@@ -344,6 +344,27 @@ fn persist_and_stop_by(
     let _ = done.send(sealed && crate::shutdown_watchdog::finished_by(deadline));
     coordinator.stop_extras();
     crate::profiling::stop();
+}
+
+fn finish_telemetry_by(
+    end: ardia_telemetry::SessionEnd,
+    counter: &'static str,
+    deadline: std::time::Instant,
+) -> bool {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let carried = crate::counted::carried();
+    let spawned = std::thread::Builder::new()
+        .name("ardia-drain-telemetry-end".into())
+        .spawn(move || {
+            let _counting = carried.enter();
+            let _ = tx.send(end.finish_by(counter, deadline));
+        })
+        .is_ok();
+    if !spawned {
+        return false;
+    }
+    rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+        .unwrap_or(false)
 }
 
 pub fn end_if_undrained(drained: bool, end: impl FnOnce(i32)) {

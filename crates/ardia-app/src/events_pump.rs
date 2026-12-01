@@ -2259,6 +2259,9 @@ impl AppCoordinator {
         request: u64,
         event: EngineEvent,
     ) {
+        if self.has_download_quit_hold(request) {
+            return;
+        }
         let asking = {
             let mut bridge = self.bridge.lock();
             let asking = bridge
@@ -2306,7 +2309,11 @@ impl AppCoordinator {
                 bridge.prompts.take_downloads_quitting(request),
             )
         };
-        let quitting = was_quitting || self.is_shutting_down() || self.engine_is_quitting();
+        let quitting = if asked.is_some() {
+            was_quitting
+        } else {
+            was_quitting || self.is_shutting_down() || self.engine_is_quitting()
+        };
         if !close {
             self.cancel_download_quit_hold(request);
             self.resolve_downloads_question_now(request, false, chosen, asked);

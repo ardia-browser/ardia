@@ -2155,6 +2155,10 @@ impl AppCoordinator {
         self.download_quit_holds.lock().remove(&request);
     }
 
+    pub(crate) fn has_download_quit_hold(&self, request: u64) -> bool {
+        self.download_quit_holds.lock().contains_key(&request)
+    }
+
     fn check_download_quit_hold_later(&self, request: u64) {
         let scheduled = self.later_under(
             "ardia-quit-download-update-hold",
@@ -6146,6 +6150,70 @@ mod tests {
                 },
             )),
             "a cancelled quit never answers its old downloads confirmation"
+        );
+    }
+
+    #[test]
+    fn resync_during_a_held_downloads_confirmation_never_reopens_the_dialog() {
+        let caches = tempfile::tempdir().unwrap();
+        crate::updater::staged_copies::under_for_test(caches.path().to_path_buf());
+        crate::updater::reject_staged_for_test("100");
+        let (app, mock) = quitting_app();
+        let window = *app
+            .bridge
+            .lock()
+            .windows
+            .iter()
+            .next()
+            .expect("engine window")
+            .1;
+        app.hold_for_quit();
+        mock.emit(ardia_engine::EngineEvent::ConfirmCloseWithDownloads {
+            window,
+            count: 1,
+            request: 56,
+        });
+        app.pump();
+        assert_eq!(download_questions(&app), [(2, true)]);
+        app.answer_close_with_downloads(56, true);
+        app.resync();
+        assert!(
+            download_questions(&app).is_empty(),
+            "resync does not re-show a quit downloads prompt already held for update drop"
+        );
+    }
+
+    #[test]
+    fn a_window_close_downloads_dialog_opened_before_quit_is_not_held_for_an_update() {
+        let caches = tempfile::tempdir().unwrap();
+        crate::updater::staged_copies::under_for_test(caches.path().to_path_buf());
+        crate::updater::reject_staged_for_test("100");
+        let (app, mock) = quitting_app();
+        let window = *app
+            .bridge
+            .lock()
+            .windows
+            .iter()
+            .next()
+            .expect("engine window")
+            .1;
+        mock.emit(ardia_engine::EngineEvent::ConfirmCloseWithDownloads {
+            window,
+            count: 1,
+            request: 57,
+        });
+        app.pump();
+        assert_eq!(download_questions(&app), [(1, false)]);
+        app.hold_for_quit();
+        app.answer_close_with_downloads(57, true);
+        assert!(
+            mock.calls().contains(&ardia_engine::mock::MockCall::Global(
+                ardia_engine::GlobalCommand::ResolveCloseWithDownloads {
+                    request: 57,
+                    close_anyway: true,
+                },
+            )),
+            "a window-close prompt opened before quit started resolves immediately"
         );
     }
 

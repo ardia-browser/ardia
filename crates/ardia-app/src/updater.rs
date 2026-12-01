@@ -281,6 +281,7 @@ thread_local! {
     static FEED: RefCell<Option<String>> = const { RefCell::new(None) };
     static FOLLOW_UP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ANSWERING: RefCell<Option<(String, StagedAction)>> = const { RefCell::new(None) };
+    static DROP_FAILURES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static SKIP_PROBE: RefCell<Option<SkipProbe>> = const { RefCell::new(None) };
 }
 
@@ -346,7 +347,7 @@ impl SkipProbe {
             });
         if spawned.is_err() {
             let mut state = self.state.0.lock();
-            state.status = ProbeStatus::Unreadable;
+            state.status = ProbeStatus::Present;
             state.running = false;
             self.state.1.notify_all();
         }
@@ -573,8 +574,12 @@ pub(crate) mod staged_copies {
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn bundle_version(_app: &Path) -> Option<String> {
-        None
+    fn bundle_version(app: &Path) -> Option<String> {
+        let text = std::fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
+        let after_key = text.split_once("<key>CFBundleVersion</key>")?.1;
+        let after_start = after_key.split_once("<string>")?.1;
+        let version = after_start.split_once("</string>")?.0;
+        (!version.is_empty()).then(|| version.to_owned())
     }
 
     pub(super) fn probe(target: &ProbeTarget, expected_build: &str) -> ProbeStatus {
@@ -671,7 +676,6 @@ pub(crate) mod staged_copies {
             let copy = root.join("abc").join("1").join("Ardia.app");
             write_plist(&copy, "100");
             assert_eq!(present_under(&root, "100"), Some(true));
-            #[cfg(target_os = "macos")]
             assert_eq!(
                 present_under(&root, "200"),
                 Some(false),
@@ -756,6 +760,7 @@ pub fn answer_for_staged(
                 }
             );
             answered(build);
+            DROP_FAILURES.with(|failures| failures.set(0));
             STAGED.with(|staged| *staged.borrow_mut() = None);
             mark_skip_sent(build.to_owned());
             set_pending(None);
@@ -766,6 +771,7 @@ pub fn answer_for_staged(
         }
         StagedAnswer::Install => {
             answered(build);
+            DROP_FAILURES.with(|failures| failures.set(0));
             clear_skip_sent(None);
             INSTALLING.with(|installing| *installing.borrow_mut() = Some(build.to_owned()));
             log::info!("[updater] installing {shown} and relaunching");
@@ -787,6 +793,7 @@ fn answered(build: &str) {
 
 pub fn on_staged(build: &str, shown: &str, channel: Option<&str>) {
     clear_skip_sent(Some(build));
+    DROP_FAILURES.with(|failures| failures.set(0));
     let staged = Staged {
         build: build.to_owned(),
         shown: shown.to_owned(),
@@ -927,11 +934,11 @@ fn drop_staged(staged: &Staged, latest: Option<String>) {
     answer_soon();
 }
 
-pub fn staged_skipped_by_user() {
+pub fn staged_skipped_by_user(build: Option<String>) {
     log::info!("[updater] the update was skipped in the updater's window");
-    let build = STAGED.with(|staged| staged.borrow_mut().take().map(|staged| staged.build));
+    let staged_build = STAGED.with(|staged| staged.borrow_mut().take().map(|staged| staged.build));
     STAGED_ACTION.with(|action| *action.borrow_mut() = None);
-    if let Some(build) = build {
+    if let Some(build) = build.or(staged_build) {
         mark_skip_sent(build);
     }
     set_pending(None);
@@ -1289,15 +1296,27 @@ impl Updater {
     }
 
     fn cycle_finished(&mut self, failed: bool) {
+        if !failed {
+            DROP_FAILURES.with(|failures| failures.set(0));
+        }
         if let Some((build, action)) = ANSWERING.with(|answering| answering.borrow_mut().take())
             && STAGED_ACTION.with(|slot| slot.borrow().as_ref() == Some(&(build.clone(), action)))
         {
             if action == StagedAction::Drop && failed {
+                let shift = DROP_FAILURES.with(|failures| {
+                    let count = failures.get();
+                    failures.set(count.saturating_add(1));
+                    count.min(8)
+                });
+                let retry_after = Duration::from_millis(250u64.saturating_mul(1u64 << shift))
+                    .min(Duration::from_secs(60));
                 log::warn!(
-                    "[updater] the cycle to drop build {build} failed before Sparkle asked; retrying"
+                    "[updater] the cycle to drop build {build} failed before Sparkle asked; retrying in {} ms",
+                    retry_after.as_millis()
                 );
-                arm_tick(Duration::from_millis(250));
+                arm_tick(retry_after);
             } else {
+                DROP_FAILURES.with(|failures| failures.set(0));
                 log::info!(
                     "[updater] the installer for build {build} was gone before it could be asked to {}",
                     if action == StagedAction::Drop {
@@ -1888,12 +1907,16 @@ mod platform {
                     }
                     return reply.call((CHOICE_DISMISS,));
                 }
+                let installing_build = (stage == STAGE_INSTALLING).then(|| item_build(item));
                 let reply = reply.copy();
                 let carried = crate::counted::carried();
                 let watched = block2::RcBlock::new(move |choice: isize| {
                     let _counting = carried.enter();
                     if choice == CHOICE_SKIP {
-                        later(std::time::Duration::ZERO, super::staged_skipped_by_user);
+                        let build = installing_build.clone();
+                        later(std::time::Duration::ZERO, move || {
+                            super::staged_skipped_by_user(build)
+                        });
                     }
                     reply.call((choice,));
                 });
@@ -2324,6 +2347,7 @@ mod tests {
         INSTALLING.with(|slot| *slot.borrow_mut() = None);
         FOLLOW_UP.with(|slot| slot.set(false));
         ANSWERING.with(|slot| *slot.borrow_mut() = None);
+        DROP_FAILURES.with(|failures| failures.set(0));
         clear_skip_sent(None);
         CHANNEL.with(|slot| slot.set(UpdateChannel::Nightly));
         set_pending(None);
@@ -2571,12 +2595,11 @@ mod tests {
         )
         .unwrap();
         staged_copies::under_for_test(caches.path().to_path_buf());
-        stage("142", "0.2.50 Nightly 1", Some("nightly"));
-        staged_skipped_by_user();
+        staged_skipped_by_user(Some("142".into()));
         wait_for_skip_probe_for_test();
         assert!(
             rejected_update_outstanding(),
-            "skipping in Sparkle's window still waits until the staged copy is removed"
+            "skipping in Sparkle's window still waits until the staged copy is removed, even when STAGED was empty"
         );
         std::fs::remove_dir_all(caches.path().join("abc")).unwrap();
         recheck_skip_probe_for_test();

@@ -536,12 +536,20 @@ mod appkit {
             0
         }
 
+        pub static LAST_SENDER: std::sync::atomic::AtomicPtr<AnyObject> =
+            std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
         pub extern "C-unwind" fn answer_later(
             _: *mut AnyObject,
             _: Sel,
-            _: *mut AnyObject,
+            sender: *mut AnyObject,
         ) -> usize {
             ASKED.fetch_add(1, Ordering::SeqCst);
+            let retained: *mut AnyObject = unsafe { objc2::msg_send![sender, retain] };
+            let previous = LAST_SENDER.swap(retained, Ordering::SeqCst);
+            if !previous.is_null() {
+                let _: () = unsafe { objc2::msg_send![previous, release] };
+            }
             2
         }
 
@@ -869,6 +877,12 @@ mod appkit {
             unsafe { msg_send![&*async_delegate, applicationShouldTerminate: &*app] };
         ensure(reply == 2, format!("terminate waits, answered {reply}"))?;
         platform::answer_terminate(true, 0).map_err(|e| format!("answering yes: {e}"))?;
+        let stale_sender =
+            own_quit_answer::LAST_SENDER.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        ensure(
+            !stale_sender.is_null(),
+            "first async delegate received a sender proxy",
+        )?;
         ensure(
             own_quit_answer::ASKED.load(Ordering::SeqCst) == 1
                 && terminate_replies::LAST.load(Ordering::SeqCst) == -1,
@@ -894,16 +908,49 @@ mod appkit {
         let reply: usize =
             unsafe { msg_send![&*async_delegate, applicationShouldTerminate: &*app] };
         ensure(reply == 2, format!("a newer quit waits, answered {reply}"))?;
-        let _: () = unsafe { msg_send![&*app, replyToApplicationShouldTerminate: Bool::YES] };
+        let _: () =
+            unsafe { msg_send![stale_sender, replyToApplicationShouldTerminate: Bool::YES] };
         ensure(
             terminate_replies::LAST.load(Ordering::SeqCst) == -1,
             "a stray late reply while a newer quit awaits Ardia is ignored",
         )?;
         platform::answer_terminate(true, 0).map_err(|e| format!("answering yes: {e}"))?;
+        let active_sender =
+            own_quit_answer::LAST_SENDER.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        ensure(
+            !active_sender.is_null(),
+            "second async delegate received its own sender proxy",
+        )?;
+        let _: () =
+            unsafe { msg_send![stale_sender, replyToApplicationShouldTerminate: Bool::YES] };
+        let _: () = unsafe { msg_send![&*app, replyToApplicationShouldTerminate: Bool::YES] };
+        ensure(
+            terminate_replies::LAST.load(Ordering::SeqCst) == -1,
+            "a timed-out delegate reply cannot settle a newer quit even while the newer quit is in NSTerminateLater",
+        )?;
+        let _: () =
+            unsafe { msg_send![active_sender, replyToApplicationShouldTerminate: Bool::YES] };
+        ensure(
+            terminate_replies::LAST.load(Ordering::SeqCst) == 1,
+            "an in-time reply through the active attempt's sender goes through",
+        )?;
+        let _: () = unsafe { msg_send![stale_sender, release] };
+        let _: () = unsafe { msg_send![active_sender, release] };
+        let _: () = unsafe { msg_send![&*app, replyToApplicationShouldTerminate: Bool::NO] };
+        terminate_replies::LAST.store(-1, Ordering::SeqCst);
+        let reply: usize =
+            unsafe { msg_send![&*async_delegate, applicationShouldTerminate: &*app] };
+        ensure(reply == 2, format!("a third quit waits, answered {reply}"))?;
+        platform::answer_terminate(true, 0).map_err(|e| format!("answering yes: {e}"))?;
+        let third_sender =
+            own_quit_answer::LAST_SENDER.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        if !third_sender.is_null() {
+            let _: () = unsafe { msg_send![third_sender, release] };
+        }
         let _: () = unsafe { msg_send![&*app, replyToApplicationShouldTerminate: Bool::YES] };
         ensure(
             terminate_replies::LAST.load(Ordering::SeqCst) == 1,
-            "an in-time reply from the active async delegate goes through",
+            "once the timed-out delegate's late reply is absorbed, a later NSApp reply succeeds",
         )?;
         let _: () = unsafe { msg_send![&*app, setDelegate: std::ptr::null_mut::<AnyObject>()] };
         Ok(())

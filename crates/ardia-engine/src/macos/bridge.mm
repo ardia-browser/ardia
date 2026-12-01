@@ -206,6 +206,47 @@ static NSString *StageSharedImage(NSData *image) {
 @end
 
 namespace {
+void ReplyForDelegateAttempt(uint64_t attempt, BOOL quit);
+}
+
+@interface ABWeakRef : NSObject
+@property(nonatomic, weak) id target;
+@end
+
+@implementation ABWeakRef
+@end
+
+@interface ABTerminateAppProxy : NSProxy
+@property(nonatomic, assign) uint64_t attempt;
+@property(nonatomic, strong) NSApplication *target;
+@end
+
+@implementation ABTerminateAppProxy
+
+- (void)replyToApplicationShouldTerminate:(BOOL)shouldTerminate {
+  ReplyForDelegateAttempt(self.attempt, shouldTerminate);
+}
+
+- (BOOL)respondsToSelector:(SEL)aSelector {
+  if (aSelector == @selector(replyToApplicationShouldTerminate:)) return YES;
+  return [self.target respondsToSelector:aSelector];
+}
+
+- (BOOL)isKindOfClass:(Class)aClass {
+  return [self.target isKindOfClass:aClass];
+}
+
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)sel {
+  return [self.target methodSignatureForSelector:sel];
+}
+
+- (void)forwardInvocation:(NSInvocation *)invocation {
+  [invocation invokeWithTarget:self.target];
+}
+
+@end
+
+namespace {
 
 ArdiaBridgeHost gHost = {};
 std::atomic<bool> gHostInstalled{false};
@@ -395,6 +436,23 @@ id gDelegateTerminateWaiting = nil;
 IMP gReplyToTerminate = nullptr;
 bool gBridgeReplyingTerminate = false;
 
+NSMutableArray<ABWeakRef *> *ExpiredAsyncDelegates() {
+  static NSMutableArray<ABWeakRef *> *expired = [NSMutableArray array];
+  return expired;
+}
+
+void PruneExpiredAsyncDelegates() {
+  NSMutableArray<ABWeakRef *> *expired = ExpiredAsyncDelegates();
+  for (NSInteger i = (NSInteger)expired.count - 1; i >= 0; --i) {
+    if (!expired[(NSUInteger)i].target) [expired removeObjectAtIndex:(NSUInteger)i];
+  }
+}
+
+bool HasLiveExpiredAsyncDelegate() {
+  PruneExpiredAsyncDelegates();
+  return ExpiredAsyncDelegates().count > 0;
+}
+
 NSString *NativeQuit(uint64_t asked) {
   return [NSString stringWithFormat:@"%llu", (unsigned long long)asked];
 }
@@ -439,15 +497,34 @@ void ReplyToTerminate(bool quit) {
   }
 }
 
+void ReplyForDelegateAttempt(uint64_t attempt, BOOL quit) {
+  if (attempt == 0 || attempt != gDelegateTerminateAsked) {
+    NSLog(@"[ardia-engine] a late delegate reply for an ended system quit was ignored");
+    return;
+  }
+  gDelegateTerminateAsked = 0;
+  gDelegateTerminateWaiting = nil;
+  ReplyToTerminate(quit ? true : false);
+}
+
 void ReplyToTerminateGuarded(id app, SEL cmd, BOOL quit) {
   if (gBridgeReplyingTerminate) {
     CallOriginalReplyToTerminate(app, cmd, quit);
     return;
   }
   if (gDelegateTerminateAsked != 0) {
+    if (HasLiveExpiredAsyncDelegate()) {
+      NSLog(@"[ardia-engine] an untagged delegate reply while a timed-out delegate is still live was ignored");
+      return;
+    }
     gDelegateTerminateAsked = 0;
     gDelegateTerminateWaiting = nil;
     CallOriginalReplyToTerminate(app, cmd, quit);
+    return;
+  }
+  if (HasLiveExpiredAsyncDelegate()) {
+    [ExpiredAsyncDelegates() removeObjectAtIndex:0];
+    NSLog(@"[ardia-engine] a late delegate reply for an ended system quit was ignored");
     return;
   }
   if (gTerminateAsked != 0) {
@@ -475,17 +552,26 @@ void CheckDelegateTerminate(uint64_t asked) {
                  dispatch_get_main_queue(), ^{
                    if (gDelegateTerminateAsked != asked) return;
                    NSLog(@"[ardia-engine] the app delegate didn't finish answering the system quit in time, so it is cancelled");
+                   id expired = gDelegateTerminateWaiting;
                    gDelegateTerminateAsked = 0;
                    gDelegateTerminateWaiting = nil;
+                   if (expired) {
+                     ABWeakRef *ref = [ABWeakRef new];
+                     ref.target = expired;
+                     [ExpiredAsyncDelegates() addObject:ref];
+                   }
                    ReplyToTerminate(false);
                  });
 }
 
-NSApplicationTerminateReply DelegateAnswer(IMP own, id delegate) {
+NSApplicationTerminateReply DelegateAnswer(IMP own, id delegate, uint64_t answering) {
+  ABTerminateAppProxy *proxy = [ABTerminateAppProxy alloc];
+  proxy.attempt = answering;
+  proxy.target = NSApp;
   gAnsweringTerminate = true;
   @try {
-    const NSApplicationTerminateReply reply =
-        reinterpret_cast<TerminateReply>(own)(delegate, @selector(applicationShouldTerminate:), NSApp);
+    const NSApplicationTerminateReply reply = reinterpret_cast<TerminateReply>(own)(
+        delegate, @selector(applicationShouldTerminate:), reinterpret_cast<NSApplication *>(proxy));
     gAnsweringTerminate = false;
     return reply;
   } @catch (NSException *exception) {
@@ -514,7 +600,7 @@ bool AnswerTerminate(bool quit, uint64_t asked) {
     InstallReplyToTerminateHook();
     gDelegateTerminateAsked = answering;
     gDelegateTerminateWaiting = delegate;
-    const NSApplicationTerminateReply reply = DelegateAnswer(own, delegate);
+    const NSApplicationTerminateReply reply = DelegateAnswer(own, delegate, answering);
     if (reply == NSTerminateLater) {
       if (gDelegateTerminateAsked == answering) CheckDelegateTerminate(answering);
       return true;

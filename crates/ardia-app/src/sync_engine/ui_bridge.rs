@@ -87,6 +87,7 @@ pub struct SyncInit {
     waiters: Vec<Waiter>,
     choices: Vec<HeldChoice>,
     cold_start: Option<Arc<ColdStart>>,
+    drain_save: Arc<parking_lot::Mutex<()>>,
 }
 
 impl SyncInit {
@@ -175,38 +176,76 @@ fn take_choices(coordinator: &AppCoordinator) -> Vec<HeldChoice> {
     std::mem::take(&mut coordinator.bridge.lock().sync_init.choices)
 }
 
+fn restore_choices(coordinator: &AppCoordinator, mut unsaved: Vec<HeldChoice>) {
+    if unsaved.is_empty() {
+        return;
+    }
+    let mut bridge = coordinator.bridge.lock();
+    unsaved.append(&mut bridge.sync_init.choices);
+    bridge.sync_init.choices = unsaved;
+}
+
 fn save_choices(coordinator: &AppCoordinator, held: Vec<HeldChoice>) {
+    let drain_save = coordinator.bridge.lock().sync_init.drain_save.clone();
+    let _serial = drain_save.lock();
     let _ = save_choices_then(coordinator, held, false);
+}
+
+struct SaveChoices {
+    ok: bool,
+    unretried_error: bool,
+    remaining: Vec<HeldChoice>,
+}
+
+struct WriteChoices {
+    landed: Vec<bool>,
+    ok: bool,
+    unretried_error: bool,
+    processed: usize,
 }
 
 fn save_choices_then(
     coordinator: &AppCoordinator,
-    held: Vec<HeldChoice>,
+    choices: Vec<HeldChoice>,
     closing: bool,
-) -> (bool, Vec<HeldChoice>) {
-    let choices: Vec<SyncChoice> = held.iter().map(|held| held.choice.clone()).collect();
-    let (landed, saved, processed) = write_held_choices(coordinator, &choices, closing);
-    let mut iter = held.into_iter();
-    for landed in landed.into_iter().take(processed) {
+) -> SaveChoices {
+    let list: Vec<SyncChoice> = choices.iter().map(|item| item.choice.clone()).collect();
+    let written = write_held_choices(coordinator, &list, closing);
+    let mut iter = choices.into_iter();
+    for landed in written.landed.into_iter().take(written.processed) {
         if let Some(HeldChoice { ack: Some(ack), .. }) = iter.next() {
             ack.answer(landed);
         }
     }
     let remaining = iter.collect();
-    (saved, remaining)
+    SaveChoices {
+        ok: written.ok,
+        unretried_error: written.unretried_error,
+        remaining,
+    }
 }
 
 fn write_held_choices(
     coordinator: &AppCoordinator,
     choices: &[SyncChoice],
     closing: bool,
-) -> (Vec<bool>, bool, usize) {
+) -> WriteChoices {
     let Some(data_dir) = coordinator.config.data_dir.clone() else {
-        return (vec![false; choices.len()], true, choices.len());
+        return WriteChoices {
+            landed: vec![false; choices.len()],
+            ok: true,
+            unretried_error: false,
+            processed: choices.len(),
+        };
     };
     let building = coordinator.bridge.lock().sync_init.building;
     if choices.is_empty() && !(closing && building) {
-        return (Vec::new(), true, 0);
+        return WriteChoices {
+            landed: Vec::new(),
+            ok: true,
+            unretried_error: false,
+            processed: 0,
+        };
     }
     write_choices(coordinator, &data_dir, choices, closing)
 }
@@ -216,7 +255,7 @@ fn write_choices(
     data_dir: &Path,
     choices: &[SyncChoice],
     closing: bool,
-) -> (Vec<bool>, bool, usize) {
+) -> WriteChoices {
     let key_store = super::keys::store_for(data_dir, coordinator.config.scratch);
     write_choices_each(
         &coordinator.store,
@@ -237,7 +276,7 @@ pub(super) fn write_choices_on(
     choices: &[SyncChoice],
     closing: bool,
 ) -> bool {
-    write_choices_each(browser, key_store, fs, data_dir, choices, closing).1
+    write_choices_each(browser, key_store, fs, data_dir, choices, closing).ok
 }
 
 fn write_choices_each(
@@ -247,7 +286,7 @@ fn write_choices_each(
     data_dir: &Path,
     choices: &[SyncChoice],
     closing: bool,
-) -> (Vec<bool>, bool, usize) {
+) -> WriteChoices {
     use super::store::{self, Txn};
     let mut landed = vec![false; choices.len()];
     let outside = super::outside::EngineOutside::new(
@@ -261,10 +300,16 @@ fn write_choices_each(
         Ok(handle) => handle,
         Err(problem) => {
             log::warn!("[sync] a sync choice wasn't saved: {problem}");
-            return (landed, false, 0);
+            return WriteChoices {
+                landed,
+                ok: false,
+                unretried_error: false,
+                processed: 0,
+            };
         }
     };
     let mut saved = Ok(());
+    let mut unretried_error = false;
     let mut processed = 0usize;
     let mut committed = 0usize;
     for (at, choice) in choices.iter().enumerate() {
@@ -294,6 +339,7 @@ fn write_choices_each(
                     landed[at] = true;
                     processed = at + 1;
                     committed += 1;
+                    unretried_error = true;
                     saved = Err(problem);
                     break;
                 }
@@ -374,12 +420,16 @@ fn write_choices_each(
             committed += 1;
         }
         if let Err(problem) = step {
+            if matches!(problem, super::store::CommitError::Unsynced(_)) {
+                unretried_error = true;
+            }
             saved = Err(problem.to_string());
             break;
         }
     }
     if let Err(problem) = handle.lock().flush_acks() {
         log::warn!("[sync] a finished sync step wasn't recorded: {problem}");
+        unretried_error = true;
         if saved.is_ok() {
             saved = Err(problem.to_string());
         }
@@ -394,7 +444,12 @@ fn write_choices_each(
         Ok(()) => {}
         Err(problem) => log::warn!("[sync] a sync choice wasn't saved: {problem}"),
     }
-    (landed, saved.is_ok(), processed)
+    WriteChoices {
+        landed,
+        ok: saved.is_ok(),
+        unretried_error,
+        processed,
+    }
 }
 
 enum Unmigrated {
@@ -609,10 +664,13 @@ pub fn shutdown_by(
     deadline: std::time::Instant,
 ) -> ardia_state::settled::Settled {
     use ardia_state::settled::Settled;
-    let cold_start = {
+    let (cold_start, drain_save) = {
         let mut bridge = coordinator.bridge.lock();
         bridge.sync_init.closed = true;
-        bridge.sync_init.cold_start.clone()
+        (
+            bridge.sync_init.cold_start.clone(),
+            bridge.sync_init.drain_save.clone(),
+        )
     };
     if let Some(engine) = running(coordinator) {
         engine.host().stop_waiting_for_main();
@@ -623,15 +681,23 @@ pub fn shutdown_by(
         false,
     )
     .finished;
-    let held = take_choices(coordinator);
-    let (mut choices_saved, remaining) = save_choices_then(coordinator, held, true);
+    let (mut choices_saved, unretried_error) = {
+        let _serial = drain_save.lock();
+        let held = take_choices(coordinator);
+        let saved = save_choices_then(coordinator, held, true);
+        restore_choices(coordinator, saved.remaining);
+        (saved.ok, saved.unretried_error)
+    };
     let cold_start_settled = if built_in_time {
         Settled::DONE
     } else {
         let late = cold_start_finished_by(cold_start.as_deref(), deadline, true);
         if late.finished {
-            let (closed_ok, _) = save_choices_then(coordinator, remaining, true);
-            choices_saved &= closed_ok;
+            let _serial = drain_save.lock();
+            let pending = take_choices(coordinator);
+            let saved = save_choices_then(coordinator, pending, true);
+            restore_choices(coordinator, saved.remaining);
+            choices_saved = !unretried_error && saved.ok;
         }
         late
     };

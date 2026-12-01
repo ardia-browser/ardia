@@ -269,6 +269,26 @@ fn a_shared_tab_shows_the_share_bar_until_dismissed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_capture_badge_hides_the_peek_mark_it_would_share_a_corner_with(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let shared = browser.active();
+    let capturer = browser.new_tab(cx, "https://meet.example/room");
+    let mark: &'static str = Box::leak(format!("peek-mark:{}", capturer.as_str()).into_boxed_str());
+    browser.act(
+        cx,
+        Action::OpenPeek {
+            window: browser.window.clone(),
+            url: "https://peek.example/page".into(),
+            source: Some(capturer.clone()),
+        },
+    );
+    assert!(browser.bounds(cx, mark).is_some());
+    share_into(&browser, cx, &shared, &capturer);
+    assert!(badge_on(&browser, cx, &capturer));
+    assert!(browser.bounds(cx, mark).is_none());
+}
+
+#[gpui::test]
 fn a_capture_badge_hides_the_engine_mark_it_would_share_a_corner_with(cx: &mut TestAppContext) {
     let browser = Browser::open_with(cx, |host| host.set_webkit(true, false, false));
     let shared = browser.active();

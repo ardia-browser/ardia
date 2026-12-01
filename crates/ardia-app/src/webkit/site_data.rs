@@ -245,7 +245,7 @@ pub fn merge_into<T: Clone>(
             }
             continue;
         }
-        let restore_dest = s.is_some() && d.is_none() && !dest_drops_count(key);
+        let restore_dest = s.is_some() && d.is_none() && bf.is_some() && !dest_drops_count(key);
         if !restore_dest && sf == bf {
             continue;
         }
@@ -2193,10 +2193,12 @@ impl AppCoordinator {
         let restore_revision = self.webkit_restore_revision(profile);
         let seen = commit_count(profile);
         let mut chromium = self.read_chromium(profile, &domains, &origins).await;
+        let mut webkit_origins = self.webkit_origins_with_checked_data(profile);
         let mut webkit = self.read_webkit(profile, &domains, &origins).await;
         let turn = enter_commit_lane(profile).await;
         if committed_since(profile, seen, &domains, &origins) {
             chromium = self.read_chromium(profile, &domains, &origins).await;
+            webkit_origins = self.webkit_origins_with_checked_data(profile);
             webkit = self.read_webkit(profile, &domains, &origins).await;
         }
         let Some(mut webkit) = webkit else {
@@ -2287,7 +2289,8 @@ impl AppCoordinator {
         let open_source = self.open_in(profile, site, from);
         let open_dest = self.open_in(profile, site, to);
         let wins = source_is_newer(Some(&entry), to, open_source, open_dest);
-        let webkit_origins = self.webkit_origins_with_checked_data(profile);
+        let current_origins = self.webkit_origins_with_checked_data(profile);
+        webkit_origins.retain(|origin| current_origins.contains(origin));
         let webkit_hosts: HashSet<String> = webkit_origins
             .iter()
             .map(|origin| host_of_origin(origin))
@@ -4230,6 +4233,23 @@ mod tests {
         ));
         assert!(!cookie_reaches_host(".google.com", "notgoogle.com"));
         assert!(!cookie_reaches_host(".google.com", "google.com.example"));
+    }
+
+    #[test]
+    fn a_first_copy_into_webkit_does_not_count_as_a_repaired_deletion() {
+        let first = cookie("account", "new");
+        let merged = merge_site_cookies(
+            std::slice::from_ref(&first),
+            &[],
+            &Base::new(),
+            1.0,
+            false,
+            PageEngine::Webkit,
+            |_| false,
+        );
+        assert_eq!(merged.put, vec![(cookie_key(&first), first)]);
+        assert_eq!(merged.held, 0);
+        assert_eq!(merged.conflicts, 0);
     }
 
     #[test]

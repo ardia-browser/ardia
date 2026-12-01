@@ -560,6 +560,32 @@ impl AppCoordinator {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn menu_extensions(
+        &self,
+        state: &ardia_state::BrowserState,
+    ) -> Vec<ardia_engine::macos::menu::MenuEntry> {
+        let Some(window) = crate::menu_bridge::focused_window(state) else {
+            return Vec::new();
+        };
+        let Some((profile, private)) = self.extension_profile(&window) else {
+            return Vec::new();
+        };
+        let bridge = self.bridge.lock();
+        bridge
+            .extension_lists
+            .get(&profile)
+            .into_iter()
+            .flat_map(|items| items.iter())
+            .filter(|(item, incognito)| item.enabled && item.has_action && (!private || *incognito))
+            .map(|(item, _)| ardia_engine::macos::menu::MenuEntry {
+                id: item.id.clone(),
+                title: item.name.clone(),
+                current: false,
+            })
+            .collect()
+    }
+
     fn schedule_snapshot(&self, window: &WindowId) {
         if !self.bridge.lock().snapshots_pending.insert(window.clone()) {
             return;
@@ -2030,6 +2056,37 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use ardia_engine::BrowserEngine;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_menu_does_not_queue_work_for_an_unloaded_extension_list() {
+        use ardia_state::ids::IdGen;
+        use ardia_state::persistence::session::{LoadOptions, SessionData};
+
+        let state = ardia_state::BrowserState::from_session(
+            SessionData::fresh(LoadOptions::default()),
+            1_795_000_000_000,
+        );
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            state,
+            IdGen::with_launch("menu-extension-list"),
+        ));
+        let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
+        let coordinator = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        coordinator.set_waker(|| {});
+        coordinator.start();
+        for _ in 0..12 {
+            coordinator.poll_parked();
+            if coordinator.pump().rounds == 0 && coordinator.poll_parked() == 0 {
+                break;
+            }
+        }
+        let state = coordinator.store.snapshot();
+        assert!(crate::menu_bridge::focused_window(&state).is_some());
+
+        assert!(coordinator.menu_extensions(&state).is_empty());
+        assert!(coordinator.bridge.lock().snapshots_pending.is_empty());
+    }
 
     #[cfg(unix)]
     fn a_crx_beside(root: &std::path::Path) -> std::path::PathBuf {

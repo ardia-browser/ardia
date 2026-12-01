@@ -749,8 +749,13 @@ impl Shell {
         let mut context = native::menu_context(&state, &self.coordinator.recently_closed());
         context.extensions = self.coordinator.menu_extensions(&state);
         let marks = self.coordinator.menu_marks(&state);
+        let window = self.coordinator.command_window(&state);
+        let coordinator = &self.coordinator;
+        let available = |command: &str, arg: Option<&str>| {
+            coordinator.command_enabled_in(&state, window.as_ref(), &marks, command, arg)
+        };
         let mut titles = self.coordinator.menu_titles(&state);
-        let tile_pin = self.coordinator.command_enabled("togglePin", Some("tile"));
+        let tile_pin = available("togglePin", Some("tile"));
         if tile_pin {
             titles.push(("togglePin:tile", native::TILE_PIN_TITLE));
         }
@@ -768,15 +773,11 @@ impl Shell {
                     .ok()
             })
             .unwrap_or(false);
-        let coordinator = self.coordinator.clone();
-        let available =
-            move |command: &str, arg: Option<&str>| coordinator.command_enabled(command, arg);
         let draws_its_own_menus = self.mode == ShellMode::Standalone;
-        let availability = if draws_its_own_menus {
-            native::availability_signature(&native::menu_bar(&context), &available)
-        } else {
-            0
-        };
+        let initial_bar = draws_its_own_menus.then(|| native::menu_bar(&context));
+        let availability = initial_bar
+            .as_ref()
+            .map_or(0, |bar| native::availability_signature(bar, &available));
         let signature = native::titled_signature(&context, &titles)
             .wrapping_add(u64::from(on_top))
             .wrapping_add(native::marks_signature(&marks))
@@ -785,7 +786,7 @@ impl Shell {
             return;
         }
         self.menu_signature = Some(signature);
-        let mut bar = native::menu_bar(&context);
+        let mut bar = initial_bar.unwrap_or_else(|| native::menu_bar(&context));
         native::retitle(&mut bar, &titles);
         crate::app_commands::native::check_command(&mut bar, "toggleKeepOnTop", on_top);
         native::add_tile_pin_item(&mut bar, tile_pin);

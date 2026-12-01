@@ -439,24 +439,4 @@ impl crate::AppCoordinator {
         };
         menu_marks(state, window.as_ref(), &live_folders_in)
     }
-
-    #[cfg(target_os = "macos")]
-    pub fn menu_extensions(
-        &self,
-        state: &BrowserState,
-    ) -> Vec<ardia_engine::macos::menu::MenuEntry> {
-        let Some(window) = crate::menu_bridge::focused_window(state) else {
-            return Vec::new();
-        };
-        self.extension_list(&window)
-            .items
-            .iter()
-            .filter(|item| item.enabled && item.has_action)
-            .map(|item| ardia_engine::macos::menu::MenuEntry {
-                id: item.id.clone(),
-                title: item.name.clone(),
-                current: false,
-            })
-            .collect()
-    }
 }

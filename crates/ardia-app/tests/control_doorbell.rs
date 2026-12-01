@@ -11,6 +11,7 @@ use ardia_app::control_approvals::{FILE_NAME, load};
 use ardia_app::control_doorbell::Outcome;
 use ardia_app::control_doorbell::{PeerSource, PromptResult, Question, refusal};
 use ardia_app::control_peer::{ControlPeer, PeerToken, Policy, Signer};
+use ardia_app::control_scope::{ControlScope, Entered};
 use ardia_app::coordinator::ShellEffect;
 use ardia_app::ipc::socket::ControlServer;
 use ardia_app::{AppCoordinator, CoordinatorConfig};
@@ -54,10 +55,12 @@ struct Rig {
     engine: Arc<MockBrowserEngine>,
     dir: tempfile::TempDir,
     _server: ControlServer,
+    _scope: Entered,
 }
 
 impl Rig {
     fn new(policy: Policy) -> Self {
+        let scope = ControlScope::isolated();
         let dir = tempfile::tempdir().expect("dir");
         let engine = Arc::new(MockBrowserEngine::started());
         let shared: Arc<dyn BrowserEngine> = engine.clone();
@@ -86,6 +89,7 @@ impl Rig {
             engine,
             dir,
             _server: server,
+            _scope: scope,
         }
     }
 

@@ -223,9 +223,9 @@ impl AppCoordinator {
             };
             match answer {
                 Ok(answer) => {
-                    let shown = me.store().snapshot().downloads.clone();
                     for item in listed_items(&answer) {
-                        if first || shown.get(&item.id).is_some() {
+                        if first || relisted_still_applies(&me.store().snapshot().downloads, &item)
+                        {
                             me.engine_download_listed(Some(dir.clone()), item);
                         }
                     }
@@ -238,6 +238,18 @@ impl AppCoordinator {
                 }
             }
         });
+    }
+}
+
+fn relisted_still_applies(
+    downloads: &ardia_state::downloads::DownloadList,
+    item: &DownloadItem,
+) -> bool {
+    let listed_active = ardia_state::downloads::DownloadState::from_key(&item.state)
+        == Some(ardia_state::downloads::DownloadState::Downloading);
+    match downloads.get(&item.id) {
+        Some(row) => row.is_active() || !listed_active,
+        None => !downloads.was_removed(&item.id) && !downloads.has_ended(&item.id),
     }
 }
 

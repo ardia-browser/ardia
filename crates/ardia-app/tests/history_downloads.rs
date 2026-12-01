@@ -364,6 +364,87 @@ fn a_download_the_user_cleared_stays_cleared_when_the_engine_lists_again_after_a
     );
 }
 
+fn overflow(h: &Harness, raw: u64) {
+    let tab = ardia_engine::EngineTabId::from_raw(raw).expect("an id");
+    for _ in 0..160 {
+        h.engine.emit(EngineEvent::Unresponsive { tab });
+    }
+}
+
+#[test]
+fn a_download_whose_every_event_was_lost_appears_when_the_engine_lists_it_after_a_loss() {
+    let engine = MockBrowserEngine::with_bus(ardia_engine::EventBus::with_capacity(32));
+    engine.run_with_args(&[]).expect("the mock starts");
+    let listing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let lists = listing.clone();
+    engine.set_service_handler("ac_downloads_list", move |_, _| {
+        Ok(if lists.load(std::sync::atomic::Ordering::SeqCst) {
+            serde_json::json!({ "downloads": [{ "id": "dl-new", "filename": "d.zip", "state": "finished" }] })
+        } else {
+            serde_json::json!({ "downloads": [] })
+        })
+    });
+    let h = Harness::on(engine);
+    h.pump();
+    listing.store(true, std::sync::atomic::Ordering::SeqCst);
+    overflow(&h, 9_997);
+    h.pump();
+    h.pump();
+    assert!(
+        h.app.store().snapshot().downloads.get("dl-new").is_some(),
+        "a download the app never saw, and the user never removed, comes back from the engine's list"
+    );
+}
+
+#[test]
+fn a_listing_read_before_a_download_finished_never_turns_it_back_to_downloading() {
+    let engine = MockBrowserEngine::with_bus(ardia_engine::EventBus::with_capacity(32));
+    engine.run_with_args(&[]).expect("the mock starts");
+    engine.set_service_handler("ac_downloads_list", |_, _| {
+        Ok(serde_json::json!({ "downloads": [{ "id": "dl-5", "filename": "e.zip", "state": "downloading" }] }))
+    });
+    let h = Harness::on(engine);
+    let item = |state: &str| DownloadItem {
+        id: "dl-5".into(),
+        filename: "e.zip".into(),
+        state: state.into(),
+        ..DownloadItem::default()
+    };
+    h.engine.emit(EngineEvent::Download(DownloadEvent::Changed {
+        profile: None,
+        item: Box::new(item("downloading")),
+    }));
+    h.pump();
+    h.engine.gate().hold(|kind| {
+        matches!(kind, ardia_engine::mock_gate::HeldKind::Service { name, .. } if name == "ac_downloads_list")
+    });
+    overflow(&h, 9_996);
+    h.pump();
+    assert!(
+        !h.engine.gate().held().is_empty(),
+        "the list after the loss is out"
+    );
+    h.engine.emit(EngineEvent::Download(DownloadEvent::Changed {
+        profile: None,
+        item: Box::new(item("finished")),
+    }));
+    h.pump();
+    h.engine.gate().stop_holding();
+    h.engine.gate().release_all();
+    h.pump();
+    h.pump();
+    assert_eq!(
+        h.app
+            .store()
+            .snapshot()
+            .downloads
+            .get("dl-5")
+            .map(|d| d.state),
+        Some(ardia_state::downloads::DownloadState::Finished),
+        "the older listing's downloading row doesn't replace the finished one"
+    );
+}
+
 fn list_calls(h: &Harness) -> usize {
     h.engine
         .calls()

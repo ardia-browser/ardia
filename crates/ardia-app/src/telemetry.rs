@@ -683,7 +683,7 @@ pub(crate) mod test_client {
         for span in ardia_profile::Span::ALL {
             let hang = ardia_profile::Hang {
                 at_ns: 1,
-                duration_us: 600_000,
+                us: 600_000,
                 culprit: span.name(),
                 input_wait_us: 0,
                 action_in_flight: "none",
@@ -693,7 +693,7 @@ pub(crate) mod test_client {
             let clean = ardia_telemetry::sanitize::clean_properties(&raw);
             let expected = ardia_profile::field_name(span.name());
             assert_eq!(
-                clean.get("activity").and_then(Value::as_str),
+                clean.get("activity").and_then(serde_json::Value::as_str),
                 Some(expected.as_str())
             );
         }
@@ -701,7 +701,7 @@ pub(crate) mod test_client {
             let name = slot.trace_name(ardia_profile::FrameMetric::Frame);
             let hang = ardia_profile::Hang {
                 at_ns: 1,
-                duration_us: 600_000,
+                us: 600_000,
                 culprit: name,
                 input_wait_us: 0,
                 action_in_flight: "none",
@@ -711,7 +711,7 @@ pub(crate) mod test_client {
             let clean = ardia_telemetry::sanitize::clean_properties(&raw);
             let expected = ardia_profile::field_name(name);
             assert_eq!(
-                clean.get("activity").and_then(Value::as_str),
+                clean.get("activity").and_then(serde_json::Value::as_str),
                 Some(expected.as_str())
             );
         }

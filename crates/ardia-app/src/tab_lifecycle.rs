@@ -1027,6 +1027,7 @@ impl AppCoordinator {
         false
     }
 
+    #[cfg(test)]
     pub(crate) fn lifecycle_needs_main(
         &self,
         state: &BrowserState,

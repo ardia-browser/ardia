@@ -1071,7 +1071,7 @@ mod tests {
         assert_eq!(held.window, hidden);
 
         world.app.dispatch_quietly(Action::ShareProfileData {
-            profile: work.clone(),
+            profile: work,
             with: personal,
         });
         world.pump();

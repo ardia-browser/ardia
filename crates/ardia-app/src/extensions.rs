@@ -689,6 +689,7 @@ impl AppCoordinator {
                 let mut bridge = me.bridge.lock();
                 bridge.extension_loading.remove(&profile);
                 bridge.extension_lists.insert(profile.clone(), items);
+                bridge.action_states.clear();
                 bridge.extension_reload.remove(&profile)
             };
             me.password_app_lists_changed();

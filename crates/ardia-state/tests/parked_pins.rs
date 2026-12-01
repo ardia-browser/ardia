@@ -900,3 +900,71 @@ fn adopt_parked_pins_updates_parked_root_parent_without_cycle() {
     assert_eq!(w.state.groups[&group_a].parent_id, Some(group_b));
     check_invariants(&w.state);
 }
+
+#[test]
+fn adopt_parked_pins_reuses_held_pin_moved_between_folders_without_duplicating() {
+    let mut w = World::new();
+    let work = w
+        .act(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .expect("work profile");
+    let win = w.open();
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work.clone(),
+    });
+    let tab_a = w.open_tab(&win, "https://a.work/");
+    let tab_keep = w.open_tab(&win, "https://keep.work/");
+    let live_folder = folder(&mut w, &[&tab_a, &tab_keep], "LiveOnly");
+    std::sync::Arc::make_mut(&mut w.state.tabs)
+        .get_mut(&tab_a)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("pin-a".into());
+    std::sync::Arc::make_mut(&mut w.state.tabs)
+        .get_mut(&tab_keep)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("pin-keep".into());
+
+    let park: ardia_state::closed::ParkedPins = serde_json::from_value(serde_json::json!({
+        "tabs": [
+            {"id": "pin-a", "url": "https://a.work/", "pinnedUrl": "https://a.work/", "profileId": work.as_str(), "pin": null, "groupId": "parked-folder"},
+            {"id": "pin-b", "url": "https://b.work/", "pinnedUrl": "https://b.work/", "profileId": work.as_str(), "pin": null, "groupId": "parked-folder"}
+        ],
+        "groups": [
+            {"id": "parked-folder", "name": "Target", "icon": null, "color": null, "collapsed": false}
+        ]
+    }))
+    .unwrap();
+    std::sync::Arc::make_mut(&mut w.state.persisted)
+        .parked_pins
+        .insert(work.clone(), park);
+
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work,
+    });
+
+    let matching_a: Vec<&TabId> = w.state.windows[&win]
+        .tab_ids
+        .iter()
+        .filter(|id| w.state.tabs[*id].pin_key() == "pin-a")
+        .collect();
+    assert_eq!(
+        matching_a,
+        vec![&tab_a],
+        "the held tab is reused instead of duplicated"
+    );
+    let target = group_named(&w, &win, "Target");
+    assert_eq!(hosts(&w, &target.tab_ids), vec!["a.work", "b.work"]);
+    assert_eq!(
+        hosts(&w, &w.state.groups[&live_folder].tab_ids),
+        vec!["keep.work"]
+    );
+    check_invariants(&w.state);
+}

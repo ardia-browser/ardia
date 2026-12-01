@@ -502,6 +502,10 @@ impl EngineEvent {
             }
             Service(service) => service.topic.len() + value_weight(&service.payload),
             OpenUrls { urls, .. } => urls.iter().map(String::len).sum(),
+            ExtensionFilesDropped { paths, .. } => paths
+                .iter()
+                .map(|path| std::mem::size_of::<String>() + path.len())
+                .sum(),
             ContinuedActivity { url } => url.len(),
             NotificationRefused { frame_id, id, .. } => frame_id.len() + id.len(),
             PermissionRequested { request, .. } => serialized_weight(request),
@@ -1372,6 +1376,20 @@ mod tests {
 
     fn window(raw: u64) -> EngineWindowId {
         EngineWindowId::from_raw(raw).unwrap()
+    }
+
+    #[test]
+    fn a_large_extension_drop_uses_the_event_byte_budget() {
+        let bus = EventBus::with_limits(10, 1024);
+        let events = bus.subscribe();
+        bus.publish(EngineEvent::ExtensionFilesDropped {
+            tab: Some(tab(1)),
+            paths: vec![format!("/{}.crx", "x".repeat(16 * 1024))],
+        });
+        assert!(matches!(
+            events.drain().as_slice(),
+            [EngineEvent::EventsDropped { count: 1, .. }]
+        ));
     }
 
     #[test]

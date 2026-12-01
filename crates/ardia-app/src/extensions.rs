@@ -1417,20 +1417,16 @@ impl AppCoordinator {
     }
 
     pub(crate) fn install_dropped_crx(&self, window: &WindowId, path: &str) {
-        if self
-            .store
-            .snapshot()
-            .window(window.as_str())
-            .is_none_or(|w| w.profile_id.is_incognito())
-        {
-            return;
-        }
-        let Some((profile, _)) = self.extension_profile(window) else {
+        let Some((profile, false)) = self.extension_profile(window) else {
             return;
         };
+        self.stage_crx_install(&profile, path);
+    }
+
+    fn stage_crx_install(&self, profile: &ProfileId, path: &str) {
         let (Some(_), Some(dir), Some(data)) = (
             self.engine(),
-            self.service_profile_dir(&profile),
+            self.service_profile_dir(profile),
             self.config.data_dir.clone(),
         ) else {
             return;
@@ -1479,16 +1475,21 @@ impl AppCoordinator {
     }
 
     pub(crate) fn install_crx_dropped_on_page(&self, tab: Option<EngineTabId>, paths: &[String]) {
-        let window = tab
-            .and_then(|tab| self.state_tab(tab))
-            .and_then(|tab| self.window_of(&tab))
-            .or_else(|| self.store.snapshot().focus_order.first().cloned());
-        let Some(window) = window else {
+        let Some(profile) = tab.and_then(|tab| {
+            let info = self.engine()?.tab_info(tab).ok()?;
+            if info.closed {
+                return None;
+            }
+            match self.profile_owner(info.profile?)?.owner {
+                crate::maps::ProfileOwner::Regular(profile) => Some(profile),
+                crate::maps::ProfileOwner::Private(_) => None,
+            }
+        }) else {
             return;
         };
         for path in ardia_ui::host_data::crx_paths(paths) {
             ardia_telemetry::counts::count("dropped_crx_from_pages");
-            self.install_dropped_crx(&window, &path);
+            self.stage_crx_install(&profile, &path);
         }
     }
 
@@ -2122,17 +2123,61 @@ mod tests {
         let page = root.join("page.html");
         std::fs::write(&page, b"<p>").unwrap();
         let (app, engine, seen) = dropping_app(&root);
+        let window = app.focused_window().unwrap();
+        let profile = app
+            .dispatch_action(ardia_state::Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        let state_tab = app
+            .dispatch_action(ardia_state::Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::NewTab {
+                    profile: Some(profile.clone()),
+                    url: Some("https://example.test/".into()),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        pump_until(&app, || app.engine_tab(&state_tab).is_some());
+        let tab = app.engine_tab(&state_tab).unwrap();
+        assert_ne!(
+            app.store()
+                .snapshot()
+                .window(window.as_str())
+                .unwrap()
+                .profile_id,
+            profile
+        );
         let path = |file: &std::path::Path| file.to_string_lossy().into_owned();
-        engine.emit(ardia_engine::EngineEvent::ExtensionFilesDropped {
-            tab: None,
-            paths: vec![path(&dropped), path(&page)],
-        });
-        app.pump();
         engine.emit(ardia_engine::EngineEvent::ExtensionFilesDropped {
             tab: None,
             paths: vec![path(&dropped)],
         });
+        engine.emit(ardia_engine::EngineEvent::ExtensionFilesDropped {
+            tab: Some(tab),
+            paths: vec![path(&dropped), path(&page)],
+        });
+        app.pump();
+        engine.emit(ardia_engine::EngineEvent::ExtensionFilesDropped {
+            tab: Some(tab),
+            paths: vec![path(&dropped)],
+        });
         pump_until(&app, || installs(&engine) > 0);
+        let install_profile = app.service_profile_dir(&profile).unwrap();
+        assert!(engine.calls().iter().any(|call| {
+            matches!(
+                call,
+                ardia_engine::mock::MockCall::Service { name, profile_dir, .. }
+                    if name == "ac_extensions_install_crx" && profile_dir == &install_profile
+            )
+        }));
         let seen = seen.lock().clone();
         assert_eq!(
             seen.len(),

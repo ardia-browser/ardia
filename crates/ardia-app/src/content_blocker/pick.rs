@@ -14,7 +14,7 @@ use objc2_app_kit::NSView;
 #[cfg(any(target_os = "macos", test))]
 struct NativeInput {
     kind: &'static str,
-    timestamp: f64,
+    event_at_ms: f64,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -30,21 +30,25 @@ impl RecentInputs {
         self.0.push_back(input);
     }
 
-    fn confirm(&mut self, result: &Value, uptime: f64) -> bool {
+    fn confirm(&mut self, result: &Value) -> bool {
+        const MATCH_TOLERANCE_MS: f64 = 25.0;
         let Some(kind) = result.get("input").and_then(Value::as_str) else {
             return false;
         };
-        let Some(page_age) = result.get("inputAgeMs").and_then(Value::as_f64) else {
+        let Some(event_at_ms) = result.get("inputAtMs").and_then(Value::as_f64) else {
             return false;
         };
-        let matched = self.0.iter().rposition(|input| {
-            let native_age = (uptime - input.timestamp) * 1000.0;
-            input.kind == kind
-                && (0.0..2000.0).contains(&native_age)
-                && (0.0..2000.0).contains(&page_age)
-                && (-5.0..250.0).contains(&(native_age - page_age))
-        });
-        matched.and_then(|matched| self.0.remove(matched)).is_some()
+        let matched = self
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, input)| input.kind == kind)
+            .map(|(index, input)| (index, (input.event_at_ms - event_at_ms).abs()))
+            .filter(|(_, difference)| *difference <= MATCH_TOLERANCE_MS)
+            .min_by(|(_, left), (_, right)| left.total_cmp(right));
+        matched
+            .and_then(|(index, _)| self.0.remove(index))
+            .is_some()
     }
 }
 
@@ -77,7 +81,7 @@ impl Confirmation {
             gpui_macos::observe_native_view_input(None);
             self.page = None;
             let mut inputs = std::mem::take(&mut self.inputs);
-            result.is_some_and(|result| inputs.confirm(result, uptime()))
+            result.is_some_and(|result| inputs.confirm(result))
         }
         #[cfg(any(not(target_os = "macos"), test))]
         {
@@ -150,7 +154,11 @@ fn note_native_input(view: Option<&NSView>, event: &objc2::runtime::AnyObject) {
             _ => return,
         };
         let timestamp: f64 = unsafe { msg_send![event, timestamp] };
-        current.inputs.note(NativeInput { kind, timestamp });
+        let sampled_uptime = uptime();
+        if let Ok(wall) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+            let event_at_ms = (wall.as_secs_f64() - (sampled_uptime - timestamp)) * 1000.0;
+            current.inputs.note(NativeInput { kind, event_at_ms });
+        }
     });
 }
 
@@ -170,39 +178,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_more_recent_input_does_not_discard_the_matching_one() {
+    fn a_delayed_reply_matches_the_original_input_even_after_a_second_click() {
         use serde_json::json;
 
         let mut inputs = RecentInputs::default();
         inputs.note(NativeInput {
             kind: "click",
-            timestamp: 12.0,
+            event_at_ms: 1_795_000_000_200.0,
         });
         inputs.note(NativeInput {
-            kind: "return",
-            timestamp: 12.03,
+            kind: "click",
+            event_at_ms: 1_795_000_000_216.0,
         });
-        let click = json!({"input":"click", "inputAgeMs":27.0});
-        let key = json!({"input":"return", "inputAgeMs":1.0});
-        assert!(inputs.confirm(&click, 12.05));
-        assert!(!inputs.confirm(&click, 12.05));
-        assert!(inputs.confirm(&key, 12.05));
+        let first = json!({"input":"click", "inputAtMs":1_795_000_000_202.0});
+        let second = json!({"input":"click", "inputAtMs":1_795_000_000_229.0});
+
+        assert!(inputs.confirm(&first));
+        assert!(inputs.confirm(&second));
+        assert!(!inputs.confirm(&first));
     }
 
     #[test]
-    fn confirmation_rejects_expired_and_incompatible_native_input() {
+    fn a_reply_needs_a_matching_native_event_kind_and_timestamp() {
         use serde_json::json;
 
         let mut inputs = RecentInputs::default();
         inputs.note(NativeInput {
-            kind: "click",
-            timestamp: 12.0,
+            kind: "return",
+            event_at_ms: 1_795_000_000_200.0,
         });
-        let click = json!({"input":"click", "inputAgeMs":30.0});
-        assert!(!inputs.confirm(&click, 12.003));
-        assert!(!inputs.confirm(&click, 12.4));
-        assert!(!inputs.confirm(&click, 15.0));
-        assert!(inputs.confirm(&click, 12.04));
+        assert!(!inputs.confirm(&json!({"input":"click", "inputAtMs":1_795_000_000_200.0})));
+        assert!(!inputs.confirm(&json!({"input":"return", "inputAtMs":1_795_000_000_500.0})));
+        assert!(inputs.confirm(&json!({"input":"return", "inputAtMs":1_795_000_000_203.0})));
     }
 
     #[test]

@@ -228,12 +228,13 @@ if (!window[KEY]) {
           resolve(result);
         };
         const pick = (el, input, event) => {
+          const inputAtMs = Date.now() - (performance.now() - event.timeStamp);
           const selector = selectorFor(el);
           if (!selector) return finish({ refused: true, notUnique: true });
           el.style.setProperty("display", "none", "important");
           rules.add(selector);
           writeRules();
-          finish({ selector, input, inputAgeMs: performance.now() - event.timeStamp });
+          finish({ selector, input, inputAtMs });
         };
         const session = { finish };
         p.session = session;

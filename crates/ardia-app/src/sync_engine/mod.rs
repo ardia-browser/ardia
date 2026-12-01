@@ -303,7 +303,18 @@ impl SyncEngine {
             keys.clone(),
             ubiquity.clone(),
         ));
-        let key_for = |device: &str| outside.key_for(device);
+        let prepared_key = store::migrate::still_deferred(fs.as_ref(), data_dir)
+            .ok()
+            .filter(|waiting| *waiting)
+            .and_then(|_| store::migrate::legacy_doc(fs.as_ref(), data_dir))
+            .and_then(|doc| doc.device_id.filter(|_| doc.enabled))
+            .and_then(|device| outside.key_for(&device).map(|key| (device, key)));
+        let key_for = |device: &str| {
+            prepared_key
+                .as_ref()
+                .filter(|(prepared_for, _)| prepared_for == device)
+                .map(|(_, key)| key.clone())
+        };
         let (opened, legacy) = match store::migrate::open_with_outcome(
             data_dir,
             fs.clone(),

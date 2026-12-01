@@ -321,7 +321,7 @@ pub fn snapshot_body(
     clock: Option<&str>,
 ) -> SnapshotBody {
     SNAPSHOT_BODIES.with(|built| built.set(built.get() + 1));
-    let scopes: IndexMap<String, StoredScope> = head_scopes
+    let scopes: ardia_state::sync_engine::IndexMap<String, StoredScope> = head_scopes
         .iter()
         .filter_map(|(name, state)| {
             Some((

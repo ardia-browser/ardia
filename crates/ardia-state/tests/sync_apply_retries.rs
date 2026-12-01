@@ -1212,3 +1212,145 @@ fn non_integer_batch_ids_and_timestamps_are_rejected() {
         &huge_id
     ));
 }
+
+#[test]
+fn partly_deferred_batch_does_not_suppress_edits_to_already_applied_keys() {
+    struct DeferSecondThenApply {
+        local: Rc<RefCell<IndexMap<String, Value>>>,
+        defer_second: Rc<Cell<bool>>,
+    }
+    impl Adapter for DeferSecondThenApply {
+        fn prefix(&self) -> &str {
+            "kv:"
+        }
+        fn extract(&mut self, _cx: &ExtractContext) -> Option<Extraction> {
+            Some(Extraction::of(self.local.borrow().clone()))
+        }
+        fn apply(
+            &mut self,
+            visible: &IndexMap<String, Value>,
+            changed: &IndexSet<String>,
+            records: &ApplyRecords,
+        ) -> bool {
+            let mut map = self.local.borrow_mut();
+            for key in changed {
+                if self.defer_second.get() && key == &self::key(1) {
+                    records.defer(key);
+                    continue;
+                }
+                if let Some(value) = visible.get(key) {
+                    map.insert(key.clone(), value.clone());
+                }
+            }
+            true
+        }
+    }
+
+    let (mut state, initial_local) = remote_changes_waiting();
+    let local = Rc::new(RefCell::new(initial_local));
+    let defer_second = Rc::new(Cell::new(true));
+    let persisted = Rc::new(Cell::new(0usize));
+    let mut clock = Clock::with_now("ME", Some("0mwwsalis.0000.REMOTE"), now);
+
+    let run_cycle = |state: &mut ScopeState, clock: &mut Clock| {
+        let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(DeferSecondThenApply {
+            local: local.clone(),
+            defer_second: defer_second.clone(),
+        })];
+        let count = persisted.clone();
+        sync_scope(SyncScopeArgs {
+            scope: "app",
+            state,
+            transport: &Empty,
+            adapters: &mut adapters,
+            clock,
+            device: "ME",
+            now: &now,
+            options: ScopeOptions {
+                persist_applying: Some(Box::new(move |_| {
+                    count.set(count.get() + 1);
+                    Ok(())
+                })),
+                launch: LAUNCH.to_owned(),
+                monotonic: later,
+                ..ScopeOptions::default()
+            },
+        })
+        .unwrap()
+    };
+
+    run_cycle(&mut state, &mut clock);
+    assert_eq!(state.unapplied, vec![key(1)]);
+    let targets = ardia_state::sync_engine::apply_batches::failed_targets(&state, "kv:", LAUNCH)
+        .expect("deferred key 1 remains suppressed");
+    assert!(targets.contains_key(&key(1)));
+    assert!(
+        !targets.contains_key(&key(0)),
+        "key 0 already applied and must not remain suppressed"
+    );
+
+    let edited_c = json!({"n": 0, "v": "c"});
+    local.borrow_mut().insert(key(0), edited_c.clone());
+    run_cycle(&mut state, &mut clock);
+    assert_eq!(state.records.get(&key(0)).map(|r| &r.v), Some(&edited_c));
+
+    local.borrow_mut().insert(key(0), new(0));
+    run_cycle(&mut state, &mut clock);
+    assert_eq!(
+        state.records.get(&key(0)).map(|r| &r.v),
+        Some(&new(0)),
+        "editing key 0 back to B publishes instead of being suppressed by the deferred key 1 batch"
+    );
+
+    defer_second.set(false);
+    run_cycle(&mut state, &mut clock);
+    assert!(state.unapplied.is_empty());
+    assert!(
+        ardia_state::sync_engine::apply_batches::failed_targets(&state, "kv:", LAUNCH).is_none(),
+        "once deferred key 1 applies, the held batch settles cleanly to ok"
+    );
+    assert_eq!(persisted.get(), 1);
+}
+
+#[test]
+fn compact_earlier_applying_expires_old_recovered_batches_before_deduping() {
+    let hour_ms = 3_600_000;
+    let t = 200 * hour_ms;
+    let rec = |id: i64, at: i64, keys: &[usize], recovered: bool| {
+        let k: serde_json::Map<String, Value> = keys
+            .iter()
+            .map(|&i| (key(i), json!([canonical(&old(i)), canonical(&new(i))])))
+            .collect();
+        let mut obj = json!({
+            "id": id, "p": "kv:", "l": "earlier", "at": at, "done": 1.0, "f": 1, "k": k
+        });
+        if recovered {
+            obj["r"] = json!(1);
+        }
+        obj
+    };
+    let (mut state, _) = remote_changes_waiting();
+    state.applying = Some(valid_batches(Some(&json!([
+        rec(1, t - 25 * hour_ms, &[0], true),
+        rec(2, t - 2 * hour_ms, &[1], true),
+        rec(3, t - hour_ms, &[0], true),
+        rec(4, t - 48 * hour_ms, &[2], false)
+    ]))));
+    let dropped = ardia_state::sync_engine::apply_batches::compact_earlier_applying(&mut state, t);
+    assert_eq!(dropped, 0);
+    let kept: Vec<(i64, i64)> = state
+        .applying
+        .iter()
+        .flatten()
+        .map(|b| (b.id, b.at))
+        .collect();
+    assert_eq!(
+        kept,
+        vec![
+            (2, t - 2 * hour_ms),
+            (3, t - hour_ms),
+            (4, t - 48 * hour_ms)
+        ],
+        "expired recovered batch 1 is dropped before dedupe while recent recovered batch 3 and old unrecovered batch 4 stay"
+    );
+}

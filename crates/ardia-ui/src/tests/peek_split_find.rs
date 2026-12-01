@@ -70,13 +70,15 @@ fn the_peek_bar_offers_split_open_and_close(cx: &mut TestAppContext) {
     assert!(split.contains(peeked.as_str()));
 }
 
-#[gpui::test]
-fn a_peek_keeps_round_bottom_corners_with_no_page_frame(cx: &mut TestAppContext) {
+fn peek_page_shape(
+    cx: &mut TestAppContext,
+    page_frame: u8,
+) -> (gpui::Corners<gpui::Pixels>, gpui::Corners<gpui::Pixels>) {
     let browser = Browser::open(cx);
     browser.act(
         cx,
         Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("pageFrame", 0),
+            patch: ardia_state::settings::SettingsPatch::new().set("pageFrame", page_frame),
             from_sync: false,
         },
     );
@@ -103,15 +105,42 @@ fn a_peek_keeps_round_bottom_corners_with_no_page_frame(cx: &mut TestAppContext)
         None,
     );
     browser.redraw(cx);
-    let corners = browser
+    browser
         .handle
-        .read_with(cx, |view, cx| view.natives.corners(&peeked, cx))
+        .read_with(cx, |view, cx| {
+            (
+                view.natives
+                    .corners(&peeked, cx)
+                    .expect("the peeked page is mounted"),
+                view.natives
+                    .hole_of(&peeked, cx)
+                    .expect("the peeked page is mounted"),
+            )
+        })
         .expect("open")
-        .expect("the peeked page is mounted");
+}
+
+#[gpui::test]
+fn a_peek_keeps_round_bottom_corners_with_no_page_frame(cx: &mut TestAppContext) {
+    let (corners, hole) = peek_page_shape(cx, 0);
     let card_radius = crate::scale::px(crate::little_ardia::small_chrome::SMALL_WINDOW_RADIUS);
     assert_eq!(corners.bottom_left, card_radius);
     assert_eq!(corners.bottom_right, card_radius);
     assert_eq!(corners.top_left, crate::scale::px(0.));
+    assert_eq!(hole.bottom_left, corners.bottom_left);
+    assert_eq!(hole.bottom_right, corners.bottom_right);
+    assert_eq!(hole.top_left, crate::scale::px(0.));
+    assert_eq!(hole.top_right, crate::scale::px(0.));
+}
+
+#[gpui::test]
+fn a_thin_framed_peek_erases_its_whole_page_rectangle(cx: &mut TestAppContext) {
+    assert_eq!(peek_page_shape(cx, 4).1, gpui::Corners::default());
+}
+
+#[gpui::test]
+fn a_wide_framed_peek_erases_its_whole_page_rectangle(cx: &mut TestAppContext) {
+    assert_eq!(peek_page_shape(cx, 9).1, gpui::Corners::default());
 }
 
 #[gpui::test]

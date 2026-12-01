@@ -3132,6 +3132,13 @@ impl BrowserWindowView {
                     view.pane_focused(focused.clone(), window, cx)
                 }));
             }
+            let hole = if tab.live.peek && !tab.live.fullscreen {
+                self.peek_motion.frame().map_or_else(gpui::Corners::default, |frame| {
+                    crate::content::peek_overlay::peek_native_hole(&frame, layout.frame.inset)
+                })
+            } else {
+                gpui::Corners::default()
+            };
             let shape = if tab.live.peek && !tab.live.fullscreen {
                 self.peek_motion.frame().map_or_else(
                     || {
@@ -3169,6 +3176,7 @@ impl BrowserWindowView {
                 .attach(&tab.id, true, devtools, background, window, cx);
             if page.is_some() {
                 self.natives.round(&tab.id, false, shape, window, cx);
+                self.natives.hole(&tab.id, hole, window, cx);
             }
             out.insert(tab.id.clone(), (page, devtools));
         }

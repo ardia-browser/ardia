@@ -429,9 +429,6 @@ pub fn peek_overlay(c: &Chrome, tab: &Tab, body: AnyElement, shown: PeekShown) -
                 card_gap: c.layout.frame.inset / page_scale_safe,
                 card_radius: SMALL_WINDOW_RADIUS / page_scale_safe,
                 fill,
-                beyond_card: gpui::black()
-                    .opacity(scrim * f.scrim_alpha.clamp(0.0, 1.0))
-                    .into(),
             },
             f.chrome_alpha,
         ));
@@ -477,7 +474,6 @@ pub struct PageFillets {
     pub card_gap: f32,
     pub card_radius: f32,
     pub fill: ThemedFill,
-    pub beyond_card: gpui::Rgba,
 }
 
 pub fn card_fill_at(fillets: &PageFillets, at: [f32; 2]) -> gpui::Rgba {
@@ -579,10 +575,7 @@ fn page_fillets(fillets: PageFillets, alpha: f32) -> impl IntoElement {
                 let card_corner = index >= 2;
                 let outline = fillet_outline(radius, fillets.card_gap, fillets.card_radius);
                 let path = match outline.filter(|_| card_corner) {
-                    Some(outline) if outline.is_empty() => {
-                        color = fillets.beyond_card;
-                        fillet_path(bounds.origin, corner, away, radius)
-                    }
+                    Some(outline) if outline.is_empty() => None,
                     Some(outline) => clipped_fillet_path(bounds.origin, corner, away, &outline),
                     None => fillet_path(bounds.origin, corner, away, radius),
                 };
@@ -605,6 +598,24 @@ pub fn native_corner_inside_card(gap: f32, card_radius: f32) -> f32 {
         0.0
     } else {
         reach / (sqrt2 - 1.0) + 0.5
+    }
+}
+
+pub fn peek_native_hole(shown: &PeekFrame, gap: f32) -> gpui::Corners<gpui::Pixels> {
+    let scale = shown.page.s.max(1e-3);
+    let bottom = shown.bottom_radius / scale;
+    let outside_card = shown.chrome_alpha >= LEAST_SHOWN_OPACITY
+        && fillet_outline(bottom, gap / scale, SMALL_WINDOW_RADIUS / scale)
+            .is_some_and(|outline| outline.is_empty());
+    if !outside_card {
+        return gpui::Corners::default();
+    }
+    let native = peek_native_corners(shown, gap);
+    gpui::Corners {
+        top_left: gpui::px(0.0),
+        top_right: gpui::px(0.0),
+        bottom_right: native.bottom_right,
+        bottom_left: native.bottom_left,
     }
 }
 
@@ -753,7 +764,6 @@ mod tests {
             card_gap: 9.0,
             card_radius: SMALL_WINDOW_RADIUS,
             fill,
-            beyond_card: gpui::black().into(),
         };
         let top = card_fill_at(&fillets, [300.0, 50.0]);
         assert!((top.r - 0.5).abs() < 1e-4 && (top.a - 1.0).abs() < 1e-5);

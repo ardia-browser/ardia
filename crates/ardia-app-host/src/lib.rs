@@ -158,19 +158,24 @@ unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
             host,
         })
     });
-    if config.scratch
-        && let Some(engine_dir) = engine.host_user_data_dir()
-    {
+    check_profile_folder(&config, engine.host_user_data_dir().as_deref())?;
+    ardia_app::hosted_desktop::start(engine, app, config)
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
+fn check_profile_folder(
+    config: &ardia_app::cli::LaunchConfig,
+    engine_dir: Option<&str>,
+) -> anyhow::Result<()> {
+    if let Some(engine_dir) = engine_dir {
+        let expected = config.chromium_data_dir();
         anyhow::ensure!(
-            ardia_app::cli::same_folder(
-                std::path::Path::new(&engine_dir),
-                &config.chromium_data_dir()
-            ),
-            "the engine keeps its profile in {engine_dir} but the app's data folder is {}; start both on the same folder",
-            config.data_dir.display()
+            ardia_app::cli::same_folder(std::path::Path::new(engine_dir), &expected),
+            "the engine keeps its profile in {engine_dir} but the app expects {}; start both on the same folder",
+            expected.display()
         );
     }
-    ardia_app::hosted_desktop::start(engine, app, config)
+    Ok(())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -205,3 +210,41 @@ fn release(running: Running) {
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn release(_: Running) {}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use ardia_app::cli::{CliOutcome, parse};
+
+    use super::check_profile_folder;
+
+    #[test]
+    fn a_reported_profile_must_match_on_both_installed_and_scratch_launches() {
+        let temp = tempfile::tempdir().unwrap();
+        let other = temp.path().join("engine-profile");
+        std::fs::create_dir(&other).unwrap();
+        let switch = format!("--user-data-dir={}", other.display());
+        let home = temp.path().to_str().unwrap();
+        for scratch in [false, true] {
+            let mut args = vec![OsString::from("ardia"), OsString::from(&switch)];
+            if scratch {
+                args.extend([
+                    OsString::from("--data-dir"),
+                    temp.path().join("scratch").into(),
+                ]);
+            }
+            let CliOutcome::Run(config) =
+                parse(args, &|name| (name == "HOME").then(|| home.to_owned()))
+            else {
+                panic!("the hosted launch arguments must parse");
+            };
+            assert_eq!(config.scratch, scratch);
+            assert!(config.switches.contains(&switch));
+            assert!(check_profile_folder(&config, other.to_str()).is_err());
+            let expected = config.chromium_data_dir();
+            assert!(check_profile_folder(&config, expected.to_str()).is_ok());
+            assert!(check_profile_folder(&config, None).is_ok());
+        }
+    }
+}

@@ -93,6 +93,7 @@ mod nested_fold;
 mod new_tab_bar_swipes;
 mod new_tab_keeps_pins;
 mod new_tab_toolbar_menus;
+mod ntp_beside_peek;
 mod ntp_placement;
 mod omnibox_groups;
 mod omnibox_hooks;

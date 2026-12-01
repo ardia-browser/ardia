@@ -72,6 +72,7 @@ pub(crate) struct EmptyWindowPeek {
     pub(crate) shown: bool,
     asked: bool,
     pub(super) pressed_away: bool,
+    new_tab_room: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +107,13 @@ impl EmptyWindowPeek {
 
     pub(crate) fn by_hand(&mut self) {
         self.asked = false;
+    }
+
+    pub(crate) fn note_new_tab_room(&mut self, moved: bool) {
+        if moved && !self.new_tab_room {
+            ardia_telemetry::counts::count("sidebar_empty_window_new_tab_moves");
+        }
+        self.new_tab_room = moved;
     }
 
     fn opened(&mut self) {

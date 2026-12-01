@@ -2,7 +2,6 @@
 
 #include <memory>
 #include <optional>
-#include <string>
 #include <utility>
 
 #include "base/files/file_path.h"
@@ -21,8 +20,8 @@
 using ardia::Reply;
 
 AC_PROFILE_CALL(ac_extensions_install_crx) {
-  const std::string path = call.String("path");
-  if (path.empty() || path[0] != '/') {
+  const base::FilePath path = base::FilePath::FromUTF8Unsafe(call.String("path"));
+  if (!path.IsAbsolute()) {
     return call.TakeReply().Error("an absolute path required");
   }
   Profile* profile = call.profile();
@@ -71,5 +70,5 @@ AC_PROFILE_CALL(ac_extensions_install_crx) {
                                          : installer->expected_id()));
       },
       call.TakeReply(), installer, tab != nullptr));
-  installer->InstallCrx(base::FilePath(path));
+  installer->InstallCrx(path);
 }

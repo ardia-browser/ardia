@@ -4316,6 +4316,7 @@ impl BrowserWindowView {
                 ),
                 window_radius: corner.windowed,
                 window_edge_radius: corner.current,
+                page_clears_peek: self.sidebar_edge.empty.shown,
             },
             morph,
         );
@@ -5362,6 +5363,13 @@ impl BrowserWindowView {
             telemetry::counts::count("full_screen_menu_bar_frames_kept");
         }
         self.frame_removed_in_full_screen = removed;
+        self.sidebar_edge.empty.note_new_tab_room(
+            is_new_tab_page(
+                state
+                    .active_tab(self.window_id.as_str())
+                    .map(|t| t.as_ref()),
+            ) && crate::ntp::moves_for_peek(&layout),
+        );
         self.sidebar_field = layout.sidebar_field;
         if layout.layout != EffectiveLayout::TopStrip {
             crate::sidebar::strip_modes::forget(&self.window_id);

@@ -285,6 +285,9 @@ impl Tx<'_> {
             ));
         }
         let from = tab.window_id.clone();
+        if from == *window {
+            self.sidebar_moves.insert(id.clone());
+        }
         if from != *window {
             self.settle_peeks(&HashSet::from([id.clone()]));
             let gone = HashSet::from([id.clone()]);
@@ -366,6 +369,7 @@ impl Tx<'_> {
                 .unwrap_or(w.tab_ids.len());
             w.tab_ids.splice(at..at, ids.iter().cloned());
         }
+        self.sidebar_moves.extend(ids);
         self.reorder_window(window);
         Ok(())
     }

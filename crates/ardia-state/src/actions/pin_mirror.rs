@@ -554,7 +554,11 @@ fn sidebar_item_signature(section: &Section, item: &Item) -> Vec<String> {
     lines
 }
 
-fn edited_sidebar_keys(before: &Section, after: &Section) -> HashSet<String> {
+fn edited_sidebar_keys(
+    before: &Section,
+    after: &Section,
+    moved: &HashSet<TabId>,
+) -> HashSet<String> {
     let old: HashMap<_, _> = before
         .items
         .iter()
@@ -567,7 +571,7 @@ fn edited_sidebar_keys(before: &Section, after: &Section) -> HashSet<String> {
         let key = item.tab.pin_key();
         match old.get(key) {
             Some((index, was)) => {
-                if *index < greatest
+                if (moved.contains(&item.tab.id) && *index < greatest)
                     || sidebar_item_signature(before, was) != sidebar_item_signature(after, item)
                 {
                     edited.insert(key.to_owned());
@@ -583,7 +587,7 @@ fn edited_sidebar_keys(before: &Section, after: &Section) -> HashSet<String> {
     for item in after.items.iter().rev() {
         let key = item.tab.pin_key();
         if let Some((index, _)) = old.get(key) {
-            if *index > lowest {
+            if moved.contains(&item.tab.id) && *index > lowest {
                 edited.insert(key.to_owned());
             }
             lowest = lowest.min(*index);
@@ -1174,19 +1178,19 @@ impl Tx<'_> {
         ids
     }
 
-    pub(crate) fn mirror_pins(&mut self, prev: &BrowserState) {
+    pub(crate) fn mirror_pins(&mut self, prev: &BrowserState, moved: &HashSet<TabId>) {
         let mut input = self.s.clone();
-        self.mirror_pins_once(prev);
+        self.mirror_pins_once(prev, moved);
         for _ in 1..MIRROR_ROUNDS {
             if same_pin_state(self.s, &input) {
                 return;
             }
             let base = std::mem::replace(&mut input, self.s.clone());
-            self.mirror_pins_once(&base);
+            self.mirror_pins_once(&base, &HashSet::new());
         }
     }
 
-    fn mirror_pins_once(&mut self, prev: &BrowserState) {
+    fn mirror_pins_once(&mut self, prev: &BrowserState, moved: &HashSet<TabId>) {
         if !pins_may_differ(self.s, prev) {
             return;
         }
@@ -1271,7 +1275,7 @@ impl Tx<'_> {
                     union(&parts, true)
                 });
             let blocked = source
-                .map(|(_, was)| edited_sidebar_keys(&sidebar(was.clone()), &spec))
+                .map(|(_, was)| edited_sidebar_keys(&sidebar(was.clone()), &spec, moved))
                 .unwrap_or_default();
             let tiles: Vec<_> = sections
                 .iter()

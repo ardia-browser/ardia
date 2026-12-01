@@ -311,7 +311,7 @@ export function conform(s: BrowserState, windowId: string, profileId: string, sp
   return gone.length ? removeTabs(next, gone, false) : next;
 }
 
-export function mirrorPins(s: BrowserState, prev: BrowserState): BrowserState | null {
+export function mirrorPins(s: BrowserState, prev: BrowserState, moved: ReadonlySet<string> = new Set()): BrowserState | null {
   if (!pinsMayDiffer(s, prev)) return null;
   const order = [...new Set([...s.ui.focusOrder, ...s.windowOrder])].filter((id) => isRegularWindow(s.windows[id]));
   const byProfile = new Map<string, string[]>();
@@ -336,7 +336,7 @@ export function mirrorPins(s: BrowserState, prev: BrowserState): BrowserState | 
     const sidebars = new Map(ids.map((id) => [id, sidebarSection(sections.get(id)!)]));
     const source = [...before].find(([id, was]) => signature(sidebarSection(was)) !== signature(sidebars.get(id)!));
     const section = source ? sidebars.get(source[0])! : union(ordered.map((id) => sidebars.get(id)!));
-    const blocked = source ? editedSidebarKeys(sidebarSection(source[1]), section, signature) : new Set<string>();
+    const blocked = source ? editedSidebarKeys(sidebarSection(source[1]), section, moved, signature) : new Set<string>();
     const tiles = mirroredTiles(ordered, before, sections, blocked);
     const keys = new Set(tiles.map(({ tab }) => pinKeyOf(tab)));
     const spec = { ...section, items: [...tiles, ...section.items.filter(({ tab }) => !keys.has(pinKeyOf(tab)))] };

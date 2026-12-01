@@ -443,6 +443,88 @@ fn pinned_group_edits_with_missing_tiles(missing: usize) {
 }
 
 #[test]
+fn only_the_moved_sidebar_rows_can_override_a_stale_pin_type() {
+    let a_url = "https://a.example/";
+    let b_url = "https://b.example/";
+    let mail_url = "https://mail.example/";
+    let profile = ProfileId::default_profile();
+    for edit in ["group", "move_b", "move_mail"] {
+        let mut w = World::new();
+        let main = w.open();
+        let other = w.open();
+        let a = w.open_tab(&main, a_url);
+        let mail = w.open_tab(&main, mail_url);
+        let b = w.open_tab(&main, b_url);
+        w.act(Action::PinTabs {
+            tabs: vec![a.clone(), mail.clone(), b.clone()],
+            pin: Some(TabPin::Row),
+        });
+        w.act(Action::FocusWindow {
+            window: main.clone(),
+        });
+        let stale = w.state.windows[&other]
+            .tab_ids
+            .iter()
+            .find(|id| w.state.tabs[*id].pin_key() == w.state.tabs[&mail].pin_key())
+            .unwrap()
+            .clone();
+        Arc::make_mut(Arc::make_mut(&mut w.state.tabs).get_mut(&stale).unwrap()).pin =
+            Some(TabPin::TILE);
+        let action = match edit {
+            "group" => Action::GroupTabs {
+                tabs: vec![a.clone(), b],
+                name: "Both".into(),
+                pinned: true,
+            },
+            "move_b" => Action::MoveTabs {
+                tabs: vec![b],
+                window: main.clone(),
+                before: Some(a),
+            },
+            _ => Action::MoveTabs {
+                tabs: vec![mail],
+                window: main.clone(),
+                before: None,
+            },
+        };
+        w.act(action);
+        for window in [&main, &other] {
+            let tiles = profile_tiles(&w.state, window, &profile);
+            let rows: Vec<_> = w.state.windows[window]
+                .tab_ids
+                .iter()
+                .map(|id| &w.state.tabs[id])
+                .filter(|tab| tab.pin.as_ref().is_some_and(TabPin::is_row))
+                .map(|tab| tab.url.as_str())
+                .collect();
+            if edit == "move_mail" {
+                assert!(tiles.is_empty());
+                assert_eq!(rows, [a_url, b_url, mail_url]);
+            } else {
+                assert_eq!(tiles, [mail_url], "{edit}");
+                if edit == "move_b" {
+                    assert_eq!(rows, [b_url, a_url]);
+                } else {
+                    let group = w
+                        .state
+                        .groups
+                        .values()
+                        .find(|g| &g.window_id == window && g.name == "Both")
+                        .unwrap();
+                    let urls: Vec<_> = group
+                        .tab_ids
+                        .iter()
+                        .map(|t| w.state.tabs[t].url.as_str())
+                        .collect();
+                    assert_eq!(urls, [a_url, b_url]);
+                }
+            }
+        }
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
 fn converting_a_row_to_a_tile_keeps_its_metadata_over_stale_tile_copies() {
     let mut w = World::new();
     let main = w.open();

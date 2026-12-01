@@ -1031,7 +1031,50 @@ impl AppCoordinator {
 
     #[cfg(unix)]
     pub(crate) fn control_closed(&self, connection: u64) {
-        self.control_gate().state.lock().live.remove(&connection);
+        let closed = self.control_gate().state.lock().live.remove(&connection);
+        if closed.is_some_and(|live| !live.instance && live.key.is_none()) {
+            let id = token_grant_for_connection(connection);
+            self.post(move |me| me.revoke_devtools_grant(id));
+        }
+    }
+
+    pub(crate) fn control_token_scope(&self, connection: u64) -> Option<TokenScope> {
+        if connection == 0 {
+            return Some(TokenScope::Server);
+        }
+        #[cfg(unix)]
+        {
+            let gate = self.control_gate();
+            let state = gate.state.lock();
+            let live = state.live.get(&connection).filter(|live| !live.retired)?;
+            Some(token_scope(
+                live.instance,
+                live.key.as_deref(),
+                live.until,
+                connection,
+            ))
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    pub(crate) fn revoke_devtools_grant(&self, id: String) {
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        ardia_telemetry::counts::count("cli_socket_devtools_grants_revoked");
+        let call = engine.call_service(
+            crate::control_methods::DEVTOOLS_REVOKE_CALL,
+            "",
+            &serde_json::json!({ "grant": id }).to_string(),
+        );
+        self.spawn(async move {
+            if let Err(problem) = call.await {
+                log::warn!("control: the engine didn't revoke a DevTools grant: {problem}");
+            }
+        });
     }
 
     pub(crate) fn control_connection_live(&self, connection: u64) -> bool {
@@ -1114,6 +1157,8 @@ impl AppCoordinator {
         let gate = self.control_gate();
         let _changing = gate.approvals_changing.lock();
         let revoked = crate::control_approvals::revoke(dir, key, now_seconds());
+        let grant = token_grant_for_key(key);
+        self.post(move |me| me.revoke_devtools_grant(grant));
         #[cfg(unix)]
         for live in gate
             .state
@@ -1207,6 +1252,42 @@ fn approval_untils(approvals: &serde_json::Value) -> impl Iterator<Item = Option
         .into_iter()
         .flatten()
         .map(|a| a.get("until").and_then(serde_json::Value::as_f64))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TokenScope {
+    Server,
+    Grant { id: String, until: Option<f64> },
+}
+
+pub fn token_grant_for_key(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(key.as_bytes());
+    let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+    format!("k{hex}")
+}
+
+pub fn token_grant_for_connection(connection: u64) -> String {
+    format!("c{connection}")
+}
+
+pub fn token_scope(
+    instance: bool,
+    key: Option<&str>,
+    until: Option<f64>,
+    connection: u64,
+) -> TokenScope {
+    match (instance, key) {
+        (true, _) => TokenScope::Server,
+        (false, Some(key)) => TokenScope::Grant {
+            id: token_grant_for_key(key),
+            until,
+        },
+        (false, None) => TokenScope::Grant {
+            id: token_grant_for_connection(connection),
+            until: None,
+        },
+    }
 }
 
 pub fn timed_approvals(approvals: &serde_json::Value) -> bool {

@@ -11,6 +11,7 @@ use crate::ipc::{ControlError, control_window};
 
 pub const DEVTOOLS_ENDPOINT: &str = "control.devtoolsEndpoint";
 pub const DEVTOOLS_ENDPOINT_CALL: &str = "ac_cli_devtools_endpoint";
+pub const DEVTOOLS_REVOKE_CALL: &str = "ac_cli_token_revoke";
 pub const SERVER_OFF: &str = "The DevTools token connection isn't running.";
 pub const UNREADABLE: &str = "Ardia couldn't read the DevTools token.";
 pub const STALE: &str = "The DevTools token connection restarted while Ardia read it; ask again.";
@@ -602,6 +603,15 @@ pub fn endpoint_from_engine(reply: &Value) -> Result<Value, &'static str> {
         .filter(|t| is_token(t))
         .ok_or(UNREADABLE)?;
     Ok(json!({ "port": port, "generation": generation, "token": token }))
+}
+
+pub fn endpoint_args(scope: &crate::control_doorbell::TokenScope) -> Value {
+    match scope {
+        crate::control_doorbell::TokenScope::Server => json!({}),
+        crate::control_doorbell::TokenScope::Grant { id, until } => {
+            json!({ "grant": id, "until": until })
+        }
+    }
 }
 
 pub fn endpoint_from_status(status: &Value, pid: u32) -> Result<Value, &'static str> {

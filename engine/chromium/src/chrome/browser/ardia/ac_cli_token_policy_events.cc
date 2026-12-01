@@ -12,6 +12,7 @@
 #include "base/strings/string_util.h"
 #include "base/values.h"
 #include "chrome/browser/ardia/ac_cli_owned_tabs.h"
+#include "chrome/browser/ardia/ac_cli_token_policy.h"
 #include "chrome/browser/ardia/ac_cli_token_policy_internal.h"
 
 namespace ardia {
@@ -75,6 +76,9 @@ bool TokenClient::FilterEvent(std::string& message) {
     }
     const std::string_view method =
         view.substr(kEvent.size(), end - kEvent.size());
+    if (!FilterTargetEvent(method, message)) {
+      return false;
+    }
     if (method == "Target.attachedToTarget" ||
         method == "Target.detachedFromTarget" ||
         method == "Target.targetDestroyed") {
@@ -112,6 +116,87 @@ bool TokenClient::FilterEvent(std::string& message) {
     return true;
   }
   return FilterResponse(*id, method, message);
+}
+
+void TokenClient::Withhold(const std::string& target_id) {
+  if (withheld_.size() < kMaxWithheld) {
+    withheld_.insert(target_id);
+  }
+}
+
+bool TokenClient::FilterTargetEvent(std::string_view method,
+                                    std::string& message) {
+  const bool described = method == "Target.targetCreated" ||
+                         method == "Target.targetInfoChanged" ||
+                         method == "Target.attachedToTarget";
+  const bool ending = method == "Target.targetDestroyed" ||
+                      method == "Target.targetCrashed";
+  if (!described && !ending) {
+    return true;
+  }
+  std::optional<base::DictValue> event = ParseObject(message);
+  base::DictValue* params = event ? event->FindDict("params") : nullptr;
+  if (!params) {
+    return !described;
+  }
+  if (ending) {
+    const std::string* target_id = params->FindString("targetId");
+    if (!target_id || !withheld_.contains(*target_id)) {
+      return true;
+    }
+    if (method == "Target.targetDestroyed") {
+      withheld_.erase(*target_id);
+    }
+    return false;
+  }
+  const base::DictValue* info = params->FindDict("targetInfo");
+  const std::string* found = info ? info->FindString("targetId") : nullptr;
+  if (!found) {
+    ++RefusedTotal();
+    return false;
+  }
+  const std::string target_id = *found;
+  const bool refused = TargetIdRefused(&target_id);
+  const bool was_withheld = withheld_.contains(target_id);
+  if (method == "Target.attachedToTarget") {
+    if (refused) {
+      ++RefusedTotal();
+    }
+    return !refused;
+  }
+  if (refused) {
+    ++RefusedTotal();
+    Withhold(target_id);
+    if (method != "Target.targetInfoChanged" || was_withheld) {
+      return false;
+    }
+    base::DictValue gone;
+    gone.Set("targetId", target_id);
+    base::DictValue rewritten;
+    rewritten.Set("method", "Target.targetDestroyed");
+    rewritten.Set("params", std::move(gone));
+    if (const std::string* session = event->FindString("sessionId")) {
+      rewritten.Set("sessionId", *session);
+    }
+    std::optional<std::string> text = base::WriteJson(rewritten);
+    if (!text) {
+      return false;
+    }
+    message = std::move(*text);
+    return true;
+  }
+  if (was_withheld) {
+    withheld_.erase(target_id);
+    if (method == "Target.targetInfoChanged") {
+      event->Set("method", "Target.targetCreated");
+      std::optional<std::string> text = base::WriteJson(*event);
+      if (!text) {
+        return false;
+      }
+      message = std::move(*text);
+    }
+  }
+  return true;
 }
 
 void TokenClient::ForgetSession(const std::string& session) {
@@ -192,9 +277,24 @@ bool TokenClient::FilterResponse(int id,
   bool annotated = false;
   if (method == "Target.getTargets") {
     if (base::ListValue* infos = result->FindList("targetInfos")) {
+      const size_t listed = infos->size();
+      infos->EraseIf([&](const base::Value& info) {
+        const std::string* target_id =
+            info.is_dict() ? info.GetDict().FindString("targetId") : nullptr;
+        if (!TargetIdRefused(target_id)) {
+          return false;
+        }
+        if (target_id) {
+          Withhold(*target_id);
+        }
+        return true;
+      });
+      if (infos->size() != listed) {
+        RefusedTotal() += listed - infos->size();
+        annotated = true;
+      }
       for (base::Value& info : *infos) {
-        if (info.is_dict() &&
-            IsOffscreenTarget(info.GetDict().FindString("targetId"))) {
+        if (IsOffscreenTarget(info.GetDict().FindString("targetId"))) {
           info.GetDict().Set("ardiaOffscreen", true);
           annotated = true;
         }
@@ -202,7 +302,16 @@ bool TokenClient::FilterResponse(int id,
     }
   } else if (method == "Target.getTargetInfo") {
     base::DictValue* info = result->FindDict("targetInfo");
-    if (info && IsOffscreenTarget(info->FindString("targetId"))) {
+    const std::string* target_id = info ? info->FindString("targetId") : nullptr;
+    if (TargetIdRefused(target_id)) {
+      ++RefusedTotal();
+      const std::string* session = response->FindString("sessionId");
+      message = ErrorReply(id, session ? *session : std::string(), kRefused,
+                           "ardia: Target.getTargetInfo on that target isn't "
+                           "allowed for the ardia command");
+      return true;
+    }
+    if (IsOffscreenTarget(target_id)) {
       info->Set("ardiaOffscreen", true);
       annotated = true;
     }

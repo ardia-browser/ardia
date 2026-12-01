@@ -333,6 +333,9 @@ impl AppCoordinator {
         use crate::control_methods::{
             DEVTOOLS_ENDPOINT_CALL, LEFT, endpoint_from_engine, endpoint_from_status,
         };
+        let Some(scope) = self.control_token_scope(connection) else {
+            return done(Err(ControlError::new("failed", LEFT)));
+        };
         let Some(engine) = self.engine() else {
             return done(Err(ControlError::new(
                 "failed",
@@ -342,12 +345,17 @@ impl AppCoordinator {
         let secret = engine.call_service_secret(
             DEVTOOLS_ENDPOINT_CALL,
             "",
-            zeroize::Zeroizing::new("{}".to_owned()),
+            zeroize::Zeroizing::new(crate::control_methods::endpoint_args(&scope).to_string()),
         );
         let weak = self.weak();
         self.spawn(async move {
+            let granted = match &scope {
+                crate::control_doorbell::TokenScope::Grant { id, .. } => Some(id.clone()),
+                crate::control_doorbell::TokenScope::Server => None,
+            };
             let read = match secret.await {
                 Ok(reply) => endpoint_from_engine(reply.expose()),
+                Err(_) if granted.is_some() => Err(crate::control_methods::UNREADABLE),
                 Err(_) => {
                     let Some(engine) = weak.upgrade().and_then(|c| c.engine()) else {
                         return done(Err(ControlError::new("failed", LEFT)));
@@ -365,6 +373,11 @@ impl AppCoordinator {
                 return done(Err(ControlError::new("failed", CONTROL_OFF)));
             }
             if !coordinator.control_connection_live(connection) {
+                let per_connection =
+                    crate::control_doorbell::token_grant_for_connection(connection);
+                if granted.as_deref() == Some(per_connection.as_str()) {
+                    coordinator.revoke_devtools_grant(per_connection);
+                }
                 return done(Err(ControlError::new("failed", LEFT)));
             }
             done(read.map_err(|problem| ControlError::new("failed", problem)));

@@ -1,5 +1,6 @@
 // Copyright 2026 Ardia. Apache-2.0.
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -37,6 +38,7 @@
 #include "chrome/browser/ardia/ac_cli_ops.h"
 #include "chrome/browser/ardia/ac_cli_owned_tabs.h"
 #include "chrome/browser/ardia/ac_cli_page_signals.h"
+#include "chrome/browser/ardia/ac_cli_token_grants.h"
 #include "chrome/browser/ardia/ac_cli_token_policy.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/browser_process.h"
@@ -101,6 +103,7 @@ class ControlServer {
     g_ardia_devtools_token_server = &ServerChanged;
     g_ardia_devtools_active_target = &ActiveTarget;
     g_ardia_devtools_token_client = &TokenClientFor;
+    g_ardia_devtools_may_attach = &TokenClientMayAttach;
     terminating_ = browser_shutdown::AddAppTerminatingCallback(
         base::BindOnce(&ControlServer::Quit, base::Unretained(this)));
     if (PrefService* local_state = LocalState()) {
@@ -236,27 +239,120 @@ class ControlServer {
 
   static std::unique_ptr<ArdiaDevToolsTokenClient> TokenClientFor(
       const content::DevToolsSocketFactory* factory,
+      std::string_view token,
       content::DevToolsAgentHostClient* client,
-      content::DevToolsAgentHost* host) {
+      content::DevToolsAgentHost* host,
+      base::RepeatingClosure close) {
     ControlServer& self = Get();
-    if (!factory || factory != self.factory_ ||
-        self.state_ != State::kRunning) {
+    std::optional<std::string> grant = self.GrantFor(factory, token);
+    if (!grant) {
       return nullptr;
     }
-    return CreateTokenClient(client, host);
+    return CreateTokenClient(client, host, std::move(*grant), std::move(close));
   }
 
   static bool Accepts(const content::DevToolsSocketFactory* factory,
                       std::string_view token) {
-    ControlServer& self = Get();
-    if (!factory || factory != self.factory_ ||
-        self.state_ != State::kRunning || self.token_.empty() ||
-        token.size() != self.token_.size()) {
-      return false;
-    }
-    return crypto::SecureMemEqual(base::as_byte_span(token),
-                                  base::as_byte_span(self.token_));
+    return Get().GrantFor(factory, token).has_value();
   }
+
+  std::optional<std::string> GrantFor(
+      const content::DevToolsSocketFactory* factory,
+      std::string_view token) const {
+    if (!factory || factory != factory_ || state_ != State::kRunning ||
+        token.empty()) {
+      return std::nullopt;
+    }
+    if (!token_.empty() && token.size() == token_.size() &&
+        crypto::SecureMemEqual(base::as_byte_span(token),
+                               base::as_byte_span(token_))) {
+      return std::string();
+    }
+    return grants_.GrantFor(token, Now());
+  }
+
+  static double Now() {
+    return base::Time::Now().InSecondsFSinceUnixEpoch();
+  }
+
+  static std::string FreshToken() {
+    std::vector<uint8_t> secret = base::RandBytesAsVector(32);
+    std::string token;
+    base::Base64UrlEncode(secret, base::Base64UrlEncodePolicy::OMIT_PADDING,
+                          &token);
+    return token;
+  }
+
+  void ArmGrantExpiry() {
+    grant_expiry_.Stop();
+    std::optional<double> next = grants_.NextDeadline();
+    if (!next) {
+      return;
+    }
+    const base::TimeDelta wait =
+        std::max(base::Seconds(*next - Now()), base::TimeDelta());
+    grant_expiry_.Start(FROM_HERE, wait + base::Milliseconds(1),
+                        base::BindOnce(&ControlServer::ExpireGrants,
+                                       base::Unretained(this)));
+  }
+
+  void ExpireGrants() {
+    for (const std::string& grant : grants_.TakeExpired(Now())) {
+      CloseTokenClientsOf(grant);
+    }
+    ArmGrantExpiry();
+  }
+
+  void DropGrants() {
+    grant_expiry_.Stop();
+    grants_.Clear();
+  }
+
+ public:
+  void Endpoint(const base::DictValue& args, Reply reply) {
+    if (ServerStartedBySwitch() || state_ != State::kRunning || !port_) {
+      return reply.Send(base::DictValue().Set("state", "off"));
+    }
+    std::string token = token_;
+    if (const base::Value* grant_value = args.Find("grant")) {
+      const std::string* grant = grant_value->GetIfString();
+      const base::Value* until_value = args.Find("until");
+      std::optional<double> until;
+      if (until_value && !until_value->is_none()) {
+        if (!until_value->is_double() && !until_value->is_int()) {
+          return reply.Error("bad until");
+        }
+        until = until_value->GetDouble();
+      }
+      if (!grant || !TokenGrants::ValidGrantId(*grant)) {
+        return reply.Error("bad grant");
+      }
+      std::optional<std::string> issued =
+          grants_.Issue(*grant, until, Now(), FreshToken());
+      if (!issued) {
+        return reply.Error("no grant");
+      }
+      token = std::move(*issued);
+      ArmGrantExpiry();
+    }
+    if (token.empty()) {
+      return reply.Send(base::DictValue().Set("state", "off"));
+    }
+    base::DictValue answer;
+    answer.Set("state", "on");
+    answer.Set("port", port_);
+    answer.Set("generation", static_cast<int>(generation_));
+    answer.Set("token", std::move(token));
+    reply.SendSecret(std::move(answer));
+  }
+
+  int RevokeGrant(std::string_view grant) {
+    grants_.Revoke(grant);
+    ArmGrantExpiry();
+    return CloseTokenClientsOf(grant);
+  }
+
+ private:
 
  public:
   void SetActiveTab(std::optional<int> tab_id) {
@@ -276,7 +372,8 @@ class ControlServer {
       return false;
     }
     target_id->clear();
-    if (content::WebContents* contents = Get().active_.get()) {
+    content::WebContents* contents = Get().active_.get();
+    if (contents && !TokenContentsRefused(contents)) {
       *target_id =
           content::DevToolsAgentHost::GetOrCreateFor(contents)->GetId();
     }
@@ -350,6 +447,7 @@ class ControlServer {
   }
 
   void Stop() {
+    DropGrants();
     if (Active()) {
       state_ = State::kStopping;
       token_.clear();
@@ -363,6 +461,7 @@ class ControlServer {
 
   void Reset() {
     deadline_.Stop();
+    DropGrants();
     state_ = State::kStopped;
     token_.clear();
     factory_ = nullptr;
@@ -442,6 +541,8 @@ class ControlServer {
   const base::FilePath file_path_ = ControlFilePath();
   std::vector<Reply> pending_;
   base::OneShotTimer deadline_;
+  TokenGrants grants_;
+  base::OneShotTimer grant_expiry_;
   base::WeakPtr<content::WebContents> active_;
   PrefChangeRegistrar policy_;
   base::CallbackListSubscription terminating_;
@@ -469,6 +570,20 @@ AC_ARGS_CALL(ac_cli_control) {
     ardia::CancelAllCliOps();
   }
   out.Send(server.Status());
+}
+
+AC_ARGS_CALL(ac_cli_devtools_endpoint) {
+  ardia::ControlServer::Get().Endpoint(call.args(), call.TakeReply());
+}
+
+AC_ARGS_CALL(ac_cli_token_revoke) {
+  ardia::Reply out = call.TakeReply();
+  const std::string grant = call.String("grant");
+  if (!ardia::TokenGrants::ValidGrantId(grant)) {
+    return out.Error("bad grant");
+  }
+  out.Send(base::DictValue().Set(
+      "closed", ardia::ControlServer::Get().RevokeGrant(grant)));
 }
 
 AC_ARGS_CALL(ac_cli_owns_tab) {

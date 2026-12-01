@@ -233,7 +233,7 @@ if (!window[KEY]) {
           el.style.setProperty("display", "none", "important");
           rules.add(selector);
           writeRules();
-          finish({ selector, input, inputTime: performance.timeOrigin + event.timeStamp });
+          finish({ selector, input, inputAgeMs: performance.now() - event.timeStamp });
         };
         const session = { finish };
         p.session = session;

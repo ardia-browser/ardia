@@ -2080,10 +2080,12 @@ pub(super) unsafe fn route_send_event(
         } else {
             None
         };
-        if matches!(
-            event_type,
-            NSEventType::LeftMouseDown | NSEventType::LeftMouseUp
-        ) && let Some(event) = event.as_ref()
+        if NATIVE_VIEW_INPUT_OBSERVER.get().is_some()
+            && matches!(
+                event_type,
+                NSEventType::LeftMouseDown | NSEventType::LeftMouseUp
+            )
+            && let Some(event) = event.as_ref()
         {
             let target = if event_type == NSEventType::LeftMouseDown {
                 clicked

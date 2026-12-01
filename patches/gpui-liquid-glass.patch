@@ -48089,7 +48089,7 @@ index 0000000000000000000000000000000000000000..d692f5dbb97ca520cfe604d1c84f9362
 +    }
 +}
 diff --git a/third_party/gpui/gpui_macos/src/window/native_views.rs b/third_party/gpui/gpui_macos/src/window/native_views.rs
-index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a3f87e8b6 100644
+index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..78aca23d2a4a7021aaef40719a063cc88504b0e5 100644
 --- a/third_party/gpui/gpui_macos/src/window/native_views.rs
 +++ b/third_party/gpui/gpui_macos/src/window/native_views.rs
 @@ -10,13 +10,19 @@
@@ -49550,14 +49550,16 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a
              if let Some(modifiers_changed) =
                  modifiers_changed_beside_view(&window_state, this, event)
              {
-@@ -894,6 +1895,20 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
+@@ -894,6 +1895,22 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
          } else {
              None
          };
-+        if matches!(
-+            event_type,
-+            NSEventType::LeftMouseDown | NSEventType::LeftMouseUp
-+        ) && let Some(event) = event.as_ref()
++        if NATIVE_VIEW_INPUT_OBSERVER.get().is_some()
++            && matches!(
++                event_type,
++                NSEventType::LeftMouseDown | NSEventType::LeftMouseUp
++            )
++            && let Some(event) = event.as_ref()
 +        {
 +            let target = if event_type == NSEventType::LeftMouseDown {
 +                clicked
@@ -49571,7 +49573,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a
          if clicked.is_none() {
              let is_release = matches!(
                  event_type,
-@@ -907,29 +1922,29 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
+@@ -907,29 +1924,29 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
                      let mut lock = window_state.try_lock()?;
                      lock.native_views
                          .take_button_pressed_in_view(button)
@@ -49608,7 +49610,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a
          window_state.lock().native_views.clicked = None;
      }
  }
-@@ -941,7 +1956,7 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
+@@ -941,7 +1958,7 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
  ///
  /// `window` must be a live GPUI window, and the window state must be unlocked,
  /// because hit-testing calls back into the GPUI view.
@@ -49617,7 +49619,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a
      window_state: &Rc<Mutex<MacWindowState>>,
      window: &AnyObject,
      position_in_window: NSPoint,
-@@ -993,7 +2008,8 @@ fn update_pointer_over_view(window_state: &Rc<Mutex<MacWindowState>>, position_i
+@@ -993,7 +2010,8 @@ fn update_pointer_over_view(window_state: &Rc<Mutex<MacWindowState>>, position_i
  pub(super) fn scene_drawn(state: &mut MacWindowState, scene: &Scene) {
      let views = &mut state.native_views;
      // A scene that shows no view can only take the pointer off one.
@@ -49627,7 +49629,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a
  }
  
  /// Looks again for whether the pointer is over a native view, if a scene was
-@@ -1027,19 +2043,35 @@ pub(super) fn native_view_sets_cursor(state: &MacWindowState) -> bool {
+@@ -1027,19 +2045,35 @@ pub(super) fn native_view_sets_cursor(state: &MacWindowState) -> bool {
  }
  
  extern "C" fn make_first_responder(this: &AnyObject, _: Sel, responder: *mut AnyObject) -> Bool {
@@ -49668,7 +49670,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a
          }
          let views = &lock.native_views;
          let gpui_view = lock.native_view.as_ptr();
-@@ -1060,7 +2092,7 @@ extern "C" fn make_first_responder(this: &AnyObject, _: Sel, responder: *mut Any
+@@ -1060,7 +2094,7 @@ extern "C" fn make_first_responder(this: &AnyObject, _: Sel, responder: *mut Any
              return Bool::NO;
          }
  
@@ -49677,7 +49679,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a
          if !accepted.as_bool() {
              return accepted;
          }
-@@ -1134,9 +2166,9 @@ unsafe fn key_down_for_native_view(
+@@ -1134,9 +2168,9 @@ unsafe fn key_down_for_native_view(
          }
          let first_responder: *mut AnyObject = msg_send![window, firstResponder];
          lock.native_views.containing(first_responder)?;
@@ -49689,7 +49691,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a
              PlatformInput::KeyDown(key_down) => Some(key_down),
              _ => None,
          }
-@@ -1239,14 +2271,30 @@ extern "C" fn window_perform_key_equivalent(
+@@ -1239,14 +2273,30 @@ extern "C" fn window_perform_key_equivalent(
      _: Sel,
      event: *mut AnyObject,
  ) -> Bool {
@@ -49724,7 +49726,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a
          };
          let delivering_key_down = window_state.lock().native_views.delivering_key_down;
          if !delivering_key_down
-@@ -1265,7 +2313,7 @@ extern "C" fn window_perform_key_equivalent(
+@@ -1265,7 +2315,7 @@ extern "C" fn window_perform_key_equivalent(
          };
          if !performed.as_bool() {
              // The rest of the window is asked next, such as a control in the titlebar.
@@ -49733,7 +49735,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a
          }
          window_state.lock().native_views.routing_key_equivalent = false;
          if performed.as_bool() || delivering_key_down {
-@@ -1285,7 +2333,7 @@ extern "C" fn window_perform_key_equivalent(
+@@ -1285,7 +2335,7 @@ extern "C" fn window_perform_key_equivalent(
  /// # Safety
  ///
  /// `window` must be a live GPUI window.
@@ -49742,7 +49744,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a
      window_state: &Rc<Mutex<MacWindowState>>,
      window: &AnyObject,
  ) -> Option<Retained<NSView>> {
-@@ -1299,14 +2347,30 @@ unsafe fn native_view_with_keyboard_input(
+@@ -1299,14 +2349,30 @@ unsafe fn native_view_with_keyboard_input(
  
  /// Gives GPUI a key press that came back up the responder chain unused.
  extern "C" fn window_key_down(this: &AnyObject, _: Sel, event: *mut AnyObject) {
@@ -49777,7 +49779,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a
          };
          let passed_up = window_state
              .lock()
-@@ -1447,28 +2511,35 @@ mod tests {
+@@ -1447,28 +2513,35 @@ mod tests {
          // bottom of the content view.
          let gpui_frame = [0., 10., 400., 300.];
          let bounds = scaled(100., 40., 200., 400.);
@@ -49816,7 +49818,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a
          assert_eq!(hidden, None);
      }
  
-@@ -1586,6 +2657,7 @@ mod tests {
+@@ -1586,6 +2659,7 @@ mod tests {
              gpui_view: gpui_view.as_ptr(),
              front_to_back: vec![front.as_ptr(), back.as_ptr()],
              attached: vec![hidden.as_ptr(), back.as_ptr(), front.as_ptr()],
@@ -49824,7 +49826,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..aae021b532b9ac11c3f1fc58c5dab45a
              current: back_to_front
                  .iter()
                  .map(|view| view.as_ptr().cast_const())
-@@ -1608,6 +2680,915 @@ mod tests {
+@@ -1608,6 +2682,915 @@ mod tests {
          );
      }
  

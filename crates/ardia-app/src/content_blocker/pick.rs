@@ -1,5 +1,8 @@
 use std::cell::RefCell;
 
+#[cfg(any(target_os = "macos", test))]
+use std::collections::VecDeque;
+
 use ardia_engine::NativeViewHandle;
 use serde_json::Value;
 
@@ -11,19 +14,37 @@ use objc2_app_kit::NSView;
 #[cfg(any(target_os = "macos", test))]
 struct NativeInput {
     kind: &'static str,
-    timestamp_ms: f64,
-    observed: std::time::Instant,
+    timestamp: f64,
 }
 
 #[cfg(any(target_os = "macos", test))]
-impl NativeInput {
-    fn matches(&self, result: &Value) -> bool {
-        self.observed.elapsed() < std::time::Duration::from_secs(2)
-            && result.get("input").and_then(Value::as_str) == Some(self.kind)
-            && result
-                .get("inputTime")
-                .and_then(Value::as_f64)
-                .is_some_and(|time| (time - self.timestamp_ms).abs() <= 12.0)
+#[derive(Default)]
+struct RecentInputs(VecDeque<NativeInput>);
+
+#[cfg(any(target_os = "macos", test))]
+impl RecentInputs {
+    fn note(&mut self, input: NativeInput) {
+        if self.0.len() == 32 {
+            self.0.pop_front();
+        }
+        self.0.push_back(input);
+    }
+
+    fn confirm(&mut self, result: &Value, uptime: f64) -> bool {
+        let Some(kind) = result.get("input").and_then(Value::as_str) else {
+            return false;
+        };
+        let Some(page_age) = result.get("inputAgeMs").and_then(Value::as_f64) else {
+            return false;
+        };
+        let matched = self.0.iter().rposition(|input| {
+            let native_age = (uptime - input.timestamp) * 1000.0;
+            input.kind == kind
+                && (0.0..2000.0).contains(&native_age)
+                && (0.0..2000.0).contains(&page_age)
+                && (-5.0..250.0).contains(&(native_age - page_age))
+        });
+        matched.and_then(|matched| self.0.remove(matched)).is_some()
     }
 }
 
@@ -34,7 +55,7 @@ struct Confirmation {
     #[cfg(all(target_os = "macos", not(test)))]
     page: Option<Weak<NSView>>,
     #[cfg(all(target_os = "macos", not(test)))]
-    input: Option<NativeInput>,
+    inputs: RecentInputs,
     #[cfg(all(target_os = "macos", not(test)))]
     left_press: bool,
 }
@@ -55,10 +76,8 @@ impl Confirmation {
         {
             gpui_macos::observe_native_view_input(None);
             self.page = None;
-            self.input
-                .take()
-                .zip(result)
-                .is_some_and(|(input, result)| input.matches(result))
+            let mut inputs = std::mem::take(&mut self.inputs);
+            result.is_some_and(|result| inputs.confirm(result, uptime()))
         }
         #[cfg(any(not(target_os = "macos"), test))]
         {
@@ -78,7 +97,7 @@ pub fn arm(page: Option<NativeViewHandle>) -> u64 {
         #[cfg(all(target_os = "macos", not(test)))]
         {
             gpui_macos::observe_native_view_input(Some(note_native_input));
-            current.input = None;
+            current.inputs = RecentInputs::default();
             current.left_press = false;
             current.page = page.and_then(|page| {
                 objc2::MainThreadMarker::new()?;
@@ -98,9 +117,7 @@ pub fn take(generation: u64, result: Option<&Value>) -> bool {
 
 #[cfg(all(target_os = "macos", not(test)))]
 fn note_native_input(view: Option<&NSView>, event: &objc2::runtime::AnyObject) {
-    use std::time::{Instant, SystemTime, UNIX_EPOCH};
-
-    use objc2::{class, msg_send};
+    use objc2::msg_send;
     use objc2_app_kit::NSEventType;
 
     let event_type: NSEventType = unsafe { msg_send![event, type] };
@@ -132,23 +149,20 @@ fn note_native_input(view: Option<&NSView>, event: &objc2::runtime::AnyObject) {
             }
             _ => return,
         };
-        let Ok(wall) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-            return;
-        };
-        let (uptime, timestamp): (f64, f64) = unsafe {
-            let process_info: *mut objc2::runtime::AnyObject =
-                msg_send![class!(NSProcessInfo), processInfo];
-            (
-                msg_send![process_info, systemUptime],
-                msg_send![event, timestamp],
-            )
-        };
-        current.input = Some(NativeInput {
-            kind,
-            timestamp_ms: (wall.as_secs_f64() + timestamp - uptime) * 1000.0,
-            observed: Instant::now(),
-        });
+        let timestamp: f64 = unsafe { msg_send![event, timestamp] };
+        current.inputs.note(NativeInput { kind, timestamp });
     });
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+fn uptime() -> f64 {
+    use objc2::{class, msg_send};
+
+    unsafe {
+        let process_info: *mut objc2::runtime::AnyObject =
+            msg_send![class!(NSProcessInfo), processInfo];
+        msg_send![process_info, systemUptime]
+    }
 }
 
 #[cfg(test)]
@@ -156,25 +170,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn confirmation_matches_the_reported_input_and_its_time() {
+    fn a_more_recent_input_does_not_discard_the_matching_one() {
         use serde_json::json;
-        use std::time::{Duration, Instant};
 
-        let now = Instant::now();
-        let input = NativeInput {
+        let mut inputs = RecentInputs::default();
+        inputs.note(NativeInput {
             kind: "click",
-            timestamp_ms: 1000.0,
-            observed: now,
-        };
-        let reply = json!({"input":"click", "inputTime":1000.2});
-        assert!(input.matches(&reply));
-        assert!(!input.matches(&json!({"input":"return", "inputTime":1000.2})));
-        assert!(!input.matches(&json!({"input":"click", "inputTime":900})));
-        let expired = NativeInput {
-            observed: now - Duration::from_secs(3),
-            ..input
-        };
-        assert!(!expired.matches(&reply));
+            timestamp: 12.0,
+        });
+        inputs.note(NativeInput {
+            kind: "return",
+            timestamp: 12.03,
+        });
+        let click = json!({"input":"click", "inputAgeMs":27.0});
+        let key = json!({"input":"return", "inputAgeMs":1.0});
+        assert!(inputs.confirm(&click, 12.05));
+        assert!(!inputs.confirm(&click, 12.05));
+        assert!(inputs.confirm(&key, 12.05));
+    }
+
+    #[test]
+    fn confirmation_rejects_expired_and_incompatible_native_input() {
+        use serde_json::json;
+
+        let mut inputs = RecentInputs::default();
+        inputs.note(NativeInput {
+            kind: "click",
+            timestamp: 12.0,
+        });
+        let click = json!({"input":"click", "inputAgeMs":30.0});
+        assert!(!inputs.confirm(&click, 12.003));
+        assert!(!inputs.confirm(&click, 12.4));
+        assert!(!inputs.confirm(&click, 15.0));
+        assert!(inputs.confirm(&click, 12.04));
     }
 
     #[test]

@@ -454,9 +454,10 @@ mod platform {
     use std::sync::mpsc;
 
     use super::*;
-    use notify::event::{AccessKind, AccessMode};
+    use notify::event::{AccessKind, AccessMode, ModifyKind};
     use notify::{EventKind, RecursiveMode, Watcher};
     use parking_lot::Mutex;
+    use std::sync::Weak;
 
     const FLUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -467,7 +468,7 @@ mod platform {
     }
 
     enum Delivery {
-        Hits(Vec<String>),
+        Changes { hits: Vec<String>, refresh: bool },
         Flush(mpsc::SyncSender<()>),
     }
 
@@ -475,12 +476,12 @@ mod platform {
 
     struct Shared {
         roots: Mutex<Vec<Root>>,
+        state: Mutex<State>,
         deliveries: Mutex<Option<Deliveries>>,
     }
 
     pub struct FolderWatcher {
         shared: Arc<Shared>,
-        state: Mutex<State>,
     }
 
     thread_local! {
@@ -506,30 +507,45 @@ mod platform {
         if !counts(event.kind) {
             return;
         }
+        let moved = matches!(
+            event.kind,
+            EventKind::Modify(ModifyKind::Name(_)) | EventKind::Remove(_)
+        );
+        let refresh = moved || matches!(event.kind, EventKind::Create(_)) || event.need_rescan();
+        let flags = if moved { ROOT_CHANGED } else { 0 };
         let changed: Vec<(String, u32)> = event
             .paths
             .iter()
-            .map(|path| (path.to_string_lossy().into_owned(), 0))
+            .map(|path| (path.to_string_lossy().into_owned(), flags))
             .collect();
         let hit = hits(&shared.roots.lock(), &changed);
-        if hit.is_empty() {
+        if hit.is_empty() && !refresh {
             return;
         }
         if let Some(deliveries) = shared.deliveries.lock().as_ref() {
-            let _ = deliveries.send(crate::counted::Counted::new(Delivery::Hits(hit)));
+            let _ = deliveries.send(crate::counted::Counted::new(Delivery::Changes {
+                hits: hit,
+                refresh,
+            }));
         }
     }
 
     fn deliver_each(
         on_change: OnChange,
+        shared: Weak<Shared>,
         deliveries: mpsc::Receiver<crate::counted::Counted<Delivery>>,
     ) {
         for delivery in deliveries {
             delivery.run(|delivery| match delivery {
-                Delivery::Hits(hit) => {
-                    DELIVERING.with(|d| d.set(true));
-                    on_change(hit);
-                    DELIVERING.with(|d| d.set(false));
+                Delivery::Changes { hits, refresh } => {
+                    if refresh && let Some(shared) = shared.upgrade() {
+                        FolderWatcher::refresh(&shared);
+                    }
+                    if !hits.is_empty() {
+                        DELIVERING.with(|d| d.set(true));
+                        on_change(hits);
+                        DELIVERING.with(|d| d.set(false));
+                    }
                 }
                 Delivery::Flush(done) => {
                     let _ = done.send(());
@@ -541,25 +557,36 @@ mod platform {
     impl FolderWatcher {
         pub fn new(on_change: OnChange) -> FolderWatcher {
             let (sender, receiver) = mpsc::channel();
-            let started = crate::counted::thread_under(
-                "ardia-folder-watch",
-                crate::counted::token(),
-                move || deliver_each(on_change, receiver),
-            );
-            if let Err(problem) = &started {
-                log::warn!("[watch] folder changes can't be delivered: {problem}");
-            }
-            FolderWatcher {
-                shared: Arc::new(Shared {
-                    roots: Mutex::new(Vec::new()),
-                    deliveries: Mutex::new(started.ok().map(|()| sender)),
-                }),
+            let shared = Arc::new(Shared {
+                roots: Mutex::new(Vec::new()),
+                deliveries: Mutex::new(None),
                 state: Mutex::new(State {
                     watcher: None,
                     streams: Vec::new(),
                     roots: Vec::new(),
                 }),
+            });
+            let weak = Arc::downgrade(&shared);
+            let started = crate::counted::thread_under(
+                "ardia-folder-watch",
+                crate::counted::token(),
+                move || deliver_each(on_change, weak, receiver),
+            );
+            if let Err(problem) = &started {
+                log::warn!("[watch] folder changes can't be delivered: {problem}");
             }
+            *shared.deliveries.lock() = started.ok().map(|()| sender);
+            FolderWatcher { shared }
+        }
+
+        fn refresh(shared: &Arc<Shared>) {
+            let mut state = shared.state.lock();
+            let next = state
+                .roots
+                .iter()
+                .map(|root| Root::new(root.watched.clone()))
+                .collect();
+            Self::set_roots(shared, &mut state, next);
         }
 
         fn stop_streams(state: &mut State) {
@@ -572,12 +599,12 @@ mod platform {
             state.watcher = None;
         }
 
-        fn restart(&self, state: &mut State) {
+        fn restart(shared: &Arc<Shared>, state: &mut State) {
             Self::stop_streams(state);
             if state.roots.is_empty() {
                 return;
             }
-            let shared = Arc::downgrade(&self.shared);
+            let shared = Arc::downgrade(shared);
             let made = notify::recommended_watcher(move |event| {
                 if let Some(shared) = shared.upgrade() {
                     noticed(&shared, event);
@@ -601,23 +628,26 @@ mod platform {
             }
         }
 
-        pub fn watch(&self, paths: Vec<String>) {
-            let next: Vec<Root> = paths.into_iter().map(Root::new).collect();
-            let mut state = self.state.lock();
+        fn set_roots(shared: &Arc<Shared>, state: &mut State, next: Vec<Root>) {
             let same = next
                 .iter()
                 .map(|r| (&r.real, &r.stream))
                 .eq(state.roots.iter().map(|r| (&r.real, &r.stream)));
             let missing = state.watcher.is_none() && !next.is_empty();
-            *self.shared.roots.lock() = next.clone();
+            *shared.roots.lock() = next.clone();
             state.roots = next;
             if !same || missing {
-                self.restart(&mut state);
+                Self::restart(shared, state);
             }
         }
 
+        pub fn watch(&self, paths: Vec<String>) {
+            let next = paths.into_iter().map(Root::new).collect();
+            Self::set_roots(&self.shared, &mut self.shared.state.lock(), next);
+        }
+
         pub fn stop(&self) {
-            let mut state = self.state.lock();
+            let mut state = self.shared.state.lock();
             state.roots.clear();
             self.shared.roots.lock().clear();
             Self::stop_streams(&mut state);
@@ -646,13 +676,13 @@ mod platform {
         }
 
         pub fn watching(&self) -> bool {
-            self.state.lock().watcher.is_some()
+            self.shared.state.lock().watcher.is_some()
         }
     }
 
     impl Drop for FolderWatcher {
         fn drop(&mut self) {
-            let mut state = self.state.lock();
+            let mut state = self.shared.state.lock();
             state.roots.clear();
             self.shared.roots.lock().clear();
             Self::stop_streams(&mut state);
@@ -841,7 +871,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn renaming_a_watched_ancestor_reanchors_before_the_leaf_appears() {
         let dir = std::env::temp_dir().join(format!("ardia-watch-reanchor-{}", std::process::id()));

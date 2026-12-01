@@ -131,6 +131,7 @@ object PhonePages {
             }
         }
         scope.launch { blocking.changes.collect { blockingSink?.invoke(mapOf("name" to "blocking.state", "state" to blocking.state())) } }
+        if (hostVisibility.hostIsOffScreen) made.hostStopped()
         return made
     }
 

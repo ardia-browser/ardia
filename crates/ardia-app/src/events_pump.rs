@@ -352,11 +352,13 @@ impl AppCoordinator {
         &self,
         mut events: Vec<crate::counted::Counted<EngineEvent>>,
     ) {
-        let mut media_report_frames = MediaReportFrames::new();
-        if events.first().is_some_and(|event| {
-            matches!(event.get(), EngineEvent::EventsDropped { resync: true, .. })
-        }) {
+        let media_recovery = if let Some(overflow) = events
+            .first()
+            .filter(|event| matches!(event.get(), EngineEvent::EventsDropped { resync: true, .. }))
+        {
+            let _counting = overflow.enter();
             drop_retired_media_reports(&mut events);
+            let mut media_report_frames = MediaReportFrames::new();
             for event in &events {
                 if let EngineEvent::PageMessage { tab, message } = event.get()
                     && message.kind == "nowPlaying"
@@ -369,7 +371,10 @@ impl AppCoordinator {
                         .insert(message.frame_id.clone());
                 }
             }
-        }
+            Some(crate::counted::Counted::new(media_report_frames))
+        } else {
+            None
+        };
         let outer = {
             let mut ahead = self.events_ahead.lock();
             let outer = ahead.clone();
@@ -424,10 +429,13 @@ impl AppCoordinator {
             }
             self.flush_pages(&mut batch);
             self.report_commits(&mut commits);
-            self.apply_event(event, &mut media_report_frames);
+            self.apply_event(event);
         }
         self.flush_pages(&mut batch);
         self.report_commits(&mut commits);
+        if let Some(recovery) = media_recovery {
+            recovery.run(|frames| self.refresh_resynced_media(&frames));
+        }
     }
 
     fn flush_pages(&self, batch: &mut PageBatch) {
@@ -572,7 +580,7 @@ impl AppCoordinator {
         }
     }
 
-    fn apply_event(&self, event: EngineEvent, media_report_frames: &mut MediaReportFrames) {
+    fn apply_event(&self, event: EngineEvent) {
         match event {
             EngineEvent::Started => self.on_started(),
             EngineEvent::WillShutDown if !self.engine_still_shutting_down() => {
@@ -584,7 +592,6 @@ impl AppCoordinator {
                 log::warn!("the engine dropped {count} events");
                 if resync {
                     self.resync();
-                    self.refresh_resynced_media(std::mem::take(media_report_frames));
                 }
                 self.hidden_reconcile();
                 self.post(|coordinator| {
@@ -2656,7 +2663,10 @@ impl AppCoordinator {
         self.mark_dirty();
     }
 
-    fn refresh_resynced_media(&self, report_frames: MediaReportFrames) {
+    fn refresh_resynced_media(&self, report_frames: &MediaReportFrames) {
+        let Some(engine) = self.engine() else {
+            return;
+        };
         let waking: Vec<_> = {
             let bridge = self.bridge.lock();
             bridge
@@ -2666,34 +2676,26 @@ impl AppCoordinator {
                 .filter_map(|tab| Some((tab.clone(), *bridge.tabs.by_left(tab)?)))
                 .collect()
         };
-        if waking.is_empty() {
-            return;
-        }
-        self.post(move |app| {
-            let Some(engine) = app.engine() else {
-                return;
-            };
-            for (tab, live) in waking {
-                if app.engine_tab(&tab) != Some(live) {
-                    continue;
-                }
-                let Ok(info) = engine.tab_info(live) else {
-                    continue;
-                };
-                if info.closed || info.discarded || !app.resume_media_after_discard(&tab) {
-                    continue;
-                }
-                if app.engine_media_tab(live).is_none() {
-                    continue;
-                }
-                app.on_audio(live, info.audible, info.muted);
-                let report = r#"{"action":"report"}"#;
-                let _ = engine.call_page(live, "media", report);
-                for frame in report_frames.get(&live).into_iter().flatten() {
-                    let _ = engine.call_frame(live, frame, "media", report);
-                }
+        for (tab, live) in waking {
+            if self.engine_tab(&tab) != Some(live) {
+                continue;
             }
-        });
+            let Ok(info) = engine.tab_info(live) else {
+                continue;
+            };
+            if info.closed || info.discarded || !self.resume_media_after_discard(&tab) {
+                continue;
+            }
+            if self.engine_media_tab(live).is_none() {
+                continue;
+            }
+            self.on_audio(live, info.audible, info.muted);
+            let report = r#"{"action":"report"}"#;
+            let _ = engine.call_page(live, "media", report);
+            for frame in report_frames.get(&live).into_iter().flatten() {
+                let _ = engine.call_frame(live, frame, "media", report);
+            }
+        }
     }
 }
 

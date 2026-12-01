@@ -3002,16 +3002,7 @@ pub(crate) mod tests {
             .unwrap();
         overflow_engine_feed(&world);
 
-        let report = ardia_engine::EngineEvent::PageMessage {
-            tab: live,
-            message: ardia_engine::PageMessage {
-                kind: "nowPlaying".into(),
-                json: r#"{"title":"Resumed","playbackState":"playing","controllable":true}"#.into(),
-                frame_id: "resumed-frame".into(),
-                main_frame: false,
-                origin: None,
-            },
-        };
+        let report = resumed_frame_media(live);
         world.engine.emit(report.clone());
         world.pump();
 
@@ -3031,6 +3022,45 @@ pub(crate) mod tests {
         world.engine.emit(report);
         world.pump();
         assert!(world.app.media_session_of(tab).is_some());
+    }
+
+    #[test]
+    fn the_first_subframe_report_after_an_overflow_drain_can_show_the_media_card() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let live = world.engine_tab(tab);
+        assert!(world.engine.discard(live).unwrap());
+        world.pump();
+        assert!(world.asleep(tab));
+        world
+            .engine
+            .tab_command(live, ardia_engine::TabCommand::LoadIfNeeded)
+            .unwrap();
+        overflow_engine_feed(&world);
+
+        let overflow = world.app.feed.take_counted();
+        assert!(overflow.first().is_some_and(|event| matches!(
+            event.get(),
+            ardia_engine::EngineEvent::EventsDropped { resync: true, .. }
+        )));
+        world.app.apply_counted_events(overflow);
+        world.engine.emit(resumed_frame_media(live));
+        world.pump();
+
+        assert!(world.app.media_session_of(tab).is_some());
+    }
+
+    fn resumed_frame_media(live: EngineTabId) -> ardia_engine::EngineEvent {
+        ardia_engine::EngineEvent::PageMessage {
+            tab: live,
+            message: ardia_engine::PageMessage {
+                kind: "nowPlaying".into(),
+                json: r#"{"title":"Resumed","playbackState":"playing","controllable":true}"#.into(),
+                frame_id: "resumed-frame".into(),
+                main_frame: false,
+                origin: None,
+            },
+        }
     }
 
     fn overflow_engine_feed(world: &World) {

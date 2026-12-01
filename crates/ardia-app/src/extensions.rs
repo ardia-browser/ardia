@@ -1420,10 +1420,10 @@ impl AppCoordinator {
         let Some((profile, false)) = self.extension_profile(window) else {
             return;
         };
-        self.stage_crx_install(&profile, path);
+        self.stage_crx_install(&profile, None, path);
     }
 
-    fn stage_crx_install(&self, profile: &ProfileId, path: &str) {
+    fn stage_crx_install(&self, profile: &ProfileId, tab: Option<EngineTabId>, path: &str) {
         let (Some(_), Some(dir), Some(data)) = (
             self.engine(),
             self.service_profile_dir(profile),
@@ -1432,6 +1432,7 @@ impl AppCoordinator {
             return;
         };
         let source = std::path::PathBuf::from(path);
+        let profile = profile.clone();
         let me = self.weak();
         let token = crate::counted::token();
         let posted = token.clone();
@@ -1442,7 +1443,9 @@ impl AppCoordinator {
                 ardia_telemetry::counts::count("dropped_crx_refused");
             }
             if let Some(me) = me.upgrade() {
-                me.post_under(posted, move |me| me.install_staged_crx(staged, &dir));
+                me.post_under(posted, move |me| {
+                    me.install_staged_crx(staged, &profile, &dir, tab)
+                });
             }
         });
         if let Err(problem) = started {
@@ -1474,26 +1477,41 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn install_crx_dropped_on_page(&self, tab: Option<EngineTabId>, paths: &[String]) {
-        let Some(profile) = tab.and_then(|tab| {
-            let info = self.engine()?.tab_info(tab).ok()?;
-            if info.closed {
-                return None;
-            }
-            match self.profile_owner(info.profile?)?.owner {
-                crate::maps::ProfileOwner::Regular(profile) => Some(profile),
-                crate::maps::ProfileOwner::Private(_) => None,
-            }
-        }) else {
-            return;
-        };
-        for path in ardia_ui::host_data::crx_paths(paths) {
-            ardia_telemetry::counts::count("dropped_crx_from_pages");
-            self.stage_crx_install(&profile, &path);
+    fn page_drop_target(&self, tab: EngineTabId) -> Option<(ProfileId, i32)> {
+        let info = self.engine()?.tab_info(tab).ok()?;
+        if info.closed || info.tab_id <= 0 {
+            return None;
+        }
+        match self.profile_owner(info.profile?)?.owner {
+            crate::maps::ProfileOwner::Regular(profile) => Some((profile, info.tab_id)),
+            crate::maps::ProfileOwner::Private(_) => None,
         }
     }
 
-    fn install_staged_crx(&self, staged: std::io::Result<StagedCrx>, dir: &str) {
+    pub(crate) fn install_crx_dropped_on_page(&self, tab: Option<EngineTabId>, paths: &[String]) {
+        let Some(tab) = tab else {
+            return;
+        };
+        let Some((profile, _)) = self.page_drop_target(tab) else {
+            return;
+        };
+        if paths.len() > 16 || paths.iter().map(String::len).sum::<usize>() > 128 * 1024 {
+            ardia_telemetry::counts::count("dropped_crx_refused");
+            return;
+        }
+        for path in ardia_ui::host_data::crx_paths(paths) {
+            ardia_telemetry::counts::count("dropped_crx_from_pages");
+            self.stage_crx_install(&profile, Some(tab), &path);
+        }
+    }
+
+    fn install_staged_crx(
+        &self,
+        staged: std::io::Result<StagedCrx>,
+        profile: &ProfileId,
+        dir: &str,
+        tab: Option<EngineTabId>,
+    ) {
         let staged = match staged {
             Ok(staged) => staged,
             Err(problem) => {
@@ -1507,9 +1525,20 @@ impl AppCoordinator {
         let Some(engine) = self.engine() else {
             return;
         };
+        let tab_id = if let Some(tab) = tab {
+            let Some((owner, tab_id)) = self.page_drop_target(tab) else {
+                return;
+            };
+            if &owner != profile {
+                return;
+            }
+            Some(tab_id)
+        } else {
+            None
+        };
         let reply = Services::new(engine.as_ref(), dir)
             .extensions()
-            .install_crx(&staged.file.to_string_lossy());
+            .install_crx(&staged.file.to_string_lossy(), tab_id);
         let me = self.weak();
         self.spawn(async move {
             let installed = reply.await;
@@ -2174,8 +2203,9 @@ mod tests {
         assert!(engine.calls().iter().any(|call| {
             matches!(
                 call,
-                ardia_engine::mock::MockCall::Service { name, profile_dir, .. }
+                ardia_engine::mock::MockCall::Service { name, profile_dir, args }
                     if name == "ac_extensions_install_crx" && profile_dir == &install_profile
+                        && args["tabId"] == engine.tab_info(tab).unwrap().tab_id
             )
         }));
         let seen = seen.lock().clone();

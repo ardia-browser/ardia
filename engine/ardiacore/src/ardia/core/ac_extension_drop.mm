@@ -56,9 +56,21 @@ bool HostInstallsDroppedFiles(content::WebContents* contents,
   if (![host respondsToSelector:@selector(engine:extensionFilesDropped:tab:)]) {
     return false;
   }
-  NSMutableArray<NSString*>* paths = [NSMutableArray arrayWithCapacity:files.size()];
+  constexpr size_t kMaxFiles = 16;
+  constexpr size_t kMaxPathBytes = 128 * 1024;
+  if (files.size() > kMaxFiles) {
+    return true;
+  }
+  size_t bytes = 0;
+  NSMutableArray<NSString*>* paths =
+      [NSMutableArray arrayWithCapacity:files.size()];
   for (const base::FilePath& file : files) {
-    [paths addObject:NS(file.value())];
+    bytes += file.value().size();
+    NSString* path = NS(file.value());
+    if (bytes > kMaxPathBytes || !path) {
+      return true;
+    }
+    [paths addObject:path];
   }
   [host engine:g_engine
       extensionFilesDropped:paths

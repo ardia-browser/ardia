@@ -22,6 +22,7 @@
 #include "chrome/browser/extensions/api/developer_private/extension_info_generator.h"
 #include "chrome/browser/extensions/extension_install_prompt.h"
 #include "chrome/browser/extensions/extension_management.h"
+#include "chrome/browser/extensions/extension_tab_util.h"
 #include "chrome/browser/extensions/extension_util.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -410,12 +411,26 @@ AC_PROFILE_CALL(ac_extensions_install_crx) {
     return call.TakeReply().Error(
         "Extension installation is blocked by policy.");
   }
+  content::WebContents* tab = nullptr;
+  if (call.args().Find("tabId")) {
+    const auto tab_id = call.args().FindInt("tabId");
+    if (!tab_id || *tab_id <= 0 ||
+        !extensions::ExtensionTabUtil::GetTabById(*tab_id, profile, false, &tab) ||
+        !tab || tab->IsBeingDestroyed() || tab->GetBrowserContext() != profile) {
+      return call.TakeReply().Error("The page that received the drop closed.");
+    }
+  }
+  auto data = std::make_unique<extensions::InstallPromptData>(
+      extensions::InstallPromptData::UNSET_PROMPT_TYPE);
+  auto prompt = tab ? std::make_unique<ExtensionInstallPrompt>(tab, std::move(data))
+                    : std::make_unique<ExtensionInstallPrompt>(
+                          profile, gfx::NativeWindow(), std::move(data));
   scoped_refptr<extensions::CrxInstaller> installer =
-      extensions::CrxInstaller::Create(
-          profile, std::make_unique<ExtensionInstallPrompt>(
-                       profile, gfx::NativeWindow(),
-                       std::make_unique<extensions::InstallPromptData>(
-                           extensions::InstallPromptData::UNSET_PROMPT_TYPE)));
+      extensions::CrxInstaller::Create(profile, std::move(prompt));
+  if (tab) {
+    installer->set_error_on_unsupported_requirements(true);
+    installer->set_install_immediately(true);
+  }
   installer->set_off_store_install_allow_reason(
       extensions::CrxInstaller::OffStoreInstallAllowedFromSettingsPage);
   installer->AddInstallerCallback(base::BindOnce(

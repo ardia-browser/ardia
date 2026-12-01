@@ -11,7 +11,10 @@ mod macos {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use ardia_app::webkit::{WebKitEvent, WebKitNavigation, WebKitSink, page};
+    use ardia_app::scripting::{self, ScriptReply, ScriptRequest};
+    use ardia_app::webkit::{
+        WebKitEvent, WebKitNavigation, WebKitSink, page, services::PageMessage,
+    };
     use ardia_app::{AppCoordinator, CoordinatorConfig};
     use ardia_engine::{BrowserEngine, EngineBackend, MockBrowserEngine};
     use ardia_state::actions::{Action, NewTab};
@@ -21,6 +24,7 @@ mod macos {
     use ardia_state::settings::SettingsPatch;
     use ardia_state::windows::WindowKind;
     use ardia_state::{BrowserState, BrowserStore, ProfileId, TabId, WindowId};
+    use ardia_ui::UiHost;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
 
@@ -286,6 +290,83 @@ mod macos {
         );
         page::close(&tab);
         page::close(&other);
+    }
+
+    fn a_scripted_navigation_wakes_webkit_media_in_the_background(run: &mut Run) {
+        let h = Harness::new();
+        let tab = h.new_tab(SITE);
+        let old_sink = sink_of(&tab).expect("the original WebKit sink");
+        let before = page::generation(&tab);
+        let front = h.new_tab(&format!("{SITE}front"));
+        h.act(Action::SleepTabs {
+            tabs: vec![tab.clone()],
+        });
+        run.check(
+            "sleep discards the background WebKit page",
+            !page::has(&tab)
+                && h.state()
+                    .tab(tab.as_str())
+                    .is_some_and(|t| t.page.is_asleep() && t.live.discarded),
+        );
+
+        let request = ScriptRequest::SetUrl {
+            tab: tab.to_string(),
+            url: format!("{SITE}resumed"),
+        };
+        assert_eq!(
+            futures::executor::block_on(scripting::run(&h.app, request)),
+            Ok(ScriptReply::Done)
+        );
+        h.app.pump();
+        run.check(
+            "scripted navigation reopens WebKit without selecting its tab",
+            page::generation(&tab).is_some_and(|generation| Some(generation) != before)
+                && h.state()
+                    .active_tab(h.window().as_str())
+                    .is_some_and(|t| t.id == front),
+        );
+        let new_sink = sink_of(&tab).expect("the fresh WebKit sink");
+        old_sink(tab.clone(), WebKitEvent::Committed);
+        h.app.pump();
+        run.check(
+            "a commit from the retired WebKit page leaves the discard state alone",
+            h.state()
+                .tab(tab.as_str())
+                .is_some_and(|t| t.live.discarded),
+        );
+
+        new_sink(tab.clone(), WebKitEvent::Committed);
+        new_sink(tab.clone(), WebKitEvent::Media { audible: true });
+        new_sink(
+            tab.clone(),
+            WebKitEvent::Message(PageMessage {
+                kind: "nowPlaying".into(),
+                data: serde_json::json!({ "title": "Resumed", "playbackState": "playing", "controllable": true }),
+                frame: "main".into(),
+                main_frame: true,
+                origin: None,
+                autofill: false,
+                page_url: None,
+            }),
+        );
+        h.app.pump();
+        run.check(
+            "the fresh WebKit commit restores background audibility",
+            h.state()
+                .tab(tab.as_str())
+                .is_some_and(|t| !t.live.discarded && t.live.audible),
+        );
+        run.check(
+            "the fresh background page can show the sidebar media card",
+            h.app
+                .media_session(&tab)
+                .is_some_and(|session| session.now.title == "Resumed")
+                && h.state()
+                    .active_tab(h.window().as_str())
+                    .is_some_and(|t| t.id == front),
+        );
+        page::close(&tab);
+        page::close(&front);
     }
 
     fn an_event_from_the_page_before_a_move_is_not_applied_after_it(run: &mut Run) {
@@ -586,6 +667,7 @@ mod macos {
         a_moved_tab_reopens_in_the_new_profiles_store(&mut run);
         an_unloaded_pinned_tab_closes_its_page_and_reopens_at_its_pinned_url(&mut run);
         an_audible_pinned_webkit_tab_retires_when_closed(&mut run);
+        a_scripted_navigation_wakes_webkit_media_in_the_background(&mut run);
         an_event_from_the_page_before_a_move_is_not_applied_after_it(&mut run);
         a_popup_held_in_another_profiles_store_opens_fresh_in_the_tabs_store(&mut run);
         a_close_the_webkit_page_queued_before_a_switch_to_chromium_leaves_the_tab_open(&mut run);

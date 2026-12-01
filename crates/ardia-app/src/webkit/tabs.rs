@@ -715,6 +715,15 @@ impl AppCoordinator {
                 url,
                 finished_pending,
             } => {
+                if listed.live.discarded && listed.page.has_page() {
+                    self.dispatch_quietly(Action::UpdatePage {
+                        tab: tab.clone(),
+                        update: PageUpdate {
+                            discarded: Some(false),
+                            ..PageUpdate::default()
+                        },
+                    });
+                }
                 if !listed.is_incognito() {
                     self.note_webkit_commit(&tab, &state.engine_profile(&listed.profile_id), &url);
                 }

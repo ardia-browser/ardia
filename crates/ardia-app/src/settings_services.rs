@@ -746,7 +746,7 @@ impl AppCoordinator {
                     ardia_telemetry::counts::count("unpacked_extension_installs");
                 }
                 if result.is_ok() && changes_extensions {
-                    me.extensions_changed();
+                    me.refresh_toolbar_extensions();
                 }
             }
             let _ = answer.send(result);

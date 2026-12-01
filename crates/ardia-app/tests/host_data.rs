@@ -983,3 +983,63 @@ fn pinning_from_settings_refreshes_the_toolbar_extension_list() {
     let ids: Vec<&str> = updated.toolbar().iter().map(|x| x.id.as_str()).collect();
     assert_eq!(ids, ["alpha"]);
 }
+
+#[test]
+fn a_registry_change_while_listing_schedules_one_more_fetch() {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let listed = Arc::clone(&calls);
+    let h = Harness::new(CoordinatorConfig::default(), move |engine| {
+        engine.set_service_handler("ac_extensions_list", move |_, _| {
+            let n = listed.fetch_add(1, Ordering::SeqCst);
+            let pinned = n >= 1;
+            Ok(json!({"extensions": [
+                {"id": "alpha", "name": "Alpha", "enabled": true, "pinned": pinned,
+                 "pinnedIndex": pinned.then_some(0), "hasAction": true}
+            ]}))
+        });
+        engine.set_service_handler("ac_extensions_watch_actions", |_, _| {
+            Ok(json!({"ok": true}))
+        });
+    });
+    let queued: std::rc::Rc<std::cell::RefCell<Vec<ardia_app::coordinator::LocalTask>>> =
+        std::rc::Rc::default();
+    let sink = std::rc::Rc::clone(&queued);
+    h.app
+        .attach_spawner(move |task| sink.borrow_mut().push(task));
+    let window = h.window();
+
+    let _ = h.app.extensions(&window);
+    h.app.pump();
+    assert!(
+        !queued.borrow().is_empty(),
+        "initial extension list fetch is in flight"
+    );
+
+    h.engine.emit(EngineEvent::Service(ServiceEvent {
+        topic: "extensions.action".into(),
+        profile: None,
+        off_the_record: false,
+        payload: json!({"id": "", "kind": "registry"}),
+    }));
+    h.app.pump();
+
+    let waker = futures::task::noop_waker();
+    let mut context = std::task::Context::from_waker(&waker);
+    for _ in 0..8 {
+        let batch: Vec<_> = queued.borrow_mut().drain(..).collect();
+        if batch.is_empty() {
+            break;
+        }
+        for mut task in batch {
+            let _ = task.as_mut().poll(&mut context);
+        }
+        h.app.pump();
+    }
+    assert!(
+        calls.load(Ordering::SeqCst) >= 2,
+        "a registry event during the initial fetch triggers a follow-up fetch"
+    );
+    let updated = h.app.extensions(&window);
+    let ids: Vec<&str> = updated.toolbar().iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(ids, ["alpha"]);
+}

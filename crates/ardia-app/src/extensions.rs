@@ -699,7 +699,7 @@ impl AppCoordinator {
         });
     }
 
-    pub(crate) fn extensions_changed(&self) {
+    pub(crate) fn refresh_toolbar_extensions(&self) {
         let stale: Vec<ProfileId> = {
             let mut bridge = self.bridge.lock();
             bridge.action_states.clear();
@@ -714,8 +714,12 @@ impl AppCoordinator {
         for profile in stale {
             self.fetch_extensions(&profile);
         }
-        self.refresh_extension_settings();
         self.refresh_snapshots();
+    }
+
+    pub(crate) fn extensions_changed(&self) {
+        self.refresh_toolbar_extensions();
+        self.refresh_extension_settings();
     }
 
     pub(crate) fn extension_actions_changed(&self) {

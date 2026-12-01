@@ -2206,6 +2206,24 @@ out.separate_audio_reopen_prefers_known_episode = {
   episodeEntered: splitCompEpisode.entered,
   lastMedia: splitCompPage.media().at(-1),
 };
+const finishedEpisode = video("finished-ep", { paused: false, muted: true });
+const nextEpisode = video("next-ep", { paused: true, muted: true });
+const nextAudio = audio("next-audio", { paused: false, muted: false });
+const nextEpPage = pageWithVideos([finishedEpisode, nextEpisode], {}, null, [nextAudio]);
+nextEpPage.listeners.enterpictureinpicture({ target: finishedEpisode, isTrusted: true });
+finishedEpisode.ended = true;
+nextEpPage.listeners.ended?.({ target: finishedEpisode, isTrusted: true });
+nextEpPage.listeners.leavepictureinpicture({ target: finishedEpisode, isTrusted: true });
+nextEpisode.paused = false;
+nextEpPage.listeners.playing({ type: "playing", target: nextEpisode });
+nextEpPage.flush();
+const nextEpisodePick = nextEpPage.ardia.pictureInPicture(true, true);
+out.separate_audio_ended_element_falls_through_to_next_episode = {
+  nextEpisodePick,
+  finishedEntered: finishedEpisode.entered,
+  nextEntered: nextEpisode.entered,
+  lastMedia: nextEpPage.media().at(-1),
+};
 process.stdout.write(JSON.stringify(out));
 "#;
 
@@ -2321,6 +2339,12 @@ process.stdout.write(JSON.stringify(out));
                     "knownEpisodePick": true,
                     "previewEntered": false,
                     "episodeEntered": true,
+                    "lastMedia": {"playing": true, "hasVideo": true, "muted": false}
+                },
+                "separate_audio_ended_element_falls_through_to_next_episode": {
+                    "nextEpisodePick": true,
+                    "finishedEntered": false,
+                    "nextEntered": true,
                     "lastMedia": {"playing": true, "hasVideo": true, "muted": false}
                 }
             })

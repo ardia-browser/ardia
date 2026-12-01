@@ -33,7 +33,7 @@
     const direct = videos.find(audible);
     if (direct) return direct;
     if (!hasAudibleAudio(list)) return null;
-    if (known) return playing(known) ? known : null;
+    if (known && !known.ended) return playing(known) ? known : null;
     const activeVideos = videos.filter(playing);
     return activeVideos.length === 1 ? activeVideos[0] : null;
   };

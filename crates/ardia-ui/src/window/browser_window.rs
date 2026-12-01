@@ -3319,7 +3319,7 @@ impl BrowserWindowView {
             },
             bottom: radius,
         };
-        let slot = |tab: &Arc<Tab>, rect: Rect| -> AnyElement {
+        let slot = |tab: &Arc<Tab>, rect: Rect, pane_bar: f32| -> AnyElement {
             if shows_empty_card(chrome.state, tab) {
                 return crate::window::page_overlays::new_tab_drop_area(
                     div().size_full().into_any_element(),
@@ -3363,7 +3363,8 @@ impl BrowserWindowView {
                 );
             }
             let (page_view, devtools) = natives.get(&tab.id).cloned().unwrap_or((None, None));
-            let devtools = devtools.map(|view| (view, self.devtools_page_rect(&tab.id, rect)));
+            let below_bar = Rect::new(0.0, 0.0, rect.w, (rect.h - pane_bar).max(0.0));
+            let devtools = devtools.map(|view| (view, self.devtools_page_rect(&tab.id, below_bar)));
             if let Some(old) = natives
                 .get(&retiring_slot(&tab.id))
                 .and_then(|(view, _)| view.clone())
@@ -3399,7 +3400,7 @@ impl BrowserWindowView {
                 .top(px(page.y))
                 .w(px(page.w))
                 .h(px(page.h))
-                .child(slot(full, page))
+                .child(slot(full, page, 0.0))
                 .into_any_element();
         }
         match self.state.split_of(active.id.as_str()) {
@@ -3409,7 +3410,12 @@ impl BrowserWindowView {
                     .into_iter()
                     .filter_map(|(id, rect)| {
                         let tab = self.state.tab(id.as_str())?;
-                        Some((id, rect, slot(tab, rect)))
+                        let bar = crate::content::toolbar::lower_pane_bar(
+                            chrome.state,
+                            chrome.layout.toolbar,
+                            rect.y,
+                        );
+                        Some((id, rect, slot(tab, rect, bar)))
                     })
                     .collect();
                 split_view(chrome, split, page, radius, panes)
@@ -3442,7 +3448,7 @@ impl BrowserWindowView {
                         )
                     },
                 )
-                .child(slot(active, page))
+                .child(slot(active, page, 0.0))
                 .child(crate::content::split_view::page_drop_targets(
                     chrome,
                     vec![(active.id.clone(), Rect::new(0.0, 0.0, page.w, page.h))],

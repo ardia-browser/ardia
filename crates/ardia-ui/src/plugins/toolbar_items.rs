@@ -64,29 +64,34 @@ pub fn badge_text(badge: &ToolbarBadge) -> Option<String> {
     }
 }
 
-pub struct ToolbarPlace {
+#[derive(Clone, Copy)]
+pub struct ToolbarPosition {
     pub top: f32,
     pub right: f32,
     pub viewport_width: f32,
     pub top_offset: f32,
+}
+
+pub struct ToolbarPlace {
+    pub position: Option<ToolbarPosition>,
     pub button: f32,
     pub pill: Hsla,
     pub ink: Hsla,
 }
 
-pub fn anchors(items: &[ToolbarEntry], place: &ToolbarPlace) -> Vec<Anchor> {
+fn anchors(items: &[ToolbarEntry], position: ToolbarPosition, button: f32) -> Vec<Anchor> {
     let mut x =
-        place.viewport_width - place.right - items_width(items, place.button) + toolbar_item::EDGE;
+        position.viewport_width - position.right - items_width(items, button) + toolbar_item::EDGE;
     items
         .iter()
         .map(|entry| {
             let anchor = Anchor {
                 x,
-                y: place.top + place.top_offset,
-                width: place.button,
-                height: place.button,
+                y: position.top + position.top_offset,
+                width: button,
+                height: button,
             };
-            x += item_width(entry, place.button) + toolbar_item::GAP;
+            x += item_width(entry, button) + toolbar_item::GAP;
             anchor
         })
         .collect()
@@ -176,7 +181,7 @@ pub fn toolbar_items(
     window: &WindowId,
     place: &ToolbarPlace,
     p: &Palette,
-) -> Option<AnyElement> {
+) -> Option<(AnyElement, f32)> {
     if !plugins.window_eligible(window) {
         forget_shown_anchors(window);
         return None;
@@ -186,35 +191,41 @@ pub fn toolbar_items(
         forget_shown_anchors(window);
         return None;
     }
+    let width = items_width(&items, place.button);
     let open = plugins.popover(window);
-    let anchors = anchors(&items, place);
+    let anchors = place
+        .position
+        .map(|position| anchors(&items, position, place.button));
     let keys: Vec<String> = items
         .iter()
         .map(|entry| format!("{}:{}", entry.plugin, entry.id))
         .collect();
     let (shown_window, button) = (window.clone(), place.button);
-    Some(
-        div()
-            .debug_selector(|| "plugin-toolbar-items".into())
-            .absolute()
-            .top(px(place.top))
-            .right(px(place.right))
-            .flex()
-            .items_center()
-            .gap(px(toolbar_item::GAP))
-            .on_children_prepainted(move |buttons, window, _| {
-                if note_shown_anchors(&shown_window, &keys, &drawn_anchors(&buttons, button)) {
-                    window.on_next_frame(|window, _| window.refresh());
-                }
-            })
-            .children(items.iter().zip(anchors).map(|(entry, anchor)| {
-                let active = open
-                    .as_ref()
-                    .is_some_and(|o| o.plugin == entry.plugin && o.item == entry.id);
-                item_button(plugins, window, entry, anchor, active, place, p)
-            }))
-            .into_any_element(),
-    )
+    let element = div()
+        .debug_selector(|| "plugin-toolbar-items".into())
+        .when_some(place.position, |this, position| {
+            this.absolute()
+                .top(px(position.top))
+                .right(px(position.right))
+        })
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(toolbar_item::GAP))
+        .on_children_prepainted(move |buttons, window, _| {
+            if note_shown_anchors(&shown_window, &keys, &drawn_anchors(&buttons, button)) {
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        })
+        .children(items.iter().enumerate().map(|(index, entry)| {
+            let anchor = anchors.as_ref().map(|anchors| anchors[index]);
+            let active = open
+                .as_ref()
+                .is_some_and(|o| o.plugin == entry.plugin && o.item == entry.id);
+            item_button(plugins, window, entry, anchor, active, place, p)
+        }))
+        .into_any_element();
+    Some((element, width))
 }
 
 fn toolbar_icon_button(
@@ -240,7 +251,7 @@ fn item_button(
     plugins: &Arc<dyn PluginHost>,
     window: &WindowId,
     entry: &ToolbarEntry,
-    anchor: Anchor,
+    anchor: Option<Anchor>,
     active: bool,
     place: &ToolbarPlace,
     p: &Palette,
@@ -264,8 +275,9 @@ fn item_button(
         let plugin = entry.plugin.clone();
         let item = entry.id.clone();
         move || {
-            let anchor = shown_anchor(&window, &plugin, &item).unwrap_or(anchor);
-            plugins.run_toolbar_item(&window, &plugin, &item, anchor)
+            if let Some(anchor) = shown_anchor(&window, &plugin, &item).or(anchor) {
+                plugins.run_toolbar_item(&window, &plugin, &item, anchor);
+            }
         }
     };
     let press_label = press.clone();
@@ -320,7 +332,10 @@ fn item_button(
                     .text_size(px(TypeSize::Caption.points()))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(role.unwrap_or(place.ink))
-                    .on_click(move |_, _, _| press_label())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        press_label();
+                    })
                     .child(div().truncate().child(label)),
             )
         })
@@ -334,29 +349,52 @@ pub fn mount(
     right: f32,
     pane_right: f32,
 ) -> Option<(AnyElement, f32)> {
+    let button = row.extension_button;
+    let card = c.layout.card;
+    mount_at(
+        c,
+        ToolbarPlace {
+            position: Some(ToolbarPosition {
+                top: row.center - button / 2.0,
+                right,
+                viewport_width: card.x + pane_right,
+                top_offset: card.y,
+            }),
+            button,
+            pill: ink.pill,
+            ink: ink.text,
+        },
+    )
+}
+
+pub fn mount_sidebar(c: &crate::window::chrome::Chrome, shown: bool) -> Option<(AnyElement, f32)> {
+    if !shown
+        && !c
+            .host
+            .plugins()
+            .is_some_and(|plugins| plugins.popover(&c.window.id).is_some())
+    {
+        forget_shown_anchors(&c.window.id);
+        return None;
+    }
+    let ink = crate::content::toolbar::ink_for(c, None);
+    mount_at(
+        c,
+        ToolbarPlace {
+            position: None,
+            button: crate::sidebar::FIELD_CONTROL_BOX,
+            pill: ink.pill,
+            ink: ink.text,
+        },
+    )
+}
+
+fn mount_at(c: &crate::window::chrome::Chrome, place: ToolbarPlace) -> Option<(AnyElement, f32)> {
     let Some(plugins) = c.host.plugins() else {
         forget_shown_anchors(&c.window.id);
         return None;
     };
-    let items = plugins.toolbar_items();
-    if items.is_empty() || !plugins.window_eligible(&c.window.id) {
-        forget_shown_anchors(&c.window.id);
-        return None;
-    }
-    let button = row.extension_button;
-    let card = c.layout.card;
-    let place = ToolbarPlace {
-        top: row.center - button / 2.0,
-        right,
-        viewport_width: card.x + pane_right,
-        top_offset: card.y,
-        button,
-        pill: ink.pill,
-        ink: ink.text,
-    };
-    let width = items_width(&items, button);
-    let element = toolbar_items(&plugins, &c.window.id, &place, c.p)?;
-    Some((element, width))
+    toolbar_items(&plugins, &c.window.id, &place, c.p)
 }
 
 #[cfg(test)]
@@ -392,16 +430,13 @@ mod tests {
         assert_eq!(badge_text(&ToolbarBadge::Count(0)), None);
         assert_eq!(badge_text(&ToolbarBadge::Count(1200)), Some("999+".into()));
         assert_eq!(badge_text(&ToolbarBadge::Dot), None);
-        let place = ToolbarPlace {
+        let position = ToolbarPosition {
             top: 10.0,
             right: 100.0,
             viewport_width: 1000.0,
             top_offset: 0.0,
-            button: 28.0,
-            pill: gpui::transparent_black(),
-            ink: gpui::transparent_black(),
         };
-        let anchors = anchors(&[entry(None), entry(None)], &place);
+        let anchors = anchors(&[entry(None), entry(None)], position, 28.0);
         assert_eq!(anchors[0].x, 1000.0 - 100.0 - 64.0 + 6.0);
         assert_eq!(anchors[1].x, anchors[0].x + 30.0);
     }

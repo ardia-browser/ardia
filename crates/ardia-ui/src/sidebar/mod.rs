@@ -433,7 +433,19 @@ fn address_field(c: &Chrome) -> AnyElement {
                             .text_color(p.placeholder)
                             .child(SharedString::new_static(FIELD_PLACEHOLDER)),
                     )
-                    .children(empty_field_extensions(c))
+                    .children(
+                        field_accessories(
+                            c,
+                            c.ui.url_hover,
+                            Some("empty_tab_sidebar_extension_presses"),
+                        )
+                        .map(|row| {
+                            div()
+                                .flex_none()
+                                .pr(px(ardia_theme::tokens::space::XS))
+                                .child(row)
+                        }),
+                    )
             } else {
                 this.pr(px(FIELD_CONTROL_INSET))
                     .on_hover({
@@ -468,22 +480,33 @@ pub fn field_load_width(sidebar_width: f32) -> f32 {
     (sidebar_width - 2.0 * sidebar::INSET).max(0.0)
 }
 
-fn empty_field_extensions(c: &Chrome) -> Option<AnyElement> {
-    let tab = c.active?;
-    if !crate::content::toolbar::sidebar_field_extensions_shown(c, c.ui.url_hover) {
+fn field_accessories(
+    c: &Chrome,
+    hovered: bool,
+    pressed: Option<&'static str>,
+) -> Option<AnyElement> {
+    let shown = crate::content::toolbar::sidebar_field_extensions_shown(c, hovered);
+    let plugins = crate::plugins::toolbar_items::mount_sidebar(c, shown);
+    let plugin_width = plugins.as_ref().map_or(0.0, |(_, width)| *width);
+    let extensions = c.active.filter(|_| shown).and_then(|tab| {
+        crate::content::toolbar::sidebar_field_extensions(
+            c,
+            tab,
+            field_load_width(c.layout.sidebar_width) - plugin_width,
+            pressed,
+        )
+    });
+    if plugins.is_none() && extensions.is_none() {
         return None;
     }
-    let row = crate::content::toolbar::sidebar_field_extensions(
-        c,
-        tab,
-        field_load_width(c.layout.sidebar_width),
-        Some("empty_tab_sidebar_extension_presses"),
-    )?;
     Some(
         div()
             .flex_none()
-            .pr(px(ardia_theme::tokens::space::XS))
-            .child(row)
+            .flex()
+            .items_center()
+            .gap(px(ardia_theme::layout::toolbar::ITEM_GAP))
+            .children(plugins.map(|(row, _)| row))
+            .children(extensions)
             .into_any_element(),
     )
 }
@@ -675,14 +698,7 @@ fn field_page(c: &Chrome) -> Vec<AnyElement> {
             site,
         ));
     }
-    if crate::content::toolbar::sidebar_field_extensions_shown(c, hovered)
-        && let Some(row) = crate::content::toolbar::sidebar_field_extensions(
-            c,
-            tab,
-            field_load_width(c.layout.sidebar_width),
-            None,
-        )
-    {
+    if let Some(row) = field_accessories(c, hovered, None) {
         out.push(row);
     }
     out

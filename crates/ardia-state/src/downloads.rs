@@ -324,7 +324,7 @@ impl DownloadList {
                         .position(|d| {
                             d.start_time
                                 .filter(|t| t.is_finite())
-                                .is_none_or(|other| start >= other)
+                                .is_some_and(|other| start >= other)
                         })
                         .unwrap_or(self.items.len()),
                     None => 0,
@@ -591,5 +591,25 @@ mod tests {
         list.upsert(row("newest", 3_000.0));
         let ids: Vec<&str> = list.items().iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, ["newest", "middle", "oldest"]);
+    }
+
+    #[test]
+    fn upsert_skips_untimed_rows_when_ordering_timed_downloads() {
+        let row = |id: &str, start_time: Option<f64>| {
+            let mut d: Download = serde_json::from_value(real_row()).unwrap();
+            d.id = DownloadId::new(id);
+            d.filename = format!("{id}.zip");
+            d.path = format!("/Users/me/Downloads/{id}.zip");
+            d.url = format!("https://x.example/{id}.zip");
+            d.start_time = start_time;
+            d
+        };
+        let mut list = DownloadList::default();
+        list.upsert(row("a", Some(3_000.0)));
+        list.upsert(row("u", None));
+        list.upsert(row("b", Some(1_000.0)));
+        list.upsert(row("m", Some(2_000.0)));
+        let ids: Vec<&str> = list.items().iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, ["u", "a", "m", "b"]);
     }
 }

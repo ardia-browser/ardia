@@ -89,6 +89,10 @@ pub(crate) static LAST_ACTIVE_NS: AtomicU64 = AtomicU64::new(0);
 static INPUT_WAIT_NS: AtomicU64 = AtomicU64::new(0);
 static ACTION_IN_FLIGHT: Mutex<Option<fn() -> &'static str>> = Mutex::new(None);
 static BASE: OnceLock<Instant> = OnceLock::new();
+#[cfg(test)]
+static TEST_CLOCK_FROZEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+static TEST_CLOCK_NS: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static ON_MAIN: Cell<bool> = const { Cell::new(false) };
@@ -100,8 +104,17 @@ pub fn base() -> Instant {
 }
 
 #[inline]
+pub(crate) fn clock_now() -> Instant {
+    #[cfg(test)]
+    if TEST_CLOCK_FROZEN.load(Relaxed) {
+        return base() + Duration::from_nanos(TEST_CLOCK_NS.load(Relaxed));
+    }
+    Instant::now()
+}
+
+#[inline]
 pub fn now_ns() -> u64 {
-    ns_at(Instant::now())
+    ns_at(clock_now())
 }
 
 #[inline]
@@ -228,7 +241,7 @@ pub fn span(span: Span) -> SpanGuard {
     let period = current_period();
     SpanGuard {
         span,
-        start: Some(Instant::now()),
+        start: Some(clock_now()),
         period,
         previous,
     }
@@ -273,7 +286,7 @@ impl Drop for SpanGuard {
         let Some(start) = self.start.take() else {
             return;
         };
-        self.finish_at(start, Instant::now());
+        self.finish_at(start, clock_now());
     }
 }
 
@@ -323,7 +336,7 @@ pub fn record(span: Span, elapsed: Duration) {
     if !ENABLED {
         return;
     }
-    let end = Instant::now();
+    let end = clock_now();
     let start = end.checked_sub(elapsed).unwrap_or(end);
     finish(span, start, end, began_this_period(ns_at(start)), true);
 }
@@ -336,7 +349,7 @@ pub fn record_since(span: Span, start: Instant) {
     finish(
         span,
         start,
-        Instant::now(),
+        clock_now(),
         began_this_period(ns_at(start)),
         true,
     );
@@ -350,7 +363,7 @@ pub fn record_latency_since(span: Span, start: Instant) {
     finish(
         span,
         start,
-        Instant::now(),
+        clock_now(),
         began_this_period(ns_at(start)),
         false,
     );
@@ -378,7 +391,7 @@ impl Drop for CommandGuard {
         let Some(start) = self.span.start else {
             return;
         };
-        let us = start.elapsed().as_micros() as u64;
+        let us = clock_now().saturating_duration_since(start).as_micros() as u64;
         if us >= CULPRIT_FLOOR_US {
             if let Some(index) = intern(self.name) {
                 offer_culprit(Culprit::Label(index), us + 1);
@@ -1133,12 +1146,46 @@ pub(crate) fn period_began_at(ns: u64) {
 }
 
 #[cfg(test)]
+pub(crate) struct FrozenClock;
+
+#[cfg(test)]
+impl FrozenClock {
+    pub(crate) fn now(&self) -> Instant {
+        clock_now()
+    }
+
+    pub(crate) fn advance(&self, by: Duration) -> Instant {
+        let delta = u64::try_from(by.as_nanos()).unwrap_or(u64::MAX);
+        TEST_CLOCK_NS.fetch_add(delta, Relaxed);
+        clock_now()
+    }
+}
+
+#[cfg(test)]
+impl Drop for FrozenClock {
+    fn drop(&mut self) {
+        TEST_CLOCK_FROZEN.store(false, Relaxed);
+        TEST_CLOCK_NS.store(0, Relaxed);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn freeze_clock(at_ns: u64) -> FrozenClock {
+    base();
+    TEST_CLOCK_NS.store(at_ns.max(1), Relaxed);
+    TEST_CLOCK_FROZEN.store(true, Relaxed);
+    FrozenClock
+}
+
+#[cfg(test)]
 pub(crate) fn has_culprit() -> bool {
     CULPRIT.load(Relaxed) != 0 || CULPRIT_US.load(Relaxed) != 0
 }
 
 #[cfg(test)]
 pub(crate) fn reset_for_tests() {
+    TEST_CLOCK_FROZEN.store(false, Relaxed);
+    TEST_CLOCK_NS.store(0, Relaxed);
     for histogram in SPANS
         .iter()
         .chain(FRAMES.iter().flatten())

@@ -104,6 +104,8 @@ mod tests {
             "sidebar/list_motion.rs",
             "sidebar/pager.rs",
             "swipe_pager.rs",
+            "onboarding/mod.rs",
+            "onboarding/overlay_motion.rs",
             "onboarding/section_pager.rs",
             "sidebar/group_list/motion.rs",
             "content/pane_drag.rs",

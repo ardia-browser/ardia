@@ -42,6 +42,36 @@ fn bounds(
     visual.debug_bounds(selector)
 }
 
+struct SteppedMotionClock;
+
+impl SteppedMotionClock {
+    fn enter() -> Self {
+        crate::sidebar::motion_clock::step_by_hand();
+        Self
+    }
+}
+
+impl Drop for SteppedMotionClock {
+    fn drop(&mut self) {
+        crate::sidebar::motion_clock::run_freely();
+    }
+}
+
+fn settle_onboarding(cx: &mut TestAppContext, handle: WindowHandle<OnboardingWindowView>) {
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    for _ in 0..4 {
+        crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(16));
+        visual.update(|window, _| window.refresh());
+        visual.run_until_parked();
+    }
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_secs(2));
+    for _ in 0..2 {
+        visual.update(|window, _| window.refresh());
+        visual.run_until_parked();
+    }
+}
+
 fn settings(cx: &mut TestAppContext) -> (Arc<MockUiHost>, WindowHandle<SettingsWindowView>) {
     let host = host(cx);
     let shared: Arc<dyn UiHost> = host.clone();
@@ -1086,6 +1116,7 @@ fn continuing_from_the_engine_keeps_sharing_on(cx: &mut TestAppContext) {
 fn the_plugins_step_installs_the_picked_plugins_then_continues(cx: &mut TestAppContext) {
     use crate::host::{OfficialPlugin, OfficialPluginState};
     use crate::onboarding::plugins_step::Phase;
+    let _clock = SteppedMotionClock::enter();
     let host = host(cx);
     host.set_official_plugins(
         Some(vec![OfficialPlugin {
@@ -1113,6 +1144,7 @@ fn the_plugins_step_installs_the_picked_plugins_then_continues(cx: &mut TestAppC
             cx.notify();
         })
         .expect("open");
+    settle_onboarding(cx, handle);
     assert!(bounds(cx, handle.into(), "onboarding-plugin-cli").is_some());
     click(cx, handle.into(), "onboarding-next");
     assert_eq!(
@@ -1121,6 +1153,7 @@ fn the_plugins_step_installs_the_picked_plugins_then_continues(cx: &mut TestAppC
             .expect("open"),
         Phase::Failed
     );
+    settle_onboarding(cx, handle);
     assert!(bounds(cx, handle.into(), "onboarding-plugin-retry-cli").is_some());
     host.set_official_plugins(
         Some(vec![OfficialPlugin {
@@ -1135,12 +1168,7 @@ fn the_plugins_step_installs_the_picked_plugins_then_continues(cx: &mut TestAppC
         }]),
         None,
     );
-    for _ in 0..3 {
-        handle
-            .update(cx, |_, window, _| window.refresh())
-            .expect("open");
-        cx.run_until_parked();
-    }
+    settle_onboarding(cx, handle);
     click(cx, handle.into(), "onboarding-plugin-retry-cli");
     assert_eq!(
         handle
@@ -1148,6 +1176,7 @@ fn the_plugins_step_installs_the_picked_plugins_then_continues(cx: &mut TestAppC
             .expect("open"),
         Phase::Installed
     );
+    settle_onboarding(cx, handle);
     assert!(bounds(cx, handle.into(), "onboarding-skip").is_none());
     click(cx, handle.into(), "onboarding-next");
     assert_eq!(

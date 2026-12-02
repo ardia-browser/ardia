@@ -192,3 +192,60 @@ test("agent-check push succeeds on the first try, retries once on a failure, and
   assert.equal(twoFailures.dispatched, false);
   assert.match(twoFailures.result.stderr, /after two tries.*fatal: remote hung up unexpectedly/);
 });
+
+test("empty --crates is rejected by both gpui-checks.sh and agent/run when Rust files changed", { skip: !canLock && "needs lockf or flock" }, () => {
+  writeFileSync(join(repo, "crates", "ardia-ui", "src", "lib.rs"), "pub fn ui() {}\npub fn guard_check() {}\n");
+  for (const args of [
+    ["--crates", "", "clippy", "test"],
+    ["--crates=", "clippy", "test"],
+    ["--crates", " , ", "clippy", "test"],
+  ]) {
+    const direct = spawnSync(join(repo, "scripts", "gpui-checks.sh"), args, {
+      cwd: repo,
+      env: env({ GPUI_CHECKS_HERE: "1" }),
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    assert.equal(direct.status, 64, direct.stderr);
+    assert.match(direct.stderr, /--crates needs a crate list/);
+
+    const ghBefore = existsSync(ghLog) ? readFileSync(ghLog, "utf8").length : 0;
+    const viaRun = spawnSync(runScript, ["--ci", "--", "scripts/gpui-checks.sh", ...args], {
+      cwd: repo,
+      env: env({ FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success" }),
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    assert.equal(viaRun.status, 64, viaRun.stderr);
+    assert.match(viaRun.stderr, /--crates cannot be empty/);
+    assert.equal((existsSync(ghLog) ? readFileSync(ghLog, "utf8").slice(ghBefore) : "").includes("dispatches"), false);
+  }
+});
+
+test("--touched CI fallback fails loudly when --print-touched fails, returns empty, or returns none with changed crates", { skip: !canLock && "needs lockf or flock" }, () => {
+  writeFileSync(join(repo, "crates", "ardia-ui", "src", "lib.rs"), "pub fn ui() {}\npub fn touched_guard() {}\n");
+  const realChecks = readFileSync(join(repo, "scripts", "gpui-checks.sh"));
+  try {
+    for (const [label, body, expected] of [
+      ["exits non-zero", "#!/bin/bash\nexit 65\n", /couldn't resolve --touched crates/],
+      ["prints empty", "#!/bin/bash\nexit 0\n", /invalid crate list: ''/],
+      ["prints none with dirty crates", "#!/bin/bash\necho none\n", /returned 'none' while crates\/ has local changes/],
+    ]) {
+      writeFileSync(join(repo, "scripts", "gpui-checks.sh"), body);
+      chmodSync(join(repo, "scripts", "gpui-checks.sh"), 0o755);
+      const ghBefore = existsSync(ghLog) ? readFileSync(ghLog, "utf8").length : 0;
+      const result = spawnSync(runScript, ["--ci", "--", "scripts/gpui-checks.sh", "--touched", "fmt", "clippy", "test"], {
+        cwd: repo,
+        env: env({ FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success" }),
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      assert.equal(result.status, 1, `${label}: ${result.stderr}`);
+      assert.match(result.stderr, expected, label);
+      assert.equal((existsSync(ghLog) ? readFileSync(ghLog, "utf8").slice(ghBefore) : "").includes("dispatches"), false, `${label} must not dispatch CI`);
+    }
+  } finally {
+    writeFileSync(join(repo, "scripts", "gpui-checks.sh"), realChecks);
+    chmodSync(join(repo, "scripts", "gpui-checks.sh"), 0o755);
+  }
+});

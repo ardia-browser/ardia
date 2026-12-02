@@ -77,17 +77,33 @@ own_changes() {
 }
 
 touched_crates() {
-  local changes line path name names=""
+  local changes line path name names="" saw_change=0
   changes="$(own_changes "$(change_base)" "$(working_tree)")" || { echo all; return; }
   while IFS= read -r line; do
     [ -n "$line" ] || continue
+    saw_change=1
     path="${line#change * }"
     case "$path" in
       crates/*/*) name="${path#crates/}"; names="$names${name%%/*}"$'\n' ;;
       *) echo all; return ;;
     esac
   done <<<"$changes"
+  if [ "$saw_change" = 1 ] && [ -z "$names" ]; then
+    echo all
+    return
+  fi
   printf '%s' "$names" | sort -u
+}
+
+require_crates_arg() {
+  local normalized="${1//,/ }"
+  local parts=()
+  read -r -a parts <<<"$normalized" || true
+  if [ ${#parts[@]} -eq 0 ]; then
+    echo "gpui-checks: --crates needs a crate list, 'all', or 'none' (got empty)" >&2
+    exit 64
+  fi
+  printf '%s' "${parts[*]}"
 }
 
 checked_inputs() {
@@ -135,8 +151,8 @@ while [ $# -gt 0 ]; do
     --touched) scope=touched; shift ;;
     --crates)
       [ $# -ge 2 ] || { echo "gpui-checks: --crates needs a list" >&2; exit 64; }
-      scope="$(printf '%s' "$2" | tr ',' ' ')"; shift 2 ;;
-    --crates=*) scope="$(printf '%s' "${1#--crates=}" | tr ',' ' ')"; shift ;;
+      scope="$(require_crates_arg "$2")"; shift 2 ;;
+    --crates=*) scope="$(require_crates_arg "${1#--crates=}")"; shift ;;
     -*) echo "gpui-checks: no option '$1'" >&2; exit 64 ;;
     *) break ;;
   esac

@@ -1770,10 +1770,6 @@ impl AppCoordinator {
         if changed {
             self.focus_browser_window(window);
             self.check_occlusion_after_focus(window);
-            #[cfg(any(target_os = "linux", windows))]
-            if let Some(hub) = crate::calendar::hub() {
-                hub.note_app_active(self.config.background || window.is_some());
-            }
             if let (Some(_), Some(hub)) = (window, crate::live::hub()) {
                 hub.note_focus();
             }

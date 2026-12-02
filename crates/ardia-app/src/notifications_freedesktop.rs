@@ -98,6 +98,7 @@ struct Shown {
     clicked: bool,
     action: String,
     activation: Option<(Instant, String)>,
+    since: Instant,
 }
 
 impl Shown {
@@ -155,22 +156,9 @@ impl Tracked {
             .map(|s| s.server)
     }
 
-    fn eviction_candidates(&self, replacing: &str) -> Vec<u32> {
-        if self.shown.len() < MAX_TRACKED {
-            return Vec::new();
-        }
-        self.shown
-            .iter()
-            .filter(|entry| entry.id != replacing)
-            .map(|entry| entry.server)
-            .collect()
-    }
-
     fn demote_eviction_candidate(&mut self, server: u32) {
-        if let Some(index) = self.shown.iter().position(|entry| entry.server == server)
-            && let Some(entry) = self.shown.remove(index)
-        {
-            self.shown.push_back(entry);
+        if let Some(entry) = self.shown.iter_mut().find(|entry| entry.server == server) {
+            entry.since = Instant::now();
         }
     }
 
@@ -201,6 +189,7 @@ impl Tracked {
             clicked: false,
             action: String::new(),
             activation: None,
+            since: Instant::now(),
         })
     }
 
@@ -388,6 +377,13 @@ async fn bus_of(address: Option<&str>) -> zbus::Result<zbus::Connection> {
 impl Shared {
     fn state(&self, backend: Backend) -> &BackendState {
         &self.states[backend.index()]
+    }
+
+    fn active_count(&self) -> usize {
+        self.states
+            .iter()
+            .map(|state| state.tracked.lock().shown.len())
+            .sum()
     }
 
     fn adopt(&self, backend: Backend, owner: Option<String>) {
@@ -1006,25 +1002,36 @@ fn retry_closes(shared: &Shared, connection: &zbus::Connection, backend: Backend
     }
 }
 
-fn reserve_slot(
-    shared: &Shared,
-    connection: &zbus::Connection,
-    backend: Backend,
-    owner: &str,
-    id: &str,
-) -> zbus::Result<()> {
-    let tracker = &shared.state(backend).tracked;
-    let candidates = tracker.lock().eviction_candidates(id);
+fn reserve_slot(shared: &Shared, connection: &zbus::Connection, id: &str) -> zbus::Result<()> {
+    if shared.active_count() < MAX_TRACKED {
+        return Ok(());
+    }
+    let mut candidates = Vec::new();
+    for backend in Backend::ALL {
+        let state = shared.state(backend);
+        let service = state.service.lock();
+        let Some(owner) = &service.owner else {
+            continue;
+        };
+        candidates.extend(
+            state
+                .tracked
+                .lock()
+                .shown
+                .iter()
+                .filter(|entry| entry.id != id)
+                .map(|entry| (entry.since, backend, owner.clone(), entry.server)),
+        );
+    }
+    candidates.sort_by_key(|&(since, _, _, _)| since);
     let deadline = Instant::now() + CALL_WAIT;
-    for server in candidates {
-        {
-            let tracked = tracker.lock();
-            if tracked.shown.len() < MAX_TRACKED {
-                return Ok(());
-            }
-            if tracked.evictions.len() >= MAX_TRACKED {
-                break;
-            }
+    for (_, backend, owner, server) in candidates {
+        if shared.active_count() < MAX_TRACKED {
+            return Ok(());
+        }
+        let tracker = &shared.state(backend).tracked;
+        if tracker.lock().evictions.len() >= MAX_TRACKED {
+            continue;
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -1032,7 +1039,7 @@ fn reserve_slot(
         }
         let result = async_io::block_on(within_wait(
             remaining.min(EVICTION_WAIT),
-            close(connection, backend, owner, server),
+            close(connection, backend, &owner, server),
         ));
         let mut tracked = tracker.lock();
         match result {
@@ -1047,7 +1054,7 @@ fn reserve_slot(
             }
         }
     }
-    if tracker.lock().shown.len() < MAX_TRACKED {
+    if shared.active_count() < MAX_TRACKED {
         return Ok(());
     }
     Err(zbus::Error::Failure(
@@ -1114,7 +1121,7 @@ fn post_to(
     let icon = note.icon.as_deref().and_then(icon_bytes);
     let desktop = service.backend == Backend::Desktop;
     retry_closes(shared, connection, service.backend, owner);
-    reserve_slot(shared, connection, service.backend, owner, &note.id)?;
+    reserve_slot(shared, connection, &note.id)?;
     let portal_server = (!desktop).then(|| NEXT_PORTAL_ID.fetch_add(1, Ordering::Relaxed));
     let action = if shared.responder.is_none() {
         String::new()
@@ -1244,6 +1251,7 @@ fn post_to(
                 clicked: false,
                 action,
                 activation: None,
+                since: Instant::now(),
             });
             (answered, if late { Some(server) } else { superseded })
         });
@@ -1299,15 +1307,16 @@ fn show(
     let service = service_for_post(shared, connection, note.silent)?;
     let backend = service.backend;
     match post_to(shared, connection, service, note, cancelled, done) {
-        Err(problem) if backend == Backend::Desktop && unavailable(&problem) => {
-            let Some(owner) = run(find_owner(connection, Backend::Portal, true))? else {
+        Err(problem) if unavailable(&problem) => {
+            let fallback = backend.other();
+            let Some(owner) = run(find_owner(connection, fallback, true))? else {
                 return Err(problem);
             };
-            if note.silent {
+            if note.silent && fallback == Backend::Portal {
                 require_silent_portal(shared, connection, &owner)?;
             }
-            let portal = adopt_service(shared, connection, Backend::Portal, owner, false);
-            post_to(shared, connection, portal, note, cancelled, done)
+            let service = adopt_service(shared, connection, fallback, owner, true);
+            post_to(shared, connection, service, note, cancelled, done)
         }
         outcome => outcome,
     }
@@ -1514,9 +1523,8 @@ mod tests {
         let mut tracked = Tracked::default();
         let mut evicted = Vec::new();
         for n in 0..(MAX_TRACKED as u32 + 2) {
-            if let Some(server) = tracked.eviction_candidates("").first().copied() {
-                evicted.push(server);
-                tracked.forget_server(server);
+            if tracked.shown.len() == MAX_TRACKED {
+                evicted.push(tracked.shown.pop_front().unwrap().server);
             }
             tracked.add(&format!("n{n}"), n + 1, n % 2 == 0, Vec::new(), true);
         }
@@ -1583,6 +1591,7 @@ mod tests {
             clicked: false,
             action: action.into(),
             activation: None,
+            since: Instant::now(),
         };
         tracked.add_post(make("open-1"));
         tracked.begin_post(Some(51), "open-3");
@@ -1920,8 +1929,13 @@ mod tests {
                                 message.body().deserialize()?;
                             let action = hints.get("default-action").map(<&str>::try_from).transpose()?.unwrap_or_default();
                             let _ = heard.send(Heard::Portal(id.clone()));
-                            if <&str>::try_from(&hints["title"])? == "Hold portal reply" {
-                                continue;
+                            match <&str>::try_from(&hints["title"])? {
+                                "Hold portal reply" => continue,
+                                "Denied portal post" => {
+                                    connection.reply_error(&header, "org.freedesktop.DBus.Error.UnknownMethod", &("unsupported",)).await?;
+                                    continue;
+                                }
+                                _ => {}
                             }
                             connection.reply(&header, &()).await?;
                             portal_posts += 1;
@@ -2409,7 +2423,7 @@ mod tests {
                 );
             }
         }
-        reserve_slot(shared, &connection, Backend::Desktop, &owner, "new").unwrap();
+        reserve_slot(shared, &connection, "new").unwrap();
         assert!(matches!(
             hearing.recv_timeout(CALL_WAIT).unwrap(),
             Heard::Close(1000)
@@ -2459,7 +2473,7 @@ mod tests {
         let owner = run(find_owner(&connection, Backend::Desktop, false))
             .unwrap()
             .unwrap();
-        shared.adopt(Backend::Desktop, Some(owner.clone()));
+        shared.adopt(Backend::Desktop, Some(owner));
         for slot in 0..MAX_TRACKED {
             shared.state(Backend::Desktop).tracked.lock().add(
                 &slot.to_string(),
@@ -2979,6 +2993,90 @@ mod tests {
                 .load(Ordering::Acquire)
         );
         run(connection.close()).unwrap();
+    }
+
+    #[test]
+    fn portal_admission_at_global_capacity_evicts_the_oldest_desktop_post() {
+        let bus = PrivateBus::start();
+        let (desktop, from_desktop) = mpsc::channel();
+        let (portal, from_portal) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_service(bus.address.clone(), desktop, ready.clone());
+        fake_backend(Backend::Portal, bus.address.clone(), portal, ready);
+        for _ in 0..2 {
+            readied.recv_timeout(CALL_WAIT).unwrap();
+        }
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        let connection = run(bus_of(Some(&bus.address))).unwrap();
+        let shared = &notifier.shared;
+        for backend in Backend::ALL {
+            let owner = run(find_owner(&connection, backend, false)).unwrap();
+            shared.adopt(backend, owner);
+        }
+        {
+            let mut tracked = shared.state(Backend::Desktop).tracked.lock();
+            for slot in 0..MAX_TRACKED {
+                tracked.add(
+                    &slot.to_string(),
+                    2000 + slot as u32,
+                    true,
+                    Vec::new(),
+                    true,
+                );
+            }
+        }
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &note("portal"),
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(matches!(
+            from_desktop.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(2000)
+        ));
+        assert!(matches!(
+            from_portal.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Portal(_)
+        ));
+        assert!(!report.recv_timeout(CALL_WAIT).unwrap().failed);
+        assert_eq!(shared.active_count(), MAX_TRACKED);
+    }
+
+    #[test]
+    fn a_definite_portal_rejection_retries_on_desktop() {
+        let bus = PrivateBus::start();
+        let (desktop, from_desktop) = mpsc::channel();
+        let (portal, from_portal) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_backend(Backend::Portal, bus.address.clone(), portal, ready.clone());
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        notifier.post_rich(&note("portal-live"));
+        let Heard::Portal(original) = from_portal.recv_timeout(CALL_WAIT).unwrap() else {
+            panic!("expected the original portal post");
+        };
+        fake_service(bus.address.clone(), desktop, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let mut denied = note("desktop-retry");
+        denied.title = "Denied portal post".into();
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &denied,
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(matches!(
+            from_portal.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Portal(_)
+        ));
+        assert!(matches!(
+            from_desktop.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        assert!(!report.recv_timeout(CALL_WAIT).unwrap().failed);
+        notifier.remove(&["portal-live".into()]);
+        assert!(
+            matches!(from_portal.recv_timeout(CALL_WAIT).unwrap(), Heard::RemovePortal(id) if id == original)
+        );
     }
 
     #[test]

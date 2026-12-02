@@ -1068,10 +1068,13 @@ fn float_utility(window: &mut gpui::Window, kind: UtilityWindowKind) {
 }
 
 fn follow_platform_focus(coordinator: &AppCoordinator, cx: &App) {
-    let active = cx
-        .active_window()
-        .and_then(|handle| coordinator.state_window_for_gpui(handle.window_id()));
-    coordinator.follow_platform_focus(active.as_ref());
+    let active = cx.active_window();
+    #[cfg(any(target_os = "linux", windows))]
+    if let Some(hub) = crate::calendar::hub() {
+        hub.note_app_active(coordinator.config().background || active.is_some());
+    }
+    let browser = active.and_then(|handle| coordinator.state_window_for_gpui(handle.window_id()));
+    coordinator.follow_platform_focus(browser.as_ref());
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

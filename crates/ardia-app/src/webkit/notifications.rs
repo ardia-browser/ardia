@@ -54,6 +54,7 @@ pub struct ShownEntry {
 #[derive(Clone, Debug, PartialEq)]
 struct Posted {
     answered: bool,
+    closed: bool,
     submitted: bool,
     engine: String,
     post: u64,
@@ -63,12 +64,12 @@ struct Posted {
 struct PostSlot {
     confirmed: Option<Posted>,
     submissions: BTreeMap<u64, Posted>,
-    withdraw_on_failure: bool,
+    withdraw_when_settled: bool,
 }
 
 impl PostSlot {
     fn should_withdraw(&self) -> bool {
-        self.withdraw_on_failure && !self.submissions.values().any(|entry| entry.submitted)
+        self.withdraw_when_settled && !self.submissions.values().any(|entry| entry.submitted)
     }
 
     fn current(&self) -> Option<&Posted> {
@@ -364,6 +365,7 @@ impl Book {
             self.next_post,
             Posted {
                 answered: false,
+                closed: false,
                 submitted: false,
                 engine: engine.to_owned(),
                 post: self.next_post,
@@ -394,9 +396,9 @@ impl Book {
             return false;
         };
         if !failed {
-            slot.confirmed = Some(entry);
+            slot.withdraw_when_settled = entry.closed;
+            slot.confirmed = (!entry.closed).then_some(entry);
             slot.submissions.retain(|token, _| *token > post);
-            slot.withdraw_on_failure = false;
         }
         let should_withdraw = slot.should_withdraw();
         if slot.current().is_none() && !should_withdraw {
@@ -405,7 +407,7 @@ impl Book {
         should_withdraw
     }
 
-    fn take_failed_withdrawal(&mut self, id: &str) -> bool {
+    fn take_deferred_withdrawal(&mut self, id: &str) -> bool {
         let Some(slot) = self
             .posted
             .get_mut(id)
@@ -413,7 +415,7 @@ impl Book {
         else {
             return false;
         };
-        slot.withdraw_on_failure = false;
+        slot.withdraw_when_settled = false;
         if slot.current().is_none() {
             self.posted.remove(id);
         }
@@ -448,13 +450,15 @@ impl Book {
         let from_submission = submitted.is_some();
         let entry =
             submitted.or_else(|| slot.confirmed.as_mut().filter(|entry| entry.post == post));
-        let Some(entry) = entry.filter(|entry| entry.engine == engine && !entry.answered) else {
+        let Some(entry) =
+            entry.filter(|entry| entry.engine == engine && !entry.answered && !entry.closed)
+        else {
             return false;
         };
         if action == "click" {
             entry.answered = true;
         } else if from_submission {
-            slot.withdraw_on_failure = false;
+            slot.withdraw_when_settled = false;
             slot.confirmed = None;
             slot.submissions.retain(|token, _| *token > post);
             if slot.submissions.is_empty() {
@@ -473,6 +477,16 @@ impl Book {
                 .confirmed
                 .as_ref()
                 .is_some_and(|entry| entry.engine == engine);
+            if slot.confirmed.is_some() && !closes_confirmed {
+                slot.submissions.retain(|_, entry| {
+                    if entry.engine != engine {
+                        return true;
+                    }
+                    entry.closed = true;
+                    entry.submitted
+                });
+                return true;
+            }
             let closes_submission = slot
                 .submissions
                 .values()
@@ -483,14 +497,14 @@ impl Book {
             let withdraw = closes_submission || (closes_confirmed && !defer_withdrawal);
             if closes_confirmed || withdraw {
                 slot.confirmed = None;
-                slot.withdraw_on_failure = defer_withdrawal;
+                slot.withdraw_when_settled = defer_withdrawal;
             }
             if withdraw {
                 native.push(id.clone());
             }
             slot.submissions
                 .retain(|_, entry| entry.engine != engine && !(withdraw && entry.submitted));
-            slot.current().is_some() || slot.withdraw_on_failure
+            slot.current().is_some() || slot.withdraw_when_settled
         });
         native
     }
@@ -1148,8 +1162,8 @@ impl AppCoordinator {
             .as_ref()
     }
 
-    fn withdraw_failed_replacement(&self, id: String) {
-        if with_book(|book| book.take_failed_withdrawal(&id)) {
+    fn withdraw_settled_notification(&self, id: String) {
+        if with_book(|book| book.take_deferred_withdrawal(&id)) {
             self.web_notifier().remove(&[id]);
         }
     }
@@ -1190,7 +1204,7 @@ impl AppCoordinator {
                 icon.settle(&report);
                 let should_withdraw = with_book(|book| book.settle_post(&id, post, report.failed));
                 if should_withdraw && let Some(app) = app.upgrade() {
-                    app.post(move |app| app.withdraw_failed_replacement(id));
+                    app.post(move |app| app.withdraw_settled_notification(id));
                 }
                 if report.failed {
                     ardia_telemetry::capture_for(
@@ -1806,6 +1820,26 @@ mod tests {
                 assert_eq!(posted_entry(&id).unwrap().post, next);
                 app.close_web_notification("submitted-replacement");
             }
+        }
+    }
+
+    #[test]
+    fn closing_a_submitted_replacement_only_withdraws_after_it_replaces_the_predecessor() {
+        for failed in [false, true] {
+            let mut book = Book::default();
+            let id = "web:close-submitted-replacement";
+            let first = book.note_posted(id, "predecessor");
+            assert!(!book.settle_post(id, first, false));
+            let replacement = book.note_posted(id, "replacement");
+            assert!(book.submitted(id, replacement));
+            assert!(book.close_engine("replacement").is_empty());
+            assert!(!book.respond(id, Some("replacement"), Some(replacement), "click"));
+            assert_eq!(book.settle_post(id, replacement, failed), !failed);
+            assert_eq!(book.take_deferred_withdrawal(id), !failed);
+            assert_eq!(
+                book.respond(id, Some("predecessor"), Some(first), "click"),
+                failed
+            );
         }
     }
 

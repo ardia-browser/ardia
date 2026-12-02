@@ -329,7 +329,10 @@ const STANDALONE_RELEASE_NOTES_DRAIN: std::time::Duration = std::time::Duration:
 
 pub(crate) enum StandaloneReleaseNotesRollback {
     Skipped,
-    Running(Option<std::sync::mpsc::Receiver<bool>>),
+    Running {
+        coordinator: Arc<AppCoordinator>,
+        receiver: Option<std::sync::mpsc::Receiver<bool>>,
+    },
 }
 
 pub(crate) fn start_standalone_release_notes_rollback(
@@ -338,7 +341,14 @@ pub(crate) fn start_standalone_release_notes_rollback(
     if !coordinator.claim_standalone_release_notes_rollback() {
         return StandaloneReleaseNotesRollback::Skipped;
     }
-    StandaloneReleaseNotesRollback::Running(start_release_notes_rollback(coordinator))
+    let receiver = start_release_notes_rollback(coordinator);
+    if receiver.is_none() {
+        coordinator.release_standalone_release_notes_rollback();
+    }
+    StandaloneReleaseNotesRollback::Running {
+        coordinator: Arc::clone(coordinator),
+        receiver,
+    }
 }
 
 pub(crate) fn settle_release_notes_rollback(
@@ -358,16 +368,21 @@ pub(crate) fn settle_release_notes_rollback(
 }
 
 pub(crate) fn finish_standalone_release_notes_rollback(rollback: StandaloneReleaseNotesRollback) {
-    let StandaloneReleaseNotesRollback::Running(rollback) = rollback else {
+    let StandaloneReleaseNotesRollback::Running {
+        coordinator,
+        receiver,
+    } = rollback
+    else {
         return;
     };
     let settled = settle_release_notes_rollback(
-        rollback.as_ref(),
+        receiver.as_ref(),
         std::time::Instant::now() + STANDALONE_RELEASE_NOTES_DRAIN,
     );
     if !settled.finished {
         log::warn!("release-notes rollback was still running at the shutdown deadline");
     } else if !settled.succeeded {
+        coordinator.release_standalone_release_notes_rollback();
         log::warn!("release-notes rollback failed before quitting");
     }
 }

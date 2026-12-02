@@ -2464,8 +2464,9 @@ mod tests {
         assert!(app.has_release_notes_rollback());
 
         let drain_started = std::time::Instant::now();
-        let crate::boot::StandaloneReleaseNotesRollback::Running(rollback) =
-            crate::boot::start_standalone_release_notes_rollback(&app)
+        let crate::boot::StandaloneReleaseNotesRollback::Running {
+            receiver: rollback, ..
+        } = crate::boot::start_standalone_release_notes_rollback(&app)
         else {
             panic!("first standalone rollback claim must start a worker");
         };
@@ -2504,6 +2505,66 @@ mod tests {
             ardia_state::ntp_extras::load_release_notes(&data),
             Some(previous)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn standalone_release_notes_rollback_retries_after_completed_failure() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("dir");
+        let data = ardia_state::DataDir::new(dir.path());
+        let previous = ardia_state::ntp_extras::ReleaseNotesDoc {
+            last_version: "0.2.50-nightly.2".into(),
+            pending: None,
+            version_tracked: true,
+        };
+        let written = ardia_state::ntp_extras::ReleaseNotesDoc {
+            last_version: "0.2.50-nightly.3".into(),
+            pending: None,
+            version_tracked: true,
+        };
+        assert!(ardia_state::ntp_extras::save_release_notes(&data, &written));
+        let (app, _wakes) = build_release_notes_coordinator(
+            dir.path(),
+            "0.2.50-nightly.3",
+            true,
+            "https://restored.example/",
+            crate::CoordinatorConfig {
+                dev_build: false,
+                ..crate::CoordinatorConfig::default()
+            },
+        );
+        app.arm_release_notes_rollback(PendingReleaseNotesRollback {
+            written,
+            previous: Some(previous.clone()),
+        });
+
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).expect("ro");
+        let first = crate::boot::start_standalone_release_notes_rollback(&app);
+        assert!(matches!(
+            first,
+            crate::boot::StandaloneReleaseNotesRollback::Running { .. }
+        ));
+        crate::boot::finish_standalone_release_notes_rollback(first);
+        assert!(app.has_release_notes_rollback());
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).expect("rw");
+
+        let retry = crate::boot::start_standalone_release_notes_rollback(&app);
+        assert!(matches!(
+            retry,
+            crate::boot::StandaloneReleaseNotesRollback::Running { .. }
+        ));
+        crate::boot::finish_standalone_release_notes_rollback(retry);
+        assert!(!app.has_release_notes_rollback());
+        assert_eq!(
+            ardia_state::ntp_extras::load_release_notes(&data),
+            Some(previous)
+        );
+        assert!(matches!(
+            crate::boot::start_standalone_release_notes_rollback(&app),
+            crate::boot::StandaloneReleaseNotesRollback::Skipped
+        ));
     }
 
     #[test]

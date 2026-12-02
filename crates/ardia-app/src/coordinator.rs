@@ -601,6 +601,11 @@ impl AppCoordinator {
             .swap(true, Ordering::AcqRel)
     }
 
+    pub(crate) fn release_standalone_release_notes_rollback(&self) {
+        self.standalone_release_notes_rollback
+            .store(false, Ordering::Release);
+    }
+
     pub(crate) fn begin_release_notes_io(&self) {
         self.release_notes_io_pending.fetch_add(1, Ordering::AcqRel);
     }

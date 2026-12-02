@@ -1,0 +1,479 @@
+use ardia_state::model::TabPin;
+use ardia_state::{Action, GroupId, TabId};
+use ardia_theme::layout::sidebar;
+use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
+
+use super::support::{Browser, creep, release, tab_row};
+use crate::sidebar::drag::{DropSpot, with_drag};
+
+fn order(browser: &Browser) -> Vec<TabId> {
+    browser
+        .state()
+        .window(browser.window.as_str())
+        .map(|w| w.tab_ids.clone())
+        .unwrap_or_default()
+}
+
+fn at(order: &[TabId], tab: &TabId) -> usize {
+    order
+        .iter()
+        .position(|t| t == tab)
+        .unwrap_or_else(|| panic!("{tab:?} is listed in {order:?}"))
+}
+
+fn pin_of(browser: &Browser, tab: &TabId) -> Option<TabPin> {
+    browser
+        .state()
+        .tab(tab.as_str())
+        .and_then(|t| t.pin.clone())
+}
+
+fn make_group(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    tabs: &[&TabId],
+    name: &str,
+    pinned: bool,
+    collapsed: bool,
+) -> GroupId {
+    browser.act(
+        cx,
+        Action::GroupTabs {
+            tabs: tabs.iter().map(|t| (*t).clone()).collect(),
+            name: name.into(),
+            pinned,
+        },
+    );
+    let group = browser
+        .state()
+        .groups
+        .values()
+        .find(|g| g.name == name)
+        .map(|g| g.id.clone())
+        .expect("the created group");
+    if collapsed {
+        browser.act(
+            cx,
+            Action::UpdateGroup {
+                group: group.clone(),
+                patch: ardia_state::actions::GroupPatch {
+                    collapsed: Some(true),
+                    ..Default::default()
+                },
+            },
+        );
+    }
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    group
+}
+
+fn group_frame(browser: &Browser, group: &GroupId) -> (f32, f32, f32) {
+    let key = crate::sidebar::drag_motion::group_row_key(group);
+    crate::sidebar::list_motion::row_frames(browser.window.as_str())
+        .into_iter()
+        .find(|(id, ..)| *id == key)
+        .map(|(_, top, left, width)| (top, left, width))
+        .unwrap_or_else(|| panic!("group {group:?} frame is recorded"))
+}
+
+fn group_header_center(browser: &Browser, group: &GroupId) -> Point<Pixels> {
+    let (top, left, width) = group_frame(browser, group);
+    let scale = crate::scale::current();
+    let y = top + (sidebar::GROUP_BORDER + sidebar::row_height() / 2.0) * scale;
+    point(Pixels::from(left + width / 2.0), Pixels::from(y))
+}
+
+fn group_header_top(browser: &Browser, group: &GroupId) -> Point<Pixels> {
+    let (top, left, width) = group_frame(browser, group);
+    let scale = crate::scale::current();
+    let y = top + (sidebar::GROUP_BORDER + 3.0) * scale;
+    point(Pixels::from(left + width / 2.0), Pixels::from(y))
+}
+
+fn group_header_bottom(browser: &Browser, group: &GroupId) -> Point<Pixels> {
+    let (top, left, width) = group_frame(browser, group);
+    let scale = crate::scale::current();
+    let y = top + (sidebar::GROUP_BORDER + sidebar::row_height() - 3.0) * scale;
+    point(Pixels::from(left + width / 2.0), Pixels::from(y))
+}
+
+fn drag_to(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+) -> Option<DropSpot> {
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    let lift = if to.y < from.y {
+        from + point(px(0.), px(-12.))
+    } else {
+        from + point(px(0.), px(12.))
+    };
+    visual.simulate_mouse_move(lift, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    creep(&mut visual, lift, to);
+    for _ in 0..3 {
+        visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        visual.run_until_parked();
+    }
+    let aimed = with_drag(browser.window.as_str(), |s| s.spot.clone());
+    release(&mut visual, to);
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    aimed
+}
+
+#[gpui::test]
+fn dragging_a_bottom_pinned_folder_above_a_collapsed_pinned_folder_keeps_it_pinned_at_top(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let t: Vec<TabId> = (0..6)
+        .map(|i| browser.new_tab(cx, &format!("https://pf{i}.test/")))
+        .collect();
+    browser.act(cx, Action::ActivateTab { tab: t[5].clone() });
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let top_folder = make_group(&browser, cx, &[&t[0], &t[1]], "Top", true, true);
+    let bottom_folder = make_group(&browser, cx, &[&t[2], &t[3]], "Bottom", true, true);
+    let from = group_header_center(&browser, &bottom_folder);
+    let target = group_header_top(&browser, &top_folder);
+    let aimed = drag_to(&browser, cx, from, target);
+    let state = browser.state();
+    assert!(
+        state.groups[&bottom_folder].pinned,
+        "bottom folder stays pinned when dragged above top folder; aimed={aimed:?}"
+    );
+    assert_eq!(state.groups[&bottom_folder].parent_id, None);
+    let ord = order(&browser);
+    assert!(
+        at(&ord, &t[2]) < at(&ord, &t[0]) && at(&ord, &t[3]) < at(&ord, &t[0]),
+        "bottom folder moves ahead of top folder: {ord:?}"
+    );
+}
+
+#[gpui::test]
+fn dragging_an_expanded_bottom_pinned_folder_above_a_collapsed_pinned_folder_keeps_it_pinned(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let t: Vec<TabId> = (0..6)
+        .map(|i| browser.new_tab(cx, &format!("https://epf{i}.test/")))
+        .collect();
+    browser.act(cx, Action::ActivateTab { tab: t[5].clone() });
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let top_folder = make_group(&browser, cx, &[&t[0], &t[1]], "Top", true, true);
+    let bottom_folder = make_group(&browser, cx, &[&t[2], &t[3]], "Bottom", true, false);
+    let from = group_header_center(&browser, &bottom_folder);
+    let target = group_header_top(&browser, &top_folder);
+    let aimed = drag_to(&browser, cx, from, target);
+    let state = browser.state();
+    assert!(
+        state.groups[&bottom_folder].pinned,
+        "expanded bottom folder stays pinned above top folder; aimed={aimed:?}"
+    );
+    assert_eq!(state.groups[&bottom_folder].parent_id, None);
+    let ord = order(&browser);
+    assert!(
+        at(&ord, &t[2]) < at(&ord, &t[0]) && at(&ord, &t[3]) < at(&ord, &t[0]),
+        "expanded bottom folder moves ahead of top folder: {ord:?}"
+    );
+}
+
+#[gpui::test]
+fn dragging_a_pinned_folder_between_two_collapsed_pinned_folders_reorders_without_unpinning(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let t: Vec<TabId> = (0..8)
+        .map(|i| browser.new_tab(cx, &format!("https://mid{i}.test/")))
+        .collect();
+    browser.act(cx, Action::ActivateTab { tab: t[7].clone() });
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let first = make_group(&browser, cx, &[&t[0], &t[1]], "First", true, true);
+    let second = make_group(&browser, cx, &[&t[2], &t[3]], "Second", true, true);
+    let third = make_group(&browser, cx, &[&t[4], &t[5]], "Third", true, true);
+    let from = group_header_center(&browser, &third);
+    let target = group_header_top(&browser, &second);
+    let aimed = drag_to(&browser, cx, from, target);
+    let state = browser.state();
+    assert!(
+        state.groups[&third].pinned,
+        "third folder stays pinned in the middle; aimed={aimed:?}"
+    );
+    assert_eq!(state.groups[&third].parent_id, None);
+    let ord = order(&browser);
+    assert!(
+        at(&ord, &t[1]) < at(&ord, &t[4]) && at(&ord, &t[5]) < at(&ord, &t[2]),
+        "third lands between first and second: {ord:?}"
+    );
+    let from_top = group_header_center(&browser, &first);
+    let target_below = group_header_bottom(&browser, &third);
+    let aimed_down = drag_to(&browser, cx, from_top, target_below);
+    let state = browser.state();
+    assert!(
+        state.groups[&first].pinned,
+        "first folder stays pinned when dragged downward between pinned folders; aimed={aimed_down:?}"
+    );
+    assert_eq!(state.groups[&first].parent_id, None);
+    let ord = order(&browser);
+    assert!(
+        at(&ord, &t[5]) < at(&ord, &t[0]) && at(&ord, &t[1]) < at(&ord, &t[2]),
+        "first lands between third and second: {ord:?}"
+    );
+}
+
+#[gpui::test]
+fn dragging_a_bottom_pinned_folder_above_a_pinned_tab_keeps_it_pinned_first(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let t: Vec<TabId> = (0..5)
+        .map(|i| browser.new_tab(cx, &format!("https://pt{i}.test/")))
+        .collect();
+    browser.act(cx, Action::ActivateTab { tab: t[4].clone() });
+    browser.act(
+        cx,
+        Action::PinTabs {
+            tabs: vec![t[0].clone()],
+            pin: Some(TabPin::Row),
+        },
+    );
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let folder = make_group(&browser, cx, &[&t[1], &t[2]], "Bottom", true, true);
+    let from = group_header_center(&browser, &folder);
+    let pinned_row = tab_row(&browser, cx, &t[0]);
+    let target = point(pinned_row.center().x, pinned_row.top() + px(3.));
+    let aimed = drag_to(&browser, cx, from, target);
+    let state = browser.state();
+    assert!(
+        state.groups[&folder].pinned,
+        "folder stays pinned above a pinned tab; aimed={aimed:?}"
+    );
+    assert_eq!(state.groups[&folder].parent_id, None);
+    assert_eq!(pin_of(&browser, &t[0]), Some(TabPin::Row));
+    let ord = order(&browser);
+    assert!(
+        at(&ord, &t[1]) < at(&ord, &t[0]) && at(&ord, &t[2]) < at(&ord, &t[0]),
+        "folder lands ahead of the pinned tab: {ord:?}"
+    );
+}
+
+#[gpui::test]
+fn dragging_a_pinned_tab_between_collapsed_pinned_folders_keeps_it_pinned(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let t: Vec<TabId> = (0..7)
+        .map(|i| browser.new_tab(cx, &format!("https://tab{i}.test/")))
+        .collect();
+    browser.act(cx, Action::ActivateTab { tab: t[6].clone() });
+    browser.act(
+        cx,
+        Action::PinTabs {
+            tabs: vec![t[0].clone()],
+            pin: Some(TabPin::Row),
+        },
+    );
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let _first = make_group(&browser, cx, &[&t[1], &t[2]], "First", true, true);
+    let second = make_group(&browser, cx, &[&t[3], &t[4]], "Second", true, true);
+    let from = tab_row(&browser, cx, &t[0]).center();
+    let target = group_header_top(&browser, &second);
+    let aimed = drag_to(&browser, cx, from, target);
+    assert_eq!(
+        pin_of(&browser, &t[0]),
+        Some(TabPin::Row),
+        "pinned tab stays pinned when dropped above a collapsed pinned folder; aimed={aimed:?}"
+    );
+    assert_eq!(browser.state().group_of(t[0].as_str()), None);
+    let ord = order(&browser);
+    assert!(
+        at(&ord, &t[2]) < at(&ord, &t[0]) && at(&ord, &t[0]) < at(&ord, &t[3]),
+        "pinned tab lands between the two pinned folders: {ord:?}"
+    );
+}
+
+#[gpui::test]
+fn dragging_an_unpinned_tab_above_a_collapsed_pinned_folder_pins_it_before_the_folder(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let t: Vec<TabId> = (0..5)
+        .map(|i| browser.new_tab(cx, &format!("https://up{i}.test/")))
+        .collect();
+    browser.act(cx, Action::ActivateTab { tab: t[4].clone() });
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let folder = make_group(&browser, cx, &[&t[0], &t[1]], "Pinned", true, true);
+    let from = tab_row(&browser, cx, &t[3]).center();
+    let target = group_header_top(&browser, &folder);
+    let aimed = drag_to(&browser, cx, from, target);
+    assert_eq!(
+        pin_of(&browser, &t[3]),
+        Some(TabPin::Row),
+        "unpinned tab becomes a pinned row before the collapsed pinned folder; aimed={aimed:?}"
+    );
+    assert_eq!(browser.state().group_of(t[3].as_str()), None);
+    let ord = order(&browser);
+    assert!(
+        at(&ord, &t[3]) < at(&ord, &t[0]),
+        "pinned tab lands ahead of the folder: {ord:?}"
+    );
+}
+
+#[gpui::test]
+fn dragging_a_nested_pinned_folder_above_a_collapsed_sibling_keeps_it_pinned_in_parent(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let t: Vec<TabId> = (0..7)
+        .map(|i| browser.new_tab(cx, &format!("https://nest{i}.test/")))
+        .collect();
+    browser.act(cx, Action::ActivateTab { tab: t[6].clone() });
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let outer = make_group(
+        &browser,
+        cx,
+        &[&t[0], &t[1], &t[2], &t[3], &t[4]],
+        "Outer",
+        true,
+        false,
+    );
+    let inner_a = make_group(&browser, cx, &[&t[0], &t[1]], "InnerA", true, true);
+    let inner_b = make_group(&browser, cx, &[&t[2], &t[3]], "InnerB", true, true);
+    assert_eq!(
+        browser.state().groups[&inner_a].parent_id,
+        Some(outer.clone())
+    );
+    assert_eq!(
+        browser.state().groups[&inner_b].parent_id,
+        Some(outer.clone())
+    );
+    let from = group_header_center(&browser, &inner_b);
+    let target = group_header_top(&browser, &inner_a);
+    let aimed = drag_to(&browser, cx, from, target);
+    let state = browser.state();
+    assert!(
+        state.groups[&inner_b].pinned,
+        "nested folder stays pinned; aimed={aimed:?}"
+    );
+    assert_eq!(
+        state.groups[&inner_b].parent_id,
+        Some(outer),
+        "nested folder stays inside its parent"
+    );
+    let ord = order(&browser);
+    assert!(
+        at(&ord, &t[2]) < at(&ord, &t[0])
+            && at(&ord, &t[3]) < at(&ord, &t[0])
+            && at(&ord, &t[1]) < at(&ord, &t[4]),
+        "inner_b moves before inner_a inside outer: {ord:?}"
+    );
+}
+
+#[gpui::test]
+fn dragging_a_pinned_split_row_above_a_collapsed_pinned_folder_keeps_it_pinned(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let t: Vec<TabId> = (0..6)
+        .map(|i| browser.new_tab(cx, &format!("https://sp{i}.test/")))
+        .collect();
+    browser.act(cx, Action::ActivateTab { tab: t[5].clone() });
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let folder = make_group(&browser, cx, &[&t[0], &t[1]], "Pinned", true, true);
+    browser.act(
+        cx,
+        Action::PinTabs {
+            tabs: vec![t[2].clone(), t[3].clone()],
+            pin: Some(TabPin::Row),
+        },
+    );
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: vec![t[2].clone(), t[3].clone()],
+            orientation: ardia_state::model::Orientation::Horizontal,
+        },
+    );
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let split_id = browser
+        .state()
+        .split_of(t[2].as_str())
+        .expect("a split")
+        .id
+        .clone();
+    let split_sel: &'static str =
+        Box::leak(format!("split-row:{}", split_id.as_str()).into_boxed_str());
+    let from = browser
+        .bounds(cx, split_sel)
+        .expect("the pinned split row")
+        .center();
+    let target = group_header_top(&browser, &folder);
+    let aimed = drag_to(&browser, cx, from, target);
+    assert_eq!(
+        pin_of(&browser, &t[2]),
+        Some(TabPin::Row),
+        "split pane 1 stays pinned; aimed={aimed:?}"
+    );
+    assert_eq!(
+        pin_of(&browser, &t[3]),
+        Some(TabPin::Row),
+        "split pane 2 stays pinned; aimed={aimed:?}"
+    );
+    let ord = order(&browser);
+    assert!(
+        at(&ord, &t[2]) < at(&ord, &t[0]) && at(&ord, &t[3]) < at(&ord, &t[0]),
+        "pinned split moves ahead of the collapsed pinned folder: {ord:?}"
+    );
+}
+
+#[gpui::test]
+fn dragging_a_folder_into_and_out_of_the_pinned_section_across_collapsed_folders_works(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let t: Vec<TabId> = (0..8)
+        .map(|i| browser.new_tab(cx, &format!("https://io{i}.test/")))
+        .collect();
+    browser.act(cx, Action::ActivateTab { tab: t[7].clone() });
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let pinned_folder = make_group(&browser, cx, &[&t[0], &t[1]], "Pinned", true, true);
+    let listed_first = make_group(&browser, cx, &[&t[2], &t[3]], "ListedA", false, true);
+    let listed_second = make_group(&browser, cx, &[&t[4], &t[5]], "ListedB", false, true);
+    let from_list = group_header_center(&browser, &listed_second);
+    let into_pins = group_header_top(&browser, &pinned_folder);
+    let aimed_in = drag_to(&browser, cx, from_list, into_pins);
+    let state = browser.state();
+    assert!(
+        state.groups[&listed_second].pinned,
+        "unpinned folder dragged above a collapsed pinned folder becomes pinned; aimed={aimed_in:?}"
+    );
+    let ord = order(&browser);
+    assert!(
+        at(&ord, &t[4]) < at(&ord, &t[0]),
+        "newly pinned folder lands ahead of the existing pinned folder: {ord:?}"
+    );
+    let from_pins = group_header_center(&browser, &listed_second);
+    let out_to_list = group_header_top(&browser, &listed_first);
+    let aimed_out = drag_to(&browser, cx, from_pins, out_to_list);
+    let state = browser.state();
+    assert!(
+        !state.groups[&listed_second].pinned,
+        "pinned folder dragged above a collapsed unpinned folder unpins; aimed={aimed_out:?}"
+    );
+    let ord = order(&browser);
+    assert!(
+        at(&ord, &t[1]) < at(&ord, &t[4]) && at(&ord, &t[5]) < at(&ord, &t[2]),
+        "unpinned folder lands right before the target unpinned folder: {ord:?}"
+    );
+}

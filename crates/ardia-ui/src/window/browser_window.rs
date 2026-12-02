@@ -1787,6 +1787,10 @@ impl BrowserWindowView {
                 scheme.eq_ignore_ascii_case(ardia_state::omnibox::url::APP_SCHEME)
             });
         if is_app_scheme {
+            if let Some(kind) = crate::host::UtilityWindowKind::from_app_url(&url) {
+                self.handle(Msg::Utility(kind), window, cx);
+                return;
+            }
             let profile = self
                 .state
                 .window(self.window_id.as_str())

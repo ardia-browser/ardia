@@ -925,7 +925,10 @@ impl AppCoordinator {
                         if !self.open_app_url(&url, profile)
                             && matches!(
                                 ardia_state::omnibox::url::app_url_route(&url),
-                                Some(ardia_state::omnibox::url::AppRoute::Engine(_))
+                                Some(
+                                    ardia_state::omnibox::url::AppRoute::Engine(_)
+                                        | ardia_state::omnibox::url::AppRoute::Settings(Some(_))
+                                )
                             )
                             && let Some(tab) = tab
                             && let Err(problem) =
@@ -2641,17 +2644,8 @@ impl AppCoordinator {
             self.effect(ShellEffect::OpenSettings(destination));
             return true;
         }
-        let page = url
-            .strip_prefix("ardia://")
-            .unwrap_or_default()
-            .split(['/', '?', '#'])
-            .next()
-            .unwrap_or_default();
-        let kind = match page {
-            "settings" => ardia_ui::UtilityWindowKind::Settings,
-            "import" => ardia_ui::UtilityWindowKind::Import,
-            "onboarding" | "welcome" => ardia_ui::UtilityWindowKind::Onboarding,
-            _ => return false,
+        let Some(kind) = ardia_ui::UtilityWindowKind::from_app_url(url) else {
+            return false;
         };
         self.effect(ShellEffect::OpenUtility(kind));
         true

@@ -1496,6 +1496,12 @@ fn unclaimed_escape_in_window_handles_little_ardia_find_fullscreen_and_peek() {
 #[test]
 fn ardia_engine_urls_translate_to_chrome_scheme_for_chromium() {
     let h = Harness::new(CoordinatorConfig::default(), |_| {});
+    h.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("engineMode", "webkit"),
+            from_sync: false,
+        })
+        .unwrap();
     let window = h.window();
     let opened = h
         .app
@@ -1517,28 +1523,112 @@ fn ardia_engine_urls_translate_to_chrome_scheme_for_chromium() {
         "materializing ardia://extensions/shortcuts opens chrome://extensions/shortcuts in Chromium"
     );
 
-    h.app
-        .dispatch_action(Action::Navigate {
-            tab: opened,
-            input: "ardia://flags".into(),
-        })
-        .unwrap();
-    h.app.pump();
-    assert_eq!(
-        h.engine.tab_info(engine_tab).unwrap().url,
-        "chrome://flags",
-        "navigating to ardia://flags loads chrome://flags in Chromium"
-    );
+    for (input, expected) in [
+        ("chrome://settings/cookies", "chrome://settings/cookies"),
+        ("ardia://settings/cookies", "chrome://settings/cookies"),
+        ("chrome://flags", "chrome://flags"),
+        ("ardia://flags", "chrome://flags"),
+        ("chrome://extensions", "chrome://extensions"),
+        (
+            "ardia://extensions/shortcuts",
+            "chrome://extensions/shortcuts",
+        ),
+        ("chrome://settings", "chrome://settings"),
+        ("chrome://gpu", "chrome://gpu"),
+        ("chrome://version", "chrome://version"),
+        (
+            "view-source:chrome://version",
+            "view-source:chrome://version",
+        ),
+        (
+            "view-source:ardia://version",
+            "view-source:chrome://version",
+        ),
+        ("about:flags", "chrome://flags"),
+        ("about:version", "chrome://version"),
+        ("about:settings", "chrome://settings"),
+    ] {
+        h.app
+            .dispatch_action(Action::Navigate {
+                tab: opened.clone(),
+                input: input.into(),
+            })
+            .unwrap();
+        h.app.pump();
+        assert_eq!(h.app.engine_tab(&opened), Some(engine_tab), "{input}");
+        assert_eq!(
+            h.engine.tab_info(engine_tab).unwrap().url,
+            expected,
+            "{input}"
+        );
+        let state = h.app.store().snapshot();
+        assert_eq!(state.tab(opened.as_str()).unwrap().url, expected, "{input}");
+        assert_eq!(
+            ardia_state::engines::tab_engine(&state, opened.as_str()),
+            ardia_state::model::PageEngine::Chromium,
+            "{input}"
+        );
+    }
 
-    h.engine.emit(ardia_engine::EngineEvent::AppUrlRequested {
-        tab: engine_tab,
-        url: "ardia://extensions/shortcuts".into(),
-        user_gesture: true,
-    });
-    h.app.pump();
-    assert_eq!(
-        h.engine.tab_info(engine_tab).unwrap().url,
-        "chrome://extensions/shortcuts",
-        "AppUrlRequested for an engine page navigates Chromium to chrome://extensions/shortcuts"
-    );
+    for (input, expected) in [
+        ("ardia://flags", "chrome://flags"),
+        ("ardia://settings/cookies", "chrome://settings/cookies"),
+        (
+            "ardia://extensions/shortcuts",
+            "chrome://extensions/shortcuts",
+        ),
+    ] {
+        h.app.take_effects();
+        h.engine.emit(EngineEvent::AppUrlRequested {
+            tab: engine_tab,
+            url: input.into(),
+            user_gesture: true,
+        });
+        h.app.pump();
+        assert_eq!(
+            h.engine.tab_info(engine_tab).unwrap().url,
+            expected,
+            "{input}"
+        );
+        assert!(!h.app.take_effects().iter().any(|effect| matches!(
+            effect,
+            ardia_app::ShellEffect::OpenSettings(_)
+                | ardia_app::ShellEffect::OpenUtility(ardia_ui::UtilityWindowKind::Settings)
+        )));
+    }
+
+    for input in [
+        "ardia://history",
+        "ardia://bookmarks",
+        "ardia://downloads",
+        "ardia://newtab",
+    ] {
+        h.engine.emit(EngineEvent::AppUrlRequested {
+            tab: engine_tab,
+            url: input.into(),
+            user_gesture: true,
+        });
+        h.app.pump();
+        assert_eq!(h.app.internal_page_of(&opened).unwrap().url(), input);
+        assert_eq!(
+            h.engine.tab_info(engine_tab).unwrap().url,
+            "chrome://extensions/shortcuts"
+        );
+    }
+
+    for input in ["ardia://welcome", "ardia://onboarding"] {
+        h.engine.emit(EngineEvent::AppUrlRequested {
+            tab: engine_tab,
+            url: input.into(),
+            user_gesture: true,
+        });
+        h.app.pump();
+        assert!(
+            h.app
+                .take_effects()
+                .contains(&ardia_app::ShellEffect::OpenUtility(
+                    ardia_ui::UtilityWindowKind::Onboarding
+                ))
+        );
+    }
 }

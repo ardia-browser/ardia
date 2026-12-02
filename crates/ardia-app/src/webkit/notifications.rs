@@ -63,9 +63,14 @@ struct Posted {
 struct PostSlot {
     confirmed: Option<Posted>,
     submissions: BTreeMap<u64, Posted>,
+    withdraw_on_failure: bool,
 }
 
 impl PostSlot {
+    fn should_withdraw(&self) -> bool {
+        self.withdraw_on_failure && !self.submissions.values().any(|entry| entry.submitted)
+    }
+
     fn current(&self) -> Option<&Posted> {
         self.submissions
             .last_key_value()
@@ -381,20 +386,38 @@ impl Book {
         true
     }
 
-    fn settle_post(&mut self, id: &str, post: u64, failed: bool) {
+    fn settle_post(&mut self, id: &str, post: u64, failed: bool) -> bool {
         let Some(slot) = self.posted.get_mut(id) else {
-            return;
+            return false;
         };
         let Some(entry) = slot.submissions.remove(&post) else {
-            return;
+            return false;
         };
         if !failed {
             slot.confirmed = Some(entry);
             slot.submissions.retain(|token, _| *token > post);
+            slot.withdraw_on_failure = false;
         }
+        let should_withdraw = slot.should_withdraw();
+        if slot.current().is_none() && !should_withdraw {
+            self.posted.remove(id);
+        }
+        should_withdraw
+    }
+
+    fn take_failed_withdrawal(&mut self, id: &str) -> bool {
+        let Some(slot) = self
+            .posted
+            .get_mut(id)
+            .filter(|slot| slot.should_withdraw())
+        else {
+            return false;
+        };
+        slot.withdraw_on_failure = false;
         if slot.current().is_none() {
             self.posted.remove(id);
         }
+        true
     }
 
     fn invalidate_confirmed(&mut self, id: &str, post: u64) {
@@ -431,6 +454,7 @@ impl Book {
         if action == "click" {
             entry.answered = true;
         } else if from_submission {
+            slot.withdraw_on_failure = false;
             slot.confirmed = None;
             slot.submissions.retain(|token, _| *token > post);
             if slot.submissions.is_empty() {
@@ -445,21 +469,28 @@ impl Book {
     fn close_engine(&mut self, engine: &str) -> Vec<String> {
         let mut native = Vec::new();
         self.posted.retain(|id, slot| {
-            let withdraw = slot
+            let closes_confirmed = slot
                 .confirmed
                 .as_ref()
-                .is_some_and(|entry| entry.engine == engine)
-                || slot
-                    .submissions
-                    .values()
-                    .any(|entry| entry.submitted && entry.engine == engine);
+                .is_some_and(|entry| entry.engine == engine);
+            let closes_submission = slot
+                .submissions
+                .values()
+                .any(|entry| entry.submitted && entry.engine == engine);
+            let defer_withdrawal = closes_confirmed
+                && !closes_submission
+                && slot.submissions.values().any(|entry| entry.submitted);
+            let withdraw = closes_submission || (closes_confirmed && !defer_withdrawal);
+            if closes_confirmed || withdraw {
+                slot.confirmed = None;
+                slot.withdraw_on_failure = defer_withdrawal;
+            }
             if withdraw {
                 native.push(id.clone());
-                slot.confirmed = None;
             }
             slot.submissions
                 .retain(|_, entry| entry.engine != engine && !(withdraw && entry.submitted));
-            slot.current().is_some()
+            slot.current().is_some() || slot.withdraw_on_failure
         });
         native
     }
@@ -469,6 +500,7 @@ fn note_posted(id: &str, engine: &str) -> u64 {
     with_book(|book| book.note_posted(id, engine))
 }
 
+#[cfg(test)]
 fn settle_post(id: &str, post: u64, failed: bool) {
     with_book(|book| book.settle_post(id, post, failed));
 }
@@ -1116,6 +1148,12 @@ impl AppCoordinator {
             .as_ref()
     }
 
+    fn withdraw_failed_replacement(&self, id: String) {
+        if with_book(|book| book.take_failed_withdrawal(&id)) {
+            self.web_notifier().remove(&[id]);
+        }
+    }
+
     fn post_web(
         &self,
         rich: &RichNotification,
@@ -1145,11 +1183,15 @@ impl AppCoordinator {
                 );
             })
         };
+        let app = self.weak();
         self.web_notifier().post_rich_with_failure(
             rich,
             Box::new(move |report| {
                 icon.settle(&report);
-                settle_post(&id, post, report.failed);
+                let should_withdraw = with_book(|book| book.settle_post(&id, post, report.failed));
+                if should_withdraw && let Some(app) = app.upgrade() {
+                    app.post(move |app| app.withdraw_failed_replacement(id));
+                }
                 if report.failed {
                     ardia_telemetry::capture_for(
                         WEB_NOTIFICATION_FAILED_EVENT,
@@ -1690,6 +1732,81 @@ mod tests {
         );
         assert!(with_book(|book| book.submitted(id, next)));
         app.close_web_notification("fetching-wire");
+    }
+
+    #[test]
+    fn closing_a_visible_post_waits_for_its_submitted_replacement() {
+        use crate::notifications::PostDone;
+        use std::sync::mpsc;
+
+        struct DeferredNotifier {
+            posted: mpsc::Sender<PostDone>,
+            removed: std::sync::Mutex<Vec<String>>,
+        }
+
+        impl Notifier for DeferredNotifier {
+            fn post(&self, _: &str, _: &str, _: &str) {
+                unreachable!();
+            }
+
+            fn post_rich_reporting(&self, _: &RichNotification, done: PostDone) {
+                self.posted.send(done).expect("the test receives the post");
+            }
+
+            fn remove(&self, ids: &[String]) {
+                self.removed.lock().unwrap().extend_from_slice(ids);
+            }
+
+            fn app_active(&self) -> bool {
+                false
+            }
+        }
+
+        for failed in [false, true] {
+            let (app, _) = notes_app("close-visible-during-submission");
+            let (posted, reports) = mpsc::channel();
+            let notifier = Arc::new(DeferredNotifier {
+                posted,
+                removed: std::sync::Mutex::default(),
+            });
+            assert!(app.web_notifier.set(notifier.clone()).is_ok());
+            let id = format!("web:close-during-submission-{failed}");
+            let first = note_posted(&id, "close-submitted-predecessor");
+            settle_post(&id, first, false);
+            let next = note_posted(&id, "submitted-replacement");
+            app.post_web(
+                &posted_rich(&id, "submitted-replacement", next, None),
+                TempIcon::new(None),
+                SentWeb::default(),
+                crate::counted::token(),
+            );
+            let report = reports.try_recv().unwrap();
+            app.close_web_notification("close-submitted-predecessor");
+            assert!(notifier.removed.lock().unwrap().is_empty());
+            assert_eq!(posted_entry(&id).unwrap().post, next);
+            assert!(!with_book(|book| book.respond(
+                &id,
+                Some("close-submitted-predecessor"),
+                Some(first),
+                "click",
+            )));
+            report(PostReport {
+                failed,
+                ..PostReport::default()
+            });
+            app.pump();
+            if failed {
+                assert_eq!(
+                    notifier.removed.lock().unwrap().as_slice(),
+                    std::slice::from_ref(&id)
+                );
+                assert!(posted_entry(&id).is_none());
+            } else {
+                assert!(notifier.removed.lock().unwrap().is_empty());
+                assert_eq!(posted_entry(&id).unwrap().post, next);
+                app.close_web_notification("submitted-replacement");
+            }
+        }
     }
 
     #[test]

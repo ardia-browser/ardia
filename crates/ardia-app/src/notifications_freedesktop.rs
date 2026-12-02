@@ -20,6 +20,7 @@ pub const MAX_TRACKED: usize = 64;
 pub const MAX_EARLY: usize = 16;
 pub const MAX_TITLE_BYTES: usize = 1024;
 pub const MAX_BODY_BYTES: usize = 4096;
+const EVICTION_WAIT: Duration = Duration::from_millis(250);
 const MAX_PENDING: usize = 16;
 const CLOSED_BY_USER: u32 = 2;
 const CALL_WAIT: Duration = Duration::from_secs(5);
@@ -161,6 +162,14 @@ impl Tracked {
             .filter(|entry| entry.id != replacing)
             .map(|entry| entry.server)
             .collect()
+    }
+
+    fn demote_eviction_candidate(&mut self, server: u32) {
+        if let Some(index) = self.shown.iter().position(|entry| entry.server == server)
+            && let Some(entry) = self.shown.remove(index)
+        {
+            self.shown.push_back(entry);
+        }
     }
 
     #[cfg(test)]
@@ -845,6 +854,13 @@ fn service_for_post(
                     && backend == Backend::Portal
                     && let Err(problem) = require_silent_portal(shared, connection, &owner)
                 {
+                    let active = shared.service.lock();
+                    if active.backend == Backend::Portal
+                        && active.owner.as_deref() == Some(owner.as_str())
+                        && !shared.tracked.lock().shown.is_empty()
+                    {
+                        return Err(problem);
+                    }
                     failure = Some(problem);
                     continue;
                 }
@@ -948,16 +964,20 @@ fn reserve_slot(
         if shared.tracked.lock().shown.len() < MAX_TRACKED {
             return Ok(());
         }
-        let Some(result) = async_io::block_on(within_wait(
-            deadline.saturating_duration_since(Instant::now()),
-            close(connection, backend, owner, server),
-        )) else {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
             break;
-        };
-        if result.is_ok() {
-            shared.tracked.lock().forget_server(server);
+        }
+        let result = async_io::block_on(within_wait(
+            remaining.min(EVICTION_WAIT),
+            close(connection, backend, owner, server),
+        ));
+        let mut tracked = shared.tracked.lock();
+        if matches!(result, Some(Ok(()))) {
+            tracked.forget_server(server);
             return Ok(());
         }
+        tracked.demote_eviction_candidate(server);
     }
     if reusing_slot || shared.tracked.lock().shown.len() < MAX_TRACKED {
         return Ok(());
@@ -1121,7 +1141,7 @@ fn post_to(
                 },
                 done,
             );
-            let posted = posted.or_else(|| (!reusing_slot).then_some(Ok(server)));
+            let posted = posted.or(Some(Ok(server)));
             (posted, copied, late)
         }
     };
@@ -2274,6 +2294,49 @@ mod tests {
     }
 
     #[test]
+    fn unanswered_eviction_close_is_demoted_and_the_next_candidate_frees_a_slot() {
+        let bus = PrivateBus::start();
+        let (heard, hearing) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_service(bus.address.clone(), heard, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        let shared = &notifier.shared;
+        let connection = run(bus_of(Some(&bus.address))).unwrap();
+        let owner = run(find_owner(&connection, Backend::Desktop, false))
+            .unwrap()
+            .unwrap();
+        shared.adopt(Backend::Desktop, Some(owner.clone()));
+        for slot in 0..MAX_TRACKED {
+            shared.tracked.lock().add(
+                &slot.to_string(),
+                2000 + slot as u32,
+                true,
+                Vec::new(),
+                true,
+            );
+        }
+        call_fake_service(&bus.address, "HoldClose");
+        reserve_slot(shared, &connection, Backend::Desktop, &owner, "new", false).unwrap();
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(2000)
+        ));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(2001)
+        ));
+        let mut tracked = shared.tracked.lock();
+        assert_eq!(tracked.shown.len(), MAX_TRACKED - 1);
+        assert_eq!(tracked.shown.back().unwrap().server, 2000);
+        assert!(
+            tracked
+                .response(2000, Signal::Action(String::new(), None))
+                .is_some()
+        );
+    }
+
+    #[test]
     fn a_replacement_reports_success_before_the_predecessor_closes() {
         let bus = PrivateBus::start();
         let (heard, hearing) = mpsc::channel();
@@ -2465,6 +2528,55 @@ mod tests {
     }
 
     #[test]
+    fn an_unanswered_portal_replacement_withdraws_the_reused_native_id() {
+        let bus = PrivateBus::start();
+        let (heard, hearing) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_backend(Backend::Portal, bus.address.clone(), heard, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        notifier.post_rich(&note("portal-replacement-timeout"));
+        let Heard::Portal(original) = hearing.recv_timeout(CALL_WAIT).unwrap() else {
+            panic!("expected the original portal post");
+        };
+        let mut offered = note("portal-replacement-timeout");
+        offered.title = "Hold portal reply".into();
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &offered,
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        let Heard::Portal(reserved) = hearing.recv_timeout(CALL_WAIT).unwrap() else {
+            panic!("expected portal post");
+        };
+        assert_eq!(reserved, original);
+        assert!(
+            report
+                .recv_timeout(CALL_WAIT + Duration::from_secs(2))
+                .unwrap()
+                .failed
+        );
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT + Duration::from_secs(2)).unwrap(),
+            Heard::RemovePortal(removed) if removed == reserved
+        ));
+        notifier.post_rich(&note("after-timeout"));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Portal(_)
+        ));
+        assert!(
+            notifier
+                .shared
+                .tracked
+                .lock()
+                .shown
+                .iter()
+                .all(|entry| entry.id != "portal-replacement-timeout")
+        );
+    }
+
+    #[test]
     fn unsupported_silent_fallback_preserves_desktop_records_and_desktop_can_recover() {
         let bus = PrivateBus::start();
         let (desktop, from_desktop) = mpsc::channel();
@@ -2510,6 +2622,39 @@ mod tests {
                 .backend,
             Backend::Desktop
         );
+    }
+
+    #[test]
+    fn a_silent_post_never_displaces_a_live_version_one_portal_session() {
+        let bus = PrivateBus::start();
+        let (portal, from_portal) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_backend(Backend::Portal, bus.address.clone(), portal, ready.clone());
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        call_fake_backend(&bus.address, Backend::Portal, "PortalV1");
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        notifier.post_rich(&note("portal-live"));
+        let Heard::Portal(original) = from_portal.recv_timeout(CALL_WAIT).unwrap() else {
+            panic!("expected the original portal post");
+        };
+        let (desktop, from_desktop) = mpsc::channel();
+        fake_service(bus.address.clone(), desktop, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let mut denied = note("silent");
+        denied.title = "Denied post".into();
+        denied.silent = true;
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &denied,
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(report.recv_timeout(CALL_WAIT).unwrap().failed);
+        assert!(from_desktop.try_recv().is_err());
+        notifier.remove(&["portal-live".into()]);
+        assert!(matches!(
+            from_portal.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::RemovePortal(id) if id == original
+        ));
     }
 
     #[test]

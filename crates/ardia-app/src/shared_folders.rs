@@ -1399,6 +1399,7 @@ pub struct SharedFolders {
     mutations: Mutex<Mutations>,
     mutations_settled: Condvar,
     saving: Mutex<()>,
+    binding_changes: Mutex<()>,
     #[cfg(test)]
     after_save_snapshot: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     wake: Condvar,
@@ -1455,6 +1456,7 @@ impl SharedFolders {
             mutations: Mutex::new(Mutations::default()),
             mutations_settled: Condvar::new(),
             saving: Mutex::new(()),
+            binding_changes: Mutex::new(()),
             #[cfg(test)]
             after_save_snapshot: Mutex::new(None),
             wake: Condvar::new(),
@@ -1617,7 +1619,11 @@ impl SharedFolders {
     }
 
     fn save(&self) -> bool {
-        let saving = self.saving.lock();
+        let _saving = self.saving.lock();
+        self.save_locked()
+    }
+
+    fn save_locked(&self) -> bool {
         let folders = self.folders.lock().clone();
         #[cfg(test)]
         if let Some(between) = self.after_save_snapshot.lock().take() {
@@ -1626,7 +1632,6 @@ impl SharedFolders {
         let saved = save_folders(&self.data_dir, &folders, Some(&self.store));
         self.save_failed
             .store(saved.is_err(), std::sync::atomic::Ordering::Release);
-        drop(saving);
         if let Err(problem) = &saved {
             log::warn!("the shared folders list wasn't saved: {problem}");
         }
@@ -1682,6 +1687,7 @@ impl SharedFolders {
         let Some(_pass) = self.admit() else {
             return false;
         };
+        let _binding = self.binding_changes.lock();
         self.folders.lock().insert(
             (profile.as_str().to_owned(), key.to_owned()),
             Folder {
@@ -1697,10 +1703,36 @@ impl SharedFolders {
     }
 
     pub fn bind_if_unbound(&self, profile: &ProfileId, key: &str, made: &Resolved) -> Binding {
-        if self.bound(profile, key).is_some() {
-            return Binding::AlreadyBound;
+        let Some(_pass) = self.admit() else {
+            return Binding::NotSaved;
+        };
+        let _binding = self.binding_changes.lock();
+        let _saving = self.saving.lock();
+        {
+            let mut folders = self.folders.lock();
+            let r = (profile.as_str().to_owned(), key.to_owned());
+            if folders.contains_key(&r) {
+                return Binding::AlreadyBound;
+            }
+            folders.insert(
+                r,
+                Folder {
+                    path: made.path.clone(),
+                    base: Vec::new(),
+                    added_at: ardia_state::store::now_ms(),
+                    identity: Some(made.identity),
+                },
+            );
         }
-        if self.bind(profile, key, &made.path, Some(made.identity)) {
+        let saved = self.save_locked();
+        if !saved {
+            self.folders
+                .lock()
+                .remove(&(profile.as_str().to_owned(), key.to_owned()));
+            self.rewatch();
+        }
+        self.notify();
+        if saved {
             Binding::Bound
         } else {
             Binding::NotSaved
@@ -1711,6 +1743,7 @@ impl SharedFolders {
         let Some(_pass) = self.admit() else {
             return false;
         };
+        let _binding = self.binding_changes.lock();
         let r = (profile.as_str().to_owned(), key.to_owned());
         if self.folders.lock().remove(&r).is_none() {
             return true;
@@ -1783,13 +1816,15 @@ impl SharedFolders {
         }
     }
 
-    fn upgrade_legacy(&self, profile: &ProfileId, key: &str) -> Option<Folder> {
-        let was = self.bound(profile, key)?;
+    fn upgrade_legacy(&self, profile: &ProfileId, key: &str) -> (Option<Folder>, bool) {
+        let Some(was) = self.bound(profile, key) else {
+            return (None, true);
+        };
         if was.identity.is_some() {
-            return Some(was);
+            return (Some(was), true);
         }
         match resolve(&was.path) {
-            Err(FolderError::Refused(_)) => return None,
+            Err(FolderError::Refused(_)) => return (None, true),
             Err(_) => {}
             Ok(found) => {
                 let mut folders = self.folders.lock();
@@ -1801,19 +1836,21 @@ impl SharedFolders {
                     current.identity = Some(found.identity);
                 }
                 drop(folders);
-                self.save();
+                let saved = self.save();
+                return (self.bound(profile, key), saved);
             }
         }
-        self.bound(profile, key)
+        (self.bound(profile, key), true)
     }
 
-    pub fn round(&self, profile: &ProfileId, key: &str) {
+    pub fn round(&self, profile: &ProfileId, key: &str) -> bool {
         let Some(_pass) = self.admit() else {
-            return;
+            return true;
         };
         let r = (profile.as_str().to_owned(), key.to_owned());
-        let Some(folder) = self.upgrade_legacy(profile, key) else {
-            return;
+        let (folder, legacy_saved) = self.upgrade_legacy(profile, key);
+        let Some(folder) = folder else {
+            return legacy_saved;
         };
         let place = folder_place(&self.store.snapshot(), profile, key);
         let Place::Shown(_) = place else {
@@ -1826,20 +1863,20 @@ impl SharedFolders {
                 },
             );
             if place == Place::Gone {
-                self.unbind(profile, key);
-            } else {
-                self.set_sync(&r, SharedFolderState::Paused);
+                return self.unbind(profile, key);
             }
-            return;
+            self.set_sync(&r, SharedFolderState::Paused);
+            return legacy_saved;
         };
         let listing = read(&folder.path, folder.identity, self.ubiquity.as_ref());
         if self.bound(profile, key).as_ref() != Some(&folder) {
             self.schedule(profile, key, REMOTE_SETTLE);
-            return;
+            return legacy_saved;
         }
         let remote = match listing {
             Listing::Failed(problem) => {
-                return self.set_sync(&r, SharedFolderState::Error(problem));
+                self.set_sync(&r, SharedFolderState::Error(problem));
+                return legacy_saved;
             }
             Listing::Missing => {
                 let s = self.store.snapshot();
@@ -1848,7 +1885,8 @@ impl SharedFolders {
                         .lock()
                         .insert(r.clone(), local_signature(&s, &group, &folder.base));
                 }
-                return self.set_sync(&r, SharedFolderState::Missing);
+                self.set_sync(&r, SharedFolderState::Missing);
+                return legacy_saved;
             }
             Listing::Found(remote) => remote,
         };
@@ -1856,18 +1894,19 @@ impl SharedFolders {
             self.merge_into_store(profile, key, &folder, &remote)
         else {
             self.schedule(profile, key, REMOTE_SETTLE);
-            return;
+            return legacy_saved;
         };
         let planned = sf::plan_files(&level, &folder.base, ardia_state::store::now_ms());
         let _ = &mut level;
         let settled = local_signature(&self.store.snapshot(), &group, &planned.base);
         if !self.store.flush(SAVE_WAIT) {
             self.schedule(profile, key, CONFLICT_RETRY);
-            return self.set_sync(&r, SharedFolderState::Syncing);
+            self.set_sync(&r, SharedFolderState::Syncing);
+            return legacy_saved;
         }
         if self.bound(profile, key).as_ref() != Some(&folder) {
             self.schedule(profile, key, REMOTE_SETTLE);
-            return;
+            return legacy_saved;
         }
         let conflicts = if planned.ops.is_empty() {
             Ok(Vec::new())
@@ -1879,6 +1918,7 @@ impl SharedFolders {
                 self.ubiquity.as_ref(),
             )
         };
+        let mut saved = legacy_saved;
         match conflicts {
             Err(problem) => self.set_sync(&r, SharedFolderState::Error(problem)),
             Ok(conflicts) if !conflicts.is_empty() => {
@@ -1889,7 +1929,7 @@ impl SharedFolders {
                 if let Some(current) = self.folders.lock().get_mut(&r) {
                     current.base = planned.base;
                 }
-                self.save();
+                saved = self.save();
                 self.signatures.lock().insert(r.clone(), settled);
                 self.plan.lock().check_local_at = Some(Instant::now());
                 self.set_sync(
@@ -1902,6 +1942,7 @@ impl SharedFolders {
                 );
             }
         }
+        saved
     }
 
     fn merge_into_store(
@@ -2369,6 +2410,38 @@ fn group_label(s: &BrowserState, group: &GroupId) -> String {
         .unwrap_or_default()
 }
 
+fn bind_created_folder(
+    folders: &SharedFolders,
+    profile: &ProfileId,
+    key: &str,
+    made: &Resolved,
+) -> Binding {
+    let result = folders.bind_if_unbound(profile, key, made);
+    if result != Binding::Bound {
+        discard(made);
+    }
+    result
+}
+
+fn bind_selected_folder(
+    folders: &SharedFolders,
+    profile: &ProfileId,
+    key: &str,
+    found: &Resolved,
+    rollback: impl FnOnce(),
+) -> bool {
+    if folders.bind_if_unbound(profile, key, found) == Binding::Bound {
+        true
+    } else {
+        rollback();
+        false
+    }
+}
+
+fn rollback_added_group(store: &BrowserStore, group: GroupId) {
+    let _ = store.dispatch(Action::DeleteGroup { group });
+}
+
 pub fn add_shared_folder(
     engine: &crate::sync_engine::SyncEngine,
     window: &ardia_state::WindowId,
@@ -2450,17 +2523,32 @@ pub fn add_shared_folder(
         )?;
         c.store.replace(next);
         let key = c.store.snapshot().groups.get(&group)?.pin_key().to_owned();
-        Some(key)
+        Some((group, key))
     })
     .flatten();
-    let Some(key) = made else {
+    let Some((group, key)) = made else {
         return SyncAnswer::Flag(false);
     };
-    if !folders.bind(&profile, &key, &found.path, Some(found.identity)) {
+    if !bind_selected_folder(&folders, &profile, &key, &found, || {
+        on_main(engine, move |c| {
+            rollback_added_group(&c.store, group);
+        });
+    }) {
         return SyncAnswer::Failed(SAVE_FAILED.to_owned());
     }
     folders.round(&profile, &key);
     SyncAnswer::Done
+}
+
+fn share_round(
+    folders: &SharedFolders,
+    profile: &ProfileId,
+    key: &str,
+    after: impl FnOnce(),
+) -> bool {
+    let saved = folders.round(profile, key);
+    after();
+    saved
 }
 
 pub fn share_folder(
@@ -2507,16 +2595,11 @@ pub fn share_folder(
                 return SyncAnswer::Failed(problem.text());
             }
         };
-        match folders.bind_if_unbound(&g.profile_id, &key, &made) {
-            Binding::Bound => {}
-            Binding::AlreadyBound => {
-                discard(&made);
-            }
-            Binding::NotSaved => return SyncAnswer::Failed(SAVE_FAILED.to_owned()),
+        if bind_created_folder(&folders, &g.profile_id, &key, &made) == Binding::NotSaved {
+            return SyncAnswer::Failed(SAVE_FAILED.to_owned());
         }
     }
-    folders.round(&g.profile_id, &key);
-    if folders.save_failed() {
+    if !share_round(&folders, &g.profile_id, &key, || {}) {
         return SyncAnswer::Failed(SAVE_FAILED.to_owned());
     }
     let Some(folder) = folders.bound(&g.profile_id, &key) else {
@@ -2885,6 +2968,59 @@ mod round_tests {
     }
 
     #[test]
+    fn concurrent_binds_have_one_winner() {
+        for _ in 0..100 {
+            let data = tempfile::tempdir().unwrap();
+            let shared = tempfile::tempdir().unwrap();
+            let (store, _) = mac("w");
+            let folders = SharedFolders::new(data.path(), true, store, Weak::new());
+            let first = create(&shared.path().to_string_lossy(), None, "First").unwrap();
+            let second = create(&shared.path().to_string_lossy(), None, "Second").unwrap();
+            let barrier = Arc::new(std::sync::Barrier::new(3));
+            let handles: Vec<_> = [first, second]
+                .into_iter()
+                .map(|made| {
+                    let folders = folders.clone();
+                    let barrier = barrier.clone();
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        let result =
+                            folders.bind_if_unbound(&ProfileId::new("default"), "key", &made);
+                        (result, made.path)
+                    })
+                })
+                .collect();
+            barrier.wait();
+            let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+            assert_eq!(
+                results
+                    .iter()
+                    .filter(|(result, _)| *result == Binding::Bound)
+                    .count(),
+                1
+            );
+            assert_eq!(
+                results
+                    .iter()
+                    .filter(|(result, _)| *result == Binding::AlreadyBound)
+                    .count(),
+                1
+            );
+            let winner = results
+                .iter()
+                .find(|(result, _)| *result == Binding::Bound)
+                .unwrap();
+            assert_eq!(
+                folders
+                    .bound(&ProfileId::new("default"), "key")
+                    .unwrap()
+                    .path,
+                winner.1
+            );
+        }
+    }
+
+    #[test]
     fn a_share_whose_bind_fails_to_save_reports_not_saved() {
         let data = tempfile::tempdir().unwrap();
         let shared = tempfile::tempdir().unwrap();
@@ -2899,6 +3035,73 @@ mod round_tests {
             folders.bind_if_unbound(&profile, &key, &made),
             Binding::NotSaved,
             "Share Folder reported a binding that was never saved"
+        );
+    }
+
+    #[test]
+    fn a_successful_round_keeps_its_result_after_a_later_failed_save() {
+        let data = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        let (store, window) = mac("w");
+        let group = shared_group(&store, &window, &[]);
+        let folders = SharedFolders::new(data.path(), true, store.clone(), Weak::new());
+        let made = create(&shared.path().to_string_lossy(), None, "Team Links").unwrap();
+        let profile = ProfileId::new("default");
+        let key = store.snapshot().groups[&group].pin_key().to_owned();
+        assert!(folders.bind(&profile, &key, &made.path, Some(made.identity)));
+        let saved = share_round(&folders, &profile, &key, || {
+            std::fs::remove_file(data.path().join(DOC)).unwrap();
+            std::fs::create_dir_all(data.path().join(DOC).join("in-the-way")).unwrap();
+            assert!(!folders.save());
+        });
+        assert!(saved);
+    }
+
+    #[test]
+    fn a_failed_first_share_discards_its_folder_and_binding() {
+        let data = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        let (store, window) = mac("w");
+        let group = shared_group(&store, &window, &[]);
+        let folders = SharedFolders::new(data.path(), true, store.clone(), Weak::new());
+        let made = create(&shared.path().to_string_lossy(), None, "Team Links").unwrap();
+        let profile = ProfileId::new("default");
+        let key = store.snapshot().groups[&group].pin_key().to_owned();
+        std::fs::create_dir_all(data.path().join(DOC).join("in-the-way")).unwrap();
+        assert_eq!(
+            bind_created_folder(&folders, &profile, &key, &made),
+            Binding::NotSaved
+        );
+        assert!(folders.bound(&profile, &key).is_none());
+        assert!(!Path::new(&made.path).exists());
+    }
+
+    #[test]
+    fn a_failed_first_add_removes_its_group_and_preserves_the_directory() {
+        let data = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        std::fs::write(shared.path().join("keep.txt"), "keep").unwrap();
+        let (store, window) = mac("w");
+        let group = shared_group(&store, &window, &[]);
+        let folders = SharedFolders::new(data.path(), true, store.clone(), Weak::new());
+        let found = resolve(&shared.path().to_string_lossy()).unwrap();
+        let profile = ProfileId::new("default");
+        let key = store.snapshot().groups[&group].pin_key().to_owned();
+        std::fs::create_dir_all(data.path().join(DOC).join("in-the-way")).unwrap();
+        assert!(!bind_selected_folder(
+            &folders,
+            &profile,
+            &key,
+            &found,
+            || {
+                rollback_added_group(&store, group.clone());
+            }
+        ));
+        assert!(folders.bound(&profile, &key).is_none());
+        assert!(!store.snapshot().groups.contains_key(&group));
+        assert_eq!(
+            std::fs::read_to_string(shared.path().join("keep.txt")).unwrap(),
+            "keep"
         );
     }
 

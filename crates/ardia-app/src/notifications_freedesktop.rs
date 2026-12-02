@@ -126,6 +126,7 @@ impl Signal {
 #[derive(Default)]
 pub struct Tracked {
     shown: VecDeque<Shown>,
+    evictions: HashMap<u32, String>,
     early: VecDeque<(u32, Signal)>,
     posting: Option<(Option<u32>, String)>,
 }
@@ -133,6 +134,7 @@ pub struct Tracked {
 impl Tracked {
     pub fn forget_all(&mut self) {
         self.shown.clear();
+        self.evictions.clear();
         self.finish_post();
     }
 
@@ -153,8 +155,8 @@ impl Tracked {
             .map(|s| s.server)
     }
 
-    fn eviction_candidates(&self, replacing: &str, reusing_slot: bool) -> Vec<u32> {
-        if self.shown.len() < MAX_TRACKED || reusing_slot {
+    fn eviction_candidates(&self, replacing: &str) -> Vec<u32> {
+        if self.shown.len() < MAX_TRACKED {
             return Vec::new();
         }
         self.shown
@@ -169,6 +171,14 @@ impl Tracked {
             && let Some(entry) = self.shown.remove(index)
         {
             self.shown.push_back(entry);
+        }
+    }
+
+    fn defer_eviction(&mut self, server: u32) {
+        if let Some(index) = self.shown.iter().position(|entry| entry.server == server)
+            && let Some(entry) = self.shown.remove(index)
+        {
+            self.evictions.insert(server, entry.id);
         }
     }
 
@@ -196,7 +206,7 @@ impl Tracked {
 
     fn add_post(&mut self, shown: Shown) -> Option<NotificationResponse> {
         let server = shown.server;
-        self.shown.retain(|old| old.server != server);
+        self.forget_server(server);
         for previous in &mut self.shown {
             if previous.id == shown.id && !shown.closing {
                 previous.withdraw();
@@ -227,14 +237,27 @@ impl Tracked {
             .iter()
             .filter(|shown| shown.closing && ids.is_none_or(|ids| ids.contains(&shown.id)))
             .map(|shown| shown.server)
+            .chain(
+                self.evictions
+                    .iter()
+                    .filter(|(_, id)| ids.is_none_or(|ids| ids.contains(*id)))
+                    .map(|(server, _)| *server),
+            )
             .collect()
     }
 
     fn forget_server(&mut self, server: u32) {
         self.shown.retain(|shown| shown.server != server);
+        self.evictions.remove(&server);
     }
 
     pub fn response(&mut self, server: u32, signal: Signal) -> Option<NotificationResponse> {
+        if self.evictions.contains_key(&server) {
+            if matches!(signal, Signal::Closed(_)) {
+                self.evictions.remove(&server);
+            }
+            return None;
+        }
         let matches = |shown: &Shown| shown.server == server && signal.matches(&shown.action);
         if self.shown.iter().any(matches) {
             return self.apply_signal(server, signal);
@@ -454,11 +477,15 @@ impl JobQueue {
         for state in &shared.states {
             let mut tracked = state.tracked.lock();
             tracked.suppress(ids);
-            for shown in &tracked.shown {
-                if ids.contains(&shown.id) {
-                    relevant.insert(shown.id.clone());
-                }
-            }
+            relevant.extend(
+                tracked
+                    .shown
+                    .iter()
+                    .map(|shown| &shown.id)
+                    .chain(tracked.evictions.values())
+                    .filter(|id| ids.contains(*id))
+                    .cloned(),
+            );
         }
         if !relevant.is_empty() {
             if let Some(removals) = pending.removals.as_mut()
@@ -985,17 +1012,19 @@ fn reserve_slot(
     backend: Backend,
     owner: &str,
     id: &str,
-    reusing_slot: bool,
 ) -> zbus::Result<()> {
-    let candidates = shared
-        .state(backend)
-        .tracked
-        .lock()
-        .eviction_candidates(id, reusing_slot);
+    let tracker = &shared.state(backend).tracked;
+    let candidates = tracker.lock().eviction_candidates(id);
     let deadline = Instant::now() + CALL_WAIT;
     for server in candidates {
-        if shared.state(backend).tracked.lock().shown.len() < MAX_TRACKED {
-            return Ok(());
+        {
+            let tracked = tracker.lock();
+            if tracked.shown.len() < MAX_TRACKED {
+                return Ok(());
+            }
+            if tracked.evictions.len() >= MAX_TRACKED {
+                break;
+            }
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -1005,14 +1034,20 @@ fn reserve_slot(
             remaining.min(EVICTION_WAIT),
             close(connection, backend, owner, server),
         ));
-        let mut tracked = shared.state(backend).tracked.lock();
-        if matches!(result, Some(Ok(()))) {
-            tracked.forget_server(server);
-            return Ok(());
+        let mut tracked = tracker.lock();
+        match result {
+            Some(Ok(())) => {
+                tracked.forget_server(server);
+                return Ok(());
+            }
+            Some(Err(zbus::Error::MethodError(..))) => tracked.demote_eviction_candidate(server),
+            _ => {
+                tracked.defer_eviction(server);
+                return Ok(());
+            }
         }
-        tracked.demote_eviction_candidate(server);
     }
-    if reusing_slot || shared.state(backend).tracked.lock().shown.len() < MAX_TRACKED {
+    if tracker.lock().shown.len() < MAX_TRACKED {
         return Ok(());
     }
     Err(zbus::Error::Failure(
@@ -1079,18 +1114,8 @@ fn post_to(
     let icon = note.icon.as_deref().and_then(icon_bytes);
     let desktop = service.backend == Backend::Desktop;
     retry_closes(shared, connection, service.backend, owner);
-    let replaces = state.tracked.lock().server_of(&note.id);
-    let reusing_slot = !desktop && replaces.is_some();
-    reserve_slot(
-        shared,
-        connection,
-        service.backend,
-        owner,
-        &note.id,
-        reusing_slot,
-    )?;
-    let portal_server = (!desktop)
-        .then(|| replaces.unwrap_or_else(|| NEXT_PORTAL_ID.fetch_add(1, Ordering::Relaxed)));
+    reserve_slot(shared, connection, service.backend, owner, &note.id)?;
+    let portal_server = (!desktop).then(|| NEXT_PORTAL_ID.fetch_add(1, Ordering::Relaxed));
     let action = if shared.responder.is_none() {
         String::new()
     } else if desktop {
@@ -1489,7 +1514,7 @@ mod tests {
         let mut tracked = Tracked::default();
         let mut evicted = Vec::new();
         for n in 0..(MAX_TRACKED as u32 + 2) {
-            if let Some(server) = tracked.eviction_candidates("", false).first().copied() {
+            if let Some(server) = tracked.eviction_candidates("").first().copied() {
                 evicted.push(server);
                 tracked.forget_server(server);
             }
@@ -2384,7 +2409,7 @@ mod tests {
                 );
             }
         }
-        reserve_slot(shared, &connection, Backend::Desktop, &owner, "new", false).unwrap();
+        reserve_slot(shared, &connection, Backend::Desktop, &owner, "new").unwrap();
         assert!(matches!(
             hearing.recv_timeout(CALL_WAIT).unwrap(),
             Heard::Close(1000)
@@ -2422,7 +2447,7 @@ mod tests {
     }
 
     #[test]
-    fn unanswered_eviction_close_is_demoted_and_the_next_candidate_frees_a_slot() {
+    fn an_unanswered_eviction_close_releases_one_slot_without_evicting_again() {
         let bus = PrivateBus::start();
         let (heard, hearing) = mpsc::channel();
         let (ready, readied) = mpsc::channel();
@@ -2445,23 +2470,33 @@ mod tests {
             );
         }
         call_fake_service(&bus.address, "HoldClose");
-        reserve_slot(shared, &connection, Backend::Desktop, &owner, "new", false).unwrap();
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &note("new"),
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
         assert!(matches!(
             hearing.recv_timeout(CALL_WAIT).unwrap(),
             Heard::Close(2000)
         ));
         assert!(matches!(
             hearing.recv_timeout(CALL_WAIT).unwrap(),
-            Heard::Close(2001)
+            Heard::Notify { .. }
         ));
+        assert!(!report.recv_timeout(CALL_WAIT).unwrap().failed);
+        call_fake_service(&bus.address, "FinishClose");
         let mut tracked = shared.state(Backend::Desktop).tracked.lock();
-        assert_eq!(tracked.shown.len(), MAX_TRACKED - 1);
-        assert_eq!(tracked.shown.back().unwrap().server, 2000);
+        assert_eq!(tracked.shown.len(), MAX_TRACKED);
+        assert_eq!(tracked.server_of("1"), Some(2001));
+        assert_eq!(tracked.server_of("new"), Some(42));
+        assert_eq!(tracked.closing_servers(None), [2000]);
         assert!(
             tracked
                 .response(2000, Signal::Action(String::new(), None))
-                .is_some()
+                .is_none()
         );
+        tracked.response(2000, Signal::Closed(3));
+        assert!(tracked.closing_servers(None).is_empty());
     }
 
     #[test]
@@ -2663,13 +2698,14 @@ mod tests {
     }
 
     #[test]
-    fn an_unanswered_portal_replacement_withdraws_the_reused_native_id() {
+    fn an_unanswered_portal_replacement_withdraws_only_its_own_native_id() {
         let bus = PrivateBus::start();
         let (heard, hearing) = mpsc::channel();
         let (ready, readied) = mpsc::channel();
         fake_backend(Backend::Portal, bus.address.clone(), heard, ready);
         readied.recv_timeout(CALL_WAIT).unwrap();
-        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        let notifier =
+            DesktopNotifications::answering(Some(Arc::new(|_| {})), Some(bus.address.clone()));
         notifier.post_rich(&note("portal-replacement-timeout"));
         let Heard::Portal(original) = hearing.recv_timeout(CALL_WAIT).unwrap() else {
             panic!("expected the original portal post");
@@ -2684,7 +2720,7 @@ mod tests {
         let Heard::Portal(reserved) = hearing.recv_timeout(CALL_WAIT).unwrap() else {
             panic!("expected portal post");
         };
-        assert_eq!(reserved, original);
+        assert_ne!(reserved, original);
         assert!(
             report
                 .recv_timeout(CALL_WAIT + Duration::from_secs(2))
@@ -2695,21 +2731,30 @@ mod tests {
             hearing.recv_timeout(CALL_WAIT + Duration::from_secs(2)).unwrap(),
             Heard::RemovePortal(removed) if removed == reserved
         ));
-        notifier.post_rich(&note("after-timeout"));
-        assert!(matches!(
-            hearing.recv_timeout(CALL_WAIT).unwrap(),
-            Heard::Portal(_)
-        ));
-        assert!(
-            notifier
-                .shared
-                .state(Backend::Portal)
-                .tracked
-                .lock()
+        {
+            let mut tracked = notifier.shared.state(Backend::Portal).tracked.lock();
+            let original_server = tracked
+                .server_of("portal-replacement-timeout")
+                .expect("the original post is still tracked");
+            assert_eq!(portal_id(original_server), original);
+            let original_action = tracked
                 .shown
                 .iter()
-                .all(|entry| entry.id != "portal-replacement-timeout")
-        );
+                .find(|entry| entry.server == original_server)
+                .unwrap()
+                .action
+                .clone();
+            assert!(
+                tracked
+                    .response(original_server, Signal::Action(original_action, None))
+                    .is_some()
+            );
+        }
+        notifier.remove(&["portal-replacement-timeout".into()]);
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::RemovePortal(removed) if removed == original
+        ));
     }
 
     #[test]
@@ -2959,7 +3004,11 @@ mod tests {
         let Heard::Portal(replaced) = hearing.recv_timeout(wait).unwrap() else {
             panic!("portal post expected")
         };
-        assert_eq!(first, replaced);
+        assert_ne!(first, replaced);
+        assert!(matches!(
+            hearing.recv_timeout(wait).unwrap(),
+            Heard::RemovePortal(id) if id == first
+        ));
         let click = clicks.recv_timeout(wait).unwrap();
         assert_eq!(click.id, "portal");
         assert_eq!(

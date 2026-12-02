@@ -272,11 +272,12 @@ WindowHost::TabAdmission WindowHost::AdmitTabsFor(Profile* profile) const {
     return TabAdmission::kRefused;
   }
   if (Browser* browser = ExistingBrowserFor(profile)) {
-    if (!profile->IsOffTheRecord() && browser->IsDeleteScheduled() &&
-        browser->GetTabStripModel()->empty()) {
-      return TabAdmission::kBusy;
+    if (!IsClosing(browser)) {
+      return TabAdmission::kReady;
     }
-    return IsClosing(browser) ? TabAdmission::kRefused : TabAdmission::kReady;
+    return !profile->IsOffTheRecord() && browser->GetTabStripModel()->empty()
+               ? TabAdmission::kBusy
+               : TabAdmission::kRefused;
   }
   return !IsProfileDeleting(profile) &&
                  GetBrowserWindowCreationStatusForProfile(*profile) ==

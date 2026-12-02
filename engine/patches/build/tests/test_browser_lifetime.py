@@ -106,6 +106,7 @@ auto GetBrowserWindowCreationStatusForProfile(const Profile&) {
 }
 struct Browser {
   TabStrip tabs;
+  bool closing = false;
   bool pending_delete = false;
   bool IsDeleteScheduled() const { return pending_delete; }
   TabStrip* GetTabStripModel() { return &tabs; }
@@ -114,7 +115,7 @@ struct ACBrowserWindow {
   Browser* value;
   Browser* browser() const { return value; }
 };
-bool IsClosing(Browser* browser) { return browser->IsDeleteScheduled(); }
+bool IsClosing(Browser* browser) { return browser->closing || browser->IsDeleteScheduled(); }
 
 struct ProfileRef {
   Profile* value;
@@ -270,6 +271,8 @@ int main() {
   destination.SetActiveProfile(&regular);
   assert(!destination.ExistingBrowserFor(&regular));
   Browser* retiring = destination.BrowserFor(&regular);
+  retiring->closing = true;
+  assert(destination.AdmitTabsFor(&regular) == WindowHost::TabAdmission::kBusy);
   retiring->pending_delete = true;
   assert(destination.AdmitTabsFor(&regular) == WindowHost::TabAdmission::kBusy);
   ACBrowserWindow old_window{retiring};

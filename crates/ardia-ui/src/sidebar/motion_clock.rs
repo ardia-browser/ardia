@@ -124,6 +124,10 @@ mod tests {
                 !product.contains("Instant::now()"),
                 "{file} reads the wall clock; use motion_clock::now() so a film that steps the clock sees the same time"
             );
+            assert!(
+                !product.contains(".elapsed()"),
+                "{file} reads wall-clock elapsed(); use motion_clock::since(...) so stepped-clock tests advance it deterministically"
+            );
         }
     }
 }

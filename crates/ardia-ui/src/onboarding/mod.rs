@@ -485,7 +485,9 @@ impl OnboardingWindowView {
         let started = *self
             .editor_shown
             .get_or_insert_with(crate::sidebar::motion_clock::now);
-        let t = ease_out_cubic((started.elapsed().as_secs_f32() / 0.15).min(1.0));
+        let t = ease_out_cubic(
+            (crate::sidebar::motion_clock::since(started).as_secs_f32() / 0.15).min(1.0),
+        );
         let weak = cx.weak_entity();
         let start = original.clone();
         let on_change: crate::theme_editor::Change = Rc::new(move |next, _settle, _window, cx| {

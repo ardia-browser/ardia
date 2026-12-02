@@ -193,12 +193,20 @@ test("agent-check push succeeds on the first try, retries once on a failure, and
   assert.match(twoFailures.result.stderr, /after two tries.*fatal: remote hung up unexpectedly/);
 });
 
-test("empty --crates is rejected by both gpui-checks.sh and agent/run when Rust files changed", { skip: !canLock && "needs lockf or flock" }, () => {
+test("empty, multiline, whitespace, or flag-like --crates values are rejected by both gpui-checks.sh and agent/run", { skip: !canLock && "needs lockf or flock" }, () => {
   writeFileSync(join(repo, "crates", "ardia-ui", "src", "lib.rs"), "pub fn ui() {}\npub fn guard_check() {}\n");
   for (const args of [
     ["--crates", "", "clippy", "test"],
     ["--crates=", "clippy", "test"],
     ["--crates", " , ", "clippy", "test"],
+    ["--crates", "none\nardia-app", "clippy", "test"],
+    ["--crates=none\nardia-app", "clippy", "test"],
+    ["--crates", "ardia-ui\r", "clippy", "test"],
+    ["--crates", "no ne", "clippy", "test"],
+    ["--crates", "none,ardia-ui", "clippy", "test"],
+    ["--crates", "ardia-ui,", "clippy", "test"],
+    ["--crates", "--bogus", "fmt", "clippy", "test"],
+    ["--crates=--bogus", "fmt", "clippy", "test"],
   ]) {
     const direct = spawnSync(join(repo, "scripts", "gpui-checks.sh"), args, {
       cwd: repo,
@@ -206,8 +214,8 @@ test("empty --crates is rejected by both gpui-checks.sh and agent/run when Rust 
       encoding: "utf8",
       timeout: 30_000,
     });
-    assert.equal(direct.status, 64, direct.stderr);
-    assert.match(direct.stderr, /--crates needs a crate list/);
+    assert.equal(direct.status, 64, `${JSON.stringify(args)}: ${direct.stderr}`);
+    assert.match(direct.stderr, /gpui-checks: (--crates|invalid crate name)/, JSON.stringify(args));
 
     const ghBefore = existsSync(ghLog) ? readFileSync(ghLog, "utf8").length : 0;
     const viaRun = spawnSync(runScript, ["--ci", "--", "scripts/gpui-checks.sh", ...args], {
@@ -216,19 +224,22 @@ test("empty --crates is rejected by both gpui-checks.sh and agent/run when Rust 
       encoding: "utf8",
       timeout: 30_000,
     });
-    assert.equal(viaRun.status, 64, viaRun.stderr);
-    assert.match(viaRun.stderr, /--crates cannot be empty/);
+    assert.equal(viaRun.status, 64, `${JSON.stringify(args)}: ${viaRun.stderr}`);
+    assert.match(viaRun.stderr, /--crates has an invalid crate list/, JSON.stringify(args));
     assert.equal((existsSync(ghLog) ? readFileSync(ghLog, "utf8").slice(ghBefore) : "").includes("dispatches"), false);
   }
 });
 
-test("--touched CI fallback fails loudly when --print-touched fails, returns empty, or returns none with changed crates", { skip: !canLock && "needs lockf or flock" }, () => {
+test("--touched CI fallback fails loudly on invalid --print-touched output or failing git status", { skip: !canLock && "needs lockf or flock" }, () => {
   writeFileSync(join(repo, "crates", "ardia-ui", "src", "lib.rs"), "pub fn ui() {}\npub fn touched_guard() {}\n");
   const realChecks = readFileSync(join(repo, "scripts", "gpui-checks.sh"));
   try {
     for (const [label, body, expected] of [
       ["exits non-zero", "#!/bin/bash\nexit 65\n", /couldn't resolve --touched crates/],
       ["prints empty", "#!/bin/bash\nexit 0\n", /invalid crate list: ''/],
+      ["prints multiline none+crate", "#!/bin/bash\nprintf 'none\\nardia-app\\n'\n", /invalid crate list:/],
+      ["prints whitespace split no ne", "#!/bin/bash\nprintf 'no ne\\n'\n", /invalid crate list: 'no ne'/],
+      ["prints flag token", "#!/bin/bash\nprintf -- '--bogus\\n'\n", /invalid crate list: '--bogus'/],
       ["prints none with dirty crates", "#!/bin/bash\necho none\n", /returned 'none' while crates\/ has local changes/],
     ]) {
       writeFileSync(join(repo, "scripts", "gpui-checks.sh"), body);
@@ -244,6 +255,32 @@ test("--touched CI fallback fails loudly when --print-touched fails, returns emp
       assert.match(result.stderr, expected, label);
       assert.equal((existsSync(ghLog) ? readFileSync(ghLog, "utf8").slice(ghBefore) : "").includes("dispatches"), false, `${label} must not dispatch CI`);
     }
+
+    writeFileSync(join(repo, "scripts", "gpui-checks.sh"), "#!/bin/bash\necho none\n");
+    chmodSync(join(repo, "scripts", "gpui-checks.sh"), 0o755);
+    const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    const wrapBin = mkdtempSync(join(scratch, "git-status-fail-"));
+    writeFileSync(
+      join(wrapBin, "git"),
+      `#!/bin/bash
+if [[ " $* " == *" status --porcelain -- crates"* ]]; then
+  echo "fatal: simulated git status failure" >&2
+  exit 128
+fi
+exec "${realGit}" "$@"
+`,
+    );
+    chmodSync(join(wrapBin, "git"), 0o755);
+    const ghBefore = existsSync(ghLog) ? readFileSync(ghLog, "utf8").length : 0;
+    const statusFail = spawnSync(runScript, ["--ci", "--", "scripts/gpui-checks.sh", "--touched", "fmt", "clippy", "test"], {
+      cwd: repo,
+      env: env({ PATH: `${wrapBin}:${bin}:${process.env.PATH}`, FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success" }),
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    assert.equal(statusFail.status, 1, statusFail.stderr);
+    assert.match(statusFail.stderr, /couldn't check crates\/ status to verify --touched result 'none'/);
+    assert.equal((existsSync(ghLog) ? readFileSync(ghLog, "utf8").slice(ghBefore) : "").includes("dispatches"), false);
   } finally {
     writeFileSync(join(repo, "scripts", "gpui-checks.sh"), realChecks);
     chmodSync(join(repo, "scripts", "gpui-checks.sh"), 0o755);

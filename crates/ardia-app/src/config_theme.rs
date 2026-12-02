@@ -358,9 +358,6 @@ impl ConfigTheme {
         let (changed, next_sidebar_width) = {
             #[cfg(test)]
             let _base_theme_lock = lock_base_theme();
-            if self.stopped.load(std::sync::atomic::Ordering::SeqCst) {
-                return false;
-            }
             let width_before = ardia_theme::theme_look::active_look().and_then(|l| l.sidebar_width);
             let restyled = theme_file::set_base_theme(roles);
             let relooked = ardia_theme::theme_look::set_active_look(look.clone());

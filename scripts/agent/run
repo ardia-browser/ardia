@@ -108,6 +108,25 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || { say "CI needs a git checko
 cd "$top" || exit 75
 say "$blocked; sending it to CI"
 
+validate_crates_list() {
+  local raw="$1"
+  local parts=()
+  local token
+  case "$raw" in
+    *$'\n'* | *$'\r'* | "") return 1 ;;
+    all | none) return 0 ;;
+    ,* | *, | *,,*) return 1 ;;
+  esac
+  IFS=, read -r -a parts <<<"$raw"
+  ((${#parts[@]} > 0)) || return 1
+  for token in "${parts[@]}"; do
+    if [[ "$token" == all || "$token" == none || ! "$token" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]; then
+      return 1
+    fi
+  done
+  return 0
+}
+
 [[ "$1" == "$top/"* ]] && set -- "${1#"$top/"}" "${@:2}"
 if [[ "$(basename "$1")" == gpui-checks.sh ]]; then
   args=()
@@ -123,14 +142,19 @@ if [[ "$(basename "$1")" == gpui-checks.sh ]]; then
         say "couldn't resolve --touched crates via scripts/gpui-checks.sh --print-touched"
         exit 1
       fi
-      touched=$(printf '%s' "$touched" | tr -d '[:space:]')
-      if [[ -z "$touched" || ! "$touched" =~ ^(all|none|[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*)$ ]]; then
+      if ! validate_crates_list "$touched"; then
         say "scripts/gpui-checks.sh --print-touched returned an invalid crate list: '$touched'"
         exit 1
       fi
-      if [[ "$touched" == none && -n "$(git -C "$top" status --porcelain -- crates 2>/dev/null)" ]]; then
-        say "scripts/gpui-checks.sh --print-touched returned 'none' while crates/ has local changes"
-        exit 1
+      if [[ "$touched" == none ]]; then
+        if ! dirty_crates=$(git -C "$top" status --porcelain -- crates); then
+          say "couldn't check crates/ status to verify --touched result 'none'"
+          exit 1
+        fi
+        if [[ -n "$dirty_crates" ]]; then
+          say "scripts/gpui-checks.sh --print-touched returned 'none' while crates/ has local changes"
+          exit 1
+        fi
       fi
       args+=(--crates "$touched")
     elif [[ "$arg" == --crates ]]; then
@@ -140,20 +164,16 @@ if [[ "$(basename "$1")" == gpui-checks.sh ]]; then
         exit 64
       fi
       next_val="${!next_i}"
-      normalized="${next_val//,/ }"
-      read -r -a parts <<<"$normalized" || true
-      if ((${#parts[@]} == 0)); then
-        say "scripts/gpui-checks.sh --crates cannot be empty"
+      if ! validate_crates_list "$next_val"; then
+        say "scripts/gpui-checks.sh --crates has an invalid crate list: '$next_val'"
         exit 64
       fi
       args+=(--crates "$next_val")
       skip_next=1
     elif [[ "$arg" == --crates=* ]]; then
       next_val="${arg#--crates=}"
-      normalized="${next_val//,/ }"
-      read -r -a parts <<<"$normalized" || true
-      if ((${#parts[@]} == 0)); then
-        say "scripts/gpui-checks.sh --crates cannot be empty"
+      if ! validate_crates_list "$next_val"; then
+        say "scripts/gpui-checks.sh --crates has an invalid crate list: '$next_val'"
         exit 64
       fi
       args+=("$arg")

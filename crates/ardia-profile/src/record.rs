@@ -90,8 +90,6 @@ static INPUT_WAIT_NS: AtomicU64 = AtomicU64::new(0);
 static ACTION_IN_FLIGHT: Mutex<Option<fn() -> &'static str>> = Mutex::new(None);
 static BASE: OnceLock<Instant> = OnceLock::new();
 #[cfg(test)]
-static TEST_CLOCK_FROZEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-#[cfg(test)]
 static TEST_CLOCK_NS: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
@@ -106,8 +104,11 @@ pub fn base() -> Instant {
 #[inline]
 pub(crate) fn clock_now() -> Instant {
     #[cfg(test)]
-    if TEST_CLOCK_FROZEN.load(Relaxed) {
-        return base() + Duration::from_nanos(TEST_CLOCK_NS.load(Relaxed));
+    {
+        let frozen = TEST_CLOCK_NS.load(Relaxed);
+        if frozen != 0 {
+            return base() + Duration::from_nanos(frozen);
+        }
     }
     Instant::now()
 }
@@ -1156,7 +1157,9 @@ impl FrozenClock {
 
     pub(crate) fn advance(&self, by: Duration) -> Instant {
         let delta = u64::try_from(by.as_nanos()).unwrap_or(u64::MAX);
-        TEST_CLOCK_NS.fetch_add(delta, Relaxed);
+        let _ = TEST_CLOCK_NS.try_update(Relaxed, Relaxed, |current| {
+            Some(current.saturating_add(delta).max(1))
+        });
         clock_now()
     }
 }
@@ -1164,7 +1167,6 @@ impl FrozenClock {
 #[cfg(test)]
 impl Drop for FrozenClock {
     fn drop(&mut self) {
-        TEST_CLOCK_FROZEN.store(false, Relaxed);
         TEST_CLOCK_NS.store(0, Relaxed);
     }
 }
@@ -1173,7 +1175,6 @@ impl Drop for FrozenClock {
 pub(crate) fn freeze_clock(at_ns: u64) -> FrozenClock {
     base();
     TEST_CLOCK_NS.store(at_ns.max(1), Relaxed);
-    TEST_CLOCK_FROZEN.store(true, Relaxed);
     FrozenClock
 }
 
@@ -1184,7 +1185,6 @@ pub(crate) fn has_culprit() -> bool {
 
 #[cfg(test)]
 pub(crate) fn reset_for_tests() {
-    TEST_CLOCK_FROZEN.store(false, Relaxed);
     TEST_CLOCK_NS.store(0, Relaxed);
     for histogram in SPANS
         .iter()

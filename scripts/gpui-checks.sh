@@ -96,13 +96,38 @@ touched_crates() {
 }
 
 require_crates_arg() {
-  local normalized="${1//,/ }"
+  local raw="$1"
   local parts=()
-  read -r -a parts <<<"$normalized" || true
+  local token
+  case "$raw" in
+    *$'\n'* | *$'\r'*)
+      echo "gpui-checks: --crates must be a single line (got multiline value)" >&2
+      exit 64
+      ;;
+    "")
+      echo "gpui-checks: --crates needs a crate list, 'all', or 'none' (got empty)" >&2
+      exit 64
+      ;;
+    all | none)
+      printf '%s' "$raw"
+      return
+      ;;
+    ,* | *, | *,,*)
+      echo "gpui-checks: --crates has an empty entry in '$raw'" >&2
+      exit 64
+      ;;
+  esac
+  IFS=, read -r -a parts <<<"$raw"
   if [ ${#parts[@]} -eq 0 ]; then
     echo "gpui-checks: --crates needs a crate list, 'all', or 'none' (got empty)" >&2
     exit 64
   fi
+  for token in "${parts[@]}"; do
+    if [ "$token" = all ] || [ "$token" = none ] || [[ ! "$token" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]; then
+      echo "gpui-checks: invalid crate name '$token' in --crates" >&2
+      exit 64
+    fi
+  done
   printf '%s' "${parts[*]}"
 }
 

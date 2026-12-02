@@ -1188,6 +1188,42 @@ fn the_plugins_step_installs_the_picked_plugins_then_continues(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn the_onboarding_theme_editor_fade_finishes_when_the_motion_clock_advances(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedMotionClock::enter();
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_secs(10));
+    let host = host(cx);
+    let shared: Arc<dyn UiHost> = host;
+    let handle = cx
+        .update(|cx| open_onboarding_window(shared, cx))
+        .expect("onboarding opens")
+        .downcast::<OnboardingWindowView>()
+        .expect("an onboarding window");
+    cx.run_until_parked();
+    let wants_at_start = handle
+        .update(cx, |view, _, cx| {
+            view.wants_frame = false;
+            assert!(view.theme_editor_card(cx).is_some());
+            view.wants_frame
+        })
+        .expect("open");
+    assert!(wants_at_start, "editor fade starts requesting frames");
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(200));
+    let wants_after_advance = handle
+        .update(cx, |view, _, cx| {
+            view.wants_frame = false;
+            assert!(view.theme_editor_card(cx).is_some());
+            view.wants_frame
+        })
+        .expect("open");
+    assert!(
+        !wants_after_advance,
+        "advancing the stepped motion clock completes the editor fade"
+    );
+}
+
+#[gpui::test]
 fn onboarding_imports_watch_only_their_own_run_and_free_the_tile_when_abandoned(
     cx: &mut TestAppContext,
 ) {

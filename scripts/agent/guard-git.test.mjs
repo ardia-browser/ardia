@@ -346,12 +346,27 @@ test("touched Clippy scopes the pre-push check while workspace Clippy covers all
   assert.match(readFileSync(log, "utf8"), /cargo clippy .* -p ardia-state .* -p ardia-ui /);
 });
 
+test("every gpui-checks step the guard names is one gpui-checks.sh runs", () => {
+  const guard = readFileSync(source, "utf8");
+  const script = readFileSync(join(dirname(source), "..", "gpui-checks.sh"), "utf8");
+  const loop = script.slice(script.indexOf('for step in "${steps[@]}"; do'));
+  const known = new Set([...loop.slice(0, loop.indexOf("\ndone")).matchAll(/^    ([a-z]+)\)/gm)].map((m) => m[1]));
+  assert.ok(known.has("fmt") && known.has("bundle"), "the step names are read from gpui-checks.sh");
+  const command = guard.match(/^CHECK_COMMAND = "scripts\/gpui-checks\.sh ((?:--\S+ )*)(.*)"$/m);
+  const tuple = guard.match(/^CI_STEPS = \(([^)]*)\)$/m);
+  assert.ok(command && tuple, "CHECK_COMMAND and CI_STEPS are read from guard-git");
+  const commandSteps = command[2].split(" ").filter(Boolean);
+  const ciSteps = tuple[1].split(",").map((entry) => entry.trim()).filter(Boolean).map((entry) => entry.replace(/^(["'])(.*)\1$/, "$2"));
+  assert.ok(commandSteps.length > 0 && ciSteps.length > 0, "both name at least one step");
+  assert.deepEqual([...commandSteps, ...ciSteps].filter((step) => !known.has(step)), []);
+});
+
 test("the block names the command to run", () => {
   const { tree } = rustFixture();
   commitFile(tree, "crates/ardia-ui/src/lib.rs", "pub fn more() {}\n");
   const message = blockMessage(tree);
   assert.match(message, /merge base with origin\/main/);
-  assert.match(message, /scripts\/gpui-checks\.sh --touched fmt clippy test schema/);
+  assert.match(message, /scripts\/gpui-checks\.sh --touched fmt clippy test/);
   assert.match(message, /cargo clippy --locked --no-deps -p ardia-ui --all-targets -- -D warnings/);
   assert.match(message, /scripts\/gpui-checks\.sh --record/);
   assert.doesNotMatch(message, /predates the push record/);
@@ -606,7 +621,7 @@ chmodSync(join(fakeGhBin, "gh"), 0o755);
 
 let ciRuns = 4200;
 
-function ciRun(fixture, sha, { conclusion = "success", path = ".github/workflows/agent-check.yml", steps = "fmt clippy test schema", branch = "main", crates = "all" } = {}) {
+function ciRun(fixture, sha, { conclusion = "success", path = ".github/workflows/agent-check.yml", steps = "fmt clippy test", branch = "main", crates = "all" } = {}) {
   const id = String(++ciRuns);
   const dir = join(fixture.base, "gh");
   mkdirSync(dir, { recursive: true });
@@ -674,7 +689,7 @@ test("a passing Agent check run in this Mac's shared CI status cache counts with
   mkdirSync(cache, { recursive: true });
   mkdirSync(olderCode, { recursive: true });
   writeFileSync(ciRecordOf(fixture.tree), "run 4242\n");
-  const title = `agent-check ${pushed} slottest-1-2: scripts/gpui-checks.sh --crates all fmt clippy test schema`;
+  const title = `agent-check ${pushed} slottest-1-2: scripts/gpui-checks.sh --crates all fmt clippy test`;
   const cached = (conclusion, status = "completed", age = 0, folder = cache) =>
     writeFileSync(join(folder, "status.json"), JSON.stringify({ repo: "ardia-browser/ardia", runs: { 4242: { id: 4242, path: ".github/workflows/agent-check.yml", event: "workflow_dispatch", status, conclusion, head_branch: "main", display_title: title, fetched_at: Date.now() / 1000 - age } } }));
   cached(null, "in_progress");

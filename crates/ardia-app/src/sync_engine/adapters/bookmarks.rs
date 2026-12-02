@@ -355,17 +355,31 @@ pub fn applied_tree(
         }
     }
     let mut replaced_folders: Vec<String> = Vec::new();
+    let mut pending_keys = tree.pending_engine_keys().clone();
     for (id, v) in &values {
         let new_sync_key = (!is_bookmark_uuid(&keys[id])).then(|| keys[id].as_str());
         let new_is_folder = v.k != "u";
-        let same_identity = match tree.get(id.as_str()) {
-            Some(old) => {
-                matches!(old, BookmarkNode::Folder { .. }) == new_is_folder
-                    && sync_key(old).map(String::as_str) == new_sync_key
+        if let Some(old) = tree
+            .get(id.as_str())
+            .filter(|old| matches!(old, BookmarkNode::Folder { .. }) == new_is_folder)
+        {
+            if sync_key(old)
+                .map(String::as_str)
+                .filter(|key| !key.is_empty())
+                != new_sync_key
+            {
+                pending_keys.insert(BookmarkId::new(id.as_str()));
+                if old.title() != v.t
+                    || matches!(old, BookmarkNode::Url { url, .. } if Some(url.as_str()) != v.u.as_deref())
+                {
+                    pending_engine.insert(BookmarkId::new(id.as_str()));
+                    if new_is_folder {
+                        replaced_folders.push(id.clone());
+                    }
+                }
             }
-            None => false,
-        };
-        if !same_identity {
+        } else {
+            pending_keys.remove(id.as_str());
             pending_engine.insert(BookmarkId::new(id.as_str()));
             if new_is_folder {
                 replaced_folders.push(id.clone());
@@ -385,12 +399,10 @@ pub fn applied_tree(
             }
         }
     }
-    Some(BookmarkTree::from_nodes_with_pending(
-        &tree.engine_profile,
-        nodes,
-        pending_engine,
-        now,
-    ))
+    Some(
+        BookmarkTree::from_nodes_with_pending(&tree.engine_profile, nodes, pending_engine, now)
+            .with_pending_engine_keys(pending_keys),
+    )
 }
 
 pub struct BookmarksAdapter {
@@ -945,6 +957,13 @@ mod tests {
         .collect();
         let replaced_tree = applied_tree(&initial, &native_takeover, 6).unwrap();
         assert!(replaced_tree.is_pending_engine(&uuid));
+        let key_only: IndexMap<String, Value> = [(
+            format!("bm:{uuid}"),
+            json!({ "k": "u", "p": "bar", "t": "Old Legacy", "u": "https://old-legacy.example/", "a": 2, "pos": "V" }),
+        )].into_iter().collect();
+        let replaced_key = applied_tree(&initial, &key_only, 7).unwrap();
+        assert!(!replaced_key.is_pending_engine(&uuid));
+        assert!(replaced_key.pending_engine_keys().contains(uuid.as_str()));
     }
 
     #[test]

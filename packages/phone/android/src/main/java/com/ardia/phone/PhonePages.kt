@@ -65,6 +65,9 @@ object PhonePages {
         private set
     lateinit var snapshots: PageSnapshots
         private set
+    private var notices: DownloadNotifications? = null
+
+    fun downloadNotices(context: Context): DownloadNotifications = notices ?: DownloadNotifications(context.applicationContext ?: context).also { notices = it }
     val fullscreen = FullscreenHost()
 
     var pageSink: EventSink? = null
@@ -98,7 +101,9 @@ object PhonePages {
         made.filter = blocking.pageFilter(isPrivate = false)
         made.privateFilter = blocking.pageFilter(isPrivate = true)
         made.onPrivateBrowsingEnded = ::privateBrowsingEnded
+        made.addPrivateSessionEndListener { session -> downloadNotices(context).endPrivateSession(session) }
         made.onPageNightChange = { night -> pageSink?.invoke(mapOf("name" to "pages.dark", "dark" to night)) }
+        made.onScriptletPage = { isPrivate -> pageSink?.invoke(mapOf("name" to "pages.scriptlets", "isPrivate" to isPrivate)) }
         made.pageNight = sitePreferences.pageNight
         made.onNightShadeVerdict = { use -> scope.launch(Dispatchers.IO) { PendingCounts.add(context, PendingCounts.nightShadeField(use), UsageConsent.window(context)) } }
         if (PhoneLab.isOn) {
@@ -114,17 +119,32 @@ object PhonePages {
         host?.get()?.let(made::attach)
         made.warmUp()
         blocking.start()
-        scope.launch { downloads.active.collect { list -> downloadSink?.invoke(mapOf("name" to "downloads.progress", "downloads" to list.map(::progress))) } }
-        scope.launch { downloads.outcomes.collect { outcome -> downloadSink?.invoke(finished(outcome)) } }
+        scope.launch {
+            downloads.active.collect { list ->
+                downloadNotices(context).progressed(list)
+                downloadSink?.invoke(mapOf("name" to "downloads.progress", "downloads" to list.map(::progress)))
+            }
+        }
+        scope.launch {
+            downloads.identifiedOutcomes.collect { identified ->
+                downloadNotices(context).finished(identified.id, identified.outcome)
+                downloadSink?.invoke(finished(identified.id, identified.outcome))
+            }
+        }
+        scope.launch { blocking.scriptletChanges.drop(1).collect { made.mainHandler.post(made::refreshScriptlets) } }
         scope.launch { blocking.changes.collect { blockingSink?.invoke(mapOf("name" to "blocking.state", "state" to blocking.state())) } }
         return made
     }
 
+    private val hostVisibility = HostVisibility(shown = { shared?.hostStarted() }, hidden = { shared?.hostStopped() })
+
     fun attach(activity: Activity) {
         host = WeakReference(activity)
+        hostVisibility.watch(activity as? androidx.lifecycle.LifecycleOwner)
         watchDraws(activity.window.decorView)
         if (shared == null && UpgradeGate.pending(activity)) return
         val attached = engine(activity)
+        if (hostVisibility.hostIsOffScreen) attached.hostStopped()
         actAsOldWebView(attached, activity)
         attached.attach(activity)
         attached.enterFront()
@@ -142,6 +162,7 @@ object PhonePages {
     fun detach(activity: Activity) {
         if (host?.get() === activity) {
             host = null
+            hostVisibility.watch(null)
             shared?.leaveFront()
         }
         if (drawWatched?.get() === activity.window.decorView) watchDraws(null)
@@ -204,7 +225,7 @@ object PhonePages {
         if (pageId != null && hostIsResumed()) engine.enterFront()
     }
 
-    private fun hostIsResumed(): Boolean {
+    internal fun hostIsResumed(): Boolean {
         val activity = host?.get() as? androidx.lifecycle.LifecycleOwner ?: return false
         return activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
     }
@@ -486,6 +507,7 @@ object PhonePages {
             is PageEvent.Download -> {
                 val download = event.download
                 val started = downloads.start(download)
+                if (started is DownloadStart.Started) downloadNotices(app).started(started.id, download, id)
                 send(
                     id,
                     "page.download",
@@ -513,12 +535,31 @@ object PhonePages {
     }
 
     private fun privateBrowsingEnded() {
+        notices?.endPrivateSession(null)
         sitePreferences.endPrivateBrowsing()
         blocking.endPrivateBrowsing()
         snapshots.endPrivateBrowsing()
         popups.entries.removeAll { it.value.isPrivate }
         pageSink?.invoke(mapOf("name" to "pages.privateSessionEnded"))
     }
+
+    fun cancelDownload(context: Context, id: Long) {
+        if (shared != null) downloads.cancel(id)
+        downloadNotices(context).cancelled(id)
+    }
+
+    fun cancelDownloadFromNotice(context: Context, id: Long, isPrivate: Boolean) {
+        cancelDownload(context, id)
+        if (!isPrivate) PendingCounts.add(context, DOWNLOAD_NOTIFICATION_CANCELS, UsageConsent.window(context))
+        downloadSink?.invoke(mapOf("name" to "downloads.cancelled", "id" to id.toString()))
+    }
+
+    fun retryDownloadFromNotice(context: Context, id: Long) {
+        downloadNotices(context).cancelled(id)
+        downloadSink?.invoke(mapOf("name" to "downloads.retryRequested", "id" to id.toString()))
+    }
+
+    const val DOWNLOAD_NOTIFICATION_CANCELS = "download_notification_cancels"
 
     private fun progress(progress: DownloadProgress): Map<String, Any?> = mapOf(
         "id" to progress.id.toString(),
@@ -529,9 +570,9 @@ object PhonePages {
         "isQueued" to progress.isQueued,
     )
 
-    private fun finished(outcome: DownloadOutcome): Map<String, Any?> = when (outcome) {
-        is DownloadOutcome.Finished -> mapOf("name" to "downloads.finished", "fileName" to outcome.fileName, "uri" to outcome.uri?.toString(), "failure" to null, "isPrivate" to outcome.isPrivate)
-        is DownloadOutcome.Failed -> mapOf("name" to "downloads.finished", "fileName" to outcome.fileName, "uri" to null, "failure" to downloadFailure(outcome.reason), "isPrivate" to outcome.isPrivate)
+    private fun finished(id: Long, outcome: DownloadOutcome): Map<String, Any?> = when (outcome) {
+        is DownloadOutcome.Finished -> mapOf("name" to "downloads.finished", "id" to id.toString(), "fileName" to outcome.fileName, "uri" to outcome.uri?.toString(), "failure" to null, "isPrivate" to outcome.isPrivate)
+        is DownloadOutcome.Failed -> mapOf("name" to "downloads.finished", "id" to id.toString(), "fileName" to outcome.fileName, "uri" to null, "failure" to downloadFailure(outcome.reason), "isPrivate" to outcome.isPrivate)
     }
 
     private fun downloadFailure(failure: DownloadFailure): String = when (failure) {

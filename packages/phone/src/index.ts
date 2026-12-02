@@ -1,3 +1,4 @@
+export { appIcon } from "./appIcon";
 export { blocking } from "./blocking";
 export { browseForMe, BrowseForMeSettings, type BrowseForMeEvent, type BrowseForMeOutcome, type ChatGPTAccountState, type ChatGPTModelChoice } from "./browseForMe";
 export { defaultBrowser, type DefaultBrowserStatus } from "./defaultBrowser";
@@ -19,7 +20,7 @@ export {
   type LegacyVisit,
   type LegacyVisitPage,
 } from "./legacy";
-export { closePage, pageObscuresInsets, pageReportsDrawn, PageView } from "./PageView";
+export { closePage, pageObscuresInsets, pageReportsDrawn, pageReportsHosted, PageView } from "./PageView";
 export { pages, type AppRelease, type OffscreenCapture, type LaunchArgumentValue, type LaunchOptions, type SitePermissionGrant, type SitePermissionKind } from "./pages";
 export { keyboard, type KeyboardDidChange, type KeyboardWillChange } from "./keyboard";
 export { CompletingField, completingFieldIsNative, type CompletingFieldHandle, type CompletingFieldProps, type CompletionOffer } from "./completingField";
@@ -40,6 +41,7 @@ export { scanLab, scanner, ScanView, type ScanError, type ScanPermission, type S
 export { clipboard, type ClipboardOffer } from "./clipboard";
 export {
   DeckBackdrop,
+  DeckPark,
   FilmGrain,
   Frost,
   FrostSource,
@@ -122,6 +124,10 @@ export type {
   NightShadeMode,
   PageEngineCapabilities,
   PageEngineEvent,
+  PageMediaCommand,
+  PageMediaEvent,
+  PageMediaSettings,
+  PageMediaState,
   PageProcessOutcome,
   PageError,
   PageLoadFailure,
@@ -151,6 +157,7 @@ export type {
   Subscription,
   VisitKind,
   WebsiteDataKind,
+  WebVideoOutcome,
 } from "./pageTypes";
 export { MATERIAL_ROLES, materialColors, type MaterialRole, type MaterialSchemeChange, type NativeMaterialScheme, type NativeMaterialSchemes } from "./material";
 export { MaterialSearchBar, materialSearchBarIsNative, type MaterialSearchAppearance, type MaterialSearchBarHandle, type MaterialSearchBarProps } from "./materialSearchBar";

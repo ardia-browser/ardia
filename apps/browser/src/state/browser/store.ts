@@ -1,6 +1,8 @@
+import type { SidebarOrderEdits } from "../pins/sidebarOrderEdits";
 import { create, type StateCreator, type StoreApi, type UseBoundStore } from "zustand";
 import { withRetiredDefaults } from "../settings/retiredDefaults";
 import { withTabSwitcherModes } from "../settings/tabSwitcherUpgrade";
+import { withStagedTabStripKept } from "../settings/tabStripUpgrade";
 import { setHeldReportsTransaction } from "../../platform/nativeEvents";
 import { createBookmarksSlice, ensureRoots, type BookmarksSlice } from "../bookmarks/bookmarks";
 import { changedIds } from "./changes";
@@ -29,7 +31,7 @@ import { createUiSlice, type UiSlice } from "../windows/ui";
 import { createDownloadsSlice, type DownloadsSlice } from "../downloads/downloadsSlice";
 import { createWindowsSlice, type WindowsSlice } from "../windows/windows";
 
-export type BrowserState = ProfilesSlice &
+export type BrowserState = SidebarOrderEdits & ProfilesSlice &
   WindowsSlice &
   TabsSlice &
   GroupsSlice &
@@ -130,7 +132,8 @@ const createdBrowser = create<BrowserState>()(actionsApart(transactions.middlewa
       ...Object.keys(profiles).filter((id) => !data.profileOrder?.includes(id)),
     ];
     const retired = withRetiredDefaults(data.settings, parseSettingsMeta(data.settingsMeta), { waitForSync: data.retiredDefaultsWaitForSync });
-    const kept = withTabSwitcherModes(retired.settings, retired.settingsMeta);
+    const switcher = withTabSwitcherModes(retired.settings, retired.settingsMeta);
+    const kept = withStagedTabStripKept(switcher.settings, switcher.settingsMeta);
     const settings = parseSettings(kept.settings);
     if (!Object.hasOwn(profiles, settings.defaultProfileId)) settings.defaultProfileId = profileOrder[0]!;
 

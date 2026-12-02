@@ -13,7 +13,7 @@ use futures::future::LocalBoxFuture;
 use parking_lot::Mutex;
 
 use super::site_data::{
-    self, Base, Ledger, PageCookie, bare_domain, cookie_fingerprint, cookie_key,
+    self, Base, CarryPriority, Ledger, PageCookie, bare_domain, cookie_fingerprint, cookie_key,
     cookie_reaches_host, domain_of_key, host_of_origin, needs_carry, site_of_host, touch,
     web_origin, with_ledger,
 };
@@ -660,19 +660,32 @@ impl AppCoordinator {
         background_carry_enabled(&self.store().snapshot().settings)
     }
 
-    fn carry_in_background(
+    pub(super) fn carry_in_background(
         self: &Arc<Self>,
         binding: WebKitStoreBinding,
         site: String,
         to: PageEngine,
         origin: Option<String>,
     ) -> LocalBoxFuture<'static, SiteDataCarry> {
+        let carry = self.carry_for_sync(binding, site, to, origin, CarryPriority::Background);
+        site_data::with_deadline(carry, site_data::CARRY_DEADLINE, SiteDataCarry::default())
+            .boxed_local()
+    }
+
+    fn carry_for_sync(
+        self: &Arc<Self>,
+        binding: WebKitStoreBinding,
+        site: String,
+        to: PageEngine,
+        origin: Option<String>,
+        priority: CarryPriority,
+    ) -> LocalBoxFuture<'static, SiteDataCarry> {
         let weak = self.weak();
         let still = std::rc::Rc::new(move || {
             weak.upgrade()
                 .is_some_and(|app| app.carries_site_data_in_background())
         });
-        self.carry_site_while(binding, site, to, origin, Some(still))
+        self.carry_site_while(binding, site, to, origin, Some(still), priority)
     }
 
     fn site_sync_later(
@@ -867,7 +880,13 @@ impl AppCoordinator {
                 }
                 return None;
             }
-            Some(me.carry_in_background(binding, site, PageEngine::Webkit, Some(origin)))
+            Some(me.carry_for_sync(
+                binding,
+                site,
+                PageEngine::Webkit,
+                Some(origin),
+                CarryPriority::Foreground,
+            ))
         }
         .boxed_local()
     }

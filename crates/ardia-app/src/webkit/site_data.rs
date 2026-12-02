@@ -14,7 +14,7 @@ use ardia_state::engines::tab_engine;
 use ardia_state::model::PageEngine;
 use futures::FutureExt as _;
 use futures::channel::oneshot;
-use futures::future::LocalBoxFuture;
+use futures::future::{LocalBoxFuture, Shared, WeakShared};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -837,60 +837,54 @@ pub(super) fn carry_under_way(key: &CarryKey) -> bool {
     with_book(|book| book.under_way.contains_key(key))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CarryPriority {
+    Foreground,
+    Background,
+}
+
+type CarryWork = LocalBoxFuture<'static, SiteDataCarry>;
+
 #[derive(Clone)]
 struct RunningCarry {
     generation: u64,
     liveness: Rc<CarryLiveness>,
-    claim: std::rc::Weak<CarryClaim>,
-    result: CarryResult,
+    work: WeakShared<CarryWork>,
+}
+
+struct CarryParticipant {
+    still: Option<StillWanted>,
+    priority: CarryPriority,
 }
 
 struct CarryLiveness {
     store: Option<StillWanted>,
-    participants: std::cell::RefCell<Vec<Option<StillWanted>>>,
+    participants: std::cell::RefCell<Vec<std::rc::Weak<CarryParticipant>>>,
 }
 
 impl CarryLiveness {
+    fn join(&self, participant: &Rc<CarryParticipant>) {
+        let mut participants = self.participants.borrow_mut();
+        participants.retain(|participant| participant.strong_count() > 0);
+        participants.push(Rc::downgrade(participant));
+    }
+
     fn is_current(&self) -> bool {
         self.store.as_ref().is_none_or(|still| still())
             && self
                 .participants
                 .borrow()
                 .iter()
-                .any(|still| still.as_ref().is_none_or(|still| still()))
-    }
-}
-
-type CarryResult = Rc<Settlement>;
-
-#[derive(Default)]
-struct Settlement {
-    carry: std::cell::Cell<Option<SiteDataCarry>>,
-    waiting: std::cell::RefCell<Vec<oneshot::Sender<()>>>,
-}
-
-impl Settlement {
-    fn get(&self) -> Option<SiteDataCarry> {
-        self.carry.get()
+                .filter_map(std::rc::Weak::upgrade)
+                .any(|participant| participant.still.as_ref().is_none_or(|still| still()))
     }
 
-    fn settle(&self, carry: SiteDataCarry) {
-        if self.carry.get().is_none() {
-            self.carry.set(Some(carry));
-        }
-        self.wake();
-    }
-
-    fn wake(&self) {
-        for waiting in self.waiting.borrow_mut().drain(..) {
-            let _ = waiting.send(());
-        }
-    }
-
-    fn signal(&self) -> oneshot::Receiver<()> {
-        let (wake, signal) = oneshot::channel();
-        self.waiting.borrow_mut().push(wake);
-        signal
+    fn has_foreground_waiter(&self) -> bool {
+        self.participants
+            .borrow()
+            .iter()
+            .filter_map(std::rc::Weak::upgrade)
+            .any(|participant| participant.priority == CarryPriority::Foreground)
     }
 }
 
@@ -915,16 +909,10 @@ fn running_carry_wanted(key: &CarryKey) -> Option<bool> {
     running_carry(key).map(|current| current.liveness.is_current())
 }
 
-fn until_settled(
-    claim: std::rc::Weak<CarryClaim>,
-    result: CarryResult,
-) -> LocalBoxFuture<'static, SiteDataCarry> {
+fn await_carry(work: Shared<CarryWork>, participant: Rc<CarryParticipant>) -> CarryWork {
     async move {
-        if result.get().is_none() && claim.strong_count() > 0 {
-            let signal = result.signal();
-            let _ = with_deadline(signal, CARRY_DEADLINE, Ok(())).await;
-        }
-        result.get().unwrap_or_default()
+        let _participant = participant;
+        work.await
     }
     .boxed_local()
 }
@@ -933,12 +921,17 @@ fn claimed_carry<F: Future<Output = SiteDataCarry> + 'static>(
     key: CarryKey,
     store: Option<StillWanted>,
     still: Option<StillWanted>,
+    priority: CarryPriority,
     work: impl FnOnce(Rc<CarryClaim>, StillWanted) -> F,
-) -> LocalBoxFuture<'static, SiteDataCarry> {
+) -> CarryWork {
     let running = running_carry(&key);
-    if let Some(current) = running.as_ref().filter(|carry| carry.liveness.is_current()) {
-        current.liveness.participants.borrow_mut().push(still);
-        return until_settled(current.claim.clone(), current.result.clone());
+    let participant = Rc::new(CarryParticipant { still, priority });
+    if let Some(current) = &running
+        && current.liveness.is_current()
+        && let Some(work) = current.work.upgrade()
+    {
+        current.liveness.join(&participant);
+        return await_carry(work, participant);
     }
     if running.is_none() && carry_under_way(&key) {
         return super::site_sync::until_carried(key);
@@ -950,34 +943,37 @@ fn claimed_carry<F: Future<Output = SiteDataCarry> + 'static>(
     });
     let liveness = Rc::new(CarryLiveness {
         store,
-        participants: std::cell::RefCell::new(vec![still]),
+        participants: std::cell::RefCell::new(Vec::new()),
     });
-    let result: CarryResult = Rc::default();
+    liveness.join(&participant);
     let claim = Rc::new(CarryClaim {
         key: key.clone(),
         generation,
-        result: Rc::clone(&result),
-        site_turn: std::cell::Cell::new(None),
+        liveness: Rc::clone(&liveness),
     });
+    let wanted = {
+        let liveness = Rc::clone(&liveness);
+        Rc::new(move || liveness.is_current())
+    };
+    let work = work(Rc::clone(&claim), wanted);
+    let work = async move {
+        let carry = work.await;
+        drop(claim);
+        carry
+    }
+    .boxed_local()
+    .shared();
     RUNNING_CARRIES.with(|running| {
         running.borrow_mut().insert(
             key,
             RunningCarry {
                 generation,
-                liveness: liveness.clone(),
-                claim: Rc::downgrade(&claim),
-                result,
+                liveness,
+                work: work.downgrade().expect("the carry has not been polled"),
             },
-        )
+        );
     });
-    let work = work(Rc::clone(&claim), Rc::new(move || liveness.is_current()));
-    async move {
-        let carry = work.await;
-        claim.settle(carry);
-        drop(claim);
-        carry
-    }
-    .boxed_local()
+    await_carry(work, participant)
 }
 
 pub const CLEAR_WAIT: Duration = Duration::from_millis(1500);
@@ -1337,12 +1333,29 @@ fn committed_since(profile: &str, seen: u64, domains: &[String], origins: &[Stri
 #[derive(Default)]
 struct Lane {
     busy: bool,
-    waiting: std::collections::VecDeque<oneshot::Sender<()>>,
+    waiting: std::collections::VecDeque<LaneWaiter>,
+}
+
+struct LaneWaiter {
+    turn: oneshot::Sender<()>,
+    carry: Option<Rc<CarryLiveness>>,
+}
+
+impl Lane {
+    fn next(&mut self) -> Option<LaneWaiter> {
+        self.waiting.retain(|waiter| !waiter.turn.is_canceled());
+        let foreground = self.waiting.iter().position(|waiter| {
+            waiter
+                .carry
+                .as_ref()
+                .is_none_or(|carry| carry.has_foreground_waiter())
+        });
+        self.waiting.remove(foreground.unwrap_or(0))
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum LaneKey {
-    SiteCarry { store: String, site: String },
     StoreCommit(String),
     OriginWrite { store: String, origin: String },
 }
@@ -1361,8 +1374,8 @@ impl Drop for LaneTurn {
             let Some(lane) = lanes.get_mut(&self.0) else {
                 return;
             };
-            while let Some(next) = lane.waiting.pop_front() {
-                if next.send(()).is_ok() {
+            while let Some(next) = lane.next() {
+                if next.turn.send(()).is_ok() {
                     return;
                 }
             }
@@ -1371,21 +1384,25 @@ impl Drop for LaneTurn {
     }
 }
 
+#[cfg(test)]
 fn enter_commit_lane(profile: &str) -> LocalBoxFuture<'static, LaneTurn> {
-    enter_lane(LaneKey::StoreCommit(profile.to_owned()))
+    enter_lane(LaneKey::StoreCommit(profile.to_owned()), None)
 }
 
 pub(super) fn enter_storage_write_lane(
     profile: &str,
     origin: &str,
 ) -> LocalBoxFuture<'static, LaneTurn> {
-    enter_lane(LaneKey::OriginWrite {
-        store: profile.to_owned(),
-        origin: origin.to_owned(),
-    })
+    enter_lane(
+        LaneKey::OriginWrite {
+            store: profile.to_owned(),
+            origin: origin.to_owned(),
+        },
+        None,
+    )
 }
 
-fn enter_lane(key: LaneKey) -> LocalBoxFuture<'static, LaneTurn> {
+fn enter_lane(key: LaneKey, carry: Option<Rc<CarryLiveness>>) -> LocalBoxFuture<'static, LaneTurn> {
     async move {
         let wait = CARRY_LANES.with(|lanes| {
             let mut lanes = lanes.borrow_mut();
@@ -1395,7 +1412,7 @@ fn enter_lane(key: LaneKey) -> LocalBoxFuture<'static, LaneTurn> {
                 return None;
             }
             let (turn, wait) = oneshot::channel();
-            lane.waiting.push_back(turn);
+            lane.waiting.push_back(LaneWaiter { turn, carry });
             Some(wait)
         });
         let mut queued = QueuedForLane {
@@ -1429,19 +1446,11 @@ impl Drop for QueuedForLane {
 struct CarryClaim {
     key: CarryKey,
     generation: u64,
-    result: CarryResult,
-    site_turn: std::cell::Cell<Option<LaneTurn>>,
-}
-
-impl CarryClaim {
-    fn settle(&self, carry: SiteDataCarry) {
-        self.result.settle(carry);
-    }
+    liveness: Rc<CarryLiveness>,
 }
 
 impl Drop for CarryClaim {
     fn drop(&mut self) {
-        self.result.wake();
         with_book(|book| {
             if book.under_way.get(&self.key) == Some(&self.generation) {
                 book.under_way.remove(&self.key);
@@ -2201,75 +2210,76 @@ impl AppCoordinator {
             });
             remove.retain(|cookie| !rejected.contains(&cookie_key(cookie)));
         }
-        if let Some(page) = *page {
-            if !set.is_empty() || !remove.is_empty() {
-                if !allowed() {
-                    return None;
-                }
-                let now_seconds = now_ms() / 1000.0;
-                let present: HashMap<String, &PageCookie> = present
+        if !set.is_empty() || !remove.is_empty() {
+            if !allowed() {
+                return None;
+            }
+            let live = self.live_chromium_pages(profile);
+            let page = live
+                .iter()
+                .find(|(id, _)| Some(*id) == *page)
+                .or_else(|| live.first())
+                .map(|(id, _)| *id)?;
+            let now_seconds = now_ms() / 1000.0;
+            let present: HashMap<String, &PageCookie> = present
+                .iter()
+                .filter(|c| usable_cookie(c, now_seconds))
+                .map(|c| (cookie_key(c), c))
+                .collect();
+            let sent: Vec<PageCookie> = set
+                .iter()
+                .map(|c| keep_chromium_same_site(c, present.get(&cookie_key(c)).copied()))
+                .collect();
+            let sets: Vec<_> = sent
+                .iter()
+                .map(|cookie| {
+                    engine.devtools_call(
+                        page,
+                        "Network.setCookie",
+                        Some(chromium_cookie(cookie)),
+                        Duration::from_millis(1000),
+                    )
+                })
+                .collect();
+            let removals: Vec<_> = remove
+                .iter()
+                .map(|cookie| {
+                    engine.devtools_call(
+                        page,
+                        "Network.deleteCookies",
+                        Some(removal(cookie)),
+                        Duration::from_millis(1000),
+                    )
+                })
+                .collect();
+            let (answers, removed_answers) = futures::future::join(
+                futures::future::join_all(sets),
+                futures::future::join_all(removals),
+            )
+            .await;
+            if answers.iter().chain(&removed_answers).all(Result::is_err) {
+                return None;
+            }
+            cookies = answers
+                .iter()
+                .filter(|answer| {
+                    answer
+                        .as_ref()
+                        .is_ok_and(|a| a.get("success") == Some(&Value::Bool(true)))
+                })
+                .count() as u64;
+            removed = removed_answers.iter().filter(|a| a.is_ok()).count() as u64;
+            if cookies >= sent.len() as u64 {
+                same_site_kept = sent.iter().zip(set.iter()).filter(|(s, c)| s != c).count() as u64;
+                replaced = set
                     .iter()
-                    .filter(|c| usable_cookie(c, now_seconds))
-                    .map(|c| (cookie_key(c), c))
-                    .collect();
-                let sent: Vec<PageCookie> = set
-                    .iter()
-                    .map(|c| keep_chromium_same_site(c, present.get(&cookie_key(c)).copied()))
-                    .collect();
-                let sets: Vec<_> = sent
-                    .iter()
-                    .map(|cookie| {
-                        engine.devtools_call(
-                            page,
-                            "Network.setCookie",
-                            Some(chromium_cookie(cookie)),
-                            Duration::from_millis(1000),
-                        )
-                    })
-                    .collect();
-                let removals: Vec<_> = remove
-                    .iter()
-                    .map(|cookie| {
-                        engine.devtools_call(
-                            page,
-                            "Network.deleteCookies",
-                            Some(removal(cookie)),
-                            Duration::from_millis(1000),
-                        )
-                    })
-                    .collect();
-                let (answers, removed_answers) = futures::future::join(
-                    futures::future::join_all(sets),
-                    futures::future::join_all(removals),
-                )
-                .await;
-                if answers.iter().chain(&removed_answers).all(Result::is_err) {
-                    return None;
-                }
-                cookies = answers
-                    .iter()
-                    .filter(|answer| {
-                        answer
-                            .as_ref()
-                            .is_ok_and(|a| a.get("success") == Some(&Value::Bool(true)))
+                    .filter(|c| {
+                        present
+                            .get(&cookie_key(c))
+                            .is_some_and(|p| p.value != c.value)
                     })
                     .count() as u64;
-                removed = removed_answers.iter().filter(|a| a.is_ok()).count() as u64;
-                if cookies >= sent.len() as u64 {
-                    same_site_kept =
-                        sent.iter().zip(set.iter()).filter(|(s, c)| s != c).count() as u64;
-                    replaced = set
-                        .iter()
-                        .filter(|c| {
-                            present
-                                .get(&cookie_key(c))
-                                .is_some_and(|p| p.value != c.value)
-                        })
-                        .count() as u64;
-                }
             }
-        } else if !set.is_empty() || !remove.is_empty() {
-            return None;
         }
         let mut stored = 0;
         let mut landed = HashSet::new();
@@ -2381,7 +2391,7 @@ impl AppCoordinator {
         origin: Option<String>,
     ) -> LocalBoxFuture<'static, SiteDataCarry> {
         let binding = WebKitStoreBinding::new(self, profile, None);
-        self.carry_site_while(binding, site, to, origin, None)
+        self.carry_site_while(binding, site, to, origin, None, CarryPriority::Foreground)
     }
 
     pub(super) fn carry_site_while(
@@ -2391,6 +2401,7 @@ impl AppCoordinator {
         to: PageEngine,
         origin: Option<String>,
         still: Option<StillWanted>,
+        priority: CarryPriority,
     ) -> LocalBoxFuture<'static, SiteDataCarry> {
         if !self.carries_site_data() {
             return futures::future::ready(SiteDataCarry::default()).boxed_local();
@@ -2424,6 +2435,7 @@ impl AppCoordinator {
             key,
             Some(store),
             Some(participant),
+            priority,
             move |carrying, wanted| {
                 ardia_telemetry::counts::counting_in(consent, async move {
                     me.carry_now(binding, &site, to, origin.as_deref(), wanted, carrying)
@@ -2445,12 +2457,6 @@ impl AppCoordinator {
         let profile = binding.store.as_str();
         let epoch = binding.epoch;
         let data_dir = self.config().data_dir.clone();
-        let site_turn = enter_lane(LaneKey::SiteCarry {
-            store: profile.to_owned(),
-            site: site.to_owned(),
-        })
-        .await;
-        carrying.site_turn.set(Some(site_turn));
         settle_clears(profile).await;
         if !wanted() {
             return SiteDataCarry::default();
@@ -2506,38 +2512,33 @@ impl AppCoordinator {
                 domains.push(d.clone());
             }
         }
-        let restore_revision = self.webkit_restore_revision(profile);
-        let seen = commit_count(profile);
-        let mut chromium = self
-            .read_chromium(profile, &domains, &origins, wanted.clone())
-            .await;
-        if !wanted() {
-            return SiteDataCarry::default();
-        }
-        let (mut webkit, mut webkit_origins) = self
-            .read_webkit_with_grants(profile, &domains, &origins, wanted.clone())
-            .await;
-        if !wanted() {
-            return SiteDataCarry::default();
-        }
-        let turn = enter_commit_lane(profile).await;
-        if !wanted() {
-            return SiteDataCarry::default();
-        }
-        if committed_since(profile, seen, &domains, &origins) {
-            chromium = self
+        let (turn, restore_revision, chromium, webkit, mut webkit_origins) = loop {
+            let restore_revision = self.webkit_restore_revision(profile);
+            let seen = commit_count(profile);
+            let chromium = self
                 .read_chromium(profile, &domains, &origins, wanted.clone())
                 .await;
             if !wanted() {
                 return SiteDataCarry::default();
             }
-            (webkit, webkit_origins) = self
+            let (webkit, webkit_origins) = self
                 .read_webkit_with_grants(profile, &domains, &origins, wanted.clone())
                 .await;
-        }
-        if !wanted() {
-            return SiteDataCarry::default();
-        }
+            if !wanted() {
+                return SiteDataCarry::default();
+            }
+            let turn = enter_lane(
+                LaneKey::StoreCommit(profile.to_owned()),
+                Some(Rc::clone(&carrying.liveness)),
+            )
+            .await;
+            if !wanted() {
+                return SiteDataCarry::default();
+            }
+            if !committed_since(profile, seen, &domains, &origins) {
+                break (turn, restore_revision, chromium, webkit, webkit_origins);
+            }
+        };
         let Some(mut webkit) = webkit else {
             return SiteDataCarry::default();
         };
@@ -2613,10 +2614,6 @@ impl AppCoordinator {
                 }
                 std::mem::drop(turn);
                 std::mem::drop(claim);
-                carrying.settle(SiteDataCarry {
-                    cookies,
-                    ..SiteDataCarry::default()
-                });
                 std::mem::drop(carrying);
                 let _ = finished.send(cookies);
             });
@@ -2780,16 +2777,7 @@ impl AppCoordinator {
         settled.await.unwrap_or_default()
     }
 
-    async fn write_carry(self: Arc<Self>, plan: CarryWrite, claim: WriteClaim) -> SiteDataCarry {
-        let carrying = plan.carrying.clone();
-        let carry = self.write_carry_now(plan, claim).await;
-        if let Some(carrying) = carrying {
-            carrying.settle(carry);
-        }
-        carry
-    }
-
-    async fn write_carry_now(
+    async fn write_carry(
         self: Arc<Self>,
         mut plan: CarryWrite,
         claim: WriteClaim,
@@ -2997,9 +2985,16 @@ impl AppCoordinator {
             if site.is_empty() {
                 return 0;
             }
-            me.carry_site_while(binding, site, to, Some(origin), Some(still))
-                .await
-                .cookies
+            me.carry_site_while(
+                binding,
+                site,
+                to,
+                Some(origin),
+                Some(still),
+                CarryPriority::Foreground,
+            )
+            .await
+            .cookies
         }
         .boxed_local()
     }
@@ -3827,6 +3822,107 @@ mod tests {
         assert_eq!(imports, 1, "the surviving tab still gets a single carry");
     }
 
+    #[test]
+    fn site_data_carry_navigation_finishes_while_background_read_is_pending() {
+        let site = "foreground-carry.test";
+        let background_origin = format!("https://a.{site}");
+        let origin = format!("https://b.{site}");
+        for url in [&background_origin, &origin] {
+            remember_domain(&host_of_origin(url), site);
+        }
+        let (app, mock, profile, _) = carry_app_at("foreground-carry", &origin);
+        let login = PageCookie {
+            domain: host_of_origin(&origin),
+            ..signed_in("login", "chromium-session", None, true)
+        };
+        mock.set_devtools_handler("Network.getAllCookies", move |_, _| {
+            Ok(json!({"cookies": [login]}))
+        });
+        let (finish_read, read) = oneshot::channel();
+        carry_read_fixture(WebKitRead::default(), Some(read));
+        let mut background = app.carry_in_background(
+            WebKitStoreBinding::new(&app, profile.clone(), None),
+            site.into(),
+            PageEngine::Chromium,
+            Some(background_origin),
+        );
+        assert!((&mut background).now_or_never().is_none());
+
+        carry_read_fixture(WebKitRead::default(), None);
+        let written = Rc::new(std::cell::Cell::new(0));
+        let observed = written.clone();
+        WEBKIT_WRITE_FIXTURE.with(|fixture| {
+            fixture.replace(Some(Box::new(move |cookies, _, _| {
+                assert_eq!(cookies.len(), 1);
+                assert_eq!(cookies[0].value, "chromium-session");
+                observed.set(observed.get() + 1);
+                futures::future::ready(Some(WebKitWritten {
+                    cookies: 1,
+                    ..Default::default()
+                }))
+                .boxed_local()
+            })));
+        });
+        let (expire, timeout) = oneshot::channel::<()>();
+        let mut gate = Box::pin(app.run_site_gate(
+            WebKitStoreBinding::new(&app, profile, None),
+            origin,
+            Instant::now(),
+            timeout,
+            || {},
+        ));
+        let finished_before_timeout = (&mut gate).now_or_never().is_some();
+        if !finished_before_timeout {
+            expire.send(()).unwrap();
+            assert_eq!(gate.now_or_never(), Some(()));
+        }
+        assert_eq!(
+            (finished_before_timeout, written.get()),
+            (true, 1),
+            "navigation must finish its carry without waiting for the background read"
+        );
+        assert!((&mut background).now_or_never().is_none());
+        drop(background);
+        assert!(finish_read.send(()).is_err());
+    }
+
+    #[test]
+    fn site_data_carry_identical_joiner_survives_starting_waiters_deadline() {
+        let site = "queued-identical-carry.test";
+        let origin = format!("https://{site}");
+        let (app, mock, profile, page) = carry_app_at("queued-identical-carry", &origin);
+        let first = app.bridge.lock().tabs.by_right(&page).cloned().unwrap();
+        let second = carry_sibling_tab(&app, &first, None, &origin);
+        mock.set_devtools_handler("Network.getAllCookies", |_, _| Ok(json!({"cookies": []})));
+        chromium_accepts(&mock, &[]);
+        carry_read_fixture(carry_test_cookie(site), None);
+        let active_write = enter_commit_lane(&profile).now_or_never().unwrap();
+        let short = app.carry_for_tab(&first, &origin, PageEngine::Chromium, None);
+        let (expire, deadline) = oneshot::channel::<()>();
+        let mut starter = Box::pin(async move {
+            let short = short.fuse();
+            futures::pin_mut!(short);
+            let deadline = deadline.fuse();
+            futures::pin_mut!(deadline);
+            futures::select_biased! {
+                _ = deadline => None,
+                count = short => Some(count),
+            }
+        });
+        assert!((&mut starter).now_or_never().is_none());
+        let mut joiner = app.carry_for_tab(&second, &origin, PageEngine::Chromium, None);
+        assert!((&mut joiner).now_or_never().is_none());
+        expire.send(()).unwrap();
+        assert_eq!(starter.now_or_never(), Some(None));
+        drop(active_write);
+        assert_eq!(
+            joiner.now_or_never(),
+            Some(1),
+            "the joiner must retain the queued work after the starter times out"
+        );
+        assert!(sent_same_sites(&mock).contains_key("login"));
+    }
+
     fn carry_sibling_tab(
         app: &AppCoordinator,
         first: &TabId,
@@ -3902,12 +3998,23 @@ mod tests {
             assert_eq!(state.tabs[&second].profile_id, other);
             assert_eq!(state.engine_profile(&other), store);
         });
-        mock.set_devtools_handler("Network.getAllCookies", |_, _| Ok(json!({"cookies": []})));
+        let survivor_page = app.engine_tab(&second).expect("the surviving Chromium tab");
+        mock.set_devtools_handler("Network.getAllCookies", move |tab, _| {
+            if tab == page {
+                Ok(json!({"cookies": []}))
+            } else {
+                Err(ardia_engine::EngineError::failed(
+                    "read must use the departing tab",
+                ))
+            }
+        });
         chromium_accepts(&mock, &[]);
         let (release, read) = oneshot::channel();
         carry_read_fixture(WebKitRead::default(), Some(read));
         let mut starter = app.carry_for_tab(&first, &origin, PageEngine::Chromium, None);
         assert!((&mut starter).now_or_never().is_none());
+        let (resume_survivor, survivor_read) = oneshot::channel();
+        carry_read_fixture(carry_test_cookie(site), Some(survivor_read));
         let mut survivor = app.carry_for_tab(&second, &origin, PageEngine::Chromium, None);
         assert!((&mut survivor).now_or_never().is_none());
 
@@ -3916,7 +4023,7 @@ mod tests {
             .unwrap();
         assert_eq!(clear_epoch(&store), epoch);
         assert!(app.store().read(|state| state.tabs.contains_key(&second)));
-        carry_read_fixture(carry_test_cookie(site), None);
+        resume_survivor.send(()).unwrap();
         release.send(()).unwrap();
         assert_eq!(starter.now_or_never(), Some(0));
         assert_eq!(
@@ -3924,7 +4031,10 @@ mod tests {
             Some(1),
             "deleting a starter profile must not cancel the surviving profile's carry"
         );
-        assert!(sent_same_sites(&mock).contains_key("login"));
+        assert!(mock.calls().iter().any(|call| {
+            matches!(call, ardia_engine::mock::MockCall::DevTools(tab, method, Some(args))
+                if *tab == survivor_page && method == "Network.setCookie" && args["name"] == "login")
+        }));
     }
 
     #[test]
@@ -3946,17 +4056,11 @@ mod tests {
         carry_read_fixture(WebKitRead::default(), Some(read));
         let mut starter = app.carry_for_tab(&first, &first_url, PageEngine::Chromium, None);
         assert!((&mut starter).now_or_never().is_none());
-        let mut survivor = app.carry_for_tab(&second, &second_url, PageEngine::Chromium, None);
-        assert!((&mut survivor).now_or_never().is_none());
         with_ledger(None, |ledger| {
             assert_eq!(ledger[&profile].sites[site].origins, [first_url]);
         });
 
-        app.dispatch_quietly(ardia_state::Action::CloseTabs {
-            tabs: vec![first],
-            last_closes_window: false,
-        })
-        .unwrap();
+        let (resume_survivor, survivor_read) = oneshot::channel();
         carry_read_fixture(
             WebKitRead {
                 storage: BTreeMap::from([(
@@ -3965,8 +4069,16 @@ mod tests {
                 )]),
                 ..Default::default()
             },
-            None,
+            Some(survivor_read),
         );
+        let mut survivor = app.carry_for_tab(&second, &second_url, PageEngine::Chromium, None);
+        assert!((&mut survivor).now_or_never().is_none());
+        app.dispatch_quietly(ardia_state::Action::CloseTabs {
+            tabs: vec![first],
+            last_closes_window: false,
+        })
+        .unwrap();
+        resume_survivor.send(()).unwrap();
         release.send(()).unwrap();
         assert_eq!(starter.now_or_never(), Some(0));
         assert_eq!(survivor.now_or_never(), Some(0));
@@ -3991,7 +4103,7 @@ mod tests {
         for origin in [&first_url, &second_url] {
             remember_domain(&host_of_origin(origin), site);
         }
-        let (app, mock, profile, page) = carry_app_at("separate-origin-policy", &first_url);
+        let (app, mock, _, page) = carry_app_at("separate-origin-policy", &first_url);
         let first = app.bridge.lock().tabs.by_right(&page).cloned().unwrap();
         let second = carry_sibling_tab(&app, &first, None, &second_url);
         let blocked = first_url.clone();
@@ -4009,22 +4121,18 @@ mod tests {
 
         let mut starter = app.carry_for_tab(&first, &first_url, PageEngine::Chromium, None);
         assert!((&mut starter).now_or_never().is_none());
-        let mut allowed = app.carry_for_tab(&second, &second_url, PageEngine::Chromium, None);
-        assert!((&mut allowed).now_or_never().is_none());
         assert_eq!(mock.gate().held().len(), 1);
-        with_ledger(None, |ledger| {
-            assert_eq!(ledger[&profile].sites[site].origins, [first_url]);
-        });
-        carry_read_fixture(carry_test_cookie(&host_of_origin(&second_url)), None);
         mock.gate().stop_holding();
-        assert_eq!(mock.gate().release_all(), 1);
-        assert_eq!(starter.now_or_never(), Some(0));
+        carry_read_fixture(carry_test_cookie(&host_of_origin(&second_url)), None);
+        let allowed = app.carry_for_tab(&second, &second_url, PageEngine::Chromium, None);
         assert_eq!(
             allowed.now_or_never(),
             Some(1),
             "the allowed origin must use its own cookie policy"
         );
         assert!(sent_same_sites(&mock).contains_key("login"));
+        assert_eq!(mock.gate().release_all(), 1);
+        assert_eq!(starter.now_or_never(), Some(0));
     }
 
     #[test]
@@ -5196,6 +5304,36 @@ mod tests {
     }
 
     #[test]
+    fn a_carry_commit_lane_prioritizes_foreground_waiters() {
+        let profile = "carry-priority";
+        let active = enter_commit_lane(profile).now_or_never().unwrap();
+        let background_liveness = Rc::new(CarryLiveness {
+            store: None,
+            participants: Default::default(),
+        });
+        let background_waiter = Rc::new(CarryParticipant {
+            still: None,
+            priority: CarryPriority::Background,
+        });
+        background_liveness.join(&background_waiter);
+        let mut background = enter_lane(
+            LaneKey::StoreCommit(profile.into()),
+            Some(background_liveness),
+        );
+        let mut foreground = enter_commit_lane(profile);
+        assert!((&mut background).now_or_never().is_none());
+        assert!((&mut foreground).now_or_never().is_none());
+        drop(active);
+
+        assert!((&mut background).now_or_never().is_none());
+        let turn = foreground
+            .now_or_never()
+            .expect("the foreground carry goes first");
+        drop(turn);
+        assert!(background.now_or_never().is_some());
+    }
+
+    #[test]
     fn a_turn_granted_to_a_waiter_that_then_left_passes_on() {
         let profile = "lane-granted";
         let first = futures::executor::block_on(enter_commit_lane(profile));
@@ -5742,14 +5880,22 @@ mod tests {
         let key = test_carry_key("joined.example", PageEngine::Webkit);
         let (finish, finished) = futures::channel::oneshot::channel::<()>();
         let wanted: StillWanted = Rc::new(|| true);
-        let running = claimed_carry(key.clone(), None, Some(wanted), move |_, _| async move {
-            let _ = finished.await;
-            SiteDataCarry {
-                cookies: 5,
-                ..SiteDataCarry::default()
-            }
+        let running = claimed_carry(
+            key.clone(),
+            None,
+            Some(wanted),
+            CarryPriority::Foreground,
+            move |_, _| async move {
+                let _ = finished.await;
+                SiteDataCarry {
+                    cookies: 5,
+                    ..SiteDataCarry::default()
+                }
+            },
+        );
+        let mut joined = claimed_carry(key, None, None, CarryPriority::Foreground, |_, _| async {
+            SiteDataCarry::default()
         });
-        let mut joined = claimed_carry(key, None, None, |_, _| async { SiteDataCarry::default() });
         assert!((&mut joined).now_or_never().is_none());
         let _ = finish.send(());
         assert_eq!(futures::executor::block_on(running).cookies, 5);
@@ -5844,13 +5990,23 @@ mod tests {
     #[test]
     fn a_carry_dropped_at_its_deadline_frees_its_key() {
         let key = test_carry_key("dropped.example", PageEngine::Webkit);
-        let carry = claimed_carry(key.clone(), None, None, |_, _| futures::future::pending());
+        let carry = claimed_carry(
+            key.clone(),
+            None,
+            None,
+            CarryPriority::Foreground,
+            |_, _| futures::future::pending(),
+        );
         assert!(carry_under_way(&key));
         drop(carry);
         assert!(!carry_under_way(&key));
-        let again = claimed_carry(key.clone(), None, None, |_, _| async {
-            SiteDataCarry::default()
-        });
+        let again = claimed_carry(
+            key.clone(),
+            None,
+            None,
+            CarryPriority::Foreground,
+            |_, _| async { SiteDataCarry::default() },
+        );
         assert!(carry_under_way(&key));
         assert!(futures::executor::block_on(again) == SiteDataCarry::default());
         assert!(!carry_under_way(&key));
@@ -5861,10 +6017,16 @@ mod tests {
         let key = test_carry_key("writing.example", PageEngine::Chromium);
         let writer: Rc<std::cell::RefCell<Option<Rc<CarryClaim>>>> = Rc::default();
         let held = Rc::clone(&writer);
-        let carry = claimed_carry(key.clone(), None, None, move |carrying, _| {
-            held.replace(Some(carrying));
-            futures::future::pending()
-        });
+        let carry = claimed_carry(
+            key.clone(),
+            None,
+            None,
+            CarryPriority::Foreground,
+            move |carrying, _| {
+                held.replace(Some(carrying));
+                futures::future::pending()
+            },
+        );
         drop(carry);
         assert!(
             carry_under_way(&key),
@@ -5878,16 +6040,26 @@ mod tests {
     fn a_fresh_carry_never_joins_one_whose_caller_has_gone_stale() {
         let key = test_carry_key("stale.example", PageEngine::Webkit);
         let stale: StillWanted = Rc::new(|| false);
-        let running = claimed_carry(key.clone(), None, Some(stale), |_, _| {
-            futures::future::pending()
-        });
+        let running = claimed_carry(
+            key.clone(),
+            None,
+            Some(stale),
+            CarryPriority::Foreground,
+            |_, _| futures::future::pending(),
+        );
         let fresh: StillWanted = Rc::new(|| true);
-        let joined = claimed_carry(key.clone(), None, Some(fresh.clone()), |_, _| async {
-            SiteDataCarry {
-                cookies: 7,
-                ..SiteDataCarry::default()
-            }
-        });
+        let joined = claimed_carry(
+            key.clone(),
+            None,
+            Some(fresh.clone()),
+            CarryPriority::Foreground,
+            |_, _| async {
+                SiteDataCarry {
+                    cookies: 7,
+                    ..SiteDataCarry::default()
+                }
+            },
+        );
         assert_eq!(
             futures::executor::block_on(joined).cookies,
             7,
@@ -5898,16 +6070,26 @@ mod tests {
             "the newer carry's key is freed when it ends"
         );
         drop(running);
-        let wanted = claimed_carry(key.clone(), None, Some(fresh), |_, _| {
-            futures::future::pending()
-        });
+        let wanted = claimed_carry(
+            key.clone(),
+            None,
+            Some(fresh),
+            CarryPriority::Foreground,
+            |_, _| futures::future::pending(),
+        );
         assert_eq!(running_carry_wanted(&key), Some(true));
-        let waits = claimed_carry(key.clone(), None, None, |_, _| async {
-            SiteDataCarry {
-                cookies: 9,
-                ..SiteDataCarry::default()
-            }
-        });
+        let waits = claimed_carry(
+            key.clone(),
+            None,
+            None,
+            CarryPriority::Foreground,
+            |_, _| async {
+                SiteDataCarry {
+                    cookies: 9,
+                    ..SiteDataCarry::default()
+                }
+            },
+        );
         assert!(
             waits.now_or_never().is_none(),
             "a carry still wanted is joined, not run twice"

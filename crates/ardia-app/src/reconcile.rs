@@ -1995,11 +1995,10 @@ impl AppCoordinator {
             }
             Err(EngineError::Failed(message))
                 if defer_if_opening && message.contains("still opening") => {}
+            Err(problem) if problem.is_gone() => {}
             Err(problem) => {
                 self.bridge.lock().hard_reload_on_bind.remove(tab);
-                if !problem.is_gone() {
-                    log::warn!("{tab} couldn't hard reload after materializing: {problem}");
-                }
+                log::warn!("{tab} couldn't hard reload after materializing: {problem}");
             }
         }
     }
@@ -3735,6 +3734,118 @@ mod tests {
                 .engine
                 .calls()
                 .contains(&MockCall::Tab(opening, TabCommand::ReloadIgnoringCache))
+        );
+    }
+
+    #[test]
+    fn hard_reload_survives_stale_profile_close_before_tab_will_close_is_pumped() {
+        use ardia_engine::mock::MockCall;
+        use ardia_ui::UiHost;
+        let world = World::new(0);
+        let window = world.app.store().snapshot().window_order[0].clone();
+        let work = world
+            .app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("work profile");
+        world
+            .app
+            .dispatch_action(Action::SwitchProfile {
+                window: window.clone(),
+                profile: work.clone(),
+            })
+            .unwrap();
+        world.pump();
+        let tab = world
+            .app
+            .dispatch_action(Action::NewTab {
+                window,
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://example.com/stale-hard".into()),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .expect("work tab");
+        world.pump();
+        let old_profile = world.app.engine_profile(&work).expect("work loaded");
+        let old_tab = world.app.engine_tab(&tab).expect("work tab materialized");
+        let other_work_tabs: Vec<TabId> = world
+            .app
+            .store()
+            .snapshot()
+            .tabs
+            .values()
+            .filter(|listed| listed.profile_id == work && listed.id != tab)
+            .map(|listed| listed.id.clone())
+            .collect();
+        for other in &other_work_tabs {
+            if let Some(engine_tab) = world.app.engine_tab(other) {
+                world.app.unbind_tab(other);
+                let _ = world.engine.close_now(engine_tab);
+            }
+        }
+        world.engine.close_now(old_tab).unwrap();
+        assert_eq!(
+            world.engine.unload_idle_profile(old_profile),
+            Ok("released".into())
+        );
+        assert_eq!(world.app.engine_tab(&tab), Some(old_tab));
+
+        world.app.reload(tab.clone(), true);
+        world.pump();
+
+        let replacement = world
+            .app
+            .engine_tab(&tab)
+            .expect("replacement tab bound after stale profile recovery");
+        assert_ne!(replacement, old_tab);
+        assert!(
+            world
+                .engine
+                .calls()
+                .contains(&MockCall::Tab(replacement, TabCommand::ReloadIgnoringCache)),
+            "hard reload requested before TabWillClose must fire on the replacement tab"
+        );
+    }
+
+    #[test]
+    fn live_hard_reload_before_tab_inserted_does_not_fire_twice() {
+        use ardia_engine::mock::MockCall;
+        use ardia_ui::UiHost;
+        let world = World::new(1);
+        let tab = world.front.clone();
+        let old = world.app.engine_tab(&tab).expect("front materialized");
+        world.app.unbind_tab(&tab);
+        let _ = world.engine.close_now(old);
+        world.engine.defer_tab_opens(true);
+
+        world.app.reload(tab.clone(), true);
+        world.pump();
+        let opening = world.app.engine_tab(&tab).expect("provisional tab bound");
+        assert!(world.app.bridge.lock().hard_reload_on_bind.contains(&tab));
+
+        world.engine.finish_tab_open(opening);
+        world.app.reload(tab.clone(), true);
+        assert!(!world.app.bridge.lock().hard_reload_on_bind.contains(&tab));
+
+        world.pump();
+
+        let hard_reloads = world
+            .engine
+            .calls()
+            .into_iter()
+            .filter(|call| *call == MockCall::Tab(opening, TabCommand::ReloadIgnoringCache))
+            .count();
+        assert_eq!(
+            hard_reloads, 1,
+            "TabInserted must not re-fire a hard reload after an immediate live hard reload succeeded"
         );
     }
 }

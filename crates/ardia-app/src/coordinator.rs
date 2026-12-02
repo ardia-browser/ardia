@@ -3524,15 +3524,30 @@ impl UiHost for AppCoordinator {
         };
         match result {
             Ok(()) => {
-                if !ignore_cache {
-                    self.bridge.lock().hard_reload_on_bind.remove(&tab);
-                }
+                self.bridge.lock().hard_reload_on_bind.remove(&tab);
             }
             Err(ardia_engine::EngineError::Failed(message))
                 if message.contains("still opening") =>
             {
                 let mut bridge = self.bridge.lock();
                 if ignore_cache {
+                    bridge.hard_reload_on_bind.insert(tab);
+                } else {
+                    bridge.hard_reload_on_bind.remove(&tab);
+                }
+            }
+            Err(problem) if problem.is_gone() => {
+                let eligible = self.store.read(|state| {
+                    state.tab(tab.as_str()).is_some_and(|listed| {
+                        !listed.page.is_asleep()
+                            && !matches!(
+                                listed.page.kind,
+                                ardia_state::model::PageKind::Frozen { .. }
+                            )
+                    })
+                });
+                let mut bridge = self.bridge.lock();
+                if ignore_cache && eligible {
                     bridge.hard_reload_on_bind.insert(tab);
                 } else {
                     bridge.hard_reload_on_bind.remove(&tab);

@@ -3821,6 +3821,7 @@ pub fn strip_peek(c: &Chrome, window_width: f32) -> AnyElement {
                     .bg(hsla(c.look.theme.window_tint[0]))
                     .shadow(crate::primitives::controls::panel_shadows(&p))
                     .overflow_hidden()
+                    .occlude()
                     .on_hover(move |hovered, w, _| {
                         let y = crate::scale::points(w.mouse_position().y);
                         with_peek(&leave_window, |p| {

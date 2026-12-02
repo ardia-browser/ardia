@@ -123,4 +123,5 @@ mod visual_invariants;
 mod webkit_focus_restores;
 mod window_forget;
 mod window_keys;
+mod window_margins;
 mod windows;

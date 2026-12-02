@@ -692,6 +692,11 @@ impl TestAppContext {
     }
 
     #[allow(missing_docs)]
+    pub fn window_moves_started(&self, window: AnyWindowHandle) -> usize {
+        self.test_window(window).window_moves_started()
+    }
+
+    #[allow(missing_docs)]
     pub fn simulate_display_frame(&self, window: AnyWindowHandle) {
         self.test_window(window)
             .simulate_frame_request(crate::RequestFrameOptions {

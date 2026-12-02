@@ -69,6 +69,7 @@ pub(crate) struct TestWindowState {
     appearance: WindowAppearance,
     decorations: Decorations,
     external_drag_files: Vec<(PathBuf, bool)>,
+    window_moves_started: usize,
     external_drag_texts: Vec<String>,
     start_external_drag_result: bool,
     skips_draws: bool,
@@ -172,6 +173,7 @@ impl TestWindow {
             appearance: WindowAppearance::Light,
             decorations: Decorations::default(),
             external_drag_files: Vec::new(),
+            window_moves_started: 0,
             external_drag_texts: Vec::new(),
             start_external_drag_result: false,
             skips_draws: false,
@@ -433,6 +435,10 @@ impl TestWindow {
         let result = callback(event);
         self.0.lock().input_callback = Some(callback);
         Some(result)
+    }
+
+    pub fn window_moves_started(&self) -> usize {
+        self.0.lock().window_moves_started
     }
 
     pub fn external_drag_files(&self) -> Vec<(PathBuf, bool)> {
@@ -924,7 +930,7 @@ impl PlatformWindow for TestWindow {
     }
 
     fn start_window_move(&self) {
-        unimplemented!()
+        self.0.lock().window_moves_started += 1;
     }
 
     fn can_start_external_drag(&self) -> bool {

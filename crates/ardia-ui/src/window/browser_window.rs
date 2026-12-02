@@ -4256,6 +4256,9 @@ impl BrowserWindowView {
                     emit.send(Msg::DropFiles(paths), window, cx);
                 })
             })
+            .when(!page_full, |this| {
+                this.children(crate::window::margins::margin_drag_regions(&layout))
+            })
             .children(sidebar_view)
             .when_some(layout.strip, |this, rect| {
                 this.child(tab_strip::tab_strip(&chrome.ink(), rect))

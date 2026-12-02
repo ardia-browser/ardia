@@ -871,6 +871,12 @@ impl Drop for CarryParticipant {
     fn drop(&mut self) {
         if let Some(liveness) = self.liveness.upgrade() {
             liveness.deadline_changed.wake();
+            if self.priority == CarryPriority::Foreground
+                && !liveness.has_foreground_waiter()
+                && let Ok(ready) = CARRY_LANES.try_with(|lanes| lanes.borrow_mut().grant_ready())
+            {
+                wake_lane_waiters(ready);
+            }
         }
     }
 }
@@ -5871,6 +5877,41 @@ mod tests {
         drop(both);
         assert!(next_a.now_or_never().is_some());
         assert!(next_b.now_or_never().is_some());
+    }
+
+    #[test]
+    fn a_carry_commit_lane_releases_reservations_after_foreground_leaves() {
+        let store = "carry-downgraded-reservation";
+        let a = "a.test";
+        let b = "b.test";
+        let active_b = enter_commit_lane(store, b).now_or_never().unwrap();
+        let liveness = Rc::new(CarryLiveness {
+            store: None,
+            participants: Default::default(),
+            has_background: Default::default(),
+            deadline_changed: Default::default(),
+        });
+        let _background = liveness.join(
+            None,
+            CarryPriority::Background(Instant::now() + CARRY_DEADLINE),
+        );
+        let foreground = liveness.join(None, CarryPriority::Foreground);
+        let mut both = enter_lane(
+            LaneKey::commit(store, a, &[a.into(), b.into()], &[]),
+            Some(liveness),
+        );
+        let mut only_a = enter_commit_lane(store, a);
+        assert!((&mut both).now_or_never().is_none());
+        assert!((&mut only_a).now_or_never().is_none());
+
+        drop(foreground);
+        let active_a = only_a
+            .now_or_never()
+            .expect("foreground A starts as soon as the older carry loses foreground priority");
+        drop(active_a);
+        assert!((&mut both).now_or_never().is_none());
+        drop(active_b);
+        assert!(both.now_or_never().is_some());
     }
 
     #[test]

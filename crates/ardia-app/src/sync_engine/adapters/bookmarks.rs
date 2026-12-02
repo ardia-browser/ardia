@@ -355,6 +355,11 @@ pub fn applied_tree(
         }
     }
     let mut replaced_folders: Vec<String> = Vec::new();
+    let mut key_changed_folders = Vec::new();
+    let content_changed = |old: &BookmarkNode, new: &BookmarkValue| {
+        old.title() != new.t
+            || matches!(old, BookmarkNode::Url { url, .. } if Some(url.as_str()) != new.u.as_deref())
+    };
     let mut pending_keys = tree.pending_engine_keys().clone();
     for (id, v) in &values {
         let new_sync_key = (!is_bookmark_uuid(&keys[id])).then(|| keys[id].as_str());
@@ -369,13 +374,13 @@ pub fn applied_tree(
                 != new_sync_key
             {
                 pending_keys.insert(BookmarkId::new(id.as_str()));
-                if old.title() != v.t
-                    || matches!(old, BookmarkNode::Url { url, .. } if Some(url.as_str()) != v.u.as_deref())
-                {
+                if content_changed(old, v) {
                     pending_engine.insert(BookmarkId::new(id.as_str()));
                     if new_is_folder {
                         replaced_folders.push(id.clone());
                     }
+                } else if new_is_folder {
+                    key_changed_folders.push(id.clone());
                 }
             }
         } else {
@@ -386,15 +391,22 @@ pub fn applied_tree(
             }
         }
     }
-    let mut visited_replaced: HashSet<String> = replaced_folders.iter().cloned().collect();
-    while let Some(folder_id) = replaced_folders.pop() {
-        if let Some(kids) = children.get(&folder_id) {
-            for kid in kids {
-                pending_engine.insert(BookmarkId::new(kid.as_str()));
-                if visited_replaced.insert(kid.clone())
-                    && values.get(kid).is_some_and(|v| v.k != "u")
-                {
-                    replaced_folders.push(kid.clone());
+    for (mut folders, all_children) in [(replaced_folders, true), (key_changed_folders, false)] {
+        let mut visited: HashSet<String> = folders.iter().cloned().collect();
+        while let Some(folder_id) = folders.pop() {
+            if let Some(kids) = children.get(&folder_id) {
+                for kid in kids {
+                    if all_children
+                        || tree
+                            .get(kid)
+                            .zip(values.get(kid))
+                            .is_some_and(|(old, new)| content_changed(old, new))
+                    {
+                        pending_engine.insert(BookmarkId::new(kid.as_str()));
+                    }
+                    if values.get(kid).is_some_and(|v| v.k != "u") && visited.insert(kid.clone()) {
+                        folders.push(kid.clone());
+                    }
                 }
             }
         }

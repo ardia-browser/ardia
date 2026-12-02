@@ -6900,6 +6900,77 @@ mod tests {
     }
 
     #[test]
+    fn cold_start_recovers_child_rename_when_synced_folder_only_changes_key() {
+        use crate::sync_engine::adapters::bookmarks::applied_tree;
+
+        let (bar, other) = roots_for("");
+        let legacy = "bf-key-change-with-child-rename";
+        let folder = bookmark_uuid_for(legacy);
+        let renamed = bookmark_uuid_for("synced-renamed-child");
+        let untouched = bookmark_uuid_for("synced-untouched-child");
+        let answer = |untouched_title| {
+            json!({
+                "bar": { "id": bar, "k": "f", "c": [
+                    { "id": folder, "k": "f", "t": "Folder", "key": legacy, "c": [
+                        { "id": renamed, "k": "u", "t": "Old title", "u": "https://renamed.example/" },
+                        { "id": untouched, "k": "u", "t": untouched_title, "u": "https://untouched.example/" }
+                    ] }
+                ] },
+                "other": { "id": other, "k": "f", "c": [] }
+            })
+        };
+        let original = flat_from_engine(&answer("Original sibling"), "").unwrap();
+        let original = tree_from_flat(&original, "", None, 10);
+        let updates = [
+            (format!("bm:{folder}"), json!({ "k": "f", "p": "bar", "t": "Folder", "a": 0, "pos": "V" })),
+            (format!("bm:{renamed}"), json!({ "k": "u", "p": folder, "t": "Synced title", "u": "https://renamed.example/", "a": 0, "pos": "V" })),
+            (format!("bm:{untouched}"), json!({ "k": "u", "p": folder, "t": "Original sibling", "u": "https://untouched.example/", "a": 0, "pos": "W" })),
+        ].into_iter().collect();
+        let synced = applied_tree(&original, &updates, 20).unwrap();
+        assert_eq!(synced.get(&renamed).unwrap().title(), "Synced title");
+        assert!(synced.pending_engine_keys().contains(folder.as_str()));
+        assert!(!synced.is_pending_engine(&folder));
+        let scratch = tempfile::tempdir().unwrap();
+        let data = ardia_state::persistence::DataDir::new(scratch.path());
+        let profile = String::new();
+        ardia_state::persistence::documents::save_bookmarks(&data, [(&profile, &synced)]).unwrap();
+        let cached = Arc::new(
+            ardia_state::persistence::documents::load_bookmarks(&data, 30)[&profile].clone(),
+        );
+        let ReadWork::Apply {
+            next_tree, to_send, ..
+        } = prepare_read_work(ReadInputs {
+            engine: profile,
+            answer: answer("New Chromium sibling"),
+            shadow: None,
+            pending_attempt: None,
+            shown_tree: Some(Arc::clone(&cached)),
+            synced_tree: None,
+            current_tree: Some(cached),
+            rejected_urls: HashMap::new(),
+            verify_url_updates: HashMap::new(),
+            unconfirmed_keys: HashMap::new(),
+            now: 31,
+        })
+        .unwrap()
+        else {
+            panic!("expected cold-start bookmark recovery");
+        };
+        assert_eq!(
+            to_send,
+            vec![
+                json!({ "op": "update", "id": folder, "key": null }),
+                json!({ "op": "update", "id": renamed, "t": "Synced title" }),
+            ]
+        );
+        assert_eq!(next_tree.get(&renamed).unwrap().title(), "Synced title");
+        assert_eq!(
+            next_tree.get(&untouched).unwrap().title(),
+            "New Chromium sibling"
+        );
+    }
+
+    #[test]
     fn cold_start_pushes_persisted_bookmark_keys_without_replaying_old_content() {
         let (bar, other) = roots_for("");
         let url = bookmark_uuid_for("cold-key-url");

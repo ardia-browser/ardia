@@ -325,6 +325,11 @@ pub fn private_session_open(state: &BrowserState, session: &str) -> bool {
     })
 }
 
+pub fn download_belongs_to(state: &BrowserState, download: &Download, profile: &ProfileId) -> bool {
+    saved_profile_folder(&state.engine_profile(profile)).as_deref()
+        == Some(download_profile_folder(download).as_str())
+}
+
 pub fn download_visible_in(state: &BrowserState, download: &Download, window: &WindowId) -> bool {
     let Some(shown) = state.window(window.as_str()) else {
         return false;
@@ -333,9 +338,7 @@ pub fn download_visible_in(state: &BrowserState, download: &Download, window: &W
     if shown.kind == WindowKind::Incognito {
         return session.is_some() && session == private_session(state, &shown.profile_id);
     }
-    session.is_none()
-        && saved_profile_folder(&state.engine_profile(&shown.profile_id)).as_deref()
-            == Some(download_profile_folder(download).as_str())
+    session.is_none() && download_belongs_to(state, download, &shown.profile_id)
 }
 
 fn finite_start(download: &Download) -> Option<f64> {

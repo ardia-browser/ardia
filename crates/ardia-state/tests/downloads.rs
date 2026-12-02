@@ -399,4 +399,95 @@ fn prefixed_profile_data_id_still_shows_its_downloads() {
         &nested_item,
         &nested_window
     ));
+
+    let mut saved_blank = download("saved-a", Some("/data/Chromium/Profile "), None, "finished");
+    let mut saved_nested = download(
+        "saved-b",
+        Some("/data/Chromium/Profile Profile "),
+        None,
+        "finished",
+    );
+    saved_blank.url = "https://dl.example/same".into();
+    saved_nested.url = "https://dl.example/same".into();
+    saved_blank.path = "/tmp/same.bin".into();
+    saved_nested.path = "/tmp/same.bin".into();
+    saved_blank.start_time = Some(42.0);
+    saved_nested.start_time = Some(42.0);
+    let saved = ardia_state::downloads::DownloadList::from_saved(vec![saved_blank, saved_nested]);
+    assert_eq!(
+        saved.len(),
+        2,
+        "saved-row deduplication must keep Profile  and Profile Profile  rows separate"
+    );
+
+    let mut pair_state = BrowserState::default();
+    let p_blank = ProfileId::new("pair-blank");
+    let p_nested = ProfileId::new("pair-nested");
+    let mut prof_blank = Profile::new(p_blank.clone(), "Blank", ProfileColor::Purple, 0);
+    prof_blank.data_id = Some("Profile ".into());
+    let mut prof_nested = Profile::new(p_nested.clone(), "Nested", ProfileColor::Blue, 0);
+    prof_nested.data_id = Some("Profile Profile ".into());
+    std::sync::Arc::make_mut(&mut pair_state.profiles)
+        .insert(p_blank.clone(), std::sync::Arc::new(prof_blank));
+    std::sync::Arc::make_mut(&mut pair_state.profile_order).push(p_blank.clone());
+    std::sync::Arc::make_mut(&mut pair_state.profiles)
+        .insert(p_nested.clone(), std::sync::Arc::new(prof_nested));
+    std::sync::Arc::make_mut(&mut pair_state.profile_order).push(p_nested.clone());
+    let pair_store = BrowserStore::in_memory(pair_state, IdGen::with_launch("pair-priv"));
+    let priv_blank = pair_store
+        .dispatch(Action::OpenWindow {
+            kind: WindowKind::Incognito,
+            profile: Some(p_blank),
+            url: None,
+            frame: None,
+        })
+        .unwrap()
+        .window
+        .expect("private blank");
+    let priv_nested = pair_store
+        .dispatch(Action::OpenWindow {
+            kind: WindowKind::Incognito,
+            profile: Some(p_nested),
+            url: None,
+            frame: None,
+        })
+        .unwrap()
+        .window
+        .expect("private nested");
+    pair_store
+        .dispatch(Action::UpsertDownload {
+            download: Box::new(download(
+                "priv-blank-dl",
+                Some("/data/Chromium/Profile "),
+                Some(true),
+                "finished",
+            )),
+        })
+        .unwrap();
+    pair_store
+        .dispatch(Action::UpsertDownload {
+            download: Box::new(download(
+                "priv-nested-dl",
+                Some("/data/Chromium/Profile Profile "),
+                Some(true),
+                "finished",
+            )),
+        })
+        .unwrap();
+    pair_store
+        .dispatch(Action::CloseWindow { window: priv_blank })
+        .unwrap();
+    let snap = pair_store.snapshot();
+    let remaining: Vec<&str> = snap
+        .downloads
+        .items()
+        .iter()
+        .filter(|d| download_visible_in(&snap, d, &priv_nested))
+        .map(|d| d.id.as_str())
+        .collect();
+    assert_eq!(
+        remaining,
+        vec!["priv-nested-dl"],
+        "closing Profile 's private session must clear only its own downloads and preserve Profile Profile 's private downloads"
+    );
 }

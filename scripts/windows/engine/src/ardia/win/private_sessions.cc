@@ -110,11 +110,13 @@ void PrivateSessions::Open(const std::string& name,
     if (session->ending || current->ShutdownStarted()) {
       if (!session->ending) {
         session->ending = true;
-        base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-            FROM_HERE,
-            base::BindOnce(&PrivateSessions::Overdue,
-                           weak_factory_.GetWeakPtr(), current->GetWeakPtr()),
-            kEndingLimit);
+        base::SingleThreadTaskRunner::GetCurrentDefault()
+            ->PostNonNestableDelayedTask(
+                FROM_HERE,
+                base::BindOnce(&PrivateSessions::Overdue,
+                               weak_factory_.GetWeakPtr(),
+                               current->GetWeakPtr()),
+                kEndingLimit);
       }
       if (session->overdue) {
         std::move(opened).Run(nullptr);
@@ -196,14 +198,22 @@ void PrivateSessions::End(Session* session) {
   }
   session->ending = true;
   base::WeakPtr<Profile> weak = profile->GetWeakPtr();
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+  auto runner = base::SingleThreadTaskRunner::GetCurrentDefault();
+  runner->PostNonNestableDelayedTask(
       FROM_HERE,
       base::BindOnce(&PrivateSessions::Overdue, weak_factory_.GetWeakPtr(),
                      weak),
       kEndingLimit);
-  if (Host::Get()->CloseBrowsersOf(profile) == 0 && weak) {
-    ProfileDestroyer::DestroyOTRProfileWhenAppropriate(weak.get());
-  }
+  runner->PostNonNestableTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<Profile> profile) {
+            if (profile && !profile->ShutdownStarted() &&
+                Host::Get()->CloseBrowsersOf(profile.get()) == 0 && profile) {
+              ProfileDestroyer::DestroyOTRProfileWhenAppropriate(profile.get());
+            }
+          },
+          weak));
 }
 
 void PrivateSessions::Resume(std::vector<Waiting> waiting) {

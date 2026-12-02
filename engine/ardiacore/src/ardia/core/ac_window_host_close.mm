@@ -213,6 +213,21 @@ void WindowHost::CloseWidget() {
   });
 }
 
+void WindowHost::CloseBrowserlessWindows() {
+  std::vector<base::WeakPtr<WindowHost>> windows;
+  for (WindowHost* host : All()) {
+    if (host->browsers_.empty()) {
+      windows.push_back(host->GetWeakPtr());
+    }
+  }
+  for (const auto& host : windows) {
+    if (host && host->browsers_.empty()) {
+      host->close_state_ = CloseState::kClosing;
+      host->CloseWidget();
+    }
+  }
+}
+
 int WindowHost::DownloadsCancelledByClose() const {
   int count = 0;
   for (const auto& [profile, browser] : browsers_) {
@@ -270,9 +285,6 @@ void WindowHost::BrowserWindowDestroyed(ACBrowserWindow* window) {
     if (it->second == window->browser()) {
       close_cancelled_.erase(it->second.get());
       it->second->GetTabStripModel()->RemoveObserver(this);
-      if (active_profile_ == it->first) {
-        active_profile_ = nullptr;
-      }
       browsers_.erase(it);
       break;
     }

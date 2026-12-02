@@ -93,8 +93,9 @@ class WindowHost : public TabStripModelObserver,
   bool HasTabAskingBeforeLeaving() const;
   static bool AnyTabAskingBeforeLeaving();
   static void ResumeClosesAfterLeaveAsk();
+  static void CloseBrowserlessWindows();
   void SetActiveProfile(Profile* profile);
-  Profile* active_profile() const { return active_profile_; }
+  Profile* active_profile() const { return active_profile_.get(); }
   void NoteHostActivated(Browser* browser);
   bool IsUsersWindow();
   void RequestActivation(Browser* browser);
@@ -165,7 +166,7 @@ class WindowHost : public TabStripModelObserver,
   NSView* __strong host_view_;
   std::map<Profile*, raw_ptr<Browser>> browsers_;
   std::map<const Browser*, base::CallbackListSubscription> close_cancelled_;
-  raw_ptr<Profile> active_profile_ = nullptr;
+  base::WeakPtr<Profile> active_profile_;
   CloseState close_state_ = CloseState::kOpen;
   raw_ptr<Browser> asking_ = nullptr;
   bool waiting_for_leave_ask_ = false;

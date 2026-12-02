@@ -189,7 +189,8 @@ bool WindowHost::IsUsersWindow() {
 }
 
 void WindowHost::NoteHostActivated(Browser* browser) {
-  if (!IsActiveBrowser(browser) || !IsUsersWindow()) {
+  if (!IsActiveBrowser(browser) ||
+      !browser->GetTabStripModel()->GetActiveWebContents() || !IsUsersWindow()) {
     return;
   }
   if (GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser() == browser &&
@@ -227,8 +228,9 @@ void WindowHost::OnWidgetActivationChanged(views::Widget* widget, bool active) {
   if (active && !internal_) {
     LastUsersWindow() = GetWeakPtr();
   }
-  Browser* browser = !internal_ && active_profile_ ? ExistingBrowserFor(active_profile_) : nullptr;
-  if (!browser) {
+  Browser* browser =
+      !internal_ && active_profile_ ? ExistingBrowserFor(active_profile()) : nullptr;
+  if (!browser || browser->GetTabStripModel()->empty()) {
     return;
   }
   if (active) {
@@ -302,6 +304,17 @@ Browser* WindowHost::BrowserFor(Profile* profile) {
   Browser* browser = static_cast<Browser*>(CreateBrowserWindow(std::move(params)));
   window->AttachBrowser(browser);
   AddBrowser(browser);
+  if (!profile->IsOffTheRecord()) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostNonNestableTask(
+        FROM_HERE, base::BindOnce(
+                       [](base::WeakPtr<BrowserWindowInterface> browser) {
+                         if (browser && !IsClosing(browser.get()) &&
+                             browser->GetTabStripModel()->empty()) {
+                           browser->GetWindow()->Close();
+                         }
+                       },
+                       browser->GetWeakPtr()));
+  }
   return browser;
 }
 
@@ -341,12 +354,12 @@ void WindowHost::AddBrowser(Browser* browser) {
 }
 
 void WindowHost::SetActiveProfile(Profile* profile) {
-  if (active_profile_ == profile) {
+  if (active_profile() == profile) {
     return;
   }
   Browser* old_browser =
-      active_profile_ ? ExistingBrowserFor(active_profile_) : nullptr;
-  active_profile_ = profile;
+      active_profile_ ? ExistingBrowserFor(active_profile()) : nullptr;
+  active_profile_ = profile ? profile->GetWeakPtr() : base::WeakPtr<Profile>();
   VideoUpscalingInputsChanged();
   if (old_browser) {
     BrowserActiveStateManager::From(old_browser)->DidBecomeInactive();
@@ -358,7 +371,7 @@ void WindowHost::SetActiveProfile(Profile* profile) {
 
 bool WindowHost::IsActiveBrowser(const Browser* browser) const {
   return browser && active_profile_ &&
-         ExistingBrowserFor(active_profile_) == browser;
+         ExistingBrowserFor(active_profile()) == browser;
 }
 
 void WindowHost::ShowInactive() {

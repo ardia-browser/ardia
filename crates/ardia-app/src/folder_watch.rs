@@ -464,6 +464,7 @@ mod platform {
     struct State {
         watcher: Option<notify::RecommendedWatcher>,
         streams: Vec<String>,
+        root_watching: bool,
         roots: Vec<Root>,
     }
 
@@ -609,6 +610,7 @@ mod platform {
                 state: Mutex::new(State {
                     watcher: None,
                     streams: Vec::new(),
+                    root_watching: false,
                     roots: Vec::new(),
                 }),
             });
@@ -648,6 +650,7 @@ mod platform {
                 }
             }
             state.streams.clear();
+            state.root_watching = false;
             state.watcher = None;
         }
 
@@ -682,7 +685,10 @@ mod platform {
             );
             for (stream, mode) in watches {
                 match watcher.watch(std::path::Path::new(&stream), mode) {
-                    Ok(()) => state.streams.push(stream),
+                    Ok(()) => {
+                        state.streams.push(stream);
+                        state.root_watching |= mode == RecursiveMode::Recursive;
+                    }
                     Err(problem) => log::warn!("[watch] a folder can't be watched: {problem}"),
                 }
             }
@@ -701,7 +707,7 @@ mod platform {
                 .iter()
                 .map(|r| (&r.real, &r.stream))
                 .eq(state.roots.iter().map(|r| (&r.real, &r.stream)));
-            let missing = state.watcher.is_none() && !next.is_empty();
+            let missing = !state.root_watching && !next.is_empty();
             *shared.roots.lock() = next.clone();
             let previous = std::mem::replace(&mut state.roots, next);
             if reopen || !same || missing {
@@ -745,7 +751,7 @@ mod platform {
         }
 
         pub fn watching(&self) -> bool {
-            self.shared.state.lock().watcher.is_some()
+            self.shared.state.lock().root_watching
         }
     }
 
@@ -772,6 +778,31 @@ mod platform {
                 .unwrap(),
             roots
         );
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    #[test]
+    fn ancestor_subscriptions_do_not_hide_a_failed_root_subscription() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("plugins");
+        std::fs::create_dir(&folder).unwrap();
+        let watched = folder.to_str().unwrap().to_owned();
+        let root = Root::new(watched.clone());
+        std::fs::remove_dir(&folder).unwrap();
+
+        let watcher = FolderWatcher::new(Box::new(|_| {}));
+        FolderWatcher::set_roots(
+            &watcher.shared,
+            &mut watcher.shared.state.lock(),
+            vec![root],
+            false,
+        );
+        assert!(watcher.shared.state.lock().watcher.is_some());
+        assert!(!watcher.watching());
+
+        std::fs::create_dir(&folder).unwrap();
+        watcher.watch(vec![watched]);
+        assert!(watcher.watching());
     }
 
     #[cfg(all(test, target_os = "linux"))]

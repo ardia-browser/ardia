@@ -299,6 +299,8 @@ pub mod background {
     #[derive(Default)]
     struct ProbeCache {
         generation: u64,
+        queued_apply: u64,
+        published_apply: u64,
         answer: Option<OnboardingSystem>,
     }
 
@@ -309,14 +311,24 @@ pub mod background {
             }
         }
 
-        fn applied(&mut self, answer: OnboardingSystem) {
-            self.generation += 1;
-            self.answer = Some(answer);
+        fn queue_apply(&mut self) -> u64 {
+            self.queued_apply += 1;
+            self.queued_apply
+        }
+
+        fn applied(&mut self, sequence: u64, answer: OnboardingSystem) {
+            if sequence > self.published_apply {
+                self.published_apply = sequence;
+                self.generation += 1;
+                self.answer = Some(answer);
+            }
         }
     }
 
     static PROBED: Mutex<ProbeCache> = Mutex::new(ProbeCache {
         generation: 0,
+        queued_apply: 0,
+        published_apply: 0,
         answer: None,
     });
     static PROBING: AtomicBool = AtomicBool::new(false);
@@ -375,6 +387,7 @@ pub mod background {
         allowed: bool,
         data_dir: Option<std::path::PathBuf>,
     ) {
+        let sequence = PROBED.lock().queue_apply();
         let started = crate::counted::thread_under(
             "ardia-default-browser",
             crate::counted::token(),
@@ -393,13 +406,32 @@ pub mod background {
                     crate::onboarding_doc::record_trial(&dir, ardia_state::store::now_ms());
                 }
                 let answer = super::probe(&calls);
-                PROBED.lock().applied(answer);
+                PROBED.lock().applied(sequence, answer);
             },
         );
         if let Err(problem) = started {
             log::warn!("[system] the default-browser choice wasn't applied: {problem}");
         }
     }
+    #[cfg(test)]
+    #[test]
+    fn an_older_apply_cannot_overwrite_a_newer_default_status() {
+        let mut cache = ProbeCache::default();
+        let is_default = OnboardingSystem {
+            is_default: true,
+            ..OnboardingSystem::default()
+        };
+        let old_answer = OnboardingSystem::default();
+
+        let older = cache.queue_apply();
+        let newer = cache.queue_apply();
+        cache.applied(newer, is_default);
+        let published = cache.generation;
+        cache.applied(older, old_answer);
+        assert_eq!(cache.answer, Some(is_default));
+        assert_eq!(cache.generation, published);
+    }
+
     #[cfg(test)]
     #[test]
     fn a_refresh_started_before_apply_cannot_overwrite_its_result() {
@@ -411,7 +443,8 @@ pub mod background {
         };
         let not_default = OnboardingSystem::default();
 
-        cache.applied(is_default);
+        let apply = cache.queue_apply();
+        cache.applied(apply, is_default);
         cache.refreshed(stale, not_default);
         assert_eq!(cache.answer, Some(is_default));
 

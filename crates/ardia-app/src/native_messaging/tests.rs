@@ -773,6 +773,33 @@ fn missing_linux_config_root_preserves_managed_manifests() {
 }
 
 #[test]
+fn a_valid_chromium_symlink_allows_pruning_removed_hosts() {
+    let s = scratch();
+    let config = s._root.path().join("config");
+    let browser = s._root.path().join("browser");
+    let source = browser.join(HOSTS_DIR);
+    std::fs::create_dir(&config).unwrap();
+    std::fs::create_dir_all(&source).unwrap();
+    std::os::unix::fs::symlink(&browser, config.join("chromium")).unwrap();
+    let name = "com.example.host";
+    let helper = &s.places.known[0].path;
+    install(helper, 0o755);
+    let manifest = built_in_manifest(&known(name, "Helper", helper, &["aaaa"]));
+    std::fs::write(
+        manifest_path(&source, name),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sync_linux_hosts(&s.data, Some(&config)).registered, 1);
+    let copy = manifest_path(&hosts_dir(&s.data), name);
+    assert!(copy.is_file());
+
+    std::fs::remove_dir_all(source).unwrap();
+    sync_linux_hosts(&s.data, Some(&config));
+    assert!(!copy.exists());
+}
+
+#[test]
 fn dangling_linux_host_directory_link_preserves_managed_manifests() {
     for link_in_parent in [false, true] {
         let s = scratch();

@@ -999,11 +999,20 @@ impl AppCoordinator {
     }
 
     pub(crate) fn extension_install_invalidated(&self, service: &ardia_engine::ServiceEvent) {
-        if service.payload.get("reason").and_then(Value::as_str) == Some("update") {
+        let Some((folder, id)) = install_notice_identity(service) else {
             return;
-        }
-        if let Some((folder, id)) = install_notice_identity(service) {
-            self.bridge.lock().discard_install_notice(folder, id);
+        };
+        let mut bridge = self.bridge.lock();
+        if service.payload.get("reason").and_then(Value::as_str) == Some("update") {
+            if let Some(notice) = bridge
+                .extension_install_notices
+                .get_mut(folder)
+                .and_then(|notices| notices.iter_mut().find(|notice| notice.get().id == id))
+            {
+                notice.get_mut().lookup = None;
+            }
+        } else {
+            bridge.discard_install_notice(folder, id);
         }
     }
 
@@ -2637,6 +2646,53 @@ mod tests {
         let toasts = &state.window(window.as_str()).unwrap().chrome.toasts;
         assert_eq!(toasts.len(), 1);
         assert_eq!(toasts[0].message, "Original extension installed");
+    }
+
+    #[test]
+    fn extension_update_rechecks_an_in_flight_confirmation() {
+        let (world, window, installed) = extension_confirmation_with_held_list();
+        world.pump();
+        assert!(!world.engine.gate().held().is_empty());
+        let id = installed.payload["id"].clone();
+        world.engine.set_service_handler("ac_extensions_list", move |_, _| {
+            Ok(json!({"extensions": [{"id": installed.payload["id"], "name": "Original extension", "enabled": false}]}))
+        });
+        world.engine.emit(ardia_engine::EngineEvent::Service(
+            ardia_engine::ServiceEvent {
+                topic: "extensionInstallInvalidated".into(),
+                profile: installed.profile,
+                off_the_record: false,
+                payload: json!({"id": id, "reason": "update"}),
+            },
+        ));
+        assert_ne!(world.engine.gate().release_all(), 0);
+        world.app.poll_parked();
+        world.pump();
+        let state = world.app.store().snapshot();
+        assert!(
+            state
+                .window(window.as_str())
+                .unwrap()
+                .chrome
+                .toasts
+                .is_empty()
+        );
+        assert!(!world.engine.gate().held().is_empty());
+
+        world.engine.gate().stop_holding();
+        assert_ne!(world.engine.gate().release_all(), 0);
+        world.app.poll_parked();
+        world.pump();
+        let state = world.app.store().snapshot();
+        assert!(
+            state
+                .window(window.as_str())
+                .unwrap()
+                .chrome
+                .toasts
+                .is_empty()
+        );
+        assert!(world.app.bridge.lock().extension_install_notices.is_empty());
     }
 
     #[test]

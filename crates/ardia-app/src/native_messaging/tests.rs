@@ -701,3 +701,56 @@ fn a_long_valid_native_host_can_be_written_atomically() {
     assert!(write_atomically(&dest, b"manifest"));
     assert_eq!(std::fs::read(dest).unwrap(), b"manifest");
 }
+
+#[test]
+fn unreadable_linux_manifest_keeps_its_managed_copy_until_the_source_is_removed() {
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let s = scratch();
+    let config = s._root.path().join("config");
+    let source = config.join("chromium").join(HOSTS_DIR);
+    std::fs::create_dir_all(&source).unwrap();
+    let helper = &s.places.known[0].path;
+    install(helper, 0o755);
+    let name = "com.example.unreadable";
+    let path = manifest_path(&source, name);
+    let manifest = built_in_manifest(&known(name, "Test helper", helper, &["aaaa"]));
+    let bytes = serde_json::to_vec(&manifest).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    assert_eq!(sync_linux_hosts(&s.data, Some(&config)).registered, 1);
+
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(
+        std::fs::File::open(&path).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(sync_linux_hosts(&s.data, Some(&config)).unusable, 1);
+    let copy = manifest_path(&hosts_dir(&s.data), name);
+    assert_eq!(std::fs::read(&copy).unwrap(), bytes);
+
+    std::fs::remove_file(&path).unwrap();
+    sync_linux_hosts(&s.data, Some(&config));
+    assert!(!copy.exists());
+}
+
+#[test]
+fn linux_resolves_an_absolute_non_utf8_xdg_config_home() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let path = std::ffi::OsString::from_vec(b"/config/\xFF".to_vec());
+    let got = linux_config_root(|key| (key == "XDG_CONFIG_HOME").then(|| path.clone()));
+    assert_eq!(got, Some(PathBuf::from(path)));
+}
+
+#[test]
+fn opens_a_relative_private_native_messaging_directory() {
+    use std::os::unix::fs::MetadataExt;
+
+    let cwd = std::env::current_dir().unwrap();
+    let scratch = tempfile::tempdir_in(&cwd).unwrap();
+    let relative = scratch.path().strip_prefix(cwd).unwrap().join(HOSTS_DIR);
+    let opened = open_private_folder(&relative).unwrap();
+    let expected = std::fs::metadata(scratch.path().join(HOSTS_DIR)).unwrap();
+    assert_eq!(opened.metadata().unwrap().ino(), expected.ino());
+}

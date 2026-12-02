@@ -1777,6 +1777,7 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
   user-data directory and watches both browser source directories for changes. The source honors absolute
   `CHROME_CONFIG_HOME` and `XDG_CONFIG_HOME` overrides, in that order. Ardia keeps
   manually installed manifests and lets the Chrome user directory win over the Chromium user directory.
+  A temporarily unreadable source manifest keeps its previously synced copy.
   Chromium handles system manifests directly and applies its native messaging policies.
 
   Hosts installed for Chrome or Chromium, such as Bitwarden and KeePassXC, are found without changes, because Web

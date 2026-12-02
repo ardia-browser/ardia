@@ -173,7 +173,7 @@ pub fn is_usable(manifest: &Value, name: &str) -> bool {
         && path.is_some_and(|path| Path::new(path).is_absolute() && is_executable(path))
 }
 
-fn read_capped_with(path: &Path, follow: bool) -> Option<Vec<u8>> {
+fn read_capped_with(path: &Path, follow: bool) -> std::io::Result<Option<Vec<u8>>> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let mut options = std::fs::OpenOptions::new();
@@ -183,24 +183,22 @@ fn read_capped_with(path: &Path, follow: bool) -> Option<Vec<u8>> {
     } else {
         libc::O_NONBLOCK | libc::O_NOFOLLOW
     });
-    let file = options.open(path).ok()?;
-    let meta = file.metadata().ok()?;
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > MAX_MANIFEST_BYTES {
-        return None;
+        return Ok(None);
     }
     let mut bytes = Vec::new();
-    file.take(MAX_MANIFEST_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    (bytes.len() as u64 <= MAX_MANIFEST_BYTES).then_some(bytes)
+    file.take(MAX_MANIFEST_BYTES + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= MAX_MANIFEST_BYTES).then_some(bytes))
 }
 
 fn read_capped(path: &Path) -> Option<Vec<u8>> {
-    read_capped_with(path, true)
+    read_capped_with(path, true).ok().flatten()
 }
 
 fn read_own(path: &Path) -> Option<Vec<u8>> {
-    read_capped_with(path, false)
+    read_capped_with(path, false).ok().flatten()
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -257,7 +255,8 @@ fn open_private_folder(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::MetadataExt;
     use std::path::Component;
 
-    let mut components = path.components();
+    let absolute = std::path::absolute(path)?;
+    let mut components = absolute.components();
     if components.next() != Some(Component::RootDir) {
         return Err(Error::new(
             ErrorKind::InvalidInput,
@@ -275,11 +274,15 @@ fn open_private_folder(path: &Path) -> std::io::Result<std::fs::File> {
                 "unsafe parent directory",
             ));
         }
-        let Component::Normal(name) = component else {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "unexpected path component",
-            ));
+        let name = match component {
+            Component::Normal(name) => name,
+            Component::ParentDir => std::ffi::OsStr::new(".."),
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "unexpected path component",
+                ));
+            }
         };
         let name = std::ffi::CString::new(name.as_bytes())?;
         let open = || unsafe {
@@ -453,13 +456,14 @@ fn still_ours(path: &Path, recorded: Option<&BTreeSet<String>>, legacy: bool) ->
 
 pub fn sync_hosts(user_data_dir: &Path, places: &Places) -> Probe {
     let (hosts, unusable) = installed_hosts(places);
-    sync_manifests(user_data_dir, hosts, unusable)
+    sync_manifests(user_data_dir, hosts, unusable, &BTreeSet::new())
 }
 
 fn sync_manifests(
     user_data_dir: &Path,
     hosts: BTreeMap<String, Vec<u8>>,
     unusable: usize,
+    unreadable: &BTreeSet<String>,
 ) -> Probe {
     let dir = hosts_dir(user_data_dir);
     #[cfg(target_os = "linux")]
@@ -541,7 +545,7 @@ fn sync_manifests(
         let path = manifest_path(&dir, &name);
         if !hosts.contains_key(&name)
             && still_ours(&path, digests.get(&name), legacy)
-            && !remove_own(&path)
+            && (unreadable.contains(&name) || !remove_own(&path))
         {
             let kept = current_digests(&path, digests.get(&name));
             now_managed.insert(name.clone());
@@ -607,6 +611,7 @@ fn linux_config_root(
 #[cfg(any(target_os = "linux", test))]
 fn sync_linux_hosts(user_data_dir: &Path, config_root: Option<&Path>) -> Probe {
     let mut hosts = BTreeMap::new();
+    let mut unreadable = BTreeSet::new();
     let mut unusable = 0;
     if let Some(config_root) = config_root {
         let chromium = config_root.join("chromium").join(HOSTS_DIR);
@@ -631,10 +636,19 @@ fn sync_linux_hosts(user_data_dir: &Path, config_root: Option<&Path>) -> Probe {
                     if !host_name_is_valid(name) || chrome.join(&filename).exists() {
                         continue;
                     }
-                    if let Some(bytes) = usable_system_manifest(&chromium, name) {
-                        hosts.insert(name.to_owned(), bytes);
-                    } else {
-                        unusable += 1;
+                    match read_capped_with(&entry.path(), true) {
+                        Ok(Some(bytes))
+                            if serde_json::from_slice(&bytes)
+                                .is_ok_and(|manifest| is_usable(&manifest, name)) =>
+                        {
+                            hosts.insert(name.to_owned(), bytes);
+                        }
+                        Ok(_) => unusable += 1,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(_) => {
+                            unreadable.insert(name.to_owned());
+                            unusable += 1;
+                        }
                     }
                 }
             }
@@ -645,7 +659,7 @@ fn sync_linux_hosts(user_data_dir: &Path, config_root: Option<&Path>) -> Probe {
             }
         }
     }
-    sync_manifests(user_data_dir, hosts, unusable)
+    sync_manifests(user_data_dir, hosts, unusable, &unreadable)
 }
 
 #[cfg(target_os = "linux")]

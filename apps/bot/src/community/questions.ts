@@ -3,6 +3,7 @@ import type { SupportAssistant } from "../assistant.js";
 import { splitDiscordMessage } from "../discord.js";
 import { createDiscordSearchTools } from "../discordSearch.js";
 import type { CommunityConfig } from "./config.js";
+import { extractReportOffer } from "./report.js";
 
 const NO_CLEAR_ANSWER = "I couldn't find a clear answer";
 const FOOTER = "-# 🤖 Automatic answer. Not quite it? Reply here and someone from the community will help.";
@@ -12,7 +13,7 @@ export function forumQuestion(title: string, content: string): string {
 }
 
 export function autoAnswerText(answer: string): string | undefined {
-  const text = answer.trim();
+  const text = extractReportOffer(answer).text.trim();
   if (!text || text.startsWith(NO_CLEAR_ANSWER)) return undefined;
   return `${text}\n\n${FOOTER}`;
 }

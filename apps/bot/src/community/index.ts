@@ -6,7 +6,7 @@ import type { CommunityConfig } from "./config.js";
 import { handleConfirmation, parseConfirmation } from "./confirm.js";
 import { handleNewForumPost, handlePostActivity, recheckPost } from "./forum.js";
 import { handleNewQuestion } from "./questions.js";
-import { REPORT_COMMAND, isReportModal, openReportModal, submitReport } from "./report.js";
+import { REPORT_COMMAND, isReportModal, isReportOffer, openReportFromOffer, openReportModal, submitReport } from "./report.js";
 import { syncForum } from "./sync.js";
 import { suggestOriginals } from "./triage.js";
 
@@ -52,6 +52,8 @@ export function registerCommunity(client: Client, config: CommunityConfig, creat
         await handleCommand(interaction, config);
       } else if (interaction.isMessageContextMenuCommand() && interaction.commandName === REPORT_COMMAND) {
         await openReportModal(interaction);
+      } else if (interaction.isButton() && isReportOffer(interaction.customId)) {
+        await openReportFromOffer(interaction);
       } else if (interaction.isButton() && parseConfirmation(interaction.customId)) {
         await handleConfirmation(interaction, config);
       } else if (interaction.isModalSubmit() && isReportModal(interaction.customId)) {

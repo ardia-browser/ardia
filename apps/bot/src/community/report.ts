@@ -1,7 +1,10 @@
 import {
+  ButtonStyle,
   ChannelType,
   ComponentType,
   MessageFlags,
+  PermissionFlagsBits,
+  type ButtonInteraction,
   TextInputStyle,
   type ForumChannel,
   type MessageContextMenuCommandInteraction,
@@ -66,6 +69,47 @@ export function reportModal(message: { channelId: string; id: string; content: s
 
 export async function openReportModal(interaction: MessageContextMenuCommandInteraction): Promise<void> {
   await interaction.showModal(reportModal(interaction.targetMessage));
+}
+
+const OFFER_MARKER = /\n?\s*\[report-bug\]\s*$/i;
+const FROM_PREFIX = "report-from:";
+
+export function extractReportOffer(text: string): { text: string; offer: boolean } {
+  const offer = OFFER_MARKER.test(text);
+  return { text: offer ? text.replace(OFFER_MARKER, "").trimEnd() : text, offer };
+}
+
+export function reportOfferButton(channelId: string, messageId: string) {
+  return [{
+    type: ComponentType.ActionRow as const,
+    components: [{
+      type: ComponentType.Button as const,
+      style: ButtonStyle.Primary as const,
+      label: "Report as bug",
+      emoji: { name: "🐛" },
+      custom_id: `${FROM_PREFIX}${channelId}:${messageId}`,
+    }],
+  }];
+}
+
+export function isReportOffer(customId: string): boolean {
+  return customId.startsWith(FROM_PREFIX);
+}
+
+export async function openReportFromOffer(interaction: ButtonInteraction): Promise<void> {
+  const [channelId, messageId] = interaction.customId.slice(FROM_PREFIX.length).split(":");
+  const channel = channelId ? await interaction.guild?.channels.fetch(channelId).catch(() => null) : null;
+  const message = channel?.isTextBased() && messageId ? await channel.messages.fetch(messageId).catch(() => null) : null;
+  if (!message) {
+    await interaction.reply({ content: "I couldn't find the original message anymore.", flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const allowed = interaction.user.id === message.author.id || interaction.memberPermissions?.has(PermissionFlagsBits.ManageThreads);
+  if (!allowed) {
+    await interaction.reply({ content: "Only the person who reported it or the team can file this one 🙂", flags: MessageFlags.Ephemeral });
+    return;
+  }
+  await interaction.showModal(reportModal(message));
 }
 
 export function isReportModal(customId: string): boolean {

@@ -134,3 +134,27 @@ test("questions: the assistant answers a new post, and stays silent when it has 
   const down = new SupportAssistant(loadConfig({}), () => failingModel, new RepositoryCache());
   await assert.rejects(answerQuestion(down, starter, "How do I pin a tab?"));
 });
+
+test("assistant improvements: topic rules, platforms, release notes tool and the bug button", async () => {
+  const { SYSTEM_PROMPT } = await import("../assistant.js");
+  const { createGitHubTools, userFacingReleases } = await import("../github.js");
+  const { extractReportOffer, reportOfferButton, isReportOffer } = await import("./report.js");
+  const { autoAnswerText } = await import("./questions.js");
+
+  assert.match(SYSTEM_PROMPT, /Only help with Ardia/);
+  assert.match(SYSTEM_PROMPT, /Never say Ardia is macOS-only/);
+  assert.match(SYSTEM_PROMPT, /read_release_notes/);
+  assert.match(SYSTEM_PROMPT, /\[report-bug\]/);
+  assert.ok(createGitHubTools().read_release_notes);
+
+  const release = (tag: string, draft = false) => ({ tag_name: tag, name: `Ardia ${tag}`, body: "x".repeat(3_000), html_url: `u/${tag}`, draft, published_at: "2026-12-01" });
+  const releases = userFacingReleases([release("engine-abc"), release("v0.2.50-nightly.3"), release("windows-engine-1"), release("v0.2.49"), release("android-v1.0.3"), release("v0.2.51", true)]);
+  assert.deepEqual(releases.map((item) => item.version), ["v0.2.50-nightly.3", "v0.2.49", "android-v1.0.3"]);
+  assert.equal(releases[0]?.notes?.length, 2_500);
+
+  assert.deepEqual(extractReportOffer("Sorry about that, try restarting.\n[report-bug]"), { text: "Sorry about that, try restarting.", offer: true });
+  assert.deepEqual(extractReportOffer("Use ⌘T."), { text: "Use ⌘T.", offer: false });
+  const id = reportOfferButton("1577459306910191808", "1577459306910191999")[0]?.components[0]?.custom_id ?? "";
+  assert.ok(isReportOffer(id) && id.length <= 100);
+  assert.equal(autoAnswerText("It's a known bug.\n[report-bug]"), "It's a known bug.\n\n-# 🤖 Automatic answer. Not quite it? Reply here and someone from the community will help.");
+});

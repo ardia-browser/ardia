@@ -153,7 +153,7 @@ fn has_icns_image_entry(payload: &[u8]) -> bool {
 const CUSTOM_ICON_RESOURCE_ID: i16 = -16455;
 
 pub fn has_icon_resource(rsrc: &[u8]) -> bool {
-    if rsrc.len() < 286 {
+    if rsrc.len() < 16 {
         return false;
     }
     let read_u32 = |at: usize| -> Option<usize> {
@@ -174,7 +174,7 @@ pub fn has_icon_resource(rsrc: &[u8]) -> bool {
     else {
         return false;
     };
-    if data_len == 0 || map_len < 30 {
+    if data_off < 16 || map_off < 16 || data_len == 0 || map_len < 30 {
         return false;
     }
     let Some(data_end) = data_off.checked_add(data_len) else {
@@ -196,6 +196,9 @@ pub fn has_icon_resource(rsrc: &[u8]) -> bool {
     let Some(name_list_rel) = read_u16(map_off + 26) else {
         return false;
     };
+    if type_list_rel < 28 || name_list_rel < 28 {
+        return false;
+    }
     let Some(type_list_off) = map_off.checked_add(type_list_rel) else {
         return false;
     };
@@ -849,9 +852,8 @@ mod tests {
         fork
     }
 
-    fn resource_fork_with(tag: [u8; 4], payload: &[u8]) -> Vec<u8> {
+    fn resource_fork_at(data_off: usize, tag: [u8; 4], payload: &[u8]) -> Vec<u8> {
         let data_len = 4 + payload.len();
-        let data_off = 256usize;
         let map_off = data_off + data_len;
         let map_len = 50usize;
         let mut fork = vec![0u8; map_off + map_len];
@@ -872,6 +874,10 @@ mod tests {
         fork[ref_entry..ref_entry + 2].copy_from_slice(&(-16455i16).to_be_bytes());
         fork[ref_entry + 2..ref_entry + 4].copy_from_slice(&(-1i16).to_be_bytes());
         fork
+    }
+
+    fn resource_fork_with(tag: [u8; 4], payload: &[u8]) -> Vec<u8> {
+        resource_fork_at(256, tag, payload)
     }
 
     fn encode_png(img: &image::RgbaImage) -> Vec<u8> {
@@ -961,6 +967,43 @@ mod tests {
             .copy_from_slice(&2u16.to_be_bytes());
         assert!(!has_icon_resource(&overlapping_ref_fork));
 
+        let mut map_overlaps_header = minimal_icns_resource_fork();
+        let valid_map_off =
+            u32::from_be_bytes(map_overlaps_header[4..8].try_into().unwrap()) as usize;
+        let map_copy = map_overlaps_header[valid_map_off..valid_map_off + 50].to_vec();
+        map_overlaps_header[16..50].copy_from_slice(&map_copy[16..50]);
+        map_overlaps_header[0..4].copy_from_slice(&256u32.to_be_bytes());
+        map_overlaps_header[4..8].copy_from_slice(&0u32.to_be_bytes());
+        map_overlaps_header[12..16].copy_from_slice(&50u32.to_be_bytes());
+        assert!(!has_icon_resource(&map_overlaps_header));
+
+        let data_src = minimal_icns_resource_fork();
+        let valid_data_len = u32::from_be_bytes(data_src[8..12].try_into().unwrap()) as usize;
+        let data_copy = data_src[256..256 + valid_data_len].to_vec();
+        let data_header_map_off = 16 + valid_data_len;
+        let mut data_overlaps_header = vec![0u8; data_header_map_off + 50];
+        data_overlaps_header[16..16 + valid_data_len].copy_from_slice(&data_copy);
+        data_overlaps_header[data_header_map_off..data_header_map_off + 50]
+            .copy_from_slice(&map_copy);
+        let doh_ref = data_header_map_off + 28 + 10;
+        data_overlaps_header[doh_ref + 5..doh_ref + 8].copy_from_slice(&[0, 0, 16]);
+        data_overlaps_header[0..4].copy_from_slice(&0u32.to_be_bytes());
+        data_overlaps_header[4..8].copy_from_slice(&(data_header_map_off as u32).to_be_bytes());
+        data_overlaps_header[8..12].copy_from_slice(&((16 + valid_data_len) as u32).to_be_bytes());
+        data_overlaps_header[12..16].copy_from_slice(&50u32.to_be_bytes());
+        assert!(!has_icon_resource(&data_overlaps_header));
+
+        let mut type_list_in_map_header = minimal_icns_resource_fork();
+        let tlm_map_off =
+            u32::from_be_bytes(type_list_in_map_header[4..8].try_into().unwrap()) as usize;
+        let tlm_type = type_list_in_map_header[tlm_map_off + 28..tlm_map_off + 38].to_vec();
+        type_list_in_map_header[tlm_map_off + 14..tlm_map_off + 24].copy_from_slice(&tlm_type);
+        type_list_in_map_header[tlm_map_off + 14 + 8..tlm_map_off + 14 + 10]
+            .copy_from_slice(&24u16.to_be_bytes());
+        type_list_in_map_header[tlm_map_off + 24..tlm_map_off + 26]
+            .copy_from_slice(&14u16.to_be_bytes());
+        assert!(!has_icon_resource(&type_list_in_map_header));
+
         let mut trailing_bad_chunk = Vec::new();
         let valid_elem = (8 + png128.len()) as u32;
         let bad_total = (8 + valid_elem as usize + 8) as u32;
@@ -1048,6 +1091,17 @@ mod tests {
         assert!(has_icon_resource(&resource_fork_with(*b"ih32", &[1u8; 4])));
         assert!(has_icon_resource(&resource_fork_with(*b"it32", &[1u8; 4])));
 
+        let png16 = solid_png(16, 16);
+        let mut compact_icns = Vec::with_capacity(16 + png16.len());
+        compact_icns.extend_from_slice(b"icns");
+        compact_icns.extend_from_slice(&((16 + png16.len()) as u32).to_be_bytes());
+        compact_icns.extend_from_slice(b"icp4");
+        compact_icns.extend_from_slice(&((8 + png16.len()) as u32).to_be_bytes());
+        compact_icns.extend_from_slice(&png16);
+        let compact_fork = resource_fork_at(16, *b"icns", &compact_icns);
+        assert!(compact_fork.len() < 286);
+        assert!(has_icon_resource(&compact_fork));
+
         #[cfg(target_os = "macos")]
         {
             let dir = tempfile::tempdir().unwrap();
@@ -1055,6 +1109,19 @@ mod tests {
             std::fs::create_dir_all(&missing_fork_bundle).unwrap();
             std::fs::write(custom_icon_path(&missing_fork_bundle), []).unwrap();
             assert_eq!(probe_icon(&missing_fork_bundle), IconProbe::Damaged);
+
+            let compact_bundle = dir.path().join("Compact.app");
+            std::fs::create_dir_all(&compact_bundle).unwrap();
+            let compact_icon_file = custom_icon_path(&compact_bundle);
+            std::fs::write(&compact_icon_file, []).unwrap();
+            let mut compact_fork_path = compact_icon_file.into_os_string();
+            compact_fork_path.push("/..namedfork/rsrc");
+            std::fs::write(&compact_fork_path, &compact_fork).unwrap();
+            let compact_probe = probe_icon(&compact_bundle);
+            assert!(matches!(compact_probe, IconProbe::Valid(_)));
+            let compact_disk = disk_of_probe(&compact_probe, &[]);
+            assert_eq!(compact_disk, Disk::Foreign);
+            assert_eq!(step("default", &compact_disk, false), Step::Keep);
 
             let bundle = dir.path().join("Transparent.app");
             std::fs::create_dir_all(&bundle).unwrap();

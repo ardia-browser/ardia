@@ -468,7 +468,11 @@ mod platform {
     }
 
     enum Delivery {
-        Changes { hits: Vec<String>, refresh: bool },
+        Changes {
+            hits: Vec<String>,
+            refresh: bool,
+            reopen: bool,
+        },
         Flush(mpsc::SyncSender<()>),
     }
 
@@ -524,6 +528,13 @@ mod platform {
         } else {
             hits(&roots, &changed)
         };
+        let reopen = moved
+            && changed.iter().any(|(path, _)| {
+                let path = trimmed(path);
+                roots.iter().any(|root| {
+                    root.stream == path || root.stream.strip_prefix(path).is_some_and(separated)
+                })
+            });
         let refresh = moved
             || rescan
             || (matches!(event.kind, EventKind::Create(_))
@@ -538,6 +549,7 @@ mod platform {
             let _ = deliveries.send(crate::counted::Counted::new(Delivery::Changes {
                 hits: hit,
                 refresh,
+                reopen,
             }));
         }
     }
@@ -549,9 +561,13 @@ mod platform {
     ) {
         for delivery in deliveries {
             delivery.run(|delivery| match delivery {
-                Delivery::Changes { mut hits, refresh } => {
+                Delivery::Changes {
+                    mut hits,
+                    refresh,
+                    reopen,
+                } => {
                     if refresh && let Some(shared) = shared.upgrade() {
-                        for appeared in FolderWatcher::refresh(&shared) {
+                        for appeared in FolderWatcher::refresh(&shared, reopen) {
                             if !hits.contains(&appeared) {
                                 hits.push(appeared);
                             }
@@ -595,14 +611,14 @@ mod platform {
             FolderWatcher { shared }
         }
 
-        fn refresh(shared: &Arc<Shared>) -> Vec<String> {
+        fn refresh(shared: &Arc<Shared>, reopen: bool) -> Vec<String> {
             let mut state = shared.state.lock();
             let next = state
                 .roots
                 .iter()
                 .map(|root| Root::new(root.watched.clone()))
                 .collect();
-            Self::set_roots(shared, &mut state, next)
+            Self::set_roots(shared, &mut state, next, reopen)
                 .into_iter()
                 .filter(|root| {
                     root.stream != root.real && std::fs::symlink_metadata(&root.watched).is_ok()
@@ -650,7 +666,12 @@ mod platform {
             }
         }
 
-        fn set_roots(shared: &Arc<Shared>, state: &mut State, next: Vec<Root>) -> Vec<Root> {
+        fn set_roots(
+            shared: &Arc<Shared>,
+            state: &mut State,
+            next: Vec<Root>,
+            reopen: bool,
+        ) -> Vec<Root> {
             let same = next
                 .iter()
                 .map(|r| (&r.real, &r.stream))
@@ -658,7 +679,7 @@ mod platform {
             let missing = state.watcher.is_none() && !next.is_empty();
             *shared.roots.lock() = next.clone();
             let previous = std::mem::replace(&mut state.roots, next);
-            if !same || missing {
+            if reopen || !same || missing {
                 Self::restart(shared, state);
             }
             previous
@@ -666,7 +687,7 @@ mod platform {
 
         pub fn watch(&self, paths: Vec<String>) {
             let next = paths.into_iter().map(Root::new).collect();
-            Self::set_roots(&self.shared, &mut self.shared.state.lock(), next);
+            Self::set_roots(&self.shared, &mut self.shared.state.lock(), next, false);
         }
 
         pub fn stop(&self) {
@@ -724,6 +745,56 @@ mod platform {
             received
                 .recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap(),
+            roots
+        );
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    #[test]
+    fn recreating_a_watched_folder_before_delivery_keeps_the_watch_live() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("plugins");
+        std::fs::create_dir(&folder).unwrap();
+        let roots = vec![folder.to_str().unwrap().to_owned()];
+        let (changes, received) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let paused = Mutex::new(paused);
+        let first = AtomicBool::new(true);
+        let watcher = FolderWatcher::new(Box::new(move |paths| {
+            let _ = changes.send(paths);
+            if first.swap(false, Ordering::Relaxed) {
+                let _ = paused.lock().recv_timeout(Duration::from_secs(10));
+            }
+        }));
+        watcher.watch(roots.clone());
+        assert!(watcher.watching());
+        let rescan = notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        noticed(&watcher.shared, Ok(rescan));
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(5)).unwrap(),
+            roots
+        );
+
+        std::fs::remove_dir(&folder).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        resume.send(()).unwrap();
+        assert_eq!(
+            received
+                .recv_timeout(Duration::from_secs(5))
+                .expect("folder removal"),
+            roots
+        );
+        watcher.flush();
+        while received.try_recv().is_ok() {}
+
+        std::fs::write(folder.join("plugin.json"), "{}").unwrap();
+        assert_eq!(
+            received
+                .recv_timeout(Duration::from_secs(5))
+                .expect("write in replacement folder"),
             roots
         );
     }

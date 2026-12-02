@@ -593,17 +593,6 @@ impl AppCoordinator {
         )
     }
 
-    pub fn try_rollback_pending_release_notes(&self) -> bool {
-        let Some(dir) = self.config.data_dir.as_deref() else {
-            return true;
-        };
-        ardia_state::ntp_extras::try_rollback_release_notes_with(
-            &ardia_state::DataDir::new(dir),
-            || self.peek_release_notes_rollback(),
-            || self.clear_release_notes_rollback(),
-        )
-    }
-
     pub(crate) fn begin_release_notes_io(&self) {
         self.release_notes_io_pending.fetch_add(1, Ordering::AcqRel);
     }
@@ -691,7 +680,6 @@ impl AppCoordinator {
     }
 
     pub fn stop_extras(&self) {
-        let _ = self.try_rollback_pending_release_notes();
         crate::config_theme::stop();
         let plugins = self.plugins.lock().take();
         if let Some(plugins) = plugins {

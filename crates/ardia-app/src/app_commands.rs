@@ -2367,6 +2367,19 @@ mod tests {
         );
 
         app.begin_shutdown();
+        assert!(app.has_release_notes_rollback());
+        assert_eq!(
+            ardia_state::ntp_extras::load_release_notes(&data).map(|doc| doc.last_version),
+            Some("0.2.50-nightly.3".into())
+        );
+
+        let rollback = crate::boot::start_release_notes_rollback(&app);
+        let settled = crate::boot::settle_release_notes_rollback(
+            rollback.as_ref(),
+            std::time::Instant::now() + std::time::Duration::from_secs(5),
+        );
+        assert_eq!(settled, ardia_state::settled::Settled::of(true, true));
+        assert!(!app.has_release_notes_rollback());
         assert_eq!(
             ardia_state::ntp_extras::load_release_notes(&data).map(|doc| doc.last_version),
             Some("0.2.50-nightly.2".into())
@@ -2450,10 +2463,27 @@ mod tests {
         );
         assert!(app.has_release_notes_rollback());
 
+        let drain_started = std::time::Instant::now();
+        let rollback = crate::boot::start_release_notes_rollback(&app);
+        let timed_out = crate::boot::settle_release_notes_rollback(
+            rollback.as_ref(),
+            drain_started + std::time::Duration::from_millis(50),
+        );
+        assert_eq!(timed_out, ardia_state::settled::Settled::RUNNING);
+        assert!(
+            drain_started.elapsed() < std::time::Duration::from_secs(2),
+            "bounded release-notes drain must stop waiting at its deadline"
+        );
+        assert!(app.has_release_notes_rollback());
+
         release_tx.send(()).expect("release");
         holder.join().expect("holder");
 
-        assert!(app.rollback_pending_release_notes());
+        let settled = crate::boot::settle_release_notes_rollback(
+            rollback.as_ref(),
+            std::time::Instant::now() + std::time::Duration::from_secs(5),
+        );
+        assert_eq!(settled, ardia_state::settled::Settled::of(true, true));
         assert!(!app.has_release_notes_rollback());
         assert_eq!(
             ardia_state::ntp_extras::load_release_notes(&data),

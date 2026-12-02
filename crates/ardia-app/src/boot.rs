@@ -309,7 +309,7 @@ fn start_telemetry_end(
         .map(|_| ended)
 }
 
-fn start_release_notes_rollback(
+pub(crate) fn start_release_notes_rollback(
     coordinator: &Arc<AppCoordinator>,
 ) -> Option<std::sync::mpsc::Receiver<bool>> {
     let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
@@ -323,6 +323,22 @@ fn start_release_notes_rollback(
         })
         .ok()
         .map(|_| done_rx)
+}
+
+pub(crate) fn settle_release_notes_rollback(
+    rollback: Option<&std::sync::mpsc::Receiver<bool>>,
+    deadline: std::time::Instant,
+) -> ardia_state::settled::Settled {
+    use ardia_state::settled::Settled;
+    match rollback {
+        Some(rx) => {
+            match rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+                Ok(succeeded) => Settled::of(true, succeeded),
+                Err(_) => Settled::RUNNING,
+            }
+        }
+        None => Settled::RUNNING,
+    }
 }
 
 fn persist_and_stop_by(
@@ -353,13 +369,7 @@ fn persist_and_stop_by(
     } else {
         Settled::RUNNING
     };
-    let release_notes = match release_notes {
-        Some(rx) => match rx.recv_timeout(left()) {
-            Ok(succeeded) => Settled::of(true, succeeded),
-            Err(_) => Settled::RUNNING,
-        },
-        None => Settled::RUNNING,
-    };
+    let release_notes = settle_release_notes_rollback(release_notes.as_ref(), deadline);
     let fenced = coordinator.store().close_files_by(deadline);
     let required = services
         .and(history)

@@ -58,7 +58,15 @@ fn initial_extras_for_dir(dir: &Path, version: &str) -> NtpExtras {
     let data = DataDir::new(dir);
     let has_session = dir.join(SESSION_DOC).exists();
     let mut extras = ntp_extras::inspect_ntp_extras(&data, version, has_session, now_ms()).extras;
-    if ardia_state::persistence::documents::load_onboarding(&data).is_none() && has_session {
+    let onboarding_missing = data
+        .path(ardia_state::persistence::documents::ONBOARDING)
+        .is_ok_and(|path| {
+            matches!(
+                std::fs::metadata(path),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound
+            )
+        });
+    if onboarding_missing && has_session {
         extras.existing_user = true;
     }
     extras
@@ -426,6 +434,15 @@ mod tests {
         );
         store.refresh_from_preload(incomplete);
         assert!(!store.extras.lock().existing_user);
+
+        std::fs::write(
+            dir.path().join("onboarding.json"),
+            r#"{"version":99,"completed":false}"#,
+        )
+        .expect("newer onboarding");
+        let newer = initial_extras_for_dir(dir.path(), "0.2.50-nightly.3");
+        assert!(!newer.existing_user);
+        assert!(!newer.telemetry_ask_due(false, false));
     }
 
     #[test]

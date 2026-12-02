@@ -2,6 +2,7 @@ import { asSecret, isSecret, reveal, type Secret } from "@ardia/core";
 import { keychainDelete, keychainGetSecret, keychainSetSecret } from "../../platform/keychain";
 import { devTestValue } from "../../platform/launchConfig";
 import { namesRateLimit } from "./githubLimits";
+import { failAfter } from "../../lib/deadline";
 import { LiveError, type LiveSourceId } from "./types";
 
 const mock = (() => {
@@ -25,7 +26,15 @@ export const endpoints = {
   drive: mock ? `${mock}/google/drive/v3` : "https://www.googleapis.com/drive/v3",
 };
 
-export async function request<T>(url: string, init: RequestInit = {}, onHeaders?: (headers: Headers) => void): Promise<T> {
+export const REQUEST_TIMEOUT_MS = 30_000;
+export const timedOut = () => new LiveError("network", "The server didn't answer in time");
+
+export function request<T>(url: string, init: RequestInit = {}, onHeaders?: (headers: Headers) => void): Promise<T> {
+  const controller = new AbortController();
+  return failAfter(answer<T>(url, { ...init, signal: controller.signal }, onHeaders), REQUEST_TIMEOUT_MS, () => (controller.abort(), timedOut()));
+}
+
+async function answer<T>(url: string, init: RequestInit, onHeaders?: (headers: Headers) => void): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, { ...init, headers: { Accept: "application/json", ...init.headers } });

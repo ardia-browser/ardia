@@ -8,7 +8,7 @@ import { shownTabIds } from "../tabs/shownTabs";
 import { tabsLeftInOpenWindows } from "../windows/frontTabs";
 import { repoKey } from "./rows";
 import { hideNewRepos } from "./repoFilter";
-import { SOURCES } from "./sources";
+import { SOURCES, withinSourceDeadline } from "./sources";
 import { beginLiveRefresh, applyFetch, createFolder, finishCompleting, live, markRead, removeFolder, setStatus, unhide, updateFolder, useLive } from "./store";
 import { LiveError, type CompletionState, type LiveFolder, type LiveFolderKind, type LiveItem, type LiveSourceId, type PullRequestSection } from "./types";
 import { noteLiveCompletedTabsClosed } from "../telemetry/liveCompletedTabs";
@@ -41,7 +41,7 @@ function fetchSource(source: LiveSourceId, folder: LiveFolder, interactive: bool
   const running = sharedFetches.get(key);
   noteLiveSourceFetch(!!running);
   if (running) return running;
-  const task = SOURCES[source].fetch(folder, { interactive }).finally(() => sharedFetches.delete(key));
+  const task = withinSourceDeadline(SOURCES[source].fetch(folder, { interactive })).finally(() => sharedFetches.delete(key));
   sharedFetches.set(key, task);
   return task;
 }
@@ -148,7 +148,7 @@ async function run(folderId: string, interactive: boolean, allowed: () => boolea
   for (const source of new Set(missing.map((it) => it.source))) {
     const resolve = SOURCES[source].resolveGone;
     if (!resolve) continue;
-    Object.assign(gone, await resolve(missing.filter((it) => it.source === source), { interactive }).catch(() => ({})));
+    Object.assign(gone, await withinSourceDeadline(resolve(missing.filter((it) => it.source === source), { interactive })).catch(() => ({})));
   }
 
   if (!live().folders[folderId] || staleRun(folderId, folder, allowed)) return;

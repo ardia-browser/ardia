@@ -225,6 +225,29 @@ test("folders in different profiles refreshing at once share one fetch per servi
   }
 });
 
+test("a source that never answers ends the refresh with a timeout at its deadline, and the next refresh asks again", async (t) => {
+  const { SOURCE_DEADLINE_MS } = await import("./sources.ts");
+  const id = createFolder("p", "pullRequests", ["github"]);
+  const { fetch } = SOURCES.github;
+  let calls = 0;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  SOURCES.github.fetch = () => (calls++, new Promise(() => undefined));
+  try {
+    const stuck = refreshFolder(id);
+    await new Promise(setImmediate);
+    assert.equal(live().status[id].state, "initializing");
+    t.mock.timers.tick(SOURCE_DEADLINE_MS);
+    await stuck;
+    assert.deepEqual([live().status[id].state, live().status[id].error?.kind], ["error", "network"]);
+    SOURCES.github.fetch = async () => (calls++, []);
+    await refreshFolder(id);
+    assert.deepEqual([calls, live().status[id].state], [2, "idle"]);
+  } finally {
+    SOURCES.github.fetch = fetch;
+    removeFolder(id);
+  }
+});
+
 test("a stack split across sections counts as open when a member in the other section has its tab open", () => {
   const spanning = [stacked[0], { ...stacked[1], section: "review" }];
   const header = folderRows({ id: "f", kind: "pullRequests", groupStacks: true }, spanning, {}).find((r) => r.kind === "stack");

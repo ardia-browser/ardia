@@ -22,6 +22,8 @@ pub struct ChromeUi {
     pub menu: Option<(MenuTarget, Point<Pixels>)>,
     pub rename: Option<RenameTarget>,
     pub url_hover: bool,
+    pub zoom_bubble: bool,
+    pub overlay_closed_epoch: u64,
     pub edge: bool,
     pub peek_hover: bool,
     pub sidebar_drag: Option<f32>,
@@ -29,6 +31,9 @@ pub struct ChromeUi {
     pub profile_alpha: f32,
     pub toast_hold: crate::popovers::toast::ToastHold,
     pub new_tab_bar_unasked: bool,
+    pub scale_bits: u32,
+    pub snapshot_epoch: (u64, u64),
+    pub a11y_active: bool,
 }
 
 pub struct Chrome<'a> {

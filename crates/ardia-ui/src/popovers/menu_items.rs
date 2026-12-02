@@ -95,7 +95,7 @@ fn pinned_section_title(state: &BrowserState, tab: &Tab) -> String {
     format!("Pinned in {name}")
 }
 
-fn window_title(state: &BrowserState, window: &BrowserWindow) -> String {
+pub fn window_title(state: &BrowserState, window: &BrowserWindow) -> String {
     let name = state
         .profile(window.profile_id.as_str())
         .map_or_else(|| "Profile".to_owned(), |p| p.name.clone());
@@ -1065,6 +1065,7 @@ pub fn tab_menu_full(
             .icon(Icon::Copy)
             .msg(store(Action::DuplicateTab {
                 tab: tab.id.clone(),
+                background: false,
             }))
             .entry(),
     );
@@ -1225,7 +1226,12 @@ pub fn multi_tab_menu(
             with_msgs(
                 MenuItem::new("duplicate", format!("Duplicate {n} Tabs")).icon(Icon::Copy),
                 ids.iter()
-                    .map(|tab| store(Action::DuplicateTab { tab: tab.clone() }))
+                    .map(|tab| {
+                        store(Action::DuplicateTab {
+                            tab: tab.clone(),
+                            background: false,
+                        })
+                    })
                     .collect(),
             ),
         ],

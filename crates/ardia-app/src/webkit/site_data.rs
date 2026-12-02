@@ -1439,17 +1439,20 @@ impl LaneWaiter {
 
 impl Lanes {
     fn next_ready(&self) -> Option<usize> {
-        let mut first_ready = None;
-        for (index, waiter) in self.waiting.iter().enumerate() {
-            if self.active.iter().any(|(_, key)| key.overlaps(&waiter.key)) {
-                continue;
+        let mut reserved: Vec<&LaneKey> = Vec::new();
+        for foreground in [true, false] {
+            for (index, waiter) in self.waiting.iter().enumerate() {
+                if waiter.foreground() != foreground {
+                    continue;
+                }
+                if self.active.iter().any(|(_, key)| key.overlaps(&waiter.key)) {
+                    reserved.push(&waiter.key);
+                } else if !reserved.iter().any(|key| key.overlaps(&waiter.key)) {
+                    return Some(index);
+                }
             }
-            if waiter.foreground() {
-                return Some(index);
-            }
-            first_ready.get_or_insert(index);
         }
-        first_ready
+        None
     }
 
     fn grant_ready(&mut self) -> Vec<oneshot::Sender<()>> {
@@ -1748,6 +1751,7 @@ async fn finish_webkit_read<F: Future<Output = Option<StorageItems>>>(
 }
 
 type CookieReadCompleted = Box<dyn FnOnce()>;
+type MutationSubmitted = Rc<dyn Fn()>;
 
 #[derive(Default)]
 struct WebKitReadGrants {
@@ -1766,6 +1770,7 @@ type WebKitWriteFixture = Box<
         Vec<PageCookie>,
         BTreeMap<String, StorageChange>,
         Option<StillWanted>,
+        MutationSubmitted,
     ) -> LocalBoxFuture<'static, Option<WebKitWritten>>,
 >;
 
@@ -2302,25 +2307,25 @@ impl AppCoordinator {
     }
 
     fn write_webkit(
-        &self,
         profile: &str,
         epoch: u64,
         set: Vec<PageCookie>,
         remove: Vec<PageCookie>,
         storage: BTreeMap<String, StorageChange>,
         still: Option<StillWanted>,
+        submitted: MutationSubmitted,
     ) -> LocalBoxFuture<'static, Option<WebKitWritten>> {
         #[cfg(test)]
         if let Some(write) = WEBKIT_WRITE_FIXTURE.with(|fixture| fixture.borrow_mut().take()) {
-            return write(set, storage, still);
+            return write(set, storage, still, submitted);
         }
         #[cfg(target_os = "macos")]
         {
-            native::write(profile, epoch, set, remove, storage, still)
+            native::write_tracked(profile, epoch, set, remove, storage, still, Some(submitted))
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (profile, epoch, set, remove, storage, still);
+            let _ = (profile, epoch, set, remove, storage, still, submitted);
             futures::future::ready(None).boxed_local()
         }
     }
@@ -3031,17 +3036,18 @@ impl AppCoordinator {
             if let Some(written) = chromium_written {
                 written
             } else if writing {
-                write.submitted.set(true);
-                match self
-                    .write_webkit(
-                        profile,
-                        epoch,
-                        put.clone(),
-                        drop.clone(),
-                        storage.clone(),
-                        still.clone(),
-                    )
-                    .await
+                let mutation = write.clone();
+                let submitted = Rc::new(move || mutation.submitted.set(true));
+                match Self::write_webkit(
+                    profile,
+                    epoch,
+                    put.clone(),
+                    drop.clone(),
+                    storage.clone(),
+                    still.clone(),
+                    submitted,
+                )
+                .await
                 {
                     Some(w) => (w.cookies, w.removed, w.storage, w.storage_origins, 0, 0),
                     None => {
@@ -4053,9 +4059,10 @@ mod tests {
         let written = Rc::new(std::cell::Cell::new(0));
         let observed = written.clone();
         WEBKIT_WRITE_FIXTURE.with(|fixture| {
-            fixture.replace(Some(Box::new(move |cookies, _, _| {
+            fixture.replace(Some(Box::new(move |cookies, _, _, submitted| {
                 assert_eq!(cookies.len(), 1);
                 assert_eq!(cookies[0].value, "chromium-session");
+                submitted();
                 observed.set(observed.get() + 1);
                 futures::future::ready(Some(WebKitWritten {
                     cookies: 1,
@@ -4258,9 +4265,10 @@ mod tests {
         let unrelated_written = Rc::new(std::cell::Cell::new(false));
         let wrote = unrelated_written.clone();
         WEBKIT_WRITE_FIXTURE.with(|fixture| {
-            fixture.replace(Some(Box::new(move |cookies, _, _| {
+            fixture.replace(Some(Box::new(move |cookies, _, _, submitted| {
                 assert_eq!(cookies.len(), 1);
                 wrote.set(true);
+                submitted();
                 futures::future::ready(Some(WebKitWritten {
                     cookies: 1,
                     ..Default::default()
@@ -4318,6 +4326,69 @@ mod tests {
                 storage_fingerprint("C")
             );
         });
+    }
+
+    #[test]
+    fn site_data_carry_expired_webkit_cookie_read_releases_its_fence() {
+        let site = "expiring-webkit-cookie-read.test";
+        let origin = format!("https://{site}");
+        let (app, mock, store, _) = carry_app_at("expiring-webkit-cookie-read", &origin);
+        let began = Instant::now();
+        let elapsed = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let clock = elapsed.clone();
+        app.set_clock(move || {
+            began + Duration::from_millis(clock.load(std::sync::atomic::Ordering::Relaxed))
+        });
+        mock.set_devtools_handler("Network.getAllCookies", move |_, _| {
+            let login = PageCookie {
+                domain: site.into(),
+                ..signed_in("login", "chromium-session", None, true)
+            };
+            Ok(json!({"cookies": [login]}))
+        });
+        carry_read_fixture(WebKitRead::default(), None);
+        let (finish_read, read) = oneshot::channel::<()>();
+        let read_started = Rc::new(std::cell::Cell::new(false));
+        let started = read_started.clone();
+        WEBKIT_WRITE_FIXTURE.with(|fixture| {
+            fixture.replace(Some(Box::new(move |cookies, _, _, submitted| {
+                assert_eq!(cookies.len(), 1);
+                async move {
+                    started.set(true);
+                    read.await.ok()?;
+                    submitted();
+                    Some(WebKitWritten {
+                        cookies: 1,
+                        ..Default::default()
+                    })
+                }
+                .boxed_local()
+            })));
+        });
+        let mut background = app.carry_in_background(
+            WebKitStoreBinding::new(&app, store.clone(), None),
+            site.into(),
+            PageEngine::Webkit,
+            Some(origin),
+        );
+        let before = commit_count(&store);
+        assert!((&mut background).now_or_never().is_none());
+        assert!(read_started.get(), "the writer is enumerating cookies");
+        let mut overlapping = enter_commit_lane(&store, site);
+        assert!((&mut overlapping).now_or_never().is_none());
+
+        elapsed.store(
+            CARRY_DEADLINE.as_millis() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        app.poll_parked();
+        assert_eq!(background.now_or_never(), Some(SiteDataCarry::default()));
+        assert!(
+            overlapping.now_or_never().is_some(),
+            "an expired read-only pre-step must release the same-site fence"
+        );
+        assert!(finish_read.is_canceled());
+        assert_eq!(commit_count(&store), before);
     }
 
     #[test]
@@ -5108,11 +5179,12 @@ mod tests {
             let submitted = Rc::new(std::cell::RefCell::new(Vec::new()));
             let started = submitted.clone();
             WEBKIT_WRITE_FIXTURE.with(|fixture| {
-                fixture.replace(Some(Box::new(move |cookies, storage, still| {
+                fixture.replace(Some(Box::new(move |cookies, storage, still, submitted| {
                     assert_eq!(cookies.len(), 1);
                     assert_eq!(storage.len(), 2);
                     let mut completion = Some(completion);
                     async move {
+                        submitted();
                         let written = write_webkit_storage(
                             WebKitWritten {
                                 cookies: 1,
@@ -5765,6 +5837,40 @@ mod tests {
             .expect("the foreground carry goes first");
         drop(turn);
         assert!(background.now_or_never().is_some());
+    }
+
+    #[test]
+    fn a_carry_commit_lane_reserves_scopes_for_the_oldest_waiting_foreground_carry() {
+        let store = "carry-reserved-scopes";
+        let a = "a.test";
+        let b = "b.test";
+        let first_a = enter_commit_lane(store, a).now_or_never().unwrap();
+        let first_b = enter_commit_lane(store, b).now_or_never().unwrap();
+        let mut both = enter_lane(LaneKey::commit(store, a, &[a.into(), b.into()], &[]), None);
+        let mut next_a = enter_commit_lane(store, a);
+        let mut next_b = enter_commit_lane(store, b);
+        assert!((&mut both).now_or_never().is_none());
+        assert!((&mut next_a).now_or_never().is_none());
+        assert!((&mut next_b).now_or_never().is_none());
+
+        drop(first_a);
+        assert!(
+            (&mut next_a).now_or_never().is_none(),
+            "the older foreground carry reserves A while it waits for B"
+        );
+        assert!(
+            enter_commit_lane(store, "unrelated.test")
+                .now_or_never()
+                .is_some(),
+            "independent scopes can run while the older carry waits"
+        );
+        drop(first_b);
+        let both = both.now_or_never().expect("the older carry gets A and B");
+        assert!((&mut next_a).now_or_never().is_none());
+        assert!((&mut next_b).now_or_never().is_none());
+        drop(both);
+        assert!(next_a.now_or_never().is_some());
+        assert!(next_b.now_or_never().is_some());
     }
 
     #[test]

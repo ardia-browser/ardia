@@ -300,6 +300,7 @@ pub(super) fn read_with_cookie_completion(
                 read_script(),
                 None,
                 Some(still.clone()),
+                None,
             )
             .map(|value| {
                 value
@@ -503,6 +504,18 @@ pub fn write(
     storage: BTreeMap<String, StorageChange>,
     still: Option<super::StillWanted>,
 ) -> LocalBoxFuture<'static, Option<WebKitWritten>> {
+    write_tracked(profile, epoch, set, remove, storage, still, None)
+}
+
+pub(super) fn write_tracked(
+    profile: &str,
+    epoch: u64,
+    set: Vec<PageCookie>,
+    remove: Vec<PageCookie>,
+    storage: BTreeMap<String, StorageChange>,
+    still: Option<super::StillWanted>,
+    submitted: Option<super::MutationSubmitted>,
+) -> LocalBoxFuture<'static, Option<WebKitWritten>> {
     let Some(store) = store(profile) else {
         return futures::future::ready(None).boxed_local();
     };
@@ -542,6 +555,11 @@ pub fn write(
                 let _ = finished.send(());
             }
         });
+        if (!doomed.is_empty() || !made.is_empty())
+            && let Some(submitted) = &submitted
+        {
+            submitted();
+        }
         for cookie in doomed {
             let tick = tick.clone();
             let block = RcBlock::new(move || tick());
@@ -574,6 +592,7 @@ pub fn write(
                         write_script(change),
                         Some(epoch),
                         still.clone(),
+                        submitted.clone(),
                     )
                 });
                 async move {
@@ -599,6 +618,7 @@ struct Job {
     script: String,
     writes_under: Option<u64>,
     still: Option<super::StillWanted>,
+    submitted: Option<super::MutationSubmitted>,
     done: oneshot::Sender<Option<String>>,
 }
 
@@ -859,6 +879,7 @@ fn run_job(
     script: String,
     writes_under: Option<u64>,
     still: Option<super::StillWanted>,
+    submitted: Option<super::MutationSubmitted>,
 ) -> oneshot::Receiver<Option<String>> {
     let (done, reply) = oneshot::channel();
     reader_for(&key, store);
@@ -873,6 +894,7 @@ fn run_job(
             script,
             writes_under,
             still,
+            submitted,
             done,
         });
         Ok(())
@@ -991,9 +1013,10 @@ fn evaluate(key: &ReaderKey, generation: u64) {
             reader.view.clone(),
             job.script.clone(),
             job.may_write(&key.profile),
+            job.submitted.clone(),
         ))
     });
-    let Some((view, script, may_write)) = found else {
+    let Some((view, script, may_write, submitted)) = found else {
         return;
     };
     if !may_write {
@@ -1021,6 +1044,9 @@ fn evaluate(key: &ReaderKey, generation: u64) {
             run_next(&owner);
         }
     });
+    if let Some(submitted) = submitted {
+        submitted();
+    }
     unsafe {
         view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
             &NSString::from_str(&script),
@@ -1070,6 +1096,7 @@ mod tests {
             script: read_script(),
             writes_under: None,
             still: None,
+            submitted: None,
             done: background_done,
         });
         assert!(background.start(profile).is_some());
@@ -1081,6 +1108,7 @@ mod tests {
             script: read_script(),
             writes_under: None,
             still: None,
+            submitted: None,
             done: foreground_done,
         });
         assert_eq!(

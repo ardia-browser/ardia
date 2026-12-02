@@ -2,6 +2,7 @@ export interface CommunityConfig {
   guildId?: string;
   bugsForum: string;
   ideasForum: string;
+  questionsForum: string;
   needsInfoTag: string;
   possibleDuplicateTag: string;
   duplicateTag: string;
@@ -26,6 +27,7 @@ export function loadCommunityConfig(env: NodeJS.ProcessEnv = process.env): Commu
     guildId: env.COMMUNITY_GUILD_ID?.trim() || undefined,
     bugsForum: env.COMMUNITY_BUGS_FORUM?.trim() || "bugs",
     ideasForum: env.COMMUNITY_IDEAS_FORUM?.trim() || "features",
+    questionsForum: env.COMMUNITY_QUESTIONS_FORUM?.trim() || "questions",
     needsInfoTag: "Needs info",
     possibleDuplicateTag: "Possible duplicate",
     duplicateTag: "Duplicate",

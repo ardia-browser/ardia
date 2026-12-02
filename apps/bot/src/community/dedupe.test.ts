@@ -111,3 +111,26 @@ test("existing feature: the assistant's answer shows up at the top of the idea c
   assert.equal(await checkExistingFeature(down, idea), undefined);
   assert.equal(triageCard({ kind: "idea", missing: [], posts: [], issues: [] }), undefined);
 });
+
+test("questions: the assistant answers a new post, and stays silent when it has nothing", async () => {
+  const { SupportAssistant } = await import("../assistant.js");
+  const { loadConfig } = await import("../config.js");
+  const { RepositoryCache } = await import("../repository.js");
+  const { answerQuestion, autoAnswerText, forumQuestion } = await import("./questions.js");
+
+  assert.equal(autoAnswerText(""), undefined);
+  assert.equal(autoAnswerText("I couldn't find a clear answer for that in Ardia's source."), undefined);
+  assert.match(autoAnswerText("Use ⌘T.") ?? "", /Use ⌘T\.\n\n-# 🤖 Automatic answer/);
+  assert.equal(forumQuestion("How do I pin a tab?", "On macOS"), "How do I pin a tab?\n\nOn macOS");
+
+  const starter = { guild: null, guildId: "1", channelId: "2", id: "2", author: { id: "3" }, content: "On macOS" } as never;
+  const seen: string[] = [];
+  const answering = new SupportAssistant(loadConfig({}), () => modelReplying("Right-click the tab, then Pin.", seen), new RepositoryCache());
+  assert.match((await answerQuestion(answering, starter, "How do I pin a tab?")) ?? "", /^Right-click the tab, then Pin\.\n\n-# 🤖/);
+  assert.match(seen[0] ?? "", /How do I pin a tab\?/);
+
+  const silent = new SupportAssistant(loadConfig({}), () => modelReplying(""), new RepositoryCache());
+  assert.equal(await answerQuestion(silent, starter, "How do I pin a tab?"), undefined);
+  const down = new SupportAssistant(loadConfig({}), () => failingModel, new RepositoryCache());
+  await assert.rejects(answerQuestion(down, starter, "How do I pin a tab?"));
+});

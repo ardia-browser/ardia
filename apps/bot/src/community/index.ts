@@ -5,6 +5,7 @@ import { COMMANDS, handleCommand } from "./commands.js";
 import type { CommunityConfig } from "./config.js";
 import { handleConfirmation, parseConfirmation } from "./confirm.js";
 import { handleNewForumPost, handlePostActivity, recheckPost } from "./forum.js";
+import { handleNewQuestion } from "./questions.js";
 import { REPORT_COMMAND, isReportModal, openReportModal, submitReport } from "./report.js";
 import { syncForum } from "./sync.js";
 import { suggestOriginals } from "./triage.js";
@@ -84,6 +85,7 @@ export function registerCommunity(client: Client, config: CommunityConfig, creat
         config.aiDedupe && createModel ? createModel() : undefined,
         config.aiDedupe ? assistant : undefined,
       );
+      await handleNewQuestion(thread, config, config.aiDedupe ? assistant : undefined);
     } catch (error) {
       console.error("Failed to check new forum post", error instanceof Error ? error.message : error);
     }

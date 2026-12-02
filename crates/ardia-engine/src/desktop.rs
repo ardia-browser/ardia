@@ -1365,7 +1365,7 @@ impl DesktopShared {
             window,
             wants_window: flag("window"),
             popup: rect_of(payload.get("popup")),
-            click: OfferClick::told(flag("fromClick"), flag("mouseClick")),
+            click: OfferClick::told(flag("fromClick"), flag("mouseClick"), flag("modifiedLink")),
             user_gesture: flag("userGesture"),
             target_window,
             before,
@@ -5704,6 +5704,11 @@ mod tests {
                 OfferClick::Link,
             ),
             (json!({ "fromClick": true }), OfferClick::Link),
+            (json!({ "modifiedLink": true }), OfferClick::Modified),
+            (
+                json!({ "modifiedLink": true, "fromClick": true }),
+                OfferClick::Link,
+            ),
             (
                 json!({ "fromClick": false, "mouseClick": true }),
                 OfferClick::None,

@@ -819,7 +819,11 @@ and NSTextView's word stops (measured): `:` breaks a word, `.` doesn't, so `http
 A key the keymap doesn't bind falls back to the text command the input method or `DefaultKeyBinding.dict` gives it.
 No new telemetry: no existing event covers these keys.
 
-**Mouse** (checked with CDP clicks on a link): ⌘-click → background tab, ⇧⌘-click → foreground tab, ⇧-click →
+**Settings › Tabs › Links** has an opt-in `linksOpenInFront` switch. In regular and private windows it brings
+Command-click (Ctrl-click on Linux and Windows) and middle-click to the front. Adding Shift to Command-click
+or Ctrl-click opens the link behind. Little Ardia keeps the defaults.
+
+**Mouse** (defaults, checked with CDP clicks on a link): ⌘-click → background tab, ⇧⌘-click → foreground tab, ⇧-click →
 Peek for http(s) links without a `download` attribute (Settings › Tabs › "Peek a link with"; with ⌥-click chosen there, or Off, ⇧-click opens a new window, a private one from a
 private window), middle-click → background tab, ⌥-click → download (Peek, or split, when chosen in Settings › Tabs › Links; one at a time), ⌥⌘-click (Chrome's) and ⌥⇧-click → split
 (http(s) links without a `download` attribute, through the page script; others get Chrome's tab or window). ⌘-click Back / Forward → a new tab (§ Navigation).

@@ -674,6 +674,10 @@ DesktopOpenedTab DesktopHostCore::BuildOpenedTab(
             DesktopTabObserver::FromWebContents(opener);
         observer && observer->profile_name() == profile_name) {
       opened.opener_key = observer->key();
+      if (observer->TakeModifiedLink(opened.foreground) && !opened.foreign &&
+          !opened.popup && OpenedByUser::FromWebContents(contents)) {
+        opened.payload.Set("modifiedLink", true);
+      }
     }
   }
   opened.payload.Set("opener", opened.opener_key);

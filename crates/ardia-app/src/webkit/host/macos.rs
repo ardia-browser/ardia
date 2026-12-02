@@ -31,6 +31,10 @@ impl PageHost for AppCoordinator {
             .is_some_and(|t| t.live.can_go_back)
     }
 
+    fn reverse_link_click(&self, tab: &TabId, url: &str) -> bool {
+        AppCoordinator::reverse_link_click(self, tab, url)
+    }
+
     fn new_tab_click(&self, held: u8) -> Option<crate::webkit::NewTabClick> {
         crate::webkit::links::new_tab_click(held, self.clock_now())
     }

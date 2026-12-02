@@ -653,7 +653,8 @@ fn sync_linux_hosts(user_data_dir: &Path, config_root: Option<&Path>) -> Probe {
                 if !host_name_is_valid(name) || chrome.join(&filename).exists() {
                     continue;
                 }
-                match read_capped_with(&entry.path(), true) {
+                let path = entry.path();
+                match read_capped_with(&path, true) {
                     Ok(Some(bytes))
                         if serde_json::from_slice(&bytes)
                             .is_ok_and(|manifest| is_usable(&manifest, name)) =>
@@ -661,7 +662,11 @@ fn sync_linux_hosts(user_data_dir: &Path, config_root: Option<&Path>) -> Probe {
                         hosts.insert(name.to_owned(), bytes);
                     }
                     Ok(_) => unusable += 1,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::NotFound
+                            && std::fs::symlink_metadata(&path).is_err_and(|metadata_error| {
+                                metadata_error.kind() == std::io::ErrorKind::NotFound
+                            }) => {}
                     Err(_) => {
                         unreadable.insert(name.to_owned());
                         unusable += 1;
@@ -669,7 +674,11 @@ fn sync_linux_hosts(user_data_dir: &Path, config_root: Option<&Path>) -> Probe {
                 }
             }
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if !config_root.is_dir() {
+                return Probe::default();
+            }
+        }
         Err(error) => {
             log::warn!("Couldn't read Chromium's native messaging hosts: {error}");
             return Probe::default();

@@ -744,6 +744,68 @@ fn linux_resolves_an_absolute_non_utf8_xdg_config_home() {
 }
 
 #[test]
+fn missing_linux_config_root_preserves_managed_manifests() {
+    let s = scratch();
+    let config = s._root.path().join("config");
+    let source = config.join("chromium").join(HOSTS_DIR);
+    std::fs::create_dir_all(&source).unwrap();
+    let name = "com.example.host";
+    let helper = &s.places.known[0].path;
+    install(helper, 0o755);
+    let bytes = serde_json::to_vec(&built_in_manifest(&known(
+        name,
+        "Helper",
+        helper,
+        &["aaaa"],
+    )))
+    .unwrap();
+    std::fs::write(manifest_path(&source, name), &bytes).unwrap();
+    assert_eq!(sync_linux_hosts(&s.data, Some(&config)).registered, 1);
+
+    std::fs::rename(&config, s._root.path().join("away")).unwrap();
+    assert_eq!(sync_linux_hosts(&s.data, Some(&config)), Probe::default());
+    let copy = manifest_path(&hosts_dir(&s.data), name);
+    assert_eq!(std::fs::read(&copy).unwrap(), bytes);
+
+    std::fs::create_dir(&config).unwrap();
+    sync_linux_hosts(&s.data, Some(&config));
+    assert!(!copy.exists());
+}
+
+#[test]
+fn dangling_linux_manifest_link_preserves_its_copy_until_the_link_is_removed() {
+    let s = scratch();
+    let config = s._root.path().join("config");
+    let source = config.join("chromium").join(HOSTS_DIR);
+    std::fs::create_dir_all(&source).unwrap();
+    let name = "com.example.link";
+    let helper = &s.places.known[0].path;
+    install(helper, 0o755);
+    let bytes = serde_json::to_vec(&built_in_manifest(&known(
+        name,
+        "Helper",
+        helper,
+        &["aaaa"],
+    )))
+    .unwrap();
+    let target = s._root.path().join("manifest");
+    let link = manifest_path(&source, name);
+    std::fs::write(&target, &bytes).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    assert_eq!(sync_linux_hosts(&s.data, Some(&config)).registered, 1);
+
+    std::fs::remove_file(target).unwrap();
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert_eq!(sync_linux_hosts(&s.data, Some(&config)).unusable, 1);
+    let copy = manifest_path(&hosts_dir(&s.data), name);
+    assert_eq!(std::fs::read(&copy).unwrap(), bytes);
+
+    std::fs::remove_file(link).unwrap();
+    sync_linux_hosts(&s.data, Some(&config));
+    assert!(!copy.exists());
+}
+
+#[test]
 fn opens_a_relative_private_native_messaging_directory() {
     use std::os::unix::fs::MetadataExt;
 

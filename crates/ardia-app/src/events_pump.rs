@@ -1026,6 +1026,9 @@ impl AppCoordinator {
                 ardia_engine::ServiceTopic::ExtensionInstalled => {
                     self.extension_installed(&service);
                 }
+                ardia_engine::ServiceTopic::ExtensionInstallInvalidated => {
+                    self.extension_install_invalidated(&service);
+                }
                 ardia_engine::ServiceTopic::ExtensionsAction => {
                     if service
                         .payload

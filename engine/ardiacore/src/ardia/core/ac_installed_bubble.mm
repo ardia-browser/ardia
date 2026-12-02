@@ -14,7 +14,9 @@ bool ExtensionInstalled(Profile* profile,
                         scoped_refptr<const extensions::Extension> extension,
                         const SkBitmap*) {
   if (profile && extension && !extension->is_app()) {
-    ardia::Emit("extensionInstalled", profile->GetOriginalProfile(),
+    Profile* original_profile = profile->GetOriginalProfile();
+    ardia::WatchExtensionActions(original_profile);
+    ardia::Emit("extensionInstalled", original_profile,
                 base::DictValue()
                     .Set("id", extension->id())
                     .Set("name", extension->name()));

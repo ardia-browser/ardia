@@ -397,7 +397,8 @@ pub fn fixup_url(raw: &str) -> Option<String> {
 }
 
 pub fn preserve_chrome_scheme(input: &str, url: String) -> String {
-    if starts_with_ci(input.trim(), "chrome:") {
+    let trimmed = input.trim();
+    if starts_with_ci(trimmed, "chrome:") || about_page(trimmed).is_some() {
         to_engine_url(&url)
     } else {
         url
@@ -498,14 +499,7 @@ pub(crate) fn about_page(url: &str) -> Option<(&str, &str)> {
         .unwrap_or(page.len());
     let name = &page[..name_end];
     let blank = name.eq_ignore_ascii_case("blank") || name.eq_ignore_ascii_case("srcdoc");
-    if name.is_empty()
-        || !name.starts_with(|c: char| c.is_ascii_alphabetic())
-        || (blank
-            && page[name_end..]
-                .chars()
-                .next()
-                .is_none_or(|c| c == '?' || c == '#'))
-    {
+    if name.is_empty() || !name.starts_with(|c: char| c.is_ascii_alphabetic()) || blank {
         return None;
     }
     Some((name, &page[name_end..]))
@@ -1063,12 +1057,21 @@ mod tests {
                 assert!(same_page(&chrome, &ardia));
             }
         }
-        for host in ["flags", "version", "settings"] {
+        for host in ["flags", "version", "settings", "settings/appearance"] {
             let about = format!("about:{host}");
             let chrome = format!("chrome://{host}");
+            let fixed = fixup_url(&about).unwrap();
             assert_eq!(to_engine_url(&about), chrome);
-            assert_eq!(to_engine_url(&fixup_url(&about).unwrap()), chrome);
+            assert_eq!(to_engine_url(&fixed), chrome);
+            assert_eq!(preserve_chrome_scheme(&about, fixed), chrome);
         }
+        assert_eq!(
+            preserve_chrome_scheme(
+                "ABOUT:SETTINGS/appearance",
+                fixup_url("ABOUT:SETTINGS/appearance").unwrap()
+            ),
+            "chrome://settings/appearance"
+        );
         for input in [
             "view-source:chrome://version/",
             "view-source:ardia://version",
@@ -1090,12 +1093,20 @@ mod tests {
         assert!(!same_page("https://version/", "http://version/"));
         for input in [
             "about:blank",
+            "about:blank/",
+            "about:blank/#foo",
+            "ABOUT:BLANK/#foo",
+            "about:srcdoc",
+            "about:srcdoc/",
+            "about:srcdoc/#foo",
             "about:srcdoc#here",
             "chrome-extension://abcdefghijklmnopabcdefghijklmnop/page.html",
             "devtools://devtools/bundled/inspector.html",
         ] {
             assert_eq!(fixup_url(input).as_deref(), Some(input));
+            assert_eq!(to_app_url(input), input);
             assert_eq!(to_engine_url(input), input);
+            assert_eq!(preserve_chrome_scheme(input, input.into()), input);
         }
     }
 

@@ -904,7 +904,11 @@ impl AppCoordinator {
                     self.mark_slept(&tab);
                 }
             }
-            EngineEvent::AppUrlRequested { tab, url, .. } => {
+            EngineEvent::AppUrlRequested {
+                tab,
+                url,
+                user_gesture,
+            } => {
                 let app_page =
                     ardia_ui::pages::is_internal(&url) || self.plugin_page_title(&url).is_some();
                 match (app_page, self.state_tab(tab)) {
@@ -916,21 +920,20 @@ impl AppCoordinator {
                         }
                     }
                     (_, tab) => {
-                        let profile = tab.as_ref().and_then(|id| {
+                        let tab_info = tab.as_ref().and_then(|id| {
                             self.store
                                 .snapshot()
                                 .tab(id.as_str())
-                                .map(|t| t.profile_id.clone())
+                                .map(|t| (t.profile_id.clone(), t.url.clone()))
                         });
+                        let profile = tab_info.as_ref().map(|(profile, _)| profile.clone());
                         if !self.open_app_url(&url, profile)
-                            && matches!(
-                                ardia_state::omnibox::url::app_url_route(&url),
-                                Some(
-                                    ardia_state::omnibox::url::AppRoute::Engine(_)
-                                        | ardia_state::omnibox::url::AppRoute::Settings(Some(_))
-                                )
-                            )
+                            && user_gesture
                             && let Some(tab) = tab
+                            && tab_info
+                                .as_ref()
+                                .is_some_and(|(_, current)| trusted_webui_source(current))
+                            && allowlisted_engine_app_url(&url)
                             && let Err(problem) =
                                 self.dispatch_action(Action::Navigate { tab, input: url })
                         {
@@ -2795,6 +2798,56 @@ fn touches_the_ledger(event: &EngineEvent) -> bool {
 
 fn is_quit_request(event: &EngineEvent) -> bool {
     matches!(event, EngineEvent::MenuCommand { command, .. } if command == "terminateRequested")
+}
+
+const ALLOWED_APP_WEBUI_HOSTS: &[&str] = &[
+    "settings",
+    "extensions",
+    "management",
+    "flags",
+    "policy",
+    "components",
+    "version",
+    "credits",
+    "terms",
+    "gpu",
+    "accessibility",
+    "certificate-manager",
+    "password-manager",
+];
+
+fn trusted_webui_source(url: &str) -> bool {
+    let trimmed = url.trim();
+    let Some(scheme) = ardia_state::omnibox::url::scheme_of(trimmed) else {
+        return false;
+    };
+    let trusted_scheme = scheme.eq_ignore_ascii_case("chrome")
+        || scheme.eq_ignore_ascii_case(ardia_state::omnibox::url::APP_SCHEME)
+        || scheme.eq_ignore_ascii_case("devtools");
+    if !trusted_scheme {
+        return false;
+    }
+    let Some(after) = trimmed[scheme.len() + 1..].strip_prefix("//") else {
+        return false;
+    };
+    let host_end = after.find(['/', '?', '#']).unwrap_or(after.len());
+    let host = &after[..host_end];
+    !host.is_empty() && !host.contains('@')
+}
+
+fn allowlisted_engine_app_url(url: &str) -> bool {
+    match ardia_state::omnibox::url::app_url_route(url) {
+        Some(ardia_state::omnibox::url::AppRoute::Settings(Some(_))) => true,
+        Some(ardia_state::omnibox::url::AppRoute::Engine(_)) => {
+            let Some(rest) = url.strip_prefix("ardia://") else {
+                return false;
+            };
+            let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            let host = rest[..host_end].to_ascii_lowercase();
+            ALLOWED_APP_WEBUI_HOSTS.contains(&host.as_str())
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

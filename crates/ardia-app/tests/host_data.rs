@@ -1573,6 +1573,7 @@ fn ardia_engine_urls_translate_to_chrome_scheme_for_chromium() {
     for (input, expected) in [
         ("ardia://flags", "chrome://flags"),
         ("ardia://settings/cookies", "chrome://settings/cookies"),
+        ("ardia://management", "chrome://management"),
         (
             "ardia://extensions/shortcuts",
             "chrome://extensions/shortcuts",
@@ -1595,6 +1596,53 @@ fn ardia_engine_urls_translate_to_chrome_scheme_for_chromium() {
             ardia_app::ShellEffect::OpenSettings(_)
                 | ardia_app::ShellEffect::OpenUtility(ardia_ui::UtilityWindowKind::Settings)
         )));
+    }
+
+    for (url, user_gesture) in [
+        ("ardia://flags", false),
+        ("ardia://settings/cookies", false),
+        ("ardia://kill", true),
+        ("ardia://crash", true),
+    ] {
+        h.engine.emit(EngineEvent::AppUrlRequested {
+            tab: engine_tab,
+            url: url.into(),
+            user_gesture,
+        });
+        h.app.pump();
+        assert_eq!(
+            h.engine.tab_info(engine_tab).unwrap().url,
+            "chrome://extensions/shortcuts",
+            "{url} gesture={user_gesture}"
+        );
+    }
+
+    let web_tab = h
+        .app
+        .dispatch_action(Action::NewTab {
+            window: h.window(),
+            tab: ardia_state::actions::NewTab {
+                url: Some("https://example.com/".into()),
+                ..ardia_state::actions::NewTab::default()
+            },
+        })
+        .unwrap()
+        .tab
+        .expect("web tab");
+    h.app.pump();
+    let web_engine_tab = h.app.engine_tab(&web_tab).expect("web engine tab");
+    for url in ["ardia://flags", "ardia://settings/cookies"] {
+        h.engine.emit(EngineEvent::AppUrlRequested {
+            tab: web_engine_tab,
+            url: url.into(),
+            user_gesture: true,
+        });
+        h.app.pump();
+        assert_eq!(
+            h.engine.tab_info(web_engine_tab).unwrap().url,
+            "https://example.com/",
+            "{url} from untrusted origin"
+        );
     }
 
     for input in [
@@ -1631,4 +1679,37 @@ fn ardia_engine_urls_translate_to_chrome_scheme_for_chromium() {
                 ))
         );
     }
+
+    let pinned = h
+        .app
+        .dispatch_action(Action::NewTab {
+            window: h.window(),
+            tab: ardia_state::actions::NewTab {
+                url: Some("ardia://flags".into()),
+                pin: Some(ardia_state::model::TabPin::TILE),
+                ..ardia_state::actions::NewTab::default()
+            },
+        })
+        .unwrap()
+        .tab
+        .expect("pinned flags tab");
+    h.app.pump();
+    h.app
+        .dispatch_action(Action::UpdatePage {
+            tab: pinned.clone(),
+            update: ardia_state::actions::PageUpdate {
+                url: Some("chrome://flags/".into()),
+                ..ardia_state::actions::PageUpdate::default()
+            },
+        })
+        .unwrap();
+    h.app.pump();
+    let state = h.app.store().snapshot();
+    let tab_state = state.tab(pinned.as_str()).expect("pinned state");
+    assert!(!ardia_ui::sidebar::away_title::away_from_pin(tab_state));
+    assert!(
+        h.app
+            .dispatch_action(Action::ReturnToPinnedUrl { tab: pinned })
+            .is_err()
+    );
 }

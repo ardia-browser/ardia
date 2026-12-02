@@ -526,6 +526,8 @@ fn submitting_settings_urls_from_the_command_bar_keeps_the_typed_destination(
             "chrome://settings/appearance",
             "ardia://settings/appearance",
         ),
+        ("about:settings", "ardia://settings"),
+        ("about:settings/appearance", "ardia://settings/appearance"),
         ("chrome://settings/cookies", "ardia://settings/cookies"),
         ("ardia://settings/cookies", "ardia://settings/cookies"),
     ] {
@@ -533,6 +535,11 @@ fn submitting_settings_urls_from_the_command_bar_keeps_the_typed_destination(
         cx.simulate_input(handle, input);
         cx.simulate_keystrokes(handle, "enter");
         cx.run_until_parked();
+        assert_ne!(
+            settings.read_with(cx, |v, _| v.pane()).unwrap(),
+            Pane::Appearance,
+            "{input}"
+        );
         let state = browser.state();
         let tab = state.tab(tab.as_str()).unwrap();
         assert_eq!(
@@ -556,6 +563,74 @@ fn submitting_settings_urls_from_the_command_bar_keeps_the_typed_destination(
         tab.live.navigation.as_deref().unwrap_or(&tab.url),
         "ardia://settings/cookies"
     );
+}
+
+#[gpui::test]
+fn alternate_command_bar_dispositions_still_route_native_app_urls(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let _tab = browser.new_tab(cx, "https://keep.example/");
+    let settings = open_settings_for(&browser.host, cx);
+    let handle = browser.handle.into();
+    let initial_windows = browser.state().windows.len();
+    let initial_tabs = browser.state().tabs.len();
+
+    for key in ["shift-enter", "alt-enter"] {
+        for (input, expected) in [
+            ("ardia://welcome", UtilityWindowKind::Onboarding),
+            ("ardia://onboarding", UtilityWindowKind::Onboarding),
+            ("ardia://settings", UtilityWindowKind::Settings),
+        ] {
+            let _ = browser.host.take_calls();
+            cx.simulate_keystrokes(handle, "cmd-l");
+            cx.simulate_input(handle, input);
+            cx.simulate_keystrokes(handle, key);
+            cx.run_until_parked();
+            assert!(
+                browser
+                    .host
+                    .take_calls()
+                    .contains(&HostCall::Utility(expected)),
+                "{input} with {key}"
+            );
+            assert_eq!(
+                browser.state().windows.len(),
+                initial_windows,
+                "{input} with {key}"
+            );
+            assert_eq!(
+                browser.state().tabs.len(),
+                initial_tabs,
+                "{input} with {key}"
+            );
+            assert!(browser.state().splits.is_empty(), "{input} with {key}");
+        }
+
+        let _ = browser.host.take_calls();
+        cx.simulate_keystrokes(handle, "cmd-l");
+        cx.simulate_input(handle, "ardia://settings/appearance");
+        cx.simulate_keystrokes(handle, key);
+        cx.run_until_parked();
+        assert_eq!(
+            settings.read_with(cx, |v, _| v.pane()).unwrap(),
+            Pane::Appearance,
+            "ardia://settings/appearance with {key}"
+        );
+        assert_eq!(browser.state().windows.len(), initial_windows, "{key}");
+        assert_eq!(browser.state().tabs.len(), initial_tabs, "{key}");
+        assert!(browser.state().splits.is_empty(), "{key}");
+    }
+
+    cx.simulate_keystrokes(handle, "cmd-l");
+    cx.simulate_input(handle, "about:settings");
+    cx.simulate_keystrokes(handle, "shift-enter");
+    cx.run_until_parked();
+    assert_eq!(browser.state().windows.len(), initial_windows + 1);
+
+    cx.simulate_keystrokes(handle, "cmd-l");
+    cx.simulate_input(handle, "chrome://settings");
+    cx.simulate_keystrokes(handle, "alt-enter");
+    cx.run_until_parked();
+    assert_eq!(browser.state().splits.len(), 1);
 }
 
 #[gpui::test]

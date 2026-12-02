@@ -518,7 +518,16 @@ mod tests {
             assert!(needs_chromium(url), "{url}");
             assert_eq!(engine_for_url(&webkit, url), PageEngine::Chromium, "{url}");
         }
-        for url in ["about:blank", "ABOUT:BLANK#empty", "about:srcdoc"] {
+        for url in [
+            "about:blank",
+            "about:blank/",
+            "about:blank/#foo",
+            "ABOUT:BLANK#empty",
+            "ABOUT:BLANK/#foo",
+            "about:srcdoc",
+            "about:srcdoc/",
+            "about:srcdoc/#foo",
+        ] {
             assert!(!needs_chromium(url), "{url}");
             assert_eq!(engine_for_url(&webkit, url), PageEngine::Webkit, "{url}");
         }

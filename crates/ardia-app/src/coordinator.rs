@@ -374,6 +374,7 @@ pub struct AppCoordinator {
     pub(crate) launch_config_pending: AtomicBool,
     release_notes_launch:
         Mutex<Option<crate::counted::Counted<ardia_state::ntp_extras::InspectedReleaseNotes>>>,
+    release_notes_rollback: Mutex<Option<crate::app_commands::PendingReleaseNotesRollback>>,
     release_notes_io_pending: std::sync::atomic::AtomicUsize,
     pending_urls: Mutex<Vec<crate::counted::Counted<(String, Batch)>>>,
     link_batches: Mutex<crate::links::LinkBatches>,
@@ -472,6 +473,7 @@ impl AppCoordinator {
             launch_window_up: AtomicBool::new(false),
             launch_config_pending: AtomicBool::new(reads_config_at_launch),
             release_notes_launch: Mutex::new(release_notes_launch),
+            release_notes_rollback: Mutex::new(None),
             release_notes_io_pending: std::sync::atomic::AtomicUsize::new(0),
             pending_urls: Mutex::new(Vec::new()),
             link_batches: Mutex::new(crate::links::LinkBatches::default()),
@@ -540,6 +542,35 @@ impl AppCoordinator {
         &self,
     ) -> Option<crate::counted::Counted<ardia_state::ntp_extras::InspectedReleaseNotes>> {
         self.release_notes_launch.lock().take()
+    }
+
+    pub(crate) fn arm_release_notes_rollback(
+        &self,
+        entry: crate::app_commands::PendingReleaseNotesRollback,
+    ) {
+        *self.release_notes_rollback.lock() = Some(entry);
+    }
+
+    pub(crate) fn take_release_notes_rollback(
+        &self,
+    ) -> Option<crate::app_commands::PendingReleaseNotesRollback> {
+        self.release_notes_rollback.lock().take()
+    }
+
+    pub(crate) fn clear_release_notes_rollback(&self) {
+        *self.release_notes_rollback.lock() = None;
+    }
+
+    pub fn rollback_pending_release_notes(&self) -> bool {
+        ardia_state::ntp_extras::rollback_release_notes_with(|| {
+            self.take_release_notes_rollback().map(|entry| {
+                (
+                    ardia_state::DataDir::new(entry.data_dir),
+                    entry.written,
+                    entry.previous,
+                )
+            })
+        })
     }
 
     pub(crate) fn begin_release_notes_io(&self) {
@@ -629,6 +660,7 @@ impl AppCoordinator {
     }
 
     pub fn stop_extras(&self) {
+        self.rollback_pending_release_notes();
         crate::config_theme::stop();
         let plugins = self.plugins.lock().take();
         if let Some(plugins) = plugins {

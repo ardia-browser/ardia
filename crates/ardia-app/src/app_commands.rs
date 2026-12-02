@@ -140,6 +140,13 @@ pub fn configured_release_notes_url(
         .or_else(|| release_notes_url(crate::menu_bridge::RELEASE_NOTES_URL, version))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingReleaseNotesRollback {
+    pub data_dir: std::path::PathBuf,
+    pub written: ardia_state::ntp_extras::ReleaseNotesDoc,
+    pub previous: Option<ardia_state::ntp_extras::ReleaseNotesDoc>,
+}
+
 pub fn should_open_release_notes_after_update(
     updated: bool,
     first_run: bool,
@@ -624,36 +631,43 @@ impl AppCoordinator {
             .name("ardia-release-notes-save".into())
             .spawn(move || {
                 let _counting = carried.enter();
-                if restore_on_abort && weak.upgrade().is_none_or(|c| c.is_shutting_down()) {
+                let committed = crate::ntp_extras::commit_release_notes_for_launch(
+                    &dir,
+                    &doc,
+                    || !restore_on_abort || weak.upgrade().is_some_and(|c| !c.is_shutting_down()),
+                    |saved_doc| {
+                        if restore_on_abort && let Some(coordinator) = weak.upgrade() {
+                            coordinator.arm_release_notes_rollback(PendingReleaseNotesRollback {
+                                data_dir: dir.clone(),
+                                written: saved_doc.clone(),
+                                previous: previous.clone(),
+                            });
+                        }
+                    },
+                );
+                let Some(saved_doc) = committed else {
                     if let Some(coordinator) = weak.upgrade() {
                         coordinator.post(|me| me.end_release_notes_io());
                     }
                     return;
-                }
-                let saved = crate::ntp_extras::save_release_notes_for_launch(&dir, &doc);
+                };
                 match weak.upgrade() {
                     Some(coordinator) => {
-                        if restore_on_abort && saved && coordinator.is_shutting_down() {
-                            let _ = ardia_state::ntp_extras::restore_release_notes_if_unchanged(
-                                &ardia_state::DataDir::new(&dir),
-                                &doc,
-                                previous.as_ref(),
-                            );
+                        if restore_on_abort && coordinator.is_shutting_down() {
+                            let _ = coordinator.rollback_pending_release_notes();
                             coordinator.post(|me| me.end_release_notes_io());
                             return;
                         }
                         coordinator.post(move |me| {
-                            if saved {
-                                on_saved(me);
-                            }
+                            on_saved(me);
                             me.end_release_notes_io();
                         });
                     }
                     None => {
-                        if restore_on_abort && saved {
+                        if restore_on_abort {
                             let _ = ardia_state::ntp_extras::restore_release_notes_if_unchanged(
                                 &ardia_state::DataDir::new(&dir),
-                                &doc,
+                                &saved_doc,
                                 previous.as_ref(),
                             );
                         }
@@ -666,14 +680,7 @@ impl AppCoordinator {
         }
     }
 
-    fn restore_release_notes_in_background(
-        &self,
-        written: ardia_state::ntp_extras::ReleaseNotesDoc,
-        previous: Option<ardia_state::ntp_extras::ReleaseNotesDoc>,
-    ) {
-        let Some(dir) = self.config().data_dir.clone() else {
-            return;
-        };
+    fn restore_release_notes_in_background(&self, entry: PendingReleaseNotesRollback) {
         let weak = self.weak();
         let carried = crate::counted::carried();
         self.begin_release_notes_io();
@@ -682,9 +689,9 @@ impl AppCoordinator {
             .spawn(move || {
                 let _counting = carried.enter();
                 let _ = ardia_state::ntp_extras::restore_release_notes_if_unchanged(
-                    &ardia_state::DataDir::new(&dir),
-                    &written,
-                    previous.as_ref(),
+                    &ardia_state::DataDir::new(&entry.data_dir),
+                    &entry.written,
+                    entry.previous.as_ref(),
                 );
                 if let Some(coordinator) = weak.upgrade() {
                     coordinator.post(|me| me.end_release_notes_io());
@@ -821,9 +828,22 @@ impl AppCoordinator {
             })
             .is_ok_and(|out| out.tab.is_some());
         if opened {
+            self.clear_release_notes_rollback();
             ardia_telemetry::counts::count("release_notes_opens_after_update");
         } else if should_restore {
-            self.restore_release_notes_in_background(written_doc, previous_doc);
+            let entry = self.take_release_notes_rollback().or_else(|| {
+                (!self.is_shutting_down())
+                    .then(|| self.config().data_dir.clone())
+                    .flatten()
+                    .map(|data_dir| PendingReleaseNotesRollback {
+                        data_dir,
+                        written: written_doc,
+                        previous: previous_doc,
+                    })
+            });
+            if let Some(entry) = entry {
+                self.restore_release_notes_in_background(entry);
+            }
         }
     }
 
@@ -2271,6 +2291,83 @@ mod tests {
                 .and_then(serde_json::Value::as_u64)
                 .unwrap_or(0),
             0
+        );
+    }
+
+    #[test]
+    fn quitting_before_queued_release_notes_completion_runs_rolls_back_marker_on_shutdown() {
+        let dir = tempfile::tempdir().expect("dir");
+        let data = ardia_state::DataDir::new(dir.path());
+        assert!(ardia_state::ntp_extras::save_release_notes(
+            &data,
+            &ardia_state::ntp_extras::ReleaseNotesDoc {
+                last_version: "0.2.50-nightly.2".into(),
+                pending: None,
+                version_tracked: true,
+            },
+        ));
+        let (app, wakes) = build_release_notes_coordinator(
+            dir.path(),
+            "0.2.50-nightly.3",
+            true,
+            "https://restored.example/",
+            crate::CoordinatorConfig {
+                dev_build: false,
+                ..crate::CoordinatorConfig::default()
+            },
+        );
+        app.start();
+        app.pump();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.queued_jobs() == 0 {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(
+                !left.is_zero(),
+                "save worker did not queue completion before deadline"
+            );
+            let _ = wakes.recv_timeout(left.min(std::time::Duration::from_millis(25)));
+        }
+        assert_eq!(
+            ardia_state::ntp_extras::load_release_notes(&data).map(|doc| doc.last_version),
+            Some("0.2.50-nightly.3".into())
+        );
+        let window = app.focused_window().expect("window");
+        let before_quit_urls: Vec<String> = app
+            .store()
+            .snapshot()
+            .view_tabs(window.as_str(), None)
+            .into_iter()
+            .map(|tab| tab.url.clone())
+            .collect();
+        assert_eq!(
+            before_quit_urls,
+            vec!["https://restored.example/".to_owned()]
+        );
+
+        app.begin_shutdown();
+        assert_eq!(
+            ardia_state::ntp_extras::load_release_notes(&data).map(|doc| doc.last_version),
+            Some("0.2.50-nightly.2".into())
+        );
+
+        let next = coordinator_for_release_notes(
+            dir.path(),
+            "0.2.50-nightly.3",
+            true,
+            "https://restored.example/",
+            crate::CoordinatorConfig {
+                dev_build: false,
+                ..crate::CoordinatorConfig::default()
+            },
+        );
+        let nw = next.focused_window().expect("window");
+        assert_eq!(
+            next.store()
+                .snapshot()
+                .active_tab(nw.as_str())
+                .map(|t| t.url.clone())
+                .as_deref(),
+            Some("https://ardia.dev/release-notes#0.2.50-nightly.3")
         );
     }
 

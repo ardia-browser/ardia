@@ -315,6 +315,7 @@ fn persist_and_stop_by(
     deadline: std::time::Instant,
     done: &std::sync::mpsc::SyncSender<bool>,
 ) {
+    coordinator.rollback_pending_release_notes();
     let left = || deadline.saturating_duration_since(std::time::Instant::now());
     let store = coordinator.store().clone();
     let (stored_tx, stored_rx) = std::sync::mpsc::sync_channel(1);

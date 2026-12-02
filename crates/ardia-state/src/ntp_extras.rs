@@ -175,12 +175,33 @@ pub fn save_release_notes(dir: &DataDir, doc: &ReleaseNotesDoc) -> bool {
     save_release_notes_locked(dir, doc)
 }
 
-pub fn restore_release_notes_if_unchanged(
+pub fn commit_release_notes_if(
+    dir: &DataDir,
+    doc: &ReleaseNotesDoc,
+    should_write: impl FnOnce() -> bool,
+    is_retired: impl FnOnce() -> bool,
+    on_saved: impl FnOnce(&ReleaseNotesDoc),
+) -> Option<ReleaseNotesDoc> {
+    let _guard = RELEASE_NOTES_IO.lock();
+    if !should_write() {
+        return None;
+    }
+    let mut to_save = doc.clone();
+    if is_retired() {
+        to_save.pending = None;
+    }
+    if !save_release_notes_locked(dir, &to_save) {
+        return None;
+    }
+    on_saved(&to_save);
+    Some(to_save)
+}
+
+fn restore_release_notes_if_unchanged_locked(
     dir: &DataDir,
     expected: &ReleaseNotesDoc,
     previous: Option<&ReleaseNotesDoc>,
 ) -> bool {
-    let _guard = RELEASE_NOTES_IO.lock();
     let current = load_release_notes_locked(dir);
     let matches_written = current.as_ref().is_some_and(|doc| {
         doc.last_version == expected.last_version
@@ -203,6 +224,25 @@ pub fn restore_release_notes_if_unchanged(
             }
         }
     }
+}
+
+pub fn restore_release_notes_if_unchanged(
+    dir: &DataDir,
+    expected: &ReleaseNotesDoc,
+    previous: Option<&ReleaseNotesDoc>,
+) -> bool {
+    let _guard = RELEASE_NOTES_IO.lock();
+    restore_release_notes_if_unchanged_locked(dir, expected, previous)
+}
+
+pub fn rollback_release_notes_with(
+    take: impl FnOnce() -> Option<(DataDir, ReleaseNotesDoc, Option<ReleaseNotesDoc>)>,
+) -> bool {
+    let _guard = RELEASE_NOTES_IO.lock();
+    let Some((dir, expected, previous)) = take() else {
+        return false;
+    };
+    restore_release_notes_if_unchanged_locked(&dir, &expected, previous.as_ref())
 }
 
 fn parse_release_version(raw: &str) -> Option<(Vec<u64>, Option<&str>)> {
@@ -963,6 +1003,65 @@ mod tests {
         assert!(save_release_notes(&dir, &written));
         assert!(restore_release_notes_if_unchanged(&dir, &written, None));
         assert_eq!(load_release_notes(&dir), None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn commit_release_notes_if_evaluates_retirement_and_abort_inside_io_lock() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (root, dir) = temp();
+        let doc = ReleaseNotesDoc {
+            last_version: "1.0".into(),
+            pending: Some(PendingNotes {
+                version: "1.0".into(),
+                since: 1_000,
+            }),
+            version_tracked: true,
+        };
+        let mut called = false;
+        assert_eq!(
+            commit_release_notes_if(
+                &dir,
+                &doc,
+                || false,
+                || false,
+                |_| {
+                    called = true;
+                },
+            ),
+            None
+        );
+        assert!(!called);
+        assert_eq!(load_release_notes(&dir), None);
+
+        let retired = Arc::new(AtomicBool::new(false));
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let retired_worker = Arc::clone(&retired);
+        let worker_dir = dir.clone();
+        let worker_doc = doc.clone();
+        let worker = std::thread::spawn(move || {
+            locked_rx.recv().expect("lock held");
+            started_tx.send(()).expect("started");
+            commit_release_notes_if(
+                &worker_dir,
+                &worker_doc,
+                || true,
+                || retired_worker.load(Ordering::Acquire),
+                |_| {},
+            )
+        });
+        {
+            let _guard = RELEASE_NOTES_IO.lock();
+            locked_tx.send(()).expect("signal");
+            started_rx.recv().expect("worker waiting");
+            retired.store(true, Ordering::Release);
+        }
+        let committed = worker.join().expect("join").expect("saved");
+        assert_eq!(committed.pending, None);
+        assert_eq!(load_release_notes(&dir), Some(committed));
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -773,6 +773,45 @@ fn missing_linux_config_root_preserves_managed_manifests() {
 }
 
 #[test]
+fn dangling_linux_host_directory_link_preserves_managed_manifests() {
+    for link_in_parent in [false, true] {
+        let s = scratch();
+        let config = s._root.path().join("config");
+        let chromium = config.join("chromium");
+        let target = s._root.path().join("target");
+        let (link, source) = if link_in_parent {
+            (chromium, target.join(HOSTS_DIR))
+        } else {
+            (chromium.join(HOSTS_DIR), target.clone())
+        };
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&source).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let name = "com.example.host";
+        let helper = &s.places.known[0].path;
+        install(helper, 0o755);
+        let bytes = serde_json::to_vec(&built_in_manifest(&known(
+            name,
+            "Helper",
+            helper,
+            &["aaaa"],
+        )))
+        .unwrap();
+        std::fs::write(manifest_path(&source, name), &bytes).unwrap();
+        assert_eq!(sync_linux_hosts(&s.data, Some(&config)).registered, 1);
+        let copy = manifest_path(&hosts_dir(&s.data), name);
+
+        std::fs::rename(&target, s._root.path().join("away")).unwrap();
+        assert_eq!(sync_linux_hosts(&s.data, Some(&config)), Probe::default());
+        assert_eq!(std::fs::read(&copy).unwrap(), bytes);
+
+        std::fs::remove_file(&link).unwrap();
+        sync_linux_hosts(&s.data, Some(&config));
+        assert!(!copy.exists());
+    }
+}
+
+#[test]
 fn dangling_linux_manifest_link_preserves_its_copy_until_the_link_is_removed() {
     let s = scratch();
     let config = s._root.path().join("config");

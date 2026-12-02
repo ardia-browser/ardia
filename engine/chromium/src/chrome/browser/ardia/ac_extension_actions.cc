@@ -104,7 +104,9 @@ class ActionWatch : public ProfileState,
                            const extensions::Extension* extension,
                            extensions::UnloadedExtensionReason reason) override {
     if (reason != extensions::UnloadedExtensionReason::PROFILE_SHUTDOWN) {
-      InvalidateInstallNotice(extension->id());
+      const bool updating =
+          reason == extensions::UnloadedExtensionReason::UPDATE;
+      InvalidateInstallNotice(extension->id(), updating ? "update" : "unload");
     }
     Changed(extension->id(), "registry");
   }
@@ -112,7 +114,7 @@ class ActionWatch : public ProfileState,
   void OnExtensionUninstalled(content::BrowserContext* browser_context,
                               const extensions::Extension* extension,
                               extensions::UninstallReason reason) override {
-    InvalidateInstallNotice(extension->id());
+    InvalidateInstallNotice(extension->id(), "uninstall");
   }
 
   void OnShutdown(extensions::ExtensionRegistry* registry) override {
@@ -131,9 +133,10 @@ class ActionWatch : public ProfileState,
     toolbar_observation_.Reset();
   }
 
-  void InvalidateInstallNotice(const extensions::ExtensionId& extension_id) {
+  void InvalidateInstallNotice(const extensions::ExtensionId& extension_id,
+                               const char* reason) {
     ardia::Emit("extensionInstallInvalidated", profile(),
-                base::DictValue().Set("id", extension_id));
+                base::DictValue().Set("id", extension_id).Set("reason", reason));
   }
 
   void Changed(const extensions::ExtensionId& extension_id, const char* kind) {

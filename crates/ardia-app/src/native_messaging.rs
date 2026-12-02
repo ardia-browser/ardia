@@ -675,7 +675,11 @@ fn sync_linux_hosts(user_data_dir: &Path, config_root: Option<&Path>) -> Probe {
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            if !config_root.is_dir() {
+            let linked_source = chromium
+                .ancestors()
+                .take_while(|path| *path != config_root)
+                .any(|path| std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink()));
+            if !config_root.is_dir() || linked_source {
                 return Probe::default();
             }
         }

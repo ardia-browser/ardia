@@ -999,6 +999,9 @@ impl AppCoordinator {
     }
 
     pub(crate) fn extension_install_invalidated(&self, service: &ardia_engine::ServiceEvent) {
+        if service.payload.get("reason").and_then(Value::as_str) == Some("update") {
+            return;
+        }
         if let Some((folder, id)) = install_notice_identity(service) {
             self.bridge.lock().discard_install_notice(folder, id);
         }
@@ -2612,6 +2615,28 @@ mod tests {
                 .toasts
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn extension_update_preserves_queued_confirmation() {
+        let (world, window, installed) = extension_confirmation_with_held_list();
+        world.engine.emit(ardia_engine::EngineEvent::Service(
+            ardia_engine::ServiceEvent {
+                topic: "extensionInstallInvalidated".into(),
+                profile: installed.profile,
+                off_the_record: false,
+                payload: json!({"id": installed.payload["id"], "reason": "update"}),
+            },
+        ));
+        world.pump();
+        world.engine.gate().stop_holding();
+        world.engine.gate().release_all();
+        world.app.poll_parked();
+        world.pump();
+        let state = world.app.store().snapshot();
+        let toasts = &state.window(window.as_str()).unwrap().chrome.toasts;
+        assert_eq!(toasts.len(), 1);
+        assert_eq!(toasts[0].message, "Original extension installed");
     }
 
     #[test]

@@ -11,6 +11,7 @@ chromium chromium-helium-branding-mac.patch mac
 chromium chromium-helium-branding-linux.patch linux
 chromium chromium-browser-tests-without-background-mode-mac.patch mac
 chromium chromium-browser-tests-without-background-mode-linux-win.patch linux
+chromium chromium-private-profile-browser-lifetime.patch
 chromium chromium-tab-strip-colors-without-active-tab.patch
 chromium chromium-cef-carryover-mac.patch mac
 chromium chromium-autofill-address-bubble-window.patch

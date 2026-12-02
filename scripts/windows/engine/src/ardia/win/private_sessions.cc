@@ -10,6 +10,7 @@
 #include "base/supports_user_data.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
+#include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_destroyer.h"
 
@@ -208,8 +209,12 @@ void PrivateSessions::End(Session* session) {
       FROM_HERE,
       base::BindOnce(
           [](base::WeakPtr<Profile> profile) {
-            if (profile && !profile->ShutdownStarted() &&
-                Host::Get()->CloseBrowsersOf(profile.get()) == 0 && profile) {
+            if (!profile || profile->ShutdownStarted()) {
+              return;
+            }
+            if (ardia::UsesBrowserOwnedPrivateProfileLifetime(profile.get())) {
+              Host::Get()->CloseBrowsersOf(profile.get());
+            } else {
               ProfileDestroyer::DestroyOTRProfileWhenAppropriate(profile.get());
             }
           },
@@ -226,13 +231,6 @@ void PrivateSessions::Overdue(base::WeakPtr<Profile> profile) {
   Session* session = profile ? Session::Of(profile.get()) : nullptr;
   if (!session || !session->ending || session->overdue) {
     return;
-  }
-  if (Host::Get()->BrowsersOf(profile.get()) == 0) {
-    ProfileDestroyer::DestroyOTRProfileWhenAppropriate(profile.get());
-    session = profile ? Session::Of(profile.get()) : nullptr;
-    if (!session) {
-      return;
-    }
   }
   session->overdue = true;
   LOG(ERROR) << "Ardia: a private session has not ended "

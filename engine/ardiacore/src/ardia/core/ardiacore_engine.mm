@@ -32,7 +32,6 @@
 #include "chrome/browser/profiles/profile_metrics.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
-#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/keep_alive_registry/keep_alive_registry.h"
@@ -103,12 +102,9 @@ void ReleaseOffTheRecordProfile(base::WeakPtr<Profile> profile) {
       !g_browser_process || g_browser_process->IsShuttingDown()) {
     return;
   }
-  bool in_use = false;
-  GlobalBrowserCollection::GetInstance()->ForEach([&](BrowserWindowInterface* browser) {
-    in_use = browser->GetProfile() == profile.get();
-    return !in_use;
-  });
-  if (!in_use) {
+  if (profile->IsPrimaryOTRProfileWithRegularParent() &&
+      !profile->IsSystemProfile() &&
+      !ardia::UsesBrowserOwnedPrivateProfileLifetime(profile.get())) {
     ProfileDestroyer::DestroyOTRProfileWhenAppropriate(profile.get());
   }
 }

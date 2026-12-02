@@ -85,7 +85,8 @@ class WindowHost : public TabStripModelObserver,
   static WindowHost* ForContents(content::WebContents* contents);
 
   Browser* BrowserFor(Profile* profile);
-  bool AdmitsTabsFor(Profile* profile) const;
+  enum class TabAdmission { kReady, kBusy, kRefused };
+  TabAdmission AdmitTabsFor(Profile* profile) const;
   static bool LetsTabsGo(BrowserWindowInterface* browser,
                          content::WebContents* contents);
   Browser* ExistingBrowserFor(Profile* profile) const;
@@ -157,6 +158,7 @@ class WindowHost : public TabStripModelObserver,
   void CancelClose();
   void CommitClose();
   void CloseWidget();
+  void FinishWidgetClose(bool immediate);
   int DownloadsCancelledByClose() const;
 
   __weak ArdiaCoreWindow* owner_;

@@ -4,8 +4,9 @@ Ardia runs on ArdiaCore: Chrome's own framework (`//chrome:chrome_framework`) bu
 layers linked in. The tree is **Chromium 158.0.8127.88** (`CHROMIUM_VERSION` in
 `env.sh`), plus **Helium** 0.22.4 (helium-chromium) and 0.22.4.1 (helium-macos) minus a short skip list, then our
 patch series. Nothing of CEF's is checked out or built. CEF left the tree
-on 2026-10-09: its 117 patches to Chrome are gone, except the platform fixes in `chromium-cef-carryover-mac.patch` and two shared fixes
-([below](#cefs-117-patches)), and the seams of theirs ArdiaCore used are our own hooks H1–H6
+on 2026-10-09. The [patch inventory](#cefs-117-patches) records the remaining Mac fixes,
+shared private-profile lifetime, empty-strip colour and background-mode build fixes, and the
+autofill bubble safety fix. The seams ArdiaCore used are now our own hooks H1–H6
 ([below](#our-hooks-in-chromes-code)). The framework is still named "Chromium Framework". Crashpad stays off.
 
 What the build adds:
@@ -29,6 +30,7 @@ What the build adds:
 | `chromium-helium-branding-linux.patch` | The Linux half of the branding patch: the same flag switches, chrome://flags text and removed update channel and update server flags as the Mac half, on Linux's copy of `helium_flag_choices.h` and `helium_flag_entries.h` (Linux shows `helium-middle-click-paste-enabled` too, renamed) | With `chromium-helium-branding.patch`: a hunk goes when Helium renames or drops its flag |
 | `chromium-browser-tests-without-background-mode-mac.patch` | Gates the Mac browser-test dependency on the background extensions target. Ardia sets `enable_background_mode=false` | Chromium gates the dependency itself |
 | `chromium-browser-tests-without-background-mode-linux-win.patch` | Gates the Linux and Windows browser-test dependency on the background extensions target. Ardia sets `enable_background_mode=false` | Chromium gates the dependency itself |
+| `chromium-private-profile-browser-lifetime.patch` | Chromium owns teardown for private profiles that have had a Browser. Its manager checks weak profile identity after deleting a Browser | Chromium provides a private-profile keepalive and safe destruction sequencing |
 | `chromium-tab-strip-colors-without-active-tab.patch` | Uses a native colour provider while a tab strip has no active contents | The tab strip API handles empty strips upstream |
 | `chromium-cef-carryover-mac.patch` | The Mac half of the CEF carryover: no `NOTREACHED` for unmapped Mac key codes (`keyboard_code_conversion_mac.mm`), no off-screen adjustment of bubbles on the Mac (`kAdjustBubbleIfOffscreen` true on Windows only; Chrome adjusts everywhere but Linux), and in `remote_cocoa` AppKit's native resize edges over a blocked page and the child-modal sheet's focus back after its parent's resize; and the ResourceBundle delegate parameter H5 passes to `LoadLocalState` (`chrome_resource_bundle_helper`) | Hunk by hunk: `LoadLocalState`'s delegate goes when H5 stops passing one, the others when upstream ships the same fix |
 | `chromium-extension-window-hidden.patch` | The windows of ArdiaCore's own pages are invisible to chrome.windows/tabs (`g_ardia_hidden_from_extensions`, also read by the next patch and apply.sh's `browser_window_util` hook): not listed, not found by id (`ExtensionTabUtil::GetTabById` and `GetControllerInProfileWithId`, so tabs.get/update/remove, scripting and tabs.sendMessage on a leaked id fail as for a closed tab), no tabs events (`TabsEventRouter::ShouldTrackBrowser`) and no webNavigation events for their tabs, or for tabs they open | Never: ArdiaCore's own windows must stay out of the extension APIs |
@@ -1081,7 +1083,7 @@ own API, Views or build, or crash upload.
 | `browser_security_policy_1081397` | dropped (CEF's custom schemes) |
 | `chrome_autofill_bubble_3796` | folded (`chromium-autofill-address-bubble-window`) |
 | `chrome_browser` | dropped (CEF build) |
-| `chrome_browser_browser` | hook (H1, H2); folded (`chromium-tab-strip-colors-without-active-tab`); ArdiaCore defers private profile release on the UI thread, outside `DeleteBrowser` |
+| `chrome_browser_browser` | hook (H1, H2); folded (`chromium-tab-strip-colors-without-active-tab` and `chromium-private-profile-browser-lifetime`) |
 | `chrome_browser_content_settings` | dropped (a `NOTREACHED` only CEF's tests hit) |
 | `chrome_browser_context_menus` | dropped (H4 is `ACContextMenu::Show()`) |
 | `chrome_browser_devtools_osr` | dropped (OSR) |

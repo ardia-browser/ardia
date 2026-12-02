@@ -198,19 +198,29 @@ void WindowHost::CommitClose() {
 }
 
 void WindowHost::CloseWidget() {
+  FinishWidgetClose(false);
+}
+
+void WindowHost::FinishWidgetClose(bool immediate) {
   if (widget_close_allowed_) {
     return;
   }
   widget_close_allowed_ = true;
+  __attribute__((objc_precise_lifetime)) ArdiaCoreWindow* owner = owner_ref_;
+  owner_ref_ = nil;
   if (widget_) {
-    widget_->Close();
+    if (immediate) {
+      widget_->CloseNow();
+    } else {
+      widget_->Close();
+    }
   }
   std::erase(Hosts(), this);
-  ArdiaCoreWindow* owner = owner_ref_;
-  owner_ref_ = nil;
-  dispatch_async(dispatch_get_main_queue(), ^{
-    (void)owner;
-  });
+  if (!immediate) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      (void)owner;
+    });
+  }
 }
 
 void WindowHost::CloseBrowserlessWindows() {
@@ -223,7 +233,7 @@ void WindowHost::CloseBrowserlessWindows() {
   for (const auto& host : windows) {
     if (host && host->browsers_.empty()) {
       host->close_state_ = CloseState::kClosing;
-      host->CloseWidget();
+      host->FinishWidgetClose(true);
     }
   }
 }
@@ -289,9 +299,7 @@ void WindowHost::BrowserWindowDestroyed(ACBrowserWindow* window) {
       break;
     }
   }
-  if (browsers_.empty() &&
-      (closing() || browser_shutdown::IsTryingToQuit())) {
-    close_state_ = CloseState::kClosing;
+  if (browsers_.empty() && closing()) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&WindowHost::CloseWidget, GetWeakPtr()));
   } else if (was_asking && close_state_ == CloseState::kAsking &&

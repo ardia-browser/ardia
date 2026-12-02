@@ -223,12 +223,15 @@
   if (holder && holder->automation()) {
     return ArdiaCoreAdoptionRefused;
   }
-  if (!_host->AdmitsTabsFor(profile) ||
+  using TabAdmission = ardiacore::WindowHost::TabAdmission;
+  const auto admission = _host->AdmitTabsFor(profile);
+  if (admission == TabAdmission::kRefused ||
       !ardiacore::WindowHost::LetsTabsGo(from, contents)) {
     return ArdiaCoreAdoptionRefused;
   }
-  return ardiacore::IsNotifyingTabStrip() ? ArdiaCoreAdoptionBusy
-                                          : ArdiaCoreAdoptionAdopted;
+  return admission == TabAdmission::kBusy || ardiacore::IsNotifyingTabStrip()
+             ? ArdiaCoreAdoptionBusy
+             : ArdiaCoreAdoptionAdopted;
 }
 
 - (ArdiaCoreAdoption)adoptTab:(ArdiaCoreTab*)tab {

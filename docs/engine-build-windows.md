@@ -305,6 +305,7 @@ a Windows build needs.
 | `chromium-helium-branding.patch` | applies | OS-neutral | The shared hunks hold on Windows (Helium's services off, its URLs emptied); check the literals helium-windows' `change-branding.patch` adds. Helium's flag renames are in `chromium-helium-branding-mac.patch`, a `mac` line Windows also takes |
 | `chromium-browser-tests-without-background-mode-mac.patch` | **skipped** (`series-win`) | Mac series | Uses the Mac build-file offset |
 | `chromium-browser-tests-without-background-mode-linux-win.patch` | **taken** (`series-win`) | Linux and Windows | Gates the browser-test dependency on background mode |
+| `chromium-private-profile-browser-lifetime.patch` | applies | OS-neutral | Keeps private-profile teardown with the Browser manager until destruction |
 | `chromium-tab-strip-colors-without-active-tab.patch` | applies | OS-neutral | Gives empty strips a colour provider |
 | `chromium-cef-carryover-mac.patch` | **skipped** (`series-win`) | Mac only | Remote Cocoa and Mac key conversion build only on macOS. Bubble placement is the same on Windows either way, and only the Mac host supplies a ResourceBundle delegate to `LoadLocalState` |
 | `chromium-autofill-address-bubble-window.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |

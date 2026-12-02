@@ -266,17 +266,23 @@ bool IsClosing(BrowserWindowInterface* browser) {
 
 }
 
-bool WindowHost::AdmitsTabsFor(Profile* profile) const {
+WindowHost::TabAdmission WindowHost::AdmitTabsFor(Profile* profile) const {
   if (!profile || IsProfileDying(profile) || close_state_ != CloseState::kOpen ||
       !widget_ || widget_close_allowed_ || browser_shutdown::IsTryingToQuit()) {
-    return false;
+    return TabAdmission::kRefused;
   }
   if (Browser* browser = ExistingBrowserFor(profile)) {
-    return !IsClosing(browser);
+    if (!profile->IsOffTheRecord() && browser->IsDeleteScheduled() &&
+        browser->GetTabStripModel()->empty()) {
+      return TabAdmission::kBusy;
+    }
+    return IsClosing(browser) ? TabAdmission::kRefused : TabAdmission::kReady;
   }
   return !IsProfileDeleting(profile) &&
-         GetBrowserWindowCreationStatusForProfile(*profile) ==
-             BrowserWindowInterface::CreationStatus::kOk;
+                 GetBrowserWindowCreationStatusForProfile(*profile) ==
+                     BrowserWindowInterface::CreationStatus::kOk
+             ? TabAdmission::kReady
+             : TabAdmission::kRefused;
 }
 
 bool WindowHost::LetsTabsGo(BrowserWindowInterface* browser,
@@ -289,7 +295,7 @@ bool WindowHost::LetsTabsGo(BrowserWindowInterface* browser,
 }
 
 Browser* WindowHost::BrowserFor(Profile* profile) {
-  if (!AdmitsTabsFor(profile)) {
+  if (AdmitTabsFor(profile) != TabAdmission::kReady) {
     return nullptr;
   }
   if (Browser* browser = ExistingBrowserFor(profile)) {
@@ -364,7 +370,10 @@ void WindowHost::SetActiveProfile(Profile* profile) {
   if (old_browser) {
     BrowserActiveStateManager::From(old_browser)->DidBecomeInactive();
   }
-  if (Browser* browser = ExistingBrowserFor(profile)) {
+  Browser* browser = profile && profile->IsOffTheRecord()
+                         ? BrowserFor(profile)
+                         : ExistingBrowserFor(profile);
+  if (browser) {
     NoteHostActivated(browser);
   }
 }

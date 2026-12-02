@@ -14,6 +14,15 @@ pub struct RichNotification {
     pub info: Vec<(String, String)>,
 }
 
+impl RichNotification {
+    pub(crate) fn post_token(&self) -> Option<u64> {
+        self.info
+            .iter()
+            .find(|(key, _)| key == "postToken")
+            .and_then(|(_, value)| value.parse().ok())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct NotificationResponse {
     pub id: String,
@@ -56,6 +65,10 @@ pub trait Notifier: Send + Sync {
 
     fn post(&self, id: &str, title: &str, body: &str);
     fn remove(&self, ids: &[String]);
+
+    fn cancel_queued_post(&self, _id: &str, _token: u64) -> bool {
+        false
+    }
     fn app_active(&self) -> bool;
 
     fn post_rich(&self, note: &RichNotification) {

@@ -67,6 +67,12 @@ struct PostSlot {
     withdraw_when_settled: bool,
 }
 
+#[derive(Default)]
+struct ClosedPosts {
+    native: Vec<String>,
+    submissions: Vec<(String, u64)>,
+}
+
 impl PostSlot {
     fn should_withdraw(&self) -> bool {
         self.withdraw_when_settled && !self.submissions.values().any(|entry| entry.submitted)
@@ -470,22 +476,30 @@ impl Book {
         true
     }
 
-    fn close_engine(&mut self, engine: &str) -> Vec<String> {
-        let mut native = Vec::new();
+    fn close_engine(&mut self, engine: &str) -> ClosedPosts {
+        let mut closed = ClosedPosts::default();
         self.posted.retain(|id, slot| {
             let closes_confirmed = slot
                 .confirmed
                 .as_ref()
                 .is_some_and(|entry| entry.engine == engine);
-            if slot.confirmed.is_some() && !closes_confirmed {
-                slot.submissions.retain(|_, entry| {
+            let has_other_post = slot.confirmed.is_some()
+                || slot
+                    .submissions
+                    .values()
+                    .any(|entry| entry.submitted && entry.engine != engine);
+            if has_other_post && !closes_confirmed {
+                slot.submissions.retain(|token, entry| {
                     if entry.engine != engine {
                         return true;
+                    }
+                    if entry.submitted && !entry.closed {
+                        closed.submissions.push((id.clone(), *token));
                     }
                     entry.closed = true;
                     entry.submitted
                 });
-                return true;
+                return slot.current().is_some() || slot.withdraw_when_settled;
             }
             let closes_submission = slot
                 .submissions
@@ -500,13 +514,13 @@ impl Book {
                 slot.withdraw_when_settled = defer_withdrawal;
             }
             if withdraw {
-                native.push(id.clone());
+                closed.native.push(id.clone());
             }
             slot.submissions
                 .retain(|_, entry| entry.engine != engine && !(withdraw && entry.submitted));
             slot.current().is_some() || slot.withdraw_when_settled
         });
-        native
+        closed
     }
 }
 
@@ -758,7 +772,7 @@ fn still_owns(rich: &RichNotification) -> bool {
     let Some(entry) = posted_entry(&rich.id) else {
         return false;
     };
-    let post = info_field(rich, "postToken").and_then(|v| v.parse::<u64>().ok());
+    let post = rich.post_token();
     Some(entry.engine.as_str()) == info_field(rich, "engineId") && post == Some(entry.post)
 }
 
@@ -1177,8 +1191,7 @@ impl AppCoordinator {
     ) {
         let icon_sent = rich.icon.is_some();
         let id = rich.id.clone();
-        let Some(post) = info_field(rich, "postToken").and_then(|token| token.parse::<u64>().ok())
-        else {
+        let Some(post) = rich.post_token() else {
             return;
         };
         if !with_book(|book| book.submitted(&id, post)) {
@@ -1400,9 +1413,16 @@ impl AppCoordinator {
     }
 
     pub(crate) fn close_web_notification(&self, engine: &str) {
-        let macs = with_book(|book| book.close_engine(engine));
-        if !macs.is_empty() {
-            self.web_notifier().remove(&macs);
+        let closed = with_book(|book| book.close_engine(engine));
+        if !closed.native.is_empty() {
+            self.web_notifier().remove(&closed.native);
+        }
+        for (id, token) in closed.submissions {
+            if self.web_notifier().cancel_queued_post(&id, token)
+                && with_book(|book| book.settle_post(&id, token, true))
+            {
+                self.withdraw_settled_notification(id);
+            }
         }
     }
 
@@ -1832,7 +1852,7 @@ mod tests {
             assert!(!book.settle_post(id, first, false));
             let replacement = book.note_posted(id, "replacement");
             assert!(book.submitted(id, replacement));
-            assert!(book.close_engine("replacement").is_empty());
+            assert!(book.close_engine("replacement").native.is_empty());
             assert!(!book.respond(id, Some("replacement"), Some(replacement), "click"));
             assert_eq!(book.settle_post(id, replacement, failed), !failed);
             assert_eq!(book.take_deferred_withdrawal(id), !failed);
@@ -1841,6 +1861,23 @@ mod tests {
                 failed
             );
         }
+    }
+
+    #[test]
+    fn a_queued_replacement_close_does_not_withdraw_an_unconfirmed_predecessor() {
+        let mut book = Book::default();
+        let id = "web:queued-close";
+        let first = book.note_posted(id, "first");
+        assert!(book.submitted(id, first));
+        let second = book.note_posted(id, "second");
+        assert!(book.submitted(id, second));
+
+        let closed = book.close_engine("second");
+        assert!(closed.native.is_empty());
+        assert_eq!(closed.submissions, [(id.to_owned(), second)]);
+        assert!(!book.settle_post(id, second, true));
+        assert!(!book.settle_post(id, first, false));
+        assert!(book.respond(id, Some("first"), Some(first), "click"));
     }
 
     #[test]

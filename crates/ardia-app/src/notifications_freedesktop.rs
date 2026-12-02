@@ -152,11 +152,15 @@ impl Tracked {
             .map(|s| s.server)
     }
 
-    fn slot_to_free(&self, reused: Option<u32>) -> Option<u32> {
-        if self.shown.len() < MAX_TRACKED || reused.is_some() {
-            return None;
+    fn eviction_candidates(&self, replacing: &str, reusing_slot: bool) -> Vec<u32> {
+        if self.shown.len() < MAX_TRACKED || reusing_slot {
+            return Vec::new();
         }
-        self.shown.front().map(|entry| entry.server)
+        self.shown
+            .iter()
+            .filter(|entry| entry.id != replacing)
+            .map(|entry| entry.server)
+            .collect()
     }
 
     #[cfg(test)]
@@ -206,12 +210,6 @@ impl Tracked {
             if ids.contains(&shown.id) {
                 shown.withdraw();
             }
-        }
-    }
-
-    fn mark_closing(&mut self, server: u32) {
-        if let Some(shown) = self.shown.iter_mut().find(|shown| shown.server == server) {
-            shown.withdraw();
         }
     }
 
@@ -489,13 +487,15 @@ impl Default for DesktopNotifications {
 }
 
 fn within_call_wait<T>(work: impl std::future::Future<Output = T>) -> Option<T> {
-    async_io::block_on(futures_lite::future::or(
-        async { Some(work.await) },
-        async {
-            async_io::Timer::after(CALL_WAIT).await;
-            None
-        },
-    ))
+    async_io::block_on(within_wait(CALL_WAIT, work))
+}
+
+async fn within_wait<T>(wait: Duration, work: impl std::future::Future<Output = T>) -> Option<T> {
+    futures_lite::future::or(async { Some(work.await) }, async {
+        async_io::Timer::after(wait).await;
+        None
+    })
+    .await
 }
 
 fn run<T>(work: impl std::future::Future<Output = zbus::Result<T>>) -> zbus::Result<T> {
@@ -513,7 +513,7 @@ async fn close(
     server: u32,
 ) -> zbus::Result<()> {
     let (_, path, iface) = backend.endpoint();
-    match backend {
+    let reply = match backend {
         Backend::Desktop => {
             connection
                 .call_method(
@@ -523,7 +523,7 @@ async fn close(
                     "CloseNotification",
                     &(server,),
                 )
-                .await?
+                .await
         }
         Backend::Portal => {
             connection
@@ -534,10 +534,21 @@ async fn close(
                     "RemoveNotification",
                     &(portal_id(server),),
                 )
-                .await?
+                .await
         }
     };
-    Ok(())
+    match reply {
+        Ok(_) => Ok(()),
+        Err(zbus::Error::MethodError(name, detail, _))
+            if backend == Backend::Desktop
+                && ((name.as_str() == "org.freedesktop.DBus.Error.Failed"
+                    && detail.as_deref().is_none_or(str::is_empty))
+                    || name.as_str() == "org.freedesktop.Notifications.InvalidNotification") =>
+        {
+            Ok(())
+        }
+        Err(problem) => Err(problem),
+    }
 }
 
 async fn service_owner(connection: &zbus::Connection, name: &str) -> zbus::Result<Option<String>> {
@@ -769,7 +780,14 @@ fn require_silent_portal(
     connection: &zbus::Connection,
     owner: &str,
 ) -> zbus::Result<()> {
-    let cached = shared.service.lock().portal_version;
+    let cached = {
+        let service = shared.service.lock();
+        if service.backend == Backend::Portal && service.owner.as_deref() == Some(owner) {
+            service.portal_version
+        } else {
+            None
+        }
+    };
     let version = match cached {
         Some(version) => version,
         None => {
@@ -808,7 +826,11 @@ fn adopt_service(
     shared.service.lock().clone()
 }
 
-fn service_for_post(shared: &Shared, connection: &zbus::Connection) -> zbus::Result<Service> {
+fn service_for_post(
+    shared: &Shared,
+    connection: &zbus::Connection,
+    silent: bool,
+) -> zbus::Result<Service> {
     let preferred = shared.service.lock().backend;
     let other = if preferred == Backend::Desktop {
         Backend::Portal
@@ -818,7 +840,16 @@ fn service_for_post(shared: &Shared, connection: &zbus::Connection) -> zbus::Res
     let mut failure = None;
     for backend in [preferred, other] {
         match run(find_owner(connection, backend, true)) {
-            Ok(Some(owner)) => return Ok(adopt_service(shared, connection, backend, owner, true)),
+            Ok(Some(owner)) => {
+                if silent
+                    && backend == Backend::Portal
+                    && let Err(problem) = require_silent_portal(shared, connection, &owner)
+                {
+                    failure = Some(problem);
+                    continue;
+                }
+                return Ok(adopt_service(shared, connection, backend, owner, true));
+            }
             Ok(None) => {}
             Err(problem) => failure = Some(problem),
         }
@@ -887,12 +918,53 @@ fn close_reliably(
 
 fn retry_closes(shared: &Shared, connection: &zbus::Connection, backend: Backend, owner: &str) {
     let servers = shared.tracked.lock().closing_servers(None);
-    for server in servers {
-        if run(close(connection, backend, owner, server)).is_err() {
-            break;
+    let closed = async_io::block_on(futures::future::join_all(servers.into_iter().map(
+        |server| async move {
+            (
+                server,
+                within_wait(CALL_WAIT, close(connection, backend, owner, server)).await,
+            )
+        },
+    )));
+    let mut tracked = shared.tracked.lock();
+    for (server, result) in closed {
+        if matches!(result, Some(Ok(()))) {
+            tracked.forget_server(server);
         }
-        shared.tracked.lock().forget_server(server);
     }
+}
+
+fn reserve_slot(
+    shared: &Shared,
+    connection: &zbus::Connection,
+    backend: Backend,
+    owner: &str,
+    id: &str,
+    reusing_slot: bool,
+) -> zbus::Result<()> {
+    let candidates = shared.tracked.lock().eviction_candidates(id, reusing_slot);
+    let deadline = Instant::now() + CALL_WAIT;
+    for server in candidates {
+        if shared.tracked.lock().shown.len() < MAX_TRACKED {
+            return Ok(());
+        }
+        let Some(result) = async_io::block_on(within_wait(
+            deadline.saturating_duration_since(Instant::now()),
+            close(connection, backend, owner, server),
+        )) else {
+            break;
+        };
+        if result.is_ok() {
+            shared.tracked.lock().forget_server(server);
+            return Ok(());
+        }
+    }
+    if reusing_slot || shared.tracked.lock().shown.len() < MAX_TRACKED {
+        return Ok(());
+    }
+    Err(zbus::Error::Failure(
+        "no notification tracking slot is available".into(),
+    ))
 }
 
 fn close_tracked(
@@ -902,19 +974,27 @@ fn close_tracked(
     owner: &str,
     server: u32,
 ) -> zbus::Result<()> {
-    close_reliably(connection, backend, owner, server)?;
-    shared.tracked.lock().forget_server(server);
+    if shared
+        .tracked
+        .lock()
+        .shown
+        .iter()
+        .any(|entry| entry.server == server)
+    {
+        close_reliably(connection, backend, owner, server)?;
+        shared.tracked.lock().forget_server(server);
+    }
     Ok(())
 }
 
-fn await_notify<T>(
+fn await_post<T>(
     tracked: &Mutex<Tracked>,
     work: impl std::future::Future<Output = zbus::Result<T>>,
     done: &mut Option<PostDone>,
-) -> (zbus::Result<T>, bool) {
+) -> (Option<zbus::Result<T>>, bool) {
     let mut work = std::pin::pin!(work);
     if let Some(reply) = within_call_wait(work.as_mut()) {
-        return (reply, false);
+        return (Some(reply), false);
     }
     tracked.lock().finish_post();
     if let Some(done) = done.take() {
@@ -923,10 +1003,7 @@ fn await_notify<T>(
             ..PostReport::default()
         });
     }
-    let late = run(work).map_err(|_| {
-        zbus::Error::Failure("the notification service didn't answer before cleanup ended".into())
-    });
-    (late, true)
+    (within_call_wait(work), true)
 }
 
 fn post_to(
@@ -936,7 +1013,7 @@ fn post_to(
     note: &RichNotification,
     cancelled: &AtomicBool,
     done: &mut Option<PostDone>,
-) -> zbus::Result<IconPosted> {
+) -> zbus::Result<()> {
     let owner = service
         .owner
         .as_deref()
@@ -946,20 +1023,17 @@ fn post_to(
     let body = shown_body(note).replace('\0', "");
     let icon = note.icon.as_deref().and_then(icon_bytes);
     let desktop = service.backend == Backend::Desktop;
-    if !desktop && note.silent {
-        require_silent_portal(shared, connection, owner)?;
-    }
     retry_closes(shared, connection, service.backend, owner);
-    let (replaces, evict) = {
-        let tracked = shared.tracked.lock();
-        let replaces = tracked.server_of(&note.id);
-        let reused = if desktop { None } else { replaces };
-        (replaces, tracked.slot_to_free(reused))
-    };
-    if let Some(oldest) = evict {
-        shared.tracked.lock().mark_closing(oldest);
-        close_tracked(shared, connection, service.backend, owner, oldest)?;
-    }
+    let replaces = shared.tracked.lock().server_of(&note.id);
+    let reusing_slot = !desktop && replaces.is_some();
+    reserve_slot(
+        shared,
+        connection,
+        service.backend,
+        owner,
+        &note.id,
+        reusing_slot,
+    )?;
     let portal_server = (!desktop)
         .then(|| replaces.unwrap_or_else(|| NEXT_PORTAL_ID.fetch_add(1, Ordering::Relaxed)));
     let action = if desktop {
@@ -985,7 +1059,7 @@ fn post_to(
             if let Some(image) = image {
                 hints.insert("image-data", image);
             }
-            let (posted, late) = await_notify(
+            let (posted, late) = await_post(
                 &shared.tracked,
                 async {
                     let reply = connection
@@ -1031,15 +1105,24 @@ fn post_to(
                     Value::from(Structure::from(("bytes", Value::from(icon)))),
                 );
             }
-            let posted = run(connection.call_method(
-                Some(owner),
-                path,
-                Some(iface),
-                "AddNotification",
-                &(id, hints),
-            ))
-            .map(|_| server);
-            (posted, copied, false)
+            let (posted, late) = await_post(
+                &shared.tracked,
+                async {
+                    connection
+                        .call_method(
+                            Some(owner),
+                            path,
+                            Some(iface),
+                            "AddNotification",
+                            &(id, hints),
+                        )
+                        .await?;
+                    Ok(server)
+                },
+                done,
+            );
+            let posted = posted.or_else(|| (!reusing_slot).then_some(Ok(server)));
+            (posted, copied, late)
         }
     };
     let (answered, superseded) = {
@@ -1051,8 +1134,16 @@ fn post_to(
                 "notification service changed while posting".into(),
             ));
         }
-        let added = posted.map(|server| {
-            let superseded = replaces.filter(|previous| *previous != server);
+        let result = match posted {
+            Some(result) if !late || result.is_ok() => result,
+            _ => Err(zbus::Error::Failure(
+                "the notification service didn't answer before cleanup ended".into(),
+            )),
+        };
+        let added = result.map(|server| {
+            let superseded = tracked
+                .server_of(&note.id)
+                .filter(|previous| *previous != server);
             let closing = late || cancelled.load(Ordering::Relaxed);
             let answered = tracked.add_post(Shown {
                 id: note.id.clone(),
@@ -1070,6 +1161,19 @@ fn post_to(
         tracked.finish_post();
         added?
     };
+    let icon = if copied {
+        IconPosted::Copied
+    } else if note.icon.is_some() {
+        IconPosted::Rejected(None)
+    } else {
+        IconPosted::None
+    };
+    if let Some(done) = done.take() {
+        done(PostReport {
+            icon,
+            ..PostReport::default()
+        });
+    }
     if let Some(response) = answered {
         shared.answer(response);
     }
@@ -1078,13 +1182,7 @@ fn post_to(
     {
         log::warn!("[notifications] a superseded or late notification wasn't removed: {problem}");
     }
-    Ok(if copied {
-        IconPosted::Copied
-    } else if note.icon.is_some() {
-        IconPosted::Rejected(None)
-    } else {
-        IconPosted::None
-    })
+    Ok(())
 }
 
 fn show(
@@ -1093,14 +1191,17 @@ fn show(
     note: &RichNotification,
     cancelled: &AtomicBool,
     done: &mut Option<PostDone>,
-) -> zbus::Result<IconPosted> {
-    let service = service_for_post(shared, connection)?;
+) -> zbus::Result<()> {
+    let service = service_for_post(shared, connection, note.silent)?;
     let backend = service.backend;
     match post_to(shared, connection, service, note, cancelled, done) {
         Err(problem) if backend == Backend::Desktop && unavailable(&problem) => {
             let Some(owner) = run(find_owner(connection, Backend::Portal, true))? else {
                 return Err(problem);
             };
+            if note.silent {
+                require_silent_portal(shared, connection, &owner)?;
+            }
             let portal = adopt_service(shared, connection, Backend::Portal, owner, false);
             post_to(shared, connection, portal, note, cancelled, done)
         }
@@ -1167,7 +1268,6 @@ fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
                     if let Some(done) = done {
                         done(PostReport {
                             failed: shown.is_err(),
-                            icon: shown.unwrap_or_default(),
                             ..PostReport::default()
                         });
                     }
@@ -1293,7 +1393,7 @@ mod tests {
         let mut tracked = Tracked::default();
         let mut evicted = Vec::new();
         for n in 0..(MAX_TRACKED as u32 + 2) {
-            if let Some(server) = tracked.slot_to_free(None) {
+            if let Some(server) = tracked.eviction_candidates("", false).first().copied() {
                 evicted.push(server);
                 tracked.forget_server(server);
             }
@@ -1515,7 +1615,9 @@ mod tests {
                 let mut next = 41u32;
                 let mut deferred = None;
                 let mut deferred_post = None;
-                let mut failed_closes = 0;
+                let mut failed_closes = 0usize;
+                let mut hold_next_close = false;
+                let mut deferred_close = None;
                 let mut portal_version = 2u32;
                 let mut capabilities_attempts = 0;
                 let mut portal_posts = 0;
@@ -1533,6 +1635,7 @@ mod tests {
                             let hold_click = summary == "Wait for click";
                             let hold_post = summary == "Wait for post";
                             let fail = summary == "Failed post";
+                            let denied = summary == "Denied post";
                             let _ = heard.send(Heard::Notify {
                                 summary,
                                 body,
@@ -1540,11 +1643,16 @@ mod tests {
                                 icon,
                                 image: hints.remove("image-data"),
                             });
-                            if fail {
+                            if fail || denied {
+                                let error = if fail {
+                                    "org.freedesktop.Notifications.Failed"
+                                } else {
+                                    "org.freedesktop.DBus.Error.AccessDenied"
+                                };
                                 connection
                                     .reply_error(
                                         &header,
-                                        "org.freedesktop.Notifications.Failed",
+                                        error,
                                         &("post failed",),
                                     )
                                     .await?;
@@ -1587,8 +1695,16 @@ mod tests {
                         Some("CloseNotification") => {
                             let (server,): (u32,) = message.body().deserialize()?;
                             let _ = heard.send(Heard::Close(server));
-                            if failed_closes > 0 {
-                                failed_closes -= 1;
+                            if std::mem::take(&mut hold_next_close) {
+                                deferred_close = Some(message.clone());
+                                continue;
+                            }
+                            if server == 1001 {
+                                connection
+                                    .reply_error(&header, "org.freedesktop.DBus.Error.Failed", &())
+                                    .await?;
+                            } else if server == 1000 || failed_closes > 0 {
+                                failed_closes = failed_closes.saturating_sub(1);
                                 connection
                                     .reply_error(
                                         &header,
@@ -1616,6 +1732,16 @@ mod tests {
                         }
                         Some("FailNextClose") => {
                             failed_closes = 1;
+                            connection.reply(&header, &()).await?;
+                        }
+                        Some("HoldClose") => {
+                            hold_next_close = true;
+                            connection.reply(&header, &()).await?;
+                        }
+                        Some("FinishClose") => {
+                            if let Some(message) = deferred_close.take() {
+                                connection.reply(&message.header(), &()).await?;
+                            }
                             connection.reply(&header, &()).await?;
                         }
                         Some("FailCloseBatch") => {
@@ -1653,6 +1779,9 @@ mod tests {
                                 message.body().deserialize()?;
                             let action = <&str>::try_from(&hints["default-action"])?;
                             let _ = heard.send(Heard::Portal(id.clone()));
+                            if <&str>::try_from(&hints["title"])? == "Hold portal reply" {
+                                continue;
+                            }
                             connection.reply(&header, &()).await?;
                             portal_posts += 1;
                             if portal_posts == 2 {
@@ -2040,6 +2169,175 @@ mod tests {
     }
 
     #[test]
+    fn at_capacity_a_failed_replacement_preserves_the_previous_id() {
+        let bus = PrivateBus::start();
+        let (heard, hearing) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_service(bus.address.clone(), heard, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        let connection = run(bus_of(Some(&bus.address))).unwrap();
+        let owner = run(find_owner(&connection, Backend::Desktop, false)).unwrap();
+        notifier.shared.adopt(Backend::Desktop, owner);
+        {
+            let mut tracked = notifier.shared.tracked.lock();
+            for slot in 0..MAX_TRACKED {
+                tracked.add(
+                    &slot.to_string(),
+                    1000 + slot as u32,
+                    true,
+                    Vec::new(),
+                    true,
+                );
+            }
+        }
+        let mut replacement = note("0");
+        replacement.title = "Failed post".into();
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &replacement,
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(1001)
+        ));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        assert!(report.recv_timeout(CALL_WAIT).unwrap().failed);
+        let mut tracked = notifier.shared.tracked.lock();
+        assert_eq!(tracked.server_of("0"), Some(1000));
+        assert!(
+            tracked
+                .response(1000, Signal::Action(String::new(), None))
+                .is_some()
+        );
+        assert_eq!(tracked.server_of("1"), None);
+    }
+
+    #[test]
+    fn failed_evictions_stay_actionable_and_do_not_block_other_closes() {
+        let bus = PrivateBus::start();
+        let (heard, hearing) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_service(bus.address.clone(), heard, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        let shared = &notifier.shared;
+        let connection = run(bus_of(Some(&bus.address))).unwrap();
+        let owner = run(find_owner(&connection, Backend::Desktop, false))
+            .unwrap()
+            .unwrap();
+        shared.adopt(Backend::Desktop, Some(owner.clone()));
+        {
+            let mut tracked = shared.tracked.lock();
+            for slot in 0..MAX_TRACKED {
+                tracked.add(
+                    &slot.to_string(),
+                    1000 + slot as u32,
+                    true,
+                    Vec::new(),
+                    true,
+                );
+            }
+        }
+        reserve_slot(shared, &connection, Backend::Desktop, &owner, "new", false).unwrap();
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(1000)
+        ));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(1001)
+        ));
+        {
+            let mut tracked = shared.tracked.lock();
+            assert!(
+                tracked
+                    .response(1000, Signal::Action(String::new(), None))
+                    .is_some()
+            );
+            tracked.suppress(&["0".into(), "2".into()]);
+        }
+        retry_closes(shared, &connection, Backend::Desktop, &owner);
+        let mut attempted = (0..2)
+            .map(|_| match hearing.recv_timeout(CALL_WAIT).unwrap() {
+                Heard::Close(id) => id,
+                other => panic!("expected close, got {other:?}"),
+            })
+            .collect::<Vec<_>>();
+        attempted.sort_unstable();
+        assert_eq!(attempted, [1000, 1002]);
+        assert_eq!(shared.tracked.lock().closing_servers(None), [1000]);
+    }
+
+    #[test]
+    fn a_replacement_reports_success_before_the_predecessor_closes() {
+        let bus = PrivateBus::start();
+        let (heard, hearing) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_service(bus.address.clone(), heard, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        notifier.post_rich(&note("replace"));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        call_fake_service(&bus.address, "HoldClose");
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &note("replace"),
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(42)
+        ));
+        assert!(!report.recv_timeout(Duration::from_secs(1)).unwrap().failed);
+        call_fake_service(&bus.address, "FinishClose");
+    }
+
+    #[test]
+    fn a_closed_predecessor_is_not_withdrawn_again() {
+        let bus = PrivateBus::start();
+        let (heard, hearing) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_service(bus.address.clone(), heard, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        notifier.post_rich(&note("replace"));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        let mut replacement = note("replace");
+        replacement.title = "Wait for post".into();
+        notifier.post_rich(&replacement);
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        notifier
+            .shared
+            .tracked
+            .lock()
+            .response(42, Signal::Closed(1));
+        call_fake_service(&bus.address, "FinishPost");
+        notifier.post_rich(&note("after"));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+    }
+
+    #[test]
     fn a_superseded_native_id_survives_a_failed_close_batch() {
         let bus = PrivateBus::start();
         let (heard, hearing) = mpsc::channel();
@@ -2134,6 +2432,84 @@ mod tests {
             Heard::Close(42)
         ));
         assert!(clicks.try_recv().is_err());
+    }
+
+    #[test]
+    fn an_unanswered_fresh_portal_post_is_withdrawn_using_its_reserved_id() {
+        let bus = PrivateBus::start();
+        let (heard, hearing) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_backend(Backend::Portal, bus.address.clone(), heard, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        let mut offered = note("portal-timeout");
+        offered.title = "Hold portal reply".into();
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &offered,
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        let Heard::Portal(reserved) = hearing.recv_timeout(CALL_WAIT).unwrap() else {
+            panic!("expected portal post");
+        };
+        assert!(
+            report
+                .recv_timeout(CALL_WAIT + Duration::from_secs(2))
+                .unwrap()
+                .failed
+        );
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT + Duration::from_secs(2)).unwrap(),
+            Heard::RemovePortal(removed) if removed == reserved
+        ));
+    }
+
+    #[test]
+    fn unsupported_silent_fallback_preserves_desktop_records_and_desktop_can_recover() {
+        let bus = PrivateBus::start();
+        let (desktop, from_desktop) = mpsc::channel();
+        let (portal, from_portal) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_service(bus.address.clone(), desktop, ready.clone());
+        fake_backend(Backend::Portal, bus.address.clone(), portal, ready);
+        for _ in 0..2 {
+            readied.recv_timeout(CALL_WAIT).unwrap();
+        }
+        call_fake_backend(&bus.address, Backend::Portal, "PortalV1");
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        notifier.post_rich(&note("desktop-live"));
+        assert!(matches!(
+            from_desktop.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        let mut denied = note("new");
+        denied.title = "Denied post".into();
+        denied.silent = true;
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &denied,
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(matches!(
+            from_desktop.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        assert!(report.recv_timeout(CALL_WAIT).unwrap().failed);
+        assert_eq!(
+            notifier.shared.tracked.lock().server_of("desktop-live"),
+            Some(42)
+        );
+        assert!(from_portal.try_recv().is_err());
+
+        let connection = run(bus_of(Some(&bus.address))).unwrap();
+        let owner = run(find_owner(&connection, Backend::Portal, false)).unwrap();
+        notifier.shared.adopt(Backend::Portal, owner);
+        assert_eq!(
+            service_for_post(&notifier.shared, &connection, true)
+                .unwrap()
+                .backend,
+            Backend::Desktop
+        );
     }
 
     #[test]

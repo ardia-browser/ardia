@@ -416,16 +416,15 @@ impl CalendarHub {
             ..Default::default()
         };
         let notified = Arc::downgrade(&self.notified);
-        self.notifier.post_rich_reporting(
-            &note,
-            Box::new(move |report| {
-                if report.failed
-                    && let Some(notified) = notified.upgrade()
-                {
-                    notified.lock().remove(&event.occurrence);
-                }
-            }),
-        );
+        let release = move |report: crate::notifications::PostReport| {
+            if report.failed
+                && let Some(notified) = notified.upgrade()
+            {
+                notified.lock().remove(&event.occurrence);
+            }
+        };
+        self.notifier
+            .post_rich_with_failure(&note, Box::new(release.clone()), Box::new(release));
     }
 
     pub fn dismiss(&self, occurrence: &str) {
@@ -1496,17 +1495,24 @@ mod tests {
 
     #[test]
     fn a_calendar_post_retries_after_failure_but_not_while_pending_or_after_success() {
-        use crate::notifications::{Notifier, PostDone, PostReport, RichNotification};
+        use crate::notifications::{Notifier, PostDone, PostFailure, PostReport, RichNotification};
 
-        struct DeferredPosts(std::sync::mpsc::Sender<PostDone>);
+        struct DeferredPosts(std::sync::mpsc::Sender<(PostDone, PostFailure)>);
 
         impl Notifier for DeferredPosts {
             fn post(&self, _: &str, _: &str, _: &str) {
                 panic!("calendar posts must report their outcomes");
             }
 
-            fn post_rich_reporting(&self, _: &RichNotification, done: PostDone) {
-                self.0.send(done).expect("the test receives the post");
+            fn post_rich_with_failure(
+                &self,
+                _: &RichNotification,
+                done: PostDone,
+                failed: PostFailure,
+            ) {
+                self.0
+                    .send((done, failed))
+                    .expect("the test receives the post");
             }
 
             fn remove(&self, _: &[String]) {}
@@ -1525,7 +1531,7 @@ mod tests {
         hub.refresh();
         hub.note_app_active(false);
         hub.check_alerts();
-        let failed = posts.try_recv().unwrap();
+        let (failed, _) = posts.try_recv().unwrap();
         hub.check_alerts();
         assert!(posts.try_recv().is_err());
         failed(PostReport {
@@ -1533,7 +1539,18 @@ mod tests {
             ..PostReport::default()
         });
         hub.check_alerts();
-        posts.try_recv().unwrap()(PostReport::default());
+        let (done, failed_later) = posts.try_recv().unwrap();
+        done(PostReport::default());
+        hub.check_alerts();
+        assert!(posts.try_recv().is_err());
+        failed_later(PostReport {
+            failed: true,
+            error_domain: Some("WinRT".into()),
+            ..PostReport::default()
+        });
+        hub.check_alerts();
+        let (done, _) = posts.try_recv().unwrap();
+        done(PostReport::default());
         hub.check_alerts();
         assert!(posts.try_recv().is_err());
     }

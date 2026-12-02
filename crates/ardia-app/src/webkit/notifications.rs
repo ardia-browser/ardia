@@ -414,29 +414,54 @@ impl Book {
     }
 
     fn respond(&mut self, id: &str, engine: Option<&str>, post: Option<u64>, action: &str) -> bool {
-        let Some(slot) = self.posted.get_mut(id) else {
+        let (Some(engine), Some(post), Some(slot)) = (engine, post, self.posted.get_mut(id)) else {
             return false;
         };
-        let matches =
-            |entry: &Posted| engine == Some(entry.engine.as_str()) && post == Some(entry.post);
-        let entry = slot
+        let newest = slot.submissions.last_key_value().map(|(token, _)| *token);
+        let submitted = slot
             .submissions
-            .last_entry()
-            .map(OccupiedEntry::into_mut)
-            .filter(|entry| matches(entry))
-            .or_else(|| slot.confirmed.as_mut().filter(|entry| matches(entry)));
-        let Some(entry) = entry.filter(|entry| !entry.answered) else {
+            .get_mut(&post)
+            .filter(|entry| entry.submitted || newest == Some(post));
+        let from_submission = submitted.is_some();
+        let entry =
+            submitted.or_else(|| slot.confirmed.as_mut().filter(|entry| entry.post == post));
+        let Some(entry) = entry.filter(|entry| entry.engine == engine && !entry.answered) else {
             return false;
         };
-        let answered_post = entry.post;
         if action == "click" {
             entry.answered = true;
-        } else if slot.confirmed.as_ref().is_some_and(matches) {
-            self.invalidate_confirmed(id, answered_post);
+        } else if from_submission {
+            slot.confirmed = None;
+            slot.submissions.retain(|token, _| *token > post);
+            if slot.submissions.is_empty() {
+                self.posted.remove(id);
+            }
         } else {
-            self.posted.remove(id);
+            self.invalidate_confirmed(id, post);
         }
         true
+    }
+
+    fn close_engine(&mut self, engine: &str) -> Vec<String> {
+        let mut native = Vec::new();
+        self.posted.retain(|id, slot| {
+            let withdraw = slot
+                .confirmed
+                .as_ref()
+                .is_some_and(|entry| entry.engine == engine)
+                || slot
+                    .submissions
+                    .values()
+                    .any(|entry| entry.submitted && entry.engine == engine);
+            if withdraw {
+                native.push(id.clone());
+                slot.confirmed = None;
+            }
+            slot.submissions
+                .retain(|_, entry| entry.engine != engine && !(withdraw && entry.submitted));
+            slot.current().is_some()
+        });
+        native
     }
 }
 
@@ -1319,18 +1344,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn close_web_notification(&self, engine: &str) {
-        let macs: Vec<String> = with_book(|book| {
-            let macs: Vec<String> = book
-                .posted
-                .iter()
-                .filter(|(_, slot)| slot.current().is_some_and(|post| post.engine == engine))
-                .map(|(mac, _)| mac.clone())
-                .collect();
-            for mac in &macs {
-                book.posted.remove(mac);
-            }
-            macs
-        });
+        let macs = with_book(|book| book.close_engine(engine));
         if !macs.is_empty() {
             self.web_notifier().remove(&macs);
         }
@@ -1630,6 +1644,52 @@ mod tests {
             matches!(effect, ShellEffect::ActivateNotification { token, .. } if token.as_deref() == Some("visible-click"))
         }));
         app.close_web_notification("visible");
+    }
+
+    #[test]
+    fn a_clicked_submission_can_answer_before_settling_with_a_newer_post_waiting() {
+        let mut book = Book::default();
+        let id = "web:submitted-click";
+        let visible = book.note_posted(id, "visible");
+        book.settle_post(id, visible, false);
+        let replacement = book.note_posted(id, "replacement");
+        assert!(book.submitted(id, replacement));
+        let next = book.note_posted(id, "next");
+        assert!(book.respond(id, Some("replacement"), Some(replacement), "click"));
+        book.settle_post(id, replacement, false);
+        assert!(!book.respond(id, Some("replacement"), Some(replacement), "click"));
+        assert_eq!(book.posted[id].current().unwrap().post, next);
+    }
+
+    #[test]
+    fn closing_a_visible_post_withdraws_it_while_its_replacement_fetches() {
+        let (app, tab) = notes_app("close-visible-during-icon-fetch");
+        let notifier = Arc::new(crate::notifications::mock::MockNotifier::default());
+        assert!(app.web_notifier.set(notifier.clone()).is_ok());
+        let id = "web:close-visible-during-icon-fetch";
+        let first = note_posted(id, "visible-wire");
+        settle_post(id, first, false);
+        let next = note_posted(id, "fetching-wire");
+        app.close_web_notification("visible-wire");
+        assert_eq!(*notifier.removed.lock(), [id.to_owned()]);
+        assert_eq!(posted_entry(id).unwrap().post, next);
+        assert!(app.handle_notification_response(&NotificationResponse {
+            id: id.into(),
+            action: "click".into(),
+            activation_token: None,
+            info: vec![
+                ("engineId".into(), "visible-wire".into()),
+                ("postToken".into(), first.to_string()),
+                ("tabId".into(), tab.to_string()),
+            ],
+        }));
+        assert!(
+            !app.take_effects()
+                .iter()
+                .any(|effect| matches!(effect, ShellEffect::ActivateNotification { .. }))
+        );
+        assert!(with_book(|book| book.submitted(id, next)));
+        app.close_web_notification("fetching-wire");
     }
 
     #[test]

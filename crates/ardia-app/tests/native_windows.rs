@@ -133,6 +133,28 @@ mod macos {
         unsafe { msg_send![window, isVisible] }
     }
 
+    fn restore_minimized_destination(run: &mut Run) {
+        let destination = window(100.0, 100.0, 700.0, 500.0, TITLED);
+        let sender = std::ptr::null::<AnyObject>();
+        unsafe {
+            let _: () = msg_send![destination, setAnimationBehavior: 2isize];
+            let _: () = msg_send![destination, orderFront: sender];
+            let _: () = msg_send![destination, miniaturize: sender];
+        }
+        pump(Duration::from_millis(150));
+        let was_minimized: bool = unsafe { msg_send![destination, isMiniaturized] };
+
+        ardia_app::window_frames::restore_minimized(handle(destination));
+
+        pump(Duration::from_millis(150));
+        let still_minimized: bool = unsafe { msg_send![destination, isMiniaturized] };
+        run.check(
+            "focusing a minimized destination restores its native window",
+            was_minimized && !still_minimized && visible(destination),
+        );
+        close(destination);
+    }
+
     fn top(window: *mut AnyObject) -> f64 {
         let f = frame(window);
         f.origin.y + f.size.height
@@ -949,6 +971,7 @@ mod macos {
         pump(Duration::from_millis(50));
 
         utility_windows(&mut run);
+        restore_minimized_destination(&mut run);
         window_manager_roles(&mut run);
         window_frames_released_on_close(&mut run);
         intro_cover(&mut run);

@@ -666,3 +666,21 @@ test("a checkpoint queued behind a part still sealing covers that part, with the
   const { doc: after } = await restart(doc);
   assert.ok("bm:r" in after.scopes.app.records);
 });
+
+test("#4919: a state too large to serialize warns and leaves the next checkpoint to save it, instead of crashing the app", async () => {
+  const { doc, files } = await opening();
+  doc.scopes.app = { ...emptyScope(), seq: 1, applying: { toJSON: () => { throw new RangeError("String length exceeds limit"); } } };
+  const warned = [];
+  const warn = console.warn;
+  console.warn = (message) => void warned.push(message);
+  try {
+    await files.checkpoint();
+  } finally {
+    console.warn = warn;
+  }
+  assert.deepEqual(warned, ["[sync] couldn't save the sync state"]);
+  assert.ok(!shell.docs.has("sync-state.nns"));
+  doc.scopes.app = { ...emptyScope(), seq: 1 };
+  await files.checkpoint();
+  assert.equal(opened("sync-state.nns").scopes.app.seq, 1);
+});

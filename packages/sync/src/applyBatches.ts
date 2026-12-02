@@ -37,8 +37,15 @@ export function isApplyBatch(v: unknown): v is ApplyBatch {
 
 export const validBatches = (v: unknown): ApplyBatch[] => (Array.isArray(v) ? v.filter(isApplyBatch) : []);
 
-function noteBatch(state: ScopeState, prefix: string, keys: Iterable<string>, now: number, options: ScopeOptions): ApplyBatch | null {
+type Step = ApplyBatch["k"][string];
+const sameStep = (held: Step | undefined, step: Step) => !!held && held[0] === step[0] && held[1] === step[1];
+type Noted = { batch: ApplyBatch | null; retried: ApplyBatch[] };
+
+function noteBatch(state: ScopeState, prefix: string, keys: Iterable<string>, now: number, options: ScopeOptions): Noted {
   const view = visible(state, prefix);
+  const launch = launchOf(options);
+  const failed = (state.applying ?? []).filter((b) => b.f && b.l === launch && b.p === prefix);
+  const retried = new Set<ApplyBatch>();
   const k: ApplyBatch["k"] = {};
   let noted = false;
   for (const key of keys) {
@@ -46,15 +53,21 @@ function noteBatch(state: ScopeState, prefix: string, keys: Iterable<string>, no
     const from = state.base[key];
     const to = view.has(key) ? canonical(view.get(key)) : ABSENT;
     if ((from ?? ABSENT) === to && !awaitsRecovery(state, key)) continue;
-    k[key] = [from ?? null, to === ABSENT ? null : to];
+    const step: Step = [from ?? null, to === ABSENT ? null : to];
+    const covering = failed.find((b) => sameStep(b.k[key], step));
+    if (covering) {
+      retried.add(covering);
+      continue;
+    }
+    k[key] = step;
     noted = true;
   }
-  if (!noted) return null;
+  if (!noted) return { batch: null, retried: [...retried] };
   const batches = (state.applying ??= []);
   const id = Math.max(now, ...batches.map((b) => b.id + 1));
-  const batch: ApplyBatch = { id, p: prefix, l: launchOf(options), at: now, k };
+  const batch: ApplyBatch = { id, p: prefix, l: launch, at: now, k };
   batches.push(batch);
-  return batch;
+  return { batch, retried: [...retried] };
 }
 
 function dropBatch(state: ScopeState, batch: ApplyBatch) {
@@ -62,19 +75,20 @@ function dropBatch(state: ScopeState, batch: ApplyBatch) {
   if (!state.applying?.length) delete state.applying;
 }
 
-export type WriteAhead = { batch: ApplyBatch | null; failed: boolean };
+export type WriteAhead = { batch: ApplyBatch | null; retried: ApplyBatch[]; failed: boolean };
 
 export async function writeAhead(state: ScopeState, prefix: string, keys: Iterable<string>, now: number, options: ScopeOptions = {}): Promise<WriteAhead> {
   const persist = options.persistApplying;
-  const batch = persist ? noteBatch(state, prefix, keys, now, options) : null;
-  if (!persist || !batch) return { batch: null, failed: false };
+  if (!persist) return { batch: null, retried: [], failed: false };
+  const { batch, retried } = noteBatch(state, prefix, keys, now, options);
+  if (!batch) return { batch: null, retried, failed: false };
   try {
     await persist(batch);
-    return { batch, failed: false };
+    return { batch, retried, failed: false };
   } catch (error) {
     console.warn(`[sync] couldn't journal what ${prefix} is about to apply`, error);
     dropBatch(state, batch);
-    return { batch: null, failed: true };
+    return { batch: null, retried: [], failed: true };
   }
 }
 
@@ -103,11 +117,14 @@ export async function settleOwedRetirements(state: ScopeState, options: ScopeOpt
   for (const batch of owed) await retire(state, batch, options);
 }
 
-export function finishBatch(batch: ApplyBatch | null, applied: boolean, options: ScopeOptions = {}) {
-  if (!batch) return;
-  batch.done = monotonicOf(options);
-  if (applied) batch.ok = 1;
-  else batch.f = 1;
+export function finishBatch(ahead: WriteAhead | null, applied: boolean, options: ScopeOptions = {}) {
+  if (!ahead) return;
+  const done = monotonicOf(options);
+  for (const retried of ahead.retried) retried.done = done;
+  if (!ahead.batch) return;
+  ahead.batch.done = done;
+  if (applied) ahead.batch.ok = 1;
+  else ahead.batch.f = 1;
 }
 
 export function startApplying(state: ScopeState, now: number, options: ScopeOptions = {}) {

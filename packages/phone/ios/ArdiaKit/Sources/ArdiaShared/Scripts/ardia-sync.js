@@ -561,7 +561,7 @@ async function syncScope(args
     journalFailed ||= !!ahead?.failed;
     heldApply ||= !!ahead?.failed;
     const applied = !heldApply && !rebaseWaits && !cancelled && (await applyAdapter(state, adapter, keys, now(), 2 * (options?.tombstoneTTL ?? DEFAULTS.tombstoneTTL), applyHeld, deferred));
-    finishBatch(ahead?.batch ?? null, applied, options);
+    finishBatch(ahead, applied, options);
     if (applied && !deferred.size && !held) noteRebased(state, adapter);
     heldApply ||= applyHeld();
     if (!applied) for (const key of keys) if (key.startsWith(adapter.prefix)) unapplied.push(key);
@@ -941,8 +941,15 @@ function isApplyBatch(v         )                  {
 
 const validBatches = (v         )               => (Array.isArray(v) ? v.filter(isApplyBatch) : []);
 
-function noteBatch(state            , prefix        , keys                  , now        , options              )                    {
+                                    
+const sameStep = (held                  , step      ) => !!held && held[0] === step[0] && held[1] === step[1];
+                                                                 
+
+function noteBatch(state            , prefix        , keys                  , now        , options              )        {
   const view = visible(state, prefix);
+  const launch = launchOf(options);
+  const failed = (state.applying ?? []).filter((b) => b.f && b.l === launch && b.p === prefix);
+  const retried = new Set            ();
   const k                  = {};
   let noted = false;
   for (const key of keys) {
@@ -950,15 +957,21 @@ function noteBatch(state            , prefix        , keys                  , no
     const from = state.base[key];
     const to = view.has(key) ? canonical(view.get(key)) : ABSENT;
     if ((from ?? ABSENT) === to && !awaitsRecovery(state, key)) continue;
-    k[key] = [from ?? null, to === ABSENT ? null : to];
+    const step       = [from ?? null, to === ABSENT ? null : to];
+    const covering = failed.find((b) => sameStep(b.k[key], step));
+    if (covering) {
+      retried.add(covering);
+      continue;
+    }
+    k[key] = step;
     noted = true;
   }
-  if (!noted) return null;
+  if (!noted) return { batch: null, retried: [...retried] };
   const batches = (state.applying ??= []);
   const id = Math.max(now, ...batches.map((b) => b.id + 1));
-  const batch             = { id, p: prefix, l: launchOf(options), at: now, k };
+  const batch             = { id, p: prefix, l: launch, at: now, k };
   batches.push(batch);
-  return batch;
+  return { batch, retried: [...retried] };
 }
 
 function dropBatch(state            , batch            ) {
@@ -966,19 +979,20 @@ function dropBatch(state            , batch            ) {
   if (!state.applying?.length) delete state.applying;
 }
 
-                                                                       
+                                                                                              
 
 async function writeAhead(state            , prefix        , keys                  , now        , options               = {})                      {
   const persist = options.persistApplying;
-  const batch = persist ? noteBatch(state, prefix, keys, now, options) : null;
-  if (!persist || !batch) return { batch: null, failed: false };
+  if (!persist) return { batch: null, retried: [], failed: false };
+  const { batch, retried } = noteBatch(state, prefix, keys, now, options);
+  if (!batch) return { batch: null, retried, failed: false };
   try {
     await persist(batch);
-    return { batch, failed: false };
+    return { batch, retried, failed: false };
   } catch (error) {
     console.warn(`[sync] couldn't journal what ${prefix} is about to apply`, error);
     dropBatch(state, batch);
-    return { batch: null, failed: true };
+    return { batch: null, retried: [], failed: true };
   }
 }
 
@@ -1007,11 +1021,14 @@ async function settleOwedRetirements(state            , options               = 
   for (const batch of owed) await retire(state, batch, options);
 }
 
-function finishBatch(batch                   , applied         , options               = {}) {
-  if (!batch) return;
-  batch.done = monotonicOf(options);
-  if (applied) batch.ok = 1;
-  else batch.f = 1;
+function finishBatch(ahead                   , applied         , options               = {}) {
+  if (!ahead) return;
+  const done = monotonicOf(options);
+  for (const retried of ahead.retried) retried.done = done;
+  if (!ahead.batch) return;
+  ahead.batch.done = done;
+  if (applied) ahead.batch.ok = 1;
+  else ahead.batch.f = 1;
 }
 
 function startApplying(state            , now        , options               = {}) {

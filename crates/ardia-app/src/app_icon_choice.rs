@@ -330,9 +330,10 @@ mod platform {
     use objc2_foundation::{NSArray, NSData, NSPoint, NSRect, NSSize, NSString};
 
     use super::{DEFAULTS_KEY, PREVIEW_PIXELS, VARIANTS};
+    use crate::app_defaults::defaults;
     use crate::bundle_icon::{BundleIconWriter, IconDisk, IconProbe, WRITTEN_KEY};
 
-    fn defaults() -> Option<Retained<AnyObject>> {
+    fn system_defaults() -> Option<Retained<AnyObject>> {
         unsafe { msg_send![class!(NSUserDefaults), standardUserDefaults] }
     }
 
@@ -379,7 +380,7 @@ mod platform {
     }
 
     pub fn icon_theme() -> Option<String> {
-        let defaults = defaults()?;
+        let defaults = system_defaults()?;
         let key = NSString::from_str("AppleIconAppearanceTheme");
         let value: Option<Retained<NSString>> =
             unsafe { msg_send![&*defaults, stringForKey: &*key] };
@@ -663,7 +664,10 @@ mod platform {
         let Some(defaults) = defaults() else {
             return;
         };
-        if let Some(watcher) = observe_icon_style(&defaults) {
+        let Some(system_defaults) = system_defaults() else {
+            return;
+        };
+        if let Some(watcher) = observe_icon_style(&system_defaults) {
             let icon_key = NSString::from_str(DEFAULTS_KEY);
             let _: () = unsafe {
                 msg_send![&*defaults, addObserver: &*watcher, forKeyPath: &*icon_key, options: 0usize, context: std::ptr::null_mut::<c_void>()]
@@ -845,6 +849,45 @@ mod tests {
         assert_eq!(checked(Some("plum")), "plum");
         assert_eq!(checked(Some("nope")), "default");
         assert_eq!(checked(None), "default");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn scratch_defaults_leave_standard_untouched() {
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send};
+        use objc2_foundation::NSString;
+
+        let dir = tempfile::tempdir().unwrap();
+        let value = format!(
+            "scratch-{}",
+            dir.path().file_name().unwrap().to_string_lossy()
+        );
+        let key = NSString::from_str(DEFAULTS_KEY);
+        let standard: Retained<AnyObject> =
+            unsafe { msg_send![class!(NSUserDefaults), standardUserDefaults] };
+        let before: Option<Retained<NSString>> =
+            unsafe { msg_send![&*standard, stringForKey: &*key] };
+        crate::app_defaults::use_test_defaults_dir(Some(dir.path()));
+        let did_save = platform::save(&value);
+        let saved = platform::saved();
+        let after: Option<Retained<NSString>> =
+            unsafe { msg_send![&*standard, stringForKey: &*key] };
+        if let Some(defaults) = crate::app_defaults::defaults() {
+            let _: () = unsafe { msg_send![&*defaults, removeObjectForKey: &*key] };
+        }
+        if before.as_ref().map(|v| v.to_string()) != after.as_ref().map(|v| v.to_string()) {
+            if let Some(previous) = &before {
+                let _: () = unsafe { msg_send![&*standard, setObject: &**previous, forKey: &*key] };
+            } else {
+                let _: () = unsafe { msg_send![&*standard, removeObjectForKey: &*key] };
+            }
+        }
+        crate::app_defaults::use_test_defaults_dir(None);
+        assert!(did_save);
+        assert_eq!(before.map(|v| v.to_string()), after.map(|v| v.to_string()));
+        assert_eq!(saved.as_deref(), Some(value.as_str()));
     }
 
     #[cfg(target_os = "macos")]

@@ -22,6 +22,7 @@ pub const MAX_EARLY: usize = 16;
 pub const MAX_TITLE_BYTES: usize = 1024;
 pub const MAX_BODY_BYTES: usize = 4096;
 const EVICTION_WAIT: Duration = Duration::from_millis(250);
+const CROSS_BACKEND_CLOSE_WAIT: Duration = Duration::from_millis(100);
 const MAX_PENDING: usize = 16;
 const CLOSED_BY_USER: u32 = 2;
 const CALL_WAIT: Duration = Duration::from_secs(5);
@@ -361,6 +362,7 @@ fn portal_id(id: u32) -> String {
 struct BackendState {
     tracked: Mutex<Tracked>,
     service: Mutex<Service>,
+    retry_after: Mutex<Option<Instant>>,
 }
 
 struct Shared {
@@ -1003,25 +1005,40 @@ async fn close_reliably(
         })
 }
 
-fn retry_closes(shared: &Shared, connection: &zbus::Connection, backend: Backend, owner: &str) {
-    let servers = shared.state(backend).tracked.lock().closing_servers(None);
+fn retry_closes(
+    state: &BackendState,
+    connection: &zbus::Connection,
+    backend: Backend,
+    owner: &str,
+    wait: Duration,
+) -> bool {
+    let servers = state.tracked.lock().closing_servers(None);
     let closed = async_io::block_on(futures::future::join_all(servers.into_iter().map(
         |server| async move {
             (
                 server,
-                within_wait(CALL_WAIT, close(connection, backend, owner, server)).await,
+                within_wait(wait, close(connection, backend, owner, server)).await,
             )
         },
     )));
-    let mut tracked = shared.state(backend).tracked.lock();
+    let mut tracked = state.tracked.lock();
+    let mut timed_out = false;
     for (server, result) in closed {
-        if matches!(result, Some(Ok(()))) {
-            tracked.forget_server(server);
+        match result {
+            Some(Ok(())) => tracked.forget_server(server),
+            Some(Err(_)) => {}
+            None => timed_out = true,
         }
     }
+    timed_out
 }
 
-fn reserve_slot(shared: &Shared, connection: &zbus::Connection, id: &str) -> zbus::Result<()> {
+fn reserve_slot(
+    shared: &Shared,
+    connection: &zbus::Connection,
+    id: &str,
+    cancelled: &PostCancellation,
+) -> zbus::Result<()> {
     if shared.active_count() < MAX_TRACKED
         || shared
             .states
@@ -1050,7 +1067,7 @@ fn reserve_slot(shared: &Shared, connection: &zbus::Connection, id: &str) -> zbu
     candidates.sort_by_key(|&(since, _, _, _)| since);
     let deadline = Instant::now() + CALL_WAIT;
     for (_, backend, owner, server) in candidates {
-        if shared.active_count() < MAX_TRACKED {
+        if cancelled.cancelled() || shared.active_count() < MAX_TRACKED {
             return Ok(());
         }
         let tracker = &shared.state(backend).tracked;
@@ -1078,7 +1095,7 @@ fn reserve_slot(shared: &Shared, connection: &zbus::Connection, id: &str) -> zbu
             }
         }
     }
-    if shared.active_count() < MAX_TRACKED {
+    if cancelled.cancelled() || shared.active_count() < MAX_TRACKED {
         return Ok(());
     }
     Err(zbus::Error::Failure(
@@ -1143,7 +1160,7 @@ fn post_to(
     let body = shown_body(note).replace('\0', "");
     let icon = note.icon.as_deref().and_then(icon_bytes);
     let desktop = service.backend == Backend::Desktop;
-    retry_closes(shared, connection, service.backend, owner);
+    retry_closes(state, connection, service.backend, owner, CALL_WAIT);
     let previous_backend = service.backend.other();
     let previous = shared.state(previous_backend);
     let previous_owner = previous.service.lock().owner.clone();
@@ -1159,7 +1176,10 @@ fn post_to(
     if cancelled.cancelled() {
         return Ok(());
     }
-    reserve_slot(shared, connection, &note.id)?;
+    reserve_slot(shared, connection, &note.id, cancelled)?;
+    if cancelled.cancelled() {
+        return Ok(());
+    }
     let portal_server = (!desktop).then(|| NEXT_PORTAL_ID.fetch_add(1, Ordering::Relaxed));
     let action = if shared.responder.is_none() {
         String::new()
@@ -1337,10 +1357,27 @@ fn post_to(
     {
         log::warn!("[notifications] a superseded or late notification wasn't removed: {problem}");
     }
-    if let (Some(owner), Some(server)) = (previous_owner, cross_backend_predecessor)
-        && let Err(problem) = close_tracked(shared, connection, previous_backend, &owner, server)
-    {
-        log::warn!("[notifications] a superseded notification wasn't removed: {problem}");
+    if let Some(owner) = previous_owner {
+        if let Some(server) = cross_backend_predecessor
+            && let Err(problem) =
+                close_tracked(shared, connection, previous_backend, &owner, server)
+        {
+            log::warn!("[notifications] a superseded notification wasn't removed: {problem}");
+        }
+        if previous
+            .retry_after
+            .lock()
+            .is_none_or(|after| Instant::now() >= after)
+        {
+            let timed_out = retry_closes(
+                previous,
+                connection,
+                previous_backend,
+                &owner,
+                CROSS_BACKEND_CLOSE_WAIT,
+            );
+            *previous.retry_after.lock() = timed_out.then(|| Instant::now() + CALL_WAIT);
+        }
     }
     Ok(())
 }
@@ -1946,9 +1983,19 @@ mod tests {
                             hold_next_close = true;
                             connection.reply(&header, &()).await?;
                         }
-                        Some("FinishClose") => {
+                        Some(method @ ("FinishClose" | "FailHeldClose")) => {
                             if let Some(message) = deferred_close.take() {
-                                connection.reply(&message.header(), &()).await?;
+                                if method == "FailHeldClose" {
+                                    connection
+                                        .reply_error(
+                                            &message.header(),
+                                            "org.freedesktop.Notifications.Failed",
+                                            &("close failed",),
+                                        )
+                                        .await?;
+                                } else {
+                                    connection.reply(&message.header(), &()).await?;
+                                }
                             }
                             connection.reply(&header, &()).await?;
                         }
@@ -2483,7 +2530,7 @@ mod tests {
                 );
             }
         }
-        reserve_slot(shared, &connection, "new").unwrap();
+        reserve_slot(shared, &connection, "new", &PostCancellation::default()).unwrap();
         assert!(matches!(
             hearing.recv_timeout(CALL_WAIT).unwrap(),
             Heard::Close(1000)
@@ -2501,7 +2548,13 @@ mod tests {
             );
             tracked.suppress(&["0".into(), "2".into()]);
         }
-        retry_closes(shared, &connection, Backend::Desktop, &owner);
+        retry_closes(
+            shared.state(Backend::Desktop),
+            &connection,
+            Backend::Desktop,
+            &owner,
+            CALL_WAIT,
+        );
         let mut attempted = (0..2)
             .map(|_| match hearing.recv_timeout(CALL_WAIT).unwrap() {
                 Heard::Close(id) => id,
@@ -2518,6 +2571,55 @@ mod tests {
                 .closing_servers(None),
             [1000]
         );
+    }
+
+    #[test]
+    fn cancelling_during_a_failed_eviction_keeps_the_other_slots() {
+        let bus = PrivateBus::start();
+        let (heard, hearing) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_service(bus.address.clone(), heard, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        let shared = &notifier.shared;
+        let connection = run(bus_of(Some(&bus.address))).unwrap();
+        shared.adopt(
+            Backend::Desktop,
+            run(find_owner(&connection, Backend::Desktop, false)).unwrap(),
+        );
+        let state = shared.state(Backend::Desktop);
+        {
+            let mut tracked = state.tracked.lock();
+            for slot in 0..MAX_TRACKED {
+                tracked.add(
+                    &slot.to_string(),
+                    2000 + slot as u32,
+                    true,
+                    Vec::new(),
+                    true,
+                );
+            }
+        }
+        call_fake_service(&bus.address, "HoldClose");
+        let mut new = note("new");
+        new.info.push(("postToken".into(), "7".into()));
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(&new, Box::new(move |report| posted.send(report).unwrap()));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(2000)
+        ));
+        assert!(notifier.cancel_queued_post("new", 7));
+        call_fake_service(&bus.address, "FailHeldClose");
+        assert!(matches!(
+            report.recv_timeout(CALL_WAIT),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let tracked = state.tracked.lock();
+        assert_eq!(tracked.shown.len(), MAX_TRACKED);
+        assert_eq!(tracked.server_of("0"), Some(2000));
+        assert_eq!(tracked.server_of("1"), Some(2001));
+        assert!(hearing.try_recv().is_err());
     }
 
     #[test]
@@ -3223,11 +3325,10 @@ mod tests {
     #[test]
     fn an_unrelated_portal_post_does_not_wait_for_a_stalled_desktop_withdrawal() {
         let bus = PrivateBus::start();
-        let (desktop, from_desktop) = mpsc::channel();
-        let (portal, from_portal) = mpsc::channel();
+        let (heard, hearing) = mpsc::channel();
         let (ready, readied) = mpsc::channel();
-        fake_service(bus.address.clone(), desktop, ready.clone());
-        fake_backend(Backend::Portal, bus.address.clone(), portal, ready);
+        fake_service(bus.address.clone(), heard.clone(), ready.clone());
+        fake_backend(Backend::Portal, bus.address.clone(), heard, ready);
         for _ in 0..2 {
             readied.recv_timeout(CALL_WAIT).unwrap();
         }
@@ -3246,12 +3347,25 @@ mod tests {
             tracked.defer_withdrawal(1200);
         }
         call_fake_service(&bus.address, "HoldClose");
-        notifier.post_rich(&note("healthy-portal"));
-        assert!(matches!(
-            from_portal.recv_timeout(Duration::from_secs(2)).unwrap(),
-            Heard::Portal(_)
-        ));
-        assert!(from_desktop.try_recv().is_err());
+        for id in ["healthy-portal", "another-portal"] {
+            let (posted, report) = mpsc::channel();
+            notifier.post_rich_reporting(
+                &note(id),
+                Box::new(move |report| posted.send(report).unwrap()),
+            );
+            assert!(matches!(
+                hearing.recv_timeout(Duration::from_secs(2)).unwrap(),
+                Heard::Portal(_)
+            ));
+            assert!(!report.recv_timeout(Duration::from_secs(2)).unwrap().failed);
+            if id == "healthy-portal" {
+                assert!(matches!(
+                    hearing.recv_timeout(CALL_WAIT).unwrap(),
+                    Heard::Close(1200)
+                ));
+            }
+        }
+        assert!(hearing.try_recv().is_err());
         assert_eq!(
             shared
                 .state(Backend::Desktop)
@@ -3259,6 +3373,68 @@ mod tests {
                 .lock()
                 .closing_servers(None),
             [1200]
+        );
+        call_fake_service(&bus.address, "FinishClose");
+    }
+
+    #[test]
+    fn a_portal_post_retries_a_desktop_withdrawal_after_the_daemon_recovers() {
+        let bus = PrivateBus::start();
+        let (desktop, from_desktop) = mpsc::channel();
+        let (portal, from_portal) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_service(bus.address.clone(), desktop, ready.clone());
+        fake_backend(Backend::Portal, bus.address.clone(), portal, ready);
+        for _ in 0..2 {
+            readied.recv_timeout(CALL_WAIT).unwrap();
+        }
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &note("desktop"),
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(matches!(
+            from_desktop.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        assert!(!report.recv_timeout(CALL_WAIT).unwrap().failed);
+        let shared = &notifier.shared;
+        let connection = run(bus_of(Some(&bus.address))).unwrap();
+        shared.adopt(
+            Backend::Portal,
+            run(find_owner(&connection, Backend::Portal, false)).unwrap(),
+        );
+        call_fake_service(&bus.address, "FailCloseBatch");
+        notifier.remove(&["desktop".into()]);
+        for _ in 0..CLOSE_ATTEMPTS {
+            assert!(matches!(
+                from_desktop.recv_timeout(CALL_WAIT).unwrap(),
+                Heard::Close(42)
+            ));
+        }
+        notifier.post_rich(&note("first-portal"));
+        assert!(matches!(
+            from_portal.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Portal(_)
+        ));
+        assert!(matches!(
+            from_desktop.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(42)
+        ));
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &note("second-portal"),
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(!report.recv_timeout(CALL_WAIT).unwrap().failed);
+        assert!(
+            shared
+                .state(Backend::Desktop)
+                .tracked
+                .lock()
+                .closing_servers(None)
+                .is_empty()
         );
     }
 

@@ -1385,6 +1385,16 @@ fn shares_domain(a: &[String], b: &[String]) -> bool {
     a.iter().any(|x| covered_by(x, b)) || b.iter().any(|y| covered_by(y, a))
 }
 
+fn mutation_scopes_overlap(
+    domains: &[String],
+    origins: &[String],
+    other_domains: &[String],
+    other_origins: &[String],
+) -> bool {
+    shares_domain(domains, other_domains)
+        || origins.iter().any(|origin| other_origins.contains(origin))
+}
+
 fn committed_since(profile: &str, seen: u64, domains: &[String], origins: &[String]) -> bool {
     with_book(|book| {
         let Some(log) = book.commits.get(profile) else {
@@ -1400,69 +1410,139 @@ fn committed_since(profile: &str, seen: u64, domains: &[String], origins: &[Stri
         since
             .iter()
             .any(|(_, committed_domains, committed_origins)| {
-                shares_domain(committed_domains, domains)
-                    || committed_origins.iter().any(|o| origins.contains(o))
+                mutation_scopes_overlap(committed_domains, committed_origins, domains, origins)
             })
     })
 }
 
 #[derive(Default)]
-struct Lane {
-    busy: bool,
+struct Lanes {
+    next_turn: u64,
+    active: Vec<(u64, LaneKey)>,
     waiting: std::collections::VecDeque<LaneWaiter>,
 }
 
 struct LaneWaiter {
+    id: u64,
+    key: LaneKey,
     turn: oneshot::Sender<()>,
     carry: Option<Rc<CarryLiveness>>,
 }
 
-impl Lane {
-    fn next(&mut self) -> Option<LaneWaiter> {
-        self.waiting.retain(|waiter| !waiter.turn.is_canceled());
-        let foreground = self.waiting.iter().position(|waiter| {
-            waiter
-                .carry
-                .as_ref()
-                .is_none_or(|carry| carry.has_foreground_waiter())
-        });
-        self.waiting.remove(foreground.unwrap_or(0))
+impl LaneWaiter {
+    fn foreground(&self) -> bool {
+        self.carry
+            .as_ref()
+            .is_none_or(|carry| carry.has_foreground_waiter())
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+impl Lanes {
+    fn next_ready(&self) -> Option<usize> {
+        let mut first_ready = None;
+        for (index, waiter) in self.waiting.iter().enumerate() {
+            if self.active.iter().any(|(_, key)| key.overlaps(&waiter.key)) {
+                continue;
+            }
+            if waiter.foreground() {
+                return Some(index);
+            }
+            first_ready.get_or_insert(index);
+        }
+        first_ready
+    }
+
+    fn grant_ready(&mut self) -> Vec<oneshot::Sender<()>> {
+        self.waiting.retain(|waiter| !waiter.turn.is_canceled());
+        let mut ready = Vec::new();
+        while let Some(index) = self.next_ready() {
+            let Some(waiter) = self.waiting.remove(index) else {
+                break;
+            };
+            self.active.push((waiter.id, waiter.key));
+            ready.push(waiter.turn);
+        }
+        ready
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 enum LaneKey {
-    StoreCommit(String),
-    OriginWrite { store: String, origin: String },
+    StoreCommit {
+        store: String,
+        site: String,
+        domains: Vec<String>,
+        origins: Vec<String>,
+    },
+    OriginWrite {
+        store: String,
+        origin: String,
+    },
+}
+
+impl LaneKey {
+    fn commit(store: &str, site: &str, domains: &[String], origins: &[String]) -> Self {
+        Self::StoreCommit {
+            store: store.to_owned(),
+            site: site.to_owned(),
+            domains: domains.to_vec(),
+            origins: origins.to_vec(),
+        }
+    }
+
+    fn overlaps(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::StoreCommit {
+                    store,
+                    site,
+                    domains,
+                    origins,
+                },
+                Self::StoreCommit {
+                    store: other_store,
+                    site: other_site,
+                    domains: other_domains,
+                    origins: other_origins,
+                },
+            ) => {
+                store == other_store
+                    && (site == other_site
+                        || mutation_scopes_overlap(domains, origins, other_domains, other_origins))
+            }
+            _ => self == other,
+        }
+    }
 }
 
 thread_local! {
-    static CARRY_LANES: std::cell::RefCell<HashMap<LaneKey, Lane>> =
-        std::cell::RefCell::new(HashMap::new());
+    static CARRY_LANES: std::cell::RefCell<Lanes> = std::cell::RefCell::default();
 }
 
-pub(super) struct LaneTurn(LaneKey);
+pub(super) struct LaneTurn(u64);
+
+fn wake_lane_waiters(ready: Vec<oneshot::Sender<()>>) {
+    for turn in ready {
+        let _ = turn.send(());
+    }
+}
 
 impl Drop for LaneTurn {
     fn drop(&mut self) {
-        let _ = CARRY_LANES.try_with(|lanes| {
+        if let Ok(ready) = CARRY_LANES.try_with(|lanes| {
             let mut lanes = lanes.borrow_mut();
-            let Some(lane) = lanes.get_mut(&self.0) else {
-                return;
-            };
-            while let Some(next) = lane.next() {
-                if next.turn.send(()).is_ok() {
-                    return;
-                }
-            }
-            lanes.remove(&self.0);
-        });
+            lanes.active.retain(|(id, _)| *id != self.0);
+            lanes.waiting.retain(|waiter| waiter.id != self.0);
+            lanes.grant_ready()
+        }) {
+            wake_lane_waiters(ready);
+        }
     }
 }
 
 #[cfg(test)]
-fn enter_commit_lane(profile: &str) -> LocalBoxFuture<'static, LaneTurn> {
-    enter_lane(LaneKey::StoreCommit(profile.to_owned()), None)
+fn enter_commit_lane(profile: &str, site: &str) -> LocalBoxFuture<'static, LaneTurn> {
+    enter_lane(LaneKey::commit(profile, site, &[site.into()], &[]), None)
 }
 
 pub(super) fn enter_storage_write_lane(
@@ -1480,43 +1560,24 @@ pub(super) fn enter_storage_write_lane(
 
 fn enter_lane(key: LaneKey, carry: Option<Rc<CarryLiveness>>) -> LocalBoxFuture<'static, LaneTurn> {
     async move {
-        let wait = CARRY_LANES.with(|lanes| {
+        let (turn, wait) = oneshot::channel();
+        let (guard, ready) = CARRY_LANES.with(|lanes| {
             let mut lanes = lanes.borrow_mut();
-            let lane = lanes.entry(key.clone()).or_default();
-            if !lane.busy {
-                lane.busy = true;
-                return None;
-            }
-            let (turn, wait) = oneshot::channel();
-            lane.waiting.push_back(LaneWaiter { turn, carry });
-            Some(wait)
+            lanes.next_turn += 1;
+            let id = lanes.next_turn;
+            lanes.waiting.push_back(LaneWaiter {
+                id,
+                key,
+                turn,
+                carry,
+            });
+            (LaneTurn(id), lanes.grant_ready())
         });
-        let mut queued = QueuedForLane {
-            key: Some(key),
-            wait,
-        };
-        if let Some(wait) = queued.wait.as_mut() {
-            let _ = wait.await;
-        }
-        queued.wait = None;
-        LaneTurn(queued.key.take().expect("a lane waiter has a key"))
+        wake_lane_waiters(ready);
+        let _ = wait.await;
+        guard
     }
     .boxed_local()
-}
-
-struct QueuedForLane {
-    key: Option<LaneKey>,
-    wait: Option<oneshot::Receiver<()>>,
-}
-
-impl Drop for QueuedForLane {
-    fn drop(&mut self) {
-        if let Some(mut wait) = self.wait.take()
-            && matches!(wait.try_recv(), Ok(Some(())))
-        {
-            drop(LaneTurn(self.key.take().expect("a lane waiter has a key")));
-        }
-    }
 }
 
 struct CarryClaim {
@@ -2632,6 +2693,7 @@ impl AppCoordinator {
                 domains.push(d.clone());
             }
         }
+        let commit_lane = LaneKey::commit(profile, site, &domains, &origins);
         let (turn, restore_revision, chromium, webkit, mut webkit_origins) = loop {
             let restore_revision = self.webkit_restore_revision(profile);
             let seen = commit_count(profile);
@@ -2653,11 +2715,7 @@ impl AppCoordinator {
             if !wanted() {
                 return SiteDataCarry::default();
             }
-            let turn = enter_lane(
-                LaneKey::StoreCommit(profile.to_owned()),
-                Some(Rc::clone(&carrying.liveness)),
-            )
-            .await;
+            let turn = enter_lane(commit_lane.clone(), Some(Rc::clone(&carrying.liveness))).await;
             if !wanted() {
                 return SiteDataCarry::default();
             }
@@ -2912,11 +2970,11 @@ impl AppCoordinator {
                 write.expired.set(true);
                 write.publish();
             }
-            drop(turn);
             let _ = finished.send(result.unwrap_or_default());
             if expired && write.submitted.get() {
                 work.await;
             }
+            drop(turn);
         });
         settled
     }
@@ -4039,7 +4097,7 @@ mod tests {
         mock.set_devtools_handler("Network.getAllCookies", |_, _| Ok(json!({"cookies": []})));
         chromium_accepts(&mock, &[]);
         carry_read_fixture(carry_test_cookie(site), None);
-        let active_write = enter_commit_lane(&profile).now_or_never().unwrap();
+        let active_write = enter_commit_lane(&profile, site).now_or_never().unwrap();
         let short = app.carry_for_tab(&first, &origin, PageEngine::Chromium, None);
         let (expire, deadline) = oneshot::channel::<()>();
         let mut starter = Box::pin(async move {
@@ -4101,7 +4159,7 @@ mod tests {
         let mut writing = app.carry_for_tab(&id, &origin, PageEngine::Chromium, None);
         assert!((&mut writing).now_or_never().is_none());
         let [write] = mock.gate().held().try_into().unwrap();
-        let mut waiting = enter_commit_lane(&store);
+        let mut waiting = enter_commit_lane(&store, site);
         assert!((&mut waiting).now_or_never().is_none());
         app.dispatch_action(Action::DeleteProfile { profile: original })
             .unwrap();
@@ -4119,44 +4177,86 @@ mod tests {
     }
 
     #[test]
-    fn site_data_carry_expired_background_writer_releases_foreground_commit() {
+    fn site_data_carry_expired_background_writer_fences_overlapping_carries() {
         let site = "expiring-background-write.test";
-        let background_origin = format!("https://{site}");
-        let foreground_site = "ready-foreground-write.test";
-        let foreground_origin = format!("https://{foreground_site}");
-        let (app, mock, store, _) = carry_app_at("expiring-background-write", &background_origin);
+        let origin = format!("https://{site}");
+        let unrelated_site = "ready-foreground-write.test";
+        let unrelated_origin = format!("https://{unrelated_site}");
+        let (app, mock, store, _) = carry_app_at("expiring-background-write", &unrelated_origin);
         let began = Instant::now();
         let elapsed = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let clock = elapsed.clone();
         app.set_clock(move || {
             began + Duration::from_millis(clock.load(std::sync::atomic::Ordering::Relaxed))
         });
+
+        let session = Arc::new(Mutex::new("A".to_owned()));
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let read_session = session.clone();
+        let read_values = reads.clone();
+        let read_origin = origin.clone();
+        mock.set_service_handler("ac_local_storage_read", move |_, args| {
+            if args["origin"] != read_origin {
+                return Ok(json!({"items": []}));
+            }
+            let value = read_session.lock().clone();
+            read_values.lock().push(value.clone());
+            Ok(json!({"items": [["session", value]]}))
+        });
+        let write_session = session.clone();
+        let write_origin = origin.clone();
+        mock.set_service_handler("ac_local_storage_write", move |_, args| {
+            assert_eq!(args["origin"], write_origin);
+            let value = args["set"][0][1].as_str().expect("a session value");
+            if value == "C" {
+                *write_session.lock() = value.to_owned();
+            } else {
+                assert_eq!(value, "B");
+            }
+            Ok(json!({"written": 1}))
+        });
         mock.set_devtools_handler("Network.getAllCookies", move |_, _| {
             let login = PageCookie {
-                domain: foreground_site.into(),
+                domain: unrelated_site.into(),
                 ..signed_in("login", "chromium-session", None, true)
             };
             Ok(json!({"cookies": [login]}))
         });
-        chromium_accepts(&mock, &[]);
-        mock.gate().hold(|kind| {
-            matches!(kind, ardia_engine::mock_gate::HeldKind::DevTools { method, .. } if method == "Network.setCookie")
+        with_ledger(None, |ledger| {
+            ledger.entry(store.clone()).or_default().storage.insert(
+                origin.clone(),
+                Base::from([("session".into(), storage_fingerprint("A"))]),
+            );
         });
+        let storage_read = |value: &str| WebKitRead {
+            storage: BTreeMap::from([(
+                origin.clone(),
+                Some(vec![("session".into(), value.into())]),
+            )]),
+            ..Default::default()
+        };
 
-        let seen = commit_count(&store);
-        carry_read_fixture(carry_test_cookie(site), None);
+        mock.gate().hold_services(&["ac_local_storage_write"]);
+        carry_read_fixture(storage_read("B"), None);
         let mut background = app.carry_in_background(
             WebKitStoreBinding::new(&app, store.clone(), None),
             site.into(),
             PageEngine::Chromium,
-            Some(background_origin.clone()),
+            Some(origin.clone()),
         );
         assert!((&mut background).now_or_never().is_none());
-        assert_eq!(mock.gate().held().len(), 1);
+        let [late] = mock.gate().held().try_into().unwrap();
+        mock.gate().stop_holding();
+        elapsed.store(
+            CARRY_DEADLINE.as_millis() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        app.poll_parked();
+        assert_eq!(background.now_or_never(), Some(SiteDataCarry::default()));
 
         carry_read_fixture(WebKitRead::default(), None);
-        let foreground_written = Rc::new(std::cell::Cell::new(false));
-        let wrote = foreground_written.clone();
+        let unrelated_written = Rc::new(std::cell::Cell::new(false));
+        let wrote = unrelated_written.clone();
         WEBKIT_WRITE_FIXTURE.with(|fixture| {
             fixture.replace(Some(Box::new(move |cookies, _, _| {
                 assert_eq!(cookies.len(), 1);
@@ -4168,36 +4268,56 @@ mod tests {
                 .boxed_local()
             })));
         });
-        let mut foreground = Box::pin(app.run_site_gate(
+        let unrelated = Box::pin(app.run_site_gate(
             WebKitStoreBinding::new(&app, store.clone(), None),
-            foreground_origin,
+            unrelated_origin,
             Instant::now(),
             futures::future::pending::<()>(),
             || {},
         ));
-        assert!((&mut foreground).now_or_never().is_none());
-        elapsed.store(
-            CARRY_DEADLINE.as_millis() as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-        app.poll_parked();
         assert_eq!(
-            ((&mut foreground).now_or_never(), foreground_written.get()),
+            (unrelated.now_or_never(), unrelated_written.get()),
             (Some(()), true),
-            "a foreground carry must finish after the background deadline without waiting for its write reply"
+            "an unrelated navigation must carry before the held background reply"
         );
-        assert_eq!(background.now_or_never(), Some(SiteDataCarry::default()));
-        assert!(committed_since(
-            &store,
-            seen,
-            &[site.into()],
-            &[background_origin]
-        ));
-        let before_late_reply = commit_count(&store);
-        let [late] = mock.gate().held().try_into().unwrap();
+
+        carry_read_fixture(storage_read("C"), None);
+        let mut overlapping = app.carry_site(
+            store.clone(),
+            site.into(),
+            PageEngine::Chromium,
+            Some(origin.clone()),
+        );
+        let before_reply = (&mut overlapping).now_or_never();
+        let value_before_reply = session.lock().clone();
+        let before_late_commit = commit_count(&store);
+        if before_reply.is_none() {
+            carry_read_fixture(storage_read("C"), None);
+        }
+        *session.lock() = "B".into();
         assert!(mock.gate().release(late.id));
         app.poll_parked();
-        assert!(commit_count(&store) > before_late_reply);
+
+        let receipt = before_reply.or_else(|| overlapping.now_or_never()).unwrap();
+        assert_eq!(
+            (value_before_reply.as_str(), session.lock().as_str()),
+            ("A", "C"),
+            "an overlapping carry must wait until the background batch lands and then write the newer session"
+        );
+        assert_eq!(receipt.storage, 1);
+        assert_eq!(reads.lock().as_slice(), ["A", "A", "B"]);
+        assert!(committed_since(
+            &store,
+            before_late_commit,
+            &[site.into()],
+            std::slice::from_ref(&origin)
+        ));
+        with_ledger(None, |ledger| {
+            assert_eq!(
+                ledger[&store].storage[&origin]["session"],
+                storage_fingerprint("C")
+            );
+        });
     }
 
     #[test]
@@ -5036,7 +5156,7 @@ mod tests {
             assert_eq!(submitted.borrow().as_slice(), expected);
             let domains = [site.into()];
             let origins = [origin.into(), later.into()];
-            let mut waiter = enter_commit_lane(&profile);
+            let mut waiter = enter_commit_lane(&profile, site);
             assert!((&mut waiter).now_or_never().is_none());
             assert!(!committed_since(&profile, seen, &domains, &origins));
 
@@ -5588,27 +5708,27 @@ mod tests {
     }
 
     #[test]
-    fn carries_of_one_profile_commit_one_at_a_time_and_skip_a_waiter_that_left() {
+    fn overlapping_carries_commit_one_at_a_time_and_skip_a_waiter_that_left() {
         let profile = "lane-turns";
-        let first = futures::executor::block_on(enter_commit_lane(profile));
-        let mut left = enter_commit_lane(profile);
+        let first = futures::executor::block_on(enter_commit_lane(profile, "example.test"));
+        let mut left = enter_commit_lane(profile, "example.test");
         assert!(
             (&mut left).now_or_never().is_none(),
             "the second waits its turn"
         );
-        let mut next = enter_commit_lane(profile);
+        let mut next = enter_commit_lane(profile, "example.test");
         assert!((&mut next).now_or_never().is_none());
         drop(left);
         drop(first);
         let turn = (&mut next)
             .now_or_never()
             .expect("a waiter that left doesn't hold up the one behind it");
-        let mut other = enter_commit_lane("lane-other-profile");
+        let mut other = enter_commit_lane("lane-other-profile", "example.test");
         assert!(
             (&mut other).now_or_never().is_some(),
             "another profile's commits don't wait"
         );
-        let mut after = enter_commit_lane(profile);
+        let mut after = enter_commit_lane(profile, "example.test");
         assert!((&mut after).now_or_never().is_none());
         drop(turn);
         assert!((&mut after).now_or_never().is_some());
@@ -5617,7 +5737,9 @@ mod tests {
     #[test]
     fn a_carry_commit_lane_prioritizes_foreground_waiters() {
         let profile = "carry-priority";
-        let active = enter_commit_lane(profile).now_or_never().unwrap();
+        let active = enter_commit_lane(profile, "example.test")
+            .now_or_never()
+            .unwrap();
         let background_liveness = Rc::new(CarryLiveness {
             store: None,
             participants: Default::default(),
@@ -5629,10 +5751,10 @@ mod tests {
             CarryPriority::Background(Instant::now() + CARRY_DEADLINE),
         );
         let mut background = enter_lane(
-            LaneKey::StoreCommit(profile.into()),
+            LaneKey::commit(profile, "example.test", &["example.test".into()], &[]),
             Some(background_liveness),
         );
-        let mut foreground = enter_commit_lane(profile);
+        let mut foreground = enter_commit_lane(profile, "example.test");
         assert!((&mut background).now_or_never().is_none());
         assert!((&mut foreground).now_or_never().is_none());
         drop(active);
@@ -5648,10 +5770,10 @@ mod tests {
     #[test]
     fn a_turn_granted_to_a_waiter_that_then_left_passes_on() {
         let profile = "lane-granted";
-        let first = futures::executor::block_on(enter_commit_lane(profile));
-        let mut granted = enter_commit_lane(profile);
+        let first = futures::executor::block_on(enter_commit_lane(profile, "example.test"));
+        let mut granted = enter_commit_lane(profile, "example.test");
         assert!((&mut granted).now_or_never().is_none());
-        let mut behind = enter_commit_lane(profile);
+        let mut behind = enter_commit_lane(profile, "example.test");
         assert!((&mut behind).now_or_never().is_none());
         drop(first);
         drop(granted);
@@ -5659,6 +5781,32 @@ mod tests {
             (&mut behind).now_or_never().is_some(),
             "the turn the leaving waiter was handed reaches the next one"
         );
+    }
+
+    #[test]
+    fn a_carry_commit_lane_fences_linked_domains_and_shared_storage_origins() {
+        let store = "carry-linked-sites";
+        let domains = ["a.example.test".into(), "linked.test".into()];
+        let origins = ["https://storage.test".into()];
+        let active = enter_lane(
+            LaneKey::commit(store, "a.example.test", &domains, &origins),
+            None,
+        )
+        .now_or_never()
+        .unwrap();
+        let mut linked = enter_commit_lane(store, "login.linked.test");
+        let mut shared_storage = enter_lane(
+            LaneKey::commit(store, "b.example.test", &[], &origins),
+            None,
+        );
+        assert!((&mut linked).now_or_never().is_none());
+        assert!((&mut shared_storage).now_or_never().is_none());
+        let unrelated = enter_commit_lane(store, "unrelated.test").now_or_never();
+        assert!(unrelated.is_some());
+
+        drop(active);
+        assert!(linked.now_or_never().is_some());
+        assert!(shared_storage.now_or_never().is_some());
     }
 
     #[test]

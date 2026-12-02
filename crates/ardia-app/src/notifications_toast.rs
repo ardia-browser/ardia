@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -41,8 +41,8 @@ use windows::core::{
 use crate::counted;
 
 use super::{
-    IconPosted, NotificationResponse, Notifier, PostDone, PostFailure, PostReport, Responder,
-    RichNotification,
+    IconPosted, NotificationResponse, Notifier, PostCancellation, PostDone, PostFailure,
+    PostReport, Responder, RichNotification,
 };
 
 pub const APP_ID: &str = "Ardia.Browser";
@@ -283,8 +283,15 @@ fn dismissal_action(
     }
 }
 
+type PostCancellations = Arc<Mutex<HashMap<(String, u64), Arc<PostCancellation>>>>;
+
 enum Job {
-    Post(RichNotification, PostDone, Option<PostFailure>),
+    Post(
+        RichNotification,
+        PostDone,
+        Option<PostFailure>,
+        Arc<PostCancellation>,
+    ),
     Activated(uuid::Uuid),
     Failed {
         generation: u64,
@@ -327,7 +334,8 @@ fn show(
     note: &RichNotification,
     generation: u64,
     jobs: &mpsc::Sender<counted::Counted<Job>>,
-) -> windows::core::Result<Active> {
+    cancellation: &PostCancellation,
+) -> windows::core::Result<Option<Active>> {
     let icon = note
         .icon
         .as_ref()
@@ -398,11 +406,14 @@ fn show(
         let _ = failures.send(counted::Counted::new(Job::Failed { generation, code }));
         Ok(())
     }))?;
+    if !cancellation.commit() {
+        return Ok(None);
+    }
     notifier.Show(&active.toast)?;
     if icon.is_some() {
         active.icon.clone_from(&note.icon);
     }
-    Ok(active)
+    Ok(Some(active))
 }
 
 fn respond(posted: &Active, action: Option<&str>, responder: Option<&Responder>) {
@@ -420,6 +431,7 @@ fn worker(
     inbox: mpsc::Receiver<counted::Counted<Job>>,
     jobs: mpsc::Sender<counted::Counted<Job>>,
     pending: Arc<AtomicUsize>,
+    cancellations: PostCancellations,
     responder: Option<Responder>,
 ) {
     let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
@@ -443,10 +455,13 @@ fn worker(
         };
         let _counting = job.enter();
         match job.into_inner() {
-            Job::Post(note, done, failure) => {
+            Job::Post(note, done, failure, cancellation) => {
                 pending.fetch_sub(1, Ordering::Relaxed);
                 generation += 1;
-                let result = (|| -> anyhow::Result<Active> {
+                let result = (|| -> anyhow::Result<Option<Active>> {
+                    if cancellation.explicitly_cancelled() {
+                        return Ok(None);
+                    }
                     initialized.clone()?;
                     if responder.is_some() && activator.is_none() {
                         activator = Some(RegisteredActivator::new(&jobs)?);
@@ -459,10 +474,18 @@ fn worker(
                         &note,
                         generation,
                         &jobs,
+                        &cancellation,
                     )?)
                 })();
+                if let Some(token) = note.post_token() {
+                    cancellations.lock().remove(&(note.id.clone(), token));
+                }
+                if cancellation.explicitly_cancelled() {
+                    continue;
+                }
                 match result {
-                    Ok(mut posted) => {
+                    Ok(None) => {}
+                    Ok(Some(mut posted)) => {
                         posted.failure = failure;
                         active.retain(|old| old.id != posted.id);
                         let icon = if posted.icon.is_some() {
@@ -555,6 +578,7 @@ fn worker(
 pub struct DesktopNotifications {
     jobs: Mutex<Option<mpsc::Sender<counted::Counted<Job>>>>,
     pending: Arc<AtomicUsize>,
+    cancellations: PostCancellations,
     responder: Option<Responder>,
 }
 
@@ -571,6 +595,7 @@ impl DesktopNotifications {
         Self {
             jobs: Mutex::new(None),
             pending: Arc::default(),
+            cancellations: Arc::default(),
             responder,
         }
     }
@@ -584,8 +609,9 @@ impl DesktopNotifications {
         let responses = send.clone();
         let pending = self.pending.clone();
         let responder = self.responder.clone();
+        let cancellations = self.cancellations.clone();
         crate::counted::thread_under("ardia-toast-worker", crate::counted::token(), move || {
-            worker(receive, responses, pending, responder)
+            worker(receive, responses, pending, cancellations, responder)
         })?;
         *jobs = Some(send.clone());
         Ok(send)
@@ -619,6 +645,13 @@ impl Notifier for DesktopNotifications {
         self.enqueue(note, done, Some(failure));
     }
 
+    fn cancel_queued_post(&self, id: &str, token: u64) -> bool {
+        self.cancellations
+            .lock()
+            .get(&(id.to_owned(), token))
+            .is_some_and(|cancellation| cancellation.cancel())
+    }
+
     fn remove(&self, ids: &[String]) {
         if let Some(jobs) = self.jobs.lock().as_ref() {
             let _ = jobs.send(counted::Counted::new(Job::Remove(ids.to_vec())));
@@ -650,11 +683,20 @@ impl DesktopNotifications {
             done(failed);
             return;
         }
-        let job = counted::Counted::new(Job::Post(note.clone(), done, failure));
+        let cancellation = Arc::new(PostCancellation::default());
+        if let Some(token) = note.post_token() {
+            self.cancellations
+                .lock()
+                .insert((note.id.clone(), token), cancellation.clone());
+        }
+        let job = counted::Counted::new(Job::Post(note.clone(), done, failure, cancellation));
         if let Err(mpsc::SendError(job)) = jobs.send(job) {
+            if let Some(token) = note.post_token() {
+                self.cancellations.lock().remove(&(note.id.clone(), token));
+            }
             self.pending.fetch_sub(1, Ordering::Relaxed);
             job.run(|job| {
-                if let Job::Post(_, done, _) = job {
+                if let Job::Post(_, done, _, _) = job {
                     done(failed);
                 }
             });
@@ -728,13 +770,37 @@ mod tests {
         *desktop.jobs.lock() = Some(send);
         desktop.post("web:one", "One", "body");
         desktop.remove(&["web:one".into()]);
-        let Job::Post(note, _, _) = receive.try_recv().unwrap().into_inner() else {
+        let Job::Post(note, _, _, _) = receive.try_recv().unwrap().into_inner() else {
             panic!("expected a queued post");
         };
         assert_eq!(note.id, "web:one");
         assert!(
             matches!(receive.try_recv().unwrap().into_inner(), Job::Remove(ids) if ids == ["web:one"])
         );
+    }
+
+    #[test]
+    fn cancelling_a_queued_toast_only_blocks_its_own_show() {
+        let desktop = DesktopNotifications::default();
+        let (send, receive) = mpsc::channel();
+        *desktop.jobs.lock() = Some(send);
+        for token in [1, 2] {
+            desktop.post_rich(&RichNotification {
+                id: "web:same-tag".into(),
+                info: vec![("postToken".into(), token.to_string())],
+                ..RichNotification::default()
+            });
+        }
+        assert!(desktop.cancel_queued_post("web:same-tag", 2));
+        let Job::Post(_, _, _, first) = receive.try_recv().unwrap().into_inner() else {
+            panic!("expected the predecessor");
+        };
+        let Job::Post(_, _, _, second) = receive.try_recv().unwrap().into_inner() else {
+            panic!("expected the replacement");
+        };
+        assert!(first.commit());
+        assert!(!second.commit());
+        assert!(!desktop.cancel_queued_post("web:same-tag", 1));
     }
 
     #[test]

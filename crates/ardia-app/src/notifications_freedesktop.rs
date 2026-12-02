@@ -10,7 +10,8 @@ use oo7::zbus::zvariant::{Structure, Value};
 use parking_lot::{Condvar, Mutex};
 
 use super::{
-    IconPosted, NotificationResponse, Notifier, PostDone, PostReport, Responder, RichNotification,
+    IconPosted, NotificationResponse, Notifier, PostCancellation, PostDone, PostReport, Responder,
+    RichNotification,
 };
 
 pub const DESTINATION: &str = "org.freedesktop.Notifications";
@@ -413,7 +414,7 @@ impl Shared {
 }
 
 enum Job {
-    Show(RichNotification, Option<PostDone>, Arc<AtomicBool>),
+    Show(RichNotification, Option<PostDone>, Arc<PostCancellation>),
     Remove(HashSet<String>),
 }
 
@@ -432,7 +433,7 @@ impl Job {
 struct Pending {
     posts: VecDeque<crate::counted::Counted<Job>>,
     removals: Option<crate::counted::Counted<Job>>,
-    posting: Option<(String, Arc<AtomicBool>)>,
+    posting: Option<(String, Option<u64>, Arc<PostCancellation>)>,
     closed: bool,
 }
 
@@ -462,6 +463,12 @@ impl JobQueue {
         index
             .and_then(|index| pending.posts.remove(index))
             .is_some()
+            || pending
+                .posting
+                .as_ref()
+                .is_some_and(|(active_id, active_token, cancellation)| {
+                    active_id == id && *active_token == Some(token) && cancellation.cancel()
+                })
     }
 
     fn remove(&self, shared: &Shared, ids: &[String]) {
@@ -472,14 +479,14 @@ impl JobQueue {
             .partition(|job| matches!(job.get(), Job::Show(note, _, _) if ids.contains(&note.id)));
         pending.posts = remaining;
         let posting = pending.posting.as_ref();
-        if let Some((id, cancelled)) = posting
+        if let Some((id, _, cancelled)) = posting
             && ids.contains(id)
         {
-            cancelled.store(true, Ordering::Relaxed);
+            cancelled.remove();
         }
         let mut relevant: HashSet<_> = ids
             .iter()
-            .filter(|id| posting.is_some_and(|(posting, _)| posting == *id))
+            .filter(|id| posting.is_some_and(|(posting, _, _)| posting == *id))
             .cloned()
             .collect();
         for state in &shared.states {
@@ -524,7 +531,7 @@ impl JobQueue {
             }
             if let Some(post) = pending.posts.pop_front() {
                 if let Job::Show(note, _, cancelled) = post.get() {
-                    pending.posting = Some((note.id.clone(), cancelled.clone()));
+                    pending.posting = Some((note.id.clone(), note.post_token(), cancelled.clone()));
                 }
                 return Some(post);
             }
@@ -1123,7 +1130,7 @@ fn post_to(
     connection: &zbus::Connection,
     service: Service,
     note: &RichNotification,
-    cancelled: &AtomicBool,
+    cancelled: &PostCancellation,
     done: &mut Option<PostDone>,
 ) -> zbus::Result<()> {
     let owner = service
@@ -1140,9 +1147,6 @@ fn post_to(
     let previous_backend = service.backend.other();
     let previous = shared.state(previous_backend);
     let previous_owner = previous.service.lock().owner.clone();
-    if let Some(owner) = &previous_owner {
-        retry_closes(shared, connection, previous_backend, owner);
-    }
     let blocked = {
         let tracked = previous.tracked.lock();
         tracked.server_of(&note.id).is_some() && tracked.withdrawals.len() >= MAX_TRACKED
@@ -1151,6 +1155,9 @@ fn post_to(
         return Err(zbus::Error::Failure(
             "no notification withdrawal slot is available".into(),
         ));
+    }
+    if cancelled.cancelled() {
+        return Ok(());
     }
     reserve_slot(shared, connection, &note.id)?;
     let portal_server = (!desktop).then(|| NEXT_PORTAL_ID.fetch_add(1, Ordering::Relaxed));
@@ -1187,6 +1194,9 @@ fn post_to(
             let (posted, late) = await_post(
                 &state.tracked,
                 async {
+                    if cancelled.cancelled() {
+                        return Err(zbus::Error::Failure("notification post cancelled".into()));
+                    }
                     let reply = connection
                         .call_method(
                             Some(owner),
@@ -1235,6 +1245,9 @@ fn post_to(
             let (posted, late) = await_post(
                 &state.tracked,
                 async {
+                    if cancelled.cancelled() {
+                        return Err(zbus::Error::Failure("notification post cancelled".into()));
+                    }
                     connection
                         .call_method(
                             Some(owner),
@@ -1271,7 +1284,7 @@ fn post_to(
             let superseded = tracked
                 .server_of(&note.id)
                 .filter(|previous| *previous != server);
-            let closing = late || cancelled.load(Ordering::Relaxed);
+            let closing = late || !cancelled.commit();
             let answered = tracked.add_post(Shown {
                 id: note.id.clone(),
                 server,
@@ -1308,7 +1321,9 @@ fn post_to(
     } else {
         None
     };
-    if let Some(done) = done.take() {
+    if !cancelled.explicitly_cancelled()
+        && let Some(done) = done.take()
+    {
         done(PostReport {
             icon,
             ..PostReport::default()
@@ -1334,7 +1349,7 @@ fn show(
     shared: &Shared,
     connection: &zbus::Connection,
     note: &RichNotification,
-    cancelled: &AtomicBool,
+    cancelled: &PostCancellation,
     done: &mut Option<PostDone>,
 ) -> zbus::Result<()> {
     let service = service_for_post(shared, connection, note.silent)?;
@@ -1425,6 +1440,9 @@ fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
                         Some(connection) => show(&shared, connection, &note, &cancelled, &mut done),
                         None => Err(zbus::Error::Failure("no session bus".into())),
                     };
+                    if cancelled.explicitly_cancelled() {
+                        return;
+                    }
                     if let Err(problem) = &shown {
                         log::warn!("[notifications] a notification wasn't shown: {problem}");
                     }
@@ -3150,6 +3168,101 @@ mod tests {
     }
 
     #[test]
+    fn a_replacement_cancelled_during_cleanup_never_reaches_the_daemon() {
+        let bus = PrivateBus::start();
+        let (heard, hearing) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_service(bus.address.clone(), heard, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &note("same-tag"),
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        assert!(!report.recv_timeout(CALL_WAIT).unwrap().failed);
+        {
+            let mut tracked = notifier.shared.state(Backend::Desktop).tracked.lock();
+            tracked.add("earlier-cleanup", 1200, false, Vec::new(), false);
+            tracked.defer_withdrawal(1200);
+        }
+        call_fake_service(&bus.address, "HoldClose");
+        let mut replacement = note("same-tag");
+        replacement.info.push(("postToken".into(), "7".into()));
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &replacement,
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(1200)
+        ));
+        assert!(notifier.cancel_queued_post("same-tag", 7));
+        call_fake_service(&bus.address, "FinishClose");
+        assert!(matches!(
+            report.recv_timeout(CALL_WAIT),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert!(hearing.try_recv().is_err());
+        assert_eq!(
+            notifier
+                .shared
+                .state(Backend::Desktop)
+                .tracked
+                .lock()
+                .server_of("same-tag"),
+            Some(42)
+        );
+    }
+
+    #[test]
+    fn an_unrelated_portal_post_does_not_wait_for_a_stalled_desktop_withdrawal() {
+        let bus = PrivateBus::start();
+        let (desktop, from_desktop) = mpsc::channel();
+        let (portal, from_portal) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_service(bus.address.clone(), desktop, ready.clone());
+        fake_backend(Backend::Portal, bus.address.clone(), portal, ready);
+        for _ in 0..2 {
+            readied.recv_timeout(CALL_WAIT).unwrap();
+        }
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        let shared = &notifier.shared;
+        let connection = run(bus_of(Some(&bus.address))).unwrap();
+        for backend in Backend::ALL {
+            shared.adopt(
+                backend,
+                run(find_owner(&connection, backend, false)).unwrap(),
+            );
+        }
+        {
+            let mut tracked = shared.state(Backend::Desktop).tracked.lock();
+            tracked.add("stalled", 1200, false, Vec::new(), false);
+            tracked.defer_withdrawal(1200);
+        }
+        call_fake_service(&bus.address, "HoldClose");
+        notifier.post_rich(&note("healthy-portal"));
+        assert!(matches!(
+            from_portal.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Heard::Portal(_)
+        ));
+        assert!(from_desktop.try_recv().is_err());
+        assert_eq!(
+            shared
+                .state(Backend::Desktop)
+                .tracked
+                .lock()
+                .closing_servers(None),
+            [1200]
+        );
+    }
+
+    #[test]
     fn cancelling_a_queued_token_keeps_the_earlier_native_post_in_flight() {
         let bus = PrivateBus::start();
         let (heard, hearing) = mpsc::channel();
@@ -3170,7 +3283,7 @@ mod tests {
         second.info.push(("postToken".into(), "2".into()));
         notifier.post_rich(&second);
         assert!(notifier.cancel_queued_post("same-tag", 2));
-        assert!(!notifier.cancel_queued_post("same-tag", 1));
+        assert!(!notifier.cancel_queued_post("same-tag", 3));
         call_fake_service(&bus.address, "FinishPost");
         assert!(!report.recv_timeout(CALL_WAIT).unwrap().failed);
         notifier.remove(&["same-tag".into()]);

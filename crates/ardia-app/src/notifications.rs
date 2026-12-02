@@ -53,6 +53,51 @@ pub struct PostReport {
 pub type PostDone = Box<dyn FnOnce(PostReport) + Send>;
 pub type PostFailure = Box<dyn FnOnce(PostReport) + Send>;
 
+#[cfg(any(target_os = "linux", windows))]
+#[derive(Default)]
+pub(super) struct PostCancellation(std::sync::atomic::AtomicU8);
+
+#[cfg(any(target_os = "linux", windows))]
+impl PostCancellation {
+    const WAITING: u8 = 0;
+    const CANCELLED: u8 = 1;
+    #[cfg(target_os = "linux")]
+    const REMOVED: u8 = 2;
+    const COMMITTED: u8 = 3;
+
+    fn advance(&self, state: u8) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.0
+            .compare_exchange(Self::WAITING, state, Relaxed, Relaxed)
+            .is_ok()
+    }
+
+    pub(super) fn cancel(&self) -> bool {
+        self.advance(Self::CANCELLED)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn remove(&self) {
+        self.advance(Self::REMOVED);
+    }
+
+    pub(super) fn commit(&self) -> bool {
+        self.advance(Self::COMMITTED)
+    }
+
+    pub(super) fn explicitly_cancelled(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed) == Self::CANCELLED
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn cancelled(&self) -> bool {
+        matches!(
+            self.0.load(std::sync::atomic::Ordering::Relaxed),
+            Self::CANCELLED | Self::REMOVED
+        )
+    }
+}
+
 pub trait Notifier: Send + Sync {
     fn post_rich_with_failure(
         &self,

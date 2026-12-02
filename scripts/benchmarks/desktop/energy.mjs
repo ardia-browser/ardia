@@ -46,7 +46,7 @@ import { median } from "./median.mjs";
 import { kindOf, processRows } from "./processes.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(here, "../../../..");
+const repoRoot = resolve(here, "../../..");
 const { values: opt, positionals } = parseArgs({
   allowPositionals: true,
   options: {

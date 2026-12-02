@@ -726,10 +726,6 @@ impl AppCoordinator {
             return;
         }
         let config = self.config();
-        if !plan.updated {
-            self.save_release_notes_in_background(plan, false, |_| {});
-            return;
-        }
         let isolated = config.scratch || config.background;
         if !should_open_release_notes_after_update(
             true,
@@ -738,6 +734,10 @@ impl AppCoordinator {
             isolated,
             config.force_release_notes,
         ) {
+            return;
+        }
+        if !plan.updated {
+            self.save_release_notes_in_background(plan, false, |_| {});
             return;
         }
         if config.onboarding {
@@ -2005,6 +2005,35 @@ mod tests {
                 .map(|t| t.url.clone())
                 .as_deref(),
             Some("https://ardia.dev/release-notes#0.2.50-nightly.3")
+        );
+
+        let dev_downgrade = coordinator_for_release_notes(
+            dir.path(),
+            "0.2.50-nightly.2",
+            true,
+            "https://restored.example/",
+            crate::CoordinatorConfig {
+                dev_build: true,
+                scratch: false,
+                background: false,
+                force_release_notes: false,
+                ..crate::CoordinatorConfig::default()
+            },
+        );
+        let ddw = dev_downgrade.focused_window().expect("window");
+        assert_eq!(
+            dev_downgrade
+                .store()
+                .snapshot()
+                .view_tabs(ddw.as_str(), None)
+                .into_iter()
+                .map(|tab| tab.url.clone())
+                .collect::<Vec<_>>(),
+            vec!["https://restored.example/".to_owned()]
+        );
+        assert_eq!(
+            ardia_state::ntp_extras::load_release_notes(&data).map(|doc| doc.last_version),
+            Some("0.2.50-nightly.3".into())
         );
     }
 

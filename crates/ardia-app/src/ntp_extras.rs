@@ -58,11 +58,11 @@ fn store(dir: &Path) -> &'static Store {
     STORE.get_or_init(|| {
         let has_session = dir.join(SESSION_DOC).exists();
         let version = crate::cli::current_app_version();
-        Store::new(
-            dir.to_path_buf(),
+        let mut extras =
             ntp_extras::inspect_ntp_extras(&DataDir::new(dir), &version, has_session, now_ms())
-                .extras,
-        )
+                .extras;
+        extras.existing_user |= has_session;
+        Store::new(dir.to_path_buf(), extras)
     })
 }
 

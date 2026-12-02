@@ -7,6 +7,7 @@ import { showUndoToast } from "./undoToast";
 export function tidy(windowId: string, scope: TidyScope, profileId?: string) {
   let tidied: Tidied | null = null;
   useBrowser.setState((s) => {
+    if (scope === "tabs" && !s.settings.tidyTabs) return s;
     const [next, done] = tidying(s, windowId, profileId, scope);
     tidied = done;
     return next;

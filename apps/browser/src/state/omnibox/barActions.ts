@@ -58,7 +58,6 @@ const DEFS: ActionDef[] = [
   { command: "duplicateTab", needs: "tab" },
   { command: "renameTab", needs: "tab" },
   { command: "searchTabs" },
-  { command: "cleanUpTabs", keywords: ["tidy tabs"] },
   { command: "tidyPins", keywords: ["tidy pinned tabs", "organize pins", "pinned folders", "remove duplicate pins"], needs: "pins" },
   { command: "sortTabs", arg: "site", keywords: ["sort by site", "sort by domain", "order tabs"], needs: "sortable" },
   { command: "sortTabs", arg: "title", keywords: ["sort by title", "sort by name", "alphabetize tabs", "order tabs"], needs: "sortable" },

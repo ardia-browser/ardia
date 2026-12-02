@@ -9,7 +9,7 @@
   {"id":"duplicateTab","title":"Duplicate Tab"},
   {"id":"renameTab","title":"Rename Tab"},
   {"id":"searchTabs","title":"Search Tabs"},
-  {"id":"cleanUpTabs","title":"Clean Up Tabs","keywords":["tidy tabs"]},
+  {"id":"cleanUpTabs","title":"Clean Up Tabs"},
   {"id":"newGroupWithTabs","title":"New Group with Tab","keywords":["tab group"]},
   {"id":"reload","title":"Reload Page","keywords":["refresh"]},
   {"id":"forceReload","title":"Force Reload Page","keywords":["hard reload","hard refresh"]},

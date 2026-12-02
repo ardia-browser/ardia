@@ -809,7 +809,7 @@ struct Book {
     domains: HashMap<String, String>,
     save_pending: bool,
     trails: HashMap<TabId, Vec<(String, f64)>>,
-    under_way: HashMap<String, u64>,
+    under_way: HashMap<CarryKey, u64>,
     next_carry: u64,
     commits: HashMap<String, CommitLog>,
     clears: HashMap<String, u64>,
@@ -824,7 +824,16 @@ fn with_book<T>(run: impl FnOnce(&mut Book) -> T) -> T {
     run(guard.get_or_insert_with(Book::default))
 }
 
-pub(crate) fn carry_under_way(key: &str) -> bool {
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct CarryKey {
+    store: String,
+    profile: Option<ardia_state::ProfileId>,
+    site: String,
+    origin: Option<String>,
+    to: PageEngine,
+}
+
+pub(super) fn carry_under_way(key: &CarryKey) -> bool {
     with_book(|book| book.under_way.contains_key(key))
 }
 
@@ -886,11 +895,11 @@ impl Settlement {
 }
 
 thread_local! {
-    static RUNNING_CARRIES: std::cell::RefCell<HashMap<String, RunningCarry>> =
+    static RUNNING_CARRIES: std::cell::RefCell<HashMap<CarryKey, RunningCarry>> =
         std::cell::RefCell::new(HashMap::new());
 }
 
-fn running_carry(key: &str) -> Option<RunningCarry> {
+fn running_carry(key: &CarryKey) -> Option<RunningCarry> {
     let generation = with_book(|book| book.under_way.get(key).copied())?;
     RUNNING_CARRIES.with(|running| {
         running
@@ -902,7 +911,7 @@ fn running_carry(key: &str) -> Option<RunningCarry> {
 }
 
 #[cfg(test)]
-fn running_carry_wanted(key: &str) -> Option<bool> {
+fn running_carry_wanted(key: &CarryKey) -> Option<bool> {
     running_carry(key).map(|current| current.liveness.is_current())
 }
 
@@ -921,7 +930,7 @@ fn until_settled(
 }
 
 fn claimed_carry<F: Future<Output = SiteDataCarry> + 'static>(
-    key: String,
+    key: CarryKey,
     store: Option<StillWanted>,
     still: Option<StillWanted>,
     work: impl FnOnce(Rc<CarryClaim>, StillWanted) -> F,
@@ -948,6 +957,7 @@ fn claimed_carry<F: Future<Output = SiteDataCarry> + 'static>(
         key: key.clone(),
         generation,
         result: Rc::clone(&result),
+        site_turn: std::cell::Cell::new(None),
     });
     RUNNING_CARRIES.with(|running| {
         running.borrow_mut().insert(
@@ -1331,9 +1341,10 @@ struct Lane {
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct LaneKey {
-    profile: String,
-    origin: Option<String>,
+enum LaneKey {
+    SiteCarry { store: String, site: String },
+    StoreCommit(String),
+    OriginWrite { store: String, origin: String },
 }
 
 thread_local! {
@@ -1361,19 +1372,16 @@ impl Drop for LaneTurn {
 }
 
 fn enter_commit_lane(profile: &str) -> LocalBoxFuture<'static, LaneTurn> {
-    enter_lane(LaneKey {
-        profile: profile.to_owned(),
-        origin: None,
-    })
+    enter_lane(LaneKey::StoreCommit(profile.to_owned()))
 }
 
 pub(super) fn enter_storage_write_lane(
     profile: &str,
     origin: &str,
 ) -> LocalBoxFuture<'static, LaneTurn> {
-    enter_lane(LaneKey {
-        profile: profile.to_owned(),
-        origin: Some(origin.to_owned()),
+    enter_lane(LaneKey::OriginWrite {
+        store: profile.to_owned(),
+        origin: origin.to_owned(),
     })
 }
 
@@ -1419,9 +1427,10 @@ impl Drop for QueuedForLane {
 }
 
 struct CarryClaim {
-    key: String,
+    key: CarryKey,
     generation: u64,
     result: CarryResult,
+    site_turn: std::cell::Cell<Option<LaneTurn>>,
 }
 
 impl CarryClaim {
@@ -2386,7 +2395,13 @@ impl AppCoordinator {
         if !self.carries_site_data() {
             return futures::future::ready(SiteDataCarry::default()).boxed_local();
         }
-        let key = format!("{}|{site}|{to:?}", binding.store);
+        let key = CarryKey {
+            store: binding.store.clone(),
+            profile: binding.owner_id().cloned(),
+            site: site.clone(),
+            origin: origin.clone(),
+            to,
+        };
         let me = Arc::clone(self);
         let consent = ardia_telemetry::counts::consent_in_scope();
         let store: StillWanted = {
@@ -2430,6 +2445,12 @@ impl AppCoordinator {
         let profile = binding.store.as_str();
         let epoch = binding.epoch;
         let data_dir = self.config().data_dir.clone();
+        let site_turn = enter_lane(LaneKey::SiteCarry {
+            store: profile.to_owned(),
+            site: site.to_owned(),
+        })
+        .await;
+        carrying.site_turn.set(Some(site_turn));
         settle_clears(profile).await;
         if !wanted() {
             return SiteDataCarry::default();
@@ -3806,96 +3827,233 @@ mod tests {
         assert_eq!(imports, 1, "the surviving tab still gets a single carry");
     }
 
-    #[test]
-    fn site_data_carry_bulk_switch_keeps_the_joining_origin_alive() {
-        use ardia_state::Action;
-        use ardia_state::settings::{EngineMode, SettingsPatch};
+    fn carry_sibling_tab(
+        app: &AppCoordinator,
+        first: &TabId,
+        profile: Option<ProfileId>,
+        url: &str,
+    ) -> TabId {
+        let window = app
+            .store()
+            .read(|state| state.tabs[first].window_id.clone());
+        app.dispatch_action(ardia_state::Action::NewTab {
+            window,
+            tab: ardia_state::actions::NewTab {
+                profile,
+                url: Some(url.into()),
+                ..Default::default()
+            },
+        })
+        .unwrap()
+        .tab
+        .unwrap()
+    }
 
-        let site = "joined-bulk-carry.test";
+    fn carry_read_fixture(read: WebKitRead, wait: Option<oneshot::Receiver<()>>) {
+        WEBKIT_READ_FIXTURE.with(|fixture| {
+            fixture.replace(Some(Box::new(move |completed, _| {
+                async move {
+                    if let Some(wait) = wait {
+                        wait.await.unwrap();
+                    }
+                    completed();
+                    Some(read)
+                }
+                .boxed_local()
+            })));
+        });
+    }
+
+    fn carry_test_cookie(domain: &str) -> WebKitRead {
+        WebKitRead {
+            cookies: vec![PageCookie {
+                domain: domain.into(),
+                ..signed_in("login", "fake-session", None, true)
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn site_data_carry_shared_store_survives_starter_profile_deletion() {
+        use ardia_state::Action;
+
+        let site = "shared-store-carry.test";
+        let origin = format!("https://{site}");
+        let (app, mock, store, page) = carry_app_at("shared-store-carry", &origin);
+        let first = app.bridge.lock().tabs.by_right(&page).cloned().unwrap();
+        let original = ProfileId::new(&store);
+        let other = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Surviving carry owner".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        app.dispatch_action(Action::ShareProfileData {
+            profile: other.clone(),
+            with: original.clone(),
+        })
+        .unwrap();
+        let second = carry_sibling_tab(&app, &first, Some(other.clone()), &origin);
+        app.store().read(|state| {
+            assert_eq!(state.tabs[&second].profile_id, other);
+            assert_eq!(state.engine_profile(&other), store);
+        });
+        mock.set_devtools_handler("Network.getAllCookies", |_, _| Ok(json!({"cookies": []})));
+        chromium_accepts(&mock, &[]);
+        let (release, read) = oneshot::channel();
+        carry_read_fixture(WebKitRead::default(), Some(read));
+        let mut starter = app.carry_for_tab(&first, &origin, PageEngine::Chromium, None);
+        assert!((&mut starter).now_or_never().is_none());
+        let mut survivor = app.carry_for_tab(&second, &origin, PageEngine::Chromium, None);
+        assert!((&mut survivor).now_or_never().is_none());
+
+        let epoch = clear_epoch(&store);
+        app.dispatch_action(Action::DeleteProfile { profile: original })
+            .unwrap();
+        assert_eq!(clear_epoch(&store), epoch);
+        assert!(app.store().read(|state| state.tabs.contains_key(&second)));
+        carry_read_fixture(carry_test_cookie(site), None);
+        release.send(()).unwrap();
+        assert_eq!(starter.now_or_never(), Some(0));
+        assert_eq!(
+            survivor.now_or_never(),
+            Some(1),
+            "deleting a starter profile must not cancel the surviving profile's carry"
+        );
+        assert!(sent_same_sites(&mock).contains_key("login"));
+    }
+
+    #[test]
+    fn site_data_carry_surviving_origin_copies_its_own_storage() {
+        let site = "separate-origin-storage.test";
         let first_url = format!("https://a.{site}");
         let second_url = format!("https://b.{site}");
         for origin in [&first_url, &second_url] {
             remember_domain(&host_of_origin(origin), site);
         }
-        let (app, mock, profile, page) = carry_app_at("joined-bulk-carry", &first_url);
+        let (app, mock, profile, page) = carry_app_at("separate-origin-storage", &first_url);
         let first = app.bridge.lock().tabs.by_right(&page).cloned().unwrap();
-        let window = app
-            .store()
-            .read(|state| state.tabs[&first].window_id.clone());
-        let second = app
-            .dispatch_action(Action::NewTab {
-                window,
-                tab: ardia_state::actions::NewTab {
-                    url: Some(second_url.clone()),
-                    ..Default::default()
-                },
-            })
-            .unwrap()
-            .tab
-            .unwrap();
-        app.dispatch_quietly(Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("engineMode", "webkit")
-                .set("engineSwitchAsksAboutUnsavedWork", false),
-            from_sync: false,
-        })
-        .unwrap();
+        let second = carry_sibling_tab(&app, &first, None, &second_url);
+        mock.set_devtools_handler("Network.getAllCookies", |_, _| Ok(json!({"cookies": []})));
+        mock.set_service_handler("ac_local_storage_read", |_, _| Ok(json!({"items": []})));
+        mock.set_service_handler("ac_local_storage_write", |_, _| Ok(json!({"written": 1})));
+
         let (release, read) = oneshot::channel();
-        WEBKIT_READ_FIXTURE.with(|fixture| {
-            fixture.replace(Some(Box::new(move |completed, _| {
-                async move {
-                    read.await.unwrap();
-                    completed();
-                    Some(WebKitRead {
-                        cookies: vec![PageCookie {
-                            domain: site.into(),
-                            ..signed_in("login", "fake-session", None, true)
-                        }],
-                        ..Default::default()
-                    })
-                }
-                .boxed_local()
-            })));
-        });
-        mock.set_service_handler("ac_cookies_import", |_, data| {
-            assert_eq!(data["cookies"].as_array().unwrap().len(), 1);
-            Ok(json!({"imported": 1}))
+        carry_read_fixture(WebKitRead::default(), Some(read));
+        let mut starter = app.carry_for_tab(&first, &first_url, PageEngine::Chromium, None);
+        assert!((&mut starter).now_or_never().is_none());
+        let mut survivor = app.carry_for_tab(&second, &second_url, PageEngine::Chromium, None);
+        assert!((&mut survivor).now_or_never().is_none());
+        with_ledger(None, |ledger| {
+            assert_eq!(ledger[&profile].sites[site].origins, [first_url]);
         });
 
-        app.change_engine_mode(EngineMode::Automatic);
-        assert_eq!(app.engine_mode_pending(), Some(EngineMode::Automatic));
-        let (starter, survivor) = with_ledger(None, |ledger| {
-            let origins = &ledger[&profile].sites[site].origins;
+        app.dispatch_quietly(ardia_state::Action::CloseTabs {
+            tabs: vec![first],
+            last_closes_window: false,
+        })
+        .unwrap();
+        carry_read_fixture(
+            WebKitRead {
+                storage: BTreeMap::from([(
+                    second_url.clone(),
+                    Some(vec![("login".into(), "fake-storage".into())]),
+                )]),
+                ..Default::default()
+            },
+            None,
+        );
+        release.send(()).unwrap();
+        assert_eq!(starter.now_or_never(), Some(0));
+        assert_eq!(survivor.now_or_never(), Some(0));
+        with_ledger(None, |ledger| {
             assert_eq!(
-                origins.len(),
-                1,
-                "both origins must join one in-flight carry"
+                ledger[&profile]
+                    .storage
+                    .get(&second_url)
+                    .and_then(|storage| storage.get("login")),
+                Some(&storage_fingerprint("fake-storage")),
+                "the surviving origin's storage must land in Chromium"
             );
-            if origins[0] == first_url {
-                (first, second)
-            } else {
-                assert_eq!(origins[0], second_url);
-                (second, first)
-            }
         });
-        app.dispatch_quietly(Action::CloseTabs {
-            tabs: vec![starter],
+        assert_eq!(storage_writes(&mock), 1);
+    }
+
+    #[test]
+    fn site_data_carry_blocked_origin_does_not_cancel_an_allowed_origin() {
+        let site = "separate-origin-policy.test";
+        let first_url = format!("https://a.{site}");
+        let second_url = format!("https://b.{site}");
+        for origin in [&first_url, &second_url] {
+            remember_domain(&host_of_origin(origin), site);
+        }
+        let (app, mock, profile, page) = carry_app_at("separate-origin-policy", &first_url);
+        let first = app.bridge.lock().tabs.by_right(&page).cloned().unwrap();
+        let second = carry_sibling_tab(&app, &first, None, &second_url);
+        let blocked = first_url.clone();
+        mock.set_service_handler("ac_site_settings_get", move |_, data| {
+            let value = if data["origin"] == blocked {
+                "block"
+            } else {
+                "allow"
+            };
+            Ok(json!({"cookies": { "value": value }}))
+        });
+        mock.gate().hold_services(&["ac_site_settings_get"]);
+        mock.set_devtools_handler("Network.getAllCookies", |_, _| Ok(json!({"cookies": []})));
+        chromium_accepts(&mock, &[]);
+
+        let mut starter = app.carry_for_tab(&first, &first_url, PageEngine::Chromium, None);
+        assert!((&mut starter).now_or_never().is_none());
+        let mut allowed = app.carry_for_tab(&second, &second_url, PageEngine::Chromium, None);
+        assert!((&mut allowed).now_or_never().is_none());
+        assert_eq!(mock.gate().held().len(), 1);
+        with_ledger(None, |ledger| {
+            assert_eq!(ledger[&profile].sites[site].origins, [first_url]);
+        });
+        carry_read_fixture(carry_test_cookie(&host_of_origin(&second_url)), None);
+        mock.gate().stop_holding();
+        assert_eq!(mock.gate().release_all(), 1);
+        assert_eq!(starter.now_or_never(), Some(0));
+        assert_eq!(
+            allowed.now_or_never(),
+            Some(1),
+            "the allowed origin must use its own cookie policy"
+        );
+        assert!(sent_same_sites(&mock).contains_key("login"));
+    }
+
+    #[test]
+    fn site_data_carry_identical_tab_requests_keep_the_surviving_tab_live() {
+        let site = "same-origin-carry-tabs.test";
+        let origin = format!("https://{site}");
+        let (app, mock, _, page) = carry_app_at("same-origin-carry-tabs", &origin);
+        let first = app.bridge.lock().tabs.by_right(&page).cloned().unwrap();
+        let second = carry_sibling_tab(&app, &first, None, &format!("{origin}/second"));
+        mock.set_devtools_handler("Network.getAllCookies", |_, _| Ok(json!({"cookies": []})));
+        chromium_accepts(&mock, &[]);
+        let (release, read) = oneshot::channel();
+        carry_read_fixture(carry_test_cookie(site), Some(read));
+        let mut starter = app.carry_for_tab(&first, &origin, PageEngine::Chromium, None);
+        assert!((&mut starter).now_or_never().is_none());
+        let mut survivor = app.carry_for_tab(&second, &origin, PageEngine::Chromium, None);
+        assert!((&mut survivor).now_or_never().is_none());
+        app.dispatch_quietly(ardia_state::Action::CloseTabs {
+            tabs: vec![first],
             last_closes_window: false,
         })
         .unwrap();
         release.send(()).unwrap();
-        app.poll_parked();
-        app.store().read(|state| {
-            assert_eq!(state.settings.engine_mode, EngineMode::Automatic);
-            assert_eq!(tab_engine(state, survivor.as_str()), PageEngine::Chromium);
-        });
-        let imports = mock.calls().iter().filter(|call| {
-            matches!(call, ardia_engine::mock::MockCall::Service { name, .. } if name == "ac_cookies_import")
+        assert_eq!(starter.now_or_never(), Some(1));
+        assert_eq!(survivor.now_or_never(), Some(1));
+        let writes = mock.calls().iter().filter(|call| {
+            matches!(call, ardia_engine::mock::MockCall::DevTools(_, method, _) if method == "Network.setCookie")
         }).count();
-        assert_eq!(
-            imports, 1,
-            "the joined origin survives closure of the starter"
-        );
+        assert_eq!(writes, 1, "both tabs share the same write and receipt");
     }
 
     #[test]
@@ -5569,9 +5727,19 @@ mod tests {
         ));
     }
 
+    fn test_carry_key(site: &str, to: PageEngine) -> CarryKey {
+        CarryKey {
+            store: "p".into(),
+            profile: None,
+            site: site.into(),
+            origin: None,
+            to,
+        }
+    }
+
     #[test]
     fn a_carry_that_joins_another_gets_its_receipt() {
-        let key = "p|joined.example|Webkit".to_owned();
+        let key = test_carry_key("joined.example", PageEngine::Webkit);
         let (finish, finished) = futures::channel::oneshot::channel::<()>();
         let wanted: StillWanted = Rc::new(|| true);
         let running = claimed_carry(key.clone(), None, Some(wanted), move |_, _| async move {
@@ -5675,7 +5843,7 @@ mod tests {
 
     #[test]
     fn a_carry_dropped_at_its_deadline_frees_its_key() {
-        let key = "p|dropped.example|Webkit".to_owned();
+        let key = test_carry_key("dropped.example", PageEngine::Webkit);
         let carry = claimed_carry(key.clone(), None, None, |_, _| futures::future::pending());
         assert!(carry_under_way(&key));
         drop(carry);
@@ -5690,7 +5858,7 @@ mod tests {
 
     #[test]
     fn a_carry_cut_off_at_its_deadline_keeps_its_key_while_its_writer_runs() {
-        let key = "p|writing.example|Chromium".to_owned();
+        let key = test_carry_key("writing.example", PageEngine::Chromium);
         let writer: Rc<std::cell::RefCell<Option<Rc<CarryClaim>>>> = Rc::default();
         let held = Rc::clone(&writer);
         let carry = claimed_carry(key.clone(), None, None, move |carrying, _| {
@@ -5708,7 +5876,7 @@ mod tests {
 
     #[test]
     fn a_fresh_carry_never_joins_one_whose_caller_has_gone_stale() {
-        let key = "p|stale.example|Webkit".to_owned();
+        let key = test_carry_key("stale.example", PageEngine::Webkit);
         let stale: StillWanted = Rc::new(|| false);
         let running = claimed_carry(key.clone(), None, Some(stale), |_, _| {
             futures::future::pending()

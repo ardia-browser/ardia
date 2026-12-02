@@ -512,7 +512,7 @@ pub(crate) fn sleeper(delay: Duration) -> oneshot::Receiver<()> {
     crate::counted::sleep_under("ardia-site-sync-timer", delay)
 }
 
-pub fn until_carried(key: String) -> LocalBoxFuture<'static, SiteDataCarry> {
+pub(super) fn until_carried(key: site_data::CarryKey) -> LocalBoxFuture<'static, SiteDataCarry> {
     async move {
         let began = Instant::now();
         while site_data::carry_under_way(&key) && began.elapsed() < site_data::CARRY_DEADLINE {
@@ -548,6 +548,10 @@ impl WebKitStoreBinding {
             page: None,
             epoch,
         }
+    }
+
+    pub(super) fn owner_id(&self) -> Option<&ProfileId> {
+        self.owner.as_ref().map(|(owner, _)| owner)
     }
 
     pub(super) fn is_current(&self, app: &AppCoordinator) -> bool {

@@ -697,36 +697,27 @@ pub fn sync_at_launch(user_data_dir: &Path) -> Option<LinuxHostWatch> {
     let root = linux_config_root(|name| std::env::var_os(name))?;
     let paths = ["chromium", "google-chrome"]
         .into_iter()
-        .map(|browser| {
-            root.join(browser)
-                .join(HOSTS_DIR)
-                .to_str()
-                .map(str::to_owned)
-        })
-        .collect::<Option<Vec<_>>>();
+        .map(|browser| root.join(browser).join(HOSTS_DIR))
+        .collect();
     let active = std::sync::Arc::new(Mutex::new(true));
     let initial = active.lock();
-    let watcher = paths.map(|paths| {
+    let watcher = crate::folder_watch::FolderWatcher::new(Box::new({
         let running = active.clone();
-        let root = root.clone();
-        let user_data_dir = user_data_dir.to_path_buf();
-        let watcher = crate::folder_watch::FolderWatcher::new(Box::new(move |_| {
+        let config_root = root.clone();
+        let data_dir = user_data_dir.to_path_buf();
+        move |_| {
             let running = running.lock();
             if !*running {
                 return;
             }
-            sync_linux_hosts(&user_data_dir, Some(&root));
+            sync_linux_hosts(&data_dir, Some(&config_root));
             ardia_telemetry::counts::count("native_messaging_live_resyncs");
-        }));
-        watcher.watch(paths);
-        LinuxHostWatch {
-            watcher,
-            active: active.clone(),
         }
-    });
+    }));
+    watcher.watch_paths(paths);
     *LAUNCH_PROBE.lock() = Some(sync_linux_hosts(user_data_dir, Some(&root)));
     drop(initial);
-    watcher
+    Some(LinuxHostWatch { watcher, active })
 }
 
 #[cfg(target_os = "macos")]

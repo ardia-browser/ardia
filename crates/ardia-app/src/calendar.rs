@@ -182,6 +182,7 @@ pub struct CalendarHub {
     app_active: Mutex<Option<bool>>,
     notifier: Arc<dyn crate::notifications::Notifier>,
     notified: Arc<Mutex<std::collections::HashSet<String>>>,
+    alert_delivery: Mutex<()>,
     refreshes: Mutex<RefreshOrder>,
 }
 
@@ -229,6 +230,7 @@ impl CalendarHub {
             app_active: Mutex::new(None),
             notifier,
             notified: Arc::default(),
+            alert_delivery: Mutex::default(),
             refreshes: Mutex::new(RefreshOrder::default()),
         })
     }
@@ -399,11 +401,16 @@ impl CalendarHub {
             return;
         };
         let always = live.calendar.alert_condition == ardia_state::live::AlertCondition::Always;
+        let app_active = *self.app_active.lock();
+        if !always || app_active.unwrap_or_else(|| self.notifier.app_active()) {
+            return;
+        }
+        let _delivery = self.alert_delivery.lock();
         if self
-            .app_active
-            .lock()
-            .unwrap_or_else(|| self.notifier.app_active())
-            || !always
+            .live
+            .snapshot()
+            .dismissed_alerts
+            .contains(&event.occurrence)
             || !self.notified.lock().insert(event.occurrence.clone())
         {
             return;
@@ -429,7 +436,10 @@ impl CalendarHub {
 
     pub fn dismiss(&self, occurrence: &str) {
         self.live.update(true, |s| s.dismiss_alert(occurrence));
-        self.notifier.remove(&[format!("meeting:{occurrence}")]);
+        {
+            let _delivery = self.alert_delivery.lock();
+            self.notifier.remove(&[format!("meeting:{occurrence}")]);
+        }
         self.set(|v| {
             if v.alert.as_ref().is_some_and(|a| a.occurrence == occurrence) {
                 v.alert = None;
@@ -1491,6 +1501,58 @@ mod tests {
             vec![format!("meeting:{occurrence}")]
         );
         *notifier.active.lock() = true;
+    }
+
+    #[test]
+    fn a_calendar_occurrence_dismissed_before_submission_is_not_posted() {
+        use crate::notifications::Notifier;
+        use std::sync::mpsc;
+
+        struct PausedNotifier {
+            selected: mpsc::Sender<()>,
+            resume: Mutex<mpsc::Receiver<()>>,
+            posted: Mutex<Vec<String>>,
+        }
+
+        impl Notifier for PausedNotifier {
+            fn post(&self, id: &str, _: &str, _: &str) {
+                self.posted.lock().push(id.to_owned());
+            }
+
+            fn remove(&self, _: &[String]) {}
+
+            fn app_active(&self) -> bool {
+                self.selected.send(()).unwrap();
+                self.resume
+                    .lock()
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap();
+                false
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let (selected, selection) = mpsc::channel();
+        let (resume, resume_wait) = mpsc::channel();
+        let notifier = Arc::new(PausedNotifier {
+            selected,
+            resume: Mutex::new(resume_wait),
+            posted: Mutex::default(),
+        });
+        let hub = fixture_hub_with(dir.path(), notifier.clone());
+        hub.live
+            .update(false, |s| s.calendar.alert_lead = "5".into());
+        hub.note_app_active(true);
+        hub.refresh();
+        *hub.app_active.lock() = None;
+        let timer = hub.clone();
+        let pending = std::thread::spawn(move || timer.check_alerts());
+        selection.recv_timeout(Duration::from_secs(5)).unwrap();
+        let occurrence = hub.view().alert.as_ref().unwrap().occurrence.clone();
+        hub.dismiss(&occurrence);
+        resume.send(()).unwrap();
+        pending.join().unwrap();
+        assert!(notifier.posted.lock().is_empty());
     }
 
     #[test]

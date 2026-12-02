@@ -769,3 +769,213 @@ fn dragging_an_unpinned_split_row_beside_a_collapsed_unpinned_folder_keeps_the_s
         "unpinned split lands after collapsed unpinned folder: {ord:?}"
     );
 }
+
+#[gpui::test]
+fn dragging_a_tile_folder_to_lower_edge_of_collapsed_folder_with_active_tab_keeps_it_outside(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let initial = browser.active();
+    let members = make_tile_folder(
+        &browser,
+        cx,
+        &["https://actf0.test/", "https://actf1.test/"],
+    );
+    let t: Vec<TabId> = (0..3)
+        .map(|i| browser.new_tab(cx, &format!("https://actl{i}.test/")))
+        .collect();
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: initial.clone(),
+        },
+    );
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let folder = make_group(
+        &browser,
+        cx,
+        &[&initial, &t[0]],
+        "CollapsedActive",
+        false,
+        true,
+    );
+    assert!(
+        browser
+            .bounds(cx, crate::tests::support::tab_row_selector(&initial))
+            .is_some(),
+        "active tab remains visible under collapsed folder"
+    );
+    let from = browser
+        .bounds(cx, "folder-tile")
+        .expect("the tile folder")
+        .center();
+    let below = tab_row(&browser, cx, &t[2]).center();
+    let lower_edge = group_header_bottom(&browser, &folder);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    let lift = from + point(px(0.), px(12.));
+    visual.simulate_mouse_move(lift, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    creep(&mut visual, lift, below);
+    creep(&mut visual, below, lower_edge);
+    for _ in 0..3 {
+        visual.simulate_mouse_move(lower_edge, MouseButton::Left, Modifiers::none());
+        visual.run_until_parked();
+    }
+    let aimed = with_drag(browser.window.as_str(), |s| s.spot.clone());
+    release(&mut visual, lower_edge);
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    assert_eq!(
+        aimed,
+        Some(DropSpot::AfterRow(
+            crate::sidebar::drag_motion::group_row_key(&folder)
+        )),
+        "lower edge of collapsed header with visible active tab aims after the folder"
+    );
+    let state = browser.state();
+    for tab in &members {
+        assert_eq!(
+            pin_of(&browser, tab),
+            None,
+            "tile folder member unpins; aimed={aimed:?}"
+        );
+        assert_eq!(
+            state.group_of(tab.as_str()).map(|g| g.id.clone()),
+            None,
+            "tile folder member stays outside collapsed folder; aimed={aimed:?}"
+        );
+    }
+    assert_eq!(
+        state.groups[&folder].tab_ids,
+        vec![initial.clone(), t[0].clone()],
+        "collapsed folder stays unchanged"
+    );
+    let ord = order(&browser);
+    assert!(
+        at(&ord, &t[0]) < at(&ord, &members[0]) && at(&ord, &t[0]) < at(&ord, &members[1]),
+        "tile folder members land after the collapsed folder: {ord:?}"
+    );
+}
+
+#[gpui::test]
+fn dragging_first_nested_folder_to_expanded_parent_top_edge_places_it_above_parent(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let t: Vec<TabId> = (0..5)
+        .map(|i| browser.new_tab(cx, &format!("https://fnf{i}.test/")))
+        .collect();
+    browser.act(cx, Action::ActivateTab { tab: t[4].clone() });
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let outer = make_group(&browser, cx, &[&t[0], &t[1], &t[2]], "Outer", true, false);
+    let inner = make_group(&browser, cx, &[&t[0], &t[1]], "Inner", true, true);
+    assert_eq!(
+        browser.state().groups[&inner].parent_id,
+        Some(outer.clone())
+    );
+    let from = group_header_center(&browser, &inner);
+    let target = group_header_top(&browser, &outer);
+    let aimed = drag_to(&browser, cx, from, target);
+    assert_eq!(
+        aimed,
+        Some(DropSpot::BeforeRow(
+            crate::sidebar::drag_motion::group_row_key(&outer)
+        )),
+        "drag aims at the expanded parent's top edge"
+    );
+    let state = browser.state();
+    assert!(state.groups[&inner].pinned, "moved folder stays pinned");
+    assert_eq!(
+        state.groups[&inner].parent_id, None,
+        "moved folder leaves its parent"
+    );
+    assert_eq!(
+        state.groups[&outer].tab_ids,
+        vec![t[2].clone()],
+        "parent keeps its remaining tab"
+    );
+    let ord = order(&browser);
+    assert!(
+        at(&ord, &t[0]) < at(&ord, &t[2]) && at(&ord, &t[1]) < at(&ord, &t[2]),
+        "first nested folder lands above its parent, not below it: {ord:?}"
+    );
+}
+
+#[gpui::test]
+fn dragging_first_split_in_expanded_folder_to_folder_top_edge_places_it_above_folder(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let t: Vec<TabId> = (0..5)
+        .map(|i| browser.new_tab(cx, &format!("https://fsp{i}.test/")))
+        .collect();
+    browser.act(cx, Action::ActivateTab { tab: t[4].clone() });
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let folder = make_group(
+        &browser,
+        cx,
+        &[&t[0], &t[1], &t[2]],
+        "Expanded",
+        false,
+        false,
+    );
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: vec![t[0].clone(), t[1].clone()],
+            orientation: ardia_state::model::Orientation::Horizontal,
+        },
+    );
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let split_id = browser
+        .state()
+        .split_of(t[0].as_str())
+        .expect("a split inside the expanded folder")
+        .id
+        .clone();
+    let split_sel: &'static str =
+        Box::leak(format!("split-row:{}", split_id.as_str()).into_boxed_str());
+    let from = browser
+        .bounds(cx, split_sel)
+        .expect("the split row")
+        .center();
+    let target = group_header_top(&browser, &folder);
+    let aimed = drag_to(&browser, cx, from, target);
+    assert_eq!(
+        aimed,
+        Some(DropSpot::BeforeRow(
+            crate::sidebar::drag_motion::group_row_key(&folder)
+        )),
+        "drag aims at the expanded folder's top edge"
+    );
+    let state = browser.state();
+    assert_eq!(
+        state.split_of(t[0].as_str()).map(|s| s.id.clone()),
+        Some(split_id.clone()),
+        "pane 1 keeps its split id"
+    );
+    assert_eq!(
+        state.split_of(t[1].as_str()).map(|s| s.id.clone()),
+        Some(split_id),
+        "pane 2 keeps its split id"
+    );
+    assert_eq!(pin_of(&browser, &t[0]), None);
+    assert_eq!(pin_of(&browser, &t[1]), None);
+    assert_eq!(state.group_of(t[0].as_str()), None);
+    assert_eq!(state.group_of(t[1].as_str()), None);
+    assert_eq!(
+        state.groups[&folder].tab_ids,
+        vec![t[2].clone()],
+        "folder keeps its remaining tab"
+    );
+    let ord = order(&browser);
+    assert!(
+        at(&ord, &t[0]) < at(&ord, &t[2]) && at(&ord, &t[1]) < at(&ord, &t[2]),
+        "first split lands above the expanded folder, not below it: {ord:?}"
+    );
+}

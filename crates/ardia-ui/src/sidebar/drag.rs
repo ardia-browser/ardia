@@ -833,21 +833,6 @@ pub fn row_snapshot(
         .filter(|(key, _)| split_row_id(key).is_some())
         .flat_map(|(_, s)| s.panes.iter())
         .collect();
-    let shown_groups: HashSet<&str> = rows
-        .iter()
-        .filter(|(id, ..)| !panes.contains(id))
-        .filter_map(|(id, ..)| {
-            let lead = splits
-                .get(id)
-                .and_then(|split| split.panes.first())
-                .unwrap_or(id);
-            folded_heads
-                .get(id)
-                .and_then(|head| head.parent.as_ref())
-                .or_else(|| groups.get(lead))
-                .map(GroupId::as_str)
-        })
-        .collect();
     let mut all: Vec<RowFrame> = rows
         .into_iter()
         .filter(|(id, ..)| !panes.contains(id))
@@ -861,8 +846,7 @@ pub fn row_snapshot(
                 return None;
             }
             let group_key = folded_group_id(&id);
-            let open_group = folded_heads.get(&id).is_some_and(|head| !head.collapsed)
-                || group_key.is_some_and(|g| shown_groups.contains(g));
+            let open_group = folded_heads.get(&id).is_some_and(|head| !head.collapsed);
             Some(RowFrame {
                 lane: Lane {
                     pinned: matches!(pin, Some(TabPin::Row)),
@@ -2318,7 +2302,7 @@ impl DropContext {
         let before = match self.row_spot(state.spot.clone()?) {
             DropSpot::BeforeRow(target) => match self.folded.get(&target) {
                 Some(head) if panes.contains(&head.first) => {
-                    next_outside(&self.order, &head.last, &panes)
+                    next_outside(&self.order, &head.first, &panes)
                 }
                 Some(head) => Some(head.first.clone()),
                 None if panes.contains(&target) => next_outside(&self.order, &target, &panes),
@@ -2840,7 +2824,7 @@ pub fn group_drop_messages(
         DropSpot::BeforeRow(target) => match folded.get(target) {
             Some(head) => (
                 if members.contains(&head.first) {
-                    after(&head.last)
+                    after(&head.first)
                 } else {
                     Some(head.first.clone())
                 },
@@ -4764,6 +4748,38 @@ mod tests {
         assert!(matches!(
             &after[..],
             [Msg::Store(Action::MoveGroup { before: Some(b), pinned: true, parent: None, .. })] if *b == id("u1")
+        ));
+    }
+
+    #[test]
+    fn a_first_nested_group_dropped_before_its_parent_head_anchors_before_the_parents_next_tab() {
+        let order = vec![id("a1"), id("a2"), id("rest"), id("outside")];
+        let parent_key = drag_motion::group_row_key(&GroupId::new("outer"));
+        let pins: HashMap<TabId, Option<TabPin>> = [(parent_key.clone(), Some(TabPin::Row))].into();
+        let groups = HashMap::new();
+        let folded: HashMap<TabId, FoldedHead> = [(
+            parent_key.clone(),
+            FoldedHead {
+                first: id("a1"),
+                last: id("rest"),
+                parent: None,
+                collapsed: false,
+            },
+        )]
+        .into();
+        let members: HashSet<TabId> = [id("a1"), id("a2")].into_iter().collect();
+        let before = group_drop_messages(
+            &order,
+            &pins,
+            &groups,
+            &folded,
+            GroupId::new("inner"),
+            &DropSpot::BeforeRow(parent_key),
+            &members,
+        );
+        assert!(matches!(
+            &before[..],
+            [Msg::Store(Action::MoveGroup { before: Some(b), pinned: true, parent: None, .. })] if *b == id("rest")
         ));
     }
 

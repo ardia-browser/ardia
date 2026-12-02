@@ -118,67 +118,101 @@ fn min_legacy_icon_len(tag: &[u8]) -> Option<usize> {
 #[cfg(target_os = "macos")]
 mod macos_icns {
     use std::ffi::c_void;
+    use std::ptr::NonNull;
 
-    type Ref = *const c_void;
+    use objc2_core_foundation::{CFData, CFRetained, CGPoint, CGRect, CGSize};
+    use objc2_core_graphics::{
+        CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
+    };
 
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
-        fn CFDataCreate(allocator: Ref, bytes: *const u8, length: isize) -> Ref;
-        fn CFRelease(object: Ref);
+        fn CFRelease(object: *const c_void);
     }
 
     #[link(name = "ImageIO", kind = "framework")]
     unsafe extern "C" {
-        fn CGImageSourceCreateWithData(data: Ref, options: Ref) -> Ref;
-        fn CGImageSourceGetCount(source: Ref) -> usize;
-        fn CGImageSourceCreateImageAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
+        fn CGImageSourceCreateWithData(data: *const CFData, options: *const c_void) -> *mut c_void;
+        fn CGImageSourceGetCount(source: *const c_void) -> usize;
+        fn CGImageSourceCreateImageAtIndex(
+            source: *const c_void,
+            index: usize,
+            options: *const c_void,
+        ) -> *mut CGImage;
     }
 
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGImageGetWidth(image: *mut c_void) -> usize;
-        fn CGImageGetHeight(image: *mut c_void) -> usize;
-    }
+    pub(super) struct ImageSource(NonNull<c_void>);
 
-    struct Owned(Ref);
-
-    impl Owned {
-        fn new(object: Ref) -> Option<Self> {
-            (!object.is_null()).then_some(Self(object))
+    impl ImageSource {
+        pub(super) fn from_raw(object: *mut c_void) -> Option<Self> {
+            NonNull::new(object).map(Self)
         }
     }
 
-    impl Drop for Owned {
+    impl Drop for ImageSource {
         fn drop(&mut self) {
-            unsafe { CFRelease(self.0) };
+            unsafe { CFRelease(self.0.as_ptr().cast()) };
         }
+    }
+
+    fn renders_visible_pixels(image: &CGImage) -> bool {
+        let width = CGImage::width(Some(image));
+        let height = CGImage::height(Some(image));
+        if width == 0 || height == 0 {
+            return false;
+        }
+        let draw_width = width.min(32);
+        let draw_height = height.min(32);
+        let bytes_per_row = draw_width * 4;
+        let mut pixels = vec![0u8; bytes_per_row * draw_height];
+        let Some(color_space) = CGColorSpace::new_device_rgb() else {
+            return false;
+        };
+        let Some(context) = (unsafe {
+            CGBitmapContextCreate(
+                pixels.as_mut_ptr().cast(),
+                draw_width,
+                draw_height,
+                8,
+                bytes_per_row,
+                Some(&color_space),
+                CGImageAlphaInfo::PremultipliedLast.0,
+            )
+        }) else {
+            return false;
+        };
+        let rect = CGRect::new(
+            CGPoint::new(0.0, 0.0),
+            CGSize::new(draw_width as f64, draw_height as f64),
+        );
+        CGContext::draw_image(Some(&context), rect, Some(image));
+        pixels.iter().any(|&byte| byte != 0)
     }
 
     pub(super) fn decodes_image(bytes: &[u8]) -> bool {
-        let Ok(length) = isize::try_from(bytes.len()) else {
-            return false;
-        };
-        let Some(data) =
-            Owned::new(unsafe { CFDataCreate(std::ptr::null(), bytes.as_ptr(), length) })
-        else {
-            return false;
-        };
-        let Some(source) =
-            Owned::new(unsafe { CGImageSourceCreateWithData(data.0, std::ptr::null()) })
-        else {
-            return false;
-        };
-        if unsafe { CGImageSourceGetCount(source.0) } == 0 {
+        if isize::try_from(bytes.len()).is_err() {
             return false;
         }
-        let Some(image) =
-            Owned::new(unsafe { CGImageSourceCreateImageAtIndex(source.0, 0, std::ptr::null()) })
-        else {
+        let data = CFData::from_bytes(bytes);
+        let Some(source) = ImageSource::from_raw(unsafe {
+            CGImageSourceCreateWithData(CFRetained::as_ptr(&data).as_ptr(), std::ptr::null())
+        }) else {
             return false;
         };
-        unsafe {
-            CGImageGetWidth(image.0.cast_mut()) > 0 && CGImageGetHeight(image.0.cast_mut()) > 0
+        let count = unsafe { CGImageSourceGetCount(source.0.as_ptr().cast()) };
+        for index in 0..count {
+            let raw = unsafe {
+                CGImageSourceCreateImageAtIndex(source.0.as_ptr().cast(), index, std::ptr::null())
+            };
+            let Some(image) = NonNull::new(raw).map(|ptr| unsafe { CFRetained::from_raw(ptr) })
+            else {
+                continue;
+            };
+            if renders_visible_pixels(&image) {
+                return true;
+            }
         }
+        false
     }
 }
 
@@ -241,6 +275,8 @@ fn has_valid_icns_payload(payload: &[u8]) -> bool {
     }
 }
 
+const CUSTOM_ICON_RESOURCE_ID: i16 = -16455;
+
 pub fn has_valid_icon_resource(rsrc: &[u8]) -> bool {
     if rsrc.len() < 286 {
         return false;
@@ -282,9 +318,18 @@ pub fn has_valid_icon_resource(rsrc: &[u8]) -> bool {
     let Some(type_list_rel) = read_u16(map_off + 24) else {
         return false;
     };
+    let Some(name_list_rel) = read_u16(map_off + 26) else {
+        return false;
+    };
     let Some(type_list_off) = map_off.checked_add(type_list_rel) else {
         return false;
     };
+    let Some(name_list_off) = map_off.checked_add(name_list_rel) else {
+        return false;
+    };
+    if name_list_off > map_end {
+        return false;
+    }
     let Some(num_types_minus_1) = read_i16(type_list_off) else {
         return false;
     };
@@ -298,7 +343,7 @@ pub fn has_valid_icon_resource(rsrc: &[u8]) -> bool {
     else {
         return false;
     };
-    if entries_end > map_end {
+    if entries_end > name_list_off {
         return false;
     }
 
@@ -329,11 +374,14 @@ pub fn has_valid_icon_resource(rsrc: &[u8]) -> bool {
         else {
             return false;
         };
-        if refs_end > map_end {
+        if ref_list_off < entries_end || refs_end > name_list_off {
             continue;
         }
         for j in 0..count {
             let ref_entry = ref_list_off + j * 12;
+            if read_i16(ref_entry) != Some(CUSTOM_ICON_RESOURCE_ID) {
+                continue;
+            }
             let Some(off_bytes) = rsrc.get(ref_entry + 5..ref_entry + 8) else {
                 continue;
             };
@@ -891,7 +939,7 @@ mod tests {
             .map(|disk| BundleIconWriter::new(Arc::clone(disk) as Arc<dyn IconDisk>))
             .collect();
 
-        for id in ["midnight", "daylight", "plum", "ocean", "noir", "plum"] {
+        for id in ["midnight", "daylight", "plum", "ocean", "noir", "amber"] {
             for writer in &writers {
                 writer.sync(id, true);
             }
@@ -901,7 +949,7 @@ mod tests {
         while Instant::now() < deadline {
             if disks
                 .iter()
-                .all(|disk| disk.icon.lock().unwrap().as_deref() == Some("plum"))
+                .all(|disk| disk.icon.lock().unwrap().as_deref() == Some("amber"))
             {
                 break;
             }
@@ -909,7 +957,7 @@ mod tests {
         }
 
         for disk in &disks {
-            assert_eq!(disk.icon.lock().unwrap().as_deref(), Some("plum"));
+            assert_eq!(disk.icon.lock().unwrap().as_deref(), Some("amber"));
         }
         assert_eq!(peak.load(Ordering::SeqCst), 1);
     }
@@ -1062,8 +1110,35 @@ mod tests {
             &[0u8; 758]
         )));
 
+        let mut wrong_id_fork = minimal_icns_resource_fork();
+        let wrong_id_map_off = u32::from_be_bytes(wrong_id_fork[4..8].try_into().unwrap()) as usize;
+        let wrong_id_ref = wrong_id_map_off + 28 + 10;
+        wrong_id_fork[wrong_id_ref..wrong_id_ref + 2].copy_from_slice(&128i16.to_be_bytes());
+        assert!(!has_valid_icon_resource(&wrong_id_fork));
+
+        let mut overlapping_ref_fork = minimal_icns_resource_fork();
+        let overlap_map_off =
+            u32::from_be_bytes(overlapping_ref_fork[4..8].try_into().unwrap()) as usize;
+        let overlap_type_list = overlap_map_off + 28;
+        overlapping_ref_fork[overlap_type_list + 8..overlap_type_list + 10]
+            .copy_from_slice(&2u16.to_be_bytes());
+        assert!(!has_valid_icon_resource(&overlapping_ref_fork));
+
         #[cfg(target_os = "macos")]
         {
+            assert!(macos_icns::ImageSource::from_raw(std::ptr::null_mut()).is_none());
+
+            let mut dot_img = image::RgbaImage::new(128, 128);
+            dot_img.put_pixel(0, 0, image::Rgba([0xff, 0x00, 0x00, 0xff]));
+            let mut dot_png = std::io::Cursor::new(Vec::new());
+            dot_img
+                .write_to(&mut dot_png, image::ImageFormat::Png)
+                .unwrap();
+            assert!(has_valid_icon_resource(&single_chunk_icns_resource_fork(
+                *b"ic07",
+                &dot_png.into_inner()
+            )));
+
             assert!(!has_valid_icon_resource(&metadata_only_icns_resource_fork()));
             assert!(!has_valid_icon_resource(&single_chunk_icns_resource_fork(
                 *b"TOC ",
@@ -1083,6 +1158,21 @@ mod tests {
             assert!(!has_valid_icon_resource(&single_chunk_icns_resource_fork(
                 *b"ic07",
                 &[]
+            )));
+            assert!(!has_valid_icon_resource(&single_chunk_icns_resource_fork(
+                *b"ic07",
+                &[0x00]
+            )));
+            assert!(!has_valid_icon_resource(&single_chunk_icns_resource_fork(
+                *b"ic07", b"PNG!"
+            )));
+            assert!(!has_valid_icon_resource(&single_chunk_icns_resource_fork(
+                *b"ic07",
+                &png128[..24]
+            )));
+            assert!(!has_valid_icon_resource(&single_chunk_icns_resource_fork(
+                *b"ic07",
+                &png128[..png128.len() / 2]
             )));
             let mut truncated_icns = Vec::new();
             truncated_icns.extend_from_slice(b"icns");
@@ -1384,6 +1474,7 @@ mod tests {
         });
 
         entered_rx.recv().unwrap();
+        assert!(queue.state.try_lock().is_err());
 
         let (t2_ready_tx, t2_ready_rx) = mpsc::channel();
         let q2 = Arc::clone(&queue);
@@ -1402,9 +1493,6 @@ mod tests {
         });
 
         t2_ready_rx.recv().unwrap();
-        for _ in 0..8 {
-            std::thread::yield_now();
-        }
         release_tx.send(()).unwrap();
 
         assert!(!t1.join().unwrap());

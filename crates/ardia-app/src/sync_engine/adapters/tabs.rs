@@ -431,6 +431,13 @@ impl Adapter for SentTabsAdapter {
                 received.insert(key.clone(), Value::from(records.now));
                 records.landed(key);
             }
+        } else {
+            let anchor_slot = sent_tab_anchor_slot(&self.profile);
+            self.cx
+                .memory
+                .lock()
+                .slot::<SentTabAnchors>(&anchor_slot)
+                .clear();
         }
         for key in unusable {
             received.insert(key.clone(), Value::from(records.now));
@@ -525,6 +532,23 @@ pub fn received_toast_text(
 
 type Opened = (WindowId, TabId, SendRecord, DeviceKind, String);
 
+#[derive(Clone, Default)]
+struct SentTabAnchors {
+    deferred_keys: HashSet<String>,
+    opened_by_window: std::collections::HashMap<WindowId, Vec<TabId>>,
+}
+
+impl SentTabAnchors {
+    fn clear(&mut self) {
+        self.deferred_keys.clear();
+        self.opened_by_window.clear();
+    }
+}
+
+fn sent_tab_anchor_slot(profile: &ProfileId) -> String {
+    format!("sent_tab_anchors:{profile}")
+}
+
 pub fn deliver_sent_tabs(
     cx: &CycleContext,
     profile: &ProfileId,
@@ -541,14 +565,21 @@ pub fn deliver_sent_tabs(
         .collect();
     let mut delivered: Vec<String> = Vec::new();
     let mut opened: Vec<Opened> = Vec::new();
-    let anchor_slot = format!("sent_tab_anchors:{profile}");
-    let mut last_opened: std::collections::HashMap<WindowId, TabId> = cx
-        .memory
-        .lock()
-        .slot::<std::collections::HashMap<WindowId, TabId>>(&anchor_slot)
-        .clone();
-    let mut blocked = false;
-    for (key, send) in arrived {
+    let anchor_slot = sent_tab_anchor_slot(profile);
+    let mut opened_by_window: std::collections::HashMap<WindowId, Vec<TabId>> = {
+        let mut memory = cx.memory.lock();
+        let saved = memory.slot::<SentTabAnchors>(&anchor_slot);
+        if arrived
+            .iter()
+            .any(|(key, _)| saved.deferred_keys.contains(key))
+        {
+            saved.opened_by_window.clone()
+        } else {
+            std::collections::HashMap::new()
+        }
+    };
+    let mut blocked_at: Option<usize> = None;
+    for (idx, (key, send)) in arrived.iter().enumerate() {
         let state = cx.host.state();
         let sender = devices.get(&send.from);
         let name = sender
@@ -559,7 +590,21 @@ pub fn deliver_sent_tabs(
             .to_owned();
         let outcome = match front_window_showing(&state, profile) {
             Some(window) => {
-                let after = last_opened.get(&window).cloned();
+                let after = opened_by_window.get(&window).and_then(|chain| {
+                    let w = state.windows.get(&window)?;
+                    chain
+                        .iter()
+                        .rev()
+                        .find(|id| {
+                            w.tab_ids.contains(id)
+                                && !state.in_pinned_container(id.as_str())
+                                && state
+                                    .tabs
+                                    .get(*id)
+                                    .is_some_and(|t| &t.profile_id == profile)
+                        })
+                        .cloned()
+                });
                 cx.host
                     .dispatch(Action::NewTab {
                         window: window.clone(),
@@ -596,7 +641,10 @@ pub fn deliver_sent_tabs(
         match outcome {
             Ok(Some((window, tab))) => {
                 delivered.push(key.clone());
-                last_opened.insert(window.clone(), tab.clone());
+                opened_by_window
+                    .entry(window.clone())
+                    .or_default()
+                    .push(tab.clone());
                 opened.push((
                     window,
                     tab,
@@ -609,18 +657,20 @@ pub fn deliver_sent_tabs(
                 delivered.push(key.clone());
             }
             Err(_) => {
-                blocked = true;
+                blocked_at = Some(idx);
                 break;
             }
         }
     }
     {
         let mut memory = cx.memory.lock();
-        let saved = memory.slot::<std::collections::HashMap<WindowId, TabId>>(&anchor_slot);
-        if blocked {
-            *saved = last_opened;
-        } else {
-            saved.clear();
+        let saved = memory.slot::<SentTabAnchors>(&anchor_slot);
+        match blocked_at {
+            Some(idx) => {
+                saved.deferred_keys = arrived[idx..].iter().map(|(k, _)| k.clone()).collect();
+                saved.opened_by_window = opened_by_window;
+            }
+            None => saved.clear(),
         }
     }
     let mut by_window: IndexMap<WindowId, Vec<&Opened>> = IndexMap::new();
@@ -1150,6 +1200,166 @@ mod tests {
                 "https://c.example/",
                 "https://existing.example/",
             ]
+        );
+    }
+
+    #[test]
+    fn sent_tabs_retry_clears_expired_anchor_and_falls_back_through_opened_chain() {
+        use std::sync::atomic::Ordering;
+
+        let mut state = BrowserState::from_session(Default::default(), 1);
+        std::sync::Arc::make_mut(&mut state.settings).new_tab_position =
+            ardia_state::settings::NewTabPosition::Top;
+        let profile = state.last_active_profile();
+        let (cx, _) = super::super::data_engine::fake::context(state, "mac-a");
+        let win = cx
+            .host
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(profile.clone()),
+                url: Some("https://existing.example/".into()),
+                frame: None,
+            })
+            .expect("window")
+            .window
+            .expect("window id");
+        let mut adapter = SentTabsAdapter::new(&cx, &profile);
+        let scope = ardia_state::sync_engine::ScopeState::default();
+        let never_held = || false;
+
+        let key_a = format!("{SEND}chain-a");
+        let key_b = format!("{SEND}chain-b");
+        let key_c = format!("{SEND}chain-c");
+        let mut visible = IndexMap::new();
+        for (key, url, at) in [
+            (&key_a, "https://a.example/", 100),
+            (&key_b, "https://b.example/", 200),
+            (&key_c, "https://c.example/", 300),
+        ] {
+            visible.insert(
+                key.clone(),
+                SendRecord {
+                    u: url.into(),
+                    t: String::new(),
+                    to: "mac-a".into(),
+                    from: "phone".into(),
+                    at,
+                }
+                .to_value(),
+            );
+        }
+        let changed: IndexSet<String> = [key_a, key_b, key_c].into_iter().collect();
+        cx.host.fail_on_call.store(3, Ordering::Release);
+        assert!(!adapter.apply(
+            &visible,
+            &changed,
+            &ApplyRecords::new(&scope, 1000, 0, false, &never_held),
+        ));
+        let tab_b = cx
+            .host
+            .state()
+            .tabs
+            .values()
+            .find(|t| t.url == "https://b.example/")
+            .map(|t| t.id.clone())
+            .expect("tab b");
+        cx.host
+            .dispatch(Action::CloseTabs {
+                tabs: vec![tab_b],
+                last_closes_window: false,
+            })
+            .expect("close b");
+        assert!(adapter.apply(
+            &visible,
+            &changed,
+            &ApplyRecords::new(&scope, 2000, 0, false, &never_held),
+        ));
+        let snap = cx.host.state();
+        let urls: Vec<&str> = snap.windows[&win]
+            .tab_ids
+            .iter()
+            .map(|id| snap.tabs[id].url.as_str())
+            .collect();
+        assert_eq!(
+            urls,
+            vec![
+                "https://a.example/",
+                "https://c.example/",
+                "https://existing.example/",
+            ],
+            "closing B before retry must fall back to A in the saved anchor chain"
+        );
+
+        let key_d = format!("{SEND}exp-d");
+        let key_e = format!("{SEND}exp-e");
+        visible.insert(
+            key_d.clone(),
+            SendRecord {
+                u: "https://d.example/".into(),
+                t: String::new(),
+                to: "mac-a".into(),
+                from: "phone".into(),
+                at: 400,
+            }
+            .to_value(),
+        );
+        visible.insert(
+            key_e.clone(),
+            SendRecord {
+                u: "https://e.example/".into(),
+                t: String::new(),
+                to: "mac-a".into(),
+                from: "phone".into(),
+                at: 500,
+            }
+            .to_value(),
+        );
+        let de_changed: IndexSet<String> = [key_d, key_e.clone()].into_iter().collect();
+        cx.host.fail_on_call.store(2, Ordering::Release);
+        assert!(!adapter.apply(
+            &visible,
+            &de_changed,
+            &ApplyRecords::new(&scope, 3000, 0, false, &never_held),
+        ));
+        visible.shift_remove(&key_e);
+        assert!(adapter.apply(
+            &visible,
+            &IndexSet::new(),
+            &ApplyRecords::new(&scope, 4000, 0, false, &never_held),
+        ));
+        let key_f = format!("{SEND}fresh-f");
+        visible.insert(
+            key_f.clone(),
+            SendRecord {
+                u: "https://f.example/".into(),
+                t: String::new(),
+                to: "mac-a".into(),
+                from: "phone".into(),
+                at: 600,
+            }
+            .to_value(),
+        );
+        assert!(adapter.apply(
+            &visible,
+            &[key_f].into_iter().collect(),
+            &ApplyRecords::new(&scope, 5000, 0, false, &never_held),
+        ));
+        let snap = cx.host.state();
+        let urls: Vec<&str> = snap.windows[&win]
+            .tab_ids
+            .iter()
+            .map(|id| snap.tabs[id].url.as_str())
+            .collect();
+        assert_eq!(
+            urls,
+            vec![
+                "https://f.example/",
+                "https://d.example/",
+                "https://a.example/",
+                "https://c.example/",
+                "https://existing.example/",
+            ],
+            "once failed send E expires, unrelated send F must open at Top instead of below D"
         );
     }
 }

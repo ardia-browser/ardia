@@ -7,10 +7,10 @@ use serde_json::{Value, json};
 
 use crate::json::Fields;
 use crate::model::Millis;
-use crate::persistence::DataDir;
 use crate::persistence::documents::{
     DocRead, load_onboarding, read_versioned, update_onboarding, write_versioned,
 };
+use crate::persistence::{DataDir, Limits, PersistError, version_field};
 
 static RELEASE_NOTES_LOCKS: Mutex<BTreeMap<PathBuf, Weak<Mutex<()>>>> = Mutex::new(BTreeMap::new());
 
@@ -228,25 +228,17 @@ fn restore_release_notes_outcome(
     expected: &ReleaseNotesDoc,
     previous: Option<&ReleaseNotesDoc>,
 ) -> RestoreOutcome {
-    let Ok(path) = dir.path(RELEASE_NOTES_DOC) else {
-        return RestoreOutcome::WriteFailed;
-    };
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return RestoreOutcome::AlreadyChanged;
-        }
+    let value = match dir.read_json(RELEASE_NOTES_DOC, Limits::DOCUMENT) {
+        Ok(Some(value)) => value,
+        Ok(None) | Err(PersistError::Json(_)) => return RestoreOutcome::AlreadyChanged,
         Err(_) => return RestoreOutcome::WriteFailed,
     };
-    let current = serde_json::from_slice::<Value>(&bytes)
-        .ok()
-        .and_then(|value| match value {
-            Value::Object(doc) => (doc.get("version").and_then(Value::as_u64)
-                == Some(RELEASE_NOTES_VERSION))
-            .then(|| release_notes_from(&doc))
-            .flatten(),
-            _ => None,
-        });
+    let current = match value {
+        Value::Object(doc) if version_field(doc.get("version")) == Some(RELEASE_NOTES_VERSION) => {
+            release_notes_from(&doc)
+        }
+        _ => None,
+    };
     let matches_written = current.as_ref().is_some_and(|doc| {
         doc.last_version == expected.last_version
             && doc.version_tracked == expected.version_tracked
@@ -257,11 +249,7 @@ fn restore_release_notes_outcome(
     }
     let restored = match previous {
         Some(prev) => save_release_notes_locked(dir, prev),
-        None => match std::fs::remove_file(path) {
-            Ok(()) => true,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
-            Err(_) => false,
-        },
+        None => dir.remove(RELEASE_NOTES_DOC).is_ok(),
     };
     if restored {
         RestoreOutcome::Restored
@@ -1163,6 +1151,31 @@ mod tests {
         assert!(!read_failed);
         assert!(entry.borrow().is_some());
         std::fs::remove_dir(&marker_path).expect("remove dir");
+
+        let fifo_name = std::ffi::CString::new(marker_path.as_os_str().as_encoded_bytes())
+            .expect("fifo cstring");
+        assert_eq!(unsafe { libc::mkfifo(fifo_name.as_ptr(), 0o600) }, 0);
+        let fifo_failed = rollback_release_notes_with(
+            &dir,
+            || entry.borrow().clone(),
+            || *entry.borrow_mut() = None,
+        );
+        assert!(!fifo_failed);
+        assert!(entry.borrow().is_some());
+        std::fs::remove_file(&marker_path).expect("remove fifo");
+
+        let too_deep = format!("{}0{}", "[".repeat(70), "]".repeat(70));
+        std::fs::write(&marker_path, &too_deep).expect("write too deep");
+        let deep_entry = std::cell::RefCell::new(Some((written.clone(), Some(prev.clone()))));
+        let too_deep_cleared = rollback_release_notes_with(
+            &dir,
+            || deep_entry.borrow().clone(),
+            || *deep_entry.borrow_mut() = None,
+        );
+        assert!(too_deep_cleared);
+        assert!(deep_entry.borrow().is_none());
+        assert_eq!(std::fs::read_to_string(&marker_path).unwrap(), too_deep);
+        std::fs::remove_file(&marker_path).expect("remove too deep");
 
         let missing_ok = rollback_release_notes_with(
             &dir,

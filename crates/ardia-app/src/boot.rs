@@ -325,6 +325,8 @@ pub(crate) fn start_release_notes_rollback(
         .map(|_| done_rx)
 }
 
+const STANDALONE_RELEASE_NOTES_DRAIN: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub(crate) fn settle_release_notes_rollback(
     rollback: Option<&std::sync::mpsc::Receiver<bool>>,
     deadline: std::time::Instant,
@@ -338,6 +340,20 @@ pub(crate) fn settle_release_notes_rollback(
             }
         }
         None => Settled::RUNNING,
+    }
+}
+
+pub(crate) fn finish_standalone_release_notes_rollback(
+    rollback: Option<std::sync::mpsc::Receiver<bool>>,
+) {
+    let settled = settle_release_notes_rollback(
+        rollback.as_ref(),
+        std::time::Instant::now() + STANDALONE_RELEASE_NOTES_DRAIN,
+    );
+    if !settled.finished {
+        log::warn!("release-notes rollback was still running at the shutdown deadline");
+    } else if !settled.succeeded {
+        log::warn!("release-notes rollback failed before quitting");
     }
 }
 
@@ -778,9 +794,11 @@ fn run_standalone(
     let shell_coordinator = coordinator.clone();
     app.run(move |cx| shell::install(cx, shell_coordinator, wakes, ShellMode::Standalone));
     coordinator.begin_shutdown();
+    let rollback = start_release_notes_rollback(&coordinator);
     crate::telemetry::quit();
     crate::profiling::stop();
     coordinator.flush();
+    finish_standalone_release_notes_rollback(rollback);
     #[cfg(unix)]
     drop(control);
     #[cfg(not(unix))]

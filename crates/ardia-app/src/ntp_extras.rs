@@ -38,7 +38,7 @@ impl Store {
 
     fn refresh_from_preload(&self, fresh: NtpExtras) {
         let mut extras = self.extras.lock();
-        extras.existing_user |= fresh.existing_user;
+        extras.existing_user = fresh.existing_user;
         if !self.check_in_dismissed.load(Ordering::Acquire) {
             extras.check_in = fresh.check_in;
         }
@@ -54,15 +54,20 @@ impl Store {
 static STORE: OnceLock<Store> = OnceLock::new();
 static NEXT_SUGGEST: AtomicU64 = AtomicU64::new(1);
 
+fn initial_extras_for_dir(dir: &Path, version: &str) -> NtpExtras {
+    let data = DataDir::new(dir);
+    let has_session = dir.join(SESSION_DOC).exists();
+    let mut extras = ntp_extras::inspect_ntp_extras(&data, version, has_session, now_ms()).extras;
+    if ardia_state::persistence::documents::load_onboarding(&data).is_none() && has_session {
+        extras.existing_user = true;
+    }
+    extras
+}
+
 fn store(dir: &Path) -> &'static Store {
     STORE.get_or_init(|| {
-        let has_session = dir.join(SESSION_DOC).exists();
         let version = crate::cli::current_app_version();
-        let mut extras =
-            ntp_extras::inspect_ntp_extras(&DataDir::new(dir), &version, has_session, now_ms())
-                .extras;
-        extras.existing_user |= has_session;
-        Store::new(dir.to_path_buf(), extras)
+        Store::new(dir.to_path_buf(), initial_extras_for_dir(dir, &version))
     })
 }
 
@@ -397,5 +402,31 @@ mod tests {
         assert!(updated.check_in);
         assert!(updated.telemetry.sharing);
         assert!(updated.release_notes.is_none());
+    }
+
+    #[test]
+    fn incomplete_onboarding_with_saved_session_never_marks_existing_user_while_missing_doc_does() {
+        let dir = tempfile::tempdir().expect("dir");
+        std::fs::write(dir.path().join(SESSION_DOC), "{}").expect("session");
+        assert!(initial_extras_for_dir(dir.path(), "0.2.50-nightly.3").existing_user);
+
+        std::fs::write(
+            dir.path().join("onboarding.json"),
+            r#"{"version":1,"completed":false,"step":"import"}"#,
+        )
+        .expect("incomplete onboarding");
+        let incomplete = initial_extras_for_dir(dir.path(), "0.2.50-nightly.3");
+        assert!(!incomplete.existing_user);
+        assert!(!incomplete.telemetry_ask_due(false, false));
+
+        let store = Store::new(
+            dir.path().to_path_buf(),
+            NtpExtras {
+                existing_user: true,
+                ..incomplete
+            },
+        );
+        store.refresh_from_preload(incomplete);
+        assert!(!store.extras.lock().existing_user);
     }
 }

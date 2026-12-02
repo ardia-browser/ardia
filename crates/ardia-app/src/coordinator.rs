@@ -565,10 +565,16 @@ impl AppCoordinator {
         self.release_notes_rollback.lock().is_some()
     }
 
-    pub(crate) fn take_release_notes_rollback(
+    fn peek_release_notes_rollback(
         &self,
-    ) -> Option<crate::app_commands::PendingReleaseNotesRollback> {
-        self.release_notes_rollback.lock().take()
+    ) -> Option<(
+        ardia_state::ntp_extras::ReleaseNotesDoc,
+        Option<ardia_state::ntp_extras::ReleaseNotesDoc>,
+    )> {
+        self.release_notes_rollback
+            .lock()
+            .as_ref()
+            .map(|entry| (entry.written.clone(), entry.previous.clone()))
     }
 
     pub(crate) fn clear_release_notes_rollback(&self) {
@@ -576,15 +582,25 @@ impl AppCoordinator {
     }
 
     pub fn rollback_pending_release_notes(&self) -> bool {
-        ardia_state::ntp_extras::rollback_release_notes_with(|| {
-            self.take_release_notes_rollback().map(|entry| {
-                (
-                    ardia_state::DataDir::new(entry.data_dir),
-                    entry.written,
-                    entry.previous,
-                )
-            })
-        })
+        let Some(dir) = self.config.data_dir.as_deref() else {
+            return true;
+        };
+        ardia_state::ntp_extras::rollback_release_notes_with(
+            &ardia_state::DataDir::new(dir),
+            || self.peek_release_notes_rollback(),
+            || self.clear_release_notes_rollback(),
+        )
+    }
+
+    pub fn try_rollback_pending_release_notes(&self) -> bool {
+        let Some(dir) = self.config.data_dir.as_deref() else {
+            return true;
+        };
+        ardia_state::ntp_extras::try_rollback_release_notes_with(
+            &ardia_state::DataDir::new(dir),
+            || self.peek_release_notes_rollback(),
+            || self.clear_release_notes_rollback(),
+        )
     }
 
     pub(crate) fn begin_release_notes_io(&self) {
@@ -674,7 +690,7 @@ impl AppCoordinator {
     }
 
     pub fn stop_extras(&self) {
-        self.rollback_pending_release_notes();
+        let _ = self.try_rollback_pending_release_notes();
         crate::config_theme::stop();
         let plugins = self.plugins.lock().take();
         if let Some(plugins) = plugins {

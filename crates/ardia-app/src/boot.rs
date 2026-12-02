@@ -311,7 +311,7 @@ fn start_telemetry_end(
 
 fn start_release_notes_rollback(
     coordinator: &Arc<AppCoordinator>,
-) -> Option<std::sync::mpsc::Receiver<()>> {
+) -> Option<std::sync::mpsc::Receiver<bool>> {
     let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
     let writer = Arc::clone(coordinator);
     let carried = crate::counted::carried();
@@ -319,8 +319,7 @@ fn start_release_notes_rollback(
         .name("ardia-drain-release-notes".into())
         .spawn(move || {
             let _counting = carried.enter();
-            let _ = writer.rollback_pending_release_notes();
-            let _ = done_tx.send(());
+            let _ = done_tx.send(writer.rollback_pending_release_notes());
         })
         .ok()
         .map(|_| done_rx)
@@ -354,20 +353,26 @@ fn persist_and_stop_by(
     } else {
         Settled::RUNNING
     };
-    let release_notes_settled = release_notes.is_some_and(|rx| rx.recv_timeout(left()).is_ok());
+    let release_notes = match release_notes {
+        Some(rx) => match rx.recv_timeout(left()) {
+            Ok(succeeded) => Settled::of(true, succeeded),
+            Err(_) => Settled::RUNNING,
+        },
+        None => Settled::RUNNING,
+    };
     let fenced = coordinator.store().close_files_by(deadline);
     let required = services
         .and(history)
         .and(stored)
         .and(Settled::of(fenced, true))
-        .and(Settled::of(release_notes_settled, true));
+        .and(release_notes);
     if !required.finished {
         log::warn!(
-            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, session {stored:?}, folder closed {fenced}, release notes {release_notes_settled})"
+            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, session {stored:?}, folder closed {fenced}, release notes {release_notes:?})"
         );
     } else if !required.succeeded {
         log::warn!(
-            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, session {stored:?})"
+            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, session {stored:?}, release notes {release_notes:?})"
         );
         ardia_telemetry::counts::add(budget.failed_counter, 1);
     }

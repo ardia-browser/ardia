@@ -142,7 +142,6 @@ pub fn configured_release_notes_url(
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PendingReleaseNotesRollback {
-    pub data_dir: std::path::PathBuf,
     pub written: ardia_state::ntp_extras::ReleaseNotesDoc,
     pub previous: Option<ardia_state::ntp_extras::ReleaseNotesDoc>,
 }
@@ -638,7 +637,6 @@ impl AppCoordinator {
                     |saved_doc| {
                         if restore_on_abort && let Some(coordinator) = weak.upgrade() {
                             coordinator.arm_release_notes_rollback(PendingReleaseNotesRollback {
-                                data_dir: dir.clone(),
                                 written: saved_doc.clone(),
                                 previous: previous.clone(),
                             });
@@ -830,11 +828,8 @@ impl AppCoordinator {
             self.clear_release_notes_rollback();
             ardia_telemetry::counts::count("release_notes_opens_after_update");
         } else if should_restore {
-            let fallback = (!self.is_shutting_down())
-                .then(|| self.config().data_dir.clone())
-                .flatten()
-                .map(|data_dir| PendingReleaseNotesRollback {
-                    data_dir,
+            let fallback = (!self.is_shutting_down() && self.config().data_dir.is_some())
+                .then_some(PendingReleaseNotesRollback {
                     written: written_doc,
                     previous: previous_doc,
                 });
@@ -2346,7 +2341,7 @@ mod tests {
         app.start();
         app.pump();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while app.queued_jobs() == 0 {
+        while !app.has_release_notes_rollback() || app.queued_jobs() == 0 {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             assert!(
                 !left.is_zero(),
@@ -2395,6 +2390,74 @@ mod tests {
                 .map(|t| t.url.clone())
                 .as_deref(),
             Some("https://ardia.dev/release-notes#0.2.50-nightly.3")
+        );
+    }
+
+    #[test]
+    fn begin_shutdown_does_not_block_when_release_notes_io_lock_is_stalled() {
+        let dir = tempfile::tempdir().expect("dir");
+        let data = ardia_state::DataDir::new(dir.path());
+        let previous = ardia_state::ntp_extras::ReleaseNotesDoc {
+            last_version: "0.2.50-nightly.2".into(),
+            pending: None,
+            version_tracked: true,
+        };
+        let written = ardia_state::ntp_extras::ReleaseNotesDoc {
+            last_version: "0.2.50-nightly.3".into(),
+            pending: None,
+            version_tracked: true,
+        };
+        assert!(ardia_state::ntp_extras::save_release_notes(&data, &written));
+        let (app, _wakes) = build_release_notes_coordinator(
+            dir.path(),
+            "0.2.50-nightly.3",
+            true,
+            "https://restored.example/",
+            crate::CoordinatorConfig {
+                dev_build: false,
+                ..crate::CoordinatorConfig::default()
+            },
+        );
+        app.arm_release_notes_rollback(PendingReleaseNotesRollback {
+            written: written.clone(),
+            previous: Some(previous.clone()),
+        });
+
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let holder_dir = data.clone();
+        let holder_doc = written;
+        let holder = std::thread::spawn(move || {
+            let _ = ardia_state::ntp_extras::commit_release_notes_if(
+                &holder_dir,
+                &holder_doc,
+                || {
+                    locked_tx.send(()).expect("locked");
+                    let _ = release_rx.recv();
+                    false
+                },
+                || false,
+                |_| {},
+            );
+        });
+        locked_rx.recv().expect("lock held");
+
+        let started = std::time::Instant::now();
+        app.begin_shutdown();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "begin_shutdown must not block on a stalled release-notes lock"
+        );
+        assert!(app.has_release_notes_rollback());
+
+        release_tx.send(()).expect("release");
+        holder.join().expect("holder");
+
+        assert!(app.rollback_pending_release_notes());
+        assert!(!app.has_release_notes_rollback());
+        assert_eq!(
+            ardia_state::ntp_extras::load_release_notes(&data),
+            Some(previous)
         );
     }
 

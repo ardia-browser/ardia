@@ -1,3 +1,7 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Weak};
+
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -8,7 +12,19 @@ use crate::persistence::documents::{
     DocRead, load_onboarding, read_versioned, update_onboarding, write_versioned,
 };
 
-static RELEASE_NOTES_IO: Mutex<()> = Mutex::new(());
+static RELEASE_NOTES_LOCKS: Mutex<BTreeMap<PathBuf, Weak<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+
+fn release_notes_lock(dir: &DataDir) -> Arc<Mutex<()>> {
+    let key = dir.root().to_path_buf();
+    let mut locks = RELEASE_NOTES_LOCKS.lock();
+    if let Some(existing) = locks.get(&key).and_then(Weak::upgrade) {
+        return existing;
+    }
+    locks.retain(|_, weak| weak.strong_count() > 0);
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(key, Arc::downgrade(&lock));
+    lock
+}
 
 pub const CHECK_IN_AFTER_MS: Millis = 7 * 24 * 60 * 60 * 1000;
 pub const POSTCARD_MS: Millis = 86_400 * 1000;
@@ -142,7 +158,8 @@ fn load_release_notes_locked(dir: &DataDir) -> Option<ReleaseNotesDoc> {
 }
 
 pub fn load_release_notes(dir: &DataDir) -> Option<ReleaseNotesDoc> {
-    let _guard = RELEASE_NOTES_IO.lock();
+    let lock = release_notes_lock(dir);
+    let _guard = lock.lock();
     load_release_notes_locked(dir)
 }
 
@@ -171,7 +188,8 @@ fn save_release_notes_locked(dir: &DataDir, doc: &ReleaseNotesDoc) -> bool {
 }
 
 pub fn save_release_notes(dir: &DataDir, doc: &ReleaseNotesDoc) -> bool {
-    let _guard = RELEASE_NOTES_IO.lock();
+    let lock = release_notes_lock(dir);
+    let _guard = lock.lock();
     save_release_notes_locked(dir, doc)
 }
 
@@ -182,7 +200,8 @@ pub fn commit_release_notes_if(
     is_retired: impl FnOnce() -> bool,
     on_saved: impl FnOnce(&ReleaseNotesDoc),
 ) -> Option<ReleaseNotesDoc> {
-    let _guard = RELEASE_NOTES_IO.lock();
+    let lock = release_notes_lock(dir);
+    let _guard = lock.lock();
     if !should_write() {
         return None;
     }
@@ -197,11 +216,18 @@ pub fn commit_release_notes_if(
     Some(to_save)
 }
 
-fn restore_release_notes_if_unchanged_locked(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RestoreOutcome {
+    Restored,
+    AlreadyChanged,
+    WriteFailed,
+}
+
+fn restore_release_notes_outcome(
     dir: &DataDir,
     expected: &ReleaseNotesDoc,
     previous: Option<&ReleaseNotesDoc>,
-) -> bool {
+) -> RestoreOutcome {
     let current = load_release_notes_locked(dir);
     let matches_written = current.as_ref().is_some_and(|doc| {
         doc.last_version == expected.last_version
@@ -209,13 +235,13 @@ fn restore_release_notes_if_unchanged_locked(
             && (doc.pending == expected.pending || doc.pending.is_none())
     });
     if !matches_written {
-        return false;
+        return RestoreOutcome::AlreadyChanged;
     }
-    match previous {
+    let restored = match previous {
         Some(prev) => save_release_notes_locked(dir, prev),
         None => {
             let Ok(path) = dir.path(RELEASE_NOTES_DOC) else {
-                return false;
+                return RestoreOutcome::WriteFailed;
             };
             match std::fs::remove_file(path) {
                 Ok(()) => true,
@@ -223,6 +249,11 @@ fn restore_release_notes_if_unchanged_locked(
                 Err(_) => false,
             }
         }
+    };
+    if restored {
+        RestoreOutcome::Restored
+    } else {
+        RestoreOutcome::WriteFailed
     }
 }
 
@@ -231,18 +262,48 @@ pub fn restore_release_notes_if_unchanged(
     expected: &ReleaseNotesDoc,
     previous: Option<&ReleaseNotesDoc>,
 ) -> bool {
-    let _guard = RELEASE_NOTES_IO.lock();
-    restore_release_notes_if_unchanged_locked(dir, expected, previous)
+    let lock = release_notes_lock(dir);
+    let _guard = lock.lock();
+    restore_release_notes_outcome(dir, expected, previous) == RestoreOutcome::Restored
+}
+
+fn rollback_release_notes_locked(
+    dir: &DataDir,
+    peek: impl FnOnce() -> Option<(ReleaseNotesDoc, Option<ReleaseNotesDoc>)>,
+    clear: impl FnOnce(),
+) -> bool {
+    let Some((expected, previous)) = peek() else {
+        return true;
+    };
+    match restore_release_notes_outcome(dir, &expected, previous.as_ref()) {
+        RestoreOutcome::Restored | RestoreOutcome::AlreadyChanged => {
+            clear();
+            true
+        }
+        RestoreOutcome::WriteFailed => false,
+    }
 }
 
 pub fn rollback_release_notes_with(
-    take: impl FnOnce() -> Option<(DataDir, ReleaseNotesDoc, Option<ReleaseNotesDoc>)>,
+    dir: &DataDir,
+    peek: impl FnOnce() -> Option<(ReleaseNotesDoc, Option<ReleaseNotesDoc>)>,
+    clear: impl FnOnce(),
 ) -> bool {
-    let _guard = RELEASE_NOTES_IO.lock();
-    let Some((dir, expected, previous)) = take() else {
+    let lock = release_notes_lock(dir);
+    let _guard = lock.lock();
+    rollback_release_notes_locked(dir, peek, clear)
+}
+
+pub fn try_rollback_release_notes_with(
+    dir: &DataDir,
+    peek: impl FnOnce() -> Option<(ReleaseNotesDoc, Option<ReleaseNotesDoc>)>,
+    clear: impl FnOnce(),
+) -> bool {
+    let lock = release_notes_lock(dir);
+    let Some(_guard) = lock.try_lock() else {
         return false;
     };
-    restore_release_notes_if_unchanged_locked(&dir, &expected, previous.as_ref())
+    rollback_release_notes_locked(dir, peek, clear)
 }
 
 fn parse_release_version(raw: &str) -> Option<(Vec<u64>, Option<&str>)> {
@@ -595,7 +656,8 @@ pub fn inspect_release_notes(
     now: Millis,
 ) -> InspectedReleaseNotes {
     let read = {
-        let _guard = RELEASE_NOTES_IO.lock();
+        let lock = release_notes_lock(dir);
+        let _guard = lock.lock();
         read_versioned(dir, RELEASE_NOTES_DOC, "version", RELEASE_NOTES_VERSION)
     };
     if matches!(read, DocRead::Newer) {
@@ -712,7 +774,8 @@ pub fn persist_change(
             apply_telemetry_patch(dir, ask_dismissed_patch(now));
         }
         NtpExtrasChange::ReleaseNotesRetired => {
-            let _guard = RELEASE_NOTES_IO.lock();
+            let lock = release_notes_lock(dir);
+            let _guard = lock.lock();
             if let Some(mut doc) = load_release_notes_locked(dir) {
                 doc.pending = None;
                 save_release_notes_locked(dir, &doc);
@@ -1055,7 +1118,8 @@ mod tests {
             )
         });
         {
-            let _guard = RELEASE_NOTES_IO.lock();
+            let lock = release_notes_lock(&dir);
+            let _guard = lock.lock();
             locked_tx.send(()).expect("signal");
             started_rx.recv().expect("worker waiting");
             retired.store(true, Ordering::Release);
@@ -1063,6 +1127,56 @@ mod tests {
         let committed = worker.join().expect("join").expect("saved");
         assert_eq!(committed.pending, None);
         assert_eq!(load_release_notes(&dir), Some(committed));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_rollback_preserves_retry_entry_and_try_rollback_does_not_block_on_held_lock() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (root, dir) = temp();
+        let prev = ReleaseNotesDoc {
+            last_version: "0.2.50-nightly.2".into(),
+            pending: None,
+            version_tracked: true,
+        };
+        let written = ReleaseNotesDoc {
+            last_version: "0.2.50-nightly.3".into(),
+            pending: None,
+            version_tracked: true,
+        };
+        assert!(save_release_notes(&dir, &written));
+
+        let entry = std::cell::RefCell::new(Some((written, Some(prev.clone()))));
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o555)).expect("ro");
+        let failed = rollback_release_notes_with(
+            &dir,
+            || entry.borrow().clone(),
+            || *entry.borrow_mut() = None,
+        );
+        assert!(!failed);
+        assert!(entry.borrow().is_some());
+
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).expect("rw");
+        {
+            let lock = release_notes_lock(&dir);
+            let _held = lock.lock();
+            assert!(!try_rollback_release_notes_with(
+                &dir,
+                || entry.borrow().clone(),
+                || *entry.borrow_mut() = None,
+            ));
+            assert!(entry.borrow().is_some());
+        }
+
+        assert!(rollback_release_notes_with(
+            &dir,
+            || entry.borrow().clone(),
+            || *entry.borrow_mut() = None,
+        ));
+        assert!(entry.borrow().is_none());
+        assert_eq!(load_release_notes(&dir), Some(prev));
         let _ = std::fs::remove_dir_all(root);
     }
 }

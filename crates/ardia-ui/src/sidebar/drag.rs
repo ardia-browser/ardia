@@ -543,7 +543,7 @@ pub fn header_shown_shift(window: &str, group: &GroupId) -> f32 {
         let pinned = s.list_top.is_some_and(|list_top| top < list_top);
         let above = |key: &RoomKey| match key {
             RoomKey::Above(t) => anchor(t).is_some_and(|at| at <= top),
-            RoomKey::Below(t) => anchor(t).is_some_and(|at| at < top),
+            RoomKey::Below(t) => drag_motion::group_tail(&s.frames, t).is_some_and(|f| f.top < top),
             RoomKey::PinnedEnd => !pinned,
             RoomKey::Source => s
                 .source

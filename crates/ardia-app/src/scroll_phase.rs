@@ -151,9 +151,14 @@ impl ScrollPhaseGuard {
                         self.active = Some(latched);
                         self.cooldown = None;
                     } else if let Some(target) = target {
+                        let previous_cooldown = self.cooldown.take();
                         self.active = Some(target);
                         self.latched = Some(target);
-                        self.cooldown = None;
+                        if let Some(cd) = previous_cooldown
+                            && target != cd.target
+                        {
+                            return PhaseAction::CancelBeforeForward(cd.target);
+                        }
                     }
                 }
                 PhaseAction::Pass
@@ -317,6 +322,33 @@ impl ScrollPhaseGuard {
             None => PhaseAction::Pass,
         }
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn dispatch_cancel_events<E>(
+    responds_to_short_circuit: bool,
+    build_cancel: impl FnOnce() -> Option<E>,
+    build_teardown: impl FnOnce() -> Option<E>,
+    send: impl FnOnce(&E, Option<&E>) -> bool,
+) -> bool {
+    let Some(cancel_event) = build_cancel() else {
+        ardia_telemetry::counts::count("scroll_phase_cancel_failures");
+        return false;
+    };
+    let teardown_event = if responds_to_short_circuit {
+        let Some(event) = build_teardown() else {
+            ardia_telemetry::counts::count("scroll_phase_cancel_failures");
+            return false;
+        };
+        Some(event)
+    } else {
+        None
+    };
+    if !send(&cancel_event, teardown_event.as_ref()) {
+        return false;
+    }
+    ardia_telemetry::counts::count("scroll_phase_cancellations");
+    true
 }
 
 #[cfg(target_os = "macos")]
@@ -565,38 +597,45 @@ mod mac {
             ardia_telemetry::counts::count("scroll_phase_cancel_failures");
             return;
         };
+        let short_circuit = sel!(shortCircuitScrollWheelEvent:);
+        let responds: Bool = unsafe { msg_send![&*view, respondsToSelector: short_circuit] };
         let (window_number, screen_point, window_top_left, screen_height) =
             window_event_geometry(&window, tracked.location.get());
-        let Some(cancel_event) = build_cancel_scroll_cgevent(
-            window_number,
-            screen_point,
-            window_top_left,
-            screen_height,
-        ) else {
-            ardia_telemetry::counts::count("scroll_phase_cancel_failures");
-            return;
-        };
-        let teardown_event = build_teardown_scroll_cgevent(
-            window_number,
-            screen_point,
-            window_top_left,
-            screen_height,
+        super::dispatch_cancel_events(
+            responds.as_bool(),
+            || {
+                build_cancel_scroll_cgevent(
+                    window_number,
+                    screen_point,
+                    window_top_left,
+                    screen_height,
+                )
+            },
+            || {
+                build_teardown_scroll_cgevent(
+                    window_number,
+                    screen_point,
+                    window_top_left,
+                    screen_height,
+                )
+            },
+            |cancel_event, teardown_event| {
+                let already_sending =
+                    STATE.with(|state| state.borrow().sending_cancel.replace(true));
+                if already_sending {
+                    return false;
+                }
+                let _depth = CancelDepthGuard;
+                unsafe {
+                    let _: () = msg_send![&*view, scrollWheel: &**cancel_event];
+                    if let Some(teardown_event) = teardown_event {
+                        let _: () =
+                            msg_send![&*view, shortCircuitScrollWheelEvent: &**teardown_event];
+                    }
+                }
+                true
+            },
         );
-        let already_sending = STATE.with(|state| state.borrow().sending_cancel.replace(true));
-        if already_sending {
-            return;
-        }
-        let _depth = CancelDepthGuard;
-        unsafe {
-            let _: () = msg_send![&*view, scrollWheel: &*cancel_event];
-            let short_circuit = sel!(shortCircuitScrollWheelEvent:);
-            let responds: Bool = msg_send![&*view, respondsToSelector: short_circuit];
-            if responds.as_bool() {
-                let target_event = teardown_event.as_deref().unwrap_or(&cancel_event);
-                let _: () = msg_send![&*view, shortCircuitScrollWheelEvent: target_event];
-            }
-        }
-        ardia_telemetry::counts::count("scroll_phase_cancellations");
     }
 
     fn chromium_page_view_under(
@@ -1566,6 +1605,117 @@ mod tests {
         assert_eq!(
             guard.on_scroll(ScrollEventKind::Discrete, None, Some(PAGE_A.window), 1.36),
             PhaseAction::CancelBeforeForward(PAGE_A)
+        );
+    }
+
+    #[test]
+    fn changed_on_different_window_cancels_live_cooldown() {
+        let mut guard = ScrollPhaseGuard::default();
+        assert_eq!(
+            guard.on_scroll(
+                ScrollEventKind::Began,
+                Some(PAGE_A),
+                Some(PAGE_A.window),
+                1.0,
+            ),
+            PhaseAction::Pass
+        );
+        assert_eq!(
+            guard.on_scroll(ScrollEventKind::Ended, None, Some(PAGE_A.window), 1.05),
+            PhaseAction::Pass
+        );
+        assert_eq!(
+            guard.on_scroll(
+                ScrollEventKind::Changed,
+                Some(PAGE_B),
+                Some(PAGE_B.window),
+                1.08,
+            ),
+            PhaseAction::CancelBeforeForward(PAGE_A)
+        );
+        assert_eq!(guard.active(), Some(PAGE_B));
+        assert_eq!(guard.cooldown_target(1.08), None);
+    }
+
+    #[test]
+    fn failed_teardown_build_aborts_dispatch_and_counts_failure() {
+        use serde_json::Value;
+
+        let _started = crate::telemetry::test_client::start_isolated(true);
+        let _ = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
+
+        let mut sent = Vec::new();
+        let dispatched = dispatch_cancel_events(
+            true,
+            || Some("cancel"),
+            || None,
+            |cancel, teardown| {
+                sent.push((*cancel, teardown.copied()));
+                true
+            },
+        );
+        assert!(!dispatched);
+        assert!(sent.is_empty());
+
+        let counts = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
+        assert_eq!(
+            counts
+                .get("scroll_phase_cancel_failures")
+                .and_then(Value::as_u64),
+            Some(1),
+            "{counts:?}"
+        );
+        assert_eq!(
+            counts
+                .get("scroll_phase_cancellations")
+                .and_then(Value::as_u64),
+            None,
+            "{counts:?}"
+        );
+
+        let dispatched_both = dispatch_cancel_events(
+            true,
+            || Some("cancel"),
+            || Some("teardown"),
+            |cancel, teardown| {
+                sent.push((*cancel, teardown.copied()));
+                true
+            },
+        );
+        assert!(dispatched_both);
+        assert_eq!(sent, vec![("cancel", Some("teardown"))]);
+
+        let mut teardown_built = false;
+        let dispatched_scroll_only = dispatch_cancel_events(
+            false,
+            || Some("cancel"),
+            || {
+                teardown_built = true;
+                Some("teardown")
+            },
+            |cancel, teardown| {
+                sent.push((*cancel, teardown.copied()));
+                true
+            },
+        );
+        assert!(dispatched_scroll_only);
+        assert!(!teardown_built);
+        assert_eq!(sent, vec![("cancel", Some("teardown")), ("cancel", None)]);
+
+        let counts = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
+        assert_eq!(
+            counts
+                .get("scroll_phase_cancellations")
+                .and_then(Value::as_u64),
+            Some(2),
+            "{counts:?}"
+        );
+        assert_eq!(
+            counts
+                .get("scroll_phase_cancel_failures")
+                .and_then(Value::as_u64),
+            None,
+            "{counts:?}"
         );
     }
 }

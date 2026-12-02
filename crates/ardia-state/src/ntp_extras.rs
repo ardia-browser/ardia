@@ -1042,7 +1042,7 @@ mod tests {
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let retired_worker = Arc::clone(&retired);
         let worker_dir = dir.clone();
-        let worker_doc = doc.clone();
+        let worker_doc = doc;
         let worker = std::thread::spawn(move || {
             locked_rx.recv().expect("lock held");
             started_tx.send(()).expect("started");

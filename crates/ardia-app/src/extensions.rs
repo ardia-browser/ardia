@@ -1005,35 +1005,38 @@ impl AppCoordinator {
             let reply = Services::new(engine.as_ref(), &dir).extensions().list();
             let me = self.weak();
             self.spawn(async move {
-                let Ok(value) = reply.await else {
-                    return;
-                };
-                let enabled: std::collections::HashSet<_> = parse_list(&value, false)
-                    .into_iter()
-                    .filter(|item| item.enabled)
-                    .map(|item| item.id)
-                    .collect();
-                notices.retain(|notice| enabled.contains(&notice.get().0));
+                let result = reply.await;
                 let Some(me) = me.upgrade() else {
                     return;
                 };
-                let state = me.store.snapshot();
-                if let Some((window, _)) = install_notice_window(&state, &folder) {
-                    for notice in notices {
-                        notice.run(|(_, name)| {
-                            me.show_extension_install_notice(window.clone(), &name)
-                        });
+                if let Ok(value) = result {
+                    let enabled: std::collections::HashSet<_> = parse_list(&value, false)
+                        .into_iter()
+                        .filter(|item| item.enabled)
+                        .map(|item| item.id)
+                        .collect();
+                    notices.retain(|notice| enabled.contains(&notice.get().0));
+                    let state = me.store.snapshot();
+                    if let Some((window, _)) = install_notice_window(&state, &folder) {
+                        for notice in notices {
+                            notice.run(|(_, name)| {
+                                me.show_extension_install_notice(window.clone(), &name)
+                            });
+                        }
+                        return;
                     }
-                } else if !notices.is_empty() {
-                    let mut bridge = me.bridge.lock();
-                    let pending = bridge.extension_install_notices.entry(folder).or_default();
-                    for notice in notices.into_iter().rev() {
-                        if pending.len() == ardia_state::windows::MAX_TOASTS {
-                            break;
-                        }
-                        if !pending.iter().any(|newer| newer.get().0 == notice.get().0) {
-                            pending.push_front(notice);
-                        }
+                }
+                if notices.is_empty() {
+                    return;
+                }
+                let mut bridge = me.bridge.lock();
+                let pending = bridge.extension_install_notices.entry(folder).or_default();
+                for notice in notices.into_iter().rev() {
+                    if pending.len() == ardia_state::windows::MAX_TOASTS {
+                        break;
+                    }
+                    if !pending.iter().any(|newer| newer.get().0 == notice.get().0) {
+                        pending.push_front(notice);
                     }
                 }
             });
@@ -2295,7 +2298,7 @@ mod tests {
     #[cfg(unix)]
     use ardia_engine::BrowserEngine;
 
-    fn queued_extension_confirmation(enabled: Option<bool>) {
+    fn queued_extension_confirmation(enabled: Option<bool>, fail_initial_lookup: bool) {
         use ardia_state::actions::Action;
         use ardia_state::windows::WindowKind;
 
@@ -2323,9 +2326,14 @@ mod tests {
         world.app.extension_installed(&event);
         let pending = world.app.bridge.lock().extension_install_notices[&folder].len();
         assert_eq!(pending, 1);
+        let lookup_fails = Arc::new(std::sync::atomic::AtomicBool::new(fail_initial_lookup));
+        let lookup_fails_in_handler = lookup_fails.clone();
         world
             .engine
             .set_service_handler("ac_extensions_list", move |_, _| {
+                if lookup_fails_in_handler.load(Ordering::Relaxed) {
+                    return Err(ardia_engine::EngineError::Cancelled);
+                }
                 let extensions = enabled
                     .into_iter()
                     .map(|enabled| {
@@ -2351,6 +2359,24 @@ mod tests {
             .window
             .unwrap();
         world.pump();
+        if fail_initial_lookup {
+            let state = world.app.store().snapshot();
+            assert!(
+                state
+                    .window(window.as_str())
+                    .unwrap()
+                    .chrome
+                    .toasts
+                    .is_empty()
+            );
+            assert_eq!(
+                world.app.bridge.lock().extension_install_notices[&folder].len(),
+                1
+            );
+            lookup_fails.store(false, Ordering::Relaxed);
+            world.app.show_extension_install_notices(&state);
+            world.pump();
+        }
         let state = world.app.store().snapshot();
         let toasts = &state.window(window.as_str()).unwrap().chrome.toasts;
         if enabled == Some(true) {
@@ -2364,13 +2390,18 @@ mod tests {
 
     #[test]
     fn extension_confirmation_waits_for_the_installing_profiles_window() {
-        queued_extension_confirmation(Some(true));
+        queued_extension_confirmation(Some(true), false);
     }
 
     #[test]
     fn queued_extension_confirmation_is_discarded_if_disabled_or_removed() {
-        queued_extension_confirmation(Some(false));
-        queued_extension_confirmation(None);
+        queued_extension_confirmation(Some(false), false);
+        queued_extension_confirmation(None, false);
+    }
+
+    #[test]
+    fn queued_extension_confirmation_survives_a_failed_lookup() {
+        queued_extension_confirmation(Some(true), true);
     }
 
     #[test]

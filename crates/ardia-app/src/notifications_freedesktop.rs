@@ -239,6 +239,10 @@ impl Tracked {
             .collect()
     }
 
+    fn replacement_needs_withdrawal_slot(&self, id: &str) -> bool {
+        self.withdrawals.len() >= MAX_TRACKED && self.server_of(id).is_some()
+    }
+
     fn forget_server(&mut self, server: u32) {
         self.shown.retain(|shown| shown.server != server);
         self.withdrawals.remove(&server);
@@ -370,6 +374,7 @@ struct Shared {
     preferred: Mutex<Backend>,
     responder: Option<Responder>,
     bus: Option<String>,
+    withdrawal_backoff: Duration,
 }
 
 async fn bus_of(address: Option<&str>) -> zbus::Result<zbus::Connection> {
@@ -389,6 +394,18 @@ impl Shared {
             .iter()
             .map(|state| state.tracked.lock().shown.len())
             .sum()
+    }
+
+    fn next_withdrawal_retry(&self) -> Option<(Instant, Backend)> {
+        Backend::ALL
+            .into_iter()
+            .filter_map(|backend| {
+                self.state(backend)
+                    .retry_after
+                    .lock()
+                    .map(|at| (at, backend))
+            })
+            .min_by_key(|(at, _)| *at)
     }
 
     fn adopt(&self, backend: Backend, owner: Option<String>) {
@@ -418,6 +435,7 @@ impl Shared {
 enum Job {
     Show(RichNotification, Option<PostDone>, Arc<PostCancellation>),
     Remove(HashSet<String>),
+    RetryWithdrawals(Backend),
 }
 
 impl Job {
@@ -524,7 +542,7 @@ impl JobQueue {
         }
     }
 
-    fn next(&self) -> Option<crate::counted::Counted<Job>> {
+    fn next(&self, retry: Option<(Instant, Backend)>) -> Option<crate::counted::Counted<Job>> {
         let mut pending = self.pending.lock();
         pending.posting = None;
         loop {
@@ -540,7 +558,14 @@ impl JobQueue {
             if pending.closed {
                 return None;
             }
-            self.ready.wait(&mut pending);
+            if let Some((at, backend)) = retry {
+                if Instant::now() >= at {
+                    return Some(crate::counted::Counted::new(Job::RetryWithdrawals(backend)));
+                }
+                self.ready.wait_until(&mut pending, at);
+            } else {
+                self.ready.wait(&mut pending);
+            }
         }
     }
 
@@ -1033,6 +1058,20 @@ fn retry_closes(
     timed_out
 }
 
+fn retry_withdrawals(shared: &Shared, connection: &zbus::Connection, backend: Backend) {
+    let state = shared.state(backend);
+    let retry_at = *state.retry_after.lock();
+    if retry_at.is_some_and(|at| Instant::now() < at) {
+        return;
+    }
+    let owner = state.service.lock().owner.clone();
+    let retry = owner.is_some_and(|owner| {
+        let timed_out = retry_closes(state, connection, backend, &owner, CROSS_BACKEND_CLOSE_WAIT);
+        (timed_out || retry_at.is_some()) && !state.tracked.lock().closing_servers(None).is_empty()
+    });
+    *state.retry_after.lock() = retry.then(|| Instant::now() + shared.withdrawal_backoff);
+}
+
 fn reserve_slot(
     shared: &Shared,
     connection: &zbus::Connection,
@@ -1164,11 +1203,22 @@ fn post_to(
     let previous_backend = service.backend.other();
     let previous = shared.state(previous_backend);
     let previous_owner = previous.service.lock().owner.clone();
-    let blocked = {
-        let tracked = previous.tracked.lock();
-        tracked.server_of(&note.id).is_some() && tracked.withdrawals.len() >= MAX_TRACKED
-    };
-    if blocked || state.tracked.lock().withdrawals.len() >= MAX_TRACKED {
+    if cancelled.cancelled() {
+        return Ok(());
+    }
+    if previous
+        .tracked
+        .lock()
+        .replacement_needs_withdrawal_slot(&note.id)
+    {
+        retry_withdrawals(shared, connection, previous_backend);
+    }
+    if previous
+        .tracked
+        .lock()
+        .replacement_needs_withdrawal_slot(&note.id)
+        || state.tracked.lock().withdrawals.len() >= MAX_TRACKED
+    {
         return Err(zbus::Error::Failure(
             "no notification withdrawal slot is available".into(),
         ));
@@ -1357,28 +1407,12 @@ fn post_to(
     {
         log::warn!("[notifications] a superseded or late notification wasn't removed: {problem}");
     }
-    if let Some(owner) = previous_owner {
-        if let Some(server) = cross_backend_predecessor
-            && let Err(problem) =
-                close_tracked(shared, connection, previous_backend, &owner, server)
-        {
-            log::warn!("[notifications] a superseded notification wasn't removed: {problem}");
-        }
-        if previous
-            .retry_after
-            .lock()
-            .is_none_or(|after| Instant::now() >= after)
-        {
-            let timed_out = retry_closes(
-                previous,
-                connection,
-                previous_backend,
-                &owner,
-                CROSS_BACKEND_CLOSE_WAIT,
-            );
-            *previous.retry_after.lock() = timed_out.then(|| Instant::now() + CALL_WAIT);
-        }
+    if let (Some(owner), Some(server)) = (previous_owner, cross_backend_predecessor)
+        && let Err(problem) = close_tracked(shared, connection, previous_backend, &owner, server)
+    {
+        log::warn!("[notifications] a superseded notification wasn't removed: {problem}");
     }
+    retry_withdrawals(shared, connection, previous_backend);
     Ok(())
 }
 
@@ -1444,7 +1478,7 @@ fn remove(shared: &Shared, connection: &zbus::Connection, ids: &HashSet<String>)
 fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
     let mut connection: Option<zbus::Connection> = None;
     let mut listener = None;
-    while let Some(job) = jobs.next() {
+    while let Some(job) = jobs.next(shared.next_withdrawal_retry()) {
         job.run(|job| {
             if connection.as_ref().is_some_and(zbus::Connection::is_closed) {
                 connection = None;
@@ -1495,6 +1529,13 @@ fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
                         remove(&shared, connection, &ids);
                     }
                 }
+                Job::RetryWithdrawals(backend) => {
+                    if let Some(connection) = &connection {
+                        retry_withdrawals(&shared, connection, backend);
+                    } else {
+                        *shared.state(backend).retry_after.lock() = None;
+                    }
+                }
             }
         });
     }
@@ -1511,6 +1552,7 @@ impl DesktopNotifications {
                 preferred: Mutex::default(),
                 responder,
                 bus,
+                withdrawal_backoff: CALL_WAIT,
             }),
             jobs: Mutex::new(None),
         }
@@ -2244,7 +2286,7 @@ mod tests {
         );
         assert!(posts.try_recv().unwrap().failed);
         assert!(matches!(
-            queue.next().unwrap().into_inner(),
+            queue.next(None).unwrap().into_inner(),
             Job::Show(note, _, _) if note.id == "0"
         ));
         notifier.post_rich(&note("accepted"));
@@ -2268,7 +2310,7 @@ mod tests {
         );
         notifier.post_rich(&note("posting"));
         assert!(matches!(
-            queue.next().unwrap().into_inner(),
+            queue.next(None).unwrap().into_inner(),
             Job::Show(note, _, _) if note.id == "posting"
         ));
         for id in 0..MAX_PENDING {
@@ -2284,11 +2326,11 @@ mod tests {
         notifier.post_rich(&note("shown"));
 
         assert!(matches!(
-            queue.next().unwrap().into_inner(),
+            queue.next(None).unwrap().into_inner(),
             Job::Remove(ids) if ids == HashSet::from(["shown".into(), "posting".into()])
         ));
         assert!(matches!(
-            queue.next().unwrap().into_inner(),
+            queue.next(None).unwrap().into_inner(),
             Job::Show(note, _, _) if note.id == "1"
         ));
         assert!(matches!(
@@ -3322,9 +3364,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_unrelated_portal_post_does_not_wait_for_a_stalled_desktop_withdrawal() {
-        let bus = PrivateBus::start();
+    fn desktop_and_portal(bus: &PrivateBus) -> (DesktopNotifications, mpsc::Receiver<Heard>) {
         let (heard, hearing) = mpsc::channel();
         let (ready, readied) = mpsc::channel();
         fake_service(bus.address.clone(), heard.clone(), ready.clone());
@@ -3341,6 +3381,86 @@ mod tests {
                 run(find_owner(&connection, backend, false)).unwrap(),
             );
         }
+        (notifier, hearing)
+    }
+
+    #[test]
+    fn a_full_inactive_withdrawal_list_drains_before_replacing_its_notification() {
+        let bus = PrivateBus::start();
+        let (notifier, hearing) = desktop_and_portal(&bus);
+        let shared = &notifier.shared;
+        {
+            let mut tracked = shared.state(Backend::Desktop).tracked.lock();
+            tracked.add("replace", 1200, false, Vec::new(), false);
+            for slot in 0..MAX_TRACKED {
+                let server = 2000 + slot as u32;
+                tracked.add(&slot.to_string(), server, false, Vec::new(), false);
+                tracked.defer_withdrawal(server);
+            }
+            assert!(tracked.replacement_needs_withdrawal_slot("replace"));
+        }
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &note("replace"),
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(server) if server >= 2000
+        ));
+        assert!(!report.recv_timeout(CALL_WAIT).unwrap().failed);
+        assert!(
+            shared
+                .state(Backend::Portal)
+                .tracked
+                .lock()
+                .server_of("replace")
+                .is_some()
+        );
+        let desktop = shared.state(Backend::Desktop).tracked.lock();
+        assert!(desktop.withdrawals.len() < MAX_TRACKED);
+        assert_eq!(desktop.server_of("replace"), None);
+    }
+
+    #[test]
+    fn an_idle_worker_retries_a_timed_out_withdrawal_at_the_backoff_deadline() {
+        let bus = PrivateBus::start();
+        let (mut notifier, hearing) = desktop_and_portal(&bus);
+        Arc::get_mut(&mut notifier.shared)
+            .unwrap()
+            .withdrawal_backoff = Duration::from_millis(500);
+        {
+            let mut tracked = notifier.shared.state(Backend::Desktop).tracked.lock();
+            tracked.add("stalled", 1200, false, Vec::new(), false);
+            tracked.defer_withdrawal(1200);
+        }
+        call_fake_service(&bus.address, "HoldClose");
+        notifier.post_rich(&note("first-portal"));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Portal(_)
+        ));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(1200)
+        ));
+        notifier.post_rich(&note("last-portal"));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Portal(_)
+        ));
+        assert!(matches!(
+            hearing.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Heard::Close(1200)
+        ));
+        call_fake_service(&bus.address, "FinishClose");
+    }
+
+    #[test]
+    fn an_unrelated_portal_post_does_not_wait_for_a_stalled_desktop_withdrawal() {
+        let bus = PrivateBus::start();
+        let (notifier, hearing) = desktop_and_portal(&bus);
+        let shared = &notifier.shared;
         {
             let mut tracked = shared.state(Backend::Desktop).tracked.lock();
             tracked.add("stalled", 1200, false, Vec::new(), false);

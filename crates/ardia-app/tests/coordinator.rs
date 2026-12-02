@@ -4882,30 +4882,25 @@ fn batch_openers_preserve_order_across_positions() {
             from_sync: false,
         })
         .unwrap();
-    h.app.open_chosen_files(
-        Some(&window),
-        false,
-        vec![
-            std::path::PathBuf::from("/tmp/first.html"),
-            std::path::PathBuf::from("/tmp/second.html"),
-            std::path::PathBuf::from("/tmp/third.html"),
-        ],
-    );
+    let base = std::env::temp_dir();
+    let paths = vec![
+        base.join("ardia-batch-first.html"),
+        base.join("ardia-batch-second.html"),
+        base.join("ardia-batch-third.html"),
+    ];
+    let expected_file_urls: Vec<String> = paths
+        .iter()
+        .map(|p| url::Url::from_file_path(p).unwrap().to_string())
+        .collect();
+    h.app.open_chosen_files(Some(&window), false, paths);
     h.pump();
     let file_urls: Vec<String> = h.state().windows[&window]
         .tab_ids
         .iter()
         .map(|id| h.state().tabs[id].url.clone())
-        .filter(|u| u.starts_with("file:///tmp/"))
+        .filter(|u| expected_file_urls.contains(u))
         .collect();
-    assert_eq!(
-        file_urls,
-        vec![
-            "file:///tmp/first.html",
-            "file:///tmp/second.html",
-            "file:///tmp/third.html",
-        ]
-    );
+    assert_eq!(file_urls, expected_file_urls);
 
     let batch_id = 42;
     for (index, url) in [

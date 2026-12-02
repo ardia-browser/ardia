@@ -181,7 +181,7 @@ pub struct CalendarHub {
     notify: Mutex<Vec<Arc<dyn Fn() + Send + Sync>>>,
     app_active: Mutex<Option<bool>>,
     notifier: Arc<dyn crate::notifications::Notifier>,
-    notified: Mutex<std::collections::HashSet<String>>,
+    notified: Arc<Mutex<std::collections::HashSet<String>>>,
     refreshes: Mutex<RefreshOrder>,
 }
 
@@ -228,7 +228,7 @@ impl CalendarHub {
             notify: Mutex::new(Vec::new()),
             app_active: Mutex::new(None),
             notifier,
-            notified: Mutex::new(std::collections::HashSet::new()),
+            notified: Arc::default(),
             refreshes: Mutex::new(RefreshOrder::default()),
         })
     }
@@ -409,8 +409,23 @@ impl CalendarHub {
             return;
         }
         let (title, body) = notification_text(&event, now_ms());
-        self.notifier
-            .post(&format!("meeting:{}", event.occurrence), &title, &body);
+        let note = crate::notifications::RichNotification {
+            id: format!("meeting:{}", event.occurrence),
+            title,
+            body,
+            ..Default::default()
+        };
+        let notified = Arc::downgrade(&self.notified);
+        self.notifier.post_rich_reporting(
+            &note,
+            Box::new(move |report| {
+                if report.failed
+                    && let Some(notified) = notified.upgrade()
+                {
+                    notified.lock().remove(&event.occurrence);
+                }
+            }),
+        );
     }
 
     pub fn dismiss(&self, occurrence: &str) {
@@ -1477,6 +1492,50 @@ mod tests {
             vec![format!("meeting:{occurrence}")]
         );
         *notifier.active.lock() = true;
+    }
+
+    #[test]
+    fn a_calendar_post_retries_after_failure_but_not_while_pending_or_after_success() {
+        use crate::notifications::{Notifier, PostDone, PostReport, RichNotification};
+
+        struct DeferredPosts(std::sync::mpsc::Sender<PostDone>);
+
+        impl Notifier for DeferredPosts {
+            fn post(&self, _: &str, _: &str, _: &str) {
+                panic!("calendar posts must report their outcomes");
+            }
+
+            fn post_rich_reporting(&self, _: &RichNotification, done: PostDone) {
+                self.0.send(done).expect("the test receives the post");
+            }
+
+            fn remove(&self, _: &[String]) {}
+
+            fn app_active(&self) -> bool {
+                false
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let (sent, posts) = std::sync::mpsc::channel();
+        let hub = fixture_hub_with(dir.path(), Arc::new(DeferredPosts(sent)));
+        hub.live
+            .update(false, |s| s.calendar.alert_lead = "5".into());
+        hub.note_app_active(true);
+        hub.refresh();
+        hub.note_app_active(false);
+        hub.check_alerts();
+        let failed = posts.try_recv().unwrap();
+        hub.check_alerts();
+        assert!(posts.try_recv().is_err());
+        failed(PostReport {
+            failed: true,
+            ..PostReport::default()
+        });
+        hub.check_alerts();
+        posts.try_recv().unwrap()(PostReport::default());
+        hub.check_alerts();
+        assert!(posts.try_recv().is_err());
     }
 
     #[test]

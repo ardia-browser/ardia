@@ -93,9 +93,17 @@ struct Shown {
     dismissible: bool,
     info: Vec<(String, String)>,
     eligible: bool,
+    closing: bool,
     clicked: bool,
     action: String,
     activation: Option<(Instant, String)>,
+}
+
+impl Shown {
+    fn withdraw(&mut self) {
+        self.eligible = false;
+        self.closing = true;
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,16 +113,20 @@ pub enum Signal {
     Closed(u32),
 }
 
+impl Signal {
+    fn matches(&self, expected: &str) -> bool {
+        match self {
+            Self::Action(action, _) => action == expected,
+            _ => true,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Tracked {
     shown: VecDeque<Shown>,
     early: VecDeque<(u32, Signal)>,
-    posting: bool,
-}
-
-pub struct Added {
-    pub evicted: Vec<u32>,
-    pub answered: Option<NotificationResponse>,
+    posting: Option<(Option<u32>, String)>,
 }
 
 impl Tracked {
@@ -123,12 +135,12 @@ impl Tracked {
         self.finish_post();
     }
 
-    fn begin_post(&mut self) {
-        self.posting = true;
+    fn begin_post(&mut self, server: Option<u32>, action: &str) {
+        self.posting = Some((server, action.to_owned()));
     }
 
     fn finish_post(&mut self) {
-        self.posting = false;
+        self.posting = None;
         self.early.clear();
     }
 
@@ -136,65 +148,77 @@ impl Tracked {
         self.shown
             .iter()
             .rev()
-            .find(|s| s.id == id)
+            .find(|s| s.id == id && !s.closing)
             .map(|s| s.server)
     }
 
+    fn slot_to_free(&self, reused: Option<u32>) -> Option<u32> {
+        if self.shown.len() < MAX_TRACKED || reused.is_some() {
+            return None;
+        }
+        self.shown.front().map(|entry| entry.server)
+    }
+
     #[cfg(test)]
-    pub fn add(
+    fn add(
         &mut self,
         id: &str,
         server: u32,
         dismissible: bool,
         info: Vec<(String, String)>,
         eligible: bool,
-    ) -> Added {
+    ) -> Option<NotificationResponse> {
         self.add_post(Shown {
             id: id.to_owned(),
             server,
             dismissible,
             info,
             eligible,
+            closing: false,
             clicked: false,
             action: String::new(),
             activation: None,
         })
     }
 
-    fn add_post(&mut self, shown: Shown) -> Added {
+    fn add_post(&mut self, shown: Shown) -> Option<NotificationResponse> {
         let server = shown.server;
-        self.shown
-            .retain(|old| old.id != shown.id && old.server != server);
+        self.shown.retain(|old| old.server != server);
+        for previous in &mut self.shown {
+            if previous.id == shown.id && !shown.closing {
+                previous.withdraw();
+            }
+        }
         self.shown.push_back(shown);
-        let mut evicted = Vec::new();
-        while self.shown.len() > MAX_TRACKED {
-            if let Some(oldest) = self.shown.pop_front() {
-                evicted.push(oldest.server);
-            }
-        }
+        let early: Vec<_> = self.early.drain(..).collect();
         let mut answered = None;
-        while let Some(at) = self.early.iter().position(|(early, _)| *early == server) {
-            let (_, signal) = self.early.remove(at).unwrap();
-            if let Some(response) = self.response(server, signal) {
-                answered = Some(response);
-                break;
+        for (heard, signal) in early {
+            if heard == server {
+                let response = self.apply_signal(server, signal);
+                answered = answered.or(response);
             }
         }
-        Added { evicted, answered }
+        answered
     }
 
     fn suppress(&mut self, ids: &[String]) {
         for shown in &mut self.shown {
             if ids.contains(&shown.id) {
-                shown.eligible = false;
+                shown.withdraw();
             }
         }
     }
 
-    fn servers_for(&self, ids: &HashSet<String>) -> Vec<u32> {
+    fn mark_closing(&mut self, server: u32) {
+        if let Some(shown) = self.shown.iter_mut().find(|shown| shown.server == server) {
+            shown.withdraw();
+        }
+    }
+
+    fn closing_servers(&self, ids: Option<&HashSet<String>>) -> Vec<u32> {
         self.shown
             .iter()
-            .filter(|shown| ids.contains(&shown.id))
+            .filter(|shown| shown.closing && ids.is_none_or(|ids| ids.contains(&shown.id)))
             .map(|shown| shown.server)
             .collect()
     }
@@ -204,22 +228,26 @@ impl Tracked {
     }
 
     pub fn response(&mut self, server: u32, signal: Signal) -> Option<NotificationResponse> {
-        let at = self.shown.iter().position(|shown| shown.server == server);
-        let current_action = match &signal {
-            Signal::Action(action, _) => Some(action.as_str()),
-            _ => None,
-        };
-        let at =
-            at.filter(|&at| current_action.is_none_or(|action| self.shown[at].action == action));
-        let Some(at) = at else {
-            if self.posting {
-                self.early.push_back((server, signal));
-                while self.early.len() > MAX_EARLY {
-                    self.early.pop_front();
-                }
+        let matches = |shown: &Shown| shown.server == server && signal.matches(&shown.action);
+        if self.shown.iter().any(matches) {
+            return self.apply_signal(server, signal);
+        }
+        if self.posting.as_ref().is_some_and(|(expected, action)| {
+            expected.is_none_or(|expected| server == expected) && signal.matches(action)
+        }) {
+            self.early.push_back((server, signal));
+            if self.early.len() > MAX_EARLY {
+                self.early.pop_front();
             }
-            return None;
-        };
+        }
+        None
+    }
+
+    fn apply_signal(&mut self, server: u32, signal: Signal) -> Option<NotificationResponse> {
+        let at = self
+            .shown
+            .iter()
+            .position(|shown| shown.server == server && signal.matches(&shown.action))?;
         let shown = &mut self.shown[at];
         if let Signal::Closed(reason) = signal {
             let shown = self.shown.remove(at)?;
@@ -284,6 +312,7 @@ struct Service {
     backend: Backend,
     owner: Option<String>,
     markup: Option<bool>,
+    portal_version: Option<u32>,
 }
 
 fn portal_id(id: u32) -> String {
@@ -313,6 +342,7 @@ impl Shared {
                 backend,
                 owner,
                 markup: None,
+                portal_version: None,
             };
         }
     }
@@ -385,7 +415,10 @@ impl JobQueue {
             .iter()
             .filter(|id| {
                 posting.is_some_and(|(posting, _)| posting == *id)
-                    || tracked.server_of(id).is_some()
+                    || tracked
+                        .shown
+                        .iter()
+                        .any(|shown| shown.id.as_str() == id.as_str())
             })
             .cloned()
             .collect();
@@ -455,13 +488,22 @@ impl Default for DesktopNotifications {
     }
 }
 
+fn within_call_wait<T>(work: impl std::future::Future<Output = T>) -> Option<T> {
+    async_io::block_on(futures_lite::future::or(
+        async { Some(work.await) },
+        async {
+            async_io::Timer::after(CALL_WAIT).await;
+            None
+        },
+    ))
+}
+
 fn run<T>(work: impl std::future::Future<Output = zbus::Result<T>>) -> zbus::Result<T> {
-    async_io::block_on(futures_lite::future::or(work, async {
-        async_io::Timer::after(CALL_WAIT).await;
+    within_call_wait(work).unwrap_or_else(|| {
         Err(zbus::Error::Failure(
             "the notification service didn't answer".into(),
         ))
-    }))
+    })
 }
 
 async fn close(
@@ -642,6 +684,7 @@ fn owner_changed(shared: &Shared, message: &zbus::Message) -> bool {
             shared.tracked.lock().forget_all();
             service.owner = None;
             service.markup = None;
+            service.portal_version = None;
         }
     }
     true
@@ -702,6 +745,48 @@ async fn markup_capable(connection: &zbus::Connection, owner: &str) -> zbus::Res
         .await?;
     let capabilities = reply.body().deserialize::<Vec<String>>()?;
     Ok(capabilities.iter().any(|c| c == "body-markup"))
+}
+
+async fn notification_portal_version(
+    connection: &zbus::Connection,
+    owner: &str,
+) -> zbus::Result<u32> {
+    let reply = connection
+        .call_method(
+            Some(owner),
+            PORTAL_PATH,
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &(PORTAL_INTERFACE, "version"),
+        )
+        .await?;
+    u32::try_from(reply.body().deserialize::<zbus::zvariant::OwnedValue>()?)
+        .map_err(zbus::Error::from)
+}
+
+fn require_silent_portal(
+    shared: &Shared,
+    connection: &zbus::Connection,
+    owner: &str,
+) -> zbus::Result<()> {
+    let cached = shared.service.lock().portal_version;
+    let version = match cached {
+        Some(version) => version,
+        None => {
+            let version = run(notification_portal_version(connection, owner))?;
+            let mut service = shared.service.lock();
+            if service.owner.as_deref() == Some(owner) && service.backend == Backend::Portal {
+                service.portal_version = Some(version);
+            }
+            version
+        }
+    };
+    if version < 2 {
+        return Err(zbus::Error::Failure(
+            "the notification portal cannot guarantee silence".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn adopt_service(
@@ -800,12 +885,57 @@ fn close_reliably(
     run(close(connection, backend, owner, server))
 }
 
+fn retry_closes(shared: &Shared, connection: &zbus::Connection, backend: Backend, owner: &str) {
+    let servers = shared.tracked.lock().closing_servers(None);
+    for server in servers {
+        if run(close(connection, backend, owner, server)).is_err() {
+            break;
+        }
+        shared.tracked.lock().forget_server(server);
+    }
+}
+
+fn close_tracked(
+    shared: &Shared,
+    connection: &zbus::Connection,
+    backend: Backend,
+    owner: &str,
+    server: u32,
+) -> zbus::Result<()> {
+    close_reliably(connection, backend, owner, server)?;
+    shared.tracked.lock().forget_server(server);
+    Ok(())
+}
+
+fn await_notify<T>(
+    tracked: &Mutex<Tracked>,
+    work: impl std::future::Future<Output = zbus::Result<T>>,
+    done: &mut Option<PostDone>,
+) -> (zbus::Result<T>, bool) {
+    let mut work = std::pin::pin!(work);
+    if let Some(reply) = within_call_wait(work.as_mut()) {
+        return (reply, false);
+    }
+    tracked.lock().finish_post();
+    if let Some(done) = done.take() {
+        done(PostReport {
+            failed: true,
+            ..PostReport::default()
+        });
+    }
+    let late = run(work).map_err(|_| {
+        zbus::Error::Failure("the notification service didn't answer before cleanup ended".into())
+    });
+    (late, true)
+}
+
 fn post_to(
     shared: &Shared,
     connection: &zbus::Connection,
     service: Service,
     note: &RichNotification,
     cancelled: &AtomicBool,
+    done: &mut Option<PostDone>,
 ) -> zbus::Result<IconPosted> {
     let owner = service
         .owner
@@ -816,31 +946,29 @@ fn post_to(
     let body = shown_body(note).replace('\0', "");
     let icon = note.icon.as_deref().and_then(icon_bytes);
     let desktop = service.backend == Backend::Desktop;
+    if !desktop && note.silent {
+        require_silent_portal(shared, connection, owner)?;
+    }
+    retry_closes(shared, connection, service.backend, owner);
     let (replaces, evict) = {
         let tracked = shared.tracked.lock();
         let replaces = tracked.server_of(&note.id);
-        let evict = if tracked.shown.len() >= MAX_TRACKED && (desktop || replaces.is_none()) {
-            tracked
-                .shown
-                .iter()
-                .find(|entry| Some(entry.server) != replaces)
-                .map(|entry| entry.server)
-        } else {
-            None
-        };
-        (replaces, evict)
+        let reused = if desktop { None } else { replaces };
+        (replaces, tracked.slot_to_free(reused))
     };
     if let Some(oldest) = evict {
-        close_reliably(connection, service.backend, owner, oldest)?;
-        shared.tracked.lock().forget_server(oldest);
+        shared.tracked.lock().mark_closing(oldest);
+        close_tracked(shared, connection, service.backend, owner, oldest)?;
     }
-    shared.tracked.lock().begin_post();
+    let portal_server = (!desktop)
+        .then(|| replaces.unwrap_or_else(|| NEXT_PORTAL_ID.fetch_add(1, Ordering::Relaxed)));
     let action = if desktop {
         "default".to_owned()
     } else {
         format!("open-{}", NEXT_ACTION.fetch_add(1, Ordering::Relaxed))
     };
-    let (posted, copied) = match service.backend {
+    shared.tracked.lock().begin_post(portal_server, &action);
+    let (posted, copied, late) = match service.backend {
         Backend::Desktop => {
             let body = if service.markup == Some(false) {
                 body
@@ -857,31 +985,36 @@ fn post_to(
             if let Some(image) = image {
                 hints.insert("image-data", image);
             }
-            let posted = run(async {
-                let reply = connection
-                    .call_method(
-                        Some(owner),
-                        path,
-                        Some(iface),
-                        "Notify",
-                        &(
-                            "Ardia",
-                            0u32,
-                            desktop.as_str(),
-                            summary.as_str(),
-                            body.as_str(),
-                            [action.as_str(), "Open"].as_slice(),
-                            hints,
-                            -1i32,
-                        ),
-                    )
-                    .await?;
-                reply.body().deserialize()
-            });
-            (posted, copied)
+            let (posted, late) = await_notify(
+                &shared.tracked,
+                async {
+                    let reply = connection
+                        .call_method(
+                            Some(owner),
+                            path,
+                            Some(iface),
+                            "Notify",
+                            &(
+                                "Ardia",
+                                0u32,
+                                desktop.as_str(),
+                                summary.as_str(),
+                                body.as_str(),
+                                [action.as_str(), "Open"].as_slice(),
+                                hints,
+                                -1i32,
+                            ),
+                        )
+                        .await?;
+                    reply.body().deserialize()
+                },
+                done,
+            );
+            (posted, copied, late)
         }
         Backend::Portal => {
-            let server = replaces.unwrap_or_else(|| NEXT_PORTAL_ID.fetch_add(1, Ordering::Relaxed));
+            let server =
+                portal_server.expect("the portal reserves its notification ID before posting");
             let id = portal_id(server);
             let mut hints = HashMap::from([
                 ("title", Value::from(summary.as_str())),
@@ -906,10 +1039,10 @@ fn post_to(
                 &(id, hints),
             ))
             .map(|_| server);
-            (posted, copied)
+            (posted, copied, false)
         }
     };
-    let added = {
+    let (answered, superseded) = {
         let known = shared.service.lock();
         let mut tracked = shared.tracked.lock();
         if known.owner.as_deref() != Some(owner) || known.backend != service.backend {
@@ -919,38 +1052,31 @@ fn post_to(
             ));
         }
         let added = posted.map(|server| {
-            for previous in &mut tracked.shown {
-                if previous.id == note.id && previous.server != server {
-                    previous.eligible = false;
-                }
-            }
-            tracked.add_post(Shown {
+            let superseded = replaces.filter(|previous| *previous != server);
+            let closing = late || cancelled.load(Ordering::Relaxed);
+            let answered = tracked.add_post(Shown {
                 id: note.id.clone(),
                 server,
                 dismissible: note.dismissible,
                 info: note.info.clone(),
-                eligible: !cancelled.load(Ordering::Relaxed),
+                eligible: !closing,
+                closing,
                 clicked: false,
                 action,
                 activation: None,
-            })
+            });
+            (answered, if late { Some(server) } else { superseded })
         });
         tracked.finish_post();
         added?
     };
-    if let Some(response) = added.answered {
+    if let Some(response) = answered {
         shared.answer(response);
     }
-    if desktop && let Some(previous) = replaces {
-        match close_reliably(connection, service.backend, owner, previous) {
-            Ok(()) => shared.tracked.lock().forget_server(previous),
-            Err(problem) => {
-                log::warn!("[notifications] an earlier notification wasn't removed: {problem}")
-            }
-        }
-    }
-    for old in added.evicted {
-        let _ = close_reliably(connection, service.backend, owner, old);
+    if let Some(server) = superseded
+        && let Err(problem) = close_tracked(shared, connection, service.backend, owner, server)
+    {
+        log::warn!("[notifications] a superseded or late notification wasn't removed: {problem}");
     }
     Ok(if copied {
         IconPosted::Copied
@@ -966,16 +1092,17 @@ fn show(
     connection: &zbus::Connection,
     note: &RichNotification,
     cancelled: &AtomicBool,
+    done: &mut Option<PostDone>,
 ) -> zbus::Result<IconPosted> {
     let service = service_for_post(shared, connection)?;
     let backend = service.backend;
-    match post_to(shared, connection, service, note, cancelled) {
+    match post_to(shared, connection, service, note, cancelled, done) {
         Err(problem) if backend == Backend::Desktop && unavailable(&problem) => {
             let Some(owner) = run(find_owner(connection, Backend::Portal, true))? else {
                 return Err(problem);
             };
             let portal = adopt_service(shared, connection, Backend::Portal, owner, false);
-            post_to(shared, connection, portal, note, cancelled)
+            post_to(shared, connection, portal, note, cancelled, done)
         }
         outcome => outcome,
     }
@@ -992,11 +1119,10 @@ fn remove(shared: &Shared, connection: &zbus::Connection, ids: &HashSet<String>)
     };
     shared.adopt(backend, owner.clone());
     let Some(owner) = owner else { return };
-    let servers = shared.tracked.lock().servers_for(ids);
+    let servers = shared.tracked.lock().closing_servers(Some(ids));
     for server in servers {
-        match close_reliably(connection, backend, &owner, server) {
-            Ok(()) => shared.tracked.lock().forget_server(server),
-            Err(problem) => log::warn!("[notifications] a notification wasn't removed: {problem}"),
+        if let Err(problem) = close_tracked(shared, connection, backend, &owner, server) {
+            log::warn!("[notifications] a notification wasn't removed: {problem}");
         }
     }
 }
@@ -1030,9 +1156,9 @@ fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
                     .ok();
             }
             match job {
-                Job::Show(note, done, cancelled) => {
+                Job::Show(note, mut done, cancelled) => {
                     let shown = match &connection {
-                        Some(connection) => show(&shared, connection, &note, &cancelled),
+                        Some(connection) => show(&shared, connection, &note, &cancelled, &mut done),
                         None => Err(zbus::Error::Failure("no session bus".into())),
                     };
                     if let Err(problem) = &shown {
@@ -1167,11 +1293,11 @@ mod tests {
         let mut tracked = Tracked::default();
         let mut evicted = Vec::new();
         for n in 0..(MAX_TRACKED as u32 + 2) {
-            evicted.extend(
-                tracked
-                    .add(&format!("n{n}"), n + 1, n % 2 == 0, Vec::new(), true)
-                    .evicted,
-            );
+            if let Some(server) = tracked.slot_to_free(None) {
+                evicted.push(server);
+                tracked.forget_server(server);
+            }
+            tracked.add(&format!("n{n}"), n + 1, n % 2 == 0, Vec::new(), true);
         }
         assert_eq!(evicted, vec![1, 2]);
         assert_eq!(tracked.server_of("n0"), None);
@@ -1188,10 +1314,8 @@ mod tests {
         assert_eq!(tracked.response(6, Signal::Closed(CLOSED_BY_USER)), None);
         let closed = tracked.response(7, Signal::Closed(CLOSED_BY_USER)).unwrap();
         assert_eq!(closed.action, "close");
-        assert_eq!(
-            tracked.servers_for(&HashSet::from(["n8".into(), "missing".into()])),
-            vec![9]
-        );
+        tracked.suppress(&["n8".into(), "missing".into()]);
+        assert_eq!(tracked.closing_servers(None), vec![9]);
         tracked.forget_server(9);
         assert_eq!(tracked.server_of("n8"), None);
     }
@@ -1222,12 +1346,7 @@ mod tests {
         );
         tracked.forget_all();
         assert_eq!(tracked.server_of("a"), None);
-        assert!(
-            tracked
-                .add("b", 77, true, Vec::new(), true)
-                .answered
-                .is_none()
-        );
+        assert!(tracked.add("b", 77, true, Vec::new(), true).is_none());
     }
 
     #[test]
@@ -1239,22 +1358,33 @@ mod tests {
             dismissible: true,
             info: vec![("post".into(), action.into())],
             eligible: true,
+            closing: false,
             clicked: false,
             action: action.into(),
             activation: None,
         };
         tracked.add_post(make("open-1"));
-        tracked.begin_post();
+        tracked.begin_post(Some(51), "open-3");
         assert!(
             tracked
-                .response(51, Signal::Action("open-2".into(), None))
+                .response(
+                    51,
+                    Signal::Action("open-2".into(), Some("old-token".into()))
+                )
                 .is_none()
         );
-        let click = tracked.add_post(make("open-2")).answered.unwrap();
-        assert_eq!(click.info[0].1, "open-2");
+        assert!(tracked.early.is_empty());
         assert!(
             tracked
-                .response(51, Signal::Action("open-2".into(), None))
+                .response(51, Signal::Action("open-3".into(), None))
+                .is_none()
+        );
+        let click = tracked.add_post(make("open-3")).unwrap();
+        assert_eq!(click.info[0].1, "open-3");
+        assert!(click.activation_token.is_none());
+        assert!(
+            tracked
+                .response(51, Signal::Action("open-3".into(), None))
                 .is_none()
         );
         assert_eq!(tracked.server_of("replace"), Some(51));
@@ -1280,13 +1410,8 @@ mod tests {
             tracked.response(899, Signal::Action(String::new(), None)),
             None
         );
-        tracked.begin_post();
-        assert!(
-            tracked
-                .add("old", 899, false, Vec::new(), true)
-                .answered
-                .is_none()
-        );
+        tracked.begin_post(None, "");
+        assert!(tracked.add("old", 899, false, Vec::new(), true).is_none());
         assert_eq!(
             tracked.response(900, Signal::Action(String::new(), None)),
             None
@@ -1294,21 +1419,27 @@ mod tests {
         for foreign in 0..(MAX_EARLY as u32 + 4) {
             assert_eq!(tracked.response(1000 + foreign, Signal::Closed(1)), None);
         }
-        assert!(
-            tracked
-                .add("late", 900, false, Vec::new(), true)
-                .answered
-                .is_none()
-        );
+        assert!(tracked.add("late", 900, false, Vec::new(), true).is_none());
         assert_eq!(
             tracked.response(901, Signal::Action(String::new(), None)),
             None
         );
         let added = tracked.add("early", 901, false, vec![("k".into(), "v".into())], true);
-        let answered = added.answered.expect("the early click answers");
+        let answered = added.expect("the early click answers");
         assert_eq!(answered.id, "early");
         assert_eq!(answered.action, "click");
         assert_eq!(tracked.server_of("early"), Some(901));
+    }
+
+    #[test]
+    fn an_early_close_is_applied_after_an_early_click() {
+        let mut tracked = Tracked::default();
+        tracked.begin_post(None, "");
+        tracked.response(42, Signal::Action(String::new(), None));
+        tracked.response(42, Signal::Closed(CLOSED_BY_USER));
+        let response = tracked.add("closed", 42, true, Vec::new(), true).unwrap();
+        assert_eq!(response.action, "click");
+        assert_eq!(tracked.server_of("closed"), None);
     }
 
     #[derive(Debug)]
@@ -1384,7 +1515,8 @@ mod tests {
                 let mut next = 41u32;
                 let mut deferred = None;
                 let mut deferred_post = None;
-                let mut fail_close = false;
+                let mut failed_closes = 0;
+                let mut portal_version = 2u32;
                 let mut capabilities_attempts = 0;
                 let mut portal_posts = 0;
                 while let Some(message) = stream.next().await {
@@ -1455,7 +1587,8 @@ mod tests {
                         Some("CloseNotification") => {
                             let (server,): (u32,) = message.body().deserialize()?;
                             let _ = heard.send(Heard::Close(server));
-                            if std::mem::take(&mut fail_close) {
+                            if failed_closes > 0 {
+                                failed_closes -= 1;
                                 connection
                                     .reply_error(
                                         &header,
@@ -1482,8 +1615,22 @@ mod tests {
                             }
                         }
                         Some("FailNextClose") => {
-                            fail_close = true;
+                            failed_closes = 1;
                             connection.reply(&header, &()).await?;
+                        }
+                        Some("FailCloseBatch") => {
+                            failed_closes = CLOSE_ATTEMPTS;
+                            connection.reply(&header, &()).await?;
+                        }
+                        Some("PortalV1") => {
+                            portal_version = 1;
+                            connection.reply(&header, &()).await?;
+                        }
+                        Some("Get") => {
+                            let (interface, property): (String, String) =
+                                message.body().deserialize()?;
+                            assert_eq!((interface.as_str(), property.as_str()), (PORTAL_INTERFACE, "version"));
+                            connection.reply(&header, &Value::from(portal_version)).await?;
                         }
                         Some("FinishPost") => {
                             if let Some((posted, server, action)) = deferred_post.take() {
@@ -1565,10 +1712,15 @@ mod tests {
     }
 
     fn call_fake_service(address: &str, method: &str) {
+        call_fake_backend(address, Backend::Desktop, method);
+    }
+
+    fn call_fake_backend(address: &str, backend: Backend, method: &str) {
         run(async {
             let connection = zbus::connection::Builder::address(address)?.build().await?;
+            let (destination, path, interface) = backend.endpoint();
             connection
-                .call_method(Some(DESTINATION), PATH, Some(INTERFACE), method, &())
+                .call_method(Some(destination), path, Some(interface), method, &())
                 .await?;
             zbus::Result::Ok(())
         })
@@ -1885,6 +2037,128 @@ mod tests {
             Heard::Close(42)
         ));
         assert!(clicks.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+
+    #[test]
+    fn a_superseded_native_id_survives_a_failed_close_batch() {
+        let bus = PrivateBus::start();
+        let (heard, hearing) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_service(bus.address.clone(), heard, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        let id = "replacement";
+        notifier.post_rich(&note(id));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        call_fake_service(&bus.address, "FailCloseBatch");
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &note(id),
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        for _ in 0..CLOSE_ATTEMPTS {
+            assert!(matches!(
+                hearing.recv_timeout(CALL_WAIT).unwrap(),
+                Heard::Close(42)
+            ));
+        }
+        assert!(!report.recv_timeout(CALL_WAIT).unwrap().failed);
+        assert_eq!(
+            notifier.shared.tracked.lock().closing_servers(None),
+            vec![42]
+        );
+        notifier.post_rich(&note("other"));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(42)
+        ));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        assert!(
+            notifier
+                .shared
+                .tracked
+                .lock()
+                .closing_servers(None)
+                .is_empty()
+        );
+        notifier.remove(&[id.into()]);
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(43)
+        ));
+    }
+
+    #[test]
+    fn a_late_notify_reply_is_withdrawn_after_reporting_the_timeout() {
+        let bus = PrivateBus::start();
+        let (heard, hearing) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_service(bus.address.clone(), heard, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let (clicked, clicks) = mpsc::channel();
+        let notifier = DesktopNotifications::answering(
+            Some(Arc::new(move |response| clicked.send(response).unwrap())),
+            Some(bus.address.clone()),
+        );
+        let mut offered = note("late");
+        offered.title = "Wait for post".into();
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &offered,
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        notifier.remove(&[offered.id]);
+        assert!(
+            report
+                .recv_timeout(CALL_WAIT + Duration::from_secs(2))
+                .unwrap()
+                .failed
+        );
+        call_fake_service(&bus.address, "FinishPost");
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(42)
+        ));
+        assert!(clicks.try_recv().is_err());
+    }
+
+    #[test]
+    fn silent_notifications_require_a_version_two_portal() {
+        let bus = PrivateBus::start();
+        let (heard, hearing) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_backend(Backend::Portal, bus.address.clone(), heard, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        call_fake_backend(&bus.address, Backend::Portal, "PortalV1");
+        let notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        let mut silent = note("silent");
+        silent.silent = true;
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &silent,
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(report.recv_timeout(CALL_WAIT).unwrap().failed);
+        assert!(hearing.try_recv().is_err());
+        notifier.post_rich(&note("audible"));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Portal(_)
+        ));
     }
 
     #[test]

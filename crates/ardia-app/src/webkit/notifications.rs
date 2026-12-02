@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::btree_map::OccupiedEntry;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -53,9 +54,24 @@ pub struct ShownEntry {
 #[derive(Clone, Debug, PartialEq)]
 struct Posted {
     answered: bool,
-    previous: Option<(String, u64, bool)>,
+    submitted: bool,
     engine: String,
     post: u64,
+}
+
+#[derive(Default)]
+struct PostSlot {
+    confirmed: Option<Posted>,
+    submissions: BTreeMap<u64, Posted>,
+}
+
+impl PostSlot {
+    fn current(&self) -> Option<&Posted> {
+        self.submissions
+            .last_key_value()
+            .map(|(_, post)| post)
+            .or(self.confirmed.as_ref())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,7 +99,7 @@ pub struct WebNote {
 struct Book {
     asked: HashMap<String, Asked>,
     shown: HashMap<String, Vec<ShownEntry>>,
-    posted: HashMap<String, Posted>,
+    posted: HashMap<String, PostSlot>,
     next_post: u64,
     sequence: u64,
     next_request: u64,
@@ -322,67 +338,118 @@ pub fn listed(profile: &str, scope: &str, tag: &str) -> Vec<Value> {
 }
 
 impl Book {
-    fn note_posted(&mut self, mac: &str, engine: &str) -> u64 {
-        if !self.posted.contains_key(mac)
+    fn note_posted(&mut self, id: &str, engine: &str) -> u64 {
+        if !self.posted.contains_key(id)
             && self.posted.len() >= POSTED_KEPT
             && let Some(oldest) = self
                 .posted
                 .iter()
-                .min_by_key(|(_, entry)| entry.post)
+                .min_by_key(|(_, slot)| slot.current().map(|post| post.post))
                 .map(|(id, _)| id.clone())
         {
             self.posted.remove(&oldest);
         }
         self.next_post = self.next_post.wrapping_add(1);
-        let post = self.next_post;
-        let previous = self
-            .posted
-            .remove(mac)
-            .map(|entry| (entry.engine, entry.post, entry.answered));
-        self.posted.insert(
-            mac.to_owned(),
+        let slot = self.posted.entry(id.to_owned()).or_default();
+        slot.submissions.retain(|_, entry| entry.submitted);
+        if slot.submissions.len() == POSTED_KEPT {
+            slot.submissions.pop_first();
+        }
+        slot.submissions.insert(
+            self.next_post,
             Posted {
                 answered: false,
-                previous,
+                submitted: false,
                 engine: engine.to_owned(),
-                post,
+                post: self.next_post,
             },
         );
-        post
+        self.next_post
+    }
+
+    fn submitted(&mut self, id: &str, post: u64) -> bool {
+        let Some(entry) = self
+            .posted
+            .get_mut(id)
+            .and_then(|slot| slot.submissions.last_entry())
+            .filter(|entry| *entry.key() == post)
+            .map(OccupiedEntry::into_mut)
+        else {
+            return false;
+        };
+        entry.submitted = true;
+        true
+    }
+
+    fn settle_post(&mut self, id: &str, post: u64, failed: bool) {
+        let Some(slot) = self.posted.get_mut(id) else {
+            return;
+        };
+        let Some(entry) = slot.submissions.remove(&post) else {
+            return;
+        };
+        if !failed {
+            slot.confirmed = Some(entry);
+            slot.submissions.retain(|token, _| *token > post);
+        }
+        if slot.current().is_none() {
+            self.posted.remove(id);
+        }
+    }
+
+    fn invalidate_confirmed(&mut self, id: &str, post: u64) {
+        let Some(slot) = self.posted.get_mut(id) else {
+            return;
+        };
+        if slot
+            .confirmed
+            .as_ref()
+            .is_some_and(|entry| entry.post == post)
+        {
+            slot.confirmed = None;
+            if slot.submissions.is_empty() {
+                self.posted.remove(id);
+            }
+        }
+    }
+
+    fn respond(&mut self, id: &str, engine: Option<&str>, post: Option<u64>, action: &str) -> bool {
+        let Some(slot) = self.posted.get_mut(id) else {
+            return false;
+        };
+        let matches =
+            |entry: &Posted| engine == Some(entry.engine.as_str()) && post == Some(entry.post);
+        let entry = slot
+            .submissions
+            .last_entry()
+            .map(OccupiedEntry::into_mut)
+            .filter(|entry| matches(entry))
+            .or_else(|| slot.confirmed.as_mut().filter(|entry| matches(entry)));
+        let Some(entry) = entry.filter(|entry| !entry.answered) else {
+            return false;
+        };
+        let answered_post = entry.post;
+        if action == "click" {
+            entry.answered = true;
+        } else if slot.confirmed.as_ref().is_some_and(matches) {
+            self.invalidate_confirmed(id, answered_post);
+        } else {
+            self.posted.remove(id);
+        }
+        true
     }
 }
 
-fn note_posted(mac: &str, engine: &str) -> u64 {
-    with_book(|book| book.note_posted(mac, engine))
+fn note_posted(id: &str, engine: &str) -> u64 {
+    with_book(|book| book.note_posted(id, engine))
 }
 
-fn settle_post(id: &str, post: Option<u64>, failed: bool) {
-    with_book(|book| {
-        let Some(entry) = book
-            .posted
-            .get_mut(id)
-            .filter(|entry| post == Some(entry.post))
-        else {
-            return;
-        };
-        let previous = entry.previous.take();
-        if failed {
-            if let Some((engine, post, answered)) = previous {
-                *entry = Posted {
-                    engine,
-                    post,
-                    answered,
-                    previous: None,
-                };
-            } else {
-                book.posted.remove(id);
-            }
-        }
-    });
+fn settle_post(id: &str, post: u64, failed: bool) {
+    with_book(|book| book.settle_post(id, post, failed));
 }
 
-fn posted_entry(mac: &str) -> Option<Posted> {
-    with_book(|book| book.posted.get(mac).cloned())
+fn posted_entry(id: &str) -> Option<Posted> {
+    with_book(|book| book.posted.get(id).and_then(PostSlot::current).cloned())
 }
 
 pub fn count(name: &str) {
@@ -535,11 +602,12 @@ fn icon_file_or_failure(id: &str, icon: &str) -> (Option<PathBuf>, Option<&'stat
 }
 
 pub const WEB_NOTIFICATION_FAILED_EVENT: &str = "web_notification_failed";
-const KNOWN_ERROR_DOMAINS: [&str; 4] = [
+const KNOWN_ERROR_DOMAINS: [&str; 5] = [
     "UNErrorDomain",
     "NSCocoaErrorDomain",
     "NSPOSIXErrorDomain",
     "NSOSStatusErrorDomain",
+    "WinRT",
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1032,11 +1100,19 @@ impl AppCoordinator {
     ) {
         let icon_sent = rich.icon.is_some();
         let id = rich.id.clone();
-        let post = info_field(rich, "postToken").and_then(|token| token.parse::<u64>().ok());
+        let Some(post) = info_field(rich, "postToken").and_then(|token| token.parse::<u64>().ok())
+        else {
+            return;
+        };
+        if !with_book(|book| book.submitted(&id, post)) {
+            return;
+        }
         let async_failure = {
             let sent = sent.clone();
             let consent = consent.clone();
+            let id = id.clone();
             Box::new(move |report: PostReport| {
+                with_book(|book| book.invalidate_confirmed(&id, post));
                 ardia_telemetry::capture_for(
                     WEB_NOTIFICATION_FAILED_EVENT,
                     web_failure_properties(&sent, icon_sent, &report),
@@ -1247,7 +1323,7 @@ impl AppCoordinator {
             let macs: Vec<String> = book
                 .posted
                 .iter()
-                .filter(|(_, p)| p.engine == engine)
+                .filter(|(_, slot)| slot.current().is_some_and(|post| post.engine == engine))
                 .map(|(mac, _)| mac.clone())
                 .collect();
             for mac in &macs {
@@ -1291,23 +1367,9 @@ impl AppCoordinator {
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
-        let engine = info.get("engineId").map(|e| (*e).to_owned());
+        let engine = info.get("engineId").copied();
         let post = info.get("postToken").and_then(|v| v.parse::<u64>().ok());
-        let current = with_book(|book| {
-            let Some(entry) = book.posted.get_mut(&response.id) else {
-                return false;
-            };
-            if entry.answered || engine.as_ref() != Some(&entry.engine) || post != Some(entry.post)
-            {
-                return false;
-            }
-            if response.action == "click" {
-                entry.answered = true;
-            } else {
-                book.posted.remove(&response.id);
-            }
-            true
-        });
+        let current = with_book(|book| book.respond(&response.id, engine, post, &response.action));
         if !current {
             return true;
         }
@@ -1330,7 +1392,7 @@ impl AppCoordinator {
             self.mark_dirty();
         }
         if let Some(engine) = engine {
-            self.act_on_web_notification(&engine, &response.action);
+            self.act_on_web_notification(engine, &response.action);
         }
         true
     }
@@ -1531,15 +1593,88 @@ mod tests {
     fn a_failed_replacement_restores_the_previous_post() {
         let id = "web:failed-replacement";
         let previous = note_posted(id, "previous");
-        settle_post(id, Some(previous), false);
+        settle_post(id, previous, false);
         let replacement = note_posted(id, "replacement");
-        settle_post(id, Some(replacement), true);
+        settle_post(id, replacement, true);
         let restored = posted_entry(id).unwrap();
         assert_eq!(
             (restored.engine.as_str(), restored.post),
             ("previous", previous)
         );
         with_book(|book| book.posted.remove(id));
+    }
+
+    #[test]
+    fn two_failed_replacements_leave_the_visible_web_notification_clickable() {
+        let (app, tab) = notes_app("overlapping-replacements");
+        let id = "web:overlapping-replacements";
+        let visible = note_posted(id, "visible");
+        settle_post(id, visible, false);
+        let first = note_posted(id, "first");
+        assert!(with_book(|book| book.submitted(id, first)));
+        let second = note_posted(id, "second");
+        settle_post(id, first, true);
+        settle_post(id, second, true);
+        let response = NotificationResponse {
+            id: id.into(),
+            action: "click".into(),
+            activation_token: Some("visible-click".into()),
+            info: vec![
+                ("tabId".into(), tab.to_string()),
+                ("engineId".into(), "visible".into()),
+                ("postToken".into(), visible.to_string()),
+            ],
+        };
+        assert!(app.handle_notification_response(&response));
+        assert!(app.take_effects().iter().any(|effect| {
+            matches!(effect, ShellEffect::ActivateNotification { token, .. } if token.as_deref() == Some("visible-click"))
+        }));
+        app.close_web_notification("visible");
+    }
+
+    #[test]
+    fn a_late_success_of_an_earlier_submission_can_answer_after_replacement_fails() {
+        let mut book = Book::default();
+        let id = "web:earlier";
+        let earlier = book.note_posted(id, "earlier");
+        assert!(book.submitted(id, earlier));
+        let replacement = book.note_posted(id, "replacement");
+        book.settle_post(id, replacement, true);
+        book.settle_post(id, earlier, false);
+        assert!(book.respond(id, Some("earlier"), Some(earlier), "click"));
+    }
+
+    #[test]
+    fn a_late_failure_invalidates_only_the_matching_confirmed_post() {
+        let mut book = Book::default();
+        let id = "web:late-winrt-failure";
+        let earlier = book.note_posted(id, "earlier");
+        book.settle_post(id, earlier, false);
+        let latest = book.note_posted(id, "latest");
+        book.invalidate_confirmed(id, earlier);
+        assert!(!book.respond(id, Some("earlier"), Some(earlier), "click"));
+        book.settle_post(id, latest, false);
+        book.invalidate_confirmed(id, earlier);
+        assert_eq!(book.posted[id].current().unwrap().post, latest);
+        book.invalidate_confirmed(id, latest);
+        assert!(!book.posted.contains_key(id));
+    }
+
+    #[test]
+    fn web_failure_properties_preserve_the_winrt_domain_and_hresult() {
+        let code = -2_147_467_259_i64;
+        let props = web_failure_properties(
+            &SentWeb::default(),
+            false,
+            &PostReport {
+                failed: true,
+                error_domain: Some("WinRT".into()),
+                error_code: Some(code),
+                ..PostReport::default()
+            },
+        );
+        assert_eq!(props["error_domain"], "WinRT");
+        assert_eq!(props["error_code"], code);
     }
 
     #[test]

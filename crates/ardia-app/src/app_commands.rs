@@ -680,7 +680,10 @@ impl AppCoordinator {
         }
     }
 
-    fn restore_release_notes_in_background(&self, entry: PendingReleaseNotesRollback) {
+    fn restore_release_notes_in_background(&self, fallback: Option<PendingReleaseNotesRollback>) {
+        if let Some(entry) = fallback {
+            self.arm_release_notes_rollback_if_empty(entry);
+        }
         let weak = self.weak();
         let carried = crate::counted::carried();
         self.begin_release_notes_io();
@@ -688,12 +691,8 @@ impl AppCoordinator {
             .name("ardia-release-notes-restore".into())
             .spawn(move || {
                 let _counting = carried.enter();
-                let _ = ardia_state::ntp_extras::restore_release_notes_if_unchanged(
-                    &ardia_state::DataDir::new(&entry.data_dir),
-                    &entry.written,
-                    entry.previous.as_ref(),
-                );
                 if let Some(coordinator) = weak.upgrade() {
+                    let _ = coordinator.rollback_pending_release_notes();
                     coordinator.post(|me| me.end_release_notes_io());
                 }
             })
@@ -831,18 +830,16 @@ impl AppCoordinator {
             self.clear_release_notes_rollback();
             ardia_telemetry::counts::count("release_notes_opens_after_update");
         } else if should_restore {
-            let entry = self.take_release_notes_rollback().or_else(|| {
-                (!self.is_shutting_down())
-                    .then(|| self.config().data_dir.clone())
-                    .flatten()
-                    .map(|data_dir| PendingReleaseNotesRollback {
-                        data_dir,
-                        written: written_doc,
-                        previous: previous_doc,
-                    })
-            });
-            if let Some(entry) = entry {
-                self.restore_release_notes_in_background(entry);
+            let fallback = (!self.is_shutting_down())
+                .then(|| self.config().data_dir.clone())
+                .flatten()
+                .map(|data_dir| PendingReleaseNotesRollback {
+                    data_dir,
+                    written: written_doc,
+                    previous: previous_doc,
+                });
+            if self.has_release_notes_rollback() || fallback.is_some() {
+                self.restore_release_notes_in_background(fallback);
             }
         }
     }
@@ -2345,6 +2342,7 @@ mod tests {
                 ..crate::CoordinatorConfig::default()
             },
         );
+        app.show_windows_before_tabs();
         app.start();
         app.pump();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

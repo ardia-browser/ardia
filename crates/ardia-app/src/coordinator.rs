@@ -551,6 +551,20 @@ impl AppCoordinator {
         *self.release_notes_rollback.lock() = Some(entry);
     }
 
+    pub(crate) fn arm_release_notes_rollback_if_empty(
+        &self,
+        entry: crate::app_commands::PendingReleaseNotesRollback,
+    ) {
+        let mut slot = self.release_notes_rollback.lock();
+        if slot.is_none() {
+            *slot = Some(entry);
+        }
+    }
+
+    pub(crate) fn has_release_notes_rollback(&self) -> bool {
+        self.release_notes_rollback.lock().is_some()
+    }
+
     pub(crate) fn take_release_notes_rollback(
         &self,
     ) -> Option<crate::app_commands::PendingReleaseNotesRollback> {

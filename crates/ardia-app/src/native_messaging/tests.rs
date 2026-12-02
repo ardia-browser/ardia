@@ -754,3 +754,30 @@ fn opens_a_relative_private_native_messaging_directory() {
     let expected = std::fs::metadata(scratch.path().join(HOSTS_DIR)).unwrap();
     assert_eq!(opened.metadata().unwrap().ino(), expected.ino());
 }
+
+#[test]
+fn unknown_linux_config_root_keeps_existing_registrations() {
+    let s = scratch();
+    install(&s.places.known[0].path, 0o755);
+    assert_eq!(sync_hosts(&s.data, &s.places).registered, 1);
+    let name = &s.places.known[0].name;
+    let before = manifest(&s, name).unwrap();
+    assert_eq!(sync_linux_hosts(&s.data, None), Probe::default());
+    assert_eq!(manifest(&s, name), Some(before));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_sync_repairs_an_owned_group_writable_hosts_directory() {
+    let s = scratch();
+    install(&s.places.known[0].path, 0o755);
+    let dir = hosts_dir(&s.data);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o775)).unwrap();
+
+    assert_eq!(sync_hosts(&s.data, &s.places).registered, 1);
+    assert_eq!(
+        std::fs::metadata(dir).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+}

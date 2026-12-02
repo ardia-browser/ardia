@@ -240,10 +240,25 @@ fn save_digests(dir: &Path, digests: &Digests) -> bool {
 
 #[cfg(not(target_os = "linux"))]
 fn private_folder(dir: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let _ = std::fs::create_dir_all(dir);
-    std::fs::symlink_metadata(dir).is_ok_and(|meta| {
-        meta.is_dir() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o022 == 0
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+
+    let _ = std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir);
+    let Ok(folder) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(dir)
+    else {
+        return false;
+    };
+    folder.metadata().is_ok_and(|meta| {
+        meta.uid() == unsafe { libc::geteuid() }
+            && (meta.mode() & 0o022 == 0
+                || folder
+                    .set_permissions(std::fs::Permissions::from_mode(meta.mode() & !0o022))
+                    .is_ok())
     })
 }
 
@@ -613,50 +628,51 @@ fn sync_linux_hosts(user_data_dir: &Path, config_root: Option<&Path>) -> Probe {
     let mut hosts = BTreeMap::new();
     let mut unreadable = BTreeSet::new();
     let mut unusable = 0;
-    if let Some(config_root) = config_root {
-        let chromium = config_root.join("chromium").join(HOSTS_DIR);
-        let chrome = config_root.join("google-chrome").join(HOSTS_DIR);
-        match std::fs::read_dir(&chromium) {
-            Ok(entries) => {
-                for entry in entries {
-                    let entry = match entry {
-                        Ok(entry) => entry,
-                        Err(error) => {
-                            log::warn!("Couldn't list Chromium's native messaging hosts: {error}");
-                            return Probe::default();
-                        }
-                    };
-                    let filename = entry.file_name();
-                    let Some(name) = filename
-                        .to_str()
-                        .and_then(|name| name.strip_suffix(".json"))
-                    else {
-                        continue;
-                    };
-                    if !host_name_is_valid(name) || chrome.join(&filename).exists() {
-                        continue;
+    let Some(config_root) = config_root else {
+        return Probe::default();
+    };
+    let chromium = config_root.join("chromium").join(HOSTS_DIR);
+    let chrome = config_root.join("google-chrome").join(HOSTS_DIR);
+    match std::fs::read_dir(&chromium) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(error) => {
+                        log::warn!("Couldn't list Chromium's native messaging hosts: {error}");
+                        return Probe::default();
                     }
-                    match read_capped_with(&entry.path(), true) {
-                        Ok(Some(bytes))
-                            if serde_json::from_slice(&bytes)
-                                .is_ok_and(|manifest| is_usable(&manifest, name)) =>
-                        {
-                            hosts.insert(name.to_owned(), bytes);
-                        }
-                        Ok(_) => unusable += 1,
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(_) => {
-                            unreadable.insert(name.to_owned());
-                            unusable += 1;
-                        }
+                };
+                let filename = entry.file_name();
+                let Some(name) = filename
+                    .to_str()
+                    .and_then(|name| name.strip_suffix(".json"))
+                else {
+                    continue;
+                };
+                if !host_name_is_valid(name) || chrome.join(&filename).exists() {
+                    continue;
+                }
+                match read_capped_with(&entry.path(), true) {
+                    Ok(Some(bytes))
+                        if serde_json::from_slice(&bytes)
+                            .is_ok_and(|manifest| is_usable(&manifest, name)) =>
+                    {
+                        hosts.insert(name.to_owned(), bytes);
+                    }
+                    Ok(_) => unusable += 1,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => {
+                        unreadable.insert(name.to_owned());
+                        unusable += 1;
                     }
                 }
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                log::warn!("Couldn't read Chromium's native messaging hosts: {error}");
-                return Probe::default();
-            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            log::warn!("Couldn't read Chromium's native messaging hosts: {error}");
+            return Probe::default();
         }
     }
     sync_manifests(user_data_dir, hosts, unusable, &unreadable)
@@ -678,11 +694,7 @@ impl Drop for LinuxHostWatch {
 
 #[cfg(target_os = "linux")]
 pub fn sync_at_launch(user_data_dir: &Path) -> Option<LinuxHostWatch> {
-    let root = linux_config_root(|name| std::env::var_os(name));
-    let Some(root) = root else {
-        *LAUNCH_PROBE.lock() = Some(sync_linux_hosts(user_data_dir, None));
-        return None;
-    };
+    let root = linux_config_root(|name| std::env::var_os(name))?;
     let paths = ["chromium", "google-chrome"]
         .into_iter()
         .map(|browser| {

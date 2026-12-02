@@ -246,7 +246,7 @@ export async function showSplitMenu(tabId: string) {
   }
 }
 
-export function openSelectionInSplit(windowId: string, ids: string[], consent: ConsentToken | null = consentToken()): string {
+export function openSelectionInSplit(windowId: string, ids: string[], consent: ConsentToken | null): string {
   const s = store();
   const order = s.windows[windowId]?.tabIds ?? [];
   const at = new Map(order.map((id, index) => [id, index]));

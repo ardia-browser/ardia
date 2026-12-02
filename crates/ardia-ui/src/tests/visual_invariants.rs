@@ -472,28 +472,32 @@ fn settle_browser(browser: &Browser, cx: &mut TestAppContext) {
     }
 }
 
-fn seed_download(host: &MockUiHost) {
-    host.dispatch(Action::UpsertDownload {
-        download: Box::new(Download {
-            id: DownloadId::new("dl-1"),
-            url: "https://example.com/archive.zip".into(),
-            path: "/tmp/archive.zip".into(),
-            filename: "archive.zip".into(),
-            state: DownloadState::Finished,
-            paused: false,
-            dangerous: None,
-            received: 1024.0,
-            total: 1024.0,
-            speed: 0.0,
-            mime_type: "application/zip".into(),
-            profile: None,
-            off_the_record: None,
-            staging: None,
-            start_time: None,
-            file: None,
-            extra: Default::default(),
-        }),
-    });
+fn seed_downloads_for_all_profiles(host: &MockUiHost) {
+    let snap = host.store().snapshot();
+    for (idx, profile_id) in snap.profile_order.iter().enumerate() {
+        let engine_profile = snap.engine_profile(profile_id);
+        host.dispatch(Action::UpsertDownload {
+            download: Box::new(Download {
+                id: DownloadId::new(format!("dl-{idx}")),
+                url: "https://example.com/archive.zip".into(),
+                path: "/tmp/archive.zip".into(),
+                filename: "archive.zip".into(),
+                state: DownloadState::Finished,
+                paused: false,
+                dangerous: None,
+                received: 1024.0,
+                total: 1024.0,
+                speed: 0.0,
+                mime_type: "application/zip".into(),
+                profile: Some(engine_profile),
+                off_the_record: None,
+                staging: None,
+                start_time: None,
+                file: None,
+                extra: Default::default(),
+            }),
+        });
+    }
 }
 
 #[gpui::test]
@@ -560,13 +564,14 @@ fn settings_panes_fit_without_clipping_or_overflow_across_widths_and_themes(
                 violations.push(err);
             }
 
-            if let Some(title) = visual.debug_bounds("settings-title")
-                && let Err(err) = check_horizontal_containment(
-                    &format!("{case_name}/{}/settings-title", pane.title()),
-                    title,
-                    card,
-                )
-            {
+            let title = visual
+                .debug_bounds("settings-title")
+                .unwrap_or_else(|| panic!("{case_name} {}: settings-title missing", pane.title()));
+            if let Err(err) = check_horizontal_containment(
+                &format!("{case_name}/{}/settings-title", pane.title()),
+                title,
+                card,
+            ) {
                 violations.push(err);
             }
 
@@ -669,7 +674,7 @@ fn settings_panes_fit_without_clipping_or_overflow_across_widths_and_themes(
 #[gpui::test]
 fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppContext) {
     let mut violations = Vec::new();
-    let sidebar_widths = [160.0_f32, 190.0_f32];
+    let sidebar_widths = [160.0_f32, 190.0_f32, 240.0_f32];
     let placements = ["sidebar", "toolbar"];
 
     for sidebar_w in sidebar_widths {
@@ -683,7 +688,6 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                         .set("interfaceStyle", "classic"),
                     from_sync: false,
                 });
-                seed_download(host);
                 let first_profile = host.store().snapshot().profile_order[0].clone();
                 host.dispatch(Action::UpdateProfile {
                     profile: first_profile,
@@ -699,6 +703,7 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                         icon: Some("🏠".into()),
                     });
                 }
+                seed_downloads_for_all_profiles(host);
             });
             let visual = VisualTestContext::from_window(browser.handle.into(), cx);
             visual.simulate_resize(size(px(1024.0), px(700.0)));
@@ -716,6 +721,7 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                         profile: active.clone(),
                     },
                 );
+                browser.new_tab(cx, "https://example.com/");
                 browser.redraw(cx);
                 let sidebar = browser
                     .bounds(cx, "sidebar")
@@ -776,14 +782,17 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                     ));
                 }
 
-                if let Some(dl) = browser.bounds(cx, "downloads-button") {
-                    if let Err(err) = check_horizontal_containment(
-                        &format!("sidebar-{sidebar_w}-{placement}/downloads-button"),
-                        dl,
-                        sidebar,
-                    ) {
-                        violations.push(err);
-                    }
+                let dl = browser.bounds(cx, "downloads-button").unwrap_or_else(|| {
+                    panic!("downloads-button missing at {sidebar_w}pt/{placement}")
+                });
+                if let Err(err) = check_horizontal_containment(
+                    &format!("sidebar-{sidebar_w}-{placement}/downloads-button"),
+                    dl,
+                    sidebar,
+                ) {
+                    violations.push(err);
+                }
+                if downloads_in_footer {
                     footer_items.push(("downloads-button", dl));
                 }
 
@@ -792,15 +801,37 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                 }
 
                 let mut header_items: Vec<(&str, Bounds<Pixels>)> = Vec::new();
-                for sel in [
-                    "sidebar-toggle",
-                    "nav-back",
-                    "nav-forward",
-                    "nav-reload",
-                    "profile-indicator",
-                    "downloads-button",
-                ] {
-                    if let Some(b) = browser.bounds(cx, sel) {
+                if placement == "sidebar" {
+                    let toggle = browser.bounds(cx, "arc-sidebar-toggle").unwrap_or_else(|| {
+                        panic!("arc-sidebar-toggle missing at {sidebar_w}pt/{placement}")
+                    });
+                    if let Err(err) = check_horizontal_containment(
+                        &format!("sidebar-{sidebar_w}-{placement}/arc-sidebar-toggle"),
+                        toggle,
+                        sidebar,
+                    ) {
+                        violations.push(err);
+                    }
+                    header_items.push(("arc-sidebar-toggle", toggle));
+
+                    let (fitting, _) = crate::sidebar::header::nav_buttons_fitting(
+                        sidebar_w,
+                        true,
+                        crate::sidebar::header::TOOLS_TOGGLE_X,
+                    );
+                    assert!(
+                        !fitting.is_empty(),
+                        "expected at least one Arc nav button at {sidebar_w}pt"
+                    );
+                    for button in fitting {
+                        let sel = match button {
+                            crate::sidebar::header::HeaderButton::Back => "arc-back",
+                            crate::sidebar::header::HeaderButton::Forward => "arc-forward",
+                            crate::sidebar::header::HeaderButton::Reload => "arc-reload",
+                        };
+                        let b = browser.bounds(cx, sel).unwrap_or_else(|| {
+                            panic!("{sel} missing at {sidebar_w}pt/{placement}")
+                        });
                         if let Err(err) = check_horizontal_containment(
                             &format!("sidebar-{sidebar_w}-{placement}/{sel}"),
                             b,
@@ -808,23 +839,71 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                         ) {
                             violations.push(err);
                         }
-                        if f32::from(b.top()) < 72.0 {
-                            header_items.push((sel, b));
-                        }
+                        header_items.push((sel, b));
                     }
-                }
-                if let Err(err) = check_non_overlapping_row(&header_items) {
-                    violations.push(format!("sidebar-{sidebar_w}-{placement}/header: {err}"));
-                }
 
-                if let Some(field) = browser.bounds(cx, "arc-address")
-                    && let Err(err) = check_horizontal_containment(
+                    let field = browser.bounds(cx, "arc-address").unwrap_or_else(|| {
+                        panic!("arc-address missing at {sidebar_w}pt/{placement}")
+                    });
+                    if let Err(err) = check_horizontal_containment(
                         &format!("sidebar-{sidebar_w}-{placement}/arc-address"),
                         field,
                         sidebar,
-                    )
-                {
-                    violations.push(err);
+                    ) {
+                        violations.push(err);
+                    }
+                } else {
+                    let (indicator_sel, indicator) = browser
+                        .bounds(cx, "profile-indicator")
+                        .map(|b| ("profile-indicator", b))
+                        .or_else(|| {
+                            browser
+                                .bounds(cx, "profile-indicator-icon")
+                                .map(|b| ("profile-indicator-icon", b))
+                        })
+                        .unwrap_or_else(|| {
+                            panic!("profile indicator missing at {sidebar_w}pt/{placement}")
+                        });
+                    if let Err(err) = check_horizontal_containment(
+                        &format!("sidebar-{sidebar_w}-{placement}/{indicator_sel}"),
+                        indicator,
+                        sidebar,
+                    ) {
+                        violations.push(err);
+                    }
+                    header_items.push((indicator_sel, indicator));
+                    header_items.push(("downloads-button", dl));
+
+                    let toolbar = browser
+                        .bounds(cx, "toolbar")
+                        .unwrap_or_else(|| panic!("toolbar missing at {sidebar_w}pt/{placement}"));
+                    let mut toolbar_items: Vec<(&str, Bounds<Pixels>)> = Vec::new();
+                    for sel in [
+                        "toolbar-sidebar",
+                        "toolbar-back",
+                        "toolbar-forward",
+                        "toolbar-reload",
+                        "url-field",
+                    ] {
+                        let b = browser.bounds(cx, sel).unwrap_or_else(|| {
+                            panic!("{sel} missing at {sidebar_w}pt/{placement}")
+                        });
+                        if let Err(err) = check_horizontal_containment(
+                            &format!("sidebar-{sidebar_w}-{placement}/{sel}"),
+                            b,
+                            toolbar,
+                        ) {
+                            violations.push(err);
+                        }
+                        toolbar_items.push((sel, b));
+                    }
+                    if let Err(err) = check_non_overlapping_row(&toolbar_items) {
+                        violations.push(format!("sidebar-{sidebar_w}-{placement}/toolbar: {err}"));
+                    }
+                }
+
+                if let Err(err) = check_non_overlapping_row(&header_items) {
+                    violations.push(format!("sidebar-{sidebar_w}-{placement}/header: {err}"));
                 }
             }
 
@@ -1161,9 +1240,10 @@ fn hover_sweeps_trigger_zero_repeated_image_decodes_and_bounded_primitives(
     for pane in [Pane::General, Pane::Profiles, Pane::Tabs, Pane::Appearance] {
         let sel: &'static str =
             Box::leak(format!("settings-pane:{}", pane.title()).into_boxed_str());
-        if let Some(bounds) = visual.debug_bounds(sel) {
-            targets.push(bounds.center());
-        }
+        let bounds = visual
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("{sel} missing"));
+        targets.push(bounds.center());
     }
 
     let loads_before = handle

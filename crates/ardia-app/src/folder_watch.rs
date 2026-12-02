@@ -15,16 +15,30 @@ fn separated(rest: &str) -> bool {
 
 fn trimmed(path: &str) -> &str {
     if cfg!(windows) {
-        path.trim_end_matches(['/', '\\'])
+        use std::path::Path;
+
+        let trimmed = path.trim_end_matches(['/', '\\']);
+        let original = Path::new(path);
+        if trimmed.len() < path.len() && original.has_root() && original.parent().is_none() {
+            return &path[..trimmed.len() + 1];
+        }
+        trimmed
     } else {
         path.trim_end_matches('/')
     }
 }
 
+fn is_below(path: &str, ancestor: &str) -> bool {
+    path.strip_prefix(ancestor).is_some_and(|rest| {
+        !rest.is_empty()
+            && (separated(rest)
+                || ancestor.ends_with('/')
+                || (cfg!(windows) && ancestor.ends_with('\\')))
+    })
+}
+
 pub fn touches(changed: &str, root: &str) -> bool {
-    changed == root
-        || changed.strip_prefix(root).is_some_and(separated)
-        || root.strip_prefix(changed).is_some_and(separated)
+    changed == root || is_below(changed, root) || is_below(root, changed)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,7 +105,7 @@ fn hits(roots: &[Root], changed: &[(String, u32)]) -> Vec<String> {
                 if !touches(path, &root.real) {
                     return false;
                 }
-                if waiting_for_root && root.real.strip_prefix(path).is_some_and(separated) {
+                if waiting_for_root && is_below(&root.real, path) {
                     return (flags & PASS_THROUGH_FLAGS) != 0
                         || std::fs::symlink_metadata(&root.real).is_ok();
                 }
@@ -247,7 +261,7 @@ mod platform {
                 root.stream != root.real
                     && changed.iter().any(|(path, _)| {
                         let path = trimmed(path);
-                        root.real.strip_prefix(path).is_some_and(separated)
+                        is_below(&root.real, path)
                     })
             });
             let hit = hits(&state.roots, &changed);
@@ -530,13 +544,14 @@ mod platform {
         } else {
             hits(&roots, &changed)
         };
-        let reopen = moved
-            && changed.iter().any(|(path, _)| {
-                let path = trimmed(path);
-                roots.iter().any(|root| {
-                    root.stream == path || root.stream.strip_prefix(path).is_some_and(separated)
-                })
-            });
+        let reopen = rescan
+            || (moved
+                && changed.iter().any(|(path, _)| {
+                    let path = trimmed(path);
+                    roots
+                        .iter()
+                        .any(|root| root.stream == path || is_below(&root.stream, path))
+                }));
         let refresh = rescan
             || ((moved || matches!(event.kind, EventKind::Create(_)))
                 && changed
@@ -777,6 +792,47 @@ mod platform {
             received
                 .recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap(),
+            roots
+        );
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    #[test]
+    fn a_pathless_rescan_rearms_recursive_subscriptions() {
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("plugins");
+        let child = root.join("nested");
+        std::fs::create_dir_all(&child).unwrap();
+        let roots = vec![root.to_str().unwrap().to_owned()];
+        let (send, received) = mpsc::channel();
+        let watcher = FolderWatcher::new(Box::new(move |paths| {
+            let _ = send.send(paths);
+        }));
+        watcher.watch(roots.clone());
+        {
+            let mut state = watcher.shared.state.lock();
+            let stream = state.roots[0].stream.clone();
+            state
+                .watcher
+                .as_mut()
+                .unwrap()
+                .unwatch(std::path::Path::new(&stream))
+                .unwrap();
+        }
+
+        let event = notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        noticed(&watcher.shared, Ok(event));
+        assert_eq!(
+            received.recv_timeout(Duration::from_secs(5)).unwrap(),
+            roots
+        );
+        std::fs::write(child.join("plugin.json"), "{}").unwrap();
+        assert_eq!(
+            received
+                .recv_timeout(Duration::from_secs(5))
+                .expect("write under the rearmed root"),
             roots
         );
     }
@@ -1043,6 +1099,24 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[cfg(windows)]
+    #[test]
+    fn trailing_separators_preserve_windows_drive_roots() {
+        for (path, expected) in [
+            (r"C:\", r"C:\"),
+            (r"C:\\", r"C:\"),
+            ("C:/", "C:/"),
+            (r"\\?\C:\", r"\\?\C:\"),
+            (r"C:\plugins\\", r"C:\plugins"),
+            ("C:", "C:"),
+        ] {
+            assert_eq!(trimmed(path), expected);
+        }
+        assert!(touches(r"C:\plugins\idea.json", trimmed(r"C:\")));
+        assert!(touches(trimmed(r"\\?\C:\"), r"\\?\C:\plugins"));
+        assert!(!touches(r"D:\plugins", trimmed(r"C:\")));
+    }
 
     #[test]
     fn a_change_matches_its_root_its_children_and_its_parents() {

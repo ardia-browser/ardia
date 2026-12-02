@@ -256,6 +256,32 @@ impl TrashRequest {
     }
 }
 
+fn canonical_profile_folder(raw: &str) -> String {
+    if raw.is_empty() {
+        "Default".to_owned()
+    } else if raw == "Default" || raw.starts_with("Profile ") {
+        raw.to_owned()
+    } else {
+        format!("Profile {raw}")
+    }
+}
+
+fn saved_profile_folder(profile: &str) -> Option<String> {
+    if profile == "." || profile == ".." || profile.contains(['/', '\\', '\0']) {
+        return None;
+    }
+    Some(canonical_profile_folder(profile))
+}
+
+fn download_profile_folder(download: &Download) -> String {
+    let raw = download.profile.as_deref().unwrap_or("");
+    let trimmed = raw.trim_end_matches(['/', '\\']);
+    let folder = trimmed
+        .rsplit_once(['/', '\\'])
+        .map_or(trimmed, |(_, folder)| folder);
+    canonical_profile_folder(folder)
+}
+
 fn strip_profile_prefix(folder: &str) -> &str {
     match folder.strip_prefix("Profile ") {
         Some(rest) if !rest.is_empty() => rest,
@@ -263,21 +289,10 @@ fn strip_profile_prefix(folder: &str) -> &str {
     }
 }
 
-fn saved_engine_profile(profile: &str) -> Option<&str> {
-    if profile == "." || profile == ".." || profile.contains(['/', '\\', '\0']) {
-        return None;
-    }
-    Some(match profile {
-        "Default" => "",
-        _ => strip_profile_prefix(profile),
-    })
-}
-
 pub fn private_session(state: &BrowserState, profile: &ProfileId) -> Option<String> {
-    profile.is_incognito().then(|| {
-        saved_engine_profile(&state.engine_profile(&profile.incognito_original()))
-            .map(str::to_owned)
-    })?
+    profile
+        .is_incognito()
+        .then(|| saved_profile_folder(&state.engine_profile(&profile.incognito_original())))?
 }
 
 pub fn engine_profile_of_folder(profile: &str) -> &str {
@@ -297,7 +312,7 @@ pub fn download_engine_profile(download: &Download) -> &str {
 
 pub fn download_session(state: &BrowserState, download: &Download) -> Option<String> {
     if download.off_the_record == Some(true) {
-        return Some(download_engine_profile(download).to_owned());
+        return Some(download_profile_folder(download));
     }
     let profile = ProfileId::new(download.profile.as_deref()?);
     private_session(state, &profile)
@@ -319,8 +334,8 @@ pub fn download_visible_in(state: &BrowserState, download: &Download, window: &W
         return session.is_some() && session == private_session(state, &shown.profile_id);
     }
     session.is_none()
-        && saved_engine_profile(&state.engine_profile(&shown.profile_id))
-            == Some(download_engine_profile(download))
+        && saved_profile_folder(&state.engine_profile(&shown.profile_id)).as_deref()
+            == Some(download_profile_folder(download).as_str())
 }
 
 fn finite_start(download: &Download) -> Option<f64> {
@@ -345,7 +360,7 @@ impl DownloadList {
                     return true;
                 };
                 seen.insert((
-                    download_engine_profile(d).to_owned(),
+                    download_profile_folder(d),
                     d.url.clone(),
                     d.path.clone(),
                     start.to_bits(),

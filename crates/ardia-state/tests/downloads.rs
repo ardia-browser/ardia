@@ -361,4 +361,42 @@ fn prefixed_profile_data_id_still_shows_its_downloads() {
         &blank_item,
         &blank_window
     ));
+
+    let nested_prefix = ProfileId::new("nested-prefix");
+    let mut nested_profile = Profile::new(nested_prefix.clone(), "Nested", ProfileColor::Blue, 0);
+    nested_profile.data_id = Some("Profile Profile ".into());
+    let mut nested_state = BrowserState::default();
+    std::sync::Arc::make_mut(&mut nested_state.profiles)
+        .insert(nested_prefix.clone(), std::sync::Arc::new(nested_profile));
+    std::sync::Arc::make_mut(&mut nested_state.profile_order).push(nested_prefix.clone());
+    let nested_store = BrowserStore::in_memory(nested_state, IdGen::with_launch("nested-dl"));
+    let nested_window = nested_store
+        .dispatch(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: Some(nested_prefix),
+            url: None,
+            frame: None,
+        })
+        .unwrap()
+        .window
+        .expect("nested window");
+    let nested_item = download(
+        "nested-dl",
+        Some("/data/Chromium/Profile Profile "),
+        None,
+        "finished",
+    );
+    assert!(
+        !download_visible_in(&blank_store.snapshot(), &nested_item, &blank_window),
+        "Profile  and Profile Profile  must not share a download identity"
+    );
+    assert!(
+        !download_visible_in(&nested_store.snapshot(), &blank_item, &nested_window),
+        "Profile Profile  must not show downloads from Profile "
+    );
+    assert!(download_visible_in(
+        &nested_store.snapshot(),
+        &nested_item,
+        &nested_window
+    ));
 }

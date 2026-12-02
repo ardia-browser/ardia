@@ -348,7 +348,7 @@ mod tests {
             last_visit: 10,
             visit_times: vec![10],
         }];
-        let combined = merged_history(fragment_newer, &base_older);
+        let combined = merged_history(fragment_newer.clone(), &base_older);
         assert_eq!(combined.len(), 1);
         assert_eq!(combined[0].url, "https://example.com/docs#intro");
         assert_eq!(combined[0].title, "Intro");
@@ -358,5 +358,16 @@ mod tests {
         );
         assert_eq!(combined[0].visit_times, vec![10, 30]);
         assert_eq!(combined[0].visits, 2);
+
+        let replaced = merged_history(base_older, &fragment_newer);
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(replaced[0].url, "https://example.com/docs#intro");
+        assert_eq!(replaced[0].title, "Intro");
+        assert_eq!(
+            replaced[0].favicon.as_deref(),
+            Some("https://example.com/fav.ico")
+        );
+        assert_eq!(replaced[0].visit_times, vec![10, 30]);
+        assert_eq!(replaced[0].visits, 2);
     }
 }

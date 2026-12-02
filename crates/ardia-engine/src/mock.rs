@@ -328,6 +328,7 @@ impl MockState {
     }
 
     fn remove_tab(&mut self, id: EngineTabId, out: &mut Vec<EngineEvent>) {
+        self.opening_tabs.remove(&id);
         let Some(tab) = self.tabs.get_mut(&id) else {
             return;
         };
@@ -1619,6 +1620,9 @@ impl BrowserEngine for MockBrowserEngine {
         let adoption = {
             let mut state = self.state.lock();
             state.window(window)?;
+            if state.opening_tabs.contains_key(&tab) {
+                return Err(EngineError::failed("that tab is still opening"));
+            }
             let from = state.tab(tab)?.window;
             if from == Some(window) {
                 Adoption::Adopted
@@ -1828,10 +1832,7 @@ impl BrowserEngine for MockBrowserEngine {
                 }
                 TabCommand::Focus => events.push(EngineEvent::FocusGained { tab }),
                 TabCommand::Close if state.held_closes.contains(&tab) => {}
-                TabCommand::Close | TabCommand::CloseNow => {
-                    state.opening_tabs.remove(&tab);
-                    state.remove_tab(tab, &mut events);
-                }
+                TabCommand::Close | TabCommand::CloseNow => state.remove_tab(tab, &mut events),
                 TabCommand::Find { text, .. } => {
                     let entry = state.tab(tab)?;
                     let haystack =

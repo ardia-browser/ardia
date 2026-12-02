@@ -241,7 +241,7 @@ Every nightly is timed against the previous published nightly before it publishe
 
 ```sh
 .claude/skills/release/scripts/nightly-gate.sh <version> <dry-run id>          # from the release Mac: CI's candidate
-apps/browser/scripts/perf/quick-gate.sh <Ardia.app|.dmg|.zip> [--previous <v>]  # on the bench Mac itself
+scripts/benchmarks/desktop/quick-gate.sh <Ardia.app|.dmg|.zip> [--previous <v>]  # on the bench Mac itself
 ```
 
 `quick-gate.sh` downloads the previous nightly's DMG (`--previous` names one; `--control` takes any app instead),
@@ -636,7 +636,7 @@ for a launch with a setting changed). The bench closes its DevTools sessions bef
 its profile loaded. `--profile-visits 0` opens no other profile, which measures what a launch loads.
 
 ```sh
-node apps/browser/scripts/perf/native-bench.mjs --app $APP --control $APP \
+node scripts/benchmarks/desktop/native-bench.mjs --app $APP --control $APP \
   --label unload-5m --control-label unload-never --only profiles --profile-count 4 --runs 2 --idle 450 \
   --setting unloadProfilesAfter=5m --control-setting unloadProfilesAfter=never --out $OUT/profiles
 ```

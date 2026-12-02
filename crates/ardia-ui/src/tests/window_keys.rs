@@ -127,6 +127,37 @@ fn a_custom_desktop_quit_shortcut_replaces_the_default(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+#[cfg(not(target_os = "macos"))]
+fn assigning_ctrl_shift_q_to_settings_opens_settings_instead_of_quitting(cx: &mut TestAppContext) {
+    use crate::host::UtilityWindowKind;
+    use crate::mock::HostCall;
+    let browser = Browser::open_with(cx, |host| {
+        host.dispatch(Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set(
+                "shortcuts",
+                serde_json::json!({"openSettings": ["q", "control", "shift"]}),
+            ),
+            from_sync: false,
+        });
+    });
+    browser.host.take_calls();
+    browser.keys(cx, "ctrl-shift-q");
+    let calls = browser.host.take_calls();
+    let quit_calls = calls
+        .iter()
+        .filter(
+            |call| matches!(call, HostCall::AppCommand { command, .. } if command == "std:quit:"),
+        )
+        .count();
+    let settings_calls = calls
+        .iter()
+        .filter(|call| matches!(call, HostCall::Utility(UtilityWindowKind::Settings)))
+        .count();
+    assert_eq!(quit_calls, 0);
+    assert_eq!(settings_calls, 1);
+}
+
+#[gpui::test]
 fn close_tab_dismisses_an_open_command_bar_first(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.new_tab(cx, "https://two.example");

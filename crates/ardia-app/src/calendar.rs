@@ -179,7 +179,7 @@ pub struct CalendarHub {
     live: Arc<LiveHub>,
     store: Option<Arc<BrowserStore>>,
     notify: Mutex<Vec<Arc<dyn Fn() + Send + Sync>>>,
-    app_active: Mutex<bool>,
+    app_active: Mutex<Option<bool>>,
     notifier: Arc<dyn crate::notifications::Notifier>,
     notified: Mutex<std::collections::HashSet<String>>,
     refreshes: Mutex<RefreshOrder>,
@@ -226,7 +226,7 @@ impl CalendarHub {
             live,
             store,
             notify: Mutex::new(Vec::new()),
-            app_active: Mutex::new(true),
+            app_active: Mutex::new(None),
             notifier,
             notified: Mutex::new(std::collections::HashSet::new()),
             refreshes: Mutex::new(RefreshOrder::default()),
@@ -380,7 +380,7 @@ impl CalendarHub {
     }
 
     pub fn note_app_active(&self, active: bool) {
-        *self.app_active.lock() = active;
+        *self.app_active.lock() = Some(active);
     }
 
     pub fn check_alerts(&self) {
@@ -399,7 +399,10 @@ impl CalendarHub {
             return;
         };
         let always = live.calendar.alert_condition == ardia_state::live::AlertCondition::Always;
-        if self.notifier.app_active()
+        if self
+            .app_active
+            .lock()
+            .unwrap_or_else(|| self.notifier.app_active())
             || !always
             || !self.notified.lock().insert(event.occurrence.clone())
         {
@@ -1137,6 +1140,8 @@ impl crate::coordinator::AppCoordinator {
             }
         }));
         let hub = HUB.get_or_init(|| hub);
+        #[cfg(any(target_os = "linux", windows))]
+        hub.note_app_active(self.config.background || self.platform_focus_window().is_some());
         hub.start();
     }
 }
@@ -1453,7 +1458,11 @@ mod tests {
         }
         hub.live
             .update(false, |s| s.calendar.alert_lead = "5".into());
+        hub.note_app_active(true);
         hub.refresh();
+        hub.check_alerts();
+        assert!(notifier.posted.lock().is_empty());
+        hub.note_app_active(false);
         hub.check_alerts();
         let posted = notifier.posted.lock().clone();
         assert_eq!(posted.len(), 1);

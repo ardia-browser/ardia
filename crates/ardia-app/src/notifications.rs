@@ -42,8 +42,18 @@ pub struct PostReport {
 }
 
 pub type PostDone = Box<dyn FnOnce(PostReport) + Send>;
+pub type PostFailure = Box<dyn FnOnce(PostReport) + Send>;
 
 pub trait Notifier: Send + Sync {
+    fn post_rich_with_failure(
+        &self,
+        note: &RichNotification,
+        done: PostDone,
+        _failure: PostFailure,
+    ) {
+        self.post_rich_reporting(note, done);
+    }
+
     fn post(&self, id: &str, title: &str, body: &str);
     fn remove(&self, ids: &[String]);
     fn app_active(&self) -> bool;

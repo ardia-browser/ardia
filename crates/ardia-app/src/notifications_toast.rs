@@ -12,23 +12,37 @@ use windows::UI::Notifications::{
     ToastDismissalReason, ToastDismissedEventArgs, ToastFailedEventArgs, ToastNotification,
     ToastNotificationManager, ToastNotifier,
 };
-use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::Foundation::{CLASS_E_NOAGGREGATION, E_POINTER};
+use windows::Win32::Storage::EnhancedStorage::{
+    PKEY_AppUserModel_ID, PKEY_AppUserModel_ToastActivatorCLSID,
+};
 use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
-    StructuredStorage::{PROPVARIANT, PVCHF_DEFAULT, PropVariantChangeType},
+    CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, CoCreateInstance, CoRegisterClassObject,
+    CoRevokeClassObject, CoTaskMemFree, IClassFactory, IClassFactory_Impl, IPersistFile,
+    REGCLS_MULTIPLEUSE, STGM_READ,
+    StructuredStorage::{
+        InitPropVariantFromCLSID, PROPVARIANT, PVCHF_DEFAULT, PropVariantChangeType,
+    },
 };
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
+use windows::Win32::UI::Notifications::{
+    INotificationActivationCallback, INotificationActivationCallback_Impl,
+    NOTIFICATION_USER_INPUT_DATA,
+};
 use windows::Win32::UI::Shell::{
     FOLDERID_Programs, IShellLinkW, KF_FLAG_CREATE, PropertiesSystem::IPropertyStore,
     SHGetKnownFolderPath, ShellLink,
 };
-use windows::core::{BSTR, HSTRING, IInspectable, Interface as _, h};
+use windows::core::{
+    BOOL, BSTR, GUID, HSTRING, IInspectable, IUnknown, Interface as _, PCWSTR, Ref, h,
+};
 
 use crate::counted;
 
 use super::{
-    IconPosted, NotificationResponse, Notifier, PostDone, PostReport, Responder, RichNotification,
+    IconPosted, NotificationResponse, Notifier, PostDone, PostFailure, PostReport, Responder,
+    RichNotification,
 };
 
 pub const APP_ID: &str = "Ardia.Browser";
@@ -55,6 +69,7 @@ pub fn shown_body(note: &RichNotification) -> String {
     cut(&body, MAX_BODY_BYTES)
 }
 
+const ACTIVATOR: GUID = GUID::from_u128(0xb4e95e49_a320_41ae_a1cf_5bfa4517fcd5);
 const GROUP: &HSTRING = h!("ardia");
 const MAX_PENDING: usize = 16;
 const MAX_ACTIVE: usize = 64;
@@ -71,9 +86,14 @@ fn xml_text(text: &str) -> HSTRING {
         .into()
 }
 
-fn document(note: &RichNotification, icon: Option<&str>) -> windows::core::Result<XmlDocument> {
+fn document(
+    note: &RichNotification,
+    icon: Option<&str>,
+    launch: &str,
+) -> windows::core::Result<XmlDocument> {
     let doc = XmlDocument::new()?;
     let toast = doc.CreateElement(h!("toast"))?;
+    toast.SetAttribute(h!("launch"), &launch.into())?;
     doc.AppendChild(&toast)?;
     let visual = doc.CreateElement(h!("visual"))?;
     toast.AppendChild(&visual)?;
@@ -134,6 +154,12 @@ fn save_shortcut(path: &Path, executable: &Path, app_id: &str) -> windows::core:
             VT_LPWSTR,
         )?;
         properties.SetValue(&PKEY_AppUserModel_ID, &identity)?;
+        if app_id == APP_ID {
+            properties.SetValue(
+                &PKEY_AppUserModel_ToastActivatorCLSID,
+                &InitPropVariantFromCLSID(&ACTIVATOR)?,
+            )?;
+        }
         properties.Commit()?;
         link.cast::<IPersistFile>()?
             .Save(&HSTRING::from(path.as_os_str()), true)
@@ -160,6 +186,7 @@ fn notifier() -> anyhow::Result<ToastNotifier> {
     let key = windows_registry::CURRENT_USER
         .create(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))?;
     key.set_string("DisplayName", "Ardia")?;
+    key.set_string("CustomActivator", format!("{{{ACTIVATOR:?}}}"))?;
     ensure_shortcut(&programs_folder()?, &std::env::current_exe()?)?;
     Ok(ToastNotificationManager::CreateToastNotifierWithId(
         &APP_ID.into(),
@@ -170,8 +197,99 @@ fn withdraw(id: &str) -> windows::core::Result<()> {
     ToastNotificationManager::History()?.RemoveGroupedTagWithId(&tag(id), GROUP, &APP_ID.into())
 }
 
+#[windows_core::implement(INotificationActivationCallback)]
+struct ToastActivation(mpsc::Sender<counted::Counted<Job>>);
+
+impl INotificationActivationCallback_Impl for ToastActivation_Impl {
+    fn Activate(
+        &self,
+        app_id: &PCWSTR,
+        launch: &PCWSTR,
+        _input: *const NOTIFICATION_USER_INPUT_DATA,
+        _count: u32,
+    ) -> windows::core::Result<()> {
+        if app_id.is_null()
+            || launch.is_null()
+            || unsafe { app_id.to_string() }.ok().as_deref() != Some(APP_ID)
+        {
+            return Ok(());
+        }
+        if let Ok(token) = unsafe { launch.to_string() }
+            && let Ok(token) = uuid::Uuid::parse_str(&token)
+        {
+            let _ = self.0.send(counted::Counted::new(Job::Activated(token)));
+        }
+        Ok(())
+    }
+}
+
+#[windows_core::implement(IClassFactory)]
+struct ToastFactory(mpsc::Sender<counted::Counted<Job>>);
+
+impl IClassFactory_Impl for ToastFactory_Impl {
+    fn CreateInstance(
+        &self,
+        outer: Ref<IUnknown>,
+        iid: *const GUID,
+        object: *mut *mut std::ffi::c_void,
+    ) -> windows::core::Result<()> {
+        if object.is_null() || iid.is_null() {
+            return Err(E_POINTER.into());
+        }
+        unsafe { object.write(std::ptr::null_mut()) };
+        if outer.as_ref().is_some() {
+            return Err(CLASS_E_NOAGGREGATION.into());
+        }
+        let activation: INotificationActivationCallback = ToastActivation(self.0.clone()).into();
+        unsafe { activation.query(iid, object).ok() }
+    }
+
+    fn LockServer(&self, _lock: BOOL) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+
+struct RegisteredActivator(u32);
+
+impl RegisteredActivator {
+    fn new(jobs: &mpsc::Sender<counted::Counted<Job>>) -> windows::core::Result<Self> {
+        let factory: IClassFactory = ToastFactory(jobs.clone()).into();
+        unsafe {
+            CoRegisterClassObject(
+                &ACTIVATOR,
+                &factory,
+                CLSCTX_LOCAL_SERVER,
+                REGCLS_MULTIPLEUSE,
+            )
+        }
+        .map(Self)
+    }
+}
+
+impl Drop for RegisteredActivator {
+    fn drop(&mut self) {
+        let _ = unsafe { CoRevokeClassObject(self.0) };
+    }
+}
+
+fn dismissal_action(
+    reason: ToastDismissalReason,
+    dismissible: bool,
+) -> Option<Option<&'static str>> {
+    if reason == ToastDismissalReason::TimedOut {
+        None
+    } else {
+        Some((dismissible && reason == ToastDismissalReason::UserCanceled).then_some("close"))
+    }
+}
+
 enum Job {
-    Post(RichNotification, PostDone),
+    Post(RichNotification, PostDone, Option<PostFailure>),
+    Activated(uuid::Uuid),
+    Failed {
+        generation: u64,
+        code: i32,
+    },
     Remove(Vec<String>),
     Finished {
         id: String,
@@ -186,6 +304,8 @@ struct Active {
     handlers: [i64; 3],
     id: String,
     generation: u64,
+    activation: uuid::Uuid,
+    failure: Option<PostFailure>,
     info: Vec<(String, String)>,
     icon: Option<PathBuf>,
     posted: Instant,
@@ -212,7 +332,12 @@ fn show(
         .icon
         .as_ref()
         .and_then(|path| url::Url::from_file_path(path).ok());
-    let document = document(note, icon.as_ref().map(url::Url::as_str))?;
+    let activation = uuid::Uuid::new_v4();
+    let document = document(
+        note,
+        icon.as_ref().map(url::Url::as_str),
+        &activation.to_string(),
+    )?;
     let toast = ToastNotification::CreateToastNotification(&document)?;
     toast.SetTag(&tag(&note.id))?;
     toast.SetGroup(GROUP)?;
@@ -236,6 +361,8 @@ fn show(
         toast,
         id: note.id.clone(),
         generation,
+        activation,
+        failure: None,
         info: note.info.clone(),
         icon: None,
         posted: Instant::now(),
@@ -250,21 +377,43 @@ fn show(
         ToastNotification,
         ToastDismissedEventArgs,
     >::new(move |_, args| {
-        let action = (dismissible
-            && args.as_ref().and_then(|a| a.Reason().ok())
-                == Some(ToastDismissalReason::UserCanceled))
-        .then_some("close");
-        dismissed(action)
+        if let Some(action) = args
+            .as_ref()
+            .and_then(|args| args.Reason().ok())
+            .and_then(|reason| dismissal_action(reason, dismissible))
+        {
+            dismissed(action)?;
+        }
+        Ok(())
     }))?;
+    let failures = jobs.clone();
     active.handlers[2] = active.toast.Failed(&TypedEventHandler::<
         ToastNotification,
         ToastFailedEventArgs,
-    >::new(move |_, _| finished(None)))?;
+    >::new(move |_, args| {
+        let code = args
+            .as_ref()
+            .and_then(|args| args.ErrorCode().ok())
+            .map_or(windows::Win32::Foundation::E_FAIL.0, |code| code.0);
+        let _ = failures.send(counted::Counted::new(Job::Failed { generation, code }));
+        Ok(())
+    }))?;
     notifier.Show(&active.toast)?;
     if icon.is_some() {
         active.icon.clone_from(&note.icon);
     }
     Ok(active)
+}
+
+fn respond(posted: &Active, action: Option<&str>, responder: Option<&Responder>) {
+    if let (Some(action), Some(answer)) = (action, responder) {
+        answer(NotificationResponse {
+            id: posted.id.clone(),
+            action: action.into(),
+            activation_token: None,
+            info: posted.info.clone(),
+        });
+    }
 }
 
 fn worker(
@@ -275,6 +424,7 @@ fn worker(
 ) {
     let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
     let mut notifier_handle = None;
+    let mut activator = None;
     let mut active = VecDeque::<Active>::new();
     let mut generation = 0u64;
     loop {
@@ -293,11 +443,14 @@ fn worker(
         };
         let _counting = job.enter();
         match job.into_inner() {
-            Job::Post(note, done) => {
+            Job::Post(note, done, failure) => {
                 pending.fetch_sub(1, Ordering::Relaxed);
                 generation += 1;
                 let result = (|| -> anyhow::Result<Active> {
                     initialized.clone()?;
+                    if responder.is_some() && activator.is_none() {
+                        activator = Some(RegisteredActivator::new(&jobs)?);
+                    }
                     if notifier_handle.is_none() {
                         notifier_handle = Some(notifier()?);
                     }
@@ -309,7 +462,8 @@ fn worker(
                     )?)
                 })();
                 match result {
-                    Ok(posted) => {
+                    Ok(mut posted) => {
+                        posted.failure = failure;
                         active.retain(|old| old.id != posted.id);
                         let icon = if posted.icon.is_some() {
                             IconPosted::Attached
@@ -346,26 +500,41 @@ fn worker(
                     active.retain(|old| old.id != id);
                 }
             }
+            Job::Activated(token) => {
+                if let Some(at) = active.iter().position(|note| note.activation == token)
+                    && let Some(posted) = active.remove(at)
+                {
+                    respond(&posted, Some("click"), responder.as_ref());
+                }
+            }
             Job::Finished {
                 id,
                 generation,
                 action,
             } => {
-                let Some(at) = active
+                if let Some(at) = active
                     .iter()
                     .position(|old| old.id == id && old.generation == generation)
-                else {
-                    continue;
-                };
-                let Some(posted) = active.remove(at) else {
-                    continue;
-                };
-                if let (Some(action), Some(answer)) = (action, &responder) {
-                    answer(NotificationResponse {
-                        id,
-                        action: action.into(),
-                        activation_token: None,
-                        info: posted.info.clone(),
+                    && let Some(posted) = active.remove(at)
+                {
+                    respond(&posted, action, responder.as_ref());
+                }
+            }
+            Job::Failed { generation, code } => {
+                log::warn!("[notifications] WinRT toast failed with HRESULT {code:#010x}");
+                if let Some(at) = active.iter().position(|old| old.generation == generation)
+                    && let Some(mut posted) = active.remove(at)
+                    && let Some(failure) = posted.failure.take()
+                {
+                    failure(PostReport {
+                        failed: true,
+                        error_domain: Some("WinRT".into()),
+                        error_code: Some(i64::from(code)),
+                        icon: if posted.icon.is_some() {
+                            IconPosted::Attached
+                        } else {
+                            IconPosted::None
+                        },
                     });
                 }
             }
@@ -376,6 +545,7 @@ fn worker(
         let _ = withdraw(&item.id);
     }
     drop(notifier_handle);
+    drop(activator);
     if initialized.is_ok() {
         unsafe { RoUninitialize() };
     }
@@ -437,6 +607,31 @@ impl Notifier for DesktopNotifications {
     }
 
     fn post_rich_reporting(&self, note: &RichNotification, done: PostDone) {
+        self.enqueue(note, done, None);
+    }
+
+    fn post_rich_with_failure(
+        &self,
+        note: &RichNotification,
+        done: PostDone,
+        failure: PostFailure,
+    ) {
+        self.enqueue(note, done, Some(failure));
+    }
+
+    fn remove(&self, ids: &[String]) {
+        if let Some(jobs) = self.jobs.lock().as_ref() {
+            let _ = jobs.send(counted::Counted::new(Job::Remove(ids.to_vec())));
+        }
+    }
+
+    fn app_active(&self) -> bool {
+        false
+    }
+}
+
+impl DesktopNotifications {
+    fn enqueue(&self, note: &RichNotification, done: PostDone, failure: Option<PostFailure>) {
         let failed = PostReport {
             failed: true,
             ..PostReport::default()
@@ -455,31 +650,48 @@ impl Notifier for DesktopNotifications {
             done(failed);
             return;
         }
-        let job = counted::Counted::new(Job::Post(note.clone(), done));
+        let job = counted::Counted::new(Job::Post(note.clone(), done, failure));
         if let Err(mpsc::SendError(job)) = jobs.send(job) {
             self.pending.fetch_sub(1, Ordering::Relaxed);
             job.run(|job| {
-                if let Job::Post(_, done) = job {
+                if let Job::Post(_, done, _) = job {
                     done(failed);
                 }
             });
         }
-    }
-
-    fn remove(&self, ids: &[String]) {
-        if let Some(jobs) = self.jobs.lock().as_ref() {
-            let _ = jobs.send(counted::Counted::new(Job::Remove(ids.to_vec())));
-        }
-    }
-
-    fn app_active(&self) -> bool {
-        false
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timed_out_toasts_keep_their_activation_and_com_reports_the_live_token() {
+        assert_eq!(dismissal_action(ToastDismissalReason::TimedOut, true), None);
+        assert_eq!(
+            dismissal_action(ToastDismissalReason::UserCanceled, true),
+            Some(Some("close"))
+        );
+        assert_eq!(
+            dismissal_action(ToastDismissalReason::ApplicationHidden, true),
+            Some(None)
+        );
+        let (send, receive) = mpsc::channel();
+        let activation: INotificationActivationCallback = ToastActivation(send).into();
+        let token = uuid::Uuid::new_v4();
+        unsafe {
+            activation.Activate(
+                &HSTRING::from(APP_ID),
+                &HSTRING::from(token.to_string()),
+                &[],
+            )
+        }
+        .unwrap();
+        assert!(
+            matches!(receive.try_recv().unwrap().into_inner(), Job::Activated(received) if token == received)
+        );
+    }
 
     #[test]
     fn toast_tags_are_stable_and_distinguish_notifications() {
@@ -516,7 +728,7 @@ mod tests {
         *desktop.jobs.lock() = Some(send);
         desktop.post("web:one", "One", "body");
         desktop.remove(&["web:one".into()]);
-        let Job::Post(note, _) = receive.try_recv().unwrap().into_inner() else {
+        let Job::Post(note, _, _) = receive.try_recv().unwrap().into_inner() else {
             panic!("expected a queued post");
         };
         assert_eq!(note.id, "web:one");
@@ -536,7 +748,7 @@ mod tests {
             silent: true,
             ..RichNotification::default()
         };
-        let xml = document(&note, Some("file:///C:/site%20icon.png"))
+        let xml = document(&note, Some("file:///C:/site%20icon.png"), "test-click")
             .unwrap()
             .GetXml()
             .unwrap()

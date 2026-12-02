@@ -52,6 +52,8 @@ pub struct ShownEntry {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Posted {
+    answered: bool,
+    previous: Option<(String, u64, bool)>,
     engine: String,
     post: u64,
 }
@@ -319,22 +321,64 @@ pub fn listed(profile: &str, scope: &str, tag: &str) -> Vec<Value> {
     })
 }
 
-fn note_posted(mac: &str, engine: &str) -> u64 {
-    with_book(|book| {
-        if book.posted.len() >= POSTED_KEPT {
-            book.posted.clear();
+impl Book {
+    fn note_posted(&mut self, mac: &str, engine: &str) -> u64 {
+        if !self.posted.contains_key(mac)
+            && self.posted.len() >= POSTED_KEPT
+            && let Some(oldest) = self
+                .posted
+                .iter()
+                .min_by_key(|(_, entry)| entry.post)
+                .map(|(id, _)| id.clone())
+        {
+            self.posted.remove(&oldest);
         }
-        book.next_post = book.next_post.wrapping_add(1);
-        let post = book.next_post;
-        book.posted.insert(
+        self.next_post = self.next_post.wrapping_add(1);
+        let post = self.next_post;
+        let previous = self
+            .posted
+            .remove(mac)
+            .map(|entry| (entry.engine, entry.post, entry.answered));
+        self.posted.insert(
             mac.to_owned(),
             Posted {
+                answered: false,
+                previous,
                 engine: engine.to_owned(),
                 post,
             },
         );
         post
-    })
+    }
+}
+
+fn note_posted(mac: &str, engine: &str) -> u64 {
+    with_book(|book| book.note_posted(mac, engine))
+}
+
+fn settle_post(id: &str, post: Option<u64>, failed: bool) {
+    with_book(|book| {
+        let Some(entry) = book
+            .posted
+            .get_mut(id)
+            .filter(|entry| post == Some(entry.post))
+        else {
+            return;
+        };
+        let previous = entry.previous.take();
+        if failed {
+            if let Some((engine, post, answered)) = previous {
+                *entry = Posted {
+                    engine,
+                    post,
+                    answered,
+                    previous: None,
+                };
+            } else {
+                book.posted.remove(id);
+            }
+        }
+    });
 }
 
 fn posted_entry(mac: &str) -> Option<Posted> {
@@ -987,10 +1031,24 @@ impl AppCoordinator {
         consent: crate::counted::Token,
     ) {
         let icon_sent = rich.icon.is_some();
-        self.web_notifier().post_rich_reporting(
+        let id = rich.id.clone();
+        let post = info_field(rich, "postToken").and_then(|token| token.parse::<u64>().ok());
+        let async_failure = {
+            let sent = sent.clone();
+            let consent = consent.clone();
+            Box::new(move |report: PostReport| {
+                ardia_telemetry::capture_for(
+                    WEB_NOTIFICATION_FAILED_EVENT,
+                    web_failure_properties(&sent, icon_sent, &report),
+                    consent.as_ref(),
+                );
+            })
+        };
+        self.web_notifier().post_rich_with_failure(
             rich,
             Box::new(move |report| {
                 icon.settle(&report);
+                settle_post(&id, post, report.failed);
                 if report.failed {
                     ardia_telemetry::capture_for(
                         WEB_NOTIFICATION_FAILED_EVENT,
@@ -999,6 +1057,7 @@ impl AppCoordinator {
                     );
                 }
             }),
+            async_failure,
         );
     }
 
@@ -1202,9 +1261,25 @@ impl AppCoordinator {
     }
 
     pub(crate) fn handle_notification_response(&self, response: &NotificationResponse) -> bool {
-        if response.id == super::notification_hub::ENGINE_RESPONSE_ID {
+        self.handle_notification_response_with_activation(response, |action| {
             #[cfg(target_os = "macos")]
-            super::notification_hub::activate_on_click(&response.action);
+            super::notification_hub::activate_on_click(action);
+            #[cfg(not(target_os = "macos"))]
+            let _ = action;
+        })
+    }
+
+    fn handle_notification_response_with_activation(
+        &self,
+        response: &NotificationResponse,
+        activate: impl FnOnce(&str),
+    ) -> bool {
+        if response.id.starts_with("meeting:") {
+            activate(&response.action);
+            return true;
+        }
+        if response.id == super::notification_hub::ENGINE_RESPONSE_ID {
+            activate(&response.action);
             ardia_telemetry::counts::count("worker_notification_responses");
             return true;
         }
@@ -1219,18 +1294,24 @@ impl AppCoordinator {
         let engine = info.get("engineId").map(|e| (*e).to_owned());
         let post = info.get("postToken").and_then(|v| v.parse::<u64>().ok());
         let current = with_book(|book| {
-            if book.posted.get(&response.id).is_some_and(|entry| {
-                engine.as_ref() == Some(&entry.engine) && post == Some(entry.post)
-            }) {
-                book.posted.remove(&response.id);
-                true
-            } else {
-                false
+            let Some(entry) = book.posted.get_mut(&response.id) else {
+                return false;
+            };
+            if entry.answered || engine.as_ref() != Some(&entry.engine) || post != Some(entry.post)
+            {
+                return false;
             }
+            if response.action == "click" {
+                entry.answered = true;
+            } else {
+                book.posted.remove(&response.id);
+            }
+            true
         });
         if !current {
             return true;
         }
+        activate(&response.action);
         let state = self.store().snapshot();
         let tab = info
             .get("tabId")
@@ -1239,8 +1320,6 @@ impl AppCoordinator {
         if let Some((tab, window)) = &tab
             && response.action == "click"
         {
-            #[cfg(target_os = "macos")]
-            super::notification_hub::activate_on_click(&response.action);
             count("notificationClicked");
             ardia_telemetry::counts::count("web_notification_clicks");
             self.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
@@ -1446,6 +1525,76 @@ mod tests {
                 .iter()
                 .any(|effect| matches!(effect, ShellEffect::ActivateNotification { .. }))
         );
+    }
+
+    #[test]
+    fn a_failed_replacement_restores_the_previous_post() {
+        let id = "web:failed-replacement";
+        let previous = note_posted(id, "previous");
+        settle_post(id, Some(previous), false);
+        let replacement = note_posted(id, "replacement");
+        settle_post(id, Some(replacement), true);
+        let restored = posted_entry(id).unwrap();
+        assert_eq!(
+            (restored.engine.as_str(), restored.post),
+            ("previous", previous)
+        );
+        with_book(|book| book.posted.remove(id));
+    }
+
+    #[test]
+    fn meeting_click_reaches_application_activation() {
+        let (app, _) = notes_app("meeting-activation");
+        let response = NotificationResponse {
+            id: "meeting:focus".into(),
+            action: "click".into(),
+            activation_token: None,
+            info: Vec::new(),
+        };
+        let action = std::cell::Cell::new(false);
+        assert!(
+            app.handle_notification_response_with_activation(&response, |received| {
+                action.set(received == "click");
+            })
+        );
+        assert!(action.get());
+    }
+
+    #[test]
+    fn recent_web_posts_still_answer_after_the_ownership_limit() {
+        let (app, tab) = notes_app("bounded-notification-ownership");
+        let wire = "bounded-wire";
+        let mut book = Book::default();
+        for index in 0..405 {
+            book.note_posted(&format!("web:bounded-{index}"), wire);
+        }
+        assert!(!book.posted.contains_key("web:bounded-0"));
+        assert!(book.posted.contains_key("web:bounded-399"));
+        assert!(book.posted.contains_key("web:bounded-404"));
+        let latest = note_posted("web:bounded-404", wire);
+        let response = NotificationResponse {
+            id: "web:bounded-404".into(),
+            action: "click".into(),
+            activation_token: Some("recent-token".into()),
+            info: vec![
+                ("tabId".into(), tab.to_string()),
+                ("engineId".into(), wire.into()),
+                ("postToken".into(), latest.to_string()),
+            ],
+        };
+        let _ = app.take_effects();
+        assert!(app.handle_notification_response(&response));
+        assert!(
+            matches!(app.take_effects().iter().find(|effect| matches!(effect, ShellEffect::ActivateNotification { .. })),
+            Some(ShellEffect::ActivateNotification { token, .. }) if token.as_deref() == Some("recent-token"))
+        );
+        assert!(app.handle_notification_response(&response));
+        assert!(
+            !app.take_effects()
+                .iter()
+                .any(|effect| matches!(effect, ShellEffect::ActivateNotification { .. }))
+        );
+        app.close_web_notification(wire);
     }
 
     fn taken(field: &str) -> u64 {

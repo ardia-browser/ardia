@@ -814,16 +814,26 @@ mod tests {
             silent: true,
             ..RichNotification::default()
         };
-        let xml = document(&note, Some("file:///C:/site%20icon.png"), "test-click")
-            .unwrap()
-            .GetXml()
-            .unwrap()
-            .to_string();
-        assert!(xml.contains("a&lt;&amp;"));
-        assert!(xml.contains("Site\nb"));
-        assert!(xml.contains("appLogoOverride"));
-        assert!(xml.contains("file:///C:/site%20icon.png"));
-        assert!(xml.contains("silent=\"true\""));
+        let doc = document(&note, Some("file:///C:/site%20icon.png"), "test-click").unwrap();
+        let texts = doc.GetElementsByTagName(h!("text")).unwrap();
+        assert_eq!(texts.Length().unwrap(), 2);
+        assert_eq!(
+            texts.Item(0).unwrap().InnerText().unwrap().to_string(),
+            "a<&"
+        );
+        assert_eq!(
+            texts.Item(1).unwrap().InnerText().unwrap().to_string(),
+            "Site\nb"
+        );
+        let xml = doc.GetXml().unwrap().to_string().replace("\r\n", "\n");
+        assert!(xml.contains("a&lt;&amp;"), "unexpected xml: {xml:?}");
+        assert!(xml.contains("Site\nb"), "unexpected xml: {xml:?}");
+        assert!(xml.contains("appLogoOverride"), "unexpected xml: {xml:?}");
+        assert!(
+            xml.contains("file:///C:/site%20icon.png"),
+            "unexpected xml: {xml:?}"
+        );
+        assert!(xml.contains("silent=\"true\""), "unexpected xml: {xml:?}");
         unsafe { RoUninitialize() };
     }
 }

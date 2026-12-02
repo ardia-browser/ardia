@@ -1837,3 +1837,78 @@ fn restore_group_and_duplicate_group_preserve_member_order() {
     );
     check_invariants(&w.state);
 }
+
+#[test]
+fn adopt_parked_pins_preserves_held_split_order_when_parked_starts_with_second_pane() {
+    let mut w = World::new();
+    let work = w
+        .act(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .expect("work profile");
+    let win = w.open();
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work.clone(),
+    });
+    let tab_a = w.open_tab(&win, "https://a.work/");
+    let tab_b = w.open_tab(&win, "https://b.work/");
+    w.act(Action::SetPin {
+        tab: tab_a.clone(),
+        pin: Some(TabPin::Row),
+    });
+    w.act(Action::SetPin {
+        tab: tab_b.clone(),
+        pin: Some(TabPin::Row),
+    });
+    w.act(Action::SplitTabs {
+        tabs: vec![tab_a.clone(), tab_b.clone()],
+        orientation: Orientation::Horizontal,
+    });
+    std::sync::Arc::make_mut(&mut w.state.tabs)
+        .get_mut(&tab_a)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("pin-a".into());
+    std::sync::Arc::make_mut(&mut w.state.tabs)
+        .get_mut(&tab_b)
+        .map(std::sync::Arc::make_mut)
+        .unwrap()
+        .pin_key = Some("pin-b".into());
+
+    let park: ardia_state::closed::ParkedPins = serde_json::from_value(serde_json::json!({
+        "tabs": [
+            {"id": "pin-b", "url": "https://b.work/", "pinnedUrl": "https://b.work/", "profileId": work.as_str(), "pin": {"as": "row"}, "groupId": null},
+            {"id": "pin-c", "url": "https://c.work/", "pinnedUrl": "https://c.work/", "profileId": work.as_str(), "pin": {"as": "row"}, "groupId": null}
+        ],
+        "groups": []
+    }))
+    .unwrap();
+    std::sync::Arc::make_mut(&mut w.state.persisted)
+        .parked_pins
+        .insert(work.clone(), park);
+
+    w.act(Action::SwitchProfile {
+        window: win.clone(),
+        profile: work.clone(),
+    });
+
+    let rows: Vec<&str> = w.state.windows[&win]
+        .tab_ids
+        .iter()
+        .map(|id| &w.state.tabs[id])
+        .filter(|t| t.profile_id == work && t.pin == Some(TabPin::Row))
+        .map(|t| t.url.as_str())
+        .collect();
+    assert_eq!(
+        rows,
+        vec!["https://a.work/", "https://b.work/", "https://c.work/"],
+        "adopting parked rows starting with split pane B must preserve held split order [A, B]"
+    );
+    let split = w.state.split_of(tab_a.as_str()).expect("split preserved");
+    assert_eq!(split.tab_ids(), vec![tab_a, tab_b]);
+    check_invariants(&w.state);
+}

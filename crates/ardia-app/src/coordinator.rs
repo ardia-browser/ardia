@@ -768,9 +768,9 @@ impl AppCoordinator {
     }
 
     fn settle_link(&self, batch: Batch, link: Option<crate::links::SettledLink>) {
-        let due = self.link_batches.lock().settle(batch, link);
+        let (due, opened) = self.link_batches.lock().settle(batch, link);
         for link in due {
-            link(self);
+            link(self, &opened);
         }
     }
 
@@ -1886,7 +1886,7 @@ impl AppCoordinator {
             if let Some(AppLinkAction::Settings(destination)) = app_link_action(&url) {
                 return me.settle_link(
                     batch,
-                    Some(Box::new(move |me: &AppCoordinator| {
+                    Some(Box::new(move |me: &AppCoordinator, _| {
                         ardia_telemetry::counts::count("incoming_links_settings");
                         me.effect(ShellEffect::OpenSettings(destination));
                     })),
@@ -1942,9 +1942,11 @@ impl AppCoordinator {
     ) {
         self.settle_link(
             batch,
-            Some(Box::new(move |me: &AppCoordinator| {
-                me.open_planned_link(url, plan, batch.index, return_to)
-            })),
+            Some(Box::new(
+                move |me: &AppCoordinator, opened: &crate::links::BatchOpened| {
+                    me.open_planned_link(url, plan, batch.index, return_to, opened)
+                },
+            )),
         );
     }
 
@@ -1954,6 +1956,7 @@ impl AppCoordinator {
         plan: LinkPlan,
         batch_index: usize,
         return_to: Option<crate::little_handoff::LinkReturn>,
+        opened: &crate::links::BatchOpened,
     ) {
         let state = self.store.snapshot();
         let plan = crate::links::revalidated(&state, plan);
@@ -1967,16 +1970,25 @@ impl AppCoordinator {
                     .is_none()
                     .then(|| crate::links::app_link_index(&state, &window, &profile, batch_index))
                     .flatten();
+                let after = index
+                    .is_none()
+                    .then(|| opened.last(&window, &profile))
+                    .flatten();
                 let outcome = self.dispatch_quietly(Action::NewTab {
                     window: window.clone(),
                     tab: ardia_state::NewTab {
                         url: Some(url),
-                        profile: Some(profile),
+                        profile: Some(profile.clone()),
                         index,
+                        after,
                         ..ardia_state::NewTab::default()
                     },
                 });
-                if let (Some(group), Some(tab)) = (group, outcome.and_then(|o| o.tab))
+                let tab = outcome.and_then(|o| o.tab);
+                if let Some(tab) = tab.as_ref() {
+                    opened.remember(window.clone(), profile, tab.clone());
+                }
+                if let (Some(group), Some(tab)) = (group, tab)
                     && self
                         .dispatch_quietly(Action::AddToGroup {
                             group,
@@ -1992,16 +2004,24 @@ impl AppCoordinator {
                 self.effect(ShellEffect::FocusWindow { window });
             }
             LinkPlan::NewWindow { kind, profile } => {
-                let opened = self.dispatch_quietly(Action::OpenWindow {
+                let outcome = self.dispatch_quietly(Action::OpenWindow {
                     kind,
-                    profile: Some(profile),
+                    profile: Some(profile.clone()),
                     url: Some(url),
                     frame: None,
                 });
-                if kind == WindowKind::LittleArdia
-                    && let Some(window) = opened.and_then(|outcome| outcome.window)
-                {
-                    crate::little_handoff::link_opened(&window, return_to);
+                if let Some(outcome) = outcome {
+                    if kind == WindowKind::Main
+                        && let Some(window) = outcome.window.as_ref()
+                        && let Some(tab) = outcome.tab.as_ref()
+                    {
+                        opened.remember(window.clone(), profile, tab.clone());
+                    }
+                    if kind == WindowKind::LittleArdia
+                        && let Some(window) = outcome.window
+                    {
+                        crate::little_handoff::link_opened(&window, return_to);
+                    }
                 }
             }
         }

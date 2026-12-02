@@ -4869,3 +4869,124 @@ fn tab_moved_between_shared_spaces_closes_cleanly_when_engine_closes_it() {
     );
     assert_eq!(h.app.engine_tab(&moved), None);
 }
+
+#[test]
+fn batch_openers_preserve_order_across_positions() {
+    let h = Harness::new();
+    let window = h.window();
+    h.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new()
+                .set("newTabPosition", json!("top"))
+                .set("appLinksFirst", json!(false)),
+            from_sync: false,
+        })
+        .unwrap();
+    h.app.open_chosen_files(
+        Some(&window),
+        false,
+        vec![
+            std::path::PathBuf::from("/tmp/first.html"),
+            std::path::PathBuf::from("/tmp/second.html"),
+            std::path::PathBuf::from("/tmp/third.html"),
+        ],
+    );
+    h.pump();
+    let file_urls: Vec<String> = h.state().windows[&window]
+        .tab_ids
+        .iter()
+        .map(|id| h.state().tabs[id].url.clone())
+        .filter(|u| u.starts_with("file:///tmp/"))
+        .collect();
+    assert_eq!(
+        file_urls,
+        vec![
+            "file:///tmp/first.html",
+            "file:///tmp/second.html",
+            "file:///tmp/third.html",
+        ]
+    );
+
+    let batch_id = 42;
+    for (index, url) in [
+        "https://ext-a.example/",
+        "https://ext-b.example/",
+        "https://ext-c.example/",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(h.app.open_url_at(
+            url,
+            ardia_app::links::Batch {
+                index,
+                len: 3,
+                id: batch_id,
+            },
+        ));
+    }
+    h.pump();
+    let ext_urls: Vec<String> = h.state().windows[&window]
+        .tab_ids
+        .iter()
+        .map(|id| h.state().tabs[id].url.clone())
+        .filter(|u| u.starts_with("https://ext-"))
+        .collect();
+    assert_eq!(
+        ext_urls,
+        vec![
+            "https://ext-a.example/",
+            "https://ext-b.example/",
+            "https://ext-c.example/",
+        ]
+    );
+
+    h.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new()
+                .set("newTabPosition", json!("nextToCurrent"))
+                .set("cliControl", json!(true)),
+            from_sync: false,
+        })
+        .unwrap();
+    let tail = h.state().windows[&window]
+        .tab_ids
+        .last()
+        .cloned()
+        .expect("tail tab");
+    h.app
+        .dispatch_action(Action::ActivateTab { tab: tail })
+        .unwrap();
+    let applied = h
+        .app
+        .answer_control(
+            "apply",
+            &json!({
+                "ops": [{
+                    "op": "open",
+                    "window": window.as_str(),
+                    "urls": [
+                        "https://ctrl-a.example/",
+                        "https://ctrl-b.example/",
+                        "https://ctrl-c.example/"
+                    ]
+                }]
+            }),
+        )
+        .expect("control apply open");
+    assert_eq!(applied.get("ok"), Some(&json!(true)));
+    let ctrl_urls: Vec<String> = h.state().windows[&window]
+        .tab_ids
+        .iter()
+        .map(|id| h.state().tabs[id].url.clone())
+        .filter(|u| u.starts_with("https://ctrl-"))
+        .collect();
+    assert_eq!(
+        ctrl_urls,
+        vec![
+            "https://ctrl-a.example/",
+            "https://ctrl-b.example/",
+            "https://ctrl-c.example/",
+        ]
+    );
+}

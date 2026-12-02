@@ -530,6 +530,7 @@ impl AppCoordinator {
         });
     }
 
+    #[cfg(test)]
     pub(crate) fn import_folder_tree(
         &self,
         profile: &ProfileId,

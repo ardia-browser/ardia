@@ -58,16 +58,40 @@ impl Tx<'_> {
         tab.opener_id = spec.opener.clone();
         tab.link_opener_id = spec.opener;
         tab.unseen = spec.background;
-        let index = spec.index.unwrap_or_else(|| {
-            if tab.pin.is_some() {
-                w.tab_ids
-                    .iter()
-                    .rposition(|t| self.s.tabs.get(t).is_some_and(|t| t.is_pinned()))
-                    .map_or(0, |i| i + 1)
-            } else {
-                self.insertion_index(&w, &tab, spec.background)
-            }
-        });
+        let index =
+            spec.index.unwrap_or_else(|| {
+                if tab.pin.is_some() {
+                    let row_after =
+                        tab.pin
+                            .as_ref()
+                            .is_some_and(TabPin::is_row)
+                            .then_some(spec.after.as_ref())
+                            .flatten()
+                            .filter(|id| {
+                                w.tab_ids.contains(id)
+                                    && self.s.in_pinned_container(id.as_str())
+                                    && !self.s.tabs.get(*id).is_some_and(|t| {
+                                        t.pin.as_ref().is_some_and(TabPin::is_tile)
+                                    })
+                            });
+                    if let Some(after) = row_after {
+                        self.outside_split(&w, self.after_panes(&w, after))
+                    } else {
+                        w.tab_ids
+                            .iter()
+                            .rposition(|t| self.s.tabs.get(t).is_some_and(|t| t.is_pinned()))
+                            .map_or(0, |i| i + 1)
+                    }
+                } else if let Some(after) = spec
+                    .after
+                    .as_ref()
+                    .filter(|id| w.tab_ids.contains(id) && !self.s.in_pinned_container(id.as_str()))
+                {
+                    self.outside_split(&w, self.after_panes(&w, after))
+                } else {
+                    self.insertion_index(&w, &tab, spec.background)
+                }
+            });
         Arc::make_mut(&mut self.s.tabs).insert(id.clone(), Arc::new(tab));
         self.note_tab(&id, Topics::TABS, false);
         if let Some(w) = self.window_mut(window) {

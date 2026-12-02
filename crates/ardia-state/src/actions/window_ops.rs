@@ -738,25 +738,55 @@ impl Tx<'_> {
             self.out.changes.note(Topics::GROUPS, false);
         }
         if !made.is_empty()
-            && let Some(w) = self.window_mut(window)
+            && let Some(current) = self.s.windows.get(window).map(|w| w.tab_ids.clone())
         {
+            let pinned_members = groups::pinned_group_members(&self.s.groups);
+            let existing_set: HashSet<&TabId> = current.iter().collect();
+            let lane_key = |id: &TabId| {
+                let rank = self
+                    .s
+                    .tabs
+                    .get(id)
+                    .map_or(2, |t| section_rank(t, &pinned_members));
+                let group = groups::innermost_group_of(&self.s.groups, id.as_str());
+                (rank, group)
+            };
             let mut placed: HashSet<TabId> = HashSet::with_capacity(made.len());
-            let mut next = Vec::with_capacity(made.len() + w.tab_ids.len());
+            let mut next = Vec::with_capacity(made.len() + current.len());
             for (_, id) in &made {
-                if placed.insert(id.clone()) {
+                if placed.contains(id) {
+                    continue;
+                }
+                if let Some(split) = self
+                    .s
+                    .split_of(id.as_str())
+                    .filter(|s| s.window_id == *window)
+                {
+                    let target = lane_key(id);
+                    for pane in split.tab_ids() {
+                        if (pane == *id
+                            || (existing_set.contains(&pane) && lane_key(&pane) == target))
+                            && placed.insert(pane.clone())
+                        {
+                            next.push(pane);
+                        }
+                    }
+                } else if placed.insert(id.clone()) {
                     next.push(id.clone());
                 }
             }
-            for id in &w.tab_ids {
+            for id in &current {
                 if !placed.contains(id) {
                     next.push(id.clone());
                 }
             }
-            w.tab_ids = next;
-            if let Some(first) = first_new {
-                w.active_tab_ids
-                    .entry(profile.clone())
-                    .or_insert_with(|| first);
+            if let Some(w) = self.window_mut(window) {
+                w.tab_ids = next;
+                if let Some(first) = first_new {
+                    w.active_tab_ids
+                        .entry(profile.clone())
+                        .or_insert_with(|| first);
+                }
             }
         }
         for g in &parked.groups {

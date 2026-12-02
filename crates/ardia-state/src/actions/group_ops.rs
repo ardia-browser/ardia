@@ -229,19 +229,24 @@ impl Tx<'_> {
             return Err(ActionError::Invalid("the group has no tabs"));
         }
         let copy = self.create_group_as(&copies, &g.name, g.pinned)?;
-        if let Some(made) = Arc::make_mut(&mut self.s.groups).get_mut(&copy) {
+        let parent = g.parent_id.clone().filter(|p| {
+            self.s
+                .groups
+                .get(p)
+                .is_some_and(|pg| pg.window_id == window && pg.profile_id == g.profile_id)
+        });
+        let mut next = (*self.s.groups).clone();
+        if let Some(made) = next.get_mut(&copy) {
             let made = Arc::make_mut(made);
             made.icon = g.icon.clone();
             made.color = g.color;
             made.pinned = g.pinned;
             if made.parent_id.is_none() {
-                made.parent_id = g.parent_id.clone();
+                made.parent_id = parent;
             }
         }
-        if let Some(parent) = g.parent_id.as_ref() {
-            let parent = parent.clone();
-            let _ = self.add_to_group(parent, copies.clone());
-        }
+        groups::hold_in_ancestors(&mut next, &copy, &copies);
+        self.set_groups(next);
         if let Some(last) = g.tab_ids.last()
             && let Some(w) = self.window_mut(&window)
         {
@@ -645,6 +650,10 @@ impl Tx<'_> {
             child.parent_id = Some(parent);
             renamed.push((n.id.clone(), id.clone()));
             groups.insert(id, Arc::new(child));
+        }
+        groups::hold_in_ancestors(&mut groups, &gid, &made);
+        if pinned {
+            self.home_pinned_members(&made);
         }
         self.set_groups(groups);
         if let Some(at) = start

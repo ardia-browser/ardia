@@ -146,3 +146,155 @@ fn moving_a_group_to_another_window_keeps_it_together() {
     );
     check_invariants(&w.state);
 }
+
+#[test]
+fn duplicating_a_nested_folder_keeps_its_record_parent_and_descendants() {
+    for pinned in [false, true] {
+        let mut w = World::new();
+        let win = w.open();
+        let a1 = w.open_tab(&win, "a1.com");
+        let b1 = w.open_tab(&win, "b1.com");
+        let g1 = w.open_tab(&win, "g1.com");
+        let g2 = w.open_tab(&win, "g2.com");
+        let b2 = w.open_tab(&win, "b2.com");
+        let a2 = w.open_tab(&win, "a2.com");
+        let parent = w
+            .act(Action::GroupTabs {
+                tabs: vec![a1, b1.clone(), g1.clone(), g2.clone(), b2.clone(), a2],
+                name: "Parent".into(),
+                pinned,
+            })
+            .group
+            .expect("parent");
+        let child = w
+            .act(Action::CreateGroup {
+                tabs: vec![b1, g1.clone(), g2.clone(), b2],
+                name: "Child".into(),
+            })
+            .group
+            .expect("child");
+        let grand = w
+            .act(Action::CreateGroup {
+                tabs: vec![g1, g2],
+                name: "Grand".into(),
+            })
+            .group
+            .expect("grand");
+        assert_eq!(w.state.groups[&child].parent_id.as_ref(), Some(&parent));
+        assert_eq!(w.state.groups[&grand].parent_id.as_ref(), Some(&child));
+
+        let copy = w
+            .act(Action::DuplicateGroup { group: child })
+            .group
+            .expect("duplicated child id");
+        let copied = w
+            .state
+            .groups
+            .get(&copy)
+            .expect("duplicated nested group must remain in state.groups");
+        assert_eq!(copied.name, "Child");
+        assert_eq!(copied.parent_id.as_ref(), Some(&parent));
+        assert_eq!(copied.pinned, pinned);
+        let urls_of = |ids: &[ardia_state::TabId]| -> Vec<&str> {
+            ids.iter().map(|id| w.state.tabs[id].url.as_str()).collect()
+        };
+        assert_eq!(
+            urls_of(&copied.tab_ids),
+            vec![
+                "https://b1.com",
+                "https://g1.com",
+                "https://g2.com",
+                "https://b2.com",
+            ]
+        );
+        let grand_copy = w
+            .state
+            .groups
+            .values()
+            .find(|g| g.parent_id.as_ref() == Some(&copy))
+            .expect("copied grandchild");
+        assert_eq!(grand_copy.name, "Grand");
+        assert_eq!(
+            urls_of(&grand_copy.tab_ids),
+            vec!["https://g1.com", "https://g2.com"]
+        );
+        assert_eq!(
+            urls_of(&w.state.groups[&parent].tab_ids),
+            vec![
+                "https://a1.com",
+                "https://b1.com",
+                "https://g1.com",
+                "https://g2.com",
+                "https://b2.com",
+                "https://b1.com",
+                "https://g1.com",
+                "https://g2.com",
+                "https://b2.com",
+                "https://a2.com",
+            ]
+        );
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
+fn reopening_a_nested_folder_keeps_its_position_between_siblings() {
+    for pinned in [false, true] {
+        let mut w = World::new();
+        let win = w.open();
+        let a = w.open_tab(&win, "a.com");
+        let b1 = w.open_tab(&win, "b1.com");
+        let b2 = w.open_tab(&win, "b2.com");
+        let c = w.open_tab(&win, "c.com");
+        let parent = w
+            .act(Action::GroupTabs {
+                tabs: vec![a.clone(), b1.clone(), b2.clone(), c.clone()],
+                name: "Parent".into(),
+                pinned,
+            })
+            .group
+            .expect("parent");
+        let child = w
+            .act(Action::CreateGroup {
+                tabs: vec![b1.clone(), b2.clone()],
+                name: "Child".into(),
+            })
+            .group
+            .expect("child");
+        w.act(Action::ArrangeTabs {
+            window: win.clone(),
+            tabs: vec![a.clone(), b1.clone(), b2.clone(), c.clone()],
+            moved: vec![a, b1, b2, c],
+        });
+
+        w.act(Action::CloseGroup { group: child });
+        w.act(Action::ReopenClosed { window: Some(win) });
+
+        let reopened = w
+            .state
+            .groups
+            .values()
+            .find(|g| g.name == "Child")
+            .cloned()
+            .expect("reopened child");
+        assert_eq!(reopened.parent_id.as_ref(), Some(&parent));
+        let urls_of = |ids: &[ardia_state::TabId]| -> Vec<&str> {
+            ids.iter().map(|id| w.state.tabs[id].url.as_str()).collect()
+        };
+        assert_eq!(
+            urls_of(&reopened.tab_ids),
+            vec!["https://b1.com", "https://b2.com"]
+        );
+        assert_eq!(
+            urls_of(&w.state.groups[&parent].tab_ids),
+            vec![
+                "https://a.com",
+                "https://b1.com",
+                "https://b2.com",
+                "https://c.com",
+            ],
+            "reopened nested folder must stay between siblings A and C (pinned={pinned})"
+        );
+        check_invariants(&w.state);
+    }
+}

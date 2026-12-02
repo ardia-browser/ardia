@@ -30,6 +30,7 @@ fn install_notice_window(
 
 pub const MAX_DROPPED_CRX: u64 = 1 << 30;
 const MAX_CRX_INSTALLS: usize = 4;
+const INSTALL_NOTICE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
 pub const DROPPED_CRX_FOLDER: &str = "DroppedExtensions";
 const STAGED_CRX_NAME: &str = "extension.crx";
 const STAGING_PREFIX: &str = "ardia-crx-";
@@ -1005,7 +1006,21 @@ impl AppCoordinator {
             let reply = Services::new(engine.as_ref(), &dir).extensions().list();
             let me = self.weak();
             self.spawn(async move {
-                let result = reply.await;
+                let mut result = reply.await;
+                if result.is_err() {
+                    let _ = crate::counted::sleep_under(
+                        "extension-install-notice",
+                        INSTALL_NOTICE_RETRY_DELAY,
+                    )
+                    .await;
+                    if me.strong_count() == 0 {
+                        return;
+                    }
+                    result = Services::new(engine.as_ref(), &dir)
+                        .extensions()
+                        .list()
+                        .await;
+                }
                 let Some(me) = me.upgrade() else {
                     return;
                 };
@@ -2298,7 +2313,7 @@ mod tests {
     #[cfg(unix)]
     use ardia_engine::BrowserEngine;
 
-    fn queued_extension_confirmation(enabled: Option<bool>, fail_initial_lookup: bool) {
+    fn queued_extension_confirmation(enabled: Option<bool>, retry_succeeds: Option<bool>) {
         use ardia_state::actions::Action;
         use ardia_state::windows::WindowKind;
 
@@ -2326,7 +2341,7 @@ mod tests {
         world.app.extension_installed(&event);
         let pending = world.app.bridge.lock().extension_install_notices[&folder].len();
         assert_eq!(pending, 1);
-        let lookup_fails = Arc::new(std::sync::atomic::AtomicBool::new(fail_initial_lookup));
+        let lookup_fails = Arc::new(std::sync::atomic::AtomicBool::new(retry_succeeds.is_some()));
         let lookup_fails_in_handler = lookup_fails.clone();
         world
             .engine
@@ -2359,7 +2374,7 @@ mod tests {
             .window
             .unwrap();
         world.pump();
-        if fail_initial_lookup {
+        if let Some(retry_succeeds) = retry_succeeds {
             let state = world.app.store().snapshot();
             assert!(
                 state
@@ -2369,13 +2384,44 @@ mod tests {
                     .toasts
                     .is_empty()
             );
-            assert_eq!(
-                world.app.bridge.lock().extension_install_notices[&folder].len(),
-                1
-            );
-            lookup_fails.store(false, Ordering::Relaxed);
-            world.app.show_extension_install_notices(&state);
-            world.pump();
+            lookup_fails.store(!retry_succeeds, Ordering::Relaxed);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                world.app.poll_parked();
+                let state = world.app.store().snapshot();
+                let pending = world
+                    .app
+                    .bridge
+                    .lock()
+                    .extension_install_notices
+                    .contains_key(&folder);
+                let has_toast = !state
+                    .window(window.as_str())
+                    .unwrap()
+                    .chrome
+                    .toasts
+                    .is_empty();
+                if pending || has_toast {
+                    assert_eq!(has_toast, retry_succeeds);
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "extension lookup retry did not finish"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            if !retry_succeeds {
+                assert_eq!(
+                    world.app.bridge.lock().extension_install_notices[&folder].len(),
+                    1
+                );
+                lookup_fails.store(false, Ordering::Relaxed);
+                world
+                    .app
+                    .show_extension_install_notices(&world.app.store().snapshot());
+                world.pump();
+            }
         }
         let state = world.app.store().snapshot();
         let toasts = &state.window(window.as_str()).unwrap().chrome.toasts;
@@ -2390,18 +2436,23 @@ mod tests {
 
     #[test]
     fn extension_confirmation_waits_for_the_installing_profiles_window() {
-        queued_extension_confirmation(Some(true), false);
+        queued_extension_confirmation(Some(true), None);
     }
 
     #[test]
     fn queued_extension_confirmation_is_discarded_if_disabled_or_removed() {
-        queued_extension_confirmation(Some(false), false);
-        queued_extension_confirmation(None, false);
+        queued_extension_confirmation(Some(false), None);
+        queued_extension_confirmation(None, None);
     }
 
     #[test]
     fn queued_extension_confirmation_survives_a_failed_lookup() {
-        queued_extension_confirmation(Some(true), true);
+        queued_extension_confirmation(Some(true), Some(false));
+    }
+
+    #[test]
+    fn queued_extension_confirmation_retries_without_a_window_change() {
+        queued_extension_confirmation(Some(true), Some(true));
     }
 
     #[test]

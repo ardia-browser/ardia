@@ -88,18 +88,22 @@ pub fn merged_history(engine: Vec<HistoryEntry>, kept: &[HistoryEntry]) -> Vec<H
     list
 }
 
-pub(crate) fn event_engine_profile(event: &ServiceEvent) -> &str {
+pub(crate) fn event_profile_folder(event: &ServiceEvent) -> &str {
     let named = event
         .payload
         .get("profile")
         .and_then(Value::as_str)
         .or(event.profile.as_deref())
         .unwrap_or_default();
-    ardia_state::downloads::engine_profile_of_folder(named)
+    let trimmed = named.trim_end_matches(['/', '\\']);
+    let folder = trimmed
+        .rsplit_once(['/', '\\'])
+        .map_or(trimmed, |(_, folder)| folder);
+    if folder.is_empty() { "Default" } else { folder }
 }
 
-fn owners_of(state: &BrowserState, engine_profile: &str) -> Vec<ProfileId> {
-    let canonical = crate::reconcile::chromium_profile_folder(engine_profile);
+fn owners_of(state: &BrowserState, event_folder: &str) -> Vec<ProfileId> {
+    let canonical = crate::reconcile::chromium_profile_folder(event_folder);
     state
         .profile_order
         .iter()
@@ -112,8 +116,8 @@ fn owners_of(state: &BrowserState, engine_profile: &str) -> Vec<ProfileId> {
 }
 
 #[cfg(test)]
-fn owner_of(state: &BrowserState, engine_profile: &str) -> Option<ProfileId> {
-    owners_of(state, engine_profile).into_iter().next()
+fn owner_of(state: &BrowserState, event_folder: &str) -> Option<ProfileId> {
+    owners_of(state, event_folder).into_iter().next()
 }
 
 impl AppCoordinator {
@@ -179,8 +183,8 @@ impl AppCoordinator {
 
     pub(crate) fn engine_history_changed(&self, event: &ServiceEvent) {
         let state = self.store.snapshot();
-        let engine_profile = event_engine_profile(event);
-        let owners = owners_of(&state, engine_profile);
+        let event_folder = event_profile_folder(event);
+        let owners = owners_of(&state, event_folder);
         if owners.is_empty() {
             return;
         }
@@ -248,10 +252,21 @@ mod tests {
             off_the_record: false,
             payload: json!({ "profile": folder, "changes": [] }),
         };
-        assert_eq!(event_engine_profile(&event), "");
+        assert_eq!(event_profile_folder(&event), "Default");
         assert_eq!(
-            owner_of(&state, event_engine_profile(&event)),
+            owner_of(&state, event_profile_folder(&event)),
             Some(default)
+        );
+        let prefixed_default = ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some("/data/Chromium/Profile Default".into()),
+            off_the_record: false,
+            payload: json!({ "profile": "/data/Chromium/Profile Default", "changes": [] }),
+        };
+        assert_eq!(event_profile_folder(&prefixed_default), "Profile Default");
+        assert_eq!(
+            owner_of(&state, event_profile_folder(&prefixed_default)),
+            None
         );
     }
 

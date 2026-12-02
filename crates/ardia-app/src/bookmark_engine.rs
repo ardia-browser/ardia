@@ -688,7 +688,7 @@ impl AppCoordinator {
 
     pub(crate) fn engine_bookmarks_changed(&self, event: &ardia_engine::ServiceEvent) {
         let canonical = crate::reconcile::chromium_profile_folder(
-            crate::history_sync::event_engine_profile(event),
+            crate::history_sync::event_profile_folder(event),
         );
         let engines: Vec<String> = self
             .bridge

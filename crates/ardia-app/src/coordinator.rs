@@ -1096,6 +1096,7 @@ impl AppCoordinator {
             }
             Intent::ShareProfileData {
                 profile,
+                previous_key,
                 previous_folder,
                 previous_engine,
             } => {
@@ -1161,19 +1162,33 @@ impl AppCoordinator {
                     }
                 } else {
                     let current_key = state.engine_profile(&profile);
-                    let key_changed = {
-                        let mut bridge = self.bridge.lock();
-                        let changed = bridge
-                            .profile_keys
-                            .get(&profile)
-                            .is_some_and(|key| key != &current_key);
-                        if changed {
-                            bridge.profile_keys.insert(profile.clone(), current_key);
+                    if previous_key != current_key {
+                        {
+                            let mut bridge = self.bridge.lock();
+                            if bridge.profile_keys.contains_key(&profile) {
+                                bridge
+                                    .profile_keys
+                                    .insert(profile.clone(), current_key.clone());
+                            }
                             bridge.history_loaded.remove(&profile);
                         }
-                        changed
-                    };
-                    if key_changed {
+                        if let Some(previous_history) = state.history.get(&previous_key) {
+                            let existing: Vec<ardia_state::history::HistoryEntry> = state
+                                .history
+                                .get(&current_key)
+                                .map(|history| history.entries().cloned().collect())
+                                .unwrap_or_default();
+                            let carried: Vec<ardia_state::history::HistoryEntry> =
+                                previous_history.entries().cloned().collect();
+                            if !carried.is_empty() {
+                                self.dispatch_quietly(Action::ReplaceHistory {
+                                    entries: crate::history_sync::merged_history(
+                                        carried, &existing,
+                                    ),
+                                    profile: profile.clone(),
+                                });
+                            }
+                        }
                         self.signal.emit(ardia_ui::host_data::HostTopics::SYNC);
                     }
                 }
@@ -2920,6 +2935,7 @@ enum Intent {
     },
     ShareProfileData {
         profile: ProfileId,
+        previous_key: String,
         previous_folder: String,
         previous_engine: Option<EngineProfileId>,
     },
@@ -2977,10 +2993,9 @@ impl Intent {
                 }
             }
             Action::ShareProfileData { profile, .. } => {
-                let previous_folder = crate::reconcile::canonical_profile_folder(
-                    &coordinator.store.snapshot(),
-                    profile,
-                );
+                let state = coordinator.store.snapshot();
+                let previous_key = state.engine_profile(profile);
+                let previous_folder = crate::reconcile::canonical_profile_folder(&state, profile);
                 let engine = coordinator.engine();
                 let previous_engine = coordinator.engine_profile(profile).or_else(|| {
                     coordinator
@@ -3001,6 +3016,7 @@ impl Intent {
                 });
                 Intent::ShareProfileData {
                     profile: profile.clone(),
+                    previous_key,
                     previous_folder,
                     previous_engine,
                 }

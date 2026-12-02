@@ -256,10 +256,21 @@ impl TrashRequest {
     }
 }
 
+fn saved_engine_profile(profile: &str) -> Option<&str> {
+    if profile == "." || profile == ".." || profile.contains(['/', '\\', '\0']) {
+        return None;
+    }
+    Some(match profile {
+        "Default" => "",
+        _ => profile.strip_prefix("Profile ").unwrap_or(profile),
+    })
+}
+
 pub fn private_session(state: &BrowserState, profile: &ProfileId) -> Option<String> {
     profile.is_incognito().then(|| {
-        engine_profile_of_folder(&state.engine_profile(&profile.incognito_original())).to_owned()
-    })
+        saved_engine_profile(&state.engine_profile(&profile.incognito_original()))
+            .map(str::to_owned)
+    })?
 }
 
 pub fn engine_profile_of_folder(profile: &str) -> &str {
@@ -301,8 +312,8 @@ pub fn download_visible_in(state: &BrowserState, download: &Download, window: &W
         return session.is_some() && session == private_session(state, &shown.profile_id);
     }
     session.is_none()
-        && download_engine_profile(download)
-            == engine_profile_of_folder(&state.engine_profile(&shown.profile_id))
+        && saved_engine_profile(&state.engine_profile(&shown.profile_id))
+            == Some(download_engine_profile(download))
 }
 
 fn finite_start(download: &Download) -> Option<f64> {

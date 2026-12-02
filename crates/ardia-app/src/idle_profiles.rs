@@ -2267,6 +2267,88 @@ mod tests {
             std::fs::create_dir_all(&upper).unwrap();
             assert_eq!(dir_identity_match(&work, &upper), Some(false));
         }
+
+        #[cfg(unix)]
+        {
+            use ardia_engine::BrowserEngine;
+            use ardia_state::actions::Action;
+            use ardia_state::profiles::Profile;
+            use ardia_theme::ProfileColor;
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let mut state = BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(Default::default()),
+                0,
+            );
+            let p_work = ProfileId::new("work");
+            let p_upper = ProfileId::new("Work");
+            let p_office = ProfileId::new("Office");
+            for (id, name, color) in [
+                (p_work.clone(), "work", ProfileColor::Blue),
+                (p_upper.clone(), "Work", ProfileColor::Green),
+                (p_office.clone(), "Office", ProfileColor::Purple),
+            ] {
+                std::sync::Arc::make_mut(&mut state.profiles).insert(
+                    id.clone(),
+                    std::sync::Arc::new(Profile::new(id.clone(), name, color, 0)),
+                );
+                std::sync::Arc::make_mut(&mut state.profile_order).push(id);
+            }
+            let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
+                state,
+                ardia_state::ids::IdGen::with_launch("symlink-delete-guard"),
+            ));
+            let engine = std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
+            engine.set_profile_root(dir.display().to_string());
+            let shared: std::sync::Arc<dyn BrowserEngine> = engine.clone();
+            let app = crate::coordinator::AppCoordinator::new(
+                store,
+                shared,
+                crate::coordinator::CoordinatorConfig::default(),
+            );
+            app.start();
+            let _window = app
+                .dispatch_action(Action::OpenWindow {
+                    kind: ardia_state::windows::WindowKind::Main,
+                    profile: Some(p_work.clone()),
+                    url: Some("https://work.example/".into()),
+                    frame: None,
+                })
+                .unwrap()
+                .window
+                .expect("window");
+            for _ in 0..8 {
+                if app.pump().rounds == 0 {
+                    break;
+                }
+            }
+            let work_engine = app.engine_profile(&p_work).expect("work loaded");
+
+            app.dispatch_action(Action::DeleteProfile { profile: p_work })
+                .unwrap();
+            app.dispatch_action(Action::DeleteProfile { profile: p_upper })
+                .unwrap();
+            for _ in 0..8 {
+                if app.pump().rounds == 0 {
+                    break;
+                }
+            }
+            assert!(
+                engine.profile_info(work_engine).is_ok(),
+                "deleting an unopened case variant must not delete a live handle still used by a symlinked space"
+            );
+
+            app.dispatch_action(Action::DeleteProfile { profile: p_office })
+                .unwrap();
+            for _ in 0..8 {
+                if app.pump().rounds == 0 {
+                    break;
+                }
+            }
+            assert!(
+                engine.profile_info(work_engine).is_err(),
+                "deleting the final symlinked space must delete the orphaned handle"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2338,6 +2420,19 @@ mod tests {
                 .is_some_and(|h| h.entries().any(|e| e.url == "https://work.example/page"))
         );
 
+        app.dispatch_quietly(Action::RecordVisit {
+            profile: lower.clone(),
+            url: "https://webkit-only.example/".into(),
+            title: "WebKit Only".into(),
+            favicon: None,
+        });
+        assert!(
+            app.store()
+                .snapshot()
+                .history_of(&lower)
+                .is_some_and(|h| h.entries().any(|e| e.url == "https://webkit-only.example/"))
+        );
+
         app.dispatch_action(Action::ShareProfileData {
             profile: lower.clone(),
             with: prefixed,
@@ -2355,6 +2450,13 @@ mod tests {
                 .history_of(&lower)
                 .is_some_and(|h| h.entries().any(|e| e.url == "https://work.example/page")),
             "sharing work with Profile work must reload history under the new key"
+        );
+        assert!(
+            app.store()
+                .snapshot()
+                .history_of(&lower)
+                .is_some_and(|h| h.entries().any(|e| e.url == "https://webkit-only.example/")),
+            "sharing work with Profile work must preserve WebKit-only history entries"
         );
 
         app.engine_history_changed(&ardia_engine::ServiceEvent {

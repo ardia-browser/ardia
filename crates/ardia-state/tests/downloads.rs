@@ -298,4 +298,27 @@ fn prefixed_profile_data_id_still_shows_its_downloads() {
         "finished",
     );
     assert!(download_visible_in(&store.snapshot(), &item, &window));
+
+    let malformed = ProfileId::new("malformed");
+    let mut bad_profile = Profile::new(malformed.clone(), "Malformed", ProfileColor::Green, 0);
+    bad_profile.data_id = Some("legacy/work".into());
+    let mut bad_state = BrowserState::default();
+    std::sync::Arc::make_mut(&mut bad_state.profiles)
+        .insert(malformed.clone(), std::sync::Arc::new(bad_profile));
+    std::sync::Arc::make_mut(&mut bad_state.profile_order).push(malformed.clone());
+    let bad_store = BrowserStore::in_memory(bad_state, IdGen::with_launch("bad-dl"));
+    let bad_window = bad_store
+        .dispatch(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: Some(malformed),
+            url: None,
+            frame: None,
+        })
+        .unwrap()
+        .window
+        .expect("bad window");
+    assert!(
+        !download_visible_in(&bad_store.snapshot(), &item, &bad_window),
+        "a malformed saved data_id containing path separators must not match another space's downloads"
+    );
 }

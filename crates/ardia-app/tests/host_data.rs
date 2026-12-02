@@ -1645,6 +1645,35 @@ fn ardia_engine_urls_translate_to_chrome_scheme_for_chromium() {
         );
     }
 
+    h.app
+        .dispatch_action(Action::Navigate {
+            tab: web_tab.clone(),
+            input: "ardia://history".into(),
+        })
+        .unwrap();
+    h.app.pump();
+    assert_eq!(
+        h.app.internal_page_of(&web_tab).unwrap().url(),
+        "ardia://history"
+    );
+    for url in ["ardia://flags", "ardia://settings/cookies"] {
+        h.engine.emit(EngineEvent::AppUrlRequested {
+            tab: web_engine_tab,
+            url: url.into(),
+            user_gesture: true,
+        });
+        h.app.pump();
+        assert_eq!(
+            h.engine.tab_info(web_engine_tab).unwrap().url,
+            "https://example.com/",
+            "{url} from https tab covered by ardia://history"
+        );
+        assert_eq!(
+            h.app.internal_page_of(&web_tab).unwrap().url(),
+            "ardia://history"
+        );
+    }
+
     for input in [
         "ardia://history",
         "ardia://bookmarks",

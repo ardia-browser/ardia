@@ -905,13 +905,13 @@ impl AppCoordinator {
                 }
             }
             EngineEvent::AppUrlRequested {
-                tab,
+                tab: engine_tab,
                 url,
                 user_gesture,
             } => {
                 let app_page =
                     ardia_ui::pages::is_internal(&url) || self.plugin_page_title(&url).is_some();
-                match (app_page, self.state_tab(tab)) {
+                match (app_page, self.state_tab(engine_tab)) {
                     (true, Some(tab)) => {
                         if let Err(problem) =
                             self.dispatch_action(Action::Navigate { tab, input: url })
@@ -920,19 +920,23 @@ impl AppCoordinator {
                         }
                     }
                     (_, tab) => {
-                        let tab_info = tab.as_ref().and_then(|id| {
+                        let profile = tab.as_ref().and_then(|id| {
                             self.store
                                 .snapshot()
                                 .tab(id.as_str())
-                                .map(|t| (t.profile_id.clone(), t.url.clone()))
+                                .map(|t| t.profile_id.clone())
                         });
-                        let profile = tab_info.as_ref().map(|(profile, _)| profile.clone());
+                        let trusted_source = tab.as_ref().is_some_and(|id| {
+                            self.internal_page_of(id).is_none()
+                                && !self.shows_plugin_page(id)
+                                && self
+                                    .engine_page(id)
+                                    .is_some_and(|page| trusted_webui_source(&page.url))
+                        });
                         if !self.open_app_url(&url, profile)
                             && user_gesture
+                            && trusted_source
                             && let Some(tab) = tab
-                            && tab_info
-                                .as_ref()
-                                .is_some_and(|(_, current)| trusted_webui_source(current))
                             && allowlisted_engine_app_url(&url)
                             && let Err(problem) =
                                 self.dispatch_action(Action::Navigate { tab, input: url })

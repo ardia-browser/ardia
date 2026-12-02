@@ -554,9 +554,16 @@ mod platform {
                 }));
         let refresh = rescan
             || ((moved || matches!(event.kind, EventKind::Create(_)))
-                && changed
-                    .iter()
-                    .any(|(path, _)| roots.iter().any(|root| touches(trimmed(path), &root.real))));
+                && changed.iter().any(|(path, _)| {
+                    let path = trimmed(path);
+                    roots.iter().any(|root| {
+                        touches(path, &root.real)
+                            || (cfg!(windows)
+                                && root.real != root.stream
+                                && std::path::Path::new(path).parent()
+                                    == Some(std::path::Path::new(&root.stream)))
+                    })
+                }));
         drop(roots);
         if hit.is_empty() && !refresh {
             return;
@@ -905,6 +912,52 @@ mod platform {
 
         assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
         finished.recv_timeout(wait).unwrap();
+    }
+
+    #[cfg(all(test, windows))]
+    #[test]
+    fn a_missing_windows_folder_appears_with_the_on_disk_casing() {
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let requested = dir.path().join("configuration").join("plugins");
+        let ancestor = dir.path().join("Configuration");
+        let actual = ancestor.join("Plugins");
+        let roots = vec![requested.to_str().unwrap().to_owned()];
+        let (send, received) = mpsc::channel();
+        let watcher = FolderWatcher::new(Box::new(move |paths| {
+            let _ = send.send(paths);
+        }));
+        watcher.watch(roots.clone());
+        assert!(watcher.watching());
+
+        let created = |path: &std::path::Path| {
+            notify::Event::new(EventKind::Create(notify::event::CreateKind::Folder))
+                .add_path(std::fs::canonicalize(path).unwrap())
+        };
+        let unrelated = dir.path().join("Configuration-Old");
+        std::fs::create_dir(&unrelated).unwrap();
+        noticed(&watcher.shared, Ok(created(&unrelated)));
+        watcher.flush();
+        assert!(received.try_recv().is_err());
+
+        std::fs::create_dir_all(&actual).unwrap();
+        noticed(&watcher.shared, Ok(created(&ancestor)));
+        assert_eq!(
+            received
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the missing folder appeared"),
+            roots
+        );
+        watcher.flush();
+        while received.try_recv().is_ok() {}
+        std::fs::write(actual.join("plugin.json"), "{}").unwrap();
+        assert_eq!(
+            received
+                .recv_timeout(Duration::from_secs(5))
+                .expect("a write in the reanchored folder"),
+            roots
+        );
     }
 
     #[cfg(all(test, windows))]

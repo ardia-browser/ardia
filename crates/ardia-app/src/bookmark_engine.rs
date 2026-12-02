@@ -333,6 +333,7 @@ impl Places {
 
 fn rebase_ops_for_target(from: &Flat, to: &Flat, target: &Flat, engine: &str) -> Vec<Value> {
     let mut ops = bookmark_ops(from, to, engine);
+    let mut reused = HashSet::new();
     ops.retain(|op| {
         if op.get("op").and_then(Value::as_str) != Some("remove") {
             return true;
@@ -350,12 +351,57 @@ fn rebase_ops_for_target(from: &Flat, to: &Flat, target: &Flat, engine: &str) ->
         if !kind_swap {
             return true;
         }
-        !target
+        let reuse = target
             .nodes
             .get(id)
-            .is_some_and(|target_node| target_node.folder == to_node.folder)
+            .is_some_and(|target_node| target_node.folder == to_node.folder);
+        if reuse {
+            reused.insert(id.to_owned());
+        }
+        !reuse
     });
-    ops
+    if reused.is_empty() {
+        return ops;
+    }
+    let mut rebased = Vec::with_capacity(ops.len() + reused.len());
+    for op in ops {
+        if op["op"] == "add"
+            && let Some(id) = op["id"].as_str().filter(|id| reused.contains(*id))
+        {
+            rebased.push(json!({
+                "op": "move", "id": id, "parent": op["parent"], "index": op["index"]
+            }));
+            rebased.extend(bookmark_update(id, &target.nodes[id], &to.nodes[id], true));
+        } else {
+            rebased.push(op);
+        }
+    }
+    rebased
+}
+
+fn bookmark_update(id: &str, was: &FlatNode, node: &FlatNode, allow_url: bool) -> Option<Value> {
+    let title_changed = was.title != node.title;
+    let url_changed = allow_url && !node.folder && node.url.is_some() && was.url != node.url;
+    let key_changed = was.key != node.key;
+    if !(title_changed || url_changed || key_changed) {
+        return None;
+    }
+    let mut op = Map::new();
+    op.insert("op".into(), "update".into());
+    op.insert("id".into(), id.into());
+    if title_changed {
+        op.insert("t".into(), node.title.clone().into());
+    }
+    if url_changed && let Some(url) = &node.url {
+        op.insert("u".into(), url.clone().into());
+    }
+    if key_changed {
+        op.insert(
+            "key".into(),
+            node.key.clone().map_or(Value::Null, Value::String),
+        );
+    }
+    Some(Value::Object(op))
 }
 
 pub fn bookmark_ops(from: &Flat, to: &Flat, engine: &str) -> Vec<Value> {
@@ -445,21 +491,8 @@ pub fn bookmark_ops(from: &Flat, to: &Flat, engine: &str) -> Vec<Value> {
                     ops.push(json!({ "op": "move", "id": id, "parent": op_parent(engine, &folder), "index": index }));
                     parent_of.insert(id.clone(), Some(folder.clone()));
                 }
-                if let Some(was) = was {
-                    let title_changed = was.title != node.title;
-                    let url_changed = !node.folder && node.url.is_some() && was.url != node.url;
-                    if title_changed || url_changed {
-                        let mut op = Map::new();
-                        op.insert("op".into(), "update".into());
-                        op.insert("id".into(), id.clone().into());
-                        if title_changed {
-                            op.insert("t".into(), node.title.clone().into());
-                        }
-                        if url_changed && let Some(url) = &node.url {
-                            op.insert("u".into(), url.clone().into());
-                        }
-                        ops.push(Value::Object(op));
-                    }
+                if let Some(op) = was.and_then(|was| bookmark_update(id, was, node, true)) {
+                    ops.push(op);
                 }
             }
             if node.folder {
@@ -592,17 +625,17 @@ pub fn apply_ops(tree: &Flat, ops: &[Value], engine: &str) -> Flat {
                 let Some(mut node) = node.filter(|n| n.parent.is_some()) else {
                     continue;
                 };
+                match op.get("key") {
+                    None => {}
+                    Some(Value::Null) => node.key = None,
+                    Some(Value::String(key)) => node.key = (!key.is_empty()).then(|| key.clone()),
+                    Some(_) => continue,
+                }
                 if let Some(t) = text(op, "t") {
                     node.title = t;
                 }
                 if let Some(u) = text(op, "u").filter(|_| !node.folder) {
                     node.url = Some(u);
-                }
-                if let Some(key_val) = op.get("key") {
-                    node.key = key_val
-                        .as_str()
-                        .filter(|k| !k.is_empty())
-                        .map(str::to_owned);
                 }
                 flat.nodes.insert(id, node);
             }
@@ -748,10 +781,6 @@ fn tree_from_flat_with_pending(
             node.title.clone()
         };
         if node.folder {
-            let sync_key = match previous.and_then(|t| t.get(id)) {
-                Some(BookmarkNode::Folder { sync_key, .. }) => sync_key.clone(),
-                _ => node.key.clone(),
-            };
             nodes.push(BookmarkNode::Folder {
                 id: bookmark,
                 parent_id: node.parent.as_deref().map(BookmarkId::new),
@@ -764,14 +793,12 @@ fn tree_from_flat_with_pending(
                     .map(|c| BookmarkId::new(c.as_str()))
                     .collect(),
                 added_at: node.added_at,
-                sync_key,
+                sync_key: node.key.clone(),
             });
         } else {
-            let (favicon, sync_key) = match previous.and_then(|t| t.get(id)) {
-                Some(BookmarkNode::Url {
-                    favicon, sync_key, ..
-                }) => (favicon.clone(), sync_key.clone()),
-                _ => (None, node.key.clone()),
+            let favicon = match previous.and_then(|t| t.get(id)) {
+                Some(BookmarkNode::Url { favicon, .. }) => favicon.clone(),
+                _ => None,
             };
             nodes.push(BookmarkNode::Url {
                 id: bookmark,
@@ -780,7 +807,7 @@ fn tree_from_flat_with_pending(
                 url: node.url.clone().unwrap_or_default(),
                 favicon,
                 added_at: node.added_at,
-                sync_key,
+                sync_key: node.key.clone(),
             });
         }
     }
@@ -1108,6 +1135,9 @@ fn flat_without_rejected(
 }
 
 fn fetched_matches_tree_node(fetched_node: &FlatNode, tree_node: &BookmarkNode) -> bool {
+    if fetched_node.key.as_deref() != node_sync_key(tree_node) {
+        return false;
+    }
     match tree_node {
         BookmarkNode::Folder { title, .. } => fetched_node.folder && fetched_node.title == *title,
         BookmarkNode::Url { title, url, .. } => {
@@ -1119,7 +1149,7 @@ fn fetched_matches_tree_node(fetched_node: &FlatNode, tree_node: &BookmarkNode) 
 }
 
 fn flat_node_content_eq(a: &FlatNode, b: &FlatNode) -> bool {
-    a.folder == b.folder && a.title == b.title && a.url == b.url
+    a.folder == b.folder && a.title == b.title && a.url == b.url && a.key == b.key
 }
 
 fn collect_url_updates(base: &Flat, ops: &[Value]) -> HashMap<String, PendingUrlUpdate> {
@@ -1505,26 +1535,12 @@ fn rescue_pending_ops(
                             }
                         }
                     } else {
-                        let title_changed = existing.title != node.title;
                         let rejected_url = !node.folder
                             && rejected_urls
                                 .get(id)
                                 .is_some_and(|r| Some(r.desired.as_str()) == node.url.as_deref());
-                        let url_changed = !node.folder
-                            && !rejected_url
-                            && node.url.is_some()
-                            && existing.url != node.url;
-                        if title_changed || url_changed {
-                            let mut op = Map::new();
-                            op.insert("op".into(), "update".into());
-                            op.insert("id".into(), id.clone().into());
-                            if title_changed {
-                                op.insert("t".into(), node.title.clone().into());
-                            }
-                            if url_changed && let Some(url) = &node.url {
-                                op.insert("u".into(), url.clone().into());
-                            }
-                            ops.push(Value::Object(op));
+                        if let Some(op) = bookmark_update(id, existing, node, !rejected_url) {
+                            ops.push(op);
                         }
                     }
                 }
@@ -1733,7 +1749,7 @@ fn filter_rejected_ops(
             && let Some(obj) = op.as_object_mut()
         {
             obj.remove("u");
-            if obj.contains_key("t") {
+            if obj.contains_key("t") || obj.contains_key("key") {
                 out.push(op);
             }
             continue;
@@ -3819,6 +3835,14 @@ mod tests {
             let kind = op.get("op").and_then(Value::as_str).unwrap_or_default();
             if !is_bookmark_uuid(id) {
                 break;
+            }
+            if kind == "update"
+                && op
+                    .get("key")
+                    .is_some_and(|key| !key.is_null() && !key.is_string())
+            {
+                invalid.push(Value::String(id.to_owned()));
+                continue;
             }
             if kind == "add" {
                 let folder = op.get("k").and_then(Value::as_str) != Some("u");
@@ -6452,7 +6476,7 @@ mod tests {
     }
 
     #[test]
-    fn bookmark_ops_recreates_node_when_sync_key_changes_so_chrome_clears_or_updates_key() {
+    fn bookmark_ops_updates_legacy_sync_keys_without_recreating_nodes() {
         let (bar, other) = roots_for("");
         let reused_id = bookmark_uuid_for("legacy-key");
         let salted_id = bookmark_uuid_for("legacy-key#1");
@@ -6490,6 +6514,13 @@ mod tests {
         .unwrap();
 
         let ops = bookmark_ops(&from, &to, "");
+        assert!(ops.contains(&json!({
+            "op": "update", "id": reused_id, "t": "Native UUID Now",
+            "u": "https://native.example/", "key": null
+        })));
+        assert!(ops.contains(&json!({
+            "op": "update", "id": folder_id, "key": "folder-new"
+        })));
         assert!(
             !ops.iter()
                 .any(|op| op["op"] == "remove" && op["id"] == folder_id),
@@ -6509,10 +6540,7 @@ mod tests {
         let reply = strict_chrome_apply(&mut simulated, &ops, "");
         assert_eq!(reply["skipped"], 0);
         assert_eq!(reply["invalid"], json!([]));
-        assert_eq!(
-            simulated.nodes[&reused_id].key.as_deref(),
-            Some("legacy-key")
-        );
+        assert_eq!(simulated.nodes[&reused_id].key, None);
         assert_eq!(
             simulated.nodes[&reused_id].url.as_deref(),
             Some("https://native.example/")
@@ -6523,10 +6551,74 @@ mod tests {
         );
         assert_eq!(
             simulated.nodes[&folder_id].key.as_deref(),
-            Some("folder-old")
+            Some("folder-new")
         );
         assert_eq!(simulated.children[&folder_id], vec![kept_child_id]);
         assert!(!simulated.nodes.contains_key(&dropped_child_id));
+    }
+
+    #[test]
+    fn bookmark_key_updates_round_trip_in_place_and_rebuild_stale_cache() {
+        let (bar, other) = roots_for("");
+        let folder = bookmark_uuid_for("key-round-trip-folder");
+        let child = bookmark_uuid_for("key-round-trip-child");
+        let original = flat_from_engine(
+            &json!({
+                "bar": { "id": bar, "k": "f", "t": "Bookmarks Bar", "a": 1, "c": [
+                    { "id": folder, "k": "f", "t": "Folder", "a": 2, "c": [
+                        { "id": child, "k": "u", "t": "Child", "u": "https://child.example/", "a": 3 }
+                    ] }
+                ] },
+                "other": { "id": other, "k": "f", "t": "Other Bookmarks", "a": 1, "c": [] }
+            }),
+            "",
+        ).unwrap();
+        let mut live = original.clone();
+        for key in [Some("first"), Some("second"), None] {
+            let stale = tree_from_flat(&live, "", None, 10);
+            let mut desired = live.clone();
+            for id in [&folder, &child] {
+                desired.nodes.get_mut(id).unwrap().key = key.map(str::to_owned);
+            }
+            let ops = bookmark_ops(&live, &desired, "");
+            assert_eq!(
+                ops,
+                vec![
+                    json!({ "op": "update", "id": folder, "key": key }),
+                    json!({ "op": "update", "id": child, "key": key }),
+                ]
+            );
+            let pending = [&folder, &child].into_iter().map(BookmarkId::new).collect();
+            let current = Arc::new(tree_from_flat_with_pending(&desired, "", None, pending, 11));
+            let ReadWork::Apply { to_send, .. } = prepare_read_work(ReadInputs {
+                engine: String::new(),
+                answer: engine_tree_from_flat(&live, ""),
+                shadow: None,
+                pending_attempt: None,
+                shown_tree: Some(Arc::clone(&current)),
+                synced_tree: None,
+                current_tree: Some(current),
+                rejected_urls: HashMap::new(),
+                verify_url_updates: HashMap::new(),
+                now: 12,
+            })
+            .expect("recover pending key updates") else {
+                panic!("expected ReadWork::Apply");
+            };
+            assert_eq!(to_send, ops);
+            let reply = strict_chrome_apply(&mut live, &ops, "");
+            assert_eq!(reply, json!({ "applied": 2, "skipped": 0, "invalid": [] }));
+            assert_eq!(live, desired);
+            let fetched = flat_from_engine(&engine_tree_from_flat(&live, ""), "").unwrap();
+            for prior in [None, Some(&stale)] {
+                let rebuilt = tree_from_flat(&fetched, "", prior, 20);
+                assert_eq!(node_sync_key(rebuilt.get(&folder).unwrap()), key);
+                assert_eq!(node_sync_key(rebuilt.get(&child).unwrap()), key);
+                assert_eq!(rebuilt.children(&folder), &[BookmarkId::new(&child)]);
+                assert_eq!(rebuilt.get(&child).unwrap().title(), "Child");
+            }
+        }
+        assert_eq!(live, original);
     }
 
     #[test]
@@ -6683,12 +6775,15 @@ mod tests {
                 .any(|op| op["op"] == "remove" && op["id"] == folder_id),
             "folder key mismatch must never emit destructive remove"
         );
-        assert!(to_send_old.is_empty());
+        assert_eq!(
+            to_send_old,
+            vec![json!({ "op": "update", "id": folder_id, "key": "new-key" })]
+        );
         let mut simulated = fetched_old_flat;
         let reply = strict_chrome_apply(&mut simulated, &to_send_old, "");
         assert_eq!(reply["skipped"], 0);
         assert_eq!(reply["invalid"], json!([]));
-        assert_eq!(simulated.nodes[&folder_id].key.as_deref(), Some("old-key"));
+        assert_eq!(simulated.nodes[&folder_id].key.as_deref(), Some("new-key"));
         assert_eq!(
             simulated.children[&folder_id],
             vec![existing_child.clone(), concurrent_child.clone()]
@@ -7376,10 +7471,7 @@ mod tests {
         assert_eq!(reply["skipped"], 0);
         assert_eq!(simulated.nodes[&folder_id].title, "New Native Folder");
         assert_eq!(simulated.nodes[&folder_id].added_at, 2);
-        assert_eq!(
-            simulated.nodes[&folder_id].key.as_deref(),
-            Some("legacy-replaced-folder")
-        );
+        assert_eq!(simulated.nodes[&folder_id].key, None);
         assert!(simulated.children[&folder_id].contains(&new_child));
         assert!(simulated.children[&folder_id].contains(&old_child));
 
@@ -7491,12 +7583,15 @@ mod tests {
                 .any(|op| op["op"] == "remove" && op["id"] == folder_id),
             "folder key mismatch must never emit destructive remove"
         );
-        assert!(send_del.is_empty());
+        assert_eq!(
+            send_del,
+            vec![json!({ "op": "update", "id": folder_id, "key": "new-key" })]
+        );
         let mut sim_del = flat_from_engine(&fetched_old_key_deleted, "").unwrap();
         let reply_del = strict_chrome_apply(&mut sim_del, &send_del, "");
         assert_eq!(reply_del["skipped"], 0);
         assert!(!sim_del.nodes.contains_key(&deleted_child));
-        assert_eq!(sim_del.nodes[&folder_id].key.as_deref(), Some("old-key"));
+        assert_eq!(sim_del.nodes[&folder_id].key.as_deref(), Some("new-key"));
 
         let base_move = Arc::new(
             flat_from_engine(
@@ -7917,10 +8012,7 @@ mod tests {
         let mut simulated = flat_from_engine(&chrome_with_extra_child, "").unwrap();
         let reply = strict_chrome_apply(&mut simulated, &to_send, "");
         assert_eq!(reply["skipped"], 0);
-        assert_eq!(
-            simulated.nodes[&folder_id].key.as_deref(),
-            Some("cold-start-key-replace")
-        );
+        assert_eq!(simulated.nodes[&folder_id].key, None);
         assert_eq!(simulated.nodes[&folder_id].added_at, 2);
         assert_eq!(simulated.nodes[&folder_id].title, "New Native Folder");
         assert!(simulated.children[&folder_id].contains(&chrome_only_child));
@@ -8486,7 +8578,7 @@ mod tests {
                 next_tree.get(&folder_id),
                 Some(BookmarkNode::Folder { sync_key: None, .. })
             ),
-            "subsequent Chromium read must preserve local folder sync_key instead of restoring Chrome's old key"
+            "the subsequent Chromium read must recover the cleared folder sync_key"
         );
     }
 
@@ -9436,10 +9528,10 @@ mod tests {
             "existing Chromium URL must be updated in place rather than removed before invalid URL update"
         );
         assert!(
-            to_send
-                .iter()
-                .any(|op| op["op"] == "update" && op["id"] == node_id),
-            "expected in-place update op for existing Chromium URL"
+            to_send.iter().any(|op| op["op"] == "update"
+                && op["id"] == node_id
+                && op.get("key") == Some(&Value::Null)),
+            "the in-place update clears the old key even when the URL is invalid"
         );
         assert!(
             matches!(
@@ -9451,7 +9543,7 @@ mod tests {
 
         let chrome_after_rejected_update = json!({
             "bar": { "id": bar, "k": "f", "t": "Bookmarks Bar", "a": 1, "c": [
-                { "id": node_id, "k": "u", "t": "Edited Leaf", "u": "https://valid-chrome.example/", "a": 3, "key": "stale-key" }
+                { "id": node_id, "k": "u", "t": "Edited Leaf", "u": "https://valid-chrome.example/", "a": 3 }
             ] },
             "other": { "id": other, "k": "f", "t": "Other Bookmarks", "a": 1, "c": [] }
         });

@@ -535,9 +535,8 @@ mod platform {
                     root.stream == path || root.stream.strip_prefix(path).is_some_and(separated)
                 })
             });
-        let refresh = moved
-            || rescan
-            || (matches!(event.kind, EventKind::Create(_))
+        let refresh = rescan
+            || ((moved || matches!(event.kind, EventKind::Create(_)))
                 && changed
                     .iter()
                     .any(|(path, _)| roots.iter().any(|root| touches(trimmed(path), &root.real))));
@@ -584,6 +583,21 @@ mod platform {
                 }
             });
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn ancestor_paths(streams: &[String]) -> std::collections::BTreeSet<String> {
+        use std::path::Path;
+
+        streams
+            .iter()
+            .flat_map(|stream| Path::new(stream).ancestors().skip(1))
+            .filter(|parent| {
+                !parent.as_os_str().is_empty()
+                    && !streams.iter().any(|stream| parent.starts_with(stream))
+            })
+            .map(|parent| parent.to_string_lossy().into_owned())
+            .collect()
     }
 
     impl FolderWatcher {
@@ -655,8 +669,19 @@ mod platform {
                     return;
                 }
             };
-            for stream in stream_paths(&state.roots) {
-                match watcher.watch(std::path::Path::new(&stream), RecursiveMode::Recursive) {
+            let paths = stream_paths(&state.roots);
+            let watches = paths
+                .iter()
+                .cloned()
+                .map(|stream| (stream, RecursiveMode::Recursive));
+            #[cfg(target_os = "linux")]
+            let watches = watches.chain(
+                ancestor_paths(&paths)
+                    .into_iter()
+                    .map(|path| (path, RecursiveMode::NonRecursive)),
+            );
+            for (stream, mode) in watches {
+                match watcher.watch(std::path::Path::new(&stream), mode) {
                     Ok(()) => state.streams.push(stream),
                     Err(problem) => log::warn!("[watch] a folder can't be watched: {problem}"),
                 }
@@ -745,6 +770,52 @@ mod platform {
             received
                 .recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap(),
+            roots
+        );
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    #[test]
+    fn moving_an_ancestor_of_an_existing_leaf_reanchors_to_its_replacement() {
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ancestor = dir.path().join("config");
+        let folder = ancestor.join("addons/plugins");
+        std::fs::create_dir_all(&folder).unwrap();
+        let roots = vec![folder.to_str().unwrap().to_owned()];
+        let (changes, received) = mpsc::channel();
+        let watcher = FolderWatcher::new(Box::new(move |paths| {
+            let _ = changes.send(paths);
+        }));
+        watcher.watch(roots.clone());
+        assert!(watcher.watching());
+
+        std::fs::write(dir.path().join("unrelated.json"), "{}").unwrap();
+        assert!(received.recv_timeout(Duration::from_millis(250)).is_err());
+
+        std::fs::rename(&ancestor, dir.path().join("config-old")).unwrap();
+        assert_eq!(
+            received
+                .recv_timeout(Duration::from_secs(5))
+                .expect("ancestor removal"),
+            roots
+        );
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(
+            received
+                .recv_timeout(Duration::from_secs(5))
+                .expect("leaf replacement"),
+            roots
+        );
+        watcher.flush();
+        while received.try_recv().is_ok() {}
+
+        std::fs::write(folder.join("plugin.json"), "{}").unwrap();
+        assert_eq!(
+            received
+                .recv_timeout(Duration::from_secs(5))
+                .expect("write in replacement leaf"),
             roots
         );
     }

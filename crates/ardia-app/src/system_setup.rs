@@ -296,18 +296,45 @@ pub mod background {
 
     use super::PlatformSystem;
 
-    static PROBED: Mutex<Option<OnboardingSystem>> = Mutex::new(None);
+    #[derive(Default)]
+    struct ProbeCache {
+        generation: u64,
+        answer: Option<OnboardingSystem>,
+    }
+
+    impl ProbeCache {
+        fn refreshed(&mut self, generation: u64, answer: OnboardingSystem) {
+            if self.generation == generation {
+                self.answer = Some(answer);
+            }
+        }
+
+        fn applied(&mut self, answer: OnboardingSystem) {
+            self.generation += 1;
+            self.answer = Some(answer);
+        }
+    }
+
+    static PROBED: Mutex<ProbeCache> = Mutex::new(ProbeCache {
+        generation: 0,
+        answer: None,
+    });
     static PROBING: AtomicBool = AtomicBool::new(false);
 
     fn refresh() {
         if PROBING.swap(true, Ordering::AcqRel) {
             return;
         }
-        let started =
-            crate::counted::thread_under("ardia-default-browser", crate::counted::token(), || {
-                *PROBED.lock() = Some(super::probe(&PlatformSystem));
+        let generation = PROBED.lock().generation;
+        let started = crate::counted::thread_under(
+            "ardia-default-browser",
+            crate::counted::token(),
+            move || {
+                let answer = super::probe(&PlatformSystem);
+                PROBED.lock().refreshed(generation, answer);
                 PROBING.store(false, Ordering::Release);
-            });
+            },
+        );
         if started.is_err() {
             PROBING.store(false, Ordering::Release);
         }
@@ -321,7 +348,7 @@ pub mod background {
         refresh();
         let started = std::time::Instant::now();
         loop {
-            if let Some(answer) = *PROBED.lock() {
+            if let Some(answer) = PROBED.lock().answer {
                 return answer;
             }
             if started.elapsed() >= FIRST_ANSWER_WAIT || !PROBING.load(Ordering::Acquire) {
@@ -365,12 +392,31 @@ pub mod background {
                 {
                     crate::onboarding_doc::record_trial(&dir, ardia_state::store::now_ms());
                 }
-                *PROBED.lock() = Some(super::probe(&calls));
+                let answer = super::probe(&calls);
+                PROBED.lock().applied(answer);
             },
         );
         if let Err(problem) = started {
             log::warn!("[system] the default-browser choice wasn't applied: {problem}");
         }
+    }
+    #[cfg(test)]
+    #[test]
+    fn a_refresh_started_before_apply_cannot_overwrite_its_result() {
+        let mut cache = ProbeCache::default();
+        let stale = cache.generation;
+        let is_default = OnboardingSystem {
+            is_default: true,
+            ..OnboardingSystem::default()
+        };
+        let not_default = OnboardingSystem::default();
+
+        cache.applied(is_default);
+        cache.refreshed(stale, not_default);
+        assert_eq!(cache.answer, Some(is_default));
+
+        cache.refreshed(cache.generation, not_default);
+        assert_eq!(cache.answer, Some(not_default));
     }
 }
 

@@ -433,11 +433,17 @@ impl Adapter for SentTabsAdapter {
             }
         } else {
             let anchor_slot = sent_tab_anchor_slot(&self.profile);
-            self.cx
-                .memory
-                .lock()
-                .slot::<SentTabAnchors>(&anchor_slot)
-                .clear();
+            let mut memory = self.cx.memory.lock();
+            let saved = memory.slot::<SentTabAnchors>(&anchor_slot);
+            saved.deferred_keys.retain(|key| {
+                !received.contains_key(key)
+                    && send_record(visible.get(key)).is_some_and(|send| {
+                        send.to == device && send.from != device && sendable_url(&send.u)
+                    })
+            });
+            if saved.deferred_keys.is_empty() {
+                saved.clear();
+            }
         }
         for key in unusable {
             received.insert(key.clone(), Value::from(records.now));
@@ -1360,6 +1366,102 @@ mod tests {
                 "https://existing.example/",
             ],
             "once failed send E expires, unrelated send F must open at Top instead of below D"
+        );
+    }
+
+    #[test]
+    fn sent_tabs_apply_unrelated_device_update_keeps_retry_anchor_for_pending_send() {
+        use std::sync::atomic::Ordering;
+
+        let mut state = BrowserState::from_session(Default::default(), 1);
+        std::sync::Arc::make_mut(&mut state.settings).new_tab_position =
+            ardia_state::settings::NewTabPosition::Top;
+        let profile = state.last_active_profile();
+        let (cx, _) = super::super::data_engine::fake::context(state, "mac-a");
+        let win = cx
+            .host
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(profile.clone()),
+                url: Some("https://existing.example/".into()),
+                frame: None,
+            })
+            .expect("window")
+            .window
+            .expect("window id");
+        let mut adapter = SentTabsAdapter::new(&cx, &profile);
+        let scope = ardia_state::sync_engine::ScopeState::default();
+        let never_held = || false;
+
+        let key_a = format!("{SEND}pend-a");
+        let key_b = format!("{SEND}pend-b");
+        let key_other = format!("{SEND}other-device");
+        let mut visible = IndexMap::new();
+        visible.insert(
+            key_a.clone(),
+            SendRecord {
+                u: "https://a.example/".into(),
+                t: String::new(),
+                to: "mac-a".into(),
+                from: "phone".into(),
+                at: 100,
+            }
+            .to_value(),
+        );
+        visible.insert(
+            key_b.clone(),
+            SendRecord {
+                u: "https://b.example/".into(),
+                t: String::new(),
+                to: "mac-a".into(),
+                from: "phone".into(),
+                at: 200,
+            }
+            .to_value(),
+        );
+        cx.host.fail_on_call.store(2, Ordering::Release);
+        assert!(!adapter.apply(
+            &visible,
+            &[key_a, key_b.clone()].into_iter().collect(),
+            &ApplyRecords::new(&scope, 1000, 0, false, &never_held),
+        ));
+
+        visible.insert(
+            key_other.clone(),
+            SendRecord {
+                u: "https://other.example/".into(),
+                t: String::new(),
+                to: "mac-b".into(),
+                from: "phone".into(),
+                at: 300,
+            }
+            .to_value(),
+        );
+        assert!(adapter.apply(
+            &visible,
+            &[key_other].into_iter().collect(),
+            &ApplyRecords::new(&scope, 2000, 0, false, &never_held),
+        ));
+
+        assert!(adapter.apply(
+            &visible,
+            &[key_b].into_iter().collect(),
+            &ApplyRecords::new(&scope, 3000, 0, false, &never_held),
+        ));
+        let snap = cx.host.state();
+        let urls: Vec<&str> = snap.windows[&win]
+            .tab_ids
+            .iter()
+            .map(|id| snap.tabs[id].url.as_str())
+            .collect();
+        assert_eq!(
+            urls,
+            vec![
+                "https://a.example/",
+                "https://b.example/",
+                "https://existing.example/",
+            ],
+            "unrelated sync update for another device must not clear A's anchor while B is still pending"
         );
     }
 }

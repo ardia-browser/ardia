@@ -10,15 +10,24 @@ use gpui::{
 };
 
 use super::support::Browser;
+use crate::host::UiHost as _;
 use crate::host_data::{
     CastDevice, CastDeviceKind, CastDeviceState, CastPanel, ExtensionItem, ExtensionPopupView,
 };
+use crate::mock::HostCall;
 use crate::msg::Msg;
 use crate::site::SitePage;
 use crate::site::model::BlockedPopupItem;
 
 const FRAME: Duration = Duration::from_micros(16_667);
 const BOUNDS_SLOP: f32 = 1.5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExpectedSurface {
+    None,
+    Solid,
+    Glass,
+}
 
 #[derive(Clone, Debug)]
 struct FrameSnapshot {
@@ -35,7 +44,7 @@ struct FlickerSpec {
     name: &'static str,
     field_selector: &'static str,
     watched_selectors: Vec<&'static str>,
-    check_field_fill: bool,
+    expected_surface: ExpectedSurface,
     button_selector: Option<&'static str>,
 }
 
@@ -163,13 +172,30 @@ fn dispatch_and_capture_first_frame(
     .expect("window is open")
 }
 
+fn debug_bounds_now(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    selector: &'static str,
+) -> Option<Bounds<Pixels>> {
+    cx.update_window(browser.handle.into(), |_, window, _| {
+        window.debug_bounds(selector)
+    })
+    .expect("window is open")
+}
+
 fn check_no_flicker(spec: &FlickerSpec, frames: &[FrameSnapshot]) -> Vec<String> {
     let mut violations = Vec::new();
     let Some(first) = frames.first() else {
         return vec![format!("[{}] no frames captured", spec.name)];
     };
 
-    for &sel in &spec.watched_selectors {
+    let checked_selectors = std::iter::once(spec.field_selector).chain(
+        spec.watched_selectors
+            .iter()
+            .copied()
+            .filter(|&sel| sel != spec.field_selector),
+    );
+    for sel in checked_selectors {
         let mut seen_present = false;
         let mut disappeared_at: Option<usize> = None;
         let baseline = first.selectors.get(sel).copied();
@@ -224,42 +250,61 @@ fn check_no_flicker(spec: &FlickerSpec, frames: &[FrameSnapshot]) -> Vec<String>
         }
     }
 
-    if spec.check_field_fill {
-        let base_surface = first.field_glass_tint.or(first.field_fill);
-        if let Some(base) = base_surface {
-            let mut dipped_at: Option<usize> = None;
-            for snap in frames.iter().skip(1) {
-                let surface = snap.field_glass_tint.or(snap.field_fill);
-                let matches = surface.is_some_and(|c| hsla_diff(c, base) <= 0.02);
-                if !matches {
-                    if dipped_at.is_none() {
-                        dipped_at = Some(snap.frame);
+    match spec.expected_surface {
+        ExpectedSurface::None => {}
+        ExpectedSurface::Solid | ExpectedSurface::Glass => {
+            let (kind, read): (&str, fn(&FrameSnapshot) -> Option<Hsla>) =
+                match spec.expected_surface {
+                    ExpectedSurface::Solid => ("solid fill", |s| s.field_fill),
+                    ExpectedSurface::Glass => ("glass tint", |s| s.field_glass_tint),
+                    ExpectedSurface::None => unreachable!(),
+                };
+            match read(first) {
+                None => violations.push(format!(
+                    "[{}] baseline frame 0 ({}) missing expected {kind} on {:?}",
+                    spec.name, first.phase, spec.field_selector
+                )),
+                Some(base) => {
+                    let mut dipped_at: Option<usize> = None;
+                    for snap in frames.iter().skip(1) {
+                        let surface = read(snap);
+                        let matches = surface.is_some_and(|c| hsla_diff(c, base) <= 0.02);
+                        if !matches {
+                            if dipped_at.is_none() {
+                                dipped_at = Some(snap.frame);
+                            }
+                        } else if let Some(at) = dipped_at {
+                            violations.push(format!(
+                                "[{}] address field {kind} flickered at frame {at} (recovered at frame {} {}): base={base:?}, dipped={:?}",
+                                spec.name,
+                                snap.frame,
+                                snap.phase,
+                                read(&frames[at])
+                            ));
+                            dipped_at = None;
+                        }
                     }
-                } else if let Some(at) = dipped_at {
-                    violations.push(format!(
-                        "[{}] address field background flickered at frame {at} (recovered at frame {} {}): base={base:?}, dipped={:?}",
-                        spec.name,
-                        snap.frame,
-                        snap.phase,
-                        frames[at].field_glass_tint.or(frames[at].field_fill)
-                    ));
-                    dipped_at = None;
+                    if let Some(at) = dipped_at {
+                        violations.push(format!(
+                            "[{}] address field {kind} dropped at frame {at} ({}) and stayed off: base={base:?}, got={:?}",
+                            spec.name,
+                            frames[at].phase,
+                            read(&frames[at])
+                        ));
+                    }
                 }
-            }
-            if let Some(at) = dipped_at {
-                violations.push(format!(
-                    "[{}] address field background dropped at frame {at} ({}) and stayed off: base={base:?}, got={:?}",
-                    spec.name,
-                    frames[at].phase,
-                    frames[at].field_glass_tint.or(frames[at].field_fill)
-                ));
             }
         }
     }
 
     if let Some(btn) = spec.button_selector {
         let base_alpha = first.button_fill_alpha;
-        if base_alpha > 0.01 {
+        if base_alpha <= 0.01 {
+            violations.push(format!(
+                "[{}] baseline frame 0 ({}) missing hover fill on button {btn:?} (alpha={base_alpha:.3})",
+                spec.name, first.phase
+            ));
+        } else {
             let mut dipped_at: Option<(usize, f32)> = None;
             for snap in frames.iter().skip(1) {
                 if snap.button_fill_alpha < base_alpha * 0.5 {
@@ -273,6 +318,12 @@ fn check_no_flicker(spec: &FlickerSpec, frames: &[FrameSnapshot]) -> Vec<String>
                     ));
                     dipped_at = None;
                 }
+            }
+            if let Some((at, low)) = dipped_at {
+                violations.push(format!(
+                    "[{}] hovered button {btn:?} fill dropped at frame {at} ({low:.3} vs base {base_alpha:.3}) and stayed off",
+                    spec.name
+                ));
             }
         }
     }
@@ -582,6 +633,9 @@ fn sidebar_site_controls_toggle_never_flickers_in_classic_or_glass(cx: &mut Test
             "glassTintAmount",
             if glass { 0.5 } else { 0.0 },
         );
+        if glass {
+            setting(&browser, cx, "appearance", "dark");
+        }
         browser.new_tab(cx, "https://x.com/home");
         browser.redraw(cx);
 
@@ -600,7 +654,11 @@ fn sidebar_site_controls_toggle_never_flickers_in_classic_or_glass(cx: &mut Test
                 "field-site-trailing",
                 "sidebar-field-extensions",
             ],
-            check_field_fill: true,
+            expected_surface: if glass {
+                ExpectedSurface::Glass
+            } else {
+                ExpectedSurface::Solid
+            },
             button_selector: Some("field-site-trailing"),
         };
         let frames = drive_hover_open_close_film(
@@ -661,7 +719,7 @@ fn sidebar_site_controls_close_from_elsewhere_in_search_bar_never_flickers(
             "field-site-trailing",
             "sidebar-field-extensions",
         ],
-        check_field_fill: true,
+        expected_surface: ExpectedSurface::Solid,
         button_selector: None,
     };
     let frames = drive_hover_open_close_film(
@@ -728,7 +786,7 @@ fn sidebar_extensions_menu_cast_url_menu_and_empty_tab_never_flicker(cx: &mut Te
             "field-site-trailing",
             "toolbar-extensions",
         ],
-        check_field_fill: true,
+        expected_surface: ExpectedSurface::Solid,
         button_selector: None,
     };
     let ext_frames = drive_hover_open_close_film(
@@ -755,7 +813,7 @@ fn sidebar_extensions_menu_cast_url_menu_and_empty_tab_never_flicker(cx: &mut Te
             "field-site-trailing",
             "sidebar-field-extensions",
         ],
-        check_field_fill: true,
+        expected_surface: ExpectedSurface::Solid,
         button_selector: None,
     };
     let menu_frames = drive_hover_open_close_film(
@@ -787,7 +845,7 @@ fn sidebar_extensions_menu_cast_url_menu_and_empty_tab_never_flicker(cx: &mut Te
             "field-site-trailing",
             "toolbar-cast",
         ],
-        check_field_fill: true,
+        expected_surface: ExpectedSurface::Solid,
         button_selector: Some("toolbar-cast"),
     };
     crate::sidebar::motion_clock::step_by_hand();
@@ -800,6 +858,7 @@ fn sidebar_extensions_menu_cast_url_menu_and_empty_tab_never_flicker(cx: &mut Te
         let _ = capture_single_frame(&browser, cx, 0, "warmup", &cast_spec);
     }
     cx.run_until_parked();
+    browser.host.take_calls();
     let mut cast_frames = Vec::new();
     cast_frames.push(capture_single_frame(
         &browser,
@@ -808,6 +867,44 @@ fn sidebar_extensions_menu_cast_url_menu_and_empty_tab_never_flicker(cx: &mut Te
         "hover-steady",
         &cast_spec,
     ));
+    let idx = cast_frames.len();
+    cast_frames.push(dispatch_and_capture_first_frame(
+        &browser,
+        cx,
+        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: cast_btn,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+        idx,
+        "cast-open-down",
+        &cast_spec,
+    ));
+    cx.run_until_parked();
+    let idx = cast_frames.len();
+    cast_frames.push(dispatch_and_capture_first_frame(
+        &browser,
+        cx,
+        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button: MouseButton::Left,
+            position: cast_btn,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+        }),
+        idx,
+        "cast-open-up",
+        &cast_spec,
+    ));
+    cx.run_until_parked();
+    assert!(
+        browser
+            .host
+            .take_calls()
+            .contains(&HostCall::Cast(tab.clone())),
+        "clicking toolbar-cast must request HostCall::Cast"
+    );
     browser.act(
         cx,
         Action::SetPopover {
@@ -823,6 +920,10 @@ fn sidebar_extensions_menu_cast_url_menu_and_empty_tab_never_flicker(cx: &mut Te
             .and_then(|w| w.chrome.popover.clone()),
         Some(Popover::Cast(..))
     ));
+    assert!(
+        debug_bounds_now(&browser, cx, "cast-popover").is_some(),
+        "cast popover must render before dismissal"
+    );
     let idx = cast_frames.len();
     cast_frames.push(dispatch_and_capture_first_frame(
         &browser,
@@ -857,6 +958,10 @@ fn sidebar_extensions_menu_cast_url_menu_and_empty_tab_never_flicker(cx: &mut Te
             .and_then(|w| w.chrome.popover.clone()),
         None
     );
+    assert!(
+        debug_bounds_now(&browser, cx, "cast-popover").is_none(),
+        "cast popover must close after dismissal"
+    );
     assert_clean_film(&cast_spec, &cast_frames);
 
     browser.host.set_cast_panel(tab, None);
@@ -873,7 +978,7 @@ fn sidebar_extensions_menu_cast_url_menu_and_empty_tab_never_flicker(cx: &mut Te
         name: "empty tab sidebar field extensions menu toggle",
         field_selector: "arc-address",
         watched_selectors: vec!["sidebar-field-extensions", "toolbar-extensions"],
-        check_field_fill: true,
+        expected_surface: ExpectedSurface::Solid,
         button_selector: None,
     };
     let empty_frames = drive_hover_open_close_film(
@@ -900,7 +1005,7 @@ fn sidebar_extension_popup_dismiss_never_flickers(cx: &mut TestAppContext) {
     setting(&browser, cx, "addressBar", "sidebar");
     setting(&browser, cx, "addressBarButtons", "hover");
     setting(&browser, cx, "showBookmarks", false);
-    browser.new_tab(cx, "https://x.com/home");
+    let tab = browser.new_tab(cx, "https://x.com/home");
     browser.redraw(cx);
 
     let (_, action_btn) = hover_field_and_find(&browser, cx, "arc-address", "toolbar-action:ext-a");
@@ -913,17 +1018,59 @@ fn sidebar_extension_popup_dismiss_never_flickers(cx: &mut TestAppContext) {
             "field-site-trailing",
             "toolbar-action:ext-a",
         ],
-        check_field_fill: true,
+        expected_surface: ExpectedSurface::Solid,
         button_selector: None,
     };
 
     crate::sidebar::motion_clock::step_by_hand();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
-    visual.simulate_mouse_move(action_btn, None, Modifiers::none());
-    visual.run_until_parked();
+    {
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.simulate_mouse_move(action_btn, None, Modifiers::none());
+        visual.run_until_parked();
+    }
+    browser.host.take_calls();
 
     let mut frames = Vec::new();
     frames.push(capture_single_frame(&browser, cx, 0, "hover-steady", &spec));
+
+    let idx = frames.len();
+    frames.push(dispatch_and_capture_first_frame(
+        &browser,
+        cx,
+        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: action_btn,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+        idx,
+        "popup-open-down",
+        &spec,
+    ));
+    cx.run_until_parked();
+    let idx = frames.len();
+    frames.push(dispatch_and_capture_first_frame(
+        &browser,
+        cx,
+        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button: MouseButton::Left,
+            position: action_btn,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+        }),
+        idx,
+        "popup-open-up",
+        &spec,
+    ));
+    cx.run_until_parked();
+    assert!(
+        browser.host.take_calls().contains(&HostCall::Extension {
+            tab,
+            extension: "ext-a".into(),
+        }),
+        "clicking toolbar-action:ext-a must request HostCall::Extension"
+    );
 
     browser.host.set_extension_popup(
         browser.window.clone(),
@@ -936,6 +1083,14 @@ fn sidebar_extension_popup_dismiss_never_flickers(cx: &mut TestAppContext) {
         }),
     );
     advance_and_capture(&browser, cx, &mut frames, "popup-open", &spec, 6);
+    assert!(
+        browser.host.extension_popup(&browser.window).is_some(),
+        "extension popup must be open in host before dismissal"
+    );
+    assert!(
+        debug_bounds_now(&browser, cx, "extension-popup").is_some(),
+        "extension popup must render before dismissal"
+    );
 
     let idx = frames.len();
     frames.push(dispatch_and_capture_first_frame(
@@ -964,6 +1119,14 @@ fn sidebar_extension_popup_dismiss_never_flickers(cx: &mut TestAppContext) {
     dispatch_mouse_up(&browser, cx, action_btn, MouseButton::Left);
     advance_and_capture(&browser, cx, &mut frames, "popup-settle", &spec, 6);
     crate::sidebar::motion_clock::run_freely();
+    assert!(
+        browser.host.extension_popup(&browser.window).is_none(),
+        "extension popup must close in host after dismissal"
+    );
+    assert!(
+        debug_bounds_now(&browser, cx, "extension-popup").is_none(),
+        "extension popup must unmount after dismissal"
+    );
 
     assert_clean_film(&spec, &frames);
 }
@@ -984,6 +1147,9 @@ fn toolbar_site_controls_zoom_popups_and_url_menu_never_flicker(cx: &mut TestApp
             "glassTintAmount",
             if glass { 0.5 } else { 0.0 },
         );
+        if glass {
+            setting(&browser, cx, "appearance", "dark");
+        }
         let tab = browser.new_tab(cx, "https://x.com/home");
         browser.act(
             cx,
@@ -1019,7 +1185,7 @@ fn toolbar_site_controls_zoom_popups_and_url_menu_never_flicker(cx: &mut TestApp
                 "url-site-controls",
                 "url-zoom",
             ],
-            check_field_fill: true,
+            expected_surface: ExpectedSurface::Solid,
             button_selector: Some("url-site-controls"),
         };
         let site_frames = drive_hover_open_close_film(
@@ -1062,7 +1228,7 @@ fn toolbar_site_controls_zoom_popups_and_url_menu_never_flicker(cx: &mut TestApp
                     "url-site-controls",
                     "url-zoom",
                 ],
-                check_field_fill: true,
+                expected_surface: ExpectedSurface::Solid,
                 button_selector: Some("url-zoom"),
             };
             let zoom_frames = drive_hover_open_close_film(
@@ -1104,7 +1270,7 @@ fn toolbar_site_controls_zoom_popups_and_url_menu_never_flicker(cx: &mut TestApp
                     "url-site-controls",
                     "url-zoom",
                 ],
-                check_field_fill: true,
+                expected_surface: ExpectedSurface::Solid,
                 button_selector: None,
             };
             crate::sidebar::motion_clock::step_by_hand();
@@ -1134,6 +1300,17 @@ fn toolbar_site_controls_zoom_popups_and_url_menu_never_flicker(cx: &mut TestApp
                 "popups-open",
                 &popups_spec,
                 4,
+            );
+            assert_eq!(
+                browser
+                    .state()
+                    .window(browser.window.as_str())
+                    .and_then(|w| w.chrome.popover.clone()),
+                Some(Popover::BlockedPopups)
+            );
+            assert!(
+                debug_bounds_now(&browser, cx, "site-blocked-popups").is_some(),
+                "blocked popups popover must render before dismissal"
             );
             let idx = popups_frames.len();
             popups_frames.push(dispatch_and_capture_first_frame(
@@ -1169,6 +1346,17 @@ fn toolbar_site_controls_zoom_popups_and_url_menu_never_flicker(cx: &mut TestApp
                 4,
             );
             crate::sidebar::motion_clock::run_freely();
+            assert_eq!(
+                browser
+                    .state()
+                    .window(browser.window.as_str())
+                    .and_then(|w| w.chrome.popover.clone()),
+                None
+            );
+            assert!(
+                debug_bounds_now(&browser, cx, "site-blocked-popups").is_none(),
+                "blocked popups popover must unmount after dismissal"
+            );
             assert_clean_film(&popups_spec, &popups_frames);
 
             let hidden_spec = FlickerSpec {
@@ -1180,7 +1368,7 @@ fn toolbar_site_controls_zoom_popups_and_url_menu_never_flicker(cx: &mut TestApp
                     "url-site-controls",
                     "url-zoom",
                 ],
-                check_field_fill: true,
+                expected_surface: ExpectedSurface::Solid,
                 button_selector: None,
             };
             crate::sidebar::motion_clock::step_by_hand();
@@ -1214,6 +1402,19 @@ fn toolbar_site_controls_zoom_popups_and_url_menu_never_flicker(cx: &mut TestApp
                 &hidden_spec,
                 4,
             );
+            assert_eq!(
+                browser
+                    .state()
+                    .window(browser.window.as_str())
+                    .and_then(|w| w.chrome.popover.clone()),
+                Some(Popover::Custom(
+                    crate::site::render::HIDDEN_ELEMENTS_POPOVER.into()
+                ))
+            );
+            assert!(
+                debug_bounds_now(&browser, cx, "site-hidden-elements").is_some(),
+                "hidden elements popover must render before dismissal"
+            );
             let idx = hidden_frames.len();
             hidden_frames.push(dispatch_and_capture_first_frame(
                 &browser,
@@ -1245,9 +1446,20 @@ fn toolbar_site_controls_zoom_popups_and_url_menu_never_flicker(cx: &mut TestApp
                 &mut hidden_frames,
                 "hidden-settle",
                 &hidden_spec,
-                4,
+                12,
             );
             crate::sidebar::motion_clock::run_freely();
+            assert_eq!(
+                browser
+                    .state()
+                    .window(browser.window.as_str())
+                    .and_then(|w| w.chrome.popover.clone()),
+                None
+            );
+            assert!(
+                debug_bounds_now(&browser, cx, "site-hidden-elements").is_none(),
+                "hidden elements popover must unmount after dismissal"
+            );
             assert_clean_film(&hidden_spec, &hidden_frames);
 
             let field_left = browser.bounds(cx, "url-field").expect("url-field").origin
@@ -1262,7 +1474,7 @@ fn toolbar_site_controls_zoom_popups_and_url_menu_never_flicker(cx: &mut TestApp
                     "url-site-controls",
                     "url-zoom",
                 ],
-                check_field_fill: true,
+                expected_surface: ExpectedSurface::Solid,
                 button_selector: None,
             };
             let elsewhere_frames = drive_hover_open_close_film(
@@ -1303,7 +1515,7 @@ fn toolbar_site_controls_zoom_popups_and_url_menu_never_flicker(cx: &mut TestApp
                     "url-site-controls",
                     "url-zoom",
                 ],
-                check_field_fill: true,
+                expected_surface: ExpectedSurface::Solid,
                 button_selector: None,
             };
             let menu_frames = drive_hover_open_close_film(
@@ -1398,40 +1610,102 @@ fn escape_while_pointer_rests_on_search_bar_never_bounces(cx: &mut TestAppContex
         visual.simulate_click(btn_center, Modifiers::none());
         visual.run_until_parked();
     }
+    assert_eq!(
+        browser
+            .state()
+            .window(browser.window.as_str())
+            .and_then(|w| w.chrome.popover.clone()),
+        Some(Popover::SiteControls)
+    );
     let spec = FlickerSpec {
         name: "escape dismisses without bounce",
         field_selector: "arc-address",
         watched_selectors: vec!["url-trail-shown", "field-site-trailing"],
-        check_field_fill: false,
+        expected_surface: ExpectedSurface::None,
         button_selector: None,
     };
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::CloseOverlays, window, cx)
-        })
-        .expect("open");
     let mut frames = Vec::new();
-    for i in 0..8 {
-        frames.push(capture_single_frame(&browser, cx, i, "after-close", &spec));
+    let baseline = capture_single_frame(&browser, cx, 0, "before-escape", &spec);
+    assert!(
+        baseline.selectors.contains_key("field-site-trailing"),
+        "field-site-trailing must be visible before Escape"
+    );
+    assert!(
+        baseline.selectors.contains_key("url-trail-shown"),
+        "url-trail-shown must be visible before Escape"
+    );
+    frames.push(baseline);
+
+    let escape = gpui::Keystroke::parse("escape").expect("escape");
+    let idx = frames.len();
+    frames.push(dispatch_and_capture_first_frame(
+        &browser,
+        cx,
+        gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke: escape.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        }),
+        idx,
+        "escape-down-frame-0",
+        &spec,
+    ));
+    cx.run_until_parked();
+    let idx = frames.len();
+    frames.push(dispatch_and_capture_first_frame(
+        &browser,
+        cx,
+        gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: escape }),
+        idx,
+        "escape-up-frame-0",
+        &spec,
+    ));
+    cx.run_until_parked();
+    assert_eq!(
+        browser
+            .state()
+            .window(browser.window.as_str())
+            .and_then(|w| w.chrome.popover.clone()),
+        None,
+        "Escape key event must close Site Controls"
+    );
+    for _ in 0..8 {
+        let idx = frames.len();
+        frames.push(capture_single_frame(
+            &browser,
+            cx,
+            idx,
+            "after-escape",
+            &spec,
+        ));
         cx.run_until_parked();
     }
-    let mut transitions = 0usize;
-    for pair in frames.windows(2) {
-        let a = pair[0].selectors.contains_key("field-site-trailing");
-        let b = pair[1].selectors.contains_key("field-site-trailing");
-        if a != b {
-            transitions += 1;
+    for sel in ["field-site-trailing", "url-trail-shown"] {
+        let mut transitions = 0usize;
+        for pair in frames.windows(2) {
+            let a = pair[0].selectors.contains_key(sel);
+            let b = pair[1].selectors.contains_key(sel);
+            if a != b {
+                transitions += 1;
+            }
         }
+        assert!(
+            transitions <= 1,
+            "{sel} visibility bounced {transitions} times across Escape dismissal: {frames:?}"
+        );
     }
-    assert!(
-        transitions <= 1,
-        "button visibility bounced {transitions} times after dismiss: {frames:?}"
-    );
 }
 
 #[test]
 fn flicker_catcher_self_tests_flag_transient_button_trail_fill_and_jump_regressions() {
+    let field_rect = Bounds {
+        origin: point(px(8.0), px(46.0)),
+        size: size(px(220.0), px(32.0)),
+    };
+    let shrunk_field = Bounds {
+        origin: point(px(8.0), px(46.0)),
+        size: size(px(210.0), px(32.0)),
+    };
     let rect = Bounds {
         origin: point(px(12.0), px(50.0)),
         size: size(px(24.0), px(24.0)),
@@ -1452,43 +1726,50 @@ fn flicker_catcher_self_tests_flag_transient_button_trail_fill_and_jump_regressi
         l: 0.9,
         a: 0.05,
     };
-    let make =
-        |frame: usize, has_btn: bool, has_trail: bool, fill: Hsla, btn_alpha: f32, bounds| {
-            let mut selectors = HashMap::new();
-            if has_btn {
-                selectors.insert("field-site-trailing", bounds);
-            }
-            if has_trail {
-                selectors.insert("url-trail-shown", rect);
-            }
-            FrameSnapshot {
-                frame,
-                phase: "test",
-                selectors,
-                field_fill: Some(fill),
-                field_glass_tint: None,
-                button_fill_alpha: btn_alpha,
-            }
-        };
+    let make = |frame: usize,
+                has_btn: bool,
+                has_trail: bool,
+                fill: Option<Hsla>,
+                glass: Option<Hsla>,
+                btn_alpha: f32,
+                field_bounds: Bounds<Pixels>,
+                btn_bounds: Bounds<Pixels>| {
+        let mut selectors = HashMap::new();
+        selectors.insert("arc-address", field_bounds);
+        if has_btn {
+            selectors.insert("field-site-trailing", btn_bounds);
+        }
+        if has_trail {
+            selectors.insert("url-trail-shown", rect);
+        }
+        FrameSnapshot {
+            frame,
+            phase: "test",
+            selectors,
+            field_fill: fill,
+            field_glass_tint: glass,
+            button_fill_alpha: btn_alpha,
+        }
+    };
     let spec = FlickerSpec {
         name: "synthetic",
         field_selector: "arc-address",
         watched_selectors: vec!["url-trail-shown", "field-site-trailing"],
-        check_field_fill: true,
+        expected_surface: ExpectedSurface::Solid,
         button_selector: Some("field-site-trailing"),
     };
 
     let clean = vec![
-        make(0, true, true, lit, 0.14, rect),
-        make(1, true, true, lit, 0.14, rect),
-        make(2, true, true, lit, 0.14, rect),
+        make(0, true, true, Some(lit), None, 0.14, field_rect, rect),
+        make(1, true, true, Some(lit), None, 0.14, field_rect, rect),
+        make(2, true, true, Some(lit), None, 0.14, field_rect, rect),
     ];
     assert_eq!(check_no_flicker(&spec, &clean), Vec::<String>::new());
 
     let dropped_button = vec![
-        make(0, true, true, lit, 0.14, rect),
-        make(1, false, false, rest, 0.0, rect),
-        make(2, true, true, lit, 0.14, rect),
+        make(0, true, true, Some(lit), None, 0.14, field_rect, rect),
+        make(1, false, false, Some(rest), None, 0.0, field_rect, rect),
+        make(2, true, true, Some(lit), None, 0.14, field_rect, rect),
     ];
     let errs = check_no_flicker(&spec, &dropped_button);
     assert!(
@@ -1502,7 +1783,7 @@ fn flicker_catcher_self_tests_flag_transient_button_trail_fill_and_jump_regressi
         "{errs:?}"
     );
     assert!(
-        errs.iter().any(|e| e.contains("background flickered")),
+        errs.iter().any(|e| e.contains("solid fill flickered")),
         "{errs:?}"
     );
     assert!(
@@ -1511,14 +1792,80 @@ fn flicker_catcher_self_tests_flag_transient_button_trail_fill_and_jump_regressi
         "{errs:?}"
     );
 
+    let permanent_button_drop = vec![
+        make(0, true, true, Some(lit), None, 0.14, field_rect, rect),
+        make(1, true, true, Some(lit), None, 0.0, field_rect, rect),
+        make(2, true, true, Some(lit), None, 0.0, field_rect, rect),
+    ];
+    let perm_errs = check_no_flicker(&spec, &permanent_button_drop);
+    assert!(
+        perm_errs
+            .iter()
+            .any(|e| e.contains("hovered button") && e.contains("stayed off")),
+        "{perm_errs:?}"
+    );
+
+    let missing_baseline_btn_fill = vec![
+        make(0, true, true, Some(lit), None, 0.0, field_rect, rect),
+        make(1, true, true, Some(lit), None, 0.0, field_rect, rect),
+    ];
+    let base_btn_errs = check_no_flicker(&spec, &missing_baseline_btn_fill);
+    assert!(
+        base_btn_errs
+            .iter()
+            .any(|e| e.contains("missing hover fill")),
+        "{base_btn_errs:?}"
+    );
+
     let jumped = vec![
-        make(0, true, true, lit, 0.14, rect),
-        make(1, true, true, lit, 0.14, shifted),
-        make(2, true, true, lit, 0.14, rect),
+        make(0, true, true, Some(lit), None, 0.14, field_rect, rect),
+        make(1, true, true, Some(lit), None, 0.14, field_rect, shifted),
+        make(2, true, true, Some(lit), None, 0.14, field_rect, rect),
     ];
     let jump_errs = check_no_flicker(&spec, &jumped);
     assert!(
         jump_errs.iter().any(|e| e.contains("jumped")),
         "{jump_errs:?}"
+    );
+
+    let field_shrunk = vec![
+        make(0, true, true, Some(lit), None, 0.14, field_rect, rect),
+        make(1, true, true, Some(lit), None, 0.14, shrunk_field, rect),
+        make(2, true, true, Some(lit), None, 0.14, field_rect, rect),
+    ];
+    let field_errs = check_no_flicker(&spec, &field_shrunk);
+    assert!(
+        field_errs
+            .iter()
+            .any(|e| e.contains("arc-address") && e.contains("jumped")),
+        "{field_errs:?}"
+    );
+
+    let missing_surface = vec![
+        make(0, true, true, None, None, 0.14, field_rect, rect),
+        make(1, true, true, None, None, 0.14, field_rect, rect),
+    ];
+    let surf_errs = check_no_flicker(&spec, &missing_surface);
+    assert!(
+        surf_errs
+            .iter()
+            .any(|e| e.contains("missing expected solid fill")),
+        "{surf_errs:?}"
+    );
+
+    let glass_spec = FlickerSpec {
+        expected_surface: ExpectedSurface::Glass,
+        ..spec
+    };
+    let solid_instead_of_glass = vec![
+        make(0, true, true, Some(lit), None, 0.14, field_rect, rect),
+        make(1, true, true, Some(lit), None, 0.14, field_rect, rect),
+    ];
+    let glass_errs = check_no_flicker(&glass_spec, &solid_instead_of_glass);
+    assert!(
+        glass_errs
+            .iter()
+            .any(|e| e.contains("missing expected glass tint")),
+        "{glass_errs:?}"
     );
 }

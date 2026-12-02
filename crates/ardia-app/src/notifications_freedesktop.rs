@@ -1058,7 +1058,12 @@ fn retry_closes(
     timed_out
 }
 
-fn retry_withdrawals(shared: &Shared, connection: &zbus::Connection, backend: Backend) {
+fn retry_withdrawals(
+    shared: &Shared,
+    connection: &zbus::Connection,
+    backend: Backend,
+    wait: Duration,
+) {
     let state = shared.state(backend);
     let retry_at = *state.retry_after.lock();
     if retry_at.is_some_and(|at| Instant::now() < at) {
@@ -1066,7 +1071,7 @@ fn retry_withdrawals(shared: &Shared, connection: &zbus::Connection, backend: Ba
     }
     let owner = state.service.lock().owner.clone();
     let retry = owner.is_some_and(|owner| {
-        let timed_out = retry_closes(state, connection, backend, &owner, CROSS_BACKEND_CLOSE_WAIT);
+        let timed_out = retry_closes(state, connection, backend, &owner, wait);
         (timed_out || retry_at.is_some()) && !state.tracked.lock().closing_servers(None).is_empty()
     });
     *state.retry_after.lock() = retry.then(|| Instant::now() + shared.withdrawal_backoff);
@@ -1156,8 +1161,15 @@ fn close_tracked(
             || tracked.shown.iter().any(|entry| entry.server == server)
     };
     if known {
-        async_io::block_on(close_reliably(connection, backend, owner, server))?;
-        shared.state(backend).tracked.lock().forget_server(server);
+        if let Err(problem) = async_io::block_on(close_reliably(connection, backend, owner, server))
+        {
+            state
+                .retry_after
+                .lock()
+                .get_or_insert_with(|| Instant::now() + shared.withdrawal_backoff);
+            return Err(problem);
+        }
+        state.tracked.lock().forget_server(server);
     }
     Ok(())
 }
@@ -1211,7 +1223,7 @@ fn post_to(
         .lock()
         .replacement_needs_withdrawal_slot(&note.id)
     {
-        retry_withdrawals(shared, connection, previous_backend);
+        retry_withdrawals(shared, connection, previous_backend, CALL_WAIT);
     }
     if previous
         .tracked
@@ -1412,7 +1424,12 @@ fn post_to(
     {
         log::warn!("[notifications] a superseded notification wasn't removed: {problem}");
     }
-    retry_withdrawals(shared, connection, previous_backend);
+    retry_withdrawals(
+        shared,
+        connection,
+        previous_backend,
+        CROSS_BACKEND_CLOSE_WAIT,
+    );
     Ok(())
 }
 
@@ -1531,7 +1548,7 @@ fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
                 }
                 Job::RetryWithdrawals(backend) => {
                     if let Some(connection) = &connection {
-                        retry_withdrawals(&shared, connection, backend);
+                        retry_withdrawals(&shared, connection, backend, CALL_WAIT);
                     } else {
                         *shared.state(backend).retry_after.lock() = None;
                     }
@@ -1907,6 +1924,7 @@ mod tests {
                 let mut portal_version = 2u32;
                 let mut capabilities_attempts = 0;
                 let mut portal_posts = 0;
+                let mut slow_next_portal_removal = false;
                 while let Some(message) = stream.next().await {
                     let Ok(message) = message else { continue };
                     let header = message.header();
@@ -2107,6 +2125,13 @@ mod tests {
                         Some("RemoveNotification") => {
                             let (id,): (String,) = message.body().deserialize()?;
                             let _ = heard.send(Heard::RemovePortal(id));
+                            if std::mem::take(&mut slow_next_portal_removal) {
+                                async_io::Timer::after(Duration::from_millis(175)).await;
+                            }
+                            connection.reply(&header, &()).await?;
+                        }
+                        Some("SlowNextPortalRemoval") => {
+                            slow_next_portal_removal = true;
                             connection.reply(&header, &()).await?;
                         }
                         Some("ClickDeferred") => {
@@ -2783,6 +2808,41 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_worker_retries_a_failed_withdrawal_on_the_posting_backend() {
+        let bus = PrivateBus::start();
+        let (heard, hearing) = mpsc::channel();
+        let (ready, readied) = mpsc::channel();
+        fake_service(bus.address.clone(), heard, ready);
+        readied.recv_timeout(CALL_WAIT).unwrap();
+        let mut notifier = DesktopNotifications::answering(None, Some(bus.address.clone()));
+        Arc::get_mut(&mut notifier.shared)
+            .unwrap()
+            .withdrawal_backoff = Duration::from_millis(100);
+        notifier.post_rich(&note("replacement"));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        call_fake_service(&bus.address, "FailCloseBatch");
+        notifier.post_rich(&note("replacement"));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Notify { .. }
+        ));
+        for _ in 0..=CLOSE_ATTEMPTS {
+            assert!(matches!(
+                hearing.recv_timeout(Duration::from_secs(2)).unwrap(),
+                Heard::Close(42)
+            ));
+        }
+        notifier.remove(&["replacement".into()]);
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Close(43)
+        ));
+    }
+
+    #[test]
     fn a_superseded_native_id_survives_a_failed_close_batch() {
         let bus = PrivateBus::start();
         let (heard, hearing) = mpsc::channel();
@@ -3420,6 +3480,42 @@ mod tests {
         let desktop = shared.state(Backend::Desktop).tracked.lock();
         assert!(desktop.withdrawals.len() < MAX_TRACKED);
         assert_eq!(desktop.server_of("replace"), None);
+    }
+
+    #[test]
+    fn a_slow_portal_withdrawal_frees_a_slot_for_a_desktop_replacement() {
+        let bus = PrivateBus::start();
+        let (notifier, hearing) = desktop_and_portal(&bus);
+        let shared = &notifier.shared;
+        let desktop = shared.state(Backend::Desktop);
+        let owner = desktop.service.lock().owner.clone();
+        shared.adopt(Backend::Desktop, owner);
+        let portal = shared.state(Backend::Portal);
+        {
+            let mut tracked = portal.tracked.lock();
+            tracked.add("replace", 1200, false, Vec::new(), false);
+            for slot in 0..MAX_TRACKED {
+                let server = 2000 + slot as u32;
+                tracked.add(&slot.to_string(), server, false, Vec::new(), false);
+                tracked.defer_withdrawal(server);
+            }
+            assert!(tracked.replacement_needs_withdrawal_slot("replace"));
+        }
+        call_fake_backend(&bus.address, Backend::Portal, "SlowNextPortalRemoval");
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &note("replace"),
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::RemovePortal(_)
+        ));
+        assert!(!report.recv_timeout(CALL_WAIT).unwrap().failed);
+        assert_eq!(desktop.tracked.lock().server_of("replace"), Some(42));
+        let tracked = portal.tracked.lock();
+        assert!(tracked.withdrawals.len() < MAX_TRACKED);
+        assert_eq!(tracked.server_of("replace"), None);
     }
 
     #[test]

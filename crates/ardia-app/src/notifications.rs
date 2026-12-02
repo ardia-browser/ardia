@@ -51,7 +51,7 @@ pub struct PostReport {
 }
 
 pub type PostDone = Box<dyn FnOnce(PostReport) + Send>;
-pub type PostFailure = Box<dyn FnOnce(PostReport) + Send>;
+pub type PostFailure = PostDone;
 
 #[cfg(any(target_os = "linux", windows))]
 #[derive(Default)]

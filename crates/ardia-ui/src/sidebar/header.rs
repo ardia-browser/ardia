@@ -119,6 +119,39 @@ pub fn hand_window_drag_to_system(window: &gpui::Window, start: impl FnOnce(&gpu
     start(window);
 }
 
+pub const DRAG_SLOP: f32 = 3.0;
+
+thread_local! {
+    static ARMED_WINDOW_DRAG: std::cell::Cell<Option<gpui::Point<gpui::Pixels>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+pub fn passes_drag_slop(from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) -> bool {
+    let dx = f32::from(to.x - from.x);
+    let dy = f32::from(to.y - from.y);
+    dx.hypot(dy) >= DRAG_SLOP
+}
+
+pub fn drag_moves_window<E: gpui::InteractiveElement>(this: E) -> E {
+    this.on_mouse_down(MouseButton::Left, |event, _, cx| {
+        cx.stop_propagation();
+        ARMED_WINDOW_DRAG.set(Some(event.position));
+    })
+    .on_mouse_up(MouseButton::Left, |_, _, _| ARMED_WINDOW_DRAG.set(None))
+    .on_mouse_up_out(MouseButton::Left, |_, _, _| ARMED_WINDOW_DRAG.set(None))
+    .on_mouse_move(|event, window, _| {
+        let Some(from) = ARMED_WINDOW_DRAG.get() else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            ARMED_WINDOW_DRAG.set(None);
+        } else if passes_drag_slop(from, event.position) {
+            ARMED_WINDOW_DRAG.set(None);
+            move_window_natively(window);
+        }
+    })
+}
+
 pub fn window_drag(this: gpui::Div) -> gpui::Div {
     this.on_mouse_down(MouseButton::Left, |event, window, _| {
         if event.click_count >= 2 {

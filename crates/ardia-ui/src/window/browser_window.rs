@@ -3693,6 +3693,7 @@ impl BrowserWindowView {
         let window_full = self.window_full_screen(window);
         let page_full = self.full_screen_page().is_some();
         let mut layout = self.compute_layout(window, now);
+        let frame_drag = crate::window::frame_drag::FrameDragArea::of(&layout);
         crate::sidebar::drag::note_sidebar_shown(
             self.window_id.as_str(),
             layout.sidebar.or(layout.peek).map(|rect| (rect.x, rect.w)),
@@ -4186,6 +4187,10 @@ impl BrowserWindowView {
                     emit.send(Msg::DropFiles(paths), window, cx);
                 })
             })
+            .child(crate::window::frame_drag::frame_drag_layer(
+                frame_drag,
+                window_full || page_full,
+            ))
             .children(sidebar_view)
             .when_some(layout.strip, |this, rect| {
                 this.child(tab_strip::tab_strip(&chrome.ink(), rect))

@@ -481,6 +481,11 @@ impl TestAppContext {
         self.test_window(window_handle).simulate_resize(size);
     }
 
+    #[allow(missing_docs)]
+    pub fn window_moves(&self, window_handle: AnyWindowHandle) -> usize {
+        self.test_window(window_handle).window_moves()
+    }
+
     /// Simulates a change in whether the platform is presenting the window.
     pub fn simulate_window_visibility_change(
         &self,

@@ -10,6 +10,7 @@ import { clickSelection, NO_SELECTION, rowWindow, selectAll, selectedInOrder, ty
 import { FolderTree } from "../bookmarks/FolderTree";
 import { Box, Button, Divider, EmptyState, radius, space, Text, Toast, useTheme } from "../ui";
 import { openOrganizeMenu } from "../../state/bookmarks/bookmarkMenus";
+import { copyBookmarkNodes, cutBookmarkNodes, pasteBookmarkNodes } from "../../state/bookmarks/bookmarkClipboard";
 import { BookmarkRow } from "./BookmarkRow";
 import { listedBookmarks } from "./bookmarkResults";
 import { DropTargets } from "./dropTargets";
@@ -163,8 +164,14 @@ export function BookmarksPage({ tabId, profileId }: { tabId: string; profileId: 
               keyDownEvents={LIST_KEYS}
               onKeyDown={(e) => {
                 const { key } = e.nativeEvent;
+                const command = commandHeld(e.nativeEvent);
                 if (key === "Backspace" || key === "Delete") remove(selected);
-                else if (key === "a" && commandHeld(e.nativeEvent)) setSelection(selectAll(ids));
+                else if (key === "a" && command) setSelection(selectAll(ids));
+                else if (key === "c" && command && selected.length) copyBookmarkNodes(selected);
+                else if (key === "x" && command && selected.length) {
+                  cutBookmarkNodes(selected);
+                  setSelection(NO_SELECTION);
+                } else if (key === "v" && command) pasteBookmarkNodes(profileId, folderId ?? undefined);
               }}
               style={LIST_KEYS_VIEW}
             >
@@ -220,7 +227,10 @@ function DropLine({ top, color }: { top: number; color: string }) {
   return <View style={[DROP_LINE, { top: top - bookmarkList.dropLine / 2, backgroundColor: color }]} />;
 }
 
-const LIST_KEYS = [{ key: "Backspace" }, { key: "Delete" }, { key: "a", [COMMAND_KEY]: true }];
+const LIST_KEYS = [
+  { key: "Backspace" }, { key: "Delete" }, { key: "a", [COMMAND_KEY]: true },
+  { key: "x", [COMMAND_KEY]: true }, { key: "c", [COMMAND_KEY]: true }, { key: "v", [COMMAND_KEY]: true },
+];
 
 const BODY = { flex: 1, flexDirection: "row", paddingHorizontal: space.xl, paddingBottom: space.xl, gap: space.xl } as const;
 const TREE = { width: bookmarkList.treeWidth, flexGrow: 0 } as const;

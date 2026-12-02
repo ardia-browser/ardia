@@ -13,6 +13,7 @@ import { currentBookmarks } from "../browser/current";
 import type { BookmarkNode } from "../browser/types";
 import { openInternalPage } from "../pages/urls";
 import { updateSettings } from "../settings/actions";
+import { copyBookmarkNodes, cutBookmarkNodes, hasBookmarkClipboard, pasteBookmarkNodes } from "./bookmarkClipboard";
 
 export type ClickMods = { metaKey?: boolean; shiftKey?: boolean; altKey?: boolean };
 
@@ -23,15 +24,24 @@ export async function openImportButtonMenu() {
 
 type BarMenuTarget = { kind: "url" } | { kind: "folder"; links: number; makesGroup: boolean; restoresArc: boolean } | null;
 
+function bookmarkClipboardMenuItems(): MenuItem[] {
+  return [
+    { id: "bookmarkCut", title: "Cut", key: "x", modifiers: ["command"] },
+    { id: "bookmarkCopy", title: "Copy", key: "c", modifiers: ["command"] },
+    { id: "bookmarkPaste", title: "Paste", key: "v", modifiers: ["command"], enabled: hasBookmarkClipboard() },
+  ];
+}
+
 export function barMenuItems(
   target: BarMenuTarget,
   { barShown, keys = menuShortcut }: { barShown: boolean; keys?: (command: string) => MenuKey },
 ): MenuItem[] {
-  if (target?.kind === "url") return menuSections(openLinkItems(), copyLinkItems(), [{ id: "edit", title: "Edit…", symbol: "pencil" }], [{ id: "delete", title: "Delete", symbol: "trash" }]);
+  if (target?.kind === "url") return menuSections(openLinkItems(), copyLinkItems(), bookmarkClipboardMenuItems(), [{ id: "edit", title: "Edit…", symbol: "pencil" }], [{ id: "delete", title: "Delete", symbol: "trash" }]);
   if (target?.kind === "folder")
     return menuSections(
+      [...openAllItems(target.links, "All", { elsewhere: false })],
+      bookmarkClipboardMenuItems(),
       [
-        ...openAllItems(target.links, "All", { elsewhere: false }),
         { id: "addGroup", title: "Add to Sidebar as Group", symbol: "sidebar.left", enabled: target.makesGroup },
         target.restoresArc && { id: "restoreArc", title: "Restore Arc Folders as Groups", symbol: "arrow.uturn.backward" },
       ],
@@ -73,6 +83,13 @@ export async function openBarMenu(windowId: string, profileId: string, node: Boo
     if (choice === "rename") void editBookmark(node.id, windowId);
     if (choice === "addGroup") addFolderToSidebar(node.id, windowId);
     if (choice === "restoreArc") restoreArcFolders(node.id, windowId);
+  }
+  if (node && choice === "bookmarkCopy") copyBookmarkNodes([node.id]);
+  if (node && choice === "bookmarkCut") cutBookmarkNodes([node.id]);
+  if (node && choice === "bookmarkPaste") {
+    const parentId = node.kind === "folder" ? node.id : node.parentId ?? bar;
+    const index = node.kind === "url" && node.parentId ? folderChildren(currentBookmarks(), node.parentId).findIndex((n) => n.id === node.id) + 1 : undefined;
+    pasteBookmarkNodes(profileId, parentId ?? undefined, index);
   }
   if (choice === "delete" && node) removeBookmark(node.id);
   const parentId = node?.parentId ?? bar;

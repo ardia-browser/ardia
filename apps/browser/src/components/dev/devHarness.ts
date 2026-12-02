@@ -70,6 +70,9 @@ export function startDevHarness() {
     get bookmarks(): typeof import("../../state/bookmarks/bookmarks") {
       return require("../../state/bookmarks/bookmarks");
     },
+    get bookmarkClipboard(): typeof import("../../state/bookmarks/bookmarkClipboard") {
+      return require("../../state/bookmarks/bookmarkClipboard");
+    },
     get persistence(): typeof import("../../state/session/persist") {
       return require("../../state/session/persist");
     },

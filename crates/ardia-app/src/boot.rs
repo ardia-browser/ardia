@@ -327,6 +327,20 @@ pub(crate) fn start_release_notes_rollback(
 
 const STANDALONE_RELEASE_NOTES_DRAIN: std::time::Duration = std::time::Duration::from_secs(2);
 
+pub(crate) enum StandaloneReleaseNotesRollback {
+    Skipped,
+    Running(Option<std::sync::mpsc::Receiver<bool>>),
+}
+
+pub(crate) fn start_standalone_release_notes_rollback(
+    coordinator: &Arc<AppCoordinator>,
+) -> StandaloneReleaseNotesRollback {
+    if !coordinator.claim_standalone_release_notes_rollback() {
+        return StandaloneReleaseNotesRollback::Skipped;
+    }
+    StandaloneReleaseNotesRollback::Running(start_release_notes_rollback(coordinator))
+}
+
 pub(crate) fn settle_release_notes_rollback(
     rollback: Option<&std::sync::mpsc::Receiver<bool>>,
     deadline: std::time::Instant,
@@ -343,9 +357,10 @@ pub(crate) fn settle_release_notes_rollback(
     }
 }
 
-pub(crate) fn finish_standalone_release_notes_rollback(
-    rollback: Option<std::sync::mpsc::Receiver<bool>>,
-) {
+pub(crate) fn finish_standalone_release_notes_rollback(rollback: StandaloneReleaseNotesRollback) {
+    let StandaloneReleaseNotesRollback::Running(rollback) = rollback else {
+        return;
+    };
     let settled = settle_release_notes_rollback(
         rollback.as_ref(),
         std::time::Instant::now() + STANDALONE_RELEASE_NOTES_DRAIN,
@@ -794,7 +809,7 @@ fn run_standalone(
     let shell_coordinator = coordinator.clone();
     app.run(move |cx| shell::install(cx, shell_coordinator, wakes, ShellMode::Standalone));
     coordinator.begin_shutdown();
-    let rollback = start_release_notes_rollback(&coordinator);
+    let rollback = start_standalone_release_notes_rollback(&coordinator);
     crate::telemetry::quit();
     crate::profiling::stop();
     coordinator.flush();

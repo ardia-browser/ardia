@@ -2464,7 +2464,22 @@ mod tests {
         assert!(app.has_release_notes_rollback());
 
         let drain_started = std::time::Instant::now();
-        let rollback = crate::boot::start_release_notes_rollback(&app);
+        let crate::boot::StandaloneReleaseNotesRollback::Running(rollback) =
+            crate::boot::start_standalone_release_notes_rollback(&app)
+        else {
+            panic!("first standalone rollback claim must start a worker");
+        };
+        let second_started = std::time::Instant::now();
+        let second = crate::boot::start_standalone_release_notes_rollback(&app);
+        assert!(matches!(
+            second,
+            crate::boot::StandaloneReleaseNotesRollback::Skipped
+        ));
+        crate::boot::finish_standalone_release_notes_rollback(second);
+        assert!(
+            second_started.elapsed() < std::time::Duration::from_millis(100),
+            "second standalone rollback call must not wait again"
+        );
         let timed_out = crate::boot::settle_release_notes_rollback(
             rollback.as_ref(),
             drain_started + std::time::Duration::from_millis(50),

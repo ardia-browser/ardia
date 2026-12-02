@@ -1164,7 +1164,14 @@ mod tests {
         assert!(entry.borrow().is_some());
         std::fs::remove_file(&marker_path).expect("remove fifo");
 
-        let too_deep = format!("{}0{}", "[".repeat(70), "]".repeat(70));
+        let too_deep = format!(
+            r#"{{"version":{},"lastVersion":"{}","pending":null,"versionSource":"{}","extra":{}0{}}}"#,
+            RELEASE_NOTES_VERSION,
+            written.last_version,
+            APP_VERSION_SOURCE,
+            "[".repeat(70),
+            "]".repeat(70),
+        );
         std::fs::write(&marker_path, &too_deep).expect("write too deep");
         let deep_entry = std::cell::RefCell::new(Some((written.clone(), Some(prev.clone()))));
         let too_deep_cleared = rollback_release_notes_with(

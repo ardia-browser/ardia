@@ -377,6 +377,7 @@ pub struct AppCoordinator {
         Mutex<Option<crate::counted::Counted<ardia_state::ntp_extras::InspectedReleaseNotes>>>,
     release_notes_rollback: Mutex<Option<crate::app_commands::PendingReleaseNotesRollback>>,
     release_notes_io_pending: std::sync::atomic::AtomicUsize,
+    standalone_release_notes_rollback: AtomicBool,
     pending_urls: Mutex<Vec<crate::counted::Counted<(String, Batch)>>>,
     link_batches: Mutex<crate::links::LinkBatches>,
     next_link_batch: std::sync::atomic::AtomicU64,
@@ -476,6 +477,7 @@ impl AppCoordinator {
             release_notes_launch: Mutex::new(release_notes_launch),
             release_notes_rollback: Mutex::new(None),
             release_notes_io_pending: std::sync::atomic::AtomicUsize::new(0),
+            standalone_release_notes_rollback: AtomicBool::new(false),
             pending_urls: Mutex::new(Vec::new()),
             link_batches: Mutex::new(crate::links::LinkBatches::default()),
             next_link_batch: std::sync::atomic::AtomicU64::new(1),
@@ -591,6 +593,12 @@ impl AppCoordinator {
             || self.peek_release_notes_rollback(),
             || self.clear_release_notes_rollback(),
         )
+    }
+
+    pub(crate) fn claim_standalone_release_notes_rollback(&self) -> bool {
+        !self
+            .standalone_release_notes_rollback
+            .swap(true, Ordering::AcqRel)
     }
 
     pub(crate) fn begin_release_notes_io(&self) {

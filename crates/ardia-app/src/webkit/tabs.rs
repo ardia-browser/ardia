@@ -2031,6 +2031,38 @@ impl AppCoordinator {
         groups
     }
 
+    async fn carry_mode_pages(
+        self: &Arc<Self>,
+        state: &BrowserState,
+        moving: &[(TabId, PageEngine, String)],
+        checked: &HashMap<TabId, PageIdentity>,
+    ) {
+        let carries = self.mode_carries(state, moving, checked).into_iter().map(
+            |((profile, origin, to), group)| {
+                let weak = self.weak();
+                let pages = group.pages;
+                let expected_origin = origin.clone();
+                let still = Rc::new(move || {
+                    weak.upgrade().is_some_and(|app| {
+                        let state = app.store().snapshot();
+                        pages.iter().any(|page| {
+                            state.tabs.get(&page.tab).is_some_and(|tab| {
+                                tab.profile_id == profile
+                                    && tab.profile_generation == page.profile_generation
+                                    && site_of(engines::current_url(tab)).as_ref()
+                                        == Some(&expected_origin)
+                                    && (app.document_of(&page.tab), tab.page.navigation_seq())
+                                        == page.identity
+                            })
+                        })
+                    })
+                });
+                self.carry_sign_in_for_origin(group.binding, origin, to, still)
+            },
+        );
+        futures::future::join_all(carries).await;
+    }
+
     pub fn change_engine_mode(&self, mode: EngineMode) {
         let before = self.store().snapshot();
         if self.bridge.lock().webkit.mode_pending.is_some() || before.settings.engine_mode == mode {
@@ -2047,7 +2079,6 @@ impl AppCoordinator {
             .iter()
             .map(|(tab, _, _)| (tab.clone(), self.page_identity(tab)))
             .collect();
-        let carry_groups = self.mode_carries(&before, &moving, &first_checked);
         let checks: Vec<_> = if asks {
             moving
                 .iter()
@@ -2076,42 +2107,6 @@ impl AppCoordinator {
                     return;
                 }
             }
-            if me.carries_site_data() {
-                let carries = carry_groups
-                    .into_iter()
-                    .map(|((profile, origin, to), group)| {
-                        let weak = me.weak();
-                        let pages = group.pages;
-                        let expected_origin = origin.clone();
-                        let still = Rc::new(move || {
-                            weak.upgrade().is_some_and(|app| {
-                                let state = app.store().snapshot();
-                                pages.iter().any(|page| {
-                                    state.tabs.get(&page.tab).is_some_and(|tab| {
-                                        tab.profile_id == profile
-                                            && tab.profile_generation == page.profile_generation
-                                            && site_of(engines::current_url(tab)).as_ref()
-                                                == Some(&expected_origin)
-                                            && (
-                                                app.document_of(&page.tab),
-                                                tab.page.navigation_seq(),
-                                            ) == page.identity
-                                    })
-                                })
-                            })
-                        });
-                        me.carry_sign_in_for_origin(group.binding, origin, to, still)
-                    });
-                futures::future::join_all(carries).await;
-                if mode != EngineMode::Automatic {
-                    let to = if mode == EngineMode::Webkit {
-                        PageEngine::Webkit
-                    } else {
-                        PageEngine::Chromium
-                    };
-                    me.carry_recent_sites(to).await;
-                }
-            }
             let mut checked = first_checked;
             let still_this_switch = |me: &AppCoordinator| {
                 me.store().snapshot().settings.engine_mode == started_in
@@ -2119,6 +2114,7 @@ impl AppCoordinator {
             };
             let mut holds = HashMap::new();
             let mut rounds = 0;
+            let mut carry_recent = mode != EngineMode::Automatic;
             loop {
                 loop {
                     if !still_this_switch(&me) || rounds >= MODE_SWITCH_ROUNDS {
@@ -2156,7 +2152,39 @@ impl AppCoordinator {
                         }
                     }
                 }
-                let reads: Vec<_> = mode_moves(&me.store().snapshot(), mode)
+                let current = me.store().snapshot();
+                let moving = mode_moves(&current, mode);
+                if me.carries_site_data() {
+                    me.carry_mode_pages(&current, &moving, &checked).await;
+                    if std::mem::take(&mut carry_recent) {
+                        let to = if mode == EngineMode::Webkit {
+                            PageEngine::Webkit
+                        } else {
+                            PageEngine::Chromium
+                        };
+                        me.carry_recent_sites(to).await;
+                    }
+                }
+                if !still_this_switch(&me) {
+                    me.stand_down_mode_switch(holds, None);
+                    return;
+                }
+                let after_carry = me.store().snapshot();
+                let ready = mode_moves(&after_carry, mode);
+                let targets: HashMap<_, _> = moving
+                    .iter()
+                    .map(|(tab, to, url)| (tab, (*to, site_of(url))))
+                    .collect();
+                if ready.iter().any(|(tab, to, url)| {
+                    targets.get(tab) != Some(&(*to, site_of(url)))
+                        || checked.get(tab) != Some(&me.page_identity(tab))
+                        || current.tabs[tab].profile_generation
+                            != after_carry.tabs[tab].profile_generation
+                }) {
+                    rounds += 1;
+                    continue;
+                }
+                let reads: Vec<_> = ready
                     .into_iter()
                     .map(|(tab, to, url)| {
                         let hold = me.hold_page_for_swap(&tab, to, &url, true);

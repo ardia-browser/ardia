@@ -667,7 +667,14 @@ impl AppCoordinator {
         to: PageEngine,
         origin: Option<String>,
     ) -> LocalBoxFuture<'static, SiteDataCarry> {
-        let carry = self.carry_for_sync(binding, site, to, origin, CarryPriority::Background);
+        let deadline = self.clock_now() + site_data::CARRY_DEADLINE;
+        let carry = self.carry_for_sync(
+            binding,
+            site,
+            to,
+            origin,
+            CarryPriority::Background(deadline),
+        );
         site_data::with_deadline(carry, site_data::CARRY_DEADLINE, SiteDataCarry::default())
             .boxed_local()
     }

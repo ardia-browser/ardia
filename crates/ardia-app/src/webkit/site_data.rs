@@ -840,7 +840,16 @@ pub(super) fn carry_under_way(key: &CarryKey) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CarryPriority {
     Foreground,
-    Background,
+    Background(Instant),
+}
+
+impl CarryPriority {
+    fn is_live(self, now: Instant) -> bool {
+        match self {
+            Self::Foreground => true,
+            Self::Background(deadline) => now < deadline,
+        }
+    }
 }
 
 type CarryWork = LocalBoxFuture<'static, SiteDataCarry>;
@@ -855,18 +864,45 @@ struct RunningCarry {
 struct CarryParticipant {
     still: Option<StillWanted>,
     priority: CarryPriority,
+    liveness: std::rc::Weak<CarryLiveness>,
+}
+
+impl Drop for CarryParticipant {
+    fn drop(&mut self) {
+        if let Some(liveness) = self.liveness.upgrade() {
+            liveness.deadline_changed.wake();
+        }
+    }
 }
 
 struct CarryLiveness {
     store: Option<StillWanted>,
     participants: std::cell::RefCell<Vec<std::rc::Weak<CarryParticipant>>>,
+    has_background: std::cell::Cell<bool>,
+    deadline_changed: futures::task::AtomicWaker,
 }
 
 impl CarryLiveness {
-    fn join(&self, participant: &Rc<CarryParticipant>) {
-        let mut participants = self.participants.borrow_mut();
-        participants.retain(|participant| participant.strong_count() > 0);
-        participants.push(Rc::downgrade(participant));
+    fn join(
+        self: &Rc<Self>,
+        still: Option<StillWanted>,
+        priority: CarryPriority,
+    ) -> Rc<CarryParticipant> {
+        let participant = Rc::new(CarryParticipant {
+            still,
+            priority,
+            liveness: Rc::downgrade(self),
+        });
+        if matches!(priority, CarryPriority::Background(_)) {
+            self.has_background.set(true);
+        }
+        {
+            let mut participants = self.participants.borrow_mut();
+            participants.retain(|participant| participant.strong_count() > 0);
+            participants.push(Rc::downgrade(&participant));
+        }
+        self.deadline_changed.wake();
+        participant
     }
 
     fn is_current(&self) -> bool {
@@ -885,6 +921,46 @@ impl CarryLiveness {
             .iter()
             .filter_map(std::rc::Weak::upgrade)
             .any(|participant| participant.priority == CarryPriority::Foreground)
+    }
+
+    async fn wait_for_write_deadline(&self, clock: crate::clock::Clock) {
+        let mut scheduled = None;
+        std::future::poll_fn(|cx| {
+            self.deadline_changed.register(cx.waker());
+            if !self.has_background.get() || self.has_foreground_waiter() {
+                scheduled = None;
+                return std::task::Poll::Pending;
+            }
+            let deadline = self
+                .participants
+                .borrow()
+                .iter()
+                .filter_map(std::rc::Weak::upgrade)
+                .filter_map(|participant| match participant.priority {
+                    CarryPriority::Foreground => None,
+                    CarryPriority::Background(deadline) => Some(deadline),
+                })
+                .max();
+            let Some(deadline) = deadline else {
+                return std::task::Poll::Ready(());
+            };
+            let left = deadline.saturating_duration_since(clock.now());
+            if left.is_zero() {
+                return std::task::Poll::Ready(());
+            }
+            let (scheduled_deadline, timer) = scheduled.get_or_insert_with(|| {
+                (
+                    deadline,
+                    crate::counted::sleep_under("ardia-carry-write-deadline", left),
+                )
+            });
+            if *scheduled_deadline != deadline {
+                *scheduled_deadline = deadline;
+                *timer = crate::counted::sleep_under("ardia-carry-write-deadline", left);
+            }
+            std::pin::Pin::new(timer).poll(cx).map(|_| ())
+        })
+        .await;
     }
 }
 
@@ -925,13 +1001,11 @@ fn claimed_carry<F: Future<Output = SiteDataCarry> + 'static>(
     work: impl FnOnce(Rc<CarryClaim>, StillWanted) -> F,
 ) -> CarryWork {
     let running = running_carry(&key);
-    let participant = Rc::new(CarryParticipant { still, priority });
     if let Some(current) = &running
         && current.liveness.is_current()
         && let Some(work) = current.work.upgrade()
     {
-        current.liveness.join(&participant);
-        return await_carry(work, participant);
+        return await_carry(work, current.liveness.join(still, priority));
     }
     if running.is_none() && carry_under_way(&key) {
         return super::site_sync::until_carried(key);
@@ -943,9 +1017,11 @@ fn claimed_carry<F: Future<Output = SiteDataCarry> + 'static>(
     });
     let liveness = Rc::new(CarryLiveness {
         store,
-        participants: std::cell::RefCell::new(Vec::new()),
+        participants: Default::default(),
+        has_background: Default::default(),
+        deadline_changed: Default::default(),
     });
-    liveness.join(&participant);
+    let participant = liveness.join(still, priority);
     let claim = Rc::new(CarryClaim {
         key: key.clone(),
         generation,
@@ -1669,10 +1745,41 @@ struct CarryWrite {
     writing: bool,
     present: Vec<PageCookie>,
     still: Option<StillWanted>,
-    carrying: Option<Rc<CarryClaim>>,
-    turn: Option<LaneTurn>,
+    write: Rc<CarryMutation>,
+}
+
+struct CarryMutation {
+    store: String,
     domains: Vec<String>,
     origins: Vec<String>,
+    submitted: std::cell::Cell<bool>,
+    expired: std::cell::Cell<bool>,
+}
+
+impl CarryMutation {
+    fn new(store: &str, domains: Vec<String>, origins: Vec<String>) -> Rc<Self> {
+        Rc::new(Self {
+            store: store.to_owned(),
+            domains,
+            origins,
+            submitted: Default::default(),
+            expired: Default::default(),
+        })
+    }
+
+    fn publish(&self) {
+        if self.submitted.get() {
+            note_commit(&self.store, &self.domains, &self.origins);
+        }
+    }
+}
+
+struct SettleMutation(Rc<CarryMutation>);
+
+impl Drop for SettleMutation {
+    fn drop(&mut self) {
+        self.0.publish();
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2073,6 +2180,7 @@ impl AppCoordinator {
         origins: &[String],
         completed: CookieReadCompleted,
         still: StillWanted,
+        liveness: Rc<CarryLiveness>,
     ) -> LocalBoxFuture<'static, Option<WebKitRead>> {
         #[cfg(test)]
         if let Some(read) = WEBKIT_READ_FIXTURE.with(|fixture| fixture.borrow_mut().take()) {
@@ -2080,11 +2188,18 @@ impl AppCoordinator {
         }
         #[cfg(target_os = "macos")]
         {
-            native::read_with_cookie_completion(profile, domains, origins, completed, still)
+            native::read_with_cookie_completion(
+                profile,
+                domains,
+                origins,
+                completed,
+                still,
+                move || liveness.has_foreground_waiter(),
+            )
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (profile, domains, origins, completed, still);
+            let _ = (profile, domains, origins, completed, still, liveness);
             futures::future::ready(None).boxed_local()
         }
     }
@@ -2095,6 +2210,7 @@ impl AppCoordinator {
         domains: &[String],
         origins: &[String],
         still: StillWanted,
+        liveness: Rc<CarryLiveness>,
     ) -> (Option<WebKitRead>, WebKitReadGrants) {
         let mut cookies = self.active_webkit_origins_with_checked_data(profile);
         let cookie_grants = Rc::new(std::cell::Cell::new(None));
@@ -2113,7 +2229,7 @@ impl AppCoordinator {
             })
         };
         let read = self
-            .read_webkit(profile, domains, origins, completed, still)
+            .read_webkit(profile, domains, origins, completed, still, liveness)
             .await;
         let mut storage = cookie_grants.take().unwrap_or_default();
         let cookies = storage.clone();
@@ -2162,6 +2278,7 @@ impl AppCoordinator {
             cookies: cookie_merge,
             storage_merges,
             chromium_deletions,
+            write,
             ..
         } = plan;
         let profile = binding.store.as_str();
@@ -2226,6 +2343,7 @@ impl AppCoordinator {
                 .filter(|c| usable_cookie(c, now_seconds))
                 .map(|c| (cookie_key(c), c))
                 .collect();
+            write.submitted.set(true);
             let sent: Vec<PageCookie> = set
                 .iter()
                 .map(|c| keep_chromium_same_site(c, present.get(&cookie_key(c)).copied()))
@@ -2314,6 +2432,7 @@ impl AppCoordinator {
                 }
                 let wanted = (change.set.len() + change.remove.len()) as u64;
                 let set = Value::Array(change.set.iter().map(|(k, v)| json!([k, v])).collect());
+                write.submitted.set(true);
                 let reply = Services::new(engine.as_ref(), &dir)
                     .sites()
                     .write_storage(origin, set, &change.remove)
@@ -2427,8 +2546,9 @@ impl AppCoordinator {
             let weak = self.weak();
             let binding = binding.clone();
             Rc::new(move || {
-                weak.upgrade().is_some_and(|app| binding.is_current(&app))
-                    && still.as_ref().is_none_or(|still| still())
+                weak.upgrade().is_some_and(|app| {
+                    priority.is_live(app.clock_now()) && binding.is_current(&app)
+                }) && still.as_ref().is_none_or(|still| still())
             })
         };
         claimed_carry(
@@ -2522,7 +2642,13 @@ impl AppCoordinator {
                 return SiteDataCarry::default();
             }
             let (webkit, webkit_origins) = self
-                .read_webkit_with_grants(profile, &domains, &origins, wanted.clone())
+                .read_webkit_with_grants(
+                    profile,
+                    &domains,
+                    &origins,
+                    wanted.clone(),
+                    carrying.liveness.clone(),
+                )
                 .await;
             if !wanted() {
                 return SiteDataCarry::default();
@@ -2598,24 +2724,17 @@ impl AppCoordinator {
             let export_app = self.clone();
             let export_profile = profile.to_owned();
             let can_export = wanted.clone();
-            let export_binding = binding.clone();
-            let (finished, exported) = oneshot::channel();
-            let consent = ardia_telemetry::counts::consent_in_scope();
-            self.spawn_under(consent, async move {
-                let cookies = if can_export() {
-                    export_app
-                        .export_webkit_cookies(&export_profile, changed)
-                        .await
-                } else {
-                    0
-                };
-                if cookies > 0 && export_binding.store_is_current(&export_app) {
-                    note_commit(&export_profile, &domains, &origins);
+            let write = CarryMutation::new(profile, domains, origins);
+            let exported = self.spawn_carry_write(turn, carrying, write.clone(), async move {
+                let _claim = claim;
+                let _settle = SettleMutation(write.clone());
+                if !can_export() || changed.is_empty() {
+                    return 0;
                 }
-                std::mem::drop(turn);
-                std::mem::drop(claim);
-                std::mem::drop(carrying);
-                let _ = finished.send(cookies);
+                write.submitted.set(true);
+                export_app
+                    .export_webkit_cookies(&export_profile, changed)
+                    .await
             });
             let cookies = exported.await.unwrap_or(0);
             if cookies > 0 && wanted() && !webkit_time_recorded(data_dir.as_deref(), profile, site)
@@ -2740,6 +2859,7 @@ impl AppCoordinator {
             ardia_telemetry::counts::count("site_data_carries_dropped_by_clear");
             return SiteDataCarry::default();
         };
+        let write = CarryMutation::new(profile, domains, origins);
         let plan = CarryWrite {
             webkit_restore: (!checked_origins.is_empty())
                 .then_some((restore_revision, checked_origins)),
@@ -2762,19 +2882,43 @@ impl AppCoordinator {
             writing,
             present: chromium.cookies.clone(),
             still: Some(wanted),
-            carrying: Some(carrying),
-            turn: Some(turn),
-            domains: domains.clone(),
-            origins: origins.clone(),
+            write: write.clone(),
         };
+        self.spawn_carry_write(turn, carrying, write, self.clone().write_carry(plan, claim))
+            .await
+            .unwrap_or_default()
+    }
+
+    fn spawn_carry_write<T: Default + 'static>(
+        &self,
+        turn: LaneTurn,
+        carrying: Rc<CarryClaim>,
+        write: Rc<CarryMutation>,
+        work: impl Future<Output = T> + 'static,
+    ) -> oneshot::Receiver<T> {
         let (finished, settled) = oneshot::channel();
-        let me = Arc::clone(self);
+        let clock = self.clock();
         let consent = ardia_telemetry::counts::consent_in_scope();
         self.spawn_under(consent, async move {
-            let carry = me.write_carry(plan, claim).await;
-            let _ = finished.send(carry);
+            let deadline = carrying.liveness.wait_for_write_deadline(clock).fuse();
+            let work = work.fuse();
+            futures::pin_mut!(work, deadline);
+            let result = futures::select_biased! {
+                _ = deadline => None,
+                result = work => Some(result),
+            };
+            let expired = result.is_none();
+            if expired {
+                write.expired.set(true);
+                write.publish();
+            }
+            drop(turn);
+            let _ = finished.send(result.unwrap_or_default());
+            if expired && write.submitted.get() {
+                work.await;
+            }
         });
-        settled.await.unwrap_or_default()
+        settled
     }
 
     async fn write_carry(
@@ -2782,6 +2926,12 @@ impl AppCoordinator {
         mut plan: CarryWrite,
         claim: WriteClaim,
     ) -> SiteDataCarry {
+        let _settle = SettleMutation(plan.write.clone());
+        let still = plan.still.take();
+        let write = plan.write.clone();
+        plan.still = Some(Rc::new(move || {
+            !write.expired.get() && still.as_ref().is_none_or(|still| still())
+        }));
         if !write_allowed(&plan.binding.store, plan.binding.epoch) {
             ardia_telemetry::counts::count("site_data_carries_dropped_by_clear");
             return SiteDataCarry::default();
@@ -2813,14 +2963,9 @@ impl AppCoordinator {
             conflicts,
             writing,
             still,
-            carrying,
-            turn,
-            domains,
-            origins,
+            write,
             ..
         } = plan;
-        let _carrying = carrying;
-        let _turn = turn;
         let profile = binding.store.as_str();
         let epoch = binding.epoch;
         let site = site.as_str();
@@ -2828,6 +2973,7 @@ impl AppCoordinator {
             if let Some(written) = chromium_written {
                 written
             } else if writing {
+                write.submitted.set(true);
                 match self
                     .write_webkit(
                         profile,
@@ -2867,11 +3013,8 @@ impl AppCoordinator {
             ardia_telemetry::counts::count("site_data_carries_dropped_by_clear");
             return carry;
         }
-        if !binding.store_is_current(&self) {
+        if write.expired.get() || !binding.store_is_current(&self) {
             return carry;
-        }
-        if writing {
-            note_commit(profile, &domains, &origins);
         }
         if to == PageEngine::Chromium {
             telemetry::note_site_data_chromium_writes(SiteDataChromiumWrites {
@@ -3923,6 +4066,189 @@ mod tests {
         assert!(sent_same_sites(&mock).contains_key("login"));
     }
 
+    #[test]
+    fn site_data_carry_retired_writer_still_advances_shared_commit_log() {
+        use ardia_state::Action;
+
+        let site = "retired-shared-writer.test";
+        let origin = format!("https://{site}");
+        let (app, mock, store, page) = carry_app_at("retired-shared-writer", &origin);
+        let id = app.bridge.lock().tabs.by_right(&page).cloned().unwrap();
+        let original = ProfileId::new(&store);
+        let survivor = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Surviving store owner".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        app.dispatch_action(Action::ShareProfileData {
+            profile: survivor.clone(),
+            with: original.clone(),
+        })
+        .unwrap();
+        let survivor_binding = WebKitStoreBinding::new(&app, store.clone(), Some(survivor));
+        mock.set_devtools_handler("Network.getAllCookies", |_, _| Ok(json!({"cookies": []})));
+        chromium_accepts(&mock, &[]);
+        mock.gate().hold(|kind| {
+            matches!(kind, ardia_engine::mock_gate::HeldKind::DevTools { method, .. } if method == "Network.setCookie")
+        });
+
+        let seen = commit_count(&store);
+        carry_read_fixture(carry_test_cookie(site), None);
+        let mut writing = app.carry_for_tab(&id, &origin, PageEngine::Chromium, None);
+        assert!((&mut writing).now_or_never().is_none());
+        let [write] = mock.gate().held().try_into().unwrap();
+        let mut waiting = enter_commit_lane(&store);
+        assert!((&mut waiting).now_or_never().is_none());
+        app.dispatch_action(Action::DeleteProfile { profile: original })
+            .unwrap();
+        assert!(survivor_binding.store_is_current(&app));
+
+        assert!(mock.gate().release(write.id));
+        app.poll_parked();
+        let _turn = waiting
+            .now_or_never()
+            .expect("the writer released the lane");
+        assert!(
+            committed_since(&store, seen, &[site.into()], &[origin]),
+            "a retired writer must invalidate snapshots of its shared store"
+        );
+    }
+
+    #[test]
+    fn site_data_carry_expired_background_writer_releases_foreground_commit() {
+        let site = "expiring-background-write.test";
+        let background_origin = format!("https://{site}");
+        let foreground_site = "ready-foreground-write.test";
+        let foreground_origin = format!("https://{foreground_site}");
+        let (app, mock, store, _) = carry_app_at("expiring-background-write", &background_origin);
+        let began = Instant::now();
+        let elapsed = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let clock = elapsed.clone();
+        app.set_clock(move || {
+            began + Duration::from_millis(clock.load(std::sync::atomic::Ordering::Relaxed))
+        });
+        mock.set_devtools_handler("Network.getAllCookies", move |_, _| {
+            let login = PageCookie {
+                domain: foreground_site.into(),
+                ..signed_in("login", "chromium-session", None, true)
+            };
+            Ok(json!({"cookies": [login]}))
+        });
+        chromium_accepts(&mock, &[]);
+        mock.gate().hold(|kind| {
+            matches!(kind, ardia_engine::mock_gate::HeldKind::DevTools { method, .. } if method == "Network.setCookie")
+        });
+
+        let seen = commit_count(&store);
+        carry_read_fixture(carry_test_cookie(site), None);
+        let mut background = app.carry_in_background(
+            WebKitStoreBinding::new(&app, store.clone(), None),
+            site.into(),
+            PageEngine::Chromium,
+            Some(background_origin.clone()),
+        );
+        assert!((&mut background).now_or_never().is_none());
+        assert_eq!(mock.gate().held().len(), 1);
+
+        carry_read_fixture(WebKitRead::default(), None);
+        let foreground_written = Rc::new(std::cell::Cell::new(false));
+        let wrote = foreground_written.clone();
+        WEBKIT_WRITE_FIXTURE.with(|fixture| {
+            fixture.replace(Some(Box::new(move |cookies, _, _| {
+                assert_eq!(cookies.len(), 1);
+                wrote.set(true);
+                futures::future::ready(Some(WebKitWritten {
+                    cookies: 1,
+                    ..Default::default()
+                }))
+                .boxed_local()
+            })));
+        });
+        let mut foreground = Box::pin(app.run_site_gate(
+            WebKitStoreBinding::new(&app, store.clone(), None),
+            foreground_origin,
+            Instant::now(),
+            futures::future::pending::<()>(),
+            || {},
+        ));
+        assert!((&mut foreground).now_or_never().is_none());
+        elapsed.store(
+            CARRY_DEADLINE.as_millis() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        app.poll_parked();
+        assert_eq!(
+            ((&mut foreground).now_or_never(), foreground_written.get()),
+            (Some(()), true),
+            "a foreground carry must finish after the background deadline without waiting for its write reply"
+        );
+        assert_eq!(background.now_or_never(), Some(SiteDataCarry::default()));
+        assert!(committed_since(
+            &store,
+            seen,
+            &[site.into()],
+            &[background_origin]
+        ));
+        let before_late_reply = commit_count(&store);
+        let [late] = mock.gate().held().try_into().unwrap();
+        assert!(mock.gate().release(late.id));
+        app.poll_parked();
+        assert!(commit_count(&store) > before_late_reply);
+    }
+
+    #[test]
+    fn site_data_carry_bulk_switch_recarries_the_rechecked_document() {
+        use ardia_state::Action;
+        use ardia_state::settings::{EngineMode, SettingsPatch};
+
+        let host = "rechecked-document-carry.test";
+        let (app, mock, _, page) =
+            carry_app_at("rechecked-document-carry", &format!("https://{host}/first"));
+        let tab = app.bridge.lock().tabs.by_right(&page).cloned().unwrap();
+        app.dispatch_quietly(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("engineMode", "webkit"),
+            from_sync: false,
+        })
+        .unwrap();
+        mock.set_evaluator(|_, _| Ok(Some(Value::Bool(false))));
+        mock.gate().hold(|kind| matches!(kind, ardia_engine::mock_gate::HeldKind::Evaluate { code, .. } if code.contains("defaultValue")));
+        mock.set_service_handler("ac_cookies_import", |_, data| {
+            assert_eq!(data["cookies"].as_array().unwrap().len(), 1);
+            Ok(json!({"imported": 1}))
+        });
+        app.change_engine_mode(EngineMode::Automatic);
+        let [check] = mock.gate().held().try_into().unwrap();
+        app.dispatch_quietly(Action::UpdatePage {
+            tab: tab.clone(),
+            update: ardia_state::actions::PageUpdate {
+                url: Some(format!("https://{host}/second")),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        app.note_document(&tab, PageEngine::Webkit);
+        carry_read_fixture(carry_test_cookie(host), None);
+        mock.gate().stop_holding();
+        assert!(mock.gate().release(check.id));
+        app.poll_parked();
+
+        assert_eq!(
+            app.store().snapshot().settings.engine_mode,
+            EngineMode::Automatic
+        );
+        let carried = mock.calls().iter().any(|call| {
+            matches!(call, ardia_engine::mock::MockCall::Service { name, .. } if name == "ac_cookies_import")
+        });
+        assert!(
+            carried,
+            "the rechecked document must carry its sign-in before switching engines"
+        );
+    }
+
     fn carry_sibling_tab(
         app: &AppCoordinator,
         first: &TabId,
@@ -4368,7 +4694,9 @@ mod tests {
             background: true,
         })
         .unwrap();
+        let new_host = "bulk-switch-new-site.test";
         let new_url = "https://bulk-switch-new-site.test/";
+        remember_domain(new_host, new_host);
         app.dispatch_quietly(Action::UpdatePage {
             tab: tab.clone(),
             update: ardia_state::actions::PageUpdate {
@@ -4385,6 +4713,7 @@ mod tests {
             Ok(json!({"domains": [host]}))
         });
         mock.gate().hold_services(&["ac_registrable_domains"]);
+        carry_read_fixture(WebKitRead::default(), None);
         assert!(mock.gate().release(check.id));
         app.poll_parked();
         assert!(
@@ -4396,6 +4725,7 @@ mod tests {
             EngineMode::Automatic
         );
         with_ledger(None, |ledger| {
+            assert!(ledger[target.as_str()].sites.contains_key(new_host));
             for key in [&profile, target.as_str()] {
                 assert!(
                     !ledger
@@ -4893,10 +5223,7 @@ mod tests {
             writing: true,
             present: chromium,
             still,
-            carrying: None,
-            turn: None,
-            domains: vec![site.to_owned()],
-            origins: Vec::new(),
+            write: CarryMutation::new(profile, vec![site.to_owned()], Vec::new()),
         };
         if webkit_recorded {
             with_ledger(None, |ledger| {
@@ -4914,19 +5241,8 @@ mod tests {
         site: &str,
         put: Vec<PageCookie>,
         drop: Vec<PageCookie>,
-        carrying: Option<Rc<CarryClaim>>,
     ) -> impl Future<Output = SiteDataCarry> + use<> {
-        write_plan_with(
-            app,
-            profile,
-            page,
-            site,
-            put,
-            drop,
-            carrying,
-            BTreeMap::new(),
-            None,
-        )
+        write_plan_with(app, profile, page, site, put, drop, BTreeMap::new(), None)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4937,7 +5253,6 @@ mod tests {
         site: &str,
         put: Vec<PageCookie>,
         drop: Vec<PageCookie>,
-        carrying: Option<Rc<CarryClaim>>,
         storage: BTreeMap<String, StorageChange>,
         still: Option<StillWanted>,
     ) -> impl Future<Output = SiteDataCarry> + use<> {
@@ -4975,10 +5290,7 @@ mod tests {
             writing: true,
             present: Vec::new(),
             still,
-            carrying,
-            turn: None,
-            domains: vec![site.to_owned()],
-            origins: Vec::new(),
+            write: CarryMutation::new(profile, vec![site.to_owned()], Vec::new()),
         };
         Arc::clone(app).write_carry(plan, claim)
     }
@@ -5254,7 +5566,6 @@ mod tests {
             "one-submission.test",
             vec![signed_in("set-me", "1", None, true)],
             vec![signed_in("drop-me", "1", None, true)],
-            None,
         ));
         assert!((&mut writing).now_or_never().is_none());
         let methods: Vec<String> = mock
@@ -5310,12 +5621,13 @@ mod tests {
         let background_liveness = Rc::new(CarryLiveness {
             store: None,
             participants: Default::default(),
+            has_background: Default::default(),
+            deadline_changed: Default::default(),
         });
-        let background_waiter = Rc::new(CarryParticipant {
-            still: None,
-            priority: CarryPriority::Background,
-        });
-        background_liveness.join(&background_waiter);
+        let _background_waiter = background_liveness.join(
+            None,
+            CarryPriority::Background(Instant::now() + CARRY_DEADLINE),
+        );
         let mut background = enter_lane(
             LaneKey::StoreCommit(profile.into()),
             Some(background_liveness),
@@ -5405,7 +5717,6 @@ mod tests {
             "storage.test",
             vec![signed_in("written-first", "1", None, true)],
             Vec::new(),
-            None,
             storage,
             Some(still),
         ));
@@ -5472,7 +5783,6 @@ mod tests {
             "example.com",
             Vec::new(),
             Vec::new(),
-            None,
             two_origins_of_one_site(),
             None,
         );
@@ -5831,7 +6141,6 @@ mod tests {
             "example.com",
             Vec::new(),
             Vec::new(),
-            None,
             two_origins_of_one_site(),
             None,
         ));
@@ -5854,7 +6163,6 @@ mod tests {
             "records.test",
             vec![signed_in("recorded", "1", None, true)],
             Vec::new(),
-            None,
         ));
         assert!(commit_count(&profile) > before);
         assert!(committed_since(

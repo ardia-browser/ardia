@@ -1185,7 +1185,7 @@ impl AppCoordinator {
                                     entries: crate::history_sync::merged_history(
                                         carried, &existing,
                                     ),
-                                    profile: profile.clone(),
+                                    profile,
                                 });
                             }
                         }

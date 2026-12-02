@@ -1655,6 +1655,17 @@ impl AppCoordinator {
         group: Option<&str>,
         pinned_group: bool,
     ) -> Vec<ardia_state::TabId> {
+        self.import_tab_list_after(profile, tabs, group, pinned_group, None)
+    }
+
+    pub(crate) fn import_tab_list_after(
+        &self,
+        profile: &ProfileId,
+        tabs: &[IncomingTab],
+        group: Option<&str>,
+        pinned_group: bool,
+        after: Option<&ardia_state::TabId>,
+    ) -> Vec<ardia_state::TabId> {
         let state = self.store.snapshot();
         let page = |url: &str| url.split('#').next().unwrap_or(url).to_owned();
         let mut pinned: HashSet<String> = HashSet::new();
@@ -1720,6 +1731,7 @@ impl AppCoordinator {
         let mut made = Vec::new();
         let mut loose = Vec::new();
         let mut panes: Vec<(String, Vec<ardia_state::TabId>)> = Vec::new();
+        let mut after_unpinned = after.cloned();
         for (tab, in_split) in usable {
             let Ok(snapshot) = serde_json::from_value::<ardia_state::tabs::TabSnapshot>(json!({
                 "url": tab.url,
@@ -1733,6 +1745,29 @@ impl AppCoordinator {
             let mut new_tab = ardia_state::actions::NewTab::restoring(snapshot);
             new_tab.background = true;
             new_tab.pin = tab.pin.clone();
+            if tab.pin.is_none() {
+                if let Some(prev) = after_unpinned.as_ref() {
+                    let snap = self.store.snapshot();
+                    new_tab.index = snap
+                        .windows
+                        .get(&window)
+                        .and_then(|w| w.tab_ids.iter().position(|t| t == prev))
+                        .map(|i| i + 1);
+                }
+            } else if tab.pin == Some(ardia_state::model::TabPin::Row) {
+                let snap = self.store.snapshot();
+                let pinned_members = ardia_state::groups::pinned_group_members(&snap.groups);
+                new_tab.index = snap.windows.get(&window).map(|w| {
+                    w.tab_ids
+                        .iter()
+                        .rposition(|id| {
+                            snap.tabs
+                                .get(id)
+                                .is_some_and(|t| t.is_pinned() || pinned_members.contains(id))
+                        })
+                        .map_or(0, |i| i + 1)
+                });
+            }
             let Some(id) = self
                 .dispatch_quietly(ardia_state::Action::NewTab {
                     window: window.clone(),
@@ -1743,6 +1778,7 @@ impl AppCoordinator {
                 continue;
             };
             if tab.pin.is_none() {
+                after_unpinned = Some(id.clone());
                 loose.push(id.clone());
             }
             if let Some(split) = tab.split_id.as_ref().filter(|_| in_split) {
@@ -1844,15 +1880,25 @@ impl AppCoordinator {
                 groups += made;
             }
         }
+        let mut last_open: Option<ardia_state::TabId> = None;
         for node in &space.open_groups {
             if node.is_folder() && node.role.as_deref() != Some(crate::import_readers::SPLIT_ROLE) {
-                let (tabs, made) = self.import_folder_tree(profile, node, false, &mut skipped);
+                let (tabs, made, tail) = self.import_folder_tree_after(
+                    profile,
+                    node,
+                    false,
+                    &mut skipped,
+                    last_open.as_ref(),
+                );
                 count += tabs;
                 groups += made;
+                if tail.is_some() {
+                    last_open = tail;
+                }
             }
         }
         count += self
-            .import_tab_list(profile, &open, Some("Imported"), false)
+            .import_tab_list_after(profile, &open, Some("Imported"), false, last_open.as_ref())
             .len();
         ardia_telemetry::counts::add("imported_pinned_rows", made_rows as u64);
         ardia_telemetry::counts::add(

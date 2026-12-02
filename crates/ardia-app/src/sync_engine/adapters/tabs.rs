@@ -517,16 +517,26 @@ pub fn deliver_sent_tabs(
         .map(|(k, r)| (k[DEVICE.len()..].to_owned(), r.v.clone()))
         .collect();
     let mut opened: Vec<Opened> = Vec::new();
+    let mut last_opened: std::collections::HashMap<WindowId, TabId> =
+        std::collections::HashMap::new();
     for (_, send) in arrived {
         let state = cx.host.state();
         let tab = match front_window_showing(&state, profile) {
             Some(window) => {
+                let index = last_opened.get(&window).and_then(|prev| {
+                    state
+                        .windows
+                        .get(&window)
+                        .and_then(|w| w.tab_ids.iter().position(|t| t == prev))
+                        .map(|i| i + 1)
+                });
                 let outcome = cx.host.dispatch(Action::NewTab {
                     window: window.clone(),
                     tab: NewTab {
                         url: Some(send.u.clone()),
                         profile: Some(profile.clone()),
                         background: true,
+                        index,
                         ..NewTab::default()
                     },
                 });
@@ -560,6 +570,7 @@ pub fn deliver_sent_tabs(
             .unwrap_or("Unknown Device")
             .to_owned();
         if let Some((window, tab)) = tab {
+            last_opened.insert(window.clone(), tab.clone());
             opened.push((
                 window,
                 tab,
@@ -644,6 +655,62 @@ mod tests {
                 None,
                 "macbook.and.iphone"
             )
+        );
+    }
+
+    #[test]
+    fn deliver_sent_tabs_preserves_batch_order_with_new_tab_position_top() {
+        let mut state = BrowserState::from_session(Default::default(), 1);
+        std::sync::Arc::make_mut(&mut state.settings).new_tab_position =
+            ardia_state::settings::NewTabPosition::Top;
+        let profile = state.last_active_profile();
+        let (cx, _) = super::super::data_engine::fake::context(state, "mac-a");
+        let win = cx
+            .host
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(profile.clone()),
+                url: Some("https://existing.example/".into()),
+                frame: None,
+            })
+            .expect("window")
+            .window
+            .expect("window id");
+        let arrived: Vec<(String, SendRecord)> = [
+            "https://one.example/",
+            "https://two.example/",
+            "https://three.example/",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, url)| {
+            (
+                format!("s-{i}"),
+                SendRecord {
+                    u: url.into(),
+                    t: String::new(),
+                    to: "mac-a".into(),
+                    from: "phone".into(),
+                    at: 100 + i as i64,
+                },
+            )
+        })
+        .collect();
+        assert!(deliver_sent_tabs(&cx, &profile, &arrived));
+        let snap = cx.host.state();
+        let urls: Vec<&str> = snap.windows[&win]
+            .tab_ids
+            .iter()
+            .map(|id| snap.tabs[id].url.as_str())
+            .collect();
+        assert_eq!(
+            urls,
+            vec![
+                "https://one.example/",
+                "https://two.example/",
+                "https://three.example/",
+                "https://existing.example/",
+            ]
         );
     }
 }

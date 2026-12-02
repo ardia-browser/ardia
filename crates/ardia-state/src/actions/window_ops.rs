@@ -575,6 +575,7 @@ impl Tx<'_> {
             .collect();
         let mut made: Vec<(Option<String>, TabId)> = Vec::new();
         let mut tab_of: HashMap<String, TabId> = HashMap::new();
+        let mut first_new: Option<TabId> = None;
         let mut adopted = 0u64;
         for parked_tab in &parked.tabs {
             if let Some(held_id) = held_pins.get(&parked_tab.id) {
@@ -617,32 +618,30 @@ impl Tx<'_> {
             } else if snapshot.pin.is_none() {
                 snapshot.pin = Some(TabPin::TILE);
             }
-            if let Ok(id) = self.new_tab(
-                window,
-                NewTab {
-                    profile: Some(profile.clone()),
-                    background: true,
-                    index: None,
-                    ..NewTab::restoring(snapshot)
-                },
-            ) {
-                adopted += 1;
-                let wake = parked_tab
-                    .restore_from
-                    .as_deref()
-                    .filter(|key| !self.s.tabs.contains_key(*key))
-                    .map(|key| crate::model::restore_id(&TabId::new(key)));
-                if let Some(t) = self.tab_mut(&id) {
-                    t.page = TabPage {
-                        wake,
-                        ..TabPage::ASLEEP
-                    };
-                    t.pin_key = Some(parked_tab.id.clone());
-                    t.unseen = false;
-                }
-                tab_of.insert(parked_tab.id.clone(), id.clone());
-                made.push((resolved_group.map(str::to_owned), id));
+            let id = self.ids.tab();
+            let mut tab = Tab::new(id.clone(), window.clone(), profile.clone(), "", self.now);
+            tab.apply_snapshot(snapshot, self.now);
+            tab.profile_id = profile.clone();
+            if tab.pin.is_some() && tab.pinned_url.is_none() {
+                tab.pinned_url = Some(tab.url.clone()).filter(|u| !u.is_empty());
             }
+            let wake = parked_tab
+                .restore_from
+                .as_deref()
+                .filter(|key| !self.s.tabs.contains_key(*key))
+                .map(|key| crate::model::restore_id(&TabId::new(key)));
+            tab.page = TabPage {
+                wake,
+                ..TabPage::ASLEEP
+            };
+            tab.pin_key = Some(parked_tab.id.clone());
+            tab.unseen = false;
+            Arc::make_mut(&mut self.s.tabs).insert(id.clone(), Arc::new(tab));
+            self.note_tab(&id, Topics::TABS, false);
+            adopted += 1;
+            first_new.get_or_insert_with(|| id.clone());
+            tab_of.insert(parked_tab.id.clone(), id.clone());
+            made.push((resolved_group.map(str::to_owned), id));
         }
         let parent_of: HashMap<&str, &str> = parked
             .groups
@@ -686,7 +685,6 @@ impl Tx<'_> {
             }
         }
         let mut group_of: HashMap<&str, GroupId> = HashMap::new();
-        let mut ordered_groups: Vec<Vec<TabId>> = Vec::new();
         for g in &parked.groups {
             let members: Vec<TabId> = made
                 .iter()
@@ -713,8 +711,7 @@ impl Tx<'_> {
                             merged.push(m.clone());
                         }
                     }
-                    existing.tab_ids = merged.clone();
-                    ordered_groups.push(merged);
+                    existing.tab_ids = merged;
                     self.out.changes.note(Topics::GROUPS, false);
                 }
                 continue;
@@ -722,7 +719,6 @@ impl Tx<'_> {
             if members.is_empty() {
                 continue;
             }
-            ordered_groups.push(members.clone());
             let id = self.ids.group();
             let mut group = TabGroup::new(
                 id.clone(),
@@ -741,26 +737,26 @@ impl Tx<'_> {
             Arc::make_mut(&mut self.s.groups).insert(id, Arc::new(group));
             self.out.changes.note(Topics::GROUPS, false);
         }
-        if !ordered_groups.is_empty()
+        if !made.is_empty()
             && let Some(w) = self.window_mut(window)
         {
-            for order in &ordered_groups {
-                let positions: Vec<usize> = w
-                    .tab_ids
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, id)| order.contains(id).then_some(i))
-                    .collect();
-                let ordered_present: Vec<TabId> = order
-                    .iter()
-                    .filter(|id| w.tab_ids.contains(id))
-                    .cloned()
-                    .collect();
-                if positions.len() == ordered_present.len() {
-                    for (pos, id) in positions.into_iter().zip(ordered_present) {
-                        w.tab_ids[pos] = id;
-                    }
+            let mut placed: HashSet<TabId> = HashSet::with_capacity(made.len());
+            let mut next = Vec::with_capacity(made.len() + w.tab_ids.len());
+            for (_, id) in &made {
+                if placed.insert(id.clone()) {
+                    next.push(id.clone());
                 }
+            }
+            for id in &w.tab_ids {
+                if !placed.contains(id) {
+                    next.push(id.clone());
+                }
+            }
+            w.tab_ids = next;
+            if let Some(first) = first_new {
+                w.active_tab_ids
+                    .entry(profile.clone())
+                    .or_insert_with(|| first);
             }
         }
         for g in &parked.groups {

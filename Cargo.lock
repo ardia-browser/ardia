@@ -323,7 +323,6 @@ dependencies = [
  "objc2-web-kit",
  "parking_lot",
  "pbkdf2",
- "png",
  "raw-window-handle",
  "regex",
  "reqwest_client",

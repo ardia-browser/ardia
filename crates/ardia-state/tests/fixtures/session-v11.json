@@ -754,6 +754,7 @@
   "keepActiveSites": [],
   "keepTopAppsRunning": true,
   "launchActions": [],
+  "linksOpenInFront": false,
   "littleArdiaOpensNewTabLinks": true,
   "littleArdiaShortcutFromAnyApp": false,
   "littleArdiaSize": [

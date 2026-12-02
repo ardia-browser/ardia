@@ -473,6 +473,15 @@
   "synced": true
  },
  {
+  "key": "linksOpenInFront",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "peekButtons",
   "schema": {
    "type": "string",

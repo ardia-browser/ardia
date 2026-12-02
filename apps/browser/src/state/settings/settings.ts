@@ -90,6 +90,7 @@ export const SETTING_SPECS = {
   peekLinksToOtherSites: flag(true, SYNCED),
   newTabLinksOpenIn: oneOf(["tab", "peek", "littleArdia"], "peek", SYNCED),
   popupsOpenAsTabs: flag(false, SYNCED),
+  linksOpenInFront: flag(false, SYNCED),
   peekButtons: oneOf(["top", "left", "right"], "top", SYNCED),
   splitLinkModifier: oneOf(["altShift", "alt"], "altShift", SYNCED),
   autoGroupMeetingTabs: flag(true, SYNCED),

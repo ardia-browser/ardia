@@ -545,29 +545,38 @@ pub fn deliver_sent_tabs(
         std::collections::HashMap::new();
     for (key, send) in arrived {
         let state = cx.host.state();
-        let tab = match front_window_showing(&state, profile) {
+        let sender = devices.get(&send.from);
+        let name = sender
+            .and_then(|s| s.get("n"))
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+            .unwrap_or("Unknown Device")
+            .to_owned();
+        let outcome = match front_window_showing(&state, profile) {
             Some(window) => {
                 let after = last_opened.get(&window).cloned();
-                let outcome = cx.host.dispatch(Action::NewTab {
-                    window: window.clone(),
-                    tab: NewTab {
-                        url: Some(send.u.clone()),
-                        profile: Some(profile.clone()),
-                        background: true,
-                        after,
-                        ..NewTab::default()
-                    },
-                });
-                outcome.ok().and_then(|o| o.tab).map(|t| (window, t))
+                cx.host
+                    .dispatch(Action::NewTab {
+                        window: window.clone(),
+                        tab: NewTab {
+                            url: Some(send.u.clone()),
+                            profile: Some(profile.clone()),
+                            background: true,
+                            after,
+                            ..NewTab::default()
+                        },
+                    })
+                    .map(|o| o.tab.map(|t| (window, t)))
             }
-            None => {
-                let outcome = cx.host.dispatch(Action::OpenWindow {
+            None => cx
+                .host
+                .dispatch(Action::OpenWindow {
                     kind: WindowKind::Main,
                     profile: Some(profile.clone()),
                     url: Some(send.u.clone()),
                     frame: None,
-                });
-                outcome.ok().and_then(|o| {
+                })
+                .map(|o| {
                     let window = o.window?;
                     let tab = o.tab.or_else(|| {
                         cx.host
@@ -577,26 +586,26 @@ pub fn deliver_sent_tabs(
                             .and_then(|w| w.active_tab_ids.get(profile).cloned())
                     })?;
                     Some((window, tab))
-                })
-            }
+                }),
         };
-        let sender = devices.get(&send.from);
-        let name = sender
-            .and_then(|s| s.get("n"))
-            .and_then(Value::as_str)
-            .filter(|n| !n.is_empty())
-            .unwrap_or("Unknown Device")
-            .to_owned();
-        if let Some((window, tab)) = tab {
-            delivered.push(key.clone());
-            last_opened.insert(window.clone(), tab.clone());
-            opened.push((
-                window,
-                tab,
-                send.clone(),
-                summary::device_kind_of(sender),
-                name,
-            ));
+        match outcome {
+            Ok(Some((window, tab))) => {
+                delivered.push(key.clone());
+                last_opened.insert(window.clone(), tab.clone());
+                opened.push((
+                    window,
+                    tab,
+                    send.clone(),
+                    summary::device_kind_of(sender),
+                    name,
+                ));
+            }
+            Ok(None) => {
+                delivered.push(key.clone());
+            }
+            Err(_) => {
+                break;
+            }
         }
     }
     let mut by_window: IndexMap<WindowId, Vec<&Opened>> = IndexMap::new();
@@ -861,7 +870,7 @@ mod tests {
     }
 
     #[test]
-    fn sent_tabs_apply_keeps_failed_send_unreceived_for_retry() {
+    fn sent_tabs_apply_keeps_failed_send_unreceived_and_preserves_fifo_order_on_retry() {
         use std::sync::atomic::Ordering;
 
         let state = BrowserState::from_session(Default::default(), 1);
@@ -912,7 +921,7 @@ mod tests {
         let first_records = ApplyRecords::new(&scope, 1000, 0, false, &never_held);
         assert!(
             !adapter.apply(&visible, &changed, &first_records),
-            "partial delivery must return false so the failed send retries"
+            "failed first send must stop later sends and return false for retry"
         );
         let (_, received_after_first) = ledger_of(&cx.doc.lock(), &adapter.scope);
         assert!(
@@ -920,8 +929,8 @@ mod tests {
             "failed send must stay unreceived"
         );
         assert!(
-            received_after_first.contains_key(&key2),
-            "delivered send must be recorded so retry does not duplicate it"
+            !received_after_first.contains_key(&key2),
+            "later send must not overtake failed earlier send"
         );
 
         let retry_records = ApplyRecords::new(&scope, 2000, 0, false, &never_held);
@@ -942,9 +951,77 @@ mod tests {
             urls,
             vec![
                 "https://existing.example/",
-                "https://two.example/",
                 "https://one.example/",
+                "https://two.example/",
             ]
+        );
+    }
+
+    #[test]
+    fn sent_tabs_apply_marks_rule_cancelled_send_received() {
+        use std::sync::atomic::Ordering;
+
+        let state = BrowserState::from_session(Default::default(), 1);
+        let profile = state.last_active_profile();
+        let (cx, _) = super::super::data_engine::fake::context(state, "mac-a");
+        let win = cx
+            .host
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(profile.clone()),
+                url: Some("https://existing.example/".into()),
+                frame: None,
+            })
+            .expect("window")
+            .window
+            .expect("window id");
+        let key1 = format!("{SEND}cancelled");
+        let key2 = format!("{SEND}allowed");
+        let mut visible = IndexMap::new();
+        visible.insert(
+            key1.clone(),
+            SendRecord {
+                u: "https://blocked.example/".into(),
+                t: String::new(),
+                to: "mac-a".into(),
+                from: "phone".into(),
+                at: 100,
+            }
+            .to_value(),
+        );
+        visible.insert(
+            key2.clone(),
+            SendRecord {
+                u: "https://allowed.example/".into(),
+                t: String::new(),
+                to: "mac-a".into(),
+                from: "phone".into(),
+                at: 200,
+            }
+            .to_value(),
+        );
+        let changed: IndexSet<String> = [key1.clone(), key2.clone()].into_iter().collect();
+        let mut adapter = SentTabsAdapter::new(&cx, &profile);
+        let scope = ardia_state::sync_engine::ScopeState::default();
+        let never_held = || false;
+        cx.host.empty_outcome.store(1, Ordering::Release);
+        let records = ApplyRecords::new(&scope, 1000, 0, false, &never_held);
+        assert!(
+            adapter.apply(&visible, &changed, &records),
+            "rule-cancelled send returns Ok(Outcome::default()) and must complete without retry"
+        );
+        let (_, received) = ledger_of(&cx.doc.lock(), &adapter.scope);
+        assert!(received.contains_key(&key1));
+        assert!(received.contains_key(&key2));
+        let snap = cx.host.state();
+        let urls: Vec<&str> = snap.windows[&win]
+            .tab_ids
+            .iter()
+            .map(|id| snap.tabs[id].url.as_str())
+            .collect();
+        assert_eq!(
+            urls,
+            vec!["https://existing.example/", "https://allowed.example/"]
         );
     }
 }

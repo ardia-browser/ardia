@@ -4990,3 +4990,88 @@ fn batch_openers_preserve_order_across_positions() {
         ]
     );
 }
+
+#[test]
+fn external_link_batch_with_pinned_folder_route_keeps_regular_order() {
+    let h = Harness::new();
+    let window = h.window();
+    let profile = h.state().windows[&window].profile_id.clone();
+    let seed = h.open(&window, "https://seed.example/");
+    let group_id = h
+        .app
+        .dispatch_action(Action::GroupTabs {
+            tabs: vec![seed],
+            name: "PinnedFolder".into(),
+            pinned: true,
+        })
+        .unwrap()
+        .group
+        .expect("pinned group");
+    let group_key = h.state().groups[&group_id].pin_key().to_owned();
+    h.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new()
+                .set("newTabPosition", json!("top"))
+                .set("appLinksFirst", json!(false)),
+            from_sync: false,
+        })
+        .unwrap();
+    h.app
+        .dispatch_action(Action::SetAirTraffic {
+            config: ardia_state::air_traffic::AirTrafficConfig {
+                rules: vec![ardia_state::air_traffic::Rule {
+                    id: ardia_state::ids::RuleId::new("pin-rule"),
+                    enabled: true,
+                    from: None,
+                    when: ardia_state::air_traffic::LinkCondition::Site(
+                        "ext-pinned.example".into(),
+                    ),
+                    target: ardia_state::air_traffic::Target {
+                        profile_id: Some(profile),
+                        open: ardia_state::air_traffic::OpenAs::Tab,
+                        group_key: Some(group_key),
+                    },
+                }],
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    for (index, url) in [
+        "https://ext-a.example/",
+        "https://ext-pinned.example/",
+        "https://ext-c.example/",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(h.app.open_url_at(
+            url,
+            ardia_app::links::Batch {
+                index,
+                len: 3,
+                id: 99,
+            },
+        ));
+    }
+    h.pump();
+    let state = h.state();
+    assert!(
+        state.groups[&group_id]
+            .tab_ids
+            .iter()
+            .any(|id| state.tabs[id].url == "https://ext-pinned.example/"),
+        "routed link must land in its pinned folder"
+    );
+    let regular_urls: Vec<&str> = state.windows[&window]
+        .tab_ids
+        .iter()
+        .filter(|id| !state.in_pinned_container(id.as_str()))
+        .map(|id| state.tabs[id].url.as_str())
+        .filter(|u| u.starts_with("https://ext-"))
+        .collect();
+    assert_eq!(
+        regular_urls,
+        vec!["https://ext-a.example/", "https://ext-c.example/"],
+        "a pinned-folder route in the middle of a batch must not overwrite the regular-strip anchor"
+    );
+}

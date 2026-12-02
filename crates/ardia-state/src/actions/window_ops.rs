@@ -737,6 +737,31 @@ impl Tx<'_> {
             Arc::make_mut(&mut self.s.groups).insert(id, Arc::new(group));
             self.out.changes.note(Topics::GROUPS, false);
         }
+        for g in &parked.groups {
+            let Some(id) = group_of.get(g.id.as_str()) else {
+                continue;
+            };
+            let parent = g
+                .parent_id
+                .as_deref()
+                .and_then(|p| group_of.get(p))
+                .cloned();
+            if self
+                .s
+                .groups
+                .get(id)
+                .is_some_and(|group| group.parent_id != parent)
+                && let Some(group) = Arc::make_mut(&mut self.s.groups).get_mut(id)
+            {
+                Arc::make_mut(group).parent_id = parent;
+                self.out.changes.note(Topics::GROUPS, false);
+            }
+        }
+        let nested = groups::nest_groups(&self.s.groups);
+        if nested != *self.s.groups {
+            self.s.groups = Arc::new(nested);
+            self.out.changes.note(Topics::GROUPS, false);
+        }
         if !made.is_empty()
             && let Some(current) = self.s.windows.get(window).map(|w| w.tab_ids.clone())
         {
@@ -787,26 +812,6 @@ impl Tx<'_> {
                         .entry(profile.clone())
                         .or_insert_with(|| first);
                 }
-            }
-        }
-        for g in &parked.groups {
-            let Some(id) = group_of.get(g.id.as_str()) else {
-                continue;
-            };
-            let parent = g
-                .parent_id
-                .as_deref()
-                .and_then(|p| group_of.get(p))
-                .cloned();
-            if self
-                .s
-                .groups
-                .get(id)
-                .is_some_and(|group| group.parent_id != parent)
-                && let Some(group) = Arc::make_mut(&mut self.s.groups).get_mut(id)
-            {
-                Arc::make_mut(group).parent_id = parent;
-                self.out.changes.note(Topics::GROUPS, false);
             }
         }
         self.settle_groups();

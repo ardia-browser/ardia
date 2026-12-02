@@ -298,3 +298,84 @@ fn reopening_a_nested_folder_keeps_its_position_between_siblings() {
         check_invariants(&w.state);
     }
 }
+
+#[test]
+fn reopening_a_child_never_moves_its_moved_surviving_parent() {
+    for pinned in [false, true] {
+        let mut w = World::new();
+        let win = w.open();
+        let b1 = w.open_tab(&win, "b1.com");
+        let b2 = w.open_tab(&win, "b2.com");
+        let d = w.open_tab(&win, "d.com");
+        let u1 = w.open_tab(&win, "u1.com");
+        let u2 = w.open_tab(&win, "u2.com");
+        if pinned {
+            w.act(Action::SetPin {
+                tab: u1.clone(),
+                pin: Some(ardia_state::model::TabPin::Row),
+            });
+            w.act(Action::SetPin {
+                tab: u2.clone(),
+                pin: Some(ardia_state::model::TabPin::Row),
+            });
+        }
+        let parent = w
+            .act(Action::GroupTabs {
+                tabs: vec![b1.clone(), b2.clone(), d.clone()],
+                name: "Parent".into(),
+                pinned,
+            })
+            .group
+            .expect("parent");
+        let child = w
+            .act(Action::CreateGroup {
+                tabs: vec![b1.clone(), b2.clone()],
+                name: "Child".into(),
+            })
+            .group
+            .expect("child");
+        w.act(Action::ArrangeTabs {
+            window: win.clone(),
+            tabs: vec![b1.clone(), b2.clone(), d.clone(), u1.clone(), u2.clone()],
+            moved: vec![b1, b2, d.clone(), u1.clone(), u2.clone()],
+        });
+
+        w.act(Action::CloseGroup { group: child });
+        w.act(Action::ArrangeTabs {
+            window: win.clone(),
+            tabs: vec![u1.clone(), u2.clone(), d.clone()],
+            moved: vec![u1, u2, d],
+        });
+
+        w.act(Action::ReopenClosed {
+            window: Some(win.clone()),
+        });
+
+        let lane_urls: Vec<&str> = w.state.windows[&win]
+            .tab_ids
+            .iter()
+            .map(|id| &w.state.tabs[id])
+            .filter(|t| !t.url.is_empty())
+            .map(|t| t.url.as_str())
+            .collect();
+        assert_eq!(
+            lane_urls,
+            vec![
+                "https://u1.com",
+                "https://u2.com",
+                "https://b1.com",
+                "https://b2.com",
+                "https://d.com",
+            ],
+            "reopening closed child must not pull its moved surviving parent backward (pinned={pinned})"
+        );
+        let reopened = w
+            .state
+            .groups
+            .values()
+            .find(|g| g.name == "Child")
+            .expect("reopened child");
+        assert_eq!(reopened.parent_id.as_ref(), Some(&parent));
+        check_invariants(&w.state);
+    }
+}

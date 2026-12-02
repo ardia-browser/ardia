@@ -614,6 +614,25 @@ impl Tx<'_> {
         root.icon = entry.group.icon.clone();
         root.color = entry.group.color;
         root.pinned = entry.group.pinned;
+        let parent_span: Option<(usize, usize)> = parent.as_ref().and_then(|parent_id| {
+            let existing = self.s.groups.get(parent_id)?;
+            let w = self.s.windows.get(&window)?;
+            let placed: HashSet<&TabId> = made.iter().collect();
+            let mut min_pos: Option<usize> = None;
+            let mut max_pos: Option<usize> = None;
+            let mut rest_idx = 0usize;
+            for id in &w.tab_ids {
+                if placed.contains(id) {
+                    continue;
+                }
+                if existing.tab_ids.contains(id) {
+                    min_pos = Some(min_pos.map_or(rest_idx, |m| m.min(rest_idx)));
+                    max_pos = Some(max_pos.map_or(rest_idx, |m| m.max(rest_idx)));
+                }
+                rest_idx += 1;
+            }
+            min_pos.zip(max_pos)
+        });
         root.parent_id = parent;
         let pinned = root.pinned;
         groups.insert(gid.clone(), Arc::new(root));
@@ -666,7 +685,10 @@ impl Tx<'_> {
                 .filter(|t| !placed.contains(t))
                 .cloned()
                 .collect();
-            let pos = at.min(rest.len());
+            let pos = match parent_span {
+                Some((min_pos, max_pos)) => at.clamp(min_pos, (max_pos + 1).min(rest.len())),
+                None => at.min(rest.len()),
+            };
             rest.splice(pos..pos, made.iter().cloned());
             w.tab_ids = rest;
         }

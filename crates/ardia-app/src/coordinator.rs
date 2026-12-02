@@ -1970,8 +1970,7 @@ impl AppCoordinator {
                     .is_none()
                     .then(|| crate::links::app_link_index(&state, &window, &profile, batch_index))
                     .flatten();
-                let after = index
-                    .is_none()
+                let after = (group.is_none() && index.is_none())
                     .then(|| opened.last(&window, &profile))
                     .flatten();
                 let outcome = self.dispatch_quietly(Action::NewTab {
@@ -1985,7 +1984,10 @@ impl AppCoordinator {
                     },
                 });
                 let tab = outcome.and_then(|o| o.tab);
-                if let Some(tab) = tab.as_ref() {
+                if let Some(tab) = tab.as_ref()
+                    && group.is_none()
+                    && !self.store.snapshot().in_pinned_container(tab.as_str())
+                {
                     opened.remember(window.clone(), profile, tab.clone());
                 }
                 if let (Some(group), Some(tab)) = (group, tab)

@@ -26,6 +26,8 @@ pub struct SyncHost {
     pub before_install: BeforeInstall,
     #[cfg(test)]
     pub unanswered: Arc<std::sync::atomic::AtomicUsize>,
+    #[cfg(test)]
+    pub empty_outcome: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl SyncHost {
@@ -42,6 +44,8 @@ impl SyncHost {
             before_install: BeforeInstall::default(),
             #[cfg(test)]
             unanswered: Arc::default(),
+            #[cfg(test)]
+            empty_outcome: Arc::default(),
         }
     }
 
@@ -54,6 +58,8 @@ impl SyncHost {
             before_install: BeforeInstall::default(),
             #[cfg(test)]
             unanswered: Arc::default(),
+            #[cfg(test)]
+            empty_outcome: Arc::default(),
         }
     }
 
@@ -163,9 +169,24 @@ impl SyncHost {
         false
     }
 
+    #[cfg(test)]
+    fn takes_empty_outcome(&self) -> bool {
+        self.empty_outcome
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+            .is_ok()
+    }
+
+    #[cfg(not(test))]
+    fn takes_empty_outcome(&self) -> bool {
+        false
+    }
+
     pub fn dispatch(&self, action: Action) -> Result<Outcome, ActionError> {
         if self.goes_unanswered() {
             return Err(ActionError::Invalid("the app didn't answer"));
+        }
+        if self.takes_empty_outcome() {
+            return Ok(Outcome::default());
         }
         if !self.has_main() {
             return super::pin_choices::from_sync(|| self.store.dispatch(action));

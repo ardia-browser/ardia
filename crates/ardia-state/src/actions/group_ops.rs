@@ -613,7 +613,11 @@ impl Tx<'_> {
         root.name = entry.group.name.clone();
         root.icon = entry.group.icon.clone();
         root.color = entry.group.color;
-        root.pinned = entry.group.pinned;
+        let pinned = parent
+            .as_ref()
+            .and_then(|p| groups.get(p))
+            .map_or(entry.group.pinned, |g| g.pinned);
+        root.pinned = pinned;
         let parent_span: Option<(usize, usize)> = parent.as_ref().and_then(|parent_id| {
             let existing = self.s.groups.get(parent_id)?;
             let w = self.s.windows.get(&window)?;
@@ -634,7 +638,6 @@ impl Tx<'_> {
             min_pos.zip(max_pos)
         });
         root.parent_id = parent;
-        let pinned = root.pinned;
         groups.insert(gid.clone(), Arc::new(root));
         let mut renamed: Vec<(GroupId, GroupId)> = vec![(entry.group.id.clone(), gid.clone())];
         for n in &entry.nested {
@@ -675,7 +678,13 @@ impl Tx<'_> {
             self.home_pinned_members(&made);
         }
         self.set_groups(groups);
-        if let Some(at) = start
+        let splice_at = match (start, parent_span) {
+            (Some(at), Some((min_pos, max_pos))) => Some(at.clamp(min_pos, max_pos + 1)),
+            (None, Some((_, max_pos))) => Some(max_pos + 1),
+            (Some(at), None) => Some(at),
+            (None, None) => None,
+        };
+        if let Some(at) = splice_at
             && let Some(w) = self.window_mut(&window)
         {
             let placed: HashSet<&TabId> = made.iter().collect();
@@ -685,10 +694,7 @@ impl Tx<'_> {
                 .filter(|t| !placed.contains(t))
                 .cloned()
                 .collect();
-            let pos = match parent_span {
-                Some((min_pos, max_pos)) => at.clamp(min_pos, (max_pos + 1).min(rest.len())),
-                None => at.min(rest.len()),
-            };
+            let pos = at.min(rest.len());
             rest.splice(pos..pos, made.iter().cloned());
             w.tab_ids = rest;
         }

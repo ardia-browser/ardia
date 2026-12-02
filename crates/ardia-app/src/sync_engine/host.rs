@@ -28,6 +28,8 @@ pub struct SyncHost {
     pub unanswered: Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
     pub empty_outcome: Arc<std::sync::atomic::AtomicUsize>,
+    #[cfg(test)]
+    pub fail_on_call: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl SyncHost {
@@ -46,6 +48,8 @@ impl SyncHost {
             unanswered: Arc::default(),
             #[cfg(test)]
             empty_outcome: Arc::default(),
+            #[cfg(test)]
+            fail_on_call: Arc::default(),
         }
     }
 
@@ -60,6 +64,8 @@ impl SyncHost {
             unanswered: Arc::default(),
             #[cfg(test)]
             empty_outcome: Arc::default(),
+            #[cfg(test)]
+            fail_on_call: Arc::default(),
         }
     }
 
@@ -181,8 +187,20 @@ impl SyncHost {
         false
     }
 
+    #[cfg(test)]
+    fn fails_this_call(&self) -> bool {
+        self.fail_on_call
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+            .is_ok_and(|prev| prev == 1)
+    }
+
+    #[cfg(not(test))]
+    fn fails_this_call(&self) -> bool {
+        false
+    }
+
     pub fn dispatch(&self, action: Action) -> Result<Outcome, ActionError> {
-        if self.goes_unanswered() {
+        if self.goes_unanswered() || self.fails_this_call() {
             return Err(ActionError::Invalid("the app didn't answer"));
         }
         if self.takes_empty_outcome() {

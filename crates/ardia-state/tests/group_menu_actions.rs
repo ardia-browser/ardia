@@ -379,3 +379,147 @@ fn reopening_a_child_never_moves_its_moved_surviving_parent() {
         check_invariants(&w.state);
     }
 }
+
+#[test]
+fn reopening_a_child_inherits_surviving_parents_current_pinned_state() {
+    let mut w = World::new();
+    let win = w.open();
+    let b1 = w.open_tab(&win, "b1.com");
+    let b2 = w.open_tab(&win, "b2.com");
+    let d = w.open_tab(&win, "d.com");
+    let u1 = w.open_tab(&win, "u1.com");
+    let parent = w
+        .act(Action::GroupTabs {
+            tabs: vec![b1.clone(), b2.clone(), d.clone()],
+            name: "Parent".into(),
+            pinned: true,
+        })
+        .group
+        .expect("pinned parent");
+    let child = w
+        .act(Action::CreateGroup {
+            tabs: vec![b1, b2],
+            name: "Child".into(),
+        })
+        .group
+        .expect("pinned child");
+
+    w.act(Action::CloseGroup { group: child });
+    w.act(Action::UpdateGroup {
+        group: parent.clone(),
+        patch: ardia_state::GroupPatch {
+            pinned: Some(false),
+            ..Default::default()
+        },
+    });
+    w.act(Action::ArrangeTabs {
+        window: win.clone(),
+        tabs: vec![u1.clone(), d.clone()],
+        moved: vec![u1, d],
+    });
+
+    w.act(Action::ReopenClosed {
+        window: Some(win.clone()),
+    });
+
+    let reopened = w
+        .state
+        .groups
+        .values()
+        .find(|g| g.name == "Child")
+        .expect("reopened child");
+    assert_eq!(reopened.parent_id.as_ref(), Some(&parent));
+    assert!(
+        !reopened.pinned,
+        "reopened child must inherit its surviving parent's current unpinned state"
+    );
+    let urls: Vec<&str> = w.state.windows[&win]
+        .tab_ids
+        .iter()
+        .map(|id| w.state.tabs[id].url.as_str())
+        .filter(|u| !u.is_empty())
+        .collect();
+    assert_eq!(
+        urls,
+        vec![
+            "https://u1.com",
+            "https://b1.com",
+            "https://b2.com",
+            "https://d.com",
+        ],
+        "reopening an unpinned parent's previously-pinned child must not drag the parent ahead of u1"
+    );
+    check_invariants(&w.state);
+}
+
+#[test]
+fn reopening_a_child_in_another_window_stays_inside_moved_surviving_parent() {
+    let mut w = World::new();
+    let win1 = w.open();
+    let b1 = w.open_tab(&win1, "b1.com");
+    let b2 = w.open_tab(&win1, "b2.com");
+    let d = w.open_tab(&win1, "d.com");
+    let parent = w
+        .act(Action::GroupTabs {
+            tabs: vec![b1.clone(), b2.clone(), d.clone()],
+            name: "Parent".into(),
+            pinned: false,
+        })
+        .group
+        .expect("parent");
+    let child = w
+        .act(Action::CreateGroup {
+            tabs: vec![b1, b2],
+            name: "Child".into(),
+        })
+        .group
+        .expect("child");
+    w.act(Action::CloseGroup { group: child });
+
+    let win2 = w.open();
+    let u1 = w.open_tab(&win2, "u1.com");
+    w.act(Action::MoveGroupToWindow {
+        group: parent.clone(),
+        window: win2.clone(),
+    });
+    w.act(Action::ArrangeTabs {
+        window: win2.clone(),
+        tabs: vec![u1.clone(), d.clone()],
+        moved: vec![u1, d],
+    });
+    w.act(Action::CloseWindow { window: win1 });
+    w.act(Action::UpdateSettings {
+        patch: ardia_state::settings::SettingsPatch::new()
+            .set("newTabPosition", serde_json::json!("top")),
+        from_sync: false,
+    });
+
+    w.act(Action::ReopenClosed {
+        window: Some(win2.clone()),
+    });
+
+    let reopened = w
+        .state
+        .groups
+        .values()
+        .find(|g| g.name == "Child")
+        .expect("reopened child");
+    assert_eq!(reopened.parent_id.as_ref(), Some(&parent));
+    let urls: Vec<&str> = w.state.windows[&win2]
+        .tab_ids
+        .iter()
+        .map(|id| w.state.tabs[id].url.as_str())
+        .filter(|u| !u.is_empty())
+        .collect();
+    assert_eq!(
+        urls,
+        vec![
+            "https://u1.com",
+            "https://d.com",
+            "https://b1.com",
+            "https://b2.com",
+        ],
+        "reopening a child in another window under Top must clamp inside its surviving parent"
+    );
+    check_invariants(&w.state);
+}

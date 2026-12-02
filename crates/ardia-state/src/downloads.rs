@@ -256,13 +256,20 @@ impl TrashRequest {
     }
 }
 
+fn strip_profile_prefix(folder: &str) -> &str {
+    match folder.strip_prefix("Profile ") {
+        Some(rest) if !rest.is_empty() => rest,
+        _ => folder,
+    }
+}
+
 fn saved_engine_profile(profile: &str) -> Option<&str> {
     if profile == "." || profile == ".." || profile.contains(['/', '\\', '\0']) {
         return None;
     }
     Some(match profile {
         "Default" => "",
-        _ => profile.strip_prefix("Profile ").unwrap_or(profile),
+        _ => strip_profile_prefix(profile),
     })
 }
 
@@ -280,7 +287,7 @@ pub fn engine_profile_of_folder(profile: &str) -> &str {
         .map_or(trimmed, |(_, folder)| folder);
     match folder {
         "Default" => "",
-        _ => folder.strip_prefix("Profile ").unwrap_or(folder),
+        _ => strip_profile_prefix(folder),
     }
 }
 

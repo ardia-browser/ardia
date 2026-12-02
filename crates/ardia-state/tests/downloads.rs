@@ -321,4 +321,44 @@ fn prefixed_profile_data_id_still_shows_its_downloads() {
         !download_visible_in(&bad_store.snapshot(), &item, &bad_window),
         "a malformed saved data_id containing path separators must not match another space's downloads"
     );
+
+    let blank_prefix = ProfileId::new("blank-prefix");
+    let mut blank_profile = Profile::new(blank_prefix.clone(), "Blank", ProfileColor::Purple, 0);
+    blank_profile.data_id = Some("Profile ".into());
+    let mut blank_state = BrowserState::default();
+    std::sync::Arc::make_mut(&mut blank_state.profiles)
+        .insert(blank_prefix.clone(), std::sync::Arc::new(blank_profile));
+    std::sync::Arc::make_mut(&mut blank_state.profile_order).push(blank_prefix.clone());
+    let blank_store = BrowserStore::in_memory(blank_state, IdGen::with_launch("blank-dl"));
+    let blank_window = blank_store
+        .dispatch(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: Some(blank_prefix),
+            url: None,
+            frame: None,
+        })
+        .unwrap()
+        .window
+        .expect("blank window");
+    let personal_item = download(
+        "personal-dl",
+        Some("/data/Chromium/Default"),
+        None,
+        "finished",
+    );
+    assert!(
+        !download_visible_in(&blank_store.snapshot(), &personal_item, &blank_window),
+        "Profile with a trailing space must not share Personal's download identity"
+    );
+    let blank_item = download(
+        "blank-dl",
+        Some("/data/Chromium/Profile "),
+        None,
+        "finished",
+    );
+    assert!(download_visible_in(
+        &blank_store.snapshot(),
+        &blank_item,
+        &blank_window
+    ));
 }

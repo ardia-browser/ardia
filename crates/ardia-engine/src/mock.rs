@@ -1659,8 +1659,9 @@ impl BrowserEngine for MockBrowserEngine {
         if let Some(forced) = state.forced_adoptions.get(&tab) {
             return Ok(*forced);
         }
+        let opening = state.opening_tabs.contains_key(&tab);
         let entry = state.tab(tab)?;
-        Ok(if entry.info.discarded || entry.pip {
+        Ok(if opening || entry.info.discarded || entry.pip {
             Adoption::Busy
         } else {
             Adoption::Adopted
@@ -3171,5 +3172,21 @@ mod tests {
         let mut capped = engine.fetch_icon(profile, "https://i.example/a.png", 2);
         assert_eq!(capped.try_take(), Some(Ok(None)));
         assert_eq!(engine.icon_fetches().len(), 2);
+    }
+
+    #[test]
+    fn can_adopt_tab_reports_busy_until_deferred_open_finishes() {
+        let (engine, window, _) = engine_with_window();
+        let target = engine
+            .create_window(Rect::new(0.0, 0.0, 1200.0, 800.0))
+            .unwrap();
+        engine.defer_tab_opens(true);
+        let tab = open_page(&engine, window, "https://a.example/");
+        assert_eq!(engine.can_adopt_tab(target, tab).unwrap(), Adoption::Busy);
+        engine.finish_tab_open(tab);
+        assert_eq!(
+            engine.can_adopt_tab(target, tab).unwrap(),
+            Adoption::Adopted
+        );
     }
 }

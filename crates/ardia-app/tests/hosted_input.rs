@@ -413,10 +413,19 @@ mod macos {
         key_code: u16,
         command: bool,
     ) -> Retained<AnyObject> {
+        let modifiers = if command { 1 << 20 } else { 0 };
+        key_event_with_modifiers(window, key, key_code, modifiers)
+    }
+
+    fn key_event_with_modifiers(
+        window: &AnyObject,
+        key: &CStr,
+        key_code: u16,
+        modifiers: usize,
+    ) -> Retained<AnyObject> {
         let characters = ns_string(key);
         unsafe {
             let window_number: isize = msg_send![window, windowNumber];
-            let modifiers: usize = if command { 1 << 20 } else { 0 };
             let event: *mut AnyObject = msg_send![
                 class!(NSEvent),
                 keyEventWithType: 10usize,
@@ -432,6 +441,103 @@ mod macos {
             ];
             Retained::retain(event).expect("a key event")
         }
+    }
+
+    #[repr(C)]
+    struct CgEvent {
+        _private: [u8; 0],
+    }
+
+    unsafe impl objc2::RefEncode for CgEvent {
+        const ENCODING_REF: objc2::Encoding =
+            objc2::Encoding::Pointer(&objc2::Encoding::Struct("__CGEvent", &[]));
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventCreateKeyboardEvent(
+            source: *const c_void,
+            virtual_key: u16,
+            key_down: bool,
+        ) -> *mut CgEvent;
+        fn CGEventSetFlags(event: *mut CgEvent, flags: u64);
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(cf: *const c_void);
+    }
+
+    fn cg_key_event(key_code: u16, modifiers: u64) -> Retained<AnyObject> {
+        unsafe {
+            let cg = CGEventCreateKeyboardEvent(ptr::null(), key_code, true);
+            assert!(!cg.is_null(), "CGEventCreateKeyboardEvent returned null");
+            CGEventSetFlags(cg, modifiers);
+            let event: *mut AnyObject = msg_send![class!(NSEvent), eventWithCGEvent: cg];
+            CFRelease(cg.cast::<c_void>());
+            Retained::retain(event).expect("a CGEvent-backed key event")
+        }
+    }
+
+    fn appkit_dispatches_hidden_shortcuts_and_replaces_them_on_rebind() -> Result<(), String> {
+        use ardia_app::menu_bridge::native;
+        use ardia_engine::Modifiers;
+        use ardia_state::shortcuts::{
+            Platform, Shortcut, ShortcutMap, default_sources, set_override,
+        };
+
+        let sources = default_sources(Platform::Mac, &[]);
+        let mut overrides = Default::default();
+        let window = host_window(class!(NSWindow));
+        let app: *mut AnyObject = unsafe { msg_send![class!(NSApplication), sharedApplication] };
+        let install = |map| {
+            let mut bar = native::menu_bar(&Default::default());
+            native::apply_shortcuts(&mut bar, &map);
+            bar.install().map_err(|e| e.to_string())
+        };
+        let perform = |event: &AnyObject| unsafe {
+            let menu: *mut AnyObject = msg_send![app, mainMenu];
+            let performed: Bool = msg_send![menu, performKeyEquivalent: event];
+            performed.as_bool()
+        };
+        let press = |key_code, mods: Modifiers| {
+            let event = cg_key_event(key_code, u64::from(mods.0));
+            perform(&event)
+        };
+        let cmd = Modifiers::COMMAND;
+        let shift_cmd = Modifiers::SHIFT | cmd;
+        install(ShortcutMap::resolve(&sources, &overrides))?;
+        for (code, mods, command) in [
+            (123, cmd, "Back"),
+            (124, cmd, "Forward"),
+            (24, cmd, "Zoom In"),
+            (37, shift_cmd, "Auto-Hide Tabs"),
+        ] {
+            ensure(
+                press(code, mods),
+                format!("{command} alias should dispatch"),
+            )?;
+        }
+        let synthetic_shift_l = key_event_with_modifiers(&window, c"L", 37, shift_cmd.0 as usize);
+        ensure(
+            perform(&synthetic_shift_l),
+            "synthetic Shift-Cmd-L should dispatch",
+        )?;
+        set_override(
+            &mut overrides,
+            "back",
+            Shortcut::parse_glyphs("⌃⌘B").as_ref(),
+        );
+        set_override(&mut overrides, "forward", None);
+        install(ShortcutMap::resolve(&sources, &overrides))?;
+        ensure(
+            press(11, Modifiers::CONTROL | cmd),
+            "the new Back shortcut should dispatch",
+        )?;
+        for (label, code) in [("Left", 123), ("Right", 124), ("[", 33), ("]", 30)] {
+            ensure(!press(code, cmd), format!("{label} should be unbound"))?;
+        }
+        Ok(())
     }
 
     fn mouse_down(window: &AnyObject, x: f64, y: f64) -> Retained<AnyObject> {
@@ -947,7 +1053,7 @@ mod macos {
 
     pub fn run() -> i32 {
         let _app: *mut AnyObject = unsafe { msg_send![class!(NSApplication), sharedApplication] };
-        let checks: [(&str, Check); 8] = [
+        let checks: [(&str, Check); 9] = [
             (
                 "hooks install once and track windows",
                 hooks_install_once_and_track_windows,
@@ -979,6 +1085,10 @@ mod macos {
             (
                 "in the background an activated hosted window stays lowered",
                 in_the_background_an_activated_hosted_window_stays_lowered,
+            ),
+            (
+                "AppKit dispatches hidden shortcuts and replaces them on rebind",
+                appkit_dispatches_hidden_shortcuts_and_replaces_them_on_rebind,
             ),
         ];
         let mut failed = 0;

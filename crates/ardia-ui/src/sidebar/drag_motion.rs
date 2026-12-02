@@ -171,6 +171,7 @@ pub struct RowFrame {
     pub pinned_section: bool,
     pub splits: bool,
     pub panes: usize,
+    pub open_group: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -265,12 +266,13 @@ fn aim_among(
             }
             _ => tail,
         };
-        return (in_group && y < reach).then(|| DropSpot::AfterRow(last.tab.clone()));
+        return (!last.open_group && in_group && y < reach)
+            .then(|| DropSpot::AfterRow(last.tab.clone()));
     };
     let below = among[at];
     if at > 0 {
         let above = among[at - 1];
-        if above.lane != below.lane {
+        if !above.open_group && above.lane != below.lane {
             let seam = (top(above) + m.height + top(below)) / 2.0;
             if y < seam {
                 return Some(DropSpot::AfterRow(above.tab.clone()));
@@ -812,6 +814,7 @@ mod tests {
             pinned_section: pinned,
             splits: !pinned,
             panes: 1,
+            open_group: false,
         }
     }
 
@@ -1119,5 +1122,22 @@ mod tests {
             Some(&DropSpot::RowsEnd),
             &TabId::from("a")
         ));
+    }
+
+    #[test]
+    fn an_open_group_header_aims_before_the_group_above_its_mid_and_enters_below() {
+        let header = RowFrame {
+            open_group: true,
+            ..frame("~group:g", 0.0, true)
+        };
+        let frames = vec![header, grouped("a", 37.0), grouped("b", 74.0)];
+        assert_eq!(
+            aim_section(&frames, None, None, 10.0, m(), true, None),
+            DropSpot::BeforeRow(TabId::from("~group:g"))
+        );
+        assert_eq!(
+            aim_section(&frames, None, None, 25.0, m(), true, None),
+            DropSpot::BeforeRow(TabId::from("a"))
+        );
     }
 }

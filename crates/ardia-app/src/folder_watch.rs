@@ -866,10 +866,21 @@ mod platform {
     fn a_watcher_callback_flushes_other_watchers_after_their_delivery() {
         use std::time::Duration;
 
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().to_str().unwrap().to_owned();
         let wait = Duration::from_secs(5);
-        let rescan = || notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        let deliver_change = |watcher: &FolderWatcher| {
+            watcher
+                .shared
+                .deliveries
+                .lock()
+                .as_ref()
+                .unwrap()
+                .send(crate::counted::Counted::new(Delivery::Changes {
+                    hits: vec!["changed".into()],
+                    refresh: false,
+                    reopen: false,
+                }))
+                .unwrap();
+        };
         let (inside_second, second_started) = mpsc::channel();
         let (resume_second, resume) = mpsc::channel();
         let resume = Mutex::new(resume);
@@ -877,8 +888,7 @@ mod platform {
             inside_second.send(()).unwrap();
             resume.lock().recv_timeout(wait).unwrap();
         })));
-        second.watch(vec![path.clone()]);
-        noticed(&second.shared, Ok(rescan()));
+        deliver_change(&second);
         second_started.recv_timeout(wait).unwrap();
 
         let (inside_first, first_started) = mpsc::channel();
@@ -888,8 +898,7 @@ mod platform {
             second.flush();
             flushed.send(()).unwrap();
         }));
-        first.watch(vec![path]);
-        noticed(&first.shared, Ok(rescan()));
+        deliver_change(&first);
         first_started.recv_timeout(wait).unwrap();
         let early = finished.recv_timeout(Duration::from_millis(250));
         resume_second.send(()).unwrap();

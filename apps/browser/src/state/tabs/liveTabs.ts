@@ -198,8 +198,9 @@ export function groupStep(s: BrowserState, strip: StripState, bound: GroupBindin
     if (looks.has(token) && !tokens.has(g)) tokens.set(g, token);
   });
   const tokenOf = (id: string) => tokens.get(id);
-  const strays = tabs.filter((t) => t.group && t.group !== (chromeGroupOf(s, t.key) ? tokenOf(chromeGroupOf(s, t.key)!.id) : undefined));
-  if (strays.length) return { keys: strays.map((t) => t.key), group: null };
+  const strays = tabs.filter((t) => t.group && t.group !== (chromeGroupOf(s, t.key) ? tokenOf(chromeGroupOf(s, t.key)!.id) : undefined)).map((t) => t.key);
+  const peeks = strip.tabs.filter((t) => !!t.key && !!t.group && !t.pinned && isPeekTab(s, t.key)).map((t) => t.key!);
+  if (strays.length || peeks.length) return { keys: [...strays, ...peeks], group: null };
   const roots = new Set<TabGroup>();
   const members = new Map<string, Keyed[]>();
   for (const t of tabs) {

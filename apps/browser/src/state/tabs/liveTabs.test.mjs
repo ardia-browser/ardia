@@ -39,7 +39,43 @@ class FakeChrome {
     };
   }
   emit(id, cmd, ...more) {
-    this.outbox.push({ rev: ++this.rev, cmd, strips: [id, ...more].map((x) => this.state(x)) });
+    const strips = [id, ...more].map((x) => this.state(x));
+    for (const x of strips) this.lastSent.set(x.strip, JSON.stringify(x));
+    this.outbox.push({ rev: ++this.rev, cmd, strips });
+  }
+  lastSent = new Map();
+  changed(id) {
+    if (this.lastSent.get(id) !== JSON.stringify(this.state(id))) this.emit(id, null);
+  }
+  moveTabs(id, tabs, destination, group) {
+    const s = this.strips.get(id);
+    if (!tabs.length) return;
+    const before = tabs.filter((t) => s.tabs.indexOf(t) < destination).length;
+    s.tabs = s.tabs.filter((t) => !tabs.includes(t));
+    s.tabs.splice(destination - before, 0, ...tabs);
+    for (const t of tabs) Object.assign(t, { group, pinned: false });
+    this.changed(id);
+  }
+  moveWebContentsAt(s, from, to) {
+    const t = s.tabs[from];
+    const firstUnpinned = s.tabs.filter((x) => x.pinned).length;
+    to = t.pinned ? Math.min(Math.max(to, 0), firstUnpinned - 1) : Math.min(Math.max(to, firstUnpinned), s.tabs.length - 1);
+    if (to === from) return;
+    const [left, right] = (to > from ? [s.tabs[to], s.tabs[to + 1]] : [s.tabs[to - 1], s.tabs[to]]).map((x) => x?.group ?? null);
+    let group = t.group ?? null;
+    if (group !== left && group !== right) {
+      if (left && left === right) group = left;
+      else if (group && s.tabs.filter((x) => x.group === group).length > 1) group = null;
+    }
+    s.tabs.splice(from, 1);
+    s.tabs.splice(to, 0, t);
+    t.group = group;
+  }
+  setTabPinned(s, t, pinned) {
+    const firstUnpinned = s.tabs.filter((x) => x.pinned).length;
+    s.tabs.splice(s.tabs.indexOf(t), 1);
+    s.tabs.splice(pinned ? firstUnpinned : firstUnpinned - 1, 0, t);
+    Object.assign(t, { pinned, group: null });
   }
   strip(id) {
     if (!this.strips.has(id)) this.strips.set(id, { tabs: [], active: 0, groups: new Map() });
@@ -57,6 +93,14 @@ class FakeChrome {
     const browser = this.nextBrowser++;
     s.tabs.push({ key, browser, pinned: false });
     if (!s.active) s.active = browser;
+    this.emit(stripId, -1);
+  }
+  openedFrom(stripId, key, opener) {
+    const s = this.strip(stripId);
+    const from = s.tabs.find((t) => t.key === opener);
+    const browser = this.nextBrowser++;
+    s.tabs.splice(s.tabs.indexOf(from) + 1, 0, { key, browser, pinned: false, group: from.group ?? null });
+    s.active = browser;
     this.emit(stripId, -1);
   }
   made(stripId, active) {
@@ -146,10 +190,7 @@ class FakeChrome {
   }
   pin(key, pinned) {
     const f = this.find(key);
-    f.tab.pinned = pinned;
-    f.s.tabs.splice(f.i, 1);
-    const at = pinned ? f.s.tabs.filter((t) => t.pinned).length : f.s.tabs.length;
-    f.s.tabs.splice(at, 0, f.tab);
+    this.setTabPinned(f.s, f.tab, pinned);
     this.emit(f.id, null);
   }
   activateBehindStaleFlag(key) {
@@ -177,43 +218,53 @@ class FakeChrome {
       s.pickedOnClose = false;
       this.emit(command.strip, id);
     } else if (command.op === "group" && command.keys.some(has)) {
-      const keys = command.keys.filter(has);
-      let token = command.group;
-      if (token === "new") s.groups.set((token = `g${++this.lastGroup}`), { title: command.title ?? "", color: command.color ?? "grey", collapsed: false });
-      if (token) {
-        if (command.title !== undefined) Object.assign(s.groups.get(token), { title: command.title, color: command.color });
-        if (command.collapsed !== undefined) s.groups.get(token).collapsed = command.collapsed;
-        this.regroup(s, keys, token);
-      } else
-        for (const t of s.tabs.filter((t) => keys.includes(t.key) && t.group)) {
-          const rest = s.tabs.filter((x) => x !== t);
-          const last = rest.findLastIndex((x) => x.group === t.group);
-          t.group = null;
-          if (last >= 0) (s.tabs = rest).splice(last + 1, 0, t);
-        }
-      this.emit(command.strip, null);
+      this.groupCommand(s, command);
       this.emit(command.strip, id);
     } else if (command.op === "arrange" && command.keys.some(has)) {
       const listed = command.keys.filter(has).map((key) => s.tabs.find((t) => t.key === key));
       listed.forEach((t, i) => {
-        t.pinned = i < command.pinned;
-        const from = s.tabs.indexOf(t);
-        if (from === i) return;
-        const [left, right] = (i > from ? [s.tabs[i], s.tabs[i + 1]] : [s.tabs[i - 1], s.tabs[i]]).map((x) => x?.group ?? null);
-        let group = t.group ?? null;
-        if (group !== left && group !== right) {
-          if (left && left === right) group = left;
-          else if (group && s.tabs.filter((x) => x.group === group).length > 1) group = null;
-        }
-        s.tabs.splice(from, 1);
-        s.tabs.splice(i, 0, t);
-        t.group = group;
+        if (t.pinned !== i < command.pinned) this.setTabPinned(s, t, i < command.pinned);
+        this.moveWebContentsAt(s, s.tabs.indexOf(t), i);
       });
       this.emit(command.strip, id);
     } else {
       this.outbox.push({ rev: ++this.rev, cmd: id, strips: [], rejected: true });
     }
     return true;
+  }
+  groupCommand(s, command) {
+    {
+      const tabs = s.tabs.filter((t) => command.keys.includes(t.key) && !t.pinned);
+      const range = (g) => [s.tabs.findIndex((t) => t.group === g), s.tabs.findLastIndex((t) => t.group === g)];
+      let token = command.group;
+      if (!token) {
+        for (const g of new Set(tabs.map((t) => t.group).filter(Boolean))) {
+          const members = s.tabs.filter((t) => t.group === g);
+          const [first, last] = range(g);
+          const mine = tabs.filter((t) => t.group === g);
+          const half = Math.floor(members.length / 2);
+          this.moveTabs(command.strip, mine.filter((t) => members.indexOf(t) < half), first, null);
+          this.moveTabs(command.strip, mine.filter((t) => members.indexOf(t) >= half), last + 1, null);
+        }
+      } else if (token === "new" && tabs.length) {
+        s.groups.set((token = `g${++this.lastGroup}`), { title: "", color: "grey", collapsed: false });
+        const start = s.tabs.indexOf(tabs[0]);
+        let at = start;
+        while (at < s.tabs.length && (s.tabs[at].pinned || (s.tabs[at].group && s.tabs[at].group === s.tabs[start].group))) at++;
+        this.moveTabs(command.strip, tabs, at, token);
+      } else if (s.groups.has(token)) {
+        const [first, last] = range(token);
+        this.moveTabs(command.strip, tabs.filter((t) => s.tabs.indexOf(t) < first), first, token);
+        this.moveTabs(command.strip, tabs.filter((t) => s.tabs.indexOf(t) > last), last + 1, token);
+      }
+      if (token && s.groups.has(token)) {
+        const look = s.groups.get(token);
+        if (command.title !== undefined) look.title = command.title;
+        if (command.color !== undefined) look.color = command.color;
+        if (command.collapsed !== undefined) look.collapsed = command.collapsed;
+        this.changed(command.strip);
+      }
+    }
   }
   deliver() {
     const out = this.outbox;
@@ -756,6 +807,24 @@ test("Chrome selecting a Peek's source dismisses the Peek instead of bouncing ba
   assert.equal(S().tabs[peek], undefined);
   assert.equal(shown(win.w), "a");
   assert.equal(chromeShown(win.strip), "a");
+});
+
+test("a Peek that Chrome put in its source's group doesn't send the strip round in circles when the group moves", async () => {
+  const win = windowWith("c", "d", "e", "f", "h", "a", "b");
+  const id = (u) => S().windows[win.w].tabIds.find((t) => urlOf(t) === u);
+  for (const u of ["c", "d", "e", "f", "h", "a", "b"]) S().activate(id(u));
+  const g = S().groupTabs([id("a"), id("b")], { pinned: false, name: "G" });
+  await settle(win);
+  const peek = S().openPeek(id("a"), "https://p.com/");
+  chrome.openedFrom(win.strip, peek, id("a"));
+  assert.deepEqual(chromeOrder(win.strip), ["c", "d", "e", "f", "h", "a", "p", "b"]);
+  assert.equal(chromeGroupOf(win.strip, "p"), chromeGroupOf(win.strip, "a"), "Chrome put the Peek in its source's group");
+  S().moveGroup(g, { pinned: false, beforeId: id("c") });
+  await settle(win);
+  assert.deepEqual(order(win.w), ["a", "b", "c", "d", "e", "f", "h"]);
+  assert.deepEqual(chromeOrder(win.strip).filter((u) => u !== "p"), order(win.w));
+  assert.ok(chromeGroupOf(win.strip, "a") && chromeGroupOf(win.strip, "a") === chromeGroupOf(win.strip, "b"), "a and b share one Chrome group");
+  assert.equal(chromeGroupOf(win.strip, "p"), null, "the Peek is out of the group");
 });
 
 test("an extension that shows a tab of another space that shares data, then discards the shown one, is obeyed: that space is shown and Chrome keeps the pick", async () => {

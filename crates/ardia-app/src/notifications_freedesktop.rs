@@ -23,6 +23,7 @@ pub const MAX_EARLY: usize = 16;
 pub const MAX_TITLE_BYTES: usize = 1024;
 pub const MAX_BODY_BYTES: usize = 4096;
 const EVICTION_WAIT: Duration = Duration::from_millis(250);
+const WITHDRAWAL_SHUTDOWN_WAIT: Duration = Duration::from_millis(200);
 const MAX_PENDING: usize = 16;
 const CLOSED_BY_USER: u32 = 2;
 const CALL_WAIT: Duration = Duration::from_secs(5);
@@ -445,14 +446,38 @@ struct Pending {
     posts: VecDeque<crate::counted::Counted<QueuedJob>>,
     removals: Option<crate::counted::Counted<QueuedJob>>,
     posting: Option<(String, Option<u64>, Arc<PostCancellation>)>,
-    withdrawal_progress: [u64; 2],
+    withdrawal_started: [u64; 2],
+    withdrawal_completed: [u64; 2],
     closed: bool,
 }
 
 #[derive(Default)]
 struct PostWait {
     waited: [bool; 2],
-    pending: Option<(Backend, u64)>,
+    pending: Option<(Capacity, u64)>,
+}
+
+#[derive(Clone, Copy)]
+enum Capacity {
+    Withdrawals(Backend),
+    Shown(Backend),
+}
+
+impl Capacity {
+    fn backend(self) -> Backend {
+        match self {
+            Self::Withdrawals(backend) | Self::Shown(backend) => backend,
+        }
+    }
+
+    fn is_full(self, shared: &Shared) -> bool {
+        match self {
+            Self::Withdrawals(backend) => {
+                shared.state(backend).tracked.lock().withdrawals.len() >= MAX_TRACKED
+            }
+            Self::Shown(_) => shared.active_count() >= MAX_TRACKED,
+        }
+    }
 }
 
 struct QueuedJob {
@@ -492,15 +517,42 @@ impl JobQueue {
         }
     }
 
-    fn withdrawal_progress(&self) -> [u64; 2] {
-        self.pending.lock().withdrawal_progress
+    fn next_withdrawal_generation(&self, backend: Backend) -> u64 {
+        self.pending.lock().withdrawal_started[backend.index()] + 1
     }
 
-    fn withdrawal_finished(&self, backend: Backend) {
+    fn withdrawal_started(&self, backend: Backend) -> u64 {
         let mut pending = self.pending.lock();
-        pending.withdrawal_progress[backend.index()] =
-            pending.withdrawal_progress[backend.index()].wrapping_add(1);
+        let started = &mut pending.withdrawal_started[backend.index()];
+        *started += 1;
+        *started
+    }
+
+    fn withdrawal_finished(&self, backend: Backend, generation: u64) {
+        let mut pending = self.pending.lock();
+        let completed = &mut pending.withdrawal_completed[backend.index()];
+        *completed = (*completed).max(generation);
         self.ready.notify_one();
+    }
+
+    fn withdrawal_slot_freed(&self) {
+        let _pending = self.pending.lock();
+        self.ready.notify_one();
+    }
+
+    fn flush_withdrawals(&self, generations: [u64; 2]) {
+        let deadline = Instant::now() + WITHDRAWAL_SHUTDOWN_WAIT;
+        let mut pending = self.pending.lock();
+        while pending
+            .withdrawal_completed
+            .iter()
+            .zip(generations)
+            .any(|(&completed, requested)| completed < requested)
+        {
+            if self.ready.wait_until(&mut pending, deadline).timed_out() {
+                break;
+            }
+        }
     }
 
     fn defer(&self, job: Job, wait: PostWait) {
@@ -603,7 +655,7 @@ impl JobQueue {
         }
     }
 
-    fn next(&self) -> Option<crate::counted::Counted<QueuedJob>> {
+    fn next(&self, shared: &Shared) -> Option<crate::counted::Counted<QueuedJob>> {
         let mut pending = self.pending.lock();
         pending.posting = None;
         loop {
@@ -613,9 +665,14 @@ impl JobQueue {
             let mut blocked = HashSet::new();
             let index = pending.posts.iter().position(|post| {
                 if !pending.closed
-                    && post.get().wait.pending.is_some_and(|(backend, progress)| {
-                        pending.withdrawal_progress[backend.index()] == progress
-                    })
+                    && post
+                        .get()
+                        .wait
+                        .pending
+                        .is_some_and(|(capacity, generation)| {
+                            pending.withdrawal_completed[capacity.backend().index()] < generation
+                                && capacity.is_full(shared)
+                        })
                 {
                     blocked.insert(post.get().id());
                     return false;
@@ -1175,27 +1232,31 @@ async fn withdrawal_lane(
         };
         if let Some(at) = at {
             if !due {
-                futures_lite::future::or(
-                    async {
-                        let _ = changes.next().await;
-                    },
-                    async {
+                let open =
+                    futures_lite::future::or(async { changes.next().await.is_some() }, async {
                         async_io::Timer::at(at).await;
-                    },
-                )
-                .await;
+                        true
+                    })
+                    .await;
+                if !open {
+                    return;
+                }
                 continue;
             }
+            let generation = jobs.withdrawal_started(backend);
             let state = shared.state(backend);
             let owner = state.service.lock().owner.clone();
             if let Some(owner) = owner {
-                withdraw_batch(state, connection, backend, &owner, CLOSE_ATTEMPTS).await;
+                withdraw_batch(state, connection, backend, &owner, CLOSE_ATTEMPTS, || {
+                    jobs.withdrawal_slot_freed();
+                })
+                .await;
                 if !state.tracked.lock().closing_servers(None).is_empty() {
                     let mut deadline = deadline.lock();
                     deadline.get_or_insert_with(|| Instant::now() + shared.withdrawal_backoff);
                 }
             }
-            jobs.withdrawal_finished(backend);
+            jobs.withdrawal_finished(backend, generation);
         } else if changes.next().await.is_none() {
             return;
         }
@@ -1208,6 +1269,7 @@ async fn withdraw_batch(
     backend: Backend,
     owner: &str,
     attempts: usize,
+    slot_freed: impl Fn(),
 ) {
     let claim = NEXT_WITHDRAWAL.fetch_add(1, Ordering::Relaxed);
     let servers = {
@@ -1222,6 +1284,7 @@ async fn withdraw_batch(
         }
         servers
     };
+    let slot_freed = &slot_freed;
     futures::future::join_all(servers.into_iter().map(|server| async move {
         let mut closed = false;
         for attempt in 0..attempts {
@@ -1242,15 +1305,26 @@ async fn withdraw_batch(
                 }
             }
         }
-        let mut tracked = state.tracked.lock();
-        if tracked.closing_requests.get(&server) == Some(&claim) {
-            tracked.closing_requests.remove(&server);
-            if closed {
-                tracked.forget_server(server);
+        {
+            let mut tracked = state.tracked.lock();
+            if tracked.closing_requests.get(&server) == Some(&claim) {
+                tracked.closing_requests.remove(&server);
+                if closed {
+                    tracked.forget_server(server);
+                }
             }
+        }
+        if closed {
+            slot_freed();
         }
     }))
     .await;
+}
+
+enum Slot {
+    Available,
+    Evicted(Backend),
+    Closing(Backend),
 }
 
 fn reserve_slot(
@@ -1258,14 +1332,25 @@ fn reserve_slot(
     connection: &zbus::Connection,
     id: &str,
     cancelled: &PostCancellation,
-) -> zbus::Result<Option<Backend>> {
+) -> zbus::Result<Slot> {
     if shared.active_count() < MAX_TRACKED
         || shared
             .states
             .iter()
             .any(|state| state.tracked.lock().server_of(id).is_some())
     {
-        return Ok(None);
+        return Ok(Slot::Available);
+    }
+    if let Some(backend) = Backend::ALL.into_iter().find(|&backend| {
+        shared
+            .state(backend)
+            .tracked
+            .lock()
+            .shown
+            .iter()
+            .any(|entry| entry.closing)
+    }) {
+        return Ok(Slot::Closing(backend));
     }
     let mut candidates = Vec::new();
     for backend in Backend::ALL {
@@ -1288,7 +1373,7 @@ fn reserve_slot(
     let deadline = Instant::now() + CALL_WAIT;
     for (_, backend, owner, server) in candidates {
         if cancelled.cancelled() || shared.active_count() < MAX_TRACKED {
-            return Ok(None);
+            return Ok(Slot::Available);
         }
         let tracker = &shared.state(backend).tracked;
         if tracker.lock().withdrawals.len() >= MAX_TRACKED - 1 {
@@ -1306,17 +1391,17 @@ fn reserve_slot(
         match result {
             Some(Ok(())) => {
                 tracked.forget_server(server);
-                return Ok(None);
+                return Ok(Slot::Available);
             }
             Some(Err(zbus::Error::MethodError(..))) => tracked.demote_eviction_candidate(server),
             _ => {
                 tracked.defer_withdrawal(server);
-                return Ok(Some(backend));
+                return Ok(Slot::Evicted(backend));
             }
         }
     }
     if cancelled.cancelled() || shared.active_count() < MAX_TRACKED {
-        return Ok(None);
+        return Ok(Slot::Available);
     }
     Err(zbus::Error::Failure(
         "no notification tracking slot is available".into(),
@@ -1350,7 +1435,7 @@ fn post_to(
     cancelled: &PostCancellation,
     done: &mut Option<PostDone>,
     withdrawals: &mut Withdrawals,
-) -> zbus::Result<Option<Backend>> {
+) -> zbus::Result<Option<Capacity>> {
     let owner = service
         .owner
         .as_deref()
@@ -1367,17 +1452,21 @@ fn post_to(
         return Ok(None);
     }
     if state.tracked.lock().withdrawals.len() >= MAX_TRACKED {
-        return Ok(Some(service.backend));
+        return Ok(Some(Capacity::Withdrawals(service.backend)));
     }
     if previous
         .tracked
         .lock()
         .replacement_needs_withdrawal_slot(&note.id)
     {
-        return Ok(Some(previous_backend));
+        return Ok(Some(Capacity::Withdrawals(previous_backend)));
     }
-    if let Some(backend) = reserve_slot(shared, connection, &note.id, cancelled)? {
-        withdrawals.schedule(backend, Instant::now() + shared.withdrawal_backoff);
+    match reserve_slot(shared, connection, &note.id, cancelled)? {
+        Slot::Available => {}
+        Slot::Evicted(backend) => {
+            withdrawals.schedule(backend, Instant::now() + shared.withdrawal_backoff)
+        }
+        Slot::Closing(backend) => return Ok(Some(Capacity::Shown(backend))),
     }
     if cancelled.cancelled() {
         return Ok(None);
@@ -1570,7 +1659,7 @@ fn show(
     cancelled: &PostCancellation,
     done: &mut Option<PostDone>,
     withdrawals: &mut Withdrawals,
-) -> zbus::Result<Option<Backend>> {
+) -> zbus::Result<Option<Capacity>> {
     let service = service_for_post(shared, connection, note.silent)?;
     let backend = service.backend;
     match post_to(
@@ -1609,10 +1698,12 @@ fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
     let mut connection: Option<zbus::Connection> = None;
     let mut listener = None;
     let mut withdrawals = None;
-    while let Some(queued) = jobs.next() {
+    let mut explicit_removals = [0; 2];
+    while let Some(queued) = jobs.next(&shared) {
         queued.run(|QueuedJob { job, mut wait }| {
             if connection.as_ref().is_some_and(zbus::Connection::is_closed) {
                 withdrawals = None;
+                explicit_removals = [0; 2];
                 connection = None;
                 listener = None;
                 for backend in Backend::ALL {
@@ -1648,7 +1739,6 @@ fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
             }
             match job {
                 Job::Show(note, mut done, cancelled) => {
-                    let progress = jobs.withdrawal_progress();
                     let shown = match (&connection, &mut withdrawals) {
                         (Some(connection), Some(withdrawals)) => {
                             match show(
@@ -1659,9 +1749,11 @@ fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
                                 &mut done,
                                 withdrawals,
                             ) {
-                                Ok(Some(backend)) if !wait.waited[backend.index()] => {
+                                Ok(Some(capacity)) if !wait.waited[capacity.backend().index()] => {
+                                    let backend = capacity.backend();
                                     wait.waited[backend.index()] = true;
-                                    wait.pending = Some((backend, progress[backend.index()]));
+                                    wait.pending =
+                                        Some((capacity, jobs.next_withdrawal_generation(backend)));
                                     if !cancelled.explicitly_cancelled() {
                                         jobs.defer(Job::Show(note, done, cancelled), wait);
                                         withdrawals.schedule(backend, Instant::now());
@@ -1702,6 +1794,8 @@ fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
                                 .closing_servers(Some(&ids))
                                 .is_empty()
                             {
+                                explicit_removals[backend.index()] =
+                                    jobs.next_withdrawal_generation(backend);
                                 withdrawals.schedule(backend, Instant::now());
                             }
                         }
@@ -1710,6 +1804,7 @@ fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
             }
         });
     }
+    jobs.flush_withdrawals(explicit_removals);
     drop(withdrawals);
     if let Some(connection) = connection {
         let _ = run(connection.close());
@@ -2076,6 +2171,7 @@ mod tests {
                 let mut failed_closes = 0usize;
                 let mut hold_next_close = false;
                 let mut hold_all_closes = false;
+                let mut held_closes = VecDeque::new();
                 let mut deferred_close = None;
                 let mut portal_version = 2u32;
                 let mut capabilities_attempts = 0;
@@ -2157,6 +2253,7 @@ mod tests {
                             let (server,): (u32,) = message.body().deserialize()?;
                             let _ = heard.send(Heard::Close(server));
                             if hold_all_closes {
+                                held_closes.push_back(message.clone());
                                 continue;
                             }
                             if std::mem::take(&mut hold_next_close) {
@@ -2204,6 +2301,12 @@ mod tests {
                         }
                         Some("HoldAllCloses") => {
                             hold_all_closes = true;
+                            connection.reply(&header, &()).await?;
+                        }
+                        Some("FinishOneClose") => {
+                            if let Some(message) = held_closes.pop_front() {
+                                connection.reply(&message.header(), &()).await?;
+                            }
                             connection.reply(&header, &()).await?;
                         }
                         Some(method @ ("FinishClose" | "FailHeldClose")) => {
@@ -2485,7 +2588,7 @@ mod tests {
         );
         assert!(posts.try_recv().unwrap().failed);
         assert!(matches!(
-            queue.next().unwrap().into_inner().job,
+            queue.next(&notifier.shared).unwrap().into_inner().job,
             Job::Show(note, _, _) if note.id == "0"
         ));
         notifier.post_rich(&note("accepted"));
@@ -2509,7 +2612,7 @@ mod tests {
         );
         notifier.post_rich(&note("posting"));
         assert!(matches!(
-            queue.next().unwrap().into_inner().job,
+            queue.next(&notifier.shared).unwrap().into_inner().job,
             Job::Show(note, _, _) if note.id == "posting"
         ));
         for id in 0..MAX_PENDING {
@@ -2525,11 +2628,11 @@ mod tests {
         notifier.post_rich(&note("shown"));
 
         assert!(matches!(
-            queue.next().unwrap().into_inner().job,
+            queue.next(&notifier.shared).unwrap().into_inner().job,
             Job::Remove(ids) if ids == HashSet::from(["shown".into(), "posting".into()])
         ));
         assert!(matches!(
-            queue.next().unwrap().into_inner().job,
+            queue.next(&notifier.shared).unwrap().into_inner().job,
             Job::Show(note, _, _) if note.id == "1"
         ));
         assert!(matches!(
@@ -2795,6 +2898,7 @@ mod tests {
             Backend::Desktop,
             &owner,
             1,
+            || {},
         ));
         let mut attempted = (0..2)
             .map(|_| match hearing.recv_timeout(CALL_WAIT).unwrap() {
@@ -3709,6 +3813,156 @@ mod tests {
         let tracked = portal.tracked.lock();
         assert!(tracked.withdrawals.len() < MAX_TRACKED);
         assert_eq!(tracked.server_of("replace"), None);
+    }
+
+    #[test]
+    fn a_capacity_wait_ignores_the_batch_that_started_before_the_post() {
+        let bus = PrivateBus::start();
+        let (notifier, hearing) = desktop_and_portal(&bus);
+        notifier.post_rich(&note("portal"));
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::Portal(_)
+        ));
+        let portal = notifier.shared.state(Backend::Portal);
+        {
+            let mut tracked = portal.tracked.lock();
+            tracked.add("first-batch", 1200, false, Vec::new(), false);
+            tracked.defer_withdrawal(1200);
+        }
+        call_fake_backend(&bus.address, Backend::Portal, "HoldClose");
+        notifier.remove(&["first-batch".into()]);
+        assert!(matches!(
+            hearing.recv_timeout(CALL_WAIT).unwrap(),
+            Heard::RemovePortal(id) if id == portal_id(1200)
+        ));
+        {
+            let mut tracked = portal.tracked.lock();
+            tracked.add("replace", 1201, false, Vec::new(), false);
+            for slot in 0..MAX_TRACKED - 1 {
+                let server = 2000 + slot as u32;
+                tracked.add(&slot.to_string(), server, false, Vec::new(), false);
+                tracked.defer_withdrawal(server);
+            }
+        }
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &note("replace"),
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        wait_for_capacity(&notifier);
+        call_fake_backend(&bus.address, Backend::Portal, "FailCloseBatch");
+        call_fake_backend(&bus.address, Backend::Portal, "FailHeldClose");
+        assert!(!report.recv_timeout(CALL_WAIT).unwrap().failed);
+        wait_for_withdrawals(&notifier, Backend::Portal);
+    }
+
+    fn wait_for_capacity(notifier: &DesktopNotifications) {
+        let end = Instant::now() + Duration::from_secs(2);
+        let jobs = notifier.jobs.lock().as_ref().unwrap().clone();
+        while !jobs
+            .pending
+            .lock()
+            .posts
+            .iter()
+            .any(|job| job.get().wait.pending.is_some())
+        {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_post_at_capacity_waits_for_a_closing_slot_without_evicting() {
+        for closing in [1, MAX_TRACKED] {
+            let bus = PrivateBus::start();
+            let (notifier, hearing) = desktop_and_portal(&bus);
+            *notifier.shared.preferred.lock() = Backend::Desktop;
+            let (posted, first) = mpsc::channel();
+            notifier.post_rich_reporting(
+                &note("first"),
+                Box::new(move |report| posted.send(report).unwrap()),
+            );
+            assert!(matches!(
+                hearing.recv_timeout(CALL_WAIT).unwrap(),
+                Heard::Notify { .. }
+            ));
+            assert!(!first.recv_timeout(CALL_WAIT).unwrap().failed);
+            let desktop = notifier.shared.state(Backend::Desktop);
+            {
+                let mut tracked = desktop.tracked.lock();
+                for slot in 1..MAX_TRACKED {
+                    tracked.add(
+                        &slot.to_string(),
+                        2000 + slot as u32,
+                        false,
+                        Vec::new(),
+                        false,
+                    );
+                }
+            }
+            let ids: Vec<_> = std::iter::once("first".into())
+                .chain((1..closing).map(|slot| slot.to_string()))
+                .collect();
+            call_fake_service(&bus.address, "HoldAllCloses");
+            notifier.remove(&ids);
+            let withdrawn: HashSet<_> = (0..closing)
+                .map(|_| match hearing.recv_timeout(CALL_WAIT).unwrap() {
+                    Heard::Close(server) => server,
+                    event => panic!("expected a withdrawal, got {event:?}"),
+                })
+                .collect();
+            let expected = std::iter::once(42)
+                .chain((1..closing).map(|slot| 2000 + slot as u32))
+                .collect();
+            assert_eq!(withdrawn, expected);
+            let (posted, report) = mpsc::channel();
+            notifier.post_rich_reporting(
+                &note("new"),
+                Box::new(move |report| posted.send(report).unwrap()),
+            );
+            wait_for_capacity(&notifier);
+            assert!(hearing.try_recv().is_err());
+            call_fake_service(&bus.address, "FinishOneClose");
+            assert!(!report.recv_timeout(Duration::from_secs(2)).unwrap().failed);
+            let tracked = desktop.tracked.lock();
+            assert_eq!(tracked.shown.len(), MAX_TRACKED);
+            assert!(tracked.server_of("new").is_some());
+            for slot in closing..MAX_TRACKED {
+                assert_eq!(
+                    tracked.server_of(&slot.to_string()),
+                    Some(2000 + slot as u32)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shutdown_sends_an_explicit_removal_and_stops_a_hung_withdrawal() {
+        let bus = PrivateBus::start();
+        let (notifier, hearing) = desktop_and_portal(&bus);
+        let (posted, report) = mpsc::channel();
+        notifier.post_rich_reporting(
+            &note("remove-on-drop"),
+            Box::new(move |report| posted.send(report).unwrap()),
+        );
+        let Heard::Portal(server) = hearing.recv_timeout(CALL_WAIT).unwrap() else {
+            panic!("expected a portal notification");
+        };
+        assert!(!report.recv_timeout(CALL_WAIT).unwrap().failed);
+        call_fake_backend(&bus.address, Backend::Portal, "HoldClose");
+        let shared = Arc::downgrade(&notifier.shared);
+        notifier.remove(&["remove-on-drop".into()]);
+        drop(notifier);
+        assert!(matches!(
+            hearing.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Heard::RemovePortal(id) if id == server
+        ));
+        let end = Instant::now() + Duration::from_secs(2);
+        while shared.strong_count() != 0 {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

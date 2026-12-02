@@ -464,7 +464,7 @@ mod platform {
     struct State {
         watcher: Option<notify::RecommendedWatcher>,
         streams: Vec<String>,
-        root_watching: bool,
+        root_streams: usize,
         roots: Vec<Root>,
     }
 
@@ -490,7 +490,8 @@ mod platform {
     }
 
     thread_local! {
-        static DELIVERING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static DELIVERING: std::cell::Cell<*const Shared> =
+            const { std::cell::Cell::new(std::ptr::null()) };
     }
 
     fn counts(kind: EventKind) -> bool {
@@ -574,9 +575,11 @@ mod platform {
                         }
                     }
                     if !hits.is_empty() {
-                        DELIVERING.with(|d| d.set(true));
-                        on_change(hits);
-                        DELIVERING.with(|d| d.set(false));
+                        DELIVERING.with(|delivering| {
+                            let previous = delivering.replace(shared.as_ptr());
+                            on_change(hits);
+                            delivering.set(previous);
+                        });
                     }
                 }
                 Delivery::Flush(done) => {
@@ -586,7 +589,6 @@ mod platform {
         }
     }
 
-    #[cfg(target_os = "linux")]
     fn ancestor_paths(streams: &[String]) -> std::collections::BTreeSet<String> {
         use std::path::Path;
 
@@ -610,7 +612,7 @@ mod platform {
                 state: Mutex::new(State {
                     watcher: None,
                     streams: Vec::new(),
-                    root_watching: false,
+                    root_streams: 0,
                     roots: Vec::new(),
                 }),
             });
@@ -650,7 +652,7 @@ mod platform {
                 }
             }
             state.streams.clear();
-            state.root_watching = false;
+            state.root_streams = 0;
             state.watcher = None;
         }
 
@@ -677,7 +679,6 @@ mod platform {
                 .iter()
                 .cloned()
                 .map(|stream| (stream, RecursiveMode::Recursive));
-            #[cfg(target_os = "linux")]
             let watches = watches.chain(
                 ancestor_paths(&paths)
                     .into_iter()
@@ -687,7 +688,7 @@ mod platform {
                 match watcher.watch(std::path::Path::new(&stream), mode) {
                     Ok(()) => {
                         state.streams.push(stream);
-                        state.root_watching |= mode == RecursiveMode::Recursive;
+                        state.root_streams += usize::from(mode == RecursiveMode::Recursive);
                     }
                     Err(problem) => log::warn!("[watch] a folder can't be watched: {problem}"),
                 }
@@ -707,7 +708,7 @@ mod platform {
                 .iter()
                 .map(|r| (&r.real, &r.stream))
                 .eq(state.roots.iter().map(|r| (&r.real, &r.stream)));
-            let missing = !state.root_watching && !next.is_empty();
+            let missing = same && state.root_streams < stream_paths(&next).len();
             *shared.roots.lock() = next.clone();
             let previous = std::mem::replace(&mut state.roots, next);
             if reopen || !same || missing {
@@ -731,7 +732,7 @@ mod platform {
         }
 
         pub fn flush(&self) {
-            if DELIVERING.with(|d| d.get()) {
+            if DELIVERING.with(|delivering| delivering.get() == Arc::as_ptr(&self.shared)) {
                 return;
             }
             let (done, flushed) = mpsc::sync_channel(1);
@@ -751,7 +752,7 @@ mod platform {
         }
 
         pub fn watching(&self) -> bool {
-            self.shared.state.lock().root_watching
+            self.shared.state.lock().root_streams != 0
         }
     }
 
@@ -777,6 +778,102 @@ mod platform {
                 .recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap(),
             roots
+        );
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn unchanged_roots_retry_a_failed_registration_after_partial_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("plugins");
+        let second = dir.path().join("themes");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        let roots =
+            [first, second.clone()].map(|path| Root::new(path.to_str().unwrap().to_owned()));
+        std::fs::remove_dir(&second).unwrap();
+
+        let watcher = FolderWatcher::new(Box::new(|_| {}));
+        let mut state = watcher.shared.state.lock();
+        FolderWatcher::set_roots(&watcher.shared, &mut state, roots.to_vec(), false);
+        assert!(state.streams.contains(&roots[0].stream));
+        assert!(!state.streams.contains(&roots[1].stream));
+
+        std::fs::create_dir(&second).unwrap();
+        FolderWatcher::set_roots(&watcher.shared, &mut state, roots.to_vec(), false);
+        assert!(state.streams.contains(&roots[0].stream));
+        assert!(state.streams.contains(&roots[1].stream));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_watcher_callback_flushes_other_watchers_after_their_delivery() {
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap().to_owned();
+        let wait = Duration::from_secs(5);
+        let rescan = || notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        let (inside_second, second_started) = mpsc::channel();
+        let (resume_second, resume) = mpsc::channel();
+        let resume = Mutex::new(resume);
+        let second = Arc::new(FolderWatcher::new(Box::new(move |_| {
+            inside_second.send(()).unwrap();
+            resume.lock().recv_timeout(wait).unwrap();
+        })));
+        second.watch(vec![path.clone()]);
+        noticed(&second.shared, Ok(rescan()));
+        second_started.recv_timeout(wait).unwrap();
+
+        let (inside_first, first_started) = mpsc::channel();
+        let (flushed, finished) = mpsc::channel();
+        let first = FolderWatcher::new(Box::new(move |_| {
+            inside_first.send(()).unwrap();
+            second.flush();
+            flushed.send(()).unwrap();
+        }));
+        first.watch(vec![path]);
+        noticed(&first.shared, Ok(rescan()));
+        first_started.recv_timeout(wait).unwrap();
+        let early = finished.recv_timeout(Duration::from_millis(250));
+        resume_second.send(()).unwrap();
+
+        assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
+        finished.recv_timeout(wait).unwrap();
+    }
+
+    #[cfg(all(test, windows))]
+    #[test]
+    fn replacing_an_existing_windows_directory_keeps_the_watch_live() {
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("plugins");
+        std::fs::create_dir(&folder).unwrap();
+        let paths = vec![folder.to_str().unwrap().to_owned()];
+        let (changes, received) = mpsc::channel();
+        let watcher = FolderWatcher::new(Box::new(move |paths| {
+            let _ = changes.send(paths);
+        }));
+        watcher.watch(paths.clone());
+        assert!(watcher.watching());
+
+        std::fs::rename(&folder, dir.path().join("plugins-old")).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        assert_eq!(
+            received
+                .recv_timeout(Duration::from_secs(5))
+                .expect("replacement event"),
+            paths
+        );
+        watcher.flush();
+        while received.try_recv().is_ok() {}
+        std::fs::write(folder.join("plugin.json"), "{}").unwrap();
+        assert_eq!(
+            received
+                .recv_timeout(Duration::from_secs(5))
+                .expect("write in replacement folder"),
+            paths
         );
     }
 

@@ -138,10 +138,14 @@ if [[ "$(basename "$1")" == gpui-checks.sh ]]; then
       continue
     fi
     if [[ "$arg" == --touched ]]; then
-      if ! touched=$("$top/scripts/gpui-checks.sh" --print-touched); then
+      touched_status=0
+      touched_raw=$("$top/scripts/gpui-checks.sh" --print-touched; rc=$?; printf x; exit "$rc") || touched_status=$?
+      if ((touched_status != 0)); then
         say "couldn't resolve --touched crates via scripts/gpui-checks.sh --print-touched"
         exit 1
       fi
+      touched="${touched_raw%x}"
+      touched="${touched%$'\n'}"
       if ! validate_crates_list "$touched"; then
         say "scripts/gpui-checks.sh --print-touched returned an invalid crate list: '$touched'"
         exit 1

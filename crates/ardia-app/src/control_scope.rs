@@ -139,15 +139,25 @@ mod tests {
             });
         });
         waiting.recv().expect("first scope holds its book");
-        let second_value = second.run(|| {
-            COUNTS.with(|n| {
-                *n += 7;
-                *n
-            })
+        let (got_tx, got_rx) = std::sync::mpsc::channel();
+        let peer = std::thread::spawn(move || {
+            let value = second.run(|| {
+                COUNTS.with(|n| {
+                    *n += 7;
+                    *n
+                })
+            });
+            let _ = got_tx.send(value);
         });
-        assert_eq!(second_value, 7);
+        let result = got_rx.recv_timeout(std::time::Duration::from_secs(2));
         let _ = release.send(());
         holder.join().expect("holder");
+        peer.join().expect("peer");
+        assert_eq!(
+            result,
+            Ok(7),
+            "second scope must not wait on the first scope's book"
+        );
     }
 
     const KNOWN_PROCESS_WIDE: &[&str] = &[

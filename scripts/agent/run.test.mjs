@@ -238,6 +238,7 @@ test("--touched CI fallback fails loudly on invalid --print-touched output or fa
       ["exits non-zero", "#!/bin/bash\nexit 65\n", /couldn't resolve --touched crates/],
       ["prints empty", "#!/bin/bash\nexit 0\n", /invalid crate list: ''/],
       ["prints multiline none+crate", "#!/bin/bash\nprintf 'none\\nardia-app\\n'\n", /invalid crate list:/],
+      ["prints trailing blank line", "#!/bin/bash\nprintf 'none\\n\\n'\n", /invalid crate list:/],
       ["prints whitespace split no ne", "#!/bin/bash\nprintf 'no ne\\n'\n", /invalid crate list: 'no ne'/],
       ["prints flag token", "#!/bin/bash\nprintf -- '--bogus\\n'\n", /invalid crate list: '--bogus'/],
       ["prints none with dirty crates", "#!/bin/bash\necho none\n", /returned 'none' while crates\/ has local changes/],

@@ -223,6 +223,15 @@ impl Shell {
                     let _ = handle.update(cx, |_, window, _| window.activate_window());
                 }
             }
+            ShellEffect::ActivateNotification { window, token } => {
+                if !self.coordinator.config().background
+                    && let Some(handle) = self.coordinator.gpui_window(&window)
+                {
+                    let _ = handle.update(cx, |_, window, _| {
+                        window.activate_window_with_token(token.as_deref());
+                    });
+                }
+            }
             ShellEffect::OpenUtility(
                 kind @ (UtilityWindowKind::Onboarding | UtilityWindowKind::Intro),
             ) if !self.presented_browser => {

@@ -118,6 +118,10 @@ pub enum ShellEffect {
     FocusWindow {
         window: WindowId,
     },
+    ActivateNotification {
+        window: WindowId,
+        token: Option<String>,
+    },
     OpenUtility(UtilityWindowKind),
     UtilityCommand {
         kind: UtilityWindowKind,

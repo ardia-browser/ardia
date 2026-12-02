@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use super::services::{self, PageMessage, js_string, url_origin};
 use super::site_answers::{self, NOTIFICATIONS};
 use crate::coordinator::{AppCoordinator, ShellEffect};
-use crate::notifications::{NotificationResponse, Notifier, PostReport, RichNotification};
+use crate::notifications::{
+    NotificationResponse, Notifier, PostReport, Responder, RichNotification,
+};
 
 pub const REQUEST_PREFIX: &str = "wk-notify-";
 pub const SHOWN_PER_SCOPE: usize = 50;
@@ -532,7 +534,7 @@ pub fn web_failure_properties(
     use crate::notifications::IconPosted;
     use serde_json::json;
     let icon_status = match &report.icon {
-        IconPosted::Attached => "attached",
+        IconPosted::Attached | IconPosted::Copied => "attached",
         IconPosted::Rejected(_) => "attachment_rejected",
         IconPosted::None if sent.icon_requested => sent.icon_failure.unwrap_or("download_failed"),
         IconPosted::None => "none",
@@ -709,16 +711,19 @@ impl AppCoordinator {
         *COORDINATOR
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(self.weak());
+        #[cfg(target_os = "macos")]
+        crate::notifications::install_responder(self.notification_responder());
+    }
+
+    fn notification_responder(&self) -> Responder {
         let me = self.weak();
-        crate::notifications::install_responder(Arc::new(move |response| {
+        Arc::new(move |response| {
             if let Some(c) = me.upgrade() {
                 c.post(move |c| {
-                    #[cfg(target_os = "macos")]
-                    super::notification_hub::activate_on_click(&response.action);
                     c.handle_notification_response(&response);
                 });
             }
-        }));
+        })
     }
 
     fn webkit_notify_reply(&self, tab: &TabId, detail: Value) {
@@ -965,7 +970,12 @@ impl AppCoordinator {
 
     fn web_notifier(&self) -> &dyn Notifier {
         self.web_notifier
-            .get_or_init(|| crate::notifications::system(self.config.background))
+            .get_or_init(|| {
+                crate::notifications::system(
+                    self.config.background,
+                    Some(self.notification_responder()),
+                )
+            })
             .as_ref()
     }
 
@@ -1193,6 +1203,8 @@ impl AppCoordinator {
 
     pub(crate) fn handle_notification_response(&self, response: &NotificationResponse) -> bool {
         if response.id == super::notification_hub::ENGINE_RESPONSE_ID {
+            #[cfg(target_os = "macos")]
+            super::notification_hub::activate_on_click(&response.action);
             ardia_telemetry::counts::count("worker_notification_responses");
             return true;
         }
@@ -1206,11 +1218,18 @@ impl AppCoordinator {
             .collect();
         let engine = info.get("engineId").map(|e| (*e).to_owned());
         let post = info.get("postToken").and_then(|v| v.parse::<u64>().ok());
-        if let Some(engine) = &engine
-            && posted_entry(&response.id)
-                .is_some_and(|p| p.engine == *engine && post.is_none_or(|t| p.post == t))
-        {
-            with_book(|book| book.posted.remove(&response.id));
+        let current = with_book(|book| {
+            if book.posted.get(&response.id).is_some_and(|entry| {
+                engine.as_ref() == Some(&entry.engine) && post == Some(entry.post)
+            }) {
+                book.posted.remove(&response.id);
+                true
+            } else {
+                false
+            }
+        });
+        if !current {
+            return true;
         }
         let state = self.store().snapshot();
         let tab = info
@@ -1220,11 +1239,14 @@ impl AppCoordinator {
         if let Some((tab, window)) = &tab
             && response.action == "click"
         {
+            #[cfg(target_os = "macos")]
+            super::notification_hub::activate_on_click(&response.action);
             count("notificationClicked");
             ardia_telemetry::counts::count("web_notification_clicks");
             self.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
-            self.effect(ShellEffect::FocusWindow {
+            self.effect(ShellEffect::ActivateNotification {
                 window: window.clone(),
+                token: response.activation_token.clone(),
             });
             self.mark_dirty();
         }
@@ -1357,7 +1379,7 @@ mod tests {
     }
 
     fn notes_app(launch: &str) -> (Arc<AppCoordinator>, TabId) {
-        let app = notes_coordinator(launch, false);
+        let app = notes_coordinator(launch, true);
         app.start();
         app.pump();
         let window = app
@@ -1394,7 +1416,36 @@ mod tests {
         let background = notes_coordinator("background-notifications", config.background);
         assert!(!foreground.web_notifier().app_active());
         assert!(background.web_notifier().app_active());
-        assert!(crate::notifications::system(config.background).app_active());
+        assert!(crate::notifications::system(config.background, None).app_active());
+    }
+
+    #[test]
+    fn an_old_or_removed_notification_cannot_focus_its_tab() {
+        let (app, tab) = notes_app("stale-notifications");
+        let id = "web:stale-notifications";
+        let wire = "old-notification";
+        let first = note_posted(id, wire);
+        let second = note_posted(id, wire);
+        let mut response = NotificationResponse {
+            id: id.into(),
+            action: "click".into(),
+            activation_token: Some("stale-token".into()),
+            info: vec![
+                ("tabId".into(), tab.to_string()),
+                ("engineId".into(), wire.into()),
+                ("postToken".into(), first.to_string()),
+            ],
+        };
+        assert!(app.handle_notification_response(&response));
+        assert_eq!(posted_entry(id).unwrap().post, second);
+        app.close_web_notification(wire);
+        response.info[2].1 = second.to_string();
+        assert!(app.handle_notification_response(&response));
+        assert!(
+            !app.take_effects()
+                .iter()
+                .any(|effect| matches!(effect, ShellEffect::ActivateNotification { .. }))
+        );
     }
 
     fn taken(field: &str) -> u64 {
@@ -1432,11 +1483,13 @@ mod tests {
         let (app, _tab) = notes_app("notes-engine-response");
         let _ = taken("worker_notification_responses");
         assert!(app.handle_notification_response(&NotificationResponse {
+            activation_token: None,
             id: super::super::notification_hub::ENGINE_RESPONSE_ID.to_owned(),
             action: String::new(),
             info: Vec::new(),
         }));
         assert!(!app.handle_notification_response(&NotificationResponse {
+            activation_token: None,
             id: "other:1".to_owned(),
             action: "click".to_owned(),
             info: Vec::new(),
@@ -1676,7 +1729,7 @@ mod tests {
     }
 
     #[test]
-    fn an_icon_macos_didnt_take_is_deleted_after_the_post() {
+    fn a_temp_icon_is_deleted_unless_the_notifier_needs_the_file() {
         let png = png_of(16, 16);
         for (report, kept) in [
             (
@@ -1689,6 +1742,13 @@ mod tests {
             (
                 PostReport {
                     icon: crate::notifications::IconPosted::Rejected(None),
+                    ..PostReport::default()
+                },
+                false,
+            ),
+            (
+                PostReport {
+                    icon: crate::notifications::IconPosted::Copied,
                     ..PostReport::default()
                 },
                 false,

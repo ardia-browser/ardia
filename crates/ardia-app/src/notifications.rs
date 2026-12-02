@@ -18,6 +18,7 @@ pub struct RichNotification {
 pub struct NotificationResponse {
     pub id: String,
     pub action: String,
+    pub activation_token: Option<String>,
     pub info: Vec<(String, String)>,
 }
 
@@ -28,6 +29,7 @@ pub enum IconPosted {
     #[default]
     None,
     Attached,
+    Copied,
     Rejected(Option<i64>),
 }
 
@@ -56,15 +58,11 @@ pub trait Notifier: Send + Sync {
     }
 }
 
+#[cfg(target_os = "macos")]
 pub fn install_responder(responder: Responder) {
-    #[cfg(target_os = "macos")]
     if macos::bundled() {
         macos::install_hub(responder);
     }
-    #[cfg(target_os = "linux")]
-    freedesktop::install_responder(responder);
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    let _ = responder;
 }
 
 #[derive(Default)]
@@ -78,21 +76,25 @@ impl Notifier for Silent {
     }
 }
 
-pub fn system(background: bool) -> Arc<dyn Notifier> {
+pub fn system(background: bool, responder: Option<Responder>) -> Arc<dyn Notifier> {
     if cfg!(any(target_os = "linux", windows)) && background {
         return Arc::new(Silent);
     }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let _ = responder;
     #[cfg(target_os = "macos")]
     if macos::bundled() {
         return Arc::new(macos::UserNotifications::default());
     }
     #[cfg(target_os = "linux")]
     {
-        Arc::new(freedesktop::DesktopNotifications::default())
+        Arc::new(freedesktop::DesktopNotifications::answering(
+            responder, None,
+        ))
     }
     #[cfg(windows)]
     {
-        Arc::new(toast::DesktopNotifications)
+        Arc::new(toast::DesktopNotifications::answering(responder))
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     Arc::new(Silent)

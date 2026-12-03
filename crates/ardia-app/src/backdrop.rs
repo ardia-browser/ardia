@@ -527,9 +527,9 @@ impl AppCoordinator {
                     drop(bridge);
                     if start {
                         self.blur_backdrop_source(source, key.source());
-                    }
-                    if drew_before {
-                        ardia_telemetry::counts::count("selected_tile_flat_ring_fallbacks");
+                        if drew_before {
+                            ardia_telemetry::counts::count("selected_tile_flat_ring_fallbacks");
+                        }
                     }
                     return None;
                 }

@@ -341,7 +341,7 @@ class MaterialModule : Module() {
         View(MaterialMenuView::class) {
             Name("MaterialMenu")
 
-            Events("onSelect", "onDismiss")
+            Events("onItemSelect", "onDismiss")
 
             Prop("expanded") { view: MaterialMenuView, value: Boolean? -> view.expandedProp = value == true }
             Prop("preferAbove") { view: MaterialMenuView, value: Boolean? -> view.preferAboveProp = value == true }

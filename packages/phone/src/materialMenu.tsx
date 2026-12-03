@@ -43,7 +43,7 @@ export type MaterialMenuProps = ViewProps & {
 type NativeMaterialModule = { hasMenu?: boolean };
 
 type NativeProps = Omit<MaterialMenuProps, "onSelect" | "onDismiss"> & {
-  onSelect: (event: NativeSyntheticEvent<{ id: string }>) => void;
+  onItemSelect: (event: NativeSyntheticEvent<{ id: string }>) => void;
   onDismiss: () => void;
 };
 
@@ -60,7 +60,7 @@ export function MaterialMenuView({ onSelect, onDismiss, preferAbove = false, ...
   return createElement(view(), {
     ...rest,
     preferAbove,
-    onSelect: (event: NativeSyntheticEvent<{ id: string }>) => onSelect(event.nativeEvent.id),
+    onItemSelect: (event: NativeSyntheticEvent<{ id: string }>) => onSelect(event.nativeEvent.id),
     onDismiss: () => onDismiss(),
   });
 }

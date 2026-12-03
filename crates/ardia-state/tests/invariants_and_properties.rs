@@ -919,3 +919,36 @@ fn history_search_matches_non_ascii_folding_to_ascii_needle() {
     assert_eq!(history.search("kelvin", 5).len(), 1);
     assert_eq!(history.search("i", 5).len(), 1);
 }
+
+#[test]
+fn split_view_normalized_rejects_zero_and_negative_weights_summing_to_one() {
+    for (s0, s1, st0, st1) in [(0.0, 1.0, 0.0, 1.0), (-1.0, 2.0, -0.5, 1.5)] {
+        let view = SplitView {
+            id: SplitId::new("sp_bad_sum1"),
+            window_id: WindowId::new("w1"),
+            orientation: Orientation::Horizontal,
+            slots: vec![
+                SplitSlot::Pane {
+                    size: s0,
+                    tab_id: TabId::new("t1"),
+                },
+                SplitSlot::Stack {
+                    size: s1,
+                    stack: [TabId::new("t2"), TabId::new("t3")],
+                    stack_sizes: [st0, st1],
+                },
+            ],
+            extra: Default::default(),
+        };
+        let norm = view.normalized();
+        let total: f64 = norm.slots.iter().map(SplitSlot::size).sum();
+        assert!((total - 1.0).abs() < 1e-9);
+        for slot in &norm.slots {
+            assert!(slot.size().is_finite() && slot.size() > 0.0);
+            if let SplitSlot::Stack { stack_sizes, .. } = slot {
+                assert!(stack_sizes[0] > 0.0 && stack_sizes[1] > 0.0);
+                assert!(((stack_sizes[0] + stack_sizes[1]) - 1.0).abs() < 1e-9);
+            }
+        }
+    }
+}

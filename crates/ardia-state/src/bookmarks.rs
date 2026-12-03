@@ -200,6 +200,20 @@ fn bookmark_url_index(
     })
 }
 
+fn evict_bookmark_url_index(nodes: &std::sync::Arc<IndexMap<BookmarkId, BookmarkNode>>) {
+    BOOKMARK_URL_INDEX.with(|cell| {
+        let mut kept = cell.borrow_mut();
+        kept.retain(|(seen, _)| !std::sync::Arc::ptr_eq(seen, nodes));
+    });
+}
+
+fn nodes_mut(
+    nodes: &mut std::sync::Arc<IndexMap<BookmarkId, BookmarkNode>>,
+) -> &mut IndexMap<BookmarkId, BookmarkNode> {
+    evict_bookmark_url_index(nodes);
+    std::sync::Arc::make_mut(nodes)
+}
+
 fn root_id(root: &str, engine_profile: &str) -> BookmarkId {
     let profile = if engine_profile.is_empty() {
         crate::ids::DEFAULT_PROFILE_ID
@@ -296,7 +310,7 @@ impl BookmarkTree {
     }
 
     fn ensure_roots(&mut self, now: Millis) {
-        let nodes = std::sync::Arc::make_mut(&mut self.nodes);
+        let nodes = nodes_mut(&mut self.nodes);
         for (root, title) in [(BAR_ROOT, "Bookmarks Bar"), (OTHER_ROOT, "Other Bookmarks")] {
             let id = root_id(root, &self.engine_profile);
             match nodes.get_mut(&id) {
@@ -333,7 +347,7 @@ impl BookmarkTree {
             }
         }
         if !clear_root_parents.is_empty() {
-            let nodes = std::sync::Arc::make_mut(&mut self.nodes);
+            let nodes = nodes_mut(&mut self.nodes);
             for root in clear_root_parents {
                 if let Some(BookmarkNode::Folder { parent_id, .. }) = nodes.get_mut(&root) {
                     *parent_id = None;
@@ -375,7 +389,7 @@ impl BookmarkTree {
             }
         }
         if !break_cycles.is_empty() {
-            let nodes = std::sync::Arc::make_mut(&mut self.nodes);
+            let nodes = nodes_mut(&mut self.nodes);
             for id in &break_cycles {
                 if let Some(node) = nodes.get_mut(id) {
                     node.set_parent(other.clone());
@@ -426,7 +440,7 @@ impl BookmarkTree {
             fixes.push((id.clone(), unique));
         }
         if !fixes.is_empty() {
-            let nodes = std::sync::Arc::make_mut(&mut self.nodes);
+            let nodes = nodes_mut(&mut self.nodes);
             for (id, unique) in fixes {
                 if let Some(BookmarkNode::Folder { children, .. }) = nodes.get_mut(&id) {
                     *children = unique;
@@ -487,7 +501,7 @@ impl BookmarkTree {
             None => return Err(BookmarkError::Missing),
         }
         let id = node.id().clone();
-        let nodes = std::sync::Arc::make_mut(&mut self.nodes);
+        let nodes = nodes_mut(&mut self.nodes);
         if let Some(BookmarkNode::Folder { children, .. }) = nodes.get_mut(parent) {
             let at = index.unwrap_or(children.len()).min(children.len());
             children.insert(at, id.clone());
@@ -558,7 +572,7 @@ impl BookmarkTree {
         if !self.nodes.contains_key(id) {
             return Err(BookmarkError::Missing);
         }
-        let nodes = std::sync::Arc::make_mut(&mut self.nodes);
+        let nodes = nodes_mut(&mut self.nodes);
         match nodes.get_mut(id) {
             Some(BookmarkNode::Url { title, .. } | BookmarkNode::Folder { title, .. }) => {
                 *title = new_title.to_owned();
@@ -571,7 +585,7 @@ impl BookmarkTree {
     fn detach(&mut self, id: &str) {
         let parent = self.nodes.get(id).and_then(|n| n.parent().cloned());
         if let Some(parent) = parent {
-            let nodes = std::sync::Arc::make_mut(&mut self.nodes);
+            let nodes = nodes_mut(&mut self.nodes);
             if let Some(BookmarkNode::Folder { children, .. }) = nodes.get_mut(&parent) {
                 children.retain(|c| c != id);
             }
@@ -586,7 +600,7 @@ impl BookmarkTree {
             return Err(BookmarkError::Missing);
         };
         self.detach(id);
-        let nodes = std::sync::Arc::make_mut(&mut self.nodes);
+        let nodes = nodes_mut(&mut self.nodes);
         let total = nodes.len();
         let mut gone = vec![false; total];
         let mut stack = vec![root_idx];
@@ -664,7 +678,7 @@ impl BookmarkTree {
             return Err(BookmarkError::Cycle);
         }
         self.detach(id);
-        let nodes = std::sync::Arc::make_mut(&mut self.nodes);
+        let nodes = nodes_mut(&mut self.nodes);
         if let Some(node) = nodes.get_mut(id) {
             node.set_parent(parent.clone());
         }
@@ -799,7 +813,7 @@ impl BookmarkTree {
             Some(BookmarkNode::Folder { .. }) => return Err(BookmarkError::NotAFolder),
             None => return Err(BookmarkError::Missing),
         }
-        let nodes = std::sync::Arc::make_mut(&mut self.nodes);
+        let nodes = nodes_mut(&mut self.nodes);
         if let Some(BookmarkNode::Url { url, .. }) = nodes.get_mut(id) {
             *url = new_url.to_owned();
         }
@@ -892,7 +906,7 @@ impl BookmarkTree {
             return 0;
         }
         let mut restored = 0;
-        let nodes = std::sync::Arc::make_mut(&mut self.nodes);
+        let nodes = nodes_mut(&mut self.nodes);
         for (parent, mut list) in by_parent {
             let Some(BookmarkNode::Folder { children, .. }) = nodes.get(&parent) else {
                 continue;
@@ -973,12 +987,12 @@ impl BookmarkTree {
         }
         for id in &moving {
             self.detach(id.as_str());
-            let nodes = std::sync::Arc::make_mut(&mut self.nodes);
+            let nodes = nodes_mut(&mut self.nodes);
             if let Some(node) = nodes.get_mut(id) {
                 node.set_parent(parent.clone());
             }
         }
-        let nodes = std::sync::Arc::make_mut(&mut self.nodes);
+        let nodes = nodes_mut(&mut self.nodes);
         if let Some(BookmarkNode::Folder { children, .. }) = nodes.get_mut(parent) {
             let at = index.unwrap_or(children.len()).min(children.len());
             for (offset, id) in moving.iter().enumerate() {
@@ -1142,5 +1156,33 @@ mod tests {
         };
         assert_eq!(shared.restore_removed(&removed), 0);
         assert!(std::sync::Arc::ptr_eq(&shared.nodes, &cleaned.nodes));
+    }
+
+    #[test]
+    fn find_url_cache_does_not_force_cow_clone_on_subsequent_edits() {
+        let mut t = BookmarkTree::new("", 1);
+        let ids = IdGen::with_launch("cache-cow");
+        let bar = t.bar();
+        let a = t
+            .add_url(&ids, &bar, None, "A", "https://a.example/", 2)
+            .unwrap();
+        assert_eq!(
+            t.find_url("https://a.example/").map(BookmarkNode::id),
+            Some(&a)
+        );
+        let ptr_before = std::sync::Arc::as_ptr(&t.nodes);
+        t.rename(a.as_str(), "A2").unwrap();
+        assert_eq!(std::sync::Arc::as_ptr(&t.nodes), ptr_before);
+        assert_eq!(
+            t.find_url("https://a.example/").map(BookmarkNode::id),
+            Some(&a)
+        );
+        t.set_url(a.as_str(), "https://a2.example/").unwrap();
+        assert_eq!(std::sync::Arc::as_ptr(&t.nodes), ptr_before);
+        assert!(t.find_url("https://a.example/").is_none());
+        assert_eq!(
+            t.find_url("https://a2.example/").map(BookmarkNode::id),
+            Some(&a)
+        );
     }
 }

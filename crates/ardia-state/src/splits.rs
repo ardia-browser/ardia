@@ -545,28 +545,22 @@ impl SplitView {
             _ => self.clone(),
         };
         let raw_sizes: Vec<f64> = out.slots.iter().map(SplitSlot::size).collect();
-        let sum: f64 = raw_sizes.iter().sum();
-        if !sum.is_finite() || (sum - 1.0).abs() > EPSILON {
-            if let Some(norm) = normalize_weights(&raw_sizes) {
-                out.slots = out
-                    .slots
-                    .iter()
-                    .zip(norm)
-                    .map(|(slot, size)| slot.with_size(size))
-                    .collect();
-            } else {
-                out.slots = evened(out.slots);
-            }
+        if let Some(norm) = normalize_weights(&raw_sizes) {
+            out.slots = out
+                .slots
+                .iter()
+                .zip(norm)
+                .map(|(slot, size)| slot.with_size(size))
+                .collect();
+        } else {
+            out.slots = evened(out.slots);
         }
         for slot in &mut out.slots {
             if let SplitSlot::Stack { stack_sizes, .. } = slot {
-                let s = stack_sizes[0] + stack_sizes[1];
-                if !s.is_finite() || (s - 1.0).abs() > EPSILON {
-                    if let Some(norm) = normalize_weights(stack_sizes) {
-                        *stack_sizes = [norm[0], norm[1]];
-                    } else {
-                        *stack_sizes = [0.5, 0.5];
-                    }
+                if let Some(norm) = normalize_weights(stack_sizes) {
+                    *stack_sizes = [norm[0], norm[1]];
+                } else {
+                    *stack_sizes = [0.5, 0.5];
                 }
             }
         }

@@ -612,6 +612,7 @@ pub mod socket {
         path: PathBuf,
         identity: Option<(u64, u64)>,
         stop: Arc<AtomicBool>,
+        exited: Arc<AtomicBool>,
         wake: Option<UnixStream>,
         thread: Option<JoinHandle<()>>,
         open: Open,
@@ -819,22 +820,63 @@ pub mod socket {
         })
     }
 
-    fn take_lock(socket: &Path) -> io::Result<std::fs::File> {
+    fn open_lock_file(path: &Path) -> io::Result<std::fs::File> {
         use std::os::unix::fs::OpenOptionsExt;
-        let lock = std::fs::OpenOptions::new()
+        std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(lock_path(socket))
-            .map_err(|problem| {
-                io::Error::new(
-                    problem.kind(),
-                    format!("Couldn't open the socket's lock file ({problem})."),
-                )
-            })?;
+            .open(path)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn repair_owned_lock_mode(path: &Path) -> bool {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return false;
+        };
+        if !meta.file_type().is_file() || meta.uid() != unsafe { libc::geteuid() } {
+            return false;
+        }
+        let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        unsafe {
+            libc::fchmodat(
+                libc::AT_FDCWD,
+                name.as_ptr(),
+                0o600,
+                libc::AT_SYMLINK_NOFOLLOW,
+            ) == 0
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn repair_owned_lock_mode(_path: &Path) -> bool {
+        false
+    }
+
+    fn take_lock(socket: &Path) -> io::Result<std::fs::File> {
+        let path = lock_path(socket);
+        let lock = match open_lock_file(&path) {
+            Ok(lock) => Ok(lock),
+            Err(problem)
+                if problem.kind() == io::ErrorKind::PermissionDenied
+                    && repair_owned_lock_mode(&path) =>
+            {
+                open_lock_file(&path)
+            }
+            Err(problem) => Err(problem),
+        }
+        .map_err(|problem| {
+            io::Error::new(
+                problem.kind(),
+                format!("Couldn't open the socket's lock file ({problem})."),
+            )
+        })?;
         if !only_owner_can_read(&lock)
             || unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0
         {
@@ -887,12 +929,21 @@ pub mod socket {
     fn bind_privately(path: &Path) -> io::Result<UnixListener> {
         use std::os::unix::fs::DirBuilderExt;
         static STAGED: AtomicUsize = AtomicUsize::new(0);
-        let tag = (std::process::id() as usize)
-            .wrapping_mul(31)
-            .wrapping_add(STAGED.fetch_add(1, Ordering::Relaxed))
-            & 0xff_ffff;
-        let staging = path.with_file_name(format!(".acs{tag:06x}"));
-        std::fs::DirBuilder::new().mode(0o700).create(&staging)?;
+        let mut staging = PathBuf::new();
+        for attempt in 0..8 {
+            let tag = (std::process::id() as usize)
+                .wrapping_mul(31)
+                .wrapping_add(STAGED.fetch_add(1, Ordering::Relaxed))
+                & 0xff_ffff;
+            staging = path.with_file_name(format!(".acs{tag:06x}"));
+            match std::fs::DirBuilder::new().mode(0o700).create(&staging) {
+                Ok(()) => break,
+                Err(problem) if problem.kind() == io::ErrorKind::AlreadyExists && attempt < 7 => {
+                    continue;
+                }
+                Err(problem) => return Err(problem),
+            }
+        }
         let inner = staging.join("s");
         let placed = UnixListener::bind(&inner).and_then(|listener| {
             std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o600))?;
@@ -1075,21 +1126,24 @@ pub mod socket {
             let (wake, woken) = UnixStream::pair()?;
             listener.set_nonblocking(true)?;
             let stop = Arc::new(AtomicBool::new(false));
+            let exited = Arc::new(AtomicBool::new(false));
             let weak = Arc::downgrade(coordinator);
             let open: Open = Arc::default();
             let thread = std::thread::Builder::new()
                 .name("ardia-control".into())
                 .spawn({
                     let stop = stop.clone();
+                    let exited = exited.clone();
                     let open = open.clone();
                     let scope = crate::control_scope::ControlScope::current();
-                    move || scope.run(|| accept_loop(listener, woken, weak, stop, open))
+                    move || scope.run(|| accept_loop(listener, woken, weak, stop, exited, open))
                 })?;
             log::info!("control socket at {}", path.display());
             Ok(Self {
                 identity,
                 path,
                 stop,
+                exited,
                 wake: Some(wake),
                 thread: Some(thread),
                 open,
@@ -1099,6 +1153,13 @@ pub mod socket {
 
         pub fn path(&self) -> &Path {
             &self.path
+        }
+
+        pub fn healthy(&self) -> bool {
+            !self.stop.load(Ordering::Acquire)
+                && !self.exited.load(Ordering::Acquire)
+                && self.identity.is_some()
+                && identity(&self.path) == self.identity
         }
     }
 
@@ -1163,13 +1224,23 @@ pub mod socket {
         }
     }
 
+    struct ExitMark(Arc<AtomicBool>);
+
+    impl Drop for ExitMark {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
     fn accept_loop(
         listener: UnixListener,
         woken: UnixStream,
         coordinator: Weak<AppCoordinator>,
         stop: Arc<AtomicBool>,
+        exited: Arc<AtomicBool>,
         streams: Open,
     ) {
+        let _exited = ExitMark(exited);
         let open = Arc::new(AtomicUsize::new(0));
         while !stop.load(Ordering::Acquire) && wait_for_clients(&listener, &woken) {
             while let Some(stream) = next_client(&listener) {
@@ -1652,6 +1723,72 @@ pub mod socket {
                 "a linked lock file is never followed"
             );
             assert!(std::fs::symlink_metadata(folder.join("elsewhere")).is_err());
+        }
+
+        #[test]
+        fn stale_unreadable_owned_lock_recovers_and_healthy_detects_missing_socket() {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let dir = tempfile::tempdir().expect("dir");
+            let folder = private_folder(&dir, "data");
+            let socket = folder.join("ArdiaControl.sock");
+            let lock = lock_path(&socket);
+            std::fs::write(&lock, b"").expect("lock");
+            #[cfg(target_os = "macos")]
+            std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000))
+                .expect("unreadable");
+            let store = Arc::new(ardia_state::BrowserStore::in_memory(
+                ardia_state::BrowserState::from_session(
+                    ardia_state::persistence::session::SessionData::fresh(
+                        ardia_state::persistence::session::LoadOptions::default(),
+                    ),
+                    1_795_000_000_000,
+                ),
+                ardia_state::ids::IdGen::with_launch("ipc-stale-lock"),
+            ));
+            let engine: Arc<dyn ardia_engine::BrowserEngine> =
+                Arc::new(ardia_engine::MockBrowserEngine::started());
+            let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+            let server = ControlServer::start(socket.clone(), &app).expect("recovered lock");
+            assert!(server.healthy());
+            assert_eq!(
+                std::fs::symlink_metadata(&lock).expect("lock").mode() & 0o7777,
+                0o600
+            );
+            std::fs::remove_file(&socket).expect("remove socket");
+            assert!(!server.healthy());
+            drop(server);
+        }
+
+        #[test]
+        fn control_socket_recovers_on_demand_after_lock_clears_and_recreates_after_wake() {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let dir = tempfile::tempdir().expect("dir");
+            let folder = private_folder(&dir, "data");
+            let socket = folder.join("ArdiaControl.sock");
+            let mut session = ardia_state::persistence::session::SessionData::fresh(
+                ardia_state::persistence::session::LoadOptions::default(),
+            );
+            session.settings.cli_control = true;
+            let store = Arc::new(ardia_state::BrowserStore::in_memory(
+                ardia_state::BrowserState::from_session(session, 1_795_000_000_000),
+                ardia_state::ids::IdGen::with_launch("ipc-wake-recovery"),
+            ));
+            let engine: Arc<dyn ardia_engine::BrowserEngine> =
+                Arc::new(ardia_engine::MockBrowserEngine::started());
+            let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+            let held = take_lock(&socket).expect("initial holder");
+            app.configure_control_socket(folder.clone(), Some(socket.clone()));
+            assert!(!app.control_socket_healthy());
+            drop(held);
+            app.sync_control_server();
+            assert!(app.control_socket_healthy());
+            assert!(UnixStream::connect(&socket).is_ok());
+            std::fs::remove_file(&socket).expect("simulate socket lost during sleep");
+            assert!(!app.control_socket_healthy());
+            crate::control_signals::notify_wake_in_scope();
+            assert!(app.control_socket_healthy());
+            assert!(UnixStream::connect(&socket).is_ok());
+            app.stop_control_socket();
         }
     }
 }

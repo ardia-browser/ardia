@@ -2614,6 +2614,101 @@ mod official_updates_flow {
         assert_eq!(migrations(), 0);
         again.stop_all();
     }
+
+    #[test]
+    fn an_already_activated_pinned_update_syncs_its_approved_hash_from_the_trusted_baseline() {
+        let dir = tempfile::tempdir().unwrap();
+        let next = archive("1.1.0", "");
+        let (service, next_sha) = installed_then_pinned(dir.path(), &next);
+        let old_approved = read_records(&service.folders().data_dir)["kit"]
+            .approved
+            .clone()
+            .expect("old approval");
+        let entry = service.folders().pin[0].clone();
+        let source = service.folders().data_dir.join("source");
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        crate::plugins::official::fetch(
+            &entry,
+            &service.folders().pin,
+            &service.official_store(),
+            Some(&source),
+            &crate::plugins::official::HttpDownload,
+            &cancel,
+            &mut |_, _| {},
+        )
+        .expect("fetch next");
+        assert!(service.official_store().activate("kit", &next_sha));
+        service.start();
+        wait_for(|| service.settings_detail("kit").is_some_and(|d| d.active));
+        let expected = crate::plugins::records::approval_hash(
+            &manifest("kit", "1.1.0", ""),
+            &crate::plugins::official::folder_id(&next_sha),
+        );
+        let record = read_records(&service.folders().data_dir)["kit"].clone();
+        assert_eq!(record.approved.as_deref(), Some(expected.as_str()));
+        assert_eq!(record.previous.as_deref(), Some(old_approved.as_str()));
+        assert_eq!(
+            record.updated.as_ref().and_then(|u| u.to.as_deref()),
+            Some("1.1.0")
+        );
+        service.stop_all();
+    }
+
+    #[test]
+    fn an_already_activated_update_that_adds_permissions_stays_unapproved() {
+        let dir = tempfile::tempdir().unwrap();
+        let next = archive("1.1.0", r#","permissions":{"storage":true}"#);
+        let (service, next_sha) = installed_then_pinned(dir.path(), &next);
+        let old_approved = read_records(&service.folders().data_dir)["kit"]
+            .approved
+            .clone()
+            .expect("old approval");
+        let entry = service.folders().pin[0].clone();
+        let source = service.folders().data_dir.join("source");
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        crate::plugins::official::fetch(
+            &entry,
+            &service.folders().pin,
+            &service.official_store(),
+            Some(&source),
+            &crate::plugins::official::HttpDownload,
+            &cancel,
+            &mut |_, _| {},
+        )
+        .expect("fetch next");
+        assert!(service.official_store().activate("kit", &next_sha));
+        service.start();
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(!service.settings_detail("kit").unwrap().active);
+        assert_eq!(
+            read_records(&service.folders().data_dir)["kit"].approved,
+            Some(old_approved)
+        );
+        service.stop_all();
+    }
+
+    #[test]
+    fn a_bundled_approval_of_an_older_trusted_copy_migrates_and_updates_to_pinned() {
+        let _started = crate::telemetry::test_client::start_shared(true);
+        let dir = tempfile::tempdir().unwrap();
+        let next = archive("1.1.0", "");
+        let (service, next_sha) = installed_then_pinned(dir.path(), &next);
+        approve_as_bundled(&service, &manifest("kit", "1.0.0", ""));
+        service.start();
+        wait_for_switch(&service, &next_sha);
+        let expected = crate::plugins::records::approval_hash(
+            &manifest("kit", "1.1.0", ""),
+            &crate::plugins::official::folder_id(&next_sha),
+        );
+        assert_eq!(
+            read_records(&service.folders().data_dir)["kit"]
+                .approved
+                .as_deref(),
+            Some(expected.as_str())
+        );
+        assert!(service.settings_detail("kit").unwrap().active);
+        service.stop_all();
+    }
 }
 
 mod program_links {

@@ -80,6 +80,7 @@ pub trait PluginEnv: Send + Sync {
         false
     }
     fn restore_control_at_launch(&self) {}
+    fn ensure_control_socket(&self) {}
     fn open_plugin_settings(&self, name: &str);
     fn confirm(
         &self,

@@ -1273,6 +1273,7 @@ impl AppCoordinator {
                 self.note_profile_loaded(profile);
                 self.note_profile_reloaded(profile);
                 self.page_icons_profile_opened();
+                self.sync_user_scripts();
                 #[cfg(target_os = "macos")]
                 self.fetch_extensions(profile);
                 return Some(id);
@@ -1480,6 +1481,7 @@ impl AppCoordinator {
                 }
                 self.note_recovered_stale_profile(&canonical);
                 self.content_blocker_profile_loaded(profile, id);
+                self.sync_user_scripts();
                 #[cfg(target_os = "macos")]
                 if !profile.is_incognito() {
                     self.fetch_extensions(profile);

@@ -446,6 +446,10 @@ impl ControlServer {
     pub fn pipe(&self) -> &str {
         &self.name
     }
+
+    pub fn healthy(&self) -> bool {
+        !self.shared.stop.load(Ordering::Acquire)
+    }
 }
 
 impl Drop for ControlServer {

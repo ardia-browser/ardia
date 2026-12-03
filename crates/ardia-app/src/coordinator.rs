@@ -348,6 +348,17 @@ impl Drop for EngineSide {
 pub const PLUGIN_START_MS: &str = "plugin_start_ms";
 
 const UPDATE_HOLD_CHECK: std::time::Duration = std::time::Duration::from_millis(100);
+#[cfg(any(unix, windows))]
+const CONTROL_SOCKET_RETRY: std::time::Duration = std::time::Duration::from_millis(500);
+
+#[cfg(any(unix, windows))]
+#[derive(Default)]
+struct ControlSocketSlot {
+    path: Option<std::path::PathBuf>,
+    data_dir: Option<std::path::PathBuf>,
+    server: Option<crate::ipc::socket::ControlServer>,
+    retry_scheduled: bool,
+}
 
 pub const QUITS_HELD_FOR_REJECTED_UPDATE: &str = "quits_held_for_rejected_update";
 pub const QUIT_HOLDS_FOR_UPDATES_TIMED_OUT: &str = "quit_holds_for_rejected_update_timed_out";
@@ -395,6 +406,9 @@ pub struct AppCoordinator {
     pub(crate) signal: HostSignal,
     pub(crate) icon_disk: Option<crate::favicons::DiskCache>,
     pub(crate) plugins: Mutex<Option<Arc<crate::plugins::PluginService>>>,
+    pub(crate) user_scripts: Mutex<Option<Arc<crate::user_scripts::UserScripts>>>,
+    #[cfg(any(unix, windows))]
+    control_socket: Mutex<ControlSocketSlot>,
     pub(crate) file_arms: Arc<crate::file_arms::FileArms>,
 }
 
@@ -495,6 +509,9 @@ impl AppCoordinator {
             store_subscription: Mutex::new(None),
             signal: HostSignal::new(),
             plugins: Mutex::new(None),
+            user_scripts: Mutex::new(None),
+            #[cfg(any(unix, windows))]
+            control_socket: Mutex::new(ControlSocketSlot::default()),
             file_arms: Arc::default(),
         });
         coordinator.bridge.lock().launch_cards = launch_cards(&coordinator.store.snapshot());
@@ -701,10 +718,196 @@ impl AppCoordinator {
 
     pub fn stop_extras(&self) {
         crate::config_theme::stop();
+        let scripts = self.user_scripts.lock().take();
+        if let Some(scripts) = scripts {
+            scripts.stop();
+        }
         let plugins = self.plugins.lock().take();
         if let Some(plugins) = plugins {
             plugins.stop_all();
         }
+        self.stop_control_socket();
+    }
+
+    pub fn start_user_scripts(self: &Arc<Self>, data_dir: &std::path::Path) {
+        let scripts = crate::user_scripts::UserScripts::start(self, data_dir.to_path_buf());
+        let previous = self.user_scripts.lock().replace(scripts);
+        if let Some(previous) = previous {
+            previous.stop();
+        }
+    }
+
+    pub(crate) fn sync_user_scripts(&self) {
+        let scripts = self.user_scripts.lock().clone();
+        if let Some(scripts) = scripts {
+            scripts.sync();
+        }
+    }
+
+    pub(crate) fn wake_user_scripts(&self) {
+        let scripts = self.user_scripts.lock().clone();
+        if let Some(scripts) = scripts {
+            scripts.wake();
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    pub fn configure_control_socket(
+        self: &Arc<Self>,
+        data_dir: std::path::PathBuf,
+        path: Option<std::path::PathBuf>,
+    ) {
+        let old = {
+            let mut slot = self.control_socket.lock();
+            slot.data_dir = Some(data_dir);
+            slot.path = path;
+            slot.retry_scheduled = false;
+            slot.server.take()
+        };
+        drop(old);
+        crate::control_signals::register_wake(self);
+        let _ = self.ensure_control_socket();
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn configure_control_socket(
+        self: &Arc<Self>,
+        _data_dir: std::path::PathBuf,
+        _path: Option<std::path::PathBuf>,
+    ) {
+    }
+
+    #[cfg(any(unix, windows))]
+    pub fn ensure_control_socket(self: &Arc<Self>) -> bool {
+        if self.is_shutting_down() {
+            return false;
+        }
+        let (path, data_dir, stale) = {
+            let mut slot = self.control_socket.lock();
+            if slot
+                .server
+                .as_ref()
+                .is_some_and(crate::ipc::socket::ControlServer::healthy)
+            {
+                return true;
+            }
+            let Some(path) = slot.path.clone() else {
+                return false;
+            };
+            (path, slot.data_dir.clone(), slot.server.take())
+        };
+        if stale.is_some() {
+            log::warn!(
+                "control socket stopped or disappeared; recreating {}",
+                path.display()
+            );
+            drop(stale);
+        }
+        match crate::ipc::socket::ControlServer::start(path.clone(), self) {
+            Ok(server) => {
+                let installed = {
+                    let mut slot = self.control_socket.lock();
+                    if self.is_shutting_down() || slot.path.as_ref() != Some(&path) {
+                        false
+                    } else {
+                        slot.server = Some(server);
+                        slot.retry_scheduled = false;
+                        true
+                    }
+                };
+                if installed {
+                    if let Some(dir) = data_dir {
+                        crate::instance::deliver_queued(&dir, None, self);
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+            Err(problem) => {
+                log::warn!("the control socket isn't available: {problem}");
+                if problem.kind() == std::io::ErrorKind::AddrInUse {
+                    let schedule = {
+                        let mut slot = self.control_socket.lock();
+                        if !slot.retry_scheduled && !self.is_shutting_down() {
+                            slot.retry_scheduled = true;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if schedule {
+                        let weak = self.weak();
+                        let scope = crate::control_scope::ControlScope::current();
+                        let _ = crate::counted::thread_under(
+                            "ardia-control-retry",
+                            crate::counted::token(),
+                            move || {
+                                std::thread::sleep(CONTROL_SOCKET_RETRY);
+                                if let Some(coordinator) = weak.upgrade() {
+                                    scope.run(|| {
+                                        coordinator.control_socket.lock().retry_scheduled = false;
+                                        let _ = coordinator.ensure_control_socket();
+                                    });
+                                }
+                            },
+                        );
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn ensure_control_socket(self: &Arc<Self>) -> bool {
+        false
+    }
+
+    #[cfg(any(unix, windows))]
+    pub fn control_socket_healthy(&self) -> bool {
+        self.control_socket
+            .lock()
+            .server
+            .as_ref()
+            .is_some_and(crate::ipc::socket::ControlServer::healthy)
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn control_socket_healthy(&self) -> bool {
+        false
+    }
+
+    #[cfg(any(unix, windows))]
+    pub fn stop_control_socket(&self) {
+        let server = {
+            let mut slot = self.control_socket.lock();
+            slot.path = None;
+            slot.retry_scheduled = false;
+            slot.server.take()
+        };
+        drop(server);
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn stop_control_socket(&self) {}
+
+    pub fn check_control_socket_health(self: &Arc<Self>) {
+        if self.is_shutting_down() || self.control_socket_healthy() {
+            return;
+        }
+        let _ = self.ensure_control_socket();
+    }
+
+    pub fn on_system_wake(self: &Arc<Self>) {
+        if self.is_shutting_down() {
+            return;
+        }
+        let _ = self.ensure_control_socket();
+        self.post(|coordinator| {
+            coordinator.reconcile_control_status();
+            coordinator.wake_user_scripts();
+        });
     }
 
     pub fn start_plugins(self: &Arc<Self>, data_dir: &std::path::Path, scratch: bool) {
@@ -862,6 +1065,13 @@ impl AppCoordinator {
         if update.changes.topics.intersects(Topics::SETTINGS) {
             self.post(|coordinator| coordinator.sync_control_server());
             self.post(|coordinator| coordinator.note_lifecycle_settings());
+        }
+        if update
+            .changes
+            .topics
+            .intersects(Topics::SETTINGS | Topics::PROFILES)
+        {
+            self.post(|coordinator| coordinator.sync_user_scripts());
         }
         if update.changes.topics.intersects(Topics::BOOKMARKS)
             && self.bookmarks_need_push(&update.state)

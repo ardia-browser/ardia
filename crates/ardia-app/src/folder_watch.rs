@@ -428,6 +428,23 @@ mod platform {
             });
         }
 
+        pub fn rearm(&self) {
+            self.post(false, move |inner| {
+                let mut state = inner.state.lock();
+                if state.roots.is_empty() {
+                    return;
+                }
+                let next: Vec<Root> = state
+                    .roots
+                    .iter()
+                    .map(|r| Root::new(r.watched.clone()))
+                    .collect();
+                if restart(inner, &mut state, &next) {
+                    state.roots = next;
+                }
+            });
+        }
+
         pub fn stop(&self) {
             self.post(true, |inner| {
                 let mut state = inner.state.lock();
@@ -751,6 +768,10 @@ mod platform {
 
         pub fn watch(&self, paths: Vec<String>) {
             self.watch_paths(paths.into_iter().map(PathBuf::from).collect());
+        }
+
+        pub fn rearm(&self) {
+            let _ = Self::refresh(&self.shared, true);
         }
 
         pub(crate) fn watch_paths(&self, paths: Vec<PathBuf>) {

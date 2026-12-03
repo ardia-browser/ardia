@@ -142,6 +142,7 @@ pub struct SearchScope {
     pub url: String,
     pub engine_id: Option<String>,
     pub provider_id: Option<String>,
+    pub keyword: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,6 +175,7 @@ pub fn provider_scope(text: &str, providers: &[KeywordProvider]) -> Option<Searc
             url: p.url.clone(),
             engine_id: None,
             provider_id: Some(p.id.clone()),
+            keyword: None,
         })
 }
 
@@ -212,6 +214,7 @@ fn engine_scope(engine: &SearchEngine) -> SearchScope {
         url: engine.url.clone(),
         engine_id: Some(engine.id.clone()),
         provider_id: None,
+        keyword: None,
     }
 }
 
@@ -229,6 +232,18 @@ fn find_custom_engine<'a>(
                 .iter()
                 .find(|e| e.custom && normalize(&e.keyword) == normalized)
         })
+}
+
+fn engine_keyword_scope(text: &str, engines: &[SearchEngine]) -> Option<SearchScope> {
+    let t = text.trim().to_lowercase();
+    let matching = || engines.iter().filter(|e| e.keyword.to_lowercase() == t);
+    let engine = matching()
+        .find(|e| e.custom)
+        .or_else(|| matching().next())?;
+    Some(SearchScope {
+        keyword: Some(engine.keyword.clone()),
+        ..engine_scope(engine)
+    })
 }
 
 pub fn find_scope(text: &str, sources: &ScopeSources<'_>) -> Option<SearchScope> {
@@ -270,6 +285,7 @@ pub fn find_scope(text: &str, sources: &ScopeSources<'_>) -> Option<SearchScope>
                 url: s.url.to_owned(),
                 engine_id: None,
                 provider_id: None,
+                keyword: None,
             });
         }
     }
@@ -281,6 +297,7 @@ pub fn find_scope(text: &str, sources: &ScopeSources<'_>) -> Option<SearchScope>
             url: String::new(),
             engine_id: None,
             provider_id: None,
+            keyword: None,
         });
     }
     None
@@ -311,6 +328,9 @@ pub fn offered_site_search(
     }
     if let Some(provider) = provider_scope(typed, sources.providers) {
         return Some(provider);
+    }
+    if let Some(engine) = engine_keyword_scope(t, sources.engines) {
+        return Some(engine);
     }
     let normalized = normalize(typed);
     if let Some(engine) = find_custom_engine(typed, &normalized, sources.engines) {
@@ -412,9 +432,14 @@ pub fn site_search_key(
     match key {
         ScopeKey::Tab if !modifiers.shift && !modifiers.ctrl => {
             if let (None, Some(offered)) = (state.scope, state.offered) {
+                let from = if offered.keyword.is_some() {
+                    state.typed.to_owned()
+                } else {
+                    format!("{}{}", state.typed, state.completion)
+                };
                 return Some(SiteSearchKey::Enter {
                     scope: offered.clone(),
-                    from: format!("{}{}", state.typed, state.completion),
+                    from,
                 });
             }
             (!state.completion.is_empty()).then(|| SiteSearchKey::Accept {
@@ -482,6 +507,7 @@ mod tests {
             url: String::new(),
             engine_id: None,
             provider_id: None,
+            keyword: None,
         };
         assert!(scoped_search_url(&history, "serde", &engines[0]).contains("site%3Adocs.rs"));
     }
@@ -518,6 +544,7 @@ mod tests {
                 url: "https://claude.ai/new?q=%s".into(),
                 engine_id: Some("claude".into()),
                 provider_id: None,
+                keyword: None,
             }
         );
         assert_eq!(
@@ -622,6 +649,98 @@ mod tests {
         assert_eq!(
             scoped_search_url(&offered_custom, "coffee", &engines[0]),
             "https://www.google.com/maps/search/coffee"
+        );
+    }
+
+    fn with_shortcut() -> (Vec<SearchEngine>, Vec<String>) {
+        let mut engines = built_in_engines();
+        engines.push(SearchEngine {
+            id: "docs".into(),
+            name: "Docs".into(),
+            keyword: "do".into(),
+            url: "https://docs.example.org/search?q=%s".into(),
+            suggest_url: None,
+            custom: true,
+            extension: None,
+        });
+        (engines, vec!["dogs.example.com".to_owned()])
+    }
+
+    fn tab(typed: &str, completion: &str, s: &ScopeSources<'_>) -> Option<SiteSearchKey> {
+        let offered = offered_site_search(typed, completion, s);
+        site_search_key(
+            ScopeKey::Tab,
+            KeyModifiers::default(),
+            &SiteSearchKeyState {
+                typed,
+                completion,
+                scope: None,
+                offered: offered.as_ref(),
+                scope_from: "",
+            },
+        )
+    }
+
+    #[test]
+    fn tab_enters_a_search_engines_shortcut_even_when_the_completion_finishes_another_site() {
+        let (engines, hosts) = with_shortcut();
+        let s = sources(&engines, &hosts);
+        let Some(SiteSearchKey::Enter { scope, from }) = tab("do", "gs.example.com", &s) else {
+            panic!("Tab should enter the shortcut's engine");
+        };
+        assert_eq!(
+            (scope.kind, scope.name.as_str(), from.as_str()),
+            (ScopeKind::Engine, "Docs", "do")
+        );
+    }
+
+    #[test]
+    fn a_shortcut_wins_over_a_completion_that_has_no_site_search_of_its_own() {
+        let (engines, hosts) = with_shortcut();
+        let s = sources(&engines, &hosts);
+        let Some(SiteSearchKey::Enter { scope, from }) = tab("do", "nate.example.net", &s) else {
+            panic!("Tab should enter the shortcut's engine, not accept the completion");
+        };
+        assert_eq!((scope.name.as_str(), from.as_str()), ("Docs", "do"));
+    }
+
+    #[test]
+    fn a_shortcut_matches_in_any_case() {
+        let (engines, hosts) = with_shortcut();
+        let s = sources(&engines, &hosts);
+        assert_eq!(
+            offered_site_search("DO", "gs.example.com", &s).map(|scope| scope.name),
+            Some("Docs".into())
+        );
+    }
+
+    #[test]
+    fn backspace_after_a_shortcut_entered_over_a_completion_gives_back_what_was_typed() {
+        let (engines, hosts) = with_shortcut();
+        let s = sources(&engines, &hosts);
+        let Some(SiteSearchKey::Enter { scope, from }) = tab("do", "gs.example.com", &s) else {
+            panic!("Tab should enter the shortcut's engine");
+        };
+        let inside = SiteSearchKeyState {
+            typed: "",
+            completion: "",
+            scope: Some(&scope),
+            offered: None,
+            scope_from: &from,
+        };
+        assert_eq!(
+            site_search_key(ScopeKey::Backspace, KeyModifiers::default(), &inside),
+            Some(SiteSearchKey::Leave { text: "do".into() })
+        );
+    }
+
+    #[test]
+    fn text_that_only_starts_a_shortcut_still_follows_the_completion() {
+        let (engines, hosts) = with_shortcut();
+        let s = sources(&engines, &hosts);
+        assert_eq!(
+            offered_site_search("d", "ogs.example.com", &s).map(|scope| (scope.kind, scope.host)),
+            Some((ScopeKind::History, "dogs.example.com".into()))
         );
     }
 

@@ -196,7 +196,7 @@ private object MaterialMenuVectorCache {
 
 @SuppressLint("ViewConstructor")
 class MaterialMenuView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
-    private val onSelect by EventDispatcher()
+    private val onItemSelect by EventDispatcher()
     private val onDismiss by EventDispatcher()
 
     var expandedProp: Boolean = false
@@ -218,7 +218,7 @@ class MaterialMenuView(context: Context, appContext: AppContext) : ExpoView(cont
                 expanded = expandedState,
                 preferAbove = preferAboveState,
                 nodes = nodesState,
-                onSelect = { id -> onSelect(mapOf("id" to id)) },
+                onSelect = { id -> onItemSelect(mapOf("id" to id)) },
                 onDismiss = { onDismiss(emptyMap()) },
             )
         }

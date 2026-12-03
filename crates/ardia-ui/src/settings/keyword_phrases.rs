@@ -813,6 +813,18 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         &["pip button", "video button", "pop out", "overlay"],
     ),
     (
+        "tabs.pipClosePausesVideo",
+        &[
+            "pip",
+            "close button",
+            "x button",
+            "pause",
+            "keeps playing",
+            "mini player",
+            "arc",
+        ],
+    ),
+    (
         "tabs.playingNowAcrossProfiles",
         &[
             "playing now",

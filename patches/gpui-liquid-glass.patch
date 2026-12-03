@@ -5862,10 +5862,10 @@ index 6cc5db89ab0e80be3440b9b1c3883fae563a245a..616332c339b302d3a24680fbb974a198
                              bounds,
 diff --git a/third_party/gpui/gpui/src/elements/liquid_glass.rs b/third_party/gpui/gpui/src/elements/liquid_glass.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8d35e80362ea7520779e6900e38abc138ed198e0
+index 0000000000000000000000000000000000000000..becb8a8cee40b2eabba00d3e6c16fc8c1b4d294f
 --- /dev/null
 +++ b/third_party/gpui/gpui/src/elements/liquid_glass.rs
-@@ -0,0 +1,1021 @@
+@@ -0,0 +1,1038 @@
 +use crate::{
 +    AnyElement, App, Bounds, Corners, Div, DivFrameState, Edges, Element, ElementId,
 +    GlobalElementId, Hitbox, InspectorElementId, InteractiveElement, Interactivity, LayoutId,
@@ -5896,6 +5896,7 @@ index 0000000000000000000000000000000000000000..8d35e80362ea7520779e6900e38abc13
 +    style: LiquidGlassStyle,
 +    group_id: Option<u64>,
 +    alpha: Option<f32>,
++    triangle: Option<[[f32; 2]; 3]>,
 +    frame: Option<GlassFrame>,
 +}
 +
@@ -5928,6 +5929,12 @@ index 0000000000000000000000000000000000000000..8d35e80362ea7520779e6900e38abc13
 +
 +    pub fn corner_radius(self, corner_radius: impl Into<Pixels>) -> Self {
 +        self.rounded(corner_radius.into())
++    }
++
++    /// Shows the glass only inside a triangle, its corners given in the unit
++    /// space of the element's bounds. Corner radii are ignored.
++    pub fn triangle(self, corners: [[f32; 2]; 3]) -> Self {
++        self.update(|look| look.triangle = Some(corners))
 +    }
 +
 +    fn update(self, change: impl FnOnce(&mut GlassLook)) -> Self {
@@ -5980,6 +5987,13 @@ index 0000000000000000000000000000000000000000..8d35e80362ea7520779e6900e38abc13
 +
 +    pub fn corner_radius(mut self, corner_radius: impl Into<Pixels>) -> Self {
 +        self.element = self.element.corner_radius(corner_radius);
++        self
++    }
++
++    /// Shows the glass only inside a triangle, its corners given in the unit
++    /// space of the element's bounds. Corner radii are ignored.
++    pub fn triangle(mut self, corners: [[f32; 2]; 3]) -> Self {
++        self.element = self.element.triangle(corners);
 +        self
 +    }
 +}
@@ -6144,6 +6158,7 @@ index 0000000000000000000000000000000000000000..8d35e80362ea7520779e6900e38abc13
 +                style: look.style,
 +                group_id: look.group_id,
 +                alpha: look.alpha.unwrap_or(1.),
++                triangle: look.triangle,
 +            });
 +        }
 +    }
@@ -6581,6 +6596,7 @@ index 0000000000000000000000000000000000000000..8d35e80362ea7520779e6900e38abc13
 +                                    style: LiquidGlassStyle::Regular,
 +                                    group_id: None,
 +                                    alpha: 1.,
++                                    triangle: None,
 +                                });
 +                                window.paint_visual_effect(crate::PaintVisualEffect {
 +                                    id: Some(2),
@@ -6698,6 +6714,7 @@ index 0000000000000000000000000000000000000000..8d35e80362ea7520779e6900e38abc13
 +            style: LiquidGlassStyle::Regular,
 +            group_id: None,
 +            alpha,
++            triangle: None,
 +        }
 +    }
 +
@@ -6995,10 +7012,10 @@ index e1967b076048b186c280151d7d5b0221cf5fdcac..c7ef2293664f4f5fba34bb186fba1984
              bounds.origin + point(border.left + padding.left, border.top + padding.top),
 diff --git a/third_party/gpui/gpui/src/elements/visual_effect.rs b/third_party/gpui/gpui/src/elements/visual_effect.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8335504ba7a4b075c065331930c7a6f0e13796c
+index 0000000000000000000000000000000000000000..e81eeaa22658a62e8015ab3795ee7a60a7625928
 --- /dev/null
 +++ b/third_party/gpui/gpui/src/elements/visual_effect.rs
-@@ -0,0 +1,679 @@
+@@ -0,0 +1,695 @@
 +use crate::{
 +    AnyElement, App, BackdropAppearance, Bounds, Corners, Div, DivFrameState, Edges, Element,
 +    ElementId, GlobalElementId, Hitbox, InspectorElementId, InteractiveElement, Interactivity,
@@ -7041,6 +7058,7 @@ index 0000000000000000000000000000000000000000..c8335504ba7a4b075c065331930c7a6f
 +    emphasized: bool,
 +    appearance: BackdropAppearance,
 +    layers: Option<Arc<VisualEffectLayers>>,
++    triangle: Option<[[f32; 2]; 3]>,
 +    frame: Option<EffectFrame>,
 +}
 +
@@ -7053,6 +7071,7 @@ index 0000000000000000000000000000000000000000..c8335504ba7a4b075c065331930c7a6f
 +            emphasized: false,
 +            appearance: BackdropAppearance::System,
 +            layers: None,
++            triangle: None,
 +            frame: None,
 +        }
 +    }
@@ -7097,6 +7116,12 @@ index 0000000000000000000000000000000000000000..c8335504ba7a4b075c065331930c7a6f
 +        self.update(|look| {
 +            look.layers = (!layers.is_empty()).then(|| Arc::new(layers));
 +        })
++    }
++
++    /// Shows the material only inside a triangle, its corners given in the
++    /// unit space of the element's bounds. Corner radii are ignored.
++    pub fn triangle(self, corners: [[f32; 2]; 3]) -> Self {
++        self.update(|look| look.triangle = Some(corners))
 +    }
 +
 +    fn update(self, change: impl FnOnce(&mut EffectLook)) -> Self {
@@ -7151,6 +7176,13 @@ index 0000000000000000000000000000000000000000..c8335504ba7a4b075c065331930c7a6f
 +    /// Sets the layers drawn over the material and beneath the children.
 +    pub fn layers(mut self, layers: VisualEffectLayers) -> Self {
 +        self.element = self.element.layers(layers);
++        self
++    }
++
++    /// Shows the material only inside a triangle, its corners given in the
++    /// unit space of the element's bounds. Corner radii are ignored.
++    pub fn triangle(mut self, corners: [[f32; 2]; 3]) -> Self {
++        self.element = self.element.triangle(corners);
 +        self
 +    }
 +}
@@ -7314,6 +7346,7 @@ index 0000000000000000000000000000000000000000..c8335504ba7a4b075c065331930c7a6f
 +                emphasized: look.emphasized,
 +                appearance: look.appearance,
 +                layers: look.layers.clone(),
++                triangle: look.triangle,
 +            })
 +        };
 +        if let Some(effect) = effect {
@@ -10898,7 +10931,7 @@ index 4c810f86b3248f44b937ec6f63b828f24a39d139..5c68c5b20d588f764892cca4531f3317
                              model.pinned[index] = true;
                          }
 diff --git a/third_party/gpui/gpui/src/scene.rs b/third_party/gpui/gpui/src/scene.rs
-index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4cfb9efdca 100644
+index cccc92489295ac175a66fe1c70d728a43e973f49..94b1e09c6855b03ae9f28dc9e92eea1aa757325f 100644
 --- a/third_party/gpui/gpui/src/scene.rs
 +++ b/third_party/gpui/gpui/src/scene.rs
 @@ -6,14 +6,25 @@ use serde::{Deserialize, Serialize};
@@ -11183,7 +11216,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
              }
          }
          self.insert_layer_part(part);
-@@ -218,7 +400,157 @@ impl Scene {
+@@ -218,7 +400,163 @@ impl Scene {
      }
  
      pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
@@ -11319,7 +11352,13 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
 +        let content_mask = ContentMask {
 +            bounds: region.content_mask,
 +        };
-+        for bounds in liquid_glass_cutouts(region.bounds, region.corner_radius) {
++        let cutouts = match region.triangle {
++            Some(corners) => {
++                visual_effect::triangle_cutouts(region.bounds, corners, region.visible_bounds())
++            }
++            None => liquid_glass_cutouts(region.bounds, region.corner_radius),
++        };
++        for bounds in cutouts {
 +            if bounds.intersects(&region.content_mask) {
 +                self.native_views.push(PaintNativeView::cutout(
 +                    region.order,
@@ -11342,7 +11381,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
      }
  
      /// Returns whether the primitive was kept, rather than clipped away.
-@@ -227,21 +559,31 @@ impl Scene {
+@@ -227,21 +565,31 @@ impl Scene {
          if clipped_bounds.is_empty() {
              return false;
          }
@@ -11375,7 +11414,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
              let order = self
                  .primitive_bounds
                  .insert(clipped_bounds, kind, kind.max_shared_kind());
-@@ -280,31 +622,165 @@ impl Scene {
+@@ -280,31 +628,165 @@ impl Scene {
                  order,
                  ..native_view
              }),
@@ -11543,7 +11582,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
          let keys = &mut Vec::new();
          sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
          sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
-@@ -323,6 +799,13 @@ impl Scene {
+@@ -323,6 +805,13 @@ impl Scene {
          self.native_views
              .sort_by_key(|native_view| native_view.order);
          self.keep_first_painted_native_views();
@@ -11557,7 +11596,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
  
          // Sorting moved the sprites, so animations learn where theirs ended up.
          if !self.animations.is_empty() {
-@@ -341,12 +824,14 @@ impl Scene {
+@@ -341,12 +830,14 @@ impl Scene {
      /// isn't always the first in the drawing order, which depends on what each
      /// occurrence overlaps.
      fn keep_first_painted_native_views(&mut self) {
@@ -11578,7 +11617,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
          if !is_repeated {
              return;
          }
-@@ -358,8 +843,13 @@ impl Scene {
+@@ -358,8 +849,13 @@ impl Scene {
                  first_painted.push((native_view.id, native_view.hitbox_id));
              }
          }
@@ -11593,7 +11632,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
      }
  
      #[cfg_attr(
-@@ -370,6 +860,10 @@ impl Scene {
+@@ -370,6 +866,10 @@ impl Scene {
          allow(dead_code)
      )]
      pub fn batches(&self) -> impl Iterator<Item = PrimitiveBatch> + '_ {
@@ -11604,7 +11643,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
          BatchIterator {
              shadows_start: 0,
              shadows_iter: self.shadows.iter().peekable(),
-@@ -389,6 +883,8 @@ impl Scene {
+@@ -389,6 +889,8 @@ impl Scene {
              surfaces_iter: self.surfaces.iter().peekable(),
              native_views_start: 0,
              native_views_iter: self.native_views.iter().peekable(),
@@ -11613,7 +11652,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
          }
      }
  }
-@@ -461,6 +957,7 @@ pub(crate) enum PrimitiveKind {
+@@ -461,6 +963,7 @@ pub(crate) enum PrimitiveKind {
      MonochromeSprite,
      SubpixelSprite,
      PolychromeSprite,
@@ -11621,7 +11660,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
      Surface,
      NativeView,
  }
-@@ -484,8 +981,12 @@ impl PrimitiveKind {
+@@ -484,8 +987,12 @@ impl PrimitiveKind {
  
  pub(crate) enum PaintOperation {
      Primitive(Primitive),
@@ -11634,7 +11673,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
  }
  
  #[derive(Clone)]
-@@ -500,6 +1001,7 @@ pub enum Primitive {
+@@ -500,6 +1007,7 @@ pub enum Primitive {
      PolychromeSprite(PolychromeSprite),
      Surface(PaintSurface),
      NativeView(PaintNativeView),
@@ -11642,7 +11681,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
  }
  
  #[expect(missing_docs)]
-@@ -515,6 +1017,7 @@ impl Primitive {
+@@ -515,6 +1023,7 @@ impl Primitive {
              Primitive::PolychromeSprite(_) => PrimitiveKind::PolychromeSprite,
              Primitive::Surface(_) => PrimitiveKind::Surface,
              Primitive::NativeView(_) => PrimitiveKind::NativeView,
@@ -11650,7 +11689,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
          }
      }
  
-@@ -529,6 +1032,7 @@ impl Primitive {
+@@ -529,6 +1038,7 @@ impl Primitive {
              Primitive::PolychromeSprite(sprite) => &sprite.bounds,
              Primitive::Surface(surface) => &surface.bounds,
              Primitive::NativeView(native_view) => &native_view.bounds,
@@ -11658,7 +11697,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
          }
      }
  
-@@ -557,6 +1061,7 @@ impl Primitive {
+@@ -557,6 +1067,7 @@ impl Primitive {
              Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
              Primitive::Surface(surface) => &surface.content_mask,
              Primitive::NativeView(native_view) => &native_view.content_mask,
@@ -11666,7 +11705,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
          }
      }
  }
-@@ -587,12 +1092,12 @@ struct BatchIterator<'a> {
+@@ -587,12 +1098,12 @@ struct BatchIterator<'a> {
      surfaces_iter: Peekable<slice::Iter<'a, PaintSurface>>,
      native_views_start: usize,
      native_views_iter: Peekable<slice::Iter<'a, PaintNativeView>>,
@@ -11683,7 +11722,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
          let mut orders_and_kinds = [
              (
                  self.shadows_iter.peek().map(|s| s.order),
-@@ -634,13 +1139,33 @@ impl<'a> Iterator for BatchIterator<'a> {
+@@ -634,13 +1145,33 @@ impl<'a> Iterator for BatchIterator<'a> {
  
          let first = orders_and_kinds[0];
          let second = orders_and_kinds[1];
@@ -11719,7 +11758,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
              PrimitiveKind::Shadow => {
                  let shadows_start = self.shadows_start;
                  let mut shadows_end = shadows_start + 1;
-@@ -790,6 +1315,19 @@ impl<'a> Iterator for BatchIterator<'a> {
+@@ -790,6 +1321,19 @@ impl<'a> Iterator for BatchIterator<'a> {
                      native_views_start..native_views_end,
                  ))
              }
@@ -11739,7 +11778,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
          }
      }
  }
-@@ -912,7 +1450,42 @@ pub struct Shadow {
+@@ -912,7 +1456,42 @@ pub struct Shadow {
      pub shape_bounds: Bounds<ScaledPixels>,
      pub shape_corner_radii: Corners<ScaledPixels>,
      pub inset: PaddedBool32,
@@ -11783,7 +11822,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
  }
  
  impl From<Shadow> for Primitive {
-@@ -1099,6 +1672,7 @@ pub(crate) struct SpriteAnimation {
+@@ -1099,6 +1678,7 @@ pub(crate) struct SpriteAnimation {
      transformation: TimedTransformation,
      center: Point<Pixels>,
      scale_factor: f32,
@@ -11791,7 +11830,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
      base_color: Hsla,
      sprite_index: usize,
  }
-@@ -1113,6 +1687,7 @@ impl SpriteAnimation {
+@@ -1113,6 +1693,7 @@ impl SpriteAnimation {
              transformation,
              center,
              scale_factor,
@@ -11799,7 +11838,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
              base_color: Hsla::default(),
              sprite_index: usize::MAX,
          }
-@@ -1181,10 +1756,6 @@ impl From<PaintSurface> for Primitive {
+@@ -1181,10 +1762,6 @@ impl From<PaintSurface> for Primitive {
  }
  
  /// Where a platform view shows through the scene.
@@ -11810,7 +11849,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
  #[derive(Clone, Copy, Debug)]
  pub struct PaintNativeView {
      /// The view's position among the scene's other primitives.
-@@ -1193,13 +1764,87 @@ pub struct PaintNativeView {
+@@ -1193,13 +1770,87 @@ pub struct PaintNativeView {
      pub id: NativeViewId,
      /// The hitbox that decides whether a mouse position reaches the view.
      pub hitbox_id: HitboxId,
@@ -11899,7 +11938,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
  }
  
  impl From<PaintNativeView> for Primitive {
-@@ -1208,6 +1853,85 @@ impl From<PaintNativeView> for Primitive {
+@@ -1208,6 +1859,88 @@ impl From<PaintNativeView> for Primitive {
      }
  }
  
@@ -11924,6 +11963,9 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
 +    pub group_id: Option<u64>,
 +    /// The native glass view's alpha, from 0 to 1. Regions with different alphas never merge.
 +    pub alpha: f32,
++    /// The corners of a triangle, in the unit space of the bounds, outside
++    /// which the glass is hidden. The corner radius is ignored when it is set.
++    pub triangle: Option<[[f32; 2]; 3]>,
 +}
 +
 +#[allow(missing_docs)]
@@ -11985,7 +12027,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
  #[derive(Clone, Copy, Debug, PartialEq)]
  #[repr(C)]
  #[expect(missing_docs)]
-@@ -1265,7 +1989,25 @@ impl PaintedPath {
+@@ -1265,7 +1998,25 @@ impl PaintedPath {
          content_mask: ContentMask<Pixels>,
          color: Background,
      ) -> Self {
@@ -12012,7 +12054,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
          let mut tiles = path.bin(scale_factor);
          tiles.retain_visible(content_mask.bounds);
          let paint = PathPaint {
-@@ -1287,6 +2029,22 @@ impl PaintedPath {
+@@ -1287,6 +2038,22 @@ impl PaintedPath {
          self.tiles.tiles().len()
      }
  
@@ -12035,7 +12077,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
      pub fn append_to(
          &self,
          paints: &mut Vec<PathPaint>,
-@@ -1353,14 +2111,13 @@ mod tests {
+@@ -1353,14 +2120,13 @@ mod tests {
          let mut scene = Scene::default();
          scene.push_layer();
          scene.insert_primitive(quad(0.));
@@ -12057,7 +12099,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
          scene.insert_primitive(quad(0.));
          // A quad beside the view shares nothing with it, so it isn't held back.
          scene.insert_primitive(quad(20.));
-@@ -1373,13 +2130,14 @@ mod tests {
+@@ -1373,13 +2139,14 @@ mod tests {
  
      #[test]
      fn a_native_view_painted_twice_is_kept_where_it_was_painted_first() {
@@ -12079,7 +12121,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
          };
          let first_hitbox = HitboxId::placeholder();
          let second_hitbox = first_hitbox.next();
-@@ -1427,6 +2185,198 @@ mod tests {
+@@ -1427,6 +2194,199 @@ mod tests {
          assert_eq!(batch_labels(&mut scene), ["underlines (1)", "quads (1)"]);
      }
  
@@ -12100,6 +12142,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
 +            style: LiquidGlassStyle::Regular,
 +            group_id: None,
 +            alpha: 1.,
++            triangle: None,
 +        }
 +    }
 +
@@ -12278,7 +12321,7 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
      #[test]
      fn nested_layers_are_drawn_above_their_parents() {
          // A layer has one draw order, so what it paints after a nested layer
-@@ -1472,4 +2422,113 @@ mod tests {
+@@ -1472,4 +2432,113 @@ mod tests {
          scene.pop_layer();
          assert_eq!(batch_labels(&mut scene), ["underlines (1)", "quads (1)"]);
      }
@@ -12394,10 +12437,10 @@ index cccc92489295ac175a66fe1c70d728a43e973f49..04995cb4e8d3f539f75aa2baba798e4c
  }
 diff --git a/third_party/gpui/gpui/src/scene/group.rs b/third_party/gpui/gpui/src/scene/group.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f4dfa693e67b6c769a4dc22aa641fe35c005667c
+index 0000000000000000000000000000000000000000..c463d4165ec37f48b283a431807d54c89f8ebd0e
 --- /dev/null
 +++ b/third_party/gpui/gpui/src/scene/group.rs
-@@ -0,0 +1,1435 @@
+@@ -0,0 +1,1437 @@
 +use std::{cell::RefCell, mem, rc::Rc};
 +
 +use super::underlay::fold_underlay;
@@ -13068,6 +13111,7 @@ index 0000000000000000000000000000000000000000..f4dfa693e67b6c769a4dc22aa641fe35
 +            style: Default::default(),
 +            group_id: None,
 +            alpha: 1.,
++            triangle: None,
 +        }
 +    }
 +
@@ -13188,6 +13232,7 @@ index 0000000000000000000000000000000000000000..f4dfa693e67b6c769a4dc22aa641fe35
 +            appearance: crate::BackdropAppearance::System,
 +            layers: None,
 +            alpha: 1.,
++            triangle: None,
 +        }
 +    }
 +
@@ -15944,12 +15989,15 @@ index 0000000000000000000000000000000000000000..162824f5f1a0049b99fbc6b5371dc712
 +}
 diff --git a/third_party/gpui/gpui/src/scene/underlay.rs b/third_party/gpui/gpui/src/scene/underlay.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..80b1117fe096a118bd05ad2f2439413ee73d53bf
+index 0000000000000000000000000000000000000000..bbe1619fa14ac46c1f0943b72970a05df4a97b64
 --- /dev/null
 +++ b/third_party/gpui/gpui/src/scene/underlay.rs
-@@ -0,0 +1,926 @@
+@@ -0,0 +1,947 @@
 +use super::group::GroupNative;
-+use super::{DrawOrder, PaintOperation, Primitive, Quad, Scene, Shadow};
++use super::{
++    DrawOrder, LiquidGlassRegion, PaintOperation, Primitive, Quad, Scene, Shadow,
++    VisualEffectRegion,
++};
 +use crate::{BackgroundTag, Bounds, Corners, Point, Rgba, ScaledPixels, point};
 +
 +#[derive(Clone, Copy, Debug, PartialEq)]
@@ -16205,12 +16253,7 @@ index 0000000000000000000000000000000000000000..80b1117fe096a118bd05ad2f2439413e
 +                    if unit(region.alpha) > 0. && region.visible_bounds().intersects(&visible) {
 +                        steps.push(Layer::Native {
 +                            alpha: unit(region.alpha),
-+                            covers: encloses(region.content_mask, visible)
-+                                && rounded_contains(
-+                                    region.bounds,
-+                                    Corners::all(region.corner_radius),
-+                                    visible,
-+                                ),
++                            covers: region.shape_encloses(visible),
 +                        });
 +                    }
 +                }
@@ -16218,8 +16261,7 @@ index 0000000000000000000000000000000000000000..80b1117fe096a118bd05ad2f2439413e
 +                    if unit(region.alpha) > 0. && region.visible_bounds().intersects(&visible) {
 +                        steps.push(Layer::Native {
 +                            alpha: unit(region.alpha),
-+                            covers: encloses(region.content_mask, visible)
-+                                && rounded_contains(region.bounds, region.corner_radii, visible),
++                            covers: region.shape_encloses(visible),
 +                        });
 +                    }
 +                }
@@ -16290,18 +16332,12 @@ index 0000000000000000000000000000000000000000..80b1117fe096a118bd05ad2f2439413e
 +                GroupNative::Glass(region) => (
 +                    region.alpha,
 +                    region.visible_bounds(),
-+                    encloses(region.content_mask, visible)
-+                        && rounded_contains(
-+                            region.bounds,
-+                            Corners::all(region.corner_radius),
-+                            visible,
-+                        ),
++                    region.shape_encloses(visible),
 +                ),
 +                GroupNative::Effect(region) => (
 +                    region.alpha,
 +                    region.visible_bounds(),
-+                    encloses(region.content_mask, visible)
-+                        && rounded_contains(region.bounds, region.corner_radii, visible),
++                    region.shape_encloses(visible),
 +                ),
 +                GroupNative::View(view) => {
 +                    let shown = clipped(view.bounds, view.content_mask.bounds);
@@ -16357,13 +16393,11 @@ index 0000000000000000000000000000000000000000..80b1117fe096a118bd05ad2f2439413e
 +            (view.order, view.opacity, shown, encloses(shown, visible))
 +        });
 +        let glass = self.liquid_glass_regions.iter().map(|region| {
-+            let covers = encloses(region.content_mask, visible)
-+                && rounded_contains(region.bounds, Corners::all(region.corner_radius), visible);
++            let covers = region.shape_encloses(visible);
 +            (region.order, region.alpha, region.visible_bounds(), covers)
 +        });
 +        let effects = self.visual_effect_regions.iter().map(|region| {
-+            let covers = encloses(region.content_mask, visible)
-+                && rounded_contains(region.bounds, region.corner_radii, visible);
++            let covers = region.shape_encloses(visible);
 +            (region.order, region.alpha, region.visible_bounds(), covers)
 +        });
 +        attached
@@ -16382,6 +16416,22 @@ index 0000000000000000000000000000000000000000..80b1117fe096a118bd05ad2f2439413e
 +                )
 +            })
 +            .collect()
++    }
++}
++
++impl LiquidGlassRegion {
++    fn shape_encloses(&self, visible: Bounds<ScaledPixels>) -> bool {
++        self.triangle.is_none()
++            && encloses(self.content_mask, visible)
++            && rounded_contains(self.bounds, Corners::all(self.corner_radius), visible)
++    }
++}
++
++impl VisualEffectRegion {
++    fn shape_encloses(&self, visible: Bounds<ScaledPixels>) -> bool {
++        self.triangle.is_none()
++            && encloses(self.content_mask, visible)
++            && rounded_contains(self.bounds, self.corner_radii, visible)
 +    }
 +}
 +
@@ -16576,6 +16626,7 @@ index 0000000000000000000000000000000000000000..80b1117fe096a118bd05ad2f2439413e
 +            style: LiquidGlassStyle::Regular,
 +            group_id: None,
 +            alpha,
++            triangle: None,
 +        }
 +    }
 +
@@ -16765,6 +16816,21 @@ index 0000000000000000000000000000000000000000..80b1117fe096a118bd05ad2f2439413e
 +    }
 +
 +    #[test]
++    fn a_triangle_never_counts_as_covering_the_region_above_it() {
++        let mut scene = Scene::default();
++        let mut caret = glass(1, bounds(0., 400.), 1.);
++        caret.triangle = Some([[0., 1.], [0.5, 0.], [1., 1.]]);
++        scene.insert_liquid_glass(caret);
++        scene.insert_liquid_glass(glass(2, bounds(0., 40.), 0.5));
++        scene.finish();
++        assert_eq!(
++            underlay_of_last(&scene),
++            None,
++            "the corner above lies outside the triangle beneath it"
++        );
++    }
++
++    #[test]
 +    fn coverage_beneath_is_exact_when_every_material_beneath_covers_the_region() {
 +        let mut scene = Scene::default();
 +        scene.insert_primitive(quad(bounds(0., 400.), hsla(0., 0., 0., 1.)));
@@ -16876,13 +16942,13 @@ index 0000000000000000000000000000000000000000..80b1117fe096a118bd05ad2f2439413e
 +}
 diff --git a/third_party/gpui/gpui/src/scene/visual_effect.rs b/third_party/gpui/gpui/src/scene/visual_effect.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..21ea1cfc7731046646df39fee46c14c3fdf732ae
+index 0000000000000000000000000000000000000000..3bb79cc506e1f65e10afad78ad07ea2b9b072273
 --- /dev/null
 +++ b/third_party/gpui/gpui/src/scene/visual_effect.rs
-@@ -0,0 +1,504 @@
+@@ -0,0 +1,749 @@
 +use super::{DrawOrder, PaintNativeView, PaintOperation, Primitive, PrimitiveKind, Scene};
 +use crate::{
-+    BackdropAppearance, BackdropGradients, Bounds, ContentMask, Corners, GrainTexture, Rgba,
++    BackdropAppearance, BackdropGradients, Bounds, ContentMask, Corners, GrainTexture, Point, Rgba,
 +    ScaledPixels, point,
 +};
 +use schemars::JsonSchema;
@@ -17040,6 +17106,9 @@ index 0000000000000000000000000000000000000000..21ea1cfc7731046646df39fee46c14c3
 +    pub layers: Option<Arc<VisualEffectLayers>>,
 +    /// How opaque the region is, from 0 to 1, following element opacity.
 +    pub alpha: f32,
++    /// The corners of a triangle, in the unit space of the bounds, outside
++    /// which the material is hidden. Corner radii are ignored when it is set.
++    pub triangle: Option<[[f32; 2]; 3]>,
 +}
 +
 +impl VisualEffectRegion {
@@ -17120,7 +17189,11 @@ index 0000000000000000000000000000000000000000..21ea1cfc7731046646df39fee46c14c3
 +        let content_mask = ContentMask {
 +            bounds: region.content_mask,
 +        };
-+        for bounds in rounded_cutouts(region.bounds, region.corner_radii) {
++        let cutouts = match region.triangle {
++            Some(corners) => triangle_cutouts(region.bounds, corners, region.visible_bounds()),
++            None => rounded_cutouts(region.bounds, region.corner_radii),
++        };
++        for bounds in cutouts {
 +            if bounds.intersects(&region.content_mask) {
 +                self.native_views.push(PaintNativeView::cutout(
 +                    region.order,
@@ -17202,6 +17275,127 @@ index 0000000000000000000000000000000000000000..21ea1cfc7731046646df39fee46c14c3
 +    cutouts
 +}
 +
++/// The corners of a triangle in the unit space of a region, or `None` when
++/// any corner is not finite or the triangle has no area. Corners outside the
++/// region are pulled onto its edges, so the triangle never reaches beyond the
++/// region's bounds.
++pub fn unit_triangle(corners: [[f32; 2]; 3]) -> Option<[[f32; 2]; 3]> {
++    if !corners.iter().flatten().all(|unit| unit.is_finite()) {
++        return None;
++    }
++    let corners = corners.map(|corner| corner.map(|unit| unit.clamp(0., 1.)));
++    let [[ax, ay], [bx, by], [cx, cy]] = corners;
++    let area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
++    (area.abs() > f32::EPSILON).then_some(corners)
++}
++
++const MAX_CUTOUT_ROWS: f32 = 16_384.;
++
++/// Whether a point lies inside a triangle whose corners are given in the unit
++/// space of `bounds`. A triangle with no area holds no point.
++pub fn triangle_contains(
++    bounds: Bounds<ScaledPixels>,
++    corners: [[f32; 2]; 3],
++    at: Point<ScaledPixels>,
++) -> bool {
++    let Some(corners) = unit_triangle(corners) else {
++        return false;
++    };
++    let corners = corners.map(|[x, y]| {
++        [
++            bounds.origin.x.0 + x * bounds.size.width.0,
++            bounds.origin.y.0 + y * bounds.size.height.0,
++        ]
++    });
++    let side = |[ax, ay]: [f32; 2], [bx, by]: [f32; 2]| {
++        (bx - ax) * (at.y.0 - ay) - (by - ay) * (at.x.0 - ax)
++    };
++    let sides = [
++        side(corners[0], corners[1]),
++        side(corners[1], corners[2]),
++        side(corners[2], corners[0]),
++    ];
++    sides.iter().all(|side| *side >= 0.) || sides.iter().all(|side| *side <= 0.)
++}
++
++/// Rectangles, one band of device pixel rows each, that together cover the
++/// part of a triangle inside `visible` from inside, so that erasing them
++/// leaves what was painted beyond its edges.
++pub(super) fn triangle_cutouts(
++    bounds: Bounds<ScaledPixels>,
++    corners: [[f32; 2]; 3],
++    visible: Bounds<ScaledPixels>,
++) -> SmallVec<[Bounds<ScaledPixels>; 32]> {
++    let mut cutouts: SmallVec<[Bounds<ScaledPixels>; 32]> = SmallVec::new();
++    let Some(corners) = unit_triangle(corners) else {
++        return cutouts;
++    };
++    let visible = visible.intersect(&bounds);
++    let finite = [
++        visible.left().0,
++        visible.right().0,
++        visible.top().0,
++        visible.bottom().0,
++    ]
++    .iter()
++    .all(|edge| edge.is_finite());
++    if bounds.is_empty() || visible.is_empty() || !finite {
++        return cutouts;
++    }
++    let (left, top) = (bounds.left().0, bounds.top().0);
++    let (width, height) = (bounds.size.width.0, bounds.size.height.0);
++    let corners = corners.map(|[x, y]| [left + x * width, top + y * height]);
++    let span_at = |y: f32| {
++        (0..3)
++            .filter_map(|index| {
++                let [x0, y0] = corners[index];
++                let [x1, y1] = corners[(index + 1) % 3];
++                let crosses = y0 != y1 && y >= y0.min(y1) && y <= y0.max(y1);
++                crosses.then(|| x0 + (x1 - x0) * (y - y0) / (y1 - y0))
++            })
++            .fold(None, |span: Option<(f32, f32)>, x| {
++                Some(span.map_or((x, x), |(low, high)| (low.min(x), high.max(x))))
++            })
++    };
++    let (first, last) = corners
++        .iter()
++        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), [_, y]| {
++            (low.min(*y), high.max(*y))
++        });
++    let (first, last) = (
++        first.max(visible.top().0).ceil(),
++        last.min(visible.bottom().0).floor(),
++    );
++    let rows = (last - first).clamp(0., MAX_CUTOUT_ROWS) as u32;
++    for index in 0..rows {
++        let row = first + index as f32;
++        let (Some((top_low, top_high)), Some((bottom_low, bottom_high))) =
++            (span_at(row), span_at(row + 1.))
++        else {
++            continue;
++        };
++        let (from, to) = (
++            top_low.max(bottom_low).max(visible.left().0).ceil(),
++            top_high.min(bottom_high).min(visible.right().0).floor(),
++        );
++        if to <= from {
++            continue;
++        }
++        match cutouts.last_mut() {
++            Some(band)
++                if band.bottom().0 == row && band.left().0 == from && band.right().0 == to =>
++            {
++                band.size.height += ScaledPixels(1.);
++            }
++            _ => cutouts.push(Bounds::from_corners(
++                point(ScaledPixels(from), ScaledPixels(row)),
++                point(ScaledPixels(to), ScaledPixels(row + 1.)),
++            )),
++        }
++    }
++    cutouts
++}
++
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
@@ -17228,6 +17422,7 @@ index 0000000000000000000000000000000000000000..21ea1cfc7731046646df39fee46c14c3
 +            appearance: BackdropAppearance::System,
 +            layers: None,
 +            alpha: 1.,
++            triangle: None,
 +        }
 +    }
 +
@@ -17287,6 +17482,7 @@ index 0000000000000000000000000000000000000000..21ea1cfc7731046646df39fee46c14c3
 +            style: crate::LiquidGlassStyle::Regular,
 +            group_id: None,
 +            alpha: 0.4,
++            triangle: None,
 +        });
 +        scene.finish();
 +        let opacities = |region: Bounds<ScaledPixels>| {
@@ -17318,6 +17514,7 @@ index 0000000000000000000000000000000000000000..21ea1cfc7731046646df39fee46c14c3
 +            style: crate::LiquidGlassStyle::Regular,
 +            group_id: None,
 +            alpha: 1.,
++            triangle: None,
 +        });
 +        scene.push_layer();
 +        scene.insert_visual_effect(region(3, 0.));
@@ -17382,6 +17579,120 @@ index 0000000000000000000000000000000000000000..21ea1cfc7731046646df39fee46c14c3
 +            [frame]
 +        );
 +        assert!(rounded_cutouts(bounds(0., 0., 0., 10.), radii).is_empty());
++    }
++
++    #[test]
++    fn a_triangular_region_erases_only_inside_its_triangle() {
++        let mut scene = Scene::default();
++        let mut caret = region(1, 0.);
++        caret.bounds = bounds(10., 20., 40., 18.);
++        caret.corner_radii = corners(8., 8., 8., 8.);
++        caret.triangle = Some([[0., 1.], [0.5, 0.], [1., 1.]]);
++        scene.insert_visual_effect(caret);
++        scene.finish();
++        let cutouts = scene
++            .native_views
++            .iter()
++            .map(|view| view.bounds)
++            .collect::<Vec<_>>();
++        let inside = |x: f32, y: f32| {
++            let half = (y - 20.) / 18. * 20.;
++            y >= 20. && y <= 38. && (x - 30.).abs() <= half + 0.001
++        };
++        assert!(!cutouts.is_empty());
++        let mut area = 0.;
++        for cutout in &cutouts {
++            for (x, y) in [
++                (cutout.left().0, cutout.top().0),
++                (cutout.right().0, cutout.top().0),
++                (cutout.left().0, cutout.bottom().0),
++                (cutout.right().0, cutout.bottom().0),
++            ] {
++                assert!(inside(x, y), "{cutout:?} leaves the triangle");
++            }
++            area += cutout.size.width.0 * cutout.size.height.0;
++        }
++        assert!(
++            area >= 40. * 18. / 2. - 40.,
++            "the cutouts cover the triangle but for its stepped edges: {area}"
++        );
++    }
++
++    #[test]
++    fn a_triangle_with_corners_beyond_its_region_stays_inside_the_region() {
++        let caret = bounds(10., 20., 40., 18.);
++        let cutouts = triangle_cutouts(caret, [[-1., 1.], [0.5, 0.], [2., 1.]], caret);
++        assert!(!cutouts.is_empty());
++        for cutout in &cutouts {
++            assert!(
++                cutout.left().0 >= 10. && cutout.right().0 <= 50.,
++                "{cutout:?} leaves the region"
++            );
++            assert!(cutout.top().0 >= 20. && cutout.bottom().0 <= 38.);
++        }
++        assert_eq!(
++            unit_triangle([[-1., 1.], [0.5, 0.], [2., 1.]]),
++            Some([[0., 1.], [0.5, 0.], [1., 1.]])
++        );
++        assert_eq!(unit_triangle([[f32::NAN, 1.], [0.5, 0.], [1., 1.]]), None);
++        assert_eq!(
++            unit_triangle([[2., 2.], [3., 2.], [2., 3.]]),
++            None,
++            "corners clamped onto one point leave no triangle"
++        );
++        assert_eq!(unit_triangle([[0., 0.], [0.5, 0.5], [1., 1.]]), None);
++    }
++
++    #[test]
++    fn a_huge_region_seen_whole_stops_at_the_row_cap() {
++        let huge = bounds(0., 0., 100_000., 100_000.);
++        let cutouts = triangle_cutouts(huge, [[0., 1.], [0.5, 0.], [1., 1.]], huge);
++        let last = cutouts.last().expect("cutouts");
++        assert!(
++            last.bottom().0 <= MAX_CUTOUT_ROWS,
++            "rows stop at the cap: {last:?}"
++        );
++    }
++
++    #[test]
++    fn a_huge_triangle_is_cut_only_where_it_is_seen() {
++        let huge = bounds(0., -1e30, 40., 2e30);
++        let seen = bounds(0., 0., 40., 18.);
++        let cutouts = triangle_cutouts(huge, [[0., 1.], [0.5, 0.], [1., 1.]], seen);
++        assert!(cutouts.len() <= 18);
++        for cutout in &cutouts {
++            assert!(cutout.top().0 >= 0. && cutout.bottom().0 <= 18.);
++        }
++    }
++
++    #[test]
++    fn a_point_is_inside_a_triangle_only_between_its_edges() {
++        let caret = bounds(0., 0., 40., 20.);
++        let up = [[0., 1.], [0.5, 0.], [1., 1.]];
++        assert!(triangle_contains(
++            caret,
++            up,
++            point(ScaledPixels(20.), ScaledPixels(15.))
++        ));
++        assert!(!triangle_contains(
++            caret,
++            up,
++            point(ScaledPixels(2.), ScaledPixels(2.))
++        ));
++        assert!(!triangle_contains(
++            caret,
++            up,
++            point(ScaledPixels(38.), ScaledPixels(2.))
++        ));
++        let centre = point(ScaledPixels(20.), ScaledPixels(10.));
++        assert!(
++            !triangle_contains(caret, [[1., 1.]; 3], centre),
++            "a triangle squeezed to a point holds nothing"
++        );
++        assert!(
++            !triangle_contains(caret, [[0., 0.], [0.5, 0.5], [1., 1.]], centre),
++            "a triangle flattened to a line holds nothing"
++        );
 +    }
 +}
 diff --git a/third_party/gpui/gpui/src/style.rs b/third_party/gpui/gpui/src/style.rs
@@ -18376,10 +18687,10 @@ index 733373aac182f14cbd4d3c119a59d2386f173e4d..945730c87667ed9bb148b094d65d2e01
 +mod cache_tests;
 diff --git a/third_party/gpui/gpui/src/view/cache_tests.rs b/third_party/gpui/gpui/src/view/cache_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..979a168db9f8914df28adffa5b83d4a6d8c8d2c4
+index 0000000000000000000000000000000000000000..2eefb4fe6080f64671c236b27d4941b99feb1425
 --- /dev/null
 +++ b/third_party/gpui/gpui/src/view/cache_tests.rs
-@@ -0,0 +1,2372 @@
+@@ -0,0 +1,2374 @@
 +use crate::{
 +    AnyView, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
 +    MouseButton, ParentElement as _, Pixels, Render, ScaledPixels, StatefulInteractiveElement as _,
@@ -20261,6 +20572,7 @@ index 0000000000000000000000000000000000000000..979a168db9f8914df28adffa5b83d4a6
 +                                        style: Default::default(),
 +                                        group_id: None,
 +                                        alpha: 0.7,
++                                        triangle: None,
 +                                    },
 +                                    Vec::new(),
 +                                );
@@ -20449,6 +20761,7 @@ index 0000000000000000000000000000000000000000..979a168db9f8914df28adffa5b83d4a6
 +                            style: Default::default(),
 +                            group_id: None,
 +                            alpha: 0.7,
++                            triangle: None,
 +                        },
 +                        Vec::new(),
 +                    );
@@ -24559,10 +24872,10 @@ index 0000000000000000000000000000000000000000..3afe354240cd264440c97243f6219236
 +}
 diff --git a/third_party/gpui/gpui/src/window/liquid_glass.rs b/third_party/gpui/gpui/src/window/liquid_glass.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4de9c2b1201f44546a33ca5849c1441c1a09dc17
+index 0000000000000000000000000000000000000000..9f560bd6935cbbb4230d606be7849ba778690e06
 --- /dev/null
 +++ b/third_party/gpui/gpui/src/window/liquid_glass.rs
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,337 @@
 +use crate::{
 +    BorderStyle, Bounds, BoxShadow, Corners, Edges, Hsla, LiquidGlassRegion, LiquidGlassStyle,
 +    Path, PathBuilder, Pixels, Primitive, Rgba, ScaledPixels, Size, Window, WindowAppearance,
@@ -24583,6 +24896,9 @@ index 0000000000000000000000000000000000000000..4de9c2b1201f44546a33ca5849c1441c
 +    pub group_id: Option<u64>,
 +    /// The native glass view's alpha, from 0 to 1. Non-finite values mean 1.
 +    pub alpha: f32,
++    /// The corners of a triangle, in the unit space of the bounds, outside
++    /// which the glass is hidden. The corner radius is ignored when it is set.
++    pub triangle: Option<[[f32; 2]; 3]>,
 +}
 +
 +#[allow(missing_docs)]
@@ -24603,15 +24919,24 @@ index 0000000000000000000000000000000000000000..4de9c2b1201f44546a33ca5849c1441c
 +        if opacity.is_nan() || opacity <= 0. || alpha <= 0. || glass.bounds.is_empty() {
 +            return;
 +        }
-+        let corner_radius = glass
-+            .corner_radius
-+            .max(Pixels::ZERO)
-+            .min(glass.bounds.size.width.min(glass.bounds.size.height) / 2.);
++        let triangle = glass.triangle.and_then(crate::unit_triangle);
++        if glass.triangle.is_some() && triangle.is_none() {
++            return;
++        }
++        let corner_radius = if triangle.is_some() {
++            Pixels::ZERO
++        } else {
++            glass
++                .corner_radius
++                .max(Pixels::ZERO)
++                .min(glass.bounds.size.width.min(glass.bounds.size.height) / 2.)
++        };
 +        let frost = Frost {
 +            bounds: glass.bounds,
 +            corners: Corners::all(corner_radius),
 +            tint: glass.tint,
 +            style: glass.style,
++            triangle,
 +        };
 +        if !self.composites_liquid_glass() {
 +            self.with_element_opacity(Some(alpha), |window| window.paint_frosted_glass(&frost));
@@ -24634,8 +24959,13 @@ index 0000000000000000000000000000000000000000..4de9c2b1201f44546a33ca5849c1441c
 +            corner_radius: corner_radius.scale(self.scale_factor() * length_scale),
 +            tint: glass.tint,
 +            style: glass.style,
-+            group_id: glass.group_id,
++            group_id: if triangle.is_some() {
++                None
++            } else {
++                glass.group_id
++            },
 +            alpha: alpha * opacity.min(1.),
++            triangle,
 +        };
 +        if alpha < 1. {
 +            let fallback = self.capture_fallback(|window| {
@@ -24686,6 +25016,38 @@ index 0000000000000000000000000000000000000000..4de9c2b1201f44546a33ca5849c1441c
 +        let look = FrostedLook::new(dark, glass.style);
 +        let bounds = glass.bounds;
 +        let corners = glass.corners;
++        if let Some(triangle) = glass.triangle {
++            let at = |[x, y]: [f32; 2]| {
++                point(
++                    bounds.origin.x + bounds.size.width * x,
++                    bounds.origin.y + bounds.size.height * y,
++                )
++            };
++            let shape = || {
++                let mut shape = PathBuilder::fill();
++                shape.move_to(at(triangle[0]));
++                shape.line_to(at(triangle[1]));
++                shape.line_to(at(triangle[2]));
++                shape.close();
++                shape.build()
++            };
++            if let Ok(path) = shape() {
++                self.paint_path(
++                    path,
++                    linear_gradient(
++                        180.,
++                        linear_color_stop(look.top, 0.),
++                        linear_color_stop(look.bottom, 1.),
++                    ),
++                );
++            }
++            if let Some(tint) = glass.tint
++                && let Ok(path) = shape()
++            {
++                self.paint_path(path, Hsla::from(tint));
++            }
++            return;
++        }
 +        self.paint_quad(quad(
 +            bounds,
 +            corners,
@@ -24768,6 +25130,7 @@ index 0000000000000000000000000000000000000000..4de9c2b1201f44546a33ca5849c1441c
 +    pub(super) corners: Corners<Pixels>,
 +    pub(super) tint: Option<Rgba>,
 +    pub(super) style: LiquidGlassStyle,
++    pub(super) triangle: Option<[[f32; 2]; 3]>,
 +}
 +
 +struct FrostedLook {
@@ -27167,10 +27530,10 @@ index 980c6f6812405a8fbf4f8c6e24388ab4f967a94c..796a264075187b08d6b530a57f02f907
              .rounded_lg()
 diff --git a/third_party/gpui/gpui/src/window/visual_effect.rs b/third_party/gpui/gpui/src/window/visual_effect.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b639cb9167fc5c3d6b61f2c7e9427ef788858294
+index 0000000000000000000000000000000000000000..6893b50eeaea656c936e869ea5283728bff9cac6
 --- /dev/null
 +++ b/third_party/gpui/gpui/src/window/visual_effect.rs
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,117 @@
 +use crate::{
 +    BackdropAppearance, Bounds, Corners, Pixels, VisualEffectBlending, VisualEffectLayers,
 +    VisualEffectMaterial, VisualEffectRegion, VisualEffectState, Window,
@@ -27202,6 +27565,9 @@ index 0000000000000000000000000000000000000000..b639cb9167fc5c3d6b61f2c7e9427ef7
 +    pub appearance: BackdropAppearance,
 +    /// Layers drawn over the material, or `None` for the material alone.
 +    pub layers: Option<Arc<VisualEffectLayers>>,
++    /// The corners of a triangle, in the unit space of the bounds, outside
++    /// which the material is hidden. Corner radii are ignored when it is set.
++    pub triangle: Option<[[f32; 2]; 3]>,
 +}
 +
 +impl Default for PaintVisualEffect {
@@ -27216,6 +27582,7 @@ index 0000000000000000000000000000000000000000..b639cb9167fc5c3d6b61f2c7e9427ef7
 +            emphasized: false,
 +            appearance: BackdropAppearance::System,
 +            layers: None,
++            triangle: None,
 +        }
 +    }
 +}
@@ -27252,6 +27619,10 @@ index 0000000000000000000000000000000000000000..b639cb9167fc5c3d6b61f2c7e9427ef7
 +                IMPLICIT_ID | (scope ^ index.wrapping_mul(0x9e37_79b9_7f4a_7c15))
 +            }
 +        };
++        let triangle = effect.triangle.and_then(crate::unit_triangle);
++        if effect.triangle.is_some() && triangle.is_none() {
++            return;
++        }
 +        let (bounds, content_mask, length_scale) = self.native_region_frame(effect.bounds);
 +        let corners = Corners {
 +            top_left: effect.corner_radii.top_left.max(Pixels::ZERO),
@@ -27275,6 +27646,7 @@ index 0000000000000000000000000000000000000000..b639cb9167fc5c3d6b61f2c7e9427ef7
 +            appearance: effect.appearance,
 +            layers: layers.clone(),
 +            alpha: opacity.min(1.),
++            triangle,
 +        };
 +        self.next_frame.scene.insert_visual_effect(region);
 +    }
@@ -29151,10 +29523,10 @@ index 0000000000000000000000000000000000000000..a39edb72391e78441be2ac8880584434
 +}
 diff --git a/third_party/gpui/gpui_apple/src/metal_renderer.rs b/third_party/gpui/gpui_apple/src/metal_renderer.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f5124d66f34dd79c5efdd7b720001786cfb88410
+index 0000000000000000000000000000000000000000..e9f46b2693bed04876c8f883e66c18995eb88df5
 --- /dev/null
 +++ b/third_party/gpui/gpui_apple/src/metal_renderer.rs
-@@ -0,0 +1,4349 @@
+@@ -0,0 +1,4353 @@
 +use crate::metal_atlas::MetalAtlas;
 +
 +mod frame_tap;
@@ -32018,6 +32390,7 @@ index 0000000000000000000000000000000000000000..f5124d66f34dd79c5efdd7b720001786
 +                style: Default::default(),
 +                group_id: None,
 +                alpha,
++                triangle: None,
 +            });
 +        }
 +        let bounds = scaled_bounds(8., 8., 8.);
@@ -32324,6 +32697,7 @@ index 0000000000000000000000000000000000000000..f5124d66f34dd79c5efdd7b720001786
 +            style: Default::default(),
 +            group_id: None,
 +            alpha: 1.,
++            triangle: None,
 +        };
 +        let mut scene = Scene::default();
 +        scene.insert_primitive(gpui::Quad {
@@ -32404,6 +32778,7 @@ index 0000000000000000000000000000000000000000..f5124d66f34dd79c5efdd7b720001786
 +                        style: Default::default(),
 +                        group_id: None,
 +                        alpha: 1.,
++                        triangle: None,
 +                    });
 +                } else {
 +                    scene.insert_primitive(gpui::Quad {
@@ -33031,6 +33406,7 @@ index 0000000000000000000000000000000000000000..f5124d66f34dd79c5efdd7b720001786
 +            style: Default::default(),
 +            group_id: None,
 +            alpha: 1.,
++            triangle: None,
 +        });
 +        glass.finish();
 +        assert!(renderer.draw(&glass).is_some());
@@ -50602,11 +50978,11 @@ index 0000000000000000000000000000000000000000..9fd718c7ebda6da8e3575e0d988eba95
 +}
 diff --git a/third_party/gpui/gpui_macos/src/window/liquid_glass.rs b/third_party/gpui/gpui_macos/src/window/liquid_glass.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..58929d4c3abab2c03bb691abdbf615f0964355be
+index 0000000000000000000000000000000000000000..72d5d1d7c3c81477c41f932895efe7c7eb84ed67
 --- /dev/null
 +++ b/third_party/gpui/gpui_macos/src/window/liquid_glass.rs
-@@ -0,0 +1,2887 @@
-+use super::is_macos_version_at_least;
+@@ -0,0 +1,3012 @@
++use super::{is_macos_version_at_least, visual_effect::set_triangle_path};
 +use gpui::{
 +    BackdropAppearance, Bounds, DrawOrder, LiquidGlassRegion, LiquidGlassStyle, Rgba, ScaledPixels,
 +};
@@ -50955,6 +51331,7 @@ index 0000000000000000000000000000000000000000..58929d4c3abab2c03bb691abdbf615f0
 +    pub(super) alpha: f64,
 +    pub(super) holes: Vec<[f64; 4]>,
 +    pub(super) backing: Option<GlassBacking>,
++    pub(super) triangle: Option<[[f64; 2]; 3]>,
 +}
 +
 +#[derive(Clone, Copy, Debug, PartialEq)]
@@ -51037,6 +51414,9 @@ index 0000000000000000000000000000000000000000..58929d4c3abab2c03bb691abdbf615f0
 +            },
 +            holes: Vec::new(),
 +            backing: None,
++            triangle: region.triangle.map(|corners| {
++                corners.map(|[x, y]| [width * f64::from(x), height * (1. - f64::from(y))])
++            }),
 +        }
 +    }
 +
@@ -51221,13 +51601,16 @@ index 0000000000000000000000000000000000000000..58929d4c3abab2c03bb691abdbf615f0
 +                runs.close_under(&bounds, None);
 +            }
 +            let visible = region.visible_bounds();
-+            let group = region.group_id.filter(|_| groups_available).map(|group| {
-+                (
-+                    group,
-+                    native_alpha(region).to_bits(),
-+                    clip_frame(region.content_mask, scale_factor, gpui_frame),
-+                )
-+            });
++            let group = region
++                .group_id
++                .filter(|_| groups_available && region.triangle.is_none())
++                .map(|group| {
++                    (
++                        group,
++                        native_alpha(region).to_bits(),
++                        clip_frame(region.content_mask, scale_factor, gpui_frame),
++                    )
++                });
 +            runs.close_under(&visible, group);
 +            let group = group.map(|group| runs.join(group, visible));
 +            if let Some(group) = group {
@@ -51500,6 +51883,7 @@ index 0000000000000000000000000000000000000000..58929d4c3abab2c03bb691abdbf615f0
 +                        || prev.clip != next.clip
 +                        || prev.holes != next.holes
 +                        || prev.group != next.group
++                        || prev.triangle != next.triangle
 +                })
 +            || group_member_orders(layout).iter().any(|(group, members)| {
 +                self.group_orders
@@ -51826,7 +52210,11 @@ index 0000000000000000000000000000000000000000..58929d4c3abab2c03bb691abdbf615f0
 +        if previous.is_none_or(|previous| {
 +            previous.clip != placement.clip
 +                || previous.holes != placement.holes
-+                || ((placement.clip.is_some() || !placement.holes.is_empty()) && size_changed)
++                || previous.triangle != placement.triangle
++                || ((placement.clip.is_some()
++                    || !placement.holes.is_empty()
++                    || placement.triangle.is_some())
++                    && size_changed)
 +        }) {
 +            note("clip");
 +            mutated = true;
@@ -52068,30 +52456,63 @@ index 0000000000000000000000000000000000000000..58929d4c3abab2c03bb691abdbf615f0
 +    unsafe { msg_send![view, layer] }
 +}
 +
-+fn set_clip(view: &NSView, placement: &GlassPlacement) {
-+    let Some(layer) = layer_of(view) else {
-+        return;
-+    };
-+    let clip = placement.clip;
++fn clip_mask(placement: &GlassPlacement) -> Option<Retained<AnyObject>> {
 +    if !placement.holes.is_empty() {
 +        let [_, _, width, height] = placement.frame;
 +        let pieces = placement.shown_pieces();
 +        let path = pieces_path(&pieces);
-+        unsafe {
++        return Some(unsafe {
 +            let path: *const CGPath = &**path;
 +            let mask: Retained<AnyObject> = msg_send![class!(CAShapeLayer), layer];
 +            let _: () = msg_send![&*mask, setFrame: rect([0., 0., width, height])];
 +            let _: () = msg_send![&*mask, setPath: path];
-+            let _: () = msg_send![&*layer, setMask: &*mask];
-+        }
-+        return;
++            mask
++        });
 +    }
++    placement.clip.map(|clip| unsafe {
++        let mask = new_layer();
++        let _: () = msg_send![&*mask, setFrame: rect(clip)];
++        set_layer_color(&mask, Some(&NSColor::blackColor()));
++        mask
++    })
++}
++
++fn triangle_mask(placement: &GlassPlacement, corners: [[f64; 2]; 3]) -> Retained<AnyObject> {
++    let [_, _, width, height] = placement.frame;
++    let [left, bottom, right, top] = placement.shown();
 +    unsafe {
-+        match clip {
-+            Some(clip) => {
-+                let mask = new_layer();
-+                let _: () = msg_send![&*mask, setFrame: rect(clip)];
-+                set_layer_color(&mask, Some(&NSColor::blackColor()));
++        let container = new_layer();
++        let _: () =
++            msg_send![&*container, setFrame: rect([left, bottom, right - left, top - bottom])];
++        let _: () = msg_send![&*container, setMasksToBounds: Bool::YES];
++        let shape: Retained<AnyObject> = msg_send![class!(CAShapeLayer), layer];
++        let _: () = msg_send![&*shape, setFrame: rect([-left, -bottom, width, height])];
++        set_triangle_path(&shape, corners);
++        if !placement.holes.is_empty() {
++            let pieces = placement.shown_pieces();
++            let path = pieces_path(&pieces);
++            let path: *const CGPath = &**path;
++            let cut: Retained<AnyObject> = msg_send![class!(CAShapeLayer), layer];
++            let _: () = msg_send![&*cut, setFrame: rect([0., 0., width, height])];
++            let _: () = msg_send![&*cut, setPath: path];
++            let _: () = msg_send![&*shape, setMask: &*cut];
++        }
++        let _: () = msg_send![&*container, addSublayer: &*shape];
++        container
++    }
++}
++
++fn set_clip(view: &NSView, placement: &GlassPlacement) {
++    let Some(layer) = layer_of(view) else {
++        return;
++    };
++    let mask = match placement.triangle {
++        Some(corners) => Some(triangle_mask(placement, corners)),
++        None => clip_mask(placement),
++    };
++    unsafe {
++        match mask {
++            Some(mask) => {
 +                let _: () = msg_send![&*layer, setMask: &*mask];
 +            }
 +            None => {
@@ -52492,6 +52913,7 @@ index 0000000000000000000000000000000000000000..58929d4c3abab2c03bb691abdbf615f0
 +            style: LiquidGlassStyle::Regular,
 +            group_id,
 +            alpha: 1.,
++            triangle: None,
 +        }
 +    }
 +
@@ -52893,6 +53315,59 @@ index 0000000000000000000000000000000000000000..58929d4c3abab2c03bb691abdbf615f0
 +        assert!(mask.is_none());
 +    }
 +
++    #[test]
++    fn a_triangular_glass_view_shows_its_glass_only_inside_the_triangle() {
++        let mut caret = region(1, 3, 40., None);
++        caret.triangle = Some([[0., 1.], [0.5, 0.], [1., 1.]]);
++        let left_half = Bounds {
++            origin: point(ScaledPixels(40.), ScaledPixels(40.)),
++            size: size(ScaledPixels(50.), ScaledPixels(60.)),
++        };
++        let layout = GlassLayout::new(&[caret], [], 2., [0., 0., 400., 300.], None).with_holes(
++            &[(3, left_half)],
++            2.,
++            [0., 0., 400., 300.],
++        );
++        let placement = layout.regions[0].2.clone();
++        assert_eq!(
++            placement.triangle,
++            Some([[0., 0.], [25., 30.], [50., 0.]]),
++            "the corners are flipped into the view's points"
++        );
++
++        let view: Retained<NSView> = unsafe {
++            msg_send![
++                msg_send![class!(NSView), alloc],
++                initWithFrame: rect(placement.frame)
++            ]
++        };
++        view.setWantsLayer(true);
++        set_clip(&view, &placement);
++        let layer = layer_of(&view).expect("a layer");
++        let mask: Option<Retained<AnyObject>> = unsafe { msg_send![&*layer, mask] };
++        let mask = mask.expect("a triangular mask");
++        let contains = |layer: &AnyObject, x: f64, y: f64| unsafe {
++            let path: *const CGPath = msg_send![layer, path];
++            CGPath::contains_point(
++                path.as_ref(),
++                ptr::null(),
++                objc2_core_foundation::CGPoint::new(x, y),
++                false,
++            )
++        };
++        let sublayers: Retained<objc2_foundation::NSArray<AnyObject>> =
++            unsafe { msg_send![&*mask, sublayers] };
++        let shape = sublayers.firstObject().expect("the triangle");
++        assert!(contains(&shape, 25., 5.), "glass near the wide edge");
++        assert!(contains(&shape, 25., 28.), "glass near the tip");
++        assert!(!contains(&shape, 3., 28.), "no glass beside the tip");
++        assert!(!contains(&shape, 47., 28.), "no glass beside the tip");
++        let cut: Option<Retained<AnyObject>> = unsafe { msg_send![&*shape, mask] };
++        let cut = cut.expect("the opaque hole cuts the triangle too");
++        assert!(!contains(&cut, 12., 5.), "no glass under the opaque half");
++        assert!(contains(&cut, 37., 5.), "glass beside it");
++    }
++
 +    fn mask_shows(placement: &GlassPlacement) -> impl Fn(f64, f64) -> bool {
 +        let view: Retained<NSView> = unsafe {
 +            msg_send![
@@ -52978,6 +53453,32 @@ index 0000000000000000000000000000000000000000..58929d4c3abab2c03bb691abdbf615f0
 +            );
 +        }
 +        assert!(shows(68., 15.) && shows(77., 15.));
++    }
++
++    #[test]
++    fn a_glass_view_that_only_changes_its_triangle_changes_what_is_shown() {
++        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(400., 300.));
++        let (host, gpui_view): (Retained<NSView>, Retained<NSView>) = unsafe {
++            (
++                msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame],
++                msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame],
++            )
++        };
++        host.addSubview(&gpui_view);
++        let mut glass = GlassHost::default();
++        let layout = |triangle| {
++            let region = LiquidGlassRegion {
++                triangle,
++                ..region(1, 1, 0., None)
++            };
++            GlassLayout::new(&[region], [], 2., [0., 0., 400., 300.], None)
++        };
++        let up = Some([[0., 1.], [0.5, 0.], [1., 1.]]);
++        let down = Some([[0., 0.], [0.5, 1.], [1., 0.]]);
++        with_disabled_actions(|| glass.sync(&layout(up), &host, &gpui_view));
++        assert!(!glass.changes_shown(&layout(up)));
++        assert!(glass.changes_shown(&layout(down)));
++        assert!(glass.changes_shown(&layout(None)));
 +    }
 +
 +    #[test]
@@ -53494,7 +53995,7 @@ index 0000000000000000000000000000000000000000..58929d4c3abab2c03bb691abdbf615f0
 +    }
 +}
 diff --git a/third_party/gpui/gpui_macos/src/window/native_views.rs b/third_party/gpui/gpui_macos/src/window/native_views.rs
-index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..e5cec0d9b8c136c8e40c9e63a0ecf4e3ca0b7506 100644
+index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..b526e58f7558371fa00dfb714a53762e7207b483 100644
 --- a/third_party/gpui/gpui_macos/src/window/native_views.rs
 +++ b/third_party/gpui/gpui_macos/src/window/native_views.rs
 @@ -10,13 +10,19 @@
@@ -55602,7 +56103,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..e5cec0d9b8c136c8e40c9e63a0ecf4e3
              current: back_to_front
                  .iter()
                  .map(|view| view.as_ptr().cast_const())
-@@ -1608,6 +2875,915 @@ mod tests {
+@@ -1608,6 +2875,919 @@ mod tests {
          );
      }
  
@@ -55672,6 +56173,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..e5cec0d9b8c136c8e40c9e63a0ecf4e3
 +            appearance: gpui::BackdropAppearance::Dark,
 +            layers: None,
 +            alpha: 0.5,
++            triangle: None,
 +        });
 +        scene.insert_primitive(gpui::Quad {
 +            bounds: Bounds {
@@ -55694,6 +56196,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..e5cec0d9b8c136c8e40c9e63a0ecf4e3
 +            style: gpui::LiquidGlassStyle::Regular,
 +            group_id: None,
 +            alpha: 1.,
++            triangle: None,
 +        });
 +        scene.finish();
 +
@@ -55755,6 +56258,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..e5cec0d9b8c136c8e40c9e63a0ecf4e3
 +            style: gpui::LiquidGlassStyle::Regular,
 +            group_id: Some(9),
 +            alpha: 1.,
++            triangle: None,
 +        };
 +        let mut scene = Scene::default();
 +        scene.liquid_glass_regions = vec![glass(1, 1, 0.), glass(2, 3, 400.)];
@@ -55771,6 +56275,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..e5cec0d9b8c136c8e40c9e63a0ecf4e3
 +            appearance: gpui::BackdropAppearance::System,
 +            layers: None,
 +            alpha: 1.,
++            triangle: None,
 +        }];
 +        scene
 +    }
@@ -56518,7 +57023,7 @@ index 0f551caaa4aed51c8a8cc9010d634cec5e201da6..e5cec0d9b8c136c8e40c9e63a0ecf4e3
      fn focused(view: u64, shown: bool) -> Option<FocusedNativeView> {
          Some(FocusedNativeView {
              id: id(view),
-@@ -1619,4 +3795,16 @@ mod tests {
+@@ -1619,4 +3799,16 @@ mod tests {
      fn id(id: u64) -> NativeViewId {
          NativeViewId::for_test(id)
      }
@@ -57070,18 +57575,28 @@ index 0000000000000000000000000000000000000000..8665f33b29764ae8e829cd92cd4341aa
 +}
 diff --git a/third_party/gpui/gpui_macos/src/window/underlay.rs b/third_party/gpui/gpui_macos/src/window/underlay.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..af0562ba334b747c264fb75c947dab800e2b432e
+index 0000000000000000000000000000000000000000..f6896be858491963698ae4500d2755f0a03ac45f
 --- /dev/null
 +++ b/third_party/gpui/gpui_macos/src/window/underlay.rs
-@@ -0,0 +1,553 @@
+@@ -0,0 +1,573 @@
 +use gpui::{
 +    Bounds, Corners, DrawOrder, LiquidGlassRegion, PaintNativeView, Point, Rgba, ScaledPixels,
 +    Scene, VisualEffectRegion,
 +};
 +
++type Shown = (
++    Bounds<ScaledPixels>,
++    Option<(Bounds<ScaledPixels>, [[f32; 2]; 3])>,
++);
++
++fn shows((visible, triangle): &Shown, at: &Point<ScaledPixels>) -> bool {
++    visible.contains(at)
++        && triangle.is_none_or(|(bounds, corners)| gpui::triangle_contains(bounds, corners, *at))
++}
++
 +pub(super) struct Underlay<'a> {
 +    scene: &'a Scene,
-+    layers: Vec<(DrawOrder, Bounds<ScaledPixels>, f32)>,
++    layers: Vec<(DrawOrder, Shown, f32)>,
 +    window_base: f32,
 +}
 +
@@ -57092,22 +57607,30 @@ index 0000000000000000000000000000000000000000..af0562ba334b747c264fb75c947dab80
 +            .map(|view| {
 +                (
 +                    view.order,
-+                    view.bounds.intersect(&view.content_mask.bounds),
++                    (view.bounds.intersect(&view.content_mask.bounds), None),
 +                    view.opacity,
 +                )
 +            })
-+            .chain(
-+                scene
-+                    .visual_effect_regions
-+                    .iter()
-+                    .map(|region| (region.order, region.visible_bounds(), region.alpha)),
-+            )
-+            .chain(
-+                scene
-+                    .liquid_glass_regions
-+                    .iter()
-+                    .map(|region| (region.order, region.visible_bounds(), region.alpha)),
-+            )
++            .chain(scene.visual_effect_regions.iter().map(|region| {
++                (
++                    region.order,
++                    (
++                        region.visible_bounds(),
++                        region.triangle.map(|corners| (region.bounds, corners)),
++                    ),
++                    region.alpha,
++                )
++            }))
++            .chain(scene.liquid_glass_regions.iter().map(|region| {
++                (
++                    region.order,
++                    (
++                        region.visible_bounds(),
++                        region.triangle.map(|corners| (region.bounds, corners)),
++                    ),
++                    region.alpha,
++                )
++            }))
 +            .collect::<Vec<_>>();
 +        layers.sort_by_key(|(order, ..)| *order);
 +        Self {
@@ -57140,7 +57663,7 @@ index 0000000000000000000000000000000000000000..af0562ba334b747c264fb75c947dab80
 +            .layers
 +            .iter()
 +            .take_while(|(beneath, ..)| *beneath < order)
-+            .filter(|(_, bounds, _)| bounds.contains(&center));
++            .filter(|(_, shown, _)| shows(shown, &center));
 +        if self.window_base <= 0. {
 +            let kept = natives
 +                .map(|(.., opacity)| 1. - unit(*opacity))
@@ -57343,6 +57866,7 @@ index 0000000000000000000000000000000000000000..af0562ba334b747c264fb75c947dab80
 +                        style: LiquidGlassStyle::Regular,
 +                        group_id: None,
 +                        alpha,
++                        triangle: None,
 +                    },
 +                    fallback(alpha),
 +                ),
@@ -57360,6 +57884,7 @@ index 0000000000000000000000000000000000000000..af0562ba334b747c264fb75c947dab80
 +                        appearance: BackdropAppearance::System,
 +                        layers: None,
 +                        alpha,
++                        triangle: None,
 +                    },
 +                    fallback(alpha),
 +                ),
@@ -57629,10 +58154,10 @@ index 0000000000000000000000000000000000000000..af0562ba334b747c264fb75c947dab80
 +}
 diff --git a/third_party/gpui/gpui_macos/src/window/visual_effect.rs b/third_party/gpui/gpui_macos/src/window/visual_effect.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7e6ea9f981039598cf5baade01d06e8585bf9130
+index 0000000000000000000000000000000000000000..4a86dd0604e0ac2813fe838f0a770261492e27a5
 --- /dev/null
 +++ b/third_party/gpui/gpui_macos/src/window/visual_effect.rs
-@@ -0,0 +1,1221 @@
+@@ -0,0 +1,1298 @@
 +use super::{
 +    backdrop::{LayerContent, LayerStack},
 +    composited_groups::{CompositedLayout, Container, PreparedGroup},
@@ -57655,9 +58180,11 @@ index 0000000000000000000000000000000000000000..7e6ea9f981039598cf5baade01d06e85
 +    NSAppearanceCustomization, NSColor, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
 +    NSVisualEffectState, NSVisualEffectView, NSWindowOrderingMode,
 +};
++use objc2_core_graphics::{CGMutablePath, CGPath};
 +use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 +use std::{
 +    cell::RefCell,
++    ptr,
 +    rc::Rc,
 +    sync::{
 +        Arc, OnceLock,
@@ -57751,12 +58278,28 @@ index 0000000000000000000000000000000000000000..7e6ea9f981039598cf5baade01d06e85
 +        clip: [f64; 4],
 +        size: [f64; 2],
 +        radii: [f64; 4],
++        triangle: Option<[[f64; 2]; 3]>,
 +    },
 +}
 +
 +impl EffectMask {
-+    pub(super) fn new(size: [f64; 2], clip: Option<[f64; 4]>, radii: [f64; 4]) -> Self {
++    pub(super) fn new(
++        size: [f64; 2],
++        clip: Option<[f64; 4]>,
++        radii: [f64; 4],
++        triangle: Option<[[f32; 2]; 3]>,
++    ) -> Self {
 +        let [width, height] = size;
++        if let Some(corners) = triangle {
++            return Self::Shaped {
++                clip: clip.unwrap_or([0., 0., width, height]),
++                size,
++                radii: [0.; 4],
++                triangle: Some(
++                    corners.map(|[x, y]| [width * f64::from(x), height * (1. - f64::from(y))]),
++                ),
++            };
++        }
 +        let limit = (width.min(height) / 2.).max(0.);
 +        let radii = radii.map(|radius| {
 +            if radius.is_finite() {
@@ -57783,6 +58326,7 @@ index 0000000000000000000000000000000000000000..7e6ea9f981039598cf5baade01d06e85
 +                clip: clip.unwrap_or([0., 0., width, height]),
 +                size,
 +                radii,
++                triangle: None,
 +            },
 +        }
 +    }
@@ -57821,12 +58365,17 @@ index 0000000000000000000000000000000000000000..7e6ea9f981039598cf5baade01d06e85
 +                Self::Rounded { radius, corners } => {
 +                    (radius, corners, cut.map(|cut| cut([0., 0.])))
 +                }
-+                Self::Shaped { clip, size, radii } => {
++                Self::Shaped {
++                    clip,
++                    size,
++                    radii,
++                    triangle,
++                } => {
 +                    let mask = new_layer();
 +                    let _: () = msg_send![&*mask, setFrame: rect(clip)];
 +                    let _: () = msg_send![&*mask, setMasksToBounds: Bool::YES];
 +                    let inside_clip = [-clip[0], -clip[1]];
-+                    if radii.iter().all(|radius| *radius == 0.) {
++                    if triangle.is_none() && radii.iter().all(|radius| *radius == 0.) {
 +                        match &cut {
 +                            Some(cut) => {
 +                                let _: () = msg_send![&*mask, addSublayer: &*cut(inside_clip)];
@@ -57840,7 +58389,10 @@ index 0000000000000000000000000000000000000000..7e6ea9f981039598cf5baade01d06e85
 +                            &*shape,
 +                            setFrame: rect([-clip[0], -clip[1], width, height])
 +                        ];
-+                        set_rounded_path(&shape, [0., 0., width, height], radii);
++                        match triangle {
++                            Some(corners) => set_triangle_path(&shape, corners),
++                            None => set_rounded_path(&shape, [0., 0., width, height], radii),
++                        }
 +                        if let Some(cut) = &cut {
 +                            let _: () = msg_send![&*shape, setMask: &*cut([0., 0.])];
 +                        }
@@ -57855,6 +58407,21 @@ index 0000000000000000000000000000000000000000..7e6ea9f981039598cf5baade01d06e85
 +            let _: () = msg_send![&*layer, setMasksToBounds: Bool::new(radius > 0.)];
 +            let _: () = msg_send![&*layer, setMask: mask.as_deref()];
 +        }
++    }
++}
++
++pub(super) unsafe fn set_triangle_path(shape: &AnyObject, corners: [[f64; 2]; 3]) {
++    let path = CGMutablePath::new();
++    let no_transform = ptr::null();
++    unsafe {
++        let [[x, y], ..] = corners;
++        CGMutablePath::move_to_point(Some(&path), no_transform, x, y);
++        for [x, y] in &corners[1..] {
++            CGMutablePath::add_line_to_point(Some(&path), no_transform, *x, *y);
++        }
++        CGMutablePath::close_subpath(Some(&path));
++        let path: *const CGPath = &**path;
++        let _: () = msg_send![shape, setPath: path];
 +    }
 +}
 +
@@ -57924,7 +58491,7 @@ index 0000000000000000000000000000000000000000..7e6ea9f981039598cf5baade01d06e85
 +        .map(points);
 +        Some(Self {
 +            frame,
-+            mask: EffectMask::new([width, height], clip, radii),
++            mask: EffectMask::new([width, height], clip, radii, region.triangle),
 +            material: region.material,
 +            blending: region.blending,
 +            state: region.state,
@@ -58340,6 +58907,7 @@ index 0000000000000000000000000000000000000000..7e6ea9f981039598cf5baade01d06e85
 +            appearance: gpui::BackdropAppearance::System,
 +            layers: None,
 +            alpha: 1.,
++            triangle: None,
 +        }
 +    }
 +
@@ -58389,6 +58957,7 @@ index 0000000000000000000000000000000000000000..7e6ea9f981039598cf5baade01d06e85
 +                clip: [0., 0., 50., 30.],
 +                size: [50., 30.],
 +                radii: [10., 4., 15., 0.],
++                triangle: None,
 +            }
 +        );
 +
@@ -58404,11 +58973,12 @@ index 0000000000000000000000000000000000000000..7e6ea9f981039598cf5baade01d06e85
 +                clip: [10., 0., 40., 20.],
 +                size: [50., 30.],
 +                radii: [10.; 4],
++                triangle: None,
 +            }
 +        );
 +
 +        assert_eq!(
-+            EffectMask::new([50., 30.], None, [f64::NAN, -3., 0., 0.]),
++            EffectMask::new([50., 30.], None, [f64::NAN, -3., 0., 0.], None),
 +            EffectMask::Square
 +        );
 +    }
@@ -58685,7 +59255,7 @@ index 0000000000000000000000000000000000000000..7e6ea9f981039598cf5baade01d06e85
 +        };
 +
 +        placement.frame = [10., 20., 90., 70.];
-+        placement.mask = EffectMask::new([90., 70.], None, [0.; 4]);
++        placement.mask = EffectMask::new([90., 70.], None, [0.; 4], None);
 +        harness.apply(placement.clone());
 +        {
 +            let stack = harness.view.layers.borrow();
@@ -58837,6 +59407,38 @@ index 0000000000000000000000000000000000000000..7e6ea9f981039598cf5baade01d06e85
 +        let shows = path_shows(&cut);
 +        assert!(!shows(10., 10.), "no material under the opaque strip");
 +        assert!(shows(35., 10.), "material beside it");
++    }
++
++    #[test]
++    fn a_triangular_effect_view_shows_its_material_only_inside_the_triangle() {
++        let mut caret = region(0., [20.; 4]);
++        caret.triangle = Some([[0., 0.], [0.5, 1.], [1., 0.]]);
++        let placement = EffectPlacement::new(&caret, 2., [0.; 4]).unwrap();
++        assert_eq!(
++            placement.mask,
++            EffectMask::Shaped {
++                clip: [0., 0., 50., 30.],
++                size: [50., 30.],
++                radii: [0.; 4],
++                triangle: Some([[0., 30.], [25., 0.], [50., 30.]]),
++            }
++        );
++
++        let mut harness = Harness::new();
++        harness.apply(placement);
++        let layer: Retained<AnyObject> = unsafe { msg_send![&*harness.view.view, layer] };
++        let radius: f64 = unsafe { msg_send![&*layer, cornerRadius] };
++        assert_eq!(radius, 0., "the corner radii give way to the triangle");
++        let mask: Option<Retained<AnyObject>> = unsafe { msg_send![&*layer, mask] };
++        let mask = mask.expect("a triangular mask");
++        let sublayers: Retained<objc2_foundation::NSArray<AnyObject>> =
++            unsafe { msg_send![&*mask, sublayers] };
++        let shape = sublayers.firstObject().expect("the triangle");
++        let shows = path_shows(&shape);
++        assert!(shows(25., 25.), "material near the wide edge");
++        assert!(shows(25., 2.), "material near the tip");
++        assert!(!shows(3., 2.), "no material beside the tip on the left");
++        assert!(!shows(47., 2.), "no material beside the tip on the right");
 +    }
 +
 +    #[test]
@@ -60736,10 +61338,10 @@ index 0000000000000000000000000000000000000000..c2d7298420b2dbaf4f472b35da5e534f
 +}
 diff --git a/third_party/gpui/gpui_platform/tests/attached_macos.rs b/third_party/gpui/gpui_platform/tests/attached_macos.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..614ce7b8ce400b078c38b2bcc38aa39d3ea0de53
+index 0000000000000000000000000000000000000000..c6a4edb30e5df9c22502ed40952234b5107e33c8
 --- /dev/null
 +++ b/third_party/gpui/gpui_platform/tests/attached_macos.rs
-@@ -0,0 +1,5102 @@
+@@ -0,0 +1,5104 @@
 +#[cfg(not(target_os = "macos"))]
 +fn main() {}
 +
@@ -61218,6 +61820,7 @@ index 0000000000000000000000000000000000000000..614ce7b8ce400b078c38b2bcc38aa39d
 +            style: LiquidGlassStyle::Regular,
 +            group_id,
 +            alpha: 1.,
++            triangle: None,
 +        }
 +    }
 +
@@ -61552,6 +62155,7 @@ index 0000000000000000000000000000000000000000..614ce7b8ce400b078c38b2bcc38aa39d
 +                display_p3: true,
 +            })),
 +            alpha,
++            triangle: None,
 +        }
 +    }
 +

@@ -549,6 +549,20 @@ class PageMediaBackgroundTest {
     }
 
     @Test
+    fun leavingSparesOnlyTheFloatingPageAndASecondLeaveChangesNothing() {
+        val bench = Bench()
+        bench.background.left(sparing = "music")
+        assertEquals(listOf("leave:1:true:spared"), bench.targets[0].calls)
+        assertEquals(listOf("leave:1:true"), bench.targets[1].calls)
+        assertEquals(listOf("leave:1:true"), bench.targets[2].calls)
+        bench.back()
+        bench.background.left()
+        bench.background.left(sparing = "music")
+        assertEquals(listOf("leave:1:true:spared", "returned", "leave:2:true"), bench.targets[0].calls)
+        assertEquals(2, bench.background.departures)
+    }
+
+    @Test
     fun theSessionShowsAnIncognitoPageGenericallyAndUsesTheSkipLength() {
         val bench = Bench()
         bench.settings = bench.settings.copy(skipSeconds = 30)

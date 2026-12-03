@@ -327,7 +327,7 @@ export function MaterialSheet({ open, onDismiss, onTapAway, onBack, onHidden, ex
   const dockedBarBottom = insets.bottom + materialBottomBar.inset + (materialBottomBar.height - materialBottomBar.field) / 2;
   const dockedBarStyle = useAnimatedStyle(() => {
     const expanded = expansion.value;
-    const { left: panelLeft, width: panelWidth } = materialSheetFrame(expanded, searchProgress.value, across, sheetWidth, width, insets.left);
+    const { left: panelLeft, width: panelWidth } = materialSheetFrame(expanded, 0, across, sheetWidth, width, insets.left);
     const barSide = search?.barSide ?? Math.max(insets.left, insets.right) + materialBottomBar.edge + materialBottomBar.pad + materialSize.touchTarget + materialBottomBar.gap;
     return {
       bottom: dockedBarBottom,

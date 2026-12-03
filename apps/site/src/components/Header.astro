@@ -875,10 +875,11 @@ const pages: { page?: Page; href: string; section?: string; label: string; menuL
       let activeId: string | null = null;
       const syncActive = () => {
         let nextId: string | null = null;
-        if (window.scrollY >= 80 && visibleTops.size) {
+        const scrollY = window.scrollY;
+        if (scrollY >= 80 && visibleTops.size) {
           let bestDist = Infinity;
-          for (const [section, top] of visibleTops) {
-            const dist = Math.abs(top - 90);
+          for (const [section, docTop] of visibleTops) {
+            const dist = Math.abs(docTop - scrollY - 90);
             if (dist < bestDist) {
               bestDist = dist;
               nextId = section.id;
@@ -896,9 +897,10 @@ const pages: { page?: Page; href: string; section?: string; label: string; menuL
       };
       const observer = new IntersectionObserver(
         (entries) => {
+          const scrollY = window.scrollY;
           for (const entry of entries) {
             const el = entry.target as HTMLElement;
-            if (entry.isIntersecting) visibleTops.set(el, entry.boundingClientRect.top);
+            if (entry.isIntersecting) visibleTops.set(el, entry.boundingClientRect.top + scrollY);
             else visibleTops.delete(el);
           }
           syncActive();

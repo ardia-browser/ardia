@@ -150,7 +150,7 @@ function deferFrame(root: HTMLElement, frame: HTMLIFrameElement, deferredSrc: st
     removeEventListener("scroll", onScroll);
     document.removeEventListener("click", onNavClick, true);
     poster?.removeEventListener("pointerdown", loadNow);
-    poster?.removeEventListener("pointerenter", loadNow);
+    poster?.removeEventListener("pointerenter", onPointerEnter);
   };
 
   const loadNow = () => {
@@ -162,9 +162,11 @@ function deferFrame(root: HTMLElement, frame: HTMLIFrameElement, deferredSrc: st
     frame.src = deferredSrc;
   };
 
+  const isScrolling = () => lastScrollAt > 0 && performance.now() - lastScrollAt < SCROLL_IDLE_MS;
+
   const scheduleWhenIdle = () => {
     if (started || !inView) return;
-    const elapsed = performance.now() - lastScrollAt;
+    const elapsed = lastScrollAt > 0 ? performance.now() - lastScrollAt : SCROLL_IDLE_MS;
     clearTimeout(scrollIdleTimer);
     if (elapsed >= SCROLL_IDLE_MS) {
       loadAfterHero();
@@ -208,6 +210,15 @@ function deferFrame(root: HTMLElement, frame: HTMLIFrameElement, deferredSrc: st
     if (link) loadNow();
   };
 
+  const onPointerEnter = () => {
+    if (started) return;
+    if (isScrolling()) {
+      scheduleWhenIdle();
+      return;
+    }
+    loadNow();
+  };
+
   visibleObserver = new IntersectionObserver(
     (entries) => {
       inView = entries[entries.length - 1]?.isIntersecting ?? false;
@@ -221,7 +232,7 @@ function deferFrame(root: HTMLElement, frame: HTMLIFrameElement, deferredSrc: st
   addEventListener("scroll", onScroll, { passive: true });
   document.addEventListener("click", onNavClick, { capture: true, passive: true });
   poster?.addEventListener("pointerdown", loadNow, { passive: true });
-  poster?.addEventListener("pointerenter", loadNow, { passive: true });
+  poster?.addEventListener("pointerenter", onPointerEnter, { passive: true });
   if (location.hash === "#demo") loadNow();
 }
 

@@ -420,10 +420,10 @@ struct OffersCacheEntry {
     window: String,
     profile: ProfileId,
     new_tab_opens_bar: bool,
-    tabs: std::sync::Arc<crate::state::TabMap>,
-    groups: std::sync::Arc<crate::groups::Groups>,
-    windows: std::sync::Arc<crate::state::WindowMap>,
-    splits: std::sync::Arc<crate::state::SplitMap>,
+    tabs: std::sync::Weak<crate::state::TabMap>,
+    groups: std::sync::Weak<crate::groups::Groups>,
+    windows: std::sync::Weak<crate::state::WindowMap>,
+    splits: std::sync::Weak<crate::state::SplitMap>,
     offers: bool,
 }
 
@@ -440,16 +440,20 @@ pub fn offers_tidy_tabs(state: &BrowserState, window: &str, profile: Option<&Pro
     };
     let profile = profile.unwrap_or(&w.profile_id);
     let new_tab_opens_bar = state.new_tab_opens_bar();
+    let tabs_ptr = std::sync::Arc::as_ptr(&state.tabs);
+    let groups_ptr = std::sync::Arc::as_ptr(&state.groups);
+    let windows_ptr = std::sync::Arc::as_ptr(&state.windows);
+    let splits_ptr = std::sync::Arc::as_ptr(&state.splits);
     if let Some(hit) = OFFERS_TIDY_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
         let pos = cache.iter().position(|e| {
             e.window == window
                 && e.profile == *profile
                 && e.new_tab_opens_bar == new_tab_opens_bar
-                && std::sync::Arc::ptr_eq(&e.tabs, &state.tabs)
-                && std::sync::Arc::ptr_eq(&e.groups, &state.groups)
-                && std::sync::Arc::ptr_eq(&e.windows, &state.windows)
-                && std::sync::Arc::ptr_eq(&e.splits, &state.splits)
+                && std::ptr::eq(e.tabs.as_ptr(), tabs_ptr)
+                && std::ptr::eq(e.groups.as_ptr(), groups_ptr)
+                && std::ptr::eq(e.windows.as_ptr(), windows_ptr)
+                && std::ptr::eq(e.splits.as_ptr(), splits_ptr)
         })?;
         let entry = cache.remove(pos);
         let offers = entry.offers;
@@ -462,14 +466,20 @@ pub fn offers_tidy_tabs(state: &BrowserState, window: &str, profile: Option<&Pro
         && can_tidy(state, window, Some(profile));
     OFFERS_TIDY_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
+        cache.retain(|e| {
+            e.tabs.strong_count() > 0
+                && e.groups.strong_count() > 0
+                && e.windows.strong_count() > 0
+                && e.splits.strong_count() > 0
+        });
         cache.push(OffersCacheEntry {
             window: window.to_owned(),
             profile: profile.clone(),
             new_tab_opens_bar,
-            tabs: std::sync::Arc::clone(&state.tabs),
-            groups: std::sync::Arc::clone(&state.groups),
-            windows: std::sync::Arc::clone(&state.windows),
-            splits: std::sync::Arc::clone(&state.splits),
+            tabs: std::sync::Arc::downgrade(&state.tabs),
+            groups: std::sync::Arc::downgrade(&state.groups),
+            windows: std::sync::Arc::downgrade(&state.windows),
+            splits: std::sync::Arc::downgrade(&state.splits),
             offers,
         });
         let over = cache.len().saturating_sub(OFFERS_CACHE_KEPT);

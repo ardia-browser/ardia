@@ -163,7 +163,7 @@ impl PartialEq for BookmarkTree {
 const BOOKMARK_URL_INDEXES_KEPT: usize = 4;
 
 type KeptBookmarkUrlIndex = (
-    std::sync::Arc<IndexMap<BookmarkId, BookmarkNode>>,
+    std::sync::Weak<IndexMap<BookmarkId, BookmarkNode>>,
     std::sync::Arc<std::collections::HashMap<String, BookmarkId>>,
 );
 
@@ -177,15 +177,17 @@ fn bookmark_url_index(
 ) -> std::sync::Arc<std::collections::HashMap<String, BookmarkId>> {
     BOOKMARK_URL_INDEX.with(|cell| {
         let mut kept = cell.borrow_mut();
+        let ptr = std::sync::Arc::as_ptr(nodes);
         if let Some(at) = kept
             .iter()
-            .position(|(seen, _)| std::sync::Arc::ptr_eq(seen, nodes))
+            .position(|(seen, _)| std::ptr::eq(seen.as_ptr(), ptr))
         {
             let hit = kept.remove(at);
             let index = std::sync::Arc::clone(&hit.1);
             kept.push(hit);
             return index;
         }
+        kept.retain(|(seen, _)| seen.strong_count() > 0);
         let mut map = std::collections::HashMap::with_capacity(nodes.len());
         for (id, node) in nodes.iter() {
             if let BookmarkNode::Url { url, .. } = node {
@@ -193,7 +195,10 @@ fn bookmark_url_index(
             }
         }
         let index = std::sync::Arc::new(map);
-        kept.push((std::sync::Arc::clone(nodes), std::sync::Arc::clone(&index)));
+        kept.push((
+            std::sync::Arc::downgrade(nodes),
+            std::sync::Arc::clone(&index),
+        ));
         let over = kept.len().saturating_sub(BOOKMARK_URL_INDEXES_KEPT);
         kept.drain(..over);
         index
@@ -201,9 +206,10 @@ fn bookmark_url_index(
 }
 
 fn evict_bookmark_url_index(nodes: &std::sync::Arc<IndexMap<BookmarkId, BookmarkNode>>) {
+    let ptr = std::sync::Arc::as_ptr(nodes);
     BOOKMARK_URL_INDEX.with(|cell| {
         let mut kept = cell.borrow_mut();
-        kept.retain(|(seen, _)| !std::sync::Arc::ptr_eq(seen, nodes));
+        kept.retain(|(seen, _)| seen.strong_count() > 0 && !std::ptr::eq(seen.as_ptr(), ptr));
     });
 }
 
@@ -448,7 +454,6 @@ impl BookmarkTree {
             }
         }
         if !self.pending_engine.is_empty() {
-            let bar = self.bar();
             self.pending_engine
                 .retain(|id| *id != bar && *id != other && self.nodes.contains_key(id));
         }
@@ -1182,6 +1187,47 @@ mod tests {
         assert!(t.find_url("https://a.example/").is_none());
         assert_eq!(
             t.find_url("https://a2.example/").map(BookmarkNode::id),
+            Some(&a)
+        );
+    }
+
+    #[test]
+    fn find_url_cache_does_not_retain_strong_arc_across_threads() {
+        let mut t = BookmarkTree::new("", 1);
+        let ids = IdGen::with_launch("cache-xthread");
+        let bar = t.bar();
+        let a = t
+            .add_url(&ids, &bar, None, "A", "https://a.example/", 2)
+            .unwrap();
+        let (to_worker, from_main) = std::sync::mpsc::channel::<BookmarkTree>();
+        let (to_main, from_worker) = std::sync::mpsc::channel::<BookmarkTree>();
+        let a_worker = a.clone();
+        let worker = std::thread::spawn(move || {
+            let first = from_main.recv().unwrap();
+            assert_eq!(
+                first.find_url("https://a.example/").map(BookmarkNode::id),
+                Some(&a_worker)
+            );
+            to_main.send(first).unwrap();
+            let second = from_main.recv().unwrap();
+            assert!(second.find_url("https://a.example/").is_none());
+            assert_eq!(
+                second.find_url("https://a2.example/").map(BookmarkNode::id),
+                Some(&a_worker)
+            );
+            to_main.send(second).unwrap();
+        });
+        to_worker.send(t).unwrap();
+        let mut returned = from_worker.recv().unwrap();
+        assert_eq!(std::sync::Arc::strong_count(&returned.nodes), 1);
+        returned.set_url(a.as_str(), "https://a2.example/").unwrap();
+        to_worker.send(returned).unwrap();
+        let final_tree = from_worker.recv().unwrap();
+        worker.join().unwrap();
+        assert_eq!(
+            final_tree
+                .find_url("https://a2.example/")
+                .map(BookmarkNode::id),
             Some(&a)
         );
     }

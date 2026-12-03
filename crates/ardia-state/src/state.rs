@@ -32,7 +32,7 @@ pub type SplitMap = IndexMap<SplitId, Arc<SplitView>>;
 const SPLIT_INDEXES_KEPT: usize = 4;
 
 type KeptSplitIndex = (
-    Arc<SplitMap>,
+    std::sync::Weak<SplitMap>,
     Arc<std::collections::HashMap<TabId, SplitId>>,
 );
 
@@ -44,12 +44,17 @@ thread_local! {
 fn split_index_arc(splits: &Arc<SplitMap>) -> Arc<std::collections::HashMap<TabId, SplitId>> {
     SPLIT_INDEX.with(|cell| {
         let mut kept = cell.borrow_mut();
-        if let Some(at) = kept.iter().position(|(seen, _)| Arc::ptr_eq(seen, splits)) {
+        let ptr = Arc::as_ptr(splits);
+        if let Some(at) = kept
+            .iter()
+            .position(|(seen, _)| std::ptr::eq(seen.as_ptr(), ptr))
+        {
             let hit = kept.remove(at);
             let index = Arc::clone(&hit.1);
             kept.push(hit);
             return index;
         }
+        kept.retain(|(seen, _)| seen.strong_count() > 0);
         let mut map = std::collections::HashMap::with_capacity(splits.len() * 2);
         for (id, view) in splits.iter() {
             for slot in &view.slots {
@@ -65,7 +70,7 @@ fn split_index_arc(splits: &Arc<SplitMap>) -> Arc<std::collections::HashMap<TabI
             }
         }
         let index = Arc::new(map);
-        kept.push((Arc::clone(splits), Arc::clone(&index)));
+        kept.push((Arc::downgrade(splits), Arc::clone(&index)));
         let over = kept.len().saturating_sub(SPLIT_INDEXES_KEPT);
         kept.drain(..over);
         index

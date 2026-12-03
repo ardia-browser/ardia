@@ -376,7 +376,7 @@ pub struct GroupIndex {
 const GROUP_INDEXES_KEPT: usize = 4;
 
 type KeptGroupIndex = (Vec<Arc<TabGroup>>, Arc<GroupIndex>);
-type KeptArcGroupIndex = (Arc<Groups>, Arc<GroupIndex>);
+type KeptArcGroupIndex = (std::sync::Weak<Groups>, Arc<GroupIndex>);
 
 thread_local! {
     static GROUP_INDEX: std::cell::RefCell<Vec<KeptGroupIndex>> =
@@ -396,14 +396,19 @@ fn same_groups(seen: &[Arc<TabGroup>], groups: &Groups) -> bool {
 pub fn group_index_arc(groups: &Arc<Groups>) -> Arc<GroupIndex> {
     ARC_GROUP_INDEX.with(|cell| {
         let mut kept = cell.borrow_mut();
-        if let Some(at) = kept.iter().position(|(seen, _)| Arc::ptr_eq(seen, groups)) {
+        let ptr = Arc::as_ptr(groups);
+        if let Some(at) = kept
+            .iter()
+            .position(|(seen, _)| std::ptr::eq(seen.as_ptr(), ptr))
+        {
             let hit = kept.remove(at);
             let index = Arc::clone(&hit.1);
             kept.push(hit);
             return index;
         }
+        kept.retain(|(seen, _)| seen.strong_count() > 0);
         let index = group_index(groups);
-        kept.push((Arc::clone(groups), Arc::clone(&index)));
+        kept.push((Arc::downgrade(groups), Arc::clone(&index)));
         let over = kept.len().saturating_sub(GROUP_INDEXES_KEPT);
         kept.drain(..over);
         index

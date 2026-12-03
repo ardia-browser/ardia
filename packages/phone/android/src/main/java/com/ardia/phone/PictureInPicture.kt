@@ -117,6 +117,7 @@ object PictureInPicture {
         fullscreen.onChanged = { pageId, shown ->
             lab("full screen ${if (shown) "shown" else "ended"}, floatable ${rule.canFloat(pageId)}")
             if (shown) rule.fullscreenShown(pageId) else rule.fullscreenEnded(pageId)
+            payloads[pageId]?.let { sink(marked(it)) }
         }
     }
 

@@ -280,13 +280,18 @@ fn a_retired_backdrop_leaves_the_atlas_on_the_next_frame(cx: &mut TestAppContext
     browser.host.retire_backdrop(shown.clone());
     handle.update(cx, |_, window, _| window.refresh()).unwrap();
     cx.run_until_parked();
-    assert_eq!(browser.host.retired_backdrops_left(), 0);
+    assert_eq!(
+        browser.host.retired_backdrops_left(),
+        1,
+        "the host keeps the retired ring until a window drops it"
+    );
     assert!(
         in_atlas(cx, &shown),
         "the retired ring stays until the frame it was last painted in is over"
     );
     cx.simulate_display_frame(handle.into());
     cx.run_until_parked();
+    assert_eq!(browser.host.retired_backdrops_left(), 0);
     assert!(!in_atlas(cx, &shown), "the retired ring left the atlas");
     assert!(in_atlas(cx, &next), "the tile drew its new ring");
 }

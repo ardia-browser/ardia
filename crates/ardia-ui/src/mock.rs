@@ -1900,6 +1900,10 @@ impl UiHost for MockUiHost {
         recorded.backdrop.clone()
     }
 
+    fn has_retired_backdrops(&self) -> bool {
+        !self.recorded.lock().retired_backdrops.is_empty()
+    }
+
     fn take_retired_backdrops(&self) -> Vec<Arc<gpui::RenderImage>> {
         std::mem::take(&mut self.recorded.lock().retired_backdrops)
     }

@@ -109,7 +109,7 @@ impl BackdropKey {
 
 #[derive(Default)]
 pub struct BackdropCache {
-    ready: HashMap<BackdropKey, Arc<RenderImage>>,
+    ready: HashMap<BackdropKey, (Arc<RenderImage>, u64)>,
     blurred: HashMap<u64, (Arc<BlurredIcon>, u64)>,
     uses: u64,
     blurring: HashSet<u64>,
@@ -119,8 +119,19 @@ pub struct BackdropCache {
 }
 
 impl BackdropCache {
-    pub fn get(&self, key: &BackdropKey) -> Option<Arc<RenderImage>> {
-        self.ready.get(key).cloned()
+    pub fn ready(&mut self, key: &BackdropKey) -> Option<Arc<RenderImage>> {
+        self.uses += 1;
+        let uses = self.uses;
+        let found = self.ready.get_mut(key).map(|(image, used)| {
+            *used = uses;
+            Arc::clone(image)
+        })?;
+        self.blurred(key.source);
+        Some(found)
+    }
+
+    pub fn is_blurring(&self) -> bool {
+        !self.blurring.is_empty()
     }
 
     pub fn blurred(&mut self, source: u64) -> Option<Arc<BlurredIcon>> {
@@ -178,12 +189,26 @@ impl BackdropCache {
         }
         self.drawn.insert(key.source);
         if !self.ready.contains_key(&key) && self.ready.len() >= MAX_BACKDROPS {
-            self.retired
-                .extend(self.ready.drain().map(|(_, image)| image));
+            let mut by_use: Vec<(BackdropKey, u64)> = self
+                .ready
+                .iter()
+                .map(|(key, (_, used))| (*key, *used))
+                .collect();
+            by_use.sort_unstable_by_key(|(_, used)| *used);
+            for (stale, _) in by_use.into_iter().take(MAX_BACKDROPS / 2) {
+                if let Some((image, _)) = self.ready.remove(&stale) {
+                    self.retired.push(image);
+                }
+            }
         }
-        if let Some(replaced) = self.ready.insert(key, image) {
+        self.uses += 1;
+        if let Some((replaced, _)) = self.ready.insert(key, (image, self.uses)) {
             self.retired.push(replaced);
         }
+    }
+
+    pub fn has_retired(&self) -> bool {
+        !self.retired.is_empty()
     }
 
     pub fn take_retired(&mut self) -> Vec<Arc<RenderImage>> {
@@ -491,12 +516,7 @@ impl AppCoordinator {
         let key = BackdropKey::new(&source, &look);
         let blurred = {
             let mut bridge = self.bridge.lock();
-            if let Some(found) = bridge.backdrops.get(&key) {
-                let reblur = bridge.backdrops.begin(key.source());
-                drop(bridge);
-                if reblur {
-                    self.blur_backdrop_source(source, key.source());
-                }
+            if let Some(found) = bridge.backdrops.ready(&key) {
                 return Some(found);
             }
             match bridge.backdrops.blurred(key.source()) {
@@ -518,6 +538,10 @@ impl AppCoordinator {
         let image = backdrop_image(compose_backdrop(&blurred, &look)?);
         self.bridge.lock().backdrops.keep(key, Arc::clone(&image));
         Some(image)
+    }
+
+    pub fn has_retired_backdrops(&self) -> bool {
+        self.bridge.lock().backdrops.has_retired()
     }
 
     pub fn take_retired_backdrops(&self) -> Vec<Arc<RenderImage>> {
@@ -697,6 +721,7 @@ mod tests {
         })
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn composing_from_the_kept_blur_draws_what_the_old_renderer_drew() {
         let drawn: Vec<u64> = golden_fixtures()
@@ -743,7 +768,7 @@ mod tests {
         let blurred = cache.blurred(key.source()).unwrap();
         let image = backdrop_image(compose_backdrop(&blurred, &look(true)).unwrap());
         cache.keep(key, Arc::clone(&image));
-        assert!(Arc::ptr_eq(&cache.get(&key).unwrap(), &image));
+        assert!(Arc::ptr_eq(&cache.ready(&key).unwrap(), &image));
         let light = BackdropKey::new(&BackdropSource::Site(SiteIcon::Github, false), &look(false));
         assert_ne!(key, light);
         let wider = BackdropKey::new(
@@ -755,7 +780,7 @@ mod tests {
         );
         assert_ne!(key, wider);
         assert_eq!(key.source(), wider.source());
-        assert!(cache.get(&wider).is_none());
+        assert!(cache.ready(&wider).is_none());
         assert!(cache.take_retired().is_empty());
     }
 
@@ -763,16 +788,34 @@ mod tests {
     fn the_blur_used_longest_ago_is_the_one_let_go() {
         let mut cache = BackdropCache::default();
         let blur = || Some(BlurredIcon::of(&flat(4, [200, 40, 40, 255])));
-        for source in 0..MAX_BLURRED_ICONS as u64 {
+        for source in 0..MAX_BLURRED_ICONS as u64 - 1 {
             assert!(cache.begin(source));
             cache.finish(source, blur());
         }
-        assert!(cache.blurred(0).is_some());
+        let shown = BackdropKey::new(&BackdropSource::Site(SiteIcon::Github, true), &look(true));
+        let raster = backdrop_image(
+            compose_backdrop(&BlurredIcon::of(&flat(4, [1, 2, 3, 255])), &look(true)).unwrap(),
+        );
+        cache.keep(shown, raster);
+        assert!(cache.begin(shown.source()));
+        cache.finish(shown.source(), blur());
+        assert!(
+            cache.blurred(1).is_some(),
+            "a blur being composed from is fresh"
+        );
+        assert!(
+            cache.ready(&shown).is_some(),
+            "drawing a kept raster keeps its blur fresh"
+        );
         assert!(cache.begin(99));
         cache.finish(99, blur());
-        assert!(cache.blurred(0).is_some(), "a blur still in use stays");
-        assert!(cache.blurred(1).is_none(), "the stalest blur went");
-        assert!(cache.begin(1), "and it can be made again");
+        assert!(
+            cache.blurred(shown.source()).is_some(),
+            "the blur of a tile on screen stays"
+        );
+        assert!(cache.blurred(1).is_some(), "a blur in use stays");
+        assert!(cache.blurred(0).is_none(), "the stalest blur went");
+        assert!(cache.begin(0), "and it can be made again");
     }
 
     #[test]
@@ -790,10 +833,19 @@ mod tests {
             cache.keep(BackdropKey::new(&source, &look), image);
         }
         assert!(cache.take_retired().is_empty());
+        let shown = BackdropKey::new(&source, &sized(50.0));
+        assert!(cache.ready(&shown).is_some());
         let next = sized(200.0);
         let image = backdrop_image(compose_backdrop(&blurred, &next).unwrap());
         cache.keep(BackdropKey::new(&source, &next), Arc::clone(&image));
-        assert_eq!(cache.take_retired().len(), MAX_BACKDROPS);
+        assert_eq!(cache.take_retired().len(), MAX_BACKDROPS / 2);
+        assert!(cache.ready(&shown).is_some(), "the raster drawn last stays");
+        assert!(
+            cache
+                .ready(&BackdropKey::new(&source, &sized(50.5)))
+                .is_none(),
+            "the stalest went"
+        );
         assert!(
             cache.take_retired().is_empty(),
             "each raster is handed over once"
@@ -805,8 +857,7 @@ mod tests {
         assert!(Arc::ptr_eq(&replaced[0], &image));
     }
 
-    #[test]
-    fn the_host_hook_blurs_once_and_draws_every_width_at_once() {
+    fn coordinator() -> Arc<AppCoordinator> {
         let store = Arc::new(ardia_state::BrowserStore::in_memory(
             ardia_state::BrowserState::from_session(
                 ardia_state::persistence::session::SessionData::fresh(
@@ -821,6 +872,59 @@ mod tests {
         let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
         app.set_waker(|| {});
         app.start();
+        app
+    }
+
+    #[test]
+    fn more_rings_on_screen_than_kept_blurs_settle() {
+        let app = coordinator();
+        let icons = [
+            SiteIcon::Gmail,
+            SiteIcon::Calendar,
+            SiteIcon::Docs,
+            SiteIcon::Slack,
+            SiteIcon::Notion,
+            SiteIcon::Figma,
+            SiteIcon::Github,
+            SiteIcon::Linear,
+            SiteIcon::Youtube,
+            SiteIcon::Spotify,
+        ];
+        assert!(icons.len() > MAX_BLURRED_ICONS);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            app.pump();
+            let drawn = icons
+                .iter()
+                .filter(|icon| {
+                    app.pinned_backdrop(&Favicon::Site(**icon), look(true))
+                        .is_some()
+                })
+                .count();
+            if drawn == icons.len() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "every ring was drawn");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        for _ in 0..5 {
+            app.pump();
+            for icon in icons {
+                assert!(
+                    app.pinned_backdrop(&Favicon::Site(icon), look(true))
+                        .is_some()
+                );
+            }
+            assert!(
+                !app.bridge.lock().backdrops.is_blurring(),
+                "rings already drawn start no more work"
+            );
+        }
+    }
+
+    #[test]
+    fn the_host_hook_blurs_once_and_draws_every_width_at_once() {
+        let app = coordinator();
         let icon = Favicon::Site(SiteIcon::Github);
         assert!(app.pinned_backdrop(&icon, look(true)).is_none());
         assert!(

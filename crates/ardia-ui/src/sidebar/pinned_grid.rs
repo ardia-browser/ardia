@@ -668,11 +668,14 @@ fn retired_backdrop_sweep(c: &Chrome) -> impl IntoElement {
     let host = Arc::clone(c.host);
     gpui::canvas(
         move |_, window, _| {
-            let retired = host.take_retired_backdrops();
-            if retired.is_empty() {
+            if !host.has_retired_backdrops() {
                 return;
             }
             window.on_next_frame(move |window, cx| {
+                let retired = host.take_retired_backdrops();
+                if retired.is_empty() {
+                    return;
+                }
                 for image in retired {
                     cx.drop_image(image, Some(window));
                 }

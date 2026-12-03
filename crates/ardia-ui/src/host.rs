@@ -364,6 +364,10 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn has_retired_backdrops(&self) -> bool {
+        false
+    }
+
     fn take_retired_backdrops(&self) -> Vec<Arc<gpui::RenderImage>> {
         Vec::new()
     }

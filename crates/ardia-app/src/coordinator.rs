@@ -4093,6 +4093,10 @@ impl UiHost for AppCoordinator {
         AppCoordinator::pinned_backdrop(self, icon, look)
     }
 
+    fn has_retired_backdrops(&self) -> bool {
+        AppCoordinator::has_retired_backdrops(self)
+    }
+
     fn take_retired_backdrops(&self) -> Vec<Arc<gpui::RenderImage>> {
         AppCoordinator::take_retired_backdrops(self)
     }

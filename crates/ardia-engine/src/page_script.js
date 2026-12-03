@@ -1255,7 +1255,7 @@
   addEventListener("pagehide", conceal);
 
   const PIP_SIZE = 32;
-  const PIP_IDLE_MS = 2500;
+  const PIP_IDLE_MS = 2000;
   const PIP_SHADOW_SEARCH_MS = 200;
   const SVG_NS = "http://www.w3.org/2000/svg";
   const svgNode = (tag, attrs) => {
@@ -1327,14 +1327,18 @@
   };
   const hidePip = () => {
     clearTimeout(pipIdle);
-    if (pipHost) pipHost.style.display = "none";
+    if (pipHost) {
+      pipHost.style.opacity = "0";
+      pipHost.style.pointerEvents = "none";
+    }
     pipVideo = null;
   };
-  const idlePip = () => (pipHost && pipHost.matches(":hover") ? (pipIdle = setTimeout(idlePip, PIP_IDLE_MS)) : hidePip());
+  const idlePip = () =>
+    pipHost && pipVideo && pipVideo.isConnected && pipHost.matches(":hover") ? (pipIdle = setTimeout(idlePip, PIP_IDLE_MS)) : hidePip();
   const ensurePip = () => {
     if (pipHost && pipHost.isConnected) return;
     pipHost = document.createElement("ardia-pip");
-    pipHost.style.cssText = "all:initial;position:fixed;z-index:2147483647;display:none;";
+    pipHost.style.cssText = "all:initial;position:fixed;z-index:2147483647;display:block;opacity:0;pointer-events:none;transition:opacity .12s;";
     const root = pipHost.attachShadow({ mode: "closed" });
     const style = document.createElement("style");
     style.textContent =
@@ -1376,7 +1380,8 @@
     const refused = pipRefused.has(v);
     pipButton.title = refused ? "This video can't play in Picture in Picture" : inPictureInPicture(v) ? "Exit Picture in Picture" : "Picture in Picture";
     pipButton.style.opacity = refused ? ".4" : "";
-    pipHost.style.display = "block";
+    pipHost.style.opacity = "1";
+    pipHost.style.pointerEvents = "auto";
     placePip();
     clearTimeout(pipIdle);
     pipIdle = setTimeout(idlePip, PIP_IDLE_MS);

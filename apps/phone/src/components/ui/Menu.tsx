@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance, type StyleProp, type ViewStyle, type ViewInstance } from "react-native";
-import { lookIsNative } from "@ardia/phone-native";
+import { lookIsNative, MaterialMenuView, materialMenuIsNative, type MaterialMenuItem } from "@ardia/phone-native";
 import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { withAlpha } from "../../lib/color";
@@ -14,6 +14,8 @@ import { MATERIAL_STATE } from "./materialRoles";
 import { MATERIAL_MENU_GROUP_GAP, materialMenuFill, materialMenuGroups, materialMenuHeight, materialMenuWidth, useMaterialBack } from "./MaterialSurfaces";
 import { useMaterialTheme } from "./materialTheme";
 import { materialMotion, materialMove, materialShape, materialSize, materialType } from "./materialTokens";
+import { materialSymbolFor, materialSymbolIcon } from "./MaterialSymbol";
+import { menuSfName } from "./sfSymbolNames";
 import { menuMotion, reducedMotionMs } from "./motion";
 import { measureAnchor, Portal, useOverlayFrame, usePortalLeaving, usePortalLeft } from "./Overlay";
 import { Symbol } from "./Symbol";
@@ -78,12 +80,122 @@ const CHECK_TRAILING = menuLook.checkSide === "trailing";
 const SCRIM_ACCESSIBILITY = Platform.OS === "android" ? ({ accessible: false, importantForAccessibility: "no" } as const) : ({ accessibilityLabel: "Dismiss" } as const);
 const CHECK_SHIFT = CHECK_TRAILING ? 0 : menuLook.labelInsetChecked - menuLook.labelInset;
 
-type Props = { items: MenuItem[]; place?: ViewStyle; placer?: MenuPlacer; onDismiss: (chosen?: boolean) => void; dimmed?: boolean; origin?: string; frost?: string | null; glassSource?: string; shown?: boolean; privately?: boolean };
+type Props = { items: MenuItem[]; place?: ViewStyle; placer?: MenuPlacer; anchorRect?: Rect | null; onDismiss: (chosen?: boolean) => void; dimmed?: boolean; origin?: string; frost?: string | null; glassSource?: string; shown?: boolean; privately?: boolean };
 
 const menuDot = { width: startLayout.pageDot, height: startLayout.pageDot, borderRadius: startLayout.pageDot / 2 } as const;
 
 export function Menu(props: Props) {
-  return useDesign() === "material" ? <MaterialMenu {...props} /> : <ClassicMenu {...props} />;
+  if (useDesign() === "material") return materialMenuIsNative() ? <NativeMaterialMenu {...props} /> : <MaterialMenu {...props} />;
+  return <ClassicMenu {...props} />;
+}
+
+function convertMaterialItems(items: MenuItem[], prefix: string, actions: Map<string, () => void>): MaterialMenuItem[] {
+  return items.map((item, index) => {
+    const id = `${prefix}${index}`;
+    if (item === "divider") return { kind: "divider" };
+    if ("heading" in item) return { kind: "heading", label: item.heading };
+    const drawn = item.icon ? materialSymbolFor(item.icon) : null;
+    const iconData = drawn ? materialSymbolIcon(drawn) : null;
+    const systemImage = item.systemImage ?? menuSfName(item.icon);
+    if (isSubmenu(item)) {
+      return {
+        kind: "submenu",
+        id,
+        label: item.label,
+        iconViewBox: iconData?.viewBox,
+        iconPaths: iconData?.paths,
+        systemImage,
+        disabled: item.disabled,
+        children: convertMaterialItems(item.children, `${id}.`, actions),
+      };
+    }
+    actions.set(id, item.onPress);
+    return {
+      kind: "action",
+      id,
+      label: item.label,
+      iconViewBox: iconData?.viewBox,
+      iconPaths: iconData?.paths,
+      systemImage,
+      destructive: item.destructive,
+      checked: item.checked,
+      disabled: item.disabled,
+      dot: item.dot,
+    };
+  });
+}
+
+function NativeMaterialMenu({ items, place, placer, anchorRect, onDismiss, origin = "top", shown = true, privately = false }: Props) {
+  const { scheme, dark } = useMaterialTheme(privately);
+  const leaving = usePortalLeaving();
+  const left = usePortalLeft();
+  const window = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const actions = useRef(new Map<string, () => void>());
+  const dismissed = useRef(false);
+  const nextActions = new Map<string, () => void>();
+  const nativeItems = convertMaterialItems(items, "", nextActions);
+  actions.current = nextActions;
+
+  useEffect(() => {
+    countDrawnMenuOpened(privately);
+  }, []);
+
+  useEffect(() => {
+    if (!leaving) return;
+    const timer = setTimeout(left, materialMotion.menuExit.durationMs);
+    return () => clearTimeout(timer);
+  }, [leaving, left]);
+
+  const width = Math.min(materialMenuWidth(items), Math.max(1, window.width - insets.left - insets.right - MENU_MARGIN * 2));
+  const spot = !anchorRect && placer ? placer(materialMenuHeight(items, false), undefined, width) : { place: place ?? {}, origin };
+  const anchorStyle: ViewStyle = anchorRect
+    ? {
+        position: "absolute",
+        left: anchorRect.x,
+        top: anchorRect.y,
+        width: Math.max(1, anchorRect.width),
+        height: Math.max(1, anchorRect.height),
+      }
+    : {
+        position: "absolute",
+        left: spot.place.left,
+        right: spot.place.right,
+        top: spot.place.top,
+        bottom: spot.place.bottom,
+        width: 1,
+        height: 1,
+      };
+  const preferAbove = anchorRect ? anchorRect.y > window.height * 0.6 : spot.origin.includes("bottom");
+
+  const handleSelect = (id: string) => {
+    if (dismissed.current) return;
+    dismissed.current = true;
+    drawnMenuActionChosen(privately);
+    const run = actions.current.get(id);
+    onDismiss(true);
+    run?.();
+  };
+
+  const handleDismiss = () => {
+    if (dismissed.current) return;
+    dismissed.current = true;
+    onDismiss();
+  };
+
+  return (
+    <MaterialMenuView
+      testID="materialMenu"
+      pointerEvents="none"
+      style={anchorStyle}
+      expanded={shown && !leaving}
+      preferAbove={preferAbove}
+      items={nativeItems}
+      appearance={{ dark, scheme }}
+      onSelect={handleSelect}
+      onDismiss={handleDismiss}
+    />
+  );
 }
 
 function MaterialMenu({ items, place, placer, onDismiss, origin = "top", shown = true, privately = false }: Props) {
@@ -522,9 +634,14 @@ export function FloatingMenu({ items, place = {}, onDismiss, anchor, anchorShift
   const heldWithoutPoint = dimmed && !at && measured?.row ? { x: measured.row.x, y: measured.row.y + measured.row.height } : null;
   const point = at ?? heldWithoutPoint;
   const placer = point ? (anchor && !measured ? undefined : pointPlacer(point, screen, insets, width, { control: measured?.row, floor })) : measured ? (measured.row ? triggerPlacer(measured.row, measured.host, insets, width, align, material, floor) : fixedPlacer(place, measured.host, insets, width)) : undefined;
+  const anchorRect: Rect | null = point
+    ? { x: point.x, y: point.y, width: 1, height: 1 }
+    : measured?.row
+      ? { x: measured.row.x - measured.host.x, y: measured.row.y - measured.host.y, width: measured.row.width, height: measured.row.height }
+      : null;
   return (
     <Portal exitMs={menuExitMs(dimmed)}>
-      <Menu items={items} place={{ ...place, width }} placer={placer} shown={placer !== undefined} dimmed={dimmed} privately={privately} frost={frost === undefined ? frostAround : frost} onDismiss={onDismiss} />
+      <Menu items={items} place={{ ...place, width }} placer={placer} anchorRect={anchorRect} shown={placer !== undefined} dimmed={dimmed} privately={privately} frost={frost === undefined ? frostAround : frost} onDismiss={onDismiss} />
     </Portal>
   );
 }

@@ -4,6 +4,14 @@ use std::collections::HashSet;
 const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const BASE: usize = 62;
 
+fn is_digit(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+}
+
+fn is_valid_position(p: &str) -> bool {
+    !p.is_empty() && !p.ends_with('0') && p.bytes().all(is_digit)
+}
+
 fn digit(c: Option<u8>) -> usize {
     c.and_then(|c| DIGITS.iter().position(|d| *d == c))
         .unwrap_or(0)
@@ -44,7 +52,7 @@ pub fn assign_positions(existing: &[Option<&str>]) -> Vec<String> {
     let mut tails: Vec<usize> = Vec::new();
     let mut previous = vec![usize::MAX; existing.len()];
     for (i, p) in existing.iter().enumerate() {
-        let Some(p) = p.filter(|p| !p.is_empty() && !p.ends_with('0')) else {
+        let Some(p) = p.filter(|p| is_valid_position(p)) else {
             continue;
         };
         let (mut lo, mut hi) = (0, tails.len());

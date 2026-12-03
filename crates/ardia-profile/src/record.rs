@@ -812,7 +812,12 @@ pub(crate) fn record_frame(slot: FrameSlot, window: u64, frame: &PresentedFrame,
     }
 }
 
+const OPEN_EMPTY: u8 = 0;
+const OPEN_WRITING: u8 = 1;
+const OPEN_READY: u8 = 2;
+
 struct PendingOpen {
+    state: AtomicU8,
     window: AtomicU64,
     started_ns: AtomicU64,
     period: AtomicU64,
@@ -821,6 +826,7 @@ struct PendingOpen {
 
 static OPENS: [PendingOpen; 8] = [const {
     PendingOpen {
+        state: AtomicU8::new(OPEN_EMPTY),
         window: AtomicU64::new(0),
         started_ns: AtomicU64::new(0),
         period: AtomicU64::new(0),
@@ -861,14 +867,16 @@ impl Opening {
         }
         for open in &OPENS {
             if open
-                .window
-                .compare_exchange(0, window, Relaxed, Relaxed)
+                .state
+                .compare_exchange(OPEN_EMPTY, OPEN_WRITING, Acquire, Relaxed)
                 .is_ok()
             {
+                open.window.store(window, Relaxed);
                 open.started_ns.store(started_ns, Relaxed);
                 open.period.store(period, Relaxed);
                 open.slot.store(slot as u8, Relaxed);
-                OPENS_LIVE.fetch_add(1, Relaxed);
+                OPENS_LIVE.fetch_add(1, Release);
+                open.state.store(OPEN_READY, Release);
                 return;
             }
         }
@@ -876,32 +884,44 @@ impl Opening {
 }
 
 fn settle_opens(window: u64, end_ns: u64) {
-    if OPENS_LIVE.load(Relaxed) == 0 {
+    if OPENS_LIVE.load(Acquire) == 0 {
         return;
     }
     for open in &OPENS {
-        let id = open.window.load(Relaxed);
-        if id == 0 {
+        if open.state.load(Acquire) != OPEN_READY {
             continue;
         }
+        let peek_id = open.window.load(Relaxed);
+        let peek_started = open.started_ns.load(Relaxed);
+        if peek_id != window && end_ns.saturating_sub(peek_started) <= OPEN_EXPIRY_NS {
+            continue;
+        }
+        if open
+            .state
+            .compare_exchange(OPEN_READY, OPEN_WRITING, Acquire, Relaxed)
+            .is_err()
+        {
+            continue;
+        }
+        let id = open.window.load(Relaxed);
         let started = open.started_ns.load(Relaxed);
         let expired = end_ns.saturating_sub(started) > OPEN_EXPIRY_NS;
-        if (id == window || expired)
-            && open
-                .window
-                .compare_exchange(id, 0, Relaxed, Relaxed)
-                .is_ok()
-        {
-            OPENS_LIVE.fetch_sub(1, Relaxed);
-            if !expired && let Some(slot) = FrameSlot::from_index(open.slot.load(Relaxed) as usize)
-            {
-                let elapsed = Duration::from_nanos(end_ns.saturating_sub(started));
-                if began_in_period(started, open.period.load(Relaxed)) {
-                    SPANS[slot.first_frame_span() as usize].record(elapsed);
-                }
-                if trace::on() {
-                    trace::push(slot.first_frame_span().name(), started, elapsed);
-                }
+        if id != window && !expired {
+            open.state.store(OPEN_READY, Release);
+            continue;
+        }
+        let period = open.period.load(Relaxed);
+        let slot_idx = open.slot.load(Relaxed) as usize;
+        open.window.store(0, Relaxed);
+        OPENS_LIVE.fetch_sub(1, Release);
+        open.state.store(OPEN_EMPTY, Release);
+        if !expired && let Some(slot) = FrameSlot::from_index(slot_idx) {
+            let elapsed = Duration::from_nanos(end_ns.saturating_sub(started));
+            if began_in_period(started, period) {
+                SPANS[slot.first_frame_span() as usize].record(elapsed);
+            }
+            if trace::on() {
+                trace::push(slot.first_frame_span().name(), started, elapsed);
             }
         }
     }
@@ -1184,6 +1204,11 @@ pub(crate) fn has_culprit() -> bool {
 }
 
 #[cfg(test)]
+pub(crate) fn live_opens_for_tests() -> u32 {
+    OPENS_LIVE.load(Acquire)
+}
+
+#[cfg(test)]
 pub(crate) fn reset_for_tests() {
     TEST_CLOCK_NS.store(0, Relaxed);
     for histogram in SPANS
@@ -1231,6 +1256,7 @@ pub(crate) fn reset_for_tests() {
         *actions = [ActionRow::default(); MAX_ACTIONS];
     }
     for open in &OPENS {
+        open.state.store(OPEN_EMPTY, Relaxed);
         open.window.store(0, Relaxed);
         open.started_ns.store(0, Relaxed);
         open.period.store(0, Relaxed);

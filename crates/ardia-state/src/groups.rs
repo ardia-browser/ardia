@@ -183,16 +183,31 @@ pub fn ancestors(groups: &Groups, id: &str) -> Vec<GroupId> {
 fn depths(groups: &Groups) -> HashMap<&str, usize> {
     let mut known: HashMap<&str, usize> = HashMap::with_capacity(groups.len());
     for start in groups.keys() {
+        if known.contains_key(start.as_str()) {
+            continue;
+        }
         let mut path: Vec<&str> = Vec::new();
-        let mut on_path: HashSet<&str> = HashSet::new();
+        let mut on_path: HashMap<&str, usize> = HashMap::new();
         let mut at = start.as_str();
-        let base = loop {
-            if let Some(d) = known.get(at) {
-                break Some(*d);
+        loop {
+            if let Some(&d) = known.get(at) {
+                for (offset, id) in path.into_iter().rev().enumerate() {
+                    known.insert(id, d + 1 + offset);
+                }
+                break;
             }
-            if !on_path.insert(at) {
-                break None;
+            if let Some(&cycle_start) = on_path.get(at) {
+                let cycle_len = path.len() - cycle_start;
+                let cycle_depth = cycle_len - 1;
+                for &id in &path[cycle_start..] {
+                    known.insert(id, cycle_depth);
+                }
+                for (offset, &id) in path[..cycle_start].iter().rev().enumerate() {
+                    known.insert(id, cycle_depth + 1 + offset);
+                }
+                break;
             }
+            on_path.insert(at, path.len());
             path.push(at);
             match groups[at]
                 .parent_id
@@ -200,12 +215,13 @@ fn depths(groups: &Groups) -> HashMap<&str, usize> {
                 .filter(|p| groups.contains_key(p.as_str()))
             {
                 Some(parent) => at = parent.as_str(),
-                None => break None,
+                None => {
+                    for (depth, id) in path.into_iter().rev().enumerate() {
+                        known.insert(id, depth);
+                    }
+                    break;
+                }
             }
-        };
-        let first = base.map_or(0, |d| d + 1);
-        for (depth, id) in (first..).zip(path.into_iter().rev()) {
-            known.insert(id, depth);
         }
     }
     known
@@ -360,9 +376,12 @@ pub struct GroupIndex {
 const GROUP_INDEXES_KEPT: usize = 4;
 
 type KeptGroupIndex = (Vec<Arc<TabGroup>>, Arc<GroupIndex>);
+type KeptArcGroupIndex = (Arc<Groups>, Arc<GroupIndex>);
 
 thread_local! {
     static GROUP_INDEX: std::cell::RefCell<Vec<KeptGroupIndex>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static ARC_GROUP_INDEX: std::cell::RefCell<Vec<KeptArcGroupIndex>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -372,6 +391,23 @@ fn same_groups(seen: &[Arc<TabGroup>], groups: &Groups) -> bool {
             .iter()
             .zip(groups.values())
             .all(|(seen, group)| Arc::ptr_eq(seen, group))
+}
+
+pub fn group_index_arc(groups: &Arc<Groups>) -> Arc<GroupIndex> {
+    ARC_GROUP_INDEX.with(|cell| {
+        let mut kept = cell.borrow_mut();
+        if let Some(at) = kept.iter().position(|(seen, _)| Arc::ptr_eq(seen, groups)) {
+            let hit = kept.remove(at);
+            let index = Arc::clone(&hit.1);
+            kept.push(hit);
+            return index;
+        }
+        let index = group_index(groups);
+        kept.push((Arc::clone(groups), Arc::clone(&index)));
+        let over = kept.len().saturating_sub(GROUP_INDEXES_KEPT);
+        kept.drain(..over);
+        index
+    })
 }
 
 pub fn group_index(groups: &Groups) -> Arc<GroupIndex> {
@@ -405,9 +441,10 @@ pub fn innermost_index_builds() -> u64 {
 
 fn build_innermost_index(groups: &Groups) -> HashMap<TabId, GroupId> {
     INNERMOST_BUILDS.with(|builds| builds.set(builds.get() + 1));
+    let by_depth = depths(groups);
     let mut best: HashMap<TabId, (usize, GroupId)> = HashMap::new();
     for group in groups.values() {
-        let at = depth(groups, group.id.as_str());
+        let at = by_depth.get(group.id.as_str()).copied().unwrap_or(0);
         for tab in &group.tab_ids {
             match best.get_mut(tab) {
                 Some((deepest, id)) if at >= *deepest => {
@@ -685,28 +722,43 @@ pub fn place_block(tab_ids: &[TabId], block: &[TabId]) -> Vec<TabId> {
 
 pub fn place_groups(mut tab_ids: Vec<TabId>, groups: &Groups, window: &WindowId) -> Vec<TabId> {
     let mut own: Vec<&Arc<TabGroup>> = groups.values().filter(|g| &g.window_id == window).collect();
-    own.sort_by_key(|g| depth(groups, g.id.as_str()));
+    if own.is_empty() {
+        return tab_ids;
+    }
+    let by_depth = depths(groups);
+    own.sort_by_key(|g| by_depth.get(g.id.as_str()).copied().unwrap_or(0));
+    let mut at: HashMap<TabId, usize> = tab_ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.clone(), i))
+        .collect();
     for group in own {
-        let at: HashMap<&TabId, usize> =
-            tab_ids.iter().enumerate().map(|(i, id)| (id, i)).collect();
-        let spots: Vec<usize> = group
-            .tab_ids
-            .iter()
-            .filter_map(|t| at.get(t).copied())
-            .collect();
-        let (Some(low), Some(high)) = (spots.iter().min(), spots.iter().max()) else {
-            continue;
-        };
-        if high - low + 1 == spots.len() {
+        let mut low = usize::MAX;
+        let mut high = 0usize;
+        let mut count = 0usize;
+        let mut seen: HashSet<&TabId> = HashSet::new();
+        for t in &group.tab_ids {
+            if seen.insert(t)
+                && let Some(&pos) = at.get(t)
+            {
+                low = low.min(pos);
+                high = high.max(pos);
+                count += 1;
+            }
+        }
+        if count == 0 || high - low + 1 == count {
             continue;
         }
-        let members: HashSet<&TabId> = group.tab_ids.iter().collect();
         let block: Vec<TabId> = tab_ids
             .iter()
-            .filter(|t| members.contains(t))
+            .filter(|t| seen.contains(t))
             .cloned()
             .collect();
         tab_ids = place_block(&tab_ids, &block);
+        at.clear();
+        for (i, id) in tab_ids.iter().enumerate() {
+            at.insert(id.clone(), i);
+        }
     }
     tab_ids
 }

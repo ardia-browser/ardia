@@ -336,6 +336,7 @@ impl Candidate {
 pub struct SuggestionIndex {
     pages: Vec<Candidate>,
     by_key: HashMap<String, usize>,
+    unique_hosts: Vec<String>,
 }
 
 impl SuggestionIndex {
@@ -380,14 +381,20 @@ impl SuggestionIndex {
                 index.pages.push(c);
             }
         }
+        let mut hosts: Vec<String> = index
+            .pages
+            .iter()
+            .filter(|c| !c.host_lower.is_empty())
+            .map(|c| c.host_lower.clone())
+            .collect();
+        hosts.sort_unstable();
+        hosts.dedup();
+        index.unique_hosts = hosts;
         index
     }
 
     pub fn hosts(&self) -> impl Iterator<Item = &str> {
-        self.pages
-            .iter()
-            .map(|c| c.host_lower.as_str())
-            .filter(|h| !h.is_empty())
+        self.unique_hosts.iter().map(String::as_str)
     }
 
     pub fn len(&self) -> usize {
@@ -440,9 +447,18 @@ impl<'a> SuggestOptions<'a> {
     }
 }
 
+struct QueryToken {
+    text: String,
+    spaced: String,
+    word: bool,
+    long_sub: bool,
+}
+
 struct Query {
     q: String,
-    tokens: Vec<String>,
+    spaced_q: String,
+    q_long: bool,
+    tokens: Vec<QueryToken>,
     needle: String,
     word: bool,
     segment_starts: Option<[String; 2]>,
@@ -457,15 +473,25 @@ fn is_word(text: &str) -> bool {
 
 impl Query {
     fn new(q: &str) -> Self {
-        let tokens: Vec<String> = q.split_whitespace().map(str::to_owned).collect();
+        let tokens: Vec<QueryToken> = q
+            .split_whitespace()
+            .map(|token| QueryToken {
+                text: token.to_owned(),
+                spaced: format!(" {token}"),
+                word: is_word(token),
+                long_sub: token.chars().count() >= 3,
+            })
+            .collect();
         let needle = tokens
             .iter()
-            .max_by_key(|t| t.len())
-            .cloned()
+            .max_by_key(|t| t.text.len())
+            .map(|t| t.text.clone())
             .unwrap_or_default();
         Query {
             segment_starts: (!q.contains(['.', '/'])).then(|| [format!(".{q}"), format!("/{q}")]),
             word: is_word(q),
+            q_long: q.chars().count() >= 2,
+            spaced_q: format!(" {q}"),
             needle,
             tokens,
             q: q.to_owned(),
@@ -478,7 +504,14 @@ impl Query {
             return 0.0;
         }
         let mut s = 0.0;
-        if shown.contains(char::is_whitespace) {
+        let shown_has_ws = if shown.is_ascii() {
+            shown
+                .bytes()
+                .any(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
+        } else {
+            shown.contains(char::is_whitespace)
+        };
+        if shown_has_ws {
             if shown.starts_with(&self.q) {
                 s = 100.0;
             } else if self
@@ -500,13 +533,12 @@ impl Query {
             return s;
         }
         for token in &self.tokens {
-            let spaced = format!(" {token}");
-            if is_word(token) && c.title_words.contains(&spaced) {
+            if token.word && c.title_words.contains(&token.spaced) {
                 s += 15.0;
-            } else if is_word(token) && c.shown_words.contains(&spaced) {
+            } else if token.word && c.shown_words.contains(&token.spaced) {
                 s += 10.0;
-            } else if token.chars().count() >= 3
-                && (title.contains(token.as_str()) || shown.contains(token.as_str()))
+            } else if token.long_sub
+                && (title.contains(token.text.as_str()) || shown.contains(token.text.as_str()))
             {
                 s += 5.0;
             } else {
@@ -525,7 +557,7 @@ impl Query {
         if si.is_none() && ti.is_none() {
             return 0.0;
         }
-        let long = q.chars().count() >= 2;
+        let long = self.q_long;
         let mut s = match si {
             Some(0) => 100.0,
             Some(_)
@@ -541,7 +573,7 @@ impl Query {
         match ti {
             Some(0) => s += 40.0,
             Some(_) if long => s += 20.0,
-            _ if !long && self.word && c.title_words.contains(&format!(" {q}")) => s += 20.0,
+            _ if !long && self.word && c.title_words.contains(&self.spaced_q) => s += 20.0,
             _ => {}
         }
         s
@@ -562,6 +594,67 @@ struct Ranked<'c> {
     tab: Option<TabId>,
     m: f64,
     s: f64,
+}
+
+struct TopRanked<'c> {
+    seq: usize,
+    r: Ranked<'c>,
+}
+
+impl PartialEq for TopRanked<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.r.s.total_cmp(&other.r.s) == std::cmp::Ordering::Equal && self.seq == other.seq
+    }
+}
+
+impl Eq for TopRanked<'_> {}
+
+impl Ord for TopRanked<'_> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .r
+            .s
+            .total_cmp(&self.r.s)
+            .then_with(|| self.seq.cmp(&other.seq))
+    }
+}
+
+impl PartialOrd for TopRanked<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+struct TopTabRanked<'c> {
+    seq: usize,
+    r: Ranked<'c>,
+}
+
+impl PartialEq for TopTabRanked<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.r.m.total_cmp(&other.r.m) == std::cmp::Ordering::Equal
+            && self.r.s.total_cmp(&other.r.s) == std::cmp::Ordering::Equal
+            && self.seq == other.seq
+    }
+}
+
+impl Eq for TopTabRanked<'_> {}
+
+impl Ord for TopTabRanked<'_> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .r
+            .m
+            .total_cmp(&self.r.m)
+            .then_with(|| other.r.s.total_cmp(&self.r.s))
+            .then_with(|| self.seq.cmp(&other.seq))
+    }
+}
+
+impl PartialOrd for TopTabRanked<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 fn inline_match(c: &Candidate, q: &str) -> bool {
@@ -805,16 +898,22 @@ pub fn build_suggestions(
         .map(|c| c.key.as_str())
         .collect();
 
-    let mut ranked: Vec<Ranked<'_>> = Vec::new();
-    let mut tab_rows: Vec<Ranked<'_>> = Vec::new();
+    let ranked_cap = options.limit + 1;
+    let mut ranked_heap: std::collections::BinaryHeap<TopRanked<'_>> =
+        std::collections::BinaryHeap::with_capacity(ranked_cap);
+    let mut tab_heap: std::collections::BinaryHeap<TopTabRanked<'_>> =
+        std::collections::BinaryHeap::with_capacity(LEADING_ROWS);
     let mut inline: Option<Ranked<'_>> = None;
-    for (listed, c) in index
+    let has_renamed = !renamed_keys.is_empty();
+    let has_tab_of = !tab_of.is_empty();
+    for (seq, (listed, c)) in index
         .pages
         .iter()
         .map(|c| (true, c))
         .chain(extra.iter().map(|c| (false, c)))
+        .enumerate()
     {
-        if listed && renamed_keys.contains(c.key.as_str()) {
+        if listed && has_renamed && renamed_keys.contains(c.key.as_str()) {
             continue;
         }
         let m = parsed.score(c);
@@ -832,28 +931,64 @@ pub fn build_suggestions(
         } else {
             10.0
         };
-        let tab = c.tab_id.clone().or_else(|| tab_of.get(&c.key).cloned());
+        let has_tab = c.tab_id.is_some() || (has_tab_of && tab_of.contains_key(&c.key));
         let s = m + log_visits(c.visits) - age
             + if c.bookmarked { BOOKMARK_BONUS } else { 0.0 }
-            + if tab.is_some() { OPEN_TAB_BONUS } else { 0.0 }
+            + if has_tab { OPEN_TAB_BONUS } else { 0.0 }
             - derank;
-        let r = Ranked { c, tab, m, s };
-        if completes
+        let wants_inline = completes
             && c.visits > 0
-            && inline_match(c, &q)
             && inline.as_ref().is_none_or(|i| s > i.s)
-        {
+            && inline_match(c, &q);
+        let wants_ranked = ranked_cap > 0
+            && (ranked_heap.len() < ranked_cap
+                || s.total_cmp(&ranked_heap.peek().unwrap().r.s) == std::cmp::Ordering::Greater);
+        let wants_tab = has_tab
+            && LEADING_ROWS > 0
+            && (tab_heap.len() < LEADING_ROWS || {
+                let worst = &tab_heap.peek().unwrap().r;
+                m.total_cmp(&worst.m).then_with(|| s.total_cmp(&worst.s))
+                    == std::cmp::Ordering::Greater
+            });
+        if !wants_inline && !wants_ranked && !wants_tab {
+            continue;
+        }
+        let tab = if has_tab {
+            c.tab_id.clone().or_else(|| tab_of.get(&c.key).cloned())
+        } else {
+            None
+        };
+        let r = Ranked { c, tab, m, s };
+        if wants_inline {
             inline = Some(r.clone());
         }
-        if r.tab.is_some() {
-            tab_rows.push(r.clone());
+        if wants_tab {
+            let item = TopTabRanked { seq, r: r.clone() };
+            if tab_heap.len() < LEADING_ROWS {
+                tab_heap.push(item);
+            } else if let Some(mut worst) = tab_heap.peek_mut() {
+                *worst = item;
+            }
         }
-        ranked.push(r);
+        if wants_ranked {
+            let item = TopRanked { seq, r };
+            if ranked_heap.len() < ranked_cap {
+                ranked_heap.push(item);
+            } else if let Some(mut worst) = ranked_heap.peek_mut() {
+                *worst = item;
+            }
+        }
     }
-    ranked.sort_by(|a, b| b.s.total_cmp(&a.s));
-    ranked.truncate(options.limit + 1);
-    tab_rows.sort_by(|a, b| b.m.total_cmp(&a.m).then(b.s.total_cmp(&a.s)));
-    tab_rows.truncate(LEADING_ROWS);
+    let ranked: Vec<Ranked<'_>> = ranked_heap
+        .into_sorted_vec()
+        .into_iter()
+        .map(|item| item.r)
+        .collect();
+    let tab_rows: Vec<Ranked<'_>> = tab_heap
+        .into_sorted_vec()
+        .into_iter()
+        .map(|item| item.r)
+        .collect();
 
     let typed = fixup_url(query).map(|url| preserve_chrome_scheme(query, url));
     let guessed = if typed.is_none() {

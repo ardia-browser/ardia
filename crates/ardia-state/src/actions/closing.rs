@@ -104,17 +104,23 @@ impl Tx<'_> {
                     .collect();
                 if open.is_empty() { left.clone() } else { open }
             };
+        if order.is_empty() {
+            return None;
+        }
         let at = order.iter().position(|t| *t == closed).unwrap_or(0);
-        let below: Vec<&TabId> = pool
+        let pool_set: HashSet<&TabId> = pool.iter().copied().collect();
+        let below: Vec<&TabId> = order
+            .get(at + 1..)
+            .unwrap_or(&[])
             .iter()
             .copied()
-            .filter(|t| order.iter().position(|o| o == t).unwrap_or(0) > at)
+            .filter(|t| pool_set.contains(t))
             .collect();
-        let above: Vec<&TabId> = pool
+        let above: Vec<&TabId> = order[..at]
             .iter()
-            .copied()
-            .filter(|t| order.iter().position(|o| o == t).unwrap_or(0) < at)
             .rev()
+            .copied()
+            .filter(|t| pool_set.contains(t))
             .collect();
         match self.s.settings.after_closing_tab {
             AfterClosingTab::TabAbove => above.first().or(below.first()).map(|t| (*t).clone()),
@@ -188,6 +194,23 @@ impl Tx<'_> {
 
     pub(super) fn closed_entry(&self, tab: &Tab, batch: Option<&str>, small: bool) -> ClosedTab {
         let w = self.s.windows.get(&tab.window_id);
+        let index = w
+            .and_then(|w| w.tab_ids.iter().position(|t| *t == tab.id))
+            .unwrap_or(0);
+        let profile_index = self
+            .s
+            .profile_index(&tab.window_id, &tab.profile_id, &tab.id);
+        self.closed_entry_at(tab, batch, small, index, profile_index)
+    }
+
+    fn closed_entry_at(
+        &self,
+        tab: &Tab,
+        batch: Option<&str>,
+        small: bool,
+        index: usize,
+        profile_index: Option<usize>,
+    ) -> ClosedTab {
         let group = self.s.group_of(tab.id.as_str()).map(|g| g.info());
         let parents = group
             .as_ref()
@@ -207,12 +230,8 @@ impl Tx<'_> {
             restore_from: tab.page.pending_restore().map(str::to_owned),
             close_batch: batch.map(str::to_owned),
             window_id: tab.window_id.clone(),
-            index: w
-                .and_then(|w| w.tab_ids.iter().position(|t| *t == tab.id))
-                .unwrap_or(0),
-            profile_index: self
-                .s
-                .profile_index(&tab.window_id, &tab.profile_id, &tab.id),
+            index,
+            profile_index,
             group,
             parents,
             closed_at: self.now,
@@ -384,13 +403,19 @@ impl Tx<'_> {
             .collect();
         for w in &windows {
             if record {
-                for id in w.tab_ids.iter().filter(|t| gone.contains(*t)) {
+                let mut profile_counts: HashMap<&ProfileId, usize> = HashMap::new();
+                for (win_idx, id) in w.tab_ids.iter().enumerate() {
                     let tab = &self.s.tabs[id];
-                    if !tab.url.is_empty() || tab.is_pinned() {
-                        closed.push(self.closed_entry(
+                    let count = profile_counts.entry(&tab.profile_id).or_insert(0);
+                    let prof_idx = *count;
+                    *count += 1;
+                    if gone.contains(id) && (!tab.url.is_empty() || tab.is_pinned()) {
+                        closed.push(self.closed_entry_at(
                             tab,
                             batch.as_deref(),
                             w.kind == WindowKind::LittleArdia,
+                            win_idx,
+                            Some(prof_idx),
                         ));
                     }
                 }
@@ -452,9 +477,7 @@ impl Tx<'_> {
         }
         self.settle_peeks(&gone);
         let tabs = Arc::make_mut(&mut self.s.tabs);
-        for id in &gone {
-            tabs.shift_remove(id);
-        }
+        tabs.retain(|id, _| !gone.contains(id));
         let openers: Vec<(TabId, Option<TabId>)> = self
             .s
             .tabs
@@ -467,8 +490,14 @@ impl Tx<'_> {
                 t.opener_id = opener;
             }
         }
-        for id in &gone {
-            self.note_tab(id, Topics::TABS, false);
+        if !gone.is_empty() {
+            self.out.changes.note(Topics::TABS, false);
+            let mut noted: HashSet<TabId> = self.out.changes.tabs.iter().cloned().collect();
+            for id in &gone {
+                if noted.insert(id.clone()) {
+                    self.out.changes.tabs.push(id.clone());
+                }
+            }
         }
         let groups = groups::leave_groups(&self.s.groups, &gone);
         if groups != *self.s.groups {

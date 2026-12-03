@@ -29,6 +29,49 @@ pub type WindowMap = IndexMap<WindowId, Arc<BrowserWindow>>;
 pub type TabMap = IndexMap<TabId, Arc<Tab>>;
 pub type SplitMap = IndexMap<SplitId, Arc<SplitView>>;
 
+const SPLIT_INDEXES_KEPT: usize = 4;
+
+type KeptSplitIndex = (
+    Arc<SplitMap>,
+    Arc<std::collections::HashMap<TabId, SplitId>>,
+);
+
+thread_local! {
+    static SPLIT_INDEX: std::cell::RefCell<Vec<KeptSplitIndex>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn split_index_arc(splits: &Arc<SplitMap>) -> Arc<std::collections::HashMap<TabId, SplitId>> {
+    SPLIT_INDEX.with(|cell| {
+        let mut kept = cell.borrow_mut();
+        if let Some(at) = kept.iter().position(|(seen, _)| Arc::ptr_eq(seen, splits)) {
+            let hit = kept.remove(at);
+            let index = Arc::clone(&hit.1);
+            kept.push(hit);
+            return index;
+        }
+        let mut map = std::collections::HashMap::with_capacity(splits.len() * 2);
+        for (id, view) in splits.iter() {
+            for slot in &view.slots {
+                match slot {
+                    crate::splits::SplitSlot::Pane { tab_id, .. } => {
+                        map.entry(tab_id.clone()).or_insert_with(|| id.clone());
+                    }
+                    crate::splits::SplitSlot::Stack { stack, .. } => {
+                        map.entry(stack[0].clone()).or_insert_with(|| id.clone());
+                        map.entry(stack[1].clone()).or_insert_with(|| id.clone());
+                    }
+                }
+            }
+        }
+        let index = Arc::new(map);
+        kept.push((Arc::clone(splits), Arc::clone(&index)));
+        let over = kept.len().saturating_sub(SPLIT_INDEXES_KEPT);
+        kept.drain(..over);
+        index
+    })
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Persisted {
     pub orphaned_profile_data: Vec<String>,
@@ -100,33 +143,81 @@ fn sanitized_splits(splits: IndexMap<SplitId, SplitView>, tabs: &TabMap) -> (Spl
     let mut used: HashSet<TabId> = HashSet::new();
     let mut out = SplitMap::new();
     for (id, view) in splits {
-        let before = panes(view.pane_count());
-        let first = view
-            .tab_ids()
-            .first()
-            .and_then(|t| tabs.get(t))
-            .map(|t| t.profile_id.clone());
-        let gone: HashSet<TabId> = view
-            .tab_ids()
-            .into_iter()
-            .filter(|t| {
-                !tabs.get(t).is_some_and(|tab| {
-                    tab.window_id == view.window_id && Some(&tab.profile_id) == first.as_ref()
-                }) || used.contains(t)
-            })
-            .collect();
-        let fixed = if gone.is_empty() {
+        let all_tabs = view.tab_ids();
+        let before = panes(all_tabs.len());
+        let first = all_tabs.iter().find_map(|t| {
+            tabs.get(t)
+                .filter(|tab| tab.window_id == view.window_id && !used.contains(t))
+                .map(|tab| tab.profile_id.clone())
+        });
+        let mut seen_in_split: HashSet<TabId> = HashSet::new();
+        let mut dup_in_split = false;
+        let mut gone: HashSet<TabId> = HashSet::new();
+        for t in &all_tabs {
+            let valid = tabs.get(t).is_some_and(|tab| {
+                tab.window_id == view.window_id && Some(&tab.profile_id) == first.as_ref()
+            }) && !used.contains(t);
+            if !valid {
+                gone.insert(t.clone());
+            } else if !seen_in_split.insert(t.clone()) {
+                dup_in_split = true;
+            }
+        }
+        let fixed = if dup_in_split {
+            let mut kept_once: HashSet<TabId> = HashSet::new();
+            let mut deduped_slots = Vec::new();
+            for slot in &view.slots {
+                match slot {
+                    crate::splits::SplitSlot::Pane { size, tab_id } => {
+                        if !gone.contains(tab_id) && kept_once.insert(tab_id.clone()) {
+                            deduped_slots.push(crate::splits::SplitSlot::Pane {
+                                size: *size,
+                                tab_id: tab_id.clone(),
+                            });
+                        }
+                    }
+                    crate::splits::SplitSlot::Stack {
+                        size,
+                        stack,
+                        stack_sizes,
+                    } => {
+                        let kept: Vec<TabId> = stack
+                            .iter()
+                            .filter(|t| !gone.contains(*t) && kept_once.insert((*t).clone()))
+                            .cloned()
+                            .collect();
+                        match kept.as_slice() {
+                            [a, b] => deduped_slots.push(crate::splits::SplitSlot::Stack {
+                                size: *size,
+                                stack: [a.clone(), b.clone()],
+                                stack_sizes: *stack_sizes,
+                            }),
+                            [only] => deduped_slots.push(crate::splits::SplitSlot::Pane {
+                                size: *size,
+                                tab_id: only.clone(),
+                            }),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            SplitView {
+                slots: deduped_slots,
+                ..view
+            }
+        } else if gone.is_empty() {
             view
         } else {
             view.without_panes(&gone)
         };
-        if fixed.pane_count() < 2 || fixed.pane_count() > MAX_SPLIT_PANES {
+        let normalized = fixed.normalized();
+        if normalized.pane_count() < 2 || normalized.pane_count() > MAX_SPLIT_PANES {
             discarded += before;
             continue;
         }
-        discarded += before - panes(fixed.pane_count());
-        used.extend(fixed.tab_ids());
-        out.insert(id, Arc::new(fixed.normalized()));
+        discarded += before - panes(normalized.pane_count());
+        used.extend(normalized.tab_ids());
+        out.insert(id, Arc::new(normalized));
     }
     (out, discarded)
 }
@@ -167,8 +258,9 @@ impl BrowserState {
         let mut windows = WindowMap::new();
         for (id, mut w) in data.windows {
             let mut members: Vec<TabId> = Vec::with_capacity(w.tab_ids.len());
+            let mut seen_members: HashSet<&TabId> = HashSet::with_capacity(w.tab_ids.len());
             for t in &w.tab_ids {
-                if tabs.get(t).is_some_and(|tab| tab.window_id == w.id) && !members.contains(t) {
+                if tabs.get(t).is_some_and(|tab| tab.window_id == w.id) && seen_members.insert(t) {
                     members.push(t.clone());
                 }
             }
@@ -178,8 +270,9 @@ impl BrowserState {
                 discarded += 1;
                 continue;
             };
+            let tab_set: HashSet<&TabId> = tab_ids.iter().collect();
             w.active_tab_ids
-                .retain(|p, t| tab_ids.contains(t) && &tabs[&*t].profile_id == p);
+                .retain(|p, t| tab_set.contains(t) && &tabs[&*t].profile_id == p);
             if !tab_ids.iter().any(|t| tabs[t].profile_id == w.profile_id) {
                 w.profile_id = tabs[first].profile_id.clone();
             }
@@ -201,24 +294,32 @@ impl BrowserState {
             tabs.retain(|id, _| listed.contains(id));
         }
         let mut window_order: Vec<WindowId> = Vec::with_capacity(windows.len());
+        let mut seen_windows: HashSet<WindowId> = HashSet::with_capacity(windows.len());
         for id in data.window_order {
-            if windows.contains_key(&id) && !window_order.contains(&id) {
+            if windows.contains_key(&id) && seen_windows.insert(id.clone()) {
                 window_order.push(id);
             } else {
                 discarded += 1;
             }
         }
         for id in windows.keys() {
-            if !window_order.contains(id) {
+            if seen_windows.insert(id.clone()) {
                 window_order.push(id.clone());
             }
         }
         let mut groups = Groups::new();
         for (id, g) in groups_in {
+            let mut seen_group_tabs: HashSet<&TabId> = HashSet::with_capacity(g.tab_ids.len());
             let tab_ids: Vec<TabId> = g
                 .tab_ids
                 .iter()
-                .filter(|t| tabs.get(*t).is_some_and(|tab| tab.window_id == g.window_id))
+                .filter(|t| {
+                    tabs.get(*t).is_some_and(|tab| {
+                        tab.window_id == g.window_id
+                            && tab.profile_id == g.profile_id
+                            && !tab.pin.as_ref().is_some_and(TabPin::is_tile)
+                    }) && seen_group_tabs.insert(*t)
+                })
                 .cloned()
                 .collect();
             discarded += g.tab_ids.len() - tab_ids.len();
@@ -236,16 +337,23 @@ impl BrowserState {
         for (id, before) in &groups {
             match nested.get(id) {
                 Some(after) => {
+                    let after_set: HashSet<&TabId> = after.tab_ids.iter().collect();
                     discarded += before
                         .tab_ids
                         .iter()
-                        .filter(|t| !after.tab_ids.contains(t))
+                        .filter(|t| !after_set.contains(t))
                         .count()
                 }
                 None => discarded += before.tab_ids.len() + 1,
             }
         }
         let groups = nested;
+        for w in windows.values_mut() {
+            let ordered = order_sections(&w.tab_ids, &tabs, &groups);
+            if ordered != w.tab_ids {
+                Arc::make_mut(w).tab_ids = ordered;
+            }
+        }
         let (splits, split_losses) = sanitized_splits(data.splits, &tabs);
         discarded += split_losses;
         let mut profile_order: Vec<ProfileId> = Vec::with_capacity(profiles.len());
@@ -448,11 +556,22 @@ impl BrowserState {
     }
 
     pub fn split_of(&self, tab: &str) -> Option<&Arc<SplitView>> {
-        self.splits.values().find(|s| s.contains(tab))
+        if self.splits.is_empty() {
+            return None;
+        }
+        let id = split_index_arc(&self.splits).get(tab)?.clone();
+        self.splits.get(&id)
     }
 
     pub fn group_of(&self, tab: &str) -> Option<&Arc<TabGroup>> {
-        groups::innermost_group_of(&self.groups, tab).and_then(|g| self.groups.get(&g))
+        if self.groups.is_empty() {
+            return None;
+        }
+        let id = groups::group_index_arc(&self.groups)
+            .innermost
+            .get(tab)?
+            .clone();
+        self.groups.get(&id)
     }
 
     pub fn cleaned_tabs_for(&self, window: &str) -> &[crate::closed::ClosedTab] {
@@ -464,9 +583,11 @@ impl BrowserState {
     }
 
     pub fn in_pinned_container(&self, tab: &str) -> bool {
-        self.tabs
-            .get(tab)
-            .is_some_and(|t| t.is_pinned() || crate::groups::in_pinned_group(&self.groups, tab))
+        self.tabs.get(tab).is_some_and(|t| {
+            t.is_pinned()
+                || (!self.groups.is_empty()
+                    && groups::group_index_arc(&self.groups).pinned.contains(tab))
+        })
     }
 
     pub fn kept_with_top_app(&self, tab: &TabId) -> bool {

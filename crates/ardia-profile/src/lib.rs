@@ -441,6 +441,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn concurrent_window_opens_and_frames_never_underflow_or_corrupt_slots() {
+        let _guard = lock();
+        record::reset_for_tests();
+        let threads: Vec<_> = (1u64..=4)
+            .map(|tid| {
+                std::thread::spawn(move || {
+                    for iter in 0..200u64 {
+                        let win = tid * 10_000 + iter + 1;
+                        let opening = window_opening(FrameSlot::Settings);
+                        opening.opened(win);
+                        frame(FrameSlot::Settings, win, Instant::now(), [1, 1, 1]);
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        for tid in 1u64..=4 {
+            for iter in 0..200u64 {
+                let win = tid * 10_000 + iter + 1;
+                frame(FrameSlot::Settings, win, Instant::now(), [1, 1, 1]);
+            }
+        }
+        assert_eq!(record::live_opens_for_tests(), 0);
+    }
+
+    #[test]
     fn a_long_main_thread_turn_is_a_stall_named_after_its_slowest_span() {
         let _guard = lock();
         record::reset_for_tests();

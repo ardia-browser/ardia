@@ -82,7 +82,10 @@ impl SplitSlot {
     }
 
     pub fn holds(&self, tab: &str) -> bool {
-        self.tab_ids().iter().any(|t| t.as_str() == tab)
+        match self {
+            SplitSlot::Pane { tab_id, .. } => tab_id.as_str() == tab,
+            SplitSlot::Stack { stack, .. } => stack[0].as_str() == tab || stack[1].as_str() == tab,
+        }
     }
 
     pub fn is_stack(&self) -> bool {
@@ -190,15 +193,41 @@ fn evened(slots: Vec<SplitSlot>) -> Vec<SplitSlot> {
     slots.iter().map(|s| s.with_size(1.0 / n)).collect()
 }
 
+fn normalize_weights(sizes: &[f64]) -> Option<Vec<f64>> {
+    if sizes.is_empty() || sizes.iter().any(|s| !s.is_finite() || *s <= 0.0) {
+        return None;
+    }
+    let peak = sizes.iter().copied().fold(0.0_f64, f64::max);
+    if !peak.is_finite() || peak <= 0.0 {
+        return None;
+    }
+    let scaled: Vec<f64> = sizes.iter().map(|s| s / peak).collect();
+    let total: f64 = scaled.iter().sum();
+    if !total.is_finite() || total <= 0.0 {
+        return None;
+    }
+    let out: Vec<f64> = scaled.into_iter().map(|s| s / total).collect();
+    if out.iter().any(|s| !s.is_finite() || *s <= 0.0) {
+        return None;
+    }
+    Some(out)
+}
+
 fn spans(sizes: &[f64]) -> Vec<(f64, f64)> {
+    let norm = normalize_weights(sizes);
+    let weights: &[f64] = norm.as_deref().unwrap_or(sizes);
     let mut at = 0.0;
-    sizes
+    weights
         .iter()
         .enumerate()
         .map(|(i, size)| {
             let start = at;
-            at = if i == sizes.len() - 1 { 1.0 } else { at + size };
-            (start, at - start)
+            at = if i == weights.len() - 1 {
+                1.0
+            } else {
+                (at + size).min(1.0)
+            };
+            (start, (at - start).max(0.0))
         })
         .collect()
 }
@@ -253,7 +282,13 @@ impl SplitView {
     }
 
     pub fn pane_count(&self) -> usize {
-        self.slots.iter().map(|s| s.tab_ids().len()).sum()
+        self.slots
+            .iter()
+            .map(|s| match s {
+                SplitSlot::Pane { .. } => 1,
+                SplitSlot::Stack { .. } => 2,
+            })
+            .sum()
     }
 
     pub fn is_stacked(&self, tab: &str) -> bool {
@@ -433,6 +468,9 @@ impl SplitView {
     }
 
     pub fn inserted(&self, anchor: &TabId, tab: &TabId, side: SplitSide) -> Option<SplitView> {
+        if self.contains(tab.as_str()) {
+            return None;
+        }
         let (at, along) = self.insertion_at(anchor.as_str(), side)?;
         let mut slots = self.slots.clone();
         if along {
@@ -487,7 +525,7 @@ impl SplitView {
     }
 
     pub fn normalized(&self) -> SplitView {
-        match self.slots.as_slice() {
+        let mut out = match self.slots.as_slice() {
             [
                 SplitSlot::Stack {
                     stack, stack_sizes, ..
@@ -505,7 +543,34 @@ impl SplitView {
                 ..self.clone()
             },
             _ => self.clone(),
+        };
+        let raw_sizes: Vec<f64> = out.slots.iter().map(SplitSlot::size).collect();
+        let sum: f64 = raw_sizes.iter().sum();
+        if !sum.is_finite() || (sum - 1.0).abs() > EPSILON {
+            if let Some(norm) = normalize_weights(&raw_sizes) {
+                out.slots = out
+                    .slots
+                    .iter()
+                    .zip(norm)
+                    .map(|(slot, size)| slot.with_size(size))
+                    .collect();
+            } else {
+                out.slots = evened(out.slots);
+            }
         }
+        for slot in &mut out.slots {
+            if let SplitSlot::Stack { stack_sizes, .. } = slot {
+                let s = stack_sizes[0] + stack_sizes[1];
+                if !s.is_finite() || (s - 1.0).abs() > EPSILON {
+                    if let Some(norm) = normalize_weights(stack_sizes) {
+                        *stack_sizes = [norm[0], norm[1]];
+                    } else {
+                        *stack_sizes = [0.5, 0.5];
+                    }
+                }
+            }
+        }
+        out
     }
 
     pub fn without_panes(&self, gone: &HashSet<TabId>) -> SplitView {
@@ -604,33 +669,30 @@ impl SplitView {
     }
 
     pub fn resized(&self, sizes: &[f64]) -> Option<SplitView> {
-        if sizes.len() != self.slots.len() || sizes.iter().any(|s| !s.is_finite() || *s <= 0.0) {
+        if sizes.len() != self.slots.len() {
             return None;
         }
-        let total: f64 = sizes.iter().sum();
+        let norm = normalize_weights(sizes)?;
         Some(SplitView {
             slots: self
                 .slots
                 .iter()
-                .zip(sizes)
-                .map(|(slot, size)| slot.with_size(size / total))
+                .zip(norm)
+                .map(|(slot, size)| slot.with_size(size))
                 .collect(),
             ..self.clone()
         })
     }
 
     pub fn restacked(&self, stack_sizes: [f64; 2]) -> Option<SplitView> {
-        if stack_sizes.iter().any(|s| !s.is_finite() || *s <= 0.0) {
-            return None;
-        }
-        let total = stack_sizes[0] + stack_sizes[1];
+        let norm = normalize_weights(&stack_sizes)?;
         let mut out = self.clone();
         let slot = out.slots.iter_mut().find(|s| s.is_stack())?;
         if let SplitSlot::Stack {
             stack_sizes: sizes, ..
         } = slot
         {
-            *sizes = [stack_sizes[0] / total, stack_sizes[1] / total];
+            *sizes = [norm[0], norm[1]];
         }
         Some(out)
     }

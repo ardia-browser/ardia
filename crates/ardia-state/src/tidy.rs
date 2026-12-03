@@ -200,6 +200,23 @@ fn twin_of<'a>(home: &str, among: impl IntoIterator<Item = &'a Tab>) -> Option<T
         .map(|t| t.id.clone())
 }
 
+fn filed_tabs<'a>(state: &'a BrowserState, folders: &[GroupId]) -> Vec<&'a Tab> {
+    let mut filed: Vec<&'a Tab> = Vec::new();
+    let mut seen: HashSet<&TabId> = HashSet::new();
+    for group in folders {
+        if let Some(g) = state.group(group.as_str()) {
+            for id in &g.tab_ids {
+                if seen.insert(id)
+                    && let Some(tab) = state.tab(id.as_str())
+                {
+                    filed.push(tab);
+                }
+            }
+        }
+    }
+    filed
+}
+
 pub fn tidy_plan_in(
     state: &BrowserState,
     window: &str,
@@ -216,44 +233,35 @@ pub fn tidy_plan_in(
         return None;
     }
     let folders = folders_of(state, &order, &window, &profile, scope);
-    let mut filed: Vec<&Tab> = Vec::new();
-    for group in &folders {
-        for id in state
-            .group(group.as_str())
-            .map(|g| g.tab_ids.clone())
-            .unwrap_or_default()
-        {
-            if let Some(tab) = state.tab(id.as_str())
-                && !filed.iter().any(|f| f.id == tab.id)
-            {
-                filed.push(tab);
+    let mut closes = Vec::new();
+    let mut kept_rows: Vec<TabId> = Vec::with_capacity(rows.len());
+    if scope == TidyScope::Pins {
+        let filed = filed_tabs(state, &folders);
+        for id in &rows {
+            let Some(tab) = state.tab(id.as_str()) else {
+                continue;
+            };
+            let home = tab.pin_home();
+            let in_split_row = split_row_panes(state, id).contains(id);
+            let twin = (!home.is_empty() && !in_split_row)
+                .then(|| {
+                    twin_of(home, filed.iter().copied()).or_else(|| {
+                        twin_of(
+                            home,
+                            kept_rows
+                                .iter()
+                                .filter_map(|k| state.tab(k.as_str()).map(|t| &**t)),
+                        )
+                    })
+                })
+                .flatten();
+            match twin {
+                Some(keeper) => closes.push((id.clone(), keeper)),
+                None => kept_rows.push(id.clone()),
             }
         }
-    }
-    let mut closes = Vec::new();
-    let mut kept_rows: Vec<TabId> = Vec::new();
-    for id in &rows {
-        let Some(tab) = state.tab(id.as_str()) else {
-            continue;
-        };
-        let home = tab.pin_home();
-        let in_split_row = split_row_panes(state, id).contains(id);
-        let twin = (scope == TidyScope::Pins && !home.is_empty() && !in_split_row)
-            .then(|| {
-                twin_of(home, filed.iter().copied()).or_else(|| {
-                    twin_of(
-                        home,
-                        kept_rows
-                            .iter()
-                            .filter_map(|k| state.tab(k.as_str()).map(|t| &**t)),
-                    )
-                })
-            })
-            .flatten();
-        match twin {
-            Some(keeper) => closes.push((id.clone(), keeper)),
-            None => kept_rows.push(id.clone()),
-        }
+    } else {
+        kept_rows = rows;
     }
     let mut folder_for: HashMap<String, GroupId> = HashMap::new();
     for group in &folders {
@@ -310,27 +318,120 @@ pub fn tidy_plan_in(
     })
 }
 
+fn can_tidy_in(
+    state: &BrowserState,
+    window: &str,
+    profile: Option<&ProfileId>,
+    scope: TidyScope,
+) -> bool {
+    let Some((window, profile, order)) = window_scope(state, window, profile) else {
+        return false;
+    };
+    let rows: Vec<TabId> = order
+        .iter()
+        .filter(|id| is_loose_in(state, id, scope))
+        .cloned()
+        .collect();
+    if rows.is_empty() {
+        return false;
+    }
+    let folders = folders_of(state, &order, &window, &profile, scope);
+    let mut kept_rows: Vec<TabId> = Vec::with_capacity(rows.len());
+    if scope == TidyScope::Pins {
+        let filed = filed_tabs(state, &folders);
+        for id in &rows {
+            let Some(tab) = state.tab(id.as_str()) else {
+                continue;
+            };
+            let home = tab.pin_home();
+            let in_split_row = split_row_panes(state, id).contains(id);
+            if !home.is_empty()
+                && !in_split_row
+                && (twin_of(home, filed.iter().copied()).is_some()
+                    || twin_of(
+                        home,
+                        kept_rows
+                            .iter()
+                            .filter_map(|k| state.tab(k.as_str()).map(|t| &**t)),
+                    )
+                    .is_some())
+            {
+                return true;
+            }
+            kept_rows.push(id.clone());
+        }
+    } else {
+        kept_rows = rows;
+    }
+    let mut folder_sites_set: HashSet<String> = HashSet::new();
+    for group in &folders {
+        for site in folder_sites(state, group) {
+            folder_sites_set.insert(site);
+        }
+    }
+    let kept: HashSet<&TabId> = kept_rows.iter().collect();
+    let mut seen_loose: HashSet<String> = HashSet::new();
+    for id in &kept_rows {
+        let panes = split_row_panes(state, id);
+        if panes.contains(id) && panes.iter().find(|p| kept.contains(p)) != Some(id) {
+            continue;
+        }
+        if scope == TidyScope::Tabs && panes.iter().any(|p| !is_loose_in(state, p, scope)) {
+            continue;
+        }
+        let Some(tab) = state.tab(id.as_str()) else {
+            continue;
+        };
+        let site = site_key(tab.pin_home());
+        if site.is_empty() {
+            continue;
+        }
+        if folder_sites_set.contains(&site) || !seen_loose.insert(site) {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn can_tidy(state: &BrowserState, window: &str, profile: Option<&ProfileId>) -> bool {
-    tidy_plan(state, window, profile).is_some()
+    can_tidy_in(state, window, profile, TidyScope::Tabs)
 }
 
 pub fn can_tidy_pins(state: &BrowserState, window: &str) -> bool {
-    tidy_plan_in(state, window, None, TidyScope::Pins).is_some()
+    can_tidy_in(state, window, None, TidyScope::Pins)
 }
 
 fn unpinned_tab_count(state: &BrowserState, tab_ids: &[TabId], profile: &ProfileId) -> usize {
-    let in_pinned_group = crate::groups::pinned_group_members(&state.groups);
+    let index = crate::groups::group_index_arc(&state.groups);
     tab_ids
         .iter()
         .filter(|id| {
             state.tab(id.as_str()).is_some_and(|t| {
                 t.profile_id == *profile
                     && is_unpinned_tab(Some(t))
-                    && !in_pinned_group.contains(*id)
+                    && !index.pinned.contains(*id)
                     && !state.hidden_empty_card(t)
             })
         })
         .count()
+}
+
+struct OffersCacheEntry {
+    window: String,
+    profile: ProfileId,
+    new_tab_opens_bar: bool,
+    tabs: std::sync::Arc<crate::state::TabMap>,
+    groups: std::sync::Arc<crate::groups::Groups>,
+    windows: std::sync::Arc<crate::state::WindowMap>,
+    splits: std::sync::Arc<crate::state::SplitMap>,
+    offers: bool,
+}
+
+const OFFERS_CACHE_KEPT: usize = 8;
+
+thread_local! {
+    static OFFERS_TIDY_CACHE: std::cell::RefCell<Vec<OffersCacheEntry>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub fn offers_tidy_tabs(state: &BrowserState, window: &str, profile: Option<&ProfileId>) -> bool {
@@ -338,10 +439,43 @@ pub fn offers_tidy_tabs(state: &BrowserState, window: &str, profile: Option<&Pro
         return false;
     };
     let profile = profile.unwrap_or(&w.profile_id);
-    if unpinned_tab_count(state, &w.tab_ids, profile) <= TIDY_TABS_AFTER {
-        return false;
+    let new_tab_opens_bar = state.new_tab_opens_bar();
+    if let Some(hit) = OFFERS_TIDY_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        let pos = cache.iter().position(|e| {
+            e.window == window
+                && e.profile == *profile
+                && e.new_tab_opens_bar == new_tab_opens_bar
+                && std::sync::Arc::ptr_eq(&e.tabs, &state.tabs)
+                && std::sync::Arc::ptr_eq(&e.groups, &state.groups)
+                && std::sync::Arc::ptr_eq(&e.windows, &state.windows)
+                && std::sync::Arc::ptr_eq(&e.splits, &state.splits)
+        })?;
+        let entry = cache.remove(pos);
+        let offers = entry.offers;
+        cache.push(entry);
+        Some(offers)
+    }) {
+        return hit;
     }
-    can_tidy(state, window, Some(profile))
+    let offers = unpinned_tab_count(state, &w.tab_ids, profile) > TIDY_TABS_AFTER
+        && can_tidy(state, window, Some(profile));
+    OFFERS_TIDY_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        cache.push(OffersCacheEntry {
+            window: window.to_owned(),
+            profile: profile.clone(),
+            new_tab_opens_bar,
+            tabs: std::sync::Arc::clone(&state.tabs),
+            groups: std::sync::Arc::clone(&state.groups),
+            windows: std::sync::Arc::clone(&state.windows),
+            splits: std::sync::Arc::clone(&state.splits),
+            offers,
+        });
+        let over = cache.len().saturating_sub(OFFERS_CACHE_KEPT);
+        cache.drain(..over);
+    });
+    offers
 }
 
 pub fn tidied_by(state: &BrowserState, window: &str, plan: &TidyPlan) -> Option<Tidied> {
@@ -438,39 +572,144 @@ pub fn tidied_detail(tidied: &Tidied) -> Option<String> {
 }
 
 pub fn untidied_order(state: &BrowserState, tidied: &Tidied) -> Option<Vec<TabId>> {
+    const NONE: usize = usize::MAX;
     let w = state.window(tidied.window.as_str())?;
-    let in_window = |id: &TabId| w.tab_ids.contains(id);
-    let returning: Vec<&TabId> = tidied
+    let n = w.tab_ids.len();
+    if n == 0 {
+        return Some(Vec::new());
+    }
+    let pos_of: HashMap<&TabId, usize> = w
+        .tab_ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id, i))
+        .collect();
+    let moved: HashSet<&TabId> = tidied.moved.iter().collect();
+    let present_in_tidied: Vec<&TabId> = tidied
         .order
         .iter()
-        .filter(|id| tidied.moved.contains(id) && in_window(id))
+        .filter(|id| pos_of.contains_key(*id))
+        .collect();
+    let present_pos: HashMap<&TabId, usize> = present_in_tidied
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| (id, i))
+        .collect();
+    let returning: Vec<&TabId> = present_in_tidied
+        .iter()
+        .copied()
+        .filter(|id| moved.contains(id))
         .rev()
         .collect();
-    let mut order = w.tab_ids.clone();
-    let mut placed: HashSet<TabId> = HashSet::new();
+    let mut prev: Vec<usize> = (0..n).map(|i| if i == 0 { NONE } else { i - 1 }).collect();
+    let mut next: Vec<usize> = (0..n)
+        .map(|i| if i + 1 == n { NONE } else { i + 1 })
+        .collect();
+    let mut head = 0usize;
+    let mut tail = n - 1;
+    let mut placed: HashSet<TabId> = HashSet::with_capacity(returning.len());
+    let has_splits = !state.splits.is_empty();
+    let mut moving: Vec<usize> = Vec::with_capacity(4);
     for id in returning {
         if placed.contains(id) {
             continue;
         }
-        let block = with_split_rows(state, std::slice::from_ref(id));
-        let at = tidied.order.iter().position(|o| o == id).unwrap_or(0);
-        let before = tidied.order[at + 1..]
-            .iter()
-            .find(|o| in_window(o) && !block.contains(o))
-            .cloned();
-        let moving: Vec<TabId> = order
-            .iter()
-            .filter(|t| block.contains(t))
-            .cloned()
-            .collect();
-        order.retain(|t| !block.contains(t));
-        let index = before
-            .and_then(|b| order.iter().position(|t| *t == b))
-            .unwrap_or(order.len());
-        for (offset, tab) in moving.into_iter().enumerate() {
-            order.insert(index + offset, tab);
+        let block = if has_splits && state.split_of(id.as_str()).is_some() {
+            with_split_rows(state, std::slice::from_ref(id))
+        } else {
+            vec![id.clone()]
+        };
+        let before_node = present_pos
+            .get(id)
+            .and_then(|&p| {
+                present_in_tidied[p + 1..]
+                    .iter()
+                    .find(|o| !block.iter().any(|b| b == **o))
+                    .and_then(|b| pos_of.get(b).copied())
+            })
+            .unwrap_or(NONE);
+        moving.clear();
+        if block.len() == 1 {
+            if let Some(&idx) = pos_of.get(&block[0]) {
+                moving.push(idx);
+            }
+        } else {
+            let indices: Vec<usize> = block
+                .iter()
+                .filter_map(|b| pos_of.get(b).copied())
+                .collect();
+            if indices.len() <= 1 {
+                moving.extend_from_slice(&indices);
+            } else {
+                let starts: Vec<usize> = indices
+                    .iter()
+                    .copied()
+                    .filter(|&i| prev[i] == NONE || !indices.contains(&prev[i]))
+                    .collect();
+                if starts.len() == 1 {
+                    let mut cur = starts[0];
+                    while cur != NONE && indices.contains(&cur) {
+                        moving.push(cur);
+                        cur = next[cur];
+                    }
+                }
+                if moving.len() != indices.len() {
+                    moving.clear();
+                    let mut cur = head;
+                    while cur != NONE {
+                        if indices.contains(&cur) {
+                            moving.push(cur);
+                        }
+                        cur = next[cur];
+                    }
+                }
+            }
+        }
+        for &idx in &moving {
+            let p = prev[idx];
+            let nx = next[idx];
+            if p != NONE {
+                next[p] = nx;
+            } else {
+                head = nx;
+            }
+            if nx != NONE {
+                prev[nx] = p;
+            } else {
+                tail = p;
+            }
+            prev[idx] = NONE;
+            next[idx] = NONE;
+        }
+        for &idx in &moving {
+            if before_node == NONE {
+                prev[idx] = tail;
+                next[idx] = NONE;
+                if tail != NONE {
+                    next[tail] = idx;
+                } else {
+                    head = idx;
+                }
+                tail = idx;
+            } else {
+                let p = prev[before_node];
+                prev[idx] = p;
+                next[idx] = before_node;
+                prev[before_node] = idx;
+                if p != NONE {
+                    next[p] = idx;
+                } else {
+                    head = idx;
+                }
+            }
         }
         placed.extend(block);
+    }
+    let mut order = Vec::with_capacity(n);
+    let mut cur = head;
+    while cur != NONE {
+        order.push(w.tab_ids[cur].clone());
+        cur = next[cur];
     }
     Some(order)
 }

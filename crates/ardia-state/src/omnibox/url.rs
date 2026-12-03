@@ -366,24 +366,46 @@ fn fixup(raw: &str) -> Option<String> {
 
 pub fn is_javascript_url(url: &str) -> bool {
     let cleaned: String = url
-        .trim_start_matches(|c: char| c <= ' ')
         .chars()
         .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
         .collect();
-    let bare = if starts_with_ci(&cleaned, "view-source:") {
-        &cleaned["view-source:".len()..]
-    } else {
-        cleaned.as_str()
-    };
+    let mut bare = cleaned.as_str();
+    loop {
+        bare = bare.trim_start_matches(|c: char| c <= ' ' || c == '\u{7f}');
+        if starts_with_ci(bare, "view-source:") {
+            bare = &bare["view-source:".len()..];
+        } else {
+            break;
+        }
+    }
     starts_with_ci(bare, "javascript:")
+}
+
+fn strip_obfuscated_javascript_prefix(text: &str) -> Option<&str> {
+    const TARGET: &[u8] = b"javascript:";
+    let bytes = text.as_bytes();
+    let mut matched = 0;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if matches!(b, b'\t' | b'\n' | b'\r') {
+            continue;
+        }
+        if b.to_ascii_lowercase() != TARGET[matched] {
+            return None;
+        }
+        matched += 1;
+        if matched == TARGET.len() {
+            return Some(&text[idx + 1..]);
+        }
+    }
+    None
 }
 
 pub fn without_javascript_scheme(text: &str) -> &str {
     let mut out = text;
     loop {
         let stripped = out.trim_start_matches(|c: char| c <= ' ' || c == '\u{7f}');
-        if starts_with_ci(stripped, "javascript:") {
-            out = &stripped["javascript:".len()..];
+        if let Some(rest) = strip_obfuscated_javascript_prefix(stripped) {
+            out = rest;
         } else {
             return out;
         }

@@ -314,6 +314,23 @@ impl ScopeState {
         }
     }
 
+    pub fn drop_records(&mut self, gone: &HashSet<String>) {
+        if gone.is_empty() {
+            return;
+        }
+        let touched = &mut self.runtime.touched;
+        self.records.retain(|key, _| {
+            if gone.contains(key) {
+                if let Some((records, _)) = touched {
+                    records.insert(key.clone());
+                }
+                false
+            } else {
+                true
+            }
+        });
+    }
+
     fn count_base_write(&mut self, key: &str) {
         if let Some((_, base)) = &mut self.runtime.touched {
             base.insert(key.to_owned());
@@ -416,13 +433,17 @@ pub fn mark_applied(state: &mut ScopeState, device: &str, seq: u64) {
         return;
     }
     let mut extra = state.extra.remove(device).unwrap_or_default();
+    extra.sort_unstable();
+    extra.dedup();
     if let Err(at) = extra.binary_search(&seq) {
         extra.insert(at, seq);
     }
     let mut top = state.vv.get(device).copied().unwrap_or(0);
     let mut taken = 0;
-    while extra.get(taken) == Some(&(top + 1)) {
-        top = extra[taken];
+    while let Some(next_top) = top.checked_add(1)
+        && extra.get(taken) == Some(&next_top)
+    {
+        top = next_top;
         taken += 1;
     }
     state.vv.insert(device.to_owned(), top);
@@ -437,18 +458,22 @@ pub fn raise_applied(state: &mut ScopeState, device: &str, seq: u64) {
         return;
     }
     state.vv.insert(device.to_owned(), seq);
-    let extra: Vec<u64> = state
+    let mut extra: Vec<u64> = state
         .extra
         .remove(device)
         .unwrap_or_default()
         .into_iter()
         .filter(|s| *s > seq)
         .collect();
+    extra.sort_unstable();
+    extra.dedup();
     let mut taken = 0;
     let mut top = seq;
-    while extra.get(taken) == Some(&(top + 1)) {
-        top += 1;
-        state.vv.insert(device.to_owned(), extra[taken]);
+    while let Some(next_top) = top.checked_add(1)
+        && extra.get(taken) == Some(&next_top)
+    {
+        top = next_top;
+        state.vv.insert(device.to_owned(), next_top);
         taken += 1;
     }
     let left = extra[taken..].to_vec();
@@ -458,7 +483,7 @@ pub fn raise_applied(state: &mut ScopeState, device: &str, seq: u64) {
 }
 
 fn is_count(v: &Value) -> bool {
-    v.as_u64().is_some() || count_of(v).is_some()
+    count_of(v).is_some()
 }
 
 fn is_time(v: &Value) -> bool {
@@ -1087,12 +1112,15 @@ fn merge_remote(
 
 fn merge_record(state: &mut ScopeState, key: &str, record: SyncRecord, clock: &mut Clock) -> bool {
     clock.observe(&record.h);
-    if state
-        .records
-        .get(key)
-        .is_some_and(|current| current.h >= record.h)
-    {
-        return false;
+    if let Some(current) = state.records.get(key) {
+        let ord = current
+            .h
+            .cmp(&record.h)
+            .then_with(|| current.o.cmp(&record.o))
+            .then_with(|| canonical(&current.v).cmp(&canonical(&record.v)));
+        if ord != std::cmp::Ordering::Less {
+            return false;
+        }
     }
     state.put_record(key, record);
     true
@@ -1155,21 +1183,28 @@ pub fn ingest_snapshot(
             }
         }
     }
-    let gone: Vec<String> = state
+    let effective_vv: BTreeMap<String, u64> = file
+        .vv
+        .iter()
+        .map(|(device, seq)| {
+            let clamped = held_below.get(device).map_or(*seq, |cap| (*seq).min(*cap));
+            (device.clone(), clamped)
+        })
+        .collect();
+    let gone: HashSet<String> = state
         .records
         .iter()
         .filter(|(key, record)| {
-            !file.records.contains_key(*key) && covered(&file.vv, (&record.o.0, record.o.1))
+            !file.records.contains_key(*key) && covered(&effective_vv, (&record.o.0, record.o.1))
         })
         .map(|(key, _)| key.clone())
         .collect();
+    state.drop_records(&gone);
     for key in gone {
-        state.drop_record(&key);
         changed.insert(key);
     }
-    for (device, seq) in &file.vv {
-        let seq = held_below.get(device).map_or(*seq, |cap| (*seq).min(*cap));
-        raise_applied(state, device, seq);
+    for (device, seq) in &effective_vv {
+        raise_applied(state, device, *seq);
     }
 }
 
@@ -1447,9 +1482,17 @@ pub fn flush(
         persist(state.journal.as_deref().unwrap_or_default())?;
         settle_durable(state);
     }
-    while let Some(file) = state.journal.as_ref().and_then(|j| j.first()).cloned() {
+    let pending = state.journal.take().unwrap_or_default();
+    let mut remaining = std::collections::VecDeque::from(pending);
+    while let Some(file) = remaining.front().cloned() {
         let payload = log_payload(&file);
-        let id = transport.write(scope, &payload)?;
+        let id = match transport.write(scope, &payload) {
+            Ok(id) => id,
+            Err(err) => {
+                state.journal = Some(remaining.into_iter().collect());
+                return Err(err);
+            }
+        };
         state.files.insert(
             id,
             FileMeta {
@@ -1461,9 +1504,7 @@ pub fn flush(
                 b: Some(utf16_len(&payload)),
             },
         );
-        if let Some(journal) = state.journal.as_mut() {
-            journal.remove(0);
-        }
+        remaining.pop_front();
         mark_applied(state, &file.device, file.seq);
         state.see(&file.device, now);
     }
@@ -1489,7 +1530,10 @@ pub fn restore_journal(
             state.outbox.clear();
         }
         for op in &file.ops {
-            merge_record(
+            if !is_hlc(&op.h) {
+                continue;
+            }
+            let kept = merge_record(
                 state,
                 &op.k,
                 SyncRecord {
@@ -1499,10 +1543,12 @@ pub fn restore_journal(
                 },
                 clock,
             );
-            if op.v.is_null() {
-                state.drop_base(&op.k);
-            } else {
-                state.put_base(&op.k, canonical(&op.v));
+            if kept {
+                if op.v.is_null() {
+                    state.drop_base(&op.k);
+                } else {
+                    state.put_base(&op.k, canonical(&op.v));
+                }
             }
         }
         state.seq = file.seq;

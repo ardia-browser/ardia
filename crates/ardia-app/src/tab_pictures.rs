@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_engine::{BrowserEngine, EngineTabId};
-use ardia_state::{BrowserState, TabId};
+use ardia_state::{BrowserState, ProfileId, TabId};
 use ardia_ui::host_data::HostTopics;
 use base64::Engine as _;
 use gpui::RenderImage;
@@ -19,37 +19,41 @@ const CAPTURE_DEADLINE: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub struct TabPictures {
-    pictures: HashMap<TabId, (u64, Arc<RenderImage>)>,
+    pictures: HashMap<TabId, (u64, ProfileId, Arc<RenderImage>)>,
     taken: u64,
-    asked: HashMap<TabId, u64>,
+    asked: HashMap<TabId, (u64, ProfileId)>,
     asks: u64,
 }
 
 impl TabPictures {
-    pub fn ask(&mut self, tab: &TabId) -> u64 {
+    pub fn ask(&mut self, tab: &TabId, profile: &ProfileId) -> u64 {
         self.asks += 1;
-        self.asked.insert(tab.clone(), self.asks);
+        self.asked.insert(tab.clone(), (self.asks, profile.clone()));
         self.asks
     }
 
-    pub fn is_latest_ask(&self, tab: &TabId, ask: u64) -> bool {
-        self.asked.get(tab) == Some(&ask)
+    pub fn is_latest_ask(&self, tab: &TabId, ask: u64, profile: &ProfileId) -> bool {
+        matches!(
+            self.asked.get(tab),
+            Some((latest, asked_in)) if *latest == ask && asked_in == profile
+        )
     }
 
-    pub fn get(&self, tab: &TabId) -> Option<Arc<RenderImage>> {
+    pub fn get(&self, tab: &TabId, profile: &ProfileId) -> Option<Arc<RenderImage>> {
         self.pictures
             .get(tab)
-            .map(|(_, picture)| Arc::clone(picture))
+            .filter(|(_, taken_in, _)| taken_in == profile)
+            .map(|(_, _, picture)| Arc::clone(picture))
     }
 
-    pub fn keep(&mut self, tab: TabId, picture: Arc<RenderImage>) {
+    pub fn keep(&mut self, tab: TabId, profile: ProfileId, picture: Arc<RenderImage>) {
         self.taken += 1;
-        self.pictures.insert(tab, (self.taken, picture));
+        self.pictures.insert(tab, (self.taken, profile, picture));
         while self.pictures.len() > KEEP {
             let oldest = self
                 .pictures
                 .iter()
-                .min_by_key(|(_, (taken, _))| *taken)
+                .min_by_key(|(_, (taken, _, _))| *taken)
                 .map(|(tab, _)| tab.clone());
             match oldest {
                 Some(tab) => self.pictures.remove(&tab),
@@ -161,7 +165,10 @@ impl AppCoordinator {
         let Some((engine, engine_tab)) = self.engine().zip(self.engine_tab(tab)) else {
             return;
         };
-        let ask = self.bridge.lock().tab_pictures.ask(tab);
+        let Some(profile) = state.tab(tab.as_str()).map(|t| t.profile_id.clone()) else {
+            return;
+        };
+        let ask = self.bridge.lock().tab_pictures.ask(tab, &profile);
         let me = self.weak();
         let tab = tab.clone();
         self.spawn(async move {
@@ -191,16 +198,22 @@ impl AppCoordinator {
         {
             let mut bridge = self.bridge.lock();
             bridge.tab_pictures.forget_closed(&state);
-            if !may_picture(&state, &tab) || !bridge.tab_pictures.is_latest_ask(&tab, ask) {
+            let Some(profile) = state.tab(tab.as_str()).map(|t| t.profile_id.clone()) else {
+                return;
+            };
+            if !may_picture(&state, &tab) || !bridge.tab_pictures.is_latest_ask(&tab, ask, &profile)
+            {
                 return;
             }
-            bridge.tab_pictures.keep(tab, picture);
+            bridge.tab_pictures.keep(tab, profile, picture);
         }
         self.signal.emit(HostTopics::PICTURES);
     }
 
     pub(crate) fn picture_of(&self, tab: &TabId) -> Option<Arc<RenderImage>> {
-        self.bridge.lock().tab_pictures.get(tab)
+        let state = self.store.snapshot();
+        let profile = state.tab(tab.as_str())?.profile_id.clone();
+        self.bridge.lock().tab_pictures.get(tab, &profile)
     }
 }
 
@@ -217,33 +230,63 @@ mod tests {
     #[test]
     fn the_last_forty_pictures_are_kept() {
         let mut pictures = TabPictures::default();
+        let home = ProfileId::new("home");
         for n in 0..45 {
-            pictures.keep(TabId::new(format!("t{n}")), picture());
+            pictures.keep(TabId::new(format!("t{n}")), home.clone(), picture());
         }
         assert_eq!(pictures.len(), KEEP);
-        assert!(pictures.get(&TabId::new("t0")).is_none());
-        assert!(pictures.get(&TabId::new("t44")).is_some());
-        pictures.keep(TabId::new("t5"), picture());
-        pictures.keep(TabId::new("t45"), picture());
+        assert!(pictures.get(&TabId::new("t0"), &home).is_none());
+        assert!(pictures.get(&TabId::new("t44"), &home).is_some());
+        pictures.keep(TabId::new("t5"), home.clone(), picture());
+        pictures.keep(TabId::new("t45"), home.clone(), picture());
         assert!(
-            pictures.get(&TabId::new("t5")).is_some(),
+            pictures.get(&TabId::new("t5"), &home).is_some(),
             "a retaken picture is fresh again"
         );
-        assert!(pictures.get(&TabId::new("t6")).is_none());
+        assert!(pictures.get(&TabId::new("t6"), &home).is_none());
     }
 
     #[test]
     fn only_the_latest_request_for_a_tab_may_land() {
         let mut pictures = TabPictures::default();
         let tab = TabId::new("t");
-        let settle = pictures.ask(&tab);
-        let opening = pictures.ask(&tab);
+        let home = ProfileId::new("home");
+        let settle = pictures.ask(&tab, &home);
+        let opening = pictures.ask(&tab, &home);
         assert!(
-            !pictures.is_latest_ask(&tab, settle),
+            !pictures.is_latest_ask(&tab, settle, &home),
             "an older reply is dropped"
         );
-        assert!(pictures.is_latest_ask(&tab, opening));
-        assert!(!pictures.is_latest_ask(&TabId::new("other"), opening));
+        assert!(pictures.is_latest_ask(&tab, opening, &home));
+        assert!(!pictures.is_latest_ask(&TabId::new("other"), opening, &home));
+    }
+
+    #[test]
+    fn a_picture_is_shown_only_in_the_profile_its_tab_was_in_when_taken() {
+        let mut pictures = TabPictures::default();
+        let tab = TabId::new("t");
+        let home = ProfileId::new("home");
+        let work = ProfileId::new("work");
+        pictures.keep(tab.clone(), home.clone(), picture());
+        assert!(pictures.get(&tab, &home).is_some());
+        assert!(
+            pictures.get(&tab, &work).is_none(),
+            "a tab moved to another profile must not show the old profile's picture"
+        );
+    }
+
+    #[test]
+    fn a_reply_is_dropped_when_its_tab_moved_profile_after_the_request() {
+        let mut pictures = TabPictures::default();
+        let tab = TabId::new("t");
+        let home = ProfileId::new("home");
+        let work = ProfileId::new("work");
+        let ask = pictures.ask(&tab, &home);
+        assert!(
+            !pictures.is_latest_ask(&tab, ask, &work),
+            "a capture of the old profile must not land after a move"
+        );
+        assert!(pictures.is_latest_ask(&tab, ask, &home));
     }
 
     #[test]

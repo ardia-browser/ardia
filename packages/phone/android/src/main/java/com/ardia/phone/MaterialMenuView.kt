@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
@@ -20,6 +21,7 @@ import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorPosition
 import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.MenuItemShapes
 import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -294,7 +296,7 @@ private fun MaterialExpressiveMenuContent(
                         Spacer(modifier = Modifier.height(MenuDefaults.GroupSpacing))
                     }
                     val backPage = if (groupIndex == 0) page else null
-                    val actionableCount = (if (backPage != null) 1 else 0) + group.count { it !is MaterialMenuNode.Heading }
+                    val actionableCount = ((if (backPage != null) 1 else 0) + group.count { it !is MaterialMenuNode.Heading }).coerceAtLeast(1)
                     DropdownMenuGroup(
                         shapes = MenuDefaults.groupShape(groupIndex, groups.size),
                     ) {
@@ -303,7 +305,7 @@ private fun MaterialExpressiveMenuContent(
                             DropdownMenuItem(
                                 onClick = { pages = pages.dropLast(1) },
                                 text = { Text(text = backPage.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                shape = MenuDefaults.itemShape(rowIndex, actionableCount.coerceAtLeast(1)).shape,
+                                shape = menuItemShapes(groupIndex, groups.size, rowIndex, actionableCount).shape,
                                 leadingIcon = {
                                     Icon(
                                         imageVector = ArdiaSymbols.chevronLeft,
@@ -322,7 +324,7 @@ private fun MaterialExpressiveMenuContent(
                                     }
                                 }
                                 is MaterialMenuNode.Submenu -> {
-                                    val shapes = MenuDefaults.itemShape(rowIndex, actionableCount.coerceAtLeast(1))
+                                    val shapes = menuItemShapes(groupIndex, groups.size, rowIndex, actionableCount)
                                     val leading = MaterialMenuVectorCache.vectorFor(node.icon, node.systemImage)
                                     DropdownMenuItem(
                                         onClick = { pages = pages + node },
@@ -349,7 +351,7 @@ private fun MaterialExpressiveMenuContent(
                                     rowIndex += 1
                                 }
                                 is MaterialMenuNode.Action -> {
-                                    val shapes = MenuDefaults.itemShape(rowIndex, actionableCount.coerceAtLeast(1))
+                                    val shapes = menuItemShapes(groupIndex, groups.size, rowIndex, actionableCount)
                                     val leading = MaterialMenuVectorCache.vectorFor(node.icon, node.systemImage)
                                     val leadingSlot: (@Composable () -> Unit)? = leading?.let { vector ->
                                         {
@@ -409,4 +411,23 @@ private fun MaterialExpressiveMenuContent(
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun menuItemShapes(groupIndex: Int, groupCount: Int, rowIndex: Int, rowCount: Int): MenuItemShapes {
+    val outer = MaterialTheme.shapes.medium
+    val inner = MaterialTheme.shapes.extraSmall
+    val roundTop = groupIndex == 0 && rowIndex == 0
+    val roundBottom = groupIndex == groupCount - 1 && rowIndex == rowCount - 1
+    val shape = RoundedCornerShape(
+        topStart = if (roundTop) outer.topStart else inner.topStart,
+        topEnd = if (roundTop) outer.topEnd else inner.topEnd,
+        bottomEnd = if (roundBottom) outer.bottomEnd else inner.bottomEnd,
+        bottomStart = if (roundBottom) outer.bottomStart else inner.bottomStart,
+    )
+    return MenuDefaults.itemShapes(
+        shape = shape,
+        selectedShape = MenuDefaults.selectedItemShape,
+    )
 }

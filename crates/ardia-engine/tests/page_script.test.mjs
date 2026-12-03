@@ -298,6 +298,9 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       const key = `${ns}\0${name}`;
       return this._nsAttrs.has(key) ? this._nsAttrs.get(key) : null;
     }
+    matches(selector) {
+      return selector === ":autofill" && this.autofilled === true;
+    }
     setAttribute(name, value) {
       this._attrs.set(name, String(value));
     }
@@ -2517,6 +2520,97 @@ test("a page's own capture listeners stopping submit or pagehide can't keep a re
   assert.equal(input.type, "text", "the eye revealed the password again");
   env.sandbox.dispatchEvent(new env.sandbox.Event("pagehide", { target: env.sandbox }));
   assert.equal(input.type, "password", "leaving the page hides it again");
+});
+
+const passwordEye = () => {
+  const env = loadPageScript();
+  const eye = vm.runInContext(EYE_PAGE, env.context);
+  const input = vm.runInContext("new HTMLInputElement()", env.context);
+  input.type = "password";
+  env.document.activeElement = input;
+  fieldEvent(env, input, "focusin");
+  const type = (text, { settle = true } = {}) => {
+    typeIntoFocused(env, input, input.value + text);
+    if (settle) env.flushTimers();
+  };
+  const clear = () => {
+    input.value = "";
+    fieldEvent(env, input, "input");
+    env.flushTimers();
+  };
+  const eyeShown = () => eye.host?.style.display === "block";
+  const clickEye = () => eye.button.handlers.click({ preventDefault() {}, stopPropagation() {} });
+  return { env, input, type, clear, eyeShown, clickEye };
+};
+
+test("a password typed by hand gets the eye, which shows and hides it", () => {
+  const { input, type, eyeShown, clickEye } = passwordEye();
+  type("hunter2");
+  assert.equal(eyeShown(), true);
+  clickEye();
+  assert.equal(input.type, "text");
+  clickEye();
+  assert.equal(input.type, "password");
+});
+
+test("an autofilled password never gets the eye, whether the browser marks it before or after its input event", () => {
+  const { env, input, type, clear, eyeShown } = passwordEye();
+  input.autofilled = true;
+  type("saved-secret");
+  assert.equal(eyeShown(), false, "marked before the input event");
+  input.autofilled = false;
+  clear();
+  type("saved-secret", { settle: false });
+  input.autofilled = true;
+  env.flushTimers();
+  assert.equal(eyeShown(), false, "marked after the input event");
+});
+
+test("editing an autofilled password keeps the eye away until the field is emptied and typed again", () => {
+  const { input, type, clear, eyeShown } = passwordEye();
+  input.autofilled = true;
+  type("saved-secret");
+  input.autofilled = false;
+  type("x");
+  assert.equal(eyeShown(), false);
+  clear();
+  type("typed-now");
+  assert.equal(eyeShown(), true);
+});
+
+test("a password the browser filled without an input event stays without the eye once the field is focused and edited", () => {
+  const { env, input, type, eyeShown } = passwordEye();
+  env.document.activeElement = null;
+  fieldEvent(env, input, "focusout");
+  env.flushTimers();
+  input.value = "saved-secret";
+  input.autofilled = true;
+  env.document.activeElement = input;
+  fieldEvent(env, input, "focusin");
+  input.autofilled = false;
+  type("x");
+  assert.equal(eyeShown(), false);
+});
+
+test("a shown eye whose field the browser then autofills hides on click instead of revealing", () => {
+  const { input, type, eyeShown, clickEye } = passwordEye();
+  type("hunter2");
+  assert.equal(eyeShown(), true);
+  input.autofilled = true;
+  clickEye();
+  assert.equal(input.type, "password");
+  assert.equal(eyeShown(), false);
+});
+
+test("a revealed password that the browser then autofills is hidden again on the next click, not toggled", () => {
+  const { input, type, eyeShown, clickEye } = passwordEye();
+  type("hunter2");
+  clickEye();
+  assert.equal(input.type, "text");
+  input.autofilled = true;
+  clickEye();
+  assert.equal(input.type, "password");
+  assert.equal(eyeShown(), false);
 });
 
 const autoplayPage = ({ activeAtLoad = false } = {}) => {

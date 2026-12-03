@@ -35,6 +35,8 @@ class PhoneBlocking(context: Context) {
 
     val changes = combine(isEnabled, settings.state, lists.state, blocker.state) { _, _, _, _ -> Unit }
 
+    val scriptletChanges = combine(isEnabled, blocker.scriptletChanges) { _, _ -> }
+
     @Volatile
     private var enabled = mutableEnabled.value
 
@@ -135,10 +137,14 @@ private class EnginePageFilter(
     private val filter: com.ardia.blocking.PageFilter,
     private val isOn: () -> Boolean,
 ) : PageFilter {
-    override fun blocks(requestUrl: String, pageUrl: String?, isMainFrame: Boolean): Boolean =
-        isOn() && filter.blocks(requestUrl, pageUrl, isMainFrame)
+    override fun blocks(requestUrl: String, pageUrl: String?, isMainFrame: Boolean, accept: String?): Boolean =
+        isOn() && filter.blocks(requestUrl, pageUrl, isMainFrame, accept)
 
     override fun scriptsAtDocumentStart(pageUrl: String): List<String> = if (isOn()) filter.scriptsAtDocumentStart(pageUrl) else emptyList()
 
     override fun scriptsAtDocumentEnd(pageUrl: String): List<String> = if (isOn()) filter.scriptsAtDocumentEnd(pageUrl) else emptyList()
+
+    override fun scriptletsAtDocumentStart(pageUrl: String): String? = if (isOn()) filter.scriptletsAtDocumentStart(pageUrl) else null
+
+    override fun hasScriptlets(pageUrl: String): Boolean = isOn() && filter.hasScriptlets(pageUrl)
 }

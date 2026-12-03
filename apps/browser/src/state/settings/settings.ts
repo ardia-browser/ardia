@@ -99,7 +99,7 @@ export const SETTING_SPECS = {
   showUnreadCounts: flag(false, SYNCED),
   showTopAppBadges: flag(false, SYNCED),
   showTabHoverMenu: flag(true, SYNCED),
-  showFullUrlInTabHoverMenu: flag(false, SYNCED),
+  showFullUrlInTabHoverMenu: flag(false, SYNCED), showPagePreviewInTabHoverMenu: flag(false, SYNCED), showMemoryUsageInTabHoverMenu: flag(false, SYNCED),
   closedTopAppTiles: flag(true, SYNCED), topAppFolders: flag(true, SYNCED),
   unreadHiddenSites: shaped<string[]>([], isStringList, STRING_LIST, SYNCED),
   neverTranslateSites: shaped<Record<string, string[]>>({}, (v) => isRecordOf(v, isStringList), recordOf(STRING_LIST)),

@@ -2222,6 +2222,8 @@ impl crate::coordinator::Bridge {
         self.hard_reload_on_bind.retain(|tab| open(tab));
         self.site.keep_tabs(&open);
         self.typed_redirects.keep_tabs(&open);
+        self.tab_previews.keep_tabs(&open);
+        self.tab_memory.keep_tabs(&open);
     }
 }
 

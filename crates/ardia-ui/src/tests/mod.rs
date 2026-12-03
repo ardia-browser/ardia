@@ -25,6 +25,7 @@ mod hide_tabs_keys;
 mod history_page;
 mod host_data;
 mod hover_card_aim;
+mod hover_card_extras;
 mod hover_card_fade;
 mod hover_flicker;
 mod hover_wake;

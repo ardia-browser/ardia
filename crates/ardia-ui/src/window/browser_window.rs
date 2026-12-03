@@ -315,7 +315,9 @@ impl BrowserWindowView {
                 | HostTopics::SITE
                 | HostTopics::UPDATES
                 | HostTopics::PICTURES
-                | HostTopics::MENU_CLOSED,
+                | HostTopics::MENU_CLOSED
+                | HostTopics::PEOPLE
+                | HostTopics::MEMORY,
             window,
             cx,
             Self::on_host_data,
@@ -535,7 +537,7 @@ impl BrowserWindowView {
                 .timer(crate::sidebar::tab_switcher::PICTURE_SETTLE)
                 .await;
             if crate::sidebar::tab_switcher::settle_current(&key, generation) {
-                host.remember_tab_picture(&tab);
+                host.remember_settled_tab_picture(&tab);
             }
         })
         .detach();
@@ -551,8 +553,18 @@ impl BrowserWindowView {
             ardia_telemetry::counts::count("tab_switcher_menu_releases");
             self.run_command(crate::sidebar::tab_switcher::COMMIT_ID, window, cx);
         }
-        let switcher_only = HostTopics::PICTURES | HostTopics::MENU_CLOSED;
-        if !switcher_open && !topics.intersects(HostTopics::ALL.without(switcher_only)) {
+        let card_topics = HostTopics::PICTURES | HostTopics::PEOPLE | HostTopics::MEMORY;
+        let mut quiet = HostTopics::PEOPLE | HostTopics::MEMORY;
+        if !switcher_open {
+            quiet |= HostTopics::PICTURES | HostTopics::MENU_CLOSED;
+        }
+        let key = self.window_id.as_str();
+        if crate::sidebar::hover_card::has_overlay(key)
+            || crate::sidebar::strip_hover::has_card(key)
+        {
+            quiet = quiet.without(card_topics);
+        }
+        if !topics.intersects(HostTopics::ALL.without(quiet)) {
             return;
         }
         if !self.removed {

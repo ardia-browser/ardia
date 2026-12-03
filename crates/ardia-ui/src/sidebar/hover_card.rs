@@ -22,6 +22,7 @@ use crate::primitives::glass_states::{
     GLASS_CONTROL_GROUP, GlassBacking, GlassStates, stateful_glass,
 };
 use crate::primitives::icons::{Icon, icon};
+use crate::sidebar::card_extras::{CardSlots, latched, preview_slot, sleeping_line, status_slot};
 use crate::sidebar::row_look;
 use crate::window::chrome::{Chrome, tab_title};
 
@@ -43,6 +44,7 @@ pub struct Shown {
     pub anchor: Bounds<Pixels>,
     pub generation: u64,
     calendar_preview: bool,
+    slots: Option<CardSlots>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -60,6 +62,7 @@ pub struct CardState {
     pub aim_generation: u64,
     pub aiming: bool,
     pub aim_row: Option<TabId>,
+    pub drawn_preview: Option<Arc<gpui::RenderImage>>,
 }
 
 thread_local! {
@@ -101,6 +104,27 @@ pub(crate) fn has_overlay(window: &str) -> bool {
 
 fn with_state<R>(window: &str, f: impl FnOnce(&mut CardState) -> R) -> R {
     CARDS.with(|cards| f(cards.borrow_mut().entry(window.to_owned()).or_default()))
+}
+
+pub(crate) fn retire_drawn_preview(
+    window_key: &str,
+    picture: Arc<gpui::RenderImage>,
+    window: &mut Window,
+) {
+    let retired = with_state(window_key, |s| {
+        if s.drawn_preview
+            .as_ref()
+            .is_some_and(|drawn| Arc::ptr_eq(drawn, &picture))
+        {
+            return None;
+        }
+        s.drawn_preview.replace(picture)
+    });
+    if let Some(retired) = retired
+        && let Err(problem) = window.drop_image(retired)
+    {
+        log::debug!("a retired hover preview stayed in the atlas: {problem}");
+    }
 }
 
 pub fn pointer_on_card(window: &str) -> bool {
@@ -286,6 +310,7 @@ fn row_hovered(
                         anchor,
                         generation,
                         calendar_preview,
+                        slots: None,
                     });
                     crate::press_telemetry::note_hover_card_shown();
                     true
@@ -627,7 +652,8 @@ fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
     let body = player
         .then(|| crate::media::mini_player::hover_player(c, tab))
         .flatten()
-        .unwrap_or_else(|| tab_card(c, tab));
+        .or_else(|| crate::live::views::calendar_card(c, tab))
+        .unwrap_or_else(|| tab_card(c, tab, latched_slots(c, tab, &state, entering)));
     let hover_key = key.to_owned();
     let generation = state.generation;
     let panel = div()
@@ -667,6 +693,20 @@ fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
         .with_priority(2)
         .into_any_element(),
     )
+}
+
+fn latched_slots(c: &Chrome, tab: &Tab, state: &Shown, entering: bool) -> CardSlots {
+    latched(state.slots, entering, c, tab, |slots| {
+        with_state(c.window.id.as_str(), |s| {
+            if let Some(shown) = s
+                .shown
+                .as_mut()
+                .filter(|shown| shown.generation == state.generation && shown.tab == tab.id)
+            {
+                shown.slots = Some(slots);
+            }
+        })
+    })
 }
 
 pub fn attach_card(
@@ -1017,10 +1057,7 @@ fn actions(c: &Chrome, tab: &Tab) -> Vec<AnyElement> {
     out
 }
 
-pub fn tab_card(c: &Chrome, tab: &Tab) -> AnyElement {
-    if let Some(card) = crate::live::views::calendar_card(c, tab) {
-        return card;
-    }
+pub fn tab_card(c: &Chrome, tab: &Tab, slots: CardSlots) -> AnyElement {
     let p = c.p;
     let full_url = c.state.settings.show_full_url_in_tab_hover_menu;
     let address = card_address(&tab.url, full_url);
@@ -1080,33 +1117,35 @@ pub fn tab_card(c: &Chrome, tab: &Tab) -> AnyElement {
                     .child(line),
             )
         })
-        .when(sleeping, |this| {
-            this.child(
-                div()
-                    .id("discarded")
-                    .a11y(
-                        crate::primitives::a11y::Role::Group,
-                        "Web content has been discarded",
-                    )
-                    .mt(px(row_look::SPACE_XS))
-                    .flex()
-                    .items_center()
-                    .gap(px(row_look::SPACE_XS))
-                    .child(
+        .map(|this| {
+            if slots.status {
+                let memory = (!sleeping && c.state.settings.show_memory_usage_in_tab_hover_menu)
+                    .then(|| c.host.tab_memory(&tab.id))
+                    .flatten();
+                this.child(status_slot(sleeping, memory, p))
+            } else {
+                this.when(sleeping, |this| {
+                    this.child(
                         div()
-                            .size(px(14.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(Icon::MoonZzz, 10., p.text_tertiary)),
+                            .id("discarded")
+                            .a11y(
+                                crate::primitives::a11y::Role::Group,
+                                "Web content has been discarded",
+                            )
+                            .mt(px(row_look::SPACE_XS))
+                            .child(sleeping_line(p)),
                     )
-                    .child(
-                        div()
-                            .text_size(px(crate::primitives::tokens::type_size::caption()))
-                            .text_color(p.text_tertiary)
-                            .child("This tab needs to reload"),
-                    ),
-            )
+                })
+            }
+        })
+        .when(slots.preview, |this| {
+            let picture = c
+                .state
+                .settings
+                .show_page_preview_in_tab_hover_menu
+                .then(|| c.host.tab_hover_preview(&tab.id))
+                .flatten();
+            this.child(preview_slot(picture, c.window.id.as_str(), p))
         })
         .child(
             div()

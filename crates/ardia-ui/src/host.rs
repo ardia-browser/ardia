@@ -769,6 +769,18 @@ pub trait UiHost: Send + Sync + 'static {
 
     fn remember_tab_picture(&self, _tab_id: &TabId) {}
 
+    fn remember_settled_tab_picture(&self, tab_id: &TabId) {
+        self.remember_tab_picture(tab_id);
+    }
+
+    fn tab_hover_preview(&self, _tab_id: &TabId) -> Option<Arc<gpui::RenderImage>> {
+        None
+    }
+
+    fn tab_memory(&self, _tab_id: &TabId) -> Option<crate::host_data::TabMemory> {
+        None
+    }
+
     fn switcher_keys_held(&self, _binding: ardia_state::shortcuts::Modifiers) -> bool {
         true
     }

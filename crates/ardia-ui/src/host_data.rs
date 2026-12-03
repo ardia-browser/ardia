@@ -28,6 +28,7 @@ impl HostTopics {
     pub const UPDATES: HostTopics = HostTopics(1 << 9);
     pub const PICTURES: HostTopics = HostTopics(1 << 10);
     pub const MENU_CLOSED: HostTopics = HostTopics(1 << 11);
+    pub const MEMORY: HostTopics = HostTopics(1 << 12);
     pub const ALL: HostTopics = HostTopics(u16::MAX);
 
     pub fn contains(self, other: HostTopics) -> bool {
@@ -59,6 +60,13 @@ impl BitOrAssign for HostTopics {
     fn bitor_assign(&mut self, other: HostTopics) {
         self.0 |= other.0;
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabMemory {
+    Measuring,
+    Bytes(u64),
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

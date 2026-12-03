@@ -807,6 +807,8 @@
   "showCliPill": true,
   "showFullUrl": false,
   "showFullUrlInTabHoverMenu": false,
+  "showMemoryUsageInTabHoverMenu": false,
+  "showPagePreviewInTabHoverMenu": false,
   "showProfileDots": true,
   "showSelectionSearch": true,
   "showSidebarButton": true,

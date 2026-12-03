@@ -9,6 +9,7 @@ use gpui::{
     ParentElement, Pixels, Styled, Window, anchored, canvas, deferred, div, point, prelude::*,
 };
 
+use crate::sidebar::card_extras::{CardSlots, latched};
 use crate::window::chrome::{Chrome, TabHoverCard};
 
 pub const SHOW_MS: u64 = 500;
@@ -22,6 +23,7 @@ pub struct Card {
     pub tab: TabId,
     pub anchor: Bounds<Pixels>,
     pub generation: u64,
+    pub slots: Option<CardSlots>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -120,10 +122,16 @@ impl StripHover {
                 self.generation
             }
         };
+        let slots = self
+            .shown
+            .as_ref()
+            .filter(|card| card.tab == tab)
+            .and_then(|card| card.slots);
         let next = Card {
             tab,
             anchor,
             generation,
+            slots,
         };
         let changed = self.shown.as_ref() != Some(&next);
         self.leaving = None;
@@ -167,6 +175,10 @@ pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
         "strip_hover::HOVERS",
         HOVERS.with(|hovers| crate::window::forget::count_window_keys(&hovers.borrow(), window)),
     )]
+}
+
+pub fn has_card(window: &str) -> bool {
+    with(window, |s| s.shown.is_some() || s.leaving.is_some())
 }
 
 pub fn shown_tab(window: &str) -> Option<TabId> {
@@ -333,6 +345,25 @@ pub fn overlay(c: &Chrome, strip_bottom: f32) -> Option<AnyElement> {
         c.layout.width,
     );
     let top = strip_bottom + CARD_GAP;
+    let slots = latched(card.slots, entering, c, tab, |slots| {
+        with(key, |s| {
+            if let Some(shown) = s
+                .shown
+                .as_mut()
+                .filter(|shown| shown.tab == card.tab && shown.generation == card.generation)
+            {
+                shown.slots = Some(slots);
+            }
+        })
+    });
+    let settings = &c.state.settings;
+    let memory =
+        (slots.status && settings.show_memory_usage_in_tab_hover_menu && !tab.page.is_asleep())
+            .then(|| c.host.tab_memory(&tab.id))
+            .flatten();
+    let preview = (slots.preview && settings.show_page_preview_in_tab_hover_menu)
+        .then(|| c.host.tab_hover_preview(&tab.id))
+        .flatten();
     let body = TabHoverCard::new(
         tab,
         c.favicon(tab),
@@ -340,6 +371,7 @@ pub fn overlay(c: &Chrome, strip_bottom: f32) -> Option<AnyElement> {
         c.state.settings.show_full_url_in_tab_hover_menu,
         c.p,
     )
+    .with_extras(slots, memory, preview, key)
     .body();
     let panel = div()
         .id(("strip-hover-card", card.generation as usize))
@@ -385,6 +417,33 @@ mod tests {
             point(gpui::px(100.), gpui::px(5.)),
             gpui::size(gpui::px(120.), gpui::px(32.)),
         )
+    }
+
+    #[test]
+    fn gliding_to_another_chip_never_carries_the_last_cards_slots() {
+        let mut s = StripHover::default();
+        ready(&mut s, "a");
+        ready(&mut s, "b");
+        let Next::ShowAfter(ticket) = s.entered(&tab("a"), true) else {
+            panic!("waits")
+        };
+        assert!(s.show(Some(ticket), false));
+        let latched = CardSlots {
+            preview: true,
+            status: true,
+        };
+        s.shown.as_mut().unwrap().slots = Some(latched);
+        assert!(!s.show(None, false), "the same chip keeps its card");
+        assert_eq!(s.shown.as_ref().unwrap().slots, Some(latched));
+        let _ = s.left(&tab("a"));
+        assert_eq!(s.entered(&tab("b"), true), Next::ShowNow);
+        assert!(s.show(None, false));
+        let card = s.shown.as_ref().unwrap();
+        assert_eq!(card.tab, tab("b"));
+        assert_eq!(
+            card.slots, None,
+            "b latches its own slots on its first draw"
+        );
     }
 
     fn ready(s: &mut StripHover, id: &str) {

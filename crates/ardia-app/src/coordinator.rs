@@ -322,6 +322,8 @@ pub struct Bridge {
     pub replace_notes: HashMap<TabId, ardia_ui::host::ReplaceNote>,
     pub pin_handoffs: crate::pin_handoff::Handoffs,
     pub tab_pictures: crate::tab_pictures::TabPictures,
+    pub tab_memory: crate::tab_memory::MemoryBook,
+    pub tab_previews: crate::tab_previews::TabPreviews,
     pub webkit: crate::webkit::tabs::WebKitBook,
     pub lifecycle: crate::tab_lifecycle::LifecycleBook,
     pub typed_redirects: crate::typed_redirects::TypedRedirectWatch,
@@ -4930,6 +4932,18 @@ impl UiHost for AppCoordinator {
 
     fn remember_tab_picture(&self, tab_id: &TabId) {
         self.remember_picture(tab_id);
+    }
+
+    fn remember_settled_tab_picture(&self, tab_id: &TabId) {
+        self.remember_settled_picture(tab_id);
+    }
+
+    fn tab_hover_preview(&self, tab_id: &TabId) -> Option<Arc<gpui::RenderImage>> {
+        self.preview_of(tab_id)
+    }
+
+    fn tab_memory(&self, tab_id: &TabId) -> Option<ardia_ui::host_data::TabMemory> {
+        self.memory_of(tab_id)
     }
 
     fn switcher_keys_held(&self, binding: ardia_state::shortcuts::Modifiers) -> bool {

@@ -1,4 +1,5 @@
 pub mod away_title;
+pub mod card_extras;
 pub mod clean_up_upsell;
 pub mod clear_divider;
 pub mod completed_footer;

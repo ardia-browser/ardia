@@ -196,6 +196,10 @@ pub struct TabHoverCard {
     favicon: Favicon,
     icon_side: f32,
     p: Palette,
+    slots: crate::sidebar::card_extras::CardSlots,
+    memory: Option<crate::host_data::TabMemory>,
+    preview: Option<std::sync::Arc<gpui::RenderImage>>,
+    window_key: String,
 }
 
 impl TabHoverCard {
@@ -209,7 +213,25 @@ impl TabHoverCard {
             favicon,
             icon_side,
             p: *p,
+            slots: crate::sidebar::card_extras::CardSlots::default(),
+            memory: None,
+            preview: None,
+            window_key: String::new(),
         }
+    }
+
+    pub fn with_extras(
+        mut self,
+        slots: crate::sidebar::card_extras::CardSlots,
+        memory: Option<crate::host_data::TabMemory>,
+        preview: Option<std::sync::Arc<gpui::RenderImage>>,
+        window_key: &str,
+    ) -> Self {
+        self.slots = slots;
+        self.memory = memory;
+        self.preview = preview;
+        self.window_key = window_key.to_owned();
+        self
     }
 }
 
@@ -265,32 +287,26 @@ impl TabHoverCard {
                         .child(self.address.clone()),
                 )
             })
-            .when(self.sleeping, |this| {
-                this.child(
-                    div()
-                        .mt(px(SPACE_XS))
-                        .flex()
-                        .items_center()
-                        .gap(px(SPACE_XS))
-                        .child(
-                            div()
-                                .size(px(14.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(crate::primitives::icons::icon(
-                                    crate::primitives::icons::Icon::MoonZzz,
-                                    10.,
-                                    p.text_tertiary,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(crate::primitives::tokens::type_size::caption()))
-                                .text_color(p.text_tertiary)
-                                .child("This tab needs to reload"),
-                        ),
-                )
+            .map(|this| {
+                if self.slots.status {
+                    let memory = self.memory.filter(|_| !self.sleeping);
+                    this.child(crate::sidebar::card_extras::status_slot(
+                        self.sleeping,
+                        memory,
+                        p,
+                    ))
+                } else {
+                    this.when(self.sleeping, |this| {
+                        this.child(crate::sidebar::card_extras::sleeping_line(p).mt(px(SPACE_XS)))
+                    })
+                }
+            })
+            .when(self.slots.preview, |this| {
+                this.child(crate::sidebar::card_extras::preview_slot(
+                    self.preview.clone(),
+                    &self.window_key,
+                    p,
+                ))
             })
     }
 }

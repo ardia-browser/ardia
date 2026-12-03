@@ -257,6 +257,9 @@ pub struct Staged {
 #[derive(Default)]
 struct Recorded {
     tab_pictures: HashMap<TabId, Arc<gpui::RenderImage>>,
+    hover_previews: HashMap<TabId, Arc<gpui::RenderImage>>,
+    tab_memory: HashMap<TabId, crate::host_data::TabMemory>,
+    memory_asks: usize,
     media_access: HashMap<TabId, crate::host_data::MediaCapture>,
     remembered_pictures: Vec<TabId>,
     switcher_keys_up: bool,
@@ -356,6 +359,32 @@ impl MockUiHost {
             .tab_pictures
             .insert(tab.clone(), picture);
         self.signal.emit(HostTopics::PICTURES);
+    }
+
+    pub fn set_tab_hover_preview(&self, tab: &TabId, picture: Option<Arc<gpui::RenderImage>>) {
+        {
+            let mut recorded = self.recorded.lock();
+            match picture {
+                Some(picture) => recorded.hover_previews.insert(tab.clone(), picture),
+                None => recorded.hover_previews.remove(tab),
+            };
+        }
+        self.signal.emit(HostTopics::PICTURES);
+    }
+
+    pub fn set_tab_memory(&self, tab: &TabId, memory: Option<crate::host_data::TabMemory>) {
+        {
+            let mut recorded = self.recorded.lock();
+            match memory {
+                Some(memory) => recorded.tab_memory.insert(tab.clone(), memory),
+                None => recorded.tab_memory.remove(tab),
+            };
+        }
+        self.signal.emit(HostTopics::MEMORY);
+    }
+
+    pub fn memory_asks(&self) -> usize {
+        self.recorded.lock().memory_asks
     }
 
     pub fn remembered_pictures(&self) -> Vec<TabId> {
@@ -947,6 +976,16 @@ impl UiHost for MockUiHost {
             .lock()
             .remembered_pictures
             .push(tab_id.clone());
+    }
+
+    fn tab_hover_preview(&self, tab_id: &TabId) -> Option<Arc<gpui::RenderImage>> {
+        self.recorded.lock().hover_previews.get(tab_id).cloned()
+    }
+
+    fn tab_memory(&self, tab_id: &TabId) -> Option<crate::host_data::TabMemory> {
+        let mut recorded = self.recorded.lock();
+        recorded.memory_asks += 1;
+        recorded.tab_memory.get(tab_id).copied()
     }
 
     fn switcher_keys_held(&self, _binding: ardia_state::shortcuts::Modifiers) -> bool {

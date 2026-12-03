@@ -830,6 +830,12 @@ pub const ROWS: &[Row] = &[
     row("tabs.showFullUrlInTabHoverMenu", Tabs, "Tabs and Top Apps", "Show full address in tab hover menu", Toggle("showFullUrlInTabHoverMenu"))
         .says("Off, it shows only the domain.")
         .keys("hover hover card popup url address link domain full url path"),
+    row("tabs.showPagePreviewInTabHoverMenu", Tabs, "Tabs and Top Apps", "Show page preview in tab hover menu", Toggle("showPagePreviewInTabHoverMenu"))
+        .says("A small picture of the page, taken while you were on it.")
+        .keys("hover hover card preview picture thumbnail screenshot image page"),
+    row("tabs.showMemoryUsageInTabHoverMenu", Tabs, "Tabs and Top Apps", "Show memory usage in tab hover menu", Toggle("showMemoryUsageInTabHoverMenu"))
+        .says("Roughly how much memory the tab uses.")
+        .keys("hover hover card memory ram usage task manager performance"),
     row("tabs.autoPictureInPicture", Tabs, "Tabs and Top Apps", "Automatic Picture in Picture", Toggle("autoPictureInPicture"))
         .says("Videos and calls pop out when you switch tabs or leave the window.")
         .keys("pip video floating mini player"),

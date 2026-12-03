@@ -157,6 +157,15 @@ mod mac {
         *known = alive;
         Some(rows)
     }
+
+    pub fn footprint(pid: i32) -> Option<u64> {
+        if parent_of(pid) != Some(std::process::id() as i32) {
+            return None;
+        }
+        rusage(pid)
+            .map(|usage| usage.ri_phys_footprint)
+            .filter(|bytes| *bytes > 0)
+    }
 }
 
 pub fn sample() -> Option<Vec<CpuReading>> {
@@ -166,6 +175,18 @@ pub fn sample() -> Option<Vec<CpuReading>> {
     }
     #[cfg(not(target_os = "macos"))]
     {
+        None
+    }
+}
+
+pub fn footprint(pid: i32) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        mac::footprint(pid)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
         None
     }
 }

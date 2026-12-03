@@ -58,6 +58,10 @@ impl TabPictures {
         }
     }
 
+    pub fn latest_ask(&self, tab: &TabId) -> Option<u64> {
+        self.asked.get(tab).copied()
+    }
+
     pub fn forget_closed(&mut self, state: &BrowserState) -> bool {
         let before = self.pictures.len();
         self.pictures
@@ -194,6 +198,7 @@ impl AppCoordinator {
             if !may_picture(&state, &tab) || !bridge.tab_pictures.is_latest_ask(&tab, ask) {
                 return;
             }
+            crate::tab_previews::landed(&mut bridge, &state, &tab, ask, &picture);
             bridge.tab_pictures.keep(tab, picture);
         }
         self.signal.emit(HostTopics::PICTURES);

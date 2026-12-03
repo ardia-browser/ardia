@@ -68,6 +68,8 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("showTopAppBadges", "must be true or false"),
     ("showTabHoverMenu", "must be true or false"),
     ("showFullUrlInTabHoverMenu", "must be true or false"),
+    ("showPagePreviewInTabHoverMenu", "must be true or false"),
+    ("showMemoryUsageInTabHoverMenu", "must be true or false"),
     ("closedTopAppTiles", "must be true or false"),
     ("topAppFolders", "must be true or false"),
     ("unreadHiddenSites", "must be a list of strings"),

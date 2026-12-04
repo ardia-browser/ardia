@@ -257,7 +257,7 @@ function DockedMainPageMenuBar({ tab, model, spread }: { tab: BrowserTab; model:
       </Animated.View>
       <View style={styles.dockedTitleSlot}>
         <Animated.View testID="dockedPageMenuTitleSlot" style={[StyleSheet.absoluteFill, expandedStyle]}>
-          <GesturePressable testID="dockedPageMenuTitle" accessibilityRole="button" accessibilityLabel={feedback ?? title} accessibilityHint="Edits the search" android_ripple={ripple} onPress={Platform.OS === "android" ? editDockedPageQuery : editPageQuery} style={styles.dockedTitleButton}>
+          <GesturePressable testID="dockedPageMenuTitle" accessibilityRole="button" accessibilityLabel={address.isPrivate ? `${feedback ?? title}, Incognito` : feedback ?? title} accessibilityHint="Edits the search" android_ripple={ripple} onPress={Platform.OS === "android" ? editDockedPageQuery : editPageQuery} style={styles.dockedTitleButton}>
             {address.isPrivate ? <Symbol name="eyes" size={materialSize.icon} color={iconColor} /> : null}
             <Text numberOfLines={1} ellipsizeMode="tail" style={[materialType.bodyLarge, styles.centered, styles.dockedTitleText, { color: feedback && !address.isPrivate ? scheme.primary : labelColor }]}>{feedback ?? title}</Text>
           </GesturePressable>

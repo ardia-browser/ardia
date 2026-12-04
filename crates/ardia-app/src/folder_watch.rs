@@ -873,8 +873,11 @@ mod platform {
         }
 
         pub fn watching(&self) -> bool {
+            let delivering = self.shared.deliveries.lock().is_some();
             let state = self.shared.state.lock();
-            state.root_streams != 0 && state.root_streams >= stream_paths(&state.roots).len()
+            delivering
+                && state.root_streams != 0
+                && state.root_streams >= stream_paths(&state.roots).len()
         }
     }
 

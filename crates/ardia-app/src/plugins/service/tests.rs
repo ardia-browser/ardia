@@ -2857,8 +2857,21 @@ mod official_updates_flow {
         .expect("fetch next");
         assert!(service.official_store().activate("kit", &next_sha));
         service.start();
-        std::thread::sleep(Duration::from_millis(150));
-        assert!(!service.settings_detail("kit").unwrap().active);
+        let held_folder = crate::plugins::official::folder_id(&next_sha);
+        wait_for(|| {
+            service.settings_detail("kit").is_some_and(|d| d.active)
+                && service
+                    .state
+                    .lock()
+                    .candidates
+                    .get("kit")
+                    .is_some_and(|c| c.folder_id == held_folder)
+        });
+        assert_ne!(
+            service.official_store().active_sha("kit").as_deref(),
+            Some(next_sha.as_str()),
+            "the approved copy runs while the held one waits for review"
+        );
         assert_eq!(
             read_records(&service.folders().data_dir)["kit"].approved,
             Some(old_approved)
@@ -2890,13 +2903,18 @@ mod official_updates_flow {
         )
         .expect("fetch next");
         assert!(service.official_store().activate("kit", &next_sha));
-        service.start();
-        wait_for(|| {
-            service.state.lock().listings.get("kit").is_some_and(|l| {
-                l.hash.is_some() && l.hash.as_deref() != Some(old_approved.as_str())
-            })
-        });
-        let listing = service.state.lock().listings.get("kit").cloned().unwrap();
+        let listing = service
+            .folders()
+            .list()
+            .into_iter()
+            .find(|l| l.name == "kit")
+            .unwrap();
+        assert!(listing.hash.is_some() && listing.hash.as_deref() != Some(old_approved.as_str()));
+        {
+            let mut state = service.state.lock();
+            state.records = read_records(&service.folders().data_dir);
+            state.listings.insert("kit".into(), listing.clone());
+        }
         let updated = || crate::plugins::records::AutoUpdate {
             from: Some("1.0.0".into()),
             to: Some("1.1.0".into()),
@@ -2989,9 +3007,21 @@ mod official_updates_flow {
                 .update_retries
                 .unsaved
                 .get("kit")
-                .is_some_and(|attempts| *attempts >= 1)
+                .is_some_and(|(_, attempts)| *attempts >= 1)
         });
+        let old_approved = read_records(&service.folders().data_dir)["kit"]
+            .approved
+            .clone();
+        service.state.lock().records.get_mut("kit").unwrap().enabled = false;
         std::fs::remove_dir_all(&blocker).unwrap();
+        service.reconcile_official();
+        assert_eq!(
+            read_records(&service.folders().data_dir)["kit"].approved,
+            old_approved,
+            "the retry reads the plugin as disabled now and saves nothing"
+        );
+        service.state.lock().records.get_mut("kit").unwrap().enabled = true;
+        service.reconcile_official();
         let expected = crate::plugins::records::approval_hash(
             &manifest("kit", "1.1.0", ""),
             &crate::plugins::official::folder_id(&next_sha),
@@ -3015,17 +3045,90 @@ mod official_updates_flow {
 
     #[test]
     fn a_reconcile_asked_for_during_a_pass_runs_once_more() {
+        use super::super::official_updates::RECONCILE_CHECKPOINT;
         let dir = tempfile::tempdir().unwrap();
         let next = archive("1.1.0", "");
         let (service, _next_sha) = installed_then_pinned(dir.path(), &next);
-        service.state.lock().update_retries.reconciling = true;
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        {
+            let asked = Arc::clone(&asked);
+            let weak = Arc::downgrade(&service);
+            RECONCILE_CHECKPOINT.with(|checkpoint| {
+                *checkpoint.borrow_mut() = Some(Box::new(move || {
+                    if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
+                        && let Some(service) = weak.upgrade()
+                    {
+                        service.reconcile_official();
+                    }
+                }));
+            });
+        }
+        let before = service.state.lock().update_retries.passes;
         service.reconcile_official();
-        assert!(service.state.lock().update_retries.reconcile_again);
-        service.state.lock().update_retries.reconciling = false;
-        service.state.lock().update_retries.reconcile_again = false;
-        service.reconcile_official();
+        RECONCILE_CHECKPOINT.with(|checkpoint| checkpoint.borrow_mut().take());
         let retries = service.state.lock().update_retries.clone();
+        assert_eq!(
+            retries.passes - before,
+            2,
+            "the queued request runs in the same call"
+        );
         assert!(!retries.reconciling && !retries.reconcile_again);
+    }
+
+    #[test]
+    fn a_new_approval_decision_gets_its_own_save_budget() {
+        use super::super::official_updates::{Basis, Source};
+        let dir = tempfile::tempdir().unwrap();
+        let next = archive("1.1.0", "");
+        let (service, _next_sha) = installed_then_pinned(dir.path(), &next);
+        service.state.lock().records = read_records(&service.folders().data_dir);
+        let listing = service
+            .folders()
+            .list()
+            .into_iter()
+            .find(|l| l.name == "kit")
+            .unwrap();
+        let blocker = crate::plugins::records::records_path(&service.folders().data_dir)
+            .with_extension("json.saving");
+        std::fs::create_dir_all(&blocker).unwrap();
+        let approved = read_records(&service.folders().data_dir)["kit"]
+            .approved
+            .clone()
+            .unwrap();
+        let updated = || crate::plugins::records::AutoUpdate {
+            from: Some("1.0.0".into()),
+            to: Some("1.1.0".into()),
+            added: Vec::new(),
+            runtime: false,
+        };
+        let mut first = listing.clone();
+        first.hash = Some("first-decision".into());
+        service
+            .state
+            .lock()
+            .listings
+            .insert("kit".into(), first.clone());
+        let decided = Basis::of(&approved, Source::Listing, &first).unwrap();
+        for _ in 0..6 {
+            assert!(!service.approve_update("kit", &first, updated(), &decided));
+        }
+        assert_eq!(
+            service.state.lock().update_retries.unsaved["kit"].1,
+            4,
+            "one decision stops at the cap"
+        );
+        let mut second = listing;
+        second.hash = Some("second-decision".into());
+        service
+            .state
+            .lock()
+            .listings
+            .insert("kit".into(), second.clone());
+        let fresh = Basis::of(&approved, Source::Listing, &second).unwrap();
+        assert!(!service.approve_update("kit", &second, updated(), &fresh));
+        assert_eq!(service.state.lock().update_retries.unsaved["kit"].1, 1);
+        std::fs::remove_dir_all(&blocker).unwrap();
+        service.stop_all();
     }
 
     #[test]

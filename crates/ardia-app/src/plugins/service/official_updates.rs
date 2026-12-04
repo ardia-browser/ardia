@@ -84,7 +84,15 @@ pub struct UpdateRetries {
     pub auto_noted: std::collections::HashSet<String>,
     pub reconciling: bool,
     pub reconcile_again: bool,
-    pub unsaved: std::collections::HashMap<String, u32>,
+    pub unsaved: std::collections::HashMap<String, (String, u32)>,
+    #[cfg(test)]
+    pub passes: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static RECONCILE_CHECKPOINT: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 pub fn prompt_count(reason: PromptReason) -> &'static str {
@@ -205,6 +213,15 @@ impl PluginService {
             for entry in &pin {
                 self.reconcile_one(entry);
             }
+            #[cfg(test)]
+            {
+                self.state.lock().update_retries.passes += 1;
+                RECONCILE_CHECKPOINT.with(|checkpoint| {
+                    if let Some(hook) = checkpoint.borrow_mut().as_mut() {
+                        hook();
+                    }
+                });
+            }
             let mut state = self.state.lock();
             if state.update_retries.reconcile_again && !state.stopped {
                 state.update_retries.reconcile_again = false;
@@ -216,12 +233,17 @@ impl PluginService {
         }
     }
 
-    fn retry_unsaved(&self, state: &mut State, name: &str) {
-        let attempts = state
+    fn retry_unsaved(&self, state: &mut State, name: &str, basis: &Basis) {
+        let decision = format!("{}|{}|{}", basis.approved, basis.folder_id, basis.hash);
+        let (decided, attempts) = state
             .update_retries
             .unsaved
             .entry(name.to_owned())
-            .or_insert(0);
+            .or_insert_with(|| (decision.clone(), 0));
+        if *decided != decision {
+            *decided = decision;
+            *attempts = 0;
+        }
         if *attempts >= SAVE_RETRIES {
             log::warn!(
                 "[plugins] stopped retrying {name}'s approval after {attempts} failed saves"
@@ -480,8 +502,44 @@ impl PluginService {
                     ardia_telemetry::counts::count("official_updates_waiting");
                     ardia_telemetry::counts::count(prompt_count(reason));
                 }
+                self.hold_for_review(entry, active, &baseline, &basis);
             }
         }
+    }
+
+    fn hold_for_review(
+        &self,
+        entry: &PinEntry,
+        active: &Listing,
+        baseline: &Listing,
+        basis: &Basis,
+    ) {
+        let name = entry.name.as_str();
+        let (Some(baseline_sha), Some(held_sha)) = (
+            official::sha_of_folder_id(&baseline.folder_id),
+            official::sha_of_folder_id(&active.folder_id),
+        ) else {
+            return;
+        };
+        if !basis.holds(&self.state.lock(), name) {
+            return;
+        }
+        if !self.official_store().activate(name, baseline_sha) {
+            log::warn!("[plugins] {name}'s approved copy couldn't be switched back to");
+            return;
+        }
+        let held = self.folders.candidate_listing(entry, held_sha);
+        {
+            let mut state = self.state.lock();
+            if held.read.manifest.is_some()
+                && held.hash.is_some()
+                && !state.installs.contains_key(name)
+            {
+                state.candidates.insert(name.to_owned(), held);
+            }
+        }
+        ardia_telemetry::counts::count("official_updates_held_for_review");
+        self.rescan();
     }
 
     fn adopt_exact_approval(&self, name: &str, hash: &str, basis: &Basis) -> bool {
@@ -505,7 +563,7 @@ impl PluginService {
         if let Err(error) = write_records(&self.folders.data_dir, &state.records) {
             log::warn!("[plugins] couldn't save plugins.json: {error}");
             state.records.insert(name.to_owned(), before);
-            self.retry_unsaved(&mut state, name);
+            self.retry_unsaved(&mut state, name, basis);
             return false;
         }
         state.update_retries.unsaved.remove(name);
@@ -543,7 +601,7 @@ impl PluginService {
         if let Err(error) = write_records(&self.folders.data_dir, &state.records) {
             log::warn!("[plugins] couldn't save plugins.json: {error}");
             state.records.insert(name.to_owned(), before);
-            self.retry_unsaved(&mut state, name);
+            self.retry_unsaved(&mut state, name, basis);
             return false;
         }
         state.update_retries.unsaved.remove(name);
@@ -680,7 +738,7 @@ impl PluginService {
         }
     }
 
-    fn retry_later(&self, wait: Duration) {
+    pub(super) fn retry_later(&self, wait: Duration) {
         let me = self.me.clone();
         let carried = crate::counted::carried();
         let _ = std::thread::Builder::new()

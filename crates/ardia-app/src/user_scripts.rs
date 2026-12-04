@@ -1237,7 +1237,8 @@ async fn keep_disabled(engine: &Arc<dyn BrowserEngine>, profile: &str, id: &str)
         }
         Some(_) => Finished::engine_failed("The new copy couldn't be kept disabled.")
             .keeping_disabled(true),
-        None => Finished::settled(ScriptsOutcome::Error("The extension didn't load.".into())),
+        None => Finished::engine_failed("The new copy didn't show up after it was disabled.")
+            .keeping_disabled(true),
     }
 }
 
@@ -1745,8 +1746,12 @@ impl Shared {
         if self.halted() {
             return Published::Failed;
         }
-        let present = matches!(scripts.file(STATUS_FILE), Ok(Some(_)));
-        if present && self.inner.lock().last_status.as_deref() == Some(encoded) {
+        let written = read_text(scripts, STATUS_FILE, STATUS_LIMIT)
+            .ok()
+            .flatten()
+            .map(|(text, _)| text);
+        if written.as_deref() == Some(encoded) {
+            self.inner.lock().last_status = Some(encoded.to_owned());
             return Published::Done;
         }
         if encoded.len() as u64 > STATUS_LIMIT {
@@ -2052,6 +2057,11 @@ async fn run_jobs(
                 error,
             ),
         };
+        if finished.keep_disabled
+            && let Some(shared) = shared.upgrade()
+        {
+            shared.inner.lock().keep_disabled.insert(job.folder.clone());
+        }
         results.push((job.folder, finished));
     }
     Some(results)
@@ -2236,8 +2246,12 @@ impl UserScripts {
             if inner.watching == on && inner.last_targets == targets {
                 return;
             }
+            let turning_on = on && !inner.watching;
             inner.watching = on;
             inner.last_targets = targets;
+            if turning_on {
+                inner.refresh_live = true;
+            }
             if on {
                 inner.dirty = true;
             } else {
@@ -3496,6 +3510,178 @@ mod tests {
         assert!(
             std::fs::symlink_metadata(dir.path().join("Scripts-old").join(STATUS_FILE)).is_err()
         );
+        scripts.stop();
+    }
+
+    #[test]
+    fn a_disable_whose_copy_is_missing_from_the_next_list_keeps_the_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let (_installs, _reloads, _disables, enabled) =
+            disabled_engine(&rig, extension_path_string(dir.path()), true);
+        let lists = Arc::new(AtomicUsize::new(0));
+        {
+            let lists = Arc::clone(&lists);
+            let enabled = Arc::clone(&enabled);
+            let path = extension_path_string(dir.path());
+            rig.engine
+                .set_service_handler("ac_extensions_list", move |_, _| {
+                    if lists.fetch_add(1, Ordering::SeqCst) == 1 {
+                        return Ok(json!({ "extensions": [] }));
+                    }
+                    let on = *enabled.lock();
+                    Ok(json!({ "extensions": [{
+                        "id": "scripts-ext-id",
+                        "path": path,
+                        "enabled": on,
+                        "state": if on { "ENABLED" } else { "DISABLED" },
+                        "blockedByPolicy": false,
+                        "errors": []
+                    }] }))
+                });
+        }
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        pump_until(&rig.app, "the missing copy reported", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("didn't show up"))
+        });
+        assert_eq!(scripts.shared.inner.lock().keep_disabled.len(), 1);
+        pump_until(&rig.app, "the confirmed disable", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["disabled"] == json!(true)
+        });
+        assert!(scripts.shared.inner.lock().keep_disabled.is_empty());
+        scripts.stop();
+    }
+
+    #[test]
+    fn a_disable_still_owed_is_remembered_when_a_later_job_is_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let shared = Arc::new(Shared {
+            data_dir: dir.path().to_path_buf(),
+            options: FAST,
+            inner: Mutex::new(Inner {
+                watching: true,
+                ..Inner::default()
+            }),
+            changed: Condvar::new(),
+            refuse_streams: std::sync::atomic::AtomicU32::new(0),
+            before_snapshot: Mutex::new(None),
+            before_publish: Mutex::new(None),
+            after_publish_lock: Mutex::new(None),
+            after_publish: Mutex::new(None),
+        });
+        let path = extension_path_string(dir.path());
+        {
+            let path = path.clone();
+            rig.engine
+                .set_service_handler("ac_extensions_list", move |_, _| {
+                    Ok(json!({ "extensions": [{
+                        "id": "scripts-ext-id",
+                        "path": path,
+                        "enabled": true,
+                        "state": "ENABLED",
+                        "blockedByPolicy": false,
+                        "errors": []
+                    }] }))
+                });
+        }
+        rig.engine
+            .set_service_handler("ac_extensions_install", |_, _| {
+                Ok(json!({ "id": "scripts-ext-id" }))
+            });
+        {
+            let shared = Arc::downgrade(&shared);
+            rig.engine
+                .set_service_handler("ac_extensions_set_enabled", move |_, _| {
+                    if let Some(shared) = shared.upgrade() {
+                        shared.inner.lock().stopped = true;
+                    }
+                    Err(ardia_engine::EngineError::failed("the profile is busy"))
+                });
+        }
+        let jobs = ["first", "second"]
+            .into_iter()
+            .map(|folder| Job {
+                folder: folder.to_owned(),
+                work: Work::Load(path.clone()),
+                verify: None,
+                disabled_intent: true,
+            })
+            .collect();
+        let engine = rig.app.engine().unwrap();
+        let reply = futures::executor::block_on(run_jobs(
+            &engine,
+            &rig.app.weak(),
+            &Arc::downgrade(&shared),
+            jobs,
+        ));
+        assert!(reply.is_none(), "the cancelled batch publishes nothing");
+        let kept = shared.inner.lock().keep_disabled.clone();
+        assert!(kept.contains("first"));
+        assert!(!kept.contains("second"));
+    }
+
+    #[test]
+    fn turning_control_back_on_checks_the_live_copy_before_reusing_a_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        pump_until(&rig.app, "generation 1", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["ok"] == json!(true)
+        });
+        pump_until(&rig.app, "settled", || settled(&scripts));
+        let control = |on: bool| {
+            rig.app
+                .dispatch_action(ardia_state::Action::UpdateSettings {
+                    patch: ardia_state::settings::SettingsPatch::new().set("cliControl", on),
+                    from_sync: false,
+                })
+                .unwrap();
+            scripts.sync();
+        };
+        control(false);
+        let path = extension_path_string(dir.path());
+        rig.engine
+            .set_service_handler("ac_extensions_list", move |_, _| {
+                Ok(json!({ "extensions": [{
+                    "id": "scripts-ext-id",
+                    "path": path,
+                    "enabled": false,
+                    "state": "DISABLED",
+                    "blockedByPolicy": false,
+                    "errors": []
+                }] }))
+            });
+        control(true);
+        pump_until(&rig.app, "the disabled copy reported", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["disabled"] == json!(true)
+        });
+        assert_eq!(rig.installs.load(Ordering::SeqCst), 1);
+        scripts.stop();
+    }
+
+    #[test]
+    fn an_older_status_file_with_the_same_generation_is_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        pump_until(&rig.app, "generation 1", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["ok"] == json!(true)
+        });
+        pump_until(&rig.app, "settled", || settled(&scripts));
+        let current = read_status(dir.path()).unwrap();
+        let stale = r#"{"version":1,"generation":1,"profiles":{}}"#;
+        std::fs::write(scripts_dir(dir.path()).join(STATUS_FILE), stale).unwrap();
+        scripts.notice();
+        pump_until(&rig.app, "the status rewritten", || {
+            read_status(dir.path()).as_deref() == Some(current.as_str())
+        });
         scripts.stop();
     }
 

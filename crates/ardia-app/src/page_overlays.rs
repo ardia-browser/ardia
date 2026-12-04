@@ -22,6 +22,10 @@ impl PageOverlayBook {
         self.pages.get(tab).cloned().unwrap_or_default()
     }
 
+    pub fn crashed(&self, tab: &TabId) -> bool {
+        self.pages.get(tab).is_some_and(|page| page.crashed)
+    }
+
     pub fn notice(&self, window: &WindowId) -> Option<NewTabNotice> {
         self.notices.get(window).cloned()
     }

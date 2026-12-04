@@ -872,6 +872,11 @@ impl Render for ReportSheetView {
     }
 }
 
+pub fn shown_in(host: &dyn UiHost, window: &WindowId) -> bool {
+    host.report()
+        .is_some_and(|view| view.window.as_ref() == Some(window) && !view.recording.hides_sheet())
+}
+
 pub fn open_report(window: &WindowId) -> Msg {
     open_report_from(window, ReportSource::Menu)
 }

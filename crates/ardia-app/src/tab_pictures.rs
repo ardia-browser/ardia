@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ardia_engine::{BrowserEngine, EngineTabId};
+use ardia_engine::EngineResult;
 use ardia_state::{BrowserState, TabId};
 use ardia_ui::host_data::HostTopics;
 use base64::Engine as _;
@@ -10,6 +10,7 @@ use gpui::RenderImage;
 use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
+use crate::page_overlays::PageOverlayBook;
 
 pub const KEEP: usize = 40;
 pub const PICTURE_SCALE: f64 = 0.25;
@@ -36,13 +37,13 @@ impl TabPictures {
         self.asked.get(tab) == Some(&ask)
     }
 
-    pub fn get(&self, tab: &TabId) -> Option<Arc<RenderImage>> {
+    fn get(&self, tab: &TabId) -> Option<Arc<RenderImage>> {
         self.pictures
             .get(tab)
             .map(|(_, picture)| Arc::clone(picture))
     }
 
-    pub fn keep(&mut self, tab: TabId, picture: Arc<RenderImage>) {
+    fn keep(&mut self, tab: TabId, picture: Arc<RenderImage>) {
         self.taken += 1;
         self.pictures.insert(tab, (self.taken, picture));
         while self.pictures.len() > KEEP {
@@ -76,16 +77,37 @@ impl TabPictures {
     }
 }
 
-pub fn may_picture(state: &BrowserState, tab: &TabId) -> bool {
-    let Some(tab) = state.tab(tab.as_str()) else {
-        return false;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Picturing {
+    Allowed,
+    Withheld,
+    Never,
+}
+
+pub fn picturing(
+    state: &BrowserState,
+    pages: &PageOverlayBook,
+    pages_hidden: bool,
+    id: &TabId,
+) -> Picturing {
+    let Some(tab) = state.tab(id.as_str()) else {
+        return Picturing::Never;
     };
-    if tab.profile_id.is_incognito() || tab.url.is_empty() {
-        return false;
+    let private = tab.profile_id.is_incognito()
+        || state
+            .window(tab.window_id.as_str())
+            .is_none_or(|window| window.kind == ardia_state::windows::WindowKind::Incognito);
+    if private || tab.url.is_empty() {
+        Picturing::Never
+    } else if pages_hidden || pages.crashed(id) {
+        Picturing::Withheld
+    } else {
+        Picturing::Allowed
     }
-    state
-        .window(tab.window_id.as_str())
-        .is_some_and(|window| window.kind != ardia_state::windows::WindowKind::Incognito)
+}
+
+pub fn pages_hidden() -> bool {
+    crate::report::hub().is_some_and(|hub| hub.hides_pages())
 }
 
 pub fn capture_params() -> Value {
@@ -134,15 +156,7 @@ pub fn picture_from_reply(reply: &Value) -> Option<Arc<RenderImage>> {
     picture_from_bytes(&picture_bytes(reply)?)
 }
 
-async fn capture(engine: Arc<dyn BrowserEngine>, tab: EngineTabId) -> Option<Vec<u8>> {
-    let reply = engine
-        .devtools_call(
-            tab,
-            "Page.captureScreenshot",
-            Some(capture_params()),
-            CAPTURE_DEADLINE,
-        )
-        .await;
+fn captured(reply: EngineResult<Value>) -> Option<Vec<u8>> {
     match reply {
         Ok(answer) => picture_bytes(&answer),
         Err(problem) => {
@@ -153,19 +167,35 @@ async fn capture(engine: Arc<dyn BrowserEngine>, tab: EngineTabId) -> Option<Vec
 }
 
 impl AppCoordinator {
-    pub(crate) fn remember_picture(&self, tab: &TabId) {
+    fn picturing_now(&self, tab: &TabId) -> Picturing {
+        let hidden = pages_hidden();
         let state = self.store.snapshot();
-        if !may_picture(&state, tab) {
-            return;
+        picturing(&state, &self.bridge.lock().page_overlays, hidden, tab)
+    }
+
+    pub(crate) fn remember_picture(&self, tab: &TabId) {
+        match self.picturing_now(tab) {
+            Picturing::Allowed => {}
+            Picturing::Withheld => {
+                ardia_telemetry::counts::count("tab_pictures_withheld");
+                return;
+            }
+            Picturing::Never => return,
         }
         let Some((engine, engine_tab)) = self.engine().zip(self.engine_tab(tab)) else {
             return;
         };
         let ask = self.bridge.lock().tab_pictures.ask(tab);
+        let reply = engine.devtools_call(
+            engine_tab,
+            "Page.captureScreenshot",
+            Some(capture_params()),
+            CAPTURE_DEADLINE,
+        );
         let me = self.weak();
         let tab = tab.clone();
         self.spawn(async move {
-            let Some(bytes) = capture(engine, engine_tab).await else {
+            let Some(bytes) = captured(reply.await) else {
                 return;
             };
             let decoded = crate::counted::thread_under(
@@ -187,11 +217,14 @@ impl AppCoordinator {
     }
 
     fn switcher_picture_taken(&self, tab: TabId, ask: u64, picture: Arc<RenderImage>) {
+        let hidden = pages_hidden();
         let state = self.store.snapshot();
         {
             let mut bridge = self.bridge.lock();
             bridge.tab_pictures.forget_closed(&state);
-            if !may_picture(&state, &tab) || !bridge.tab_pictures.is_latest_ask(&tab, ask) {
+            if picturing(&state, &bridge.page_overlays, hidden, &tab) != Picturing::Allowed
+                || !bridge.tab_pictures.is_latest_ask(&tab, ask)
+            {
                 return;
             }
             bridge.tab_pictures.keep(tab, picture);
@@ -200,18 +233,266 @@ impl AppCoordinator {
     }
 
     pub(crate) fn picture_of(&self, tab: &TabId) -> Option<Arc<RenderImage>> {
-        self.bridge.lock().tab_pictures.get(tab)
+        let hidden = pages_hidden();
+        let state = self.store.snapshot();
+        let bridge = self.bridge.lock();
+        if picturing(&state, &bridge.page_overlays, hidden, tab) != Picturing::Allowed {
+            return None;
+        }
+        bridge.tab_pictures.get(tab)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardia_engine::{BrowserEngine, EngineEvent, MockBrowserEngine, mock::MockCall};
+    use ardia_state::persistence::session::{LoadOptions, SessionData};
+    use ardia_state::windows::WindowKind;
+    use ardia_state::{Action, NewTab, WindowId};
+    use ardia_ui::UiHost;
 
     fn picture() -> Arc<RenderImage> {
         Arc::new(RenderImage::new([image::Frame::new(
             image::RgbaImage::new(2, 2),
         )]))
+    }
+
+    fn page_jpeg(width: u32) -> String {
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            width,
+            40,
+            image::Rgba([220, 40, 40, 255]),
+        ))
+        .to_rgb8()
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Jpeg,
+        )
+        .expect("jpeg");
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    fn settle(app: &AppCoordinator) {
+        for _ in 0..12 {
+            app.poll_parked();
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+    }
+
+    struct Pictured {
+        app: Arc<AppCoordinator>,
+        engine: Arc<MockBrowserEngine>,
+        window: WindowId,
+    }
+
+    impl Pictured {
+        fn new() -> Self {
+            let store = Arc::new(ardia_state::BrowserStore::in_memory(
+                BrowserState::from_session(
+                    SessionData::fresh(LoadOptions::default()),
+                    1_795_000_000_000,
+                ),
+                ardia_state::ids::IdGen::with_launch("pictures"),
+            ));
+            let engine = Arc::new(MockBrowserEngine::started());
+            let reply = json!({ "data": page_jpeg(64) });
+            engine.set_devtools_handler("Page.captureScreenshot", move |_, _| Ok(reply.clone()));
+            let shared: Arc<dyn BrowserEngine> = engine.clone();
+            let app = AppCoordinator::new(store, shared, crate::CoordinatorConfig::default());
+            app.set_waker(|| {});
+            app.start();
+            settle(&app);
+            assert!(
+                !pages_hidden(),
+                "no recording runs in the lib tests, so the process-wide report hub hides nothing"
+            );
+            let window = app.focused_window().expect("a window");
+            Pictured {
+                app,
+                engine,
+                window,
+            }
+        }
+
+        fn settle(&self) {
+            settle(&self.app);
+        }
+
+        fn open(&self, url: Option<&str>) -> TabId {
+            let tab = self
+                .app
+                .dispatch_action(Action::NewTab {
+                    window: self.window.clone(),
+                    tab: NewTab {
+                        url: url.map(str::to_owned),
+                        ..NewTab::default()
+                    },
+                })
+                .expect("a new tab")
+                .tab
+                .expect("a tab id");
+            self.settle();
+            tab
+        }
+
+        fn captures(&self) -> usize {
+            self.engine
+                .calls()
+                .into_iter()
+                .filter(|call| {
+                    matches!(call, MockCall::DevTools(_, method, _) if method == "Page.captureScreenshot")
+                })
+                .count()
+        }
+
+        fn shown_width(&self, tab: &TabId) -> Option<i32> {
+            UiHost::tab_picture(self.app.as_ref(), tab).map(|picture| picture.size(0).width.0)
+        }
+
+        fn asks_capture(&self, tab: &TabId) -> bool {
+            let before = self.captures();
+            UiHost::remember_tab_picture(self.app.as_ref(), tab);
+            self.captures() != before
+        }
+
+        fn picture_taken(&self, tab: &TabId) -> Option<i32> {
+            if !self.asks_capture(tab) {
+                return None;
+            }
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                self.settle();
+                if let Some(width) = self.shown_width(tab) {
+                    return Some(width);
+                }
+                if std::time::Instant::now() >= deadline {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        fn crash(&self, tab: &TabId) {
+            let live = self.app.engine_tab(tab).expect("a page");
+            self.engine
+                .simulate_renderer_crash(live)
+                .expect("the page crashes");
+            self.settle();
+        }
+
+        fn load_again(&self, tab: &TabId) {
+            let live = self.app.engine_tab(tab).expect("a page");
+            self.engine.emit(EngineEvent::LoadingChanged {
+                tab: live,
+                loading: true,
+            });
+            self.settle();
+        }
+    }
+
+    #[test]
+    fn private_and_blank_tabs_are_never_pictured_and_crashed_or_hidden_pages_are_withheld() {
+        let p = Pictured::new();
+        let page = p.open(Some("https://pictured.example/"));
+        let blank = p.open(None);
+        let private_window = p
+            .app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Incognito,
+                profile: None,
+                url: Some("https://private.example/".into()),
+                frame: None,
+            })
+            .expect("a private window")
+            .window
+            .expect("a private window id");
+        p.settle();
+        let state = p.app.store().snapshot();
+        let private = state
+            .window(private_window.as_str())
+            .expect("the private window")
+            .tab_ids[0]
+            .clone();
+        let mut homeless = (*state).clone();
+        let mut moved = (**homeless.tab(page.as_str()).expect("the page")).clone();
+        moved.window_id = WindowId::new("gone");
+        Arc::make_mut(&mut homeless.tabs).insert(page.clone(), Arc::new(moved));
+        let calm = PageOverlayBook::default();
+        let gone = EngineEvent::RendererGone {
+            tab: p.app.engine_tab(&page).expect("a page"),
+            status: "crashed".into(),
+            code: 11,
+        };
+        let closed = TabId::new("closed");
+        let mut crashed = PageOverlayBook::default();
+        for tab in [&page, &blank, &private, &closed] {
+            crashed.apply(tab, &gone, false, None);
+        }
+
+        assert_eq!(picturing(&state, &calm, false, &page), Picturing::Allowed);
+        assert_eq!(picturing(&state, &calm, true, &page), Picturing::Withheld);
+        assert_eq!(
+            picturing(&state, &crashed, false, &page),
+            Picturing::Withheld
+        );
+        for hidden in [false, true] {
+            for tab in [&blank, &private, &closed] {
+                assert_eq!(
+                    picturing(&state, &crashed, hidden, tab),
+                    Picturing::Never,
+                    "{tab} is never pictured, so it isn't counted as withheld"
+                );
+            }
+            assert_eq!(
+                picturing(&homeless, &calm, hidden, &page),
+                Picturing::Never,
+                "a tab whose window is gone is never pictured"
+            );
+        }
+    }
+
+    #[test]
+    fn a_crashed_tab_is_neither_pictured_nor_shown_until_it_loads_again() {
+        let p = Pictured::new();
+        let tab = p.open(Some("https://pictured.example/"));
+        assert_eq!(p.picture_taken(&tab), Some(16), "a loaded page is pictured");
+
+        p.crash(&tab);
+        assert_eq!(
+            p.shown_width(&tab),
+            None,
+            "a crashed tab shows the sad tab, so no reader gets its old picture"
+        );
+        assert!(!p.asks_capture(&tab), "a crashed tab isn't captured");
+
+        p.load_again(&tab);
+        assert_eq!(p.shown_width(&tab), Some(16));
+        assert_eq!(
+            p.picture_taken(&tab),
+            Some(16),
+            "a tab that loads again is captured again"
+        );
+    }
+
+    #[test]
+    fn a_capture_that_lands_after_its_tab_crashed_is_not_kept() {
+        let p = Pictured::new();
+        let tab = p.open(Some("https://pictured.example/"));
+        assert_eq!(p.picture_taken(&tab), Some(16));
+        let late = p.app.bridge.lock().tab_pictures.ask(&tab);
+
+        p.crash(&tab);
+        p.app.switcher_picture_taken(tab.clone(), late, picture());
+        p.load_again(&tab);
+        assert_eq!(
+            p.shown_width(&tab),
+            Some(16),
+            "the capture that landed while the tab was crashed was dropped"
+        );
     }
 
     #[test]

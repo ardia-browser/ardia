@@ -1028,6 +1028,8 @@ impl BrowserWindowView {
                 window,
                 cx,
             ),
+            Command::TabSwitcher
+                if crate::report::sheet::shown_in(self.host.as_ref(), &window_id) => {}
             Command::TabSwitcher => {
                 match crate::sidebar::tab_switcher::step(
                     &self.state,

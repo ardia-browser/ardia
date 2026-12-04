@@ -886,6 +886,11 @@ impl MockUiHost {
         self.recorded.lock().report = report.map(Arc::new);
     }
 
+    pub fn show_report(&self, report: Option<crate::report::state::ReportView>) {
+        self.set_report(report);
+        self.signal.emit(HostTopics::PICTURES);
+    }
+
     pub fn pinned_backdrop_asks(
         &self,
     ) -> Vec<(
@@ -941,6 +946,27 @@ impl UiHost for MockUiHost {
 
     fn report(&self) -> Option<Arc<crate::report::state::ReportView>> {
         self.recorded.lock().report.clone()
+    }
+
+    fn report_command(&self, command: crate::report::state::ReportCommand) {
+        match command {
+            crate::report::state::ReportCommand::Open { window, .. } => {
+                let mut view = self
+                    .report()
+                    .map(|view| (*view).clone())
+                    .unwrap_or_default();
+                if matches!(
+                    view.recording,
+                    crate::report::state::RecordingState::Recording { .. }
+                ) {
+                    return;
+                }
+                view.window = Some(window);
+                self.show_report(Some(view));
+            }
+            crate::report::state::ReportCommand::Close => self.show_report(None),
+            _ => {}
+        }
     }
 
     fn updater(&self) -> Option<crate::host::UpdaterState> {

@@ -3758,6 +3758,7 @@ pub fn peek_page_of(page: Rect, toolbar_lift: f32) -> Rect {
 impl Render for BrowserWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::sidebar::drag::note_frame();
+        self.close_switcher_under_report_sheet();
         let root = self.render_root(window, cx);
         if self.switcher_took_page_focus
             && !crate::sidebar::tab_switcher::is_open(self.window_id.as_str())
@@ -3772,6 +3773,16 @@ impl Render for BrowserWindowView {
 }
 
 impl BrowserWindowView {
+    fn close_switcher_under_report_sheet(&self) {
+        let key = self.window_id.as_str();
+        if crate::sidebar::tab_switcher::is_open(key)
+            && crate::report::sheet::shown_in(self.host.as_ref(), &self.window_id)
+        {
+            crate::sidebar::tab_switcher::cancel(key);
+            ardia_telemetry::counts::count("tab_switcher_dismissed_by_report");
+        }
+    }
+
     fn keeps_calendar_alert_with_pip(&self) -> bool {
         self.state.focus_order.first() == Some(&self.window_id) && self.host.pip_window_is_key()
     }

@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, point, px,
+    AppContext as _, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
+    VisualTestContext, point, px,
 };
 
 use super::support::Browser;
@@ -381,6 +382,155 @@ fn cards_show_page_pictures_and_count_ones_that_come_late(cx: &mut TestAppContex
         0,
         "once per card"
     );
+}
+
+fn report_sheet(
+    browser: &Browser,
+    recording: crate::report::state::RecordingState,
+) -> Option<crate::report::state::ReportView> {
+    Some(crate::report::state::ReportView {
+        window: Some(browser.window.clone()),
+        recording,
+        ..crate::report::state::ReportView::default()
+    })
+}
+
+#[gpui::test]
+#[cfg(target_os = "macos")]
+fn opening_report_a_problem_closes_the_switcher(cx: &mut TestAppContext) {
+    let sharing = sharing_on("switcher-report-opens");
+    let browser = Browser::open(cx);
+    for tab in tabs(&browser, cx, 3) {
+        browser.host.set_tab_picture(&tab, picture());
+    }
+    cx.run_until_parked();
+    show(&browser, cx);
+    let _ = sharing.taken();
+    browser.keys(cx, "alt-shift-cmd-i");
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "report-sheet").is_some(),
+        "Report a Problem opened"
+    );
+    assert!(
+        !tab_switcher::is_open(browser.window.as_str()),
+        "the sheet closes the switcher, so a recording can't start with its cards on screen"
+    );
+    assert!(browser.bounds(cx, "tab-switcher").is_none());
+    assert_eq!(sharing.take_one("tab_switcher_dismissed_by_report"), 1);
+}
+
+#[gpui::test]
+#[cfg(target_os = "macos")]
+fn enter_right_after_report_a_problem_keeps_the_sheet_and_the_tab(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    for tab in tabs(&browser, cx, 3) {
+        browser.host.set_tab_picture(&tab, picture());
+    }
+    cx.run_until_parked();
+    show(&browser, cx);
+    let active = browser.active();
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        for key in ["alt-shift-cmd-i", "enter"] {
+            window.dispatch_keystroke(gpui::Keystroke::parse(key).expect("a key"), cx);
+        }
+    })
+    .expect("the window is open");
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "report-sheet").is_some());
+    assert!(!tab_switcher::is_open(browser.window.as_str()));
+    assert_eq!(
+        browser.active(),
+        active,
+        "the frame that shows the sheet closed the switcher before Enter arrived"
+    );
+}
+
+#[gpui::test]
+#[cfg(target_os = "macos")]
+fn the_switcher_does_not_open_over_the_report_sheet(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    for tab in tabs(&browser, cx, 3) {
+        browser.host.set_tab_picture(&tab, picture());
+    }
+    let active = browser.active();
+    browser.keys(cx, "alt-shift-cmd-i");
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "report-sheet").is_some());
+    start_switching(&browser, cx);
+    browser
+        .handle
+        .update(cx, |_, window, cx| {
+            window.dispatch_action(
+                crate::keybindings::mouse_action_for(
+                    ardia_state::ctrl_tab_keys::SWITCHER_FORWARD,
+                    0,
+                ),
+                cx,
+            )
+        })
+        .expect("the window is open");
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert!(
+        !tab_switcher::is_open(browser.window.as_str()),
+        "a switcher shortcut, a mouse button one included, does nothing while the sheet shows"
+    );
+    assert!(browser.bounds(cx, "tab-switcher").is_none());
+    assert_eq!(browser.active(), active, "and switches nothing");
+    browser
+        .host
+        .show_report(Some(crate::report::state::ReportView {
+            window: Some(ardia_state::WindowId::new("another-window")),
+            ..crate::report::state::ReportView::default()
+        }));
+    cx.run_until_parked();
+    start_switching(&browser, cx);
+    assert!(
+        tab_switcher::is_open(browser.window.as_str()),
+        "a sheet in another window doesn't stop this one's switcher"
+    );
+}
+
+#[gpui::test]
+#[cfg(target_os = "macos")]
+fn a_switcher_held_through_a_recording_closes_when_the_sheet_returns(cx: &mut TestAppContext) {
+    use crate::report::state::RecordingState;
+    let browser = Browser::open(cx);
+    for tab in tabs(&browser, cx, 3) {
+        browser.host.set_tab_picture(&tab, picture());
+    }
+    browser.host.show_report(report_sheet(
+        &browser,
+        RecordingState::Recording {
+            seconds: 59.0,
+            include_pages: false,
+        },
+    ));
+    cx.run_until_parked();
+    show(&browser, cx);
+    browser.host.show_report(report_sheet(
+        &browser,
+        RecordingState::Saving {
+            include_pages: false,
+        },
+    ));
+    cx.run_until_parked();
+    assert!(
+        !tab_switcher::is_open(browser.window.as_str()),
+        "the hub's change alone redraws the window and closes the switcher"
+    );
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "report-sheet").is_some(),
+        "the sheet comes back when the recording stops"
+    );
+    assert!(
+        !tab_switcher::is_open(browser.window.as_str()),
+        "so Record again can't start a recording with the switcher's cards on screen"
+    );
+    assert!(browser.bounds(cx, "tab-switcher").is_none());
 }
 
 #[gpui::test]

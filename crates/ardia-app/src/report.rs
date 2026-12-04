@@ -534,6 +534,18 @@ impl ReportHub {
         Arc::clone(&self.view.lock())
     }
 
+    pub fn hides_pages(&self) -> bool {
+        matches!(
+            self.view.lock().recording,
+            RecordingState::Recording {
+                include_pages: false,
+                ..
+            } | RecordingState::Saving {
+                include_pages: false
+            }
+        )
+    }
+
     pub fn ask_before_stopping_with(&self, asker: StopSendingAsker) {
         *self.stop_asker.lock() = Some(asker);
     }
@@ -1305,6 +1317,9 @@ impl crate::coordinator::AppCoordinator {
                     coordinator
                         .signal
                         .emit(ardia_ui::host_data::HostTopics::PEOPLE);
+                    coordinator
+                        .signal
+                        .emit(ardia_ui::host_data::HostTopics::PICTURES);
                 }
             }));
             hub
@@ -1560,6 +1575,30 @@ mod tests {
         hub.recording_started(false, late.clone());
         assert_eq!(late.cancels.load(Ordering::SeqCst), 1);
         assert_eq!(hub.view().recording, RecordingState::None);
+    }
+
+    #[test]
+    fn pages_are_hidden_while_a_recording_that_leaves_them_out_runs_or_saves() {
+        let dir = tempfile::tempdir().expect("dir");
+        let hub = opened(dir.path(), None);
+        assert!(!hub.hides_pages());
+        let plan = hub.plan_recording().expect("plan");
+        assert!(!plan.include_pages);
+        let backend = MockBackend::new();
+        hub.recording_started(plan.include_pages, backend.clone());
+        assert!(hub.hides_pages());
+        hub.command(ReportCommand::StopRecording);
+        assert!(hub.hides_pages(), "pages stay hidden while it saves");
+        let done = backend.stops.lock().pop().expect("stop asked");
+        done(None);
+        assert!(!hub.hides_pages());
+        hub.command(ReportCommand::SetIncludePages(true));
+        let plan = hub.plan_recording().expect("plan again");
+        hub.recording_started(plan.include_pages, backend.clone());
+        assert!(
+            !hub.hides_pages(),
+            "a recording that includes pages hides nothing"
+        );
     }
 
     #[test]

@@ -6,7 +6,7 @@ interface PageMediaAwayTarget {
     val pageId: String
     val isPrivate: Boolean
 
-    fun leave(departure: Int, keepsPlaying: Boolean): Boolean
+    fun leave(departure: Int, keepsPlaying: Boolean, sparesFullscreen: Boolean = false): Boolean
 
     fun returned()
 
@@ -39,6 +39,7 @@ internal class PageMediaBackground(
     private var shownPlaying: PageMediaSessionItem? = null
     private var tail: PageMediaSessionItem? = null
     private val heardAt = HashMap<String, Long>()
+    private val playedAt = HashMap<String, Played>()
     private var episodeAt = Long.MIN_VALUE
     private var lastSound = SoundHold.State.Down
 
@@ -50,6 +51,7 @@ internal class PageMediaBackground(
         nowPlaying.take(payload)
         (payload["pageId"] as? String)?.let { pageId ->
             heardAt[pageId] = elapsed()
+            nowPlaying.of(pageId)?.takeIf { it.playing }?.let { playedAt[pageId] = Played(it.frame, it.playback, elapsed()) }
             reckon(pageId)
         }
         settle()
@@ -64,6 +66,7 @@ internal class PageMediaBackground(
     private fun reckon(pageId: String) {
         if (nowPlaying.of(pageId) != null) return
         heardAt.remove(pageId)
+        playedAt.remove(pageId)
         if (shownPlaying?.pageId == pageId) shownPlaying = null
         if (tail?.pageId == pageId) tail = null
     }
@@ -76,12 +79,12 @@ internal class PageMediaBackground(
         settle()
     }
 
-    fun left() {
+    fun left(sparing: String? = null) {
         if (!inFront) return
         inFront = false
         departure = if (departure >= Int.MAX_VALUE - 1) 1 else departure + 1
         val keeps = settings().keepsPlaying
-        for (target in targets()) target.leave(departure, keeps)
+        for (target in targets()) target.leave(departure, keeps, sparesFullscreen = target.pageId == sparing)
         settle()
     }
 
@@ -120,7 +123,7 @@ internal class PageMediaBackground(
             }
             SoundHold.State.Lingering -> {
                 val kept = shownPlaying?.let { if (it.playing) stopped(it).also { frozen -> shownPlaying = frozen } else it } ?: return null
-                val identity = if (kept.bare) tail?.takeIf { it.pageId == kept.pageId && (heardAt[kept.pageId] ?: Long.MIN_VALUE) > episodeAt } else kept
+                val identity = if (kept.bare) tail?.takeIf { it.pageId == kept.pageId && playedAt[it.pageId]?.let { played -> played.at > episodeAt && played.of(it) } == true } else kept
                 val report = nowPlaying.of(kept.pageId)?.takeIf { identity != null && !it.playing && it.frame == identity.frame && it.playback == identity.playback } ?: return kept
                 shownPlaying = report
                 return report
@@ -168,6 +171,10 @@ internal class PageMediaBackground(
         askedAt[order] = now
         service(order)
         return if (order == PageMediaServiceOrder.Stop) null else now + ORDER_SPACING_MS
+    }
+
+    private class Played(val frame: String, val playback: Int, val at: Long) {
+        fun of(item: PageMediaSessionItem) = item.frame == frame && item.playback == playback
     }
 
     companion object {

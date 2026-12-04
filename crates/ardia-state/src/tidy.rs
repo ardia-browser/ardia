@@ -441,6 +441,28 @@ pub fn tidied_detail(tidied: &Tidied) -> Option<String> {
 
 pub fn untidied_order(state: &BrowserState, tidied: &Tidied) -> Option<Vec<TabId>> {
     let w = state.window(tidied.window.as_str())?;
+    if tidied.moved.len() <= 8 {
+        let mut order = w.tab_ids.clone();
+        let mut placed = HashSet::new();
+        for id in tidied
+            .order
+            .iter()
+            .rev()
+            .filter(|id| tidied.moved.contains(id))
+        {
+            if placed.contains(id) || !w.tab_ids.contains(id) {
+                continue;
+            }
+            let block = with_split_rows(state, std::slice::from_ref(id));
+            let at = tidied.order.iter().position(|tab| tab == id)?;
+            let before = tidied.order[at + 1..]
+                .iter()
+                .find(|tab| !block.contains(tab) && w.tab_ids.contains(tab));
+            restore_tidy_block(&mut order, &block, before);
+            placed.extend(block);
+        }
+        return Some(order);
+    }
     let mut slot_of: HashMap<&TabId, usize> = HashMap::with_capacity(w.tab_ids.len());
     let mut order: Vec<usize> = w
         .tab_ids
@@ -473,16 +495,7 @@ pub fn untidied_order(state: &BrowserState, tidied: &Tidied) -> Option<Vec<TabId
             .iter()
             .filter_map(|b| slot_of.get(b).copied())
             .collect();
-        let moving: Vec<usize> = order
-            .iter()
-            .copied()
-            .filter(|t| block_slots.contains(t))
-            .collect();
-        order.retain(|t| !block_slots.contains(t));
-        let index = before
-            .and_then(|b| order.iter().position(|t| *t == b))
-            .unwrap_or(order.len());
-        order.splice(index..index, moving);
+        restore_tidy_block(&mut order, &block_slots, before.as_ref());
         placed.extend(block);
     }
     Some(
@@ -491,6 +504,14 @@ pub fn untidied_order(state: &BrowserState, tidied: &Tidied) -> Option<Vec<TabId
             .map(|slot| w.tab_ids[slot].clone())
             .collect(),
     )
+}
+
+fn restore_tidy_block<T: PartialEq>(order: &mut Vec<T>, block: &[T], before: Option<&T>) {
+    let moving: Vec<T> = order.extract_if(.., |tab| block.contains(tab)).collect();
+    let index = before
+        .and_then(|anchor| order.iter().position(|tab| tab == anchor))
+        .unwrap_or(order.len());
+    order.splice(index..index, moving);
 }
 
 #[cfg(test)]

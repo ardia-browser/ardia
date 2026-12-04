@@ -949,6 +949,61 @@ fn tab_layouts_swap_and_top_strip_hides_cleanly(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_calendar_alert_has_even_insets_and_can_open_the_calendar_tab(cx: &mut TestAppContext) {
+    use crate::live::{CalendarEvent, CalendarView};
+
+    let browser = Browser::open_with(cx, |host| {
+        host.dispatch(Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
+            from_sync: false,
+        });
+        host.stage(|data| {
+            data.calendar = Some(std::sync::Arc::new(CalendarView {
+                alert: Some(CalendarEvent {
+                    occurrence: "appointment".into(),
+                    title: "Appointment".into(),
+                    ..CalendarEvent::default()
+                }),
+                ..CalendarView::default()
+            }));
+        });
+    });
+    let page = browser.active();
+    let calendar = browser.new_tab(cx, "https://calendar.google.com/calendar/u/0/r");
+    browser.act(
+        cx,
+        Action::PinTabs {
+            tabs: vec![calendar.clone()],
+            pin: Some(ardia_state::model::TabPin::TILE),
+        },
+    );
+    browser.act(cx, Action::ActivateTab { tab: page.clone() });
+    assert_eq!(browser.active(), page);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(
+            crate::live::views::ALERT_APPEAR_MS + 1,
+        ));
+    browser.redraw(cx);
+
+    let content = browser.bounds(cx, "content-card").expect("page card");
+    let alert = browser.bounds(cx, "meeting-alert").expect("calendar alert");
+    let close = browser
+        .bounds(cx, "meeting-alert-ignore")
+        .expect("ignore button");
+    let view = browser
+        .bounds(cx, "meeting-alert-view")
+        .expect("view event button");
+    assert_eq!(alert.origin - content.origin, point(px(8.), px(8.)));
+    assert_eq!(close.top() - alert.top(), px(8.));
+    assert_eq!(alert.right() - close.right(), px(8.));
+    assert_eq!(alert.right() - view.right(), px(12.));
+    assert_eq!(alert.bottom() - view.bottom(), px(12.));
+
+    browser.click(cx, "meeting-alert-view");
+    assert_eq!(browser.active(), calendar);
+}
+
+#[gpui::test]
 #[cfg(target_os = "macos")]
 fn switching_profiles_repaints_the_backdrop_and_the_tabs(cx: &mut TestAppContext) {
     let b = H::open(cx);

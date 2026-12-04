@@ -186,6 +186,7 @@ fn join_chip(
     primary: bool,
     msg: Msg,
     height: f32,
+    radius: f32,
 ) -> AnyElement {
     let (fill, ink) = if primary {
         (p.text, p.on_go)
@@ -196,7 +197,7 @@ fn join_chip(
         .id(id)
         .h(px(height))
         .px(px(8.))
-        .rounded(px(height / 2.))
+        .rounded(px(radius))
         .bg(fill)
         .when(primary, |d| {
             d.hover(|s| s.opacity(0.85)).active(|s| s.opacity(0.85))
@@ -406,6 +407,7 @@ pub fn calendar_preview(
                                         window: Some(window.clone()),
                                     }),
                                     24.,
+                                    ardia_theme::tokens::capsule(24.),
                                 )),
                         )
                     })
@@ -514,24 +516,92 @@ pub fn meeting_time_label(
     )
 }
 
-pub fn alert_position(window_width: f32, sidebar_right: Option<f32>) -> (f32, f32) {
-    let left = (window_width - sidebar_right.unwrap_or(0.0) - tokens::ALERT_WIDTH - 14.0)
-        .max(tokens::ALERT_EDGE);
-    (left, 52.0)
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct AlertFrame {
+    left: f32,
+    top: f32,
+    width: f32,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn meeting_alert(
+fn alert_frame(layout: &ChromeLayout) -> AlertFrame {
+    let edge = tokens::ALERT_EDGE;
+    let page = layout.page();
+    let align_right =
+        layout.trailing || layout.layout == ardia_state::model::EffectiveLayout::TopStrip;
+    let room = |start: f32, end: f32| end - start - 2.0 * edge;
+    let beside_peek = layout
+        .peek
+        .map(|_| layout.resting_peek())
+        .filter(|peek| peek.right() > page.x && peek.x < page.right())
+        .map(|peek| {
+            if align_right {
+                (page.x, page.right().min(peek.x))
+            } else {
+                (page.x.max(peek.right()), page.right())
+            }
+        })
+        .filter(|(start, end)| room(*start, *end) >= tokens::ALERT_MIN_WIDTH);
+    let (start, end) = beside_peek.unwrap_or((page.x, page.right()));
+    let width = room(start, end)
+        .clamp(tokens::ALERT_MIN_WIDTH, tokens::ALERT_WIDTH)
+        .min(room(0.0, layout.width).max(0.0));
+    let left = if align_right {
+        end - edge - width
+    } else {
+        start + edge
+    };
+    AlertFrame {
+        left: left.clamp(edge, (layout.width - width - edge).max(edge)),
+        top: page.y + edge,
+        width,
+    }
+}
+
+fn alert_dismiss_button(
     host: &dyn UiHost,
     p: &Palette,
     emit: &Emit,
-    window: &WindowId,
+    dismiss: Msg,
+    border: f32,
+) -> AnyElement {
+    let (fill, hover, pressed) = (p.url_pill, p.toolbar_hover, p.toolbar_pressed);
+    let inset = tokens::ALERT_CLOSE_INSET - border;
+    div()
+        .id("meeting-alert-ignore")
+        .debug_selector(|| "meeting-alert-ignore".into())
+        .absolute()
+        .top(px(inset))
+        .right(px(inset))
+        .size(px(tokens::ALERT_CLOSE_SIZE))
+        .rounded(px(tokens::ALERT_CLOSE_RADIUS))
+        .bg(fill)
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed))
+        .flex()
+        .items_center()
+        .justify_center()
+        .tooltip(crate::primitives::controls::tooltip("Ignore".into(), p))
+        .on_click(emit.click(dismiss))
+        .child(symbol(
+            host,
+            "xmark",
+            9.,
+            14.,
+            SymbolWeight::Semibold,
+            p.text,
+        ))
+        .into_any_element()
+}
+
+fn meeting_alert(
+    c: &crate::window::chrome::Chrome,
     view: &CalendarView,
     calendar_tab: Option<TabId>,
-    origin: (f32, f32),
+    frame: AlertFrame,
     now: i64,
 ) -> Option<AnyElement> {
-    let event = view.alert.clone()?;
+    let (host, p, emit, glass) = (c.host.as_ref(), c.p, c.emit, c.look.glass);
+    let event = view.alert.as_ref()?;
     let colors = live_colors(p);
     let running = event.start <= now;
     let calendar_name = view
@@ -540,14 +610,14 @@ pub fn meeting_alert(
         .find(|c| c.id == event.calendar_id)
         .map(|c| c.title.clone());
     let people: Vec<&Participant> = event.attendees.iter().filter(|a| !a.me).collect();
-    let who = attendees_label(&event);
-    let link = join_link(&event);
-    let related = related_links(&event);
+    let who = attendees_label(event);
+    let link = join_link(event);
+    let related = related_links(event);
     let join = |open_all: bool| {
         Msg::Calendar(CalendarCommand::Join {
             occurrence: event.occurrence.clone(),
             open_all,
-            window: Some(window.clone()),
+            window: Some(c.window.id.clone()),
         })
     };
     let dismiss = Msg::Calendar(CalendarCommand::Dismiss {
@@ -568,11 +638,13 @@ pub fn meeting_alert(
                 "video.fill",
                 true,
                 join(false),
-                30.,
+                tokens::ALERT_ACTION_HEIGHT,
+                tokens::ALERT_ACTION_RADIUS,
             )),
             (None, Some(tab)) => d.child(
                 div()
                     .id("meeting-alert-view")
+                    .debug_selector(|| "meeting-alert-view".into())
                     .on_click(emit.click(Msg::Store(Action::ActivateTab { tab: tab.clone() })))
                     .child(join_chip(
                         host,
@@ -583,7 +655,8 @@ pub fn meeting_alert(
                         "calendar",
                         false,
                         dismiss.clone(),
-                        30.,
+                        tokens::ALERT_ACTION_HEIGHT,
+                        tokens::ALERT_ACTION_RADIUS,
                     )),
             ),
             _ => d,
@@ -605,27 +678,34 @@ pub fn meeting_alert(
                         "square.stack",
                         false,
                         join(true),
-                        30.,
+                        tokens::ALERT_ACTION_HEIGHT,
+                        tokens::ALERT_ACTION_RADIUS,
                     )),
             )
         });
+    let border = if glass {
+        0.0
+    } else {
+        crate::primitives::controls::POPOVER_BORDER
+    };
     Some(
-        crate::primitives::controls::glass_panel("meeting-alert", p.glass, 16., p)
+        crate::primitives::controls::glass_panel("meeting-alert", glass, tokens::ALERT_RADIUS, p)
             .debug_selector(|| "meeting-alert".into())
             .absolute()
-            .left(px(origin.0))
-            .top(px(origin.1))
-            .w(px(tokens::ALERT_WIDTH))
-            .p(px(12.))
+            .left(px(frame.left))
+            .top(px(frame.top))
+            .w(px(frame.width))
+            .p(px(tokens::ALERT_PADDING - border))
             .flex()
             .flex_col()
             .gap(px(8.))
-            .occlude()
+            .child(alert_dismiss_button(host, p, emit, dismiss, border))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.))
+                    .pr(px(tokens::ALERT_HEADER_RESERVE))
                     .child(
                         div()
                             .size(px(tokens::CALENDAR_DOT))
@@ -658,28 +738,6 @@ pub fn meeting_alert(
                                         .child(format!(" · {name}")),
                                 )
                             }),
-                    )
-                    .child(
-                        div()
-                            .id("meeting-alert-ignore")
-                            .size(px(20.))
-                            .mr(px(-4.))
-                            .mt(px(-2.))
-                            .rounded(px(4.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .hover(move |s| s.bg(p.toolbar_hover))
-                            .tooltip(crate::primitives::controls::tooltip("Ignore".into(), p))
-                            .on_click(emit.click(dismiss))
-                            .child(symbol(
-                                host,
-                                "xmark",
-                                9.,
-                                14.,
-                                SymbolWeight::Semibold,
-                                p.icon,
-                            )),
                     ),
             )
             .child(
@@ -694,13 +752,13 @@ pub fn meeting_alert(
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text)
                             .line_clamp(2)
-                            .child(super::alert_title(&event).to_owned()),
+                            .child(super::alert_title(event).to_owned()),
                     )
                     .child(
                         div()
                             .text_size(px(crate::primitives::tokens::type_size::small()))
                             .text_color(p.text_secondary)
-                            .child(time_range(&event)),
+                            .child(time_range(event)),
                     ),
             )
             .when(!people.is_empty(), |d| {
@@ -718,7 +776,7 @@ pub fn meeting_alert(
                                 .text_size(px(crate::primitives::tokens::type_size::small()))
                                 .text_color(p.text_secondary)
                                 .child(if who.is_empty() {
-                                    guests_label(&event)
+                                    guests_label(event)
                                 } else {
                                     who.clone()
                                 }),
@@ -731,94 +789,27 @@ pub fn meeting_alert(
                 SharedString::from(format!("meeting-alert:{}", event.occurrence)),
                 Animation::new(Duration::from_millis(ALERT_APPEAR_MS))
                     .with_easing(|t| ardia_theme::motion::ease_out_cubic(f64::from(t)) as f32),
-                move |d, t| d.opacity(t).top(px(origin.1 - 10.0 * (1.0 - t))),
+                move |d, t| d.opacity(t).top(px(frame.top - 10.0 * (1.0 - t))),
             )
             .into_any_element(),
     )
-}
-
-thread_local! {
-    static CALENDAR_ANCHORS: std::cell::RefCell<std::collections::HashMap<String, (f32, f32, f32, f32)>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-pub fn calendar_anchor(window: &str) -> Option<(f32, f32, f32, f32)> {
-    CALENDAR_ANCHORS.with(|a| a.borrow().get(window).copied())
-}
-
-pub(crate) fn forget_window(window: &str) {
-    CALENDAR_ANCHORS.with(|a| crate::window::forget::drop_window_keys(&mut a.borrow_mut(), window));
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![(
-        "live::views::CALENDAR_ANCHORS",
-        CALENDAR_ANCHORS.with(|a| crate::window::forget::count_window_keys(&a.borrow(), window)),
-    )]
-}
-
-pub fn alert_origin(
-    anchor: Option<(f32, f32, f32, f32)>,
-    sidebar_right: bool,
-    window_width: f32,
-    right_sidebar_width: Option<f32>,
-) -> (f32, f32) {
-    match anchor {
-        Some((x, y, w, _)) => {
-            let left = if sidebar_right {
-                x - tokens::ALERT_EDGE - tokens::ALERT_WIDTH
-            } else {
-                x + w + tokens::ALERT_EDGE
-            };
-            (left, (y - 4.0).max(tokens::ALERT_EDGE))
-        }
-        None => alert_position(window_width, right_sidebar_width),
-    }
-}
-
-pub fn alert_right_clearance(layout: &ChromeLayout, on_right: bool) -> Option<f32> {
-    if !on_right {
-        return None;
-    }
-    if layout.sidebar.is_some() {
-        return Some(layout.sidebar_width);
-    }
-    layout.peek.map(|peek| layout.frame.peek.left + peek.w)
 }
 
 pub fn tile_badge(c: &crate::window::chrome::Chrome, tab: &Tab) -> Option<AnyElement> {
     if !calendar_tab(tab) {
         return None;
     }
-    let key = c.window.id.as_str().to_owned();
-    let probe = gpui::canvas(
-        move |bounds, _, _| {
-            let rect = (
-                crate::scale::points(bounds.origin.x),
-                crate::scale::points(bounds.origin.y),
-                crate::scale::points(bounds.size.width),
-                crate::scale::points(bounds.size.height),
-            );
-            CALENDAR_ANCHORS.with(|a| a.borrow_mut().insert(key.clone(), rect));
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full();
     let now = chrono::Utc::now().timestamp_millis();
     let badge = c
         .host
         .calendar()
         .zip(c.host.live())
-        .and_then(|(view, live)| next_meeting_text(&view, &live, tab, now))
-        .map(|text| next_meeting_badge(c.p, &text, tab.id.as_str()));
+        .and_then(|(view, live)| next_meeting_text(&view, &live, tab, now))?;
     Some(
         div()
             .absolute()
             .inset_0()
-            .child(probe)
-            .children(badge)
+            .child(next_meeting_badge(c.p, &badge, tab.id.as_str()))
             .into_any_element(),
     )
 }
@@ -854,11 +845,7 @@ pub fn calendar_card(c: &crate::window::chrome::Chrome, tab: &Tab) -> Option<Any
     )
 }
 
-pub fn window_alert(
-    c: &crate::window::chrome::Chrome,
-    window_width: f32,
-    front: bool,
-) -> Option<AnyElement> {
+pub fn window_alert(c: &crate::window::chrome::Chrome, front: bool) -> Option<AnyElement> {
     if !front {
         return None;
     }
@@ -871,23 +858,7 @@ pub fn window_alert(
         .into_iter()
         .find(|t| calendar_tab(t))
         .map(|t| t.id.clone());
-    let on_right = c.state.settings.sidebar_side == ardia_state::model::SidebarSide::Right;
-    let right = alert_right_clearance(c.layout, on_right);
-    let anchor = c
-        .layout
-        .sidebar
-        .and(calendar_tab.as_ref())
-        .and_then(|_| calendar_anchor(c.window.id.as_str()));
-    meeting_alert(
-        c.host.as_ref(),
-        c.p,
-        c.emit,
-        &c.window.id,
-        &view,
-        calendar_tab,
-        alert_origin(anchor, on_right, window_width, right),
-        now,
-    )
+    meeting_alert(c, &view, calendar_tab, alert_frame(c.layout), now)
 }
 
 #[cfg(test)]
@@ -896,15 +867,19 @@ mod tests {
     use crate::live::CalendarAccess;
 
     #[test]
-    fn the_alert_clears_a_floating_sidebar_on_the_right_where_it_rests() {
-        let sliding = crate::window::layout::floating_for_tests(true, 0.5);
-        let resting = crate::window::layout::floating_for_tests(true, 1.0);
-        let clearance = alert_right_clearance(&resting, true).expect("clears the sidebar");
-        assert_eq!(alert_right_clearance(&sliding, true), Some(clearance));
-        let rest = resting.peek.expect("a floating sidebar");
-        assert!(alert_position(1360.0, Some(clearance)).0 + tokens::ALERT_WIDTH < rest.x);
-        let leading = crate::window::layout::floating_for_tests(false, 1.0);
-        assert_eq!(alert_right_clearance(&leading, false), None);
+    fn the_alert_clears_a_floating_sidebar_where_it_rests() {
+        for trailing in [false, true] {
+            let sliding = crate::window::layout::floating_for_tests(trailing, 0.5);
+            let resting = crate::window::layout::floating_for_tests(trailing, 1.0);
+            assert_eq!(alert_frame(&sliding), alert_frame(&resting));
+            let rest = resting.peek.expect("a floating sidebar");
+            let frame = alert_frame(&resting);
+            if trailing {
+                assert!(frame.left + frame.width < rest.x);
+            } else {
+                assert!(frame.left > rest.right());
+            }
+        }
     }
 
     fn event(start: i64, end: i64) -> CalendarEvent {
@@ -968,18 +943,152 @@ mod tests {
     }
 
     #[test]
-    fn clock_and_positions() {
+    fn clock_and_color() {
         assert!(clock_time(0).ends_with("M"));
-        assert_eq!(alert_position(1000.0, None), (1000.0 - 300.0 - 14.0, 52.0));
-        assert_eq!(alert_position(200.0, Some(100.0)).0, 8.0);
-        assert_eq!(
-            alert_origin(Some((10.0, 100.0, 40.0, 40.0)), false, 1000.0, None),
-            (58.0, 96.0)
-        );
-        assert_eq!(
-            alert_origin(Some((700.0, 2.0, 40.0, 40.0)), true, 1000.0, None),
-            (392.0, 8.0)
-        );
         assert_eq!(hex_color("#1A73E8"), Hsla::from(rgba(0x1A73_E8FF)));
+    }
+
+    fn layout(
+        layout: ardia_state::model::EffectiveLayout,
+        trailing: bool,
+        dock: f32,
+        peek: f32,
+        width: f32,
+    ) -> crate::window::layout::ChromeLayout {
+        crate::window::layout::chrome_layout(crate::window::layout::LayoutInput {
+            width,
+            height: 900.0,
+            layout,
+            inset: 9.0,
+            sidebar_width: 240.0,
+            trailing,
+            dock,
+            peek,
+            compact: false,
+            full_screen: false,
+            page_full_screen: false,
+            has_sidebar: true,
+            field_hidden: false,
+            window_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
+            window_edge_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
+        })
+    }
+
+    fn assert_near(a: f32, b: f32) {
+        assert!((a - b).abs() < 1e-3, "{a} != {b}");
+    }
+
+    fn assert_leading_corner(l: &crate::window::layout::ChromeLayout, start: f32) {
+        let f = alert_frame(l);
+        let page = l.page();
+        assert_near(f.left - start, tokens::ALERT_EDGE);
+        assert_near(f.top - page.y, tokens::ALERT_EDGE);
+        assert_near(f.width, tokens::ALERT_WIDTH);
+    }
+
+    fn assert_trailing_corner(l: &crate::window::layout::ChromeLayout, end: f32) {
+        let f = alert_frame(l);
+        let page = l.page();
+        assert_near(end - (f.left + f.width), tokens::ALERT_EDGE);
+        assert_near(f.top - page.y, tokens::ALERT_EDGE);
+        assert_near(f.width, tokens::ALERT_WIDTH);
+    }
+
+    #[test]
+    fn the_alert_sits_one_edge_inset_into_the_pages_leading_corner() {
+        use ardia_state::model::EffectiveLayout::{ArcSidebar, Sidebar};
+        for kind in [ArcSidebar, Sidebar] {
+            let docked = layout(kind, false, 1.0, 0.0, 1400.0);
+            assert!(docked.sidebar.is_some());
+            assert_leading_corner(&docked, docked.page().x);
+            let hidden = layout(kind, false, 0.0, 0.0, 1400.0);
+            assert!(hidden.sidebar.is_none() && hidden.peek.is_none());
+            assert_leading_corner(&hidden, hidden.page().x);
+            let floating = layout(kind, false, 0.0, 1.0, 1400.0);
+            let peek = floating.peek.expect("floating sidebar");
+            assert!(peek.right() > floating.page().x);
+            assert_leading_corner(&floating, peek.right());
+        }
+        let arc = layout(ArcSidebar, false, 1.0, 0.0, 1400.0);
+        assert_eq!(arc.toolbar, 0.0);
+        assert_near(alert_frame(&arc).top, arc.card.y + tokens::ALERT_EDGE);
+        let classic = layout(Sidebar, false, 1.0, 0.0, 1400.0);
+        assert!(classic.toolbar > 0.0);
+        assert_eq!(
+            alert_frame(&classic).top,
+            classic.card.y + classic.toolbar + tokens::ALERT_EDGE
+        );
+    }
+
+    #[test]
+    fn a_right_sidebar_mirrors_the_alert_into_the_trailing_corner() {
+        use ardia_state::model::EffectiveLayout::{ArcSidebar, Sidebar};
+        for kind in [ArcSidebar, Sidebar] {
+            let docked = layout(kind, true, 1.0, 0.0, 1400.0);
+            assert_trailing_corner(&docked, docked.page().right());
+            let hidden = layout(kind, true, 0.0, 0.0, 1400.0);
+            assert_trailing_corner(&hidden, hidden.page().right());
+            let floating = layout(kind, true, 0.0, 1.0, 1400.0);
+            let peek = floating.peek.expect("floating sidebar");
+            assert!(peek.x < floating.page().right());
+            assert_trailing_corner(&floating, peek.x);
+        }
+    }
+
+    #[test]
+    fn the_top_strip_puts_the_alert_in_the_pages_right_corner() {
+        let strip = layout(
+            ardia_state::model::EffectiveLayout::TopStrip,
+            false,
+            1.0,
+            0.0,
+            1400.0,
+        );
+        assert!(strip.strip.is_some());
+        assert_trailing_corner(&strip, strip.page().right());
+        assert!(alert_frame(&strip).top > strip.strip.expect("strip").bottom());
+    }
+
+    #[test]
+    fn a_narrow_page_shrinks_the_alert_to_fit_between_equal_edges() {
+        use ardia_state::model::EffectiveLayout::ArcSidebar;
+        for trailing in [false, true] {
+            let narrow = layout(ArcSidebar, trailing, 1.0, 0.0, 520.0);
+            let page = narrow.page();
+            assert!(page.w < tokens::ALERT_WIDTH + 2.0 * tokens::ALERT_EDGE);
+            let f = alert_frame(&narrow);
+            assert_near(f.left - page.x, tokens::ALERT_EDGE);
+            assert_near(page.right() - (f.left + f.width), tokens::ALERT_EDGE);
+        }
+    }
+
+    #[test]
+    fn a_floating_sidebar_that_leaves_too_little_room_falls_back_to_the_page() {
+        use ardia_state::model::EffectiveLayout::ArcSidebar;
+        for trailing in [false, true] {
+            let tight = layout(ArcSidebar, trailing, 0.0, 1.0, 420.0);
+            let peek = tight.peek.expect("floating sidebar");
+            let page = tight.page();
+            let beside = if trailing {
+                peek.x - page.x
+            } else {
+                page.right() - peek.right()
+            };
+            assert!(beside - 2.0 * tokens::ALERT_EDGE < tokens::ALERT_MIN_WIDTH);
+            let f = alert_frame(&tight);
+            assert_near(f.top - page.y, tokens::ALERT_EDGE);
+            assert_near(f.width, tokens::ALERT_WIDTH);
+            if trailing {
+                assert_near(page.right() - (f.left + f.width), tokens::ALERT_EDGE);
+            } else {
+                assert_near(f.left - page.x, tokens::ALERT_EDGE);
+            }
+        }
+        let tiny = layout(ArcSidebar, false, 1.0, 0.0, 300.0);
+        assert_near(alert_frame(&tiny).width, tokens::ALERT_MIN_WIDTH);
+        assert_near(
+            alert_frame(&tiny).left + alert_frame(&tiny).width,
+            tiny.width - tokens::ALERT_EDGE,
+        );
     }
 }

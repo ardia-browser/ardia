@@ -11,8 +11,7 @@ use ardia_state::persistence::DataDir;
 use serde_json::Value;
 use uuid::Uuid;
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PIPE_CONNECTED, HLOCAL, INVALID_HANDLE_VALUE,
-    LocalFree,
+    ERROR_FILE_NOT_FOUND, ERROR_PIPE_CONNECTED, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -347,23 +346,18 @@ fn pipe_exists(name: &str) -> bool {
     io::Error::last_os_error().raw_os_error() != Some(ERROR_FILE_NOT_FOUND as i32)
 }
 
-fn first_instance_conflict(name: &str, problem: io::Error) -> io::Error {
-    if problem.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) && pipe_exists(name) {
-        ardia_telemetry::counts::count("cli_socket_lock_refusals");
-        return io::Error::new(
-            io::ErrorKind::AddrInUse,
-            "another Ardia is serving this control pipe",
-        );
-    }
-    problem
-}
-
 fn create_pool(data: &Path, name: &str, descriptor: &Descriptor) -> io::Result<Vec<Pipe>> {
     let mut instances = Vec::with_capacity(PIPE_INSTANCES);
-    instances.push(
-        create_instance(name, true, descriptor)
-            .map_err(|problem| first_instance_conflict(name, problem))?,
-    );
+    let first = super::claim_first_instance(
+        || create_instance(name, true, descriptor),
+        || pipe_exists(name),
+    )
+    .inspect_err(|problem| {
+        if problem.kind() == io::ErrorKind::AddrInUse {
+            ardia_telemetry::counts::count("cli_socket_lock_refusals");
+        }
+    })?;
+    instances.push(first);
     let mut directory = String::new();
     for _ in 0..MAX_CONNECTIONS {
         use std::fmt::Write as _;

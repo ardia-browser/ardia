@@ -27,6 +27,7 @@ const MAX_RETRY: Duration = Duration::from_secs(2);
 const BUSY_RETRIES: u32 = 40;
 const PENDING_RETRIES: u32 = 8;
 const TROUBLE_RETRIES: u32 = 4;
+const WATCH_ATTEMPTS: u32 = 5;
 const BLOCKED_MESSAGE: &str =
     "Ardia Scripts can only hold content scripts, and the engine blocked this copy.";
 const UNFINISHED_MESSAGE: &str = "The Scripts install didn't finish: Scripts/extension/generation is missing or older than Scripts/generation.";
@@ -95,14 +96,12 @@ fn try_shared(file: std::fs::File) -> io::Result<Option<Held>> {
 
 pub fn chromium_version(version: &str) -> bool {
     let parts: Vec<&str> = version.split('.').collect();
-    let well_formed = (1..=4).contains(&parts.len())
+    (1..=4).contains(&parts.len())
         && parts.iter().all(|part| {
             !part.is_empty()
                 && part.bytes().all(|b| b.is_ascii_digit())
-                && (part.len() == 1 || !part.starts_with('0'))
                 && part.parse::<u32>().is_ok_and(|value| value <= 65_535)
-        });
-    well_formed && parts.iter().any(|part| *part != "0")
+        })
 }
 
 #[cfg(unix)]
@@ -732,8 +731,7 @@ fn validate_in(ext: &Dir, token: &mut String) -> Result<(), String> {
     };
     if !chromium_version(version) {
         return Err(
-            "version must be one to four dot-separated whole numbers from 0 to 65535, not all zero"
-                .into(),
+            "version must be one to four dot-separated whole numbers from 0 to 65535".into(),
         );
     }
     if let Some(description) = manifest.get("description")
@@ -1086,26 +1084,13 @@ async fn load_in_profile(
     if halted() {
         return None;
     }
-    if let Some(existing) = list.iter().find(|ext| loaded_from(ext, path)) {
-        let enabled = existing.get("enabled") == Some(&Value::Bool(true));
-        let blocked = existing.get("blockedByPolicy") == Some(&Value::Bool(true));
-        if !enabled
-            && !blocked
-            && let Some(id) = existing.get("id").and_then(Value::as_str)
-        {
-            if let Err(error) = Services::new(engine.as_ref(), profile)
-                .extensions()
-                .reload(id)
-                .await
-            {
-                return Some(ScriptsOutcome::Error(error.to_string()));
-            }
-            if halted() {
-                return None;
-            }
-            return Some(reloaded_outcome(engine, profile, path, id).await);
-        }
-    }
+    let kept_disabled = list
+        .iter()
+        .find(|ext| loaded_from(ext, path))
+        .is_some_and(|ext| {
+            ext.get("enabled") != Some(&Value::Bool(true))
+                && ext.get("blockedByPolicy") != Some(&Value::Bool(true))
+        });
     let installed = match Services::new(engine.as_ref(), profile)
         .extensions()
         .install(path)
@@ -1130,9 +1115,6 @@ async fn load_in_profile(
     else {
         return Some(ScriptsOutcome::Error("The extension didn't load.".into()));
     };
-    if loaded.get("enabled") == Some(&Value::Bool(true)) {
-        return Some(ScriptsOutcome::Ok);
-    }
     if loaded.get("blockedByPolicy") == Some(&Value::Bool(true)) {
         let message = loaded
             .get("errors")
@@ -1141,6 +1123,26 @@ async fn load_in_profile(
             .and_then(Value::as_str)
             .unwrap_or(BLOCKED_MESSAGE);
         return Some(ScriptsOutcome::Error(message.to_owned()));
+    }
+    if loaded.get("enabled") == Some(&Value::Bool(true)) {
+        if !kept_disabled {
+            return Some(ScriptsOutcome::Ok);
+        }
+        if halted() {
+            return None;
+        }
+        return Some(
+            match Services::new(engine.as_ref(), profile)
+                .extensions()
+                .set_enabled(id, false)
+                .await
+            {
+                Ok(_) => ScriptsOutcome::Disabled,
+                Err(error) => ScriptsOutcome::Error(format!(
+                    "The new copy loaded but couldn't be kept disabled: {error}"
+                )),
+            },
+        );
     }
     let state = loaded
         .get("state")
@@ -1151,33 +1153,6 @@ async fn load_in_profile(
     } else {
         ScriptsOutcome::Error(format!("The extension is {}.", state.to_lowercase()))
     })
-}
-
-async fn reloaded_outcome(
-    engine: &Arc<dyn BrowserEngine>,
-    profile: &str,
-    path: &str,
-    id: &str,
-) -> ScriptsOutcome {
-    let list = match list_extensions(engine, profile).await {
-        Ok(list) => list,
-        Err(error) => return ScriptsOutcome::Error(error),
-    };
-    let Some(reloaded) = list
-        .iter()
-        .find(|ext| ext.get("id").and_then(Value::as_str) == Some(id) && loaded_from(ext, path))
-    else {
-        return ScriptsOutcome::Error("The extension didn't reload.".into());
-    };
-    let first_error = reloaded
-        .get("errors")
-        .and_then(Value::as_array)
-        .and_then(|errors| errors.first())
-        .and_then(Value::as_str);
-    match first_error {
-        Some(error) => ScriptsOutcome::Error(error.to_owned()),
-        None => ScriptsOutcome::Disabled,
-    }
 }
 
 async fn unload_in_profile(
@@ -1328,6 +1303,9 @@ struct Inner {
     stream_live: bool,
     passes_before_stream: u64,
     in_pass: bool,
+    watch_attempts: u32,
+    watch_retry_at: Option<Instant>,
+    watch_starts: u64,
 }
 
 #[cfg(test)]
@@ -1338,6 +1316,8 @@ struct Shared {
     options: Options,
     inner: Mutex<Inner>,
     changed: Condvar,
+    #[cfg(test)]
+    refuse_streams: std::sync::atomic::AtomicU32,
     #[cfg(test)]
     before_snapshot: Mutex<Option<Hook>>,
     #[cfg(test)]
@@ -1412,29 +1392,45 @@ impl Shared {
             if inner.stopped {
                 return Step::Exit;
             }
-            if inner.watching != inner.watch_active {
-                return Step::Watch(inner.watching);
+            if !inner.watching && inner.watch_active {
+                return Step::Watch(false);
+            }
+            let watch_due = match inner.watch_retry_at {
+                Some(at) if Instant::now() < at => Some(at),
+                _ => None,
+            };
+            if inner.watching && !inner.watch_active && watch_due.is_none() {
+                return Step::Watch(true);
             }
             if inner.watching && inner.rearm {
                 inner.rearm = false;
                 return Step::Rearm;
             }
-            if inner.watching && inner.dirty {
+            let armed = inner.watch_active;
+            if inner.watching && armed && inner.dirty {
                 inner.dirty = false;
+                inner.in_pass = true;
                 return Step::Pass;
             }
-            let due = inner.retry.as_ref().and_then(|retry| retry.at);
-            match due {
-                Some(at) if inner.watching => {
-                    if Instant::now() >= at {
-                        if let Some(retry) = inner.retry.as_mut() {
-                            retry.at = None;
-                        }
-                        return Step::Pass;
-                    }
+            let due = inner
+                .retry
+                .as_ref()
+                .and_then(|retry| retry.at)
+                .filter(|_| inner.watching && armed);
+            if let Some(at) = due
+                && Instant::now() >= at
+            {
+                if let Some(retry) = inner.retry.as_mut() {
+                    retry.at = None;
+                }
+                inner.in_pass = true;
+                return Step::Pass;
+            }
+            match [due, watch_due].into_iter().flatten().min() {
+                Some(at) => {
                     let _ = self.changed.wait_until(&mut inner, at);
                 }
-                _ => self.changed.wait(&mut inner),
+                None => self.changed.wait(&mut inner),
             }
         }
     }
@@ -1445,10 +1441,7 @@ impl Shared {
             if inner.stopped || !inner.watching {
                 return false;
             }
-            let attempts = match inner.retry {
-                Some(retry) if retry.kind == kind => retry.attempts + 1,
-                _ => 1,
-            };
+            let attempts = inner.retry.map_or(1, |retry| retry.attempts + 1);
             if attempts > kind.limit() {
                 inner.retry = Some(Retry {
                     kind,
@@ -1843,9 +1836,24 @@ async fn run_jobs(
 }
 
 fn start_stream(shared: &Shared, watcher: &FolderWatcher) -> bool {
+    shared.inner.lock().watch_starts += 1;
     let _ = open_scripts(&shared.data_dir);
     watcher.watch(watch_roots(&shared.data_dir));
     watcher.flush();
+    #[cfg(test)]
+    if shared
+        .refuse_streams
+        .try_update(
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+            |left| left.checked_sub(1),
+        )
+        .is_ok()
+    {
+        watcher.stop();
+        log::warn!("[scripts] the Scripts folder watcher didn't start");
+        return false;
+    }
     let live = watcher.watching();
     if !live {
         log::warn!("[scripts] the Scripts folder watcher didn't start");
@@ -1870,10 +1878,34 @@ fn worker(shared: Arc<Shared>, watcher: Arc<FolderWatcher>, coordinator: Weak<Ap
                     false
                 };
                 let mut inner = shared.inner.lock();
-                inner.watch_active = on;
                 inner.stream_live = live;
-                if on {
+                if !on {
+                    inner.watch_active = false;
+                    inner.watch_attempts = 0;
+                    inner.watch_retry_at = None;
+                } else if live || !shared.options.watch_folder {
+                    inner.watch_active = true;
+                    inner.watch_attempts = 0;
+                    inner.watch_retry_at = None;
                     inner.dirty = true;
+                } else {
+                    inner.watch_attempts += 1;
+                    if inner.watch_attempts >= WATCH_ATTEMPTS {
+                        log::warn!(
+                            "[scripts] reconciling without a folder watcher until the next wake"
+                        );
+                        inner.watch_active = true;
+                        inner.watch_retry_at = None;
+                        inner.dirty = true;
+                    } else {
+                        let shift = inner.watch_attempts.saturating_sub(1).min(16);
+                        let wait = shared
+                            .options
+                            .first_retry
+                            .saturating_mul(1u32 << shift)
+                            .min(shared.options.max_retry);
+                        inner.watch_retry_at = Some(Instant::now() + wait);
+                    }
                 }
             }
             Step::Rearm if shared.options.watch_folder => {
@@ -1881,11 +1913,13 @@ fn worker(shared: Arc<Shared>, watcher: Arc<FolderWatcher>, coordinator: Weak<Ap
                 let live = start_stream(&shared, &watcher);
                 let mut inner = shared.inner.lock();
                 inner.stream_live = live;
+                if !live {
+                    inner.watch_active = false;
+                }
                 inner.dirty = true;
             }
             Step::Rearm => {}
             Step::Pass => {
-                shared.inner.lock().in_pass = true;
                 shared.pass(&coordinator);
                 shared.inner.lock().in_pass = false;
             }
@@ -1914,6 +1948,8 @@ impl UserScripts {
             options,
             inner: Mutex::new(Inner::default()),
             changed: Condvar::new(),
+            #[cfg(test)]
+            refuse_streams: std::sync::atomic::AtomicU32::new(0),
             #[cfg(test)]
             before_snapshot: Mutex::new(None),
             #[cfg(test)]
@@ -1992,9 +2028,15 @@ impl UserScripts {
             if inner.stopped || !inner.watching {
                 return;
             }
-            inner.rearm = true;
             inner.dirty = true;
             inner.retry = None;
+            inner.watch_attempts = 0;
+            inner.watch_retry_at = None;
+            if self.shared.options.watch_folder && !inner.stream_live {
+                inner.watch_active = false;
+            } else {
+                inner.rearm = true;
+            }
         }
         self.shared.changed.notify_all();
     }
@@ -2752,21 +2794,29 @@ mod tests {
 
     #[test]
     fn manifest_versions_follow_chromium_rules() {
-        for good in ["1", "0.1", "1.2.3.4", "65535.0.0.1", "10.0"] {
+        for good in [
+            "1",
+            "0.1",
+            "1.2.3.4",
+            "65535.0.0.1",
+            "10.0",
+            "0",
+            "0.0.0",
+            "1.002.3",
+        ] {
             assert!(chromium_version(good), "{good}");
         }
         for bad in [
             "",
             "invalid",
-            "0",
-            "0.0.0",
-            "1.02",
             "1.2.3.4.5",
             "65536",
             "1..2",
             "-1",
+            "+1",
             "1.2a",
             " 1",
+            "1.",
         ] {
             assert!(!chromium_version(bad), "{bad}");
         }
@@ -2786,24 +2836,43 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn a_disabled_copy_that_fails_to_reload_reports_the_error_instead_of_applied() {
-        let dir = tempfile::tempdir().unwrap();
-        let rig = rig(dir.path(), true);
-        write_generation(dir.path(), 1, "one");
-        let path = extension_path_string(dir.path());
+    fn disabled_engine(
+        rig: &Rig,
+        path: String,
+        loads: bool,
+    ) -> (Arc<AtomicUsize>, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+        let enabled = Arc::new(parking_lot::Mutex::new(false));
+        let installs = Arc::new(AtomicUsize::new(0));
         let reloads = Arc::new(AtomicUsize::new(0));
+        let disables = Arc::new(AtomicUsize::new(0));
         {
+            let enabled = Arc::clone(&enabled);
             rig.engine
                 .set_service_handler("ac_extensions_list", move |_, _| {
+                    let on = *enabled.lock();
                     Ok(json!({ "extensions": [{
                         "id": "scripts-ext-id",
                         "path": path,
-                        "enabled": false,
-                        "state": "DISABLED",
+                        "enabled": on,
+                        "state": if on { "ENABLED" } else { "DISABLED" },
                         "blockedByPolicy": false,
-                        "errors": ["Required value 'version' is missing or invalid."]
+                        "errors": []
                     }] }))
+                });
+        }
+        {
+            let enabled = Arc::clone(&enabled);
+            let installs = Arc::clone(&installs);
+            rig.engine
+                .set_service_handler("ac_extensions_install", move |_, _| {
+                    installs.fetch_add(1, Ordering::SeqCst);
+                    if !loads {
+                        return Err(ardia_engine::EngineError::failed(
+                            "Invalid value for 'content_scripts[0].matches[0]'.",
+                        ));
+                    }
+                    *enabled.lock() = true;
+                    Ok(json!({ "id": "scripts-ext-id" }))
                 });
         }
         {
@@ -2811,17 +2880,67 @@ mod tests {
             rig.engine
                 .set_service_handler("ac_extensions_reload", move |_, _| {
                     reloads.fetch_add(1, Ordering::SeqCst);
-                    Ok(json!({ "ok": true }))
+                    Ok(json!({}))
                 });
         }
+        {
+            let enabled = Arc::clone(&enabled);
+            let disables = Arc::clone(&disables);
+            rig.engine
+                .set_service_handler("ac_extensions_set_enabled", move |_, args| {
+                    if args["enabled"] == json!(false) {
+                        disables.fetch_add(1, Ordering::SeqCst);
+                        *enabled.lock() = false;
+                    }
+                    Ok(json!({}))
+                });
+        }
+        (installs, reloads, disables)
+    }
+
+    #[test]
+    fn a_disabled_copy_whose_new_load_fails_reports_the_error_even_while_the_list_is_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let (installs, reloads, disables) =
+            disabled_engine(&rig, extension_path_string(dir.path()), false);
         let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
-        pump_until(&rig.app, "the reload error", || {
+        pump_until(&rig.app, "the load error", || {
             status(dir.path())["profiles"][&profile_name(&rig.app)]["error"]
                 .as_str()
-                .is_some_and(|e| e.contains("version"))
+                .is_some_and(|e| e.contains("matches"))
         });
-        assert_eq!(reloads.load(Ordering::SeqCst), 1);
+        assert_eq!(installs.load(Ordering::SeqCst), 1);
+        assert_eq!(reloads.load(Ordering::SeqCst), 0);
+        assert_eq!(disables.load(Ordering::SeqCst), 0);
         assert!(scripts.shared.inner.lock().applied.is_empty());
+        scripts.stop();
+    }
+
+    #[test]
+    fn a_disabled_copy_is_confirmed_by_a_finished_load_and_stays_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let (installs, reloads, disables) =
+            disabled_engine(&rig, extension_path_string(dir.path()), true);
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        pump_until(&rig.app, "disabled status", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["disabled"] == json!(true)
+        });
+        assert_eq!(installs.load(Ordering::SeqCst), 1);
+        assert_eq!(reloads.load(Ordering::SeqCst), 0);
+        assert_eq!(disables.load(Ordering::SeqCst), 1);
+        assert!(
+            scripts
+                .shared
+                .inner
+                .lock()
+                .applied
+                .values()
+                .any(|applied| applied.outcome == ScriptsOutcome::Disabled)
+        );
         scripts.stop();
     }
 
@@ -2889,6 +3008,129 @@ mod tests {
         )
         .unwrap();
         assert!(tree.lock_shared("linked.lock").is_err());
+    }
+
+    #[test]
+    fn a_watcher_that_fails_to_start_is_retried_before_any_pass_and_then_armed() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        let scripts = UserScripts::start_with_options(
+            &rig.app,
+            dir.path().to_path_buf(),
+            Options {
+                watch_folder: true,
+                ..FAST
+            },
+        );
+        pump_until(&rig.app, "the first live stream", || {
+            let inner = scripts.shared.inner.lock();
+            inner.stream_live && inner.passes > 0 && !inner.in_pass
+        });
+        let (starts, passes_before) = {
+            let mut inner = scripts.shared.inner.lock();
+            inner.stream_live = false;
+            (inner.watch_starts, inner.passes)
+        };
+        scripts
+            .shared
+            .refuse_streams
+            .store(2, std::sync::atomic::Ordering::Release);
+        scripts.wake();
+        pump_until(&rig.app, "the stream to come back", || {
+            let inner = scripts.shared.inner.lock();
+            inner.stream_live && inner.watch_active
+        });
+        let inner = scripts.shared.inner.lock();
+        assert_eq!(inner.watch_starts, starts + 3);
+        assert_eq!(inner.passes_before_stream, 0);
+        assert!(inner.passes >= passes_before);
+        drop(inner);
+        scripts.stop();
+    }
+
+    #[test]
+    fn a_watcher_that_never_starts_stops_retrying_and_still_reconciles() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let scripts = UserScripts::start_with_options(
+            &rig.app,
+            dir.path().to_path_buf(),
+            Options {
+                watch_folder: true,
+                ..FAST
+            },
+        );
+        pump_until(&rig.app, "the first live stream", || {
+            scripts.shared.inner.lock().stream_live
+        });
+        let starts = {
+            let mut inner = scripts.shared.inner.lock();
+            inner.stream_live = false;
+            inner.watch_starts
+        };
+        scripts
+            .shared
+            .refuse_streams
+            .store(1_000, std::sync::atomic::Ordering::Release);
+        scripts.wake();
+        pump_until(&rig.app, "degraded but armed", || {
+            let inner = scripts.shared.inner.lock();
+            inner.watch_active && !inner.stream_live && !inner.dirty && !inner.in_pass
+        });
+        pump_for(&rig.app, Duration::from_millis(150));
+        let inner = scripts.shared.inner.lock();
+        assert_eq!(inner.watch_starts, starts + u64::from(WATCH_ATTEMPTS));
+        assert!(inner.watch_retry_at.is_none());
+        drop(inner);
+        assert_eq!(status_generation(dir.path()), Some(1));
+        scripts.stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn alternating_busy_and_unfinished_states_share_one_retry_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        std::fs::write(scripts_dir(dir.path()).join(GENERATION_FILE), "2\n").unwrap();
+        let scripts = UserScripts::start_with_options(
+            &rig.app,
+            dir.path().to_path_buf(),
+            Options {
+                first_retry: Duration::from_millis(1),
+                max_retry: Duration::from_millis(1),
+                watch_folder: false,
+            },
+        );
+        let held: Arc<Mutex<Option<std::fs::File>>> = Arc::new(Mutex::new(None));
+        let turns = Arc::new(AtomicUsize::new(0));
+        {
+            let held = Arc::clone(&held);
+            let turns = Arc::clone(&turns);
+            let data = dir.path().to_path_buf();
+            *scripts.shared.before_snapshot.lock() = Some(Box::new(move || {
+                let mut slot = held.lock();
+                if turns.fetch_add(1, Ordering::SeqCst) % 2 == 0 {
+                    *slot = Some(hold_writer_lock(&data));
+                } else {
+                    slot.take();
+                }
+            }));
+        }
+        pump_until(&rig.app, "the shared budget to run out", || {
+            let inner = scripts.shared.inner.lock();
+            !inner.in_pass
+                && !inner.dirty
+                && inner.retry.is_none_or(|retry| retry.at.is_none())
+                && inner.passes > 2
+        });
+        pump_for(&rig.app, Duration::from_millis(100));
+        let spent = passes(&scripts);
+        assert!(spent <= u64::from(PENDING_RETRIES) + 3, "{spent}");
+        pump_for(&rig.app, Duration::from_millis(100));
+        assert_eq!(passes(&scripts), spent);
+        scripts.stop();
     }
 
     #[test]

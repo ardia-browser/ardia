@@ -11,6 +11,8 @@ use crate::site::{SiteAnswer, SiteMsg, SitePage, SitePanel};
 use crate::tests::support::Browser;
 use ardia_state::windows::Popover;
 
+mod prompt_layout;
+
 fn web_browser(cx: &mut TestAppContext) -> (Browser, ardia_state::TabId) {
     let browser = Browser::open(cx);
     let tab = browser.new_tab(cx, "https://news.example/story");

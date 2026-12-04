@@ -767,12 +767,51 @@ mod mac {
         }
     }
 
+    fn shoot_external_app_remember_text() {
+        for (appearance, address_bar) in [("light", "toolbar"), ("dark", "sidebar")] {
+            let mut shot = Shot::open(|host, window| {
+                host.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new()
+                        .set("appearance", appearance)
+                        .set("addressBar", address_bar),
+                    from_sync: false,
+                });
+                let tab = host
+                    .store()
+                    .snapshot()
+                    .active_tab(window.as_str())
+                    .map(|tab| tab.id.clone())
+                    .expect("the active tab");
+                host.set_site_page(
+                    tab,
+                    Some(ardia_ui::site::model::SitePage {
+                        external_app: Some(ardia_ui::site::model::ExternalAppAsk {
+                            id: "external-app-wrap".into(),
+                            title: "Open Visual Studio Code?".into(),
+                            message: Some("file:// wants to open this application.".into()),
+                            remember: Some(
+                                "Always allow file:// to open links of this type in Visual Studio Code"
+                                    .into(),
+                            ),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                );
+            });
+            shot.cx.advance_clock(std::time::Duration::from_secs(1));
+            shot.settle();
+            shot.save(&format!("external-app-remember-{appearance}"), 0, 420);
+        }
+    }
+
     pub fn main() {
         if std::env::var_os("ARDIA_SHOTS").is_none() {
             eprintln!("shots: set ARDIA_SHOTS=<dir> and ARDIA_SHOT_LABEL=<label> to render them");
             return;
         }
-        let films: [(&str, fn()); 14] = [
+        let films: [(&str, fn()); 15] = [
+            ("external-app-remember", shoot_external_app_remember_text),
             (
                 "settings-auto-hide",
                 shoot_the_auto_hide_tabs_row_in_settings,

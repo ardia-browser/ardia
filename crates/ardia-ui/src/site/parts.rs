@@ -348,6 +348,7 @@ pub fn check_row(
     let id: SharedString = id.into();
     let toggle = on_change.clone();
     let label: SharedString = label.into();
+    let label_id = id.clone();
     div()
         .id(ElementId::Name(id.clone()))
         .a11y(Role::CheckBox, label.clone())
@@ -368,7 +369,9 @@ pub fn check_row(
         )
         .child(
             div()
+                .debug_selector(move || format!("{label_id}-label"))
                 .flex_1()
+                .min_w_0()
                 .text_size(px(type_size::small()))
                 .line_height(px(line_height::body()))
                 .text_color(p.text)

@@ -42,7 +42,7 @@ class TabOp : public content::WebContentsObserver {
   static constexpr base::TimeDelta kQuickFrameCap = base::Milliseconds(50);
 
   using Outcome = base::expected<base::DictValue, std::string>;
-  using HitDone = base::OnceCallback<void(int)>;
+  using HitDone = FrameHitTester::HitDone;
 
   static void Start(content::WebContents* contents, TabOpArgs args, Reply out);
 

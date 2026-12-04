@@ -224,6 +224,24 @@ impl AppCoordinator {
             }
         }
         for change in changes {
+            if change.get("kind").and_then(Value::as_str) == Some("modified") {
+                let rows = change.get("rows").and_then(Value::as_array);
+                for row in rows.into_iter().flatten() {
+                    let url = text(row, "u");
+                    let title = text(row, "t");
+                    if url.is_empty() || title.is_empty() {
+                        continue;
+                    }
+                    for profile in &distinct_owners {
+                        self.dispatch_quietly(Action::SetHistoryTitle {
+                            profile: profile.clone(),
+                            url: url.clone(),
+                            title: title.clone(),
+                        });
+                    }
+                }
+                continue;
+            }
             if change.get("kind").and_then(Value::as_str) != Some("deleted") {
                 continue;
             }

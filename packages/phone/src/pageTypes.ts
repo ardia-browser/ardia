@@ -62,12 +62,14 @@ export type PageViewProps = ViewProps & {
   toneInsets?: PageToneInsets;
   bottomInsetTransitionMs?: number;
   summaryBottomInset?: number;
+  floatingBottomRoom?: number;
   summaryLook?: PageSummaryLook;
   obscuredInsets?: PageObscuredInsets;
   obscuredColors?: PageObscuredColors;
   topClearance?: number;
   obscuresSafeTop?: boolean;
   pinsSafeArea?: boolean;
+  parked?: boolean;
   swipeNavigation?: SwipeNavigation;
   closesOnSwipeBack?: boolean;
   reopensOnSwipeForward?: boolean;
@@ -230,7 +232,8 @@ export type PageEngineEvent =
   | { name: "pages.mediaReturn"; pageId: string }
   | { name: "pages.fullPagePdf" }
   | { name: "pages.scrollCapture"; outcome: string }
-  | { name: "pages.scriptlets"; isPrivate: boolean };
+  | { name: "pages.scriptlets"; isPrivate: boolean }
+  | { name: "pages.tabWritesFailed" };
 
 export type WebVideoOutcome = "floated" | "keptPlaying" | "playingInBackground" | "resumeRefused" | "pausedOnLeaving" | "answerLate" | "departureUndone" | "departureUndoRefused" | "pictureInPictureStarted" | "pictureInPictureRefused" | "returnedToTab";
 

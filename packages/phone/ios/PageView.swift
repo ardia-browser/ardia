@@ -27,6 +27,9 @@ final class PageView: ExpoView {
   var pinsSafeArea = false {
     didSet { if pinsSafeArea != oldValue { applyObscuredInsets() } }
   }
+  var parked = false {
+    didSet { if parked != oldValue { MainActor.assumeIsolated { parkedChanged() } } }
+  }
   var swipeNavigation: PageGestures.Swipe = .anywhere
   var closesOnSwipeBack = false
   var reopensOnSwipeForward = false
@@ -76,6 +79,7 @@ final class PageView: ExpoView {
   var madePinchWatcher: PagePinchWatcher?
   var summaryStage: PageSummaryStage?
   var summarySession: PageSummarySession?
+  var passwordFill: PagePasswordAttempt?
   weak var stageWebView: WKWebView?
   var stageNavigation: Int?
   var leaving: (stage: PageSummaryStage, webView: WKWebView?, wasCommitted: Bool)?
@@ -191,7 +195,26 @@ final class PageView: ExpoView {
   }
 
   @MainActor
+  private func parkedChanged() {
+    if parked {
+      cancelPasswordFill()
+      toneTask?.cancel()
+      toneTask = nil
+      drawnTask?.cancel()
+      drawnTask = nil
+      hostedWebView?.endEditing(true)
+      PhoneHandoff.withdraw(self)
+      return
+    }
+    guard window != nil, let page else { return }
+    if !isPrivate { PhoneHandoff.offer(page.url, title: page.title, from: self) }
+    scheduleToneSample(after: .milliseconds(120))
+    reportDrawnSoon()
+  }
+
+  @MainActor
   func unbind() {
+    cancelPasswordFill()
     observing += 1
     toneTask?.cancel()
     toneTask = nil
@@ -223,6 +246,7 @@ final class PageView: ExpoView {
       hostedWebView.removeFromSuperview()
     }
     if webView !== hostedWebView {
+      cancelPasswordFill()
       endPinchNow()
       forgetHostedWebView()
     }
@@ -296,9 +320,10 @@ final class PageView: ExpoView {
       onPageEvent(payload)
     }
     if !page.isLoading { madeGestures?.pageStoppedLoading() }
+    if let passwordFill, !passwordFill.matches(page) { cancelPasswordFill() }
     if let session = summarySession, !session.isCurrent(for: page) { dismissSummary(animated: false) }
     if summarySession == nil, pinchIsPending, pinchNavigation != page.navigationGeneration { endPinchNow() }
-    if window != nil, !isPrivate { PhoneHandoff.offer(page.url, title: page.title, from: self) } else { PhoneHandoff.withdraw(self) }
+    if window != nil, !isPrivate, !parked { PhoneHandoff.offer(page.url, title: page.title, from: self) } else { PhoneHandoff.withdraw(self) }
     if let drawnDocument, drawnDocument != page.navigationGeneration {
       drawnSent = false
       drawnDelivered = false
@@ -330,7 +355,7 @@ final class PageView: ExpoView {
     keepOffsetWithinContent()
     lastScroll = CACurrentMediaTime()
     scheduleScrollRest()
-    guard toneTask == nil else { return }
+    guard toneTask == nil, !parked else { return }
     toneTask = Task { @MainActor [weak self] in
       while let self, !Task.isCancelled {
         let quiet = CACurrentMediaTime() - self.lastScroll
@@ -366,6 +391,8 @@ final class PageView: ExpoView {
   @MainActor
   func scheduleToneSample(after delay: Duration) {
     toneTask?.cancel()
+    toneTask = nil
+    guard !parked else { return }
     toneTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: delay)
       guard let self, !Task.isCancelled else { return }
@@ -376,11 +403,12 @@ final class PageView: ExpoView {
 
   @MainActor
   private func sampleTone() async {
-    guard let page, let webView = hostedWebView, webView.window != nil, !webView.isHidden, webView.url != nil,
+    guard !parked, let page, let webView = hostedWebView, webView.window != nil, !webView.isHidden, webView.url != nil,
           !page.isLoading, madeGestures?.isSwiping != true, showsPageAtRest(webView), webView.bounds.height > toneInsets.top + toneInsets.bottom + ToneSampler.bandHeight * 4 else { return }
     let id = page.id
+    let navigation = page.navigationGeneration
     guard let tone = await ToneSampler.sample(webView, topInset: toneInsets.top, bottomInset: toneInsets.bottom),
-          self.page?.id == id, showsPageAtRest(webView) else { return }
+          !parked, self.page?.id == id, self.page?.navigationGeneration == navigation, hostedWebView === webView, showsPageAtRest(webView) else { return }
     sampled = tone
     sendTone(theme: page.themeColor, underPage: page.underPageBackgroundColor)
   }
@@ -389,6 +417,7 @@ final class PageView: ExpoView {
     super.willMove(toWindow: newWindow)
     guard newWindow == nil else { return }
     MainActor.assumeIsolated {
+      cancelPasswordFill()
       if let hostedWebView, hostedWebView.superview === self, let page { PageLastFrame.keep(hostedWebView, document: page.navigationGeneration) }
     }
   }
@@ -406,7 +435,7 @@ final class PageView: ExpoView {
       return
     }
     MainActor.assumeIsolated {
-      if let page, !isPrivate { PhoneHandoff.offer(page.url, title: page.title, from: self) }
+      if let page, !isPrivate, !parked { PhoneHandoff.offer(page.url, title: page.title, from: self) }
       if let pageID, page != nil { _ = PhonePages.shared.activate(pageID) }
       scheduleToneSample(after: .milliseconds(120))
       reportDrawnSoon()

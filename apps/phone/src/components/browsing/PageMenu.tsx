@@ -1,7 +1,6 @@
 import { countUsage } from "../../state/telemetry/telemetry";
 import { Activity, memo, useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { Pressable as GesturePressable } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { copy } from "../../lib/platformCopy";
@@ -40,7 +39,7 @@ import {
   confirmTranslation,
 } from "../../state/page/actions";
 import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/page/pageMenu";
-import { useMenuDocked, useMenuModel, useMenuOpen, useMenuOpening, useMenuPage, useMenuTitle, usePageQuiet, useTitleFeedback, useTranslationAsk } from "../../state/page/hooks";
+import { useMenuDocked, useMenuModel, useMenuOpen, useMenuOpening, useMenuPage, usePageQuiet, useTitleFeedback, useTranslationAsk } from "../../state/page/hooks";
 import { endMenuTiming, markMenuPhase } from "../../state/page/menuTiming";
 import { pageUi, type MenuPage } from "../../state/page/store";
 import { ThisSiteSections } from "../settings/ThisSite";
@@ -49,11 +48,12 @@ import { useSearchFromDockedMenu, useSearchOpen, useSearchSession } from "../../
 import { cancelSearch } from "../../state/browse/store";
 import { useTab } from "../../state/tabs/hooks";
 import type { BrowserTab } from "../../state/tabs/tabModels";
-import { ConfirmDialog, FloatingMenu, font, iconRoles, MaterialIconButton, menuLayout, PressInPlace, shape, Sheet, smoothCorners, space, stroke, Symbol, tabsMotion, ToggleRow as SharedToggleRow, useDesign, usePressStyle, useTheme, type SymbolName } from "../ui";
+import { concentricRadius, ConfirmDialog, FloatingMenu, font, iconRoles, MaterialIconButton, menuLayout, PressInPlace, shape, Sheet, smoothCorners, space, stroke, Symbol, tabsMotion, ToggleRow as SharedToggleRow, useDesign, usePressStyle, useTheme, type SymbolName } from "../ui";
 import { MaterialPageMenu, MaterialPageMenuItems, MaterialSiteSettingsContent, MaterialSiteSettingsHeader } from "./MaterialPageMenu";
 import { countSearchExpansion, MaterialSearchField, MaterialSearchResults, useMaterialSheetSearch } from "../search/MaterialSearchView";
 import { barAddress } from "./FloatingBar";
 import { PageMenuWords, usePageMenuInk } from "./PageMenuWords";
+import { AddressButton, useMenuAddress } from "./pageMenuAddress";
 import { classicPageMenu, pageMenuCards } from "./pageMenuTokens";
 import { SystemPageMenu, usesSystemPageMenu } from "./SystemPageMenu";
 import { MaterialAddressContent } from "../ui/MaterialBottomBar";
@@ -63,6 +63,7 @@ import { MaterialSheet, useMaterialRipple } from "../ui/MaterialSurfaces";
 import { materialBottomBar, materialShape, materialSize, materialType } from "../ui/materialTokens";
 import { syncOffered } from "../../state/sync/offer";
 import { usePageSummariesEnabled } from "../../state/pageSummary/enabled";
+import { fillCurrentPassword, usePasswordFillOffered } from "../../state/page/passwords";
 
 const PAGE_MENU_LIST_HEIGHT_RATIO = 0.52;
 const countPageMenuExpansion = () => countUsage("site_settings_sheet_expanded");
@@ -145,7 +146,7 @@ function DrawnPageMenu({ tabId, model, open, onHidden }: PageMenuProps & { model
         {confirmation}
         <LayoutAnimationConfig skipEntering>
           <Animated.View key={page} entering={FadeIn.duration(tabsMotion.surfaceFade)} exiting={FadeOut.duration(tabsMotion.surfaceFade)} style={styles.subpageSwap}>
-            {page === "siteSettings" ? <MenuSiteSettings /> : <PageMenuWords tabId={tabId} model={model} onTranslate={translate} showing={opening} />}
+            {page === "siteSettings" ? <MenuSiteSettings /> : <PageMenuWords tabId={tabId} model={model} onTranslate={translate} showing={opening} edges={SHEET_MENU_EDGES} />}
           </Animated.View>
         </LayoutAnimationConfig>
       </Sheet>
@@ -167,10 +168,14 @@ function DrawnPageMenu({ tabId, model, open, onHidden }: PageMenuProps & { model
   );
 }
 
+const SHEET_MENU_EDGES = { top: concentricRadius(menuLayout.sheetRadius, pageMenuCards.padding), bottom: pageMenuCards.groupRadius } as const;
+
 function DockedPageMenu({ tabId, tab, model, page, open, onHidden, onTranslate, children }: { tabId: string; tab: BrowserTab | null; model: MenuModel; page: MenuPage; open: boolean; onHidden: () => void; onTranslate: () => void; children: ReactNode }) {
   const { height } = useWindowDimensions();
   const { top, bottom } = useSafeAreaInsets();
+  const { scheme: sheetScheme, dark: sheetDark } = useMaterialTheme();
   const { scheme } = useMaterialTheme(tab?.isPrivate);
+  const lightIncognitoBar = !sheetDark && Boolean(tab?.isPrivate);
   const scrollY = useSharedValue(0);
   const searchOpen = useSearchOpen();
   const searchFromMenu = useSearchFromDockedMenu();
@@ -201,7 +206,7 @@ function DockedPageMenu({ tabId, tab, model, page, open, onHidden, onTranslate, 
       expandableList={{ scrollY, compactMaxHeight, onExpand: searching ? countSearchExpansion : tab?.isPrivate ? undefined : countPageMenuExpansion }}
       dockedBar={tab ? (spread) => searching ? <MaterialSearchField key={session} open={searchOpen} dockedMenu spread={spread} /> : <DockedMainPageMenuBar tab={tab} model={model} spread={spread} /> : undefined}
       dockedBarReserved={searching || page !== "siteSettings"}
-      dockedBarColor={!searching && page !== "siteSettings" ? scheme.surfaceContainerHigh : undefined}
+      dockedBarColor={!searching && page !== "siteSettings" ? (lightIncognitoBar ? sheetScheme.surfaceContainerLow : scheme.surfaceContainerHigh) : undefined}
     >
       {children}
       {searching ? <MaterialSearchResults key={session} scrollY={scrollY} /> : page === "siteSettings" ? (
@@ -223,17 +228,20 @@ function DockedPageMenu({ tabId, tab, model, page, open, onHidden, onTranslate, 
 const DOCKED_BUTTON = materialSize.iconButton;
 
 function DockedMainPageMenuBar({ tab, model, spread }: { tab: BrowserTab; model: MenuModel; spread: SharedValue<number> }) {
-  const { scheme } = useMaterialTheme(tab.isPrivate);
+  const { scheme: sheetScheme, dark: sheetDark } = useMaterialTheme();
+  const { scheme: tabScheme } = useMaterialTheme(tab.isPrivate);
+  const scheme = !sheetDark && tab.isPrivate ? sheetScheme : tabScheme;
   const ripple = useMaterialRipple(true);
   const address = barAddress(tab);
-  const title = useMenuTitle(tab.id);
+  const title = useMenuAddress(tab.id);
   const feedback = useTitleFeedback();
   const pinned = useIsPinned(tab.id);
   const labelColor = scheme.onSurface;
   const iconColor = scheme.onSurfaceVariant;
   const barStyle = useAnimatedStyle(() => ({ paddingLeft: 4 * spread.value }));
-  const navStyle = useAnimatedStyle(() => ({ width: DOCKED_BUTTON * 2 * spread.value, opacity: Math.max(0, 2 * spread.value - 1) }));
-  const pinStyle = useAnimatedStyle(() => ({ width: DOCKED_BUTTON * spread.value, opacity: Math.max(0, 2 * spread.value - 1) }));
+  const navWidth = useAnimatedStyle(() => ({ width: DOCKED_BUTTON * 2 * spread.value }));
+  const pinWidth = useAnimatedStyle(() => ({ width: DOCKED_BUTTON * spread.value }));
+  const spreadShown = useAnimatedStyle(() => ({ opacity: Math.max(0, 2 * spread.value - 1) }));
   const reloadSlotStyle = useAnimatedStyle(() => ({ width: materialSize.touchTarget - (materialSize.touchTarget - DOCKED_BUTTON) * spread.value }));
   const expandedStyle = useAnimatedStyle(() => ({ opacity: Math.max(0, 2 * spread.value - 1) }));
   const collapsedStyle = useAnimatedStyle(() => ({ opacity: Math.max(0, 1 - 2 * spread.value) }));
@@ -244,19 +252,19 @@ function DockedMainPageMenuBar({ tab, model, spread }: { tab: BrowserTab; model:
       <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={[styles.siteAddressContent, collapsedStyle]}>
         <MaterialAddressContent address={address} scheme={scheme} testID="siteSettingsAddressHost" />
       </Animated.View>
-      <Animated.View testID="dockedPageMenuHistory" style={[styles.siteNavGroup, navStyle]}>
+      <Animated.View testID="dockedPageMenuHistory" style={[styles.siteNavGroup, navWidth, spreadShown]}>
         <DockedMenuButton id="siteSettingsBack" label="Back" icon="chevronLeft" scheme={scheme} enabled={model.back} onPress={menuBack} />
         <DockedMenuButton id="siteSettingsForward" label="Forward" icon="chevronRight" scheme={scheme} enabled={model.forward} onPress={menuForward} />
       </Animated.View>
       <View style={styles.dockedTitleSlot}>
         <Animated.View testID="dockedPageMenuTitleSlot" style={[StyleSheet.absoluteFill, expandedStyle]}>
-          <GesturePressable testID="dockedPageMenuTitle" accessibilityRole="button" accessibilityLabel={feedback ?? title} accessibilityHint="Edits the search" android_ripple={ripple} onPress={Platform.OS === "android" ? editDockedPageQuery : editPageQuery} style={styles.dockedTitleButton}>
-            <Text numberOfLines={1} ellipsizeMode="tail" style={[materialType.bodyLarge, styles.centered, { color: feedback && !address.isPrivate ? scheme.primary : labelColor }]}>{feedback ?? title}</Text>
-          </GesturePressable>
+          <AddressButton testID="dockedPageMenuTitle" label={address.isPrivate ? `${feedback ?? title}, Incognito` : feedback ?? title} hint="Edits the search" ripple={ripple} onPress={Platform.OS === "android" ? editDockedPageQuery : editPageQuery} style={styles.dockedTitleButton} lineHeight={materialType.bodyMedium.lineHeight} lines={pageMenuCards.dockedAddressLines} leading={address.isPrivate ? <Symbol name="eyes" size={materialSize.icon} color={iconColor} /> : undefined}>
+            <Text numberOfLines={feedback ? 1 : undefined} style={[feedback ? materialType.bodyLarge : materialType.bodyMedium, styles.centered, { color: feedback && !address.isPrivate ? scheme.primary : labelColor }]}>{feedback ?? title}</Text>
+          </AddressButton>
         </Animated.View>
       </View>
       {syncOffered() ? (
-        <Animated.View style={[styles.siteNavSlot, styles.siteHiddenNav, pinStyle]}>
+        <Animated.View style={[styles.siteNavSlot, styles.siteHiddenNav, pinWidth, spreadShown]}>
           <DockedMenuButton id="dockedPageMenuPin" label={pinned ? "Pinned to Mac" : "Pin to Mac"} icon={pinned ? "starFill" : "star"} scheme={scheme} enabled={model.isWebPage && !tab.isPrivate} selected={pinned} onPress={pinCurrentToMac} />
         </Animated.View>
       ) : null}
@@ -284,6 +292,7 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
   const { fontScale } = useWindowDimensions();
   const large = fontScale >= copy().menuLargeTextScale;
   const offersSummary = usePageSummariesEnabled() && canSummarizePages();
+  const offersPasswords = usePasswordFillOffered(tabId);
   return (
     <ScrollView contentContainerStyle={styles.column} bounces={false}>
       <NavigationCapsule tabId={tabId} />
@@ -301,7 +310,8 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
         </View>
       )}
       <Group>
-        <Row icon="textMagnifyingglass" title="Find on Page" enabled={model.find} divider={offersSummary || model.pageRows} onPress={showFind} />
+        <Row icon="textMagnifyingglass" title="Find on Page" enabled={model.find} divider={offersPasswords || offersSummary || model.pageRows} onPress={showFind} />
+        {offersPasswords ? <Row icon="lockFill" title="Fill Password" enabled divider={offersSummary || model.pageRows} onPress={fillCurrentPassword} /> : null}
         {offersSummary ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} divider={model.pageRows} onPress={summarizeCurrentPage} /> : null}
         {model.pageRows ? <SendRow tabId={tabId} enabled={model.isWebPage} /> : null}
         {model.pageRows ? <Row icon="translate" title={model.translateTitle} enabled={model.translate} divider={canPrintPages()} onPress={onTranslate} /> : null}
@@ -350,24 +360,23 @@ function MenuSiteSettings() {
 function NavigationCapsule({ tabId }: { tabId: string }) {
   const theme = useTheme();
   const model = useMenuModel(tabId);
-  const title = useMenuTitle(tabId);
+  const title = useMenuAddress(tabId);
   const feedback = useTitleFeedback();
   const { fontScale } = useWindowDimensions();
   const below = copy().menuTitleBelowAtLargeText && fontScale > ACCESSIBILITY_TEXT;
   const shown = feedback ?? title;
-  const titleStyle = usePressStyle("text", { style: below ? styles.titleBelow : styles.title });
   const titleButton = (
-    <Pressable testID="pageMenuTitle" accessibilityRole="button" accessibilityLabel={shown} accessibilityHint="Edits the search" onPress={editPageQuery} style={titleStyle}>
+    <AddressButton testID="pageMenuTitle" label={shown} hint="Edits the search" onPress={editPageQuery} pressKind="text" style={below ? styles.titleBelow : styles.title} lineHeight={font.subheadline.lineHeight} lines={below ? pageMenuCards.addressLinesBelow : pageMenuCards.addressLines}>
       <Animated.Text
         key={shown}
         entering={TITLE_IN}
         exiting={TITLE_OUT}
-        style={[font.body, styles.centered, feedback ? styles.feedback : null, { color: feedback ? theme.spaceAccentInk : theme.label }]}
-        numberOfLines={below ? 3 : feedback ? pageMenuCards.feedbackLines : 1}
+        style={[feedback ? font.body : font.subheadline, styles.centered, feedback ? styles.feedback : null, { color: feedback ? theme.spaceAccentInk : theme.label }]}
+        numberOfLines={feedback ? pageMenuCards.feedbackLines : undefined}
       >
         {shown}
       </Animated.Text>
-    </Pressable>
+    </AddressButton>
   );
   return (
     <>
@@ -522,7 +531,7 @@ const styles = StyleSheet.create({
   subpageSwap: { flexShrink: 1 },
   siteAddressBar: { flex: 1, flexDirection: "row", alignItems: "center", borderRadius: materialShape.full, paddingRight: 4, overflow: "hidden" },
   dockedTitleSlot: { flex: 1, minWidth: 0, height: "100%" },
-  dockedTitleButton: { flex: 1, justifyContent: "center", paddingHorizontal: 4 },
+  dockedTitleButton: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 4 },
   dockedMenuItems: { paddingBottom: 16 },
   siteAddressContent: { ...StyleSheet.absoluteFill, right: materialSize.touchTarget, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 12 },
   siteNavGroup: { width: 0, opacity: 0, flexDirection: "row", height: materialSize.touchTarget, overflow: "hidden" },
@@ -543,7 +552,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.xs,
   },
   capsuleButton: { minWidth: 44, minHeight: menuLayout.capsuleHeight, alignItems: "center", justifyContent: "center" },
-  title: { flex: 1, paddingHorizontal: space.xs, justifyContent: "center", minHeight: menuLayout.capsuleHeight },
+  title: { flex: 1, paddingHorizontal: space.xs, paddingVertical: space.xs, justifyContent: "center", minHeight: menuLayout.capsuleHeight },
   titleBelow: { paddingHorizontal: space.l, paddingTop: space.s, justifyContent: "center" },
   fill: { flex: 1 },
   centered: { textAlign: "center" },

@@ -30,7 +30,7 @@ listing="$(gh release view "$tag" -R "$REPO" --json assets --jq '.assets[] | [.n
 asset_size() { awk -F '\t' -v n="$1" '$1 == n { print $2; exit }' <<<"$listing"; }
 for name in "$symbols" "$uuids"; do
   size="$(asset_size "$name")"
-  [ -n "$size" ] || die "$tag has no $name, so crashes in its engine can't be symbolicated: publish it with scripts/publish-engine.sh (docs/releasing.md backfills one)"
+  [ -n "$size" ] || die "$tag has no $name, so crashes in its engine can't be symbolicated: publish it with scripts/publish-engine.sh (.agents/guides/releasing-reference.md backfills one)"
   [ "$size" -gt 0 ] || die "$tag's $name is empty"
 done
 
@@ -52,11 +52,11 @@ mkdir "$work/symbols"
 for row in "${rows[@]}"; do
   IFS=$'\t' read -r uuid arch rel <<<"$row"
   tar -xJf "$work/$symbols" -C "$work/symbols" "$rel" 2>/dev/null || die "$tag's $symbols has no $rel"
-  found="$(dwarfdump --uuid "$work/symbols/$rel" | awk -v a="($arch)" '/^UUID: / && $3 == a { print tolower($2); exit }')"
+  found="$(dwarfdump --uuid "$work/symbols/$rel" | awk -v a="($arch)" '/^UUID: / && $3 == a && !found { print tolower($2); found = 1 }')"
   [ "$found" = "$uuid" ] || die "$rel in $tag's $symbols has UUID ${found:-none} for $arch, not $uuid"
   kind="$(otool -hv -arch "$arch" "$work/symbols/$rel" | awk 'END { print $5 }')"
   [ "$kind" = DSYM ] || die "$rel in $tag's $symbols is a ${kind:-unreadable} file, not a dSYM: a stripped binary names no frames"
-  named="$( (nm -arch "$arch" "$work/symbols/$rel" 2>/dev/null || true) | awk -v m="$min_symbols" '$2 == "t" || $2 == "T" { n++ } n > m { print "yes"; exit }')"
+  named="$( (nm -arch "$arch" "$work/symbols/$rel" 2>/dev/null || true) | awk -v m="$min_symbols" '$2 == "t" || $2 == "T" { n++ } END { if (n > m) print "yes" }')"
   [ "$named" = yes ] || die "$rel in $tag's $symbols names $min_symbols functions or fewer: it isn't the build's full symbol table"
   echo "$tag names Chromium Framework $uuid ($arch) with $rel"
 done

@@ -328,6 +328,35 @@ pub fn fingerprint(bundle: &Path) -> Option<String> {
     }
 }
 
+#[cfg(unix)]
+pub fn icon_identity(bundle: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let file = custom_icon_path(bundle);
+    let icon = match std::fs::symlink_metadata(&file) {
+        Ok(meta) => meta,
+        Err(problem) if problem.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(problem) => return Some(format!("unreadable {:?}", problem.kind())),
+    };
+    let mut fork = file.into_os_string();
+    fork.push("/..namedfork/rsrc");
+    let fork = std::fs::symlink_metadata(&fork).map_or_else(
+        |_| "-".to_owned(),
+        |meta| format!("{} {} {}", meta.len(), meta.mtime(), meta.mtime_nsec()),
+    );
+    Some(format!(
+        "{} {} {} {} {fork}",
+        icon.dev(),
+        icon.ino(),
+        icon.mtime(),
+        icon.mtime_nsec()
+    ))
+}
+
+#[cfg(not(unix))]
+pub fn icon_identity(bundle: &Path) -> Option<String> {
+    has_custom_icon(bundle).then(|| "present".to_owned())
+}
+
 pub fn disk_of_probe(probe: &IconProbe, written: &[(String, String)]) -> Disk {
     match probe {
         IconProbe::None => Disk::None,
@@ -373,14 +402,29 @@ pub trait IconDisk: Send + Sync {
             None => IconProbe::None,
         }
     }
+    fn identity(&self) -> Option<String> {
+        self.fingerprint()
+    }
     fn writable(&self) -> bool;
     fn set_icon(&self, id: Option<&str>) -> bool;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Pick {
+    id: String,
+    replaces: Option<String>,
 }
 
 #[derive(Default)]
 struct Queue {
     latest: u64,
-    pending_chosen: bool,
+    picks: u64,
+    pick: Option<Pick>,
+}
+
+struct Claim {
+    pick: Option<Pick>,
+    serial: u64,
 }
 
 pub struct BundleIconWriter {
@@ -534,26 +578,57 @@ impl BundleIconWriter {
         state(shown, &self.disk_now())
     }
 
-    fn ticket(&self, chosen: bool) -> u64 {
+    fn ticket(&self, picked: Option<&str>) -> u64 {
+        let pick = picked.map(|id| Pick {
+            id: id.to_owned(),
+            replaces: self.disk.identity(),
+        });
         let mut queue = self.queue.lock().unwrap_or_else(|p| p.into_inner());
         queue.latest += 1;
-        queue.pending_chosen |= chosen;
+        if pick.is_some() {
+            queue.picks += 1;
+            queue.pick = pick;
+        }
         queue.latest
     }
 
-    fn claim(&self, ticket: u64) -> Option<bool> {
+    fn still_current(&self, ticket: u64, claim: &Claim) -> bool {
+        let queue = self.queue.lock().unwrap_or_else(|p| p.into_inner());
+        queue.latest == ticket && queue.picks == claim.serial
+    }
+
+    fn claim(&self, ticket: u64) -> Option<Claim> {
+        let queue = self.queue.lock().unwrap_or_else(|p| p.into_inner());
+        (ticket == queue.latest).then(|| Claim {
+            pick: queue.pick.clone(),
+            serial: queue.picks,
+        })
+    }
+
+    fn replace_pick(&self, claim: &Claim, held: &Pick, next: Option<Pick>) -> bool {
         let mut queue = self.queue.lock().unwrap_or_else(|p| p.into_inner());
-        if ticket != queue.latest {
-            return None;
+        let current = queue.picks == claim.serial && queue.pick.as_ref() == Some(held);
+        if current {
+            queue.pick = next;
         }
-        Some(std::mem::take(&mut queue.pending_chosen))
+        current
     }
 
     pub fn sync_now(&self, ticket: u64, shown: &str) -> Option<Synced> {
         let _turn = self.work.lock().unwrap_or_else(|p| p.into_inner());
-        let chosen = self.claim(ticket)?;
-        let disk = self.disk_now();
+        let claim = self.claim(ticket)?;
+        let probe = self.disk.probe();
+        let on_bundle = self.disk.identity();
+        let pick = claim.pick.clone().filter(|pick| {
+            pick.replaces == on_bundle || {
+                self.replace_pick(&claim, pick, None);
+                false
+            }
+        });
+        let chosen = pick.as_ref().is_some_and(|pick| pick.id == shown);
+        let disk = disk_of_probe(&probe, &self.disk.written());
         let step = step(shown, &disk, chosen);
+        let overwrites_users_icon = chosen && disk == Disk::Foreign;
         let can_write = step == Step::Keep || self.disk.writable();
         let mut cleared_damaged = false;
         let ok = match step {
@@ -564,6 +639,9 @@ impl BundleIconWriter {
                 } else {
                     if disk == Disk::Damaged {
                         cleared_damaged = self.disk.set_icon(None);
+                    }
+                    if overwrites_users_icon && !self.still_current(ticket, &claim) {
+                        return None;
                     }
                     let ok = self.disk.set_icon(Some(shown));
                     if ok && let Some(written) = self.disk.fingerprint() {
@@ -587,11 +665,14 @@ impl BundleIconWriter {
                 );
             }
         }
+        if let Some(pick) = pick.as_ref().filter(|_| chosen && ok) {
+            self.replace_pick(&claim, pick, None);
+        }
         Some(Synced { step, ok })
     }
 
-    pub fn sync(self: &Arc<Self>, shown: &str, chosen: bool) {
-        let ticket = self.ticket(chosen);
+    pub fn sync(self: &Arc<Self>, shown: &str, picked: Option<&str>) {
+        let ticket = self.ticket(picked);
         SyncQueue::shared().enqueue(SyncJob {
             writer: Arc::clone(self),
             ticket,
@@ -707,11 +788,100 @@ mod tests {
         })
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn an_icon_file_is_identified_even_when_its_fork_cant_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Ardia.app");
+        std::fs::create_dir_all(&app).unwrap();
+        assert_eq!(icon_identity(&app), None);
+        std::fs::write(custom_icon_path(&app), b"").unwrap();
+        let present = icon_identity(&app);
+        assert!(
+            present.is_some(),
+            "an icon file with no readable fork is still an icon"
+        );
+        std::fs::rename(custom_icon_path(&app), app.join("old icon")).unwrap();
+        std::fs::write(custom_icon_path(&app), b"").unwrap();
+        assert_ne!(
+            icon_identity(&app),
+            present,
+            "a new icon file is a different icon"
+        );
+    }
+
+    #[test]
+    fn a_pick_made_under_tinted_replaces_the_users_icon_once_the_style_returns() {
+        let disk = fake(Some("mine"), true);
+        let writer = BundleIconWriter::new(disk);
+        let t = writer.ticket(Some("plum"));
+        assert_eq!(
+            writer.sync_now(t, "default").map(|s| s.step),
+            Some(Step::Keep)
+        );
+        let t = writer.ticket(None);
+        assert_eq!(
+            writer.sync_now(t, "plum").map(|s| s.step),
+            Some(Step::Write)
+        );
+        assert_eq!(writer.state_now("plum"), "picked");
+    }
+
+    #[test]
+    fn a_finder_icon_set_while_a_pick_waits_stays_the_users() {
+        let disk = fake(Some("mine"), true);
+        let writer = BundleIconWriter::new(disk.clone());
+        let picked = writer.ticket(Some("plum"));
+        *disk.icon.lock().unwrap() = Some("set before the worker ran".into());
+        assert_eq!(
+            writer.sync_now(picked, "default").map(|s| s.step),
+            Some(Step::Keep)
+        );
+        for _ in 0..2 {
+            let t = writer.ticket(None);
+            assert_eq!(writer.sync_now(t, "plum").map(|s| s.step), Some(Step::Keep));
+        }
+        assert_eq!(writer.state_now("plum"), "other");
+    }
+
+    #[test]
+    fn a_pick_seen_over_another_icon_stays_retired_when_the_first_comes_back() {
+        let disk = fake(Some("mine"), true);
+        let writer = BundleIconWriter::new(disk.clone());
+        let picked = writer.ticket(Some("plum"));
+        *disk.icon.lock().unwrap() = Some("another".into());
+        assert_eq!(
+            writer.sync_now(picked, "default").map(|s| s.step),
+            Some(Step::Keep)
+        );
+        *disk.icon.lock().unwrap() = Some("mine".into());
+        let t = writer.ticket(None);
+        assert_eq!(writer.sync_now(t, "plum").map(|s| s.step), Some(Step::Keep));
+        assert_eq!(writer.state_now("plum"), "other");
+    }
+
+    #[test]
+    fn a_pick_that_landed_is_retired_even_when_a_refresh_is_already_queued() {
+        let disk = fake(None, true);
+        let writer = BundleIconWriter::new(disk);
+        let pick = writer.ticket(Some("plum"));
+        let claim = writer.claim(pick).expect("the pick is the latest");
+        let _restyle_to_tinted = writer.ticket(None);
+        assert!(writer.replace_pick(&claim, claim.pick.as_ref().unwrap(), None));
+        let first = writer.ticket(Some("plum"));
+        let claim = writer.claim(first).expect("the pick is the latest");
+        let _again = writer.ticket(Some("plum"));
+        assert!(
+            !writer.replace_pick(&claim, claim.pick.as_ref().unwrap(), None),
+            "a newer pick of the same icon keeps its own authority"
+        );
+    }
+
     #[test]
     fn a_pick_writes_owns_and_clears_only_its_own_icon() {
         let disk = fake(None, true);
         let writer = BundleIconWriter::new(disk.clone());
-        let t = writer.ticket(true);
+        let t = writer.ticket(Some("plum"));
         assert_eq!(
             writer.sync_now(t, "plum"),
             Some(Synced {
@@ -720,7 +890,7 @@ mod tests {
             })
         );
         assert_eq!(writer.state_now("plum"), "picked");
-        let t = writer.ticket(false);
+        let t = writer.ticket(None);
         assert_eq!(
             writer.sync_now(t, "default").map(|s| s.step),
             Some(Step::Clear)
@@ -733,11 +903,11 @@ mod tests {
     fn a_users_finder_icon_is_replaced_only_by_a_pick() {
         let disk = fake(Some("mine"), true);
         let writer = BundleIconWriter::new(disk);
-        let t = writer.ticket(false);
+        let t = writer.ticket(None);
         assert_eq!(writer.sync_now(t, "plum").map(|s| s.step), Some(Step::Keep));
         assert_eq!(writer.state_now("plum"), "other");
-        let picked = writer.ticket(true);
-        let launch = writer.ticket(false);
+        let picked = writer.ticket(Some("plum"));
+        let launch = writer.ticket(None);
         assert_eq!(writer.sync_now(picked, "plum"), None, "a later sync wins");
         assert_eq!(
             writer.sync_now(launch, "plum").map(|s| s.step),
@@ -750,7 +920,7 @@ mod tests {
     fn a_read_only_install_is_left_alone() {
         let disk = fake(None, false);
         let writer = BundleIconWriter::new(disk.clone());
-        let t = writer.ticket(true);
+        let t = writer.ticket(Some("plum"));
         assert_eq!(
             writer.sync_now(t, "plum"),
             Some(Synced {
@@ -819,7 +989,7 @@ mod tests {
 
         for id in ["midnight", "daylight", "plum", "ocean", "noir", "amber"] {
             for writer in &writers {
-                writer.sync(id, true);
+                writer.sync(id, Some(id));
             }
         }
 
@@ -1185,7 +1355,7 @@ mod tests {
             calls: Mutex::new(Vec::new()),
         });
         let writer = BundleIconWriter::new(Arc::clone(&disk) as Arc<dyn IconDisk>);
-        let t = writer.ticket(false);
+        let t = writer.ticket(None);
         assert_eq!(
             writer.sync_now(t, "default"),
             Some(Synced {
@@ -1198,7 +1368,7 @@ mod tests {
 
         *disk.probe.lock().unwrap() = IconProbe::Damaged;
         disk.calls.lock().unwrap().clear();
-        let t = writer.ticket(false);
+        let t = writer.ticket(None);
         assert_eq!(
             writer.sync_now(t, "plum"),
             Some(Synced {
@@ -1242,7 +1412,7 @@ mod tests {
             clears: Mutex::new(0),
         });
         let writer = BundleIconWriter::new(Arc::clone(&disk) as Arc<dyn IconDisk>);
-        let t = writer.ticket(true);
+        let t = writer.ticket(Some("plum"));
         assert_eq!(
             writer.sync_now(t, "plum"),
             Some(Synced {
@@ -1309,7 +1479,7 @@ mod tests {
         let disk_a = fake(None, true);
         let writer_a = BundleIconWriter::new(disk_a.clone());
 
-        let t1 = writer_a.ticket(true);
+        let t1 = writer_a.ticket(Some("midnight"));
         let started = queue.enqueue_with(
             SyncJob {
                 writer: Arc::clone(&writer_a),
@@ -1321,7 +1491,7 @@ mod tests {
         assert!(!started);
         assert!(!queue.state.lock().unwrap().running);
 
-        let t2 = writer_a.ticket(true);
+        let t2 = writer_a.ticket(Some("plum"));
         let started = queue.enqueue_with(
             SyncJob {
                 writer: Arc::clone(&writer_a),
@@ -1350,8 +1520,8 @@ mod tests {
             written: Mutex::new(Vec::new()),
         });
         let panic_writer = BundleIconWriter::new(Arc::clone(&panic_disk) as Arc<dyn IconDisk>);
-        let t_panic = panic_writer.ticket(true);
-        let t_after = writer_a.ticket(true);
+        let t_panic = panic_writer.ticket(Some("ocean"));
+        let t_after = writer_a.ticket(Some("noir"));
 
         {
             let mut state = queue.state.lock().unwrap();
@@ -1376,7 +1546,7 @@ mod tests {
         assert_eq!(disk_a.icon.lock().unwrap().as_deref(), Some("noir"));
         assert!(!queue.state.lock().unwrap().running);
 
-        let t_final = panic_writer.ticket(true);
+        let t_final = panic_writer.ticket(Some("daylight"));
         queue.enqueue(SyncJob {
             writer: Arc::clone(&panic_writer),
             ticket: t_final,
@@ -1409,7 +1579,7 @@ mod tests {
         let q1 = Arc::clone(&queue);
         let wa = Arc::clone(&writer_a);
         let t1 = std::thread::spawn(move || {
-            let ticket = wa.ticket(true);
+            let ticket = wa.ticket(Some("midnight"));
             q1.enqueue_with(
                 SyncJob {
                     writer: wa,
@@ -1431,7 +1601,7 @@ mod tests {
         let q2 = Arc::clone(&queue);
         let wb = Arc::clone(&writer_b);
         let t2 = std::thread::spawn(move || {
-            let ticket = wb.ticket(true);
+            let ticket = wb.ticket(Some("plum"));
             t2_ready_tx.send(()).unwrap();
             q2.enqueue_with(
                 SyncJob {
@@ -1469,8 +1639,8 @@ mod tests {
         let disk = fake(None, true);
         let writer = BundleIconWriter::new(disk.clone());
 
-        let t1 = writer.ticket(true);
-        let t2 = writer.ticket(false);
+        let t1 = writer.ticket(Some("plum"));
+        let t2 = writer.ticket(None);
 
         {
             let mut state = queue.state.lock().unwrap();

@@ -292,7 +292,7 @@ pub fn set(id: &str, apply: bool) {
     invalidate_current_cache();
     let _ = load_current_index();
     if apply {
-        platform::apply(shown(), true);
+        platform::apply(shown(), Some(canonical));
     }
     platform::announce(canonical);
 }
@@ -302,13 +302,13 @@ pub fn restore() {
     platform::watch_icon_style();
     invalidate_current_cache();
     let _ = load_current_index();
-    platform::apply(shown(), false);
+    platform::apply(shown(), None);
     warm_previews();
 }
 
 pub fn restyle() {
     ardia_telemetry::counts::count("app_icon_restyles");
-    platform::apply(shown(), false);
+    platform::apply(shown(), None);
 }
 
 pub fn on_bundle() -> Option<&'static str> {
@@ -516,6 +516,10 @@ mod platform {
             crate::bundle_icon::probe_icon(&self.path)
         }
 
+        fn identity(&self) -> Option<String> {
+            crate::bundle_icon::icon_identity(&self.path)
+        }
+
         fn writable(&self) -> bool {
             use std::os::unix::ffi::OsStrExt;
             std::ffi::CString::new(self.path.as_os_str().as_bytes())
@@ -695,7 +699,7 @@ mod platform {
         }
     }
 
-    pub fn apply(id: &str, chosen: bool) {
+    pub fn apply(id: &str, picked: Option<&str>) {
         if id == "default" {
             let restored = LAUNCHED_WITH_CUSTOM_ICON
                 .load(Ordering::Relaxed)
@@ -706,10 +710,10 @@ mod platform {
             set_app_icon(image_of(id).as_deref());
         }
         if let Some(writer) = writer() {
-            writer.sync(id, chosen);
+            writer.sync(id, picked);
         }
         for helper in helper_writers() {
-            helper.sync(id, chosen);
+            helper.sync(id, picked);
         }
     }
 
@@ -802,7 +806,7 @@ mod platform {
         false
     }
 
-    pub fn apply(_id: &str, _chosen: bool) {}
+    pub fn apply(_id: &str, _picked: Option<&str>) {}
 
     pub fn note_launch() {}
 
@@ -953,7 +957,7 @@ mod tests {
                 scope.spawn(move || {
                     for id in sequence {
                         let ticket_writer = Arc::clone(writer);
-                        ticket_writer.sync(id, true);
+                        ticket_writer.sync(id, Some(id));
                     }
                 });
             }
@@ -996,7 +1000,7 @@ mod tests {
 
         let damaged_key = format!("ACAppIconWritten.TestDamaged.{pid}");
         let damaged_writer = platform::test_writer(damaged.clone(), damaged_key.clone());
-        damaged_writer.sync("default", false);
+        damaged_writer.sync("default", None);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while std::time::Instant::now() < deadline {
             if crate::bundle_icon::probe_icon(&damaged) == crate::bundle_icon::IconProbe::None {

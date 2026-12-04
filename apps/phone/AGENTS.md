@@ -1,7 +1,7 @@
 # Phone: iPhone and Android
 
 Rules for `apps/phone` and `packages/phone`. The root `AGENTS.md` still applies; the phone's architecture and
-tooling are in `docs/phone.md`.
+tooling are in `apps/phone/ARCHITECTURE.md`.
 
 ## Platform capabilities
 

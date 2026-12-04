@@ -538,9 +538,10 @@ impl Tx<'_> {
             }
         } else {
             self.out.changes.note(Topics::TABS, false);
-            let noted: HashSet<&TabId> = self.out.changes.tabs.iter().collect();
-            let fresh: Vec<&TabId> = gone.iter().filter(|id| !noted.contains(id)).collect();
-            self.out.changes.tabs.extend(fresh.into_iter().cloned());
+            let changed = &mut self.out.changes.tabs;
+            let noted: HashSet<&TabId> = changed.iter().filter_map(|id| gone.get(id)).collect();
+            changed.reserve(gone.len() - noted.len());
+            changed.extend(gone.iter().filter(|id| !noted.contains(id)).cloned());
         }
         let groups = groups::leave_groups(&self.s.groups, &gone);
         if groups != *self.s.groups {

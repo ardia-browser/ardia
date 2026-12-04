@@ -121,6 +121,7 @@ chromium-win-strict-login-list.patch
 chromium-win-keep-every-login.patch
 chromium-win-discard-asks-the-host.patch
 chromium-win-devtools-other-clients.patch
+chromium-win-devtools-agent-host-for-frame.patch
 chromium-win-autoplay-policy.patch
 chromium-win-hosted-theme-change.patch
 chromium-win-renderer-efficiency.patch

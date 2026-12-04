@@ -169,6 +169,9 @@ PageLinks::~PageLinks() {
   if (host_) {
     host_->DetachClient(this);
   }
+  for (const auto& [agent_host, retained] : frame_hosts_) {
+    agent_host->DetachClient(this);
+  }
 }
 
 void PageLinks::Watch(content::WebContents* contents) {
@@ -267,8 +270,10 @@ std::string PageLinks::ConfigJson() {
   return base::WriteJson(config).value_or("{}");
 }
 
-void PageLinks::Heard(int context, const std::string& payload) {
-  auto found = contexts_.find(context);
+void PageLinks::Heard(content::DevToolsAgentHost* agent_host,
+                      int context,
+                      const std::string& payload) {
+  auto found = contexts_.find(ContextKey{agent_host, context});
   content::RenderFrameHost* frame =
       found == contexts_.end() ? nullptr
                                : ActiveFrameWithToken(found->second.frame_token);
@@ -288,7 +293,7 @@ void PageLinks::Heard(int context, const std::string& payload) {
     return;
   }
   if (*kind == "peek") {
-    PeekLink(*data, context, frame->IsInPrimaryMainFrame());
+    PeekLink(agent_host, *data, context, frame->IsInPrimaryMainFrame());
   } else if (*kind == "newTabLink") {
     NoteNewTabLink(*data);
   }

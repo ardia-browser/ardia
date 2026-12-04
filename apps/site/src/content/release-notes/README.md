@@ -1,6 +1,6 @@
 # Release notes
 
-One Markdown file per version: `docs/release-notes/<version>.md`, where `<version>` is the app's
+One Markdown file per version: `apps/site/src/content/release-notes/<version>.md`, where `<version>` is the app's
 `MARKETING_VERSION` exactly (`0.1.4.md`). Write it before running `scripts/release.sh`, which refuses
 to build without it. The same file ends up in three places:
 
@@ -10,7 +10,7 @@ to build without it. The same file ends up in three places:
 - **The GitHub release**: `release.sh` writes `dist/<version>/release-notes.md` (the body, then the standard
   Install section, a link to the page, and a Source section linking this version's tag) for
   `gh release create --notes-file`. Don't write a Source line in the notes file: `release.sh` adds it to every release
-  (`docs/releasing.md` › Source and licenses).
+  (`.agents/guides/releasing-reference.md` › Source and licenses).
 - **The update dialog**: `release.sh` embeds the headline and body in the appcast item, so Sparkle's
   "A new version is available" window shows them (it renders the Markdown).
 
@@ -63,7 +63,7 @@ Body:
 
 ## Nightlies
 
-A nightly's file is `docs/release-notes/<next stable>-nightly.<n>.md` (`0.2.37-nightly.1.md`); the version says it's a
+A nightly's file is `apps/site/src/content/release-notes/<next stable>-nightly.<n>.md` (`0.2.37-nightly.1.md`); the version says it's a
 nightly, so the frontmatter and the items are the same as a stable's. No `## Faster` (nightlies aren't perf-gated). The site
 lists nightlies only in its "Nightlies too" view, tagged Nightly; `#<version>` links open that view. When the next
 stable ships, its notes cover everything since the previous stable, nightlies included, written fresh for people who

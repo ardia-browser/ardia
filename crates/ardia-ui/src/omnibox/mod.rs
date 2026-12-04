@@ -51,6 +51,7 @@ pub const PROVIDER_MAX_QUERY: usize = 512;
 
 struct IndexKey {
     profile: ardia_state::ProfileId,
+    data_store: String,
     history: Option<Weak<History>>,
     bookmarks: Option<Weak<BookmarkTree>>,
     redirects: Option<Weak<TypedRedirects>>,
@@ -67,12 +68,14 @@ fn same_weak<T>(seen: &Option<Weak<T>>, current: Option<&Arc<T>>) -> bool {
 impl IndexKey {
     fn of(
         profile: ardia_state::ProfileId,
+        data_store: String,
         history: Option<&Arc<History>>,
         bookmarks: Option<&Arc<BookmarkTree>>,
         redirects: Option<&Arc<TypedRedirects>>,
     ) -> Self {
         IndexKey {
             profile,
+            data_store,
             history: history.map(Arc::downgrade),
             bookmarks: bookmarks.map(Arc::downgrade),
             redirects: redirects.map(Arc::downgrade),
@@ -82,11 +85,13 @@ impl IndexKey {
     fn matches(
         &self,
         profile: &ardia_state::ProfileId,
+        data_store: &str,
         history: Option<&Arc<History>>,
         bookmarks: Option<&Arc<BookmarkTree>>,
         redirects: Option<&Arc<TypedRedirects>>,
     ) -> bool {
         self.profile == *profile
+            && self.data_store == data_store
             && same_weak(&self.history, history)
             && same_weak(&self.bookmarks, bookmarks)
             && same_weak(&self.redirects, redirects)
@@ -691,12 +696,15 @@ impl CommandPanel {
 
     fn index(&mut self, state: &BrowserState, window: &WindowId) -> IndexedState {
         let profile = Self::profile_of(state, window);
+        let data_store = state.engine_profile(&profile);
         let history = state.suggestion_history(&profile);
         let bookmarks = state.suggestion_bookmarks(&profile);
         let redirects =
             (!state.suggestion_redirects(&profile).is_empty()).then_some(&state.typed_redirects);
         if let Some(cached) = &self.index
-            && cached.key.matches(&profile, history, bookmarks, redirects)
+            && cached
+                .key
+                .matches(&profile, &data_store, history, bookmarks, redirects)
         {
             return cached.data.clone();
         }
@@ -704,7 +712,7 @@ impl CommandPanel {
         let hosts = sorted_index_hosts(&index);
         let data = IndexedState { index, hosts };
         self.index = Some(IndexCache {
-            key: IndexKey::of(profile, history, bookmarks, redirects),
+            key: IndexKey::of(profile, data_store, history, bookmarks, redirects),
             data: data.clone(),
         });
         self.hosts = None;
@@ -2430,6 +2438,112 @@ mod tests {
         assert_eq!(
             offered_host(&mut panel, &s, "personal-only.example", cx),
             None
+        );
+    }
+
+    #[gpui::test]
+    fn index_cache_follows_a_profile_relinked_to_another_data_store(cx: &mut gpui::TestAppContext) {
+        use ardia_state::actions::Action;
+        let ids = ardia_state::IdGen::with_launch("hosts-relink");
+        let mut s = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 1_000);
+        let win = s
+            .apply(
+                Action::OpenWindow {
+                    kind: ardia_state::windows::WindowKind::Main,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                },
+                2_000,
+                &ids,
+            )
+            .unwrap()
+            .window
+            .unwrap();
+        let personal = s.window(win.as_str()).unwrap().profile_id.clone();
+        let work = s
+            .apply(
+                Action::CreateProfile {
+                    name: "Work".into(),
+                    color: None,
+                    icon: None,
+                },
+                3_000,
+                &ids,
+            )
+            .unwrap()
+            .profile
+            .unwrap();
+        s.apply(
+            Action::SwitchProfile {
+                window: win.clone(),
+                profile: work.clone(),
+            },
+            3_500,
+            &ids,
+        )
+        .unwrap();
+        s.apply(
+            Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("showBookmarks", false),
+                from_sync: false,
+            },
+            4_000,
+            &ids,
+        )
+        .unwrap();
+        Arc::make_mut(&mut s.history).clear();
+        for (profile, url, at) in [
+            (&personal, "https://personal-only.example/", 5_000),
+            (&work, "https://work-only.example/", 6_000),
+        ] {
+            s.apply(
+                Action::RecordTypedRedirect {
+                    profile: profile.clone(),
+                    url: url.into(),
+                    target_url: "https://sso.example/landing".into(),
+                    title: "Redirect".into(),
+                    favicon: None,
+                    counts_visit: false,
+                },
+                at,
+                &ids,
+            )
+            .unwrap();
+        }
+
+        let mut panel = cx.update(CommandPanel::new);
+        let offered_host = |panel: &mut CommandPanel,
+                            state: &BrowserState,
+                            host: &str,
+                            cx: &mut gpui::TestAppContext|
+         -> Option<String> {
+            cx.update(|cx| {
+                panel
+                    .input
+                    .update(cx, |input, cx| input.set_text(host.to_owned(), false, cx));
+                panel.refresh(state, &win, false, 20_000, cx);
+                panel.offered.as_ref().map(|scope| scope.host.clone())
+            })
+        };
+        assert_eq!(
+            offered_host(&mut panel, &s, "work-only.example", cx).as_deref(),
+            Some("work-only.example")
+        );
+
+        s.apply(
+            Action::ShareProfileData {
+                profile: work,
+                with: personal,
+            },
+            7_000,
+            &ids,
+        )
+        .unwrap();
+        assert_eq!(offered_host(&mut panel, &s, "work-only.example", cx), None);
+        assert_eq!(
+            offered_host(&mut panel, &s, "personal-only.example", cx).as_deref(),
+            Some("personal-only.example")
         );
     }
 

@@ -3,6 +3,29 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const KEYS = new Set(["date", "headline", "video"]);
+const PLATFORM_LABELS = Object.freeze({ macos: "macOS", linux: "Linux", windows: "Windows" });
+
+function validatePlatformLabels(body, path) {
+  const spans = [...body.matchAll(/<span\b[^>]*platform-label[^>]*>/g)];
+  const metadata = [...body.matchAll(/<span class="platform-label" data-platforms="([^"]+)">([^<]+)<\/span>/g)];
+  if (spans.length !== metadata.length) throw new Error(`${path}: platform labels use <span class="platform-label" data-platforms="macos,linux,windows">…</span>`);
+
+  for (const match of metadata) {
+    const [tag, values, label] = match;
+    const start = match.index ?? 0;
+    const lineStart = body.lastIndexOf("\n", start - 1) + 1;
+    const linePrefix = body.slice(lineStart, start);
+    const hasSection = /^## .+$/m.test(body.slice(0, lineStart));
+    if (linePrefix !== "- " || !hasSection) throw new Error(`${path}: platform labels belong at the start of a release-note item`);
+
+    const platforms = values.split(",");
+    if (!platforms.length || platforms.some((platform) => !Object.hasOwn(PLATFORM_LABELS, platform)) || new Set(platforms).size !== platforms.length) {
+      throw new Error(`${path}: unknown or repeated platform in ${tag}`);
+    }
+    const expected = platforms.map((platform) => PLATFORM_LABELS[platform]).join(", ");
+    if (label !== expected) throw new Error(`${path}: platform label must read "${expected}"`);
+  }
+}
 
 function scalar(raw, where) {
   const text = raw.trim();
@@ -39,7 +62,9 @@ export function releaseNote(path) {
     const film = new URL(`../../apps/site/public/release-videos/${meta.video}.mp4`, import.meta.url);
     if (!existsSync(film)) throw new Error(`${path}: no apps/site/public/release-videos/${meta.video}.mp4`);
   }
-  return { date: meta.date, headline: meta.headline, video: meta.video ?? "", body: text.slice(block[0].length).replace(/^\n+/, "") };
+  const body = text.slice(block[0].length).replace(/^\n+/, "");
+  validatePlatformLabels(body, path);
+  return { date: meta.date, headline: meta.headline, video: meta.video ?? "", body };
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {

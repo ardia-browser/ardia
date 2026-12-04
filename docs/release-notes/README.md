@@ -54,6 +54,10 @@ Body:
 - Each item is one bullet: a **bold lead sentence** that states the change from the user's side, then at
   most three plain sentences: what people saw before, what happens now, where to find it or who it
   affects. Items in Smaller are a single sentence without bold.
+- Put a platform label at the start of an item only when that change applies to a specific platform. Use
+  `<span class="platform-label" data-platforms="macos,windows">macOS, Windows</span>` with platform IDs
+  `macos`, `linux` and `windows`, in the same order as their visible names. Leave shared items without a
+  label. The release-note reader validates the IDs and their visible names.
 - `## Faster` carries one table, only when the release is measurably faster than the previous one: the rows that
   moved in the release's perf gate (columns old version, new version, change; plain-language row names), then one
   sentence on what moved most. The site renders it as a table that scrolls inside its own box on a phone; GitHub and

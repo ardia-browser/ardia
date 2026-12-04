@@ -34,6 +34,12 @@ void TabOp::PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) {
 void TabOp::DidFinishNavigation(content::NavigationHandle* navigation) {
   if (navigation->HasCommitted() && !navigation->IsSameDocument()) {
     any_document_changed_ = true;
+    content::RenderFrameHost* frame = navigation->GetRenderFrameHost();
+    if (model_ && frame &&
+        model_->FrameWithToken(frame->GetDevToolsFrameToken().ToString()) >=
+            0) {
+      model_document_changed_ = true;
+    }
     if (!pressing_ && navigation->IsInPrimaryMainFrame()) {
       Fail("the page navigated before Ardia finished reading it");
     }
@@ -96,6 +102,7 @@ void TabOp::TakeTree() {
     return Fail(*refused);
   }
   any_document_changed_ = false;
+  model_document_changed_ = false;
   structure_changed_ = false;
   content::RenderWidgetHostView* view = contents->GetRenderWidgetHostView();
   const double dsf = view ? view->GetDeviceScaleFactor() : 1.0;
@@ -157,9 +164,13 @@ void TabOp::AttachProbe() {
 void TabOp::ProbeEvent(const std::string& method,
                        base::DictValue params,
                        const std::string& session_id,
-                       size_t bytes) {
+                       size_t bytes,
+                       bool cut) {
+  if (cut && method.starts_with("Target.")) {
+    structure_changed_ = true;
+  }
   if (HandleTabTargetEvent(probe_.get(), targets_, session_id, method,
-                           params)) {
+                           params, cut)) {
     structure_changed_ = true;
     if (reader_ && method == "Target.attachedToTarget") {
       reader_->NotifySessionAttached();
@@ -233,11 +244,33 @@ void TabOp::HitAt(gfx::PointF point, HitDone done) {
   hits_.HitAt(point, std::move(done));
 }
 
+bool TabOp::RetakeIfStale() {
+  bool stale = model_document_changed_;
+  for (size_t f = 0; !stale && model_ && f < model_->frames.size(); ++f) {
+    stale = !FrameWithToken(web_contents(), model_->frames[f].token);
+  }
+  if (!stale) {
+    return false;
+  }
+  if (++stale_retakes_ > kMaxStaleRetakes) {
+    Fail("the page's frames kept changing while Ardia read them");
+    return true;
+  }
+  checks_.clear();
+  occluded_by_.clear();
+  remaining_occlusion_ = 0;
+  RetakeAfterDelay();
+  return true;
+}
+
 bool TabOp::ModelFrameRefused() {
   return model_ && ModelFramesRefused(web_contents(), *model_);
 }
 
 void TabOp::FinishSnapshot() {
+  if (RetakeIfStale()) {
+    return;
+  }
   if (ModelFrameRefused()) {
     return Fail("a frame in this tab can't be read");
   }

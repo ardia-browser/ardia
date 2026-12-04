@@ -41,6 +41,7 @@ constexpr size_t kMaxAncestors = 32;
 constexpr size_t kAncestorWaveSize = 4;
 constexpr int kMaxProbesInFlight = 4;
 constexpr int kMaxRescrolls = 3;
+constexpr size_t kMaxProbeReplyBytes = 4 * 1024 * 1024;
 void Answer(PageSignalReply reply, Outcome outcome) {
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(std::move(reply), std::move(outcome)));
@@ -70,6 +71,12 @@ class HitProbe : public content::DevToolsAgentHostClient,
   void DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
                                base::span<const uint8_t> message) override {
     if (done_) {
+      return;
+    }
+    if (message.size() > kMaxProbeReplyBytes) {
+      if (base::as_string_view(message).starts_with("{\"id\":")) {
+        Fail("ardia: a hit-test reply was too big to read");
+      }
       return;
     }
     std::optional<cli_hit_probe_internal::ProbeReply> reply =
@@ -134,7 +141,6 @@ class HitProbe : public content::DevToolsAgentHostClient,
     Failed failed;
   };
 
-  enum class Phase { kDescribe, kResolve, kListeners };
 
   HitProbe(content::WebContents* contents,
            double x,
@@ -392,37 +398,34 @@ class HitProbe : public content::DevToolsAgentHostClient,
   void StartWave() {
     wave_start_ = wave_end_;
     wave_end_ = std::min(wave_start_ + kAncestorWaveSize, info_.size());
-    phase_waiting_ = 1;
     for (size_t i = wave_start_; i < wave_end_ && !done_; ++i) {
-      ++phase_waiting_;
       Send("DOM.describeNode",
            base::DictValue().Set("objectId", ancestors_[i]),
            base::BindOnce(&HitProbe::GotAncestorNode,
                           weak_factory_.GetWeakPtr(), i),
            base::BindOnce(&HitProbe::AncestorFailed,
                           weak_factory_.GetWeakPtr(), i,
-                          std::string("DOM.describeNode"), Phase::kDescribe));
+                          std::string("DOM.describeNode")));
     }
-    PhaseStepDone(Phase::kDescribe);
   }
 
-  void PhaseStepDone(Phase phase) {
-    if (--phase_waiting_ != 0 || done_) {
+  void SlotDone(size_t index) {
+    info_[index].finalized = true;
+    if (done_ || TryAdvancePrefix()) {
       return;
     }
-    switch (phase) {
-      case Phase::kDescribe:
-        return ResolveWave();
-      case Phase::kResolve:
-        return FetchWaveListeners();
-      case Phase::kListeners:
-        return FinishWave();
+    for (size_t i = wave_start_; i < wave_end_; ++i) {
+      if (!info_[i].finalized) {
+        return;
+      }
+    }
+    if (wave_end_ < info_.size()) {
+      StartWave();
     }
   }
 
   void AncestorFailed(size_t index,
                       std::string method,
-                      Phase phase,
                       const std::string& error) {
     if (done_) {
       return;
@@ -430,66 +433,39 @@ class HitProbe : public content::DevToolsAgentHostClient,
     if (info_[index].error.empty()) {
       info_[index].error = FormatProbeStepError(method, error);
     }
-    info_[index].finalized = true;
-    if (phase == Phase::kListeners && TryAdvancePrefix()) {
-      return;
-    }
-    PhaseStepDone(phase);
+    SlotDone(index);
   }
 
   void GotAncestorNode(size_t index, base::DictValue result) {
-    ParseAncestorNode(result, index, info_[index], out_);
-    PhaseStepDone(Phase::kDescribe);
-  }
-
-  void ResolveWave() {
-    phase_waiting_ = 1;
-    for (size_t i = wave_start_; i < wave_end_ && !done_; ++i) {
-      if (info_[i].finalized) {
-        continue;
-      }
-      ++phase_waiting_;
-      Send("DOM.resolveNode", ResolveBackendParams(info_[i].backend, 0),
-           base::BindOnce(&HitProbe::GotMainWorldObject,
-                          weak_factory_.GetWeakPtr(), i),
-           base::BindOnce(&HitProbe::AncestorFailed,
-                          weak_factory_.GetWeakPtr(), i,
-                          std::string("DOM.resolveNode"), Phase::kResolve));
+    if (done_) {
+      return;
     }
-    PhaseStepDone(Phase::kResolve);
+    ParseAncestorNode(result, index, info_[index], out_);
+    if (info_[index].finalized) {
+      return SlotDone(index);
+    }
+    Send("DOM.resolveNode", ResolveBackendParams(info_[index].backend, 0),
+         base::BindOnce(&HitProbe::GotMainWorldObject,
+                        weak_factory_.GetWeakPtr(), index),
+         base::BindOnce(&HitProbe::AncestorFailed, weak_factory_.GetWeakPtr(),
+                        index, std::string("DOM.resolveNode")));
   }
 
   void GotMainWorldObject(size_t index, base::DictValue result) {
-    if (const std::string* object = ObjectId(result)) {
-      info_[index].main_object = *object;
-    } else {
-      info_[index].finalized = true;
-    }
-    PhaseStepDone(Phase::kResolve);
-  }
-
-  void FetchWaveListeners() {
-    if (TryAdvancePrefix()) {
+    if (done_) {
       return;
     }
-    phase_waiting_ = 1;
-    for (size_t i = std::max(prefix_checked_, wave_start_);
-         i < wave_end_ && !done_; ++i) {
-      if (info_[i].finalized || info_[i].main_object.empty()) {
-        info_[i].finalized = true;
-        continue;
-      }
-      ++phase_waiting_;
-      Send("DOMDebugger.getEventListeners",
-           base::DictValue().Set("objectId", info_[i].main_object),
-           base::BindOnce(&HitProbe::GotListeners, weak_factory_.GetWeakPtr(),
-                          i),
-           base::BindOnce(&HitProbe::AncestorFailed,
-                          weak_factory_.GetWeakPtr(), i,
-                          std::string("DOMDebugger.getEventListeners"),
-                          Phase::kListeners));
+    const std::string* object = ObjectId(result);
+    if (!object || index < prefix_checked_) {
+      return SlotDone(index);
     }
-    PhaseStepDone(Phase::kListeners);
+    info_[index].main_object = *object;
+    Send("DOMDebugger.getEventListeners",
+         base::DictValue().Set("objectId", info_[index].main_object),
+         base::BindOnce(&HitProbe::GotListeners, weak_factory_.GetWeakPtr(),
+                        index),
+         base::BindOnce(&HitProbe::AncestorFailed, weak_factory_.GetWeakPtr(),
+                        index, std::string("DOMDebugger.getEventListeners")));
   }
 
   void GotListeners(size_t index, base::DictValue result) {
@@ -497,17 +473,7 @@ class HitProbe : public content::DevToolsAgentHostClient,
       return;
     }
     CollectClickTypes(result, info_[index].click_types);
-    info_[index].finalized = true;
-    if (TryAdvancePrefix()) {
-      return;
-    }
-    PhaseStepDone(Phase::kListeners);
-  }
-
-  void FinishWave() {
-    if (!TryAdvancePrefix()) {
-      StartWave();
-    }
+    SlotDone(index);
   }
 
   bool TryAdvancePrefix() {
@@ -570,7 +536,6 @@ class HitProbe : public content::DevToolsAgentHostClient,
   std::string hit_object_;
   std::vector<std::string> ancestors_;
   std::vector<AncestorInfo> info_;
-  size_t phase_waiting_ = 0;
   size_t wave_start_ = 0;
   size_t wave_end_ = 0;
   size_t prefix_checked_ = 0;

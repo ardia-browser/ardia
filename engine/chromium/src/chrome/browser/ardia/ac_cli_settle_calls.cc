@@ -10,6 +10,7 @@
 #include "chrome/browser/ardia/ac_cli_cdp.h"
 #include "chrome/browser/ardia/ac_cli_ops.h"
 #include "chrome/browser/ardia/ac_cli_tab_probe_cache.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 
 namespace ardia {
@@ -127,15 +128,20 @@ base::DictValue SettleWorldParams(const std::string& frame_token) {
 bool AttachSettleChild(CdpSession* cdp,
                        SettleRequests& requests,
                        const std::string& session,
-                       const base::DictValue& params) {
+                       const base::DictValue& params,
+                       SettleStepDone step_done) {
   const std::string* child = params.FindString("sessionId");
   const base::DictValue* info = params.FindDict("targetInfo");
   const std::string* type = info ? info->FindString("type") : nullptr;
   if (child && type && *type == "iframe" && requests.Attach(session, *child)) {
+    const auto report = [](SettleStepDone done, std::string session,
+                           CdpResult result) {
+      done.Run(std::move(session), std::move(result));
+    };
     cdp->Send("Target.setAutoAttach", SettleAutoAttachParams(),
-              base::DoNothingAs<void(CdpResult)>(), *child);
+              base::BindOnce(report, step_done, *child), *child);
     cdp->Send("Network.enable", base::DictValue(),
-              base::DoNothingAs<void(CdpResult)>(), *child);
+              base::BindOnce(report, step_done, *child), *child);
     return true;
   }
   if (child) {
@@ -176,6 +182,26 @@ int CountSettleInflight(const std::map<std::string, base::TimeTicks>& inflight,
     }
   }
   return counted;
+}
+
+const char* SettleWaitingOn(bool settled,
+                            bool loading,
+                            bool network_busy,
+                            bool idle_phase,
+                            bool frame_phase) {
+  if (settled) {
+    return nullptr;
+  }
+  return loading        ? "navigation"
+         : network_busy ? "network"
+         : idle_phase   ? "idle"
+         : frame_phase  ? "frame"
+                        : "quiet";
+}
+
+std::string SettleFrameToken(content::WebContents* contents) {
+  content::RenderFrameHost* main = contents->GetPrimaryMainFrame();
+  return main ? main->GetDevToolsFrameToken().ToString() : std::string();
 }
 
 base::DictValue BuildSettleDict(const SettleSummary& summary) {

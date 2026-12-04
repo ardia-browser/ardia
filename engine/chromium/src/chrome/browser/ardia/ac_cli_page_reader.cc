@@ -20,6 +20,8 @@ namespace {
 constexpr base::TimeDelta kSessionPoll = base::Milliseconds(25);
 constexpr int kMaxSessionPolls = 40;
 constexpr size_t kMaxOwnersPerSession = 48;
+constexpr char kTooManyElements[] =
+    "the page has more elements than Ardia reads at once";
 
 std::string TokenOf(content::RenderFrameHost* frame) {
   return frame->GetDevToolsFrameToken().ToString();
@@ -170,6 +172,8 @@ void PageReader::BeginRead() {
   metrics_ok_ = false;
   main_tree_failed_ = false;
   main_tree_error_.clear();
+  retained_ax_nodes_ = 0;
+  retained_dom_nodes_ = 0;
   large_reads_.clear();
   large_in_flight_ = 0;
   phase_ = 0;
@@ -333,6 +337,15 @@ void PageReader::GotSnapshot(std::string session, CdpResult result) {
     if (!frame || !ids || !planned_tokens_.contains(*frame)) {
       continue;
     }
+    if (ids->size() > kMaxRetainedDomNodes - retained_dom_nodes_) {
+      truncated_ = true;
+      if (*frame == planned_[0].token) {
+        main_tree_failed_ = true;
+        main_tree_error_ = kTooManyElements;
+      }
+      continue;
+    }
+    retained_dom_nodes_ += ids->size();
     DocRead read;
     if (const std::string* url =
             StringAt(*strings, document->Find("documentURL"))) {
@@ -421,14 +434,20 @@ void PageReader::GotSnapshot(std::string session, CdpResult result) {
 
 void PageReader::GotTree(size_t frame, CdpResult result) {
   --waiting_;
-  if (result.has_value()) {
-    if (base::ListValue* nodes = result->FindList("nodes")) {
-      frames_[frame].ax_nodes = std::move(*nodes);
-    }
-  } else if (frame == 0) {
+  base::ListValue* nodes =
+      result.has_value() ? result->FindList("nodes") : nullptr;
+  if (nodes && nodes->size() > kMaxRetainedAxNodes - retained_ax_nodes_) {
+    result = base::unexpected(std::string(kTooManyElements));
+    nodes = nullptr;
+  }
+  if (nodes) {
+    retained_ax_nodes_ += nodes->size();
+    frames_[frame].ax_nodes = std::move(*nodes);
+  } else if (!result.has_value() && frame == 0) {
     main_tree_failed_ = true;
-    main_tree_error_ = result.error();
-  } else {
+    main_tree_error_ =
+        "the page's accessibility tree couldn't be read: " + result.error();
+  } else if (!result.has_value()) {
     truncated_ = true;
   }
   Step();
@@ -459,8 +478,7 @@ void PageReader::GotOwner(int owner, std::string session, CdpResult result) {
 
 void PageReader::Finish() {
   if (main_tree_failed_) {
-    return Fail("the page's accessibility tree couldn't be read: " +
-                main_tree_error_);
+    return Fail(main_tree_error_);
   }
   for (size_t i = 0; i < planned_.size(); ++i) {
     frames_[i].token = planned_[i].token;

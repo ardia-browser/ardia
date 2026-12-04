@@ -440,9 +440,18 @@ void TestPageReaderParallelAndHitTester() {
     if (s.method == "Page.getLayoutMetrics") has_metrics = true;
     if (s.method == "DOMSnapshot.captureSnapshot" && s.session.empty()) has_snap_main = true;
     if (s.method == "DOMSnapshot.captureSnapshot" && s.session == "S2") has_snap_child = true;
-    if (s.method == "Accessibility.getFullAXTree" && *s.params.FindString("frameId") == "F1") has_ax_main = true;
-    if (s.method == "Accessibility.getFullAXTree" && *s.params.FindString("frameId") == "F2") has_ax_child = true;
-    if (s.method == "DOM.getFrameOwner") has_owner = true;
+    if (s.method == "Accessibility.getFullAXTree" && *s.params.FindString("frameId") == "F1") {
+      CHECK(s.session.empty());
+      has_ax_main = true;
+    }
+    if (s.method == "Accessibility.getFullAXTree" && *s.params.FindString("frameId") == "F2") {
+      CHECK(s.session == "S2");
+      has_ax_child = true;
+    }
+    if (s.method == "DOM.getFrameOwner") {
+      CHECK(s.session.empty() && *s.params.FindString("frameId") == "F2");
+      has_owner = true;
+    }
   }
   CHECK(has_metrics && has_snap_main && has_snap_child && has_ax_main && has_ax_child && has_owner);
   CHECK(cdp_state.sent.size() == 6);
@@ -727,11 +736,11 @@ void TestSettleEventDriven() {
   std::move(net_on.done).Run(base::DictValue());
 
   CHECK(cdp_state.event_sink);
-  cdp_state.event_sink.Run("Network.requestWillBeSent", base::DictValue().Set("requestId", "r1"), "", 10);
+  cdp_state.event_sink.Run("Network.requestWillBeSent", base::DictValue().Set("requestId", "r1"), "", 10, false);
   base::OneShotTimer::AdvanceAndRun(base::Milliseconds(100));
   CHECK(!settled_ok);
 
-  cdp_state.event_sink.Run("Network.loadingFinished", base::DictValue().Set("requestId", "r1"), "", 10);
+  cdp_state.event_sink.Run("Network.loadingFinished", base::DictValue().Set("requestId", "r1"), "", 10, false);
   base::OneShotTimer::AdvanceAndRun(base::Milliseconds(249));
   CHECK(!settled_ok);
   base::OneShotTimer::AdvanceAndRun(base::Milliseconds(1));
@@ -796,9 +805,9 @@ void TestSettleEventDriven() {
     wc.loading = false;
     cdp_state.dropped = 1;
     ardia::g_last_cdp->DispatchProtocolMessage(nullptr, {});
-    cdp_state.event_sink.Run("Network.requestWillBeSent", base::DictValue().Set("requestId", "r_drop"), "", 10);
+    cdp_state.event_sink.Run("Network.requestWillBeSent", base::DictValue().Set("requestId", "r_drop"), "", 10, false);
     CHECK(!drop_req_settled);
-    cdp_state.event_sink.Run("Network.loadingFinished", base::DictValue().Set("requestId", "r_drop"), "", 10);
+    cdp_state.event_sink.Run("Network.loadingFinished", base::DictValue().Set("requestId", "r_drop"), "", 10, false);
     CHECK(drop_req_settled);
     base::SequencedTaskRunner::GetCurrentDefault()->Drain();
     base::OneShotTimer::ClearAll();
@@ -828,7 +837,7 @@ void TestSettleEventDriven() {
     base::DictValue attach_params;
     attach_params.Set("sessionId", "S_CHILD")
         .Set("targetInfo", base::DictValue().Set("type", "iframe"));
-    cdp_state.event_sink.Run("Target.attachedToTarget", std::move(attach_params), "", 10);
+    cdp_state.event_sink.Run("Target.attachedToTarget", std::move(attach_params), "", 10, false);
     CHECK(!iframe_settled);
     CHECK(cdp_state.sent.size() == 2);
     CHECK(cdp_state.sent[0].method == "Target.setAutoAttach" && cdp_state.sent[0].session == "S_CHILD");
@@ -887,10 +896,10 @@ void TestSettleEventDriven() {
     cdp_state.sent.clear();
     std::move(net_on6.done).Run(base::DictValue());
     for (int i = 0; i < 200; ++i) {
-      cdp_state.event_sink.Run("Network.requestWillBeSent", base::DictValue().Set("requestId", "b" + std::to_string(i)), "", 10);
+      cdp_state.event_sink.Run("Network.requestWillBeSent", base::DictValue().Set("requestId", "b" + std::to_string(i)), "", 10, false);
     }
     for (int i = 0; i < 200; ++i) {
-      cdp_state.event_sink.Run("Network.loadingFinished", base::DictValue().Set("requestId", "b" + std::to_string(i)), "", 10);
+      cdp_state.event_sink.Run("Network.loadingFinished", base::DictValue().Set("requestId", "b" + std::to_string(i)), "", 10, false);
     }
     CHECK(!burst_settled);
     base::OneShotTimer::AdvanceAndRun(base::Milliseconds(50));
@@ -944,6 +953,7 @@ void TestHitProbeParallelAncestors() {
   };
 
   std::map<std::string, int> ancestor_commands;
+  int stall_describe = -1;
   auto run_probe = [&](int listener_idx, int error_idx, bool doc_listener, int ancestor_count) {
     queue.clear();
     ancestor_commands.clear();
@@ -979,6 +989,9 @@ void TestHitProbeParallelAncestors() {
             send_reply(msg.client, msg.id, base::DictValue().Set("node", base::DictValue().Set("backendNodeId", 100).Set("nodeName", "SPAN")));
           } else {
             int idx = std::stoi(oid->substr(4));
+            if (idx == stall_describe) {
+              continue;
+            }
             if (idx == error_idx) {
               send_err(msg.client, msg.id, "node-" + std::to_string(idx) + "-failed");
             } else {
@@ -1037,6 +1050,20 @@ void TestHitProbeParallelAncestors() {
     CHECK(ancestor_commands["DOM.describeNode"] <= 4);
     CHECK(ancestor_commands["DOM.resolveNode"] <= 4);
     CHECK(ancestor_commands["DOMDebugger.getEventListeners"] <= 4);
+  }
+  {
+    stall_describe = 1;
+    auto [res, batches, max_batch] = run_probe(0, -1, false, 16);
+    stall_describe = -1;
+    CHECK(res.has_value());
+    CHECK(res->FindBool("hasClickListener").value_or(false));
+    CHECK(res->FindDict("listener")->FindInt("depth") == 0);
+  }
+  {
+    stall_describe = 0;
+    auto [res, batches, max_batch] = run_probe(1, -1, false, 16);
+    stall_describe = -1;
+    CHECK(!res.has_value());
   }
   {
     auto [res, batches, max_batch] = run_probe(10, -1, false, 16);
@@ -1412,7 +1439,7 @@ void TestTabOpQuickRecheckAndWarmProbePool() {
             base::DictValue attach_params;
             attach_params.Set("sessionId", "S_HOVER")
                 .Set("targetInfo", base::DictValue().Set("targetId", "T_HOVER").Set("type", "iframe"));
-            cdp_state.event_sink.Run("Target.attachedToTarget", std::move(attach_params), "", 10);
+            cdp_state.event_sink.Run("Target.attachedToTarget", std::move(attach_params), "", 10, false);
           }
           if (s.done) std::move(s.done).Run(respond_cdp(s.method, s.params, s.session));
         }
@@ -1684,8 +1711,7 @@ void TestEventDrivenSessionWakeupAndSettleWorldCache() {
     attach_a.Set("sessionId", "SID_A")
         .Set("targetInfo",
              base::DictValue().Set("targetId", "CHILD_A").Set("type", "iframe"));
-    cdp_state.event_sink.Run("Target.attachedToTarget", std::move(attach_a), "",
-                             10);
+    cdp_state.event_sink.Run("Target.attachedToTarget", std::move(attach_a), "", 10, false);
     for (const auto& s : cdp_state.sent) {
       CHECK(s.method != "Accessibility.getFullAXTree");
       CHECK(s.method != "Page.getLayoutMetrics");
@@ -1696,8 +1722,7 @@ void TestEventDrivenSessionWakeupAndSettleWorldCache() {
     attach_b.Set("sessionId", "SID_B")
         .Set("targetInfo",
              base::DictValue().Set("targetId", "CHILD_B").Set("type", "iframe"));
-    cdp_state.event_sink.Run("Target.attachedToTarget", std::move(attach_b), "",
-                             10);
+    cdp_state.event_sink.Run("Target.attachedToTarget", std::move(attach_b), "", 10, false);
     bool began_on_b = false;
     for (const auto& s : cdp_state.sent) {
       if (s.method == "Accessibility.getFullAXTree") {
@@ -1718,8 +1743,18 @@ void TestEventDrivenSessionWakeupAndSettleWorldCache() {
         for (auto& s : batch) {
           if (s.method == "Accessibility.getFullAXTree") {
             ++ax_reads;
-            if (s.session == "SID_A") saw_a = true;
-            if (s.session == "SID_B") saw_b = true;
+            const std::string* frame_id = s.params.FindString("frameId");
+            CHECK(frame_id);
+            if (s.session == "SID_A") {
+              CHECK(*frame_id == "CHILD_A");
+              saw_a = true;
+            }
+            if (s.session == "SID_B") {
+              CHECK(*frame_id == "CHILD_B");
+              saw_b = true;
+            }
+            if (*frame_id == "CHILD_A") CHECK(s.session == "SID_A");
+            if (*frame_id == "CHILD_B") CHECK(s.session == "SID_B");
             if (s.done) {
               base::ListValue rprops;
               rprops.Append(MakeAxProp("url", base::Value("https://example.test/")));
@@ -2105,15 +2140,15 @@ base::DictValue IframeAttached(const char* session, const char* target) {
 void TestProbePoolPrunesNestedSessionsAndCapsWarmProbes() {
   {
     ardia::TabProbeTargets targets;
-    CHECK(ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.attachedToTarget", IframeAttached("S_PARENT", "T_PARENT")));
-    CHECK(ardia::HandleTabTargetEvent(nullptr, targets, "S_PARENT", "Target.attachedToTarget", IframeAttached("S_GRAND", "T_GRAND")));
-    CHECK(ardia::HandleTabTargetEvent(nullptr, targets, "S_GRAND", "Target.attachedToTarget", IframeAttached("S_GREAT", "T_GREAT")));
-    CHECK(ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.attachedToTarget", IframeAttached("S_SIBLING", "T_SIBLING")));
+    CHECK(ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.attachedToTarget", IframeAttached("S_PARENT", "T_PARENT"), false));
+    CHECK(ardia::HandleTabTargetEvent(nullptr, targets, "S_PARENT", "Target.attachedToTarget", IframeAttached("S_GRAND", "T_GRAND"), false));
+    CHECK(ardia::HandleTabTargetEvent(nullptr, targets, "S_GRAND", "Target.attachedToTarget", IframeAttached("S_GREAT", "T_GREAT"), false));
+    CHECK(ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.attachedToTarget", IframeAttached("S_SIBLING", "T_SIBLING"), false));
     CHECK(targets.children.size() == 4);
-    CHECK(ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.detachedFromTarget", base::DictValue().Set("sessionId", "S_PARENT")));
+    CHECK(ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.detachedFromTarget", base::DictValue().Set("sessionId", "S_PARENT"), false));
     CHECK(targets.children.size() == 1 && targets.children["T_SIBLING"] == "S_SIBLING");
     CHECK(targets.parents.size() == 1 && targets.parents.count("S_SIBLING") == 1);
-    CHECK(!ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.detachedFromTarget", base::DictValue().Set("sessionId", "S_GRAND")));
+    CHECK(!ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.detachedFromTarget", base::DictValue().Set("sessionId", "S_GRAND"), false));
   }
 
   {
@@ -2122,12 +2157,12 @@ void TestProbePoolPrunesNestedSessionsAndCapsWarmProbes() {
     ardia::g_cdp = &cdp_state;
     content::WebContents wc;
     ardia::TabProbeTargets targets;
-    ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.attachedToTarget", IframeAttached("S_PARENT", "T_PARENT"));
-    ardia::HandleTabTargetEvent(nullptr, targets, "S_PARENT", "Target.attachedToTarget", IframeAttached("S_GRAND", "T_GRAND"));
+    ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.attachedToTarget", IframeAttached("S_PARENT", "T_PARENT"), false);
+    ardia::HandleTabTargetEvent(nullptr, targets, "S_PARENT", "Target.attachedToTarget", IframeAttached("S_GRAND", "T_GRAND"), false);
     ardia::PutPooledTabProbe(&wc, ardia::CdpSession::Attach(&wc, ardia::CdpAccess{}, nullptr), std::move(targets));
     CHECK(cdp_state.sent.size() == 3);
     CHECK(cdp_state.event_sink);
-    cdp_state.event_sink.Run("Target.detachedFromTarget", base::DictValue().Set("sessionId", "S_PARENT"), "", 10);
+    cdp_state.event_sink.Run("Target.detachedFromTarget", base::DictValue().Set("sessionId", "S_PARENT"), "", 10, false);
     auto disables = std::move(cdp_state.sent);
     cdp_state.sent.clear();
     for (auto& disable : disables) std::move(disable.done).Run(base::DictValue());
@@ -2186,12 +2221,12 @@ void TestWarmProbesAttachOnlyIframes() {
     content::WebContents wc;
     auto probe = ardia::CdpSession::Attach(&wc, ardia::CdpAccess{}, nullptr);
     ardia::TabProbeTargets targets;
-    CHECK(ardia::HandleTabTargetEvent(probe.get(), targets, "", "Target.attachedToTarget", IframeAttached("S1", "T1")));
+    CHECK(ardia::HandleTabTargetEvent(probe.get(), targets, "", "Target.attachedToTarget", IframeAttached("S1", "T1"), false));
     CHECK(cdp_state.sent.size() == 1);
     CHECK(cdp_state.sent[0].method == "Target.setAutoAttach" && cdp_state.sent[0].session == "S1");
     CheckIframeOnly(cdp_state.sent[0].params);
     cdp_state.sent.clear();
-    CHECK(!ardia::HandleTabTargetEvent(probe.get(), targets, "S1", "Target.attachedToTarget", TargetAttached("SW1", "W1", "service_worker")));
+    CHECK(!ardia::HandleTabTargetEvent(probe.get(), targets, "S1", "Target.attachedToTarget", TargetAttached("SW1", "W1", "service_worker"), false));
     CHECK(targets.incomplete);
     CHECK(targets.children.size() == 1 && !targets.children.count("W1"));
     CHECK(cdp_state.sent.size() == 1);
@@ -2203,7 +2238,7 @@ void TestWarmProbesAttachOnlyIframes() {
 
   {
     ardia::TabProbeTargets targets;
-    CHECK(!ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.attachedToTarget", base::DictValue()));
+    CHECK(!ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.attachedToTarget", base::DictValue(), false));
     CHECK(targets.incomplete);
   }
 
@@ -2211,12 +2246,15 @@ void TestWarmProbesAttachOnlyIframes() {
     ardia::TabProbeTargets targets;
     for (size_t i = 0; i < ardia::kMaxProbeChildSessions; ++i) {
       const std::string n = std::to_string(i);
-      CHECK(ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.attachedToTarget", IframeAttached(("S" + n).c_str(), ("T" + n).c_str())));
+      CHECK(ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.attachedToTarget", IframeAttached(("S" + n).c_str(), ("T" + n).c_str()), false));
     }
     CHECK(!targets.incomplete);
-    CHECK(ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.attachedToTarget", IframeAttached("S0_again", "T0")));
+    CHECK(ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.attachedToTarget", IframeAttached("S0_again", "T0"), false));
     CHECK(!targets.incomplete);
-    CHECK(!ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.attachedToTarget", IframeAttached("S_OVER", "T_OVER")));
+    CHECK(targets.parents.size() == ardia::kMaxProbeChildSessions);
+    CHECK(!targets.parents.count("S0") && targets.parents.count("S0_again"));
+    CHECK(targets.children["T0"] == "S0_again");
+    CHECK(!ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.attachedToTarget", IframeAttached("S_OVER", "T_OVER"), false));
     CHECK(targets.incomplete);
     CHECK(targets.children.size() == ardia::kMaxProbeChildSessions);
   }
@@ -2249,7 +2287,7 @@ void TestWarmProbesAttachOnlyIframes() {
     ardia::PutPooledTabProbe(&wc, ardia::CdpSession::Attach(&wc, ardia::CdpAccess{}, nullptr), {});
     CHECK(cdp_state.event_sink);
     cdp_state.sent.clear();
-    cdp_state.event_sink.Run("Target.attachedToTarget", TargetAttached("SW", "W", "service_worker"), "", 10);
+    cdp_state.event_sink.Run("Target.attachedToTarget", TargetAttached("SW", "W", "service_worker"), "", 10, false);
     CHECK(cdp_state.sent.size() == 1 && cdp_state.sent[0].method == "Target.detachFromTarget");
     base::SequencedTaskRunner::GetCurrentDefault()->Drain();
     CHECK(ardia::g_cdp_detach_count == detaches + 1);
@@ -2298,6 +2336,19 @@ void TestWarmProbesDropOnPolicyRevocationAndTeardown() {
     CHECK(ardia::g_cdp_detach_count == detaches + 1);
     CHECK(ardia::g_default_host.ref_count == refs);
     base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+  }
+
+  {
+    struct Watcher : content::WebContentsObserver {
+      using content::WebContentsObserver::WebContentsObserver;
+      void WebContentsDestroyed() override { gone = true; }
+      bool gone = false;
+    };
+    auto wc = std::make_unique<content::WebContents>();
+    auto watcher = std::make_unique<Watcher>(wc.get());
+    wc.reset();
+    CHECK(watcher->gone && watcher->web_contents() == nullptr);
+    watcher.reset();
   }
 
   cdp_state.sync_reply = false;
@@ -2421,9 +2472,15 @@ void TestSettleRequestsFollowChildSessions() {
     CHECK(requests.Add("S2", "r2", now));
     CHECK(requests.Add("S2", "r3", now));
     CHECK(!requests.Add("S2", "r3", now));
-    CHECK(requests.size() == 4);
+    CHECK(requests.Add("", "r1", now));
+    CHECK(requests.Contains("", "r1") && requests.Contains("S1", "r1"));
+    CHECK(requests.size() == 5);
     CHECK(requests.Detach("S1") == 3);
-    CHECK(requests.size() == 1 && requests.sessions() == 0);
+    CHECK(requests.size() == 2 && requests.sessions() == 0);
+    CHECK(requests.Contains("", "r1") && !requests.Contains("S1", "r1"));
+    CHECK(requests.Finish("", "r1"));
+    CHECK(!requests.Contains("", "r1"));
+    CHECK(requests.size() == 1);
     CHECK(!requests.Add("S2", "r4", now));
     CHECK(!requests.Finish("S2", "r2"));
     int long_lived = 0;
@@ -2465,17 +2522,17 @@ void TestSettleRequestsFollowChildSessions() {
     CheckIframeOnly(cdp_state.sent[0].params);
     auto net_on = std::move(cdp_state.sent[1]);
     cdp_state.sent.clear();
-    cdp_state.event_sink.Run("Target.attachedToTarget", IframeAttached("S_CHILD", "T_CHILD"), "", 10);
+    cdp_state.event_sink.Run("Target.attachedToTarget", IframeAttached("S_CHILD", "T_CHILD"), "", 10, false);
     CHECK(cdp_state.sent.size() == 2);
     CHECK(cdp_state.sent[0].method == "Target.setAutoAttach" && cdp_state.sent[0].session == "S_CHILD");
     CheckIframeOnly(cdp_state.sent[0].params);
     CHECK(cdp_state.sent[1].method == "Network.enable" && cdp_state.sent[1].session == "S_CHILD");
     cdp_state.sent.clear();
-    cdp_state.event_sink.Run("Network.requestWillBeSent", base::DictValue().Set("requestId", "r_child"), "S_CHILD", 10);
+    cdp_state.event_sink.Run("Network.requestWillBeSent", base::DictValue().Set("requestId", "r_child"), "S_CHILD", 10, false);
     std::move(net_on.done).Run(base::DictValue());
     base::OneShotTimer::AdvanceAndRun(base::Milliseconds(200));
     CHECK(!out.has_value());
-    cdp_state.event_sink.Run("Target.detachedFromTarget", base::DictValue().Set("sessionId", "S_CHILD"), "", 10);
+    cdp_state.event_sink.Run("Target.detachedFromTarget", base::DictValue().Set("sessionId", "S_CHILD"), "", 10, false);
     CHECK(out.has_value());
     CHECK(out->FindBool("settled").value_or(false));
     CHECK(out->FindDict("network")->FindInt("inflight").value_or(-1) == 0);
@@ -2491,7 +2548,7 @@ void TestSettleRequestsFollowChildSessions() {
     ac_cli_wait_settled(call);
     auto net_on = std::move(cdp_state.sent[1]);
     cdp_state.sent.clear();
-    cdp_state.event_sink.Run("Target.attachedToTarget", TargetAttached("S_WORKER", "T_WORKER", "service_worker"), "", 10);
+    cdp_state.event_sink.Run("Target.attachedToTarget", TargetAttached("S_WORKER", "T_WORKER", "service_worker"), "", 10, false);
     CHECK(cdp_state.sent.size() == 1);
     CHECK(cdp_state.sent[0].method == "Target.detachFromTarget");
     CHECK(*cdp_state.sent[0].params.FindString("sessionId") == "S_WORKER");
@@ -2501,6 +2558,450 @@ void TestSettleRequestsFollowChildSessions() {
     CHECK(!out->FindDict("network")->FindBool("tracked").value_or(true));
     base::SequencedTaskRunner::GetCurrentDefault()->Drain();
     base::OneShotTimer::ClearAll();
+  }
+  ardia::StubTab() = nullptr;
+  ardia::g_cdp = nullptr;
+}
+
+base::DictValue SnapshotDoc(int frame, int root, int button, size_t extra_ids) {
+  base::ListValue ids;
+  ids.Append(root).Append(button);
+  for (size_t i = 0; i < extra_ids; ++i) ids.Append(static_cast<int>(1000 + i));
+  base::DictValue nodes;
+  nodes.Set("backendNodeId", std::move(ids));
+  nodes.Set("nodeName", base::ListValue().Append(2).Append(3));
+  nodes.Set("attributes", base::ListValue().Append(base::ListValue()).Append(base::ListValue()));
+  base::DictValue layout;
+  layout.Set("nodeIndex", base::ListValue().Append(0).Append(1));
+  layout.Set("bounds", base::ListValue()
+                           .Append(base::ListValue().Append(0).Append(0).Append(1000).Append(700))
+                           .Append(base::ListValue().Append(40).Append(20).Append(30).Append(30)));
+  base::DictValue doc;
+  doc.Set("frameId", frame).Set("documentURL", 1).Set("scrollOffsetX", 0.0).Set("scrollOffsetY", 0.0).Set("nodes", std::move(nodes)).Set("layout", std::move(layout));
+  return doc;
+}
+
+base::DictValue MainDoc(const std::string& frame, size_t extra_ids, bool with_child) {
+  base::ListValue strings;
+  strings.Append(frame).Append("https://example.com/").Append("#document").Append("BUTTON").Append("F_C");
+  base::ListValue documents;
+  documents.Append(SnapshotDoc(0, 1, 11, extra_ids));
+  if (with_child) documents.Append(SnapshotDoc(4, 21, 31, 0));
+  return base::DictValue().Set("strings", std::move(strings)).Set("documents", std::move(documents));
+}
+
+base::DictValue MainTree(size_t filler, int root = 1, int button = 11) {
+  base::ListValue rprops;
+  rprops.Append(MakeAxProp("url", base::Value("https://example.com/")));
+  base::ListValue nodes;
+  nodes.Append(MakeAxNode(1, -1, root, "RootWebArea", "Root", std::move(rprops), base::ListValue().Append("2")));
+  nodes.Append(MakeAxNode(2, 1, button, "button", "Go", base::ListValue(), base::ListValue()));
+  for (size_t i = 0; i < filler; ++i) nodes.Append(base::DictValue());
+  return base::DictValue().Set("nodes", std::move(nodes));
+}
+
+void AnswerReads(ardia::FakeCdpState& cdp_state, size_t main_extra_ids, size_t child_tree_filler, double page_y, bool with_child = false) {
+  auto sent = std::move(cdp_state.sent);
+  cdp_state.sent.clear();
+  for (auto& s : sent) {
+    if (!s.done) continue;
+    const std::string* frame = s.params.FindString("frameId");
+    if (s.method == "Page.getLayoutMetrics") {
+      std::move(s.done).Run(base::DictValue().Set("cssVisualViewport", base::DictValue().Set("clientWidth", 1000.0).Set("clientHeight", 700.0).Set("pageX", 0.0).Set("pageY", page_y)));
+    } else if (s.method == "DOMSnapshot.captureSnapshot" && s.session.empty()) {
+      std::move(s.done).Run(MainDoc("F_M", main_extra_ids, with_child));
+    } else if (s.method == "Accessibility.getFullAXTree" && frame && *frame == "F_M") {
+      std::move(s.done).Run(MainTree(0));
+    } else if (s.method == "Accessibility.getFullAXTree" && frame && *frame == "F_C" && child_tree_filler) {
+      std::move(s.done).Run(MainTree(child_tree_filler - 1, 21, 31));
+    } else if (s.method == "DOM.getFrameOwner" && with_child) {
+      std::move(s.done).Run(base::DictValue().Set("backendNodeId", 11));
+    } else {
+      std::move(s.done).Run(base::unexpected(std::string("gone")));
+    }
+  }
+}
+
+void TestPageReaderCapsRetainedNodes() {
+  ardia::FakeCdpState cdp_state;
+  ardia::g_cdp = &cdp_state;
+  content::RenderFrameHost main_rfh;
+  main_rfh.token = "F_M";
+  content::RenderFrameHost child_rfh;
+  child_rfh.token = "F_C";
+  child_rfh.parent = &main_rfh;
+  main_rfh.children.push_back(&child_rfh);
+  ardia::g_rfh_by_token_main = &main_rfh;
+  ardia::g_rfh_by_token_child = &child_rfh;
+  content::WebContents wc;
+  wc.main_frame = &main_rfh;
+  std::map<std::string, std::string> children;
+  auto probe = ardia::CdpSession::Attach(&wc, ardia::CdpAccess{}, nullptr);
+  const auto read = [&](size_t main_extra_ids, size_t child_tree_filler) {
+    ardia::PageReader reader(&wc, probe.get(), &children, 1.0);
+    std::optional<base::expected<ardia::PageModel, std::string>> result;
+    reader.Read([&](base::expected<ardia::PageModel, std::string> r) { result = std::move(r); });
+    for (int round = 0; round < 4 && !result; ++round) {
+      AnswerReads(cdp_state, main_extra_ids, child_tree_filler, 0.0, true);
+    }
+    CHECK(result.has_value());
+    return std::move(*result);
+  };
+  auto small = read(0, 1);
+  CHECK(small.has_value());
+  CHECK(!small->frames_truncated && small->frames.size() == 2);
+  auto child_over = read(0, ardia::kMaxRetainedAxNodes);
+  CHECK(child_over.has_value());
+  CHECK(child_over->frames_truncated);
+  auto main_over = read(ardia::kMaxRetainedDomNodes, 0);
+  CHECK(!main_over.has_value());
+  CHECK(main_over.error() == "the page has more elements than Ardia reads at once");
+  probe.reset();
+  ardia::g_rfh_by_token_main = nullptr;
+  ardia::g_rfh_by_token_child = nullptr;
+  ardia::g_cdp = nullptr;
+}
+
+void TestHitTesterFailsClosedWithoutScroll() {
+  ardia::FakeCdpState cdp_state;
+  ardia::g_cdp = &cdp_state;
+  content::WebContents wc;
+  auto probe = ardia::CdpSession::Attach(&wc, ardia::CdpAccess{}, nullptr);
+  ardia::PageModel model;
+  model.frames.resize(1);
+  ardia::FrameHitTester tester;
+  tester.Use(probe.get(), &model);
+  const auto hit_with = [&](ardia::CdpResult metrics) {
+    int hit = -99;
+    tester.HitAt(gfx::PointF(10, 10), [&](int item) { hit = item; });
+    CHECK(cdp_state.sent.size() == 1 && cdp_state.sent[0].method == "Page.getLayoutMetrics");
+    auto call = std::move(cdp_state.sent[0]);
+    cdp_state.sent.clear();
+    std::move(call.done).Run(std::move(metrics));
+    return hit;
+  };
+  CHECK(hit_with(base::unexpected(std::string("timed out"))) == -1);
+  CHECK(cdp_state.sent.empty());
+  CHECK(hit_with(base::DictValue()) == -1);
+  CHECK(cdp_state.sent.empty());
+  CHECK(hit_with(base::DictValue().Set("cssVisualViewport", base::DictValue().Set("pageX", 0.0))) == -1);
+  CHECK(cdp_state.sent.empty());
+  CHECK(hit_with(base::DictValue().Set("cssVisualViewport", base::DictValue().Set("pageX", 0.0).Set("pageY", 300.0))) == -99);
+  CHECK(cdp_state.sent.size() == 1 && cdp_state.sent[0].method == "DOM.getNodeForLocation");
+  CHECK(cdp_state.sent[0].params.FindInt("y").value() == 310);
+  cdp_state.sent.clear();
+  tester.Use(nullptr, nullptr);
+  probe.reset();
+  ardia::g_cdp = nullptr;
+}
+
+void TestHitProbeRefusesOversizedReplies() {
+  content::RenderFrameHost main_rfh;
+  main_rfh.token = "MAIN";
+  content::WebContents wc;
+  wc.main_frame = &main_rfh;
+  content::DevToolsAgentHost host;
+  host.contents = &wc;
+  content::DevToolsAgentHost::g_instance = &host;
+  std::vector<std::pair<content::DevToolsAgentHostClient*, int>> queue;
+  host.on_message = [&](content::DevToolsAgentHostClient* client, std::string_view raw) {
+    auto parsed = base::JSONReader::ReadDict(raw);
+    CHECK(parsed.has_value());
+    queue.push_back({client, parsed->FindInt("id").value_or(0)});
+  };
+  std::optional<base::expected<base::DictValue, std::string>> outcome;
+  auto cancel = ardia::StartHitProbe(
+      &wc, 10.0, 20.0, std::nullopt,
+      base::BindOnce([&](base::expected<base::DictValue, std::string> res) { outcome = std::move(res); }));
+  CHECK(!queue.empty());
+  const std::string huge = "{\"id\":" + std::to_string(queue[0].second) +
+                           ",\"result\":{\"pad\":\"" + std::string(5 * 1024 * 1024, 'p') + "\"}}";
+  queue[0].first->DispatchProtocolMessage(&host, base::as_byte_span(huge));
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+  CHECK(outcome.has_value() && !outcome->has_value());
+  CHECK(outcome->error().find("too big") != std::string::npos);
+  base::OneShotTimer::ClearAll();
+  content::DevToolsAgentHost::g_instance = nullptr;
+}
+
+void TestLostTargetEventsInvalidateWarmProbes() {
+  {
+    ardia::TabProbeTargets targets;
+    CHECK(!ardia::HandleTabTargetEvent(nullptr, targets, "", "Network.requestWillBeSent", base::DictValue(), true));
+    CHECK(!targets.incomplete);
+    CHECK(!ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.detachedFromTarget", base::DictValue(), true));
+    CHECK(targets.incomplete);
+  }
+  {
+    ardia::TabProbeTargets targets;
+    CHECK(!ardia::HandleTabTargetEvent(nullptr, targets, "", "Target.detachedFromTarget", base::DictValue(), false));
+    CHECK(targets.incomplete);
+  }
+  for (int outcome = 0; outcome < 3; ++outcome) {
+    ardia::ReleaseAllPooledTabProbes();
+    ardia::FakeCdpState async_state;
+    ardia::g_cdp = &async_state;
+    content::WebContents wc;
+    auto probe = ardia::CdpSession::Attach(&wc, ardia::CdpAccess{}, nullptr);
+    ardia::TabProbeTargets targets;
+    CHECK(ardia::HandleTabTargetEvent(probe.get(), targets, "", "Target.attachedToTarget", IframeAttached("S_SET", "T_SET"), false));
+    CHECK(async_state.sent.size() == 1 && async_state.sent[0].session == "S_SET");
+    CHECK(ardia::TabProbeSetupPending(targets) && !ardia::TabProbeSetupFailed(targets));
+    auto setup = std::move(async_state.sent[0]);
+    async_state.sent.clear();
+    if (outcome == 2) {
+      CHECK(ardia::HandleTabTargetEvent(probe.get(), targets, "", "Target.detachedFromTarget", base::DictValue().Set("sessionId", "S_SET"), false));
+    }
+    ardia::PutPooledTabProbe(&wc, std::move(probe), std::move(targets));
+    auto disables = std::move(async_state.sent);
+    async_state.sent.clear();
+    for (auto& disable : disables) std::move(disable.done).Run(base::DictValue());
+    base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+    const int detaches = ardia::g_cdp_detach_count;
+    if (outcome != 2) {
+      CHECK(ardia::TakePooledTabProbe(&wc).probe == nullptr);
+      CHECK(ardia::g_cdp_detach_count == detaches);
+    }
+    if (outcome == 1) {
+      std::move(setup.done).Run(base::DictValue());
+      CHECK(ardia::TakePooledTabProbe(&wc).probe != nullptr);
+    } else {
+      std::move(setup.done).Run(base::unexpected(std::string("setAutoAttach failed")));
+      ardia::LeasedProbe leased = ardia::TakePooledTabProbe(&wc);
+      CHECK((leased.probe != nullptr) == (outcome == 2));
+      CHECK(ardia::g_cdp_detach_count == detaches + (outcome == 2 ? 0 : 1));
+    }
+    base::OneShotTimer::ClearAll();
+  }
+  ardia::FakeCdpState cdp_state;
+  cdp_state.sync_reply = true;
+  cdp_state.responder = [](const std::string&, const base::DictValue&, const std::string&) -> ardia::CdpResult {
+    return base::DictValue();
+  };
+  ardia::g_cdp = &cdp_state;
+  {
+    ardia::ReleaseAllPooledTabProbes();
+    content::WebContents wc;
+    ardia::PutPooledTabProbe(&wc, ardia::CdpSession::Attach(&wc, ardia::CdpAccess{}, nullptr), {});
+    const int detaches = ardia::g_cdp_detach_count;
+    cdp_state.event_sink.Run("Target.detachedFromTarget", base::DictValue(), "", 300 * 1024 * 1024, true);
+    base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+    CHECK(ardia::g_cdp_detach_count == detaches + 1);
+    CHECK(ardia::TakePooledTabProbe(&wc).probe == nullptr);
+  }
+  {
+    ardia::ReleaseAllPooledTabProbes();
+    content::WebContents wc;
+    ardia::PutPooledTabProbe(&wc, ardia::CdpSession::Attach(&wc, ardia::CdpAccess{}, nullptr), {});
+    const int detaches = ardia::g_cdp_detach_count;
+    cdp_state.dropped = 1;
+    ardia::g_last_cdp->DispatchProtocolMessage(nullptr, {});
+    cdp_state.event_sink.Run("Page.frameNavigated", base::DictValue(), "", 10, false);
+    base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+    CHECK(ardia::g_cdp_detach_count == detaches + 1);
+    CHECK(ardia::TakePooledTabProbe(&wc).probe == nullptr);
+  }
+  base::OneShotTimer::ClearAll();
+  ardia::g_cdp = nullptr;
+}
+
+void TestSnapshotRetakesWhenAModelFrameChanges() {
+  ardia::ReleaseAllPooledTabProbes();
+  ardia::FakeCdpState cdp_state;
+  ardia::g_cdp = &cdp_state;
+  content::RenderFrameHost main_rfh;
+  main_rfh.token = "F_M";
+  content::RenderFrameHost child_rfh;
+  child_rfh.token = "F_C";
+  child_rfh.parent = &main_rfh;
+  main_rfh.children.push_back(&child_rfh);
+  ardia::g_rfh_by_token_main = &main_rfh;
+  ardia::g_rfh_by_token_child = &child_rfh;
+  content::WebContents wc;
+  wc.main_frame = &main_rfh;
+  ardia::g_occlusion_candidates = {1};
+  content::NavigationHandle child_nav;
+  child_nav.primary_main = false;
+  child_nav.frame = &child_rfh;
+
+  const auto run = [&](int changes, bool detach) {
+    cdp_state.sent.clear();
+    std::optional<base::expected<base::DictValue, std::string>> outcome;
+    ardia::TabOpArgs args;
+    args.kind = ardia::TabOpKind::kSnapshot;
+    args.occlusion = true;
+    ardia::Reply reply;
+    reply.on_ok = [&](base::DictValue out) { outcome = std::move(out); };
+    reply.on_err = [&](std::string e) { outcome = base::unexpected(e); };
+    ardia::StartTabOp(&wc, args, std::move(reply));
+    CHECK(cdp_state.sent.size() == 1 && cdp_state.sent[0].method == "Target.setAutoAttach");
+    auto attach = std::move(cdp_state.sent[0]);
+    cdp_state.sent.clear();
+    std::move(attach.done).Run(base::DictValue());
+    int reads = 0;
+    for (int round = 0; round < 40 && !outcome; ++round) {
+      bool hit_pending = false;
+      for (const auto& s : cdp_state.sent) {
+        reads += s.method == "DOMSnapshot.captureSnapshot";
+        hit_pending = hit_pending || s.method == "DOM.getNodeForLocation";
+      }
+      if (hit_pending && changes > 0) {
+        --changes;
+        if (detach) {
+          main_rfh.children.clear();
+          ardia::g_rfh_by_token_child = nullptr;
+        } else {
+          wc.NotifyDidFinishNavigation(&child_nav);
+        }
+      }
+      if (hit_pending) {
+        auto hits = std::move(cdp_state.sent);
+        cdp_state.sent.clear();
+        for (auto& h : hits) {
+          if (h.method == "DOM.getNodeForLocation") {
+            std::move(h.done).Run(base::DictValue().Set("backendNodeId", 11).Set("frameId", "F_M"));
+          }
+        }
+      } else if (!cdp_state.sent.empty()) {
+        AnswerReads(cdp_state, 0, 0, 0.0);
+      } else {
+        base::OneShotTimer::AdvanceAndRun(base::Milliseconds(120));
+      }
+    }
+    CHECK(outcome.has_value());
+    base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+    base::OneShotTimer::ClearAll();
+    main_rfh.children = {&child_rfh};
+    ardia::g_rfh_by_token_child = &child_rfh;
+    return std::make_pair(std::move(*outcome), reads);
+  };
+
+  auto steady = run(0, false);
+  CHECK(steady.first.has_value() && steady.second == 1);
+  auto navigated = run(1, false);
+  CHECK(navigated.first.has_value() && navigated.second == 2);
+  auto detached = run(1, true);
+  CHECK(detached.first.has_value() && detached.second == 2);
+  auto churning = run(100, false);
+  CHECK(!churning.first.has_value());
+  CHECK(churning.first.error() == "the page's frames kept changing while Ardia read them");
+  CHECK(churning.second == 4);
+
+  ardia::ReleaseAllPooledTabProbes();
+  ardia::g_occlusion_candidates.clear();
+  ardia::g_rfh_by_token_main = nullptr;
+  ardia::g_rfh_by_token_child = nullptr;
+  ardia::g_cdp = nullptr;
+}
+
+void TestSettleTrackingFailsClosed() {
+  base::OneShotTimer::ClearAll();
+  base::TimeTicks::MockNow() = base::TimeTicks();
+  ardia::FakeCdpState cdp_state;
+  ardia::g_cdp = &cdp_state;
+  content::RenderFrameHost main_rfh;
+  main_rfh.token = "F_SETTLE2";
+  content::WebContents wc;
+  wc.main_frame = &main_rfh;
+  ardia::StubTab() = &wc;
+  struct Started {
+    std::optional<base::DictValue> out;
+    ardia::SentCdp attach;
+    ardia::SentCdp network;
+  };
+  const auto start = [&](int quiet_ms, Started& started) {
+    base::TimeTicks::MockNow() = base::TimeTicks();
+    cdp_state.sent.clear();
+    ardia::ArgsCall call;
+    call.args_.Set("tab", 1).Set("quietMs", quiet_ms).Set("idle", false).Set("frame", false);
+    call.reply_.on_ok = [&started](base::DictValue o) { started.out = std::move(o); };
+    call.reply_.on_err = [](std::string) { CHECK(false); };
+    ac_cli_wait_settled(call);
+    CHECK(cdp_state.sent.size() == 2);
+    started.attach = std::move(cdp_state.sent[0]);
+    started.network = std::move(cdp_state.sent[1]);
+    cdp_state.sent.clear();
+  };
+  const auto tracked = [](const Started& started) {
+    CHECK(started.out.has_value() && started.out->FindBool("settled").value_or(false));
+    return started.out->FindDict("network")->FindBool("tracked").value_or(false);
+  };
+  const auto finish = [&]() {
+    base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+    base::OneShotTimer::ClearAll();
+  };
+
+  {
+    Started s;
+    start(0, s);
+    std::move(s.attach.done).Run(base::unexpected(std::string("auto-attach refused")));
+    std::move(s.network.done).Run(base::DictValue());
+    CHECK(!tracked(s));
+    finish();
+  }
+  {
+    Started s;
+    start(0, s);
+    std::move(s.attach.done).Run(base::DictValue());
+    cdp_state.event_sink.Run("Target.attachedToTarget", IframeAttached("S_KID", "T_KID"), "", 10, false);
+    CHECK(cdp_state.sent.size() == 2 && cdp_state.sent[1].method == "Network.enable");
+    auto kid_network = std::move(cdp_state.sent[1]);
+    cdp_state.sent.clear();
+    std::move(kid_network.done).Run(base::unexpected(std::string("Network.enable failed")));
+    std::move(s.network.done).Run(base::DictValue());
+    CHECK(!tracked(s));
+    finish();
+  }
+  {
+    Started s;
+    start(0, s);
+    std::move(s.attach.done).Run(base::DictValue());
+    cdp_state.event_sink.Run("Target.attachedToTarget", IframeAttached("S_GONE", "T_GONE"), "", 10, false);
+    auto kid_network = std::move(cdp_state.sent[1]);
+    cdp_state.sent.clear();
+    cdp_state.event_sink.Run("Target.detachedFromTarget", base::DictValue().Set("sessionId", "S_GONE"), "", 10, false);
+    std::move(kid_network.done).Run(base::unexpected(std::string("No session with given id")));
+    std::move(s.network.done).Run(base::DictValue());
+    CHECK(tracked(s));
+    finish();
+  }
+  {
+    Started s;
+    start(0, s);
+    std::move(s.attach.done).Run(base::DictValue());
+    std::move(s.network.done).Run(base::DictValue());
+    CHECK(!s.out.has_value() || tracked(s));
+    finish();
+    Started cut;
+    start(100, cut);
+    std::move(cut.attach.done).Run(base::DictValue());
+    std::move(cut.network.done).Run(base::DictValue());
+    base::OneShotTimer::AdvanceAndRun(base::Milliseconds(50));
+    cdp_state.event_sink.Run("Network.requestWillBeSent", base::DictValue(), "", 300 * 1024 * 1024, true);
+    base::OneShotTimer::AdvanceAndRun(base::Milliseconds(60));
+    CHECK(!cut.out.has_value());
+    base::OneShotTimer::AdvanceAndRun(base::Milliseconds(200));
+    CHECK(!tracked(cut));
+    finish();
+  }
+  {
+    Started s;
+    start(250, s);
+    std::move(s.attach.done).Run(base::DictValue());
+    cdp_state.event_sink.Run("Target.attachedToTarget", IframeAttached("S_LATE", "T_LATE"), "", 10, false);
+    cdp_state.sent.clear();
+    std::move(s.network.done).Run(base::DictValue());
+    base::OneShotTimer::AdvanceAndRun(base::Milliseconds(100));
+    cdp_state.event_sink.Run("Target.detachedFromTarget", base::DictValue().Set("sessionId", "S_LATE"), "", 10, false);
+    base::OneShotTimer::AdvanceAndRun(base::Milliseconds(100));
+    cdp_state.event_sink.Run("Network.requestWillBeSent", base::DictValue().Set("requestId", "r_late"), "S_LATE", 10, false);
+    cdp_state.event_sink.Run("Network.loadingFinished", base::DictValue().Set("requestId", "r_late"), "S_LATE", 10, false);
+    base::OneShotTimer::AdvanceAndRun(base::Milliseconds(50));
+    CHECK(s.out.has_value());
+    CHECK(s.out->FindDouble("waitedMs").value_or(-1) == 250.0);
+    CHECK(s.out->FindDict("network")->FindInt("seen").value_or(-1) == 0);
+    CHECK(tracked(s));
+    finish();
   }
   ardia::StubTab() = nullptr;
   ardia::g_cdp = nullptr;
@@ -2522,6 +3023,12 @@ int main() {
   TestWarmProbesDropOnPolicyRevocationAndTeardown();
   TestPageReaderBoundsLargeReads();
   TestSettleRequestsFollowChildSessions();
+  TestPageReaderCapsRetainedNodes();
+  TestHitTesterFailsClosedWithoutScroll();
+  TestHitProbeRefusesOversizedReplies();
+  TestLostTargetEventsInvalidateWarmProbes();
+  TestSnapshotRetakesWhenAModelFrameChanges();
+  TestSettleTrackingFailsClosed();
   std::printf("cli fastpaths scenarios passed\n");
   return 0;
 }

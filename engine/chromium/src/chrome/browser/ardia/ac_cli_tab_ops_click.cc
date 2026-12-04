@@ -156,6 +156,9 @@ void TabOp::ScrollFrameTimedOut(uint64_t gen) {
 }
 
 void TabOp::TargetHit(int hit) {
+  if (RetakeIfStale()) {
+    return;
+  }
   RefStore::CreateForWebContents(web_contents());
   RefStore* refs = RefStore::FromWebContents(web_contents());
   base::DictValue out;

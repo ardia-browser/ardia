@@ -9,7 +9,9 @@
 #include <optional>
 #include <string>
 
+#include "base/functional/callback.h"
 #include "base/time/time.h"
+#include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/ardia/ac_engine.h"
 
@@ -66,6 +68,9 @@ class SettleRequests {
            const std::string& request,
            base::TimeTicks now);
   bool Contains(const std::string& session, const std::string& request) const;
+  bool Tracks(const std::string& session) const {
+    return session.empty() || parents_.contains(session);
+  }
   bool Finish(const std::string& session, const std::string& request);
   int Count(base::TimeDelta long_request,
             int* long_lived,
@@ -82,10 +87,15 @@ class SettleRequests {
 };
 
 base::DictValue SettleAutoAttachParams();
+using SettleStepDone =
+    base::RepeatingCallback<void(std::string session,
+                                 base::expected<base::DictValue, std::string>)>;
+
 bool AttachSettleChild(CdpSession* cdp,
                        SettleRequests& requests,
                        const std::string& session,
-                       const base::DictValue& params);
+                       const base::DictValue& params,
+                       SettleStepDone step_done);
 base::DictValue SettleWorldParams(const std::string& frame_token);
 base::DictValue SettleIdleEvalParams(int context);
 int CountSettleInflight(const std::map<std::string, base::TimeTicks>& inflight,
@@ -93,6 +103,12 @@ int CountSettleInflight(const std::map<std::string, base::TimeTicks>& inflight,
                         int* long_lived,
                         std::optional<base::TimeTicks>* next_expiry = nullptr);
 base::DictValue BuildSettleDict(const SettleSummary& summary);
+const char* SettleWaitingOn(bool settled,
+                            bool loading,
+                            bool network_busy,
+                            bool idle_phase,
+                            bool frame_phase);
+std::string SettleFrameToken(content::WebContents* contents);
 void StartSettleOp(content::WebContents* contents, SettleArgs args, Reply out);
 
 }

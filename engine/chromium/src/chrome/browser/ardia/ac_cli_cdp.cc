@@ -224,7 +224,9 @@ void CdpSession::DeliverCut(std::string method,
                             size_t bytes) {
   queued_events_ = queued_events_ ? queued_events_ - 1 : 0;
   if (event_sink_ && !method.empty() && method.size() <= 128) {
-    event_sink_.Run(method, base::DictValue(), session_id, bytes);
+    event_sink_.Run(method, base::DictValue(), session_id, bytes, true);
+  } else {
+    ++dropped_events_;
   }
 }
 
@@ -260,7 +262,8 @@ void CdpSession::Deliver(std::string message) {
   const std::string* session_id = parsed->FindString("sessionId");
   base::DictValue* params = parsed->FindDict("params");
   event_sink_.Run(*method, params ? std::move(*params) : base::DictValue(),
-                  session_id ? *session_id : std::string(), message.size());
+                  session_id ? *session_id : std::string(), message.size(),
+                  false);
 }
 
 void CdpSession::AgentHostClosed(content::DevToolsAgentHost* agent_host) {

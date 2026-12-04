@@ -95,6 +95,31 @@ void TestOnlyObjectsAreCommands() {
   CHECK(!ardia::ReadTokenCommand(R"({"id":1,"method":"Runtime.evaluate")").has_value());
 }
 
+void TestReaderFollowsRfc8259() {
+  std::optional<base::DictValue> accented =
+      ardia::ReadTokenCommand("{\"m\\u00e9thod\":\"x\"}");
+  CHECK(accented.has_value());
+  CHECK(accented->FindString("m\xc3\xa9thod"));
+  std::optional<base::DictValue> emoji =
+      ardia::ReadTokenCommand("{\"e\":\"\\ud83d\\ude00\"}");
+  CHECK(emoji.has_value() && *emoji->FindString("e") == "\xf0\x9f\x98\x80");
+  CHECK(!ardia::ReadTokenCommand("{\"e\":\"\\ud83d\"}").has_value());
+  CHECK(!ardia::ReadTokenCommand("{\"e\":\"\\ude00\"}").has_value());
+  CHECK(!ardia::ReadTokenCommand("{\"e\":\"a\nb\"}").has_value());
+  CHECK(ardia::ReadTokenCommand("{\"e\":\"a\\nb\"}").has_value());
+  CHECK(!ardia::ReadTokenCommand(R"({"id":01})").has_value());
+  CHECK(!ardia::ReadTokenCommand(R"({"id":1.})").has_value());
+  CHECK(!ardia::ReadTokenCommand(R"({"id":1e})").has_value());
+  CHECK(!ardia::ReadTokenCommand(R"({"id":-})").has_value());
+  CHECK(!ardia::ReadTokenCommand("-").has_value());
+  CHECK(!base::JSONReader::Read("-").has_value());
+  std::optional<base::DictValue> big = ardia::ReadTokenCommand(R"({"id":99999999999,"n":-0,"f":1.5e2})");
+  CHECK(big.has_value());
+  CHECK(!big->FindInt("id").has_value() && big->FindDouble("id") == 99999999999.0);
+  CHECK(big->FindInt("n") == 0 && big->FindDouble("f") == 150.0);
+  CHECK(!ardia::ReadTokenCommand(R"({"id":1e999})").has_value());
+}
+
 void TestLargeCommandsRoundTrip() {
   base::DictValue validated;
   const std::string big = std::string(R"({"id":30,"method":"Runtime.evaluate","params":{"expression":")") +
@@ -108,6 +133,7 @@ void TestLargeCommandsRoundTrip() {
 int main() {
   TestDispatchedBytesAreTheValidatedCommand();
   TestOnlyObjectsAreCommands();
+  TestReaderFollowsRfc8259();
   TestLargeCommandsRoundTrip();
   std::printf("token command scenarios passed\n");
   return 0;

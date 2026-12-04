@@ -71,15 +71,19 @@ void FrameHitTester::GotMetrics(uint64_t generation,
   if (generation != generation_) {
     return;
   }
-  gfx::Vector2dF scroll;
-  if (result.has_value()) {
-    if (const base::DictValue* visual =
-            result->FindDict("cssVisualViewport")) {
-      scroll.set_x(visual->FindDouble("pageX").value_or(0));
-      scroll.set_y(visual->FindDouble("pageY").value_or(0));
-    }
+  const base::DictValue* visual =
+      result.has_value() ? result->FindDict("cssVisualViewport") : nullptr;
+  const std::optional<double> page_x =
+      visual ? visual->FindDouble("pageX") : std::nullopt;
+  const std::optional<double> page_y =
+      visual ? visual->FindDouble("pageY") : std::nullopt;
+  const bool known = page_x && page_y && std::isfinite(*page_x) &&
+                     std::isfinite(*page_y);
+  const gfx::Vector2dF scroll =
+      known ? gfx::Vector2dF(*page_x, *page_y) : gfx::Vector2dF();
+  if (known) {
+    scrolls_[session] = scroll;
   }
-  scrolls_[session] = scroll;
   auto it = pending_metrics_.find(session);
   if (it == pending_metrics_.end()) {
     return;
@@ -88,7 +92,7 @@ void FrameHitTester::GotMetrics(uint64_t generation,
   pending_metrics_.erase(it);
   auto self = weak_factory_.GetWeakPtr();
   for (PendingHit& waiter : waiters) {
-    if (!self || generation != generation_) {
+    if (!self || generation != generation_ || !known) {
       std::move(waiter.done).Run(-1);
       continue;
     }

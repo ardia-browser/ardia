@@ -196,6 +196,9 @@ inline void WebContents::NotifyDestroyed() {
     if (std::find(observers.begin(), observers.end(), o) != observers.end()) {
       o->WebContentsDestroyed();
     }
+    if (std::find(observers.begin(), observers.end(), o) != observers.end()) {
+      o->Observe(nullptr);
+    }
   }
 }
 

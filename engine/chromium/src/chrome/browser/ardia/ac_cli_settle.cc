@@ -126,12 +126,13 @@ class SettleOp : public content::WebContentsObserver {
     cdp_->SetEventSink(
         base::BindRepeating(&SettleOp::Event, weak_factory_.GetWeakPtr()));
     cdp_->Send("Target.setAutoAttach", SettleAutoAttachParams(),
-               base::DoNothingAs<void(CdpResult)>());
+               base::BindOnce(&SettleOp::TrackingStep,
+                              weak_factory_.GetWeakPtr(), std::string()));
     cdp_->Send("Network.enable", base::DictValue(),
                base::BindOnce(&SettleOp::NetworkOn,
                               weak_factory_.GetWeakPtr()));
     if (args_.idle && !contents->IsLoading()) {
-      const std::string frame_token = PrimaryFrameToken();
+      const std::string frame_token = SettleFrameToken(web_contents());
       if (!frame_token.empty()) {
         warming_world_ = true;
         cdp_->Send(
@@ -141,11 +142,6 @@ class SettleOp : public content::WebContentsObserver {
             {}, kIdleCap);
       }
     }
-  }
-
-  std::string PrimaryFrameToken() const {
-    content::RenderFrameHost* main = web_contents()->GetPrimaryMainFrame();
-    return main ? main->GetDevToolsFrameToken().ToString() : std::string();
   }
 
   void InvalidateWorld() {
@@ -187,9 +183,15 @@ class SettleOp : public content::WebContentsObserver {
     }
   }
 
+  void TrackingStep(std::string session, CdpResult result) {
+    if (!result.has_value() && requests_.Tracks(session)) {
+      network_incomplete_ = true;
+    }
+  }
+
   void NetworkOn(CdpResult result) {
     if (!result.has_value()) {
-      network_unavailable_ = true;
+      network_incomplete_ = true;
     }
     network_ready_ = true;
     ScheduleQuiet();
@@ -198,14 +200,22 @@ class SettleOp : public content::WebContentsObserver {
   void Event(const std::string& method,
              base::DictValue params,
              const std::string& session,
-             size_t bytes) {
+             size_t bytes,
+             bool cut) {
     if (finished_) {
       return;
     }
-    const bool dropped = DrainDropped();
+    const bool dropped = DrainDropped() || cut;
+    if (!dropped && !requests_.Tracks(session)) {
+      return;
+    }
+    network_incomplete_ = network_incomplete_ || dropped;
     bool retried = dropped ? ResetToQuiet() : false;
     if (method == "Target.attachedToTarget") {
-      if (!AttachSettleChild(cdp_.get(), requests_, session, params)) {
+      if (!AttachSettleChild(
+              cdp_.get(), requests_, session, params,
+              base::BindRepeating(&SettleOp::TrackingStep,
+                                  weak_factory_.GetWeakPtr()))) {
         network_incomplete_ = true;
       }
       if (dropped) {
@@ -355,7 +365,7 @@ class SettleOp : public content::WebContentsObserver {
     }
     phase_ = Phase::kIdle;
     const base::TimeTicks began = base::TimeTicks::Now();
-    const std::string frame_token = PrimaryFrameToken();
+    const std::string frame_token = SettleFrameToken(web_contents());
     if (idle_context_ && !frame_token.empty() &&
         idle_frame_token_ == frame_token) {
       return EvalIdle(attempt_, began, *idle_context_, true);
@@ -370,7 +380,7 @@ class SettleOp : public content::WebContentsObserver {
   }
 
   void RequestFreshWorld(int attempt, base::TimeTicks began) {
-    const std::string frame_token = PrimaryFrameToken();
+    const std::string frame_token = SettleFrameToken(web_contents());
     cdp_->Send(
         "Page.createIsolatedWorld", SettleWorldParams(frame_token),
         base::BindOnce(&SettleOp::GotWorld, weak_factory_.GetWeakPtr(),
@@ -471,6 +481,7 @@ class SettleOp : public content::WebContentsObserver {
   bool DrainDropped() {
     const uint64_t dropped = cdp_->TakeDroppedEvents();
     events_dropped_ += dropped;
+    network_incomplete_ = network_incomplete_ || dropped > 0;
     return dropped > 0;
   }
 
@@ -498,21 +509,16 @@ class SettleOp : public content::WebContentsObserver {
     SettleSummary summary;
     summary.settled = settled;
     summary.waited_ms = waited;
-    if (!settled) {
-      summary.waiting_on = !navigations_.empty() || web_contents()->IsLoading()
-                               ? "navigation"
-                           : inflight > args_.max_inflight ? "network"
-                           : phase_ == Phase::kIdle        ? "idle"
-                           : phase_ == Phase::kFrame       ? "frame"
-                                                           : "quiet";
-    }
+    summary.waiting_on = SettleWaitingOn(
+        settled, !navigations_.empty() || web_contents()->IsLoading(),
+        inflight > args_.max_inflight, phase_ == Phase::kIdle,
+        phase_ == Phase::kFrame);
     summary.pending_navigations = static_cast<int>(navigations_.size());
     summary.navigations_seen = navigations_seen_;
     summary.inflight = inflight;
     summary.long_lived = long_lived;
     summary.requests_seen = requests_seen_;
-    summary.network_tracked = !network_unavailable_ && !network_incomplete_ &&
-                              !requests_.overflowed();
+    summary.network_tracked = !network_incomplete_ && !requests_.overflowed();
     summary.events_dropped = events_dropped_;
     summary.idle = idle_;
     summary.frame = frame_;
@@ -566,7 +572,6 @@ class SettleOp : public content::WebContentsObserver {
   SettleRequests requests_;
   int requests_seen_ = 0;
   bool network_ready_ = false;
-  bool network_unavailable_ = false;
   bool network_incomplete_ = false;
   std::string idle_ = "pending";
   std::string frame_ = "pending";

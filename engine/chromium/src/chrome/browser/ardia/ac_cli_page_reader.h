@@ -29,6 +29,8 @@ namespace ardia {
 
 inline constexpr size_t kMaxPageFrames = 24;
 inline constexpr int kMaxLargeReadsInFlight = 4;
+inline constexpr size_t kMaxRetainedAxNodes = 300000;
+inline constexpr size_t kMaxRetainedDomNodes = 500000;
 
 class PageReader : public content::WebContentsObserver {
  public:
@@ -98,6 +100,8 @@ class PageReader : public content::WebContentsObserver {
   bool metrics_ok_ = false;
   bool main_tree_failed_ = false;
   std::string main_tree_error_;
+  size_t retained_ax_nodes_ = 0;
+  size_t retained_dom_nodes_ = 0;
   std::deque<LargeRead> large_reads_;
   int large_in_flight_ = 0;
   int waiting_ = 0;

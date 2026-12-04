@@ -46,6 +46,10 @@ bool ForgetSessionTree(TabProbeTargets& targets, const std::string& session) {
       }
     }
     targets.parents.erase(current);
+    if (targets.setup) {
+      targets.setup->pending.erase(current);
+      targets.setup->failed.erase(current);
+    }
     changed |= std::erase_if(targets.children, [&](const auto& entry) {
                  return entry.second == current;
                }) > 0;
@@ -65,13 +69,14 @@ class TabProbeCache : public content::WebContentsUserData<TabProbeCache>,
       return {};
     }
     if (cache->drop_pending_ || cache->targets_.incomplete ||
+        TabProbeSetupFailed(cache->targets_) ||
         !cache->probe_->attached() ||
         CliTabRefusal(contents) || CliAnyFrameRefused(contents) ||
         cache->probe_->TakeDroppedEvents() > 0) {
       cache->Drop();
       return {};
     }
-    if (cache->pending_disables_ > 0) {
+    if (cache->pending_disables_ > 0 || TabProbeSetupPending(cache->targets_)) {
       return {};
     }
     cache->idle_timer_.Stop();
@@ -90,7 +95,8 @@ class TabProbeCache : public content::WebContentsUserData<TabProbeCache>,
                   std::unique_ptr<CdpSession> probe,
                   TabProbeTargets targets) {
     if (!contents || contents->IsBeingDestroyed() || !probe ||
-        targets.incomplete || !probe->attached() || CliTabRefusal(contents) ||
+        targets.incomplete || TabProbeSetupFailed(targets) ||
+        !probe->attached() || CliTabRefusal(contents) ||
         CliAnyFrameRefused(contents) || probe->TakeDroppedEvents() > 0) {
       return;
     }
@@ -200,11 +206,16 @@ class TabProbeCache : public content::WebContentsUserData<TabProbeCache>,
   void IdleEvent(const std::string& method,
                  base::DictValue params,
                  const std::string& session_id,
-                 size_t bytes) {
+                 size_t bytes,
+                 bool cut) {
     if (!probe_) {
       return;
     }
-    HandleTabTargetEvent(probe_.get(), targets_, session_id, method, params);
+    HandleTabTargetEvent(probe_.get(), targets_, session_id, method, params,
+                         cut);
+    if (probe_->TakeDroppedEvents() > 0) {
+      targets_.incomplete = true;
+    }
     if (targets_.incomplete) {
       ScheduleDrop();
     }
@@ -238,6 +249,40 @@ class TabProbeCache : public content::WebContentsUserData<TabProbeCache>,
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(TabProbeCache);
 
+void TabProbeSetupAnswered(scoped_refptr<TabProbeSetup> setup,
+                           std::string session,
+                           CdpResult result) {
+  setup->pending.erase(session);
+  if (!result.has_value()) {
+    setup->failed.insert(session);
+  }
+}
+
+bool AnySetupStillAttached(const TabProbeTargets& targets,
+                           const std::set<std::string>& sessions) {
+  for (const std::string& session : sessions) {
+    if (targets.parents.contains(session)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}
+
+TabProbeSetup::TabProbeSetup() = default;
+TabProbeSetup::~TabProbeSetup() = default;
+TabProbeTargets::TabProbeTargets() = default;
+TabProbeTargets::TabProbeTargets(TabProbeTargets&&) = default;
+TabProbeTargets& TabProbeTargets::operator=(TabProbeTargets&&) = default;
+TabProbeTargets::~TabProbeTargets() = default;
+
+bool TabProbeSetupPending(const TabProbeTargets& targets) {
+  return targets.setup && AnySetupStillAttached(targets, targets.setup->pending);
+}
+
+bool TabProbeSetupFailed(const TabProbeTargets& targets) {
+  return targets.setup && AnySetupStillAttached(targets, targets.setup->failed);
 }
 
 base::ListValue IframeOnlyTargetFilter() {
@@ -257,21 +302,38 @@ bool HandleTabTargetEvent(CdpSession* probe,
                           TabProbeTargets& targets,
                           const std::string& event_session_id,
                           const std::string& method,
-                          const base::DictValue& params) {
+                          const base::DictValue& params,
+                          bool cut) {
+  if (cut) {
+    targets.incomplete = targets.incomplete || method.starts_with("Target.");
+    return false;
+  }
   if (method == "Target.attachedToTarget") {
     const std::string* child = params.FindString("sessionId");
     const base::DictValue* info = params.FindDict("targetInfo");
     const std::string* target = info ? info->FindString("targetId") : nullptr;
     const std::string* type = info ? info->FindString("type") : nullptr;
     const bool iframe = type && *type == "iframe";
+    if (child && target && iframe) {
+      auto replaced = targets.children.find(*target);
+      if (replaced != targets.children.end() && replaced->second != *child) {
+        ForgetSessionTree(targets, replaced->second);
+      }
+    }
     if (child && target && iframe &&
-        (targets.children.contains(*target) ||
-         targets.children.size() < kMaxProbeChildSessions)) {
+        (targets.parents.contains(*child) ||
+         targets.parents.size() < kMaxProbeChildSessions)) {
       targets.children[*target] = *child;
       targets.parents[*child] = event_session_id;
       if (probe && probe->attached()) {
+        if (!targets.setup) {
+          targets.setup = base::MakeRefCounted<TabProbeSetup>();
+        }
+        targets.setup->pending.insert(*child);
         probe->Send("Target.setAutoAttach", TabProbeAutoAttachParams(),
-                    base::DoNothingAs<void(CdpResult)>(), *child);
+                    base::BindOnce(&TabProbeSetupAnswered, targets.setup,
+                                   *child),
+                    *child);
       }
       return true;
     }
@@ -285,7 +347,11 @@ bool HandleTabTargetEvent(CdpSession* probe,
   }
   if (method == "Target.detachedFromTarget") {
     const std::string* child = params.FindString("sessionId");
-    return child && ForgetSessionTree(targets, *child);
+    if (!child) {
+      targets.incomplete = true;
+      return false;
+    }
+    return ForgetSessionTree(targets, *child);
   }
   return false;
 }

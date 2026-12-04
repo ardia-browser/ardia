@@ -35,7 +35,8 @@ using CdpDone = base::OnceCallback<void(CdpResult)>;
 using CdpEventSink = base::RepeatingCallback<void(const std::string& method,
                                                   base::DictValue params,
                                                   const std::string& session_id,
-                                                  size_t bytes)>;
+                                                  size_t bytes,
+                                                  bool cut)>;
 
 struct CdpAccess {
   bool local_files = false;

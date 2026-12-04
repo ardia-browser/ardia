@@ -61,7 +61,7 @@ void TestPreSinkEventPreserved() {
   int early_events = 0;
   session->SetEventSink(ardia::CdpEventSink(
       [&](const std::string& method, base::DictValue, const std::string&,
-          size_t) {
+          size_t, bool) {
         if (method == "Target.attachedToTarget") {
           ++early_events;
         }
@@ -178,7 +178,7 @@ void TestZeroCopyDropsAndDeliveries() {
   size_t last_bytes = 0;
   session->SetEventSink(ardia::CdpEventSink(
       [&](const std::string& method, base::DictValue,
-          const std::string& session_id, size_t bytes) {
+          const std::string& session_id, size_t bytes, bool) {
         ++events_seen;
         last_method = method;
         last_session = session_id;
@@ -275,11 +275,11 @@ void TestAggregateQueuedBudget() {
   bool cut_empty = false;
   session->SetEventSink(ardia::CdpEventSink(
       [&](const std::string& method, base::DictValue params,
-          const std::string&, size_t bytes) {
+          const std::string&, size_t bytes, bool cut) {
         ++events;
         if (method == "DOM.second") {
           cut_bytes = bytes;
-          cut_empty = params.size() == 0;
+          cut_empty = cut && params.size() == 0;
         }
       }));
   const std::string event_one =
@@ -295,6 +295,14 @@ void TestAggregateQueuedBudget() {
         "an event over the budget arrives cut, with its size, so the reader "
         "knows it lost data");
   Check(session->queued_bytes() == 0, "delivered events release the budget");
+
+  const std::string nameless =
+      "{\"method\":\"" + std::string(2000, 'n');
+  Feed(session.get(), &host, nameless);
+  runner->Drain();
+  Check(events == 2, "a cut event with no readable method reaches no sink");
+  Check(session->TakeDroppedEvents() == 1,
+        "a cut event with no readable method counts as dropped");
 
   session.reset();
   runner->Drain();

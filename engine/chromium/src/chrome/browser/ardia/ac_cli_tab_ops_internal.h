@@ -36,6 +36,7 @@ class TabOp : public content::WebContentsObserver {
   static constexpr size_t kMaxOcclusionChecks = 40;
   static constexpr int kMaxScrollTries = 4;
   static constexpr int kMaxEmptyTrees = 5;
+  static constexpr int kMaxStaleRetakes = 3;
   static constexpr base::TimeDelta kFrameWait = base::Milliseconds(1000);
   static constexpr base::TimeDelta kScrollFrameCap = base::Milliseconds(120);
   static constexpr base::TimeDelta kQuickFrameCap = base::Milliseconds(50);
@@ -61,7 +62,8 @@ class TabOp : public content::WebContentsObserver {
   void ProbeEvent(const std::string& method,
                   base::DictValue params,
                   const std::string& session_id,
-                  size_t bytes);
+                  size_t bytes,
+                  bool cut);
   void PolicyChanged();
   void AutoAttached(CdpResult result);
   void Proceed();
@@ -94,6 +96,7 @@ class TabOp : public content::WebContentsObserver {
   void StopRepeat();
 
   bool ModelFrameRefused();
+  bool RetakeIfStale();
   void FinishSnapshot();
   void Fail(const std::string& why);
   void Finish(Outcome outcome);
@@ -130,6 +133,8 @@ class TabOp : public content::WebContentsObserver {
   uint64_t quick_frame_gen_ = 0;
   bool auto_attach_ok_ = false;
   bool any_document_changed_ = false;
+  bool model_document_changed_ = false;
+  int stale_retakes_ = 0;
   bool structure_changed_ = false;
   bool pressing_ = false;
   int presses_ = 0;

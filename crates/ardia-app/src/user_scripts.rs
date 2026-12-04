@@ -2093,6 +2093,14 @@ mod tests {
         let dir = scripts_dir(data_dir);
         let ext = dir.join(EXTENSION_DIR);
         std::fs::create_dir_all(&ext).unwrap();
+        let writer = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join(LOCK_FILE))
+            .unwrap();
+        writer.lock().unwrap();
         std::fs::write(ext.join("script.js"), script_body).unwrap();
         let manifest = json!({
             "manifest_version": 3,
@@ -2110,6 +2118,7 @@ mod tests {
         std::fs::write(ext.join(MANIFEST_FILE), manifest.to_string()).unwrap();
         std::fs::write(ext.join(GENERATION_FILE), format!("{generation}\n")).unwrap();
         std::fs::write(dir.join(GENERATION_FILE), format!("{generation}\n")).unwrap();
+        writer.unlock().unwrap();
     }
 
     struct Rig {
@@ -2497,8 +2506,17 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let (passes, tries) = {
-            let inner = scripts.shared.inner.lock();
-            (inner.passes, inner.lock_tries)
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                {
+                    let inner = scripts.shared.inner.lock();
+                    if !inner.in_pass {
+                        break (inner.passes, inner.lock_tries);
+                    }
+                }
+                assert!(Instant::now() < deadline, "a pass never finished");
+                std::thread::sleep(Duration::from_millis(1));
+            }
         };
         assert_eq!(tries, passes, "one lock attempt per pass");
         assert!(passes <= 12, "retries are spaced, not spun: {passes}");

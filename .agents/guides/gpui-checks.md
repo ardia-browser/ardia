@@ -101,7 +101,7 @@ checks only files changed since then plus the files that failed last time; `--al
 
 ## 3. Strict mode (debug builds)
 
-See [Strict mode](perf/README.md#gpui-strict-mode-debug-builds) in the perf guide: main-thread blocking, frames over
+See [Strict mode](../../scripts/benchmarks/perf/README.md#gpui-strict-mode-debug-builds) in the perf guide: main-thread blocking, frames over
 8 ms and allocation-heavy frames, logged once per call site and listed under `strict` in the socket's `profile` reply.
 
 ## 4. Scale gate (frames per interaction)

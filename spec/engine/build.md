@@ -206,7 +206,7 @@ macos`: one hash of every file the framework is built from, which is `engine/` b
 patches and layers, and the translation units a `BUILD.gn` lists only under conditions the Mac never takes (`is_linux`,
 `is_win`, `is_linux || is_win`, `!is_mac`), plus `apps/browser/assets/offline-game` with its pipeline; a Linux-only change
 keeps the key, and Linux has its own, as Windows does (`--platform win`, the inputs `scripts/windows/engine/key-inputs.json`
-declares; `engine/BUILD-WINDOWS.md`), which adds nothing to the other two; `packages/ardiacore/scripts/fetch-engine.sh`,
+declares; `spec/engine/build-windows.md`), which adds nothing to the other two; `packages/ardiacore/scripts/fetch-engine.sh`,
 published with each release whose engine changed; `.agents/guides/releasing-reference.md`). After an engine change, rebuild incrementally
 with `scripts/agent/engine-build` and the next app build picks it up. Don't call `autoninja` directly for that: the
 script caps siso's parallel jobs by RAM, and siso's defaults ran ~150 mojom generators at once and ran this 32 GB Mac out
@@ -444,7 +444,7 @@ step 4), then `layer <dir>` lines (our own files,
 `<dir>/apply.sh`). Each patch is made against the tree as every line above it leaves it, and covers one concern, named
 for it. A new patch goes where it belongs in the file; names no longer carry the order.
 A new patch also gets a row in the [table above](#building-the-engine-from-source) (a `series-win` line, in
-[engine/BUILD-WINDOWS.md](engine-build-windows.md#windows-only-patches)), with what it does and when it can be
+[spec/engine/build-windows.md](build-windows.md#windows-only-patches)), with what it does and when it can be
 removed. `engine/patches/build/tests/test_patch_docs.py` fails when a patch has no row, a row has an empty Removable
 when, or a row names a patch the series no longer has. It sits outside the engine key, and the rows live in `docs/`,
 so writing them moves no key.
@@ -617,7 +617,7 @@ pathbuilder, which doesn't read CRLSets.
 
 ## Rebuilding
 
-Engine CI builds engine changes incrementally on Blacksmith and publishes main's engines ([engine-ci.md](engine-ci.md)); the builders below seed and back it.
+Engine CI builds engine changes incrementally on Blacksmith and publishes main's engines ([engine-ci.md](ci.md)); the builders below seed and back it.
 
 Everything lives outside the repo in a tree like `~/chromium-build`, which carries `.metadata_never_index`.
 `mbp2:~/chromium-build-158-88` (Chromium 158.0.8127.88) was retired with `mbp2` (2026-12-01); fresh Mac Chromium builds
@@ -625,7 +625,7 @@ run on **`mbp1`** (and sync to `mini`), and check `engine/patches/build/env.sh`'
 tree's `chrome/VERSION` first (older `~/chromium-build` trees on the Macs may still be 158.0.8127.36). When building in
 a named tree, pass it on each command (`AC_CHROMIUM_BUILD`, `CHROMIUM_SRC`, `AC_SERIES_BASE`, and
 `AC_LOCK_ROOT=<root>/lock`, the one lock root every agent uses for that tree; the exact command is in
-`.agents/guides/architecture.md` › The engine). Linux x64 and Windows x64 engines are built on CI ([engine-ci.md](engine-ci.md)),
+`.agents/guides/architecture.md` › The engine). Linux x64 and Windows x64 engines are built on CI ([engine-ci.md](ci.md)),
 and Windows arm64 on `mini` until main publishes it from CI (#5616).
 Fresh Mac Chromium builds (clean rebuilds and Chromium version bumps) run on **`mbp1`** (MacBook M5 Pro, 18 cores,
 48 GB RAM, on AC power) and are synced over to **`mini`** (holding the destination's chromium lock while
@@ -836,7 +836,7 @@ published releases of helium-chromium, helium-macos, helium-linux and helium-win
 the newest helium-chromium release, with Chromium stable from chromiumdash as context. The published Windows engine
 gets its own line: the helium-windows that `helium-pins.ini` pins at `prebuilt.json`'s `source` commit, held to the
 newer of our pin and upstream's, so a Windows engine not yet rebuilt after a bump (as in
-[engine-build-windows.md](engine-build-windows.md#helium-for-windows)) reads as behind. While anything is behind it
+[engine-build-windows.md](build-windows.md#helium-for-windows)) reads as behind. While anything is behind it
 keeps one issue up to date: one github-actions[bot] opened, with a marker in its body, whatever its labels (opened
 labelled `todo`, reopened with a comment if closed). Once nothing is behind it comments once and closes it. Issues
 and comments by anyone else are never matched, even when they quote the marker. Pin files that disagree, a value it

@@ -104,7 +104,7 @@ phones a build that isn't a release says Dev.
   to Internal after the desktop release publishes. The Public Testers submission is a separate `public-link` run.
   If the iPhone job fails after the desktop release publishes, rerun the failed job or dispatch iOS Release on the
   same commit. For a direct install on the owner's iPhone, use a local Xcode development build or the `device` IPA
-  over USB or Xcode's paired wireless connection. See [iPhone release and direct installs](phone.md#testflight-the-workflow-its-certificate-and-its-testers).
+  over USB or Xcode's paired wireless connection. See [iPhone release and direct installs](../../apps/phone/ARCHITECTURE.md#testflight-the-workflow-its-certificate-and-its-testers).
   The App Store is separate runs on the owner's word, once a TestFlight build has processed: `mode=listing` pushes
   the listing from `apps/phone/store/` (the version's copyright, which Apple requires, is `copyright` in its
   `listing.json`, the holder in `NOTICE`), App Privacy is answered by hand in App Store Connect, then
@@ -112,7 +112,7 @@ phones a build that isn't a release says Dev.
   Manager key (`ASC_APP_MANAGER_*`; the notary key stays Developer). It finds or
   makes the App Store version for the build's version, attaches the build, sets What's New, checks the listing and
   the App Review contact and notes, and submits for App Review. The release stays manual: the owner presses Release
-  in App Store Connect once Apple approves it ([The App Store](phone.md#the-app-store)).
+  in App Store Connect once Apple approves it ([The App Store](../../apps/phone/ARCHITECTURE.md#the-app-store)).
 - **Android.** The Expo app's release version is its versionName, and its versionCode is major × 100,000,000 + minor ×
   1,000,000 + patch × 1,000 plus the nightly number, or 999 for a stable (0.2.47-nightly.2 is 2047002, 0.2.47 is
   2047999; `apps/phone/scripts/android-version.ts`). A build without one is Dev. It ships as an APK on GitHub Releases
@@ -165,7 +165,7 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
   app-specific password). Without either, release.sh stops before building unless `ALLOW_UNNOTARIZED=1` is set; then
   it builds and signs, but the release is unnotarized and Gatekeeper blocks the first launch.
 - The engine: ArdiaCore's `Chromium Framework.framework` built in `~/chromium-build` (`scripts/agent/engine-build`;
-  `engine/BUILD.md`), or the published prebuilt engine for the tree's key. A framework built elsewhere goes in through
+  `spec/engine/build.md`), or the published prebuilt engine for the tree's key. A framework built elsewhere goes in through
   `ARDIACORE_FRAMEWORK`. That skips the tree checks and ships no engine archive, unless `ARDIACORE_FRAMEWORK_ENGINE`
   names the macOS engine key it was built from (`engine/engine-key.sh --platform macos`: one hash of what the macOS engine is built from, `engine/` but for Linux's lines of the series and the offline game it packs, checked against HEAD). Then the
   release packs that engine, and its source when it's Helium, as a build from the tree would.
@@ -285,7 +285,7 @@ The Linux package ships on the same GitHub release. The Release workflow's `linu
 - `Ardia-<version>-linux-x64.deb` and `Ardia-<version>-linux-x64.AppImage`, each with its `.sha256`: the same build
   as a Debian package (setuid sandbox helper, polkit policy, AppArmor profile, computed `Depends`) and as an AppImage.
   The `.deb` is installed and purged in Debian 13 and Ubuntu 24.04 containers first; one that fails is left out and
-  the rest ships ([linux-ci.md](linux-ci.md) › Linux releases).
+  the rest ships ([linux-ci.md](../../scripts/linux/linux-ci.md) › Linux releases).
 - `Ardia-<version>-linux-x64.rpm` and its `.sha256`: the same build as an RPM package for dnf and zypper (setuid
   sandbox helper, polkit policy without the self-update action, AppArmor profile, `Requires` from rpm's generator),
   installed, upgraded and removed in Fedora 43, AlmaLinux 9 and openSUSE Tumbleweed containers first; one that fails to build,
@@ -298,10 +298,10 @@ The Linux package ships on the same GitHub release. The Release workflow's `linu
 - `ardia-bin-<version>.src.tar.gz` and its `.sha256`: the Arch PKGBUILD and `.SRCINFO` pinned to that tarball, for
   `makepkg -si` without the AUR.
 
-How users install each one: [linux-port.md](linux-port.md#installing-on-linux).
+How users install each one: [linux-port.md](../../scripts/linux/linux-port.md#installing-on-linux).
 
 After a stable release, the workflow's `aur` job moves the AUR package `ardia-bin` to the new tarball when the
-`AUR_SSH_PRIVATE_KEY` secret is set ([linux-ci.md](linux-ci.md) › The AUR). Nightlies never go to the AUR. The
+`AUR_SSH_PRIVATE_KEY` secret is set ([linux-ci.md](../../scripts/linux/linux-ci.md) › The AUR). Nightlies never go to the AUR. The
 one-time setup:
 
 1. Make an account on aur.archlinux.org for the project.
@@ -321,7 +321,7 @@ The script refuses what `release.sh` refuses: a missing notes file or one whose 
 (`engine/engine-key.sh --platform linux`), published in ardia-browser/ardia. Without one the `linux` job fails and the macOS release
 ships alone; build the engine, then run `scripts/linux/release.sh <version>` on a Linux machine at the release commit
 and the `gh release upload` command it prints. A nightly and a stable go the same way.
-See [linux-ci.md](linux-ci.md) › Linux releases.
+See [linux-ci.md](../../scripts/linux/linux-ci.md) › Linux releases.
 
 ## CI releases
 
@@ -479,7 +479,7 @@ steps (the build with no keys, then signing and packaging, then the launch check
 ### Engines
 
 The app links a prebuilt Chromium Framework, which a normal CI job can't build. It's built here
-(`engine/BUILD.md`); after building it, `scripts/publish-engine.sh` (`--dry-run` first) packs it as release.sh
+(`spec/engine/build.md`); after building it, `scripts/publish-engine.sh` (`--dry-run` first) packs it as release.sh
 packs one (stripped, unpruned) with its Helium source, uploads both to the prerelease `engine-<key:12>` (never
 latest, so the feed and the download links never move to it) and appends `<key> engine-<key:12> <sha256>` to
 `packages/ardiacore/prebuilt-engines.tsv`: commit and push that line before dispatching. The key is the macOS one

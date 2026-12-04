@@ -78,6 +78,6 @@ test("hunk headers match their bodies and account for earlier additions", () => 
 });
 
 test("the parity and engine docs say plain-http pages are eligible", () => {
-  assert.match(repoFile("engine/BUILD.md"), /chromium-auto-pip-global-switch\.patch`[^\n]*plain http/);
+  assert.match(repoFile("spec/engine/build.md"), /chromium-auto-pip-global-switch\.patch`[^\n]*plain http/);
   assert.match(repoFile("spec/dia-parity.md"), /Auto.PiP on tab switch[^\n]*plain[- ]http/);
 });

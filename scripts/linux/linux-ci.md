@@ -11,19 +11,19 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
 | Piece | What it does |
 | --- | --- |
 | [`.github/workflows/linux-engine-fixtures.yml`](../.github/workflows/linux-engine-fixtures.yml) | Runs on pull requests and pushes to `main` that touch what the Linux build and its fixture suites read (not the Mac, iPhone, Android or Windows native code beyond the few files the parity fixtures compare against, which `scripts/ci/workflow-paths.test.mjs` checks), and by hand: a vouch `gate` job for pull requests from forks, then the engine fixture job on Blacksmith's `blacksmith-8vcpu-ubuntu-2404` |
-| [`.github/actions/linux-setup`](../.github/actions/linux-setup/action.yml) | Ubuntu packages for the fixtures (clang, dbus, NSS tools, gnome-keyring, PyGObject), Node 24, pnpm and `pnpm install --frozen-lockfile`. Packages go through [`scripts/linux/apt-install.sh`](../scripts/linux/apt-install.sh): no Recommends, and the package lists and `.deb`s a run fetched are kept in the actions cache (one entry per job and package list, renewed weekly), so a run installs them without the Ubuntu mirror and updates the lists only when they no longer suffice. It prints how many MB apt fetched and how long each apt command took |
-| [`scripts/engine/linux-fixtures.sh`](../scripts/engine/linux-fixtures.sh) | Runs the bootstrap test and the Python engine suites. `--shard I/N` selects a subset, and fixture modules run in parallel |
-| [`scripts/linux/publish-engine.sh`](../scripts/linux/publish-engine.sh) | Builder side: stages, strips and archives an engine from a Chromium out dir; `--upload` publishes it and adds its table row |
+| [`.github/actions/linux-setup`](../.github/actions/linux-setup/action.yml) | Ubuntu packages for the fixtures (clang, dbus, NSS tools, gnome-keyring, PyGObject), Node 24, pnpm and `pnpm install --frozen-lockfile`. Packages go through [`scripts/linux/apt-install.sh`](apt-install.sh): no Recommends, and the package lists and `.deb`s a run fetched are kept in the actions cache (one entry per job and package list, renewed weekly), so a run installs them without the Ubuntu mirror and updates the lists only when they no longer suffice. It prints how many MB apt fetched and how long each apt command took |
+| [`scripts/engine/linux-fixtures.sh`](../engine/linux-fixtures.sh) | Runs the bootstrap test and the Python engine suites. `--shard I/N` selects a subset, and fixture modules run in parallel |
+| [`scripts/linux/publish-engine.sh`](publish-engine.sh) | Builder side: stages, strips and archives an engine from a Chromium out dir; `--upload` publishes it and adds its table row |
 | [`packages/ardiacore/prebuilt-engines-linux.tsv`](../packages/ardiacore/prebuilt-engines-linux.tsv) | `key<TAB>tag<TAB>sha256` for each Linux engine published in ardia-browser/ardia, and a fourth field, the key it was published under, when that engine's sources are this key's (rows carried over when the key changed) |
-| `packages/ardiacore/scripts/fetch-engine.sh --arch linux-x86_64` | Dispatches to [`scripts/linux/fetch-engine.sh`](../scripts/linux/fetch-engine.sh); the Mac path is unchanged |
-| [`scripts/linux/runtime_files.py`](../scripts/linux/runtime_files.py) | The one runtime allowlist used by publishing, fetching and packaging, and the safe archive unpacker |
-| [`scripts/linux/smoke.mjs`](../scripts/linux/smoke.mjs) | Strict smoke gate for a packaged tarball |
+| `packages/ardiacore/scripts/fetch-engine.sh --arch linux-x86_64` | Dispatches to [`scripts/linux/fetch-engine.sh`](fetch-engine.sh); the Mac path is unchanged |
+| [`scripts/linux/runtime_files.py`](runtime_files.py) | The one runtime allowlist used by publishing, fetching and packaging, and the safe archive unpacker |
+| [`scripts/linux/smoke.mjs`](smoke.mjs) | Strict smoke gate for a packaged tarball |
 | `scripts/linux/release.sh` on the legacy desktop release line | Builds a versioned Linux release with the CLI, smoke-tests it and prints the upload command; the Release workflow's `linux` job runs it |
-| [`scripts/linux/linux_formats.py`](../scripts/linux/linux_formats.py) | Builds the `.deb` (its `Depends` read from the binaries), the `.rpm` (rpm's own dependency generator) and the AppImage from package.py's staged tree, and the Flatpak bundle and its Flathub manifest from the tarball |
-| [`scripts/linux/deb-install-test.sh`](../scripts/linux/deb-install-test.sh) | Installs and purges a `.deb` in Debian 13 and Ubuntu 24.04 containers |
-| [`scripts/linux/rpm-install-test.sh`](../scripts/linux/rpm-install-test.sh) | Installs, upgrades and removes an `.rpm` in Fedora 43 and AlmaLinux 9 (dnf) and openSUSE Tumbleweed (zypper) containers |
-| [`scripts/linux/flatpak-install-test.sh`](../scripts/linux/flatpak-install-test.sh) | Installs, runs and uninstalls the Flatpak bundle in Ubuntu 24.04 and Fedora 43 containers |
-| [`scripts/linux/arch/`](../scripts/linux/arch) | The Arch package `ardia-bin`: PKGBUILD and `.SRCINFO`, `update-pkgbuild.sh` to point them at a release, `publish-aur.sh` to push them to the AUR |
+| [`scripts/linux/linux_formats.py`](linux_formats.py) | Builds the `.deb` (its `Depends` read from the binaries), the `.rpm` (rpm's own dependency generator) and the AppImage from package.py's staged tree, and the Flatpak bundle and its Flathub manifest from the tarball |
+| [`scripts/linux/deb-install-test.sh`](deb-install-test.sh) | Installs and purges a `.deb` in Debian 13 and Ubuntu 24.04 containers |
+| [`scripts/linux/rpm-install-test.sh`](rpm-install-test.sh) | Installs, upgrades and removes an `.rpm` in Fedora 43 and AlmaLinux 9 (dnf) and openSUSE Tumbleweed (zypper) containers |
+| [`scripts/linux/flatpak-install-test.sh`](flatpak-install-test.sh) | Installs, runs and uninstalls the Flatpak bundle in Ubuntu 24.04 and Fedora 43 containers |
+| [`scripts/linux/arch/`](arch) | The Arch package `ardia-bin`: PKGBUILD and `.SRCINFO`, `update-pkgbuild.sh` to point them at a release, `publish-aur.sh` to push them to the AUR |
 
 ## Engine archives
 
@@ -70,7 +70,7 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
   `ardiacore-linux-x64-symbols/.build-id/<2>/<rest>.debug` per file, the layout gdb and debuginfod read, and a
   `symbols.json` naming each file's build ID. A `symbol_level=0` build has no debug info, so this is the symbol
   table: function names, no lines. Crash reports name `chrome` by its build ID (`crash_images`) and give each frame as
-  an offset; [`scripts/linux/symbolize.py`](../scripts/linux/symbolize.py) names them:
+  an offset; [`scripts/linux/symbolize.py`](symbolize.py) names them:
   `scripts/linux/symbolize.py --symbols ArdiaCore-<key12>-linux-x64-symbols.tar.xz --build-id <id> <offset>...`
   (crashing frame first; the others are return addresses). The fetcher never downloads the symbols.
 - **Source commit.** The publisher doesn't trust `repo.commit` alone. It computes the engine key of the source copy the
@@ -184,7 +184,7 @@ It refuses any sandbox-disabling switch. Every check must run and pass:
     succeed, `ardia browse open <fixture>` (a background tab) then `get title` must read the fixture's title, and
     `ardia windows` must list that tab. Turning control off must make `ardia windows` exit 2. It doesn't use
     `open --show`: that switches Ardia to the tab, but on Linux the page can stay hidden, so the command fails (see
-    [cli.md](cli.md) › Linux).
+    [cli.md](../../spec/cli.md) › Linux).
     The app doesn't start its token server when `--remote-debugging-port` is set, so this instance is driven over
     `--remote-debugging-pipe` instead.
 12. `cli-scripts`: a fourth pipe-driven instance, with extensions on, turns `cliControl` on. `ardia scripts install`
@@ -274,7 +274,7 @@ jobs succeeded, and never for a nightly. It needs:
 
 A dry run clones the AUR over HTTPS and shows the commit without pushing. The first real push creates the package.
 The job has `continue-on-error`, so an AUR outage leaves the release run green; rerun it or run `publish-aur.sh` by
-hand. The one-time setup is in [releasing.md](releasing.md#linux-package).
+hand. The one-time setup is in [releasing.md](../../.agents/guides/releasing-reference.md#linux-package).
 
 ## Sandbox on Ubuntu
 
@@ -301,6 +301,6 @@ hand. The one-time setup is in [releasing.md](releasing.md#linux-package).
   skipped run. Pushes, manual runs and pull requests from a branch of this repository skip the gate and build at once:
   only people with write access push those branches, and the gate would only spend a runner to say so.
   A newer push cancels the run before it, on `main` too; manual runs are never cancelled.
-- **Runner.** `checks` and `package` run on Blacksmith's `blacksmith-8vcpu-ubuntu-2404` ([ci-runners.md](ci-runners.md)).
+- **Runner.** `checks` and `package` run on Blacksmith's `blacksmith-8vcpu-ubuntu-2404` ([ci-runners.md](../../.agents/guides/ci-runners.md)).
 - **No engine.** With no published engine for this commit's key or the 200 engine commits before it, `package` fails
   and says to publish one.

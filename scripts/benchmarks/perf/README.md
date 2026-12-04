@@ -741,7 +741,7 @@ one's time, phase, spans and allocations, and allocation-heavy frames):
 
     printf '%s\n' '{"id":1,"method":"profile"}' | nc -U <data>/ArdiaControl.sock | jq '.result.strict'
 
-The static checks that catch the same problems before a run are in [GPUI fast checks](../gpui-checks.md).
+The static checks that catch the same problems before a run are in [GPUI fast checks](../../../.agents/guides/gpui-checks.md).
 
 ## Freeze monitoring (#2479)
 

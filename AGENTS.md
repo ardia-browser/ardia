@@ -56,8 +56,8 @@ Load the relevant guide or skill on demand before starting work in that area:
 ## Repo Map
 
 - `crates/`: GPUI desktop app (`ardia-app`, `ardia-ui`, `ardia-state`, `ardia-theme`, `ardia-telemetry`, `ardia-profile`, `ardia-engine`); `third_party/gpui/` vendored GPUI fork.
-- `engine/`: ArdiaCore (`engine/chromium` `//chrome/browser/ardia`, `engine/ardiacore` `//ardia/core`, `engine/ardiacore-linux`, `engine/patches`, plus `BUILD.md`, `BUILD-WINDOWS.md`, `API.md`, `CI.md`).
-- `spec/`: cross-cutting product specs (`dia-parity.md`, `dia-spec.md`, `privacy.md`, `config.md`, `control-socket.md`, `automation.md`, `cli.md`, `feedback.md`, `omnibox-ux.md`, `peek-motion.md`, `onboarding-redesign.md`, `known-issues/`, `research/`).
+- `engine/`: ArdiaCore (`engine/chromium` `//chrome/browser/ardia`, `engine/ardiacore` `//ardia/core`, `engine/ardiacore-linux`, `engine/patches`).
+- `spec/`: cross-cutting product specs (`dia-parity.md`, `dia-spec.md`, `privacy.md`, `config.md`, `control-socket.md`, `automation.md`, `cli.md`, `feedback.md`, `omnibox-ux.md`, `peek-motion.md`, `onboarding-redesign.md`, `engine/`, `known-issues/`, `research/`).
 - `assets/brand/`: Ardia brand marks and icon build scripts.
 - `apps/phone/`, `packages/phone/`: Expo iOS + Android apps (`apps/phone/AGENTS.md`, `ARCHITECTURE.md`) and native Swift/Kotlin modules.
 - `apps/browser/`, `apps/desktop/`, `packages/{ardiacore,core,core-rs,demo,demo-shell,hostapi,import,plugin-broker,shaders,sync}`: shared cores, host API schema, web demo, and shared desktop UI.

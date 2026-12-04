@@ -22,7 +22,7 @@ Logic is written once. Only code that calls the OS is written per platform.
 No Windows app ships until Windows runs on the GPUI app. The WebUI shell this document describes (Chromium's
 `chrome.exe` as `Ardia.exe`, serving the shared desktop UI from `apps/desktop` at `chrome://ardia/`) was removed with
 its packaging, installer, `windows-alpha` feed and `windows.yml`; the last tree that had them is `da91d83d26`. The
-Windows engine still builds (x64 on CI's engine workflows, ARM64 on `mini`, `engine/BUILD-WINDOWS.md`) from
+Windows engine still builds (x64 on CI's engine workflows, ARM64 on `mini`, `spec/engine/build-windows.md`) from
 `scripts/windows/engine/`, and its native layer, the WebUI host included, stays until the GPUI port decides what it
 keeps. `scripts/windows/engine/inputs` contains the icon and `EngineApi.h` used by the Windows build and engine key.
 `ardia-sync-vectors` keeps the legacy Windows wordlist as a test fixture. `scripts/windows/sign-update.mjs` and
@@ -31,7 +31,7 @@ job until then.
 
 ## The engine in the app
 
-The engine is Chromium's own browser, built for Windows with our patches (`engine/BUILD-WINDOWS.md`). The product
+The engine is Chromium's own browser, built for Windows with our patches (`spec/engine/build-windows.md`). The product
 is one folder: Chromium's launcher as `Ardia.exe`, `chrome.dll` and the engine's files, the shared desktop UI as
 `ardia-ui\` (`pnpm -C apps/desktop build:win`, served from `chrome://ardia/`), `ardia-webui-migrate.exe`,
 `ardia-update-verify.exe` with the pinned `windows-update.pem`, and `Ardia.build.json`. `scripts/windows/assemble-webui.ps1`

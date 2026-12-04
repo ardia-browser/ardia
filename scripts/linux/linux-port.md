@@ -547,7 +547,7 @@ scripts/linux/build.sh --apply --generate
 - **Step 3 through the wrappers.** `run-step3.py` runs `03-helium.py` and stamps one full run on a fresh tree.
   `run-capture.py` runs `series.py capture-base` before step 4 and records the base it captured. Only a tree and base
   made that way can be packed into the series base the Engine series workflow checks against
-  (`engine/BUILD.md`, "The series base archive").
+  (`spec/engine/build.md`, "The series base archive").
 - **Pins.** The tags must match `engine/patches/build/helium-pins.ini`. helium-linux's `helium-chromium` submodule
   may sit a few commits past the shared Helium tag; `03-helium.py` accepts that only when the two commits agree on
   everything the build reads (the patches, version files, lists and utils), which is why the `fetch` line brings in
@@ -1962,7 +1962,7 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
 
 ### The `ardia` command
 
-It works as on the Mac ([cli.md](cli.md), [automation.md](automation.md)); what differs:
+It works as on the Mac ([cli.md](../../spec/cli.md), [automation.md](../../spec/automation.md)); what differs:
 
 - **Version.** `systemInfo.appVersion` is the content of `lib/ardia/VERSION` when it is one well-formed line (a digit
   first, then digits, letters, `.`, `-` or `+`, at most 64 characters), else Chromium's version as before. `hello`, the
@@ -2021,7 +2021,7 @@ It works as on the Mac ([cli.md](cli.md), [automation.md](automation.md)); what 
     when the command comes first on `PATH`.
   - An instance started with its own `--user-data-dir` is a test instance: it installs only with both
     `ARDIA_CLI_HOME` and `ARDIA_CLI_BIN_DIR` set, and reports no installed version without `ARDIA_CLI_HOME`.
-- **Config files** ([config.md](config.md)). `config.json` and `themes/` live in `<user data dir>/config`
+- **Config files** ([config.md](../../spec/config.md)). `config.json` and `themes/` live in `<user data dir>/config`
   (`~/.config/ardia/config` by default), not beside Chromium's files; the CLI resolves the same folder, so
   `ardia config set|unset|edit` and `ardia theme new|use` reach a running Ardia. `ArdiaConfig.readFile`, `watch` and
   `writeSchemas` are native (`ac_linux_config_core.cc` for the files and the inotify watcher, `ac_linux_config.cc`

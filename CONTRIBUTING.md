@@ -60,7 +60,7 @@ pnpm macos    # builds the Debug app and opens it
 You don't need to build Chromium. When there's no Chromium tree at `~/chromium-build`, the app's build downloads the
 prebuilt engine that matches your checkout's `engine/` folder
 (`packages/ardiacore/scripts/fetch-engine.sh`). That only works while `engine/` is unchanged from a commit on `main`.
-If you change the engine you need your own Chromium build: `engine/BUILD.md` has the whole thing, and a first
+If you change the engine you need your own Chromium build: `spec/engine/build.md` has the whole thing, and a first
 build takes about five hours.
 
 `pnpm macos` runs the app on its own data folder, `~/Library/Application Support/Ardia Dev`, so it never touches the
@@ -175,7 +175,7 @@ a PR use neutral pages, never someone's feed or personal data.
 
 Chromium builds are incremental. Never run `gn clean` or `gclient sync` on a tree you care about, and don't delete
 `out/`: a full rebuild costs about five hours. Patches go in `engine/patches/` in the order `engine/patches/series`
-gives, and our Chrome-side code lives in `engine/chromium` and `engine/ardiacore`. `engine/BUILD.md` covers
+gives, and our Chrome-side code lives in `engine/chromium` and `engine/ardiacore`. `spec/engine/build.md` covers
 both. A PR that changes `engine/` means the next release publishes a new prebuilt engine, so say so in the
 description.
 

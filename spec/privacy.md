@@ -13,7 +13,7 @@ build scripts and docs aren't shipped and aren't scanned.
   extension's `chrome.proxy` setting and a `ProxySettings` policy for that profile, and it can send that profile's
   cookies. A private window's profile is its own off-the-record context. There is no Ardia proxy setting: `ACMainDelegate`
   strips `--proxy-server` and `--proxy-pac-url` from the command line (`engine/ardiacore/src/ardia/core/ac_main_delegate.cc`,
-  `engine/BUILD.md`), so Chromium follows the system proxy.
+  `spec/engine/build.md`), so Chromium follows the system proxy.
 - **Chromium's system network context.** Chromium's stack with no profile: system proxy and policy, no profile's
   cookies, no extension proxy. The Linux app sends its own requests (telemetry, reports, updates, kill switches, the
   bang list) this way, with credentials omitted.

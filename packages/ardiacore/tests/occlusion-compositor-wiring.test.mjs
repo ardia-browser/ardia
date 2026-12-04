@@ -139,13 +139,13 @@ test("the occlusion patch holds no comments", () => {
   assert.deepEqual(comment, []);
 });
 
-test("engine/BUILD.md lists the occlusion patch", () => {
-  const docs = read("../../../engine/BUILD.md");
-  assert.ok(docs.includes(`\`${patchName}\``), `engine/BUILD.md has no row for ${patchName}`);
+test("spec/engine/build.md lists the occlusion patch", () => {
+  const docs = read("../../../spec/engine/build.md");
+  assert.ok(docs.includes(`\`${patchName}\``), `spec/engine/build.md has no row for ${patchName}`);
 });
 
-test("engine/BUILD.md says what an occluded window keeps held", () => {
-  const docs = read("../../../engine/BUILD.md");
+test("spec/engine/build.md says what an occluded window keeps held", () => {
+  const docs = read("../../../spec/engine/build.md");
   const row = docs.split("\n").find((line) => line.includes(`\`${patchName}\``)) ?? "";
   assert.ok(row.includes("GPU memory") && row.includes("IOSurface"), "the row does not name the memory an occluded window holds");
   assert.ok(/10 minutes/.test(row) && /memory pressure/.test(row), "the row does not say when the memory is given back");

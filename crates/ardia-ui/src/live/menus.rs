@@ -254,7 +254,7 @@ pub fn live_folder_menu(state: &LiveState, folder_id: &str, dark: bool) -> Vec<M
     let source_items: Vec<MenuEntry> = source_groups(folder.kind)
         .iter()
         .map(|source| {
-            let connected = state.accounts.contains_key(source);
+            let connected = state.accounts.contains_key(source) || *source == LiveSourceId::Github;
             let on = folder.sources.contains(source);
             let mut next: Vec<LiveSourceId> = if on {
                 folder

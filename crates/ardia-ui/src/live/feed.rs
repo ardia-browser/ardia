@@ -149,6 +149,7 @@ pub fn folder_data(live: &LiveState, f: &LiveFolder, paused_minutes: Option<i64>
             (
                 match e.kind {
                     LiveErrorKind::SignedOut => ErrorKind::SignedOut,
+                    LiveErrorKind::SessionSignedOut => ErrorKind::SessionSignedOut,
                     LiveErrorKind::Sso => ErrorKind::Sso,
                     LiveErrorKind::TokenBlocked => ErrorKind::TokenBlocked,
                     LiveErrorKind::RateLimited => ErrorKind::RateLimited {
@@ -225,6 +226,10 @@ pub fn command(window: &WindowId, command: LiveCommand) -> Option<Msg> {
             manual: true,
         }),
         LiveCommand::FixError { .. } => Msg::SettingsAt(Pane::Automations),
+        LiveCommand::SignIn { folder } => Msg::Live(StateCommand::OpenSignIn {
+            window: window.clone(),
+            folder,
+        }),
         LiveCommand::ShowAll { folder, section } => Msg::Live(StateCommand::ShowAllIn {
             folder,
             section: section.key().to_owned(),

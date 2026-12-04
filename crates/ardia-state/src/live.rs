@@ -5,6 +5,7 @@ use serde_json::Value;
 
 pub mod documents;
 pub mod github;
+pub mod github_session;
 
 pub const MAX_KNOWN: usize = 600;
 pub const MAX_COMPLETED: usize = 20;
@@ -340,6 +341,7 @@ pub struct CompletedItem {
 #[serde(rename_all = "camelCase")]
 pub enum LiveErrorKind {
     SignedOut,
+    SessionSignedOut,
     Sso,
     TokenBlocked,
     RateLimited,
@@ -1356,6 +1358,7 @@ pub fn error_text(
     match kind {
         LiveErrorKind::NotConfigured => format!("Connect {name} in Settings"),
         LiveErrorKind::SignedOut => format!("Sign back in to {name}"),
+        LiveErrorKind::SessionSignedOut => github_session::SIGNED_OUT_MESSAGE.to_owned(),
         LiveErrorKind::Sso => format!("{name} needs Single Sign-On for this organization"),
         LiveErrorKind::TokenBlocked => format!(
             "An organization's token policy hides its pull requests. Update your {name} token."
@@ -1482,6 +1485,10 @@ pub enum LiveCommand {
     },
     Disconnect {
         source: LiveSourceId,
+    },
+    OpenSignIn {
+        window: crate::WindowId,
+        folder: String,
     },
     UpdateCalendar {
         patch: CalendarPatch,

@@ -1,4 +1,5 @@
 pub mod oauth;
+pub mod session;
 pub mod sources;
 
 use std::collections::{HashMap, HashSet};
@@ -8,6 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
+use ardia_state::live::github_session;
 use ardia_state::live::{
     CompletionState, FolderError, FolderState, LiveAccount, LiveCommand, LiveError, LiveErrorKind,
     LiveFolder, LiveItem, LiveSourceId, LiveState, order_items, repo_key,
@@ -19,6 +21,7 @@ use serde_json::{Map, Value, json};
 
 use crate::net::Transport;
 use crate::secrets::SecretStore;
+use session::SessionReader;
 use sources::{Endpoints, GithubAuth, GithubClient, Net};
 
 pub const CANONICAL_DOC: &str = "live.canonical.json";
@@ -26,6 +29,12 @@ pub const LEGACY_DOC: &str = "live.json";
 const TICK: Duration = Duration::from_secs(30);
 const STARTUP_DELAY_MS: i64 = 2500;
 const SAVE_DELAY_MS: i64 = 800;
+
+const SESSION_SLACK: Duration = Duration::from_secs(5);
+
+fn uses_github_session(state: &LiveState, source: LiveSourceId) -> bool {
+    source == LiveSourceId::Github && !state.accounts.contains_key(&LiveSourceId::Github)
+}
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -65,6 +74,7 @@ struct FetchRun {
     source_gen: u64,
 }
 
+type SessionAnswer = Result<Value, String>;
 type FetchKey = (LiveSourceId, Option<i64>, String, u64);
 type Fetched = Result<Vec<LiveItem>, LiveError>;
 type ResolveKey = (LiveSourceId, Option<i64>, Vec<(String, String)>, u64);
@@ -96,6 +106,8 @@ pub struct LiveHub {
     shared_fetches: Mutex<HashMap<FetchKey, (u64, bool, bool, Fetched)>>,
     shared_resolves: Mutex<HashMap<ResolveKey, (u64, bool, bool, Resolved)>>,
     main: Mutex<Option<MainRunner>>,
+    session: Mutex<Option<SessionReader>>,
+    session_flights: Mutex<HashMap<String, Vec<Sender<SessionAnswer>>>>,
     last_saved: Mutex<Option<Value>>,
 }
 
@@ -160,12 +172,18 @@ impl LiveHub {
             shared_fetches: Mutex::new(HashMap::new()),
             shared_resolves: Mutex::new(HashMap::new()),
             main: Mutex::new(None),
+            session: Mutex::new(None),
+            session_flights: Mutex::new(HashMap::new()),
             last_saved: Mutex::new(None),
         })
     }
 
     pub fn set_main_runner(&self, runner: MainRunner) {
         *self.main.lock() = Some(runner);
+    }
+
+    pub fn set_session_reader(&self, reader: SessionReader) {
+        *self.session.lock() = Some(reader);
     }
 
     pub(crate) fn on_main(&self, work: MainWork) {
@@ -419,6 +437,7 @@ impl LiveHub {
                     log::debug!("couldn't connect {}: {}", source.key(), error.message);
                 }
             }
+            LiveCommand::OpenSignIn { window, folder } => self.open_sign_in(&window, &folder),
             LiveCommand::Disconnect { source } => {
                 if source == LiveSourceId::Github {
                     let disconnect_seq = self.begin_github_connect();
@@ -738,6 +757,89 @@ impl LiveHub {
         Ok(())
     }
 
+    fn read_github_page(&self, profile: &str) -> Result<Value, String> {
+        let (waiting, answer) = channel();
+        let leads = {
+            let mut flights = self.session_flights.lock();
+            match flights.get_mut(profile) {
+                Some(waiters) => {
+                    waiters.push(waiting);
+                    false
+                }
+                None => {
+                    flights.insert(profile.to_owned(), Vec::new());
+                    true
+                }
+            }
+        };
+        if !leads {
+            return answer
+                .recv_timeout(session::LOAD_LIMIT + session::READ_LIMIT + SESSION_SLACK)
+                .unwrap_or_else(|_| Err("GitHub's page didn't answer".to_owned()));
+        }
+        let result = self.read_github_page_now(profile);
+        let waiters = self
+            .session_flights
+            .lock()
+            .remove(profile)
+            .unwrap_or_default();
+        for waiter in waiters {
+            let _ = waiter.send(result.clone());
+        }
+        result
+    }
+
+    fn read_github_page_now(&self, profile: &str) -> Result<Value, String> {
+        let reader = self
+            .session
+            .lock()
+            .clone()
+            .ok_or_else(|| "The page reader isn't running".to_owned())?;
+        let (sent, reply) = channel();
+        reader(
+            profile.to_owned(),
+            github_session::PULLS_PAGE_URL.to_owned(),
+            github_session::PULLS_PAGE_SCRIPT.to_owned(),
+            Box::new(move |result| {
+                let _ = sent.send(result);
+            }),
+        );
+        reply
+            .recv_timeout(session::LOAD_LIMIT + session::READ_LIMIT + SESSION_SLACK)
+            .unwrap_or_else(|_| Err("GitHub's page didn't answer".to_owned()))
+    }
+
+    fn fetch_github_session(&self, folder: &LiveFolder) -> Fetched {
+        let consent = ardia_telemetry::counts::consent_in_scope();
+        let page = self
+            .read_github_page(&folder.profile_id)
+            .map_err(|problem| LiveError::new(LiveErrorKind::Other, problem))?;
+        let items = github_session::map_pulls_page(&page, &folder.filters);
+        match &items {
+            Ok(items) => {
+                ardia_telemetry::counts::add_for(
+                    consent.as_ref(),
+                    "live_github_session_fetches",
+                    1,
+                );
+                ardia_telemetry::counts::add_for(
+                    consent.as_ref(),
+                    "live_github_session_pulls",
+                    items.len() as u64,
+                );
+            }
+            Err(error) if error.kind == LiveErrorKind::SessionSignedOut => {
+                ardia_telemetry::counts::add_for(
+                    consent.as_ref(),
+                    "live_github_session_signed_out",
+                    1,
+                );
+            }
+            Err(_) => {}
+        }
+        items
+    }
+
     fn fetch_source(
         &self,
         net: &Net,
@@ -749,7 +851,15 @@ impl LiveHub {
         let key: FetchKey = (
             source,
             state.accounts.get(&source).map(|a| a.connected_at),
-            serde_json::to_string(&folder.filters).unwrap_or_default(),
+            if uses_github_session(state, source) {
+                format!(
+                    "{}|{}",
+                    folder.profile_id,
+                    serde_json::to_string(&folder.filters).unwrap_or_default()
+                )
+            } else {
+                serde_json::to_string(&folder.filters).unwrap_or_default()
+            },
             if source == LiveSourceId::Github {
                 run.github_gen
             } else {
@@ -793,6 +903,9 @@ impl LiveHub {
     ) -> (Fetched, bool) {
         let now = now_ms();
         match source {
+            LiveSourceId::Github if uses_github_session(state, source) => {
+                (self.fetch_github_session(folder), false)
+            }
             LiveSourceId::Github => {
                 let mut github = self.github.lock();
                 let res = github.fetch_folder_for_gen(
@@ -855,6 +968,9 @@ impl LiveHub {
             return resolved;
         }
         let (resolved, held) = match source {
+            LiveSourceId::Github if uses_github_session(state, source) => {
+                (Ok(HashMap::new()), false)
+            }
             LiveSourceId::Github => {
                 let mut github = self.github.lock();
                 let res = github.resolve_gone_for_gen(
@@ -1211,7 +1327,11 @@ impl LiveHub {
                                     .unwrap_or(normal)
                             } else if matches!(
                                 f,
-                                Some(LiveErrorKind::SignedOut | LiveErrorKind::NotConfigured)
+                                Some(
+                                    LiveErrorKind::SignedOut
+                                        | LiveErrorKind::SessionSignedOut
+                                        | LiveErrorKind::NotConfigured
+                                )
                             ) {
                                 i64::MAX
                             } else {
@@ -1304,6 +1424,45 @@ impl LiveHub {
                 }),
                 home: Some(Some(item.url)),
             });
+        }
+    }
+
+    fn open_sign_in(&self, _window: &WindowId, folder: &str) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let Some(profile) = self
+            .snapshot()
+            .folders
+            .get(folder)
+            .map(|f| f.profile_id.clone())
+        else {
+            return;
+        };
+        let state = store.snapshot();
+        let target = state
+            .windows
+            .values()
+            .find(|w| {
+                w.kind != ardia_state::windows::WindowKind::Incognito
+                    && w.profile_id.as_str() == profile
+            })
+            .map(|w| w.id.clone());
+        let Some(target) = target else {
+            log::info!("no window of this profile is open for GitHub sign-in; the row waits");
+            return;
+        };
+        if store
+            .dispatch(Action::NewTab {
+                window: target,
+                tab: NewTab {
+                    url: Some(github_session::SIGN_IN_URL.to_owned()),
+                    ..NewTab::default()
+                },
+            })
+            .is_ok()
+        {
+            ardia_telemetry::counts::count("live_github_sign_in_opens");
         }
     }
 
@@ -1692,6 +1851,16 @@ impl crate::coordinator::AppCoordinator {
             }
         }));
         let signal = self.weak();
+        let reading = self.weak();
+        created.set_session_reader(Arc::new(move |profile, url, script, done| {
+            if let Some(coordinator) = reading.upgrade() {
+                coordinator.post(move |c| {
+                    c.read_session_page(ardia_state::ProfileId::new(&profile), url, script, done);
+                });
+            } else {
+                done(Err("Ardia is closing".to_owned()));
+            }
+        }));
         created.subscribe(Arc::new(move || {
             if let Some(coordinator) = signal.upgrade() {
                 coordinator

@@ -68,6 +68,9 @@ pub enum LiveCommand {
     FixError {
         folder: String,
     },
+    SignIn {
+        folder: String,
+    },
     ShowAll {
         folder: String,
         section: rows::Section,
@@ -779,6 +782,7 @@ fn note_row(x: &Ctx, note: &Note) -> AnyElement {
     let folder = x.folder.id.clone();
     let press = match note {
         Note::Error(_) => Some(LiveCommand::FixError { folder }),
+        Note::SignIn(_) => Some(LiveCommand::SignIn { folder }),
         Note::Hidden(_) => Some(LiveCommand::Refresh { folder }),
         _ => None,
     };
@@ -805,7 +809,7 @@ fn note_row(x: &Ctx, note: &Note) -> AnyElement {
                     p.text_secondary,
                 )),
         ),
-        Note::Error(_) => this.child(glyph(
+        Note::Error(_) | Note::SignIn(_) => this.child(glyph(
             sf("exclamationmark.triangle.fill", Icon::WarningFill),
             10.,
             16.,
@@ -1062,8 +1066,14 @@ fn header(x: &Ctx) -> AnyElement {
                             .aria_description("Resolves the warning")
                             .on_click(send(
                                 x.sink,
-                                LiveCommand::FixError {
-                                    folder: folder.id.clone(),
+                                if kind == rows::ErrorKind::SessionSignedOut {
+                                    LiveCommand::SignIn {
+                                        folder: folder.id.clone(),
+                                    }
+                                } else {
+                                    LiveCommand::FixError {
+                                        folder: folder.id.clone(),
+                                    }
                                 },
                             ))
                             .child(glyph(

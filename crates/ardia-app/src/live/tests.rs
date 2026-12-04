@@ -745,3 +745,325 @@ fn cancelled_device_code_start_does_not_overwrite_client_id_or_supersede_newer_c
     assert_eq!(hub.snapshot().config.github_client_id, "");
     assert_eq!(hub.secrets.get("mock:github").as_deref(), Some("ghp_newer"));
 }
+
+fn session_page(ids: &[&str]) -> Value {
+    let authored: Vec<Value> = ids
+        .iter()
+        .enumerate()
+        .map(|(n, id)| {
+            json!({
+                "id": id,
+                "number": n + 1,
+                "title": format!("Session pull {id}"),
+                "url": format!("https://github.com/a/b/pull/{}", n + 1),
+                "repo": "a/b",
+                "author": "octo",
+                "updatedAt": "2026-11-14T10:00:00+00:00",
+                "draft": false,
+                "comments": 1,
+                "category": null,
+                "labels": [],
+            })
+        })
+        .collect();
+    json!({
+        "signedOut": false,
+        "login": "octo",
+        "authored": authored,
+        "reviewRequested": [],
+        "deferred": [],
+        "conflicts": [],
+    })
+}
+
+type Asked = Arc<parking_lot::Mutex<Vec<(String, String)>>>;
+
+fn reading(
+    hub: &LiveHub,
+    answer: impl Fn(&str) -> Result<Value, String> + Send + Sync + 'static,
+) -> Asked {
+    let asked: Asked = Arc::default();
+    let log = Arc::clone(&asked);
+    hub.set_session_reader(Arc::new(move |profile, url, _script, done| {
+        log.lock().push((profile.clone(), url));
+        done(answer(&profile));
+    }));
+    asked
+}
+
+fn no_token_folder(hub: &LiveHub, id: &str, profile: &str) -> String {
+    hub.update(false, |s| {
+        s.create_folder(
+            id.into(),
+            profile,
+            LiveFolderKind::PullRequests,
+            Some(vec![LiveSourceId::Github]),
+            1,
+        )
+    })
+}
+
+#[test]
+fn a_folder_with_no_saved_token_reads_the_profiles_github_page() {
+    let dir = tempfile::tempdir().expect("dir");
+    let transport = StubTransport::new(Box::new(|_, _, _| panic!("a session read made a request")));
+    let hub = hub_with(dir.path(), transport, None);
+    let asked = reading(&hub, |_| Ok(session_page(&["PR_1", "PR_2"])));
+    let folder = no_token_folder(&hub, "f1", "work");
+    hub.refresh_folder(&folder, true);
+    let live = hub.snapshot();
+    let ids: Vec<&str> = live.items[&folder]
+        .iter()
+        .map(|it| it.id.as_str())
+        .collect();
+    assert_eq!(ids, ["github:PR_1", "github:PR_2"]);
+    assert_eq!(
+        asked.lock().as_slice(),
+        [(
+            "work".to_owned(),
+            "https://github.com/pulls/authored".to_owned()
+        )]
+    );
+    assert_eq!(hub.status_text(&folder), "Updated just now");
+}
+
+#[test]
+fn folders_in_different_profiles_read_their_own_page() {
+    let dir = tempfile::tempdir().expect("dir");
+    let transport = StubTransport::new(Box::new(|_, _, _| panic!("a session read made a request")));
+    let hub = hub_with(dir.path(), transport, None);
+    let asked = reading(&hub, |profile| {
+        Ok(session_page(&[if profile == "work" {
+            "PR_WORK"
+        } else {
+            "PR_HOME"
+        }]))
+    });
+    let work = no_token_folder(&hub, "f1", "work");
+    let home = no_token_folder(&hub, "f2", "home");
+    hub.refresh_folder(&work, true);
+    hub.refresh_folder(&home, true);
+    let live = hub.snapshot();
+    assert_eq!(live.items[&work][0].id, "github:PR_WORK");
+    assert_eq!(live.items[&home][0].id, "github:PR_HOME");
+    assert_eq!(asked.lock().len(), 2);
+}
+
+#[test]
+fn two_folders_in_one_profile_share_a_read() {
+    let dir = tempfile::tempdir().expect("dir");
+    let transport = StubTransport::new(Box::new(|_, _, _| panic!("a session read made a request")));
+    let hub = hub_with(dir.path(), transport, None);
+    let asked = reading(&hub, |_| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Ok(session_page(&["PR_1"]))
+    });
+    let first = no_token_folder(&hub, "f1", "work");
+    let second = no_token_folder(&hub, "f2", "work");
+    let workers: Vec<_> = [first, second.clone()]
+        .into_iter()
+        .map(|folder| {
+            let hub = Arc::clone(&hub);
+            let scope = ardia_telemetry::scope::Carried::here();
+            std::thread::spawn(move || scope.run(|| hub.refresh_folder(&folder, false)))
+        })
+        .collect();
+    for worker in workers {
+        worker.join().expect("refresh");
+    }
+    assert_eq!(asked.lock().len(), 1);
+    assert_eq!(hub.snapshot().items[&second].len(), 1);
+}
+
+#[test]
+fn a_signed_out_page_asks_to_sign_in_to_github() {
+    let dir = tempfile::tempdir().expect("dir");
+    let transport = StubTransport::new(Box::new(|_, _, _| panic!("a session read made a request")));
+    let hub = hub_with(dir.path(), transport, None);
+    reading(&hub, |_| Ok(json!({ "signedOut": true })));
+    let folder = no_token_folder(&hub, "f1", "work");
+    hub.refresh_folder(&folder, true);
+    let live = hub.snapshot();
+    let error = live.status[&folder].error.as_ref().expect("an error");
+    assert_eq!(error.kind, LiveErrorKind::SessionSignedOut);
+    assert_eq!(
+        hub.status_text(&folder),
+        "Sign in to github.com in this profile"
+    );
+    assert!(live.items.get(&folder).is_none_or(Vec::is_empty));
+}
+
+#[test]
+fn a_page_that_cannot_be_read_is_an_error_not_a_crash() {
+    let dir = tempfile::tempdir().expect("dir");
+    let transport = StubTransport::new(Box::new(|_, _, _| panic!("a session read made a request")));
+    let hub = hub_with(dir.path(), transport, None);
+    reading(&hub, |_| Err("The page didn't load".to_owned()));
+    let folder = no_token_folder(&hub, "f1", "work");
+    hub.refresh_folder(&folder, true);
+    let live = hub.snapshot();
+    assert_eq!(
+        live.status[&folder].error.as_ref().map(|e| e.kind),
+        Some(LiveErrorKind::Other)
+    );
+}
+
+#[test]
+fn a_saved_token_still_reads_through_the_api() {
+    let dir = tempfile::tempdir().expect("dir");
+    let hub = hub_with(dir.path(), github_stub(), None);
+    let asked = reading(&hub, |_| panic!("a token folder read a page"));
+    hub.connect(LiveSourceId::Github, "tok", None, None)
+        .expect("connected");
+    let folder = no_token_folder(&hub, "f1", "work");
+    hub.refresh_folder(&folder, true);
+    assert_eq!(hub.snapshot().items[&folder].len(), 1);
+    assert!(asked.lock().is_empty());
+}
+
+const GITHUB_LOGIN: &str = "https://github.com/login";
+
+fn sign_in_store() -> Arc<BrowserStore> {
+    Arc::new(BrowserStore::in_memory(
+        ardia_state::BrowserState::from_session(
+            ardia_state::persistence::session::SessionData::fresh(
+                ardia_state::persistence::session::LoadOptions::default(),
+            ),
+            1_795_000_000_000,
+        ),
+        ardia_state::ids::IdGen::with_launch("live"),
+    ))
+}
+
+fn open_profile_window(
+    store: &BrowserStore,
+    profile: &str,
+    kind: WindowKind,
+) -> ardia_state::ids::WindowId {
+    store
+        .dispatch(Action::CreateProfileAs {
+            id: ardia_state::ids::ProfileId::new(profile),
+            name: profile.into(),
+            color: None,
+            icon: None,
+        })
+        .expect("profile");
+    store
+        .dispatch(Action::OpenWindow {
+            kind,
+            profile: Some(ardia_state::ids::ProfileId::new(profile)),
+            url: None,
+            frame: None,
+        })
+        .ok()
+        .and_then(|o| o.window)
+        .expect("window")
+}
+
+fn login_tabs(store: &BrowserStore) -> Vec<(String, String)> {
+    store
+        .snapshot()
+        .tabs
+        .values()
+        .filter(|t| t.url == GITHUB_LOGIN || t.pinned_url.as_deref() == Some(GITHUB_LOGIN))
+        .map(|t| {
+            (
+                t.window_id.as_str().to_owned(),
+                t.profile_id.as_str().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn tab_count_in(store: &BrowserStore, window: &ardia_state::ids::WindowId) -> usize {
+    store
+        .snapshot()
+        .tabs
+        .values()
+        .filter(|t| &t.window_id == window)
+        .count()
+}
+
+fn work_folder_hub(dir: &std::path::Path, store: &Arc<BrowserStore>) -> Arc<LiveHub> {
+    let hub = hub_with(dir, github_stub(), Some(Arc::clone(store)));
+    hub.update(false, |s| {
+        s.create_folder("lf-work".into(), "work", LiveFolderKind::Documents, None, 1);
+    });
+    hub
+}
+
+#[test]
+fn github_sign_in_opens_the_login_page_in_a_window_of_the_folders_profile() {
+    let _started = crate::telemetry::test_client::start(true);
+    let dir = tempfile::tempdir().expect("dir");
+    let store = sign_in_store();
+    let work = open_profile_window(&store, "work", WindowKind::Main);
+    let hub = work_folder_hub(dir.path(), &store);
+    hub.command(LiveCommand::OpenSignIn {
+        window: work.clone(),
+        folder: "lf-work".into(),
+    });
+    assert_eq!(
+        login_tabs(&store),
+        vec![(work.as_str().to_owned(), "work".to_owned())]
+    );
+}
+
+#[test]
+fn github_sign_in_with_only_another_profiles_window_open_opens_nothing() {
+    let _started = crate::telemetry::test_client::start(true);
+    let dir = tempfile::tempdir().expect("dir");
+    let store = sign_in_store();
+    let personal = open_profile_window(&store, "personal", WindowKind::Main);
+    let before = store.snapshot().tabs.len();
+    let personal_before = tab_count_in(&store, &personal);
+    let hub = work_folder_hub(dir.path(), &store);
+    hub.command(LiveCommand::OpenSignIn {
+        window: personal.clone(),
+        folder: "lf-work".into(),
+    });
+    assert!(login_tabs(&store).is_empty());
+    assert_eq!(store.snapshot().tabs.len(), before);
+    assert_eq!(tab_count_in(&store, &personal), personal_before);
+}
+
+#[test]
+fn github_sign_in_with_no_windows_open_creates_no_tab_and_does_not_panic() {
+    let _started = crate::telemetry::test_client::start(true);
+    let dir = tempfile::tempdir().expect("dir");
+    let store = sign_in_store();
+    let before = store.snapshot().tabs.len();
+    let hub = work_folder_hub(dir.path(), &store);
+    hub.command(LiveCommand::OpenSignIn {
+        window: ardia_state::ids::WindowId::new("no-such-window"),
+        folder: "lf-work".into(),
+    });
+    assert!(login_tabs(&store).is_empty());
+    assert_eq!(store.snapshot().tabs.len(), before);
+}
+
+#[test]
+fn github_sign_in_counts_only_opens_that_create_a_tab() {
+    let _started = crate::telemetry::test_client::start(true);
+    let dir = tempfile::tempdir().expect("dir");
+    let store = sign_in_store();
+    let hub = work_folder_hub(dir.path(), &store);
+    let _ = taken("live_github_sign_in_opens");
+    hub.command(LiveCommand::OpenSignIn {
+        window: ardia_state::ids::WindowId::new("no-such-window"),
+        folder: "lf-work".into(),
+    });
+    assert_eq!(taken("live_github_sign_in_opens"), 0);
+    let personal = open_profile_window(&store, "personal", WindowKind::Main);
+    hub.command(LiveCommand::OpenSignIn {
+        window: personal,
+        folder: "lf-work".into(),
+    });
+    assert_eq!(taken("live_github_sign_in_opens"), 0);
+    let work = open_profile_window(&store, "work", WindowKind::Main);
+    hub.command(LiveCommand::OpenSignIn {
+        window: work,
+        folder: "lf-work".into(),
+    });
+    assert_eq!(taken("live_github_sign_in_opens"), 1);
+}

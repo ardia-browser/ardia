@@ -143,6 +143,7 @@ impl Completion {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
     SignedOut,
+    SessionSignedOut,
     Sso,
     TokenBlocked,
     RateLimited { minutes_left: Option<i64> },
@@ -368,6 +369,7 @@ pub fn error_text(kind: ErrorKind, source: LiveSource) -> String {
     match kind {
         ErrorKind::NotConfigured => format!("Connect {name} in Settings"),
         ErrorKind::SignedOut => format!("Sign back in to {name}"),
+        ErrorKind::SessionSignedOut => "Sign in to github.com in this profile".to_owned(),
         ErrorKind::Sso => format!("{name} needs Single Sign-On for this organization"),
         ErrorKind::TokenBlocked => format!(
             "An organization's token policy hides its pull requests. Update your {name} token."
@@ -422,6 +424,7 @@ pub fn updating(status: Option<&Status>) -> bool {
 pub enum Note {
     Loading,
     Error(String),
+    SignIn(String),
     Hidden(usize),
     Empty(&'static str),
 }
@@ -430,7 +433,7 @@ impl Note {
     pub fn text(&self) -> String {
         match self {
             Note::Loading => "Loading…".to_owned(),
-            Note::Error(text) => text.clone(),
+            Note::Error(text) | Note::SignIn(text) => text.clone(),
             Note::Hidden(n) => format!("{n} hidden until you refresh"),
             Note::Empty(text) => (*text).to_owned(),
         }
@@ -446,6 +449,10 @@ pub fn folder_note(folder: &Folder, data: &FolderData) -> Note {
         {
             Note::Loading
         }
+        Some(Status {
+            error: Some((kind, source)),
+            ..
+        }) if kind == ErrorKind::SessionSignedOut => Note::SignIn(error_text(kind, source)),
         Some(Status {
             error: Some((kind, source)),
             ..

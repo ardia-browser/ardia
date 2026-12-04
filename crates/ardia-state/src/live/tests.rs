@@ -361,3 +361,144 @@ fn folder_after_keeps_missing_null_and_string_apart() {
     let round: LiveFolder = serde_json::from_value(written(&top)).expect("round");
     assert_eq!(round.after, Some(None));
 }
+
+fn pulls_row(id: &str, number: u64, over: Value) -> Value {
+    let mut row = json!({
+        "id": id,
+        "number": number,
+        "title": format!("Fixture pull {number}"),
+        "url": format!("https://github.com/fixtures-org/fixtures-repo/pull/{number}"),
+        "repo": "fixtures-org/fixtures-repo",
+        "author": "octofixture",
+        "updatedAt": "2026-11-14T10:00:00+00:00",
+        "draft": false,
+        "comments": 2,
+        "category": null,
+        "labels": [],
+    });
+    if let (Some(base), Some(extra)) = (row.as_object_mut(), over.as_object()) {
+        base.extend(extra.clone());
+    }
+    row
+}
+
+fn pulls_page() -> Value {
+    json!({
+        "signedOut": false,
+        "login": "octofixture",
+        "authored": [pulls_row("PR_1", 101, json!({})), pulls_row("PR_3", 103, json!({ "title": "" }))],
+        "reviewRequested": [pulls_row("PR_2", 102, json!({ "author": "anotherfixture", "comments": null, "category": "MERGE_CONFLICTS" }))],
+        "deferred": [
+            { "id": "PR_1", "review": "REVIEW_REQUIRED" },
+            { "id": "PR_2", "review": "CHANGES_REQUESTED" },
+        ],
+        "conflicts": [],
+    })
+}
+
+fn both() -> LiveFilters {
+    LiveFilters {
+        authored: true,
+        review_requests: true,
+    }
+}
+
+#[test]
+fn a_signed_in_pulls_page_maps_both_sections() {
+    let items = github_session::map_pulls_page(&pulls_page(), &both()).unwrap();
+    assert_eq!(items.len(), 2);
+    let first = &items[0];
+    assert_eq!(first.id, "github:PR_1");
+    assert_eq!(first.source, LiveSourceId::Github);
+    assert_eq!(first.subtitle, "fixtures-org/fixtures-repo #101");
+    assert_eq!(first.section, Some(PullRequestSection::Authored));
+    assert_eq!(
+        first.updated_at,
+        parse_rfc3339("2026-11-14T10:00:00+00:00").unwrap()
+    );
+    let pr = first.pr.as_ref().unwrap();
+    assert_eq!(pr.author, "octofixture");
+    assert_eq!(
+        pr.author_avatar.as_deref(),
+        Some("https://github.com/octofixture.png?size=64")
+    );
+    assert_eq!(pr.review, Some(ReviewState::Required));
+    assert_eq!(pr.mergeable, Mergeable::Unknown);
+    assert_eq!(pr.comments, 2);
+    let review = &items[1];
+    assert_eq!(review.section, Some(PullRequestSection::Review));
+    let pr = review.pr.as_ref().unwrap();
+    assert_eq!(pr.author, "anotherfixture");
+    assert_eq!(pr.review, Some(ReviewState::ChangesRequested));
+    assert_eq!(pr.mergeable, Mergeable::Conflicting);
+    assert_eq!(pr.comments, 0);
+}
+
+#[test]
+fn the_inbox_conflict_list_marks_a_pull_conflicting() {
+    let mut page = pulls_page();
+    page["conflicts"] = json!(["PR_1"]);
+    let items = github_session::map_pulls_page(&page, &both()).unwrap();
+    assert_eq!(
+        items[0].pr.as_ref().unwrap().mergeable,
+        Mergeable::Conflicting
+    );
+}
+
+#[test]
+fn pulls_page_sections_follow_the_folder_filters() {
+    let only = |authored, review_requests| {
+        github_session::map_pulls_page(
+            &pulls_page(),
+            &LiveFilters {
+                authored,
+                review_requests,
+            },
+        )
+        .unwrap()
+        .iter()
+        .map(|it| it.id.clone())
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(only(false, true), ["github:PR_2"]);
+    assert_eq!(only(true, false), ["github:PR_1"]);
+    assert!(only(false, false).is_empty());
+}
+
+#[test]
+fn a_pull_on_both_lists_appears_once_in_authored() {
+    let mut page = pulls_page();
+    page["reviewRequested"] = json!([pulls_row("PR_1", 101, json!({}))]);
+    let items = github_session::map_pulls_page(&page, &both()).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].section, Some(PullRequestSection::Authored));
+}
+
+#[test]
+fn a_signed_out_pulls_page_is_a_signed_out_error() {
+    let error = github_session::map_pulls_page(&json!({ "signedOut": true }), &both()).unwrap_err();
+    assert_eq!(error.kind, LiveErrorKind::SessionSignedOut);
+    assert_eq!(error.message, github_session::SIGNED_OUT_MESSAGE);
+}
+
+#[test]
+fn a_pulls_page_error_or_an_unknown_shape_is_an_error() {
+    let error = github_session::map_pulls_page(
+        &json!({ "signedOut": false, "error": "shape changed" }),
+        &both(),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, LiveErrorKind::Other);
+    assert_eq!(
+        github_session::map_pulls_page(&json!({}), &both())
+            .unwrap_err()
+            .kind,
+        LiveErrorKind::Other
+    );
+    assert_eq!(
+        github_session::map_pulls_page(&json!("nope"), &both())
+            .unwrap_err()
+            .kind,
+        LiveErrorKind::Other
+    );
+}

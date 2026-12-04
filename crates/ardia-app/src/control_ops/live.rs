@@ -197,6 +197,9 @@ fn sources_for(
     let allowed = sources_of(kind);
     let Some(given) = given else {
         let connected = l.connected_sources(kind);
+        if connected.is_empty() && kind == LiveFolderKind::PullRequests {
+            return Ok(vec![LiveSourceId::Github]);
+        }
         if connected.is_empty() {
             return Err(refused(format!(
                 "No {} account is connected; connect one in Settings › Automations first.",
@@ -237,7 +240,7 @@ fn sources_for(
     }
     let off: Vec<&str> = sources
         .iter()
-        .filter(|s| !l.accounts.contains_key(*s))
+        .filter(|s| **s != LiveSourceId::Github && !l.accounts.contains_key(*s))
         .map(|s| s.key())
         .collect();
     if !off.is_empty() {

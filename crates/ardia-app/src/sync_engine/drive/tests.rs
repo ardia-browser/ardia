@@ -1,7 +1,8 @@
 use std::cell::Cell;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ardia_state::sync_engine::Transport;
@@ -36,27 +37,19 @@ fn server(replies: Vec<(u16, String)>, run: impl FnOnce()) -> Vec<(String, Vec<u
 
 fn server_bytes(replies: Vec<(u16, Vec<u8>)>, run: impl FnOnce()) -> Vec<(String, Vec<u8>)> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    listener.set_nonblocking(true).unwrap();
-    PORT.set(Some(listener.local_addr().unwrap().port()));
+    let address = listener.local_addr().unwrap();
+    let expected = replies.len();
+    let stop = Arc::new(AtomicBool::new(false));
+    let responder_stop = stop.clone();
+    PORT.set(Some(address.port()));
     let responder = std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(10);
         let mut requests = Vec::new();
         for (status, body) in replies {
-            let mut stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(error)
-                        if error.kind() == io::ErrorKind::WouldBlock
-                            && Instant::now() < deadline =>
-                    {
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(error) => panic!("missing fake Drive request: {error}"),
-                }
-            };
-            stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
+            let (mut stream, _) = listener.accept().unwrap();
+            if responder_stop.load(Ordering::Acquire) {
+                return requests;
+            }
+            stream.set_nonblocking(false).unwrap();
             let mut reader = BufReader::new(&mut stream);
             let mut headers = String::new();
             loop {
@@ -87,9 +80,51 @@ fn server_bytes(replies: Vec<(u16, Vec<u8>)>, run: impl FnOnce()) -> Vec<(String
         }
         requests
     });
-    run();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
     PORT.set(None);
-    responder.join().unwrap()
+    stop.store(true, Ordering::Release);
+    let _ = TcpStream::connect(address);
+    if let Err(panic) = result {
+        let _ = responder.join();
+        std::panic::resume_unwind(panic);
+    }
+    let requests = responder.join().unwrap();
+    assert_eq!(
+        requests.len(),
+        expected,
+        "fake Drive server expected {expected} requests, got {}",
+        requests.len()
+    );
+    requests
+}
+
+#[test]
+fn fake_server_reads_a_request_written_after_accept() {
+    let requests = server_bytes(vec![(200, b"ok".to_vec())], || {
+        let port = PORT.get().unwrap();
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        stream
+            .write_all(b"POST /slow HTTP/1.1\r\nContent-Length: 4\r\n\r\n")
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        stream.write_all(b"body").unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut response = String::new();
+        reader.read_line(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 "));
+        let mut response_body = Vec::new();
+        reader.read_to_end(&mut response_body).unwrap();
+        assert_eq!(
+            response_body,
+            b"Content-Length: 2\r\nConnection: close\r\n\r\nok"
+        );
+    });
+    assert_eq!(
+        requests[0].0,
+        "POST /slow HTTP/1.1\r\nContent-Length: 4\r\n\r\n"
+    );
+    assert_eq!(requests[0].1, b"body");
 }
 
 #[test]
@@ -107,7 +142,7 @@ fn renewal_verifies_the_account_before_caching_the_token() {
             (200, account.into()),
         ],
         || {
-            let at = Instant::now() + Duration::from_secs(5);
+            let at = Instant::now() + Duration::from_secs(30);
             assert_eq!(own.token(at).unwrap().as_str(), "renewed");
             assert_eq!(own.token(at).unwrap().as_str(), "renewed");
             assert!(matches!(other.token(at), Err(Problem::Access)));

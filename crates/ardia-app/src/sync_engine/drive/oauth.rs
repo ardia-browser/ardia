@@ -367,8 +367,11 @@ fn callback_rejects_wrong_state_and_accepts_the_browser_redirect() {
         for (state, status) in [("wrong", "400"), ("expected", "200")] {
             let mut stream = TcpStream::connect(address).unwrap();
             stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
+                .set_read_timeout(Some(Duration::from_secs(30)))
                 .unwrap();
+            if state == "expected" {
+                std::thread::sleep(Duration::from_millis(100));
+            }
             write!(
                 stream,
                 "GET /ardia-drive?state={state}&code=a%2Bb HTTP/1.1\r\nHost: {address}\r\n\r\n"
@@ -384,7 +387,7 @@ fn callback_rejects_wrong_state_and_accepts_the_browser_redirect() {
             &listener,
             address.port(),
             "expected",
-            Duration::from_secs(3)
+            Duration::from_secs(30)
         )
         .unwrap()
         .as_str(),
@@ -450,7 +453,9 @@ fn receive(
             }
             Err(_) => return Err("Google Drive sign-in couldn’t receive a response.".into()),
         };
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(350)));
+        if stream.set_nonblocking(false).is_err() {
+            continue;
+        }
         let _ = stream.set_write_timeout(Some(Duration::from_millis(350)));
         if let Some(result) = callback(&mut stream, port, state) {
             let message = if result.is_ok() {

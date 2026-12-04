@@ -11,7 +11,8 @@ use ardia_state::persistence::DataDir;
 use serde_json::Value;
 use uuid::Uuid;
 use windows_sys::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_PIPE_CONNECTED, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
+    ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HLOCAL, INVALID_HANDLE_VALUE,
+    LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -346,10 +347,20 @@ fn pipe_exists(name: &str) -> bool {
     io::Error::last_os_error().raw_os_error() != Some(ERROR_FILE_NOT_FOUND as i32)
 }
 
+fn taken_when_busy(problem: io::Error) -> io::Error {
+    if problem.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) {
+        return io::Error::new(
+            io::ErrorKind::AddrInUse,
+            "another Ardia is serving this control pipe",
+        );
+    }
+    problem
+}
+
 fn create_pool(data: &Path, name: &str, descriptor: &Descriptor) -> io::Result<Vec<Pipe>> {
     let mut instances = Vec::with_capacity(PIPE_INSTANCES);
     let first = super::claim_first_instance(
-        || create_instance(name, true, descriptor),
+        || create_instance(name, true, descriptor).map_err(taken_when_busy),
         || pipe_exists(name),
     )
     .inspect_err(|problem| {

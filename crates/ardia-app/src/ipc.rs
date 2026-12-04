@@ -2149,6 +2149,20 @@ mod first_instance_tests {
             super::claim_first_instance(|| Err(io::Error::from(io::ErrorKind::NotFound)), || true);
         assert_eq!(other.unwrap_err().kind(), io::ErrorKind::NotFound);
     }
+
+    #[test]
+    fn a_name_whose_only_instance_is_taken_is_a_conflict_on_the_first_try() {
+        let mut tries = 0;
+        let made: io::Result<()> = super::claim_first_instance(
+            || {
+                tries += 1;
+                Err(io::Error::from(io::ErrorKind::AddrInUse))
+            },
+            || false,
+        );
+        assert_eq!(made.unwrap_err().kind(), io::ErrorKind::AddrInUse);
+        assert_eq!(tries, 1);
+    }
 }
 
 #[cfg(test)]

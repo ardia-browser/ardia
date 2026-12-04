@@ -1009,6 +1009,21 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "tabs.linksOpenInFront",
+        &[
+            "background",
+            "foreground",
+            "command click",
+            "middle click",
+            "make active",
+            "switch to new tab",
+            "open in front",
+            "safari",
+            "firefox",
+            "links",
+        ],
+    ),
+    (
         "tabs.peekButtons",
         &[
             "peek",

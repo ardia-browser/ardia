@@ -155,9 +155,8 @@ div()
 use gpui::*;
 
 div()
-    .bg(rgb(0x3b82f6))          // Hex color
-    .bg(rgb(59, 130, 246))      // RGB
-    .bg(rgba(59, 130, 246, 0.5)) // RGBA with alpha
+    .bg(rgb(0x3b82f6))          // Packed 0xRRGGBB hex color
+    .bg(rgba(0x3b82f680))       // Packed 0xRRGGBBAA hex color with alpha
     .bg(hsla(0.6, 0.8, 0.6, 1.0)) // HSLA
 ```
 
@@ -166,7 +165,7 @@ div()
 ```rust
 div()
     .text_color(rgb(0xffffff))
-    .text_color(rgba(255, 255, 255, 0.9))
+    .text_color(rgba(0xffffffe6))
 ```
 
 ### Border Colors

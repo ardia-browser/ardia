@@ -10,9 +10,14 @@ right.
 
 ## Waiting
 
-Never write your own watcher, polling loop, or `sleep` loop. Use one watcher
-per PR: `watch_pull_request` in T3 Code, `pr-wait` everywhere else. Never run
-both on the same PR. Every watcher on a GitHub account shares one rate limit.
+Never write your own watcher, polling loop, or `sleep` loop. Every watcher on a
+GitHub account shares one rate limit, so use one watcher per PR:
+- In T3 Code: `watch_pull_request`.
+- In this repo outside T3 Code: `scripts/agent/land --watch <pr> --deadline 3600`
+  (reads the `pr-board` branch with zero GitHub API quota) or
+  `scripts/agent/ci-status --run <id> --wait` (uses the shared per-machine CI cache).
+- In repos without a PR board: `pr-wait` with a gentle `--interval` (90–120 s).
+Never run two watchers on the same PR.
 
 ### In T3 Code: `watch_pull_request`
 
@@ -35,13 +40,15 @@ branch conflicts.
   watch again. If `remaining` is near 0, wait for `reset` with one background
   command, then watch again. Never watch again in a tight loop.
 
-### Everywhere else: `pr-wait`
+### Repos without a PR board: `pr-wait`
 
-Wait with `scripts/pr-wait` from this skill's directory (use its absolute
-path).
+In this repo outside T3 Code, prefer `scripts/agent/land --watch <pr>` (zero API
+quota) or `scripts/agent/ci-status --run <id> --wait` (shared cache) over direct
+GitHub polling. Only use `scripts/pr-wait` when watching a repo without those
+shared watchers, and pass `--interval 90` (or higher) when sharing a token.
 
 ```bash
-pr-wait <pr> [--repo owner/name] [--until ready|green|any-change]
+pr-wait <pr> [--repo owner/name] [--until ready|green|any-change] [--interval 90]
 ```
 
 It prints one line per real event. It exits 0 when the `--until` condition is

@@ -100,10 +100,10 @@ impl Render for Counter {
 
 ```rust
 div()
-    .on_mouse_down(|event, window, cx| {
+    .on_mouse_down(MouseButton::Left, |event, window, cx| {
         // Mouse button pressed
     })
-    .on_mouse_up(|event, window, cx| {
+    .on_mouse_up(MouseButton::Left, |event, window, cx| {
         // Mouse button released
     })
     .on_mouse_move(|event, window, cx| {
@@ -327,12 +327,12 @@ impl Render for DraggableItem {
             .h(px(100.0))
             .bg(rgb(0x3b82f6))
             .cursor_pointer()
-            .on_mouse_down(cx.listener(|this, event, _window, cx| {
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, event, _window, cx| {
                 this.is_dragging = true;
                 this.drag_offset = event.position - this.position;
                 cx.notify();
             }))
-            .on_mouse_up(cx.listener(|this, _event, _window, cx| {
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _event, _window, cx| {
                 this.is_dragging = false;
                 cx.notify();
             }))

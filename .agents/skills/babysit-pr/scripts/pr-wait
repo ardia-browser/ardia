@@ -20,6 +20,7 @@ from typing import Any, NoReturn
 GATING_BOTS = ("greptile", "macroscope")
 ADVISORY_BOTS = ("coderabbit",)
 STATUS_BOTS = ("github-actions", "vercel", "netlify", "railway", "cloudflare")
+READINESS_CHECKS = ("land gate",)
 STATE_DIR = Path.home() / ".local" / "state" / "pr-wait"
 STALE_STATE_SECONDS = 6 * 3600
 MAX_FAILED_POLLS = 10
@@ -286,7 +287,9 @@ class Watcher:
         threads = pr["reviewThreads"]["nodes"]
         self.events = 0
 
-        gate = self.required or {name for name in checks if not bot_name(name)}
+        gate = self.required or {
+            name for name in checks if not bot_name(name) and name.lower() not in READINESS_CHECKS
+        }
         label = "required check" if self.required else "check"
 
         def bucket(name: str) -> str:
@@ -351,9 +354,18 @@ class Watcher:
             key = f"bot:{bot}:{head}"
             was_done = key in self.reported
             if done:
-                if bot in GATING_BOTS:
-                    reviewed.append(bot)
                 failed = [name for name, c in own_checks.items() if c["bucket"] in FAILED]
+                if bot in GATING_BOTS:
+                    if own_checks:
+                        if all(c["bucket"] == "pass" for c in own_checks.values()):
+                            reviewed.append(bot)
+                        for name in sorted(failed):
+                            link = own_checks[name]["link"]
+                            line = f"review check failed: {name} {link}"
+                            fail_lines.append(line)
+                            self.emit(f"fail:{head}:{name}:{link}", line)
+                    else:
+                        reviewed.append(bot)
                 detail = "; ".join(filter(None, [
                     next((v for v in map(verdict, (s["body"] for s in summaries)) if v), ""),
                     f"failed: {', '.join(failed)}" if failed else "",

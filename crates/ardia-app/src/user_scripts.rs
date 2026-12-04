@@ -3796,6 +3796,12 @@ mod tests {
                     }] }))
                 });
         }
+        rig.engine
+            .set_service_handler("ac_extensions_uninstall", |_, _| {
+                Err(ardia_engine::EngineError::failed(
+                    "the copy can't be removed",
+                ))
+            });
         {
             let enabled = Arc::clone(&enabled);
             rig.engine
@@ -3846,8 +3852,8 @@ mod tests {
                 .keep_disabled
                 .contains(&folder_key)
         );
-        lists_fail.store(false, Ordering::SeqCst);
         write_generation(dir.path(), 2, "two");
+        lists_fail.store(false, Ordering::SeqCst);
         scripts.notice();
         pump_until(&rig.app, "the valid folder applied", || {
             status_generation(dir.path()) == Some(2)

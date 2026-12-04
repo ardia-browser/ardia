@@ -3111,7 +3111,7 @@ mod tests {
             let data = dir.path().to_path_buf();
             *scripts.shared.before_snapshot.lock() = Some(Box::new(move || {
                 let mut slot = held.lock();
-                if turns.fetch_add(1, Ordering::SeqCst) % 2 == 0 {
+                if turns.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) {
                     *slot = Some(hold_writer_lock(&data));
                 } else {
                     slot.take();

@@ -112,6 +112,13 @@ pub struct ClosedTab {
         deserialize_with = "json::true_flag"
     )]
     pub small: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "json::is_false",
+        serialize_with = "json::serialize_true",
+        deserialize_with = "json::true_flag"
+    )]
+    pub closed_elsewhere: bool,
     #[serde(flatten)]
     pub extra: Fields,
 }
@@ -528,6 +535,13 @@ impl ClosedLists {
 
     pub fn push_tabs(&mut self, entries: impl IntoIterator<Item = ClosedTab>) {
         self.tabs.extend(entries);
+    }
+
+    pub fn push_closed_elsewhere(&mut self, entries: impl IntoIterator<Item = ClosedTab>) {
+        self.push_tabs(entries.into_iter().map(|entry| ClosedTab {
+            closed_elsewhere: true,
+            ..entry
+        }));
     }
 
     pub fn push_cleaned_batch(

@@ -12,7 +12,10 @@ impl Tx<'_> {
             .filter(|id| self.s.tabs.contains_key(*id) && !self.s.in_pinned_container(id.as_str()))
             .cloned()
             .collect();
-        self.close_tabs_recording(&regular, false, true);
+        if regular.is_empty() {
+            return;
+        }
+        self.close_tabs_with_mode(&regular, false, RecordClosed::Elsewhere, &HashSet::new());
     }
 
     pub(in crate::actions) fn close_synced_tabs(&mut self, ids: &[TabId]) {

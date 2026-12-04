@@ -3778,7 +3778,6 @@ mod tests {
         let enabled = Arc::new(parking_lot::Mutex::new(true));
         let lists_fail = Arc::new(std::sync::atomic::AtomicBool::new(true));
         {
-            let path = path.clone();
             let enabled = Arc::clone(&enabled);
             let lists_fail = Arc::clone(&lists_fail);
             rig.engine

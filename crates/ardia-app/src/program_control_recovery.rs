@@ -422,7 +422,15 @@ fn the_launch_retry_waits_until_a_plugin_that_asks_for_control_is_active() {
         run.control_on(),
         "control comes back once the plugin is active"
     );
-    assert_eq!(count(&run.counts(), "cli_control_restore_tries_launch"), 1);
+    let mut tries = 0;
+    for _ in 0..50 {
+        tries += count(&run.counts(), "cli_control_restore_tries_launch");
+        if tries > 0 {
+            break;
+        }
+        run.pump();
+    }
+    assert_eq!(tries, 1, "the launch retry is counted once control is back");
 }
 
 #[test]

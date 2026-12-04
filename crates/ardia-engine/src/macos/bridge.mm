@@ -3897,33 +3897,45 @@ extern "C" ArdiaBridgeStatus ardia_bridge_alert(const char *json, void *window, 
     NSNumber *key = @(request);
     if (NSWindow *parent = SheetParent(window)) {
       ShownAlerts()[key] = alert;
-      [alert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) {
+      @try {
+        [alert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) {
+          [ShownAlerts() removeObjectForKey:key];
+          [done finish:AlertAnswer(alert, response, field)];
+        }];
+      } @catch (NSException *exception) {
         [ShownAlerts() removeObjectForKey:key];
-        [done finish:AlertAnswer(alert, response, field)];
-      }];
+        @throw;
+      }
       return ARDIA_BRIDGE_OK;
     }
     dispatch_async(dispatch_get_main_queue(), ^{
       ShownAlerts()[key] = alert;
-      const NSModalResponse response = [alert runModal];
-      [ShownAlerts() removeObjectForKey:key];
-      [done finish:AlertAnswer(alert, response, field)];
+      @try {
+        const NSModalResponse response = [alert runModal];
+        [ShownAlerts() removeObjectForKey:key];
+        [done finish:AlertAnswer(alert, response, field)];
+      } @catch (NSException *exception) {
+        [ShownAlerts() removeObjectForKey:key];
+        NSLog(@"[ardia-engine] %@: %@", exception.name, exception.reason);
+        [done fail:exception.reason ?: exception.name];
+      }
     });
     return ARDIA_BRIDGE_OK;
   });
 }
 
 extern "C" ArdiaBridgeStatus ardia_bridge_alert_take_away(uint64_t request) {
-  if (!NSThread.isMainThread) return ARDIA_BRIDGE_WRONG_THREAD;
-  NSAlert *alert = ShownAlerts()[@(request)];
-  if (!alert) return ARDIA_BRIDGE_BAD_ARGUMENT;
-  if (NSWindow *parent = alert.window.sheetParent) {
-    [parent endSheet:alert.window returnCode:NSModalResponseCancel];
+  return Guarded([&]() -> ArdiaBridgeStatus {
+    NSAlert *alert = ShownAlerts()[@(request)];
+    if (!alert) return ARDIA_BRIDGE_BAD_ARGUMENT;
+    if (NSWindow *parent = alert.window.sheetParent) {
+      [parent endSheet:alert.window returnCode:NSModalResponseCancel];
+      return ARDIA_BRIDGE_OK;
+    }
+    if (NSApp.modalWindow != alert.window) return ARDIA_BRIDGE_BAD_ARGUMENT;
+    [NSApp stopModalWithCode:NSModalResponseCancel];
     return ARDIA_BRIDGE_OK;
-  }
-  if (NSApp.modalWindow != alert.window) return ARDIA_BRIDGE_BAD_ARGUMENT;
-  [NSApp stopModalWithCode:NSModalResponseCancel];
-  return ARDIA_BRIDGE_OK;
+  });
 }
 
 extern "C" ArdiaBridgeStatus ardia_bridge_alert_describe(const char *json, char **out_json) {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { blankFrame, isGpuiBundle, mainWindow, runScenario, transition } from "./gpui-ux-invariants.mjs";
+import { blankFrame, isGpuiBundle, mainWindow, runScenario, steady, transition } from "./gpui-ux-invariants.mjs";
 
 const onMac = { skip: process.platform !== "darwin" && "macOS only" };
 
@@ -71,4 +71,38 @@ test("a pending launch can finish after cancellation without starting checks or 
   await runScenario(controller.signal, launch, check);
   assert.equal(check.mock.callCount(), 0);
   assert.equal(launch.mock.callCount(), 1);
+});
+
+function fakeClock() {
+  let at = 0;
+  return { now: () => at, pause: async (ms) => { at += ms; } };
+}
+
+test("steady waits out a row the accessibility tree still shows at its old place before the reflow", async () => {
+  const clock = fakeClock();
+  const before = { x: 9, y: 225, w: 172, h: 34 };
+  const after = { x: 9, y: 262, w: 172, h: 34 };
+  const reads = [before, before, after];
+  const node = await steady("Fixture Top App drag", async () => reads.shift() ?? after, clock);
+  assert.deepEqual(node, after);
+});
+
+test("steady only answers once the bounds have held for the quiet time, and a missing node starts it over", async () => {
+  const clock = fakeClock();
+  const spot = { x: 98, y: 86, w: 83, h: 41 };
+  const reads = [spot, null, spot, spot, spot, spot];
+  let calls = 0;
+  const node = await steady("second Top App", async () => { calls += 1; return reads.length ? reads.shift() : spot; }, { ...clock, quietMs: 240 });
+  assert.deepEqual(node, spot);
+  assert.equal(calls, 6);
+  assert.equal(clock.now(), 400);
+});
+
+test("steady gives up when the bounds never hold still", async () => {
+  const clock = fakeClock();
+  let y = 0;
+  await assert.rejects(
+    steady("a sliding row", async () => ({ x: 0, y: (y += 1), w: 10, h: 10 }), { ...clock, timeout: 1_000 }),
+    /timed out waiting for a sliding row to hold still/,
+  );
 });

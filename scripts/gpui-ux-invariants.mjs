@@ -70,6 +70,20 @@ async function until(description, read, timeout = 10_000) {
   throw new Error(`timed out waiting for ${description}`);
 }
 
+export async function steady(description, read, { quietMs = 250, timeout = 10_000, now = () => performance.now(), pause = sleep } = {}) {
+  const end = now() + timeout;
+  let held = null;
+  do {
+    const node = await read();
+    const key = node ? [node.x, node.y, node.w, node.h].join() : null;
+    if (!key) held = null;
+    else if (held?.key !== key) held = { key, since: now() };
+    else if (now() - held.since >= quietMs) return node;
+    await pause(80);
+  } while (now() < end);
+  throw new Error(`timed out waiting for ${description} to hold still`);
+}
+
 async function recordCheck(failures, name, run) {
   try {
     await run();
@@ -372,8 +386,9 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
 
   const personalTabs = async () => tabsOf(await describeWindows(), windowId).filter((tab) => tab.profile === "default");
   const before = orderedIds(await personalTabs());
+  const settled = (label) => steady(label, () => mainNode(label));
   const drag = async (label, target, check, hold = 0) => {
-    const from = point(await until(label, () => mainNode(label)));
+    const from = point(await settled(label));
     await input([{ type: "move", ...from }, { type: "down", ...from }, { type: "drag", x: from.x, y: from.y - 12 }]);
     for (let event = 0; event < 3; event++) {
       await input([{ type: "drag", ...target }]);
@@ -385,14 +400,15 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
     assert.deepEqual(orderedIds(await personalTabs()), before, "dragging must conserve this Space’s tab identities");
   };
   await recordCheck(failures, "dragging into pinned rows preserves every tab", () =>
-    drag("Fixture drag", { x: point(row).x, y: row.y + 4 }, async () => (await get("fixture-drag")).pinned === "row"));
+    settled("Fixture pin").then((pin) =>
+      drag("Fixture drag", { x: point(pin).x, y: pin.y + 4 }, async () => (await get("fixture-drag")).pinned === "row")));
   await recordCheck(failures, "dragging into Top Apps preserves every tab", async () => {
-    const second = await until("second Top App", () => mainNode("Fixture second tile"));
+    const second = await settled("Fixture second tile");
     await drag("Fixture Top App drag", { x: second.x + second.w - 1, y: point(second).y },
       async () => (await get("fixture-tile-drag")).pinned === "tile");
   });
   await recordCheck(failures, "dragging onto a Top App makes a folder and preserves every tab", async () => {
-    const first = await until("first Top App", () => mainNode("Fixture tile"));
+    const first = await settled("Fixture tile");
     await drag("Fixture folder drag", point(first), async () => {
       const firstFolder = (await get("fixture-tile")).tileFolder;
       return firstFolder && (await get("fixture-folder-drag")).tileFolder === firstFolder;

@@ -89,7 +89,8 @@ int RegisterCliOp(std::string_view owner, base::OnceClosure cancel) {
 }
 void FinishCliOp(int id) { g_cli_ops.erase(id); }
 std::optional<std::string> CliTabRefusal(content::WebContents*) { return std::nullopt; }
-bool CliFrameRefused(content::RenderFrameHost*) { return false; }
+static content::RenderFrameHost* g_refused_frame = nullptr;
+bool CliFrameRefused(content::RenderFrameHost* frame) { return frame && frame == g_refused_frame; }
 bool CliAnyFrameRefused(content::WebContents*) { return g_any_frame_refused; }
 bool ValidCliOwner(std::string_view) { return true; }
 CliPolicyWatch::CliPolicyWatch(content::WebContents*, base::RepeatingClosure changed)
@@ -2698,6 +2699,76 @@ void TestPageReaderCapsRetainedNodes() {
   ardia::g_cdp = nullptr;
 }
 
+void TestPageReaderRetriesTransientFailures() {
+  ardia::FakeCdpState cdp_state;
+  ardia::g_cdp = &cdp_state;
+  content::RenderFrameHost main_rfh;
+  main_rfh.token = "F_M";
+  ardia::g_rfh_by_token_main = &main_rfh;
+  ardia::g_rfh_by_token_child = nullptr;
+  content::WebContents wc;
+  wc.main_frame = &main_rfh;
+  std::map<std::string, std::string> children;
+  auto probe = ardia::CdpSession::Attach(&wc, ardia::CdpAccess{}, nullptr);
+  enum class Fault { kNone, kTreeError, kMetricsError };
+  const auto read = [&](Fault fault, size_t main_extra_ids) {
+    cdp_state.sent.clear();
+    ardia::PageReader reader(&wc, probe.get(), &children, 1.0);
+    std::optional<base::expected<ardia::PageModel, std::string>> result;
+    reader.Read([&](base::expected<ardia::PageModel, std::string> r) { result = std::move(r); });
+    for (int round = 0; round < 4 && !result; ++round) {
+      auto sent = std::move(cdp_state.sent);
+      cdp_state.sent.clear();
+      for (auto& step : sent) {
+        if (!step.done) continue;
+        if (fault == Fault::kMetricsError && step.method == "Page.getLayoutMetrics") {
+          std::move(step.done).Run(base::unexpected(std::string("timed out")));
+        } else if (fault == Fault::kTreeError && step.method == "Accessibility.getFullAXTree") {
+          std::move(step.done).Run(base::unexpected(std::string("No target with given id")));
+        } else if (step.method == "Page.getLayoutMetrics") {
+          std::move(step.done).Run(base::DictValue().Set("cssVisualViewport", base::DictValue().Set("clientWidth", 1000.0).Set("clientHeight", 700.0).Set("pageX", 0.0).Set("pageY", 0.0)));
+        } else if (step.method == "DOMSnapshot.captureSnapshot") {
+          std::move(step.done).Run(MainDoc("F_M", main_extra_ids, false));
+        } else if (step.method == "Accessibility.getFullAXTree") {
+          std::move(step.done).Run(MainTree(0, 1, 11, g_tree_pad_main));
+        } else {
+          std::move(step.done).Run(base::unexpected(std::string("gone")));
+        }
+      }
+    }
+    CHECK(result.has_value() && !result->has_value());
+    return std::make_pair(result->error(), reader.failed_permanently());
+  };
+
+  auto tree_error = read(Fault::kTreeError, 0);
+  CHECK(tree_error.first.find("accessibility tree couldn't be read") != std::string::npos);
+  CHECK(!tree_error.second);
+  auto metrics_error = read(Fault::kMetricsError, 0);
+  CHECK(metrics_error.first == "the page's viewport couldn't be read");
+  CHECK(!metrics_error.second);
+  main_rfh.live = false;
+  auto not_live = read(Fault::kNone, 0);
+  main_rfh.live = true;
+  CHECK(not_live.first == "this page can't be read" && !not_live.second);
+
+  g_tree_pad_main = 1024 * 1024;
+  auto tree_oversized = read(Fault::kNone, 0);
+  g_tree_pad_main = 0;
+  CHECK(tree_oversized.first.find("the page has more elements than Ardia reads at once") != std::string::npos);
+  CHECK(tree_oversized.second);
+  auto dom_oversized = read(Fault::kNone, ardia::kMaxRetainedDomNodes);
+  CHECK(dom_oversized.first == "the page has more elements than Ardia reads at once");
+  CHECK(dom_oversized.second);
+  ardia::g_refused_frame = &main_rfh;
+  auto refused = read(Fault::kNone, 0);
+  ardia::g_refused_frame = nullptr;
+  CHECK(refused.first == "this page can't be read" && refused.second);
+
+  probe.reset();
+  ardia::g_rfh_by_token_main = nullptr;
+  ardia::g_cdp = nullptr;
+}
+
 void TestHitTesterFailsClosedWithoutScroll() {
   ardia::FakeCdpState cdp_state;
   ardia::g_cdp = &cdp_state;
@@ -3253,6 +3324,7 @@ int main() {
   TestSettleRequestsFollowChildSessions();
   TestPageReaderCapsRetainedNodes();
   TestHitTesterFailsClosedWithoutScroll();
+  TestPageReaderRetriesTransientFailures();
   TestHitProbeRefusesOversizedReplies();
   TestLostTargetEventsInvalidateWarmProbes();
   TestHitProbeFailsClosedWithoutScroll();

@@ -101,6 +101,7 @@ class PageReader : public content::WebContentsObserver {
   gfx::SizeF viewport_;
   bool metrics_ok_ = false;
   bool main_tree_failed_ = false;
+  bool main_tree_oversized_ = false;
   bool failed_permanently_ = false;
   std::string main_tree_error_;
   size_t retained_ax_nodes_ = 0;

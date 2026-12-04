@@ -112,7 +112,8 @@ void PageReader::DidFinishNavigation(content::NavigationHandle* navigation) {
 void PageReader::Read(Done done) {
   done_ = std::move(done);
   if (!Plan()) {
-    failed_permanently_ = true;
+    content::RenderFrameHost* main = contents_->GetPrimaryMainFrame();
+    failed_permanently_ = main && CliFrameRefused(main);
     return Fail("this page can't be read");
   }
   WaitForSessions();
@@ -204,6 +205,7 @@ void PageReader::BeginRead() {
   frames_.resize(planned_.size());
   metrics_ok_ = false;
   main_tree_failed_ = false;
+  main_tree_oversized_ = false;
   main_tree_error_.clear();
   retained_ax_nodes_ = 0;
   retained_ax_bytes_ = 0;
@@ -315,7 +317,6 @@ void PageReader::Step() {
     }
     case 1: {
       if (!metrics_ok_) {
-        failed_permanently_ = true;
         return Fail("the page's viewport couldn't be read");
       }
       std::set<std::string> unresolved;
@@ -376,6 +377,7 @@ void PageReader::GotSnapshot(std::string session, CdpResult result) {
       truncated_ = true;
       if (*frame == planned_[0].token) {
         main_tree_failed_ = true;
+        main_tree_oversized_ = true;
         main_tree_error_ = kTooManyElements;
       }
       continue;
@@ -477,6 +479,7 @@ void PageReader::GotTree(size_t frame, CdpResult result) {
                                 kMaxRetainedAxBytes - retained_ax_bytes_)
           : std::nullopt;
   if (nodes && !bytes) {
+    main_tree_oversized_ = main_tree_oversized_ || frame == 0;
     result = base::unexpected(std::string(kTooManyElements));
     nodes = nullptr;
   }
@@ -519,7 +522,7 @@ void PageReader::GotOwner(int owner, std::string session, CdpResult result) {
 
 void PageReader::Finish() {
   if (main_tree_failed_) {
-    failed_permanently_ = true;
+    failed_permanently_ = main_tree_oversized_;
     return Fail(main_tree_error_);
   }
   bool documents_changed = false;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { BUILT_IN_ENGINES, engineById, parseRemoteSuggestions, parseSuggestions, suggestRequestUrl } from "./engines.ts";
 import { buildSuggestions, listsRoutesApart, suggestionKey, type Suggestion } from "./suggest.ts";
+import * as reference from "./suggest.reference.ts";
 import { createSuggestFetcher, createSuggestStore, type FetchLike } from "./suggestFetcher.ts";
 
 const now = Date.UTC(2026, 8, 24);
@@ -89,6 +90,21 @@ test("a word of four letters or more lists up to four matching actions, a shorte
   assert.equal(actionRows("sp").length, 2);
   assert.deepEqual(actionRows("exit split"), ["action:split:exit"]);
   assert.deepEqual(actionRows("github"), []);
+});
+
+test("an inline completion stays first over an action whose keyword is the typed word", () => {
+  const actions = [{ id: "cli:show-status", title: "Command Line: Show Status", keywords: ["link"] }];
+  const visited = [{ url: "https://www.linkedin.com/", title: "LinkedIn", favicon: null, visits: 20, lastVisit: now - 1000 }];
+  type Result = { items: Suggestion[]; completion: string };
+  const check = (link: Result, none: Result) => {
+    assert.equal(link.completion, "edin.com");
+    assert.equal(rows(link.items)[0], "https://www.linkedin.com/");
+    assert.ok(rows(link.items).includes("action:cli:show-status"));
+    assert.equal(none.completion, "");
+    assert.equal(rows(none.items)[0], "action:cli:show-status");
+  };
+  check(buildSuggestions("link", { tabs: [], history: visited }, { now, actions }), buildSuggestions("link", { tabs: [], history: [] }, { now, actions }));
+  check(reference.buildSuggestions("link", { tabs: [], history: visited }, { now, actions }), reference.buildSuggestions("link", { tabs: [], history: [] }, { now, actions }));
 });
 
 test("preventInline keeps quick-create, actions and calculator rules", () => {

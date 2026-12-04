@@ -108,6 +108,7 @@ pub struct SuggestionResult {
     pub items: Vec<Suggestion>,
     pub completion: String,
     pub via: Vec<(String, SuggestionVia)>,
+    pub action_yielded: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -757,6 +758,7 @@ pub fn build_suggestions(
             items: out.items,
             completion: String::new(),
             via: Vec::new(),
+            action_yielded: false,
         };
     }
     let bare = strip_web_scheme(query);
@@ -920,9 +922,10 @@ pub fn build_suggestions(
 
     let (extension_rows, extension_exact) =
         extension_suggestions(query, options.extensions, EXTENSION_ROWS);
-    let first = if let Some((action, _, true)) = action_hits.first() {
-        action_row(action)
-    } else if let (Some((_, url)), false) = (&target, completion.is_empty()) {
+    let action_yielded = target.is_some()
+        && !completion.is_empty()
+        && matches!(action_hits.first(), Some((_, _, true)));
+    let first = if let (Some((_, url)), false) = (&target, completion.is_empty()) {
         match open_tab_at(url) {
             Some(tab) => tag(tab, Some(SuggestionVia::OpenTab)),
             None => {
@@ -940,6 +943,8 @@ pub fn build_suggestions(
                 )
             }
         }
+    } else if let Some((action, _, true)) = action_hits.first() {
+        action_row(action)
     } else if let Some(url) = &typed {
         open_tab_at(url)
             .map(|tab| tag(tab, Some(SuggestionVia::OpenTab)))
@@ -1124,6 +1129,7 @@ pub fn build_suggestions(
         items,
         completion,
         via,
+        action_yielded,
     }
 }
 
@@ -1150,6 +1156,7 @@ fn scoped_suggestions(
             ),
             completion: String::new(),
             via: Vec::new(),
+            action_yielded: false,
         };
     }
     let mut out = Output {
@@ -1194,6 +1201,7 @@ fn scoped_suggestions(
         items: out.items,
         completion: String::new(),
         via: Vec::new(),
+        action_yielded: false,
     }
 }
 
@@ -1221,6 +1229,7 @@ fn bang_suggestions(
             items: out.items,
             completion: String::new(),
             via: Vec::new(),
+            action_yielded: false,
         };
     }
     out.push(Suggestion::Search {
@@ -1251,6 +1260,7 @@ fn bang_suggestions(
         items: out.items,
         completion: String::new(),
         via: Vec::new(),
+        action_yielded: false,
     }
 }
 
@@ -1510,6 +1520,56 @@ mod tests {
         options.actions = &actions;
         let result = build_suggestions("new tab", &index, &[], &options);
         assert!(matches!(&result.items[0], Suggestion::Action { id, .. } if id == "newTab"));
+    }
+
+    #[test]
+    fn an_inline_completion_stays_first_over_an_action_whose_keyword_is_the_typed_word() {
+        let actions = vec![CommandAction {
+            id: "cli:show-status".into(),
+            title: "Command Line: Show Status".into(),
+            keywords: vec!["link".into()],
+            hint: None,
+            icon: None,
+        }];
+        let engines = built_in_engines();
+        let mut options = SuggestOptions::new(&engines[0], NOW);
+        options.actions = &actions;
+        let visited = SuggestionIndex::build(
+            vec![PageRow {
+                url: "https://www.linkedin.com/",
+                title: "LinkedIn",
+                favicon: None,
+                visits: 20,
+                last_visit: NOW - 1000,
+            }],
+            Vec::new(),
+        );
+        let result = build_suggestions("link", &visited, &[], &options);
+        assert_eq!(result.completion, "edin.com");
+        assert!(result.action_yielded);
+        assert!(
+            matches!(&result.items[0], Suggestion::Page { url, .. } if url == "https://www.linkedin.com/")
+        );
+        assert!(
+            result
+                .items
+                .iter()
+                .any(|s| matches!(s, Suggestion::Action { id, .. } if id == "cli:show-status"))
+        );
+        let partial = build_suggestions("lin", &visited, &[], &options);
+        assert_eq!(partial.completion, "kedin.com");
+        assert!(
+            !partial.action_yielded,
+            "no exact match, so nothing yielded"
+        );
+
+        let empty = SuggestionIndex::build(Vec::new(), Vec::new());
+        let result = build_suggestions("link", &empty, &[], &options);
+        assert_eq!(result.completion, "");
+        assert!(!result.action_yielded);
+        assert!(
+            matches!(&result.items[0], Suggestion::Action { id, .. } if id == "cli:show-status")
+        );
     }
 
     #[test]

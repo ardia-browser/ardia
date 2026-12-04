@@ -9,7 +9,7 @@ use crate::little_ardia::LittleArdiaWindowView;
 use crate::mock::MockUiHost;
 use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
 
-struct Sharing {
+pub(super) struct Sharing {
     dir: std::path::PathBuf,
     on: Option<ardia_telemetry::consent::Consent>,
     _scope: ardia_telemetry::scope::Entered,
@@ -22,7 +22,7 @@ impl Drop for Sharing {
     }
 }
 
-fn sharing_on(tag: &str) -> Sharing {
+pub(super) fn sharing_on(tag: &str) -> Sharing {
     let scope = ardia_telemetry::scope::isolated();
     let dir = std::env::temp_dir().join(format!("ardia-ui-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
@@ -51,7 +51,7 @@ fn sharing_on(tag: &str) -> Sharing {
     }
 }
 
-fn taken(sharing: &Sharing) -> impl Fn(&str) -> u64 {
+pub(super) fn taken(sharing: &Sharing) -> impl Fn(&str) -> u64 {
     let counts = ardia_telemetry::counts::take(sharing.on.as_ref());
     move |field| {
         counts

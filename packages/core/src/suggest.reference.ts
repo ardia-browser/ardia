@@ -467,8 +467,8 @@ export function buildSuggestions(raw: string, source: SuggestionSource, options:
 
   let first: Suggestion;
   if (creates.length && /^\S+\s+\S/.test(query)) first = createRow(creates[0]!);
-  else if (actionMatches[0]?.exact) first = actionRow(actionMatches[0].action);
   else if (target && completion) first = openTabAt(target.url) ?? known(target.url) ?? { kind: "page", url: target.url, title: "", favicon: target.favicon };
+  else if (actionMatches[0]?.exact) first = actionRow(actionMatches[0].action);
   else if (typedUrl) first = openTabAt(typedUrl) ?? known(typedUrl) ?? { kind: "page", url: typedUrl, title: "", favicon: null };
   else if (!guessedUrl && websiteFirst && best && best.m >= 40 && (!noInline || q === best.c.text.shownLower || q === hostPart(best.c.text.shownLower))) first = pageSuggestion(best.c, best.tabId);
   else first = search;

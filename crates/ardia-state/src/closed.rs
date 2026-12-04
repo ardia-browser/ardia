@@ -102,6 +102,13 @@ pub struct ClosedTab {
         deserialize_with = "json::true_flag"
     )]
     pub small: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "json::is_false",
+        serialize_with = "json::serialize_true",
+        deserialize_with = "json::true_flag"
+    )]
+    pub closed_elsewhere: bool,
     #[serde(flatten)]
     pub extra: Fields,
 }
@@ -524,8 +531,49 @@ impl ClosedLists {
 
     pub fn push_tabs(&mut self, entries: impl IntoIterator<Item = ClosedTab>) {
         self.tabs.extend(entries);
-        let over = self.tabs.len().saturating_sub(MAX_CLOSED_TABS);
-        self.tabs.drain(..over);
+        self.trim_local_tabs();
+    }
+
+    pub fn push_closed_elsewhere(&mut self, entries: impl IntoIterator<Item = ClosedTab>) {
+        let mut batch: Vec<ClosedTab> = entries.into_iter().collect();
+        if batch.is_empty() {
+            return;
+        }
+        let arriving = batch.len();
+        for entry in &mut batch {
+            entry.closed_elsewhere = true;
+        }
+        self.tabs.extend(batch);
+        let keep = MAX_CLOSED_TABS.max(arriving);
+        let count = self.tabs.iter().filter(|c| c.closed_elsewhere).count();
+        let mut drop_n = count.saturating_sub(keep);
+        if drop_n == 0 {
+            return;
+        }
+        self.tabs.retain(|c| {
+            if c.closed_elsewhere && drop_n > 0 {
+                drop_n -= 1;
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    fn trim_local_tabs(&mut self) {
+        let local = self.tabs.iter().filter(|c| !c.closed_elsewhere).count();
+        let mut drop_n = local.saturating_sub(MAX_CLOSED_TABS);
+        if drop_n == 0 {
+            return;
+        }
+        self.tabs.retain(|c| {
+            if !c.closed_elsewhere && drop_n > 0 {
+                drop_n -= 1;
+                false
+            } else {
+                true
+            }
+        });
     }
 
     pub fn push_cleaned_batch(

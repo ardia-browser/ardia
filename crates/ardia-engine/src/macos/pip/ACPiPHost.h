@@ -90,6 +90,7 @@ void Install();
 void NoteHostShown(ArdiaCoreTab *_Nullable tab, BOOL shown);
 void NoteMediaFrame(ArdiaCoreTab *_Nullable tab, NSString *_Nonnull frame, BOOL main);
 void TabChangedPictureInPicture(ArdiaCoreTab *_Nonnull tab, NSDictionary *_Nonnull state);
+void NoteAutoPictureInPicture(BOOL on);
 ACPiPStamp *_Nonnull BeginPictureInPictureRequest(ArdiaCoreTab *_Nonnull tab);
 void EndPictureInPictureRequest(ArdiaCoreTab *_Nonnull tab, ACPiPStamp *_Nonnull stamp, BOOL awaitingEntry);
 BOOL TabRequestedActivationFor(ArdiaCoreTab *_Nonnull tab, BOOL *_Nonnull fromOtherApp);

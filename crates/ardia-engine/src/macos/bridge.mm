@@ -2231,6 +2231,7 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
       },
       @"setAutoPictureInPicture" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
         [E setAutoPictureInPicture:Flag(a, @"enabled")];
+        ardia_pip::NoteAutoPictureInPicture(Flag(a, @"enabled"));
         return nil;
       },
       @"setPictureInPictureClosePausesVideo" : ^id(ArdiaCoreEngine *, NSDictionary *a) {

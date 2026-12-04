@@ -420,6 +420,7 @@ impl AppCoordinator {
             self.settle_pending_link(&event);
             self.note_typed_redirect_event(&event);
             crate::pointer_hold::forget_ended(&event);
+            crate::pip_button::forget_ended(&event);
             if self.swallowed_by_internal_page(&event) {
                 continue;
             }
@@ -1007,7 +1008,9 @@ impl AppCoordinator {
                 );
             }
             EngineEvent::PageMessage { tab, message } => {
-                if self.peek_page_message(tab, &message) {
+                if self.peek_page_message(tab, &message)
+                    || self.pip_button_page_message(tab, &message)
+                {
                 } else if message.kind == "newTabLink" {
                     self.note_link_click_message(tab, &message);
                 } else if matches!(message.kind.as_str(), "notification" | "notificationClose") {

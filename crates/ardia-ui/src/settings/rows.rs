@@ -833,6 +833,9 @@ pub const ROWS: &[Row] = &[
     row("tabs.autoPictureInPicture", Tabs, "Tabs and Top Apps", "Automatic Picture in Picture", Toggle("autoPictureInPicture"))
         .says("Videos and calls pop out when you switch tabs or leave the window.")
         .keys("pip video floating mini player"),
+    row("tabs.pictureInPictureButton", Tabs, "Tabs and Top Apps", "Picture in Picture button on videos", Toggle("pictureInPictureButton"))
+        .says("Point at a video to show a button that pops it out.")
+        .keys("pip button video button pop out overlay"),
     row("tabs.pipClosePausesVideo", Tabs, "Tabs and Top Apps", "Close button pauses Picture in Picture video", Toggle("pipClosePausesVideo"))
         .says("The close button on a floating video also pauses it. Back to Tab keeps it playing.")
         .keys("pip picture in picture close button x stop pause playing background mini player arc"),

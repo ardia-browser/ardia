@@ -3,6 +3,7 @@
 
 #include <os/lock.h>
 
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 
@@ -17,6 +18,8 @@ constexpr NSTimeInterval kQuietHideDelay = 0.3;
 constexpr NSTimeInterval kMountCheckDelay = 0.05;
 constexpr NSUInteger kMountChecks = 40;
 constexpr NSTimeInterval kRequestEntryWait = 1.0;
+
+std::atomic<bool> gAutoPictureInPictureOn{false};
 
 os_unfair_lock gConsentEpochLock = OS_UNFAIR_LOCK_INIT;
 NSString *gConsentEpoch = @"";
@@ -115,6 +118,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
   BOOL _hostShown;
   BOOL _reported;
   BOOL _mountWaitOver;
+  BOOL _openedByUser;
   NSUInteger _sightTurn;
   NSUInteger _mountTurn;
   NSMutableOrderedSet<NSString *> *_mediaFrames;
@@ -199,6 +203,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
 
 - (void)setInPictureInPicture:(BOOL)active {
   if (active != _inPictureInPicture) _pictureInPictureSession++;
+  if (active && !_inPictureInPicture) _openedByUser = self.seenNow || self.requestStamp != nil;
   _inPictureInPicture = active;
 }
 
@@ -237,7 +242,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
   const NSUInteger turn = ++_sightTurn;
   if (seen) {
     [tab noteShownByHost:YES];
-    if (_inPictureInPicture) {
+    if (_inPictureInPicture && (!_openedByUser || gAutoPictureInPictureOn.load())) {
       ardia_pip::NoteGesture(@"pip exit requested: the user sees the tab again");
       [tab exitPictureInPicture];
     }
@@ -313,6 +318,10 @@ void Install() {
 void NoteHostShown(ArdiaCoreTab *tab, BOOL shown) {
   if (!tab) return;
   [[ACPiPSource forTab:tab] setHostShown:shown];
+}
+
+void NoteAutoPictureInPicture(BOOL on) {
+  gAutoPictureInPictureOn.store(on);
 }
 
 void NoteMediaFrame(ArdiaCoreTab *tab, NSString *frame, BOOL main) {

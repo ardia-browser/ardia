@@ -731,7 +731,10 @@ fn a_group_dragged_out_of_its_only_child_parent_is_promoted_to_root() {
     let source = Source::Group(inner);
     let (tab, drag) = drag_state(&ctx, &state, &source, &target);
     let refused = apply(&mut replay, &window, ctx.messages(&tab, &drag));
-    assert!(refused.is_empty(), "the group drop was refused: {refused:?}");
+    assert!(
+        refused.is_empty(),
+        "the group drop was refused: {refused:?}"
+    );
     let projection = replay.project();
     assert!(projection["groups"].get("g0").is_none());
     assert_eq!(projection["groups"]["g1"]["parent"], Value::Null);

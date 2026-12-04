@@ -55,7 +55,7 @@ ${end.script}
     const dom = await dumpDom(
       chromium,
       ["--headless", "--disable-gpu", ...QUIET_CHROME_FLAGS, `--user-data-dir=${join(dir, "profile")}`, "--dump-dom", `file://${page}`],
-      { marker: end.marker },
+      { marker: end.marker, profile: join(dir, "profile") },
     );
     const b64 = /<pre id="out">([A-Za-z0-9+/=]*)<\/pre>/.exec(dom)?.[1];
     assert.ok(b64, "the cleanup page produced no result");

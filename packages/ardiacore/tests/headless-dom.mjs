@@ -19,11 +19,24 @@ export function dumpEnd() {
   };
 }
 
-function stopTree(child) {
+function stopWindowsTree(child, profile) {
+  const killed = spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+  if (killed.status !== 0 && profile) {
+    const needle = profile.replaceAll("'", "''");
+    spawnSync(
+      "powershell",
+      ["-NoProfile", "-NonInteractive", "-Command",
+        `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${needle}') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`],
+      { stdio: "ignore", windowsHide: true, timeout: 15_000 },
+    );
+  }
+  child.kill();
+}
+
+function stopTree(child, profile) {
   if (!child.pid) return;
   if (process.platform === "win32") {
-    const stopped = spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    if (stopped.status !== 0) child.kill();
+    stopWindowsTree(child, profile);
     return;
   }
   try {
@@ -33,7 +46,7 @@ function stopTree(child) {
   }
 }
 
-export function dumpDom(chrome, args, { marker, timeoutMs = 60_000 }) {
+export function dumpDom(chrome, args, { marker, profile = null, timeoutMs = 60_000, drainMs = 500, stopMs = 5_000 }) {
   if (!marker) throw new Error("dumpDom needs the end marker the page writes last (see dumpEnd)");
   return new Promise((resolve, reject) => {
     const child = spawn(chrome, args, { detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -41,25 +54,38 @@ export function dumpDom(chrome, args, { marker, timeoutMs = 60_000 }) {
     let err = "";
     let outcome = null;
     let closed = false;
+    let exited = null;
+    const timers = [];
+    const later = (ms, run) => timers.push(setTimeout(run, ms));
     const settle = () => {
       if (!outcome || !closed) return;
-      clearTimeout(timer);
+      timers.forEach(clearTimeout);
       if (outcome.error) reject(outcome.error);
       else resolve(outcome.dom);
+    };
+    const failure = () => {
+      const tail = err.trim().split("\n").slice(-3).join(" | ");
+      return new Error(`${chrome} exited (code ${exited?.code ?? null}, signal ${exited?.signal ?? null}) before dumping a complete document${tail ? `: ${tail}` : ""}`);
     };
     const end = (result) => {
       if (outcome) return;
       outcome = result;
-      stopTree(child);
+      stopTree(child, profile);
       child.stdout.destroy();
       child.stderr.destroy();
+      later(stopMs, () => {
+        if (closed) return;
+        closed = true;
+        outcome = { error: new Error(`${chrome} did not close within ${stopMs} ms of being stopped`) };
+        settle();
+      });
       settle();
     };
-    const timer = setTimeout(() => {
-      end({ error: new Error(`${chrome} dumped no complete document within ${timeoutMs} ms`) });
-      closed = true;
-      settle();
-    }, timeoutMs);
+    const decide = () => {
+      if (out.includes(marker)) end({ dom: out });
+      else end({ error: failure() });
+    };
+    later(timeoutMs, () => end({ error: new Error(`${chrome} dumped no complete document within ${timeoutMs} ms`) }));
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
@@ -70,18 +96,18 @@ export function dumpDom(chrome, args, { marker, timeoutMs = 60_000 }) {
       err = (err + chunk).slice(-4_000);
     });
     child.on("error", (error) => {
+      if (!child.pid) closed = true;
       end({ error });
-      closed = true;
-      settle();
     });
-    child.on("exit", () => stopTree(child));
+    child.on("exit", (code, signal) => {
+      exited = { code, signal };
+      stopTree(child, profile);
+      if (!outcome) later(drainMs, () => outcome || decide());
+    });
     child.on("close", (code, signal) => {
-      if (out.includes(marker)) end({ dom: out });
-      else {
-        const tail = err.trim().split("\n").slice(-3).join(" | ");
-        end({ error: new Error(`${chrome} exited (code ${code}, signal ${signal}) before dumping a complete document${tail ? `: ${tail}` : ""}`) });
-      }
+      exited ??= { code, signal };
       closed = true;
+      if (!outcome) decide();
       settle();
     });
   });

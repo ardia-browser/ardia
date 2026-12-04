@@ -60,27 +60,29 @@ pub struct BatchSlots {
 }
 
 #[derive(Default)]
-pub struct LinkBatches(std::collections::HashMap<u64, BatchSlots>);
+pub struct LinkBatches {
+    slots: std::collections::HashMap<u64, BatchSlots>,
+}
 
 impl LinkBatches {
     pub fn settle(
         &mut self,
         batch: Batch,
         link: Option<SettledLink>,
-    ) -> (Vec<SettledLink>, BatchOpened) {
+    ) -> (Vec<(usize, Option<SettledLink>)>, BatchOpened) {
         if batch.len <= 1 {
-            return (link.into_iter().collect(), BatchOpened::default());
+            return (vec![(batch.index, link)], BatchOpened::default());
         }
-        let slots = self.0.entry(batch.id).or_default();
+        let slots = self.slots.entry(batch.id).or_default();
         let opened = slots.opened.clone();
         slots.ready.insert(batch.index, link);
         let mut due = Vec::new();
         while let Some(link) = slots.ready.remove(&slots.next) {
-            due.extend(link);
+            due.push((slots.next, link));
             slots.next += 1;
         }
         if slots.next >= batch.len {
-            self.0.remove(&batch.id);
+            self.slots.remove(&batch.id);
         }
         (due, opened)
     }

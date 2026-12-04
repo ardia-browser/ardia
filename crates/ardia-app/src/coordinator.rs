@@ -49,6 +49,7 @@ pub struct CoordinatorConfig {
     pub onboarding: bool,
     pub default_frame: Rect,
     pub data_dir: Option<std::path::PathBuf>,
+    pub launch_queue: Option<PathBuf>,
     pub scratch: bool,
     pub favicon_dir: Option<PathBuf>,
     pub delays_new_tab_pages: bool,
@@ -68,6 +69,7 @@ impl Default for CoordinatorConfig {
             onboarding: false,
             default_frame: Rect::new(0.0, 0.0, 1360.0, 860.0),
             data_dir: None,
+            launch_queue: None,
             scratch: false,
             favicon_dir: None,
             delays_new_tab_pages: false,
@@ -353,6 +355,85 @@ const UPDATE_HOLD_CHECK: std::time::Duration = std::time::Duration::from_millis(
 pub const QUITS_HELD_FOR_REJECTED_UPDATE: &str = "quits_held_for_rejected_update";
 pub const QUIT_HOLDS_FOR_UPDATES_TIMED_OUT: &str = "quit_holds_for_rejected_update_timed_out";
 
+const RECENTLY_OPENED_RECORDS: usize = 256;
+
+enum PendingUrl {
+    Incoming {
+        url: String,
+        batch: Batch,
+    },
+    AfterOpening {
+        url: String,
+        source: ardia_state::air_traffic::LinkSource,
+        batch: Batch,
+        return_to: Option<crate::little_handoff::LinkReturn>,
+        verdict: Option<crate::control_decide::Opening>,
+    },
+    AfterRoute {
+        url: String,
+        source: ardia_state::air_traffic::LinkSource,
+        batch: Batch,
+        return_to: Option<crate::little_handoff::LinkReturn>,
+        verdict: Option<crate::control_decide::LinkVerdict>,
+    },
+}
+
+struct QueuedLinkRef {
+    batch_id: u64,
+    index: usize,
+}
+
+#[derive(Default)]
+struct QueuedRecordsBook {
+    active: HashMap<crate::instance::QueuedRecordKey, crate::instance::QueuedRecordState>,
+    recently_opened: VecDeque<crate::instance::QueuedRecordKey>,
+    batch_trackers: HashMap<u64, Arc<crate::instance::QueuedRecordTracker>>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct QueuedRecordRegistry(Arc<Mutex<QueuedRecordsBook>>);
+
+impl QueuedRecordRegistry {
+    pub(crate) fn mark_done(&self, key: &crate::instance::QueuedRecordKey, batch_id: u64) {
+        let mut book = self.0.lock();
+        if batch_id != 0 {
+            book.batch_trackers.remove(&batch_id);
+        }
+        book.active.remove(key);
+        if !book.recently_opened.contains(key) {
+            if book.recently_opened.len() >= RECENTLY_OPENED_RECORDS {
+                book.recently_opened.pop_front();
+            }
+            book.recently_opened.push_back(key.clone());
+        }
+    }
+
+    pub(crate) fn forget(&self, key: &crate::instance::QueuedRecordKey, batch_id: u64) {
+        let mut book = self.0.lock();
+        if batch_id != 0 {
+            book.batch_trackers.remove(&batch_id);
+        }
+        book.active.remove(key);
+    }
+
+    pub(crate) fn mark_pending_unlink(
+        &self,
+        record_ref: crate::instance::QueuedRecordRef,
+        batch_id: u64,
+    ) {
+        let mut book = self.0.lock();
+        if batch_id != 0 {
+            book.batch_trackers.remove(&batch_id);
+        }
+        if let Some(key) = record_ref.key() {
+            book.active.insert(
+                key.clone(),
+                crate::instance::QueuedRecordState::PendingUnlink(record_ref),
+            );
+        }
+    }
+}
+
 pub struct AppCoordinator {
     me: Weak<AppCoordinator>,
     pub(crate) store: Arc<BrowserStore>,
@@ -385,7 +466,12 @@ pub struct AppCoordinator {
     release_notes_rollback: Mutex<Option<crate::app_commands::PendingReleaseNotesRollback>>,
     release_notes_io_pending: std::sync::atomic::AtomicUsize,
     standalone_release_notes_rollback: AtomicBool,
-    pending_urls: Mutex<Vec<crate::counted::Counted<(String, Batch)>>>,
+    pending_urls: Mutex<Vec<crate::counted::Counted<PendingUrl>>>,
+    queued_records: QueuedRecordRegistry,
+    settings_effects_enqueued: AtomicU64,
+    settings_effects_applied: AtomicU64,
+    pending_settings_settlements: Mutex<Vec<(u64, crate::counted::Counted<QueuedLinkRef>)>>,
+    pending_window_settlements: Mutex<HashMap<WindowId, crate::counted::Counted<QueuedLinkRef>>>,
     link_batches: Mutex<crate::links::LinkBatches>,
     next_link_batch: std::sync::atomic::AtomicU64,
     platform_focus: Mutex<Option<WindowId>>,
@@ -487,6 +573,11 @@ impl AppCoordinator {
             release_notes_io_pending: std::sync::atomic::AtomicUsize::new(0),
             standalone_release_notes_rollback: AtomicBool::new(false),
             pending_urls: Mutex::new(Vec::new()),
+            queued_records: QueuedRecordRegistry::default(),
+            settings_effects_enqueued: AtomicU64::new(0),
+            settings_effects_applied: AtomicU64::new(0),
+            pending_settings_settlements: Mutex::new(Vec::new()),
+            pending_window_settlements: Mutex::new(HashMap::new()),
             link_batches: Mutex::new(crate::links::LinkBatches::default()),
             next_link_batch: std::sync::atomic::AtomicU64::new(1),
             platform_focus: Mutex::new(None),
@@ -813,8 +904,99 @@ impl AppCoordinator {
     }
 
     pub(crate) fn effect(&self, effect: ShellEffect) {
-        self.effects.lock().push(effect);
+        let mut effects = self.effects.lock();
+        if matches!(effect, ShellEffect::OpenSettings(_)) {
+            self.settings_effects_enqueued
+                .fetch_add(1, Ordering::AcqRel);
+        }
+        effects.push(effect);
+        drop(effects);
         self.wake();
+    }
+
+    fn open_settings_effect(
+        &self,
+        destination: Option<ardia_ui::settings::SettingsDestination>,
+        batch_id: u64,
+        index: usize,
+    ) {
+        let seq = {
+            let mut effects = self.effects.lock();
+            let seq = self
+                .settings_effects_enqueued
+                .fetch_add(1, Ordering::AcqRel)
+                + 1;
+            effects.push(ShellEffect::OpenSettings(destination));
+            seq
+        };
+        if batch_id != 0
+            && self
+                .queued_records
+                .0
+                .lock()
+                .batch_trackers
+                .contains_key(&batch_id)
+        {
+            self.pending_settings_settlements.lock().push((
+                seq,
+                crate::counted::Counted::new(QueuedLinkRef { batch_id, index }),
+            ));
+        }
+        self.wake();
+    }
+
+    pub fn note_settings_effect(&self, opened: bool) {
+        let handled = self.settings_effects_applied.fetch_add(1, Ordering::AcqRel) + 1;
+        let due: Vec<crate::counted::Counted<QueuedLinkRef>> = {
+            let mut pending = self.pending_settings_settlements.lock();
+            let mut due = Vec::new();
+            let mut kept = Vec::new();
+            for entry in std::mem::take(&mut *pending) {
+                if entry.0 <= handled {
+                    if opened {
+                        due.push(entry.1);
+                    }
+                } else {
+                    kept.push(entry);
+                }
+            }
+            *pending = kept;
+            due
+        };
+        for settlement in due {
+            settlement.run(|item| self.note_batch_link_settled(item.batch_id, item.index));
+        }
+    }
+
+    pub fn note_settings_opened(&self) {
+        self.note_settings_effect(true);
+    }
+
+    pub fn note_settings_failed(&self) {
+        self.note_settings_effect(false);
+    }
+
+    fn defer_window_settlement(&self, window: WindowId, batch_id: u64, index: usize) {
+        if batch_id != 0
+            && self
+                .queued_records
+                .0
+                .lock()
+                .batch_trackers
+                .contains_key(&batch_id)
+        {
+            self.pending_window_settlements.lock().insert(
+                window,
+                crate::counted::Counted::new(QueuedLinkRef { batch_id, index }),
+            );
+        }
+    }
+
+    pub fn note_browser_window_opened(&self, window: &WindowId) {
+        let settlement = self.pending_window_settlements.lock().remove(window);
+        if let Some(settlement) = settlement {
+            settlement.run(|item| self.note_batch_link_settled(item.batch_id, item.index));
+        }
     }
 
     pub fn take_effects(&self) -> Vec<ShellEffect> {
@@ -875,15 +1057,89 @@ impl AppCoordinator {
         self.wake();
     }
 
+    pub(crate) fn launch_queue_dir(&self) -> Option<PathBuf> {
+        self.config.launch_queue.clone().or_else(|| {
+            self.config
+                .data_dir
+                .as_deref()
+                .and_then(crate::instance::launch_queue)
+        })
+    }
+
+    pub(crate) fn queued_records(&self) -> &QueuedRecordRegistry {
+        &self.queued_records
+    }
+
+    pub(crate) fn lookup_queued_record(
+        &self,
+        key: &crate::instance::QueuedRecordKey,
+    ) -> crate::instance::ExistingQueuedRecord {
+        let book = self.queued_records.0.lock();
+        if let Some(state) = book.active.get(key) {
+            return match state {
+                crate::instance::QueuedRecordState::InFlight(tracker) => {
+                    crate::instance::ExistingQueuedRecord::InFlight(tracker.clone())
+                }
+                crate::instance::QueuedRecordState::PendingUnlink(record_ref) => {
+                    crate::instance::ExistingQueuedRecord::PendingUnlink(record_ref.clone())
+                }
+            };
+        }
+        if book.recently_opened.contains(key) {
+            return crate::instance::ExistingQueuedRecord::RecentlyOpened;
+        }
+        crate::instance::ExistingQueuedRecord::Missing
+    }
+
+    pub(crate) fn stage_queued_record(
+        &self,
+        tracker: Arc<crate::instance::QueuedRecordTracker>,
+        urls: Vec<String>,
+    ) -> crate::instance::StageAttempt {
+        let mut book = self.queued_records.0.lock();
+        if self.is_shutting_down() {
+            return crate::instance::StageAttempt::ShuttingDown;
+        }
+        let Some(key) = tracker.key() else {
+            return crate::instance::StageAttempt::ShuttingDown;
+        };
+        if let Some(existing) = book.active.get(&key) {
+            let existing = match existing {
+                crate::instance::QueuedRecordState::InFlight(tracker) => Some(tracker.clone()),
+                crate::instance::QueuedRecordState::PendingUnlink(_) => None,
+            };
+            return crate::instance::StageAttempt::AlreadyClaimed(existing);
+        }
+        if book.recently_opened.contains(&key) {
+            return crate::instance::StageAttempt::AlreadyClaimed(None);
+        }
+        let batch_id = self.new_link_batch();
+        tracker.set_batch_id(batch_id);
+        book.batch_trackers.insert(batch_id, tracker.clone());
+        book.active
+            .insert(key, crate::instance::QueuedRecordState::InFlight(tracker));
+        self.enqueue_pending_urls_with_batch(batch_id, urls);
+        drop(book);
+        self.wake();
+        crate::instance::StageAttempt::Queued
+    }
+
+    fn enqueue_pending_urls_with_batch(&self, id: u64, urls: Vec<String>) {
+        let len = urls.len();
+        self.pending_urls
+            .lock()
+            .extend(urls.into_iter().enumerate().map(|(index, url)| {
+                crate::counted::Counted::new(PendingUrl::Incoming {
+                    url,
+                    batch: Batch { index, len, id },
+                })
+            }));
+    }
+
     pub fn queue_urls(&self, urls: impl IntoIterator<Item = String>) {
         let urls: Vec<String> = urls.into_iter().collect();
-        let len = urls.len();
         let id = self.new_link_batch();
-        self.pending_urls.lock().extend(
-            urls.into_iter()
-                .enumerate()
-                .map(|(index, url)| crate::counted::Counted::new((url, Batch { index, len, id }))),
-        );
+        self.enqueue_pending_urls_with_batch(id, urls);
         self.wake();
     }
 
@@ -893,9 +1149,40 @@ impl AppCoordinator {
 
     fn settle_link(&self, batch: Batch, link: Option<crate::links::SettledLink>) {
         let (due, opened) = self.link_batches.lock().settle(batch, link);
-        for link in due {
-            link(self, &opened);
+        for (index, link) in due {
+            match link {
+                None => self.note_batch_link_settled(batch.id, index),
+                Some(run) => run(self, &opened),
+            }
         }
+    }
+
+    fn note_batch_link_settled(&self, batch_id: u64, index: usize) {
+        if batch_id == 0 {
+            return;
+        }
+        let Some(tracker) = self
+            .queued_records
+            .0
+            .lock()
+            .batch_trackers
+            .get(&batch_id)
+            .cloned()
+        else {
+            return;
+        };
+        if self.store.is_shut_down() {
+            return;
+        }
+        let target_rev = self.store.session_revision();
+        tracker.note_link_settled(index, target_rev);
+        let records = self.queued_records.clone();
+        let carried = crate::counted::carried();
+        self.store
+            .after_session_saved(target_rev, move |persisted_rev| {
+                let _counting = carried.enter();
+                tracker.sync_persisted(persisted_rev, &records);
+            });
     }
 
     pub fn start(&self) {
@@ -997,13 +1284,11 @@ impl AppCoordinator {
         for _ in 0..MAX_PUMP_ROUNDS {
             let events = self.feed.take_counted();
             let jobs: Vec<Job> = self.jobs.lock().drain(..).collect();
-            let urls: Vec<crate::counted::Counted<(String, Batch)>> = if self.is_started() {
-                std::mem::take(&mut *self.pending_urls.lock())
-            } else {
-                Vec::new()
-            };
+            let has_urls = self.is_started()
+                && !self.is_shutting_down()
+                && !self.pending_urls.lock().is_empty();
             let dirty = self.dirty.swap(false, Ordering::AcqRel);
-            if events.is_empty() && jobs.is_empty() && urls.is_empty() && !dirty {
+            if events.is_empty() && jobs.is_empty() && !has_urls && !dirty {
                 break;
             }
             report.rounds += 1;
@@ -1013,8 +1298,46 @@ impl AppCoordinator {
             for job in jobs {
                 job(self);
             }
-            for url in urls {
-                url.run(|(url, batch)| self.open_url_at(&url, batch));
+            let urls: Vec<crate::counted::Counted<PendingUrl>> =
+                if self.is_started() && !self.is_shutting_down() {
+                    std::mem::take(&mut *self.pending_urls.lock())
+                } else {
+                    Vec::new()
+                };
+            let mut urls = urls.into_iter();
+            while let Some(url) = urls.next() {
+                if self.is_shutting_down() {
+                    let mut remaining = Vec::with_capacity(urls.len() + 1);
+                    remaining.push(url);
+                    remaining.extend(urls);
+                    let mut pending = self.pending_urls.lock();
+                    remaining.extend(std::mem::take(&mut *pending));
+                    *pending = remaining;
+                    break;
+                }
+                url.run(|pending| match pending {
+                    PendingUrl::Incoming { url, batch } => {
+                        self.open_url_at(&url, batch);
+                    }
+                    PendingUrl::AfterOpening {
+                        url,
+                        source,
+                        batch,
+                        return_to,
+                        verdict,
+                    } => {
+                        self.finish_external_opening(url, source, batch, return_to, verdict);
+                    }
+                    PendingUrl::AfterRoute {
+                        url,
+                        source,
+                        batch,
+                        return_to,
+                        verdict,
+                    } => {
+                        self.finish_external_route(url, source, batch, return_to, verdict);
+                    }
+                });
             }
             if self.is_started() {
                 self.reconcile_showing_windows_first();
@@ -1034,6 +1357,9 @@ impl AppCoordinator {
         }
         let busy = !self.feed.is_idle()
             || !self.jobs.lock().is_empty()
+            || (self.is_started()
+                && !self.is_shutting_down()
+                && !self.pending_urls.lock().is_empty())
             || self.dirty.load(Ordering::Acquire);
         if busy {
             self.wake();
@@ -2017,32 +2343,55 @@ impl AppCoordinator {
             profile: None,
         };
         self.decide_opening_then(ask, move |me, verdict| {
-            let url = match verdict {
-                Some(crate::control_decide::Opening::Cancel) => return me.settle_link(batch, None),
-                Some(crate::control_decide::Opening::Url(target)) if target != url => {
-                    match admit_incoming_url(&target) {
-                        Some(target) => target,
-                        None => {
-                            ardia_telemetry::counts::count("incoming_links_refused");
-                            log::info!("refused a rewritten link Ardia doesn't open");
-                            return me.settle_link(batch, None);
-                        }
-                    }
-                }
-                Some(crate::control_decide::Opening::Url(_)) | None => url,
-            };
-            if let Some(AppLinkAction::Settings(destination)) = app_link_action(&url) {
-                return me.settle_link(
-                    batch,
-                    Some(Box::new(move |me: &AppCoordinator, _| {
-                        ardia_telemetry::counts::count("incoming_links_settings");
-                        me.effect(ShellEffect::OpenSettings(destination));
-                    })),
-                );
+            if me.is_shutting_down() {
+                me.pending_urls.lock().push(crate::counted::Counted::new(
+                    PendingUrl::AfterOpening {
+                        url,
+                        source,
+                        batch,
+                        return_to,
+                        verdict,
+                    },
+                ));
+                return;
             }
-            me.route_external_link(url, source, batch, return_to);
+            me.finish_external_opening(url, source, batch, return_to, verdict);
         });
         true
+    }
+
+    fn finish_external_opening(
+        &self,
+        url: String,
+        source: ardia_state::air_traffic::LinkSource,
+        batch: Batch,
+        return_to: Option<crate::little_handoff::LinkReturn>,
+        verdict: Option<crate::control_decide::Opening>,
+    ) {
+        let url = match verdict {
+            Some(crate::control_decide::Opening::Cancel) => return self.settle_link(batch, None),
+            Some(crate::control_decide::Opening::Url(target)) if target != url => {
+                match admit_incoming_url(&target) {
+                    Some(target) => target,
+                    None => {
+                        ardia_telemetry::counts::count("incoming_links_refused");
+                        log::info!("refused a rewritten link Ardia doesn't open");
+                        return self.settle_link(batch, None);
+                    }
+                }
+            }
+            Some(crate::control_decide::Opening::Url(_)) | None => url,
+        };
+        if let Some(AppLinkAction::Settings(destination)) = app_link_action(&url) {
+            return self.settle_link(
+                batch,
+                Some(Box::new(move |me: &AppCoordinator, _| {
+                    ardia_telemetry::counts::count("incoming_links_settings");
+                    me.open_settings_effect(destination, batch.id, batch.index);
+                })),
+            );
+        }
+        self.route_external_link(url, source, batch, return_to);
     }
 
     fn route_external_link(
@@ -2063,22 +2412,43 @@ impl AppCoordinator {
         let routed_source = source.clone();
         let link = url.clone();
         self.decide_link_then(link, routed_source, move |me, verdict| {
-            let state = me.store.snapshot();
-            let plan = match verdict {
-                Some(crate::control_decide::LinkVerdict::Drop) => {
-                    return me.settle_link(batch, None);
-                }
-                Some(crate::control_decide::LinkVerdict::Route {
-                    profile,
-                    open,
-                    window,
-                }) => {
-                    crate::control_decide::plan_routed(&state, profile, open, window, &url, batch)
-                }
-                None => plan_link(&state, &url, &source, batch),
-            };
-            me.settle_planned_link(url, plan, batch, return_to);
+            if me.is_shutting_down() {
+                me.pending_urls
+                    .lock()
+                    .push(crate::counted::Counted::new(PendingUrl::AfterRoute {
+                        url,
+                        source,
+                        batch,
+                        return_to,
+                        verdict,
+                    }));
+                return;
+            }
+            me.finish_external_route(url, source, batch, return_to, verdict);
         });
+    }
+
+    fn finish_external_route(
+        &self,
+        url: String,
+        source: ardia_state::air_traffic::LinkSource,
+        batch: Batch,
+        return_to: Option<crate::little_handoff::LinkReturn>,
+        verdict: Option<crate::control_decide::LinkVerdict>,
+    ) {
+        let state = self.store.snapshot();
+        let plan = match verdict {
+            Some(crate::control_decide::LinkVerdict::Drop) => {
+                return self.settle_link(batch, None);
+            }
+            Some(crate::control_decide::LinkVerdict::Route {
+                profile,
+                open,
+                window,
+            }) => crate::control_decide::plan_routed(&state, profile, open, window, &url, batch),
+            None => plan_link(&state, &url, &source, batch),
+        };
+        self.settle_planned_link(url, plan, batch, return_to);
     }
 
     fn settle_planned_link(
@@ -2092,7 +2462,7 @@ impl AppCoordinator {
             batch,
             Some(Box::new(
                 move |me: &AppCoordinator, opened: &crate::links::BatchOpened| {
-                    me.open_planned_link(url, plan, batch.index, return_to, opened)
+                    me.open_planned_link(url, plan, batch, return_to, opened)
                 },
             )),
         );
@@ -2102,7 +2472,7 @@ impl AppCoordinator {
         &self,
         url: String,
         plan: LinkPlan,
-        batch_index: usize,
+        batch: Batch,
         return_to: Option<crate::little_handoff::LinkReturn>,
         opened: &crate::links::BatchOpened,
     ) {
@@ -2116,7 +2486,7 @@ impl AppCoordinator {
             } => {
                 let index = group
                     .is_none()
-                    .then(|| crate::links::app_link_index(&state, &window, &profile, batch_index))
+                    .then(|| crate::links::app_link_index(&state, &window, &profile, batch.index))
                     .flatten();
                 let after = (group.is_none() && index.is_none())
                     .then(|| opened.last(&window, &profile))
@@ -2131,6 +2501,7 @@ impl AppCoordinator {
                         ..ardia_state::NewTab::default()
                     },
                 });
+                let opened_ok = outcome.is_some();
                 let tab = outcome.and_then(|o| o.tab);
                 if let Some(tab) = tab.as_ref()
                     && group.is_none()
@@ -2152,6 +2523,9 @@ impl AppCoordinator {
                     window: window.clone(),
                 });
                 self.effect(ShellEffect::FocusWindow { window });
+                if opened_ok {
+                    self.note_batch_link_settled(batch.id, batch.index);
+                }
             }
             LinkPlan::NewWindow { kind, profile } => {
                 let outcome = self.dispatch_quietly(Action::OpenWindow {
@@ -2168,9 +2542,14 @@ impl AppCoordinator {
                         opened.remember(window.clone(), profile, tab.clone());
                     }
                     if kind == WindowKind::LittleArdia
-                        && let Some(window) = outcome.window
+                        && let Some(window) = outcome.window.as_ref()
                     {
-                        crate::little_handoff::link_opened(&window, return_to);
+                        crate::little_handoff::link_opened(window, return_to);
+                    }
+                    if kind.is_saved() {
+                        self.note_batch_link_settled(batch.id, batch.index);
+                    } else if let Some(window) = outcome.window {
+                        self.defer_window_settlement(window, batch.id, batch.index);
                     }
                 }
             }
@@ -2822,6 +3201,9 @@ impl AppCoordinator {
         self.shutting_down.store(false, Ordering::Release);
         self.hidden_wake();
         self.control_quit_cancelled();
+        if !self.pending_urls.lock().is_empty() {
+            self.wake();
+        }
     }
 
     pub(crate) fn quit_cancelled_by_engine(&self) {

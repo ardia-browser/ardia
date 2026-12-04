@@ -107,6 +107,8 @@ impl Dirty {
     }
 }
 
+type AfterSessionSave = Box<dyn FnOnce(u64) + Send>;
+
 #[derive(Default)]
 struct SaveQueue {
     dirty: Dirty,
@@ -115,6 +117,9 @@ struct SaveQueue {
     due: Option<Instant>,
     flush_requested: u64,
     flush_done: u64,
+    session_revision: u64,
+    persisted_session_revision: u64,
+    after_session_save: Vec<(u64, AfterSessionSave)>,
     shutdown: bool,
     abandoned: bool,
     closed: bool,
@@ -571,6 +576,9 @@ impl BrowserStore {
             return;
         }
         queue.dirty = queue.dirty.union(dirty);
+        if dirty.session {
+            queue.session_revision += 1;
+        }
         let due = Instant::now() + delay;
         queue.due = Some(queue.due.map_or(due, |d| d.min(due)));
         drop(queue);
@@ -735,6 +743,36 @@ impl BrowserStore {
         self.shared.wake.notify_one();
     }
 
+    pub fn session_revision(&self) -> u64 {
+        if !self.shared.persists {
+            return 0;
+        }
+        self.shared.queue.lock().session_revision
+    }
+
+    pub fn after_session_saved(
+        &self,
+        target_revision: u64,
+        on_saved: impl FnOnce(u64) + Send + 'static,
+    ) {
+        if !self.shared.persists {
+            if !self.shared.queue.lock().closed {
+                on_saved(target_revision);
+            }
+            return;
+        }
+        let mut queue = self.shared.queue.lock();
+        if queue.closed || queue.stopped {
+            return;
+        }
+        queue
+            .after_session_save
+            .push((target_revision, Box::new(on_saved)));
+        queue.flush_requested += 1;
+        drop(queue);
+        self.shared.wake.notify_one();
+    }
+
     pub fn write_fenced<T>(
         &self,
         write: impl FnOnce() -> std::io::Result<T>,
@@ -769,7 +807,11 @@ impl BrowserStore {
         if queue.stopped {
             return !queue.dirty.any() && !queue.saving;
         }
-        if !queue.dirty.any() && !queue.saving {
+        if !queue.dirty.any()
+            && !queue.saving
+            && queue.after_session_save.is_empty()
+            && queue.flush_done >= queue.flush_requested
+        {
             return true;
         }
         queue.flush_requested += 1;
@@ -802,6 +844,7 @@ impl Drop for BrowserStore {
 
 struct SaveOutcome {
     failed: Dirty,
+    session_primary_written: bool,
     error: Option<String>,
     downloads_written: Option<usize>,
     pin_backup: PinBackupOutcome,
@@ -817,6 +860,7 @@ fn save_dirty(
     now: Millis,
 ) -> SaveOutcome {
     let mut failed = Dirty::default();
+    let mut session_primary_written = false;
     let mut error = None;
     let mut downloads_written = None;
     let mut pin_backup = PinBackupOutcome::None;
@@ -834,6 +878,7 @@ fn save_dirty(
                 let json = state.session_json();
                 match files.write_session(&json, now) {
                     Ok(()) => {
+                        session_primary_written = true;
                         pin_guard.commit(Arc::clone(state));
                         #[cfg(test)]
                         fence_tests::pause_before_daily_backup(dir.root());
@@ -893,6 +938,7 @@ fn save_dirty(
     }
     SaveOutcome {
         failed,
+        session_primary_written,
         error,
         downloads_written,
         pin_backup,
@@ -918,7 +964,7 @@ fn persist_loop(shared: &Shared, files: SessionFiles, pin_guard: PinGuard) {
 fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: PinGuard) {
     let dir = files.dir().clone();
     loop {
-        let (dirty, ticket, stopping) = {
+        let (dirty, ticket, stopping, saving_session_rev) = {
             let mut queue = shared.queue.lock();
             loop {
                 if queue.abandoned || (queue.held && queue.shutdown) {
@@ -946,6 +992,7 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
                 std::mem::take(&mut queue.dirty),
                 queue.flush_requested,
                 queue.shutdown,
+                queue.session_revision,
             )
         };
         let outcome = if dirty.any() {
@@ -956,6 +1003,7 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
             }));
             let outcome = saved.unwrap_or_else(|_| SaveOutcome {
                 failed: dirty,
+                session_primary_written: false,
                 error: Some("saving panicked".to_owned()),
                 downloads_written: None,
                 pin_backup: PinBackupOutcome::None,
@@ -966,35 +1014,58 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
         } else {
             SaveOutcome {
                 failed: Dirty::default(),
+                session_primary_written: false,
                 error: None,
                 downloads_written: None,
                 pin_backup: PinBackupOutcome::None,
                 pin_backup_failed: false,
             }
         };
-        let mut queue = shared.queue.lock();
-        queue.saving = false;
-        if let Some(bytes) = outcome.downloads_written {
-            queue.download_history.writes += 1;
-            queue.download_history.bytes += bytes as u64;
-        }
-        match outcome.pin_backup {
-            PinBackupOutcome::None => {}
-            PinBackupOutcome::BackedUp { pins, beside } => {
-                queue.pin_backups.backups += 1;
-                queue.pin_backups.pins_backed_up =
-                    queue.pin_backups.pins_backed_up.saturating_add(pins);
-                if beside {
-                    queue.pin_backups.beside += 1;
+        let (due_callbacks, persisted_rev) = {
+            let mut queue = shared.queue.lock();
+            if let Some(bytes) = outcome.downloads_written {
+                queue.download_history.writes += 1;
+                queue.download_history.bytes += bytes as u64;
+            }
+            match outcome.pin_backup {
+                PinBackupOutcome::None => {}
+                PinBackupOutcome::BackedUp { pins, beside } => {
+                    queue.pin_backups.backups += 1;
+                    queue.pin_backups.pins_backed_up =
+                        queue.pin_backups.pins_backed_up.saturating_add(pins);
+                    if beside {
+                        queue.pin_backups.beside += 1;
+                    }
                 }
             }
+            if outcome.pin_backup_failed {
+                queue.pin_backups.failures += 1;
+            }
+            if dirty.any() {
+                queue.saves += 1;
+            }
+            if dirty.session && outcome.session_primary_written {
+                queue.persisted_session_revision =
+                    queue.persisted_session_revision.max(saving_session_rev);
+            }
+            let persisted = queue.persisted_session_revision;
+            let mut due = Vec::new();
+            let mut kept = Vec::new();
+            for entry in std::mem::take(&mut queue.after_session_save) {
+                if entry.0 <= persisted {
+                    due.push(entry.1);
+                } else {
+                    kept.push(entry);
+                }
+            }
+            queue.after_session_save = kept;
+            (due, persisted)
+        };
+        for callback in due_callbacks {
+            let _ = catch_unwind(AssertUnwindSafe(move || callback(persisted_rev)));
         }
-        if outcome.pin_backup_failed {
-            queue.pin_backups.failures += 1;
-        }
-        if dirty.any() {
-            queue.saves += 1;
-        }
+        let mut queue = shared.queue.lock();
+        queue.saving = false;
         queue.flush_done = queue.flush_done.max(ticket);
         if outcome.failed.any() && !stopping {
             queue.dirty = queue.dirty.union(outcome.failed);
@@ -1258,5 +1329,61 @@ mod fence_tests {
             before,
             "session.json is never overwritten when the pin backup fails even though session.json is writable"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn primary_session_write_releases_callbacks_even_if_daily_backup_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) =
+            BrowserStore::open(DataDir::new(dir.path()), LoadOptions::default()).unwrap();
+        store.hold_saves();
+        let (reached, resume) = pause_next_daily_backup_in(dir.path());
+        store
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: Some("https://primary-only.example/".into()),
+                frame: None,
+            })
+            .unwrap();
+        let target_rev = store.session_revision();
+        let seen = Arc::new(AtomicU64::new(0));
+        let seen_cb = Arc::clone(&seen);
+        store.after_session_saved(target_rev, move |persisted| {
+            seen_cb.store(persisted, Ordering::Release);
+        });
+        let waiter = std::thread::spawn({
+            let path = dir.path().to_path_buf();
+            move || {
+                reached.recv_timeout(Duration::from_secs(10)).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o500)).unwrap();
+                let _ = resume.send(());
+            }
+        });
+        store.release_saves();
+        assert!(
+            !store.flush(Duration::from_secs(30)),
+            "daily backup failure keeps session dirty for retry"
+        );
+        waiter.join().unwrap();
+        let err = store.last_save_error();
+        assert!(
+            err.as_deref().is_some_and(|e| e.contains("session backup")),
+            "daily backup failure is still recorded for retry: {err:?}"
+        );
+        assert!(
+            seen.load(Ordering::Acquire) >= target_rev,
+            "primary session.json write still released after_session_saved callback"
+        );
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            store.flush(Duration::from_secs(30)),
+            "backup retry succeeds once directory is writable again"
+        );
+        assert!(store.last_save_error().is_none());
     }
 }

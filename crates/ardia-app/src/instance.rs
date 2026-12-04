@@ -34,8 +34,23 @@ fn now_ms() -> u128 {
 }
 
 #[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct QueueDirId {
+    dev: libc::dev_t,
+    ino: libc::ino_t,
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct QueueFileId {
+    dev: libc::dev_t,
+    ino: libc::ino_t,
+}
+
+#[cfg(unix)]
 struct QueueDir {
     fd: std::os::fd::OwnedFd,
+    id: QueueDirId,
 }
 
 #[cfg(unix)]
@@ -160,8 +175,24 @@ fn is_link(stat: &libc::stat) -> bool {
 }
 
 #[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RemoveOutcome {
+    Removed,
+    Replaced,
+    TransientError,
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RewriteOutcome {
+    Updated(QueueFileId),
+    Replaced,
+    TransientError,
+}
+
+#[cfg(unix)]
 impl QueueDir {
-    fn open(queue: &Path, create: bool) -> io::Result<QueueDir> {
+    fn open_raw(queue: &Path, create: bool) -> io::Result<(std::os::fd::OwnedFd, libc::stat)> {
         use std::os::fd::{AsRawFd, FromRawFd};
         use std::path::Component;
         if !queue.is_absolute() {
@@ -238,13 +269,44 @@ impl QueueDir {
         if stat.st_uid != me {
             return Err(not_private("the queue folder belongs to someone else"));
         }
+        Ok((fd, stat))
+    }
+
+    fn open(queue: &Path, create: bool) -> io::Result<QueueDir> {
+        use std::os::fd::AsRawFd;
+        let (fd, stat) = Self::open_raw(queue, create)?;
         if stat.st_mode & 0o777 != 0o700 && unsafe { libc::fchmod(fd.as_raw_fd(), 0o700) } != 0 {
             return Err(io::Error::last_os_error());
         }
-        if fstat_fd(fd.as_raw_fd())?.st_mode & 0o777 != 0o700 {
+        let checked = fstat_fd(fd.as_raw_fd())?;
+        if checked.st_mode & 0o777 != 0o700 {
             return Err(not_private("the queue folder isn't private"));
         }
-        Ok(QueueDir { fd })
+        Ok(QueueDir {
+            fd,
+            id: QueueDirId {
+                dev: checked.st_dev,
+                ino: checked.st_ino,
+            },
+        })
+    }
+
+    fn open_existing_matching(queue: &Path, expected: QueueDirId) -> io::Result<QueueDir> {
+        let (fd, stat) = Self::open_raw(queue, false)?;
+        let id = QueueDirId {
+            dev: stat.st_dev,
+            ino: stat.st_ino,
+        };
+        if id != expected {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "the queue folder was replaced",
+            ));
+        }
+        if stat.st_mode & 0o777 != 0o700 {
+            return Err(not_private("the queue folder isn't private"));
+        }
+        Ok(QueueDir { fd, id })
     }
 
     fn names(&self) -> Vec<String> {
@@ -277,7 +339,7 @@ impl QueueDir {
         names
     }
 
-    fn read(&self, name: &str) -> Option<Vec<u8>> {
+    fn read_with_id(&self, name: &str) -> Option<(Vec<u8>, QueueFileId)> {
         use std::os::fd::{AsRawFd, FromRawFd};
         let name = c_name(name).ok()?;
         let fd = unsafe {
@@ -291,6 +353,7 @@ impl QueueDir {
             return None;
         }
         let file = unsafe { File::from_raw_fd(fd) };
+        let stat = fstat_fd(file.as_raw_fd()).ok()?;
         let meta = file.metadata().ok()?;
         if !meta.is_file() || meta.len() > MAX_QUEUE_FILE {
             return None;
@@ -300,13 +363,129 @@ impl QueueDir {
             .take(MAX_QUEUE_FILE + 1)
             .read_to_end(&mut bytes)
             .ok()?;
-        (bytes.len() as u64 <= MAX_QUEUE_FILE).then_some(bytes)
+        (bytes.len() as u64 <= MAX_QUEUE_FILE).then_some((
+            bytes,
+            QueueFileId {
+                dev: stat.st_dev,
+                ino: stat.st_ino,
+            },
+        ))
+    }
+
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        self.read_with_id(name).map(|(bytes, _)| bytes)
     }
 
     fn remove(&self, name: &str) -> bool {
         use std::os::fd::AsRawFd;
         c_name(name)
             .is_ok_and(|name| unsafe { libc::unlinkat(self.fd.as_raw_fd(), name.as_ptr(), 0) } == 0)
+    }
+
+    fn remove_matching(&self, name: &str, expected: QueueFileId) -> RemoveOutcome {
+        use std::os::fd::AsRawFd;
+        let Ok(name) = c_name(name) else {
+            return RemoveOutcome::Replaced;
+        };
+        let stat = match fstatat_nofollow(self.fd.as_raw_fd(), &name) {
+            Ok(stat) => stat,
+            Err(problem) if problem.kind() == io::ErrorKind::NotFound => {
+                return RemoveOutcome::Removed;
+            }
+            Err(_) => return RemoveOutcome::TransientError,
+        };
+        if (QueueFileId {
+            dev: stat.st_dev,
+            ino: stat.st_ino,
+        }) != expected
+        {
+            return RemoveOutcome::Replaced;
+        }
+        let removed = unsafe { libc::unlinkat(self.fd.as_raw_fd(), name.as_ptr(), 0) };
+        if removed == 0 || io::Error::last_os_error().kind() == io::ErrorKind::NotFound {
+            RemoveOutcome::Removed
+        } else {
+            RemoveOutcome::TransientError
+        }
+    }
+
+    fn rewrite_matching(&self, name: &str, expected: QueueFileId, body: &[u8]) -> RewriteOutcome {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let Ok(target) = c_name(name) else {
+            return RewriteOutcome::Replaced;
+        };
+        let matches = |target: &std::ffi::CStr| match fstatat_nofollow(self.fd.as_raw_fd(), target)
+        {
+            Ok(stat) => {
+                if (QueueFileId {
+                    dev: stat.st_dev,
+                    ino: stat.st_ino,
+                }) == expected
+                {
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
+            Err(problem) if problem.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(_) => Err(()),
+        };
+        match matches(&target) {
+            Ok(true) => {}
+            Ok(false) => return RewriteOutcome::Replaced,
+            Err(()) => return RewriteOutcome::TransientError,
+        }
+        let Ok(staging) = c_name(&format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple())) else {
+            return RewriteOutcome::TransientError;
+        };
+        let fd = unsafe {
+            libc::openat(
+                self.fd.as_raw_fd(),
+                staging.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                0o600 as libc::c_uint,
+            )
+        };
+        if fd < 0 {
+            return RewriteOutcome::TransientError;
+        }
+        let mut file = unsafe { File::from_raw_fd(fd) };
+        let new_id = file
+            .write_all(body)
+            .and_then(|()| fstat_fd(file.as_raw_fd()))
+            .map(|stat| QueueFileId {
+                dev: stat.st_dev,
+                ino: stat.st_ino,
+            });
+        let Ok(new_id) = new_id else {
+            unsafe { libc::unlinkat(self.fd.as_raw_fd(), staging.as_ptr(), 0) };
+            return RewriteOutcome::TransientError;
+        };
+        match matches(&target) {
+            Ok(true) => {}
+            Ok(false) => {
+                unsafe { libc::unlinkat(self.fd.as_raw_fd(), staging.as_ptr(), 0) };
+                return RewriteOutcome::Replaced;
+            }
+            Err(()) => {
+                unsafe { libc::unlinkat(self.fd.as_raw_fd(), staging.as_ptr(), 0) };
+                return RewriteOutcome::TransientError;
+            }
+        }
+        let moved = unsafe {
+            libc::renameat(
+                self.fd.as_raw_fd(),
+                staging.as_ptr(),
+                self.fd.as_raw_fd(),
+                target.as_ptr(),
+            )
+        };
+        if moved == 0 {
+            RewriteOutcome::Updated(new_id)
+        } else {
+            unsafe { libc::unlinkat(self.fd.as_raw_fd(), staging.as_ptr(), 0) };
+            RewriteOutcome::TransientError
+        }
     }
 
     fn write(&self, name: &str, body: &[u8]) -> io::Result<()> {
@@ -513,27 +692,543 @@ pub fn take_queued(_: &Path) -> Vec<String> {
 #[cfg(not(unix))]
 pub fn discard_queued(_: &Path) {}
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct QueuedRecordKey {
+    #[cfg(unix)]
+    dir: QueueDirId,
+    #[cfg(unix)]
+    name: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct QueuedRecordRef {
+    #[cfg(unix)]
+    queue: PathBuf,
+    #[cfg(unix)]
+    key: QueuedRecordKey,
+    #[cfg(unix)]
+    file_id: QueueFileId,
+}
+
+impl QueuedRecordRef {
+    pub(crate) fn key(&self) -> Option<&QueuedRecordKey> {
+        #[cfg(unix)]
+        {
+            Some(&self.key)
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+}
+
+#[cfg(unix)]
+struct TrackerInner {
+    queue: PathBuf,
+    key: QueuedRecordKey,
+    file_id: QueueFileId,
+    batch_id: u64,
+    queued_at: u64,
+    urls: Vec<String>,
+    settled_rev: Vec<Option<u64>>,
+    last_written_len: usize,
+    pending_rewrite_rev: Option<u64>,
+    unlinked: bool,
+    legacy_unlinked: bool,
+    counted: bool,
+}
+
+pub(crate) struct QueuedRecordTracker {
+    #[cfg(unix)]
+    disk: parking_lot::Mutex<()>,
+    #[cfg(unix)]
+    inner: parking_lot::Mutex<TrackerInner>,
+    #[cfg(unix)]
+    done: parking_lot::Condvar,
+}
+
+impl QueuedRecordTracker {
+    #[cfg(unix)]
+    fn new(
+        queue: PathBuf,
+        key: QueuedRecordKey,
+        file_id: QueueFileId,
+        queued_at: u64,
+        urls: Vec<String>,
+    ) -> std::sync::Arc<Self> {
+        let len = urls.len();
+        std::sync::Arc::new(Self {
+            disk: parking_lot::Mutex::new(()),
+            inner: parking_lot::Mutex::new(TrackerInner {
+                queue,
+                key,
+                file_id,
+                batch_id: 0,
+                queued_at,
+                urls,
+                settled_rev: vec![None; len],
+                last_written_len: len,
+                pending_rewrite_rev: None,
+                unlinked: false,
+                legacy_unlinked: false,
+                counted: false,
+            }),
+            done: parking_lot::Condvar::new(),
+        })
+    }
+
+    pub(crate) fn set_batch_id(&self, batch_id: u64) {
+        #[cfg(unix)]
+        {
+            self.inner.lock().batch_id = batch_id;
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = batch_id;
+        }
+    }
+
+    pub(crate) fn batch_id(&self) -> u64 {
+        #[cfg(unix)]
+        {
+            self.inner.lock().batch_id
+        }
+        #[cfg(not(unix))]
+        {
+            0
+        }
+    }
+
+    pub(crate) fn pending_rewrite_rev(&self) -> Option<u64> {
+        #[cfg(unix)]
+        {
+            self.inner.lock().pending_rewrite_rev
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    pub(crate) fn key(&self) -> Option<QueuedRecordKey> {
+        #[cfg(unix)]
+        {
+            Some(self.inner.lock().key.clone())
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    pub(crate) fn note_link_settled(&self, index: usize, session_rev: u64) {
+        #[cfg(unix)]
+        {
+            let mut inner = self.inner.lock();
+            if let Some(slot) = inner.settled_rev.get_mut(index)
+                && slot.is_none()
+            {
+                *slot = Some(session_rev);
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (index, session_rev);
+        }
+    }
+
+    pub(crate) fn sync_persisted(
+        &self,
+        persisted_rev: u64,
+        records: &crate::coordinator::QueuedRecordRegistry,
+    ) {
+        #[cfg(unix)]
+        {
+            let _disk = self.disk.lock();
+            let (
+                unlinked,
+                legacy_unlinked,
+                queue,
+                key,
+                file_id,
+                queued_at,
+                remaining,
+                last_written_len,
+                total_links,
+            ) = {
+                let inner = self.inner.lock();
+                if inner.unlinked {
+                    return;
+                }
+                let remaining: Vec<String> = inner
+                    .urls
+                    .iter()
+                    .zip(&inner.settled_rev)
+                    .filter(|(_, rev)| !rev.is_some_and(|rev| rev <= persisted_rev))
+                    .map(|(url, _)| url.clone())
+                    .collect();
+                (
+                    inner.unlinked,
+                    inner.legacy_unlinked,
+                    inner.queue.clone(),
+                    inner.key.clone(),
+                    inner.file_id,
+                    inner.queued_at,
+                    remaining,
+                    inner.last_written_len,
+                    inner.urls.len(),
+                )
+            };
+            if unlinked {
+                return;
+            }
+            if remaining.is_empty() {
+                let count_once = || {
+                    let mut inner = self.inner.lock();
+                    if !inner.counted && total_links > 0 {
+                        inner.counted = true;
+                        log::info!(
+                            "opened {total_links} links another launch left while this one was starting"
+                        );
+                        ardia_telemetry::counts::add(QUEUED_LINKS, total_links as u64);
+                    }
+                };
+                if legacy_unlinked {
+                    count_once();
+                    self.inner.lock().unlinked = true;
+                    self.done.notify_all();
+                    records.mark_done(&key, self.batch_id());
+                    return;
+                }
+                match remove_queued_matching(&queue, key.dir, &key.name, file_id) {
+                    RemoveOutcome::Removed => {
+                        count_once();
+                        self.inner.lock().unlinked = true;
+                        self.done.notify_all();
+                        records.mark_done(&key, self.batch_id());
+                    }
+                    RemoveOutcome::Replaced => {
+                        count_once();
+                        self.inner.lock().unlinked = true;
+                        self.done.notify_all();
+                        records.forget(&key, self.batch_id());
+                    }
+                    RemoveOutcome::TransientError => {
+                        count_once();
+                        records.mark_pending_unlink(
+                            QueuedRecordRef {
+                                queue,
+                                key,
+                                file_id,
+                            },
+                            self.batch_id(),
+                        );
+                        log::warn!(
+                            "couldn't remove a launch queue record after opening its links; will retry"
+                        );
+                    }
+                }
+                return;
+            }
+            if remaining.len() < last_written_len && !legacy_unlinked {
+                let Ok(body) = serde_json::to_vec(&serde_json::json!({
+                    "version": QUEUE_VERSION,
+                    "queuedAt": queued_at,
+                    "urls": remaining,
+                })) else {
+                    return;
+                };
+                if body.len() as u64 > MAX_QUEUE_FILE {
+                    return;
+                }
+                match rewrite_queued_matching(&queue, key.dir, &key.name, file_id, &body) {
+                    RewriteOutcome::Updated(new_id) => {
+                        let mut inner = self.inner.lock();
+                        inner.file_id = new_id;
+                        inner.last_written_len = remaining.len();
+                        inner.pending_rewrite_rev = None;
+                    }
+                    RewriteOutcome::Replaced => {
+                        let mut inner = self.inner.lock();
+                        inner.unlinked = true;
+                        inner.pending_rewrite_rev = None;
+                        drop(inner);
+                        self.done.notify_all();
+                        records.forget(&key, self.batch_id());
+                    }
+                    RewriteOutcome::TransientError => {
+                        let mut inner = self.inner.lock();
+                        inner.pending_rewrite_rev = Some(
+                            inner
+                                .pending_rewrite_rev
+                                .map_or(persisted_rev, |prev| prev.max(persisted_rev)),
+                        );
+                    }
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (persisted_rev, records);
+        }
+    }
+
+    pub(crate) fn legacy_unlink(&self) -> bool {
+        #[cfg(unix)]
+        {
+            let _disk = self.disk.lock();
+            let (queue, key, file_id) = {
+                let inner = self.inner.lock();
+                if inner.unlinked || inner.legacy_unlinked {
+                    return true;
+                }
+                (inner.queue.clone(), inner.key.clone(), inner.file_id)
+            };
+            match remove_queued_matching(&queue, key.dir, &key.name, file_id) {
+                RemoveOutcome::Removed | RemoveOutcome::Replaced => {
+                    self.inner.lock().legacy_unlinked = true;
+                    self.done.notify_all();
+                    true
+                }
+                RemoveOutcome::TransientError => false,
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    }
+
+    pub(crate) fn wait_until_unlinked(&self, wait: Duration, stop: impl Fn() -> bool) -> bool {
+        #[cfg(unix)]
+        {
+            let deadline = std::time::Instant::now() + wait;
+            let mut inner = self.inner.lock();
+            while !inner.unlinked && !inner.legacy_unlinked {
+                if stop() {
+                    return false;
+                }
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    return false;
+                }
+                let slice = (deadline - now).min(Duration::from_millis(50));
+                self.done.wait_for(&mut inner, slice);
+            }
+            true
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (wait, stop);
+            true
+        }
+    }
+}
+
+pub(crate) enum QueuedRecordState {
+    InFlight(std::sync::Arc<QueuedRecordTracker>),
+    PendingUnlink(QueuedRecordRef),
+}
+
+pub(crate) enum ExistingQueuedRecord {
+    Missing,
+    InFlight(std::sync::Arc<QueuedRecordTracker>),
+    PendingUnlink(QueuedRecordRef),
+    RecentlyOpened,
+}
+
+pub(crate) enum StageAttempt {
+    Queued,
+    AlreadyClaimed(Option<std::sync::Arc<QueuedRecordTracker>>),
+    ShuttingDown,
+}
+
+#[derive(Default)]
+pub struct QueuedDelivery {
+    pub links: usize,
+    pub accepted: bool,
+    pub(crate) named_tracker: Option<std::sync::Arc<QueuedRecordTracker>>,
+}
+
+#[cfg(unix)]
+enum StageResult {
+    Queued(usize, std::sync::Arc<QueuedRecordTracker>),
+    Empty,
+    AlreadyClaimed(Option<std::sync::Arc<QueuedRecordTracker>>),
+    Skipped,
+}
+
+#[cfg(unix)]
+fn remove_queued_matching(
+    queue: &Path,
+    dir_id: QueueDirId,
+    name: &str,
+    file_id: QueueFileId,
+) -> RemoveOutcome {
+    match QueueDir::open_existing_matching(queue, dir_id) {
+        Ok(dir) => dir.remove_matching(name, file_id),
+        Err(problem) if problem.kind() == io::ErrorKind::NotFound => RemoveOutcome::Replaced,
+        Err(_) => RemoveOutcome::TransientError,
+    }
+}
+
+#[cfg(unix)]
+fn rewrite_queued_matching(
+    queue: &Path,
+    dir_id: QueueDirId,
+    name: &str,
+    file_id: QueueFileId,
+    body: &[u8],
+) -> RewriteOutcome {
+    match QueueDir::open_existing_matching(queue, dir_id) {
+        Ok(dir) => dir.rewrite_matching(name, file_id, body),
+        Err(problem) if problem.kind() == io::ErrorKind::NotFound => RewriteOutcome::Replaced,
+        Err(_) => RewriteOutcome::TransientError,
+    }
+}
+
+#[cfg(unix)]
+fn stage_in(
+    dir: &QueueDir,
+    queue: &Path,
+    name: &str,
+    coordinator: &crate::coordinator::AppCoordinator,
+) -> StageResult {
+    let key = QueuedRecordKey {
+        dir: dir.id,
+        name: name.to_owned(),
+    };
+    match coordinator.lookup_queued_record(&key) {
+        ExistingQueuedRecord::InFlight(tracker) => {
+            if let Some(rev) = tracker.pending_rewrite_rev() {
+                tracker.sync_persisted(rev, coordinator.queued_records());
+            }
+            return StageResult::AlreadyClaimed(Some(tracker));
+        }
+        ExistingQueuedRecord::RecentlyOpened => {
+            return StageResult::AlreadyClaimed(None);
+        }
+        ExistingQueuedRecord::PendingUnlink(record_ref) => {
+            match remove_queued_matching(
+                &record_ref.queue,
+                record_ref.key.dir,
+                &record_ref.key.name,
+                record_ref.file_id,
+            ) {
+                RemoveOutcome::Removed => {
+                    coordinator.queued_records().mark_done(&record_ref.key, 0);
+                    return StageResult::AlreadyClaimed(None);
+                }
+                RemoveOutcome::Replaced => {
+                    coordinator.queued_records().forget(&record_ref.key, 0);
+                }
+                RemoveOutcome::TransientError => {
+                    return StageResult::AlreadyClaimed(None);
+                }
+            }
+        }
+        ExistingQueuedRecord::Missing => {}
+    }
+    let Some((bytes, file_id)) = dir.read_with_id(name) else {
+        return StageResult::Skipped;
+    };
+    let Some(record) = parse_record(&bytes) else {
+        return StageResult::Skipped;
+    };
+    let queued_at = record.queued_at as u64;
+    let urls = openable_links(record);
+    if urls.is_empty() {
+        return match dir.remove_matching(name, file_id) {
+            RemoveOutcome::Removed => StageResult::Empty,
+            RemoveOutcome::Replaced | RemoveOutcome::TransientError => StageResult::Skipped,
+        };
+    }
+    let links = urls.len();
+    let tracker =
+        QueuedRecordTracker::new(queue.to_path_buf(), key, file_id, queued_at, urls.clone());
+    match coordinator.stage_queued_record(tracker.clone(), urls) {
+        StageAttempt::Queued => StageResult::Queued(links, tracker),
+        StageAttempt::AlreadyClaimed(existing) => StageResult::AlreadyClaimed(existing),
+        StageAttempt::ShuttingDown => StageResult::Skipped,
+    }
+}
+
+#[cfg(unix)]
+pub fn deliver_queued_in(
+    queue: &Path,
+    first: Option<&str>,
+    coordinator: &crate::coordinator::AppCoordinator,
+) -> QueuedDelivery {
+    let Ok(dir) = QueueDir::open(queue, false) else {
+        return QueuedDelivery::default();
+    };
+    let named = first.filter(|name| is_record_name(name));
+    let mut claimed = 0;
+    let mut links = 0;
+    let mut accepted = false;
+    let mut named_tracker = None;
+    if let Some(name) = named
+        && !coordinator.is_shutting_down()
+    {
+        match stage_in(&dir, queue, name, coordinator) {
+            StageResult::Queued(count, tracker) => {
+                claimed += 1;
+                links += count;
+                accepted = true;
+                named_tracker = Some(tracker);
+            }
+            StageResult::Empty => {
+                claimed += 1;
+                accepted = true;
+            }
+            StageResult::AlreadyClaimed(tracker) => {
+                accepted = true;
+                named_tracker = tracker;
+            }
+            StageResult::Skipped => {}
+        }
+    }
+    for name in dir.names() {
+        if claimed == MAX_QUEUE_FILES || coordinator.is_shutting_down() {
+            break;
+        }
+        match stage_in(&dir, queue, &name, coordinator) {
+            StageResult::Queued(count, _) => {
+                claimed += 1;
+                links += count;
+            }
+            StageResult::Empty => {
+                claimed += 1;
+            }
+            StageResult::AlreadyClaimed(_) | StageResult::Skipped => {}
+        }
+    }
+    QueuedDelivery {
+        links,
+        accepted,
+        named_tracker,
+    }
+}
+
+#[cfg(not(unix))]
+pub fn deliver_queued_in(
+    _: &Path,
+    _: Option<&str>,
+    _: &crate::coordinator::AppCoordinator,
+) -> QueuedDelivery {
+    QueuedDelivery::default()
+}
+
 pub fn deliver_queued(
     data_dir: &Path,
     first: Option<&str>,
     coordinator: &crate::coordinator::AppCoordinator,
-) -> usize {
+) -> QueuedDelivery {
     let Some(queue) = launch_queue(data_dir) else {
-        return 0;
+        return QueuedDelivery::default();
     };
-    let mut count = 0;
-    let quitting = || coordinator.is_shutting_down();
-    take_queued_each(&queue, first, quitting, |urls| {
-        if !urls.is_empty() {
-            count += urls.len();
-            coordinator.queue_urls(urls);
-        }
-    });
-    if count > 0 {
-        log::info!("opening {count} links another launch left while this one was starting");
-        ardia_telemetry::counts::add(QUEUED_LINKS, count as u64);
-    }
-    count
+    deliver_queued_in(&queue, first, coordinator)
 }
 
 #[derive(Debug)]
@@ -747,15 +1442,34 @@ fn leave_for_later(config: &LaunchConfig, queue: Option<&Path>, who: &str) -> Op
                 return None;
             }
         };
-        let reply = running.ask(
+        let record_name = record.unwrap_or_default();
+        let mut reply = running.ask(
             0,
             crate::control_protocol::OPEN_QUEUED,
-            serde_json::json!({ "record": record.unwrap_or_default() }),
+            serde_json::json!({ "record": record_name, "defer_unlink": true }),
         );
+        if matches!(
+            &reply,
+            Ok(Reply::Refused { code, message })
+                if code == "bad_request" && message.contains("defer_unlink")
+        ) {
+            reply = running.ask(
+                1,
+                crate::control_protocol::OPEN_QUEUED,
+                serde_json::json!({ "record": record_name }),
+            );
+        }
         let gone = std::fs::symlink_metadata(&file)
             .is_err_and(|problem| problem.kind() == io::ErrorKind::NotFound);
         return match reply {
-            Ok(Reply::Answered) if gone => delivered(),
+            Ok(Reply::Answered(result))
+                if match result.get("accepted").and_then(serde_json::Value::as_bool) {
+                    Some(accepted) => accepted,
+                    None => gone,
+                } =>
+            {
+                delivered()
+            }
             Ok(Reply::Refused { code, message })
                 if code == "unknown_method" || message == crate::control_protocol::CONTROL_OFF =>
             {
@@ -772,7 +1486,7 @@ fn leave_for_later(config: &LaunchConfig, queue: Option<&Path>, who: &str) -> Op
                     _ => None,
                 }
             }
-            Ok(Reply::Answered) => {
+            Ok(Reply::Answered(_)) => {
                 log::warn!(
                     "the running Ardia reads another launch queue, so it can't take the links"
                 );
@@ -879,8 +1593,8 @@ impl RunningArdia {
             ));
         }
         let Some(error) = reply.get("error") else {
-            return if reply.get("result").is_some() {
-                Ok(Reply::Answered)
+            return if let Some(result) = reply.get("result") {
+                Ok(Reply::Answered(result.clone()))
             } else {
                 Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -910,7 +1624,7 @@ impl RunningArdia {
 
 #[cfg(unix)]
 enum Reply {
-    Answered,
+    Answered(serde_json::Value),
     Later,
     Refused { code: String, message: String },
 }
@@ -919,8 +1633,8 @@ enum Reply {
 fn forward_confirmed(running: &mut RunningArdia, urls: &[String]) -> io::Result<usize> {
     let mut confirmed = 0;
     for (index, url) in urls.iter().enumerate() {
-        match running.ask(index + 1, "open_url", serde_json::json!({ "url": url }))? {
-            Reply::Answered => confirmed += 1,
+        match running.ask(index + 2, "open_url", serde_json::json!({ "url": url }))? {
+            Reply::Answered(_) => confirmed += 1,
             Reply::Later | Reply::Refused { .. } => break,
         }
     }
@@ -1788,6 +2502,1284 @@ mod tests {
         assert_eq!(
             without_system_alias(Path::new("/Users/me/var/x")),
             Path::new("/Users/me/var/x")
+        );
+    }
+
+    #[cfg(unix)]
+    fn test_launch_config(data_dir: &Path, urls: &[&str]) -> crate::cli::LaunchConfig {
+        crate::cli::LaunchConfig {
+            program: "ardia".into(),
+            data_dir: data_dir.to_path_buf(),
+            scratch: true,
+            engine: crate::cli::EngineChoice::Mock,
+            background: true,
+            allow_audio: false,
+            allow_occlusion: false,
+            remote_debugging_port: None,
+            open_urls: urls.iter().map(|url| (*url).to_owned()).collect(),
+            switches: Vec::new(),
+            framework: None,
+            onboarding: false,
+            ipc: true,
+            force_release_notes: false,
+        }
+    }
+
+    #[cfg(unix)]
+    fn test_coordinator(
+        data_dir: &Path,
+        queue: &Path,
+    ) -> std::sync::Arc<crate::coordinator::AppCoordinator> {
+        use std::sync::Arc;
+
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::ids::IdGen;
+        use ardia_state::persistence::session::{LoadOptions, SessionData};
+        use ardia_state::{BrowserState, BrowserStore};
+
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::from_session(
+                SessionData::fresh(LoadOptions::default()),
+                1_795_000_000_000,
+            ),
+            IdGen::with_launch("lq"),
+        ));
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+        let app = crate::coordinator::AppCoordinator::new(
+            store,
+            engine,
+            crate::coordinator::CoordinatorConfig {
+                data_dir: Some(data_dir.to_path_buf()),
+                launch_queue: Some(queue.to_path_buf()),
+                scratch: true,
+                background: true,
+                ..crate::coordinator::CoordinatorConfig::default()
+            },
+        );
+        app.set_waker(|| {});
+        app
+    }
+
+    #[cfg(unix)]
+    fn queued_record_names(queue: &Path) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(queue) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| is_record_name(name))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[cfg(unix)]
+    fn tab_urls(app: &crate::coordinator::AppCoordinator) -> Vec<String> {
+        let state = app.store().snapshot();
+        let mut urls: Vec<String> = state
+            .tabs
+            .values()
+            .map(|tab| tab.url.clone())
+            .filter(|url| !url.is_empty())
+            .collect();
+        urls.sort();
+        urls
+    }
+
+    #[cfg(unix)]
+    fn apply_shell_browser_windows(app: &crate::coordinator::AppCoordinator) -> usize {
+        let mut opened = 0;
+        for effect in app.take_effects() {
+            if let crate::coordinator::ShellEffect::OpenBrowserWindow { window, .. } = effect {
+                app.note_browser_window_opened(&window);
+                opened += 1;
+            }
+        }
+        opened
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn queued_record_survives_open_queued_before_start_and_recovers_on_next_launch() {
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        let config = test_launch_config(data.path(), &["https://example.com/before-start"]);
+
+        {
+            let first = test_coordinator(data.path(), &queue);
+            assert!(!first.is_started());
+            let _server =
+                crate::ipc::socket::ControlServer::start(config.socket_path(), &first).unwrap();
+            assert_eq!(
+                leave_for_later(&config, Some(&queue), "Another Ardia"),
+                Some(0)
+            );
+            assert_eq!(
+                queued_record_names(&queue).len(),
+                1,
+                "record stays on disk until UI pump opens it"
+            );
+        }
+
+        assert_eq!(
+            queued_record_names(&queue).len(),
+            1,
+            "record survives receiver exit before start"
+        );
+
+        let second = test_coordinator(data.path(), &queue);
+        let staged = deliver_queued_in(&queue, None, &second);
+        assert_eq!(staged.links, 1);
+        assert_eq!(
+            queued_record_names(&queue).len(),
+            1,
+            "startup deliver_queued keeps record on disk until pump"
+        );
+        second.start();
+        assert!(
+            tab_urls(&second).contains(&"https://example.com/before-start".to_owned()),
+            "next launch recovers and opens the queued link"
+        );
+        apply_shell_browser_windows(&second);
+        assert!(
+            queued_record_names(&queue).is_empty(),
+            "pump and shell unlink the record once opened"
+        );
+
+        let third = test_coordinator(data.path(), &queue);
+        assert_eq!(deliver_queued_in(&queue, None, &third).links, 0);
+        third.start();
+        assert!(
+            !tab_urls(&third).contains(&"https://example.com/before-start".to_owned()),
+            "subsequent launch does not duplicate the tab"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn queued_record_survives_open_queued_after_start_if_receiver_exits_before_pump() {
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        let config = test_launch_config(data.path(), &["https://example.com/before-pump"]);
+
+        {
+            let first = test_coordinator(data.path(), &queue);
+            first.start();
+            assert!(first.is_started());
+            let _server =
+                crate::ipc::socket::ControlServer::start(config.socket_path(), &first).unwrap();
+            assert_eq!(
+                leave_for_later(&config, Some(&queue), "Another Ardia"),
+                Some(0)
+            );
+            assert_eq!(
+                queued_record_names(&queue).len(),
+                1,
+                "record stays on disk while queued in pending_urls before pump"
+            );
+            assert!(
+                !tab_urls(&first).contains(&"https://example.com/before-pump".to_owned()),
+                "not opened before pump"
+            );
+        }
+
+        assert_eq!(
+            queued_record_names(&queue).len(),
+            1,
+            "record remains on disk after exit without pumping"
+        );
+
+        let recovered = test_coordinator(data.path(), &queue);
+        assert_eq!(deliver_queued_in(&queue, None, &recovered).links, 1);
+        recovered.start();
+        assert!(
+            tab_urls(&recovered).contains(&"https://example.com/before-pump".to_owned()),
+            "next launch recovers and opens the queued link"
+        );
+        apply_shell_browser_windows(&recovered);
+        assert!(queued_record_names(&queue).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repeated_deliver_queued_and_open_queued_never_double_open_in_same_process() {
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        let file = enqueue(
+            &queue,
+            &[
+                "https://example.com/once-a".to_owned(),
+                "https://example.com/once-b".to_owned(),
+            ],
+        )
+        .unwrap();
+        let record = file.file_name().unwrap().to_str().unwrap().to_owned();
+        let config = test_launch_config(data.path(), &[]);
+        let app = test_coordinator(data.path(), &queue);
+        let _server = crate::ipc::socket::ControlServer::start(config.socket_path(), &app).unwrap();
+
+        let first = deliver_queued_in(&queue, None, &app);
+        assert_eq!(first.links, 2);
+        assert_eq!(queued_record_names(&queue), vec![record.clone()]);
+
+        let second = deliver_queued_in(&queue, Some(&record), &app);
+        assert_eq!(second.links, 0);
+        assert!(second.accepted);
+
+        let mut running =
+            RunningArdia::connect(&config.socket_path(), Duration::from_secs(2)).unwrap();
+        let reply = running
+            .ask(
+                0,
+                crate::control_protocol::OPEN_QUEUED,
+                serde_json::json!({ "record": record, "defer_unlink": true }),
+            )
+            .unwrap();
+        match reply {
+            Reply::Answered(result) => {
+                assert_eq!(result["opened"], 0);
+                assert_eq!(result["accepted"], true);
+            }
+            _ => panic!("expected an accepted answer"),
+        }
+        assert_eq!(queued_record_names(&queue).len(), 1);
+
+        app.start();
+        let urls = tab_urls(&app);
+        assert_eq!(
+            urls.iter()
+                .filter(|url| url.as_str() == "https://example.com/once-a")
+                .count(),
+            1
+        );
+        assert_eq!(
+            urls.iter()
+                .filter(|url| url.as_str() == "https://example.com/once-b")
+                .count(),
+            1
+        );
+        assert!(queued_record_names(&queue).is_empty());
+
+        let after_pump = running
+            .ask(
+                1,
+                crate::control_protocol::OPEN_QUEUED,
+                serde_json::json!({ "record": record, "defer_unlink": true }),
+            )
+            .unwrap();
+        match after_pump {
+            Reply::Answered(result) => {
+                assert_eq!(result["opened"], 0);
+                assert_eq!(result["accepted"], true);
+            }
+            _ => panic!("expected an accepted answer after pump"),
+        }
+        app.pump();
+        assert_eq!(
+            tab_urls(&app)
+                .iter()
+                .filter(|url| url.as_str() == "https://example.com/once-a")
+                .count(),
+            1
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_queued_from_another_queue_folder_is_not_accepted_and_keeps_record() {
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let sender_cache = tempfile::tempdir().unwrap();
+        let receiver_cache = tempfile::tempdir().unwrap();
+        let sender_queue = queue_in(sender_cache.path(), data.path());
+        let receiver_queue = queue_in(receiver_cache.path(), data.path());
+        let config = test_launch_config(data.path(), &["https://example.com/other-queue"]);
+
+        let receiver = test_coordinator(data.path(), &receiver_queue);
+        let _server =
+            crate::ipc::socket::ControlServer::start(config.socket_path(), &receiver).unwrap();
+
+        assert_eq!(
+            leave_for_later(&config, Some(&sender_queue), "Another Ardia"),
+            None
+        );
+        assert_eq!(
+            take_queued(&sender_queue),
+            ["https://example.com/other-queue"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shutting_down_receiver_keeps_queued_record_on_disk() {
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        let file = enqueue(&queue, &["https://example.com/during-quit".to_owned()]).unwrap();
+        let record = file.file_name().unwrap().to_str().unwrap().to_owned();
+        let config = test_launch_config(data.path(), &[]);
+        let app = test_coordinator(data.path(), &queue);
+        let _server = crate::ipc::socket::ControlServer::start(config.socket_path(), &app).unwrap();
+
+        assert_eq!(deliver_queued_in(&queue, None, &app).links, 1);
+        app.hold_for_quit();
+        app.start();
+        app.pump();
+        assert_eq!(
+            queued_record_names(&queue),
+            vec![record.clone()],
+            "shutdown never unlinks a staged record"
+        );
+
+        let mut running =
+            RunningArdia::connect(&config.socket_path(), Duration::from_secs(2)).unwrap();
+        let reply = running
+            .ask(
+                0,
+                crate::control_protocol::OPEN_QUEUED,
+                serde_json::json!({ "record": record }),
+            )
+            .unwrap();
+        assert!(matches!(
+            reply,
+            Reply::Refused { message, .. } if message == crate::control_protocol::QUITTING
+        ));
+        assert_eq!(take_queued(&queue), ["https://example.com/during-quit"]);
+    }
+
+    #[cfg(unix)]
+    fn disk_coordinator(
+        data_dir: &Path,
+        queue: &Path,
+    ) -> std::sync::Arc<crate::coordinator::AppCoordinator> {
+        use std::sync::Arc;
+
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::persistence::session::LoadOptions;
+        use ardia_state::{BrowserStore, DataDir};
+
+        let (store, _) = BrowserStore::open(
+            DataDir::new(data_dir),
+            LoadOptions {
+                restore_session: Some(true),
+                ..LoadOptions::default()
+            },
+        )
+        .unwrap();
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+        let app = crate::coordinator::AppCoordinator::new(
+            Arc::new(store),
+            engine,
+            crate::coordinator::CoordinatorConfig {
+                data_dir: Some(data_dir.to_path_buf()),
+                launch_queue: Some(queue.to_path_buf()),
+                scratch: true,
+                background: true,
+                ..crate::coordinator::CoordinatorConfig::default()
+            },
+        );
+        app.set_waker(|| {});
+        app
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn queued_record_waits_for_disk_session_save_and_survives_save_failure() {
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        enqueue(&queue, &["https://example.com/needs-save".to_owned()]).unwrap();
+
+        let app = disk_coordinator(data.path(), &queue);
+        app.start();
+        app.dispatch_action(ardia_state::actions::Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("openLinksInLittleArdia", false),
+            from_sync: false,
+        })
+        .unwrap();
+        assert!(app.store().flush(Duration::from_secs(30)));
+        app.store().hold_saves();
+        assert_eq!(deliver_queued_in(&queue, None, &app).links, 1);
+        app.pump();
+        assert!(
+            tab_urls(&app).contains(&"https://example.com/needs-save".to_owned()),
+            "tab opened in memory"
+        );
+        assert_eq!(
+            queued_record_names(&queue).len(),
+            1,
+            "record stays on disk while session save is paused"
+        );
+        app.store().release_saves();
+        assert!(app.store().flush(Duration::from_secs(30)));
+        assert!(
+            queued_record_names(&queue).is_empty(),
+            "record unlinks after disk session save lands"
+        );
+        let saved = std::fs::read_to_string(data.path().join("session.json")).unwrap();
+        assert!(saved.contains("https://example.com/needs-save"));
+
+        let failing_data = tempfile::tempdir().unwrap();
+        let failing_queue = queue_in(cache.path(), failing_data.path());
+        enqueue(
+            &failing_queue,
+            &["https://example.com/save-fails".to_owned()],
+        )
+        .unwrap();
+        let failing_app = disk_coordinator(failing_data.path(), &failing_queue);
+        failing_app.store().hold_saves();
+        let session_path = failing_data.path().join("session.json");
+        let _ = std::fs::remove_file(&session_path);
+        std::fs::create_dir_all(&session_path).unwrap();
+        assert_eq!(
+            deliver_queued_in(&failing_queue, None, &failing_app).links,
+            1
+        );
+        failing_app.start();
+        failing_app.store().release_saves();
+        let _ = failing_app.store().flush(Duration::from_secs(30));
+        assert!(
+            failing_app.store().last_save_error().is_some(),
+            "session save failed"
+        );
+        assert_eq!(
+            queued_record_names(&failing_queue).len(),
+            1,
+            "record stays on disk when session save fails"
+        );
+        drop(failing_app);
+        let _ = std::fs::remove_dir_all(&session_path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelled_quit_mid_pump_preserves_queued_and_ordinary_urls() {
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        enqueue(
+            &queue,
+            &["https://example.com/after-cancel-queued".to_owned()],
+        )
+        .unwrap();
+
+        let app = disk_coordinator(data.path(), &queue);
+        app.start();
+        assert_eq!(deliver_queued_in(&queue, None, &app).links, 1);
+        app.queue_urls(["https://example.com/after-cancel-ordinary".to_owned()]);
+        app.post(|coordinator| coordinator.hold_for_quit());
+        app.pump();
+        assert!(app.is_shutting_down());
+        assert!(
+            !tab_urls(&app).contains(&"https://example.com/after-cancel-queued".to_owned()),
+            "queued url did not open while quitting"
+        );
+        assert!(
+            !tab_urls(&app).contains(&"https://example.com/after-cancel-ordinary".to_owned()),
+            "ordinary url did not open while quitting"
+        );
+        assert_eq!(queued_record_names(&queue).len(), 1);
+
+        app.quit_cancelled_by_engine();
+        assert!(!app.is_shutting_down());
+        app.pump();
+        apply_shell_browser_windows(&app);
+        assert!(app.store().flush(Duration::from_secs(30)));
+        let urls = tab_urls(&app);
+        assert!(urls.contains(&"https://example.com/after-cancel-queued".to_owned()));
+        assert!(urls.contains(&"https://example.com/after-cancel-ordinary".to_owned()));
+        assert!(queued_record_names(&queue).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn partial_batch_rewrites_queue_record_so_restart_does_not_duplicate_opened_link() {
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        enqueue(
+            &queue,
+            &[
+                "https://free.test/first".to_owned(),
+                "https://ask.test/second".to_owned(),
+            ],
+        )
+        .unwrap();
+
+        let hooks = serde_json::json!({"hooks": [
+            {"name": "Ask", "on": "tab.opening", "match": ["*://ask.test/*"], "run": ["/bin/cat"]}
+        ]});
+        let mut approvals = ardia_state::automation_rules::Approvals::default();
+        for hook in ardia_state::automation_rules::parse_hooks_document(&hooks).hooks {
+            if let Some(rule) = ardia_state::automation_rules::approval_for(&hook) {
+                approvals.approve(rule, 1.0);
+            }
+        }
+        std::fs::create_dir_all(data.path().join("config")).unwrap();
+        std::fs::write(data.path().join("config/hooks.json"), hooks.to_string()).unwrap();
+        std::fs::write(
+            data.path()
+                .join(ardia_state::automation_rules::APPROVALS_DOC),
+            approvals.to_value().to_string(),
+        )
+        .unwrap();
+
+        {
+            let first = disk_coordinator(data.path(), &queue);
+            first.start();
+            first
+                .dispatch_action(ardia_state::actions::Action::UpdateSettings {
+                    patch: ardia_state::settings::SettingsPatch::new()
+                        .set("openLinksInLittleArdia", false),
+                    from_sync: false,
+                })
+                .unwrap();
+            let connection = 9_617_201;
+            struct Sink;
+            impl io::Write for Sink {
+                fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                    Ok(buf.len())
+                }
+
+                fn flush(&mut self) -> io::Result<()> {
+                    Ok(())
+                }
+            }
+            crate::control_events::connected(
+                connection,
+                std::sync::Arc::new(parking_lot::Mutex::new(Box::new(Sink))),
+            );
+            first
+                .control_subscribe(
+                    connection,
+                    &serde_json::json!({"events": [], "hooks": hooks["hooks"]}),
+                )
+                .unwrap();
+            assert_eq!(deliver_queued_in(&queue, None, &first).links, 2);
+            first.pump();
+            assert!(first.store().flush(Duration::from_secs(30)));
+            assert!(tab_urls(&first).contains(&"https://free.test/first".to_owned()));
+            assert!(!tab_urls(&first).contains(&"https://ask.test/second".to_owned()));
+            let names = queued_record_names(&queue);
+            assert_eq!(names.len(), 1);
+            let remaining =
+                std::fs::read_to_string(queue.join(&names[0])).expect("rewritten record");
+            assert!(
+                !remaining.contains("https://free.test/first"),
+                "opened link removed from record: {remaining}"
+            );
+            assert!(
+                remaining.contains("https://ask.test/second"),
+                "pending link kept in record: {remaining}"
+            );
+            crate::control_events::closed(connection);
+        }
+
+        let second = disk_coordinator(data.path(), &queue);
+        assert_eq!(deliver_queued_in(&queue, None, &second).links, 1);
+        second.start();
+        apply_shell_browser_windows(&second);
+        assert!(second.store().flush(Duration::from_secs(30)));
+        let urls = tab_urls(&second);
+        assert_eq!(
+            urls.iter()
+                .filter(|url| url.as_str() == "https://free.test/first")
+                .count(),
+            1,
+            "already-opened link is not duplicated after restart"
+        );
+        assert_eq!(
+            urls.iter()
+                .filter(|url| url.as_str() == "https://ask.test/second")
+                .count(),
+            1,
+            "unopened link replays on restart"
+        );
+        assert!(queued_record_names(&queue).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn queued_settings_link_stays_on_disk_until_shell_applies_effect() {
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        enqueue(&queue, &["ardia://settings/general".to_owned()]).unwrap();
+
+        let app = disk_coordinator(data.path(), &queue);
+        assert_eq!(deliver_queued_in(&queue, None, &app).links, 1);
+        app.start();
+        assert!(app.store().flush(Duration::from_secs(30)));
+        let effects = app.take_effects();
+        assert!(
+            effects
+                .iter()
+                .any(|effect| matches!(effect, crate::coordinator::ShellEffect::OpenSettings(_))),
+            "settings effect emitted"
+        );
+        assert_eq!(
+            queued_record_names(&queue).len(),
+            1,
+            "record stays on disk until shell applies OpenSettings"
+        );
+
+        app.note_settings_opened();
+        assert!(app.store().flush(Duration::from_secs(30)));
+        assert!(
+            queued_record_names(&queue).is_empty(),
+            "record unlinks after shell applies OpenSettings"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cleanup_verifies_file_inode_and_never_chmods_replaced_queue_dir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        let file = enqueue(&queue, &["https://example.com/original".to_owned()]).unwrap();
+        let app = disk_coordinator(data.path(), &queue);
+        app.store().hold_saves();
+        assert_eq!(deliver_queued_in(&queue, None, &app).links, 1);
+
+        let replacement = serde_json::json!({
+            "version": 1,
+            "queuedAt": now_ms() as u64,
+            "urls": ["https://example.com/replacement"]
+        })
+        .to_string();
+        let staged_replacement = queue.join(".replacement.json");
+        std::fs::write(&staged_replacement, &replacement).unwrap();
+        std::fs::rename(&staged_replacement, &file).unwrap();
+
+        app.start();
+        apply_shell_browser_windows(&app);
+        app.store().release_saves();
+        assert!(app.store().flush(Duration::from_secs(30)));
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            replacement,
+            "a replacement file with the same name is never unlinked"
+        );
+
+        let data2 = tempfile::tempdir().unwrap();
+        let queue2 = queue_in(cache.path(), data2.path());
+        let file2 = enqueue(&queue2, &["https://example.com/dir-replace".to_owned()]).unwrap();
+        let app2 = disk_coordinator(data2.path(), &queue2);
+        app2.store().hold_saves();
+        assert_eq!(deliver_queued_in(&queue2, None, &app2).links, 1);
+
+        let moved = cache.path().join("moved-aside");
+        std::fs::rename(&queue2, &moved).unwrap();
+        std::fs::create_dir(&queue2).unwrap();
+        std::fs::set_permissions(&queue2, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let keep = queue2.join(file2.file_name().unwrap());
+        std::fs::write(&keep, b"keep-in-replaced-dir").unwrap();
+
+        app2.start();
+        apply_shell_browser_windows(&app2);
+        app2.store().release_saves();
+        assert!(app2.store().flush(Duration::from_secs(30)));
+        assert_eq!(
+            std::fs::metadata(&queue2).unwrap().permissions().mode() & 0o777,
+            0o755,
+            "cleanup never chmods a replaced queue directory"
+        );
+        assert_eq!(std::fs::read(&keep).unwrap(), b"keep-in-replaced-dir");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn legacy_open_queued_senders_and_receivers_remain_compatible() {
+        use std::io::BufRead;
+        use std::os::unix::net::UnixListener;
+
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        let file = enqueue(&queue, &["https://example.com/legacy-sender".to_owned()]).unwrap();
+        let record = file.file_name().unwrap().to_str().unwrap().to_owned();
+        let config = test_launch_config(data.path(), &[]);
+
+        let app = disk_coordinator(data.path(), &queue);
+        let _server = crate::ipc::socket::ControlServer::start(config.socket_path(), &app).unwrap();
+        let mut running =
+            RunningArdia::connect(&config.socket_path(), Duration::from_secs(2)).unwrap();
+        let reply = running
+            .ask(
+                0,
+                crate::control_protocol::OPEN_QUEUED,
+                serde_json::json!({ "record": record }),
+            )
+            .unwrap();
+        assert!(matches!(reply, Reply::Answered(_)));
+        assert!(
+            !file.exists(),
+            "legacy sender without defer_unlink sees record removed"
+        );
+        app.start();
+        assert!(app.store().flush(Duration::from_secs(30)));
+        assert!(tab_urls(&app).contains(&"https://example.com/legacy-sender".to_owned()));
+
+        let data2 = tempfile::tempdir().unwrap();
+        let queue2 = queue_in(cache.path(), data2.path());
+        let config2 = test_launch_config(data2.path(), &["https://example.com/old-receiver"]);
+        let socket2 = config2.socket_path();
+        let listener = UnixListener::bind(&socket2).unwrap();
+        let queue_for_server = queue2.clone();
+        let server = std::thread::spawn(move || {
+            let mut drained = Vec::new();
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                let mut reader = io::BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 {
+                        break;
+                    }
+                    let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    assert_eq!(req["method"], crate::control_protocol::OPEN_QUEUED);
+                    if req["params"].get("defer_unlink").is_some() {
+                        writeln!(
+                            stream,
+                            "{}",
+                            serde_json::json!({
+                                "id": req["id"],
+                                "error": {
+                                    "code": "bad_request",
+                                    "message": "open_queued: This method takes no defer_unlink (it takes record)."
+                                }
+                            })
+                        )
+                        .unwrap();
+                    } else {
+                        let rec = req["params"]["record"].as_str().unwrap();
+                        take_queued_each(
+                            &queue_for_server,
+                            Some(rec),
+                            || false,
+                            |u| {
+                                drained.extend(u);
+                            },
+                        );
+                        writeln!(
+                            stream,
+                            "{}",
+                            serde_json::json!({ "id": req["id"], "result": { "opened": 1 } })
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+            drained
+        });
+
+        assert_eq!(
+            leave_for_later(&config2, Some(&queue2), "Another Ardia"),
+            Some(0)
+        );
+        assert_eq!(server.join().unwrap(), ["https://example.com/old-receiver"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn transient_unlink_failure_retries_without_reopening() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        enqueue(&queue, &["https://example.com/retry-unlink".to_owned()]).unwrap();
+
+        let app = disk_coordinator(data.path(), &queue);
+        app.store().hold_saves();
+        assert_eq!(deliver_queued_in(&queue, None, &app).links, 1);
+        std::fs::set_permissions(&queue, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+        app.start();
+        apply_shell_browser_windows(&app);
+        app.store().release_saves();
+        assert!(app.store().flush(Duration::from_secs(30)));
+        assert_eq!(
+            queued_record_names(&queue).len(),
+            1,
+            "record remains when unlink fails transiently"
+        );
+
+        std::fs::set_permissions(&queue, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let retry = deliver_queued_in(&queue, None, &app);
+        assert_eq!(retry.links, 0, "retry unlinks without reopening the link");
+        assert!(queued_record_names(&queue).is_empty());
+        assert_eq!(
+            tab_urls(&app)
+                .iter()
+                .filter(|url| url.as_str() == "https://example.com/retry-unlink")
+                .count(),
+            1
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn explicit_accepted_false_is_rejected_even_when_record_file_is_gone() {
+        use std::io::BufRead;
+        use std::os::unix::net::UnixListener;
+
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        let config = test_launch_config(data.path(), &["https://example.com/rejected-gone"]);
+        let socket = config.socket_path();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let queue_for_server = queue.clone();
+        let server = std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                let mut line = String::new();
+                if io::BufReader::new(&stream).read_line(&mut line).unwrap() == 0 {
+                    continue;
+                }
+                let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+                let rec = req["params"]["record"].as_str().unwrap();
+                let _ = std::fs::remove_file(queue_for_server.join(rec));
+                writeln!(
+                    stream,
+                    "{}",
+                    serde_json::json!({
+                        "id": req["id"],
+                        "result": { "opened": 0, "accepted": false }
+                    })
+                )
+                .unwrap();
+            }
+        });
+
+        assert_eq!(
+            leave_for_later(&config, Some(&queue), "Another Ardia"),
+            None
+        );
+        server.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn little_ardia_queued_link_stays_on_disk_until_shell_opens_window() {
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        enqueue(&queue, &["https://example.com/little-ardia".to_owned()]).unwrap();
+
+        let app = disk_coordinator(data.path(), &queue);
+        assert_eq!(deliver_queued_in(&queue, None, &app).links, 1);
+        app.start();
+        assert!(app.store().flush(Duration::from_secs(30)));
+        assert!(
+            tab_urls(&app).contains(&"https://example.com/little-ardia".to_owned()),
+            "little ardia window created in state"
+        );
+        assert_eq!(
+            queued_record_names(&queue).len(),
+            1,
+            "little ardia record stays on disk until shell opens the window"
+        );
+
+        let opened = apply_shell_browser_windows(&app);
+        assert!(opened >= 1);
+        assert!(app.store().flush(Duration::from_secs(30)));
+        assert!(
+            queued_record_names(&queue).is_empty(),
+            "little ardia record unlinks after shell opens its window"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn concurrent_pump_and_stage_never_strands_queued_record() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        let app = disk_coordinator(data.path(), &queue);
+        app.start();
+        app.dispatch_action(ardia_state::actions::Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("openLinksInLittleArdia", false),
+            from_sync: false,
+        })
+        .unwrap();
+        assert!(app.store().flush(Duration::from_secs(30)));
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_sender = stop.clone();
+        let app_sender = app.clone();
+        let queue_sender = queue.clone();
+        let count = 24usize;
+        let producer = std::thread::spawn(move || {
+            for index in 0..count {
+                let file = enqueue(
+                    &queue_sender,
+                    &[format!("https://example.com/concurrent-{index}")],
+                )
+                .unwrap();
+                let name = file.file_name().unwrap().to_str().unwrap().to_owned();
+                let delivered = deliver_queued_in(&queue_sender, Some(&name), &app_sender);
+                assert!(delivered.accepted);
+                std::thread::yield_now();
+            }
+            stop_sender.store(true, Ordering::Release);
+        });
+
+        while !stop.load(Ordering::Acquire) {
+            app.pump();
+            std::thread::yield_now();
+        }
+        producer.join().unwrap();
+        app.pump();
+        assert!(app.store().flush(Duration::from_secs(30)));
+        assert!(
+            queued_record_names(&queue).is_empty(),
+            "no queued record stranded by concurrent pump"
+        );
+        let urls = tab_urls(&app);
+        for index in 0..count {
+            let expected = format!("https://example.com/concurrent-{index}");
+            assert_eq!(
+                urls.iter().filter(|url| **url == expected).count(),
+                1,
+                "{expected} opened exactly once"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_settings_window_open_keeps_queued_record_on_disk() {
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        enqueue(&queue, &["ardia://settings/general".to_owned()]).unwrap();
+
+        let app = disk_coordinator(data.path(), &queue);
+        assert_eq!(deliver_queued_in(&queue, None, &app).links, 1);
+        app.start();
+        let _ = app.take_effects();
+        app.note_settings_failed();
+        assert!(app.store().flush(Duration::from_secs(30)));
+        assert_eq!(
+            queued_record_names(&queue).len(),
+            1,
+            "failed settings open leaves record on disk"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inflight_opening_hook_during_shutdown_defers_until_quit_cancelled() {
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        enqueue(&queue, &["https://ask.test/deferred-quit".to_owned()]).unwrap();
+
+        let hooks = serde_json::json!({"hooks": [
+            {"name": "Ask", "on": "tab.opening", "match": ["*://ask.test/*"], "run": ["/bin/cat"]}
+        ]});
+        let mut approvals = ardia_state::automation_rules::Approvals::default();
+        for hook in ardia_state::automation_rules::parse_hooks_document(&hooks).hooks {
+            if let Some(rule) = ardia_state::automation_rules::approval_for(&hook) {
+                approvals.approve(rule, 1.0);
+            }
+        }
+        std::fs::create_dir_all(data.path().join("config")).unwrap();
+        std::fs::write(data.path().join("config/hooks.json"), hooks.to_string()).unwrap();
+        std::fs::write(
+            data.path()
+                .join(ardia_state::automation_rules::APPROVALS_DOC),
+            approvals.to_value().to_string(),
+        )
+        .unwrap();
+
+        let app = disk_coordinator(data.path(), &queue);
+        app.start();
+        app.dispatch_action(ardia_state::actions::Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("openLinksInLittleArdia", false),
+            from_sync: false,
+        })
+        .unwrap();
+        let connection = 9_617_202;
+        let buffer = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<u8>::new()));
+        struct Capture(std::sync::Arc<parking_lot::Mutex<Vec<u8>>>);
+        impl io::Write for Capture {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        crate::control_events::connected(
+            connection,
+            std::sync::Arc::new(parking_lot::Mutex::new(Box::new(Capture(buffer.clone())))),
+        );
+        app.control_subscribe(
+            connection,
+            &serde_json::json!({"events": [], "hooks": hooks["hooks"]}),
+        )
+        .unwrap();
+
+        let parked_before = app.poll_parked();
+        assert_eq!(deliver_queued_in(&queue, None, &app).links, 1);
+        app.pump();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let decide_id = loop {
+            app.pump();
+            let text = String::from_utf8_lossy(&buffer.lock()).into_owned();
+            if let Some(id) = text.lines().find_map(|line| {
+                serde_json::from_str::<serde_json::Value>(line)
+                    .ok()
+                    .and_then(|v| v.get("decide")?.as_str().map(str::to_owned))
+            }) {
+                break id;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "decide ask never arrived"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(
+            app.poll_parked(),
+            parked_before + 1,
+            "opening hook is parked waiting for answer"
+        );
+
+        app.hold_for_quit();
+        crate::control_decide::answer(
+            connection,
+            &serde_json::json!({
+                "decide": decide_id,
+                "answer": {"url": "https://rewritten.example/deferred-quit"}
+            }),
+        )
+        .unwrap();
+        for _ in 0..8 {
+            app.poll_parked();
+            app.pump();
+        }
+        assert_eq!(
+            app.poll_parked(),
+            parked_before,
+            "hook continuation resolved during shutdown"
+        );
+        assert!(
+            !tab_urls(&app).contains(&"https://ask.test/deferred-quit".to_owned())
+                && !tab_urls(&app).contains(&"https://rewritten.example/deferred-quit".to_owned()),
+            "hook resolving during shutdown does not open tab"
+        );
+        assert_eq!(
+            queued_record_names(&queue).len(),
+            1,
+            "record stays on disk during shutdown"
+        );
+
+        crate::control_events::closed(connection);
+        app.quit_cancelled_by_engine();
+        for _ in 0..8 {
+            app.poll_parked();
+            app.pump();
+        }
+        assert!(app.store().flush(Duration::from_secs(30)));
+        assert!(
+            tab_urls(&app).contains(&"https://rewritten.example/deferred-quit".to_owned()),
+            "deferred continuation keeps hook verdict after quit is cancelled"
+        );
+        assert!(queued_record_names(&queue).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn transient_partial_batch_rewrite_error_retries_on_next_scan() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        enqueue(
+            &queue,
+            &[
+                "https://free.test/rewrite-first".to_owned(),
+                "https://ask.test/rewrite-second".to_owned(),
+            ],
+        )
+        .unwrap();
+
+        let hooks = serde_json::json!({"hooks": [
+            {"name": "Ask", "on": "tab.opening", "match": ["*://ask.test/*"], "run": ["/bin/cat"]}
+        ]});
+        let mut approvals = ardia_state::automation_rules::Approvals::default();
+        for hook in ardia_state::automation_rules::parse_hooks_document(&hooks).hooks {
+            if let Some(rule) = ardia_state::automation_rules::approval_for(&hook) {
+                approvals.approve(rule, 1.0);
+            }
+        }
+        std::fs::create_dir_all(data.path().join("config")).unwrap();
+        std::fs::write(data.path().join("config/hooks.json"), hooks.to_string()).unwrap();
+        std::fs::write(
+            data.path()
+                .join(ardia_state::automation_rules::APPROVALS_DOC),
+            approvals.to_value().to_string(),
+        )
+        .unwrap();
+
+        let app = disk_coordinator(data.path(), &queue);
+        app.start();
+        app.dispatch_action(ardia_state::actions::Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("openLinksInLittleArdia", false),
+            from_sync: false,
+        })
+        .unwrap();
+        let connection = 9_617_203;
+        struct Sink;
+        impl io::Write for Sink {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        crate::control_events::connected(
+            connection,
+            std::sync::Arc::new(parking_lot::Mutex::new(Box::new(Sink))),
+        );
+        app.control_subscribe(
+            connection,
+            &serde_json::json!({"events": [], "hooks": hooks["hooks"]}),
+        )
+        .unwrap();
+
+        app.store().hold_saves();
+        assert_eq!(deliver_queued_in(&queue, None, &app).links, 2);
+        std::fs::set_permissions(&queue, std::fs::Permissions::from_mode(0o500)).unwrap();
+        app.pump();
+        app.store().release_saves();
+        assert!(app.store().flush(Duration::from_secs(30)));
+        let names = queued_record_names(&queue);
+        assert_eq!(names.len(), 1);
+        let before_retry = std::fs::read_to_string(queue.join(&names[0])).unwrap();
+        assert!(
+            before_retry.contains("https://free.test/rewrite-first"),
+            "transient error kept original record before retry"
+        );
+
+        std::fs::set_permissions(&queue, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let retry = deliver_queued_in(&queue, None, &app);
+        assert_eq!(retry.links, 0);
+        let after_retry = std::fs::read_to_string(queue.join(&names[0])).unwrap();
+        assert!(
+            !after_retry.contains("https://free.test/rewrite-first"),
+            "retry rewrote out the persisted link: {after_retry}"
+        );
+        assert!(after_retry.contains("https://ask.test/rewrite-second"));
+        crate::control_events::closed(connection);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replaced_queued_record_is_not_marked_recently_opened() {
+        let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let queue = queue_in(cache.path(), data.path());
+        let file = enqueue(
+            &queue,
+            &["https://example.com/original-before-replace".to_owned()],
+        )
+        .unwrap();
+        let name = file.file_name().unwrap().to_str().unwrap().to_owned();
+
+        let app = disk_coordinator(data.path(), &queue);
+        app.start();
+        app.dispatch_action(ardia_state::actions::Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("openLinksInLittleArdia", false),
+            from_sync: false,
+        })
+        .unwrap();
+        app.store().hold_saves();
+        assert_eq!(deliver_queued_in(&queue, Some(&name), &app).links, 1);
+        app.pump();
+
+        let staged = queue.join(".replacement-record.json");
+        let replacement = serde_json::json!({
+            "version": QUEUE_VERSION,
+            "queuedAt": now_ms(),
+            "urls": ["https://example.com/replacement-after-replace"]
+        })
+        .to_string();
+        std::fs::write(&staged, &replacement).unwrap();
+        std::fs::rename(&staged, &file).unwrap();
+
+        app.store().release_saves();
+        assert!(app.store().flush(Duration::from_secs(30)));
+        assert!(file.exists(), "replacement record is preserved on disk");
+
+        let delivery = deliver_queued_in(&queue, Some(&name), &app);
+        assert!(delivery.accepted);
+        assert_eq!(
+            delivery.links, 1,
+            "replacement record with new inode is staged rather than skipped as recently opened"
+        );
+        app.pump();
+        assert!(app.store().flush(Duration::from_secs(30)));
+        assert!(
+            tab_urls(&app).contains(&"https://example.com/replacement-after-replace".to_owned())
+        );
+        assert!(
+            !file.exists(),
+            "replacement record is removed once opened and saved"
         );
     }
 }

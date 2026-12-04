@@ -249,7 +249,9 @@ impl Shell {
             ) if !self.presented_browser => {
                 self.onboarding_waits = Some(kind);
             }
-            ShellEffect::OpenUtility(kind) => self.open_utility(kind, cx),
+            ShellEffect::OpenUtility(kind) => {
+                let _ = self.open_utility(kind, cx);
+            }
             ShellEffect::UtilityCommand { kind, command } => {
                 if let Some(handle) = self.utility.get(&kind).copied() {
                     let ran = handle.update(cx, |_, window, cx| {
@@ -264,7 +266,8 @@ impl Shell {
                 if let Some(destination) = destination {
                     ardia_ui::settings::request(destination, cx);
                 }
-                self.open_utility(UtilityWindowKind::Settings, cx);
+                let opened = self.open_utility(UtilityWindowKind::Settings, cx);
+                self.coordinator.note_settings_effect(opened);
             }
             ShellEffect::OpenPluginSettings(name) => {
                 ardia_ui::settings::request_plugin_page(&name, cx);
@@ -687,6 +690,7 @@ impl Shell {
         } else if host.is_some() {
             self.present(&window, handle, opening.as_ref(), cx);
         }
+        self.coordinator.note_browser_window_opened(&window);
         self.presented_browser = true;
         self.opened_browser = true;
         if let Some(kind) = self.onboarding_waits.take() {
@@ -725,7 +729,7 @@ impl Shell {
         }
     }
 
-    fn open_utility(&mut self, kind: UtilityWindowKind, cx: &mut App) {
+    fn open_utility(&mut self, kind: UtilityWindowKind, cx: &mut App) -> bool {
         if let Some(handle) = self.utility.get(&kind).copied() {
             let background = self.coordinator.config().background;
             let alive = handle
@@ -736,7 +740,7 @@ impl Shell {
                 })
                 .is_ok();
             if alive {
-                return;
+                return true;
             }
             self.utility.remove(&kind);
         }
@@ -762,6 +766,7 @@ impl Shell {
         if let Some(opening) = opening {
             opening.opened(opened.as_ref().map_or(0, |h| h.window_id().as_u64()));
         }
+        let opened_real = opened.is_ok();
         let handle = match opened {
             Ok(handle) => {
                 let background = self.coordinator.config().background;
@@ -789,7 +794,7 @@ impl Shell {
                     }
                     Err(problem) => {
                         log::error!("{kind:?} has no window on screen: {problem}");
-                        return;
+                        return false;
                     }
                 }
             }
@@ -804,6 +809,7 @@ impl Shell {
             });
         }
         self.utility.insert(kind, handle);
+        opened_real
     }
 
     #[cfg(target_os = "macos")]

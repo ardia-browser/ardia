@@ -2688,6 +2688,71 @@ mod official_updates_flow {
     }
 
     #[test]
+    fn an_approval_decided_on_superseded_evidence_is_not_committed() {
+        use super::super::official_updates::{Basis, Source};
+        let dir = tempfile::tempdir().unwrap();
+        let next = archive("1.1.0", r#","permissions":{"storage":true}"#);
+        let (service, next_sha) = installed_then_pinned(dir.path(), &next);
+        let old_approved = read_records(&service.folders().data_dir)["kit"]
+            .approved
+            .clone()
+            .expect("old approval");
+        let entry = service.folders().pin[0].clone();
+        let source = service.folders().data_dir.join("source");
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        crate::plugins::official::fetch(
+            &entry,
+            &service.folders().pin,
+            &service.official_store(),
+            Some(&source),
+            &crate::plugins::official::HttpDownload,
+            &cancel,
+            &mut |_, _| {},
+        )
+        .expect("fetch next");
+        assert!(service.official_store().activate("kit", &next_sha));
+        service.start();
+        wait_for(|| {
+            service
+                .state
+                .lock()
+                .listings
+                .get("kit")
+                .is_some_and(|l| l.hash.is_some() && l.hash.as_deref() != Some(old_approved.as_str()))
+        });
+        let listing = service.state.lock().listings.get("kit").cloned().unwrap();
+        let updated = || crate::plugins::records::AutoUpdate {
+            from: Some("1.0.0".into()),
+            to: Some("1.1.0".into()),
+            added: Vec::new(),
+            runtime: false,
+        };
+        let approved_now = || read_records(&service.folders().data_dir)["kit"].approved.clone();
+
+        let superseded = Basis::of("an-approval-replaced-meanwhile", Source::Listing, &listing).unwrap();
+        assert!(!service.approve_update("kit", &listing, updated(), &superseded));
+        assert_eq!(approved_now(), Some(old_approved.clone()));
+
+        let mut rescanned = listing.clone();
+        rescanned.hash = Some("a-copy-seen-before-a-rescan".into());
+        let stale_copy = Basis::of(&old_approved, Source::Listing, &rescanned).unwrap();
+        assert!(!service.approve_update("kit", &rescanned, updated(), &stale_copy));
+        assert_eq!(approved_now(), Some(old_approved.clone()));
+
+        let basis = Basis::of(&old_approved, Source::Listing, &listing).unwrap();
+        service.state.lock().records.get_mut("kit").unwrap().enabled = false;
+        assert!(!service.approve_update("kit", &listing, updated(), &basis));
+        service.state.lock().records.get_mut("kit").unwrap().enabled = true;
+        assert_eq!(approved_now(), Some(old_approved.clone()));
+
+        assert!(!service.approve_update("kit", &listing, updated(), &Basis::of(&old_approved, Source::Candidate, &listing).unwrap()));
+
+        assert!(service.approve_update("kit", &listing, updated(), &basis));
+        assert_eq!(approved_now(), listing.hash.clone());
+        service.stop_all();
+    }
+
+    #[test]
     fn a_bundled_approval_of_an_older_trusted_copy_migrates_and_updates_to_pinned() {
         let _started = crate::telemetry::test_client::start_shared(true);
         let dir = tempfile::tempdir().unwrap();

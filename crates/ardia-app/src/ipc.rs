@@ -575,6 +575,15 @@ impl AppCoordinator {
 #[path = "ipc_wire.rs"]
 pub mod wire;
 
+pub(crate) fn join_unless_current(thread: std::thread::JoinHandle<()>) -> bool {
+    if thread.thread().id() == std::thread::current().id() {
+        drop(thread);
+        return false;
+    }
+    let _ = thread.join();
+    true
+}
+
 #[cfg(windows)]
 #[path = "ipc_pipe.rs"]
 pub mod socket;
@@ -613,10 +622,19 @@ pub mod socket {
         identity: Option<(u64, u64)>,
         stop: Arc<AtomicBool>,
         exited: Arc<AtomicBool>,
+        scope: crate::control_scope::ControlScope,
         wake: Option<UnixStream>,
         thread: Option<JoinHandle<()>>,
         open: Open,
         _lock: std::fs::File,
+    }
+
+    fn only_owner_can_connect(path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_ok_and(|meta| {
+            meta.file_type().is_socket()
+                && meta.uid() == unsafe { libc::geteuid() }
+                && meta.mode() & 0o777 == 0o600
+        })
     }
 
     fn identity(path: &Path) -> Option<(u64, u64)> {
@@ -877,13 +895,18 @@ pub mod socket {
                 format!("Couldn't open the socket's lock file ({problem})."),
             )
         })?;
-        if !only_owner_can_read(&lock)
-            || unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0
-        {
+        if !only_owner_can_read(&lock) {
+            ardia_telemetry::counts::count("cli_socket_lock_refusals");
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "The socket's lock file isn't yours alone, so Ardia won't serve this data folder.",
+            ));
+        }
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             ardia_telemetry::counts::count("cli_socket_lock_refusals");
             return Err(io::Error::new(
                 io::ErrorKind::AddrInUse,
-                "Another Ardia is serving this data folder, or its lock file isn't yours alone.",
+                "Another Ardia is serving this data folder.",
             ));
         }
         Ok(lock)
@@ -1129,13 +1152,13 @@ pub mod socket {
             let exited = Arc::new(AtomicBool::new(false));
             let weak = Arc::downgrade(coordinator);
             let open: Open = Arc::default();
+            let scope = crate::control_scope::ControlScope::current();
             let thread = std::thread::Builder::new()
                 .name("ardia-control".into())
                 .spawn({
                     let stop = stop.clone();
                     let exited = exited.clone();
                     let open = open.clone();
-                    let scope = crate::control_scope::ControlScope::current();
                     move || scope.run(|| accept_loop(listener, woken, weak, stop, exited, open))
                 })?;
             log::info!("control socket at {}", path.display());
@@ -1144,6 +1167,7 @@ pub mod socket {
                 path,
                 stop,
                 exited,
+                scope,
                 wake: Some(wake),
                 thread: Some(thread),
                 open,
@@ -1155,11 +1179,16 @@ pub mod socket {
             &self.path
         }
 
+        pub fn scope(&self) -> crate::control_scope::ControlScope {
+            self.scope
+        }
+
         pub fn healthy(&self) -> bool {
             !self.stop.load(Ordering::Acquire)
                 && !self.exited.load(Ordering::Acquire)
                 && self.identity.is_some()
                 && identity(&self.path) == self.identity
+                && only_owner_can_connect(&self.path)
         }
     }
 
@@ -1176,7 +1205,7 @@ pub mod socket {
                 let _ = stream.shutdown(std::net::Shutdown::Both);
             }
             if let Some(thread) = self.thread.take() {
-                let _ = thread.join();
+                super::join_unless_current(thread);
             }
             if self.identity.is_some() && identity(&self.path) == self.identity {
                 let _ = std::fs::remove_file(&self.path);
@@ -1790,6 +1819,246 @@ pub mod socket {
             assert!(UnixStream::connect(&socket).is_ok());
             app.stop_control_socket();
         }
+
+        fn control_app(folder: &Path, launch: &str) -> Arc<AppCoordinator> {
+            let mut session = ardia_state::persistence::session::SessionData::fresh(
+                ardia_state::persistence::session::LoadOptions::default(),
+            );
+            session.settings.cli_control = true;
+            let store = Arc::new(ardia_state::BrowserStore::in_memory(
+                ardia_state::BrowserState::from_session(session, 1_795_000_000_000),
+                ardia_state::ids::IdGen::with_launch(launch),
+            ));
+            let engine: Arc<dyn ardia_engine::BrowserEngine> =
+                Arc::new(ardia_engine::MockBrowserEngine::started());
+            AppCoordinator::new(
+                store,
+                engine,
+                crate::CoordinatorConfig {
+                    data_dir: Some(folder.to_path_buf()),
+                    ..crate::CoordinatorConfig::default()
+                },
+            )
+        }
+
+        fn wait_until(what: &str, condition: impl Fn() -> bool) {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while !condition() {
+                assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        #[test]
+        fn a_persistently_held_lock_retries_a_bounded_number_of_times() {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let dir = tempfile::tempdir().expect("dir");
+            let folder = private_folder(&dir, "data");
+            let socket = folder.join("ArdiaControl.sock");
+            let app = control_app(&folder, "ipc-held-lock");
+            app.set_control_socket_retry_delay(Duration::from_millis(1));
+            let held = take_lock(&socket).expect("another instance holds the lock");
+            app.configure_control_socket(folder.clone(), Some(socket.clone()));
+            wait_until("retries to run out", || {
+                app.control_socket_retry_state() == (false, 20)
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            assert_eq!(app.control_socket_retry_state(), (false, 20));
+            assert!(!app.control_socket_healthy());
+            drop(held);
+            assert!(app.ensure_control_socket());
+            assert_eq!(app.control_socket_retry_state(), (false, 0));
+            app.stop_control_socket();
+        }
+
+        #[test]
+        fn a_socket_whose_mode_was_changed_is_unhealthy_and_is_recreated() {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let dir = tempfile::tempdir().expect("dir");
+            let folder = private_folder(&dir, "data");
+            let socket = folder.join("ArdiaControl.sock");
+            let app = control_app(&folder, "ipc-socket-mode");
+            app.configure_control_socket(folder.clone(), Some(socket.clone()));
+            assert!(app.control_socket_healthy());
+            std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o000))
+                .expect("chmod");
+            assert!(!app.control_socket_healthy());
+            app.check_control_socket_health();
+            assert!(app.control_socket_healthy());
+            assert_eq!(
+                std::fs::symlink_metadata(&socket).expect("socket").mode() & 0o777,
+                0o600
+            );
+            assert!(UnixStream::connect(&socket).is_ok());
+            app.stop_control_socket();
+        }
+
+        #[test]
+        fn wake_recovery_from_another_scope_restarts_the_socket_in_its_own_scope() {
+            let registered = crate::control_scope::ControlScope::fresh();
+            let _entered = registered.enter();
+            let dir = tempfile::tempdir().expect("dir");
+            let folder = private_folder(&dir, "data");
+            let socket = folder.join("ArdiaControl.sock");
+            let app = control_app(&folder, "ipc-wake-scope");
+            app.configure_control_socket(folder.clone(), Some(socket.clone()));
+            std::fs::remove_file(&socket).expect("lost during sleep");
+            let waker = Arc::clone(&app);
+            std::thread::spawn(move || {
+                assert_eq!(
+                    crate::control_scope::ControlScope::current(),
+                    crate::control_scope::ControlScope::PROCESS
+                );
+                waker.on_system_wake();
+                waker.check_control_socket_health();
+            })
+            .join()
+            .expect("waker");
+            assert!(app.control_socket_healthy());
+            assert_eq!(app.control_socket_server_scope(), Some(registered));
+            app.stop_control_socket();
+        }
+
+        struct SwitchablePeer(parking_lot::Mutex<crate::control_peer::ControlPeer>);
+
+        impl crate::control_doorbell::PeerSource for SwitchablePeer {
+            fn identify(
+                &self,
+                _: std::os::fd::RawFd,
+            ) -> Option<(crate::control_peer::ControlPeer, crate::control_peer::PeerToken)>
+            {
+                let peer = self.0.lock().clone();
+                let token = crate::control_peer::token_for(
+                    unsafe { libc::geteuid() },
+                    unsafe { libc::getegid() },
+                    peer.pid,
+                    1,
+                )?;
+                Some((peer, token))
+            }
+
+            fn alive(&self, _: &crate::control_peer::PeerToken) -> bool {
+                true
+            }
+        }
+
+        fn command_line(cdhash: &str, path: &str) -> crate::control_peer::ControlPeer {
+            crate::control_peer::ControlPeer {
+                pid: 4242,
+                path: Some(path.to_owned()),
+                identifier: None,
+                signer: crate::control_peer::Signer::Other,
+                developer: None,
+                cdhash: Some(cdhash.to_owned()),
+                hardened: false,
+                bundle_name: None,
+            }
+        }
+
+        fn ask_status(app: &Arc<AppCoordinator>, socket: &Path, wait: Duration) -> Option<Value> {
+            use std::io::BufRead;
+            let mut stream = UnixStream::connect(socket).expect("connect");
+            writeln!(stream, "{}", serde_json::json!({"id": 7, "method": "status"}))
+                .expect("send");
+            let (sender, answered) = std::sync::mpsc::channel();
+            let reader = stream.try_clone().expect("reader");
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                if BufReader::new(reader).read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let _ = sender.send(line);
+                }
+            });
+            let deadline = std::time::Instant::now() + wait;
+            while std::time::Instant::now() < deadline {
+                app.pump();
+                if let Ok(line) = answered.try_recv() {
+                    return serde_json::from_str(&line).ok();
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+            None
+        }
+
+        #[test]
+        fn an_updated_command_line_client_needs_a_fresh_decision_while_the_approved_one_is_served()
+        {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let dir = tempfile::tempdir().expect("dir");
+            let folder = private_folder(&dir, "data");
+            let socket = folder.join("ArdiaControl.sock");
+            let app = control_app(&folder, "ipc-cli-boundary");
+            app.set_control_policy(crate::control_peer::Policy::default());
+            let installed = "/Users/me/.ardia/plugins/command-line/0.6.0/ardia";
+            let approved = command_line("aaaa", installed);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_secs_f64();
+            let key = approved.approval_key().expect("key");
+            assert!(
+                crate::control_approvals::add(&folder, approved.approval(&key, now, None), now)
+                    .is_some()
+            );
+            let peers = Arc::new(SwitchablePeer(parking_lot::Mutex::new(approved)));
+            app.set_control_peers(peers.clone());
+            app.configure_control_socket(folder.clone(), Some(socket.clone()));
+            assert!(app.control_socket_healthy());
+
+            let served = ask_status(&app, &socket, Duration::from_secs(10))
+                .expect("the approved client is answered");
+            assert_eq!(served["id"], serde_json::json!(7));
+            assert!(served.get("result").is_some(), "{served}");
+            assert!(served.get("error").is_none(), "{served}");
+
+            for updated in [
+                command_line("bbbb", installed),
+                command_line("aaaa", "/Users/me/.ardia/plugins/command-line/0.7.0/ardia"),
+            ] {
+                *peers.0.lock() = updated.clone();
+                assert!(matches!(
+                    crate::control_peer::Policy::default().verdict(
+                        &updated,
+                        &crate::control_approvals::load(&folder, now).entries,
+                        now
+                    ),
+                    crate::control_peer::Verdict::Ask(Some(_))
+                ));
+                let answer = ask_status(&app, &socket, Duration::from_millis(300));
+                assert!(
+                    answer.as_ref().is_none_or(|a| a.get("result").is_none()),
+                    "a changed client is asked again instead of being served: {answer:?}"
+                );
+            }
+            let kept: Vec<String> = crate::control_approvals::load(&folder, now)
+                .entries
+                .into_iter()
+                .map(|approval| approval.key)
+                .collect();
+            assert_eq!(kept, vec![key]);
+            app.stop_control_socket();
+        }
+    }
+}
+
+#[cfg(test)]
+mod join_tests {
+    #[test]
+    fn a_thread_that_drops_its_own_handle_is_never_joined_by_itself() {
+        let (send, receive) = std::sync::mpsc::channel::<std::thread::JoinHandle<()>>();
+        let (done, finished) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let own = receive.recv().expect("own handle");
+            let _ = done.send(super::join_unless_current(own));
+        });
+        let other = std::thread::spawn(|| {});
+        assert!(super::join_unless_current(other));
+        send.send(worker).expect("hand over");
+        assert!(
+            !finished
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("no self-join deadlock")
+        );
     }
 }
 

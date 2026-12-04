@@ -8,6 +8,53 @@ use super::super::official_update::{PromptReason, UpdateVerdict, update_within};
 use super::super::records::{AutoUpdate, MAX_UPDATE_LINES, write_records};
 use super::{PluginService, State};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Source {
+    Candidate,
+    Listing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Basis {
+    approved: String,
+    source: Source,
+    folder_id: String,
+    hash: String,
+}
+
+impl Basis {
+    pub(super) fn of(approved: &str, source: Source, listing: &Listing) -> Option<Self> {
+        Some(Self {
+            approved: approved.to_owned(),
+            source,
+            folder_id: listing.folder_id.clone(),
+            hash: listing.hash.clone()?,
+        })
+    }
+
+    fn holds(&self, state: &State, name: &str) -> bool {
+        let current = match self.source {
+            Source::Candidate => state.candidates.get(name),
+            Source::Listing => state.listings.get(name),
+        };
+        let same_copy = current.is_some_and(|listing| {
+            listing.official
+                && listing.folder_id == self.folder_id
+                && listing.hash.as_deref() == Some(self.hash.as_str())
+        });
+        let listing_official = state.listings.get(name).is_none_or(|l| l.official);
+        let record_same = state.records.get(name).is_some_and(|record| {
+            record.enabled && record.approved.as_deref() == Some(self.approved.as_str())
+        });
+        same_copy
+            && listing_official
+            && record_same
+            && !state.consent.as_ref().is_some_and(|c| c.name == name)
+            && !state.installs.contains_key(name)
+            && !state.update_retries.fetching.contains(name)
+    }
+}
+
 pub const FIRST_RETRY: Duration = Duration::from_secs(10 * 60);
 pub const LAST_RETRY: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -140,10 +187,10 @@ impl PluginService {
     fn reconcile_one(&self, entry: &PinEntry) {
         let name = entry.name.as_str();
         enum Step {
-            Migrate(Option<Listing>, String, bool),
+            Migrate(Option<Listing>, String, bool, Basis),
             CheckActiveDrift(Listing, String),
             Promote(Listing, String),
-            Approve(Listing, AutoUpdate),
+            Approve(Listing, AutoUpdate, Basis),
             Waiting(String, PromptReason),
             Fetch,
             Nothing,
@@ -174,16 +221,22 @@ impl PluginService {
                 .filter(|c| c.read.manifest.is_some() && c.hash.is_some());
             let listed = state.listings.get(name);
             let active = listed.filter(|l| l.folder_id == pinned_folder(entry));
+            let migrate = |listing: &Listing, source: Source, keep: bool, follow_up: bool| {
+                Basis::of(&approved, source, listing).map(|basis| {
+                    Step::Migrate(
+                        keep.then(|| listing.clone()),
+                        basis.hash.clone(),
+                        follow_up,
+                        basis,
+                    )
+                })
+            };
             if let Some(candidate) = candidate.filter(|c| migrated(c)) {
-                Step::Migrate(
-                    Some(candidate.clone()),
-                    candidate.hash.clone().unwrap_or_default(),
-                    false,
-                )
+                migrate(candidate, Source::Candidate, true, false).unwrap_or(Step::Nothing)
             } else if let Some(active) = active.filter(|l| candidate.is_none() && migrated(l)) {
-                Step::Migrate(None, active.hash.clone().unwrap_or_default(), false)
+                migrate(active, Source::Listing, false, false).unwrap_or(Step::Nothing)
             } else if let Some(current) = listed.filter(|l| migrated(l)) {
-                Step::Migrate(None, current.hash.clone().unwrap_or_default(), true)
+                migrate(current, Source::Listing, false, true).unwrap_or(Step::Nothing)
             } else {
                 match candidate {
                     Some(candidate) => {
@@ -203,7 +256,13 @@ impl PluginService {
                             Step::Nothing
                         } else {
                             match update_verdict(&state, entry, candidate) {
-                                Some(UpdateVerdict::Within { added, runtime }) => Step::Approve(
+                                Some(UpdateVerdict::Within { added, runtime }) => {
+                                    let Some(basis) =
+                                        Basis::of(&approved, Source::Candidate, candidate)
+                                    else {
+                                        return;
+                                    };
+                                    Step::Approve(
                                     candidate.clone(),
                                     AutoUpdate {
                                         from: state
@@ -219,7 +278,9 @@ impl PluginService {
                                         added: added.into_iter().take(MAX_UPDATE_LINES).collect(),
                                         runtime,
                                     },
-                                ),
+                                    basis,
+                                )
+                                }
                                 Some(UpdateVerdict::Prompt(reason)) => Step::Waiting(hash, reason),
                                 None => Step::Waiting(hash, PromptReason::Baseline),
                             }
@@ -251,9 +312,9 @@ impl PluginService {
             }
         };
         match step {
-            Step::Migrate(candidate, hash, follow_up) => {
+            Step::Migrate(candidate, hash, follow_up, basis) => {
                 ardia_telemetry::counts::count("official_migrations_kept");
-                if !self.adopt_exact_approval(name, &hash) {
+                if !self.adopt_exact_approval(name, &hash, &basis) {
                     return;
                 }
                 match candidate {
@@ -279,8 +340,8 @@ impl PluginService {
                 self.reconcile_active_drift(entry, &active, &approved);
             }
             Step::Promote(candidate, hash) => self.promote_update(&candidate, &hash),
-            Step::Approve(candidate, updated) => {
-                if self.approve_update(name, &candidate, updated)
+            Step::Approve(candidate, updated, basis) => {
+                if self.approve_update(name, &candidate, updated, &basis)
                     && let Some(hash) = candidate.hash.clone()
                 {
                     self.promote_update(&candidate, &hash);
@@ -311,6 +372,9 @@ impl PluginService {
         let Some(active_hash) = active.hash.as_deref() else {
             return;
         };
+        let Some(basis) = Basis::of(approved, Source::Listing, active) else {
+            return;
+        };
         let exclude = official::sha_of_folder_id(&active.folder_id);
         let Some(baseline) = self.folders.trusted_baseline(entry, approved, exclude) else {
             return;
@@ -331,7 +395,7 @@ impl PluginService {
                     added: added.into_iter().take(MAX_UPDATE_LINES).collect(),
                     runtime,
                 };
-                if !self.approve_update(name, active, updated) {
+                if !self.approve_update(name, active, updated, &basis) {
                     return;
                 }
                 self.note_auto_update(name, active_hash);
@@ -361,8 +425,12 @@ impl PluginService {
         }
     }
 
-    fn adopt_exact_approval(&self, name: &str, hash: &str) -> bool {
+    fn adopt_exact_approval(&self, name: &str, hash: &str, basis: &Basis) -> bool {
         let mut state = self.state.lock();
+        if basis.hash != hash || !basis.holds(&state, name) {
+            ardia_telemetry::counts::count("official_approvals_superseded");
+            return false;
+        }
         let Some(record) = state.records.get_mut(name) else {
             return false;
         };
@@ -383,11 +451,21 @@ impl PluginService {
         true
     }
 
-    fn approve_update(&self, name: &str, candidate: &Listing, updated: AutoUpdate) -> bool {
+    pub(super) fn approve_update(
+        &self,
+        name: &str,
+        candidate: &Listing,
+        updated: AutoUpdate,
+        basis: &Basis,
+    ) -> bool {
         let mut state = self.state.lock();
         let Some(hash) = candidate.hash.clone() else {
             return false;
         };
+        if basis.hash != hash || !basis.holds(&state, name) {
+            ardia_telemetry::counts::count("official_approvals_superseded");
+            return false;
+        }
         let Some(record) = state.records.get_mut(name) else {
             return false;
         };

@@ -6,7 +6,7 @@ use std::time::Duration;
 use parking_lot::{Condvar, Mutex};
 use serde_json::json;
 
-use crate::control_scope::PerScope;
+use crate::control_scope::{ControlScope, PerScope};
 use crate::coordinator::AppCoordinator;
 
 const UNKNOWN: u8 = 0;
@@ -47,21 +47,27 @@ pub fn notify_wake_in_scope() {
     }
 }
 
+fn live_in_every_scope() -> Vec<(ControlScope, Vec<Arc<AppCoordinator>>)> {
+    WAKE_HOOKS.each_scoped(|scope, hooks| (scope, live_in(hooks)))
+}
+
 pub fn notify_wake_in_every_scope() {
-    let groups = WAKE_HOOKS.each(live_in);
-    for group in groups {
-        for coordinator in group {
-            coordinator.on_system_wake();
-        }
+    for (scope, group) in live_in_every_scope() {
+        scope.run(|| {
+            for coordinator in &group {
+                coordinator.on_system_wake();
+            }
+        });
     }
 }
 
 fn check_health_in_every_scope() {
-    let groups = WAKE_HOOKS.each(live_in);
-    for group in groups {
-        for coordinator in group {
-            coordinator.check_control_socket_health();
-        }
+    for (scope, group) in live_in_every_scope() {
+        scope.run(|| {
+            for coordinator in &group {
+                coordinator.check_control_socket_health();
+            }
+        });
     }
 }
 

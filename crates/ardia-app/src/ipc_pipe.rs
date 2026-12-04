@@ -51,6 +51,7 @@ struct OpenPipes {
 
 struct PipeServer {
     stop: AtomicBool,
+    alive: AtomicUsize,
     clients: AtomicUsize,
     streams: parking_lot::Mutex<OpenPipes>,
     user: Vec<u8>,
@@ -419,6 +420,7 @@ impl ControlServer {
             name,
             shared: Arc::new(PipeServer {
                 stop: AtomicBool::new(false),
+                alive: AtomicUsize::new(0),
                 clients: AtomicUsize::new(0),
                 streams: parking_lot::Mutex::default(),
                 user,
@@ -430,10 +432,20 @@ impl ControlServer {
         for (index, slot) in server.instances.iter().cloned().enumerate() {
             let shared = server.shared.clone();
             let scope = crate::control_scope::ControlScope::current();
-            let thread = std::thread::Builder::new()
+            server.shared.alive.fetch_add(1, Ordering::AcqRel);
+            let spawned = std::thread::Builder::new()
                 .name("ardia-control-pipe".into())
-                .spawn(move || scope.run(|| run_slot(index, slot, &shared)))?;
-            server.threads.push(thread);
+                .spawn(move || {
+                    let _alive = SlotAlive(&shared);
+                    scope.run(|| run_slot(index, slot, &shared))
+                });
+            match spawned {
+                Ok(thread) => server.threads.push(thread),
+                Err(problem) => {
+                    server.shared.alive.fetch_sub(1, Ordering::AcqRel);
+                    return Err(problem);
+                }
+            }
         }
         log::info!("control pipe at {}", server.name);
         Ok(server)
@@ -449,6 +461,7 @@ impl ControlServer {
 
     pub fn healthy(&self) -> bool {
         !self.shared.stop.load(Ordering::Acquire)
+            && self.shared.alive.load(Ordering::Acquire) == self.threads.len()
     }
 }
 
@@ -465,8 +478,16 @@ impl Drop for ControlServer {
         let served: Vec<_> = open.peers.into_iter().collect();
         crate::control_ops::devtools::close_served(&served);
         for thread in self.threads.drain(..) {
-            let _ = thread.join();
+            super::join_unless_current(thread);
         }
+    }
+}
+
+struct SlotAlive<'a>(&'a PipeServer);
+
+impl Drop for SlotAlive<'_> {
+    fn drop(&mut self) {
+        self.0.alive.fetch_sub(1, Ordering::AcqRel);
     }
 }
 

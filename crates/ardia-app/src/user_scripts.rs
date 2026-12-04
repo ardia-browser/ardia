@@ -1,11 +1,10 @@
-use std::collections::{BTreeMap, HashMap};
-use std::fs::File;
-use std::io::{self, Read, Write};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use ardia_engine::{BrowserEngine, Services};
+use ardia_engine::{BrowserEngine, EngineProfileId, Services};
 use ardia_state::BrowserState;
 use parking_lot::{Condvar, Mutex};
 use serde_json::{Map, Value, json};
@@ -23,13 +22,15 @@ const STATUS_VERSION: i64 = 1;
 const MANIFEST_LIMIT: u64 = 1 << 20;
 const GENERATION_LIMIT: u64 = 64;
 const STATUS_LIMIT: u64 = 1 << 20;
-const LOCK_ATTEMPTS: usize = 200;
-const LOCK_RETRY: Duration = Duration::from_millis(50);
-const DEFAULT_POLL: Duration = Duration::from_secs(2);
-const BUSY_FIRST_RETRY: Duration = Duration::from_millis(150);
-const BUSY_MAX_RETRY: Duration = Duration::from_secs(2);
+const FIRST_RETRY: Duration = Duration::from_millis(150);
+const MAX_RETRY: Duration = Duration::from_secs(2);
+const BUSY_RETRIES: u32 = 40;
+const PENDING_RETRIES: u32 = 8;
+const TROUBLE_RETRIES: u32 = 4;
 const BLOCKED_MESSAGE: &str =
     "Ardia Scripts can only hold content scripts, and the engine blocked this copy.";
+const UNFINISHED_MESSAGE: &str =
+    "The Scripts install didn't finish: Scripts/extension/generation is missing or older than Scripts/generation.";
 
 const TOP_KEYS: &[&str] = &[
     "manifest_version",
@@ -66,6 +67,372 @@ const FLAG_KEYS: &[&str] = &[
 ];
 const RUN_ATS: &[&str] = &["document_start", "document_end", "document_idle"];
 const WORLDS: &[&str] = &["ISOLATED", "MAIN"];
+
+pub fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\', ':', '\0'])
+}
+
+fn refused_input(what: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, what.to_owned())
+}
+
+#[cfg(unix)]
+mod fd_tree {
+    use std::ffi::CString;
+    use std::fs::File;
+    use std::io::{self, Write};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+
+    use super::refused_input;
+
+    pub struct Dir(OwnedFd);
+
+    pub struct Held {
+        _file: File,
+    }
+
+    fn c_name(name: &str) -> io::Result<CString> {
+        if !super::plain_name(name) {
+            return Err(refused_input("not a plain name"));
+        }
+        CString::new(name).map_err(|_| refused_input("not a plain name"))
+    }
+
+    fn owned(fd: libc::c_int) -> io::Result<OwnedFd> {
+        if fd < 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+        }
+    }
+
+    fn names_a_link(problem: &io::Error) -> bool {
+        matches!(problem.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR))
+    }
+
+    pub fn stamp_of(meta: &std::fs::Metadata) -> String {
+        format!(
+            "{}:{}:{:o}:{}:{}.{}:{}.{}",
+            meta.dev(),
+            meta.ino(),
+            meta.mode(),
+            meta.len(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+            meta.ctime(),
+            meta.ctime_nsec()
+        )
+    }
+
+    impl Dir {
+        pub fn open(path: &Path) -> io::Result<Dir> {
+            let name = CString::new(path.as_os_str().as_bytes())
+                .map_err(|_| refused_input("not a folder path"))?;
+            owned(unsafe {
+                libc::open(
+                    name.as_ptr(),
+                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+                )
+            })
+            .map(Dir)
+        }
+
+        pub fn sub(&self, name: &str) -> io::Result<Option<Dir>> {
+            let c = c_name(name)?;
+            match owned(unsafe {
+                libc::openat(
+                    self.0.as_raw_fd(),
+                    c.as_ptr(),
+                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                )
+            }) {
+                Ok(fd) => Ok(Some(Dir(fd))),
+                Err(problem) if problem.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(problem) if names_a_link(&problem) => Err(refused_input("not a plain folder")),
+                Err(problem) => Err(problem),
+            }
+        }
+
+        pub fn make_sub(&self, name: &str) -> io::Result<()> {
+            let c = c_name(name)?;
+            if unsafe { libc::mkdirat(self.0.as_raw_fd(), c.as_ptr(), 0o755) } == 0 {
+                return Ok(());
+            }
+            let problem = io::Error::last_os_error();
+            if problem.kind() == io::ErrorKind::AlreadyExists {
+                Ok(())
+            } else {
+                Err(problem)
+            }
+        }
+
+        pub fn file(&self, name: &str) -> io::Result<Option<File>> {
+            let c = c_name(name)?;
+            let fd = match owned(unsafe {
+                libc::openat(
+                    self.0.as_raw_fd(),
+                    c.as_ptr(),
+                    libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+                )
+            }) {
+                Ok(fd) => fd,
+                Err(problem) if problem.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(problem) if names_a_link(&problem) => {
+                    return Err(refused_input("not a plain file"));
+                }
+                Err(problem) => return Err(problem),
+            };
+            let file = File::from(fd);
+            if !file.metadata()?.is_file() {
+                return Err(refused_input("not a plain file"));
+            }
+            Ok(Some(file))
+        }
+
+        pub fn stamp(&self) -> io::Result<String> {
+            File::from(self.0.try_clone()?)
+                .metadata()
+                .map(|meta| stamp_of(&meta))
+        }
+
+        pub fn lock_shared(&self, name: &str) -> io::Result<Option<Held>> {
+            let c = c_name(name)?;
+            let fd = owned(unsafe {
+                libc::openat(
+                    self.0.as_raw_fd(),
+                    c.as_ptr(),
+                    libc::O_RDWR | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+                    0o644 as libc::c_uint,
+                )
+            })
+            .map_err(|problem| {
+                if names_a_link(&problem) {
+                    refused_input("not a plain file")
+                } else {
+                    problem
+                }
+            })?;
+            let file = File::from(fd);
+            if !file.metadata()?.is_file() {
+                return Err(refused_input("not a plain file"));
+            }
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
+                return Ok(Some(Held { _file: file }));
+            }
+            let problem = io::Error::last_os_error();
+            if problem.raw_os_error() == Some(libc::EWOULDBLOCK) {
+                Ok(None)
+            } else {
+                Err(problem)
+            }
+        }
+
+        pub fn write_atomic(&self, name: &str, temp: &str, bytes: &[u8]) -> io::Result<()> {
+            let target = c_name(name)?;
+            let staged = c_name(temp)?;
+            let dir = self.0.as_raw_fd();
+            let fd = owned(unsafe {
+                libc::openat(
+                    dir,
+                    staged.as_ptr(),
+                    libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                    0o644 as libc::c_uint,
+                )
+            })?;
+            let mut file = File::from(fd);
+            let wrote = file.write_all(bytes).and_then(|()| file.sync_all());
+            drop(file);
+            let placed = wrote.and_then(|()| {
+                if unsafe { libc::renameat(dir, staged.as_ptr(), dir, target.as_ptr()) } == 0 {
+                    Ok(())
+                } else {
+                    Err(io::Error::last_os_error())
+                }
+            });
+            if placed.is_err() {
+                unsafe { libc::unlinkat(dir, staged.as_ptr(), 0) };
+            }
+            placed
+        }
+    }
+}
+
+#[cfg(any(not(unix), test))]
+#[cfg_attr(all(unix, test), allow(dead_code))]
+mod path_tree {
+    use std::fs::{File, Metadata};
+    use std::io::{self, Write};
+    use std::path::{Path, PathBuf};
+
+    use super::refused_input;
+
+    pub struct Dir(PathBuf);
+
+    pub struct Held;
+
+    #[cfg(windows)]
+    fn is_reparse(meta: &Metadata) -> bool {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+
+    #[cfg(not(windows))]
+    fn is_reparse(meta: &Metadata) -> bool {
+        meta.file_type().is_symlink()
+    }
+
+    fn child(dir: &Path, name: &str) -> io::Result<PathBuf> {
+        if !super::plain_name(name) {
+            return Err(refused_input("not a plain name"));
+        }
+        let path = dir.join(name);
+        let only_normal = path
+            .strip_prefix(dir)
+            .ok()
+            .map(|rest| rest.components().collect::<Vec<_>>())
+            .is_some_and(|parts| {
+                parts.len() == 1 && matches!(parts[0], std::path::Component::Normal(_))
+            });
+        if !only_normal {
+            return Err(refused_input("not a plain name"));
+        }
+        Ok(path)
+    }
+
+    fn open_without_following(path: &Path) -> io::Result<File> {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
+        }
+        options.open(path)
+    }
+
+    pub fn stamp_of(meta: &Metadata) -> String {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            format!(
+                "{:x}:{}:{}:{}",
+                meta.file_attributes(),
+                meta.file_size(),
+                meta.last_write_time(),
+                meta.creation_time()
+            )
+        }
+        #[cfg(not(windows))]
+        {
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |since| since.as_nanos());
+            format!("{}:{modified}", meta.len())
+        }
+    }
+
+    impl Dir {
+        pub fn open(path: &Path) -> io::Result<Dir> {
+            if std::fs::metadata(path)?.is_dir() {
+                Ok(Dir(path.to_path_buf()))
+            } else {
+                Err(refused_input("not a folder"))
+            }
+        }
+
+        pub fn sub(&self, name: &str) -> io::Result<Option<Dir>> {
+            let path = child(&self.0, name)?;
+            let meta = match std::fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(problem) if problem.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(problem) => return Err(problem),
+            };
+            if is_reparse(&meta) || !meta.is_dir() {
+                return Err(refused_input("not a plain folder"));
+            }
+            let opened = open_without_following(&path)?.metadata()?;
+            if is_reparse(&opened) || !opened.is_dir() {
+                return Err(refused_input("not a plain folder"));
+            }
+            Ok(Some(Dir(path)))
+        }
+
+        pub fn make_sub(&self, name: &str) -> io::Result<()> {
+            match std::fs::create_dir(child(&self.0, name)?) {
+                Ok(()) => Ok(()),
+                Err(problem) if problem.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+                Err(problem) => Err(problem),
+            }
+        }
+
+        pub fn file(&self, name: &str) -> io::Result<Option<File>> {
+            let path = child(&self.0, name)?;
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) if is_reparse(&meta) || !meta.is_file() => {
+                    return Err(refused_input("not a plain file"));
+                }
+                Ok(_) => {}
+                Err(problem) if problem.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(problem) => return Err(problem),
+            }
+            let file = match open_without_following(&path) {
+                Ok(file) => file,
+                Err(problem) if problem.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(problem) => return Err(problem),
+            };
+            let meta = file.metadata()?;
+            if is_reparse(&meta) || !meta.is_file() {
+                return Err(refused_input("not a plain file"));
+            }
+            Ok(Some(file))
+        }
+
+        pub fn stamp(&self) -> io::Result<String> {
+            open_without_following(&self.0)?
+                .metadata()
+                .map(|meta| stamp_of(&meta))
+        }
+
+        pub fn lock_shared(&self, name: &str) -> io::Result<Option<Held>> {
+            child(&self.0, name)?;
+            Ok(Some(Held))
+        }
+
+        pub fn write_atomic(&self, name: &str, temp: &str, bytes: &[u8]) -> io::Result<()> {
+            let target = child(&self.0, name)?;
+            let staged = child(&self.0, temp)?;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&staged)?;
+            let wrote = file.write_all(bytes).and_then(|()| file.sync_all());
+            drop(file);
+            let placed = wrote.and_then(|()| std::fs::rename(&staged, &target));
+            if placed.is_err() {
+                let _ = std::fs::remove_file(&staged);
+            }
+            placed
+        }
+    }
+}
+
+#[cfg(unix)]
+use fd_tree as tree;
+#[cfg(not(unix))]
+use path_tree as tree;
+
+use tree::Dir;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FolderState {
@@ -152,7 +519,14 @@ struct Applied {
     generation: i64,
     wanted: Wanted,
     token: Option<String>,
+    engine: Option<EngineProfileId>,
     outcome: ScriptsOutcome,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Target {
+    names: Vec<String>,
+    engine: EngineProfileId,
 }
 
 pub fn scripts_dir(data_dir: &Path) -> PathBuf {
@@ -167,6 +541,14 @@ fn extension_path_string(data_dir: &Path) -> String {
         .into_owned()
 }
 
+fn watch_roots(data_dir: &Path) -> Vec<String> {
+    let dir = scripts_dir(data_dir);
+    [dir.join(GENERATION_FILE), dir.join(EXTENSION_DIR)]
+        .into_iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect()
+}
+
 pub fn parse_generation(text: &str) -> Option<i64> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -175,26 +557,8 @@ pub fn parse_generation(text: &str) -> Option<i64> {
     trimmed.parse::<i64>().ok()
 }
 
-fn read_regular_text(path: &Path, limit: u64) -> Result<Option<String>, io::Error> {
-    let mut opts = std::fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
-    }
-    let file = match opts.open(path) {
-        Ok(file) => file,
-        Err(problem) if problem.kind() == io::ErrorKind::NotFound => return Ok(None),
-        #[cfg(unix)]
-        Err(problem) if problem.raw_os_error() == Some(libc::ELOOP) => return Ok(None),
-        Err(problem) => return Err(problem),
-    };
-    let meta = file.metadata()?;
-    if !meta.is_file() {
-        return Ok(None);
-    }
-    if meta.len() > limit {
+fn read_limited(file: std::fs::File, limit: u64) -> io::Result<String> {
+    if file.metadata()?.len() > limit {
         return Err(io::Error::new(io::ErrorKind::FileTooLarge, "too large"));
     }
     let mut bytes = Vec::new();
@@ -202,66 +566,97 @@ fn read_regular_text(path: &Path, limit: u64) -> Result<Option<String>, io::Erro
     if bytes.len() as u64 > limit {
         return Err(io::Error::new(io::ErrorKind::FileTooLarge, "too large"));
     }
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid utf8"))
+    String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid utf8"))
 }
 
-fn read_generation_file(path: &Path) -> Option<i64> {
-    read_regular_text(path, GENERATION_LIMIT)
-        .ok()
-        .flatten()
-        .and_then(|text| parse_generation(&text))
+fn read_text(dir: &Dir, name: &str, limit: u64) -> io::Result<Option<(String, String)>> {
+    let Some(file) = dir.file(name)? else {
+        return Ok(None);
+    };
+    let stamp = tree::stamp_of(&file.metadata()?);
+    read_limited(file, limit).map(|text| Some((text, stamp)))
 }
 
-fn generation_mark(path: &Path) -> String {
-    match read_regular_text(path, GENERATION_LIMIT).ok().flatten() {
-        Some(text) => text.trim().to_owned(),
-        None => "-".to_owned(),
+enum Generation {
+    Missing,
+    Bad(String),
+    Value(i64),
+}
+
+fn read_generation(dir: &Dir, shown: &str, token: &mut String) -> Generation {
+    match read_text(dir, GENERATION_FILE, GENERATION_LIMIT) {
+        Ok(None) => {
+            token.push_str("|-");
+            Generation::Missing
+        }
+        Ok(Some((text, stamp))) => {
+            token.push('|');
+            token.push_str(text.trim());
+            token.push('@');
+            token.push_str(&stamp);
+            if text.trim().is_empty() {
+                return Generation::Missing;
+            }
+            match parse_generation(&text) {
+                Some(value) => Generation::Value(value),
+                None => Generation::Bad(format!("{shown} isn't a whole number")),
+            }
+        }
+        Err(problem) => {
+            token.push_str("|!");
+            Generation::Bad(match problem.kind() {
+                io::ErrorKind::FileTooLarge => format!("{shown} is too large"),
+                io::ErrorKind::InvalidData => format!("{shown} isn't text"),
+                _ => format!("{shown} isn't a plain file"),
+            })
+        }
     }
 }
 
-fn is_plain_dir(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir())
-}
-
-fn check_file(ext: &Path, relative: &str, at: &str) -> Result<(), String> {
+fn check_file(ext: &Dir, relative: &str, at: &str, token: &mut String) -> Result<(), String> {
     let quoted = format!("{at}: \"{relative}\"");
     let parts: Vec<&str> = relative.split('/').collect();
-    let malformed = relative.is_empty()
-        || relative.contains('\0')
-        || relative.contains('\\')
-        || parts
-            .iter()
-            .any(|part| part.is_empty() || *part == "." || *part == "..");
+    let malformed = relative.is_empty() || parts.iter().any(|part| !plain_name(part));
     if malformed {
         return Err(format!(
             "{quoted} must be a plain relative path inside the extension"
         ));
     }
-    let mut current = ext.to_path_buf();
-    for (index, part) in parts.iter().enumerate() {
-        current.push(part);
-        let Ok(meta) = std::fs::symlink_metadata(&current) else {
-            return Err(format!("{quoted} is missing"));
+    let link = || format!("{quoted} must be a plain file, not a link");
+    let missing = || format!("{quoted} is missing");
+    let (last, folders) = parts.split_last().ok_or_else(missing)?;
+    let mut owned: Option<Dir> = None;
+    for part in folders {
+        let current = owned.as_ref().unwrap_or(ext);
+        owned = match current.sub(part) {
+            Ok(Some(next)) => Some(next),
+            Ok(None) => return Err(missing()),
+            Err(_) => return Err(link()),
         };
-        let last = index == parts.len() - 1;
-        let ok = if last {
-            meta.file_type().is_file()
-        } else {
-            meta.file_type().is_dir()
-        };
-        if !ok {
-            return Err(format!("{quoted} must be a plain file, not a link"));
-        }
     }
-    Ok(())
+    let current = owned.as_ref().unwrap_or(ext);
+    match current.file(last) {
+        Ok(Some(file)) => {
+            let stamp = file.metadata().map_err(|_| missing())?;
+            token.push('|');
+            token.push_str(relative);
+            token.push('=');
+            token.push_str(&tree::stamp_of(&stamp));
+            Ok(())
+        }
+        Ok(None) => Err(missing()),
+        Err(problem) if problem.kind() == io::ErrorKind::InvalidInput => Err(link()),
+        Err(_) => Err(missing()),
+    }
 }
 
-pub fn validate_extension(ext: &Path) -> Result<(), String> {
-    let manifest_path = ext.join(MANIFEST_FILE);
-    let text = match read_regular_text(&manifest_path, MANIFEST_LIMIT) {
-        Ok(Some(text)) => text,
+fn validate_in(ext: &Dir, token: &mut String) -> Result<(), String> {
+    let text = match read_text(ext, MANIFEST_FILE, MANIFEST_LIMIT) {
+        Ok(Some((text, stamp))) => {
+            token.push_str("|manifest=");
+            token.push_str(&stamp);
+            text
+        }
         Ok(None) => return Err("manifest.json is missing or isn't a plain file".into()),
         Err(problem) if problem.kind() == io::ErrorKind::FileTooLarge => {
             return Err("manifest.json is too large".into());
@@ -353,7 +748,7 @@ pub fn validate_extension(ext: &Path) -> Result<(), String> {
         for key in ["js", "css"] {
             if let Some(files) = entry.get(key).and_then(Value::as_array) {
                 for file in files.iter().filter_map(Value::as_str) {
-                    check_file(ext, file, &format!("{at}.{key}"))?;
+                    check_file(ext, file, &format!("{at}.{key}"), token)?;
                 }
             }
         }
@@ -361,265 +756,181 @@ pub fn validate_extension(ext: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn node_stamp(path: &Path) -> String {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return "-".to_owned();
+pub fn validate_extension(ext: &Path) -> Result<(), String> {
+    let dir = Dir::open(ext).map_err(|_| "Scripts/extension isn't a plain folder".to_owned())?;
+    validate_in(&dir, &mut String::new())
+}
+
+fn read_snapshot(scripts: &Dir, path: String) -> UserScriptsFolder {
+    let mut token = String::new();
+    let outer = read_generation(scripts, "Scripts/generation", &mut token);
+    let ext = match scripts.sub(EXTENSION_DIR) {
+        Ok(Some(ext)) => ext,
+        Ok(None) => {
+            token.push_str("|ext=-");
+            let state = match outer {
+                Generation::Value(generation) => FolderState::Absent { generation, path },
+                Generation::Missing => FolderState::Empty,
+                Generation::Bad(error) => FolderState::Invalid {
+                    generation: 0,
+                    path,
+                    error,
+                },
+            };
+            return UserScriptsFolder { state, token };
+        }
+        Err(_) => {
+            token.push_str("|ext=!");
+            return UserScriptsFolder {
+                state: FolderState::Invalid {
+                    generation: match outer {
+                        Generation::Value(generation) => generation,
+                        _ => 0,
+                    },
+                    path,
+                    error: "Scripts/extension isn't a plain folder".into(),
+                },
+                token,
+            };
+        }
     };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        format!("{}:{}", meta.ino(), meta.mode())
-    }
-    #[cfg(not(unix))]
-    {
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        format!("{mtime}:{}", meta.len())
-    }
-}
-
-pub fn signature(data_dir: &Path) -> String {
-    let dir = scripts_dir(data_dir);
-    let ext = dir.join(EXTENSION_DIR);
-    format!(
-        "{}|{}|{}",
-        generation_mark(&dir.join(GENERATION_FILE)),
-        generation_mark(&ext.join(GENERATION_FILE)),
-        node_stamp(&ext)
-    )
-}
-
-pub fn token(data_dir: &Path) -> String {
-    let dir = scripts_dir(data_dir);
-    let ext = dir.join(EXTENSION_DIR);
-    let folder = match std::fs::symlink_metadata(&dir) {
-        Ok(meta) => {
-            let mtime = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| format!("{}.{}", d.as_secs(), d.subsec_nanos()))
-                .unwrap_or_else(|| "0.0".to_owned());
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                format!("{mtime}:{}", meta.ino())
-            }
-            #[cfg(not(unix))]
-            {
-                mtime
-            }
+    token.push_str("|ext=");
+    token.push_str(&ext.stamp().unwrap_or_else(|_| "?".into()));
+    let written = match outer {
+        Generation::Value(generation) => Some(generation),
+        Generation::Missing => None,
+        Generation::Bad(error) => {
+            return UserScriptsFolder {
+                state: FolderState::Invalid {
+                    generation: 0,
+                    path,
+                    error,
+                },
+                token,
+            };
         }
-        Err(_) => "-".to_owned(),
     };
-    format!(
-        "{folder}|{}|{}|{}",
-        generation_mark(&dir.join(GENERATION_FILE)),
-        generation_mark(&ext.join(GENERATION_FILE)),
-        node_stamp(&ext)
-    )
-}
-
-#[cfg(unix)]
-struct SharedLock(File);
-
-#[cfg(unix)]
-impl SharedLock {
-    fn acquire(dir: &Path, attempts: usize, retry: Duration) -> Option<Self> {
-        use std::os::fd::AsRawFd;
-        use std::os::unix::fs::OpenOptionsExt;
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o644)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-            .open(dir.join(LOCK_FILE))
-            .ok()?;
-        let meta = file.metadata().ok()?;
-        if !meta.is_file() {
-            return None;
+    let inner = match read_generation(&ext, "Scripts/extension/generation", &mut token) {
+        Generation::Value(inner) => inner,
+        Generation::Missing => {
+            return UserScriptsFolder {
+                state: FolderState::Pending {
+                    generation: written,
+                },
+                token,
+            };
         }
-        for attempt in 0..attempts {
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
-                return Some(Self(file));
-            }
-            let err = io::Error::last_os_error();
-            if err.raw_os_error() != Some(libc::EWOULDBLOCK) || attempt + 1 == attempts {
-                return None;
-            }
-            std::thread::sleep(retry);
+        Generation::Bad(error) => {
+            return UserScriptsFolder {
+                state: FolderState::Invalid {
+                    generation: written.unwrap_or(0),
+                    path,
+                    error,
+                },
+                token,
+            };
         }
-        None
-    }
-}
-
-#[cfg(unix)]
-impl Drop for SharedLock {
-    fn drop(&mut self) {
-        use std::os::fd::AsRawFd;
-        unsafe {
-            libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
-        }
-    }
-}
-
-fn snapshot(data_dir: &Path, dir: &Path) -> FolderState {
-    let path = extension_path_string(data_dir);
-    let written = read_generation_file(&dir.join(GENERATION_FILE));
-    if !is_plain_dir(dir) {
-        return FolderState::Invalid {
-            generation: written.unwrap_or(0),
-            path,
-            error: "Scripts isn't a plain folder".into(),
-        };
-    }
-    let ext = dir.join(EXTENSION_DIR);
-    let Ok(meta) = std::fs::symlink_metadata(&ext) else {
-        return match written {
-            Some(generation) => FolderState::Absent { generation, path },
-            None => FolderState::Empty,
-        };
-    };
-    if !meta.file_type().is_dir() {
-        return FolderState::Invalid {
-            generation: written.unwrap_or(0),
-            path,
-            error: "Scripts/extension isn't a plain folder".into(),
-        };
-    }
-    let Some(inner) = read_generation_file(&ext.join(GENERATION_FILE)) else {
-        return FolderState::Pending {
-            generation: written,
-        };
     };
     if let Some(written) = written
         && inner < written
     {
-        return FolderState::Pending {
-            generation: Some(written),
+        return UserScriptsFolder {
+            state: FolderState::Pending {
+                generation: Some(written),
+            },
+            token,
         };
     }
-    if let Err(error) = validate_extension(&ext) {
-        return FolderState::Invalid {
+    let state = match validate_in(&ext, &mut token) {
+        Ok(()) => FolderState::Ready {
+            generation: inner,
+            path,
+        },
+        Err(error) => FolderState::Invalid {
             generation: inner,
             path,
             error,
-        };
-    }
-    FolderState::Ready {
-        generation: inner,
-        path,
-    }
+        },
+    };
+    UserScriptsFolder { state, token }
 }
 
-pub fn read_folder_with_retries(
-    data_dir: &Path,
-    lock_attempts: usize,
-    lock_retry: Duration,
-) -> UserScriptsFolder {
-    let dir = scripts_dir(data_dir);
-    if std::fs::symlink_metadata(&dir).is_err()
-        && let Err(problem) = std::fs::create_dir_all(&dir)
-    {
-        return UserScriptsFolder {
-            state: FolderState::Invalid {
-                generation: 0,
-                path: extension_path_string(data_dir),
-                error: format!("Couldn't create Scripts: {problem}"),
-            },
-            token: String::new(),
-        };
-    }
-    if !is_plain_dir(&dir) {
-        return UserScriptsFolder {
+enum Opened {
+    Scripts(Dir),
+    Refused(UserScriptsFolder),
+    Trouble(String),
+}
+
+fn open_scripts(data_dir: &Path) -> Opened {
+    let root = match Dir::open(data_dir) {
+        Ok(root) => root,
+        Err(problem) => return Opened::Trouble(format!("Couldn't open the data folder: {problem}")),
+    };
+    match root.sub(SCRIPTS_DIR) {
+        Ok(Some(dir)) => Opened::Scripts(dir),
+        Ok(None) => match root.make_sub(SCRIPTS_DIR).and_then(|()| root.sub(SCRIPTS_DIR)) {
+            Ok(Some(dir)) => Opened::Scripts(dir),
+            Ok(None) => Opened::Trouble("Couldn't create Scripts".into()),
+            Err(problem) => Opened::Trouble(format!("Couldn't create Scripts: {problem}")),
+        },
+        Err(_) => Opened::Refused(UserScriptsFolder {
             state: FolderState::Invalid {
                 generation: 0,
                 path: extension_path_string(data_dir),
                 error: "Scripts isn't a plain folder".into(),
             },
-            token: token(data_dir),
-        };
+            token: "|scripts=!".into(),
+        }),
     }
-    #[cfg(unix)]
-    let _held = match SharedLock::acquire(&dir, lock_attempts, lock_retry) {
-        Some(held) => held,
-        None => {
+}
+
+pub fn read_folder(data_dir: &Path) -> UserScriptsFolder {
+    let scripts = match open_scripts(data_dir) {
+        Opened::Scripts(dir) => dir,
+        Opened::Refused(folder) => return folder,
+        Opened::Trouble(error) => {
+            return UserScriptsFolder {
+                state: FolderState::Invalid {
+                    generation: 0,
+                    path: extension_path_string(data_dir),
+                    error,
+                },
+                token: String::new(),
+            };
+        }
+    };
+    let held = match scripts.lock_shared(LOCK_FILE) {
+        Ok(Some(held)) => held,
+        Ok(None) | Err(_) => {
             return UserScriptsFolder {
                 state: FolderState::Busy,
                 token: String::new(),
             };
         }
     };
-    #[cfg(not(unix))]
-    let _ = (lock_attempts, lock_retry);
-    let state = snapshot(data_dir, &dir);
-    let tok = token(data_dir);
-    UserScriptsFolder { state, token: tok }
-}
-
-pub fn read_folder(data_dir: &Path) -> UserScriptsFolder {
-    read_folder_with_retries(data_dir, LOCK_ATTEMPTS, LOCK_RETRY)
+    let folder = read_snapshot(&scripts, extension_path_string(data_dir));
+    drop(held);
+    folder
 }
 
 pub fn read_status(data_dir: &Path) -> Option<String> {
-    read_regular_text(&scripts_dir(data_dir).join(STATUS_FILE), STATUS_LIMIT)
+    let root = Dir::open(data_dir).ok()?;
+    let scripts = root.sub(SCRIPTS_DIR).ok()??;
+    read_text(&scripts, STATUS_FILE, STATUS_LIMIT)
         .ok()
         .flatten()
+        .map(|(text, _)| text)
 }
 
-pub fn write_status(data_dir: &Path, json: &str) -> io::Result<()> {
-    if json.len() as u64 > STATUS_LIMIT {
-        return Err(io::Error::new(
-            io::ErrorKind::FileTooLarge,
-            "status.json is too large",
-        ));
-    }
-    let dir = scripts_dir(data_dir);
-    if std::fs::symlink_metadata(&dir).is_err() {
-        std::fs::create_dir_all(&dir)?;
-    }
-    if !is_plain_dir(&dir) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Scripts isn't a plain folder",
-        ));
-    }
-    let temp = dir.join(format!(
+fn status_temp_name() -> String {
+    format!(
         ".status.json.{}.{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0)
-    ));
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o644)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
-    }
-    let mut file = opts.open(&temp)?;
-    let wrote = file
-        .write_all(json.as_bytes())
-        .and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(problem) = wrote {
-        let _ = std::fs::remove_file(&temp);
-        return Err(problem);
-    }
-    if let Err(problem) = std::fs::rename(&temp, dir.join(STATUS_FILE)) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(problem);
-    }
-    Ok(())
+    )
 }
 
 fn without_private(path: &str) -> &str {
@@ -638,36 +949,59 @@ fn loaded_from(ext: &Value, path: &str) -> bool {
         })
 }
 
-fn scripts_targets(
-    coordinator: &AppCoordinator,
-    state: &BrowserState,
-) -> BTreeMap<String, Vec<String>> {
-    let mut targets: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut taken: HashMap<String, usize> = HashMap::new();
-    for id in state.profile_order.iter() {
-        let Some(profile) = state.profiles.get(id) else {
-            continue;
-        };
-        if id.is_incognito() {
+fn display_names(bases: &[String]) -> Vec<String> {
+    let reserved: HashSet<&str> = bases.iter().map(String::as_str).collect();
+    let mut used: HashSet<String> = HashSet::new();
+    let mut names = Vec::with_capacity(bases.len());
+    for base in bases {
+        if used.insert(base.clone()) {
+            names.push(base.clone());
             continue;
         }
-        let base = if profile.name.trim().is_empty() {
-            id.as_str().to_owned()
-        } else {
-            profile.name.trim().to_owned()
-        };
-        let seen = taken.entry(base.clone()).or_insert(0);
-        *seen += 1;
-        let name = if *seen == 1 {
-            base
-        } else {
-            format!("{base} ({seen})")
-        };
-        if coordinator.engine_profile(id).is_none() {
-            continue;
+        let mut suffix = 2usize;
+        loop {
+            let candidate = format!("{base} ({suffix})");
+            if !reserved.contains(candidate.as_str()) && used.insert(candidate.clone()) {
+                names.push(candidate);
+                break;
+            }
+            suffix += 1;
         }
+    }
+    names
+}
+
+fn scripts_targets(coordinator: &AppCoordinator, state: &BrowserState) -> BTreeMap<String, Target> {
+    let profiles: Vec<_> = state
+        .profile_order
+        .iter()
+        .filter(|id| !id.is_incognito())
+        .filter_map(|id| state.profiles.get(id).map(|profile| (id, profile)))
+        .collect();
+    let bases: Vec<String> = profiles
+        .iter()
+        .map(|(id, profile)| {
+            if profile.name.trim().is_empty() {
+                id.as_str().to_owned()
+            } else {
+                profile.name.trim().to_owned()
+            }
+        })
+        .collect();
+    let mut targets: BTreeMap<String, Target> = BTreeMap::new();
+    for ((id, _), name) in profiles.iter().zip(display_names(&bases)) {
+        let Some(engine) = coordinator.engine_profile(id) else {
+            continue;
+        };
         let folder = crate::reconcile::canonical_profile_folder(state, id);
-        targets.entry(folder).or_default().push(name);
+        targets
+            .entry(folder)
+            .or_insert_with(|| Target {
+                names: Vec::new(),
+                engine,
+            })
+            .names
+            .push(name);
     }
     targets
 }
@@ -692,24 +1026,30 @@ async fn load_in_profile(
     engine: &Arc<dyn BrowserEngine>,
     profile: &str,
     path: &str,
-) -> ScriptsOutcome {
+    halted: &dyn Fn() -> bool,
+) -> Option<ScriptsOutcome> {
     let list = match list_extensions(engine, profile).await {
         Ok(list) => list,
-        Err(error) => return ScriptsOutcome::Error(error),
+        Err(error) => return Some(ScriptsOutcome::Error(error)),
     };
+    if halted() {
+        return None;
+    }
     if let Some(existing) = list.iter().find(|ext| loaded_from(ext, path)) {
         let enabled = existing.get("enabled") == Some(&Value::Bool(true));
         let blocked = existing.get("blockedByPolicy") == Some(&Value::Bool(true));
         if !enabled && !blocked {
             if let Some(id) = existing.get("id").and_then(Value::as_str) {
-                return match Services::new(engine.as_ref(), profile)
-                    .extensions()
-                    .reload(id)
-                    .await
-                {
-                    Ok(_) => ScriptsOutcome::Disabled,
-                    Err(error) => ScriptsOutcome::Error(error.to_string()),
-                };
+                return Some(
+                    match Services::new(engine.as_ref(), profile)
+                        .extensions()
+                        .reload(id)
+                        .await
+                    {
+                        Ok(_) => ScriptsOutcome::Disabled,
+                        Err(error) => ScriptsOutcome::Error(error.to_string()),
+                    },
+                );
             }
         }
     }
@@ -719,23 +1059,26 @@ async fn load_in_profile(
         .await
     {
         Ok(reply) => reply,
-        Err(error) => return ScriptsOutcome::Error(error.to_string()),
+        Err(error) => return Some(ScriptsOutcome::Error(error.to_string())),
     };
     let Some(id) = installed.get("id").and_then(Value::as_str) else {
-        return ScriptsOutcome::Error("The extension didn't load.".into());
+        return Some(ScriptsOutcome::Error("The extension didn't load.".into()));
     };
+    if halted() {
+        return None;
+    }
     let after = match list_extensions(engine, profile).await {
         Ok(list) => list,
-        Err(error) => return ScriptsOutcome::Error(error),
+        Err(error) => return Some(ScriptsOutcome::Error(error)),
     };
     let Some(loaded) = after
         .iter()
         .find(|ext| ext.get("id").and_then(Value::as_str) == Some(id))
     else {
-        return ScriptsOutcome::Error("The extension didn't load.".into());
+        return Some(ScriptsOutcome::Error("The extension didn't load.".into()));
     };
     if loaded.get("enabled") == Some(&Value::Bool(true)) {
-        return ScriptsOutcome::Ok;
+        return Some(ScriptsOutcome::Ok);
     }
     if loaded.get("blockedByPolicy") == Some(&Value::Bool(true)) {
         let message = loaded
@@ -744,39 +1087,65 @@ async fn load_in_profile(
             .and_then(|errors| errors.first())
             .and_then(Value::as_str)
             .unwrap_or(BLOCKED_MESSAGE);
-        return ScriptsOutcome::Error(message.to_owned());
+        return Some(ScriptsOutcome::Error(message.to_owned()));
     }
     let state = loaded
         .get("state")
         .and_then(Value::as_str)
         .unwrap_or("UNKNOWN");
-    if state == "DISABLED" {
+    Some(if state == "DISABLED" {
         ScriptsOutcome::Disabled
     } else {
         ScriptsOutcome::Error(format!("The extension is {}.", state.to_lowercase()))
-    }
+    })
 }
 
 async fn unload_in_profile(
     engine: &Arc<dyn BrowserEngine>,
     profile: &str,
     path: &str,
-) -> ScriptsOutcome {
+    halted: &dyn Fn() -> bool,
+) -> Option<ScriptsOutcome> {
     let list = match list_extensions(engine, profile).await {
         Ok(list) => list,
-        Err(error) => return ScriptsOutcome::Error(error),
+        Err(error) => return Some(ScriptsOutcome::Error(error)),
     };
     for ext in list.iter().filter(|ext| loaded_from(ext, path)) {
+        if halted() {
+            return None;
+        }
         if let Some(id) = ext.get("id").and_then(Value::as_str)
             && let Err(error) = Services::new(engine.as_ref(), profile)
                 .extensions()
                 .uninstall(id)
                 .await
         {
-            return ScriptsOutcome::Error(error.to_string());
+            return Some(ScriptsOutcome::Error(error.to_string()));
         }
     }
-    ScriptsOutcome::Removed
+    Some(ScriptsOutcome::Removed)
+}
+
+async fn live_matches(
+    engine: &Arc<dyn BrowserEngine>,
+    profile: &str,
+    path: &str,
+    expected: &ScriptsOutcome,
+) -> bool {
+    let Ok(list) = list_extensions(engine, profile).await else {
+        return false;
+    };
+    let mut loaded = list.iter().filter(|ext| loaded_from(ext, path));
+    let first = loaded.next();
+    match expected {
+        ScriptsOutcome::Removed => first.is_none(),
+        ScriptsOutcome::Ok => first.is_some_and(|ext| ext.get("enabled") == Some(&Value::Bool(true))),
+        ScriptsOutcome::Disabled => first.is_some_and(|ext| {
+            ext.get("enabled") != Some(&Value::Bool(true))
+                && ext.get("blockedByPolicy") != Some(&Value::Bool(true))
+        }),
+        ScriptsOutcome::Error(_) => false,
+    }
 }
 
 fn with_unload_error(unloaded: ScriptsOutcome, refused: &str) -> ScriptsOutcome {
@@ -801,309 +1170,236 @@ fn format_status(generation: i64, profiles: &BTreeMap<String, ScriptsOutcome>) -
     .unwrap_or_default()
 }
 
-struct Inner {
-    watching: bool,
-    stopped: bool,
-    running: bool,
-    again: bool,
-    seeded: bool,
-    last_status: Option<String>,
-    last_signature: Option<String>,
-    last_targets: BTreeMap<String, Vec<String>>,
-    applied: HashMap<String, Applied>,
-    retry_at: Option<Instant>,
-    retry_wait: Duration,
-    rearms: u64,
+#[derive(Clone, Debug)]
+enum Work {
+    Load(String),
+    Unload(String),
+    Refuse { path: String, error: String },
 }
 
-impl Default for Inner {
+#[derive(Clone, Debug)]
+struct Job {
+    folder: String,
+    work: Work,
+    verify: Option<ScriptsOutcome>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RetryKind {
+    Busy,
+    Pending,
+    Trouble,
+}
+
+impl RetryKind {
+    fn limit(self) -> u32 {
+        match self {
+            Self::Busy => BUSY_RETRIES,
+            Self::Pending => PENDING_RETRIES,
+            Self::Trouble => TROUBLE_RETRIES,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Retry {
+    kind: RetryKind,
+    attempts: u32,
+    at: Option<Instant>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    pub first_retry: Duration,
+    pub max_retry: Duration,
+    pub watch_folder: bool,
+}
+
+impl Default for Options {
     fn default() -> Self {
         Self {
-            watching: false,
-            stopped: false,
-            running: false,
-            again: false,
-            seeded: false,
-            last_status: None,
-            last_signature: None,
-            last_targets: BTreeMap::new(),
-            applied: HashMap::new(),
-            retry_at: None,
-            retry_wait: BUSY_FIRST_RETRY,
-            rearms: 0,
+            first_retry: FIRST_RETRY,
+            max_retry: MAX_RETRY,
+            watch_folder: true,
         }
     }
 }
 
-pub struct UserScripts {
-    data_dir: PathBuf,
-    coordinator: Weak<AppCoordinator>,
-    watcher: FolderWatcher,
-    poll_interval: Duration,
-    lock_attempts: usize,
-    lock_retry: Duration,
-    inner: Mutex<Inner>,
-    wakeup: Condvar,
+type EngineReply = Option<Vec<(String, ScriptsOutcome)>>;
+
+#[derive(Default)]
+struct Inner {
+    stopped: bool,
+    watching: bool,
+    watch_active: bool,
+    rearm: bool,
+    dirty: bool,
+    retry: Option<Retry>,
+    seeded: bool,
+    last_status: Option<String>,
+    last_targets: BTreeMap<String, Target>,
+    applied: HashMap<String, Applied>,
+    request: u64,
+    reply: Option<(u64, EngineReply)>,
+    passes: u64,
+    lock_tries: u64,
 }
 
-impl UserScripts {
-    pub fn start(coordinator: &Arc<AppCoordinator>, data_dir: PathBuf) -> Arc<Self> {
-        Self::start_with_options(
-            coordinator,
-            data_dir,
-            DEFAULT_POLL,
-            LOCK_ATTEMPTS,
-            LOCK_RETRY,
-        )
+#[cfg(test)]
+type Hook = Box<dyn FnMut() + Send>;
+
+struct Shared {
+    data_dir: PathBuf,
+    options: Options,
+    inner: Mutex<Inner>,
+    changed: Condvar,
+    #[cfg(test)]
+    before_publish: Mutex<Option<Hook>>,
+    #[cfg(test)]
+    after_publish: Mutex<Option<Hook>>,
+}
+
+struct ReplySlot {
+    shared: Weak<Shared>,
+    id: u64,
+    sent: bool,
+}
+
+impl ReplySlot {
+    fn send(mut self, reply: EngineReply) {
+        self.sent = true;
+        if let Some(shared) = self.shared.upgrade() {
+            shared.inner.lock().reply = Some((self.id, reply));
+            shared.changed.notify_all();
+        }
+    }
+}
+
+impl Drop for ReplySlot {
+    fn drop(&mut self) {
+        if self.sent {
+            return;
+        }
+        if let Some(shared) = self.shared.upgrade() {
+            shared.inner.lock().reply = Some((self.id, None));
+            shared.changed.notify_all();
+        }
+    }
+}
+
+enum Step {
+    Exit,
+    Watch(bool),
+    Rearm,
+    Pass,
+}
+
+enum Published {
+    Done,
+    Stale,
+    Busy,
+    Failed,
+}
+
+impl Shared {
+    fn halted(&self) -> bool {
+        let inner = self.inner.lock();
+        inner.stopped || !inner.watching
     }
 
-    pub fn start_with_options(
-        coordinator: &Arc<AppCoordinator>,
-        data_dir: PathBuf,
-        poll_interval: Duration,
-        lock_attempts: usize,
-        lock_retry: Duration,
-    ) -> Arc<Self> {
-        let controller = Arc::new_cyclic(|me: &Weak<Self>| {
-            let watch_me = me.clone();
-            let watcher = FolderWatcher::new(Box::new(move |_| {
-                if let Some(controller) = watch_me.upgrade() {
-                    controller.on_folder_event();
-                }
-            }));
-            Self {
-                data_dir,
-                coordinator: Arc::downgrade(coordinator),
-                watcher,
-                poll_interval,
-                lock_attempts,
-                lock_retry,
-                inner: Mutex::new(Inner::default()),
-                wakeup: Condvar::new(),
-            }
-        });
-        let worker_me = Arc::downgrade(&controller);
-        let _ = crate::counted::thread_under(
-            "ardia-user-scripts",
-            crate::counted::token(),
-            move || Self::heartbeat_loop(worker_me),
-        );
-        controller.sync();
-        controller
-    }
-
-    pub fn stop(&self) {
+    fn notice(&self) {
         {
             let mut inner = self.inner.lock();
-            inner.stopped = true;
-            inner.watching = false;
-            inner.retry_at = None;
-        }
-        self.wakeup.notify_all();
-        self.watcher.stop();
-    }
-
-    pub fn sync(self: &Arc<Self>) {
-        let Some(coordinator) = self.coordinator.upgrade() else {
-            return;
-        };
-        let on = coordinator.program_control_on();
-        let targets = if on {
-            scripts_targets(&coordinator, &coordinator.store().snapshot())
-        } else {
-            BTreeMap::new()
-        };
-        let (changed, start_watch, stop_watch) = {
-            let mut inner = self.inner.lock();
-            if inner.stopped {
-                return;
-            }
-            let was = inner.watching;
-            let same_targets = inner.last_targets == targets;
-            if on == was && same_targets {
-                return;
-            }
-            inner.watching = on;
-            inner.last_targets = targets;
-            if on && !was {
-                inner.last_signature = Some(signature(&self.data_dir));
-            }
-            if !on {
-                inner.retry_at = None;
-            }
-            (on, on && !was, !on && was)
-        };
-        if start_watch {
-            let dir = scripts_dir(&self.data_dir);
-            let _ = std::fs::create_dir_all(&dir);
-            self.watcher.watch(vec![dir.to_string_lossy().into_owned()]);
-            self.wakeup.notify_all();
-        } else if stop_watch {
-            self.watcher.stop();
-            self.wakeup.notify_all();
-        }
-        if changed {
-            self.schedule();
-        }
-    }
-
-    fn rearm_watcher(&self) {
-        let dir = scripts_dir(&self.data_dir);
-        let _ = std::fs::create_dir_all(&dir);
-        if self.watcher.watching() {
-            self.watcher.rearm();
-        } else {
-            self.watcher.watch(vec![dir.to_string_lossy().into_owned()]);
-        }
-    }
-
-    pub fn wake(self: &Arc<Self>) {
-        let watching = {
-            let mut inner = self.inner.lock();
             if inner.stopped || !inner.watching {
                 return;
             }
-            inner.rearms += 1;
-            inner.last_signature = None;
-            true
-        };
-        if watching {
-            self.rearm_watcher();
-            self.wakeup.notify_all();
-            self.schedule();
+            inner.dirty = true;
+            inner.retry = None;
         }
+        self.changed.notify_all();
     }
 
-    pub fn poll_now(self: &Arc<Self>) {
-        self.check_signature_drift();
-    }
-
-    fn on_folder_event(self: &Arc<Self>) {
-        let now_sig = signature(&self.data_dir);
-        let should_run = {
-            let mut inner = self.inner.lock();
-            if inner.stopped || !inner.watching {
-                return;
-            }
-            let changed = inner.last_signature.as_deref() != Some(now_sig.as_str());
-            if changed {
-                inner.last_signature = Some(now_sig);
-            }
-            changed || inner.retry_at.is_some()
-        };
-        if should_run {
-            self.schedule();
-        }
-    }
-
-    fn check_signature_drift(self: &Arc<Self>) {
-        let (watching, due_retry) = {
-            let mut inner = self.inner.lock();
-            if inner.stopped || !inner.watching {
-                return;
-            }
-            let due = inner.retry_at.is_some_and(|at| Instant::now() >= at);
-            if due {
-                inner.retry_at = None;
-            }
-            (true, due)
-        };
-        if !watching {
-            return;
-        }
-        let now_sig = signature(&self.data_dir);
-        let drifted = {
-            let mut inner = self.inner.lock();
-            if inner.stopped || !inner.watching {
-                return;
-            }
-            let drifted = inner.last_signature.as_deref() != Some(now_sig.as_str());
-            if drifted {
-                inner.last_signature = Some(now_sig);
-                inner.rearms += 1;
-            }
-            drifted
-        };
-        if drifted {
-            self.rearm_watcher();
-            self.schedule();
-        } else if due_retry {
-            self.schedule();
-        }
-    }
-
-    fn heartbeat_loop(me: Weak<Self>) {
+    fn next_step(&self) -> Step {
+        let mut inner = self.inner.lock();
         loop {
-            let Some(controller) = me.upgrade() else {
-                return;
-            };
-            let wait = {
-                let mut inner = controller.inner.lock();
-                while !inner.stopped && !inner.watching {
-                    controller.wakeup.wait(&mut inner);
+            if inner.stopped {
+                return Step::Exit;
+            }
+            if inner.watching != inner.watch_active {
+                return Step::Watch(inner.watching);
+            }
+            if inner.watching && inner.rearm {
+                inner.rearm = false;
+                return Step::Rearm;
+            }
+            if inner.watching && inner.dirty {
+                inner.dirty = false;
+                return Step::Pass;
+            }
+            let due = inner.retry.as_ref().and_then(|retry| retry.at);
+            match due {
+                Some(at) if inner.watching => {
+                    if Instant::now() >= at {
+                        if let Some(retry) = inner.retry.as_mut() {
+                            retry.at = None;
+                        }
+                        return Step::Pass;
+                    }
+                    let _ = self.changed.wait_until(&mut inner, at);
                 }
-                if inner.stopped {
-                    return;
-                }
-                let until_retry = inner
-                    .retry_at
-                    .map(|at| at.saturating_duration_since(Instant::now()));
-                let delay = until_retry.map_or(controller.poll_interval, |r| {
-                    r.min(controller.poll_interval)
-                });
-                let _ = controller.wakeup.wait_for(&mut inner, delay);
-                !inner.stopped && inner.watching
-            };
-            if wait {
-                controller.check_signature_drift();
+                _ => self.changed.wait(&mut inner),
             }
         }
     }
 
-    pub fn schedule(self: &Arc<Self>) {
-        let start = {
+    fn arm_retry(&self, kind: RetryKind) -> bool {
+        let armed = {
             let mut inner = self.inner.lock();
             if inner.stopped || !inner.watching {
-                return;
+                return false;
             }
-            if inner.running {
-                inner.again = true;
-                return;
-            }
-            inner.running = true;
-            inner.again = false;
-            true
-        };
-        if !start {
-            return;
-        }
-        let Some(coordinator) = self.coordinator.upgrade() else {
-            self.inner.lock().running = false;
-            return;
-        };
-        let me = Arc::clone(self);
-        coordinator.post(move |coordinator| {
-            let weak_coord = coordinator.weak();
-            coordinator.spawn(async move {
-                me.run_flight(weak_coord).await;
-            });
-        });
-    }
-
-    fn seed_if_needed(&self, coordinator: &AppCoordinator) {
-        let should_seed = {
-            let mut inner = self.inner.lock();
-            if inner.seeded {
+            let attempts = match inner.retry {
+                Some(retry) if retry.kind == kind => retry.attempts + 1,
+                _ => 1,
+            };
+            if attempts > kind.limit() {
+                inner.retry = Some(Retry {
+                    kind,
+                    attempts,
+                    at: None,
+                });
                 false
             } else {
-                inner.seeded = true;
+                let shift = attempts.saturating_sub(1).min(16);
+                let wait = self
+                    .options
+                    .first_retry
+                    .saturating_mul(1u32 << shift)
+                    .min(self.options.max_retry);
+                inner.retry = Some(Retry {
+                    kind,
+                    attempts,
+                    at: Some(Instant::now() + wait),
+                });
                 true
             }
         };
-        if !should_seed {
+        self.changed.notify_all();
+        armed
+    }
+
+    fn clear_retry(&self) {
+        self.inner.lock().retry = None;
+    }
+
+    fn seed_if_needed(&self, scripts: &Dir, targets: &BTreeMap<String, Target>) {
+        if std::mem::replace(&mut self.inner.lock().seeded, true) {
             return;
         }
-        let raw = read_status(&self.data_dir);
+        let raw = read_text(scripts, STATUS_FILE, STATUS_LIMIT)
+            .ok()
+            .flatten()
+            .map(|(text, _)| text);
         let parsed = raw
             .as_deref()
             .and_then(|text| serde_json::from_str::<Value>(text).ok());
@@ -1121,99 +1417,194 @@ impl UserScripts {
         let Some(profiles) = doc.get("profiles").and_then(Value::as_object) else {
             return;
         };
-        let state = coordinator.store().snapshot();
-        for (folder, names) in scripts_targets(coordinator, &state) {
-            let parsed_outcomes: Vec<Option<ScriptsOutcome>> = names
+        for (folder, target) in targets {
+            let outcomes: Vec<Option<ScriptsOutcome>> = target
+                .names
                 .iter()
                 .map(|name| profiles.get(name).and_then(ScriptsOutcome::from_json))
                 .collect();
-            let Some(first) = parsed_outcomes.first().and_then(Option::as_ref) else {
+            let Some(first) = outcomes.first().and_then(Option::as_ref) else {
                 continue;
             };
-            if first.is_error()
-                || parsed_outcomes
-                    .iter()
-                    .any(|item| item.as_ref() != Some(first))
-            {
+            if first.is_error() || outcomes.iter().any(|item| item.as_ref() != Some(first)) {
                 continue;
             }
             inner.applied.insert(
-                folder,
+                folder.clone(),
                 Applied {
                     generation,
                     wanted: first.wanted(),
                     token: None,
+                    engine: None,
                     outcome: first.clone(),
                 },
             );
         }
     }
 
-    fn arm_retry(&self) {
-        {
+    fn run_engine(
+        self: &Arc<Self>,
+        coordinator: &Weak<AppCoordinator>,
+        jobs: Vec<Job>,
+    ) -> EngineReply {
+        let id = {
             let mut inner = self.inner.lock();
-            if inner.stopped || !inner.watching {
+            inner.request += 1;
+            inner.request
+        };
+        let slot = ReplySlot {
+            shared: Arc::downgrade(self),
+            id,
+            sent: false,
+        };
+        {
+            let coordinator = coordinator.upgrade()?;
+            let shared = Arc::downgrade(self);
+            coordinator.post(move |coordinator| {
+                let weak = coordinator.weak();
+                let engine = coordinator.engine();
+                coordinator.spawn(async move {
+                    let reply = match engine {
+                        Some(engine) => run_jobs(&engine, &weak, &shared, jobs).await,
+                        None => None,
+                    };
+                    slot.send(reply);
+                });
+            });
+        }
+        let mut inner = self.inner.lock();
+        loop {
+            if inner.stopped {
+                return None;
+            }
+            if inner.reply.as_ref().is_some_and(|(got, _)| *got == id) {
+                return inner.reply.take().and_then(|(_, reply)| reply);
+            }
+            self.changed.wait(&mut inner);
+        }
+    }
+
+    fn publish(&self, scripts: &Dir, path: &str, token: &str, encoded: &str) -> Published {
+        #[cfg(test)]
+        if let Some(hook) = self.before_publish.lock().as_mut() {
+            hook();
+        }
+        self.inner.lock().lock_tries += 1;
+        let held = match scripts.lock_shared(LOCK_FILE) {
+            Ok(Some(held)) => held,
+            Ok(None) => return Published::Busy,
+            Err(problem) => {
+                log::warn!("[scripts] couldn't lock Scripts to write status.json: {problem}");
+                return Published::Failed;
+            }
+        };
+        if read_snapshot(scripts, path.to_owned()).token != token {
+            return Published::Stale;
+        }
+        if self.halted() {
+            return Published::Failed;
+        }
+        let present = matches!(scripts.file(STATUS_FILE), Ok(Some(_)));
+        if present && self.inner.lock().last_status.as_deref() == Some(encoded) {
+            return Published::Done;
+        }
+        if encoded.len() as u64 > STATUS_LIMIT {
+            log::warn!("[scripts] status.json would be too large");
+            return Published::Failed;
+        }
+        if let Err(problem) = scripts.write_atomic(STATUS_FILE, &status_temp_name(), encoded.as_bytes()) {
+            log::warn!("[scripts] couldn't write status.json: {problem}");
+            return Published::Failed;
+        }
+        drop(held);
+        self.inner.lock().last_status = Some(encoded.to_owned());
+        #[cfg(test)]
+        if let Some(hook) = self.after_publish.lock().as_mut() {
+            hook();
+        }
+        Published::Done
+    }
+
+    fn settle_publish(&self, published: Published) {
+        match published {
+            Published::Done | Published::Failed => {}
+            Published::Stale => {
+                self.inner.lock().dirty = true;
+                self.changed.notify_all();
+            }
+            Published::Busy => {
+                self.arm_retry(RetryKind::Busy);
+            }
+        }
+    }
+
+    fn pass(self: &Arc<Self>, coordinator_weak: &Weak<AppCoordinator>) {
+        self.inner.lock().passes += 1;
+        let (targets, path) = {
+            let Some(coordinator) = coordinator_weak.upgrade() else {
+                return;
+            };
+            if !coordinator.program_control_on() {
                 return;
             }
-            let wait = inner.retry_wait;
-            inner.retry_at = Some(Instant::now() + wait);
-            inner.retry_wait = (wait.saturating_mul(2)).min(BUSY_MAX_RETRY);
+            let targets = scripts_targets(&coordinator, &coordinator.store().snapshot());
+            (targets, extension_path_string(&self.data_dir))
+        };
+        if self.halted() {
+            return;
         }
-        self.wakeup.notify_all();
-    }
-
-    fn clear_retry(&self) {
-        let mut inner = self.inner.lock();
-        inner.retry_at = None;
-        inner.retry_wait = BUSY_FIRST_RETRY;
-    }
-
-    async fn run_flight(self: Arc<Self>, coordinator: Weak<AppCoordinator>) {
-        loop {
-            self.reconcile_once(&coordinator).await;
-            let repeat = {
-                let mut inner = self.inner.lock();
-                if inner.again && !inner.stopped && inner.watching {
-                    inner.again = false;
-                    true
-                } else {
-                    inner.running = false;
-                    false
-                }
-            };
-            if !repeat {
-                break;
+        let (scripts, folder) = match open_scripts(&self.data_dir) {
+            Opened::Scripts(scripts) => {
+                self.seed_if_needed(&scripts, &targets);
+                self.inner.lock().lock_tries += 1;
+                let held = match scripts.lock_shared(LOCK_FILE) {
+                    Ok(Some(held)) => held,
+                    Ok(None) => {
+                        self.arm_retry(RetryKind::Busy);
+                        return;
+                    }
+                    Err(problem) => {
+                        log::warn!("[scripts] couldn't open Scripts/.lock: {problem}");
+                        self.arm_retry(RetryKind::Trouble);
+                        return;
+                    }
+                };
+                let folder = read_snapshot(&scripts, path.clone());
+                drop(held);
+                (Some(scripts), folder)
             }
-        }
-    }
-
-    async fn reconcile_once(&self, coordinator_weak: &Weak<AppCoordinator>) {
-        let Some(coordinator) = coordinator_weak.upgrade() else {
-            return;
+            Opened::Refused(folder) => (None, folder),
+            Opened::Trouble(error) => {
+                log::warn!("[scripts] {error}");
+                self.arm_retry(RetryKind::Trouble);
+                return;
+            }
         };
-        if !coordinator.program_control_on() {
-            return;
-        }
-        let Some(engine) = coordinator.engine() else {
-            return;
-        };
-        self.seed_if_needed(&coordinator);
-        let folder = read_folder_with_retries(&self.data_dir, self.lock_attempts, self.lock_retry);
-        if !coordinator.program_control_on() || self.inner.lock().again {
-            return;
-        }
-        let (generation, refused, load_path, unload_path) = match &folder.state {
-            FolderState::Empty => {
+        let (generation, refused, load, unload) = match &folder.state {
+            FolderState::Empty | FolderState::Busy => {
                 self.clear_retry();
                 return;
             }
-            FolderState::Busy | FolderState::Pending { .. } => {
-                self.arm_retry();
+            FolderState::Pending { generation } => {
+                if self.arm_retry(RetryKind::Pending) {
+                    return;
+                }
+                let Some(scripts) = scripts else {
+                    return;
+                };
+                let statuses: BTreeMap<String, ScriptsOutcome> = targets
+                    .values()
+                    .flat_map(|target| target.names.iter().cloned())
+                    .map(|name| (name, ScriptsOutcome::Error(UNFINISHED_MESSAGE.into())))
+                    .collect();
+                let encoded = format_status(generation.unwrap_or(0), &statuses);
+                let published = self.publish(&scripts, &path, &folder.token, &encoded);
+                self.settle_publish(published);
                 return;
             }
             FolderState::Absent { generation, path } => {
                 self.clear_retry();
-                (*generation, None, None, Some(path.as_str()))
+                (*generation, None, None, Some(path.clone()))
             }
             FolderState::Invalid {
                 generation,
@@ -1221,104 +1612,285 @@ impl UserScripts {
                 error,
             } => {
                 self.clear_retry();
-                (*generation, Some(error.as_str()), None, Some(path.as_str()))
+                (*generation, Some(error.clone()), None, Some(path.clone()))
             }
             FolderState::Ready { generation, path } => {
                 self.clear_retry();
-                (*generation, None, Some(path.as_str()), None)
+                (*generation, None, Some(path.clone()), None)
             }
         };
-        let wanted = if load_path.is_some() {
+        let wanted = if load.is_some() {
             Wanted::Present
         } else {
             Wanted::Absent
         };
-        let targets = scripts_targets(&coordinator, &coordinator.store().snapshot());
-        let mut outcomes: HashMap<String, ScriptsOutcome> = HashMap::new();
-        for profile in targets.keys() {
-            let cached = if refused.is_none() {
-                self.inner.lock().applied.get(profile).and_then(|done| {
-                    let same_token = done
-                        .token
-                        .as_deref()
-                        .is_none_or(|tok| tok == folder.token.as_str());
-                    (done.generation == generation && done.wanted == wanted && same_token)
-                        .then(|| done.outcome.clone())
-                })
-            } else {
-                None
-            };
-            let outcome = match cached.clone() {
-                Some(outcome) => outcome,
-                None => {
-                    if let Some(refused) = refused {
-                        match unload_path {
-                            Some(path) => with_unload_error(
-                                unload_in_profile(&engine, profile, path).await,
-                                refused,
-                            ),
-                            None => ScriptsOutcome::Error(refused.to_owned()),
-                        }
-                    } else if let Some(path) = load_path {
-                        load_in_profile(&engine, profile, path).await
-                    } else if let Some(path) = unload_path {
-                        unload_in_profile(&engine, profile, path).await
-                    } else {
-                        ScriptsOutcome::Removed
+        let mut outcomes: BTreeMap<String, ScriptsOutcome> = BTreeMap::new();
+        let mut jobs = Vec::new();
+        {
+            let inner = self.inner.lock();
+            for (folder_key, target) in &targets {
+                let mut verify = None;
+                if refused.is_none()
+                    && let Some(done) = inner.applied.get(folder_key)
+                    && done.generation == generation
+                    && done.wanted == wanted
+                {
+                    if done.token.as_deref() == Some(folder.token.as_str())
+                        && done.engine == Some(target.engine)
+                    {
+                        outcomes.insert(folder_key.clone(), done.outcome.clone());
+                        continue;
+                    }
+                    if done.token.is_none() {
+                        verify = Some(done.outcome.clone());
                     }
                 }
-            };
-            if cached.is_none() && token(&self.data_dir) != folder.token {
-                let mut inner = self.inner.lock();
-                inner.applied.remove(profile);
-                inner.again = true;
-                return;
-            }
-            if !outcome.is_error() {
-                self.inner.lock().applied.insert(
-                    profile.clone(),
-                    Applied {
-                        generation,
-                        wanted,
-                        token: Some(folder.token.clone()),
-                        outcome: outcome.clone(),
+                let work = match (&refused, &load, &unload) {
+                    (Some(error), _, Some(path)) => Work::Refuse {
+                        path: path.clone(),
+                        error: error.clone(),
                     },
-                );
-            }
-            outcomes.insert(profile.clone(), outcome);
-            if !coordinator.program_control_on() {
-                return;
+                    (None, Some(path), _) => Work::Load(path.clone()),
+                    (_, _, Some(path)) => Work::Unload(path.clone()),
+                    _ => continue,
+                };
+                jobs.push(Job {
+                    folder: folder_key.clone(),
+                    work,
+                    verify,
+                });
             }
         }
-        if self.inner.lock().again || !coordinator.program_control_on() {
+        if !jobs.is_empty() {
+            let Some(results) = self.run_engine(coordinator_weak, jobs) else {
+                return;
+            };
+            let mut inner = self.inner.lock();
+            for (folder_key, outcome) in results {
+                let engine = targets.get(&folder_key).map(|target| target.engine);
+                if outcome.is_error() {
+                    inner.applied.remove(&folder_key);
+                } else {
+                    inner.applied.insert(
+                        folder_key.clone(),
+                        Applied {
+                            generation,
+                            wanted,
+                            token: Some(folder.token.clone()),
+                            engine,
+                            outcome: outcome.clone(),
+                        },
+                    );
+                }
+                outcomes.insert(folder_key, outcome);
+            }
+        }
+        if self.halted() {
             return;
         }
-        let mut profile_status: BTreeMap<String, ScriptsOutcome> = BTreeMap::new();
-        for (folder_key, names) in &targets {
+        let Some(scripts) = scripts else {
+            return;
+        };
+        let mut statuses: BTreeMap<String, ScriptsOutcome> = BTreeMap::new();
+        for (folder_key, target) in &targets {
             if let Some(outcome) = outcomes.get(folder_key) {
-                for name in names {
-                    profile_status.insert(name.clone(), outcome.clone());
+                for name in &target.names {
+                    statuses.insert(name.clone(), outcome.clone());
                 }
             }
         }
-        let encoded = format_status(generation, &profile_status);
-        let status_missing = !scripts_dir(&self.data_dir).join(STATUS_FILE).exists();
-        let same_status = self.inner.lock().last_status.as_deref() == Some(encoded.as_str());
-        if same_status && !status_missing {
-            return;
+        let encoded = format_status(generation, &statuses);
+        let published = self.publish(&scripts, &path, &folder.token, &encoded);
+        self.settle_publish(published);
+    }
+}
+
+async fn run_jobs(
+    engine: &Arc<dyn BrowserEngine>,
+    coordinator: &Weak<AppCoordinator>,
+    shared: &Weak<Shared>,
+    jobs: Vec<Job>,
+) -> EngineReply {
+    let halted = || {
+        shared.upgrade().is_none_or(|shared| shared.halted())
+            || !coordinator
+                .upgrade()
+                .is_some_and(|coordinator| coordinator.program_control_on())
+    };
+    let mut results = Vec::with_capacity(jobs.len());
+    for job in jobs {
+        if halted() {
+            return None;
         }
-        if let Err(problem) = write_status(&self.data_dir, &encoded) {
-            log::warn!("[scripts] couldn't write status.json: {problem}");
-            return;
+        let path = match &job.work {
+            Work::Load(path) | Work::Unload(path) | Work::Refuse { path, .. } => path.clone(),
+        };
+        if let Some(expected) = job.verify.as_ref()
+            && live_matches(engine, &job.folder, &path, expected).await
+        {
+            results.push((job.folder, expected.clone()));
+            continue;
         }
-        let mut inner = self.inner.lock();
-        inner.last_status = Some(encoded);
-        inner.last_signature = Some(signature(&self.data_dir));
+        if halted() {
+            return None;
+        }
+        let outcome = match &job.work {
+            Work::Load(path) => load_in_profile(engine, &job.folder, path, &halted).await?,
+            Work::Unload(path) => unload_in_profile(engine, &job.folder, path, &halted).await?,
+            Work::Refuse { path, error } => with_unload_error(
+                unload_in_profile(engine, &job.folder, path, &halted).await?,
+                error,
+            ),
+        };
+        results.push((job.folder, outcome));
+    }
+    Some(results)
+}
+
+fn worker(shared: Arc<Shared>, watcher: Arc<FolderWatcher>, coordinator: Weak<AppCoordinator>) {
+    loop {
+        match shared.next_step() {
+            Step::Exit => {
+                watcher.stop();
+                return;
+            }
+            Step::Watch(on) => {
+                if !shared.options.watch_folder {
+                } else if on {
+                    let _ = open_scripts(&shared.data_dir);
+                    watcher.watch(watch_roots(&shared.data_dir));
+                } else {
+                    watcher.stop();
+                }
+                let mut inner = shared.inner.lock();
+                inner.watch_active = on;
+                if on {
+                    inner.dirty = true;
+                }
+            }
+            Step::Rearm if shared.options.watch_folder => {
+                let _ = open_scripts(&shared.data_dir);
+                watcher.watch(watch_roots(&shared.data_dir));
+                watcher.rearm();
+            }
+            Step::Rearm => {}
+            Step::Pass => shared.pass(&coordinator),
+        }
+    }
+}
+
+pub struct UserScripts {
+    shared: Arc<Shared>,
+    watcher: Arc<FolderWatcher>,
+    coordinator: Weak<AppCoordinator>,
+}
+
+impl UserScripts {
+    pub fn start(coordinator: &Arc<AppCoordinator>, data_dir: PathBuf) -> Arc<Self> {
+        Self::start_with_options(coordinator, data_dir, Options::default())
     }
 
-    #[cfg(test)]
-    pub fn rearms(&self) -> u64 {
-        self.inner.lock().rearms
+    pub fn start_with_options(
+        coordinator: &Arc<AppCoordinator>,
+        data_dir: PathBuf,
+        options: Options,
+    ) -> Arc<Self> {
+        let shared = Arc::new(Shared {
+            data_dir,
+            options,
+            inner: Mutex::new(Inner::default()),
+            changed: Condvar::new(),
+            #[cfg(test)]
+            before_publish: Mutex::new(None),
+            #[cfg(test)]
+            after_publish: Mutex::new(None),
+        });
+        let noticed = Arc::downgrade(&shared);
+        let watcher = Arc::new(FolderWatcher::new(Box::new(move |_| {
+            if let Some(shared) = noticed.upgrade() {
+                shared.notice();
+            }
+        })));
+        let controller = Arc::new(Self {
+            shared: Arc::clone(&shared),
+            watcher: Arc::clone(&watcher),
+            coordinator: Arc::downgrade(coordinator),
+        });
+        let weak = Arc::downgrade(coordinator);
+        let started = crate::counted::thread_under(
+            "ardia-user-scripts",
+            crate::counted::token(),
+            move || worker(shared, watcher, weak),
+        );
+        if let Err(problem) = started {
+            log::warn!("[scripts] the Scripts watcher couldn't start: {problem}");
+        }
+        controller.sync();
+        controller
+    }
+
+    pub fn stop(&self) {
+        {
+            let mut inner = self.shared.inner.lock();
+            inner.stopped = true;
+            inner.watching = false;
+            inner.retry = None;
+        }
+        self.shared.changed.notify_all();
+        self.watcher.stop();
+    }
+
+    pub fn sync(&self) {
+        let Some(coordinator) = self.coordinator.upgrade() else {
+            return;
+        };
+        let on = coordinator.program_control_on();
+        let targets = if on {
+            scripts_targets(&coordinator, &coordinator.store().snapshot())
+        } else {
+            BTreeMap::new()
+        };
+        drop(coordinator);
+        {
+            let mut inner = self.shared.inner.lock();
+            if inner.stopped {
+                return;
+            }
+            if inner.watching == on && inner.last_targets == targets {
+                return;
+            }
+            inner.watching = on;
+            inner.last_targets = targets;
+            if on {
+                inner.dirty = true;
+            } else {
+                inner.retry = None;
+            }
+        }
+        self.shared.changed.notify_all();
+    }
+
+    pub fn wake(&self) {
+        {
+            let mut inner = self.shared.inner.lock();
+            if inner.stopped || !inner.watching {
+                return;
+            }
+            inner.rearm = true;
+            inner.dirty = true;
+            inner.retry = None;
+        }
+        self.shared.changed.notify_all();
+    }
+
+    pub fn notice(&self) {
+        self.shared.notice();
+    }
+}
+
+impl Drop for UserScripts {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -1329,6 +1901,12 @@ mod tests {
     use ardia_state::BrowserState;
     use ardia_state::persistence::session::{LoadOptions, SessionData};
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const FAST: Options = Options {
+        first_retry: Duration::from_millis(10),
+        max_retry: Duration::from_millis(20),
+        watch_folder: false,
+    };
 
     fn write_generation(data_dir: &Path, generation: i64, script_body: &str) {
         let dir = scripts_dir(data_dir);
@@ -1353,24 +1931,28 @@ mod tests {
         std::fs::write(dir.join(GENERATION_FILE), format!("{generation}\n")).unwrap();
     }
 
-    fn setup_coordinator(
-        data_dir: &Path,
+    struct Rig {
+        app: Arc<AppCoordinator>,
         installs: Arc<AtomicUsize>,
         uninstalls: Arc<AtomicUsize>,
-    ) -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>) {
+        loaded: Arc<Mutex<Option<String>>>,
+    }
+
+    fn rig(data_dir: &Path, control: bool) -> Rig {
         let mut session = SessionData::fresh(LoadOptions::default());
-        session.settings.cli_control = true;
+        session.settings.cli_control = control;
         let store = Arc::new(ardia_state::BrowserStore::in_memory(
             BrowserState::from_session(session, 1_795_000_000_000),
             ardia_state::ids::IdGen::with_launch("user-scripts-test"),
         ));
         let engine = Arc::new(MockBrowserEngine::started());
-        let loaded_path: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let loaded: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let installs = Arc::new(AtomicUsize::new(0));
+        let uninstalls = Arc::new(AtomicUsize::new(0));
         {
-            let loaded = Arc::clone(&loaded_path);
+            let loaded = Arc::clone(&loaded);
             engine.set_service_handler("ac_extensions_list", move |_, _| {
-                let current = loaded.lock().clone();
-                let list = match current {
+                let list = match loaded.lock().clone() {
                     Some(path) => json!([{
                         "id": "scripts-ext-id",
                         "name": "Ardia Scripts",
@@ -1386,17 +1968,16 @@ mod tests {
             });
         }
         {
-            let loaded = Arc::clone(&loaded_path);
+            let loaded = Arc::clone(&loaded);
             let installs = Arc::clone(&installs);
             engine.set_service_handler("ac_extensions_install", move |_, args| {
-                let path = args["path"].as_str().unwrap_or_default().to_owned();
-                *loaded.lock() = Some(path);
+                *loaded.lock() = Some(args["path"].as_str().unwrap_or_default().to_owned());
                 installs.fetch_add(1, Ordering::SeqCst);
                 Ok(json!({ "id": "scripts-ext-id" }))
             });
         }
         {
-            let loaded = Arc::clone(&loaded_path);
+            let loaded = Arc::clone(&loaded);
             let uninstalls = Arc::clone(&uninstalls);
             engine.set_service_handler("ac_extensions_uninstall", move |_, _| {
                 *loaded.lock() = None;
@@ -1404,7 +1985,7 @@ mod tests {
                 Ok(json!({ "ok": true }))
             });
         }
-        let shared_engine: Arc<dyn BrowserEngine> = engine.clone();
+        let shared_engine: Arc<dyn BrowserEngine> = engine;
         let app = AppCoordinator::new(
             store.clone(),
             shared_engine,
@@ -1418,31 +1999,83 @@ mod tests {
             .lock()
             .profiles
             .insert(default_profile, EngineProfileId::from_raw(1).unwrap());
-        (app, engine)
+        Rig {
+            app,
+            installs,
+            uninstalls,
+            loaded,
+        }
     }
 
-    fn pump_until(app: &Arc<AppCoordinator>, condition: impl Fn() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+    fn pump_until(app: &Arc<AppCoordinator>, what: &str, condition: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
             app.pump();
             if condition() {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(5));
         }
-        panic!("timed out waiting for user scripts condition");
+        panic!("timed out waiting for {what}");
+    }
+
+    fn pump_for(app: &Arc<AppCoordinator>, span: Duration) {
+        let deadline = Instant::now() + span;
+        while Instant::now() < deadline {
+            app.pump();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn status_generation(data_dir: &Path) -> Option<i64> {
+        read_status(data_dir)
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .and_then(|v| v["generation"].as_i64())
+    }
+
+    fn status(data_dir: &Path) -> Value {
+        serde_json::from_str(&read_status(data_dir).unwrap_or_default()).unwrap_or(Value::Null)
+    }
+
+    fn profile_name(app: &Arc<AppCoordinator>) -> String {
+        let state = app.store().snapshot();
+        state.profiles[&state.profile_order[0]].name.clone()
+    }
+
+    fn passes(scripts: &UserScripts) -> u64 {
+        scripts.shared.inner.lock().passes
+    }
+
+    fn settled(scripts: &UserScripts) -> bool {
+        let inner = scripts.shared.inner.lock();
+        !inner.dirty && inner.retry.is_none_or(|retry| retry.at.is_none())
+    }
+
+    #[cfg(unix)]
+    fn hold_writer_lock(data_dir: &Path) -> std::fs::File {
+        use std::os::fd::AsRawFd;
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(scripts_dir(data_dir).join(LOCK_FILE))
+            .unwrap();
+        assert_eq!(
+            unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+            0
+        );
+        lock
     }
 
     #[test]
     fn manifest_validation_rejects_extra_keys_and_symlinks() {
         let dir = tempfile::tempdir().unwrap();
         write_generation(dir.path(), 1, "console.log(1);");
-        let folder = read_folder(dir.path());
         assert!(matches!(
-            folder.state,
+            read_folder(dir.path()).state,
             FolderState::Ready { generation: 1, .. }
         ));
-
         let ext = scripts_dir(dir.path()).join(EXTENSION_DIR);
         let bad = json!({
             "manifest_version": 3,
@@ -1452,12 +2085,10 @@ mod tests {
             "content_scripts": []
         });
         std::fs::write(ext.join(MANIFEST_FILE), bad.to_string()).unwrap();
-        let invalid = read_folder(dir.path());
         assert!(matches!(
-            invalid.state,
+            read_folder(dir.path()).state,
             FolderState::Invalid { ref error, .. } if error.contains("permissions")
         ));
-
         #[cfg(unix)]
         {
             write_generation(dir.path(), 2, "console.log(2);");
@@ -1465,104 +2096,514 @@ mod tests {
             std::fs::write(&secret, "secret").unwrap();
             std::fs::remove_file(ext.join("script.js")).unwrap();
             std::os::unix::fs::symlink(&secret, ext.join("script.js")).unwrap();
-            let linked = read_folder(dir.path());
             assert!(matches!(
-                linked.state,
+                read_folder(dir.path()).state,
                 FolderState::Invalid { ref error, .. } if error.contains("plain file, not a link")
             ));
         }
     }
 
     #[test]
-    fn generation_updates_recover_after_busy_lock_and_missed_watcher_events() {
+    fn names_with_drive_prefixes_streams_or_separators_are_refused() {
+        for odd in [
+            "", ".", "..", "a/b", "a\\b", "C:", "C:evil.js", "file.js:stream", "nul\0",
+        ] {
+            assert!(!plain_name(odd), "{odd:?}");
+        }
+        assert!(plain_name("script.js"));
         let dir = tempfile::tempdir().unwrap();
-        let installs = Arc::new(AtomicUsize::new(0));
-        let uninstalls = Arc::new(AtomicUsize::new(0));
-        let (app, _engine) =
-            setup_coordinator(dir.path(), Arc::clone(&installs), Arc::clone(&uninstalls));
-        let scripts = UserScripts::start_with_options(
-            &app,
-            dir.path().to_path_buf(),
-            Duration::from_millis(100),
-            2,
-            Duration::from_millis(10),
-        );
-
-        write_generation(dir.path(), 1, "console.log('gen1');");
-        scripts.poll_now();
-        pump_until(&app, || {
-            read_status(dir.path())
-                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                .and_then(|v| v["generation"].as_i64())
-                == Some(1)
-        });
-        assert_eq!(installs.load(Ordering::SeqCst), 1);
-
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsRawFd;
-            let lock_file = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(scripts_dir(dir.path()).join(LOCK_FILE))
-                .unwrap();
-            assert_eq!(
-                unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
-                0
+        write_generation(dir.path(), 1, "x");
+        let ext = scripts_dir(dir.path()).join(EXTENSION_DIR);
+        for odd in ["C:/Windows/win.ini", "C:script.js", "lib\\script.js", "a//b.js"] {
+            let manifest = json!({
+                "manifest_version": 3,
+                "name": "n",
+                "version": "1",
+                "content_scripts": [{ "matches": ["<all_urls>"], "js": [odd] }]
+            });
+            std::fs::write(ext.join(MANIFEST_FILE), manifest.to_string()).unwrap();
+            assert!(
+                matches!(
+                    read_folder(dir.path()).state,
+                    FolderState::Invalid { ref error, .. } if error.contains("plain relative path")
+                ),
+                "{odd:?}"
             );
-            write_generation(dir.path(), 2, "console.log('gen2');");
-            scripts.poll_now();
-            app.pump();
-            assert_eq!(installs.load(Ordering::SeqCst), 1);
-            unsafe {
-                libc::flock(lock_file.as_raw_fd(), libc::LOCK_UN);
-            }
-            drop(lock_file);
         }
-        #[cfg(not(unix))]
-        {
-            write_generation(dir.path(), 2, "console.log('gen2');");
-        }
+    }
 
-        pump_until(&app, || {
-            read_status(dir.path())
-                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                .and_then(|v| v["generation"].as_i64())
-                == Some(2)
-        });
-        assert_eq!(installs.load(Ordering::SeqCst), 2);
+    #[cfg(unix)]
+    #[test]
+    fn linked_scripts_extension_manifest_and_script_parents_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        write_generation(outside.path(), 1, "outside");
+        let outside_scripts = scripts_dir(outside.path());
 
-        scripts.watcher.stop();
-        let rearms_before = scripts.rearms();
-        write_generation(dir.path(), 3, "console.log('gen3');");
-        pump_until(&app, || {
-            read_status(dir.path())
-                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                .and_then(|v| v["generation"].as_i64())
-                == Some(3)
+        std::os::unix::fs::symlink(&outside_scripts, scripts_dir(dir.path())).unwrap();
+        assert!(matches!(
+            read_folder(dir.path()).state,
+            FolderState::Invalid { ref error, .. } if error.contains("Scripts isn't a plain folder")
+        ));
+        assert_eq!(read_status(dir.path()), None);
+        std::fs::remove_file(scripts_dir(dir.path())).unwrap();
+
+        std::fs::create_dir_all(scripts_dir(dir.path())).unwrap();
+        std::fs::write(scripts_dir(dir.path()).join(GENERATION_FILE), "1\n").unwrap();
+        std::os::unix::fs::symlink(
+            outside_scripts.join(EXTENSION_DIR),
+            scripts_dir(dir.path()).join(EXTENSION_DIR),
+        )
+        .unwrap();
+        assert!(matches!(
+            read_folder(dir.path()).state,
+            FolderState::Invalid { ref error, .. } if error.contains("extension isn't a plain folder")
+        ));
+        std::fs::remove_file(scripts_dir(dir.path()).join(EXTENSION_DIR)).unwrap();
+
+        write_generation(dir.path(), 1, "inside");
+        let ext = scripts_dir(dir.path()).join(EXTENSION_DIR);
+        std::fs::remove_file(ext.join(MANIFEST_FILE)).unwrap();
+        std::os::unix::fs::symlink(
+            outside_scripts.join(EXTENSION_DIR).join(MANIFEST_FILE),
+            ext.join(MANIFEST_FILE),
+        )
+        .unwrap();
+        assert!(matches!(
+            read_folder(dir.path()).state,
+            FolderState::Invalid { ref error, .. } if error.contains("manifest.json is missing or isn't a plain file")
+        ));
+
+        std::fs::remove_file(ext.join(MANIFEST_FILE)).unwrap();
+        write_generation(dir.path(), 2, "inside");
+        let lib = outside.path().join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("a.js"), "secret").unwrap();
+        std::os::unix::fs::symlink(&lib, ext.join("lib")).unwrap();
+        let manifest = json!({
+            "manifest_version": 3,
+            "name": "n",
+            "version": "1",
+            "content_scripts": [{ "matches": ["<all_urls>"], "js": ["lib/a.js"] }]
         });
-        assert_eq!(installs.load(Ordering::SeqCst), 3);
-        assert!(scripts.rearms() > rearms_before);
+        std::fs::write(ext.join(MANIFEST_FILE), manifest.to_string()).unwrap();
+        assert!(matches!(
+            read_folder(dir.path()).state,
+            FolderState::Invalid { ref error, .. } if error.contains("plain file, not a link")
+        ));
+
+        let tree = path_tree::Dir::open(&ext).unwrap();
+        assert!(tree.sub("lib").is_err());
+        assert!(tree.file(MANIFEST_FILE).is_ok());
+        assert!(tree.file("C:x").is_err());
+    }
+
+    #[test]
+    fn duplicate_profile_names_get_distinct_suffixes_that_skip_taken_names() {
+        let names = |list: &[&str]| {
+            display_names(&list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
+        };
+        assert_eq!(names(&["Work", "Work (2)", "Work"]), ["Work", "Work (2)", "Work (3)"]);
+        assert_eq!(names(&["Work", "Work", "Work (2)"]), ["Work", "Work (3)", "Work (2)"]);
+        assert_eq!(names(&["A", "A", "A"]), ["A", "A (2)", "A (3)"]);
+        let all = names(&["W", "W (2)", "W", "W (3)", "W"]);
+        let unique: HashSet<_> = all.iter().collect();
+        assert_eq!(unique.len(), all.len());
+    }
+
+    #[test]
+    fn watched_roots_skip_status_and_lock_writes_but_cover_extension_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = watch_roots(dir.path());
+        let scripts = scripts_dir(dir.path());
+        let hit = |changed: &Path| {
+            let changed = changed.to_string_lossy();
+            roots
+                .iter()
+                .any(|root| crate::folder_watch::touches(&changed, root))
+        };
+        assert!(!hit(&scripts.join(STATUS_FILE)));
+        assert!(!hit(&scripts.join(".status.json.1.2")));
+        assert!(!hit(&scripts.join(LOCK_FILE)));
+        assert!(hit(&scripts.join(GENERATION_FILE)));
+        assert!(hit(&scripts.join(EXTENSION_DIR).join("script.js")));
+        assert!(hit(&scripts.join(EXTENSION_DIR).join(MANIFEST_FILE)));
+        assert!(hit(&scripts));
+    }
+
+    #[test]
+    fn generations_apply_and_the_worker_idles_with_no_timer() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        write_generation(dir.path(), 1, "console.log('gen1');");
+        scripts.notice();
+        pump_until(&rig.app, "generation 1", || status_generation(dir.path()) == Some(1));
+        assert_eq!(rig.installs.load(Ordering::SeqCst), 1);
+        pump_until(&rig.app, "settled", || settled(&scripts));
+        pump_for(&rig.app, Duration::from_millis(100));
+        let before = passes(&scripts);
+        pump_for(&rig.app, Duration::from_millis(400));
+        assert_eq!(passes(&scripts), before, "an untouched folder is never re-read");
+        assert!(scripts.shared.inner.lock().retry.is_none());
 
         std::fs::remove_dir_all(scripts_dir(dir.path()).join(EXTENSION_DIR)).unwrap();
-        std::fs::write(scripts_dir(dir.path()).join(GENERATION_FILE), "4\n").unwrap();
-        pump_until(&app, || {
-            read_status(dir.path())
-                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                .and_then(|v| v["generation"].as_i64())
-                == Some(4)
-        });
-        assert_eq!(uninstalls.load(Ordering::SeqCst), 1);
-        let profile_name = {
-            let state = app.store().snapshot();
-            let id = &state.profile_order[0];
-            state.profiles[id].name.clone()
-        };
-        let status: Value = serde_json::from_str(&read_status(dir.path()).unwrap()).unwrap();
-        assert_eq!(status["profiles"][&profile_name]["removed"], json!(true));
-
+        std::fs::write(scripts_dir(dir.path()).join(GENERATION_FILE), "2\n").unwrap();
+        scripts.notice();
+        pump_until(&rig.app, "removal", || status_generation(dir.path()) == Some(2));
+        assert_eq!(rig.uninstalls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["removed"],
+            json!(true)
+        );
         scripts.stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_held_writer_lock_never_blocks_the_main_thread_and_retries_once_per_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let lock = hold_writer_lock(dir.path());
+        let scripts = UserScripts::start_with_options(
+            &rig.app,
+            dir.path().to_path_buf(),
+            Options {
+                first_retry: Duration::from_millis(40),
+                max_retry: Duration::from_millis(40),
+                watch_folder: false,
+            },
+        );
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(300) {
+            let pumped = Instant::now();
+            rig.app.pump();
+            assert!(pumped.elapsed() < Duration::from_millis(200));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (passes, tries) = {
+            let inner = scripts.shared.inner.lock();
+            (inner.passes, inner.lock_tries)
+        };
+        assert_eq!(tries, passes, "one lock attempt per pass");
+        assert!(passes <= 12, "retries are spaced, not spun: {passes}");
+        assert_eq!(rig.installs.load(Ordering::SeqCst), 0);
+        drop(lock);
+        pump_until(&rig.app, "generation 1 after the lock clears", || {
+            status_generation(dir.path()) == Some(1)
+        });
+        assert_eq!(rig.installs.load(Ordering::SeqCst), 1);
+        scripts.stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn busy_retries_stop_after_a_bound_until_the_next_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let lock = hold_writer_lock(dir.path());
+        let scripts = UserScripts::start_with_options(
+            &rig.app,
+            dir.path().to_path_buf(),
+            Options {
+                first_retry: Duration::from_millis(1),
+                max_retry: Duration::from_millis(1),
+                watch_folder: false,
+            },
+        );
+        pump_until(&rig.app, "busy retries to run out", || {
+            scripts
+                .shared
+                .inner
+                .lock()
+                .retry
+                .is_some_and(|retry| retry.at.is_none() && retry.attempts > BUSY_RETRIES)
+        });
+        let spent = passes(&scripts);
+        assert!(spent <= u64::from(BUSY_RETRIES) + 2, "{spent}");
+        pump_for(&rig.app, Duration::from_millis(100));
+        assert_eq!(passes(&scripts), spent);
+        drop(lock);
+        scripts.notice();
+        pump_until(&rig.app, "generation 1", || status_generation(dir.path()) == Some(1));
+        scripts.stop();
+    }
+
+    #[test]
+    fn an_unfinished_install_retries_a_bounded_number_of_times_then_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        std::fs::write(scripts_dir(dir.path()).join(GENERATION_FILE), "2\n").unwrap();
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        pump_until(&rig.app, "unfinished install reported", || {
+            status_generation(dir.path()) == Some(2)
+        });
+        let report = status(dir.path());
+        assert!(
+            report["profiles"][&profile_name(&rig.app)]["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("didn't finish"))
+        );
+        pump_until(&rig.app, "settled", || settled(&scripts));
+        let spent = passes(&scripts);
+        assert!(spent <= u64::from(PENDING_RETRIES) + 2, "{spent}");
+        pump_for(&rig.app, Duration::from_millis(150));
+        assert_eq!(passes(&scripts), spent);
+        assert_eq!(rig.installs.load(Ordering::SeqCst), 0);
+        scripts.stop();
+    }
+
+    #[test]
+    fn a_malformed_generation_is_a_persistent_error_without_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        std::fs::write(
+            scripts_dir(dir.path()).join(EXTENSION_DIR).join(GENERATION_FILE),
+            "one\n",
+        )
+        .unwrap();
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        pump_until(&rig.app, "error status", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("whole number"))
+        });
+        pump_until(&rig.app, "settled", || settled(&scripts));
+        assert!(scripts.shared.inner.lock().retry.is_none());
+        let spent = passes(&scripts);
+        assert!(spent <= 2, "{spent}");
+        pump_for(&rig.app, Duration::from_millis(150));
+        assert_eq!(passes(&scripts), spent);
+        scripts.stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_scripts_folder_that_cannot_be_created_does_not_loop() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let rig = rig(&data, true);
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let scripts = UserScripts::start_with_options(&rig.app, data.clone(), FAST);
+        pump_until(&rig.app, "trouble retries to run out", || {
+            scripts
+                .shared
+                .inner
+                .lock()
+                .retry
+                .is_some_and(|retry| retry.at.is_none() && retry.kind == RetryKind::Trouble)
+        });
+        let spent = passes(&scripts);
+        pump_for(&rig.app, Duration::from_millis(150));
+        let after = passes(&scripts);
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(after, spent);
+        assert!(spent <= u64::from(TROUBLE_RETRIES) + 2, "{spent}");
+        scripts.stop();
+    }
+
+    #[test]
+    fn a_generation_committed_before_the_status_write_is_published_instead_of_the_stale_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        let data = dir.path().to_path_buf();
+        let fired = Arc::new(AtomicUsize::new(0));
+        {
+            let fired = Arc::clone(&fired);
+            *scripts.shared.before_publish.lock() = Some(Box::new(move || {
+                if fired.fetch_add(1, Ordering::SeqCst) == 0 {
+                    write_generation(&data, 2, "two");
+                }
+            }));
+        }
+        pump_until(&rig.app, "generation 2", || status_generation(dir.path()) == Some(2));
+        assert_eq!(rig.installs.load(Ordering::SeqCst), 2);
+        scripts.stop();
+    }
+
+    #[test]
+    fn a_generation_committed_right_after_the_status_write_is_still_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        let data = dir.path().to_path_buf();
+        let weak = Arc::downgrade(&scripts.shared);
+        let fired = Arc::new(AtomicUsize::new(0));
+        {
+            let fired = Arc::clone(&fired);
+            *scripts.shared.after_publish.lock() = Some(Box::new(move || {
+                if fired.fetch_add(1, Ordering::SeqCst) == 0 {
+                    write_generation(&data, 2, "two");
+                    if let Some(shared) = weak.upgrade() {
+                        shared.notice();
+                    }
+                }
+            }));
+        }
+        pump_until(&rig.app, "generation 2", || status_generation(dir.path()) == Some(2));
+        assert_eq!(rig.installs.load(Ordering::SeqCst), 2);
+        scripts.stop();
+    }
+
+    #[test]
+    fn in_place_script_and_manifest_edits_and_repairs_reload_the_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        pump_until(&rig.app, "generation 1", || {
+            rig.installs.load(Ordering::SeqCst) == 1 && status_generation(dir.path()) == Some(1)
+        });
+        let ext = scripts_dir(dir.path()).join(EXTENSION_DIR);
+        std::fs::write(ext.join("script.js"), "edited in place, longer body").unwrap();
+        scripts.notice();
+        pump_until(&rig.app, "reload after a script edit", || {
+            rig.installs.load(Ordering::SeqCst) == 2
+        });
+        std::fs::remove_file(ext.join("script.js")).unwrap();
+        scripts.notice();
+        pump_until(&rig.app, "missing script reported", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("missing"))
+        });
+        assert_eq!(rig.uninstalls.load(Ordering::SeqCst), 1);
+        std::fs::write(ext.join("script.js"), "restored").unwrap();
+        scripts.notice();
+        pump_until(&rig.app, "reload after a repair", || {
+            rig.installs.load(Ordering::SeqCst) == 3
+                && status(dir.path())["profiles"][&profile_name(&rig.app)]["ok"] == json!(true)
+        });
+        scripts.stop();
+    }
+
+    #[test]
+    fn saved_status_is_checked_against_the_live_engine_and_its_profile_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let name = profile_name(&rig.app);
+        std::fs::write(
+            scripts_dir(dir.path()).join(STATUS_FILE),
+            serde_json::to_string(&json!({
+                "version": 1,
+                "generation": 1,
+                "profiles": { name.clone(): { "ok": true } }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        pump_until(&rig.app, "install despite a saved ok", || {
+            rig.installs.load(Ordering::SeqCst) == 1
+        });
+        pump_until(&rig.app, "settled", || settled(&scripts) && status_generation(dir.path()) == Some(1));
+
+        let default_profile = rig.app.store().snapshot().profile_order[0].clone();
+        rig.app
+            .bridge
+            .lock()
+            .profiles
+            .insert(default_profile, EngineProfileId::from_raw(2).unwrap());
+        *rig.loaded.lock() = None;
+        scripts.sync();
+        pump_until(&rig.app, "install into the rebuilt engine profile", || {
+            rig.installs.load(Ordering::SeqCst) == 2
+        });
+        scripts.stop();
+    }
+
+    #[test]
+    fn a_saved_status_that_matches_the_live_engine_is_adopted_without_reinstalling() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        *rig.loaded.lock() = Some(extension_path_string(dir.path()));
+        let name = profile_name(&rig.app);
+        std::fs::write(
+            scripts_dir(dir.path()).join(STATUS_FILE),
+            serde_json::to_string(&json!({
+                "version": 1,
+                "generation": 1,
+                "profiles": { name: { "ok": true } }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        pump_until(&rig.app, "verified", || {
+            settled(&scripts) && scripts.shared.inner.lock().applied.values().any(|a| a.token.is_some())
+        });
+        assert_eq!(rig.installs.load(Ordering::SeqCst), 0);
+        scripts.stop();
+    }
+
+    #[test]
+    fn the_folder_watcher_notices_in_place_edits_without_polling() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let scripts = UserScripts::start_with_options(
+            &rig.app,
+            dir.path().to_path_buf(),
+            Options {
+                watch_folder: true,
+                ..FAST
+            },
+        );
+        pump_until(&rig.app, "generation 1", || {
+            rig.installs.load(Ordering::SeqCst) == 1 && status_generation(dir.path()) == Some(1)
+        });
+        let ext = scripts_dir(dir.path()).join(EXTENSION_DIR);
+        crate::folder_watch::write_until_seen(
+            |round| {
+                std::fs::write(ext.join("script.js"), format!("edited {round}")).unwrap();
+            },
+            || {
+                rig.app.pump();
+                rig.installs.load(Ordering::SeqCst) >= 2
+            },
+            "the watcher to reload an in-place edit",
+        );
+        scripts.stop();
+    }
+
+    #[test]
+    fn dropping_the_controller_without_stop_ends_the_worker_even_while_control_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), false);
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        let shared = Arc::downgrade(&scripts.shared);
+        drop(scripts);
+        pump_until(&rig.app, "worker exit", || shared.upgrade().is_none());
+    }
+
+    #[test]
+    fn queued_engine_work_is_skipped_after_the_controller_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let baseline = rig.app.queued_jobs();
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while scripts.shared.inner.lock().request == 0 || rig.app.queued_jobs() <= baseline {
+            assert!(Instant::now() < deadline, "the engine job was never queued");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let shared = Arc::downgrade(&scripts.shared);
+        drop(scripts);
+        pump_until(&rig.app, "worker exit", || shared.upgrade().is_none());
+        pump_for(&rig.app, Duration::from_millis(50));
+        assert_eq!(rig.installs.load(Ordering::SeqCst), 0);
+        assert_eq!(read_status(dir.path()), None);
     }
 }

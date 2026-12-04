@@ -19,23 +19,70 @@ export function dumpEnd() {
   };
 }
 
-const STOP_PROFILE_PROCESSES = [
-  "$flag = [regex]::Escape('--user-data-dir=' + $env:ARDIA_HEADLESS_PROFILE)",
-  "$pattern = '(^|[\\s\"])' + $flag + '($|[\\s\"])'",
-  "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine -match $pattern } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
-].join("; ");
+const LIST_PROCESSES = "Get-CimInstance Win32_Process | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress";
+
+export function windowsArgs(commandLine) {
+  const args = [];
+  let current = "";
+  let started = false;
+  let quoted = false;
+  for (let i = 0; i < commandLine.length; i++) {
+    const char = commandLine[i];
+    if (char === "\\") {
+      let slashes = 0;
+      while (commandLine[i] === "\\") {
+        slashes += 1;
+        i += 1;
+      }
+      if (commandLine[i] === '"') {
+        current += "\\".repeat(Math.floor(slashes / 2));
+        if (slashes % 2) current += '"';
+        else quoted = !quoted;
+      } else {
+        current += "\\".repeat(slashes);
+        i -= 1;
+      }
+      started = true;
+    } else if (char === '"') {
+      quoted = !quoted;
+      started = true;
+    } else if (!quoted && /\s/.test(char)) {
+      if (started) args.push(current);
+      current = "";
+      started = false;
+    } else {
+      current += char;
+      started = true;
+    }
+  }
+  if (started) args.push(current);
+  return args;
+}
+
+export function profileProcesses(rows, profile, exclude) {
+  const flag = `--user-data-dir=${profile}`;
+  return [rows].flat()
+    .filter((row) => row && row.ProcessId !== exclude && typeof row.CommandLine === "string" && windowsArgs(row.CommandLine).includes(flag))
+    .map((row) => row.ProcessId);
+}
 
 export function stopTree(child, { profile = null, windows = process.platform === "win32", run = spawnSync } = {}) {
   if (!child.pid) return;
   if (windows) {
     const killed = run("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 3_000 });
     if (killed.status !== 0 && profile) {
-      run("powershell", ["-NoProfile", "-NonInteractive", "-Command", STOP_PROFILE_PROCESSES], {
-        stdio: "ignore",
+      const listed = run("powershell", ["-NoProfile", "-NonInteractive", "-Command", LIST_PROCESSES], {
+        encoding: "utf8",
         windowsHide: true,
         timeout: 3_000,
-        env: { ...process.env, ARDIA_HEADLESS_PROFILE: profile },
       });
+      let rows = [];
+      try {
+        rows = JSON.parse(listed.stdout || "[]");
+      } catch {}
+      for (const pid of profileProcesses(rows, profile, process.pid)) {
+        run("taskkill", ["/PID", String(pid), "/F"], { stdio: "ignore", windowsHide: true, timeout: 3_000 });
+      }
     }
     child.kill();
     return;

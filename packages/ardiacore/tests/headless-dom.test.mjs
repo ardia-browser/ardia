@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { dumpDom, dumpEnd, stopTree } from "./headless-dom.mjs";
+import { dumpDom, dumpEnd, profileProcesses, stopTree, windowsArgs } from "./headless-dom.mjs";
 
 function fakeChrome(t, source) {
   const dir = mkdtempSync(join(tmpdir(), "headless-dom-"));
@@ -189,29 +189,51 @@ dumpDom(process.execPath, [${JSON.stringify(fake)}, ${JSON.stringify(join(dir, "
   assert.ok(performance.now() - started < 10_000);
 });
 
-test("on Windows the tree is stopped with a bounded taskkill, and the profile fallback gets the exact flag through the environment, never in its script", () => {
+test("Windows command lines split into arguments the way CommandLineToArgvW does", () => {
+  assert.deepEqual(windowsArgs('chrome.exe --headless "--user-data-dir=C:\\Temp\\run\\profile copy" --dump-dom'),
+    ["chrome.exe", "--headless", "--user-data-dir=C:\\Temp\\run\\profile copy", "--dump-dom"]);
+  assert.deepEqual(windowsArgs('a --user-data-dir="C:\\Program Files\\x" b'), ["a", "--user-data-dir=C:\\Program Files\\x", "b"]);
+  assert.deepEqual(windowsArgs('a "b\\"c" d\\\\"e f"'), ["a", 'b"c', "d\\e f"]);
+  assert.deepEqual(windowsArgs('a  "" b'), ["a", "", "b"]);
+});
+
+test("the Windows profile fallback picks only processes whose --user-data-dir is exactly this run's profile", () => {
+  const profile = "C:\\Temp\\run\\profile";
+  const rows = [
+    { ProcessId: 10, CommandLine: `chrome.exe --headless "--user-data-dir=${profile} copy" --dump-dom` },
+    { ProcessId: 11, CommandLine: `chrome.exe --headless "--user-data-dir=${profile}" --dump-dom` },
+    { ProcessId: 12, CommandLine: `chrome.exe --type=renderer --user-data-dir=${profile} --lang=en` },
+    { ProcessId: 13, CommandLine: `chrome.exe --user-data-dir="${profile}" --type=gpu-process` },
+    { ProcessId: 14, CommandLine: `chrome.exe --user-data-dir=${profile}2` },
+    { ProcessId: 15, CommandLine: `node.exe runner.mjs --user-data-dir=${profile}` },
+    { ProcessId: 16, CommandLine: null },
+  ];
+  assert.deepEqual(profileProcesses(rows, profile, 15), [11, 12, 13]);
+  assert.deepEqual(profileProcesses({ ProcessId: 12, CommandLine: `x --user-data-dir=${profile}` }, profile, 1), [12]);
+});
+
+test("on Windows the tree is stopped with a bounded taskkill, and the profile fallback stops each exact match with its own bounded taskkill", () => {
   const calls = [];
   const profile = "C:\\Users\\a\u2019b\\Temp\\ubo-hiding-cleanup-x\\profile";
+  const listing = JSON.stringify([
+    { ProcessId: 501, CommandLine: `chrome.exe --type=renderer "--user-data-dir=${profile}"` },
+    { ProcessId: 502, CommandLine: `chrome.exe "--user-data-dir=${profile} copy"` },
+    { ProcessId: process.pid, CommandLine: `node.exe --user-data-dir=${profile}` },
+  ]);
   const child = { pid: 4242, kill: () => calls.push(["kill"]) };
   stopTree(child, {
     profile,
     windows: true,
     run: (command, args, options) => {
       calls.push([command, args, options]);
-      return { status: command === "taskkill" ? 128 : 0 };
+      if (command === "powershell") return { status: 0, stdout: listing };
+      return { status: args[0] === "/PID" && args[1] === "4242" ? 128 : 0 };
     },
   });
-  const [taskkill, powershell, kill] = calls;
-  assert.deepEqual(taskkill[1], ["/PID", "4242", "/T", "/F"]);
-  assert.equal(taskkill[2].timeout, 3_000);
-  assert.equal(powershell[0], "powershell");
-  assert.equal(powershell[2].timeout, 3_000);
-  assert.equal(powershell[2].env.ARDIA_HEADLESS_PROFILE, profile);
-  const script = powershell[1].at(-1);
-  assert.ok(!script.includes(profile) && !script.includes("\u2019"), "the profile path is in the PowerShell source");
-  assert.match(script, /\$_\.ProcessId -ne \$PID/);
-  assert.match(script, /'--user-data-dir=' \+ \$env:ARDIA_HEADLESS_PROFILE/);
-  assert.deepEqual(kill, ["kill"]);
+  assert.deepEqual(calls.map(([command, args]) => [command, ...(args ?? [])].slice(0, 3).join(" ")),
+    ["taskkill /PID 4242", "powershell -NoProfile -NonInteractive", "taskkill /PID 501", "kill"]);
+  for (const [, , options] of calls.slice(0, 3)) assert.equal(options.timeout, 3_000);
+  assert.ok(!calls[1][1].at(-1).includes(profile), "the profile path is in the PowerShell source");
   calls.length = 0;
   stopTree(child, { profile, windows: true, run: (command, args, options) => (calls.push([command, args, options]), { status: 0 }) });
   assert.deepEqual(calls.map(([command]) => command), ["taskkill", "kill"]);

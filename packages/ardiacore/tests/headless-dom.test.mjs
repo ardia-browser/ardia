@@ -195,6 +195,9 @@ test("Windows command lines split into arguments the way CommandLineToArgvW does
   assert.deepEqual(windowsArgs('a --user-data-dir="C:\\Program Files\\x" b'), ["a", "--user-data-dir=C:\\Program Files\\x", "b"]);
   assert.deepEqual(windowsArgs('a "b\\"c" d\\\\"e f"'), ["a", 'b"c', "d\\e f"]);
   assert.deepEqual(windowsArgs('a  "" b'), ["a", "", "b"]);
+  assert.deepEqual(windowsArgs("a\tb"), ["a", "b"]);
+  assert.deepEqual(windowsArgs("chrome.exe\u00A0--user-data-dir=C:\\Temp\\run\\profile"), ["chrome.exe\u00A0--user-data-dir=C:\\Temp\\run\\profile"]);
+  assert.deepEqual(windowsArgs("a --user-data-dir=C:\\Temp\\caf\u00E9\u00A0x b"), ["a", "--user-data-dir=C:\\Temp\\caf\u00E9\u00A0x", "b"]);
 });
 
 test("the Windows profile fallback picks only processes whose --user-data-dir is exactly this run's profile", () => {
@@ -234,6 +237,8 @@ test("on Windows the tree is stopped with a bounded taskkill, and the profile fa
     ["taskkill /PID 4242", "powershell -NoProfile -NonInteractive", "taskkill /PID 501", "kill"]);
   for (const [, , options] of calls.slice(0, 3)) assert.equal(options.timeout, 3_000);
   assert.ok(!calls[1][1].at(-1).includes(profile), "the profile path is in the PowerShell source");
+  assert.ok(calls[1][1].at(-1).startsWith("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false);"), "the listing does not force UTF-8 output");
+  assert.equal(calls[1][2].encoding, "utf8");
   calls.length = 0;
   stopTree(child, { profile, windows: true, run: (command, args, options) => (calls.push([command, args, options]), { status: 0 }) });
   assert.deepEqual(calls.map(([command]) => command), ["taskkill", "kill"]);

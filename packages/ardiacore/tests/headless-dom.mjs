@@ -19,7 +19,7 @@ export function dumpEnd() {
   };
 }
 
-const LIST_PROCESSES = "Get-CimInstance Win32_Process | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress";
+const LIST_PROCESSES = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress";
 
 export function windowsArgs(commandLine) {
   const args = [];
@@ -46,7 +46,7 @@ export function windowsArgs(commandLine) {
     } else if (char === '"') {
       quoted = !quoted;
       started = true;
-    } else if (!quoted && /\s/.test(char)) {
+    } else if (!quoted && (char === " " || char === "\t")) {
       if (started) args.push(current);
       current = "";
       started = false;

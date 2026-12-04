@@ -1443,6 +1443,10 @@ impl Shared {
             }
             let attempts = inner.retry.map_or(1, |retry| retry.attempts + 1);
             if attempts > kind.limit() {
+                let previous = inner.retry.map(|retry| retry.kind);
+                log::warn!(
+                    "[scripts] stopped retrying after {attempts} tries ({kind:?}, before that {previous:?}) until the folder changes"
+                );
                 inner.retry = Some(Retry {
                     kind,
                     attempts,

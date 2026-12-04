@@ -907,9 +907,18 @@ mod platform {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("plugins");
         std::fs::create_dir(&root).unwrap();
-        let watcher = FolderWatcher::new(Box::new(|_| panic!("a delivery that never returns")));
+        let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watcher = FolderWatcher::new(Box::new({
+            let armed = Arc::clone(&armed);
+            move |_| {
+                if armed.load(std::sync::atomic::Ordering::Acquire) {
+                    panic!("a delivery that never returns");
+                }
+            }
+        }));
         watcher.watch(vec![root.to_str().unwrap().to_owned()]);
         assert!(watcher.watching());
+        armed.store(true, std::sync::atomic::Ordering::Release);
         let event = notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
         noticed(&watcher.shared, Ok(event));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);

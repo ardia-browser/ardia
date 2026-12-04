@@ -2769,7 +2769,7 @@ mod official_updates_flow {
         assert!(!service.approve_update("kit", &candidate, updated(), &decided));
         service.state.lock().listings.get_mut("kit").unwrap().hash = listing.hash.clone();
         service.state.lock().candidates.remove("kit");
-        assert_eq!(approved_now(), Some(old_approved.clone()));
+        assert_eq!(approved_now(), Some(old_approved));
 
         assert!(service.approve_update("kit", &listing, updated(), &basis));
         assert_eq!(approved_now(), listing.hash);

@@ -2794,7 +2794,6 @@ mod tests {
         let path = extension_path_string(dir.path());
         let reloads = Arc::new(AtomicUsize::new(0));
         {
-            let path = path.clone();
             rig.engine
                 .set_service_handler("ac_extensions_list", move |_, _| {
                     Ok(json!({ "extensions": [{

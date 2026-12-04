@@ -202,7 +202,7 @@ void CdpSession::RefuseReply(int id, size_t bytes) {
   pending_.erase(it);
   std::move(done).Run(base::unexpected(
       "the reply is " + base::NumberToString(bytes) +
-      " bytes, over the most a socket line carries; ask for less"));
+      std::string(kCdpReplyOverCap) + "; ask for less"));
 }
 
 void CdpSession::RefuseQueued(int id, size_t bytes) {

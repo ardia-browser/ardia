@@ -317,7 +317,9 @@ void PageReader::Step() {
     }
     case 1: {
       if (!metrics_ok_) {
-        return Fail("the page's viewport couldn't be read");
+        failed_permanently_ = main_tree_oversized_;
+        return Fail(main_tree_oversized_ ? main_tree_error_
+                                         : "the page's viewport couldn't be read");
       }
       std::set<std::string> unresolved;
       for (size_t i = 1; i < planned_.size(); ++i) {
@@ -357,6 +359,12 @@ void PageReader::Step() {
 void PageReader::GotSnapshot(std::string session, CdpResult result) {
   --waiting_;
   truncated_ = truncated_ || !result.has_value();
+  if (!result.has_value() && session == planned_[0].session &&
+      CdpReplyOverCap(result.error())) {
+    main_tree_failed_ = true;
+    main_tree_oversized_ = true;
+    main_tree_error_ = kTooManyElements;
+  }
   const base::ListValue* documents =
       result.has_value() ? result->FindList("documents") : nullptr;
   const base::ListValue* strings =
@@ -488,6 +496,8 @@ void PageReader::GotTree(size_t frame, CdpResult result) {
     retained_ax_bytes_ += *bytes;
     frames_[frame].ax_nodes = std::move(*nodes);
   } else if (!result.has_value() && frame == 0) {
+    main_tree_oversized_ =
+        main_tree_oversized_ || CdpReplyOverCap(result.error());
     main_tree_failed_ = true;
     main_tree_error_ =
         "the page's accessibility tree couldn't be read: " + result.error();

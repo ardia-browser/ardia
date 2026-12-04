@@ -2609,6 +2609,7 @@ base::DictValue MainDoc(const std::string& frame, size_t extra_ids, bool with_ch
 }
 
 size_t g_tree_pad_main = 0;
+int g_fail_metrics = 0;
 size_t g_tree_pad_child = 0;
 
 base::DictValue MainTree(size_t filler, int root = 1, int button = 11, size_t pad = 0) {
@@ -2630,7 +2631,10 @@ void AnswerReads(ardia::FakeCdpState& cdp_state, size_t main_extra_ids, size_t c
   for (auto& s : sent) {
     if (!s.done) continue;
     const std::string* frame = s.params.FindString("frameId");
-    if (s.method == "Page.getLayoutMetrics") {
+    if (s.method == "Page.getLayoutMetrics" && g_fail_metrics > 0) {
+      --g_fail_metrics;
+      std::move(s.done).Run(base::unexpected(std::string("timed out")));
+    } else if (s.method == "Page.getLayoutMetrics") {
       std::move(s.done).Run(base::DictValue().Set("cssVisualViewport", base::DictValue().Set("clientWidth", 1000.0).Set("clientHeight", 700.0).Set("pageX", 0.0).Set("pageY", page_y)));
     } else if (s.method == "DOMSnapshot.captureSnapshot" && s.session.empty()) {
       std::move(s.done).Run(MainDoc("F_M", main_extra_ids, with_child));
@@ -2710,8 +2714,12 @@ void TestPageReaderRetriesTransientFailures() {
   wc.main_frame = &main_rfh;
   std::map<std::string, std::string> children;
   auto probe = ardia::CdpSession::Attach(&wc, ardia::CdpAccess{}, nullptr);
-  enum class Fault { kNone, kTreeError, kMetricsError };
-  const auto read = [&](Fault fault, size_t main_extra_ids) {
+  enum class Fault { kNone, kTreeError, kMetricsError, kSnapshotError };
+  const std::string over_cap =
+      "the reply is 300000000" + std::string(ardia::kCdpReplyOverCap) + "; ask for less";
+  const std::string queue_pressure =
+      "the reply is 9000 bytes and the replies already waiting to be read would go over 268435456 bytes; ask for less";
+  const auto read = [&](Fault fault, size_t main_extra_ids, std::string fault_error = "No target with given id") {
     cdp_state.sent.clear();
     ardia::PageReader reader(&wc, probe.get(), &children, 1.0);
     std::optional<base::expected<ardia::PageModel, std::string>> result;
@@ -2724,7 +2732,9 @@ void TestPageReaderRetriesTransientFailures() {
         if (fault == Fault::kMetricsError && step.method == "Page.getLayoutMetrics") {
           std::move(step.done).Run(base::unexpected(std::string("timed out")));
         } else if (fault == Fault::kTreeError && step.method == "Accessibility.getFullAXTree") {
-          std::move(step.done).Run(base::unexpected(std::string("No target with given id")));
+          std::move(step.done).Run(base::unexpected(fault_error));
+        } else if (fault == Fault::kSnapshotError && step.method == "DOMSnapshot.captureSnapshot") {
+          std::move(step.done).Run(base::unexpected(fault_error));
         } else if (step.method == "Page.getLayoutMetrics") {
           std::move(step.done).Run(base::DictValue().Set("cssVisualViewport", base::DictValue().Set("clientWidth", 1000.0).Set("clientHeight", 700.0).Set("pageX", 0.0).Set("pageY", 0.0)));
         } else if (step.method == "DOMSnapshot.captureSnapshot") {
@@ -2736,8 +2746,9 @@ void TestPageReaderRetriesTransientFailures() {
         }
       }
     }
-    CHECK(result.has_value() && !result->has_value());
-    return std::make_pair(result->error(), reader.failed_permanently());
+    CHECK(result.has_value());
+    return std::make_pair(result->has_value() ? std::string() : result->error(),
+                          reader.failed_permanently());
   };
 
   auto tree_error = read(Fault::kTreeError, 0);
@@ -2759,6 +2770,26 @@ void TestPageReaderRetriesTransientFailures() {
   auto dom_oversized = read(Fault::kNone, ardia::kMaxRetainedDomNodes);
   CHECK(dom_oversized.first == "the page has more elements than Ardia reads at once");
   CHECK(dom_oversized.second);
+  auto dom_oversized_no_layout = read(Fault::kMetricsError, ardia::kMaxRetainedDomNodes);
+  CHECK(dom_oversized_no_layout.first == "the page has more elements than Ardia reads at once");
+  CHECK(dom_oversized_no_layout.second);
+  g_tree_pad_main = 1024 * 1024;
+  auto tree_oversized_no_layout = read(Fault::kMetricsError, 0);
+  g_tree_pad_main = 0;
+  CHECK(tree_oversized_no_layout.first.find("the page has more elements than Ardia reads at once") != std::string::npos);
+  CHECK(tree_oversized_no_layout.second);
+  auto tree_over_cap = read(Fault::kTreeError, 0, over_cap);
+  CHECK(tree_over_cap.first.find(ardia::kCdpReplyOverCap) != std::string::npos);
+  CHECK(tree_over_cap.second);
+  auto tree_queue_pressure = read(Fault::kTreeError, 0, queue_pressure);
+  CHECK(tree_queue_pressure.first.find("already waiting to be read") != std::string::npos);
+  CHECK(!tree_queue_pressure.second);
+  auto snapshot_over_cap = read(Fault::kSnapshotError, 0, over_cap);
+  CHECK(snapshot_over_cap.first == "the page has more elements than Ardia reads at once");
+  CHECK(snapshot_over_cap.second);
+  auto snapshot_queue_pressure = read(Fault::kSnapshotError, 0, queue_pressure);
+  CHECK(snapshot_queue_pressure.first != "the page has more elements than Ardia reads at once");
+  CHECK(!snapshot_queue_pressure.second);
   ardia::g_refused_frame = &main_rfh;
   auto refused = read(Fault::kNone, 0);
   ardia::g_refused_frame = nullptr;
@@ -3071,6 +3102,20 @@ void TestSnapshotRetakesWhenAModelFrameChanges() {
   auto oversized = run(0, false, false, false, ardia::kMaxRetainedDomNodes);
   CHECK(!oversized.first.has_value() && oversized.second == 1);
   CHECK(oversized.first.error() == "the page has more elements than Ardia reads at once");
+  g_fail_metrics = 1;
+  auto recovered = run(0, false);
+  CHECK(g_fail_metrics == 0);
+  CHECK(recovered.first.has_value() && recovered.second == 2);
+  g_fail_metrics = 100;
+  auto exhausted = run(0, false);
+  g_fail_metrics = 0;
+  CHECK(!exhausted.first.has_value() && exhausted.second == 6);
+  CHECK(exhausted.first.error() == "the page's viewport couldn't be read");
+  g_fail_metrics = 100;
+  auto oversized_no_layout = run(0, false, false, false, ardia::kMaxRetainedDomNodes);
+  g_fail_metrics = 0;
+  CHECK(!oversized_no_layout.first.has_value() && oversized_no_layout.second == 1);
+  CHECK(oversized_no_layout.first.error() == "the page has more elements than Ardia reads at once");
   auto navigated = run(1, false);
   CHECK(navigated.first.has_value() && navigated.second == 2);
   auto detached = run(1, true);

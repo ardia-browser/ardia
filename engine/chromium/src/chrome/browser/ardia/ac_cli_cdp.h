@@ -46,6 +46,12 @@ struct CdpAccess {
 };
 
 inline constexpr base::TimeDelta kCdpStepDeadline = base::Seconds(10);
+inline constexpr std::string_view kCdpReplyOverCap =
+    " bytes, over the most a socket line carries";
+
+inline bool CdpReplyOverCap(std::string_view error) {
+  return error.find(kCdpReplyOverCap) != std::string_view::npos;
+}
 
 class CdpSession : public content::DevToolsAgentHostClient {
  public:

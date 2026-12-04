@@ -539,12 +539,8 @@ impl Tx<'_> {
         } else {
             self.out.changes.note(Topics::TABS, false);
             let noted: HashSet<&TabId> = self.out.changes.tabs.iter().collect();
-            let fresh: Vec<TabId> = gone
-                .iter()
-                .filter(|id| !noted.contains(id))
-                .cloned()
-                .collect();
-            self.out.changes.tabs.extend(fresh);
+            let fresh: Vec<&TabId> = gone.iter().filter(|id| !noted.contains(id)).collect();
+            self.out.changes.tabs.extend(fresh.into_iter().cloned());
         }
         let groups = groups::leave_groups(&self.s.groups, &gone);
         if groups != *self.s.groups {
@@ -571,7 +567,7 @@ impl Tx<'_> {
                 }
             }
         }
-        for (w, _) in &windows {
+        for (w, _) in windows {
             if let Some(active) = self
                 .s
                 .windows

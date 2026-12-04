@@ -1806,7 +1806,7 @@ pub mod socket {
                 Arc::new(ardia_engine::MockBrowserEngine::started());
             let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
             let held = take_lock(&socket).expect("initial holder");
-            app.configure_control_socket(folder.clone(), Some(socket.clone()));
+            app.configure_control_socket(folder, Some(socket.clone()));
             assert!(!app.control_socket_healthy());
             drop(held);
             app.sync_control_server();
@@ -1858,7 +1858,7 @@ pub mod socket {
             let app = control_app(&folder, "ipc-held-lock");
             app.set_control_socket_retry_delay(Duration::from_millis(1));
             let held = take_lock(&socket).expect("another instance holds the lock");
-            app.configure_control_socket(folder.clone(), Some(socket.clone()));
+            app.configure_control_socket(folder, Some(socket));
             wait_until("retries to run out", || {
                 app.control_socket_retry_state() == (false, 20)
             });
@@ -1878,7 +1878,7 @@ pub mod socket {
             let folder = private_folder(&dir, "data");
             let socket = folder.join("ArdiaControl.sock");
             let app = control_app(&folder, "ipc-socket-mode");
-            app.configure_control_socket(folder.clone(), Some(socket.clone()));
+            app.configure_control_socket(folder, Some(socket.clone()));
             assert!(app.control_socket_healthy());
             std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o000))
                 .expect("chmod");
@@ -1901,7 +1901,7 @@ pub mod socket {
             let folder = private_folder(&dir, "data");
             let socket = folder.join("ArdiaControl.sock");
             let app = control_app(&folder, "ipc-wake-scope");
-            app.configure_control_socket(folder.clone(), Some(socket.clone()));
+            app.configure_control_socket(folder, Some(socket.clone()));
             std::fs::remove_file(&socket).expect("lost during sleep");
             let waker = Arc::clone(&app);
             std::thread::spawn(move || {

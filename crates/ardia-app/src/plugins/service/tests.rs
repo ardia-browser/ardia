@@ -2755,7 +2755,7 @@ mod official_updates_flow {
         ));
 
         assert!(service.approve_update("kit", &listing, updated(), &basis));
-        assert_eq!(approved_now(), listing.hash.clone());
+        assert_eq!(approved_now(), listing.hash);
         service.stop_all();
     }
 

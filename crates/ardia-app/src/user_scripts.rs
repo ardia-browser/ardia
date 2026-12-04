@@ -1047,19 +1047,20 @@ async fn load_in_profile(
     if let Some(existing) = list.iter().find(|ext| loaded_from(ext, path)) {
         let enabled = existing.get("enabled") == Some(&Value::Bool(true));
         let blocked = existing.get("blockedByPolicy") == Some(&Value::Bool(true));
-        if !enabled && !blocked {
-            if let Some(id) = existing.get("id").and_then(Value::as_str) {
-                return Some(
-                    match Services::new(engine.as_ref(), profile)
-                        .extensions()
-                        .reload(id)
-                        .await
-                    {
-                        Ok(_) => ScriptsOutcome::Disabled,
-                        Err(error) => ScriptsOutcome::Error(error.to_string()),
-                    },
-                );
-            }
+        if !enabled
+            && !blocked
+            && let Some(id) = existing.get("id").and_then(Value::as_str)
+        {
+            return Some(
+                match Services::new(engine.as_ref(), profile)
+                    .extensions()
+                    .reload(id)
+                    .await
+                {
+                    Ok(_) => ScriptsOutcome::Disabled,
+                    Err(error) => ScriptsOutcome::Error(error.to_string()),
+                },
+            );
         }
     }
     let installed = match Services::new(engine.as_ref(), profile)
@@ -2545,7 +2546,7 @@ mod tests {
             serde_json::to_string(&json!({
                 "version": 1,
                 "generation": 1,
-                "profiles": { name.clone(): { "ok": true } }
+                "profiles": { name: { "ok": true } }
             }))
             .unwrap(),
         )

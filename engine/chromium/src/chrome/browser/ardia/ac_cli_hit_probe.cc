@@ -222,8 +222,12 @@ class HitProbe : public content::DevToolsAgentHostClient,
   }
 
   void GotMetrics(base::DictValue result) {
-    const auto [page_x, page_y] = ScrollOf(result);
-    scroll_ = {page_x, page_y};
+    const std::optional<std::pair<double, double>> scroll = ScrollOf(result);
+    if (!scroll) {
+      return Fail("ardia: the page's scroll position couldn't be read");
+    }
+    scroll_ = *scroll;
+    const auto [page_x, page_y] = *scroll;
     const double doc_x = std::round(page_x + x_);
     const double doc_y = std::round(page_y + y_);
     if (!HitCoordinateValid(doc_x, doc_y, kMaxHitCoordinate)) {
@@ -247,7 +251,11 @@ class HitProbe : public content::DevToolsAgentHostClient,
   }
 
   void CheckedScroll(base::DictValue result) {
-    if (ScrollOf(result) != scroll_) {
+    const std::optional<std::pair<double, double>> scroll = ScrollOf(result);
+    if (!scroll) {
+      return Fail("ardia: the page's scroll position couldn't be read");
+    }
+    if (*scroll != scroll_) {
       if (++rescrolls_ > kMaxRescrolls) {
         return Fail("ardia: the page kept scrolling during the hit test");
       }

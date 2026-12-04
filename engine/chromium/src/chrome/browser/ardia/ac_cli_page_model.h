@@ -67,6 +67,7 @@ struct PageModel {
   int focus = -1;
   int modal = -1;
   bool frames_truncated = false;
+  bool documents_changed = false;
   bool items_truncated = false;
 
   bool IsAncestor(int ancestor, int item) const;

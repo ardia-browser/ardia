@@ -31,6 +31,7 @@ inline constexpr size_t kMaxPageFrames = 24;
 inline constexpr int kMaxLargeReadsInFlight = 4;
 inline constexpr size_t kMaxRetainedAxNodes = 300000;
 inline constexpr size_t kMaxRetainedDomNodes = 500000;
+inline constexpr size_t kMaxRetainedAxBytes = 64 * 1024 * 1024;
 
 class PageReader : public content::WebContentsObserver {
  public:
@@ -46,6 +47,7 @@ class PageReader : public content::WebContentsObserver {
 
   void Read(Done done);
   void NotifySessionAttached();
+  bool failed_permanently() const { return failed_permanently_; }
 
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
 
@@ -99,8 +101,10 @@ class PageReader : public content::WebContentsObserver {
   gfx::SizeF viewport_;
   bool metrics_ok_ = false;
   bool main_tree_failed_ = false;
+  bool failed_permanently_ = false;
   std::string main_tree_error_;
   size_t retained_ax_nodes_ = 0;
+  size_t retained_ax_bytes_ = 0;
   size_t retained_dom_nodes_ = 0;
   std::deque<LargeRead> large_reads_;
   int large_in_flight_ = 0;

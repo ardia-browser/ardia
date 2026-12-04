@@ -78,10 +78,14 @@ class SettleRequests {
   size_t size() const { return size_; }
   size_t sessions() const { return parents_.size(); }
   bool overflowed() const { return overflowed_; }
+  void SetupStarted(const std::string& session, int steps = 1);
+  bool SetupAnswered(const std::string& session, bool succeeded);
+  bool SetupPending() const { return !setup_pending_.empty(); }
 
  private:
   std::map<std::string, std::map<std::string, base::TimeTicks>> by_session_;
   std::map<std::string, std::string> parents_;
+  std::map<std::string, int> setup_pending_;
   size_t size_ = 0;
   bool overflowed_ = false;
 };

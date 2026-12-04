@@ -62,7 +62,18 @@ content::RenderFrameHost* FrameWithId(content::WebContents* contents,
 
 const std::string* ObjectId(const base::DictValue& result);
 
-std::pair<double, double> ScrollOf(const base::DictValue& metrics);
+inline std::optional<std::pair<double, double>> ScrollOf(
+    const base::DictValue& metrics) {
+  const base::DictValue* visual = metrics.FindDict("cssVisualViewport");
+  const std::optional<double> x =
+      visual ? visual->FindDouble("pageX") : std::nullopt;
+  const std::optional<double> y =
+      visual ? visual->FindDouble("pageY") : std::nullopt;
+  if (!x || !y || !std::isfinite(*x) || !std::isfinite(*y)) {
+    return std::nullopt;
+  }
+  return std::make_pair(*x, *y);
+}
 
 struct ProbeReply {
   int id = 0;

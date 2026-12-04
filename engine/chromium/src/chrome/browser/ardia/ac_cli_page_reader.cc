@@ -3,8 +3,10 @@
 #include "chrome/browser/ardia/ac_cli_page_reader.h"
 
 #include <algorithm>
+#include <optional>
 #include <set>
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/location.h"
@@ -25,6 +27,36 @@ constexpr char kTooManyElements[] =
 
 std::string TokenOf(content::RenderFrameHost* frame) {
   return frame->GetDevToolsFrameToken().ToString();
+}
+
+std::optional<size_t> RetainedBytesWithin(const base::ListValue& list,
+                                          size_t limit) {
+  size_t bytes = 0;
+  std::vector<const base::Value*> pending;
+  for (const base::Value& item : list) {
+    pending.push_back(&item);
+  }
+  while (!pending.empty()) {
+    const base::Value* value = pending.back();
+    pending.pop_back();
+    bytes += sizeof(base::Value);
+    if (value->is_string()) {
+      bytes += value->GetString().size();
+    } else if (value->is_dict()) {
+      for (const auto [key, child] : value->GetDict()) {
+        bytes += key.size();
+        pending.push_back(&child);
+      }
+    } else if (value->is_list()) {
+      for (const base::Value& child : value->GetList()) {
+        pending.push_back(&child);
+      }
+    }
+    if (bytes > limit) {
+      return std::nullopt;
+    }
+  }
+  return bytes;
 }
 
 const std::string* StringAt(const base::ListValue& strings,
@@ -80,6 +112,7 @@ void PageReader::DidFinishNavigation(content::NavigationHandle* navigation) {
 void PageReader::Read(Done done) {
   done_ = std::move(done);
   if (!Plan()) {
+    failed_permanently_ = true;
     return Fail("this page can't be read");
   }
   WaitForSessions();
@@ -173,6 +206,7 @@ void PageReader::BeginRead() {
   main_tree_failed_ = false;
   main_tree_error_.clear();
   retained_ax_nodes_ = 0;
+  retained_ax_bytes_ = 0;
   retained_dom_nodes_ = 0;
   large_reads_.clear();
   large_in_flight_ = 0;
@@ -281,6 +315,7 @@ void PageReader::Step() {
     }
     case 1: {
       if (!metrics_ok_) {
+        failed_permanently_ = true;
         return Fail("the page's viewport couldn't be read");
       }
       std::set<std::string> unresolved;
@@ -436,12 +471,18 @@ void PageReader::GotTree(size_t frame, CdpResult result) {
   --waiting_;
   base::ListValue* nodes =
       result.has_value() ? result->FindList("nodes") : nullptr;
-  if (nodes && nodes->size() > kMaxRetainedAxNodes - retained_ax_nodes_) {
+  const std::optional<size_t> bytes =
+      nodes && nodes->size() <= kMaxRetainedAxNodes - retained_ax_nodes_
+          ? RetainedBytesWithin(*nodes,
+                                kMaxRetainedAxBytes - retained_ax_bytes_)
+          : std::nullopt;
+  if (nodes && !bytes) {
     result = base::unexpected(std::string(kTooManyElements));
     nodes = nullptr;
   }
   if (nodes) {
     retained_ax_nodes_ += nodes->size();
+    retained_ax_bytes_ += *bytes;
     frames_[frame].ax_nodes = std::move(*nodes);
   } else if (!result.has_value() && frame == 0) {
     main_tree_failed_ = true;
@@ -478,8 +519,10 @@ void PageReader::GotOwner(int owner, std::string session, CdpResult result) {
 
 void PageReader::Finish() {
   if (main_tree_failed_) {
+    failed_permanently_ = true;
     return Fail(main_tree_error_);
   }
+  bool documents_changed = false;
   for (size_t i = 0; i < planned_.size(); ++i) {
     frames_[i].token = planned_[i].token;
     frames_[i].parent = planned_[i].parent;
@@ -489,10 +532,13 @@ void PageReader::Finish() {
       }
       frames_[i].ax_nodes.clear();
       truncated_ = true;
+      documents_changed = true;
     }
     content::RenderFrameHost* live = FrameWithToken(contents_, planned_[i].token);
+    documents_changed = documents_changed || !live;
     if (!live || CliFrameRefused(live)) {
       if (i == 0) {
+        failed_permanently_ = live != nullptr;
         return Fail("this page can't be read");
       }
       frames_[i].ax_nodes.clear();
@@ -511,6 +557,7 @@ void PageReader::Finish() {
     model->frames[i].reachable = planned_[i].reachable;
   }
   model->frames_truncated = model->frames_truncated || truncated_;
+  model->documents_changed = documents_changed;
   std::move(done_).Run(std::move(*model));
 }
 

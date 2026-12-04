@@ -252,7 +252,9 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(TabProbeCache);
 void TabProbeSetupAnswered(scoped_refptr<TabProbeSetup> setup,
                            std::string session,
                            CdpResult result) {
-  setup->pending.erase(session);
+  if (!setup->pending.erase(session)) {
+    return;
+  }
   if (!result.has_value()) {
     setup->failed.insert(session);
   }
@@ -313,7 +315,10 @@ bool HandleTabTargetEvent(CdpSession* probe,
     const base::DictValue* info = params.FindDict("targetInfo");
     const std::string* target = info ? info->FindString("targetId") : nullptr;
     const std::string* type = info ? info->FindString("type") : nullptr;
-    const bool iframe = type && *type == "iframe";
+    const bool parent_live = event_session_id.empty() ||
+                             targets.parents.contains(event_session_id);
+    const bool iframe = type && *type == "iframe" && child &&
+                        !child->empty() && parent_live;
     if (child && target && iframe) {
       auto replaced = targets.children.find(*target);
       if (replaced != targets.children.end() && replaced->second != *child) {
@@ -338,7 +343,7 @@ bool HandleTabTargetEvent(CdpSession* probe,
       return true;
     }
     targets.incomplete = true;
-    if (child && probe && probe->attached()) {
+    if (child && !child->empty() && probe && probe->attached()) {
       probe->Send("Target.detachFromTarget",
                   base::DictValue().Set("sessionId", *child),
                   base::DoNothingAs<void(CdpResult)>(), event_session_id);
@@ -347,7 +352,7 @@ bool HandleTabTargetEvent(CdpSession* probe,
   }
   if (method == "Target.detachedFromTarget") {
     const std::string* child = params.FindString("sessionId");
-    if (!child) {
+    if (!child || child->empty()) {
       targets.incomplete = true;
       return false;
     }

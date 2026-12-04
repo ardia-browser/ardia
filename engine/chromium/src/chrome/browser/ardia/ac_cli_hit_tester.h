@@ -18,6 +18,8 @@
 
 namespace ardia {
 
+inline constexpr int kHitUnavailable = -2;
+
 class FrameHitTester {
  public:
   using HitDone = base::OnceCallback<void(int)>;

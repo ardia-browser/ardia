@@ -130,7 +130,7 @@ void TabOp::TakeTree() {
 
 void TabOp::GotModel(base::expected<PageModel, std::string> model) {
   if (!model.has_value()) {
-    if (empty_trees_ < kMaxEmptyTrees) {
+    if (empty_trees_ < kMaxEmptyTrees && !reader_->failed_permanently()) {
       ++empty_trees_;
       return RetakeAfterDelay();
     }
@@ -142,6 +142,10 @@ void TabOp::GotModel(base::expected<PageModel, std::string> model) {
   model_ = std::move(model.value());
   hits_.Use(probe_.get(), &*model_);
   hits_.ForgetScroll();
+  model_document_changed_ = model_->documents_changed;
+  if (RetakeIfStale()) {
+    return;
+  }
   if (rechecking_) {
     return Recheck();
   }
@@ -229,6 +233,7 @@ void TabOp::OcclusionHit(int item, int hit) {
   if (finished_) {
     return;
   }
+  occlusion_unavailable_ = occlusion_unavailable_ || hit == kHitUnavailable;
   const int blocker = BlockerOf(*model_, hit, item);
   if (blocker >= 0) {
     occluded_by_[item] = blocker;
@@ -258,6 +263,7 @@ bool TabOp::RetakeIfStale() {
   }
   checks_.clear();
   occluded_by_.clear();
+  occlusion_unavailable_ = false;
   remaining_occlusion_ = 0;
   RetakeAfterDelay();
   return true;

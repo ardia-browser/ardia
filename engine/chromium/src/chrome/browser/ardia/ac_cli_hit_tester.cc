@@ -35,14 +35,14 @@ void FrameHitTester::ForgetScroll() {
   pending_metrics_.clear();
   for (auto& [session, waiters] : dropped) {
     for (PendingHit& waiter : waiters) {
-      std::move(waiter.done).Run(-1);
+      std::move(waiter.done).Run(kHitUnavailable);
     }
   }
 }
 
 void FrameHitTester::HitAt(gfx::PointF global, HitDone done) {
   if (!probe_ || !model_) {
-    return std::move(done).Run(-1);
+    return std::move(done).Run(kHitUnavailable);
   }
   HitIn(0, global, 0, std::move(done));
 }
@@ -93,7 +93,7 @@ void FrameHitTester::GotMetrics(uint64_t generation,
   auto self = weak_factory_.GetWeakPtr();
   for (PendingHit& waiter : waiters) {
     if (!self || generation != generation_ || !known) {
-      std::move(waiter.done).Run(-1);
+      std::move(waiter.done).Run(kHitUnavailable);
       continue;
     }
     Locate(waiter.frame, waiter.global, waiter.depth, scroll,
@@ -135,7 +135,7 @@ void FrameHitTester::Located(uint64_t generation,
              HitDone done,
              CdpResult result) {
   if (generation != generation_ || !probe_ || !model_ || !result.has_value()) {
-    return std::move(done).Run(-1);
+    return std::move(done).Run(kHitUnavailable);
   }
   std::optional<int> node = result->FindInt("backendNodeId");
   const std::string* token = result->FindString("frameId");

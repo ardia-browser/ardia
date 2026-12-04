@@ -38,6 +38,9 @@ bool SettleRequests::Attach(const std::string& parent,
 }
 
 size_t SettleRequests::Detach(const std::string& session) {
+  if (session.empty()) {
+    return 0;
+  }
   size_t purged = 0;
   std::vector<std::string> pending = {session};
   while (!pending.empty()) {
@@ -49,6 +52,7 @@ size_t SettleRequests::Detach(const std::string& session) {
       }
     }
     parents_.erase(current);
+    purged += setup_pending_.erase(current);
     auto requests = by_session_.find(current);
     if (requests != by_session_.end()) {
       purged += requests->second.size();
@@ -75,6 +79,24 @@ bool SettleRequests::Add(const std::string& session,
   by_session_[session][request] = now;
   ++size_;
   return true;
+}
+
+void SettleRequests::SetupStarted(const std::string& session, int steps) {
+  if (Tracks(session)) {
+    setup_pending_[session] += steps;
+  }
+}
+
+bool SettleRequests::SetupAnswered(const std::string& session,
+                                   bool succeeded) {
+  auto pending = setup_pending_.find(session);
+  if (pending == setup_pending_.end()) {
+    return true;
+  }
+  if (--pending->second <= 0) {
+    setup_pending_.erase(pending);
+  }
+  return succeeded;
 }
 
 bool SettleRequests::Contains(const std::string& session,
@@ -134,6 +156,7 @@ bool AttachSettleChild(CdpSession* cdp,
   const base::DictValue* info = params.FindDict("targetInfo");
   const std::string* type = info ? info->FindString("type") : nullptr;
   if (child && type && *type == "iframe" && requests.Attach(session, *child)) {
+    requests.SetupStarted(*child, 2);
     const auto report = [](SettleStepDone done, std::string session,
                            CdpResult result) {
       done.Run(std::move(session), std::move(result));
@@ -144,7 +167,7 @@ bool AttachSettleChild(CdpSession* cdp,
               base::BindOnce(report, step_done, *child), *child);
     return true;
   }
-  if (child) {
+  if (child && !child->empty()) {
     cdp->Send("Target.detachFromTarget",
               base::DictValue().Set("sessionId", *child),
               base::DoNothingAs<void(CdpResult)>(), session);

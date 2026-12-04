@@ -125,6 +125,7 @@ class SettleOp : public content::WebContentsObserver {
     }
     cdp_->SetEventSink(
         base::BindRepeating(&SettleOp::Event, weak_factory_.GetWeakPtr()));
+    requests_.SetupStarted(std::string());
     cdp_->Send("Target.setAutoAttach", SettleAutoAttachParams(),
                base::BindOnce(&SettleOp::TrackingStep,
                               weak_factory_.GetWeakPtr(), std::string()));
@@ -184,9 +185,9 @@ class SettleOp : public content::WebContentsObserver {
   }
 
   void TrackingStep(std::string session, CdpResult result) {
-    if (!result.has_value() && requests_.Tracks(session)) {
-      network_incomplete_ = true;
-    }
+    network_incomplete_ |=
+        !requests_.SetupAnswered(session, result.has_value());
+    ScheduleQuiet();
   }
 
   void NetworkOn(CdpResult result) {
@@ -205,19 +206,18 @@ class SettleOp : public content::WebContentsObserver {
     if (finished_) {
       return;
     }
-    const bool dropped = DrainDropped() || cut;
-    if (!dropped && !requests_.Tracks(session)) {
+    const bool drained = DrainDropped();
+    if (!drained && !requests_.Tracks(session)) {
       return;
     }
+    const bool dropped = drained || cut;
     network_incomplete_ = network_incomplete_ || dropped;
     bool retried = dropped ? ResetToQuiet() : false;
     if (method == "Target.attachedToTarget") {
-      if (!AttachSettleChild(
-              cdp_.get(), requests_, session, params,
-              base::BindRepeating(&SettleOp::TrackingStep,
-                                  weak_factory_.GetWeakPtr()))) {
-        network_incomplete_ = true;
-      }
+      network_incomplete_ |= !AttachSettleChild(
+          cdp_.get(), requests_, session, params,
+          base::BindRepeating(&SettleOp::TrackingStep,
+                              weak_factory_.GetWeakPtr()));
       if (dropped) {
         ScheduleQuiet(retried ? kRetryBackoff : base::TimeDelta());
       }
@@ -225,6 +225,7 @@ class SettleOp : public content::WebContentsObserver {
     }
     if (method == "Target.detachedFromTarget") {
       const std::string* child = params.FindString("sessionId");
+      network_incomplete_ |= !child || child->empty();
       if ((child && requests_.Detach(*child) > 0) || dropped) {
         ScheduleQuiet(retried ? kRetryBackoff : base::TimeDelta());
       }
@@ -283,16 +284,13 @@ class SettleOp : public content::WebContentsObserver {
     }
   }
 
-  int CountedInflight(int* long_lived,
-                      std::optional<base::TimeTicks>* next_expiry = nullptr) {
-    return requests_.Count(args_.long_request, long_lived, next_expiry);
-  }
-
   bool Quiet(std::optional<base::TimeTicks>* next_expiry = nullptr) {
     int long_lived = 0;
     const bool loading = !navigations_.empty() || web_contents()->IsLoading();
-    const int active = CountedInflight(&long_lived, loading ? nullptr : next_expiry);
-    return !loading && active <= args_.max_inflight;
+    const int active = requests_.Count(args_.long_request, &long_lived,
+                                       loading ? nullptr : next_expiry);
+    return !loading && active <= args_.max_inflight &&
+           !requests_.SetupPending();
   }
 
   bool ResetToQuiet() {
@@ -503,7 +501,7 @@ class SettleOp : public content::WebContentsObserver {
     }
     DrainDropped();
     int long_lived = 0;
-    const int inflight = CountedInflight(&long_lived);
+    const int inflight = requests_.Count(args_.long_request, &long_lived);
     const int64_t waited = (base::TimeTicks::Now() - started_).InMilliseconds();
     CliCounts().settle_ms += static_cast<uint64_t>(std::max<int64_t>(waited, 0));
     SettleSummary summary;
@@ -518,7 +516,8 @@ class SettleOp : public content::WebContentsObserver {
     summary.inflight = inflight;
     summary.long_lived = long_lived;
     summary.requests_seen = requests_seen_;
-    summary.network_tracked = !network_incomplete_ && !requests_.overflowed();
+    summary.network_tracked = network_ready_ && !network_incomplete_ &&
+                              !requests_.overflowed() && !requests_.SetupPending();
     summary.events_dropped = events_dropped_;
     summary.idle = idle_;
     summary.frame = frame_;

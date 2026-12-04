@@ -107,14 +107,19 @@ test("steady gives up when the bounds never hold still", async () => {
   );
 });
 
-test("steady never waits past its timeout, even when its last pause would overshoot it", async () => {
+test("steady never waits past its timeout or starts a read once it has run out", async () => {
   const clock = fakeClock();
+  const starts = [];
   let y = 0;
   await assert.rejects(
-    steady("a sliding row", async () => ({ x: 0, y: (y += 10), w: 10, h: 10 }), { ...clock, timeout: 250 }),
+    steady("a sliding row", async () => {
+      starts.push(clock.now());
+      return { x: 0, y: (y += 10), w: 10, h: 10 };
+    }, { ...clock, timeout: 250 }),
     /timed out waiting for a sliding row to hold still/,
   );
   assert.equal(clock.now(), 250);
+  assert.deepEqual(starts, [0, 80, 160, 240]);
 });
 
 test("steady refuses bounds whose read finished after the timeout", async () => {

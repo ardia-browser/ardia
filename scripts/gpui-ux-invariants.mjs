@@ -81,7 +81,7 @@ const within = (anchor, bounds, tolerance) =>
 export async function steady(description, read, { quietMs = 250, timeout = 10_000, tolerance = 1.5, interval = 80, now = () => performance.now(), pause = sleep } = {}) {
   const deadline = now() + timeout;
   let anchor = null;
-  for (;;) {
+  while (now() < deadline) {
     const snapshot = await read();
     const at = now();
     if (at > deadline) break;

@@ -884,3 +884,51 @@ fn auto_cleanup_remote_close_and_shared_window_cleanup_preserve_open_tabs() {
     assert_eq!(a.count_key("s1"), 0);
     assert!(closed_open_tabs(&before, &a.state(), false).is_empty());
 }
+
+#[test]
+fn a_pin_with_a_non_web_address_from_another_mac_opens_no_tab_and_is_never_written_back() {
+    let folder = Folder::default();
+    let mut a_data = base_state("wA", "https://a-home.example/", false);
+    let w = WindowId::new("wA");
+    let refused = TabId::new("refused");
+    let mut tab = Tab::new(
+        refused.clone(),
+        w.clone(),
+        profile(),
+        "javascript:alert(1)",
+        NOW,
+    );
+    tab.pin = Some(TabPin::TILE);
+    tab.pinned_url = Some("javascript:alert(1)".into());
+    a_data.tabs.insert(refused.clone(), tab);
+    a_data
+        .windows
+        .get_mut(&w)
+        .unwrap()
+        .tab_ids
+        .insert(0, refused);
+    let mut a = Device::new("devA", a_data);
+    let mut b = Device::new("devB", base_state("wB", "https://b-home.example/", false));
+    for _ in 0..2 {
+        a.sync(&folder);
+        b.sync(&folder);
+    }
+    assert!(
+        !b.pins_by_key().contains_key("refused"),
+        "devB opens no tab for the refused pin"
+    );
+    for _ in 0..2 {
+        b.sync(&folder);
+    }
+    assert!(
+        logs(&folder).iter().all(|(device, ops)| {
+            device != "devB" || ops.iter().all(|op| !op.contains("refused"))
+        }),
+        "devB never writes the refused pin"
+    );
+    a.sync(&folder);
+    assert!(
+        a.pins_by_key().contains_key("refused"),
+        "devA's record survives devB's syncs"
+    );
+}

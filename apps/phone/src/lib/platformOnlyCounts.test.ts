@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createGate, type GateDeps } from "./telemetryGate.ts";
+import type { PhoneRecord } from "./telemetrySchema.ts";
+
+const DAY = 86_400_000;
+const START = Date.parse("2026-12-01T10:00:00.000Z");
+
+async function usageRecordOn(platform: "ios" | "android"): Promise<PhoneRecord> {
+  const stored = new Map<string, string>();
+  const posts: string[] = [];
+  const timers: (() => void)[] = [];
+  let clock = START;
+  let ids = 0;
+  const deps: GateDeps = {
+    store: { read: (key) => stored.get(key) ?? null, write: (key, value) => (value === null ? stored.delete(key) : stored.set(key, value)) },
+    post: async (body) => {
+      posts.push(body);
+      return 200;
+    },
+    canPost: () => true,
+    newId: () => `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`,
+    device: () => ({ platform, appVersion: "1.0.1", osVersion: "27.0", environment: "test" }),
+    now: () => clock,
+    setTimer: (run) => timers.push(run),
+    clearTimer: () => {},
+  };
+  const gate = createGate(deps);
+  gate.load();
+  gate.setSharing(true, "settings");
+  gate.count("tabs_opened");
+  clock += DAY;
+  gate.rollDaily();
+  while (timers.length) {
+    timers.shift()!();
+    await new Promise((done) => setImmediate(done));
+  }
+  const records = posts.flatMap((body) =>
+    JSON.parse(body).resourceLogs[0].scopeLogs[0].logRecords.map((record: { attributes: { key: string; value: Record<string, unknown> }[] }) => {
+      const values = Object.fromEntries(record.attributes.map((a) => [a.key, "intValue" in a.value ? Number(a.value.intValue) : Object.values(a.value)[0]]));
+      const { event, uuid, distinct_id, ...properties } = values;
+      return { event, uuid, distinct_id, timestamp: new Date(START).toISOString(), properties } as PhoneRecord;
+    }),
+  );
+  const usage = records.filter((record) => record.event === "usage_counts");
+  assert.equal(usage.length, 1);
+  return usage[0]!;
+}
+
+test("on Android, usage counts leave out iPhone-only counts instead of sending them as 0", async () => {
+  const properties = (await usageRecordOn("android")).properties;
+  assert.equal(properties.glass_doze_misses, undefined, "iPhone-only count sent on Android");
+  assert.equal(properties.app_update_checks, 0);
+});
+
+test("on iPhone, usage counts leave out Android-only counts instead of sending them as 0", async () => {
+  const properties = (await usageRecordOn("ios")).properties;
+  assert.equal(properties.app_update_checks, undefined, "Android-only count sent on iPhone");
+  assert.equal(properties.glass_doze_misses, 0);
+});

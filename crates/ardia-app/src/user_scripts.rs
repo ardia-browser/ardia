@@ -1089,15 +1089,18 @@ struct Finished {
     transient: bool,
     keep_disabled: bool,
     verify_failed: bool,
+    cleared: bool,
 }
 
 impl Finished {
     fn settled(outcome: ScriptsOutcome) -> Self {
+        let cleared = matches!(outcome, ScriptsOutcome::Disabled | ScriptsOutcome::Removed);
         Self {
             outcome,
             transient: false,
             keep_disabled: false,
             verify_failed: false,
+            cleared,
         }
     }
 
@@ -1107,6 +1110,7 @@ impl Finished {
             transient: true,
             keep_disabled: false,
             verify_failed: false,
+            cleared: false,
         }
     }
 
@@ -1295,6 +1299,7 @@ fn with_unload_error(unloaded: Finished, refused: &str) -> Finished {
         transient: unloaded.transient,
         keep_disabled: false,
         verify_failed: false,
+        cleared: unloaded.cleared,
     }
 }
 
@@ -1965,7 +1970,7 @@ impl Shared {
                 transient |= finished.transient;
                 if finished.keep_disabled {
                     inner.keep_disabled.insert(folder_key.clone());
-                } else {
+                } else if finished.cleared {
                     inner.keep_disabled.remove(&folder_key);
                 }
                 let outcome = finished.outcome;
@@ -3751,6 +3756,106 @@ mod tests {
             !*enabled.lock(),
             "the copy ends disabled, not reported ok while enabled"
         );
+        assert!(scripts.shared.inner.lock().keep_disabled.is_empty());
+        scripts.stop();
+    }
+
+    #[test]
+    fn a_failed_cleanup_of_an_invalid_folder_keeps_the_owed_disable() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), false);
+        write_generation(dir.path(), 1, "one");
+        let ext = scripts_dir(dir.path()).join(EXTENSION_DIR);
+        let invalid = json!({
+            "manifest_version": 3,
+            "name": "n",
+            "version": "1",
+            "permissions": ["tabs"],
+            "content_scripts": []
+        });
+        std::fs::write(ext.join(MANIFEST_FILE), invalid.to_string()).unwrap();
+        let path = extension_path_string(dir.path());
+        let enabled = Arc::new(parking_lot::Mutex::new(true));
+        let lists_fail = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        {
+            let path = path.clone();
+            let enabled = Arc::clone(&enabled);
+            let lists_fail = Arc::clone(&lists_fail);
+            rig.engine
+                .set_service_handler("ac_extensions_list", move |_, _| {
+                    if lists_fail.load(Ordering::SeqCst) {
+                        return Err(ardia_engine::EngineError::failed("the profile is busy"));
+                    }
+                    let on = *enabled.lock();
+                    Ok(json!({ "extensions": [{
+                        "id": "scripts-ext-id",
+                        "path": path,
+                        "enabled": on,
+                        "state": if on { "ENABLED" } else { "DISABLED" },
+                        "blockedByPolicy": false,
+                        "errors": []
+                    }] }))
+                });
+        }
+        {
+            let enabled = Arc::clone(&enabled);
+            rig.engine
+                .set_service_handler("ac_extensions_install", move |_, _| {
+                    *enabled.lock() = true;
+                    Ok(json!({ "id": "scripts-ext-id" }))
+                });
+        }
+        {
+            let enabled = Arc::clone(&enabled);
+            rig.engine
+                .set_service_handler("ac_extensions_set_enabled", move |_, args| {
+                    if args["enabled"] == json!(false) {
+                        *enabled.lock() = false;
+                    }
+                    Ok(json!({}))
+                });
+        }
+        let folder_key = scripts_targets(&rig.app, &rig.app.store().snapshot())
+            .keys()
+            .next()
+            .cloned()
+            .unwrap();
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        scripts
+            .shared
+            .inner
+            .lock()
+            .keep_disabled
+            .insert(folder_key.clone());
+        rig.app
+            .dispatch_action(ardia_state::Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("cliControl", true),
+                from_sync: false,
+            })
+            .unwrap();
+        scripts.sync();
+        pump_until(&rig.app, "the failed cleanup reported", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("busy"))
+        });
+        assert!(
+            scripts
+                .shared
+                .inner
+                .lock()
+                .keep_disabled
+                .contains(&folder_key)
+        );
+        lists_fail.store(false, Ordering::SeqCst);
+        write_generation(dir.path(), 2, "two");
+        scripts.notice();
+        pump_until(&rig.app, "the valid folder applied", || {
+            status_generation(dir.path()) == Some(2)
+                && status(dir.path())["profiles"][&profile_name(&rig.app)]["disabled"]
+                    == json!(true)
+        });
+        assert!(!*enabled.lock(), "the copy ends disabled");
         assert!(scripts.shared.inner.lock().keep_disabled.is_empty());
         scripts.stop();
     }

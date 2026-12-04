@@ -198,6 +198,8 @@ mod platform {
         queue: usize,
         on_change: OnChange,
         state: Mutex<State>,
+        #[cfg(test)]
+        refuse_restarts: std::sync::atomic::AtomicU32,
     }
 
     struct State {
@@ -327,6 +329,18 @@ mod platform {
             stop_stream(state);
             return true;
         }
+        #[cfg(test)]
+        if inner
+            .refuse_restarts
+            .try_update(
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+                |left| left.checked_sub(1),
+            )
+            .is_ok()
+        {
+            return false;
+        }
         let since = if state.stream != 0 {
             let latest = unsafe { FSEventStreamGetLatestEventId(state.stream as Stream) };
             if latest != 0 {
@@ -389,6 +403,8 @@ mod platform {
                     last_event: SINCE_NOW,
                     roots: Vec::new(),
                 }),
+                #[cfg(test)]
+                refuse_restarts: std::sync::atomic::AtomicU32::new(0),
             });
             FolderWatcher {
                 inner: Arc::into_raw(inner),
@@ -441,8 +457,17 @@ mod platform {
                     .collect();
                 if restart(inner, &mut state, &next) {
                     state.roots = next;
+                } else {
+                    stop_stream(&mut state);
                 }
             });
+        }
+
+        #[cfg(test)]
+        pub(crate) fn refuse_restarts(&self, count: u32) {
+            unsafe { &*self.inner }
+                .refuse_restarts
+                .store(count, std::sync::atomic::Ordering::Release);
         }
 
         pub fn stop(&self) {

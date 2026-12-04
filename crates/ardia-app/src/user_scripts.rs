@@ -97,10 +97,12 @@ fn try_shared(file: std::fs::File) -> io::Result<Option<Held>> {
 pub fn chromium_version(version: &str) -> bool {
     let parts: Vec<&str> = version.split('.').collect();
     (1..=4).contains(&parts.len())
-        && parts.iter().all(|part| {
+        && parts.iter().enumerate().all(|(index, part)| {
             !part.is_empty()
                 && part.bytes().all(|b| b.is_ascii_digit())
-                && part.parse::<u32>().is_ok_and(|value| value <= 65_535)
+                && part
+                    .parse::<u32>()
+                    .is_ok_and(|value| index > 0 || value.to_string() == *part)
         })
 }
 
@@ -731,7 +733,7 @@ fn validate_in(ext: &Dir, token: &mut String) -> Result<(), String> {
     };
     if !chromium_version(version) {
         return Err(
-            "version must be one to four dot-separated whole numbers from 0 to 65535".into(),
+            "version must be one to four dot-separated whole numbers, the first without leading zeros".into(),
         );
     }
     if let Some(description) = manifest.get("description")
@@ -1102,6 +1104,9 @@ async fn load_in_profile(
     let Some(id) = installed.get("id").and_then(Value::as_str) else {
         return Some(ScriptsOutcome::Error("The extension didn't load.".into()));
     };
+    if kept_disabled {
+        return Some(keep_disabled(engine, profile, id).await);
+    }
     if halted() {
         return None;
     }
@@ -1125,24 +1130,7 @@ async fn load_in_profile(
         return Some(ScriptsOutcome::Error(message.to_owned()));
     }
     if loaded.get("enabled") == Some(&Value::Bool(true)) {
-        if !kept_disabled {
-            return Some(ScriptsOutcome::Ok);
-        }
-        if halted() {
-            return None;
-        }
-        return Some(
-            match Services::new(engine.as_ref(), profile)
-                .extensions()
-                .set_enabled(id, false)
-                .await
-            {
-                Ok(_) => ScriptsOutcome::Disabled,
-                Err(error) => ScriptsOutcome::Error(format!(
-                    "The new copy loaded but couldn't be kept disabled: {error}"
-                )),
-            },
-        );
+        return Some(ScriptsOutcome::Ok);
     }
     let state = loaded
         .get("state")
@@ -1153,6 +1141,35 @@ async fn load_in_profile(
     } else {
         ScriptsOutcome::Error(format!("The extension is {}.", state.to_lowercase()))
     })
+}
+
+async fn keep_disabled(engine: &Arc<dyn BrowserEngine>, profile: &str, id: &str) -> ScriptsOutcome {
+    if let Err(error) = Services::new(engine.as_ref(), profile)
+        .extensions()
+        .set_enabled(id, false)
+        .await
+    {
+        return ScriptsOutcome::Error(format!(
+            "The new copy loaded but couldn't be kept disabled: {error}"
+        ));
+    }
+    let after = match list_extensions(engine, profile).await {
+        Ok(list) => list,
+        Err(error) => return ScriptsOutcome::Error(error),
+    };
+    match after
+        .iter()
+        .find(|ext| ext.get("id").and_then(Value::as_str) == Some(id))
+    {
+        Some(loaded) if loaded.get("blockedByPolicy") == Some(&Value::Bool(true)) => {
+            ScriptsOutcome::Error(BLOCKED_MESSAGE.to_owned())
+        }
+        Some(loaded) if loaded.get("enabled") != Some(&Value::Bool(true)) => {
+            ScriptsOutcome::Disabled
+        }
+        Some(_) => ScriptsOutcome::Error("The new copy couldn't be kept disabled.".into()),
+        None => ScriptsOutcome::Error("The extension didn't load.".into()),
+    }
 }
 
 async fn unload_in_profile(
@@ -1613,7 +1630,10 @@ impl Shared {
 
     fn settle_publish(&self, published: Published) {
         match published {
-            Published::Done | Published::Failed => self.clear_retry(),
+            Published::Done => self.clear_retry(),
+            Published::Failed => {
+                self.arm_retry(RetryKind::Trouble);
+            }
             Published::Stale => {
                 self.inner.lock().dirty = true;
                 self.changed.notify_all();
@@ -2033,7 +2053,6 @@ impl UserScripts {
                 return;
             }
             inner.dirty = true;
-            inner.retry = None;
             inner.watch_attempts = 0;
             inner.watch_retry_at = None;
             if self.shared.options.watch_folder && !inner.stream_live {
@@ -2807,6 +2826,9 @@ mod tests {
             "0",
             "0.0.0",
             "1.002.3",
+            "65536",
+            "4294967295.1",
+            "1.00",
         ] {
             assert!(chromium_version(good), "{good}");
         }
@@ -2814,10 +2836,13 @@ mod tests {
             "",
             "invalid",
             "1.2.3.4.5",
-            "65536",
+            "01",
+            "00.1",
+            "4294967296",
             "1..2",
             "-1",
             "+1",
+            "1.+2",
             "1.2a",
             " 1",
             "1.",
@@ -2945,6 +2970,203 @@ mod tests {
                 .values()
                 .any(|applied| applied.outcome == ScriptsOutcome::Disabled)
         );
+        scripts.stop();
+    }
+
+    #[test]
+    fn a_disabled_copy_is_disabled_again_even_when_the_pass_stops_mid_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), false);
+        write_generation(dir.path(), 1, "one");
+        let (_installs, _reloads, disables) =
+            disabled_engine(&rig, extension_path_string(dir.path()), true);
+        let stopper: Arc<Mutex<Option<Weak<Shared>>>> = Arc::new(Mutex::new(None));
+        let enabled_by_install = Arc::new(AtomicUsize::new(0));
+        {
+            let stopper = Arc::clone(&stopper);
+            let enabled_by_install = Arc::clone(&enabled_by_install);
+            rig.engine
+                .set_service_handler("ac_extensions_install", move |_, _| {
+                    if let Some(shared) = stopper.lock().as_ref().and_then(Weak::upgrade) {
+                        shared.inner.lock().stopped = true;
+                    }
+                    enabled_by_install.fetch_add(1, Ordering::SeqCst);
+                    Ok(json!({ "id": "scripts-ext-id" }))
+                });
+        }
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        *stopper.lock() = Some(Arc::downgrade(&scripts.shared));
+        rig.app
+            .dispatch_action(ardia_state::Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("cliControl", true),
+                from_sync: false,
+            })
+            .unwrap();
+        scripts.sync();
+        pump_until(&rig.app, "the install that stops the pass", || {
+            enabled_by_install.load(Ordering::SeqCst) == 1
+        });
+        pump_until(&rig.app, "the copy to be disabled again", || {
+            disables.load(Ordering::SeqCst) == 1
+        });
+        assert!(scripts.shared.halted());
+        scripts.stop();
+    }
+
+    #[test]
+    fn a_disabled_copy_is_disabled_again_even_when_the_list_after_install_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let (installs, _reloads, disables) =
+            disabled_engine(&rig, extension_path_string(dir.path()), true);
+        let lists = Arc::new(AtomicUsize::new(0));
+        {
+            let lists = Arc::clone(&lists);
+            let path = extension_path_string(dir.path());
+            rig.engine
+                .set_service_handler("ac_extensions_list", move |_, _| {
+                    if lists.fetch_add(1, Ordering::SeqCst) == 0 {
+                        Ok(json!({ "extensions": [{
+                            "id": "scripts-ext-id",
+                            "path": path,
+                            "enabled": false,
+                            "state": "DISABLED",
+                            "blockedByPolicy": false,
+                            "errors": []
+                        }] }))
+                    } else {
+                        Err(ardia_engine::EngineError::failed("the profile is busy"))
+                    }
+                });
+        }
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        pump_until(&rig.app, "the list error", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("busy"))
+        });
+        assert_eq!(installs.load(Ordering::SeqCst), 1);
+        assert_eq!(disables.load(Ordering::SeqCst), 1);
+        assert!(scripts.shared.inner.lock().applied.is_empty());
+        scripts.stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_status_writes_do_not_refill_the_retry_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        std::fs::create_dir_all(scripts_dir(dir.path()).join(STATUS_FILE)).unwrap();
+        let scripts = UserScripts::start_with_options(
+            &rig.app,
+            dir.path().to_path_buf(),
+            Options {
+                first_retry: Duration::from_millis(1),
+                max_retry: Duration::from_millis(1),
+                watch_folder: false,
+            },
+        );
+        let held: Arc<Mutex<Option<std::fs::File>>> = Arc::new(Mutex::new(None));
+        let turns = Arc::new(AtomicUsize::new(0));
+        {
+            let held = Arc::clone(&held);
+            let turns = Arc::clone(&turns);
+            let data = dir.path().to_path_buf();
+            *scripts.shared.before_snapshot.lock() = Some(Box::new(move || {
+                let mut slot = held.lock();
+                if turns.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) {
+                    *slot = Some(hold_writer_lock(&data));
+                } else {
+                    slot.take();
+                }
+            }));
+        }
+        pump_until(&rig.app, "the shared budget to run out", || {
+            scripts
+                .shared
+                .inner
+                .lock()
+                .retry
+                .is_some_and(|retry| retry.at.is_none() && retry.attempts > retry.kind.limit())
+        });
+        pump_for(&rig.app, Duration::from_millis(100));
+        let spent = passes(&scripts);
+        assert!(spent <= u64::from(TROUBLE_RETRIES) + 3, "{spent}");
+        pump_for(&rig.app, Duration::from_millis(100));
+        assert_eq!(passes(&scripts), spent);
+        scripts.stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_system_wake_runs_one_pass_without_refilling_the_retry_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let lock = hold_writer_lock(dir.path());
+        let scripts = UserScripts::start_with_options(
+            &rig.app,
+            dir.path().to_path_buf(),
+            Options {
+                first_retry: Duration::from_millis(1),
+                max_retry: Duration::from_millis(1),
+                watch_folder: false,
+            },
+        );
+        pump_until(&rig.app, "busy retries to run out", || {
+            let inner = scripts.shared.inner.lock();
+            !inner.in_pass
+                && inner
+                    .retry
+                    .is_some_and(|retry| retry.at.is_none() && retry.attempts > BUSY_RETRIES)
+        });
+        let spent = passes(&scripts);
+        scripts.wake();
+        pump_until(&rig.app, "the wake pass", || {
+            let inner = scripts.shared.inner.lock();
+            inner.passes > spent && !inner.in_pass && !inner.dirty
+        });
+        pump_for(&rig.app, Duration::from_millis(100));
+        assert_eq!(passes(&scripts), spent + 1);
+        drop(lock);
+        scripts.wake();
+        pump_until(&rig.app, "generation 1 after the lock clears", || {
+            status_generation(dir.path()) == Some(1)
+        });
+        scripts.stop();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_rearm_that_fails_while_a_stream_was_live_retries_before_any_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let scripts = UserScripts::start_with_options(
+            &rig.app,
+            dir.path().to_path_buf(),
+            Options {
+                watch_folder: true,
+                ..FAST
+            },
+        );
+        pump_until(&rig.app, "the first live pass", || {
+            let inner = scripts.shared.inner.lock();
+            inner.stream_live && inner.passes > 0 && !inner.in_pass && !inner.dirty
+        });
+        let starts = scripts.shared.inner.lock().watch_starts;
+        scripts.watcher.refuse_restarts(2);
+        scripts.wake();
+        pump_until(&rig.app, "the stream to come back", || {
+            let inner = scripts.shared.inner.lock();
+            inner.watch_starts >= starts + 2 && inner.stream_live && inner.watch_active
+        });
+        let inner = scripts.shared.inner.lock();
+        assert_eq!(inner.watch_starts, starts + 2);
+        assert_eq!(inner.passes_before_stream, 0);
+        drop(inner);
         scripts.stop();
     }
 

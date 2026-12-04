@@ -20,6 +20,7 @@ pub(super) struct Basis {
     source: Source,
     folder_id: String,
     hash: String,
+    listed: Option<(String, Option<String>)>,
 }
 
 impl Basis {
@@ -29,7 +30,14 @@ impl Basis {
             source,
             folder_id: listing.folder_id.clone(),
             hash: listing.hash.clone()?,
+            listed: (source == Source::Listing)
+                .then(|| (listing.folder_id.clone(), listing.hash.clone())),
         })
+    }
+
+    pub(super) fn with_listed(mut self, listed: Option<&Listing>) -> Self {
+        self.listed = listed.map(|l| (l.folder_id.clone(), l.hash.clone()));
+        self
     }
 
     fn holds(&self, state: &State, name: &str) -> bool {
@@ -43,11 +51,17 @@ impl Basis {
                 && listing.hash.as_deref() == Some(self.hash.as_str())
         });
         let listing_official = state.listings.get(name).is_none_or(|l| l.official);
+        let baseline_same = state
+            .listings
+            .get(name)
+            .map(|l| (l.folder_id.clone(), l.hash.clone()))
+            == self.listed;
         let record_same = state.records.get(name).is_some_and(|record| {
             record.enabled && record.approved.as_deref() == Some(self.approved.as_str())
         });
         same_copy
             && listing_official
+            && baseline_same
             && record_same
             && !state.consent.as_ref().is_some_and(|c| c.name == name)
             && !state.installs.contains_key(name)
@@ -223,6 +237,7 @@ impl PluginService {
             let active = listed.filter(|l| l.folder_id == pinned_folder(entry));
             let migrate = |listing: &Listing, source: Source, keep: bool, follow_up: bool| {
                 Basis::of(&approved, source, listing).map(|basis| {
+                    let basis = basis.with_listed(listed);
                     Step::Migrate(
                         keep.then(|| listing.clone()),
                         basis.hash.clone(),
@@ -258,7 +273,9 @@ impl PluginService {
                             match update_verdict(&state, entry, candidate) {
                                 Some(UpdateVerdict::Within { added, runtime }) => {
                                     let Some(basis) =
-                                        Basis::of(&approved, Source::Candidate, candidate)
+                                        Basis::of(&approved, Source::Candidate, candidate).map(
+                                            |basis| basis.with_listed(state.listings.get(name)),
+                                        )
                                     else {
                                         return;
                                     };

@@ -75,6 +75,36 @@ fn refused_input(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, what.to_owned())
 }
 
+pub(crate) struct Held {
+    file: std::fs::File,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+fn try_shared(file: std::fs::File) -> io::Result<Option<Held>> {
+    match file.try_lock_shared() {
+        Ok(()) => Ok(Some(Held { file })),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(problem)) => Err(problem),
+    }
+}
+
+pub fn chromium_version(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    let well_formed = (1..=4).contains(&parts.len())
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && part.bytes().all(|b| b.is_ascii_digit())
+                && (part.len() == 1 || !part.starts_with('0'))
+                && part.parse::<u32>().is_ok_and(|value| value <= 65_535)
+        });
+    well_formed && parts.iter().any(|part| *part != "0")
+}
+
 #[cfg(unix)]
 mod fd_tree {
     use std::ffi::CString;
@@ -85,13 +115,9 @@ mod fd_tree {
     use std::os::unix::fs::MetadataExt;
     use std::path::Path;
 
-    use super::refused_input;
+    use super::{Held, refused_input};
 
     pub struct Dir(OwnedFd);
-
-    pub struct Held {
-        _file: File,
-    }
 
     fn c_name(name: &str) -> io::Result<CString> {
         if !super::plain_name(name) {
@@ -222,15 +248,7 @@ mod fd_tree {
             if !file.metadata()?.is_file() {
                 return Err(refused_input("not a plain file"));
             }
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
-                return Ok(Some(Held { _file: file }));
-            }
-            let problem = io::Error::last_os_error();
-            if problem.raw_os_error() == Some(libc::EWOULDBLOCK) {
-                Ok(None)
-            } else {
-                Err(problem)
-            }
+            super::try_shared(file)
         }
 
         pub fn write_atomic(&self, name: &str, temp: &str, bytes: &[u8]) -> io::Result<()> {
@@ -276,9 +294,9 @@ mod path_tree {
 
     use super::refused_input;
 
-    pub struct Dir(PathBuf);
+    use super::Held;
 
-    pub struct Held;
+    pub struct Dir(PathBuf);
 
     #[cfg(windows)]
     fn is_reparse(meta: &Metadata) -> bool {
@@ -409,8 +427,26 @@ mod path_tree {
         }
 
         pub fn lock_shared(&self, name: &str) -> io::Result<Option<Held>> {
-            child(&self.0, name)?;
-            Ok(Some(Held))
+            let path = child(&self.0, name)?;
+            if let Ok(meta) = std::fs::symlink_metadata(&path)
+                && (is_reparse(&meta) || !meta.is_file())
+            {
+                return Err(refused_input("not a plain file"));
+            }
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true).write(true).create(true).truncate(false);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+                options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+            }
+            let file = options.open(&path)?;
+            let meta = file.metadata()?;
+            if is_reparse(&meta) || !meta.is_file() {
+                return Err(refused_input("not a plain file"));
+            }
+            super::try_shared(file)
         }
 
         pub fn write_atomic(&self, name: &str, temp: &str, bytes: &[u8]) -> io::Result<()> {
@@ -691,8 +727,14 @@ fn validate_in(ext: &Dir, token: &mut String) -> Result<(), String> {
     if !manifest.get("name").is_some_and(Value::is_string) {
         return Err("name must be a string".into());
     }
-    if !manifest.get("version").is_some_and(Value::is_string) {
+    let Some(version) = manifest.get("version").and_then(Value::as_str) else {
         return Err("version must be a string".into());
+    };
+    if !chromium_version(version) {
+        return Err(
+            "version must be one to four dot-separated whole numbers from 0 to 65535, not all zero"
+                .into(),
+        );
     }
     if let Some(description) = manifest.get("description")
         && !description.is_string()
@@ -1051,16 +1093,17 @@ async fn load_in_profile(
             && !blocked
             && let Some(id) = existing.get("id").and_then(Value::as_str)
         {
-            return Some(
-                match Services::new(engine.as_ref(), profile)
-                    .extensions()
-                    .reload(id)
-                    .await
-                {
-                    Ok(_) => ScriptsOutcome::Disabled,
-                    Err(error) => ScriptsOutcome::Error(error.to_string()),
-                },
-            );
+            if let Err(error) = Services::new(engine.as_ref(), profile)
+                .extensions()
+                .reload(id)
+                .await
+            {
+                return Some(ScriptsOutcome::Error(error.to_string()));
+            }
+            if halted() {
+                return None;
+            }
+            return Some(reloaded_outcome(engine, profile, path, id).await);
         }
     }
     let installed = match Services::new(engine.as_ref(), profile)
@@ -1108,6 +1151,33 @@ async fn load_in_profile(
     } else {
         ScriptsOutcome::Error(format!("The extension is {}.", state.to_lowercase()))
     })
+}
+
+async fn reloaded_outcome(
+    engine: &Arc<dyn BrowserEngine>,
+    profile: &str,
+    path: &str,
+    id: &str,
+) -> ScriptsOutcome {
+    let list = match list_extensions(engine, profile).await {
+        Ok(list) => list,
+        Err(error) => return ScriptsOutcome::Error(error),
+    };
+    let Some(reloaded) = list
+        .iter()
+        .find(|ext| ext.get("id").and_then(Value::as_str) == Some(id) && loaded_from(ext, path))
+    else {
+        return ScriptsOutcome::Error("The extension didn't reload.".into());
+    };
+    let first_error = reloaded
+        .get("errors")
+        .and_then(Value::as_array)
+        .and_then(|errors| errors.first())
+        .and_then(Value::as_str);
+    match first_error {
+        Some(error) => ScriptsOutcome::Error(error.to_owned()),
+        None => ScriptsOutcome::Disabled,
+    }
 }
 
 async fn unload_in_profile(
@@ -1255,6 +1325,9 @@ struct Inner {
     reply: Option<(u64, EngineReply)>,
     passes: u64,
     lock_tries: u64,
+    stream_live: bool,
+    passes_before_stream: u64,
+    in_pass: bool,
 }
 
 #[cfg(test)]
@@ -1265,6 +1338,8 @@ struct Shared {
     options: Options,
     inner: Mutex<Inner>,
     changed: Condvar,
+    #[cfg(test)]
+    before_snapshot: Mutex<Option<Hook>>,
     #[cfg(test)]
     before_publish: Mutex<Option<Hook>>,
     #[cfg(test)]
@@ -1541,7 +1616,7 @@ impl Shared {
 
     fn settle_publish(&self, published: Published) {
         match published {
-            Published::Done | Published::Failed => {}
+            Published::Done | Published::Failed => self.clear_retry(),
             Published::Stale => {
                 self.inner.lock().dirty = true;
                 self.changed.notify_all();
@@ -1553,7 +1628,13 @@ impl Shared {
     }
 
     fn pass(self: &Arc<Self>, coordinator_weak: &Weak<AppCoordinator>) {
-        self.inner.lock().passes += 1;
+        {
+            let mut inner = self.inner.lock();
+            inner.passes += 1;
+            if self.options.watch_folder && !inner.stream_live {
+                inner.passes_before_stream += 1;
+            }
+        }
         let (targets, path) = {
             let Some(coordinator) = coordinator_weak.upgrade() else {
                 return;
@@ -1570,6 +1651,10 @@ impl Shared {
         let (scripts, folder) = match open_scripts(&self.data_dir) {
             Opened::Scripts(scripts) => {
                 self.seed_if_needed(&scripts, &targets);
+                #[cfg(test)]
+                if let Some(hook) = self.before_snapshot.lock().as_mut() {
+                    hook();
+                }
                 self.inner.lock().lock_tries += 1;
                 let held = match scripts.lock_shared(LOCK_FILE) {
                     Ok(Some(held)) => held,
@@ -1617,19 +1702,14 @@ impl Shared {
                 return;
             }
             FolderState::Absent { generation, path } => {
-                self.clear_retry();
                 (*generation, None, None, Some(path.clone()))
             }
             FolderState::Invalid {
                 generation,
                 path,
                 error,
-            } => {
-                self.clear_retry();
-                (*generation, Some(error.clone()), None, Some(path.clone()))
-            }
+            } => (*generation, Some(error.clone()), None, Some(path.clone())),
             FolderState::Ready { generation, path } => {
-                self.clear_retry();
                 (*generation, None, Some(path.clone()), None)
             }
         };
@@ -1703,6 +1783,7 @@ impl Shared {
             return;
         }
         let Some(scripts) = scripts else {
+            self.clear_retry();
             return;
         };
         let mut statuses: BTreeMap<String, ScriptsOutcome> = BTreeMap::new();
@@ -1761,6 +1842,17 @@ async fn run_jobs(
     Some(results)
 }
 
+fn start_stream(shared: &Shared, watcher: &FolderWatcher) -> bool {
+    let _ = open_scripts(&shared.data_dir);
+    watcher.watch(watch_roots(&shared.data_dir));
+    watcher.flush();
+    let live = watcher.watching();
+    if !live {
+        log::warn!("[scripts] the Scripts folder watcher didn't start");
+    }
+    live
+}
+
 fn worker(shared: Arc<Shared>, watcher: Arc<FolderWatcher>, coordinator: Weak<AppCoordinator>) {
     loop {
         match shared.next_step() {
@@ -1769,26 +1861,34 @@ fn worker(shared: Arc<Shared>, watcher: Arc<FolderWatcher>, coordinator: Weak<Ap
                 return;
             }
             Step::Watch(on) => {
-                if !shared.options.watch_folder {
+                let live = if !shared.options.watch_folder {
+                    false
                 } else if on {
-                    let _ = open_scripts(&shared.data_dir);
-                    watcher.watch(watch_roots(&shared.data_dir));
+                    start_stream(&shared, &watcher)
                 } else {
                     watcher.stop();
-                }
+                    false
+                };
                 let mut inner = shared.inner.lock();
                 inner.watch_active = on;
+                inner.stream_live = live;
                 if on {
                     inner.dirty = true;
                 }
             }
             Step::Rearm if shared.options.watch_folder => {
-                let _ = open_scripts(&shared.data_dir);
-                watcher.watch(watch_roots(&shared.data_dir));
                 watcher.rearm();
+                let live = start_stream(&shared, &watcher);
+                let mut inner = shared.inner.lock();
+                inner.stream_live = live;
+                inner.dirty = true;
             }
             Step::Rearm => {}
-            Step::Pass => shared.pass(&coordinator),
+            Step::Pass => {
+                shared.inner.lock().in_pass = true;
+                shared.pass(&coordinator);
+                shared.inner.lock().in_pass = false;
+            }
         }
     }
 }
@@ -1814,6 +1914,8 @@ impl UserScripts {
             options,
             inner: Mutex::new(Inner::default()),
             changed: Condvar::new(),
+            #[cfg(test)]
+            before_snapshot: Mutex::new(None),
             #[cfg(test)]
             before_publish: Mutex::new(None),
             #[cfg(test)]
@@ -1947,6 +2049,7 @@ mod tests {
 
     struct Rig {
         app: Arc<AppCoordinator>,
+        engine: Arc<MockBrowserEngine>,
         installs: Arc<AtomicUsize>,
         uninstalls: Arc<AtomicUsize>,
         loaded: Arc<Mutex<Option<String>>>,
@@ -1999,7 +2102,7 @@ mod tests {
                 Ok(json!({ "ok": true }))
             });
         }
-        let shared_engine: Arc<dyn BrowserEngine> = engine;
+        let shared_engine: Arc<dyn BrowserEngine> = engine.clone();
         let app = AppCoordinator::new(
             store.clone(),
             shared_engine,
@@ -2015,6 +2118,7 @@ mod tests {
             .insert(default_profile, EngineProfileId::from_raw(1).unwrap());
         Rig {
             app,
+            engine,
             installs,
             uninstalls,
             loaded,
@@ -2062,7 +2166,11 @@ mod tests {
 
     fn settled(scripts: &UserScripts) -> bool {
         let inner = scripts.shared.inner.lock();
-        !inner.dirty && inner.retry.is_none_or(|retry| retry.at.is_none())
+        !inner.dirty
+            && !inner.in_pass
+            && inner
+                .retry
+                .is_none_or(|retry| retry.at.is_none() && retry.attempts > retry.kind.limit())
     }
 
     #[cfg(unix)]
@@ -2437,12 +2545,11 @@ mod tests {
         std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o555)).unwrap();
         let scripts = UserScripts::start_with_options(&rig.app, data.clone(), FAST);
         pump_until(&rig.app, "trouble retries to run out", || {
-            scripts
-                .shared
-                .inner
-                .lock()
-                .retry
-                .is_some_and(|retry| retry.at.is_none() && retry.kind == RetryKind::Trouble)
+            scripts.shared.inner.lock().retry.is_some_and(|retry| {
+                retry.at.is_none()
+                    && retry.kind == RetryKind::Trouble
+                    && retry.attempts > TROUBLE_RETRIES
+            })
         });
         let spent = passes(&scripts);
         pump_for(&rig.app, Duration::from_millis(150));
@@ -2621,6 +2728,14 @@ mod tests {
         pump_until(&rig.app, "generation 1", || {
             rig.installs.load(Ordering::SeqCst) == 1 && status_generation(dir.path()) == Some(1)
         });
+        {
+            let inner = scripts.shared.inner.lock();
+            assert!(
+                inner.stream_live,
+                "the folder stream started before the first pass"
+            );
+            assert_eq!(inner.passes_before_stream, 0);
+        }
         let ext = scripts_dir(dir.path()).join(EXTENSION_DIR);
         crate::folder_watch::write_until_seen(
             |round| {
@@ -2633,6 +2748,148 @@ mod tests {
             "the watcher to reload an in-place edit",
         );
         scripts.stop();
+    }
+
+    #[test]
+    fn manifest_versions_follow_chromium_rules() {
+        for good in ["1", "0.1", "1.2.3.4", "65535.0.0.1", "10.0"] {
+            assert!(chromium_version(good), "{good}");
+        }
+        for bad in [
+            "",
+            "invalid",
+            "0",
+            "0.0.0",
+            "1.02",
+            "1.2.3.4.5",
+            "65536",
+            "1..2",
+            "-1",
+            "1.2a",
+            " 1",
+        ] {
+            assert!(!chromium_version(bad), "{bad}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        write_generation(dir.path(), 1, "x");
+        let ext = scripts_dir(dir.path()).join(EXTENSION_DIR);
+        let manifest = json!({
+            "manifest_version": 3,
+            "name": "n",
+            "version": "invalid",
+            "content_scripts": []
+        });
+        std::fs::write(ext.join(MANIFEST_FILE), manifest.to_string()).unwrap();
+        assert!(matches!(
+            read_folder(dir.path()).state,
+            FolderState::Invalid { ref error, .. } if error.starts_with("version must be")
+        ));
+    }
+
+    #[test]
+    fn a_disabled_copy_that_fails_to_reload_reports_the_error_instead_of_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let path = extension_path_string(dir.path());
+        let reloads = Arc::new(AtomicUsize::new(0));
+        {
+            let path = path.clone();
+            rig.engine
+                .set_service_handler("ac_extensions_list", move |_, _| {
+                    Ok(json!({ "extensions": [{
+                        "id": "scripts-ext-id",
+                        "path": path,
+                        "enabled": false,
+                        "state": "DISABLED",
+                        "blockedByPolicy": false,
+                        "errors": ["Required value 'version' is missing or invalid."]
+                    }] }))
+                });
+        }
+        {
+            let reloads = Arc::clone(&reloads);
+            rig.engine
+                .set_service_handler("ac_extensions_reload", move |_, _| {
+                    reloads.fetch_add(1, Ordering::SeqCst);
+                    Ok(json!({ "ok": true }))
+                });
+        }
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        pump_until(&rig.app, "the reload error", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("version"))
+        });
+        assert_eq!(reloads.load(Ordering::SeqCst), 1);
+        assert!(scripts.shared.inner.lock().applied.is_empty());
+        scripts.stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writer_contention_at_publish_time_stops_at_the_retry_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let scripts = UserScripts::start_with_options(
+            &rig.app,
+            dir.path().to_path_buf(),
+            Options {
+                first_retry: Duration::from_millis(1),
+                max_retry: Duration::from_millis(1),
+                watch_folder: false,
+            },
+        );
+        let held: Arc<Mutex<Option<std::fs::File>>> = Arc::new(Mutex::new(None));
+        {
+            let held = Arc::clone(&held);
+            *scripts.shared.before_snapshot.lock() = Some(Box::new(move || {
+                held.lock().take();
+            }));
+        }
+        {
+            let held = Arc::clone(&held);
+            let data = dir.path().to_path_buf();
+            *scripts.shared.before_publish.lock() = Some(Box::new(move || {
+                *held.lock() = Some(hold_writer_lock(&data));
+            }));
+        }
+        pump_until(&rig.app, "publish retries to run out", || {
+            scripts
+                .shared
+                .inner
+                .lock()
+                .retry
+                .is_some_and(|retry| retry.at.is_none() && retry.attempts > BUSY_RETRIES)
+        });
+        let spent = passes(&scripts);
+        assert!(spent <= u64::from(BUSY_RETRIES) + 2, "{spent}");
+        pump_for(&rig.app, Duration::from_millis(100));
+        assert_eq!(passes(&scripts), spent);
+        assert_eq!(read_status(dir.path()), None);
+        scripts.stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_path_tree_takes_a_real_shared_lock_that_a_writer_blocks() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(scripts_dir(dir.path())).unwrap();
+        let tree = path_tree::Dir::open(&scripts_dir(dir.path())).unwrap();
+        let reader = tree.lock_shared(LOCK_FILE).unwrap().expect("free");
+        let second = tree.lock_shared(LOCK_FILE).unwrap().expect("shared");
+        drop((reader, second));
+        let writer = hold_writer_lock(dir.path());
+        assert!(tree.lock_shared(LOCK_FILE).unwrap().is_none());
+        drop(writer);
+        assert!(tree.lock_shared(LOCK_FILE).unwrap().is_some());
+        std::os::unix::fs::symlink(
+            dir.path().join("elsewhere"),
+            scripts_dir(dir.path()).join("linked.lock"),
+        )
+        .unwrap();
+        assert!(tree.lock_shared("linked.lock").is_err());
     }
 
     #[test]

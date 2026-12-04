@@ -11,7 +11,8 @@ use ardia_state::persistence::DataDir;
 use serde_json::Value;
 use uuid::Uuid;
 use windows_sys::Win32::Foundation::{
-    ERROR_PIPE_CONNECTED, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
+    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PIPE_CONNECTED, HLOCAL, INVALID_HANDLE_VALUE,
+    LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -22,7 +23,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
 };
 
 use super::ControlError;
@@ -338,9 +339,31 @@ pub(crate) fn pipe_names(data: &Path, primary: &str) -> Vec<String> {
         .collect()
 }
 
+fn pipe_exists(name: &str) -> bool {
+    let wide_name = wide(name);
+    if unsafe { WaitNamedPipeW(wide_name.as_ptr(), 1) } != 0 {
+        return true;
+    }
+    io::Error::last_os_error().raw_os_error() != Some(ERROR_FILE_NOT_FOUND as i32)
+}
+
+fn first_instance_conflict(name: &str, problem: io::Error) -> io::Error {
+    if problem.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) && pipe_exists(name) {
+        ardia_telemetry::counts::count("cli_socket_lock_refusals");
+        return io::Error::new(
+            io::ErrorKind::AddrInUse,
+            "another Ardia is serving this control pipe",
+        );
+    }
+    problem
+}
+
 fn create_pool(data: &Path, name: &str, descriptor: &Descriptor) -> io::Result<Vec<Pipe>> {
     let mut instances = Vec::with_capacity(PIPE_INSTANCES);
-    instances.push(create_instance(name, true, descriptor)?);
+    instances.push(
+        create_instance(name, true, descriptor)
+            .map_err(|problem| first_instance_conflict(name, problem))?,
+    );
     let mut directory = String::new();
     for _ in 0..MAX_CONNECTIONS {
         use std::fmt::Write as _;
@@ -382,6 +405,7 @@ fn write_refusal(mut pipe: Pipe, line: impl std::fmt::Display) {
 pub struct ControlServer {
     path: PathBuf,
     name: String,
+    scope: crate::control_scope::ControlScope,
     shared: Arc<PipeServer>,
     instances: Vec<Pipe>,
     threads: Vec<JoinHandle<()>>,
@@ -418,6 +442,7 @@ impl ControlServer {
         let mut server = Self {
             path,
             name,
+            scope: crate::control_scope::ControlScope::current(),
             shared: Arc::new(PipeServer {
                 stop: AtomicBool::new(false),
                 alive: AtomicUsize::new(0),
@@ -467,6 +492,9 @@ impl ControlServer {
 
 impl Drop for ControlServer {
     fn drop(&mut self) {
+        let _own_scope = self.scope.enter();
+        #[cfg(test)]
+        super::TEARDOWNS.with(|count| *count += 1);
         self.shared.stop.store(true, Ordering::Release);
         crate::control_events::stop_all();
         crate::control_decide::stop_responders();
@@ -727,6 +755,35 @@ mod tests {
         let mut line = String::new();
         assert_ne!(reader.read_line(&mut line).unwrap(), 0);
         serde_json::from_str(&line).unwrap()
+    }
+
+    #[test]
+    fn a_second_server_on_a_served_pipe_is_a_retryable_conflict_and_teardown_keeps_its_scope() {
+        let owner = crate::control_scope::ControlScope::fresh();
+        let (app, _) = app_with_control();
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join(crate::control_protocol::SOCKET_NAME);
+        let server = owner
+            .run(|| ControlServer::start(socket.clone(), &app))
+            .unwrap();
+        assert!(server.healthy());
+        let second = ControlServer::start(socket, &app);
+        assert!(
+            second
+                .as_ref()
+                .is_err_and(|problem| problem.kind() == io::ErrorKind::AddrInUse),
+            "{second:?}"
+        );
+        let other = crate::control_scope::ControlScope::fresh();
+        other.run(|| drop(server));
+        assert_eq!(
+            owner.run(|| super::super::TEARDOWNS.with(|count| *count)),
+            1
+        );
+        assert_eq!(
+            other.run(|| super::super::TEARDOWNS.with(|count| *count)),
+            0
+        );
     }
 
     #[test]

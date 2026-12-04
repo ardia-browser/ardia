@@ -2754,6 +2754,23 @@ mod official_updates_flow {
             &Basis::of(&old_approved, Source::Candidate, &listing).unwrap()
         ));
 
+        let mut candidate = listing.clone();
+        candidate.folder_id = "a-candidate-copy".into();
+        service
+            .state
+            .lock()
+            .candidates
+            .insert("kit".into(), candidate.clone());
+        let decided = Basis::of(&old_approved, Source::Candidate, &candidate)
+            .unwrap()
+            .with_listed(Some(&listing));
+        service.state.lock().listings.get_mut("kit").unwrap().hash =
+            Some("a-baseline-replaced-meanwhile".into());
+        assert!(!service.approve_update("kit", &candidate, updated(), &decided));
+        service.state.lock().listings.get_mut("kit").unwrap().hash = listing.hash.clone();
+        service.state.lock().candidates.remove("kit");
+        assert_eq!(approved_now(), Some(old_approved.clone()));
+
         assert!(service.approve_update("kit", &listing, updated(), &basis));
         assert_eq!(approved_now(), listing.hash);
         service.stop_all();

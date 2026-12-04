@@ -575,6 +575,10 @@ impl AppCoordinator {
 #[path = "ipc_wire.rs"]
 pub mod wire;
 
+#[cfg(test)]
+pub(crate) static TEARDOWNS: crate::control_scope::PerScope<u32> =
+    crate::control_scope::PerScope::new();
+
 pub(crate) fn join_unless_current(thread: std::thread::JoinHandle<()>) -> bool {
     if thread.thread().id() == std::thread::current().id() {
         drop(thread);
@@ -1194,6 +1198,9 @@ pub mod socket {
 
     impl Drop for ControlServer {
         fn drop(&mut self) {
+            let _own_scope = self.scope.enter();
+            #[cfg(test)]
+            super::TEARDOWNS.with(|count| *count += 1);
             self.stop.store(true, Ordering::Release);
             crate::control_events::stop_all();
             crate::control_decide::stop_responders();
@@ -1917,6 +1924,28 @@ pub mod socket {
             assert!(app.control_socket_healthy());
             assert_eq!(app.control_socket_server_scope(), Some(registered));
             app.stop_control_socket();
+        }
+
+        #[test]
+        fn teardown_from_another_scope_clears_only_the_servers_own_scope() {
+            let owner = crate::control_scope::ControlScope::fresh();
+            let other = crate::control_scope::ControlScope::fresh();
+            let dir = tempfile::tempdir().expect("dir");
+            let folder = private_folder(&dir, "data");
+            let socket = folder.join("ArdiaControl.sock");
+            let app = control_app(&folder, "ipc-teardown-scope");
+            owner.run(|| app.configure_control_socket(folder.clone(), Some(socket.clone())));
+            assert!(app.control_socket_healthy());
+            other.run(|| app.stop_control_socket());
+            let count = |scope: crate::control_scope::ControlScope| {
+                scope.run(|| super::super::TEARDOWNS.with(|count| *count))
+            };
+            assert_eq!((count(owner), count(other)), (1, 0));
+            owner.run(|| app.configure_control_socket(folder.clone(), Some(socket.clone())));
+            other.run(|| app.configure_control_socket(folder, Some(socket)));
+            assert_eq!((count(owner), count(other)), (2, 0));
+            app.stop_control_socket();
+            assert_eq!(count(other), 1);
         }
 
         struct SwitchablePeer(parking_lot::Mutex<crate::control_peer::ControlPeer>);

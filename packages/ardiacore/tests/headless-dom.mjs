@@ -19,24 +19,25 @@ export function dumpEnd() {
   };
 }
 
-function stopWindowsTree(child, profile) {
-  const killed = spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-  if (killed.status !== 0 && profile) {
-    const needle = profile.replaceAll("'", "''");
-    spawnSync(
-      "powershell",
-      ["-NoProfile", "-NonInteractive", "-Command",
-        `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${needle}') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`],
-      { stdio: "ignore", windowsHide: true, timeout: 15_000 },
-    );
-  }
-  child.kill();
-}
+const STOP_PROFILE_PROCESSES = [
+  "$flag = [regex]::Escape('--user-data-dir=' + $env:ARDIA_HEADLESS_PROFILE)",
+  "$pattern = '(^|[\\s\"])' + $flag + '($|[\\s\"])'",
+  "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine -match $pattern } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+].join("; ");
 
-function stopTree(child, profile) {
+export function stopTree(child, { profile = null, windows = process.platform === "win32", run = spawnSync } = {}) {
   if (!child.pid) return;
-  if (process.platform === "win32") {
-    stopWindowsTree(child, profile);
+  if (windows) {
+    const killed = run("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 3_000 });
+    if (killed.status !== 0 && profile) {
+      run("powershell", ["-NoProfile", "-NonInteractive", "-Command", STOP_PROFILE_PROCESSES], {
+        stdio: "ignore",
+        windowsHide: true,
+        timeout: 3_000,
+        env: { ...process.env, ARDIA_HEADLESS_PROFILE: profile },
+      });
+    }
+    child.kill();
     return;
   }
   try {
@@ -46,17 +47,28 @@ function stopTree(child, profile) {
   }
 }
 
-export function dumpDom(chrome, args, { marker, profile = null, timeoutMs = 60_000, drainMs = 500, stopMs = 5_000 }) {
+export function dumpDom(chrome, args, { marker, profile = null, timeoutMs = 60_000, drainMs = 500, stopMs = 5_000, stop = stopTree }) {
   if (!marker) throw new Error("dumpDom needs the end marker the page writes last (see dumpEnd)");
   return new Promise((resolve, reject) => {
-    const child = spawn(chrome, args, { detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const windows = process.platform === "win32";
+    const child = spawn(chrome, args, { detached: !windows, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
     let outcome = null;
     let closed = false;
     let exited = null;
+    let windowsStopped = false;
     const timers = [];
-    const later = (ms, run) => timers.push(setTimeout(run, ms));
+    const later = (ms, run) => {
+      const timer = setTimeout(run, ms);
+      timers.push(timer);
+      return timer;
+    };
+    const stopChild = () => {
+      if (windows && windowsStopped) return;
+      windowsStopped = true;
+      stop(child, { profile });
+    };
     const settle = () => {
       if (!outcome || !closed) return;
       timers.forEach(clearTimeout);
@@ -70,12 +82,13 @@ export function dumpDom(chrome, args, { marker, profile = null, timeoutMs = 60_0
     const end = (result) => {
       if (outcome) return;
       outcome = result;
-      stopTree(child, profile);
+      stopChild();
       child.stdout.destroy();
       child.stderr.destroy();
       later(stopMs, () => {
         if (closed) return;
         closed = true;
+        child.unref();
         outcome = { error: new Error(`${chrome} did not close within ${stopMs} ms of being stopped`) };
         settle();
       });
@@ -85,7 +98,7 @@ export function dumpDom(chrome, args, { marker, profile = null, timeoutMs = 60_0
       if (out.includes(marker)) end({ dom: out });
       else end({ error: failure() });
     };
-    later(timeoutMs, () => end({ error: new Error(`${chrome} dumped no complete document within ${timeoutMs} ms`) }));
+    const deadline = later(timeoutMs, () => end({ error: new Error(`${chrome} dumped no complete document within ${timeoutMs} ms`) }));
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
@@ -101,7 +114,8 @@ export function dumpDom(chrome, args, { marker, profile = null, timeoutMs = 60_0
     });
     child.on("exit", (code, signal) => {
       exited = { code, signal };
-      stopTree(child, profile);
+      clearTimeout(deadline);
+      stopChild();
       if (!outcome) later(drainMs, () => outcome || decide());
     });
     child.on("close", (code, signal) => {

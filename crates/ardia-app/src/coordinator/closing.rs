@@ -450,7 +450,7 @@ impl AppCoordinator {
                     group: group.clone(),
                 })
             }
-            _ if staying.is_empty() => Some(action),
+            _ if staying.is_empty() => Some(action.clone()),
             _ => None,
         };
         if let Some(replay) =
@@ -458,17 +458,26 @@ impl AppCoordinator {
         {
             return Some(replay);
         }
-        let close = |tabs: Vec<TabId>| Action::CloseTabs {
-            tabs,
-            last_closes_window,
+        let close = |tabs: Vec<TabId>| match &action {
+            Action::CloseSyncedTabs { .. } => Action::CloseSyncedTabs { tabs },
+            Action::CloseTabsClosedElsewhere { .. } => Action::CloseTabsClosedElsewhere { tabs },
+            _ => Action::CloseTabs {
+                tabs,
+                last_closes_window,
+            },
+        };
+        let closes_safely = |tabs: &[TabId]| {
+            let closed = self.pages_closed_by(&close(tabs.to_vec())).all();
+            closed.iter().all(|tab| !staying.contains(tab))
+                && tabs.iter().all(|tab| closed.contains(tab))
         };
         let everything = close(expected.to_vec());
-        if keeps_stayers(&everything) {
+        if closes_safely(expected) {
             return Some(everything);
         }
         let safe: Vec<TabId> = expected
             .iter()
-            .filter(|tab| keeps_stayers(&close(vec![(*tab).clone()])))
+            .filter(|tab| closes_safely(std::slice::from_ref(*tab)))
             .cloned()
             .collect();
         let safe = close(safe);

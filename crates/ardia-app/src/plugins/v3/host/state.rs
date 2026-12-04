@@ -531,6 +531,7 @@ mod tests {
             pinned_tile: false,
             pin_key: None,
             small: false,
+            closed_elsewhere: false,
             extra: Default::default(),
         });
         closed.tabs.push(ClosedTab {
@@ -549,6 +550,7 @@ mod tests {
             pinned_tile: false,
             pin_key: None,
             small: false,
+            closed_elsewhere: false,
             extra: Default::default(),
         });
         closed.windows.push(ClosedWindow {

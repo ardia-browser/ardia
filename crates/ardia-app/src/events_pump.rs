@@ -1809,6 +1809,9 @@ impl AppCoordinator {
         let (chosen, left_closed, trigger) = {
             let mut bridge = self.bridge.lock();
             let previous = bridge.engine_active.insert(window.clone(), tab);
+            if bridge.closing_windows.contains_key(&engine_window) || self.is_shutting_down() {
+                return;
+            }
             let inserted = bridge.strip_follow.take_inserted(tab, now);
             if bridge.strip_follow.is_echo(&window, tab, now) || previous == Some(tab) {
                 return;
@@ -2738,8 +2741,8 @@ impl AppCoordinator {
 
     fn on_close_cancelled(&self, window: EngineWindowId) {
         let asked = self.bridge.lock().windows.by_right(&window).cloned();
-        if let Some(asked) = asked {
-            crate::little_handoff::close_cancelled(&asked);
+        if let Some(asked) = &asked {
+            crate::little_handoff::close_cancelled(asked);
         }
         let (forced, profiles) = {
             let mut bridge = self.bridge.lock();
@@ -2751,6 +2754,9 @@ impl AppCoordinator {
             )
         };
         let Some(engine) = self.engine().filter(|_| forced) else {
+            if asked.is_some() {
+                self.mark_dirty();
+            }
             return;
         };
         for profile in profiles {

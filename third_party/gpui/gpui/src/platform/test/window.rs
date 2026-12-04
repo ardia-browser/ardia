@@ -71,6 +71,7 @@ pub(crate) struct TestWindowState {
     scale_factor: f32,
     appearance: WindowAppearance,
     decorations: Decorations,
+    native_titlebar_visible: bool,
     external_drag_files: Vec<(PathBuf, bool)>,
     external_drag_texts: Vec<String>,
     start_external_drag_result: bool,
@@ -177,6 +178,7 @@ impl TestWindow {
             scale_factor: 2.0,
             appearance: WindowAppearance::Light,
             decorations: Decorations::default(),
+            native_titlebar_visible: true,
             external_drag_files: Vec::new(),
             external_drag_texts: Vec::new(),
             start_external_drag_result: false,
@@ -508,6 +510,10 @@ impl TestWindow {
         self.0.lock().backdrop_layer
     }
 
+    pub fn native_titlebar_visible(&self) -> bool {
+        self.0.lock().native_titlebar_visible
+    }
+
     pub fn native_view_corner_radius(&self, id: NativeViewId) -> Option<Corners<Pixels>> {
         self.0
             .lock()
@@ -686,6 +692,10 @@ impl PlatformWindow for TestWindow {
 
     fn set_backdrop_layer(&self, spec: Option<BackdropLayerSpec>) {
         self.0.lock().backdrop_layer = spec;
+    }
+
+    fn set_native_titlebar_visibility(&self, visible: bool) {
+        self.0.lock().native_titlebar_visible = visible;
     }
 
     fn set_native_view_corner_radius(&self, id: NativeViewId, radii: Corners<Pixels>) {

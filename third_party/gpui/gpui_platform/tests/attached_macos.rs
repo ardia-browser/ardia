@@ -110,6 +110,7 @@ mod macos {
         }
         attached_launch_leaves_the_host_application_alone(app, &host_delegate);
         a11y_window_teardown_preserves_kvo_observers();
+        native_titlebar_visibility_tracks_the_visible_traffic_lights();
         appearance_change_defers_traffic_light_layout();
         attached_application_runs_embedded();
         windows_keep_key_appearance_while_the_app_is_inactive();
@@ -5351,6 +5352,66 @@ mod macos {
 
         window.set_background_appearance(WindowBackgroundAppearance::Blurred);
         window.show_character_palette();
+        drop(window);
+        run_main_queue(0.1);
+    }
+
+    fn native_titlebar_visibility_tracks_the_visible_traffic_lights() {
+        let platform = MacPlatform::new_attached();
+        let mut params = window_params(None);
+        params.titlebar = Some(gpui::TitlebarOptions {
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(22.), px(24.))),
+            ..Default::default()
+        });
+        let window = platform
+            .open_window(
+                WindowHandle::<Blank>::new(WindowId::from(84)).into(),
+                params,
+            )
+            .expect("titled window");
+        let ns_window = gpui_ns_window(&*window);
+        let close_button: *mut AnyObject =
+            unsafe { msg_send![ns_window, standardWindowButton: 0usize] };
+        assert!(!close_button.is_null(), "close button exists");
+        let titlebar_container: *mut AnyObject = unsafe {
+            let button_container: *mut AnyObject = msg_send![close_button, superview];
+            msg_send![button_container, superview]
+        };
+        assert!(!titlebar_container.is_null(), "titlebar container exists");
+
+        let button_frame: Rect = unsafe { msg_send![close_button, frame] };
+        let button_center = Point {
+            x: button_frame.width / 2.0,
+            y: button_frame.height / 2.0,
+        };
+        let window_center: Point = unsafe {
+            msg_send![close_button, convertPoint: button_center, toView: std::ptr::null_mut::<AnyObject>()]
+        };
+        let screen_center: Point =
+            unsafe { msg_send![ns_window, convertPointToScreen: window_center] };
+        let window_frame: Rect = unsafe { msg_send![ns_window, frame] };
+        assert_eq!(
+            (window_frame.y + window_frame.height - screen_center.y).round(),
+            31.0,
+            "the traffic-light hit target follows its visible center"
+        );
+
+        window.set_native_titlebar_visibility(false);
+        let hidden: Bool = unsafe { msg_send![titlebar_container, isHidden] };
+        assert!(
+            hidden.as_bool(),
+            "hidden traffic lights hide their native host"
+        );
+
+        window.set_native_titlebar_visibility(true);
+        let visible: Bool = unsafe { msg_send![titlebar_container, isHidden] };
+        assert!(
+            !visible.as_bool(),
+            "shown traffic lights reveal their native host"
+        );
+
+        window.set_background_appearance(WindowBackgroundAppearance::Blurred);
         drop(window);
         run_main_queue(0.1);
     }

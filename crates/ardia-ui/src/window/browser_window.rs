@@ -4414,6 +4414,7 @@ impl BrowserWindowView {
             .map(traffic_light_origin)
             .unwrap_or_else(|| tucked_traffic_lights(ardia_theme::layout::lights::CENTER[1]));
         self.backdrop.place_lights(origin, window);
+        window.set_native_titlebar_visibility(layout.lights.is_some());
         fading
     }
 

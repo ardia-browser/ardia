@@ -598,7 +598,9 @@ fn closing_and_reopening_tabs_from_the_keyboard(cx: &mut TestAppContext) {
 #[cfg(target_os = "macos")]
 fn command_s_hides_the_sidebar_and_the_edge_peeks_it_back(cx: &mut TestAppContext) {
     let b = H::open(cx);
+    assert!(cx.native_titlebar_visible(b.handle.into()));
     b.hide_sidebar(cx);
+    assert!(!cx.native_titlebar_visible(b.handle.into()));
     let hidden = !b.state().sidebar_shown(b.window.as_str()) && !b.shown(cx, "sidebar");
     assert!(hidden && b.lights_hidden(cx) && b.rect(cx, "content-card").origin.x == px(9.));
     b.update(cx, |v, w, cx| {
@@ -609,6 +611,7 @@ fn command_s_hides_the_sidebar_and_the_edge_peeks_it_back(cx: &mut TestAppContex
         v.peek.snap(1.0);
     });
     b.redraw(cx);
+    assert!(cx.native_titlebar_visible(b.handle.into()));
     let peek = b.rect(cx, "peek-sidebar").origin;
     assert!(peek == point(px(9.), px(9.)) && b.win().chrome.sidebar_peeking);
     b.keys(cx, "cmd-s");

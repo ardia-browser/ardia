@@ -367,6 +367,11 @@ void Core(const std::string& scratch) {
   CHECK(core.Dispatch("ArdiaSync.chainStatus", {S(folder)}, now).value.text == "unavailable");
   CHECK(core.Dispatch("ArdiaSync.createChain", {S(folder)}, now).ok);
   CHECK(core.Dispatch("ArdiaSync.chainStatus", {S(folder)}, now).value.text == "ok");
+  const std::string half_made = scratch + "/half-made";
+  const std::string over_long_name(300, 'n');
+  CHECK(!core.Dispatch("ArdiaSync.createChain", {S(half_made + "/" + over_long_name + "/Ardia Sync")}, now).ok);
+  struct stat half_info;
+  CHECK(stat(half_made.c_str(), &half_info) != 0);
   auto written = core.Dispatch("ArdiaSync.write", {S(folder), S("app"), S("{\"v\":1,\"kind\":\"log\"}")}, now);
   CHECK(written.ok && IsTag(written.value.text));
   auto read = core.Dispatch("ArdiaSync.read", {S(folder), S("app"), JsonValue::Array()}, now);

@@ -9,6 +9,7 @@
 #include <tuple>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -157,6 +158,36 @@ NodeProps ReadNodeProps(const base::DictValue& node) {
   return out;
 }
 
+}
+
+std::optional<size_t> RetainedBytesWithin(const base::ListValue& list,
+                                          size_t limit) {
+  size_t bytes = 0;
+  std::vector<const base::Value*> pending;
+  for (const base::Value& item : list) {
+    pending.push_back(&item);
+  }
+  while (!pending.empty()) {
+    const base::Value* value = pending.back();
+    pending.pop_back();
+    bytes += sizeof(base::Value);
+    if (value->is_string()) {
+      bytes += value->GetString().size();
+    } else if (value->is_dict()) {
+      for (const auto [key, child] : value->GetDict()) {
+        bytes += key.size();
+        pending.push_back(&child);
+      }
+    } else if (value->is_list()) {
+      for (const base::Value& child : value->GetList()) {
+        pending.push_back(&child);
+      }
+    }
+    if (bytes > limit) {
+      return std::nullopt;
+    }
+  }
+  return bytes;
 }
 
 bool SensitiveAutocomplete(std::string_view value) {

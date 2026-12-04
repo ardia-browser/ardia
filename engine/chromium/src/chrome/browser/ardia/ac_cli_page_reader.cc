@@ -29,36 +29,6 @@ std::string TokenOf(content::RenderFrameHost* frame) {
   return frame->GetDevToolsFrameToken().ToString();
 }
 
-std::optional<size_t> RetainedBytesWithin(const base::ListValue& list,
-                                          size_t limit) {
-  size_t bytes = 0;
-  std::vector<const base::Value*> pending;
-  for (const base::Value& item : list) {
-    pending.push_back(&item);
-  }
-  while (!pending.empty()) {
-    const base::Value* value = pending.back();
-    pending.pop_back();
-    bytes += sizeof(base::Value);
-    if (value->is_string()) {
-      bytes += value->GetString().size();
-    } else if (value->is_dict()) {
-      for (const auto [key, child] : value->GetDict()) {
-        bytes += key.size();
-        pending.push_back(&child);
-      }
-    } else if (value->is_list()) {
-      for (const base::Value& child : value->GetList()) {
-        pending.push_back(&child);
-      }
-    }
-    if (bytes > limit) {
-      return std::nullopt;
-    }
-  }
-  return bytes;
-}
-
 const std::string* StringAt(const base::ListValue& strings,
                             const base::Value* index) {
   if (!index || !index->is_int() || index->GetInt() < 0 ||
@@ -241,9 +211,9 @@ void PageReader::PumpLargeReads() {
 void PageReader::LargeReadDone(CdpDone done, CdpResult result) {
   --large_in_flight_;
   base::WeakPtr<PageReader> self = weak_factory_.GetWeakPtr();
-  PumpLargeReads();
+  std::move(done).Run(std::move(result));
   if (self) {
-    std::move(done).Run(std::move(result));
+    PumpLargeReads();
   }
 }
 
@@ -263,6 +233,7 @@ void PageReader::Step() {
   if (!done_ || waiting_ > 0) {
     return;
   }
+  base::WeakPtr<PageReader> self = weak_factory_.GetWeakPtr();
   switch (phase_++) {
     case 0: {
       ++waiting_;
@@ -270,6 +241,9 @@ void PageReader::Step() {
       probe_->Send("Page.getLayoutMetrics", base::DictValue(),
                    base::BindOnce(&PageReader::GotMetrics,
                                   weak_factory_.GetWeakPtr()));
+      if (!self) {
+        return;
+      }
       std::set<std::string> sessions;
       for (const Planned& planned : planned_) {
         if (planned.reachable) {
@@ -298,6 +272,9 @@ void PageReader::Step() {
                                       weak_factory_.GetWeakPtr(), i));
       }
       PumpLargeReads();
+      if (!self) {
+        return;
+      }
       for (size_t i = 1; i < planned_.size(); ++i) {
         const int parent = planned_[i].parent;
         if (!planned_[i].reachable || parent < 0 ||
@@ -310,6 +287,9 @@ void PageReader::Step() {
                      base::BindOnce(&PageReader::GotFrameOwner,
                                     weak_factory_.GetWeakPtr(), i),
                      planned_[parent].session);
+        if (!self) {
+          return;
+        }
       }
       --waiting_;
       break;
@@ -339,6 +319,9 @@ void PageReader::Step() {
                                         weak_factory_.GetWeakPtr(), owner,
                                         session),
                          session);
+            if (!self) {
+              return;
+            }
           }
         }
         --waiting_;
@@ -348,7 +331,7 @@ void PageReader::Step() {
     default:
       return Finish();
   }
-  if (waiting_ == 0) {
+  if (self && waiting_ == 0) {
     Step();
   }
 }
@@ -569,7 +552,9 @@ void PageReader::Finish() {
 }
 
 void PageReader::FailOversized(const std::string& why) {
-  const bool stale = stale_tokens_.contains(planned_[0].token);
+  content::RenderFrameHost* main = contents_->GetPrimaryMainFrame();
+  const bool stale = stale_tokens_.contains(planned_[0].token) || !main ||
+                     TokenOf(main) != planned_[0].token;
   failed_permanently_ = !stale;
   large_reads_.clear();
   poll_.Stop();

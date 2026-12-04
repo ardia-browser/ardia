@@ -2905,6 +2905,113 @@ void TestPageReaderStopsOnPermanentOversize() {
   ardia::g_cdp = nullptr;
 }
 
+void TestPageReaderOversizeStopsCleanly() {
+  const std::string over_cap =
+      "the reply is 300000000" + std::string(ardia::kCdpReplyOverCap) + "; ask for less";
+  content::RenderFrameHost main_rfh;
+  main_rfh.token = "F_M";
+  content::RenderFrameHost kid_a;
+  kid_a.token = "F_A";
+  kid_a.parent = &main_rfh;
+  kid_a.cross_process = true;
+  content::RenderFrameHost kid_b;
+  kid_b.token = "F_B";
+  kid_b.parent = &main_rfh;
+  kid_b.cross_process = true;
+  main_rfh.children = {&kid_a, &kid_b};
+  ardia::g_rfh_by_token_main = &main_rfh;
+  ardia::g_rfh_by_token_child = nullptr;
+  content::WebContents wc;
+  wc.main_frame = &main_rfh;
+  std::map<std::string, std::string> children = {{"F_A", "S_A"}, {"F_B", "S_B"}};
+  const auto main_snapshot = [](const ardia::SentCdp& step) {
+    return step.done && step.method == "DOMSnapshot.captureSnapshot" && step.session.empty();
+  };
+  const auto large = [](const std::vector<ardia::SentCdp>& sent) {
+    int n = 0;
+    for (const auto& step : sent) {
+      n += step.method == "DOMSnapshot.captureSnapshot" || step.method == "Accessibility.getFullAXTree";
+    }
+    return n;
+  };
+
+  {
+    ardia::FakeCdpState cdp_state;
+    ardia::g_cdp = &cdp_state;
+    auto probe = ardia::CdpSession::Attach(&wc, ardia::CdpAccess{}, nullptr);
+    ardia::PageReader reader(&wc, probe.get(), &children, 1.0);
+    std::string error;
+    reader.Read([&](base::expected<ardia::PageModel, std::string> r) { error = r.has_value() ? "" : r.error(); });
+    auto pending = std::move(cdp_state.sent);
+    cdp_state.sent.clear();
+    CHECK(large(pending) == ardia::kMaxLargeReadsInFlight);
+    for (auto& step : pending) {
+      if (main_snapshot(step)) std::move(step.done).Run(base::unexpected(over_cap));
+    }
+    CHECK(error == "the page has more elements than Ardia reads at once");
+    CHECK(reader.failed_permanently());
+    CHECK(cdp_state.sent.empty());
+    for (auto& step : pending) {
+      if (step.done) std::move(step.done).Run(base::DictValue());
+    }
+    CHECK(cdp_state.sent.empty());
+    probe.reset();
+    ardia::g_cdp = nullptr;
+  }
+
+  {
+    ardia::FakeCdpState cdp_state;
+    ardia::g_cdp = &cdp_state;
+    auto probe = ardia::CdpSession::Attach(&wc, ardia::CdpAccess{}, nullptr);
+    ardia::PageReader reader(&wc, probe.get(), &children, 1.0);
+    std::string error;
+    reader.Read([&](base::expected<ardia::PageModel, std::string> r) { error = r.has_value() ? "" : r.error(); });
+    auto pending = std::move(cdp_state.sent);
+    cdp_state.sent.clear();
+    content::RenderFrameHost replacement;
+    replacement.token = "F_NEW";
+    wc.main_frame = &replacement;
+    for (auto& step : pending) {
+      if (main_snapshot(step)) std::move(step.done).Run(base::unexpected(over_cap));
+    }
+    wc.main_frame = &main_rfh;
+    CHECK(error == "the page navigated while Ardia read it");
+    CHECK(!reader.failed_permanently());
+    probe.reset();
+    ardia::g_cdp = nullptr;
+  }
+
+  {
+    ardia::FakeCdpState cdp_state;
+    cdp_state.sync_reply = true;
+    cdp_state.responder = [&](const std::string& method, const base::DictValue&, const std::string& session) -> ardia::CdpResult {
+      if (method == "DOMSnapshot.captureSnapshot" && session.empty()) {
+        return base::unexpected(over_cap);
+      }
+      if (method == "Page.getLayoutMetrics") {
+        return base::DictValue().Set("cssVisualViewport", base::DictValue().Set("clientWidth", 100.0).Set("clientHeight", 100.0).Set("pageX", 0.0).Set("pageY", 0.0));
+      }
+      return base::unexpected(std::string("gone"));
+    };
+    ardia::g_cdp = &cdp_state;
+    auto probe = ardia::CdpSession::Attach(&wc, ardia::CdpAccess{}, nullptr);
+    auto reader = std::make_unique<ardia::PageReader>(&wc, probe.get(), &children, 1.0);
+    std::string error;
+    int completions = 0;
+    reader->Read([&](base::expected<ardia::PageModel, std::string> r) {
+      ++completions;
+      error = r.has_value() ? "" : r.error();
+      reader.reset();
+    });
+    CHECK(!reader);
+    CHECK(completions == 1);
+    CHECK(error == "the page has more elements than Ardia reads at once");
+    probe.reset();
+    ardia::g_cdp = nullptr;
+  }
+  ardia::g_rfh_by_token_main = nullptr;
+}
+
 void TestTabOpStopsOnPermanentOversize() {
   ardia::ReleaseAllPooledTabProbes();
   ardia::FakeCdpState cdp_state;
@@ -3532,6 +3639,7 @@ int main() {
   TestPageReaderRetriesTransientFailures();
   TestPageReaderStopsOnPermanentOversize();
   TestTabOpStopsOnPermanentOversize();
+  TestPageReaderOversizeStopsCleanly();
   TestHitProbeRefusesOversizedReplies();
   TestLostTargetEventsInvalidateWarmProbes();
   TestHitProbeFailsClosedWithoutScroll();

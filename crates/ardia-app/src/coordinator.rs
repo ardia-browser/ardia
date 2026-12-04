@@ -830,28 +830,23 @@ impl AppCoordinator {
             (slot.epoch, slot.retry_delay, slot.scope)
         };
         let weak = self.weak();
-        let started = crate::counted::thread_under(
-            "ardia-control-retry",
-            crate::counted::token(),
-            move || {
-                std::thread::sleep(delay);
-                let Some(coordinator) = weak.upgrade() else {
+        let started = crate::counted::schedule_under("control socket retry", delay, move || {
+            let Some(coordinator) = weak.upgrade() else {
+                return;
+            };
+            {
+                let mut slot = coordinator.control_socket.lock();
+                if slot.epoch != epoch {
                     return;
-                };
-                {
-                    let mut slot = coordinator.control_socket.lock();
-                    if slot.epoch != epoch {
-                        return;
-                    }
-                    slot.retry_scheduled = false;
                 }
-                scope.run(|| {
-                    let _ = coordinator.ensure_control_socket();
-                });
-            },
-        );
-        if let Err(problem) = started {
-            log::warn!("the control socket retry couldn't start: {problem}");
+                slot.retry_scheduled = false;
+            }
+            scope.run(|| {
+                let _ = coordinator.ensure_control_socket();
+            });
+        });
+        if !started {
+            log::warn!("the control socket retry couldn't be scheduled");
             self.control_socket.lock().retry_scheduled = false;
         }
     }

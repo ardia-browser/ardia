@@ -65,8 +65,10 @@ export const notOfferedOn = (platform: string): readonly string[] => (platform =
 
 const COUNT_RULE = { kind: "count" } as const;
 const OFFERED_COUNT_RULE = { kind: "count", onlyWhereOffered: true } as const;
+type PlatformOnlyField = (typeof PLATFORM_ONLY_FIELDS)[keyof typeof PLATFORM_ONLY_FIELDS][number];
+type UsageRules = { [F in (typeof COUNTED)[number]]: F extends PlatformOnlyField ? typeof OFFERED_COUNT_RULE : typeof COUNT_RULE };
 const USAGE_FIELDS = {
-  ...(Object.fromEntries(COUNTED.map((field) => [field, PLATFORM_ONLY.has(field) ? OFFERED_COUNT_RULE : COUNT_RULE])) as Record<(typeof COUNTED)[number], typeof COUNT_RULE | typeof OFFERED_COUNT_RULE>),
+  ...(Object.fromEntries(COUNTED.map((field) => [field, PLATFORM_ONLY.has(field) ? OFFERED_COUNT_RULE : COUNT_RULE])) as UsageRules),
   ...(Object.fromEntries(PASSWORDS_COUNTED.map((field) => [field, OFFERED_COUNT_RULE])) as Record<(typeof PASSWORDS_COUNTED)[number], typeof OFFERED_COUNT_RULE>),
 };
 

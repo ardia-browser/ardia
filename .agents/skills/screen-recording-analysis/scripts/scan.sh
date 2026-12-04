@@ -20,7 +20,7 @@ ffmpeg -v error -y -i "$VIDEO" -fps_mode passthrough \
   -f null -
 
 awk '/pts_time:/{t=$3; sub(/pts_time:/,"",t)} /YAVG=/{split($0,a,"="); printf "%d %s %.3f\n", ++n, t, a[2]}' "$OUT/d.txt" \
-  | sort -k3 -nr | head -25 > "$OUT/spikes.txt"
+  | sort -k3 -nr | awk 'NR <= 25' > "$OUT/spikes.txt"
 
 DUR=$(awk -F= '/^duration=/{print $2}' "$OUT/probe.txt")
 FPS=$(awk -v d="${DUR:-6}" 'BEGIN{f=12/d; if(f<0.5) f=0.5; if(f>4) f=4; printf "%.3f", f}')

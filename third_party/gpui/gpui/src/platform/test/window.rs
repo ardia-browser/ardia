@@ -694,6 +694,7 @@ impl PlatformWindow for TestWindow {
         self.0.lock().backdrop_layer = spec;
     }
 
+    #[cfg(target_os = "macos")]
     fn set_native_titlebar_visibility(&self, visible: bool) {
         self.0.lock().native_titlebar_visible = visible;
     }

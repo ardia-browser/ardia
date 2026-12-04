@@ -5,7 +5,9 @@ use serde_json::Value;
 
 pub mod documents;
 pub mod github;
+mod github_rows;
 
+pub const GITHUB_REST_MEMBERSHIP_MS: i64 = 120_000;
 pub const MAX_KNOWN: usize = 600;
 pub const MAX_COMPLETED: usize = 20;
 pub const PAGE_SIZE: usize = 8;
@@ -275,6 +277,8 @@ pub struct PullRequestInfo {
     pub changed_files: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack: Option<StackInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_rest_expires_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,6 +315,19 @@ pub struct LiveItem {
 impl LiveItem {
     pub fn section_or_authored(&self) -> PullRequestSection {
         self.section.unwrap_or(PullRequestSection::Authored)
+    }
+
+    pub fn is_github_rest(&self) -> bool {
+        self.pr
+            .as_ref()
+            .is_some_and(|pr| pr.github_rest_expires_at.is_some())
+    }
+
+    pub fn github_rest_fresh(&self, now: i64) -> bool {
+        self.pr
+            .as_ref()
+            .and_then(|pr| pr.github_rest_expires_at)
+            .is_none_or(|expiry| expiry > now)
     }
 }
 
@@ -668,6 +685,7 @@ impl LiveState {
     pub fn from_saved(saved: Value, now: i64) -> LiveState {
         let mut state: LiveState = serde_json::from_value(migrate(saved)).unwrap_or_default();
         state.dismissed_now = keep_dismissed_now(&state.dismissed_now, now);
+        state.retain_github_rest_rows(|it| it.github_rest_fresh(now));
         state
             .folder_order
             .retain(|id| state.folders.contains_key(id));
@@ -852,7 +870,7 @@ impl LiveState {
         fetched: Vec<LiveItem>,
         gone: &HashMap<String, CompletionState>,
         now: i64,
-        quiet: &HashSet<String>,
+        display_only: &HashSet<String>,
         fetched_sources: &HashSet<LiveSourceId>,
     ) -> Vec<String> {
         if !self.folders.contains_key(folder) {
@@ -883,7 +901,7 @@ impl LiveState {
             known.is_empty() && self.status.get(folder).and_then(|s| s.last_fetch).is_none();
         let fresh: Vec<String> = next
             .iter()
-            .filter(|it| !known_set.contains(it.id.as_str()))
+            .filter(|it| !known_set.contains(it.id.as_str()) && !display_only.contains(&it.id))
             .map(|it| it.id.clone())
             .collect();
         let kept_out: HashSet<String> = self
@@ -893,7 +911,7 @@ impl LiveState {
             .unwrap_or_default();
         let unread_fresh: Vec<String> = fresh
             .iter()
-            .filter(|id| !quiet.contains(*id) && !kept_out.contains(*id))
+            .filter(|id| !kept_out.contains(*id))
             .cloned()
             .collect();
         let ids: HashSet<&str> = next.iter().map(|it| it.id.as_str()).collect();
@@ -1126,7 +1144,7 @@ impl LiveState {
         }
     }
 
-    pub fn unhide(&mut self, folder: &str) {
+    pub fn unhide(&mut self, folder: &str, now: i64) {
         let Some(hidden) = self.hidden.remove(folder) else {
             return;
         };
@@ -1140,8 +1158,10 @@ impl LiveState {
             .unwrap_or_default();
         let in_hidden_repo =
             |it: &LiveItem| hidden_repos.contains(&repo_key(it).unwrap_or_default());
-        let (repo, back): (Vec<LiveItem>, Vec<LiveItem>) =
-            hidden.into_iter().partition(|it| in_hidden_repo(it));
+        let (repo, back): (Vec<LiveItem>, Vec<LiveItem>) = hidden
+            .into_iter()
+            .filter(|it| it.github_rest_fresh(now))
+            .partition(|it| in_hidden_repo(it));
         self.items
             .entry(folder.to_owned())
             .or_default()
@@ -1205,7 +1225,12 @@ impl LiveState {
         });
     }
 
-    pub fn hide_new_repos(&mut self, folder: &str, fetched: &[LiveItem]) {
+    pub fn hide_new_repos(
+        &mut self,
+        folder: &str,
+        fetched: &[LiveItem],
+        display_only: &HashSet<String>,
+    ) {
         let Some(f) = self.folders.get(folder) else {
             return;
         };
@@ -1219,7 +1244,11 @@ impl LiveState {
             .cloned()
             .collect();
         let mut fresh: Vec<String> = Vec::new();
-        for repo in fetched.iter().filter_map(repo_key) {
+        for repo in fetched
+            .iter()
+            .filter(|it| !display_only.contains(&it.id))
+            .filter_map(repo_key)
+        {
             if !known.contains(&repo) && !fresh.contains(&repo) {
                 fresh.push(repo);
             }
@@ -1230,6 +1259,12 @@ impl LiveState {
     }
 
     pub fn set_account(&mut self, source: LiveSourceId, account: Option<LiveAccount>) {
+        if source == LiveSourceId::Github {
+            self.retain_github_rest_rows(|_| false);
+            for items in self.hidden.values_mut() {
+                items.retain(|it| !it.is_github_rest());
+            }
+        }
         match account {
             Some(account) => {
                 self.accounts.insert(source, account);

@@ -1,12 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ardia_state::live::documents::{
     CONFLUENCE_CQL, DRIVE_QUERY, map_bitbucket, map_confluence, map_drive, map_notion,
     notion_search_body,
 };
-use ardia_state::live::github::{
-    self as gh, DETAILS_PAGE, Listing, SEARCH_AUTHORED, SEARCH_DIRECT, SEARCH_REVIEW,
-};
+use ardia_state::live::github::{self as gh, DETAILS_PAGE, Listing};
 use ardia_state::live::{
     CompletionState, LiveAccount, LiveError, LiveErrorKind, LiveFolder, LiveItem, LiveSourceId,
     LiveState, PullRequestSection,
@@ -16,6 +14,16 @@ use serde_json::{Value, json};
 
 use crate::net::{NetError, Reply, Transport, encode, form};
 use crate::secrets::{SecretRead, SecretStore};
+
+mod github_listing;
+mod github_rest_page;
+mod github_search;
+mod graphql_query;
+mod rest_observation;
+
+use github_listing::GithubListing;
+use graphql_query::GraphqlQuery;
+use rest_observation::RestObservation;
 
 pub const LIST_SHARED_MS: i64 = 30_000;
 pub const DETAILS_FRESH_MS: i64 = 10 * 60_000;
@@ -115,6 +123,13 @@ impl Endpoints {
 
     pub fn github_graphql(&self) -> String {
         self.pick("/github/graphql", "https://api.github.com/graphql")
+    }
+
+    fn github_rest_search(&self) -> String {
+        self.pick(
+            "/github/search/issues",
+            "https://api.github.com/search/issues",
+        )
     }
 
     pub fn github_web(&self) -> String {
@@ -391,8 +406,11 @@ impl GithubAuth {
 pub struct GithubClient {
     token: Option<String>,
     generation: u64,
-    list: Option<(i64, Listing)>,
+    list: Option<GithubListing>,
     details: HashMap<String, Detail>,
+    rest_membership: [HashMap<String, RestObservation>; 3],
+    rest_pause: Option<Pause>,
+    rest_quota_until: Option<i64>,
     quota: Option<Quota>,
     pause: Option<Pause>,
     oauth_pause: Option<Pause>,
@@ -538,7 +556,7 @@ fn parse_http_date(text: &str, now: i64) -> Option<i64> {
         .find(|&ts| ts <= cutoff)
 }
 
-pub fn retry_at_from(reply: &Reply, now: i64) -> Option<i64> {
+fn retry_after_at(reply: &Reply, now: i64) -> Option<i64> {
     if let Some(raw) = reply.header("retry-after").map(str::trim) {
         if let Some(seconds) = raw.parse::<i64>().ok().filter(|&s| s > 0) {
             let delay = seconds
@@ -550,6 +568,10 @@ pub fn retry_at_from(reply: &Reply, now: i64) -> Option<i64> {
             return Some(date.min(now.saturating_add(MAX_RETRY_AFTER_MS)));
         }
     }
+    None
+}
+
+fn quota_reset_at(reply: &Reply, now: i64) -> Option<i64> {
     reply
         .header("x-ratelimit-reset")
         .map(str::trim)
@@ -557,6 +579,30 @@ pub fn retry_at_from(reply: &Reply, now: i64) -> Option<i64> {
         .and_then(|r| r.checked_mul(1000))
         .filter(|&r| r > now)
         .map(|r| r.min(now.saturating_add(MAX_RETRY_AFTER_MS)))
+}
+
+pub fn retry_at_from(reply: &Reply, now: i64) -> Option<i64> {
+    retry_after_at(reply, now).or_else(|| quota_reset_at(reply, now))
+}
+
+fn github_generation_guard(
+    stored: Option<(&Mutex<GithubAuth>, u64)>,
+) -> Result<Option<parking_lot::MutexGuard<'_, GithubAuth>>, LiveError> {
+    let Some((auth, generation)) = stored else {
+        return Ok(None);
+    };
+    let guard = auth.lock();
+    if guard.generation() != generation {
+        return Err(LiveError::new(LiveErrorKind::SignedOut, "Not signed in"));
+    }
+    Ok(Some(guard))
+}
+
+fn graphql_errors(response: &Value) -> &[Value] {
+    response
+        .get("errors")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
 }
 
 impl GithubClient {
@@ -866,6 +912,7 @@ impl GithubClient {
         let (generation, mut tokens) = {
             let mut guard = auth.lock();
             let generation = guard.generation;
+            self.sync_generation(generation);
             if expected_gen.is_some_and(|want| generation != want) {
                 return Err(LiveError::new(LiveErrorKind::SignedOut, "Not signed in"));
             }
@@ -875,7 +922,6 @@ impl GithubClient {
             };
             (generation, tokens)
         };
-        self.sync_generation(generation);
         if !interactive && self.oauth_pause.is_some_and(|p| p.retry_at > now) {
             self.last_held = true;
             return Err(LiveError::new(
@@ -918,7 +964,7 @@ impl GithubClient {
         stored_gen: Option<(&Mutex<GithubAuth>, u64)>,
         interactive: bool,
         now: i64,
-        query: &str,
+        query: GraphqlQuery<'_>,
         variables: &Value,
     ) -> Result<Value, (LiveError, Option<u16>)> {
         let started = std::time::Instant::now();
@@ -934,6 +980,10 @@ impl GithubClient {
             ));
         }
         let token = self.token.clone().unwrap_or_default();
+        let (query, listing) = match query {
+            GraphqlQuery::Listing(query) => (query, true),
+            GraphqlQuery::Other(query) => (query, false),
+        };
         let body = json!({ "query": query, "variables": variables })
             .to_string()
             .into_bytes();
@@ -988,11 +1038,13 @@ impl GithubClient {
         if self.pause.is_some_and(|p| p.retry_at <= at) {
             self.pause = None;
         }
-        let has_error = json
-            .get("errors")
-            .and_then(Value::as_array)
-            .is_some_and(|e| !e.is_empty());
-        if has_error && json.get("data").is_none_or(Value::is_null) {
+        let errors = graphql_errors(&json);
+        let preserve = listing
+            && status == 200
+            && errors
+                .iter()
+                .any(|error| gh::classic_pat_refusal(error).is_some());
+        if !errors.is_empty() && json.get("data").is_none_or(Value::is_null) && !preserve {
             return Err((
                 LiveError::new(LiveErrorKind::Other, "GitHub couldn't answer that request"),
                 Some(status),
@@ -1007,7 +1059,7 @@ impl GithubClient {
         stored: Option<(&Mutex<GithubAuth>, &LiveState, u64)>,
         interactive: bool,
         now: i64,
-        query: &str,
+        query: GraphqlQuery<'_>,
         variables: Value,
     ) -> Result<Value, LiveError> {
         let stored_gen = stored.map(|(auth, _, generation)| (auth, generation));
@@ -1047,54 +1099,6 @@ impl GithubClient {
             }
             Err((error, _)) => Err(error),
         }
-    }
-
-    fn listing(
-        &mut self,
-        net: &Net,
-        stored: Option<(&Mutex<GithubAuth>, &LiveState, u64)>,
-        interactive: bool,
-        now: i64,
-    ) -> Result<Listing, LiveError> {
-        let started = std::time::Instant::now();
-        if let Some((at, listing)) = &self.list
-            && !interactive
-            && now - at < LIST_SHARED_MS
-        {
-            return Ok(listing.clone());
-        }
-        let search = gh::search_query();
-        let authored = self.graphql(
-            net,
-            stored,
-            interactive,
-            elapsed_from(now, started),
-            &search,
-            json!({ "q": SEARCH_AUTHORED }),
-        )?;
-        let review = self.graphql(
-            net,
-            stored,
-            interactive,
-            elapsed_from(now, started),
-            &search,
-            json!({ "q": SEARCH_REVIEW }),
-        )?;
-        let direct = self.graphql(
-            net,
-            stored,
-            interactive,
-            elapsed_from(now, started),
-            &gh::direct_query(),
-            json!({ "q": SEARCH_DIRECT }),
-        )?;
-        let listing = gh::listing_of(&authored, &review, &direct);
-        if listing.blocked.is_some() {
-            ardia_telemetry::counts::count("live_github_blocked_listings");
-        }
-        self.details.retain(|id, _| listing.keys.contains_key(id));
-        self.list = Some((elapsed_from(now, started), listing.clone()));
-        Ok(listing)
     }
 
     fn ensure_details(
@@ -1148,7 +1152,7 @@ impl GithubClient {
                     stored,
                     interactive,
                     elapsed_from(now, started),
-                    &gh::details_query(),
+                    GraphqlQuery::Other(&gh::details_query()),
                     json!({ "ids": ids }),
                 )?;
                 gh::detail_nodes(&ids, &response)
@@ -1226,13 +1230,19 @@ impl GithubClient {
         let (token, generation) =
             self.active_token(auth, net, state, interactive, now, expected_gen)?;
         self.token = Some(token);
-        self.fetch_folder_inner(
+        let result = self.fetch_folder_inner(
             net,
             Some((auth, state, generation)),
             folder,
             interactive,
             elapsed_from(now, started),
-        )
+        );
+        let guard = auth.lock();
+        if guard.generation() != generation {
+            self.sync_generation(guard.generation());
+            return Err(LiveError::new(LiveErrorKind::SignedOut, "Not signed in"));
+        }
+        result
     }
 
     pub fn fetch_folder(
@@ -1258,23 +1268,37 @@ impl GithubClient {
         let started = std::time::Instant::now();
         let listing = self.listing(net, stored, interactive, now)?;
         let wanted = gh::sectioned(
-            &listing,
+            &listing.membership,
             folder.filters.authored,
             folder.filters.review_requests,
         );
-        let ids: Vec<String> = wanted.iter().map(|(id, _)| id.clone()).collect();
+        let ids: Vec<String> = wanted
+            .iter()
+            .filter(|(id, _)| listing.membership.keys.contains_key(id))
+            .map(|(id, _)| id.clone())
+            .collect();
         self.ensure_details(
             net,
             stored,
             interactive,
             elapsed_from(now, started),
-            &listing,
+            &listing.membership,
             &ids,
         )?;
+        let _guard =
+            github_generation_guard(stored.map(|(auth, _, generation)| (auth, generation)))?;
+        let at = elapsed_from(now, started);
         let items: Vec<LiveItem> = wanted
             .into_iter()
             .filter_map(|(id, section)| {
-                let mut item = self.details.get(&id)?.item.clone()?;
+                let mut item = if let Some(item) = listing.rest_items.get(&id) {
+                    if !item.github_rest_fresh(at) {
+                        return None;
+                    }
+                    item.clone()
+                } else {
+                    self.details.get(&id)?.item.clone()?
+                };
                 item.section = Some(section);
                 Some(item)
             })
@@ -1329,7 +1353,7 @@ impl GithubClient {
     ) -> Result<HashMap<String, CompletionState>, LiveError> {
         let by_id: HashMap<String, &LiveItem> = items
             .iter()
-            .filter(|it| it.source == LiveSourceId::Github)
+            .filter(|it| it.source == LiveSourceId::Github && !it.is_github_rest())
             .filter_map(|it| Some((it.id.strip_prefix("github:")?.to_owned(), it)))
             .collect();
         if by_id.is_empty() {
@@ -1341,7 +1365,7 @@ impl GithubClient {
             stored,
             interactive,
             now,
-            gh::STATE_QUERY,
+            GraphqlQuery::Other(gh::STATE_QUERY),
             json!({ "ids": ids }),
         )?;
         let mut out = HashMap::new();
@@ -1378,10 +1402,6 @@ impl GithubClient {
         Ok(out)
     }
 
-    pub fn warning(&self) -> Option<LiveError> {
-        self.list.as_ref().and_then(|(_, l)| l.blocked.clone())
-    }
-
     pub fn viewer(
         &mut self,
         net: &Net,
@@ -1389,7 +1409,14 @@ impl GithubClient {
         now: i64,
     ) -> Result<Option<Viewer>, LiveError> {
         self.adopt(token);
-        let json = self.graphql(net, None, true, now, gh::VIEWER_QUERY, json!({}))?;
+        let json = self.graphql(
+            net,
+            None,
+            true,
+            now,
+            GraphqlQuery::Other(gh::VIEWER_QUERY),
+            json!({}),
+        )?;
         Ok(json.pointer("/data/viewer").and_then(|v| {
             Some((
                 v.get("login")?.as_str()?.to_owned(),
@@ -2140,3 +2167,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "github_rest_tests.rs"]
+mod github_rest_tests;

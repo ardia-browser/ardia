@@ -4,7 +4,7 @@ pub const CLOSE_ACTIVATED_TAB_ABOVE: &str = "close_activated_tab_above";
 pub const CLOSE_TAB_ABOVE_FALLBACKS: &str = "close_tab_above_fallbacks";
 pub const CLOSE_ACTIVATED_TAB_BELOW: &str = "close_activated_tab_below";
 pub const CLOSE_TAB_BELOW_FALLBACKS: &str = "close_tab_below_fallbacks";
-const FEW_CLOSED: usize = 8;
+const FEW_CLOSED_PER_WINDOW: usize = 8;
 const FEW_CANDIDATES: usize = 16;
 
 impl Tx<'_> {
@@ -406,9 +406,10 @@ impl Tx<'_> {
             .filter(|w| w.tab_ids.iter().any(|t| gone.contains(t)))
             .cloned()
             .collect();
+        let bulk = gone.len() > windows.len().max(1).saturating_mul(FEW_CLOSED_PER_WINDOW);
         for w in &windows {
             if record {
-                let mut positions = (gone.len() > FEW_CLOSED
+                let mut positions = (bulk
                     && self
                         .s
                         .windows
@@ -501,7 +502,7 @@ impl Tx<'_> {
         }
         self.settle_peeks(&gone);
         let tabs = Arc::make_mut(&mut self.s.tabs);
-        if gone.len() <= FEW_CLOSED {
+        if !bulk {
             for id in &gone {
                 tabs.shift_remove(id);
             }
@@ -520,7 +521,7 @@ impl Tx<'_> {
                 t.opener_id = opener;
             }
         }
-        if gone.len() <= FEW_CLOSED {
+        if !bulk {
             for id in &gone {
                 self.note_tab(id, Topics::TABS, false);
             }

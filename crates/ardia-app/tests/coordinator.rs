@@ -5238,3 +5238,34 @@ fn external_link_batch_with_pinned_folder_route_keeps_regular_order() {
         "a pinned-folder route in the middle of a batch must not overwrite the regular-strip anchor"
     );
 }
+
+#[test]
+fn a_dropped_notification_without_resync_rereads_history_bookmarks_and_extensions() {
+    let h = Harness::new();
+    let window = h.window();
+    h.open(&window, "https://example.com");
+    h.pump();
+    let before = h.calls().len();
+    h.engine.emit(EngineEvent::EventsDropped {
+        count: 1,
+        resync: false,
+    });
+    h.pump();
+    let services: Vec<String> = h.calls()[before..]
+        .iter()
+        .filter_map(|call| match call {
+            MockCall::Service { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    for service in [
+        "ac_history_query",
+        "ac_bookmarks_tree",
+        "ac_extensions_list",
+    ] {
+        assert!(
+            services.iter().any(|name| name == service),
+            "{service} wasn't re-read after a dropped notification; services called: {services:?}"
+        );
+    }
+}

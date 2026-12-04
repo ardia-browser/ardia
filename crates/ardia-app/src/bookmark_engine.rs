@@ -2844,12 +2844,18 @@ impl AppCoordinator {
     }
 
     pub(crate) fn engine_bookmarks_changed(&self, event: &ardia_engine::ServiceEvent) {
-        if self.is_shutting_down() {
-            return;
-        }
         let canonical = crate::reconcile::chromium_profile_folder(
             crate::history_sync::event_profile_folder(event),
         );
+        self.reread_bookmarks_where(|key| {
+            crate::reconcile::chromium_profile_folder(key) == canonical
+        });
+    }
+
+    pub(crate) fn reread_bookmarks_where(&self, keep: impl Fn(&str) -> bool) {
+        if self.is_shutting_down() {
+            return;
+        }
         let engines: Vec<String> = {
             let mut bridge = self.bridge.lock();
             bridge
@@ -2857,8 +2863,7 @@ impl AppCoordinator {
                 .engines
                 .iter_mut()
                 .filter(|(key, entry)| {
-                    (entry.shadow.is_some() || entry.started || entry.busy)
-                        && crate::reconcile::chromium_profile_folder(key) == canonical
+                    (entry.shadow.is_some() || entry.started || entry.busy) && keep(key)
                 })
                 .map(|(key, entry)| {
                     entry.clear_failures();

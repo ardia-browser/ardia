@@ -501,12 +501,10 @@ pub struct LifecycleBook {
     unused_ask_again_at: HashMap<TabId, Millis>,
     unused_slot: Option<Millis>,
     on_screen: HashSet<TabId>,
-    slept_by_hand: HashSet<TabId>,
     menu_sleeps: HashMap<TabId, (Millis, Option<Consent>)>,
     pub(crate) reopening: HashMap<TabId, Option<Consent>>,
     counted_vetoes: HashSet<(TabId, SleepVeto)>,
     counted_in: Option<Option<Consent>>,
-    pub(crate) hover_wakes: crate::hover_wake::HoverWakes,
     pub(crate) history_bound: HashSet<TabId>,
     pub(crate) profiles: crate::idle_profiles::ProfileUnloading,
     pub(crate) busy: crate::busy_tabs::BusyBook,
@@ -630,14 +628,11 @@ impl LifecycleBook {
         self.reopened_soon.insert(tab.clone(), consent);
     }
 
-    pub fn note_on_screen(&mut self, tab: &TabId, now: Millis) -> bool {
+    pub fn note_on_screen(&mut self, tab: &TabId, now: Millis) {
         self.seen_at.insert(tab.clone(), now);
-        if !self.on_screen.insert(tab.clone()) {
-            return false;
+        if self.on_screen.insert(tab.clone()) {
+            self.note_tab_opened(tab, now);
         }
-        self.slept_by_hand.remove(tab);
-        self.note_tab_opened(tab, now);
-        true
     }
 
     pub fn note_off_screen(&mut self, tab: &TabId, now: Millis) {
@@ -647,14 +642,6 @@ impl LifecycleBook {
 
     pub fn on_screen_now(&self) -> &HashSet<TabId> {
         &self.on_screen
-    }
-
-    pub fn note_slept_by_hand(&mut self, tab: &TabId) {
-        self.slept_by_hand.insert(tab.clone());
-    }
-
-    pub fn slept_by_hand(&self, tab: &TabId) -> bool {
-        self.slept_by_hand.contains(tab)
     }
 
     pub fn note_menu_sleeps(&mut self, tabs: &[TabId], now: Millis, consent: Option<Consent>) {
@@ -700,7 +687,6 @@ impl LifecycleBook {
         self.unused_ask_again_at
             .retain(|tab, at| listed(tab) && *at > now);
         self.on_screen.retain(|tab| listed(tab));
-        self.slept_by_hand.retain(|tab| listed(tab));
         self.reopening.retain(|tab, _| listed(tab));
         self.counted_vetoes.retain(|(tab, _)| listed(tab));
         self.seen_at.retain(|tab, _| listed(tab));
@@ -732,6 +718,19 @@ fn delay_then(
 }
 
 impl AppCoordinator {
+    pub(crate) fn note_shown_tabs(&self, state: &BrowserState, now: Millis) {
+        let shown = shown_everywhere(state);
+        let mut bridge = self.bridge.lock();
+        let book = &mut bridge.lifecycle;
+        let left: Vec<TabId> = book.on_screen_now().difference(&shown).cloned().collect();
+        for tab in left {
+            book.note_off_screen(&tab, now);
+        }
+        for tab in &shown {
+            book.note_on_screen(tab, now);
+        }
+    }
+
     pub(crate) fn start_tab_lifecycle(&self) {
         let fresh = {
             let mut bridge = self.bridge.lock();
@@ -857,6 +856,7 @@ impl AppCoordinator {
             tab: listed.id.clone(),
             update: PageUpdate {
                 url: Some(listed.url.clone()),
+                discarded: Some(false),
                 ..PageUpdate::default()
             },
         });
@@ -995,7 +995,6 @@ impl AppCoordinator {
             return true;
         }
         if !book.audible.is_empty()
-            || !book.hover_wakes.is_empty()
             || state.tabs.values().any(|tab| tab.live.audible)
             || bridge
                 .media
@@ -1136,7 +1135,6 @@ impl AppCoordinator {
         self.push_memory_saver();
         self.sweep_if_due(&state, now, pressure_rose);
         self.sweep_unused_if_due(now);
-        self.tend_hover_wakes(&self.store().snapshot(), now);
         self.tend_profiles(&state, now);
         if let Some((readings, sampled_at, generation)) = sampled_busy {
             self.finish_busy_tick(readings, sampled_at, generation);
@@ -1331,6 +1329,7 @@ impl AppCoordinator {
             .entry(tab.clone())
             .or_default()
             .asleep = true;
+        self.suspend_media_for_discard(tab);
         self.dispatch_quietly(Action::SleepTabs {
             tabs: vec![tab.clone()],
         });
@@ -1519,7 +1518,7 @@ impl AppCoordinator {
             }
         }
         if slept {
-            self.bridge.lock().lifecycle.note_slept_by_hand(&listed.id);
+            self.suspend_media_for_discard(&listed.id);
         } else {
             log::info!("{} stays awake: it's busy", listed.id);
             self.mark_page_awake(listed);
@@ -2385,85 +2384,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_tab_memory_saver_slept_wakes_on_hover_and_is_put_back_after_two_minutes_unopened() {
-        use crate::hover_wake::{HOVER_WAKE_KEPT_MS, HoverWake};
-        let started = crate::telemetry::test_client::start(true);
-        let consent = ardia_telemetry::consent_now();
-        let world = World::new(1);
-        let tab = &world.hidden[0];
-        let engine_tab = world.engine_tab(tab);
-        world.engine.discard(engine_tab).expect("discard");
-        world.pump();
-        assert!(world.asleep(tab), "the engine's own sleep reached the app");
-        taken(consent.as_ref());
-        world.engine.take_calls();
-        let now = ardia_state::store::now_ms();
-        assert_eq!(
-            world.app.wake_on_hover(tab, consent.clone(), now),
-            Some(HoverWake::Discarded)
-        );
-        assert!(
-            world
-                .engine
-                .take_calls()
-                .contains(&ardia_engine::mock::MockCall::WakeIfSleeping(engine_tab))
-        );
-        assert!(!world.asleep(tab), "the row shows it waking");
-        assert_eq!(
-            world.app.wake_on_hover(tab, consent.clone(), now + 50),
-            None,
-            "a second hover keeps the first wake"
-        );
-        world.pump();
-        let state = world.app.store().snapshot();
-        assert_eq!(
-            world
-                .app
-                .tend_hover_wakes(&state, now + HOVER_WAKE_KEPT_MS - 1),
-            0
-        );
-        assert_eq!(
-            world.app.tend_hover_wakes(&state, now + HOVER_WAKE_KEPT_MS),
-            1
-        );
-        assert!(world.asleep(tab), "put back to sleep");
-        let counts = taken(consent.as_ref());
-        assert_eq!(field(&counts, "tabs_woken_on_hover"), 1);
-        assert_eq!(field(&counts, "hover_wakes_put_back"), 1);
-        assert_eq!(field(&counts, "hover_woken_tabs_opened"), 0);
-        drop(started);
-    }
-
-    #[test]
-    fn a_hover_wake_opened_within_ten_seconds_is_counted_once_and_never_put_back() {
-        use crate::hover_wake::HOVER_WAKE_KEPT_MS;
-        let started = crate::telemetry::test_client::start(true);
-        let consent = ardia_telemetry::consent_now();
-        let world = World::new(1);
-        let tab = &world.hidden[0];
-        world
-            .engine
-            .discard(world.engine_tab(tab))
-            .expect("discard");
-        world.pump();
-        taken(consent.as_ref());
-        let now = ardia_state::store::now_ms();
-        assert!(world.app.wake_on_hover(tab, consent.clone(), now).is_some());
-        world.activate(tab);
-        world.activate(&world.front);
-        let state = world.app.store().snapshot();
-        assert_eq!(
-            world.app.tend_hover_wakes(&state, now + HOVER_WAKE_KEPT_MS),
-            0
-        );
-        assert!(!world.asleep(tab));
-        let counts = taken(consent.as_ref());
-        assert_eq!(field(&counts, "tabs_woken_on_hover"), 1);
-        assert_eq!(field(&counts, "hover_woken_tabs_opened"), 1);
-        drop(started);
-    }
-
-    #[test]
     fn a_reopened_closed_tab_is_counted_once_its_page_arrives_and_whether_it_can_go_back() {
         let started = crate::telemetry::test_client::start(true);
         let consent = ardia_telemetry::consent_now();
@@ -2480,7 +2400,14 @@ pub(crate) mod tests {
             .engine
             .set_service_handler("ac_tab_restore_take", move |_, args| {
                 let key = args.get("key").and_then(Value::as_str).unwrap_or_default();
-                Ok(serde_json::json!({ "state": histories.get(key).copied().unwrap_or("") }))
+                assert_eq!(args["keep"], true);
+                Ok(serde_json::json!({ "state": histories.get(key).copied().unwrap_or(""), "entry": 41 }))
+            });
+        world
+            .engine
+            .set_service_handler("ac_tab_restore_forget", |_, args| {
+                assert_eq!(args["entry"], 41);
+                Ok(serde_json::json!({}))
             });
         let window = world
             .app
@@ -2508,6 +2435,13 @@ pub(crate) mod tests {
         let counts = taken(consent.as_ref());
         assert_eq!(field(&counts, "reopened_pages"), 2);
         assert_eq!(field(&counts, "reopened_pages_with_back"), 1);
+        let released_entries = world
+            .engine
+            .calls()
+            .into_iter()
+            .filter(|call| matches!(call, ardia_engine::mock::MockCall::Service { name, .. } if name == "ac_tab_restore_forget"))
+            .count();
+        assert_eq!(released_entries, 2);
         let reopened: Vec<TabId> = world
             .app
             .bridge
@@ -2610,96 +2544,6 @@ pub(crate) mod tests {
         assert_eq!(kept_awake_reason(&[100, 2]), "other");
         assert_eq!(kept_awake_reason(&[2]), "other");
         assert_eq!(kept_awake_reason(&[]), "other");
-    }
-
-    #[test]
-    fn a_tab_slept_by_hand_or_under_pressure_never_wakes_on_hover() {
-        let _started = crate::telemetry::test_client::start(true);
-        let world = World::new(2);
-        let [by_hand, automatic] = [&world.hidden[0], &world.hidden[1]];
-        world.app.dispatch_quietly(Action::SleepTabs {
-            tabs: vec![by_hand.clone()],
-        });
-        world.pump();
-        assert!(world.asleep(by_hand));
-        let now = ardia_state::store::now_ms();
-        assert_eq!(world.app.wake_on_hover(by_hand, None, now), None);
-        world
-            .engine
-            .discard(world.engine_tab(automatic))
-            .expect("discard");
-        world.pump();
-        world.app.bridge.lock().lifecycle.system = Some(SystemState {
-            memory_pressure: MemoryPressure::Warning,
-            ..SystemState::default()
-        });
-        assert_eq!(world.app.wake_on_hover(automatic, None, now), None);
-        world.app.bridge.lock().lifecycle.system = Some(SystemState::default());
-        world.app.dispatch_quietly(Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("memorySaver", false),
-            from_sync: false,
-        });
-        assert_eq!(world.app.wake_on_hover(automatic, None, now), None);
-        world.app.dispatch_quietly(Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("memorySaver", true),
-            from_sync: false,
-        });
-        assert!(world.app.wake_on_hover(automatic, None, now).is_some());
-    }
-
-    #[test]
-    fn a_hover_wake_still_busy_at_two_minutes_goes_back_to_sleep_once_it_is_free() {
-        use crate::hover_wake::{HOVER_WAKE_KEPT_MS, HOVER_WAKE_PUT_BACK_FOR_MS};
-        let started = crate::telemetry::test_client::start(true);
-        let consent = ardia_telemetry::consent_now();
-        let world = World::new(2);
-        let [busy, stuck] = [&world.hidden[0], &world.hidden[1]];
-        for tab in [busy, stuck] {
-            world
-                .engine
-                .discard(world.engine_tab(tab))
-                .expect("discard");
-        }
-        world.pump();
-        taken(consent.as_ref());
-        let now = ardia_state::store::now_ms();
-        for tab in [busy, stuck] {
-            assert!(world.app.wake_on_hover(tab, consent.clone(), now).is_some());
-        }
-        let loading = |tab: &TabId, on: bool| {
-            world.app.dispatch_quietly(Action::UpdatePage {
-                tab: tab.clone(),
-                update: PageUpdate {
-                    loading: Some(on),
-                    ..PageUpdate::default()
-                },
-            });
-        };
-        loading(busy, true);
-        loading(stuck, true);
-        let tend = |at: Millis| {
-            let state = world.app.store().snapshot();
-            world.app.tend_hover_wakes(&state, at)
-        };
-        assert_eq!(tend(now + HOVER_WAKE_KEPT_MS), 0, "both are still loading");
-        assert!(!world.asleep(busy) && !world.asleep(stuck));
-        loading(busy, false);
-        assert_eq!(
-            tend(now + HOVER_WAKE_KEPT_MS + 5_000),
-            1,
-            "the put-back is tried again once the page is free"
-        );
-        assert!(world.asleep(busy));
-        assert_eq!(tend(now + HOVER_WAKE_PUT_BACK_FOR_MS), 0);
-        loading(stuck, false);
-        assert_eq!(
-            tend(now + HOVER_WAKE_PUT_BACK_FOR_MS + 5_000),
-            0,
-            "after ten minutes it's left awake"
-        );
-        assert!(!world.asleep(stuck));
-        assert_eq!(counted(consent.as_ref(), "hover_wakes_put_back"), 1);
-        drop(started);
     }
 
     #[test]
@@ -2821,6 +2665,339 @@ pub(crate) mod tests {
             "nothing was left to clear"
         );
         drop(started);
+    }
+
+    fn playing_events(world: &World, engine_tab: EngineTabId) {
+        world.engine.emit(ardia_engine::EngineEvent::PageMessage {
+            tab: engine_tab,
+            message: ardia_engine::PageMessage {
+                kind: "nowPlaying".into(),
+                json: r#"{"title":"Song","playbackState":"playing","controllable":true}"#.into(),
+                frame_id: "frame".into(),
+                main_frame: true,
+                origin: None,
+            },
+        });
+        world.engine.emit(ardia_engine::EngineEvent::PipChanged {
+            tab: engine_tab,
+            state: ardia_engine::PipState {
+                active: true,
+                ..Default::default()
+            },
+        });
+        world
+            .engine
+            .emit(ardia_engine::EngineEvent::MediaAccessChanged {
+                tab: engine_tab,
+                access: ardia_engine::MediaAccess {
+                    camera: true,
+                    ..Default::default()
+                },
+            });
+        world.engine.emit(ardia_engine::EngineEvent::AudioChanged {
+            tab: engine_tab,
+            audible: true,
+            muted: false,
+        });
+    }
+
+    fn assert_media_ended(world: &World, tab: &TabId) {
+        let bridge = world.app.bridge.lock();
+        assert!(!bridge.media.book.sessions.contains_key(tab));
+        assert!(!bridge.media.frames.contains_key(tab));
+        assert!(!bridge.media.book.pip_open.contains(tab));
+        assert!(!bridge.media.pip_kinds.contains_key(tab));
+        assert!(!bridge.media_access.contains_key(tab));
+        drop(bridge);
+        assert!(
+            world
+                .app
+                .store()
+                .snapshot()
+                .tab(tab.as_str())
+                .is_none_or(|listed| !listed.live.audible)
+        );
+    }
+
+    #[test]
+    fn closing_a_playing_pin_clears_media_and_drops_reports_from_its_old_page() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        world.app.dispatch_quietly(Action::SetPin {
+            tab: tab.clone(),
+            pin: Some(ardia_state::model::TabPin::Row),
+        });
+        world.pump();
+        let engine_tab = world.engine_tab(tab);
+        playing_events(&world, engine_tab);
+        world.pump();
+        let window = world.app.window_of(tab).unwrap();
+        let profile = world.app.store().snapshot().tabs[tab].profile_id.clone();
+        assert_eq!(
+            world.app.sidebar_player_for(&window, &profile).as_ref(),
+            Some(tab)
+        );
+        world
+            .app
+            .dispatch_action(Action::CloseTabs {
+                tabs: vec![tab.clone()],
+                last_closes_window: false,
+            })
+            .unwrap();
+        assert!(world.asleep(tab));
+        assert_media_ended(&world, tab);
+        assert_eq!(world.app.sidebar_player_for(&window, &profile), None);
+
+        playing_events(&world, engine_tab);
+        world.pump();
+        assert_media_ended(&world, tab);
+    }
+
+    #[test]
+    fn a_discarded_page_cannot_restore_media_through_its_still_bound_engine_tab() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let engine_tab = world.engine_tab(tab);
+        playing_events(&world, engine_tab);
+        world.pump();
+        assert!(world.app.media_session_of(tab).is_some());
+        assert!(world.engine.discard(engine_tab).unwrap());
+        playing_events(&world, engine_tab);
+        world.pump();
+        assert!(world.asleep(tab));
+        assert_eq!(world.app.engine_tab(tab), Some(engine_tab));
+        assert_media_ended(&world, tab);
+    }
+
+    #[test]
+    fn nightly3_reports_from_before_wake_cannot_repopulate_media_after_activation() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let engine_tab = world.engine_tab(tab);
+        assert!(world.engine.discard(engine_tab).unwrap());
+        world.pump();
+        playing_events(&world, engine_tab);
+        world
+            .app
+            .dispatch_action(Action::ActivateTab { tab: tab.clone() })
+            .unwrap();
+        assert_eq!(world.app.engine_tab(tab), Some(engine_tab));
+        world.pump();
+        assert_media_ended(&world, tab);
+
+        playing_events(&world, engine_tab);
+        world.pump();
+        assert!(world.app.media_session_of(tab).is_some());
+        assert!(world.app.store().snapshot().tabs[tab].live.audible);
+    }
+
+    #[test]
+    fn losing_the_wake_event_requests_a_fresh_media_report_from_the_resumed_frame() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let live = world.engine_tab(tab);
+        assert!(world.engine.discard(live).unwrap());
+        world.pump();
+        assert!(world.asleep(tab));
+        world
+            .engine
+            .tab_command(live, ardia_engine::TabCommand::LoadIfNeeded)
+            .unwrap();
+        overflow_engine_feed(&world);
+
+        let report = resumed_frame_media(live);
+        world.engine.emit(report.clone());
+        world.pump();
+
+        assert!(!world.asleep(tab));
+        assert!(
+            world
+                .engine
+                .page_calls(live)
+                .iter()
+                .any(|(kind, frame, json)| {
+                    kind == "media"
+                        && frame == "resumed-frame"
+                        && serde_json::from_str::<Value>(json)
+                            .is_ok_and(|data| data["action"] == "report")
+                })
+        );
+        world.engine.emit(report);
+        world.pump();
+        assert!(world.app.media_session_of(tab).is_some());
+    }
+
+    #[test]
+    fn the_first_subframe_report_after_an_overflow_drain_can_show_the_media_card() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let live = world.engine_tab(tab);
+        assert!(world.engine.discard(live).unwrap());
+        world.pump();
+        assert!(world.asleep(tab));
+        world
+            .engine
+            .tab_command(live, ardia_engine::TabCommand::LoadIfNeeded)
+            .unwrap();
+        overflow_engine_feed(&world);
+
+        let overflow = world.app.feed.take_counted();
+        assert!(overflow.first().is_some_and(|event| matches!(
+            event.get(),
+            ardia_engine::EngineEvent::EventsDropped { resync: true, .. }
+        )));
+        world.app.apply_counted_events(overflow);
+        world.engine.emit(resumed_frame_media(live));
+        world.pump();
+
+        assert!(world.app.media_session_of(tab).is_some());
+    }
+
+    fn resumed_frame_media(live: EngineTabId) -> ardia_engine::EngineEvent {
+        ardia_engine::EngineEvent::PageMessage {
+            tab: live,
+            message: ardia_engine::PageMessage {
+                kind: "nowPlaying".into(),
+                json: r#"{"title":"Resumed","playbackState":"playing","controllable":true}"#.into(),
+                frame_id: "resumed-frame".into(),
+                main_frame: false,
+                origin: None,
+            },
+        }
+    }
+
+    fn overflow_engine_feed(world: &World) {
+        for n in 0..(ardia_engine::DEFAULT_EVENT_CAPACITY as u64 * 4 + 1) {
+            world.engine.emit(ardia_engine::EngineEvent::TabWillClose {
+                tab: EngineTabId::from_raw(10_000_000 + n).unwrap(),
+            });
+        }
+    }
+
+    #[test]
+    fn a_hard_overflow_cannot_let_a_retired_page_displace_paused_media() {
+        assert_media_survives_overflow(true);
+    }
+
+    #[test]
+    fn a_pending_discard_after_overflow_retires_its_earlier_reports() {
+        assert_media_survives_overflow(false);
+    }
+
+    fn assert_media_survives_overflow(discard_seen: bool) {
+        let world = World::new(2);
+        let [paused, retired] = [&world.hidden[0], &world.hidden[1]];
+        let retired_engine = world.engine_tab(retired);
+        world.engine.emit(ardia_engine::EngineEvent::PageMessage {
+            tab: world.engine_tab(paused),
+            message: ardia_engine::PageMessage {
+                kind: "nowPlaying".into(),
+                json: r#"{"title":"Paused","playbackState":"paused","controllable":true}"#.into(),
+                frame_id: "frame".into(),
+                main_frame: true,
+                origin: None,
+            },
+        });
+        world.pump();
+        assert!(world.app.media_session_of(paused).is_some());
+        if discard_seen {
+            assert!(world.engine.discard(retired_engine).unwrap());
+            world.pump();
+        }
+
+        overflow_engine_feed(&world);
+        playing_events(&world, retired_engine);
+        if !discard_seen {
+            assert!(world.engine.discard(retired_engine).unwrap());
+        }
+        world
+            .engine
+            .tab_command(retired_engine, ardia_engine::TabCommand::LoadIfNeeded)
+            .unwrap();
+        world.pump();
+
+        assert!(
+            !world
+                .app
+                .bridge
+                .lock()
+                .media
+                .book
+                .left_paused
+                .contains(paused)
+        );
+        assert_media_ended(&world, retired);
+        playing_events(&world, retired_engine);
+        world.pump();
+        assert!(world.app.media_session_of(retired).is_some());
+    }
+
+    #[test]
+    fn nightly3_a_restore_reply_cannot_reopen_a_closed_pin() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        world
+            .app
+            .dispatch_action(Action::SetPin {
+                tab: tab.clone(),
+                pin: Some(ardia_state::model::TabPin::Row),
+            })
+            .unwrap();
+        let generation = world.app.begin_restore(tab);
+        world
+            .app
+            .dispatch_action(Action::CloseTabs {
+                tabs: vec![tab.clone()],
+                last_closes_window: false,
+            })
+            .unwrap();
+        assert!(world.asleep(tab));
+        assert_eq!(world.app.engine_tab(tab), None);
+        assert!(!world.app.finish_restore(tab, generation, None));
+        assert_eq!(world.app.engine_tab(tab), None);
+    }
+
+    #[test]
+    fn retiring_a_webkit_page_clears_its_media_even_when_the_pin_survives() {
+        use crate::webkit::services::PageMessage;
+
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        world.app.dispatch_quietly(Action::SetPin {
+            tab: tab.clone(),
+            pin: Some(ardia_state::model::TabPin::Row),
+        });
+        world.app.unbind_tab(tab);
+        let now_playing = PageMessage {
+            kind: "nowPlaying".into(),
+            data: serde_json::json!({
+                "title": "Song",
+                "playbackState": "playing",
+                "controllable": true,
+            }),
+            frame: "webkit".into(),
+            main_frame: true,
+            origin: None,
+            autofill: false,
+            page_url: None,
+        };
+        world.app.webkit_media_message(tab, &now_playing);
+        assert!(
+            world
+                .app
+                .tab_in_use(&world.app.store().snapshot().tabs[tab])
+        );
+        world
+            .app
+            .dispatch_action(Action::CloseTabs {
+                tabs: vec![tab.clone()],
+                last_closes_window: false,
+            })
+            .unwrap();
+        assert!(world.asleep(tab));
+        assert_media_ended(&world, tab);
+        world.app.webkit_media_message(tab, &now_playing);
+        assert_media_ended(&world, tab);
     }
 
     #[test]
@@ -2946,7 +3123,8 @@ pub(crate) mod tests {
         };
         let t0: Millis = 1_000 * UNUSED_SWEEP_MS + 10_000;
         world.app.lifecycle_tick_at(steady, None, t0);
-        let work_folder = world.app.store().snapshot().engine_profile(&work);
+        let work_folder =
+            crate::reconcile::canonical_profile_folder(&world.app.store().snapshot(), &work);
         {
             let mut bridge = world.app.bridge.lock();
             let mut loaded = HashSet::new();

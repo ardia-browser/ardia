@@ -9,7 +9,7 @@ results; a cold run spends most of its time in `swift test`'s first build. Each 
 | `apps/browser` | `pnpm --filter @ardia/browser test` | Every `src/**/*.test.mjs` under the test loader (below) |
 | `apps/phone` | `pnpm -C apps/phone test` | `node --test` over `src/**/*.test.ts` and `scripts/*.test.mjs`. Checks runs `typecheck` and `test` as `phone typecheck and node tests`. Screens, gestures, motion and looks are proven on a real phone or a simulator, not in tests |
 | `packages/core` | `pnpm --filter @ardia/core test` | `apps/phone/scripts/bundle-shared.mjs --check`, then `src/**/*.test.ts` |
-| `packages/sync` | `pnpm --filter @ardia/sync test` | `swift test`, `node --test`, the shared bundle check, then the rename's launch migration end to end (`scripts/legacy-migration-e2e.mjs`) |
+| `packages/sync` | `pnpm --filter @ardia/sync test` | `swift test`, `node --test`, the shared bundle check, the companion tests against that bundle (`test:bundle`), then the rename's launch migration end to end (`scripts/legacy-migration-e2e.mjs`) |
 | `packages/import` | `pnpm --filter @ardia/import test` | `swift test` |
 | `packages/shell` | `pnpm --filter @ardia/shell test` | `swift test` (the updater's channel switch among them) |
 | `packages/shaders` | `pnpm --filter @ardia/shaders test` | `scripts/meadow.mjs --check` |
@@ -36,7 +36,7 @@ holds the rest.
 | --- | --- | --- |
 | Release smoke test | `.claude/skills/release/scripts/smoke.sh` (the `release` skill) | Every release, whole |
 | Engine patches | `python3 engine/patches/series.py check` | The patch series reproduces the Chromium tree (`docs/engine-build.md`) |
-| Native perf | `node apps/browser/scripts/perf/native-bench.mjs --app <Release app> --out <dir>` | Launch, idle, memory, tab and window latency; the release perf gate (`docs/perf/README.md`) |
+| Native perf | `node scripts/benchmarks/desktop/native-bench.mjs --app <Release app> --out <dir>` | Launch, idle, memory, tab and window latency; the release perf gate (`docs/perf/README.md`) |
 | JS perf | `node apps/browser/scripts/perf/js-bench.mjs run --app <Release app> --bundle <main.jsbundle> --label <name>` | What each interaction costs the JS thread (`docs/perf/README.md`) |
 
 ## CI
@@ -45,7 +45,7 @@ holds the rest.
   picks the jobs from the change: `typecheck and tests` (typecheck, the portable tests and the store
   simulator) for the workspace code; the browser's tests in six shares
   (`--test-shard=I/6`) for what those tests read, which reaches past `apps/browser` into every package, the engine
-  sources, `apps/desktop/src`, `scripts/{lib,security,windows}`, `tests/` and two docs; and `repository, vouch and
+  sources, `scripts/{lib,security,windows}`, `tests/` and two docs; and `repository, vouch and
   stale tests` (`test:root`, no install) for `scripts/`, `engine/`, `.github/`, `.claude/`, the site, the release
   notes, `docs/dia-feature-parity.md` and any test file (for the promises lock and the parity citations). A
   docs-only change (other than the parity doc), phone-app, dashboard or videos change starts none of them, unless it
@@ -58,27 +58,62 @@ holds the rest.
   push to `main`, with no paths filter and no install, so a file in a folder no other workflow watches is checked
   too. `expiring-skips.yml` runs its expiry part every Monday and lists skips past their date, as warnings, in the
   run's summary.
+- `ios.yml` runs ArdiaKit's tests with `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`, so Swift's cooperative pool never
+  grows past the runner's cores. A test that blocks a pool thread (a lock wait, a sleep, a semaphore, coordinated
+  file I/O, a JavaScriptCore run) or computes for seconds without suspending holds that thread from every other
+  test, and their waits time out. Run blocking test work through the target's `OffMain` (a dispatch queue bridged
+  back with a continuation), and mark a suite of long synchronous CPU tests `.offPool` (`ArdiaPasswordsTests`), which
+  runs it on a task executor backed by its own dispatch queue. The main-actor sync suites keep their scaffolding
+  (the fake Mac, the fake iCloud, the fill helper) on queues of their own for the same reason, since main is shared
+  by every suite too. Check a change with the whole ArdiaKit suite under that variable and
+  `--maximum-repetitions 20 --repeat-until fail`; `sample` of the `swiftpm-testing-helper` shows which test holds a
+  thread.
 - CI runs on Blacksmith's Linux and macOS runners; only the Windows jobs stay on GitHub's
   ([ci-runners.md](ci-runners.md)).
-- `linux.yml` starts on what the Linux build and its fixture suites read (`apps/desktop`, the shared UI and the desktop
+- `linux.yml` starts on what the Linux fixture suites read (the shared UI and the desktop
   packages' sources, the engine sources, its scripts, and the few Mac files the parity fixtures compare against,
   which `workflow-paths.test.mjs` finds in the suites and checks), not on the rest of the Mac, iPhone, Android or
-  Windows native code; `windows.yml`
-  leaves out `packages/phone`; `windows-engine-inputs.yml` starts on the engine inputs `check_inputs.py` reads;
+  Windows native code; `windows-engine-inputs.yml` starts on the engine inputs `check_inputs.py` reads;
   `deploy.yml` starts on `main` only for paths one of its services deploys from.
 - `gpui.yml` checks the GPUI workspace on Ubuntu and macOS, with native attached tests on macOS, Linux and
   Windows. The PR and release rules are in [GPUI CI](#gpui-ci).
-- The heavy workflows (`ios.yml`, `android.yml`, `linux.yml`, `windows.yml`, `rust.yml`, `gpui.yml`, `engine-series.yml`) run their vouch
+- The heavy workflows (`ios.yml`, `android.yml`, `linux.yml`, `rust.yml`, `gpui.yml`, `engine-series.yml`) run their vouch
   `gate` job only for pull requests from forks. Pushes, manual runs and branches of this repository skip it and start
   the build at once. A newer push or pull request run cancels the one before it (`engine-series.yml` cancels only
   superseded pull request runs: each push runs on its own); manual and release runs each have their own
-  group and are never cancelled. `windows.yml` reads the `full-ci` label in its `identity` job: from the event on a
-  first attempt, with no API call, and live on a re-run, so adding the label and re-running all jobs gives the full run.
+  group and are never cancelled.
 - Jobs on Blacksmith keep their `actions/cache` entries in Blacksmith's cache (25 GB per repo, least recently used
   entries over 7 days old evicted; `blacksmith cache list` or the Blacksmith dashboard shows them). GitHub's cache
   REST API doesn't see those, so `caches.yml` prunes only what GitHub's runners save (the Windows jobs). Caches that
   would fill a limit are saved on pushes to `main` only, and `caches.yml`'s sweep covers Gradle (`gradle-phone-`,
   which `--main-only` also deletes from every other branch), Xcode compilation caches (`xcode-cas-`), Pods (`phone-pods-`).
+
+## iPhone password filling
+
+Use a scratch sync chain and a development or simulator build made by
+`scripts/agent/run -- apps/phone/scripts/build-sim-app <name> --commit <sha> --lab on` on a Mac. Enable simulated
+Face ID through the device session, then turn on Settings › Passwords › Fill Passwords from Your Mac. Leave the
+system's AutoFill providers off: the app's page-menu action must work without the old credential-provider route.
+Keep all fixture data, recordings and build output in the task's temporary directory.
+
+Focus a username or current-password field, choose Fill Password from Ardia's page menu, select the matching login
+and authenticate. Record the empty form, selected origin/login, authentication, filled fields and the server's
+acceptance of the exact submitted username and password. Do this in normal and Incognito tabs, after a fresh launch
+and after switching tabs. A filled form or a script dispatch alone is not an authenticated login.
+
+Refusal checks need unchanged fields: cancel authentication, navigate or reload the same URL during the attempt,
+switch away and back, replace or hide a field, change its form or destination, focus a cross-origin frame, and use a
+wrong host, port or HTTP origin. Stop Syncing, disable filling, Remove Passwords and Change Folder before dispatch
+must invalidate the attempt; confirm a legitimate new attempt still works afterwards. Separately verify that vault
+removal preserves an unrelated app Keychain item. Do not claim a dispatched WebKit call can be recalled: check its
+original-document/field binding and count success only after the DOM acknowledgement.
+
+Use the existing `ArdiaPasswordsTests` and sync-logins suites for storage, bounds and transition invariants, through
+`scripts/agent/run --check` on the Mac with `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`. Follow the whole-suite and
+repeat guidance above when those paths change. Screens and native input belong in the real app, not a replacement
+picker or mocked fill sink. Record short action-only clips and decode them before reporting; align video timestamps
+from the visible events, not input-dispatch logs alone. State the exact commit/build and which configurations passed,
+failed or were not run. Simulator Face ID and Keychain checks do not prove hardware ACLs or signed-device behavior.
 
 ## The Mac app (GPUI)
 
@@ -314,13 +349,13 @@ prints each row with its tests.
 
 ## GPUI CI
 
-Before pushing Rust changes, run `scripts/gpui-checks.sh --touched fmt clippy test schema`. The guard
+Before pushing Rust changes, run `scripts/gpui-checks.sh --touched fmt clippy test`. The guard
 records the Rust inputs and directly changed crates that Clippy and tests checked. Pass
 `--crates all` for the complete local suite.
 
 GPUI PR tests include changed crates and their workspace reverse dependents. Shared inputs such as
 the workspace manifest, lockfile, vendored GPUI or workflow trigger the full suite. Formatting,
-Clippy and schema checks run on each GPUI PR. The app bundle runs for packaging inputs. Linux and
+the pattern lint and Clippy run on each GPUI PR. The app bundle runs for packaging inputs. Linux and
 Windows attached checks are skipped when every changed path is macOS-only. Pushes to main and
 release tags run the full GPUI matrix. Release preflight requires a passing full run for the commit being built.
 

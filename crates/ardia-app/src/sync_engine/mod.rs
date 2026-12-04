@@ -65,6 +65,17 @@ pub const RESEED_CYCLE_OWED: &str = "reseedCycleOwed";
 pub const APP_SCOPE: &str = "app";
 pub const SETTING_EDITS_REFUSED: &str = "sync_setting_edits_refused";
 
+fn off_prefixes(doc: &SyncDoc) -> Vec<&'static str> {
+    [
+        ("bookmarks", adapters::BOOKMARK),
+        ("history", adapters::HISTORY),
+    ]
+    .into_iter()
+    .filter(|(data_type, _)| !doc.types.get(*data_type).copied().unwrap_or(false))
+    .map(|(_, prefix)| prefix)
+    .collect()
+}
+
 pub fn profile_scope(sync_id: &str) -> String {
     format!("p:{sync_id}")
 }
@@ -1663,8 +1674,11 @@ impl SyncEngine {
             return Err(TransportError::Failed(problem.to_string()));
         }
         state.track_touched();
-        let expired =
-            |key: &str, value: &Value, now: i64| adapters::history::expired(key, value, now);
+        let off_types = off_prefixes(&doc.lock());
+        let expired = |key: &str, value: &Value, now: i64| {
+            adapters::history::expired(key, value, now)
+                || off_types.iter().any(|prefix| key.starts_with(prefix))
+        };
         let result = {
             let held = std::cell::RefCell::new((&mut *writer, &mut *scopes));
             let scope_name = scope.to_owned();
@@ -2801,7 +2815,11 @@ fn reseed_one(
     state.damaged.clear();
     state.pending_since = None;
     state.pending = 0;
-    let expired = |key: &str, value: &Value, now: i64| adapters::history::expired(key, value, now);
+    let off_types = off_prefixes(&doc.lock());
+    let expired = |key: &str, value: &Value, now: i64| {
+        adapters::history::expired(key, value, now)
+            || off_types.iter().any(|prefix| key.starts_with(prefix))
+    };
     let result = {
         let held = std::cell::RefCell::new((&mut *writer, &mut *scopes));
         let scope_name = scope.to_owned();

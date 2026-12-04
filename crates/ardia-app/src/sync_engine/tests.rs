@@ -1154,3 +1154,81 @@ fn a_send_checks_its_request_and_its_page_only_once_it_holds_the_document() {
     let doc = e.doc.clone();
     assert!(e.send_tab_if(&tab, &b_id, Some(url), || doc.try_lock().is_none()));
 }
+
+fn scope_files(vault: &Vault, scope: &str) -> Vec<ardia_state::sync_engine::SyncFile> {
+    vault
+        .read_scope(scope, &std::collections::HashSet::new())
+        .expect("the scope reads")
+        .files
+        .iter()
+        .filter_map(|(_, payload)| ardia_state::sync_engine::parse_sync_file(payload))
+        .collect()
+}
+
+#[test]
+#[cfg(unix)]
+fn a_snapshot_leaves_out_the_bookmarks_of_a_type_turned_off() {
+    use ardia_state::sync_engine::SyncFile;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().to_string_lossy().into_owned();
+    let a = mac("Snapshot Mac");
+    a.engine.turn_on(&path).unwrap();
+    cycle(&[&a]);
+    let words = a.engine.recovery_words().unwrap();
+    let vault = Vault::new(
+        folder.path(),
+        Arc::new(SyncKeys::new(
+            &ardia_state::sync_engine::sync_core::phrase::entropy(&words.join(" ")).unwrap()[..],
+        )),
+        Arc::new(PlainFolders),
+    );
+    a.store
+        .dispatch(Action::AddBookmark {
+            profile: ProfileId::new("default"),
+            parent: None,
+            title: "Stays on this Mac".into(),
+            url: "https://example.com/stays".into(),
+        })
+        .unwrap();
+    cycle(&[&a]);
+    let scope = a
+        .engine
+        .inner
+        .lock()
+        .scopes
+        .keys()
+        .find(|name| name.starts_with("p:"))
+        .cloned()
+        .expect("the default profile has a scope");
+    let logged: Vec<String> = scope_files(&vault, &scope)
+        .into_iter()
+        .flat_map(|file| match file {
+            SyncFile::Log(log) => log.ops.into_iter().map(|op| op.k).collect(),
+            SyncFile::Snapshot(_) => Vec::new(),
+        })
+        .collect();
+    assert!(
+        logged.iter().any(|k| k.starts_with("bm:")),
+        "the bookmark was never published: {logged:?}"
+    );
+    assert!(a.engine.set_type_synced("bookmarks", false));
+    cycle(&[&a]);
+    for n in 0..60 {
+        add_tab(&a, &format!("https://example.com/tab-{n}"));
+        cycle(&[&a]);
+    }
+    let snapshots: Vec<Vec<String>> = scope_files(&vault, &scope)
+        .into_iter()
+        .filter_map(|file| match file {
+            SyncFile::Snapshot(snapshot) => Some(snapshot.records.keys().cloned().collect()),
+            SyncFile::Log(_) => None,
+        })
+        .collect();
+    assert!(!snapshots.is_empty(), "no snapshot was written");
+    assert!(
+        snapshots
+            .iter()
+            .all(|keys| !keys.iter().any(|k| k.starts_with("bm:"))),
+        "a snapshot kept bookmarks of a type that is off: {snapshots:?}"
+    );
+}

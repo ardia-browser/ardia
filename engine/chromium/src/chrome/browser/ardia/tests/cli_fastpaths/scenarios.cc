@@ -2800,6 +2800,147 @@ void TestPageReaderRetriesTransientFailures() {
   ardia::g_cdp = nullptr;
 }
 
+void TestPageReaderStopsOnPermanentOversize() {
+  ardia::FakeCdpState cdp_state;
+  ardia::g_cdp = &cdp_state;
+  content::RenderFrameHost main_rfh;
+  main_rfh.token = "F_M";
+  content::RenderFrameHost kid_rfh;
+  kid_rfh.token = "F_K";
+  kid_rfh.parent = &main_rfh;
+  kid_rfh.cross_process = true;
+  main_rfh.children.push_back(&kid_rfh);
+  ardia::g_rfh_by_token_main = &main_rfh;
+  ardia::g_rfh_by_token_child = &kid_rfh;
+  content::WebContents wc;
+  wc.main_frame = &main_rfh;
+  std::map<std::string, std::string> children = {{"F_K", "S_K"}};
+  auto probe = ardia::CdpSession::Attach(&wc, ardia::CdpAccess{}, nullptr);
+  const std::string over_cap =
+      "the reply is 300000000" + std::string(ardia::kCdpReplyOverCap) + "; ask for less";
+  const auto is = [](const ardia::SentCdp& step, const char* method, const char* key, const char* value) {
+    const std::string* found = step.params.FindString(key);
+    return step.done && step.method == method && (!key || (found && *found == value));
+  };
+  const auto answer = [&](std::vector<ardia::SentCdp>& pending, const auto& match, ardia::CdpResult result) {
+    for (auto& step : pending) {
+      if (match(step)) {
+        std::move(step.done).Run(std::move(result));
+        return;
+      }
+    }
+    CHECK(false);
+  };
+  const auto main_snapshot = [&](const ardia::SentCdp& step) {
+    return step.done && step.method == "DOMSnapshot.captureSnapshot" && step.session.empty();
+  };
+  const auto main_tree = [&](const ardia::SentCdp& step) {
+    return is(step, "Accessibility.getFullAXTree", "frameId", "F_M");
+  };
+  enum class Order { kDomThenTreeLost, kTreeLostThenDom, kDomOverCapRestPending, kTreeOverCapRestPending };
+  for (Order order : {Order::kDomThenTreeLost, Order::kTreeLostThenDom, Order::kDomOverCapRestPending, Order::kTreeOverCapRestPending}) {
+    cdp_state.sent.clear();
+    auto reader = std::make_unique<ardia::PageReader>(&wc, probe.get(), &children, 1.0);
+    int completions = 0;
+    std::string error;
+    reader->Read([&](base::expected<ardia::PageModel, std::string> r) {
+      ++completions;
+      error = r.has_value() ? std::string() : r.error();
+    });
+    auto pending = std::move(cdp_state.sent);
+    cdp_state.sent.clear();
+    switch (order) {
+      case Order::kDomThenTreeLost:
+        answer(pending, main_snapshot, MainDoc("F_M", ardia::kMaxRetainedDomNodes, false));
+        answer(pending, main_tree, base::unexpected(std::string("No target with given id")));
+        break;
+      case Order::kTreeLostThenDom:
+        answer(pending, main_tree, base::unexpected(std::string("No target with given id")));
+        answer(pending, main_snapshot, MainDoc("F_M", ardia::kMaxRetainedDomNodes, false));
+        break;
+      case Order::kDomOverCapRestPending:
+        answer(pending, main_snapshot, base::unexpected(over_cap));
+        break;
+      case Order::kTreeOverCapRestPending:
+        answer(pending, main_tree, base::unexpected(over_cap));
+        break;
+    }
+    CHECK(completions == 1);
+    CHECK(reader->failed_permanently());
+    if (order == Order::kTreeOverCapRestPending) {
+      CHECK(error.find(ardia::kCdpReplyOverCap) != std::string::npos);
+    } else {
+      CHECK(error == "the page has more elements than Ardia reads at once");
+    }
+    CHECK(cdp_state.sent.empty());
+    for (auto& step : pending) {
+      if (step.done) std::move(step.done).Run(base::unexpected(std::string("late")));
+    }
+    CHECK(cdp_state.sent.empty());
+    CHECK(completions == 1);
+    reader.reset();
+  }
+  probe.reset();
+  ardia::g_rfh_by_token_main = nullptr;
+  ardia::g_rfh_by_token_child = nullptr;
+  ardia::g_cdp = nullptr;
+}
+
+void TestTabOpStopsOnPermanentOversize() {
+  ardia::ReleaseAllPooledTabProbes();
+  ardia::FakeCdpState cdp_state;
+  ardia::g_cdp = &cdp_state;
+  content::RenderFrameHost main_rfh;
+  main_rfh.token = "F_M";
+  ardia::g_rfh_by_token_main = &main_rfh;
+  ardia::g_rfh_by_token_child = nullptr;
+  content::WebContents wc;
+  wc.main_frame = &main_rfh;
+  const std::string over_cap =
+      "the reply is 300000000" + std::string(ardia::kCdpReplyOverCap) + "; ask for less";
+  for (int variant = 0; variant < 2; ++variant) {
+    cdp_state.sent.clear();
+    int completions = 0;
+    std::string error;
+    ardia::TabOpArgs args;
+    args.kind = ardia::TabOpKind::kSnapshot;
+    ardia::Reply reply;
+    reply.on_ok = [&](base::DictValue) { ++completions; };
+    reply.on_err = [&](std::string e) { ++completions; error = e; };
+    ardia::StartTabOp(&wc, args, std::move(reply));
+    auto attach = std::move(cdp_state.sent[0]);
+    cdp_state.sent.clear();
+    std::move(attach.done).Run(base::DictValue());
+    auto pending = std::move(cdp_state.sent);
+    cdp_state.sent.clear();
+    int snapshots = 0;
+    for (auto& step : pending) {
+      if (step.method == "DOMSnapshot.captureSnapshot") {
+        ++snapshots;
+        if (variant == 0) {
+          std::move(step.done).Run(base::unexpected(over_cap));
+        } else {
+          std::move(step.done).Run(MainDoc("F_M", ardia::kMaxRetainedDomNodes, false));
+        }
+      }
+    }
+    CHECK(snapshots == 1);
+    CHECK(completions == 1);
+    CHECK(error == "the page has more elements than Ardia reads at once");
+    for (auto& step : pending) {
+      if (step.done) std::move(step.done).Run(base::unexpected(std::string("No target with given id")));
+    }
+    base::OneShotTimer::AdvanceAndRun(base::Seconds(20));
+    base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+    CHECK(completions == 1);
+    CHECK(cdp_state.sent.empty());
+    base::OneShotTimer::ClearAll();
+  }
+  ardia::ReleaseAllPooledTabProbes();
+  ardia::g_rfh_by_token_main = nullptr;
+  ardia::g_cdp = nullptr;
+}
+
 void TestHitTesterFailsClosedWithoutScroll() {
   ardia::FakeCdpState cdp_state;
   ardia::g_cdp = &cdp_state;
@@ -3370,6 +3511,8 @@ int main() {
   TestPageReaderCapsRetainedNodes();
   TestHitTesterFailsClosedWithoutScroll();
   TestPageReaderRetriesTransientFailures();
+  TestPageReaderStopsOnPermanentOversize();
+  TestTabOpStopsOnPermanentOversize();
   TestHitProbeRefusesOversizedReplies();
   TestLostTargetEventsInvalidateWarmProbes();
   TestHitProbeFailsClosedWithoutScroll();

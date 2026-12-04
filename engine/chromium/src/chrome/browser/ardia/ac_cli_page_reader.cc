@@ -205,7 +205,6 @@ void PageReader::BeginRead() {
   frames_.resize(planned_.size());
   metrics_ok_ = false;
   main_tree_failed_ = false;
-  main_tree_oversized_ = false;
   main_tree_error_.clear();
   retained_ax_nodes_ = 0;
   retained_ax_bytes_ = 0;
@@ -317,9 +316,7 @@ void PageReader::Step() {
     }
     case 1: {
       if (!metrics_ok_) {
-        failed_permanently_ = main_tree_oversized_;
-        return Fail(main_tree_oversized_ ? main_tree_error_
-                                         : "the page's viewport couldn't be read");
+        return Fail("the page's viewport couldn't be read");
       }
       std::set<std::string> unresolved;
       for (size_t i = 1; i < planned_.size(); ++i) {
@@ -361,9 +358,7 @@ void PageReader::GotSnapshot(std::string session, CdpResult result) {
   truncated_ = truncated_ || !result.has_value();
   if (!result.has_value() && session == planned_[0].session &&
       CdpReplyOverCap(result.error())) {
-    main_tree_failed_ = true;
-    main_tree_oversized_ = true;
-    main_tree_error_ = kTooManyElements;
+    return FailOversized(kTooManyElements);
   }
   const base::ListValue* documents =
       result.has_value() ? result->FindList("documents") : nullptr;
@@ -382,12 +377,10 @@ void PageReader::GotSnapshot(std::string session, CdpResult result) {
       continue;
     }
     if (ids->size() > kMaxRetainedDomNodes - retained_dom_nodes_) {
-      truncated_ = true;
       if (*frame == planned_[0].token) {
-        main_tree_failed_ = true;
-        main_tree_oversized_ = true;
-        main_tree_error_ = kTooManyElements;
+        return FailOversized(kTooManyElements);
       }
+      truncated_ = true;
       continue;
     }
     retained_dom_nodes_ += ids->size();
@@ -487,17 +480,19 @@ void PageReader::GotTree(size_t frame, CdpResult result) {
                                 kMaxRetainedAxBytes - retained_ax_bytes_)
           : std::nullopt;
   if (nodes && !bytes) {
-    main_tree_oversized_ = main_tree_oversized_ || frame == 0;
     result = base::unexpected(std::string(kTooManyElements));
     nodes = nullptr;
+  }
+  if (!result.has_value() && frame == 0 &&
+      (result.error() == kTooManyElements || CdpReplyOverCap(result.error()))) {
+    return FailOversized("the page's accessibility tree couldn't be read: " +
+                         result.error());
   }
   if (nodes) {
     retained_ax_nodes_ += nodes->size();
     retained_ax_bytes_ += *bytes;
     frames_[frame].ax_nodes = std::move(*nodes);
   } else if (!result.has_value() && frame == 0) {
-    main_tree_oversized_ =
-        main_tree_oversized_ || CdpReplyOverCap(result.error());
     main_tree_failed_ = true;
     main_tree_error_ =
         "the page's accessibility tree couldn't be read: " + result.error();
@@ -532,7 +527,6 @@ void PageReader::GotOwner(int owner, std::string session, CdpResult result) {
 
 void PageReader::Finish() {
   if (main_tree_failed_) {
-    failed_permanently_ = main_tree_oversized_;
     return Fail(main_tree_error_);
   }
   bool documents_changed = false;
@@ -572,6 +566,14 @@ void PageReader::Finish() {
   model->frames_truncated = model->frames_truncated || truncated_;
   model->documents_changed = documents_changed;
   std::move(done_).Run(std::move(*model));
+}
+
+void PageReader::FailOversized(const std::string& why) {
+  failed_permanently_ = true;
+  large_reads_.clear();
+  poll_.Stop();
+  weak_factory_.InvalidateWeakPtrs();
+  Fail(why);
 }
 
 void PageReader::Fail(const std::string& why) {

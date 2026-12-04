@@ -85,6 +85,7 @@ class PageReader : public content::WebContentsObserver {
   void GotOwner(int owner, std::string session, CdpResult result);
   void Finish();
   void Fail(const std::string& why);
+  void FailOversized(const std::string& why);
 
   raw_ptr<content::WebContents> contents_;
   raw_ptr<CdpSession> probe_;
@@ -101,7 +102,6 @@ class PageReader : public content::WebContentsObserver {
   gfx::SizeF viewport_;
   bool metrics_ok_ = false;
   bool main_tree_failed_ = false;
-  bool main_tree_oversized_ = false;
   bool failed_permanently_ = false;
   std::string main_tree_error_;
   size_t retained_ax_nodes_ = 0;

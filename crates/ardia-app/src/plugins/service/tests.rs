@@ -2950,9 +2950,82 @@ mod official_updates_flow {
         service.state.lock().candidates.remove("kit");
         assert_eq!(approved_now(), Some(old_approved));
 
+        service.state.lock().stopped = true;
+        assert!(!service.approve_update("kit", &listing, updated(), &basis));
+        service.state.lock().stopped = false;
+
         assert!(service.approve_update("kit", &listing, updated(), &basis));
         assert_eq!(approved_now(), listing.hash);
         service.stop_all();
+    }
+
+    #[test]
+    fn a_drift_approval_that_fails_to_save_is_retried_with_fresh_evidence() {
+        let dir = tempfile::tempdir().unwrap();
+        let next = archive("1.1.0", "");
+        let (service, next_sha) = installed_then_pinned(dir.path(), &next);
+        let entry = service.folders().pin[0].clone();
+        let source = service.folders().data_dir.join("source");
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        crate::plugins::official::fetch(
+            &entry,
+            &service.folders().pin,
+            &service.official_store(),
+            Some(&source),
+            &crate::plugins::official::HttpDownload,
+            &cancel,
+            &mut |_, _| {},
+        )
+        .expect("fetch next");
+        assert!(service.official_store().activate("kit", &next_sha));
+        let blocker = crate::plugins::records::records_path(&service.folders().data_dir)
+            .with_extension("json.saving");
+        std::fs::create_dir_all(&blocker).unwrap();
+        service.start();
+        wait_for(|| {
+            service
+                .state
+                .lock()
+                .update_retries
+                .unsaved
+                .get("kit")
+                .is_some_and(|attempts| *attempts >= 1)
+        });
+        std::fs::remove_dir_all(&blocker).unwrap();
+        let expected = crate::plugins::records::approval_hash(
+            &manifest("kit", "1.1.0", ""),
+            &crate::plugins::official::folder_id(&next_sha),
+        );
+        wait_for(|| {
+            read_records(&service.folders().data_dir)["kit"]
+                .approved
+                .as_deref()
+                == Some(expected.as_str())
+        });
+        assert!(
+            !service
+                .state
+                .lock()
+                .update_retries
+                .unsaved
+                .contains_key("kit")
+        );
+        service.stop_all();
+    }
+
+    #[test]
+    fn a_reconcile_asked_for_during_a_pass_runs_once_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let next = archive("1.1.0", "");
+        let (service, _next_sha) = installed_then_pinned(dir.path(), &next);
+        service.state.lock().update_retries.reconciling = true;
+        service.reconcile_official();
+        assert!(service.state.lock().update_retries.reconcile_again);
+        service.state.lock().update_retries.reconciling = false;
+        service.state.lock().update_retries.reconcile_again = false;
+        service.reconcile_official();
+        let retries = service.state.lock().update_retries.clone();
+        assert!(!retries.reconciling && !retries.reconcile_again);
     }
 
     #[test]

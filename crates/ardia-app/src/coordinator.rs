@@ -824,16 +824,27 @@ impl AppCoordinator {
     }
 
     #[cfg(all(test, any(unix, windows)))]
+    pub(crate) fn control_socket_epoch(&self) -> u64 {
+        self.control_socket.lock().epoch
+    }
+
+    #[cfg(all(test, any(unix, windows)))]
+    pub(crate) fn take_control_socket_server(&self) -> Option<crate::ipc::socket::ControlServer> {
+        self.control_socket.lock().server.take()
+    }
+
+    #[cfg(all(test, any(unix, windows)))]
     pub(crate) fn control_socket_retry_state(&self) -> (bool, u32) {
         let slot = self.control_socket.lock();
         (slot.retry_scheduled, slot.retries)
     }
 
     #[cfg(any(unix, windows))]
-    fn schedule_control_socket_retry(self: &Arc<Self>) {
-        let (epoch, delay, scope) = {
+    fn schedule_control_socket_retry(self: &Arc<Self>, epoch: u64) {
+        let (delay, scope) = {
             let mut slot = self.control_socket.lock();
-            if slot.retry_scheduled
+            if slot.epoch != epoch
+                || slot.retry_scheduled
                 || slot.retries >= CONTROL_SOCKET_RETRIES
                 || slot.path.is_none()
                 || self.is_shutting_down()
@@ -842,7 +853,7 @@ impl AppCoordinator {
             }
             slot.retry_scheduled = true;
             slot.retries += 1;
-            (slot.epoch, slot.retry_delay, slot.scope)
+            (slot.retry_delay, slot.scope)
         };
         let weak = self.weak();
         let started = crate::counted::schedule_under("control socket retry", delay, move || {
@@ -857,7 +868,7 @@ impl AppCoordinator {
                 slot.retry_scheduled = false;
             }
             scope.run(|| {
-                let _ = coordinator.ensure_control_socket();
+                let _ = coordinator.ensure_control_socket_for(epoch);
             });
         });
         if !started {
@@ -876,21 +887,27 @@ impl AppCoordinator {
 
     #[cfg(any(unix, windows))]
     pub fn ensure_control_socket(self: &Arc<Self>) -> bool {
-        let scope = self.control_socket.lock().scope;
+        let (scope, epoch) = {
+            let slot = self.control_socket.lock();
+            (slot.scope, slot.epoch)
+        };
         if scope == crate::control_scope::ControlScope::current() {
-            self.ensure_control_socket_in_scope()
+            self.ensure_control_socket_for(epoch)
         } else {
-            scope.run(|| self.ensure_control_socket_in_scope())
+            scope.run(|| self.ensure_control_socket_for(epoch))
         }
     }
 
     #[cfg(any(unix, windows))]
-    fn ensure_control_socket_in_scope(self: &Arc<Self>) -> bool {
+    pub(crate) fn ensure_control_socket_for(self: &Arc<Self>, epoch: u64) -> bool {
         if self.is_shutting_down() {
             return false;
         }
         let (path, data_dir, stale) = {
             let mut slot = self.control_socket.lock();
+            if slot.epoch != epoch {
+                return false;
+            }
             if slot
                 .server
                 .as_ref()
@@ -914,7 +931,10 @@ impl AppCoordinator {
             Ok(server) => {
                 let installed = {
                     let mut slot = self.control_socket.lock();
-                    if self.is_shutting_down() || slot.path.as_ref() != Some(&path) {
+                    if self.is_shutting_down()
+                        || slot.epoch != epoch
+                        || slot.path.as_ref() != Some(&path)
+                    {
                         false
                     } else {
                         slot.server = Some(server);
@@ -935,7 +955,7 @@ impl AppCoordinator {
             Err(problem) => {
                 log::warn!("the control socket isn't available: {problem}");
                 if problem.kind() == std::io::ErrorKind::AddrInUse {
-                    self.schedule_control_socket_retry();
+                    self.schedule_control_socket_retry(epoch);
                 }
                 false
             }

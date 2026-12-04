@@ -1975,6 +1975,26 @@ pub mod socket {
             assert_eq!(count(other), 1);
         }
 
+        #[test]
+        fn a_start_from_a_superseded_configuration_never_installs_its_server() {
+            let first = crate::control_scope::ControlScope::fresh();
+            let second = crate::control_scope::ControlScope::fresh();
+            let dir = tempfile::tempdir().expect("dir");
+            let folder = private_folder(&dir, "data");
+            let socket = folder.join("ArdiaControl.sock");
+            let app = control_app(&folder, "ipc-superseded-start");
+            first.run(|| app.configure_control_socket(folder.clone(), Some(socket.clone())));
+            let superseded = app.control_socket_epoch();
+            second.run(|| app.configure_control_socket(folder.clone(), Some(socket.clone())));
+            drop(app.take_control_socket_server());
+            assert!(!first.run(|| app.ensure_control_socket_for(superseded)));
+            assert!(!app.control_socket_healthy());
+            assert_eq!(app.control_socket_retry_state(), (false, 0));
+            assert!(app.ensure_control_socket());
+            assert_eq!(app.control_socket_server_scope(), Some(second));
+            app.stop_control_socket();
+        }
+
         struct SwitchablePeer(parking_lot::Mutex<crate::control_peer::ControlPeer>);
 
         impl crate::control_doorbell::PeerSource for SwitchablePeer {

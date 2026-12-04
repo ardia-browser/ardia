@@ -28,6 +28,8 @@ const BUSY_RETRIES: u32 = 40;
 const PENDING_RETRIES: u32 = 8;
 const TROUBLE_RETRIES: u32 = 4;
 const WATCH_ATTEMPTS: u32 = 5;
+const ENGINE_RETRIES: u32 = 6;
+const STATUS_WRITE_RETRIES: u32 = 4;
 const BLOCKED_MESSAGE: &str =
     "Ardia Scripts can only hold content scripts, and the engine blocked this copy.";
 const UNFINISHED_MESSAGE: &str = "The Scripts install didn't finish: Scripts/extension/generation is missing or older than Scripts/generation.";
@@ -222,6 +224,12 @@ mod fd_tree {
             File::from(self.0.try_clone()?)
                 .metadata()
                 .map(|meta| stamp_of(&meta))
+        }
+
+        pub fn identity(&self) -> io::Result<(u64, u64)> {
+            File::from(self.0.try_clone()?)
+                .metadata()
+                .map(|meta| (meta.dev(), meta.ino()))
         }
 
         pub fn lock_shared(&self, name: &str) -> io::Result<Option<Held>> {
@@ -425,6 +433,11 @@ mod path_tree {
             open_without_following(&self.0)?
                 .metadata()
                 .map(|meta| stamp_of(&meta))
+        }
+
+        pub fn identity(&self) -> io::Result<PathBuf> {
+            open_without_following(&self.0)?;
+            Ok(self.0.clone())
         }
 
         pub fn lock_shared(&self, name: &str) -> io::Result<Option<Held>> {
@@ -718,10 +731,7 @@ fn validate_in(ext: &Dir, token: &mut String) -> Result<(), String> {
     if let Some(extra) = extras.first() {
         return Err(format!("manifest.json may not contain \"{extra}\""));
     }
-    let version_ok = manifest
-        .get("manifest_version")
-        .and_then(Value::as_f64)
-        .is_some_and(|version| version == 3.0);
+    let version_ok = manifest.get("manifest_version").and_then(Value::as_i64) == Some(3);
     if !version_ok {
         return Err("manifest_version must be 3".into());
     }
@@ -1073,36 +1083,88 @@ async fn list_extensions(
         .unwrap_or_default())
 }
 
+#[derive(Clone, Debug)]
+struct Finished {
+    outcome: ScriptsOutcome,
+    transient: bool,
+    keep_disabled: bool,
+}
+
+impl Finished {
+    fn settled(outcome: ScriptsOutcome) -> Self {
+        Self {
+            outcome,
+            transient: false,
+            keep_disabled: false,
+        }
+    }
+
+    fn engine_failed(error: impl Into<String>) -> Self {
+        Self {
+            outcome: ScriptsOutcome::Error(error.into()),
+            transient: true,
+            keep_disabled: false,
+        }
+    }
+
+    fn keeping_disabled(mut self, keep: bool) -> Self {
+        self.keep_disabled = keep;
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Live {
+    Enabled,
+    Disabled,
+    Blocked,
+    Absent,
+}
+
+fn live_state(list: &[Value], path: &str) -> Live {
+    match list.iter().find(|ext| loaded_from(ext, path)) {
+        None => Live::Absent,
+        Some(ext) if ext.get("blockedByPolicy") == Some(&Value::Bool(true)) => Live::Blocked,
+        Some(ext) if ext.get("enabled") == Some(&Value::Bool(true)) => Live::Enabled,
+        Some(_) => Live::Disabled,
+    }
+}
+
 async fn load_in_profile(
     engine: &Arc<dyn BrowserEngine>,
     profile: &str,
     path: &str,
     halted: &dyn Fn() -> bool,
-) -> Option<ScriptsOutcome> {
+    disabled_intent: bool,
+) -> Option<Finished> {
     let list = match list_extensions(engine, profile).await {
         Ok(list) => list,
-        Err(error) => return Some(ScriptsOutcome::Error(error)),
+        Err(error) => {
+            return Some(Finished::engine_failed(error).keeping_disabled(disabled_intent));
+        }
     };
     if halted() {
         return None;
     }
-    let kept_disabled = list
-        .iter()
-        .find(|ext| loaded_from(ext, path))
-        .is_some_and(|ext| {
-            ext.get("enabled") != Some(&Value::Bool(true))
-                && ext.get("blockedByPolicy") != Some(&Value::Bool(true))
-        });
+    let kept_disabled = disabled_intent || live_state(&list, path) == Live::Disabled;
     let installed = match Services::new(engine.as_ref(), profile)
         .extensions()
         .install(path)
         .await
     {
         Ok(reply) => reply,
-        Err(error) => return Some(ScriptsOutcome::Error(error.to_string())),
+        Err(error) => {
+            return Some(
+                Finished::settled(ScriptsOutcome::Error(error.to_string()))
+                    .keeping_disabled(kept_disabled),
+            );
+        }
     };
     let Some(id) = installed.get("id").and_then(Value::as_str) else {
-        return Some(ScriptsOutcome::Error("The extension didn't load.".into()));
+        return Some(
+            Finished::settled(ScriptsOutcome::Error("The extension didn't load.".into()))
+                .keeping_disabled(kept_disabled),
+        );
     };
     if kept_disabled {
         return Some(keep_disabled(engine, profile, id).await);
@@ -1112,13 +1174,15 @@ async fn load_in_profile(
     }
     let after = match list_extensions(engine, profile).await {
         Ok(list) => list,
-        Err(error) => return Some(ScriptsOutcome::Error(error)),
+        Err(error) => return Some(Finished::engine_failed(error)),
     };
     let Some(loaded) = after
         .iter()
         .find(|ext| ext.get("id").and_then(Value::as_str) == Some(id))
     else {
-        return Some(ScriptsOutcome::Error("The extension didn't load.".into()));
+        return Some(Finished::settled(ScriptsOutcome::Error(
+            "The extension didn't load.".into(),
+        )));
     };
     if loaded.get("blockedByPolicy") == Some(&Value::Bool(true)) {
         let message = loaded
@@ -1127,48 +1191,50 @@ async fn load_in_profile(
             .and_then(|errors| errors.first())
             .and_then(Value::as_str)
             .unwrap_or(BLOCKED_MESSAGE);
-        return Some(ScriptsOutcome::Error(message.to_owned()));
+        return Some(Finished::settled(ScriptsOutcome::Error(message.to_owned())));
     }
     if loaded.get("enabled") == Some(&Value::Bool(true)) {
-        return Some(ScriptsOutcome::Ok);
+        return Some(Finished::settled(ScriptsOutcome::Ok));
     }
     let state = loaded
         .get("state")
         .and_then(Value::as_str)
         .unwrap_or("UNKNOWN");
-    Some(if state == "DISABLED" {
+    Some(Finished::settled(if state == "DISABLED" {
         ScriptsOutcome::Disabled
     } else {
         ScriptsOutcome::Error(format!("The extension is {}.", state.to_lowercase()))
-    })
+    }))
 }
 
-async fn keep_disabled(engine: &Arc<dyn BrowserEngine>, profile: &str, id: &str) -> ScriptsOutcome {
+async fn keep_disabled(engine: &Arc<dyn BrowserEngine>, profile: &str, id: &str) -> Finished {
     if let Err(error) = Services::new(engine.as_ref(), profile)
         .extensions()
         .set_enabled(id, false)
         .await
     {
-        return ScriptsOutcome::Error(format!(
+        return Finished::engine_failed(format!(
             "The new copy loaded but couldn't be kept disabled: {error}"
-        ));
+        ))
+        .keeping_disabled(true);
     }
     let after = match list_extensions(engine, profile).await {
         Ok(list) => list,
-        Err(error) => return ScriptsOutcome::Error(error),
+        Err(error) => return Finished::engine_failed(error),
     };
     match after
         .iter()
         .find(|ext| ext.get("id").and_then(Value::as_str) == Some(id))
     {
         Some(loaded) if loaded.get("blockedByPolicy") == Some(&Value::Bool(true)) => {
-            ScriptsOutcome::Error(BLOCKED_MESSAGE.to_owned())
+            Finished::settled(ScriptsOutcome::Error(BLOCKED_MESSAGE.to_owned()))
         }
         Some(loaded) if loaded.get("enabled") != Some(&Value::Bool(true)) => {
-            ScriptsOutcome::Disabled
+            Finished::settled(ScriptsOutcome::Disabled)
         }
-        Some(_) => ScriptsOutcome::Error("The new copy couldn't be kept disabled.".into()),
-        None => ScriptsOutcome::Error("The extension didn't load.".into()),
+        Some(_) => Finished::engine_failed("The new copy couldn't be kept disabled.")
+            .keeping_disabled(true),
+        None => Finished::settled(ScriptsOutcome::Error("The extension didn't load.".into())),
     }
 }
 
@@ -1177,10 +1243,10 @@ async fn unload_in_profile(
     profile: &str,
     path: &str,
     halted: &dyn Fn() -> bool,
-) -> Option<ScriptsOutcome> {
+) -> Option<Finished> {
     let list = match list_extensions(engine, profile).await {
         Ok(list) => list,
-        Err(error) => return Some(ScriptsOutcome::Error(error)),
+        Err(error) => return Some(Finished::engine_failed(error)),
     };
     for ext in list.iter().filter(|ext| loaded_from(ext, path)) {
         if halted() {
@@ -1192,42 +1258,38 @@ async fn unload_in_profile(
                 .uninstall(id)
                 .await
         {
-            return Some(ScriptsOutcome::Error(error.to_string()));
+            return Some(Finished::engine_failed(error.to_string()));
         }
     }
-    Some(ScriptsOutcome::Removed)
+    Some(Finished::settled(ScriptsOutcome::Removed))
 }
 
-async fn live_matches(
-    engine: &Arc<dyn BrowserEngine>,
-    profile: &str,
-    path: &str,
-    expected: &ScriptsOutcome,
-) -> bool {
-    let Ok(list) = list_extensions(engine, profile).await else {
-        return false;
-    };
-    let mut loaded = list.iter().filter(|ext| loaded_from(ext, path));
-    let first = loaded.next();
-    match expected {
-        ScriptsOutcome::Removed => first.is_none(),
-        ScriptsOutcome::Ok => {
-            first.is_some_and(|ext| ext.get("enabled") == Some(&Value::Bool(true)))
+fn verified(list: &[Value], path: &str, verify: &Verify, work: &Work) -> Option<ScriptsOutcome> {
+    let live = live_state(list, path);
+    match (verify, work, live) {
+        (Verify::Saved(ScriptsOutcome::Ok), _, Live::Enabled) => Some(ScriptsOutcome::Ok),
+        (Verify::Saved(ScriptsOutcome::Disabled), _, Live::Disabled) => {
+            Some(ScriptsOutcome::Disabled)
         }
-        ScriptsOutcome::Disabled => first.is_some_and(|ext| {
-            ext.get("enabled") != Some(&Value::Bool(true))
-                && ext.get("blockedByPolicy") != Some(&Value::Bool(true))
-        }),
-        ScriptsOutcome::Error(_) => false,
+        (Verify::Saved(ScriptsOutcome::Removed), _, Live::Absent) => Some(ScriptsOutcome::Removed),
+        (Verify::Live, Work::Load(_), Live::Enabled) => Some(ScriptsOutcome::Ok),
+        (Verify::Live, Work::Load(_), Live::Disabled) => Some(ScriptsOutcome::Disabled),
+        (Verify::Live, Work::Unload(_), Live::Absent) => Some(ScriptsOutcome::Removed),
+        _ => None,
     }
 }
 
-fn with_unload_error(unloaded: ScriptsOutcome, refused: &str) -> ScriptsOutcome {
-    match unloaded {
+fn with_unload_error(unloaded: Finished, refused: &str) -> Finished {
+    let outcome = match unloaded.outcome {
         ScriptsOutcome::Error(error) => ScriptsOutcome::Error(format!(
             "{refused} (and the loaded copy couldn't be removed: {error})"
         )),
         _ => ScriptsOutcome::Error(refused.to_owned()),
+    };
+    Finished {
+        outcome,
+        transient: unloaded.transient,
+        keep_disabled: false,
     }
 }
 
@@ -1252,10 +1314,17 @@ enum Work {
 }
 
 #[derive(Clone, Debug)]
+enum Verify {
+    Saved(ScriptsOutcome),
+    Live,
+}
+
+#[derive(Clone, Debug)]
 struct Job {
     folder: String,
     work: Work,
-    verify: Option<ScriptsOutcome>,
+    verify: Option<Verify>,
+    disabled_intent: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1263,6 +1332,7 @@ enum RetryKind {
     Busy,
     Pending,
     Trouble,
+    Engine,
 }
 
 impl RetryKind {
@@ -1271,6 +1341,7 @@ impl RetryKind {
             Self::Busy => BUSY_RETRIES,
             Self::Pending => PENDING_RETRIES,
             Self::Trouble => TROUBLE_RETRIES,
+            Self::Engine => ENGINE_RETRIES,
         }
     }
 }
@@ -1299,7 +1370,7 @@ impl Default for Options {
     }
 }
 
-type EngineReply = Option<Vec<(String, ScriptsOutcome)>>;
+type EngineReply = Option<Vec<(String, Finished)>>;
 
 #[derive(Default)]
 struct Inner {
@@ -1323,6 +1394,9 @@ struct Inner {
     watch_attempts: u32,
     watch_retry_at: Option<Instant>,
     watch_starts: u64,
+    keep_disabled: HashSet<String>,
+    refresh_live: bool,
+    status_failures: u32,
 }
 
 #[cfg(test)]
@@ -1493,6 +1567,34 @@ impl Shared {
         self.inner.lock().retry = None;
     }
 
+    fn retry_status_write(&self) {
+        {
+            let mut inner = self.inner.lock();
+            if inner.stopped || !inner.watching || inner.status_failures >= STATUS_WRITE_RETRIES {
+                return;
+            }
+            inner.status_failures += 1;
+            let shift = inner.status_failures.saturating_sub(1).min(16);
+            let wait = self
+                .options
+                .first_retry
+                .saturating_mul(1u32 << shift)
+                .min(self.options.max_retry);
+            let at = Some(Instant::now() + wait);
+            match inner.retry.as_mut() {
+                Some(retry) => retry.at = at,
+                None => {
+                    inner.retry = Some(Retry {
+                        kind: RetryKind::Trouble,
+                        attempts: 0,
+                        at,
+                    });
+                }
+            }
+        }
+        self.changed.notify_all();
+    }
+
     fn seed_if_needed(&self, scripts: &Dir, targets: &BTreeMap<String, Target>) {
         if std::mem::replace(&mut self.inner.lock().seeded, true) {
             return;
@@ -1585,11 +1687,20 @@ impl Shared {
         }
     }
 
-    fn publish(&self, scripts: &Dir, path: &str, token: &str, encoded: &str) -> Published {
+    fn publish(&self, used: &Dir, path: &str, token: &str, encoded: &str) -> Published {
         #[cfg(test)]
         if let Some(hook) = self.before_publish.lock().as_mut() {
             hook();
         }
+        let scripts = match open_scripts(&self.data_dir) {
+            Opened::Scripts(current) => current,
+            Opened::Refused(_) | Opened::Trouble(_) => return Published::Stale,
+        };
+        match (scripts.identity(), used.identity()) {
+            (Ok(now), Ok(then)) if now == then => {}
+            _ => return Published::Stale,
+        }
+        let scripts = &scripts;
         self.inner.lock().lock_tries += 1;
         let held = match scripts.lock_shared(LOCK_FILE) {
             Ok(Some(held)) => held,
@@ -1628,12 +1739,17 @@ impl Shared {
         Published::Done
     }
 
-    fn settle_publish(&self, published: Published) {
+    fn settle_publish(&self, published: Published, transient: bool) {
         match published {
-            Published::Done => self.clear_retry(),
-            Published::Failed => {
-                self.arm_retry(RetryKind::Trouble);
+            Published::Done => {
+                self.inner.lock().status_failures = 0;
+                if transient {
+                    self.arm_retry(RetryKind::Engine);
+                } else {
+                    self.clear_retry();
+                }
             }
+            Published::Failed => self.retry_status_write(),
             Published::Stale => {
                 self.inner.lock().dirty = true;
                 self.changed.notify_all();
@@ -1715,7 +1831,7 @@ impl Shared {
                     .collect();
                 let encoded = format_status(generation.unwrap_or(0), &statuses);
                 let published = self.publish(&scripts, &path, &folder.token, &encoded);
-                self.settle_publish(published);
+                self.settle_publish(published, false);
                 return;
             }
             FolderState::Absent { generation, path } => {
@@ -1738,7 +1854,8 @@ impl Shared {
         let mut outcomes: BTreeMap<String, ScriptsOutcome> = BTreeMap::new();
         let mut jobs = Vec::new();
         {
-            let inner = self.inner.lock();
+            let mut inner = self.inner.lock();
+            let refresh_live = std::mem::take(&mut inner.refresh_live);
             for (folder_key, target) in &targets {
                 let mut verify = None;
                 if refused.is_none()
@@ -1749,11 +1866,13 @@ impl Shared {
                     if done.token.as_deref() == Some(folder.token.as_str())
                         && done.engine == Some(target.engine)
                     {
-                        outcomes.insert(folder_key.clone(), done.outcome.clone());
-                        continue;
-                    }
-                    if done.token.is_none() {
-                        verify = Some(done.outcome.clone());
+                        if !refresh_live {
+                            outcomes.insert(folder_key.clone(), done.outcome.clone());
+                            continue;
+                        }
+                        verify = Some(Verify::Live);
+                    } else if done.token.is_none() {
+                        verify = Some(Verify::Saved(done.outcome.clone()));
                     }
                 }
                 let work = match (&refused, &load, &unload) {
@@ -1769,16 +1888,25 @@ impl Shared {
                     folder: folder_key.clone(),
                     work,
                     verify,
+                    disabled_intent: inner.keep_disabled.contains(folder_key),
                 });
             }
         }
+        let mut transient = false;
         if !jobs.is_empty() {
             let Some(results) = self.run_engine(coordinator_weak, jobs) else {
                 return;
             };
             let mut inner = self.inner.lock();
-            for (folder_key, outcome) in results {
+            for (folder_key, finished) in results {
                 let engine = targets.get(&folder_key).map(|target| target.engine);
+                transient |= finished.transient;
+                if finished.keep_disabled {
+                    inner.keep_disabled.insert(folder_key.clone());
+                } else {
+                    inner.keep_disabled.remove(&folder_key);
+                }
+                let outcome = finished.outcome;
                 if outcome.is_error() {
                     inner.applied.remove(&folder_key);
                 } else {
@@ -1813,7 +1941,7 @@ impl Shared {
         }
         let encoded = format_status(generation, &statuses);
         let published = self.publish(&scripts, &path, &folder.token, &encoded);
-        self.settle_publish(published);
+        self.settle_publish(published, transient);
     }
 }
 
@@ -1837,24 +1965,37 @@ async fn run_jobs(
         let path = match &job.work {
             Work::Load(path) | Work::Unload(path) | Work::Refuse { path, .. } => path.clone(),
         };
-        if let Some(expected) = job.verify.as_ref()
-            && live_matches(engine, &job.folder, &path, expected).await
-        {
-            results.push((job.folder, expected.clone()));
-            continue;
+        if let Some(verify) = job.verify.as_ref() {
+            match list_extensions(engine, &job.folder).await {
+                Ok(list) => {
+                    if let Some(outcome) = verified(&list, &path, verify, &job.work) {
+                        results.push((job.folder, Finished::settled(outcome)));
+                        continue;
+                    }
+                }
+                Err(error) => {
+                    results.push((
+                        job.folder,
+                        Finished::engine_failed(error).keeping_disabled(job.disabled_intent),
+                    ));
+                    continue;
+                }
+            }
         }
         if halted() {
             return None;
         }
-        let outcome = match &job.work {
-            Work::Load(path) => load_in_profile(engine, &job.folder, path, &halted).await?,
+        let finished = match &job.work {
+            Work::Load(path) => {
+                load_in_profile(engine, &job.folder, path, &halted, job.disabled_intent).await?
+            }
             Work::Unload(path) => unload_in_profile(engine, &job.folder, path, &halted).await?,
             Work::Refuse { path, error } => with_unload_error(
                 unload_in_profile(engine, &job.folder, path, &halted).await?,
                 error,
             ),
         };
-        results.push((job.folder, outcome));
+        results.push((job.folder, finished));
     }
     Some(results)
 }
@@ -1953,7 +2094,7 @@ fn worker(shared: Arc<Shared>, watcher: Arc<FolderWatcher>, coordinator: Weak<Ap
 
 pub struct UserScripts {
     shared: Arc<Shared>,
-    watcher: Arc<FolderWatcher>,
+    watcher: Weak<FolderWatcher>,
     coordinator: Weak<AppCoordinator>,
 }
 
@@ -1989,7 +2130,7 @@ impl UserScripts {
         })));
         let controller = Arc::new(Self {
             shared: Arc::clone(&shared),
-            watcher: Arc::clone(&watcher),
+            watcher: Arc::downgrade(&watcher),
             coordinator: Arc::downgrade(coordinator),
         });
         let weak = Arc::downgrade(coordinator);
@@ -2013,7 +2154,6 @@ impl UserScripts {
             inner.retry = None;
         }
         self.shared.changed.notify_all();
-        self.watcher.stop();
     }
 
     pub fn sync(&self) {
@@ -2053,6 +2193,7 @@ impl UserScripts {
                 return;
             }
             inner.dirty = true;
+            inner.refresh_live = true;
             inner.watch_attempts = 0;
             inner.watch_retry_at = None;
             if self.shared.options.watch_folder && !inner.stream_live {
@@ -2867,6 +3008,25 @@ mod tests {
         ] {
             assert!(!chromium_version(bad), "{bad}");
         }
+        let float_dir = tempfile::tempdir().unwrap();
+        write_generation(float_dir.path(), 1, "x");
+        let float_manifest = json!({
+            "manifest_version": 3.0,
+            "name": "n",
+            "version": "1",
+            "content_scripts": []
+        });
+        std::fs::write(
+            scripts_dir(float_dir.path())
+                .join(EXTENSION_DIR)
+                .join(MANIFEST_FILE),
+            float_manifest.to_string(),
+        )
+        .unwrap();
+        assert!(matches!(
+            read_folder(float_dir.path()).state,
+            FolderState::Invalid { ref error, .. } if error == "manifest_version must be 3"
+        ));
         let dir = tempfile::tempdir().unwrap();
         write_generation(dir.path(), 1, "x");
         let ext = scripts_dir(dir.path()).join(EXTENSION_DIR);
@@ -2887,7 +3047,12 @@ mod tests {
         rig: &Rig,
         path: String,
         loads: bool,
-    ) -> (Arc<AtomicUsize>, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    ) -> (
+        Arc<AtomicUsize>,
+        Arc<AtomicUsize>,
+        Arc<AtomicUsize>,
+        Arc<parking_lot::Mutex<bool>>,
+    ) {
         let enabled = Arc::new(parking_lot::Mutex::new(false));
         let installs = Arc::new(AtomicUsize::new(0));
         let reloads = Arc::new(AtomicUsize::new(0));
@@ -2942,7 +3107,7 @@ mod tests {
                     Ok(json!({}))
                 });
         }
-        (installs, reloads, disables)
+        (installs, reloads, disables, enabled)
     }
 
     #[test]
@@ -2950,7 +3115,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rig = rig(dir.path(), true);
         write_generation(dir.path(), 1, "one");
-        let (installs, reloads, disables) =
+        let (installs, reloads, disables, _enabled) =
             disabled_engine(&rig, extension_path_string(dir.path()), false);
         let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
         pump_until(&rig.app, "the load error", || {
@@ -2970,7 +3135,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rig = rig(dir.path(), true);
         write_generation(dir.path(), 1, "one");
-        let (installs, reloads, disables) =
+        let (installs, reloads, disables, _enabled) =
             disabled_engine(&rig, extension_path_string(dir.path()), true);
         let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
         pump_until(&rig.app, "disabled status", || {
@@ -2996,18 +3161,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rig = rig(dir.path(), false);
         write_generation(dir.path(), 1, "one");
-        let (_installs, _reloads, disables) =
+        let (_installs, _reloads, disables, enabled) =
             disabled_engine(&rig, extension_path_string(dir.path()), true);
         let stopper: Arc<Mutex<Option<Weak<Shared>>>> = Arc::new(Mutex::new(None));
         let enabled_by_install = Arc::new(AtomicUsize::new(0));
         {
             let stopper = Arc::clone(&stopper);
             let enabled_by_install = Arc::clone(&enabled_by_install);
+            let enabled = Arc::clone(&enabled);
             rig.engine
                 .set_service_handler("ac_extensions_install", move |_, _| {
                     if let Some(shared) = stopper.lock().as_ref().and_then(Weak::upgrade) {
                         shared.inner.lock().stopped = true;
                     }
+                    *enabled.lock() = true;
                     enabled_by_install.fetch_add(1, Ordering::SeqCst);
                     Ok(json!({ "id": "scripts-ext-id" }))
                 });
@@ -3028,7 +3195,194 @@ mod tests {
             disables.load(Ordering::SeqCst) == 1
         });
         assert!(scripts.shared.halted());
+        assert!(
+            !*enabled.lock(),
+            "the copy the install enabled ends disabled"
+        );
         scripts.stop();
+    }
+
+    #[test]
+    fn a_failed_disable_keeps_the_disabled_choice_until_a_retry_confirms_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let (installs, _reloads, disables, enabled) =
+            disabled_engine(&rig, extension_path_string(dir.path()), true);
+        let refusals = Arc::new(AtomicUsize::new(0));
+        {
+            let refusals = Arc::clone(&refusals);
+            let enabled = Arc::clone(&enabled);
+            let disables = Arc::clone(&disables);
+            rig.engine
+                .set_service_handler("ac_extensions_set_enabled", move |_, args| {
+                    if args["enabled"] != json!(false) {
+                        return Ok(json!({}));
+                    }
+                    if refusals.fetch_add(1, Ordering::SeqCst) == 0 {
+                        return Err(ardia_engine::EngineError::failed("the profile is busy"));
+                    }
+                    disables.fetch_add(1, Ordering::SeqCst);
+                    *enabled.lock() = false;
+                    Ok(json!({}))
+                });
+        }
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        pump_until(&rig.app, "the retried disable", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["disabled"] == json!(true)
+        });
+        assert!(!*enabled.lock());
+        assert_eq!(disables.load(Ordering::SeqCst), 1);
+        assert_eq!(installs.load(Ordering::SeqCst), 2);
+        assert!(scripts.shared.inner.lock().keep_disabled.is_empty());
+        scripts.stop();
+    }
+
+    #[test]
+    fn a_transient_engine_failure_is_retried_without_another_folder_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let lists = Arc::new(AtomicUsize::new(0));
+        {
+            let lists = Arc::clone(&lists);
+            let loaded = Arc::clone(&rig.loaded);
+            rig.engine
+                .set_service_handler("ac_extensions_list", move |_, _| {
+                    if lists.fetch_add(1, Ordering::SeqCst) == 0 {
+                        return Err(ardia_engine::EngineError::failed("the profile is busy"));
+                    }
+                    let list = match loaded.lock().clone() {
+                        Some(path) => json!([{
+                            "id": "scripts-ext-id",
+                            "path": path,
+                            "enabled": true,
+                            "state": "ENABLED",
+                            "blockedByPolicy": false,
+                            "errors": []
+                        }]),
+                        None => json!([]),
+                    };
+                    Ok(json!({ "extensions": list }))
+                });
+        }
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        pump_until(&rig.app, "the retried install", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["ok"] == json!(true)
+        });
+        assert_eq!(rig.installs.load(Ordering::SeqCst), 1);
+        pump_until(&rig.app, "settled", || settled(&scripts));
+        assert!(scripts.shared.inner.lock().retry.is_none());
+        scripts.stop();
+    }
+
+    #[test]
+    fn a_wake_reports_a_copy_the_user_disabled_without_reinstalling_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        pump_until(&rig.app, "generation 1", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["ok"] == json!(true)
+        });
+        pump_until(&rig.app, "settled", || settled(&scripts));
+        let path = extension_path_string(dir.path());
+        rig.engine
+            .set_service_handler("ac_extensions_list", move |_, _| {
+                Ok(json!({ "extensions": [{
+                    "id": "scripts-ext-id",
+                    "path": path,
+                    "enabled": false,
+                    "state": "DISABLED",
+                    "blockedByPolicy": false,
+                    "errors": []
+                }] }))
+            });
+        scripts.wake();
+        pump_until(&rig.app, "the disabled copy reported", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["disabled"] == json!(true)
+        });
+        assert_eq!(rig.installs.load(Ordering::SeqCst), 1);
+        scripts.stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unfinished_install_report_that_fails_to_write_is_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        std::fs::write(scripts_dir(dir.path()).join(GENERATION_FILE), "2\n").unwrap();
+        let blocker = scripts_dir(dir.path()).join(STATUS_FILE);
+        std::fs::create_dir_all(&blocker).unwrap();
+        let scripts = UserScripts::start_with_options(
+            &rig.app,
+            dir.path().to_path_buf(),
+            Options {
+                first_retry: Duration::from_millis(50),
+                max_retry: Duration::from_millis(200),
+                watch_folder: false,
+            },
+        );
+        pump_until(&rig.app, "the first failed write", || {
+            scripts.shared.inner.lock().status_failures >= 1
+        });
+        std::fs::remove_dir(&blocker).unwrap();
+        pump_until(&rig.app, "the unfinished install reported", || {
+            status(dir.path())["profiles"][&profile_name(&rig.app)]["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("didn't finish"))
+        });
+        scripts.stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_scripts_folder_replaced_during_a_pass_is_reconciled_in_its_new_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        let data = dir.path().to_path_buf();
+        let fired = Arc::new(AtomicUsize::new(0));
+        {
+            let fired = Arc::clone(&fired);
+            *scripts.shared.before_publish.lock() = Some(Box::new(move || {
+                if fired.fetch_add(1, Ordering::SeqCst) == 0 {
+                    std::fs::rename(scripts_dir(&data), data.join("Scripts-old")).unwrap();
+                    write_generation(&data, 2, "two");
+                }
+            }));
+        }
+        pump_until(&rig.app, "generation 2 in the new folder", || {
+            status_generation(dir.path()) == Some(2)
+        });
+        assert!(
+            std::fs::symlink_metadata(dir.path().join("Scripts-old").join(STATUS_FILE)).is_err()
+        );
+        scripts.stop();
+    }
+
+    #[test]
+    fn stopping_leaves_watcher_teardown_to_the_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        let scripts = UserScripts::start_with_options(
+            &rig.app,
+            dir.path().to_path_buf(),
+            Options {
+                watch_folder: true,
+                ..FAST
+            },
+        );
+        pump_until(&rig.app, "the first live stream", || {
+            scripts.shared.inner.lock().stream_live
+        });
+        let watcher = scripts.watcher.clone();
+        scripts.stop();
+        pump_until(&rig.app, "the worker to drop the watcher", || {
+            watcher.upgrade().is_none()
+        });
     }
 
     #[test]
@@ -3036,7 +3390,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rig = rig(dir.path(), true);
         write_generation(dir.path(), 1, "one");
-        let (installs, _reloads, disables) =
+        let (installs, _reloads, disables, _enabled) =
             disabled_engine(&rig, extension_path_string(dir.path()), true);
         let lists = Arc::new(AtomicUsize::new(0));
         {
@@ -3102,16 +3456,14 @@ mod tests {
             }));
         }
         pump_until(&rig.app, "the shared budget to run out", || {
-            scripts
-                .shared
-                .inner
-                .lock()
-                .retry
-                .is_some_and(|retry| retry.at.is_none() && retry.attempts > retry.kind.limit())
+            let inner = scripts.shared.inner.lock();
+            !inner.in_pass
+                && inner.status_failures >= STATUS_WRITE_RETRIES
+                && inner.retry.is_some_and(|retry| retry.at.is_none())
         });
         pump_for(&rig.app, Duration::from_millis(100));
         let spent = passes(&scripts);
-        assert!(spent <= u64::from(TROUBLE_RETRIES) + 3, "{spent}");
+        assert!(spent <= 2 * u64::from(STATUS_WRITE_RETRIES) + 3, "{spent}");
         pump_for(&rig.app, Duration::from_millis(100));
         assert_eq!(passes(&scripts), spent);
         scripts.stop();
@@ -3175,7 +3527,11 @@ mod tests {
             inner.stream_live && inner.passes > 0 && !inner.in_pass && !inner.dirty
         });
         let starts = scripts.shared.inner.lock().watch_starts;
-        scripts.watcher.refuse_restarts(2);
+        scripts
+            .watcher
+            .upgrade()
+            .expect("the worker holds the watcher")
+            .refuse_restarts(2);
         scripts.wake();
         pump_until(&rig.app, "the stream to come back", || {
             let inner = scripts.shared.inner.lock();

@@ -59,7 +59,8 @@ impl Basis {
         let record_same = state.records.get(name).is_some_and(|record| {
             record.enabled && record.approved.as_deref() == Some(self.approved.as_str())
         });
-        same_copy
+        !state.stopped
+            && same_copy
             && listing_official
             && baseline_same
             && record_same
@@ -70,6 +71,8 @@ impl Basis {
 }
 
 pub const FIRST_RETRY: Duration = Duration::from_secs(10 * 60);
+const FIRST_SAVE_RETRY: Duration = Duration::from_secs(1);
+const SAVE_RETRIES: u32 = 4;
 pub const LAST_RETRY: Duration = Duration::from_secs(6 * 60 * 60);
 
 #[derive(Clone, Debug, Default)]
@@ -80,6 +83,8 @@ pub struct UpdateRetries {
     pub waiting_noted: std::collections::HashSet<String>,
     pub auto_noted: std::collections::HashSet<String>,
     pub reconciling: bool,
+    pub reconcile_again: bool,
+    pub unsaved: std::collections::HashMap<String, u32>,
 }
 
 pub fn prompt_count(reason: PromptReason) -> &'static str {
@@ -187,15 +192,46 @@ impl PluginService {
         let pin = self.folders.pin.clone();
         {
             let mut state = self.state.lock();
-            if state.update_retries.reconciling || state.stopped {
+            if state.stopped {
+                return;
+            }
+            if state.update_retries.reconciling {
+                state.update_retries.reconcile_again = true;
                 return;
             }
             state.update_retries.reconciling = true;
         }
-        for entry in &pin {
-            self.reconcile_one(entry);
+        loop {
+            for entry in &pin {
+                self.reconcile_one(entry);
+            }
+            let mut state = self.state.lock();
+            if state.update_retries.reconcile_again && !state.stopped {
+                state.update_retries.reconcile_again = false;
+                continue;
+            }
+            state.update_retries.reconcile_again = false;
+            state.update_retries.reconciling = false;
+            break;
         }
-        self.state.lock().update_retries.reconciling = false;
+    }
+
+    fn retry_unsaved(&self, state: &mut State, name: &str) {
+        let attempts = state
+            .update_retries
+            .unsaved
+            .entry(name.to_owned())
+            .or_insert(0);
+        if *attempts >= SAVE_RETRIES {
+            log::warn!(
+                "[plugins] stopped retrying {name}'s approval after {attempts} failed saves"
+            );
+            return;
+        }
+        *attempts += 1;
+        let wait = FIRST_SAVE_RETRY.saturating_mul(1u32 << (*attempts - 1).min(16));
+        ardia_telemetry::counts::count("official_approval_saves_retried");
+        self.retry_later(wait);
     }
 
     fn reconcile_one(&self, entry: &PinEntry) {
@@ -229,11 +265,14 @@ impl PluginService {
                     && listing.hash.as_deref().is_some_and(|hash| hash != approved)
                     && listing.legacy_hash.as_deref() == Some(approved.as_str())
             };
+            let listed = state.listings.get(name);
             let candidate = state
                 .candidates
                 .get(name)
-                .filter(|c| c.read.manifest.is_some() && c.hash.is_some());
-            let listed = state.listings.get(name);
+                .filter(|c| c.read.manifest.is_some() && c.hash.is_some())
+                .filter(|c| {
+                    !listed.is_some_and(|l| l.folder_id == c.folder_id && l.hash == c.hash)
+                });
             let active = listed.filter(|l| l.folder_id == pinned_folder(entry));
             let migrate = |listing: &Listing, source: Source, keep: bool, follow_up: bool| {
                 Basis::of(&approved, source, listing).map(|basis| {
@@ -333,10 +372,10 @@ impl PluginService {
         };
         match step {
             Step::Migrate(candidate, hash, follow_up, basis) => {
-                ardia_telemetry::counts::count("official_migrations_kept");
                 if !self.adopt_exact_approval(name, &hash, &basis) {
                     return;
                 }
+                ardia_telemetry::counts::count("official_migrations_kept");
                 match candidate {
                     Some(candidate) => self.promote_update(&candidate, &hash),
                     None => {
@@ -466,8 +505,10 @@ impl PluginService {
         if let Err(error) = write_records(&self.folders.data_dir, &state.records) {
             log::warn!("[plugins] couldn't save plugins.json: {error}");
             state.records.insert(name.to_owned(), before);
+            self.retry_unsaved(&mut state, name);
             return false;
         }
+        state.update_retries.unsaved.remove(name);
         true
     }
 
@@ -502,8 +543,10 @@ impl PluginService {
         if let Err(error) = write_records(&self.folders.data_dir, &state.records) {
             log::warn!("[plugins] couldn't save plugins.json: {error}");
             state.records.insert(name.to_owned(), before);
+            self.retry_unsaved(&mut state, name);
             return false;
         }
+        state.update_retries.unsaved.remove(name);
         true
     }
 

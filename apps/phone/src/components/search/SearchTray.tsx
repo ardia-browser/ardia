@@ -4,12 +4,13 @@ import { createContext, memo, startTransition, useCallback, useContext, useEffec
 import { labLog, labTrace, markShownFrame, traceSlice } from "../../platform/lab";
 import { hardwareKeyboardShown, system, type KeyboardWarmUp } from "@ardia/phone-native";
 import { IncognitoEyes } from "../ui/IncognitoEyes";
+import { IncognitoMark } from "../ui/IncognitoMark";
 import { FabricCatchUp } from "../ui/FabricCatchUp";
 import { countRender } from "../../state/app/interactionPerf";
 import { AppState, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewInstance } from "react-native";
 import { SheetScrollContext, SheetScrollView, sheetPullTranslation, type SheetScroll } from "../ui/Sheet";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { cancelAnimation, FadeIn, FadeOut, ReduceMotion, runOnJS, runOnUI, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { cancelAnimation, FadeIn, FadeInLeft, FadeOut, FadeOutLeft, ReduceMotion, runOnJS, runOnUI, useAnimatedProps, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import type { GestureType } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { activateRow, cancelSearch, pageCovered, submitSearch, toggleTrayIncognito } from "../../state/browse/store";
@@ -1177,21 +1178,10 @@ const letKeyboardGo = () => putKeyboardAway();
 const resultsIn = FadeIn.duration(trayMotion.resultsIn);
 const resultsOut = FadeOut.duration(trayMotion.resultsIn);
 
-const modeToggleIn = () => {
-  "worklet";
-  return {
-    initialValues: { opacity: 0, transform: [{ scale: 0.9 }] },
-    animations: { opacity: withSpring(1, trayMotion.modeToggle), transform: [{ scale: withSpring(1, trayMotion.modeToggle) }] },
-  };
-};
-
-const modeToggleOut = () => {
-  "worklet";
-  return {
-    initialValues: { opacity: 1, transform: [{ scale: 1 }] },
-    animations: { opacity: withSpring(0, trayMotion.modeToggle), transform: [{ scale: withSpring(0.9, trayMotion.modeToggle) }] },
-  };
-};
+const labelSlide = 25;
+const modeAccessoryMotion = { duration: 200, easing: tabsCurve.easeInOut };
+const micIn = FadeInLeft.duration(modeAccessoryMotion.duration).easing(modeAccessoryMotion.easing);
+const micOut = FadeOutLeft.duration(modeAccessoryMotion.duration).easing(modeAccessoryMotion.easing);
 
 let trayInput: TrayInputHandle | null = null;
 
@@ -1314,7 +1304,7 @@ function FieldInput({ first, closing, standby = false, reveal }: { first: boolea
             }}
           />
         ) : (
-          <VoiceButton />
+          <VoiceButton panel={panelField} />
         )}
         {panelField ? <PanelIncognitoToggle /> : <IncognitoToggle />}
         </View>
@@ -1323,13 +1313,22 @@ function FieldInput({ first, closing, standby = false, reveal }: { first: boolea
   );
 }
 
-function VoiceButton() {
+function VoiceButton({ panel }: { panel: boolean }) {
   const theme = useTrayTheme();
   const incognito = useIncognito();
   const { fontScale } = useWindowDimensions();
   const button = useRef<ViewInstance>(null);
   if (incognito || fontScale > LARGE_FONT_SCALE || !canSearchByVoice()) return null;
-  return <FieldAccessory testID="trayVoice" buttonRef={button} icon={iconRoles.voice} label={VOICE_SEARCH} color={theme.foregroundTertiary} onPress={() => presentVoiceSearchFrom(() => button.current)} />;
+  const mic = <FieldAccessory testID="trayVoice" buttonRef={button} style={panel ? styles.panelVoiceButton : undefined} icon={iconRoles.voice} label={VOICE_SEARCH} color={theme.foregroundTertiary} onPress={() => presentVoiceSearchFrom(() => button.current)} />;
+  if (!panel) return mic;
+  return (
+    <>
+      <View style={styles.panelVoiceSlot} />
+      <Animated.View entering={micIn} exiting={micOut} pointerEvents="box-none" style={styles.panelVoice}>
+        {mic}
+      </Animated.View>
+    </>
+  );
 }
 
 const VOICE_SEARCH = "Voice Search";
@@ -1342,7 +1341,7 @@ function IncognitoToggle() {
   return (
     <ToggleIconButton testID="trayIncognito" checked={on} onChange={toggleTrayIncognito} label={INCOGNITO} role="switch" visual={searchPanel.eyes}>
       <View testID="trayIncognitoGlyph">
-        <IncognitoEyes incognito={on} size={searchPanel.eyes} color={theme.label} />
+        <IncognitoEyes incognito={on} size={searchPanel.eyes} color={Platform.OS === "android" ? theme.foregroundTertiary : theme.label} />
       </View>
     </ToggleIconButton>
   );
@@ -1352,15 +1351,32 @@ function PanelIncognitoToggle() {
   const theme = useTrayTheme();
   const on = useIncognito();
   const { fontScale } = useWindowDimensions();
+  const showLabel = on && fontScale <= LARGE_FONT_SCALE;
+  const [retainLabel, setRetainLabel] = useState(showLabel);
+  const labelProgress = useSharedValue(0);
+  useEffect(() => {
+    if (showLabel) {
+      setRetainLabel(true);
+      labelProgress.set(withTiming(1, modeAccessoryMotion));
+    } else {
+      labelProgress.set(withTiming(0, modeAccessoryMotion, (finished) => {
+        if (finished) runOnJS(setRetainLabel)(false);
+      }));
+    }
+  }, [labelProgress, showLabel]);
+  const labelMotion = useAnimatedStyle(() => {
+    const progress = labelProgress.get();
+    return { opacity: progress, transform: [{ translateX: (1 - progress) * labelSlide }] };
+  });
   return (
     <ToggleIconButton testID="trayIncognito" checked={on} onChange={toggleTrayIncognito} label={INCOGNITO} role="switch" visual={searchPanel.eyes} style={styles.panelIncognitoToggle}>
-      {on && fontScale <= LARGE_FONT_SCALE ? (
-        <Animated.Text testID="trayIncognitoLabel" entering={modeToggleIn} exiting={modeToggleOut} numberOfLines={1} style={[styles.panelIncognitoLabel, { color: searchPanel.incognito.label }]}>
+      {showLabel || retainLabel ? (
+        <Animated.Text testID="trayIncognitoLabel" numberOfLines={1} style={[styles.panelIncognitoLabel, { color: searchPanel.incognito.label }, labelMotion]}>
           {INCOGNITO}
         </Animated.Text>
       ) : null}
       <View testID="trayIncognitoGlyph">
-        <IncognitoEyes incognito={on} size={searchPanel.eyes} color={theme.label} />
+        <IncognitoEyes incognito={on} size={searchPanel.eyes} color={Platform.OS === "android" ? theme.foregroundTertiary : theme.label} />
       </View>
     </ToggleIconButton>
   );
@@ -1438,6 +1454,7 @@ const TrayRows = memo(function TrayRows({ dismissDrag }: { dismissDrag: GestureT
         <Animated.View key="caption" testID="searchPanelCaption" entering={resultsIn} exiting={resultsOut} style={styles.rows}>
           {currentPage ? <View style={styles.searchPanelRowsContent}>{currentPage}</View> : null}
           <View style={[styles.rows, styles.incognitoNote]}>
+            {Platform.OS === "android" ? <IncognitoMark size={64} color={searchPanel.incognito.caption} /> : null}
             <Text style={[styles.searchPanelCaption, styles.centered, { color: searchPanel.incognito.caption }]}>You’re browsing Incognito</Text>
           </View>
         </Animated.View>
@@ -1448,6 +1465,7 @@ const TrayRows = memo(function TrayRows({ dismissDrag }: { dismissDrag: GestureT
     return (
       <GestureDetector gesture={dismissDrag}>
         <Animated.View key="caption" entering={resultsIn} exiting={resultsOut} style={[styles.rows, styles.incognitoNote]}>
+          {Platform.OS === "android" ? <IncognitoMark size={64} color={tabsInk.onDarkSoft} /> : null}
           <Text style={[font.title3, styles.semibold, styles.centered, { color: tabsInk.onDarkSoft }]}>You’re browsing Incognito</Text>
         </Animated.View>
       </GestureDetector>
@@ -1754,7 +1772,19 @@ const styles = StyleSheet.create({
     ...smoothCorners,
   },
   searchPanelInput: { flex: 1, paddingVertical: 0 },
-  panelIncognitoToggle: { width: "auto", minWidth: slotAround(searchPanel.eyes).width, flexDirection: "row", gap: searchPanel.eyesGap, paddingHorizontal: space.xs },
+  panelVoiceSlot: { width: searchPanel.accessorySlot - space.s },
+  panelVoice: { position: "absolute", end: searchPanel.accessorySlot, top: 0, bottom: 0, justifyContent: "center" },
+  panelVoiceButton: { width: searchPanel.accessorySlot, height: searchPanel.accessorySlot, paddingStart: space.m },
+  panelIncognitoToggle: {
+    width: "auto",
+    minWidth: searchPanel.accessorySlot,
+    height: searchPanel.accessorySlot,
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: searchPanel.eyesGap,
+    paddingStart: space.xs,
+    paddingEnd: (searchPanel.accessorySlot - searchPanel.eyes) / 2,
+  },
   panelIncognitoLabel: { fontSize: searchPanel.incognitoLabel, fontWeight: "600" },
   searchPanelWeight: { fontWeight: "500" },
   searchPanelRowsContent: { paddingHorizontal: searchPanel.rowInset, paddingBottom: searchPanel.bottom },

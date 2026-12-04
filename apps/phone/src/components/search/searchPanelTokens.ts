@@ -1,9 +1,9 @@
 import { trayMaxHeight } from "../../lib/trayMotion";
-import { browseLayout, capsule, controlSize, floatingBarLayout, floatingPanelLayout, font, glyphSlot, space, stroke } from "../ui/tokens";
+import { browseLayout, capsule, floatingBarLayout, floatingPanelLayout, font, glyphSlot, space, stroke } from "../ui/tokens";
 
 export const searchPanel = {
   fieldHeight: browseLayout.searchFieldHeight,
-  accessorySlot: controlSize.hitTarget,
+  accessorySlot: 48,
   fieldInset: space.l,
   fieldLeading: space.xl,
   fieldTrailing: space.s,

@@ -96,6 +96,13 @@ pub struct Tab {
     #[serde(skip)]
     pub profile_generation: u64,
     pub url: String,
+    #[serde(
+        default,
+        skip_serializing_if = "json::is_false",
+        serialize_with = "json::serialize_true",
+        deserialize_with = "json::true_flag"
+    )]
+    pub kept_empty: bool,
     #[serde(default, deserialize_with = "json::lenient")]
     pub title: String,
     #[serde(default, deserialize_with = "json::lenient")]
@@ -261,6 +268,7 @@ impl Tab {
             profile_id,
             profile_generation: 0,
             url,
+            kept_empty: false,
             title: String::new(),
             favicon: None,
             pin: None,
@@ -296,6 +304,7 @@ impl Tab {
 
     pub fn apply_snapshot(&mut self, snapshot: TabSnapshot, now: Millis) {
         self.url = snapshot.url;
+        self.kept_empty = snapshot.kept_empty && self.url.is_empty();
         self.title = snapshot.title;
         self.favicon = snapshot.favicon;
         self.pin = snapshot.pin;
@@ -313,6 +322,11 @@ impl Tab {
             self.restored_at = Some(now);
         }
         self.extra = snapshot.extra;
+    }
+
+    pub fn set_url(&mut self, url: String) {
+        self.url = url;
+        self.kept_empty &= self.url.is_empty();
     }
 
     pub fn is_pinned(&self) -> bool {
@@ -421,6 +435,7 @@ impl Tab {
     pub fn snapshot(&self) -> TabSnapshot {
         TabSnapshot {
             url: self.url.clone(),
+            kept_empty: self.kept_empty,
             title: self.title.clone(),
             favicon: self.favicon.clone(),
             pin: self.pin.clone(),
@@ -453,6 +468,13 @@ impl Tab {
 #[serde(rename_all = "camelCase")]
 pub struct TabSnapshot {
     pub url: String,
+    #[serde(
+        default,
+        skip_serializing_if = "json::is_false",
+        serialize_with = "json::serialize_true",
+        deserialize_with = "json::true_flag"
+    )]
+    pub kept_empty: bool,
     #[serde(default, deserialize_with = "json::lenient")]
     pub title: String,
     #[serde(default, deserialize_with = "json::lenient")]

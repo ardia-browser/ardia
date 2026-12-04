@@ -4,7 +4,8 @@ import { useBrowser, type BrowserState } from "../browser/store";
 import { inPinnedContainer, isIncognitoProfile, isPinnedRow, pinnedSectionTitle, pinSection, viewTabIds } from "../browser/model";
 import { groupOf } from "../pins/tabGrouping";
 import { innermostGroupOf } from "../groups/groupNesting";
-import { withSplitRows } from "../splits/splits";
+import { MAX_SPLIT_PANES, splitOf, splitViewAvailable, withSplitRows } from "../splits/splits";
+import { openSelectionInSplit } from "../splits/actions";
 import { bookmarkTabs, copyUrls, newGroupWithSelection } from "./actions";
 import { noteSelectionRemovedFromGroups } from "../telemetry/usage";
 import { bookmarksShown } from "../bookmarks/visibility";
@@ -27,12 +28,16 @@ export function closeSelectionByKey(windowId: string, user: ByUser | undefined):
 function multiTabMenuFacts(s: BrowserState, windowId: string, ids: string[]) {
   const tabs = ids.map((id) => s.tabs[id]!);
   const chosen = new Set(ids);
+  const oneProfile = tabs.every((t) => t.profileId === tabs[0]?.profileId);
+  const splitEligible = splitViewAvailable && ids.length >= 2 && oneProfile && tabs.every((t) => pinSection(t) !== "tile") && ids.every((id) => !splitOf(s, id));
   return {
     tabs,
     allPinned: tabs.every((t) => t.pin),
     allTiles: tabs.every((t) => pinSection(t) === "tile"),
     incognito: tabs.some((t) => isIncognitoProfile(t.profileId)),
     others: viewTabIds(s, windowId).filter((id) => !chosen.has(id) && !inPinnedContainer(s, id)),
+    canSplit: splitEligible && ids.length <= MAX_SPLIT_PANES,
+    offerSplit: splitEligible,
   };
 }
 
@@ -65,6 +70,7 @@ export function multiTabMenuItems(s: BrowserState, windowId: string, ids: string
     [
       ...withAlternate({ id: "copy", title: `Copy ${n} Links`, symbol: "link" }, { id: "copyMd", title: `Copy ${n} Links as Markdown`, symbol: "link" }, null),
       { id: "duplicate", title: `Duplicate ${n} Tabs`, symbol: "plus.square.on.square" },
+      ...(f.offerSplit ? [{ id: "splitSelection", title: `Open ${n} Tabs in Split View`, symbol: n >= 3 ? "rectangle.split.3x1" : "rectangle.split.2x1", enabled: f.canSplit }] : []),
     ],
     [
       f.allPinned ? { id: "unpin", title: `Unpin ${n} Tabs`, symbol: "pin.slash" } : { id: "pinRows", title: `Pin ${n} Tabs`, symbol: "pin" },
@@ -100,6 +106,7 @@ export async function openMultiMenu(windowId: string, shown: string[]) {
   else if (choice === "pinTiles") s.pinTabs(ids, true, false);
   else if (choice === "pinRows") s.pinTabs(ids, true, true);
   else if (choice === "duplicate") ids.forEach((id) => store().duplicateTab(id));
+  else if (choice === "splitSelection") openSelectionInSplit(windowId, ids, consent);
   else if (choice === "newGroup") newGroupWithSelection(windowId, ids);
   else if (choice === "ungroup") {
     const leaving = withSplitRows(s, ids).filter((id) => innermostGroupOf(s.groups, id)).length;

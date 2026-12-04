@@ -208,6 +208,7 @@ pub fn regular_chain(all: &Groups, tab: &str) -> Vec<Arc<TabGroup>> {
 pub struct Pages {
     pub seen: HashMap<String, String>,
     pub from_sync: HashMap<String, HashSet<String>>,
+    pub cleaned_last: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -353,6 +354,221 @@ fn orphans(
         .collect()
 }
 
+fn recorded_groups(state: &ScopeState) -> IndexMap<String, OpenGroupValue> {
+    let mut out = IndexMap::new();
+    for (k, r) in state.records_with(OPEN_GROUP) {
+        if r.v.is_null() {
+            continue;
+        }
+        if let Some(key) = k.strip_prefix(OPEN_GROUP)
+            && let Some(value) = open_group_value(Some(&r.v))
+        {
+            out.insert(key.to_owned(), value);
+        }
+    }
+    out
+}
+
+fn group_chain(
+    group: Option<&str>,
+    group_values: &IndexMap<String, OpenGroupValue>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut at = group.map(str::to_owned);
+    while let Some(g) = at {
+        if !group_values.contains_key(&g) || !seen.insert(g.clone()) {
+            break;
+        }
+        at = group_values[&g].p.clone();
+        out.push(g);
+    }
+    out.reverse();
+    out.truncate(ardia_state::groups::MAX_GROUP_DEPTH + 1);
+    out
+}
+
+fn place_in_recorded_group(
+    groups: &mut Groups,
+    profile: &ProfileId,
+    window: &WindowId,
+    tab: &TabId,
+    group_key: Option<&str>,
+    group_values: &IndexMap<String, OpenGroupValue>,
+    now: i64,
+) -> bool {
+    let chain = group_chain(group_key, group_values);
+    let wanted: HashSet<&str> = chain.iter().map(String::as_str).collect();
+    let mut edited = false;
+    let ids: Vec<GroupId> = groups.keys().cloned().collect();
+    for id in ids {
+        let Some(g) = groups.get(&id) else {
+            continue;
+        };
+        if g.pinned || g.profile_id != *profile || g.window_id != *window {
+            continue;
+        }
+        let key = g.pin_key().to_owned();
+        if wanted.contains(key.as_str()) {
+            if !g.tab_ids.contains(tab) {
+                let mut group = (**g).clone();
+                group.tab_ids.push(tab.clone());
+                groups.insert(id, Arc::new(group));
+                edited = true;
+            }
+        } else if g.tab_ids.contains(tab) {
+            let mut group = (**g).clone();
+            group.tab_ids.retain(|id| id != tab);
+            if group.tab_ids.is_empty() {
+                groups.shift_remove(&id);
+            } else {
+                groups.insert(id, Arc::new(group));
+            }
+            edited = true;
+        }
+    }
+    let mut id_of: HashMap<String, GroupId> = groups
+        .values()
+        .filter(|g| g.window_id == *window && g.profile_id == *profile && !g.pinned)
+        .map(|g| (g.pin_key().to_owned(), g.id.clone()))
+        .collect();
+    for key in &chain {
+        if id_of.contains_key(key) {
+            continue;
+        }
+        let Some(look) = group_values.get(key) else {
+            continue;
+        };
+        let id = if groups.contains_key(key.as_str()) {
+            new_group_id()
+        } else {
+            GroupId::new(key.as_str())
+        };
+        let mut group = TabGroup::new(
+            id.clone(),
+            window.clone(),
+            profile.clone(),
+            vec![tab.clone()],
+            now,
+        );
+        if id.as_str() != key {
+            group.pin_key = Some(key.clone());
+        }
+        group.name = look.n.clone();
+        group.icon = look.i.clone();
+        group.color = look.c;
+        groups.insert(id.clone(), Arc::new(group));
+        id_of.insert(key.clone(), id);
+        edited = true;
+    }
+    for key in &chain {
+        let Some(id) = id_of.get(key) else {
+            continue;
+        };
+        let parent = group_values
+            .get(key)
+            .and_then(|v| v.p.as_ref())
+            .and_then(|p| id_of.get(p))
+            .cloned();
+        if let Some(g) = groups.get_mut(id)
+            && g.parent_id != parent
+        {
+            Arc::make_mut(g).parent_id = parent;
+            edited = true;
+        }
+    }
+    edited
+}
+
+fn with_recorded_details(
+    s: &BrowserState,
+    profile: &ProfileId,
+    updates: &[(TabId, OpenTabValue)],
+    groups: &IndexMap<String, OpenGroupValue>,
+) -> Option<BrowserState> {
+    if updates.is_empty() {
+        return None;
+    }
+    let mut next = s.clone();
+    let mut edited = false;
+    {
+        let tabs = Arc::make_mut(&mut next.tabs);
+        for (id, value) in updates {
+            if let Some(tab) = tabs.get_mut(id)
+                && tab.title != value.t
+            {
+                Arc::make_mut(tab).title = value.t.clone();
+                edited = true;
+            }
+        }
+    }
+    let mut all: Groups = (*next.groups).clone();
+    let before = all.clone();
+    let mut groups_edited = false;
+    for (id, value) in updates {
+        let Some(tab) = next.tabs.get(id) else {
+            continue;
+        };
+        if tab.profile_id != *profile {
+            continue;
+        }
+        if place_in_recorded_group(
+            &mut all,
+            profile,
+            &tab.window_id,
+            id,
+            value.g.as_deref(),
+            groups,
+            value.a,
+        ) {
+            groups_edited = true;
+        }
+    }
+    if !edited && !groups_edited {
+        return None;
+    }
+    if groups_edited {
+        groups::reparent(&mut all, &before);
+        next.groups = Arc::new(all);
+    }
+    Some(next)
+}
+
+fn take_live_details(cx: &CycleContext, profile: &ProfileId, state: &ScopeState) {
+    let s = cx.host.state();
+    let local = local_open_tabs(&s, profile);
+    let cleaned_now = cleaned_up_here(&s, profile);
+    let groups = recorded_groups(state);
+    let updates = with_pages(cx, profile, |pages| {
+        let mut updates = Vec::new();
+        for (key, copies) in &local.by_key {
+            if !pages.cleaned_last.contains(key) || cleaned_now.contains(key) {
+                continue;
+            }
+            let k = format!("{OPEN_TAB}{key}");
+            let Some(value) = state
+                .records
+                .get(&k)
+                .filter(|r| !r.v.is_null())
+                .and_then(|r| open_tab_value(Some(&r.v)))
+            else {
+                continue;
+            };
+            for tab in copies {
+                updates.push((tab.id.clone(), value.clone()));
+            }
+        }
+        pages.cleaned_last = cleaned_now;
+        updates
+    });
+    if updates.is_empty() {
+        return;
+    }
+    let _ = cx
+        .host
+        .update_state(|s| (with_recorded_details(s, profile, &updates, &groups), ()));
+}
+
 fn adopt_matching_tabs(
     cx: &CycleContext,
     profile: &ProfileId,
@@ -393,21 +609,40 @@ fn adopted_tabs(
         return None;
     }
     let mut next = s.clone();
-    let tabs = Arc::make_mut(&mut next.tabs);
-    for t in s.tabs.values() {
-        if t.profile_id != *profile {
-            continue;
-        }
-        let Some(to) = renamed.get(t.pin_key()) else {
-            continue;
-        };
-        if let Some(tab) = tabs.get_mut(&t.id) {
-            Arc::make_mut(tab).pin_key = if *to == t.id.as_str() {
-                None
-            } else {
-                Some(to.clone())
+    {
+        let tabs = Arc::make_mut(&mut next.tabs);
+        for t in s.tabs.values() {
+            if t.profile_id != *profile {
+                continue;
+            }
+            let Some(to) = renamed.get(t.pin_key()) else {
+                continue;
             };
+            if let Some(tab) = tabs.get_mut(&t.id) {
+                Arc::make_mut(tab).pin_key = if *to == t.id.as_str() {
+                    None
+                } else {
+                    Some(to.clone())
+                };
+            }
         }
+    }
+    let value_of: HashMap<&str, OpenTabValue> = missing
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.clone()))
+        .collect();
+    let updates: Vec<(TabId, OpenTabValue)> = s
+        .tabs
+        .values()
+        .filter(|t| t.profile_id == *profile)
+        .filter_map(|t| {
+            let to = renamed.get(t.pin_key())?;
+            Some((t.id.clone(), value_of.get(to.as_str())?.clone()))
+        })
+        .collect();
+    if let Some(detailed) = with_recorded_details(&next, profile, &updates, &recorded_groups(state))
+    {
+        next = detailed;
     }
     Some(next)
 }
@@ -468,26 +703,25 @@ pub fn prepare(cx: &CycleContext, profile: &ProfileId, state: &mut ScopeState) {
             }
             let closed: HashSet<String> = closes(cx, profile).into_iter().collect();
             let missing = orphans(&s, profile, state, &closed);
-            if missing.is_empty() {
-                return;
-            }
-            adopt_matching_tabs(cx, profile, state, &missing);
-            let after = cx.host.state();
-            let mut away = closed;
-            away.extend(cleaned_up_here(&after, profile));
-            let keys: Vec<String> = orphans(&after, profile, state, &away)
-                .into_iter()
-                .map(|(k, _)| format!("{OPEN_TAB}{k}"))
-                .collect();
-            if keys.is_empty() {
-                return;
-            }
-            ardia_telemetry::counts::count("sync_open_tabs_wakes");
-            for k in keys {
-                if !state.unapplied.contains(&k) {
-                    state.unapplied.push(k);
+            if !missing.is_empty() {
+                adopt_matching_tabs(cx, profile, state, &missing);
+                let after = cx.host.state();
+                let mut away = closed;
+                away.extend(cleaned_up_here(&after, profile));
+                let keys: Vec<String> = orphans(&after, profile, state, &away)
+                    .into_iter()
+                    .map(|(k, _)| format!("{OPEN_TAB}{k}"))
+                    .collect();
+                if !keys.is_empty() {
+                    ardia_telemetry::counts::count("sync_open_tabs_wakes");
+                    for k in keys {
+                        if !state.unapplied.contains(&k) {
+                            state.unapplied.push(k);
+                        }
+                    }
                 }
             }
+            take_live_details(cx, profile, state);
         }
     }
 }
@@ -497,6 +731,7 @@ pub struct OpenTabsAdapter {
     profile: ProfileId,
     mode: Mode,
     flag: Option<String>,
+    open_at_extract: Option<HashSet<String>>,
 }
 
 pub fn adapters(cx: &CycleContext, profile: &ProfileId) -> Vec<Box<dyn Adapter>> {
@@ -509,6 +744,7 @@ pub fn adapters(cx: &CycleContext, profile: &ProfileId) -> Vec<Box<dyn Adapter>>
         profile: profile.clone(),
         mode,
         flag: flag(cx, profile),
+        open_at_extract: None,
     })]
 }
 
@@ -839,6 +1075,13 @@ impl Adapter for OpenTabsAdapter {
                     return None;
                 }
                 let s = self.cx.view.profile_view(&self.profile)?;
+                self.open_at_extract = Some(
+                    local_open_tabs(&s, &self.profile)
+                        .by_key
+                        .keys()
+                        .cloned()
+                        .collect(),
+                );
                 if !holds_open_tabs(&s, &self.profile) {
                     return self.closes_only(cx, s);
                 }
@@ -863,6 +1106,7 @@ impl Adapter for OpenTabsAdapter {
                     return false;
                 }
                 let closed: HashSet<String> = closes(&self.cx, &self.profile).into_iter().collect();
+                let open_then = self.open_at_extract.take();
                 apply_open_tabs(
                     &self.cx,
                     &self.profile,
@@ -870,6 +1114,7 @@ impl Adapter for OpenTabsAdapter {
                     changed,
                     &closed,
                     records.now,
+                    open_then.as_ref(),
                 )
             }
         }
@@ -996,6 +1241,7 @@ fn apply_open_tabs(
     changed: &IndexSet<String>,
     closed: &HashSet<String>,
     now: i64,
+    open_at_extract: Option<&HashSet<String>>,
 ) -> bool {
     let seen = with_pages(cx, profile, |pages| pages.seen.clone());
     let settled = cx.host.update_state(|s| {
@@ -1016,12 +1262,23 @@ fn apply_open_tabs(
     };
     super::note_folds(cx, profile, folds);
     with_pages(cx, profile, |pages| pages.seen = seen);
-    if !gone.is_empty() {
-        let _ = cx
+    let gone = match open_at_extract {
+        Some(open_then) => {
+            let s = cx.host.state();
+            gone.into_iter()
+                .filter(|id| {
+                    s.tab(id.as_str())
+                        .is_none_or(|t| open_then.contains(t.pin_key()))
+                })
+                .collect()
+        }
+        None => gone,
+    };
+    gone.is_empty()
+        || cx
             .host
-            .dispatch(Action::CloseTabsClosedElsewhere { tabs: gone });
-    }
-    true
+            .dispatch(Action::CloseTabsClosedElsewhere { tabs: gone })
+            .is_ok()
 }
 
 fn arrange(

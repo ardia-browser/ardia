@@ -338,9 +338,6 @@ impl Candidate {
 pub struct SuggestionIndex {
     pages: Vec<Candidate>,
     by_key: HashMap<String, usize>,
-    /// The first history row and bookmark saved under each exact address (`with_root_slash`).
-    /// `pages` keeps one row per page, so a typed address saved under another #fragment needs
-    /// these to borrow its own title and flags.
     visits_at: HashMap<String, SavedRow>,
     marks_at: HashMap<String, SavedRow>,
 }
@@ -936,10 +933,6 @@ pub fn build_suggestions(
             visited: false,
         })
     };
-    // A saved page at `url`. When the page was saved under another address (another #fragment, or
-    // a slash after the path), the row keeps `url` and only borrows the saved title and icon, as
-    // `known` in suggest.ts does, so the bar opens what is in the field (#851, #870). The bool says
-    // the row is such a literal address.
     let known = |url: &str| -> Option<(Suggestion, bool)> {
         let c = &index.pages[*index.by_key.get(&page_key(url))?];
         let opened = with_root_slash(url);

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance, type StyleProp, type ViewStyle, type ViewInstance } from "react-native";
 import { lookIsNative, MaterialMenuView, materialMenuIsNative, type MaterialMenuItem } from "@ardia/phone-native";
 import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming } from "react-native-reanimated";
@@ -50,7 +50,7 @@ export const onDrawnMenuActionChosen = (handler: (privately: boolean) => void) =
 
 const MENU_SCALE_STEPS = 50;
 
-export type MenuPlacer = (height: number, keepBelow?: boolean, pageWidth?: number) => { place: ViewStyle; origin: string; maxHeight?: number; shrink?: { x: number; y: number } };
+export type MenuPlacer = (height: number, keepBelow?: boolean, pageWidth?: number) => { place: ViewStyle; origin: string; maxHeight?: number; shrink?: { x: number; y: number }; anchor?: Rect };
 
 const MenuFrostContext = createContext<string | null>(SURFACES_FROST);
 
@@ -131,15 +131,26 @@ function NativeMaterialMenu({ items, place, placer, anchorRect, onDismiss, origi
   const left = usePortalLeft();
   const window = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const actions = useRef(new Map<string, () => void>());
   const dismissed = useRef(false);
-  const nextActions = new Map<string, () => void>();
-  const nativeItems = convertMaterialItems(items, "", nextActions);
-  actions.current = nextActions;
+  const { nativeItems, actions } = useMemo(() => {
+    const map = new Map<string, () => void>();
+    return { nativeItems: convertMaterialItems(items, "", map), actions: map };
+  }, [items]);
+
+  const handleDismiss = () => {
+    if (dismissed.current) return;
+    dismissed.current = true;
+    onDismiss();
+  };
 
   useEffect(() => {
     countDrawnMenuOpened(privately);
   }, []);
+
+  const openedWidth = useRef(window.width);
+  useEffect(() => {
+    if (openedWidth.current !== window.width) handleDismiss();
+  }, [window.width]);
 
   useEffect(() => {
     if (!leaving) return;
@@ -149,13 +160,14 @@ function NativeMaterialMenu({ items, place, placer, anchorRect, onDismiss, origi
 
   const width = Math.min(materialMenuWidth(items), Math.max(1, window.width - insets.left - insets.right - MENU_MARGIN * 2));
   const spot = !anchorRect && placer ? placer(materialMenuHeight(items, false), undefined, width) : { place: place ?? {}, origin };
-  const anchorStyle: ViewStyle = anchorRect
+  const resolvedAnchor = anchorRect ?? spot.anchor ?? null;
+  const anchorStyle: ViewStyle = resolvedAnchor
     ? {
         position: "absolute",
-        left: anchorRect.x,
-        top: anchorRect.y,
-        width: Math.max(1, anchorRect.width),
-        height: Math.max(1, anchorRect.height),
+        left: resolvedAnchor.x,
+        top: resolvedAnchor.y,
+        width: Math.max(1, resolvedAnchor.width),
+        height: Math.max(1, resolvedAnchor.height),
       }
     : {
         position: "absolute",
@@ -166,21 +178,15 @@ function NativeMaterialMenu({ items, place, placer, anchorRect, onDismiss, origi
         width: 1,
         height: 1,
       };
-  const preferAbove = anchorRect ? anchorRect.y > window.height * 0.6 : spot.origin.includes("bottom");
+  const preferAbove = resolvedAnchor ? resolvedAnchor.y > window.height * 0.6 : spot.origin.includes("bottom");
 
   const handleSelect = (id: string) => {
     if (dismissed.current) return;
     dismissed.current = true;
     drawnMenuActionChosen(privately);
-    const run = actions.current.get(id);
+    const run = actions.get(id);
     onDismiss(true);
     run?.();
-  };
-
-  const handleDismiss = () => {
-    if (dismissed.current) return;
-    dismissed.current = true;
-    onDismiss();
   };
 
   return (
@@ -574,7 +580,7 @@ export function pointPlacer(at: Point, screen: { width: number; height: number }
   return (height, keepBelow, pageWidth = width) => {
     pageWidth = Math.min(pageWidth, Math.max(1, screen.width - insets.left - insets.right - MENU_MARGIN * 2));
     const spot = menuAt(at, host, insetRect(host, insets), pageWidth, height, MENU_MARGIN, keepBelow, limits);
-    return { place: { left: spot.left, top: spot.top, width: pageWidth }, origin: spot.origin, maxHeight: spot.height };
+    return { place: { left: spot.left, top: spot.top, width: pageWidth }, origin: spot.origin, maxHeight: spot.height, anchor: { x: at.x, y: at.y, width: 1, height: 1 } };
   };
 }
 

@@ -19,6 +19,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> i32 {
     crate::telemetry_events::mark_main();
     crate::launch_journey::watch_appkit();
     crate::logging::init();
+    crate::update_prewarm::configure(cli::prewarm_env_at_launch());
     let config = match cli::parse(args, &|name| std::env::var(name).ok()) {
         CliOutcome::Run(config) => *config,
         CliOutcome::Exit { code, message } => {
@@ -734,7 +735,7 @@ pub fn hosted_coordinator(
             crate::telemetry::started(&coordinator);
             kept.push(Box::new(crate::auto_clean_up::start(&store)));
             owner_writes.run(&coordinator);
-            coordinator.start_plugins(&config.data_dir, config.scratch);
+            coordinator.start_plugins_async(&config.data_dir, config.scratch);
             coordinator.start_user_scripts(&config.data_dir);
             start_ipc(&config, &coordinator);
             kept
@@ -795,7 +796,7 @@ fn run_standalone(
     let _clean_up = crate::auto_clean_up::start(coordinator.store());
     ardia_telemetry::counts::add("launch_command_line_links", config.open_urls.len() as u64);
     coordinator.queue_urls(config.open_urls.clone());
-    coordinator.start_plugins(&config.data_dir, config.scratch);
+    coordinator.start_plugins_async(&config.data_dir, config.scratch);
     coordinator.start_user_scripts(&config.data_dir);
     start_ipc(&config, &coordinator);
     let (sender, wakes) = unbounded();

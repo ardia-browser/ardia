@@ -220,3 +220,32 @@ fn a_home_reached_through_a_link_isnt_adopted() {
     assert!(!installed(&through));
     assert_eq!(lock(&through, Path::new("/x")).outcome, Adoption::None);
 }
+
+#[test]
+fn a_lock_is_free_once_its_holder_drops_it_even_when_a_child_was_forked_meanwhile() {
+    let s = scratch();
+    let entry = old_home(&s.root, &["0.6.0"], Some("0.6.0"));
+    link_old_launcher(&s, &entry);
+    let managed = s.places.plugin_store("cli").join(CURRENT);
+    let held = lock(&entry, &managed);
+    assert!(held.held());
+    let child = unsafe { libc::fork() };
+    if child == 0 {
+        unsafe {
+            libc::sleep(5);
+            libc::_exit(0);
+        }
+    }
+    assert!(child > 0);
+    drop(held);
+    let again = lock(&entry, &managed);
+    assert_ne!(
+        again.outcome,
+        Adoption::Busy,
+        "the forked child kept the lock"
+    );
+    unsafe {
+        libc::kill(child, libc::SIGKILL);
+        libc::waitpid(child, std::ptr::null_mut(), 0);
+    }
+}

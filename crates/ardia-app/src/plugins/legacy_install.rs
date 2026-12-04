@@ -242,6 +242,7 @@ pub fn installed(entry: &LegacyInstall) -> bool {
 pub struct Held {
     root: Option<OwnedFd>,
     lock: Option<OwnedFd>,
+    locked: bool,
     pub outcome: Adoption,
 }
 
@@ -285,17 +286,32 @@ impl Held {
 }
 
 #[cfg(unix)]
+impl Drop for Held {
+    fn drop(&mut self) {
+        if self.locked
+            && let Some(lock) = &self.lock
+        {
+            unsafe {
+                libc::flock(lock.as_raw_fd(), libc::LOCK_UN);
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
 pub fn lock(entry: &LegacyInstall, managed: &Path) -> Held {
     let Some(root) = open_root(entry) else {
         return Held {
             root: None,
             lock: None,
+            locked: false,
             outcome: Adoption::None,
         };
     };
     let held = |lock: Option<OwnedFd>, outcome| Held {
         root: None,
         lock,
+        locked: false,
         outcome,
     };
     let Some(name) = c_name(LOCK) else {
@@ -344,6 +360,7 @@ pub fn lock(entry: &LegacyInstall, managed: &Path) -> Held {
     Held {
         root: Some(root),
         lock: Some(lock),
+        locked: true,
         outcome,
     }
 }

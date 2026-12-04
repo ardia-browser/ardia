@@ -13,9 +13,9 @@ right.
 Never write your own watcher, polling loop, or `sleep` loop. Every watcher on a
 GitHub account shares one rate limit, so use one watcher per PR:
 - In T3 Code: `watch_pull_request`.
-- In this repo outside T3 Code: `scripts/agent/land --watch <pr> --deadline 3600`
-  (reads the `pr-board` branch with zero GitHub API quota) or
-  `scripts/agent/ci-status --run <id> --wait` (uses the shared per-machine CI cache).
+- In this repo outside T3 Code:
+  - Before the PR is labelled `land` (waiting on checks and bot reviews): `scripts/agent/ci-status --wait <pr> --until done` (uses the shared per-machine cache, one poll/min across all agents; `scripts/agent/ci-status <pr>` reads the cached checks and unresolved threads).
+  - After adding the `land` label: `scripts/agent/land --watch <pr> --deadline 3600` (reads the `pr-board` branch with zero GitHub API quota; calling it before `land` exits with code 3 once the board marks the PR not in the merge queue).
 - In repos without a PR board: `pr-wait` with a gentle `--interval` (90–120 s).
 Never run two watchers on the same PR.
 
@@ -42,10 +42,11 @@ branch conflicts.
 
 ### Repos without a PR board: `pr-wait`
 
-In this repo outside T3 Code, prefer `scripts/agent/land --watch <pr>` (zero API
-quota) or `scripts/agent/ci-status --run <id> --wait` (shared cache) over direct
-GitHub polling. Only use `scripts/pr-wait` when watching a repo without those
-shared watchers, and pass `--interval 90` (or higher) when sharing a token.
+In this repo outside T3 Code, prefer `scripts/agent/ci-status --wait <pr> --until done`
+(shared per-machine cache) while waiting on checks and reviews, and
+`scripts/agent/land --watch <pr>` (zero API quota) after adding the `land` label.
+Only use `scripts/pr-wait` when watching a repo without those shared watchers,
+and pass `--interval 90` (or higher) when sharing a token.
 
 ```bash
 pr-wait <pr> [--repo owner/name] [--until ready|green|any-change] [--interval 90]

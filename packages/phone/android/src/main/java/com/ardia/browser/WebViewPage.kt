@@ -120,7 +120,7 @@ internal class WebViewPage(
     private var pendingVisit: VisitKind? = null
     private var lastCommitAt = Long.MIN_VALUE / 2
     private var lastCommittedUrl: String? = null
-    internal val logins = com.ardia.logins.PageLogins(engine.appContext, isPrivate, committedUrl = { lastCommittedUrl })
+    internal val logins = com.ardia.logins.PageLogins(engine.appContext, isPrivate, committedUrl = { lastCommittedUrl }, tabId = id)
     private var failedUrl: String? = null
     private var titledUrl: String? = setup.url.takeIf { setup.title.isNotBlank() }
     private var findQuery = ""
@@ -580,7 +580,8 @@ internal class WebViewPage(
 
     @SuppressLint("RequiresFeature")
     private fun installLogins(web: WebView) {
-        com.ardia.logins.PageLoginScript.install(web, { web === webView }, { data, origin, isMainFrame, reply -> logins.heard(data, origin, isMainFrame, reply, web) }, logins::navigationEvent)
+        val installed = com.ardia.logins.PageLoginScript.install(web, { web === webView }, { data, origin, isMainFrame, reply -> logins.heard(data, origin, isMainFrame, reply, web) }, logins::navigationEvent) { logins.committed(web) }
+        logins.listensForCommits = installed?.navigationListener == true
     }
 
     @SuppressLint("RequiresFeature")
@@ -665,7 +666,7 @@ internal class WebViewPage(
         installedBundle = null
         web.stopLoading()
         (web.parent as? ViewGroup)?.removeView(web)
-        logins.navigated()
+        logins.forget()
         lastCommittedUrl = null
         engine.beforeDestroyWebView(web)
         web.destroy()
@@ -757,6 +758,7 @@ internal class WebViewPage(
     internal fun pageStarted(web: WebView, url: String) {
         if (web !== webView) return
         logins.navigated()
+        logins.documentStarted()
         media.documentChanged()
         viewMoved()
         filterPageUrl = url
@@ -844,6 +846,10 @@ internal class WebViewPage(
             restoringScroll = null
             web.postDelayed({ checkRestoredScroll(web, atDiscard) }, RESTORED_SCROLL_CHECK_MILLIS)
         }
+    }
+
+    internal fun pageCommitVisible(web: WebView) {
+        if (web === webView) logins.commitVisible(web)
     }
 
     internal fun scaleChanged(web: WebView) {

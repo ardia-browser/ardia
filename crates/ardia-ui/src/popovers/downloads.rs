@@ -1345,6 +1345,7 @@ mod tests {
             page_full_screen: false,
             has_sidebar: true,
             field_hidden: false,
+            profile_indicator: false,
         })
     }
 

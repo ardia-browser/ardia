@@ -110,7 +110,7 @@ export const PageCover = memo(function PageCover({ tab }: { tab: BrowserTab }) {
     const check = () => {
       if (fading) return;
       const shownAlone = useBrowse.getState().surface === "browsing";
-      if (shownAlone && !deadline) deadline = setTimeout(cutsOnDraw ? cut : fade, cutsOnDraw && atRest ? 250 : PAGE_COVER.deadlineMs);
+      if (shownAlone && !deadline && !cutsOnDraw) deadline = setTimeout(fade, PAGE_COVER.deadlineMs);
       if (!shownAlone && deadline) {
         clearTimeout(deadline);
         deadline = null;
@@ -141,6 +141,7 @@ export const PageCover = memo(function PageCover({ tab }: { tab: BrowserTab }) {
           paintDeadline = setTimeout(() => {
             paintDeadline = null;
             paintDeadlineFor = null;
+            if (cutsOnDraw) return;
             fadeIfShownAlone();
           }, PAGE_COVER.paintDeadlineMs);
         }

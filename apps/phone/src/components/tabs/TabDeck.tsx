@@ -796,7 +796,7 @@ export const TabDeck = memo(function TabDeck() {
       clearMountUnderDeck();
       mountUnderDeck.current = setTimeout(() => {
         mountUnderDeck.current = null;
-        if (heldGrowth.current?.token === claimed.token && useBrowse.getState().surface === "deck") beginOpeningTab(claimed.card, false, g.cardWidth);
+        if (heldGrowth.current?.token === claimed.token && growthCurrent(claimed.token) && useBrowse.getState().surface === "deck") beginOpeningTab(claimed.card, false, g.cardWidth);
       }, PAGE_MOUNT_AFTER_GROWTH_MS);
     }
     if (timed) return;

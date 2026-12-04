@@ -1,4 +1,3 @@
-import { Platform } from "react-native";
 import { makeMutable, runOnJS, runOnUI } from "react-native-reanimated";
 import { create } from "zustand";
 import { labTrace } from "../../platform/lab";
@@ -192,7 +191,7 @@ export function arriveFromDeck(id: string, held: BarAction | null, cardWidth: nu
       (reason) => {
         const now = useDestination.getState();
         if (now.arriving !== id || now.cover !== cover) return;
-        if (Platform.OS !== "android" && reason === "lost" && findTab(currentTabs(), id) && currentTabs().selectedId === id && !pageNavigation(id)?.failure) {
+        if (reason === "lost" && findTab(currentTabs(), id) && currentTabs().selectedId === id && !pageNavigation(id)?.failure) {
           labTrace(`PAGELAB destination ${id} still undrawn after ${DESTINATION_HELD_MS} ms, its face stays and waits again`);
           const again = wait();
           stopWait = () => {

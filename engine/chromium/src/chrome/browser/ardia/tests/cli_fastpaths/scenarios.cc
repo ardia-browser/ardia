@@ -2837,6 +2837,25 @@ void TestPageReaderStopsOnPermanentOversize() {
   const auto main_tree = [&](const ardia::SentCdp& step) {
     return is(step, "Accessibility.getFullAXTree", "frameId", "F_M");
   };
+  {
+    cdp_state.sent.clear();
+    ardia::PageReader reader(&wc, probe.get(), &children, 1.0);
+    int completions = 0;
+    std::string error;
+    reader.Read([&](base::expected<ardia::PageModel, std::string> r) {
+      ++completions;
+      error = r.has_value() ? std::string() : r.error();
+    });
+    auto pending = std::move(cdp_state.sent);
+    cdp_state.sent.clear();
+    content::NavigationHandle main_nav;
+    main_nav.frame = &main_rfh;
+    wc.NotifyDidFinishNavigation(&main_nav);
+    answer(pending, main_snapshot, base::unexpected(over_cap));
+    CHECK(completions == 1);
+    CHECK(error == "the page navigated while Ardia read it");
+    CHECK(!reader.failed_permanently());
+  }
   enum class Order { kDomThenTreeLost, kTreeLostThenDom, kDomOverCapRestPending, kTreeOverCapRestPending };
   for (Order order : {Order::kDomThenTreeLost, Order::kTreeLostThenDom, Order::kDomOverCapRestPending, Order::kTreeOverCapRestPending}) {
     cdp_state.sent.clear();

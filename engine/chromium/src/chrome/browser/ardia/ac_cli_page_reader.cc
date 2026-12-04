@@ -569,11 +569,12 @@ void PageReader::Finish() {
 }
 
 void PageReader::FailOversized(const std::string& why) {
-  failed_permanently_ = true;
+  const bool stale = stale_tokens_.contains(planned_[0].token);
+  failed_permanently_ = !stale;
   large_reads_.clear();
   poll_.Stop();
   weak_factory_.InvalidateWeakPtrs();
-  Fail(why);
+  Fail(stale ? "the page navigated while Ardia read it" : why);
 }
 
 void PageReader::Fail(const std::string& why) {

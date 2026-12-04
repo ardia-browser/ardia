@@ -79,11 +79,12 @@ impl Tx<'_> {
             .collect();
         let pinned_closed = self.s.in_pinned_container(closed.as_str());
         let keep = self.keep_top_apps();
+        let opener = self.s.tabs.get(closed).and_then(|t| t.opener_id.as_ref());
         let left: Vec<&TabId> = order
             .iter()
             .copied()
             .filter(|t| !gone.contains(*t))
-            .filter(|t| !(keep && self.kept_with_top_app(t)))
+            .filter(|t| !(keep && self.kept_with_top_app(t)) || opener == Some(*t))
             .filter(|t| !self.s.hidden_empty_card(&self.s.tabs[*t]))
             .collect();
         let regular: Vec<&TabId> = left
@@ -413,6 +414,14 @@ impl Tx<'_> {
                         && let Some(field) = self.close_activation(w, active, next.as_ref(), &gone)
                     {
                         self.out.counts.push((field, 1));
+                    }
+                    if *p == w.profile_id
+                        && self.keep_top_apps()
+                        && let Some(next) = next.as_ref()
+                        && self.kept_with_top_app(next)
+                        && self.s.tabs[active].opener_id.as_ref() == Some(next)
+                    {
+                        self.out.counts.push(("closes_back_to_top_app_opener", 1));
                     }
                     (p.clone(), next)
                 })

@@ -1260,6 +1260,58 @@ fn keeping_top_apps_running_switches_away_instead_of_unloading() {
     }
 }
 
+fn top_app_beside(w: &mut World, win: &WindowId, keep: bool) -> (TabId, TabId) {
+    let app = w.open_tab(win, "app.com");
+    let other = w.open_tab(win, "other.com");
+    w.act(Action::SetPin {
+        tab: app.clone(),
+        pin: Some(TabPin::TILE),
+    });
+    w.act(Action::UpdateSettings {
+        patch: SettingsPatch::new()
+            .set("keepTopAppsRunning", keep)
+            .set("afterClosingTab", AfterClosingTab::PreviouslyActive),
+        from_sync: false,
+    });
+    (app, other)
+}
+
+#[test]
+fn closing_a_tab_opened_from_a_top_app_goes_back_to_it_whether_top_apps_keep_running_or_not() {
+    for keep in [false, true] {
+        let mut w = World::new();
+        let win = w.open();
+        let (app, other) = top_app_beside(&mut w, &win, keep);
+        w.act(Action::ActivateTab { tab: other });
+        w.act(Action::ActivateTab { tab: app.clone() });
+        let link = w.open_child(&win, &app, "link.com", false);
+        assert_eq!(w.active(&win), link);
+        let out = w.close(&[&link]);
+        assert_eq!(w.active(&win), app, "the Top App comes back (keep {keep})");
+        assert_eq!(
+            counted(&out, "closes_back_to_top_app_opener"),
+            u64::from(keep)
+        );
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
+fn with_top_apps_kept_running_a_link_tab_revisited_after_another_tab_no_longer_returns_to_its_top_app()
+ {
+    let mut w = World::new();
+    let win = w.open();
+    let (app, other) = top_app_beside(&mut w, &win, true);
+    w.act(Action::ActivateTab { tab: app.clone() });
+    let link = w.open_child(&win, &app, "link.com", false);
+    w.act(Action::ActivateTab { tab: other.clone() });
+    w.act(Action::ActivateTab { tab: link.clone() });
+    let out = w.close(&[&link]);
+    assert_eq!(w.active(&win), other);
+    assert_eq!(counted(&out, "closes_back_to_top_app_opener"), 0);
+    check_invariants(&w.state);
+}
+
 #[test]
 fn a_peek_ends_with_its_source_page_but_survives_a_fragment_change() {
     let mut w = World::new();

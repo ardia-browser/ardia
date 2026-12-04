@@ -219,6 +219,7 @@ impl Tx<'_> {
             pinned_tile: false,
             pin_key: tab.pin_key.clone(),
             small,
+            closed_elsewhere: false,
             extra: Default::default(),
         }
     }
@@ -547,7 +548,27 @@ impl Tx<'_> {
             .filter(|id| self.s.tabs.contains_key(*id) && !self.s.in_pinned_container(id.as_str()))
             .cloned()
             .collect();
-        self.close_tabs_recording(&regular, false, true);
+        if regular.is_empty() {
+            return;
+        }
+        let batch = (regular.len() > 1).then(|| self.ids.next("batch"));
+        let mut entries = Vec::new();
+        for id in &regular {
+            let Some(tab) = self.s.tabs.get(id) else {
+                continue;
+            };
+            if tab.url.is_empty() && !tab.is_pinned() {
+                continue;
+            }
+            let small = self
+                .s
+                .windows
+                .get(&tab.window_id)
+                .is_some_and(|w| w.kind == WindowKind::LittleArdia);
+            entries.push(self.closed_entry(tab, batch.as_deref(), small));
+        }
+        self.close_tabs_recording(&regular, false, false);
+        self.closed_mut().push_closed_elsewhere(entries);
     }
 
     pub(super) fn close_tabs_recording(

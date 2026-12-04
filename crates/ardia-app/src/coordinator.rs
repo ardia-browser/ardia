@@ -1724,7 +1724,7 @@ impl AppCoordinator {
                     group: group.clone(),
                 })
             }
-            _ if staying.is_empty() => Some(action),
+            _ if staying.is_empty() => Some(action.clone()),
             _ => None,
         };
         if let Some(replay) =
@@ -1732,17 +1732,28 @@ impl AppCoordinator {
         {
             return Some(replay);
         }
-        let close = |tabs: Vec<TabId>| Action::CloseTabs {
-            tabs,
-            last_closes_window,
+        let close = |tabs: Vec<TabId>| match &action {
+            Action::CloseSyncedTabs { .. } => Action::CloseSyncedTabs { tabs },
+            Action::CloseTabsClosedElsewhere { .. } => Action::CloseTabsClosedElsewhere { tabs },
+            _ => Action::CloseTabs {
+                tabs,
+                last_closes_window,
+            },
+        };
+        let still_closes = |tabs: &[TabId]| {
+            let closed = self.pages_closed_by(&close(tabs.to_vec())).all();
+            tabs.iter().all(|tab| closed.contains(tab))
         };
         let everything = close(expected.to_vec());
-        if keeps_stayers(&everything) {
+        if keeps_stayers(&everything) && still_closes(expected) {
             return Some(everything);
         }
         let safe: Vec<TabId> = expected
             .iter()
-            .filter(|tab| keeps_stayers(&close(vec![(*tab).clone()])))
+            .filter(|tab| {
+                let one = [(*tab).clone()];
+                keeps_stayers(&close(one.to_vec())) && still_closes(&one)
+            })
             .cloned()
             .collect();
         let safe = close(safe);
@@ -6568,6 +6579,56 @@ mod tests {
         assert!(!closes.contains(&peek), "the page that stayed stays");
         assert!(!closes.contains(&source), "and so does the tab it needs");
         assert!(closes.contains(&other));
+    }
+
+    #[test]
+    fn a_tab_pinned_during_a_leave_prompt_keeps_the_remote_close_guard() {
+        let app = mock_coordinator();
+        let window = app.focused_window().unwrap();
+        let pinned = background_tab(&app, &window, "https://pinned.example/");
+        let other = background_tab(&app, &window, "https://other.example/");
+        app.dispatch_action(Action::SetPin {
+            tab: pinned.clone(),
+            pin: Some(ardia_state::model::TabPin::Row),
+        })
+        .unwrap();
+        let chosen = app
+            .closing_after_asking(
+                Action::CloseTabsClosedElsewhere {
+                    tabs: vec![pinned.clone(), other.clone()],
+                },
+                &[pinned.clone(), other.clone()],
+                &[],
+                false,
+            )
+            .expect("the tab that is still unpinned closes");
+        assert!(
+            matches!(chosen, Action::CloseTabsClosedElsewhere { .. }),
+            "the subset stays a remote close: {chosen:?}"
+        );
+        let closes = app.pages_closed_by(&chosen).all();
+        assert!(
+            !closes.contains(&pinned),
+            "pinning during the prompt keeps the page"
+        );
+        assert!(closes.contains(&other));
+        let stay = background_tab(&app, &window, "https://stay.example/");
+        let leave = background_tab(&app, &window, "https://leave.example/");
+        let chosen = app
+            .closing_after_asking(
+                Action::CloseSyncedTabs {
+                    tabs: vec![leave.clone(), stay.clone()],
+                },
+                std::slice::from_ref(&leave),
+                std::slice::from_ref(&stay),
+                false,
+            )
+            .expect("the tab that is leaving still closes");
+        assert!(
+            matches!(chosen, Action::CloseSyncedTabs { .. }),
+            "a shared-folder close does not fall back to an ordinary close: {chosen:?}"
+        );
+        assert_eq!(app.pages_closed_by(&chosen).all(), vec![leave]);
     }
 
     #[test]

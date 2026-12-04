@@ -5,6 +5,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use ardia_theme::{IconPixels, IconTheme, classify_icon};
+use ardia_ui::primitives::favicon::fit_within;
 use base64::Engine as _;
 use gpui::{Image, ImageFormat};
 
@@ -190,40 +191,7 @@ fn bounded_raster(bytes: &[u8]) -> Option<image::RgbaImage> {
             image::RgbaImage::from_raw(icon.width as u32, icon.height as u32, icon.rgba)?
         }
     };
-    let (width, height) = raster.dimensions();
-    if width <= ICON_RASTER_SIDE && height <= ICON_RASTER_SIDE {
-        return Some(raster);
-    }
-    let scale = ICON_RASTER_SIDE as f32 / width.max(height) as f32;
-    let fit = |extent: u32| ((extent as f32 * scale).round() as u32).clamp(1, ICON_RASTER_SIDE);
-    Some(downscaled(&raster, fit(width), fit(height)))
-}
-
-pub fn downscaled(raster: &image::RgbaImage, width: u32, height: u32) -> image::RgbaImage {
-    let premultiplied = image::Rgba32FImage::from_fn(raster.width(), raster.height(), |x, y| {
-        let [r, g, b, a] = raster.get_pixel(x, y).0.map(|v| f32::from(v) / 255.0);
-        image::Rgba([r * a, g * a, b * a, a])
-    });
-    let resized = image::imageops::resize(
-        &premultiplied,
-        width,
-        height,
-        image::imageops::FilterType::Lanczos3,
-    );
-    image::RgbaImage::from_fn(width, height, |x, y| {
-        let [r, g, b, a] = resized.get_pixel(x, y).0;
-        let alpha = a.clamp(0.0, 1.0);
-        let channel = |value: f32| {
-            let straight = if alpha > 0.0 { value / alpha } else { 0.0 };
-            (straight.clamp(0.0, 1.0) * 255.0).round() as u8
-        };
-        image::Rgba([
-            channel(r),
-            channel(g),
-            channel(b),
-            (alpha * 255.0).round() as u8,
-        ])
-    })
+    Some(fit_within(raster, ICON_RASTER_SIDE))
 }
 
 #[derive(Clone, Debug)]
@@ -1063,28 +1031,5 @@ pub(crate) mod tests {
         cache.settle(red_url, prepare(&png(8, 8, |_, _| [220, 20, 20, 255])), now);
         assert!(cache.inked(red_url, ink).is_none());
         assert!(cache.inked("https://missing.example/", ink).is_none());
-    }
-
-    #[test]
-    fn downscaling_keeps_edges_free_of_dark_fringes() {
-        let big = RgbaImage::from_fn(144, 144, |x, y| {
-            let inside = (24..120).contains(&x) && (40..104).contains(&y);
-            if inside {
-                Rgba([234, 51, 35, 255])
-            } else {
-                Rgba([0, 0, 0, 0])
-            }
-        });
-        let small = downscaled(&big, 32, 32);
-        assert_eq!(small.dimensions(), (32, 32));
-        for pixel in small.pixels() {
-            let [r, g, b, a] = pixel.0;
-            if a >= 16 {
-                assert!(r >= 220, "a dark fringe crept in: {:?}", pixel.0);
-                assert!(g <= 70 && b <= 55, "{:?}", pixel.0);
-            }
-        }
-        assert_eq!(small.get_pixel(0, 0).0[3], 0);
-        assert_eq!(small.get_pixel(16, 16).0, [234, 51, 35, 255]);
     }
 }

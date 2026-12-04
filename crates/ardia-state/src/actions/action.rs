@@ -513,6 +513,9 @@ pub enum Action {
     PromotePeek {
         window: WindowId,
     },
+    PromotePeekBehind {
+        window: WindowId,
+    },
     PushToast {
         window: WindowId,
         toast: Toast,

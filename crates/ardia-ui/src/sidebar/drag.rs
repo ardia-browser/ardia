@@ -26,7 +26,7 @@ use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
 use crate::sidebar::drag_motion::{
     self, Lane, Metrics, Preview, Room, RoomKey, RowFrame, aim_preview, aim_rows, aim_section,
-    gap_beside, pins_a_row, room_targets, split_hit,
+    gap_beside, over_home, pins_a_row, room_targets, split_hit,
 };
 use crate::sidebar::row_look::{self, SidebarTokens};
 use crate::window::chrome::{Chrome, TabDrag};
@@ -244,6 +244,7 @@ pub struct DragState {
     pub kind: Option<DragKind>,
     pub spot: Option<DropSpot>,
     pub over_tiles: bool,
+    over_own_place: bool,
     pub edge: Option<Edge>,
     edge_since: Option<Instant>,
     edge_spent: bool,
@@ -798,6 +799,7 @@ pub fn follow_page(
     s.page = Some(profile.clone());
     s.tiles = None;
     s.over_tiles = false;
+    s.over_own_place = false;
     s.lanes = Some(lanes);
     s.order = order;
     s.scroll = Some(scroll);
@@ -1091,6 +1093,7 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
         let collapse = (s.kind == Some(DragKind::Row) && s.source.is_some())
             || s.kind == Some(DragKind::Group);
         let mut armed: Option<(TabId, SplitHalf)> = None;
+        let mut home = false;
         if away || s.into.is_some() {
             s.rest = None;
             s.spot = None;
@@ -1115,6 +1118,21 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
             }
             let frames = s.frames.clone();
             let source = s.source.clone();
+            let section = s.list_top.map(|list_top| {
+                if s.kind == Some(DragKind::Group) {
+                    y < list_top
+                } else {
+                    let held = if s.over_own_place {
+                        source.as_ref().is_some_and(|f| f.lane.pinned)
+                    } else {
+                        pins_a_row(&frames, s.spot.as_ref())
+                    };
+                    over_pins(y, list_top, held)
+                }
+            });
+            home = s.kind == Some(DragKind::Row)
+                && s.moving.len() < 2
+                && over_home(&frames, source.as_ref(), s.gap.as_ref(), y, m, section);
             let capsule = s.pane.clone().and_then(|pane| {
                 let f = frames.iter().find(|f| f.tab == pane.split)?;
                 let top = drag_motion::shown_top(f, &frames, source.as_ref(), s.gap.as_ref(), m);
@@ -1135,7 +1153,7 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
                 && capsule.is_none()
                 && (source.as_ref().is_some_and(|f| f.splits) || (s.pane.is_some() && home_page));
             let split_ready = s.moving.len() < 2 && !drags_split(s);
-            let splits = holds && (s.hold_groups || split_ready);
+            let splits = holds && !home && (s.hold_groups || split_ready);
             let two_stage = s.hold_groups && split_ready;
             let moving = s.moving.clone();
             let offered = splits
@@ -1246,31 +1264,25 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
                         && gap_beside(&frames, s.gap.as_ref(), w)
                 })
             {
-                let spot = match s.list_top {
-                    Some(list_top) => {
-                        let pinned = if s.kind == Some(DragKind::Group) {
-                            y < list_top
-                        } else {
-                            over_pins(y, list_top, pins_a_row(&frames, s.spot.as_ref()))
-                        };
-                        aim_section(
-                            &frames,
-                            source.as_ref(),
-                            s.gap.as_ref(),
-                            y,
-                            m,
-                            pinned,
-                            (pinned && !s.group_from_pins)
-                                .then_some(list_top - PIN_ZONE_HYSTERESIS),
-                        )
-                    }
-                    None => aim_rows(&frames, source.as_ref(), s.gap.as_ref(), y, m),
+                let spot = match (home, section, s.list_top) {
+                    (true, ..) => None,
+                    (false, Some(pinned), Some(list_top)) => Some(aim_section(
+                        &frames,
+                        source.as_ref(),
+                        s.gap.as_ref(),
+                        y,
+                        m,
+                        pinned,
+                        (pinned && !s.group_from_pins).then_some(list_top - PIN_ZONE_HYSTERESIS),
+                    )),
+                    (false, ..) => Some(aim_rows(&frames, source.as_ref(), s.gap.as_ref(), y, m)),
                 };
-                s.gap = Some(spot.clone());
-                s.spot = Some(spot);
+                s.gap = spot.clone();
+                s.spot = spot;
             }
         }
         s.over_tiles = over_tiles;
+        s.over_own_place = home;
         let pin_gap_to = if over_tiles && s.pin_zone {
             pin_slot_pitch()
         } else {
@@ -1296,7 +1308,10 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
             **gap != DropSpot::RowsEnd
                 || !matches!(s.spot, Some(DropSpot::Split(..) | DropSpot::Group(_)))
         });
-        let targets = room_targets(insertion_gap, collapse, m);
+        let mut targets = room_targets(insertion_gap, collapse && !home, m);
+        if home {
+            targets.push((RoomKey::Source, m.pitch));
+        }
         let moved = s.room.aim(&targets, now);
         let after = (
             s.spot.clone(),

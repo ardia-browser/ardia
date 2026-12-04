@@ -307,6 +307,40 @@ fn aim_among(
     Some(DropSpot::BeforeRow(below.tab.clone()))
 }
 
+pub fn over_home(
+    frames: &[RowFrame],
+    source: Option<&RowFrame>,
+    gap: Option<&DropSpot>,
+    y: f32,
+    m: Metrics,
+    section: Option<bool>,
+) -> bool {
+    let Some(source) = source else {
+        return false;
+    };
+    if section.is_some_and(|pinned| pinned != source.pinned_section) {
+        return false;
+    }
+    let among = || {
+        frames
+            .iter()
+            .filter(|f| section.is_none_or(|pinned| f.pinned_section == pinned))
+    };
+    let above = among().take_while(|f| f.top < source.top).last();
+    let below = among().find(|f| f.top > source.top);
+    let apart = |f: Option<&RowFrame>| f.is_some_and(|f| f.lane != source.lane);
+    if !apart(above) && !apart(below) {
+        return false;
+    }
+    let top = |f: &RowFrame| shown_top(f, frames, Some(source), gap, m);
+    let bottom = source.top + m.height;
+    let upper = above.map_or(f32::NEG_INFINITY, |f| {
+        (top(f) + m.height + source.top) / 2.0
+    });
+    let lower = below.map_or(bottom + m.pitch / 2.0, |f| (bottom + top(f)) / 2.0);
+    (upper..lower).contains(&y)
+}
+
 pub fn pins_a_row(frames: &[RowFrame], spot: Option<&DropSpot>) -> bool {
     let pinned = |tab: &TabId| frames.iter().any(|f| &f.tab == tab && f.lane.pinned);
     match spot {

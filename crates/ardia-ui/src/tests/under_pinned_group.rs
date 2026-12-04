@@ -215,6 +215,73 @@ fn a_pinned_row_above_the_group_let_go_past_its_last_row_still_lands_after_it(
 }
 
 #[gpui::test]
+fn a_small_wiggle_down_from_a_pinned_row_above_a_pinned_group_leaves_it_in_place(
+    cx: &mut TestAppContext,
+) {
+    let world = World::new(cx, true);
+    let (browser, t) = (&world.browser, &world.t);
+    let before = order(browser);
+    let from = row(browser, cx, &t[0]).center();
+    let under = from + point(px(0.), px(14.));
+    let mut visual = press(browser, cx, from);
+    creep(&mut visual, from, under);
+    to(&mut visual, under);
+    let lifted = with_drag(browser.window.as_str(), |s| s.lifted);
+    let aimed = spot(browser);
+    release(&mut visual, under);
+    let state = browser.state();
+    assert!(lifted, "the wiggle lifts the row");
+    assert_eq!(aimed, None, "no slot while over its own place");
+    assert_eq!(state.group_of(t[0].as_str()).map(|g| g.id.clone()), None);
+    assert_eq!(
+        state.tab(t[0].as_str()).and_then(|tab| tab.pin.clone()),
+        Some(TabPin::Row)
+    );
+    assert_eq!(world.members(), vec![t[1].clone(), t[2].clone()]);
+    assert_eq!(order(browser), before);
+}
+
+#[gpui::test]
+fn returning_home_beside_a_group_cancels_a_pending_split_hold(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let t: Vec<TabId> = (0..4)
+        .map(|i| browser.new_tab(cx, &format!("https://return{i}.test/")))
+        .collect();
+    browser.settle_rows(cx);
+    group_of(&browser, cx, &[&t[0], &t[1]], false);
+    let before = order(&browser);
+    let source = row(&browser, cx, &t[2]);
+    let neighbor = row(&browser, cx, &t[1]);
+    let from = source.center();
+    let outside = point(neighbor.left() - px(6.), neighbor.top() + px(2.));
+    let home = from + point(px(0.), px(2.));
+    crate::sidebar::motion_clock::step_by_hand();
+    let mut visual = press(&browser, cx, from);
+    to(&mut visual, outside);
+    to(&mut visual, outside + point(px(0.), px(0.5)));
+    assert_eq!(spot(&browser), Some(DropSpot::BeforeRow(t[1].clone())));
+    to(&mut visual, home);
+    let aimed = spot(&browser);
+    let delay = std::time::Duration::from_millis(300);
+    crate::sidebar::motion_clock::advance(delay);
+    visual.executor().advance_clock(delay);
+    to(&mut visual, home);
+    let waited = spot(&browser);
+    release(&mut visual, home);
+    crate::sidebar::motion_clock::run_freely();
+    assert_eq!(aimed, None, "returning home overrides the split wait");
+    assert_eq!(waited, None, "the old hold cannot rearm over home");
+    assert_eq!(
+        browser
+            .state()
+            .group_of(t[2].as_str())
+            .map(|g| g.id.clone()),
+        None
+    );
+    assert_eq!(order(&browser), before);
+}
+
+#[gpui::test]
 fn a_one_point_jitter_at_the_boundary_under_a_pinned_group_keeps_the_slot(cx: &mut TestAppContext) {
     let world = World::new(cx, false);
     let (browser, t) = (&world.browser, &world.t);

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -13,7 +12,6 @@
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
-#include "base/strings/strcat.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
@@ -207,20 +205,17 @@ class SettleOp : public content::WebContentsObserver {
     const bool dropped = DrainDropped();
     bool retried = dropped ? ResetToQuiet() : false;
     if (method == "Target.attachedToTarget") {
-      const std::string* child = params.FindString("sessionId");
-      const base::DictValue* info = params.FindDict("targetInfo");
-      const std::string* type = info ? info->FindString("type") : nullptr;
-      if (child && type && *type == "iframe") {
-        cdp_->Send("Target.setAutoAttach",
-                   base::DictValue()
-                       .Set("autoAttach", true)
-                       .Set("waitForDebuggerOnStart", false)
-                       .Set("flatten", true),
-                   base::DoNothingAs<void(CdpResult)>(), *child);
-        cdp_->Send("Network.enable", base::DictValue(),
-                   base::DoNothingAs<void(CdpResult)>(), *child);
+      if (!AttachSettleChild(cdp_.get(), requests_, session, params)) {
+        network_incomplete_ = true;
       }
       if (dropped) {
+        ScheduleQuiet(retried ? kRetryBackoff : base::TimeDelta());
+      }
+      return;
+    }
+    if (method == "Target.detachedFromTarget") {
+      const std::string* child = params.FindString("sessionId");
+      if ((child && requests_.Detach(*child) > 0) || dropped) {
         ScheduleQuiet(retried ? kRetryBackoff : base::TimeDelta());
       }
       return;
@@ -232,7 +227,6 @@ class SettleOp : public content::WebContentsObserver {
       }
       return;
     }
-    const std::string key = base::StrCat({session, ":", *request});
     if (method == "Network.requestWillBeSent") {
       const std::string* type = params.FindString("type");
       if (type && (*type == "EventSource" || *type == "WebSocket")) {
@@ -241,9 +235,9 @@ class SettleOp : public content::WebContentsObserver {
         }
         return;
       }
-      if (!inflight_.contains(key)) {
+      if (!requests_.Contains(session, *request)) {
         ++requests_seen_;
-        inflight_[key] = base::TimeTicks::Now();
+        requests_.Add(session, *request, base::TimeTicks::Now());
         if (!dropped && phase_ == Phase::kQuiet && !quiet_since_ &&
             quiet_timer_.IsRunning()) {
           return;
@@ -259,7 +253,7 @@ class SettleOp : public content::WebContentsObserver {
       }
     } else if (method == "Network.loadingFinished" ||
                method == "Network.loadingFailed") {
-      if (!inflight_.erase(key)) {
+      if (!requests_.Finish(session, *request)) {
         if (ResetToQuiet()) {
           retried = true;
         }
@@ -268,7 +262,7 @@ class SettleOp : public content::WebContentsObserver {
         const bool still_busy =
             !dropped && phase_ == Phase::kQuiet && !quiet_since_ &&
             quiet_timer_.IsRunning() &&
-            static_cast<int>(inflight_.size()) > args_.max_inflight &&
+            static_cast<int>(requests_.size()) > args_.max_inflight &&
             (base::TimeTicks::Now() - started_) < args_.long_request;
         if (!still_busy) {
           ScheduleQuiet(retried ? kRetryBackoff : base::TimeDelta());
@@ -281,8 +275,7 @@ class SettleOp : public content::WebContentsObserver {
 
   int CountedInflight(int* long_lived,
                       std::optional<base::TimeTicks>* next_expiry = nullptr) {
-    return CountSettleInflight(inflight_, args_.long_request, long_lived,
-                               next_expiry);
+    return requests_.Count(args_.long_request, long_lived, next_expiry);
   }
 
   bool Quiet(std::optional<base::TimeTicks>* next_expiry = nullptr) {
@@ -518,7 +511,8 @@ class SettleOp : public content::WebContentsObserver {
     summary.inflight = inflight;
     summary.long_lived = long_lived;
     summary.requests_seen = requests_seen_;
-    summary.network_tracked = !network_unavailable_;
+    summary.network_tracked = !network_unavailable_ && !network_incomplete_ &&
+                              !requests_.overflowed();
     summary.events_dropped = events_dropped_;
     summary.idle = idle_;
     summary.frame = frame_;
@@ -569,10 +563,11 @@ class SettleOp : public content::WebContentsObserver {
   base::ScopedClosureRunner drawing_;
   std::unique_ptr<CliPolicyWatch> policy_;
   int loops_ = 0;
-  std::map<std::string, base::TimeTicks> inflight_;
+  SettleRequests requests_;
   int requests_seen_ = 0;
   bool network_ready_ = false;
   bool network_unavailable_ = false;
+  bool network_incomplete_ = false;
   std::string idle_ = "pending";
   std::string frame_ = "pending";
   int64_t idle_ms_ = 0;

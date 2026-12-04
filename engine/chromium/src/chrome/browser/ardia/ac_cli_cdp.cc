@@ -2,6 +2,7 @@
 
 #include "chrome/browser/ardia/ac_cli_cdp.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -120,6 +121,9 @@ void CdpSession::DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
   if (event && sink_ready_ && !event_sink_) {
     return;
   }
+  const bool over_budget =
+      text.size() > access_.max_queued_bytes - std::min(queued_bytes_,
+                                                        access_.max_queued_bytes);
   if (!event && text.starts_with(kReplyPrefix)) {
     int id = 0;
     size_t start = kReplyPrefix.size();
@@ -153,7 +157,17 @@ void CdpSession::DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
                                       text.size()));
         return;
       }
+      if (over_budget) {
+        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE, base::BindOnce(&CdpSession::RefuseQueued,
+                                      weak_factory_.GetWeakPtr(), id,
+                                      text.size()));
+        return;
+      }
     }
+  }
+  if (!event && over_budget) {
+    return;
   }
   if (event && queued_events_ >= kMaxQueuedEvents) {
     ++dropped_events_;
@@ -162,7 +176,7 @@ void CdpSession::DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
   if (event) {
     ++queued_events_;
   }
-  if (event && text.size() > access_.max_event_bytes) {
+  if (event && (over_budget || text.size() > access_.max_event_bytes)) {
     const std::string_view rest = text.substr(kEventPrefix.size());
     const size_t end = rest.find('"');
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
@@ -173,6 +187,7 @@ void CdpSession::DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
                        SessionIdOf(text), text.size()));
     return;
   }
+  queued_bytes_ += text.size();
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&CdpSession::Deliver,
                                 weak_factory_.GetWeakPtr(), std::string(text)));
@@ -190,6 +205,20 @@ void CdpSession::RefuseReply(int id, size_t bytes) {
       " bytes, over the most a socket line carries; ask for less"));
 }
 
+void CdpSession::RefuseQueued(int id, size_t bytes) {
+  auto it = pending_.find(id);
+  if (it == pending_.end()) {
+    return;
+  }
+  CdpDone done = std::move(it->second);
+  pending_.erase(it);
+  std::move(done).Run(base::unexpected(
+      "the reply is " + base::NumberToString(bytes) +
+      " bytes and the replies already waiting to be read would go over " +
+      base::NumberToString(access_.max_queued_bytes) +
+      " bytes; ask for less"));
+}
+
 void CdpSession::DeliverCut(std::string method,
                             std::string session_id,
                             size_t bytes) {
@@ -200,6 +229,7 @@ void CdpSession::DeliverCut(std::string method,
 }
 
 void CdpSession::Deliver(std::string message) {
+  queued_bytes_ -= std::min(queued_bytes_, message.size());
   if (message.starts_with(kEventPrefix)) {
     queued_events_ = queued_events_ ? queued_events_ - 1 : 0;
   }

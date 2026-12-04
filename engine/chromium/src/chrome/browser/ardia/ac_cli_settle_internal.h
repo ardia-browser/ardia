@@ -3,6 +3,7 @@
 #ifndef CHROME_BROWSER_ARDIA_AC_CLI_SETTLE_INTERNAL_H_
 #define CHROME_BROWSER_ARDIA_AC_CLI_SETTLE_INTERNAL_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -17,6 +18,8 @@ class WebContents;
 }
 
 namespace ardia {
+
+class CdpSession;
 
 struct SettleArgs {
   std::string owner;
@@ -47,7 +50,42 @@ struct SettleSummary {
   int64_t frame_ms = 0;
 };
 
+inline constexpr size_t kMaxSettleRequests = 1024;
+inline constexpr size_t kMaxSettleSessions = 32;
+
+class SettleRequests {
+ public:
+  SettleRequests();
+  SettleRequests(const SettleRequests&) = delete;
+  SettleRequests& operator=(const SettleRequests&) = delete;
+  ~SettleRequests();
+
+  bool Attach(const std::string& parent, const std::string& child);
+  size_t Detach(const std::string& session);
+  bool Add(const std::string& session,
+           const std::string& request,
+           base::TimeTicks now);
+  bool Contains(const std::string& session, const std::string& request) const;
+  bool Finish(const std::string& session, const std::string& request);
+  int Count(base::TimeDelta long_request,
+            int* long_lived,
+            std::optional<base::TimeTicks>* next_expiry = nullptr) const;
+  size_t size() const { return size_; }
+  size_t sessions() const { return parents_.size(); }
+  bool overflowed() const { return overflowed_; }
+
+ private:
+  std::map<std::string, std::map<std::string, base::TimeTicks>> by_session_;
+  std::map<std::string, std::string> parents_;
+  size_t size_ = 0;
+  bool overflowed_ = false;
+};
+
 base::DictValue SettleAutoAttachParams();
+bool AttachSettleChild(CdpSession* cdp,
+                       SettleRequests& requests,
+                       const std::string& session,
+                       const base::DictValue& params);
 base::DictValue SettleWorldParams(const std::string& frame_token);
 base::DictValue SettleIdleEvalParams(int context);
 int CountSettleInflight(const std::map<std::string, base::TimeTicks>& inflight,

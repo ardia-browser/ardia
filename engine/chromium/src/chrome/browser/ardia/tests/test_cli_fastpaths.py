@@ -46,13 +46,13 @@ class CliFastpathsTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn(passed, result.stdout)
 
-    def test_token_commands_forward_verbatim_only_when_every_checked_key_is_unambiguous(self):
+    def test_token_commands_dispatch_the_canonical_bytes_they_were_validated_as(self):
         self.run_scenarios(
             [ROOT / "ac_cli_token_command.cc", STUBS / "token_command_scenarios.cc"],
             "token command scenarios passed",
         )
 
-    def test_cdp_session_drops_events_without_copying_them(self):
+    def test_cdp_session_drops_events_without_copying_them_and_holds_a_queued_byte_budget(self):
         self.run_scenarios(
             [ROOT / "ac_cli_cdp.cc", STUBS / "cdp_session_scenarios.cc"],
             "cdp session fastpaths passed",

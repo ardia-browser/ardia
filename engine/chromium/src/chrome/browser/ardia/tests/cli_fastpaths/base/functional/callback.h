@@ -39,8 +39,24 @@ template <typename T>
 class scoped_refptr {
  public:
   scoped_refptr() = default;
-  scoped_refptr(T* p) : p_(p) {}
+  scoped_refptr(T* p) : p_(p) {
+    if (p_) p_->AddRef();
+  }
   scoped_refptr(std::nullptr_t) : p_(nullptr) {}
+  scoped_refptr(const scoped_refptr& other) : scoped_refptr(other.p_) {}
+  scoped_refptr(scoped_refptr&& other) noexcept : p_(std::exchange(other.p_, nullptr)) {}
+  scoped_refptr& operator=(scoped_refptr other) noexcept {
+    std::swap(p_, other.p_);
+    return *this;
+  }
+  scoped_refptr& operator=(std::nullptr_t) {
+    scoped_refptr().swap(*this);
+    return *this;
+  }
+  ~scoped_refptr() {
+    if (p_) p_->Release();
+  }
+  void swap(scoped_refptr& other) noexcept { std::swap(p_, other.p_); }
   T* get() const { return p_; }
   T* operator->() const { return p_; }
   T& operator*() const { return *p_; }

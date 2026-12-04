@@ -18,68 +18,97 @@
 
 namespace {
 
-bool ForwardsVerbatim(const std::string& message) {
-  std::optional<base::DictValue> command = base::JSONReader::ReadDict(message);
+size_t Occurrences(const std::string& text, const std::string& needle) {
+  size_t count = 0;
+  for (size_t at = text.find(needle); at != std::string::npos;
+       at = text.find(needle, at + needle.size())) {
+    ++count;
+  }
+  return count;
+}
+
+std::string Dispatched(const std::string& message, base::DictValue* validated) {
+  std::optional<base::DictValue> command = ardia::ReadTokenCommand(message);
   CHECK(command.has_value());
-  return ardia::CommandForwardsVerbatim(message, *command);
+  std::optional<std::string> canonical = ardia::CanonicalTokenCommand(*command);
+  CHECK(canonical.has_value());
+  std::optional<base::DictValue> reread = base::JSONReader::ReadDict(*canonical);
+  CHECK(reread.has_value());
+  CHECK(ardia::CanonicalTokenCommand(*reread) == canonical);
+  *validated = std::move(*command);
+  return *canonical;
 }
 
-std::string NestedParams(int levels, char open) {
-  std::string params = "{\"a\":";
-  for (int i = 1; i < levels; ++i) {
-    params += open == '{' ? "{\"a\":" : "[";
-  }
-  params += "1";
-  for (int i = 1; i < levels; ++i) {
-    params += open == '{' ? "}" : "]";
-  }
-  params += "}";
-  return R"({"id":40,"method":"Runtime.evaluate","params":)" + params + "}";
+void TestDispatchedBytesAreTheValidatedCommand() {
+  base::DictValue validated;
+  std::string sent = Dispatched(
+      R"({"id":10,"method":"Page.navigate","method":"Runtime.evaluate","params":{"expression":"1"}})",
+      &validated);
+  CHECK(Occurrences(sent, "\"method\"") == 1);
+  CHECK(sent.find(*validated.FindString("method")) != std::string::npos);
+  CHECK(sent.find("Page.navigate") == std::string::npos ||
+        *validated.FindString("method") == "Page.navigate");
+
+  sent = Dispatched(
+      "{\"id\":11,\"\\u006dethod\":\"Runtime.evaluate\",\"params\":{\"expression\":\"1\"}}",
+      &validated);
+  CHECK(sent.find("\\u006d") == std::string::npos);
+  CHECK(Occurrences(sent, "\"method\":\"Runtime.evaluate\"") == 1);
+
+  sent = Dispatched(
+      R"({"id":12,"method":"Target.attachToTarget","params":{"targetId":"T1","targetId":"T2","flatten":true}})",
+      &validated);
+  const std::string* target = validated.FindDict("params")->FindString("targetId");
+  CHECK(target);
+  CHECK(Occurrences(sent, "\"targetId\"") == 1);
+  CHECK(sent.find("\"targetId\":\"" + *target + "\"") != std::string::npos);
+
+  sent = Dispatched(
+      "{\"id\":13,\"method\":\"Target.attachToTarget\",\"params\":{\"targetId\":\"T1\",\"target\\u0049d\":\"T2\",\"flatten\":true}}",
+      &validated);
+  CHECK(Occurrences(sent, "\"targetId\"") == 1);
+  CHECK(sent.find("\\u0049") == std::string::npos);
+
+  sent = Dispatched(
+      R"( { "id" : 14 , "method" : "Page.enable" , "sessionId" : "S1" } )",
+      &validated);
+  CHECK(sent.front() == '{' && sent.back() == '}');
+  CHECK(sent.find(' ') == std::string::npos);
+
+  sent = Dispatched(
+      R"({"id":15,"method":"Input.dispatchKeyEvent","params":{"list":[{"k":1},{"k":1,"k":2}]}})",
+      &validated);
+  CHECK(Occurrences(sent, "\"k\"") == 2);
+
+  sent = Dispatched(
+      R"({"id":16,"method":"Runtime.evaluate","params":{"expression":"const s = \"a\\\"b{}[]\"; 1+1","returnByValue":true}})",
+      &validated);
+  CHECK(*validated.FindDict("params")->FindString("expression") ==
+        "const s = \"a\\\"b{}[]\"; 1+1");
 }
 
-void TestTokenCommandForwardsVerbatim() {
-  CHECK(ForwardsVerbatim(R"({"id":1,"method":"Runtime.evaluate","params":{"expression":"const s = \"a\\\"b{}[]\"; 1+1","returnByValue":true}})"));
-  CHECK(ForwardsVerbatim(R"( { "id" : 2 , "method" : "Page.enable" , "sessionId" : "S1" } )"));
-  CHECK(ForwardsVerbatim(R"({"id":3,"method":"Target.attachToTarget","params":{"targetId":"T1","flatten":true,"nested":{"targetId":"x","other":"y"}}})"));
-  CHECK(ForwardsVerbatim(R"({"id":4,"method":"Runtime.evaluate","params":{}})"));
-  CHECK(ForwardsVerbatim(R"({"id":5,"method":"Runtime.evaluate","params":{"expression":"[\"]\",{\"}\":1}]"}})"));
+void TestOnlyObjectsAreCommands() {
+  CHECK(!ardia::ReadTokenCommand("").has_value());
+  CHECK(!ardia::ReadTokenCommand("[]").has_value());
+  CHECK(!ardia::ReadTokenCommand("1").has_value());
+  CHECK(!ardia::ReadTokenCommand(R"({"id":1,"method":"Runtime.evaluate"} x)").has_value());
+  CHECK(!ardia::ReadTokenCommand(R"({"id":1,"method":"Runtime.evaluate")").has_value());
+}
 
-  CHECK(!ForwardsVerbatim(R"({"id":10,"method":"Page.navigate","method":"Runtime.evaluate","params":{"expression":"1"}})"));
-  CHECK(!ForwardsVerbatim("{\"id\":11,\"\\u006dethod\":\"Runtime.evaluate\",\"params\":{\"expression\":\"1\"}}"));
-  CHECK(!ForwardsVerbatim(R"({"id":12,"method":"Runtime.evaluate","extra":1})"));
-  CHECK(!ForwardsVerbatim(R"({"id":13,"method":"Target.attachToTarget","params":{"targetId":"T1","flatten":true,"flatten":false}})"));
-  CHECK(!ForwardsVerbatim("{\"id\":14,\"method\":\"Target.attachToTarget\",\"params\":{\"targetId\":\"T1\",\"target\\u0049d\":\"T2\",\"flatten\":true}}"));
-  CHECK(!ForwardsVerbatim(R"({"id":14,"method":"Target.attachToTarget","params":{"targetId":"T1","targetId":"T2","flatten":true}})"));
-  CHECK(!ForwardsVerbatim(R"({"id":15,"method":"Runtime.evaluate","params":[]})"));
-  CHECK(!ForwardsVerbatim(R"({"id":16,"id":16,"method":"Runtime.evaluate"})"));
-  CHECK(!ForwardsVerbatim(R"({"id":17,"method":"Target.attachToTarget","params":{"targetId":"T1","nested":{"targetId":"x","targetId":"y"}}})"));
-  CHECK(!ForwardsVerbatim(R"({"id":18,"method":"Input.dispatchKeyEvent","params":{"list":[{"k":1},{"k":1,"k":2}]}})"));
-  CHECK(!ForwardsVerbatim(R"({"id":19,"method":"Input.dispatchKeyEvent","params":{"list":[[{"a":{"b":1,"b":2}}]]}})"));
-  CHECK(!ForwardsVerbatim("{\"id\":20,\"method\":\"Input.dispatchKeyEvent\",\"params\":{\"o\":{\"\\u0061\":1}}}"));
-  CHECK(ForwardsVerbatim(R"({"id":21,"method":"Input.dispatchKeyEvent","params":{"list":[{"k":1},{"j":[1,2,{"z":null}]},[],{}],"n":-1.5e3,"b":false}})"));
-
-  base::DictValue parsed;
-  parsed.Set("id", 20).Set("method", "Runtime.evaluate");
-  CHECK(!ardia::CommandForwardsVerbatim(R"({"id":20,"method":"Runtime.evaluate"} x)", parsed));
-  CHECK(!ardia::CommandForwardsVerbatim(R"({"id":20,"method":"Runtime.evaluate")", parsed));
-  CHECK(!ardia::CommandForwardsVerbatim(R"({"id":20,"method":"Runtime.evaluate\)", parsed));
-  CHECK(!ardia::CommandForwardsVerbatim(R"({"id":20,"method":"Runtime.evaluate","params":{"a":1}})", parsed));
-  CHECK(!ardia::CommandForwardsVerbatim("", parsed));
-
-  CHECK(ForwardsVerbatim(NestedParams(63, '{')));
-  CHECK(!ForwardsVerbatim(NestedParams(64, '{')));
-  CHECK(ForwardsVerbatim(NestedParams(63, '[')));
-  CHECK(!ForwardsVerbatim(NestedParams(64, '[')));
-  CHECK(!ForwardsVerbatim(NestedParams(150, '{')));
-
-  std::string big = std::string(R"({"id":30,"method":"Runtime.evaluate","params":{"expression":")") + std::string(65536, 'x') + R"("}})";
-  CHECK(ForwardsVerbatim(big));
+void TestLargeCommandsRoundTrip() {
+  base::DictValue validated;
+  const std::string big = std::string(R"({"id":30,"method":"Runtime.evaluate","params":{"expression":")") +
+                          std::string(65536, 'x') + R"("}})";
+  const std::string sent = Dispatched(big, &validated);
+  CHECK(sent.size() >= 65536);
 }
 
 }
 
 int main() {
-  TestTokenCommandForwardsVerbatim();
+  TestDispatchedBytesAreTheValidatedCommand();
+  TestOnlyObjectsAreCommands();
+  TestLargeCommandsRoundTrip();
   std::printf("token command scenarios passed\n");
   return 0;
 }

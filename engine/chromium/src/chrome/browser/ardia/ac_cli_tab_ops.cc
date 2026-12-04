@@ -135,9 +135,6 @@ void TabOp::GotModel(base::expected<PageModel, std::string> model) {
   model_ = std::move(model.value());
   hits_.Use(probe_.get(), &*model_);
   hits_.ForgetScroll();
-  if (args_.kind != TabOpKind::kClick) {
-    hits_.SeedScroll(std::string(), model_->main_scroll);
-  }
   if (rechecking_) {
     return Recheck();
   }

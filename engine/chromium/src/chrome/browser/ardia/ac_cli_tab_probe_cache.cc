@@ -64,7 +64,8 @@ class TabProbeCache : public content::WebContentsUserData<TabProbeCache>,
     if (!cache || !cache->probe_) {
       return {};
     }
-    if (cache->drop_pending_ || !cache->probe_->attached() ||
+    if (cache->drop_pending_ || cache->targets_.incomplete ||
+        !cache->probe_->attached() ||
         CliTabRefusal(contents) || CliAnyFrameRefused(contents) ||
         cache->probe_->TakeDroppedEvents() > 0) {
       cache->Drop();
@@ -89,7 +90,7 @@ class TabProbeCache : public content::WebContentsUserData<TabProbeCache>,
                   std::unique_ptr<CdpSession> probe,
                   TabProbeTargets targets) {
     if (!contents || contents->IsBeingDestroyed() || !probe ||
-        !probe->attached() || CliTabRefusal(contents) ||
+        targets.incomplete || !probe->attached() || CliTabRefusal(contents) ||
         CliAnyFrameRefused(contents) || probe->TakeDroppedEvents() > 0) {
       return;
     }
@@ -204,6 +205,9 @@ class TabProbeCache : public content::WebContentsUserData<TabProbeCache>,
       return;
     }
     HandleTabTargetEvent(probe_.get(), targets_, session_id, method, params);
+    if (targets_.incomplete) {
+      ScheduleDrop();
+    }
   }
 
   void ScheduleDrop() {
@@ -236,11 +240,17 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(TabProbeCache);
 
 }
 
+base::ListValue IframeOnlyTargetFilter() {
+  return base::ListValue().Append(
+      base::DictValue().Set("type", "iframe").Set("exclude", false));
+}
+
 base::DictValue TabProbeAutoAttachParams() {
   return base::DictValue()
       .Set("autoAttach", true)
       .Set("waitForDebuggerOnStart", false)
-      .Set("flatten", true);
+      .Set("flatten", true)
+      .Set("filter", IframeOnlyTargetFilter());
 }
 
 bool HandleTabTargetEvent(CdpSession* probe,
@@ -253,7 +263,10 @@ bool HandleTabTargetEvent(CdpSession* probe,
     const base::DictValue* info = params.FindDict("targetInfo");
     const std::string* target = info ? info->FindString("targetId") : nullptr;
     const std::string* type = info ? info->FindString("type") : nullptr;
-    if (child && target && type && *type == "iframe") {
+    const bool iframe = type && *type == "iframe";
+    if (child && target && iframe &&
+        (targets.children.contains(*target) ||
+         targets.children.size() < kMaxProbeChildSessions)) {
       targets.children[*target] = *child;
       targets.parents[*child] = event_session_id;
       if (probe && probe->attached()) {
@@ -261,6 +274,12 @@ bool HandleTabTargetEvent(CdpSession* probe,
                     base::DoNothingAs<void(CdpResult)>(), *child);
       }
       return true;
+    }
+    targets.incomplete = true;
+    if (child && probe && probe->attached()) {
+      probe->Send("Target.detachFromTarget",
+                  base::DictValue().Set("sessionId", *child),
+                  base::DoNothingAs<void(CdpResult)>(), event_session_id);
     }
     return false;
   }

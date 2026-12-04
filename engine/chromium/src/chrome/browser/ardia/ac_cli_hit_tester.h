@@ -29,7 +29,6 @@ class FrameHitTester {
 
   void Use(CdpSession* probe, const PageModel* model);
   void ForgetScroll();
-  void SeedScroll(const std::string& session, gfx::Vector2dF scroll);
   void HitAt(gfx::PointF global, HitDone done);
 
  private:

@@ -168,10 +168,44 @@ void PageReader::BeginRead() {
   frames_.clear();
   frames_.resize(planned_.size());
   metrics_ok_ = false;
-  main_scroll_ = gfx::Vector2dF();
+  main_tree_failed_ = false;
+  main_tree_error_.clear();
+  large_reads_.clear();
+  large_in_flight_ = 0;
   phase_ = 0;
   waiting_ = 0;
   Step();
+}
+
+void PageReader::QueueLargeRead(std::string method,
+                                base::DictValue params,
+                                std::string session,
+                                CdpDone done) {
+  large_reads_.push_back({std::move(method), std::move(params),
+                          std::move(session), std::move(done)});
+}
+
+void PageReader::PumpLargeReads() {
+  base::WeakPtr<PageReader> self = weak_factory_.GetWeakPtr();
+  while (self && done_ && large_in_flight_ < kMaxLargeReadsInFlight &&
+         !large_reads_.empty()) {
+    LargeRead read = std::move(large_reads_.front());
+    large_reads_.pop_front();
+    ++large_in_flight_;
+    probe_->Send(read.method, std::move(read.params),
+                 base::BindOnce(&PageReader::LargeReadDone, self,
+                                std::move(read.done)),
+                 read.session);
+  }
+}
+
+void PageReader::LargeReadDone(CdpDone done, CdpResult result) {
+  --large_in_flight_;
+  base::WeakPtr<PageReader> self = weak_factory_.GetWeakPtr();
+  PumpLargeReads();
+  if (self) {
+    std::move(done).Run(std::move(result));
+  }
 }
 
 void PageReader::GotMetrics(CdpResult result) {
@@ -182,8 +216,6 @@ void PageReader::GotMetrics(CdpResult result) {
     metrics_ok_ = true;
     viewport_ = gfx::SizeF(visual->FindDouble("clientWidth").value_or(0),
                            visual->FindDouble("clientHeight").value_or(0));
-    main_scroll_ = gfx::Vector2dF(visual->FindDouble("pageX").value_or(0),
-                                  visual->FindDouble("pageY").value_or(0));
   }
   Step();
 }
@@ -207,25 +239,26 @@ void PageReader::Step() {
       }
       for (const std::string& session : sessions) {
         ++waiting_;
-        probe_->Send("DOMSnapshot.captureSnapshot",
-                     base::DictValue()
-                         .Set("computedStyles", base::ListValue())
-                         .Set("includeDOMRects", true),
-                     base::BindOnce(&PageReader::GotSnapshot,
-                                    weak_factory_.GetWeakPtr(), session),
-                     session);
+        QueueLargeRead("DOMSnapshot.captureSnapshot",
+                       base::DictValue()
+                           .Set("computedStyles", base::ListValue())
+                           .Set("includeDOMRects", true),
+                       session,
+                       base::BindOnce(&PageReader::GotSnapshot,
+                                      weak_factory_.GetWeakPtr(), session));
       }
       for (size_t i = 0; i < planned_.size(); ++i) {
         if (!planned_[i].reachable) {
           continue;
         }
         ++waiting_;
-        probe_->Send("Accessibility.getFullAXTree",
-                     base::DictValue().Set("frameId", planned_[i].token),
-                     base::BindOnce(&PageReader::GotTree,
-                                    weak_factory_.GetWeakPtr(), i),
-                     planned_[i].session);
+        QueueLargeRead("Accessibility.getFullAXTree",
+                       base::DictValue().Set("frameId", planned_[i].token),
+                       planned_[i].session,
+                       base::BindOnce(&PageReader::GotTree,
+                                      weak_factory_.GetWeakPtr(), i));
       }
+      PumpLargeReads();
       for (size_t i = 1; i < planned_.size(); ++i) {
         const int parent = planned_[i].parent;
         if (!planned_[i].reachable || parent < 0 ||
@@ -283,6 +316,7 @@ void PageReader::Step() {
 
 void PageReader::GotSnapshot(std::string session, CdpResult result) {
   --waiting_;
+  truncated_ = truncated_ || !result.has_value();
   const base::ListValue* documents =
       result.has_value() ? result->FindList("documents") : nullptr;
   const base::ListValue* strings =
@@ -391,6 +425,11 @@ void PageReader::GotTree(size_t frame, CdpResult result) {
     if (base::ListValue* nodes = result->FindList("nodes")) {
       frames_[frame].ax_nodes = std::move(*nodes);
     }
+  } else if (frame == 0) {
+    main_tree_failed_ = true;
+    main_tree_error_ = result.error();
+  } else {
+    truncated_ = true;
   }
   Step();
 }
@@ -419,6 +458,10 @@ void PageReader::GotOwner(int owner, std::string session, CdpResult result) {
 }
 
 void PageReader::Finish() {
+  if (main_tree_failed_) {
+    return Fail("the page's accessibility tree couldn't be read: " +
+                main_tree_error_);
+  }
   for (size_t i = 0; i < planned_.size(); ++i) {
     frames_[i].token = planned_[i].token;
     frames_[i].parent = planned_[i].parent;
@@ -449,7 +492,6 @@ void PageReader::Finish() {
     model->frames[i].session = planned_[i].session;
     model->frames[i].reachable = planned_[i].reachable;
   }
-  model->main_scroll = main_scroll_;
   model->frames_truncated = model->frames_truncated || truncated_;
   std::move(done_).Run(std::move(*model));
 }

@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <string>
 #include <string_view>
 
@@ -214,11 +215,99 @@ void TestZeroCopyDropsAndDeliveries() {
   content::DevToolsAgentHost::g_instance = nullptr;
 }
 
+std::string Padded(const std::string& head, size_t pad, const std::string& tail) {
+  return head + std::string(pad, 'q') + tail;
+}
+
+void TestAggregateQueuedBudget() {
+  content::WebContents wc;
+  content::DevToolsAgentHost host;
+  host.contents = &wc;
+  content::DevToolsAgentHost::g_instance = &host;
+
+  ardia::CdpAccess access;
+  access.max_reply_bytes = 1024;
+  access.max_event_bytes = 1024;
+  access.max_queued_bytes = 100;
+  std::string err;
+  auto session = ardia::CdpSession::Attach(&wc, access, &err);
+  Check(session != nullptr, "budget attach succeeds");
+  auto* runner = base::SequencedTaskRunner::GetCurrentDefault();
+  runner->Drain();
+
+  std::map<int, ardia::CdpResult> results;
+  for (int i = 1; i <= 3; ++i) {
+    session->Send("Test.read", base::DictValue(),
+                  base::BindOnce([&results, i](ardia::CdpResult r) {
+                    results.emplace(i, std::move(r));
+                  }),
+                  {}, std::nullopt);
+  }
+  const std::string first = Padded("{\"id\":1,\"result\":{\"pad\":\"", 40, "\"}}");
+  const std::string second = Padded("{\"id\":2,\"result\":{\"pad\":\"", 40, "\"}}");
+  const std::string third = Padded("{\"id\":3,\"result\":{\"pad\":\"", 40, "\"}}");
+  Check(first.size() <= 100 && first.size() * 2 > 100,
+        "two replies together are over the budget");
+
+  Feed(session.get(), &host, first);
+  Check(session->queued_bytes() == first.size(),
+        "a queued reply counts against the budget before it is read");
+  Feed(session.get(), &host, second);
+  Check(session->queued_bytes() == first.size(),
+        "a reply over the budget is refused before it is copied");
+  Check(runner->pending_count() == 2, "the refusal is posted, not run inline");
+  runner->Drain();
+  Check(session->queued_bytes() == 0, "reading a reply releases its bytes");
+  Check(results.count(1) && results.at(1).has_value(),
+        "the reply inside the budget is delivered");
+  Check(results.count(2) && !results.at(2).has_value() &&
+            results.at(2).error().find("would go over 100 bytes") !=
+                std::string::npos,
+        "the reply over the budget fails with an explicit error");
+
+  Feed(session.get(), &host, third);
+  runner->Drain();
+  Check(results.count(3) && results.at(3).has_value(),
+        "the budget frees up once queued replies are read");
+
+  int events = 0;
+  size_t cut_bytes = 0;
+  bool cut_empty = false;
+  session->SetEventSink(ardia::CdpEventSink(
+      [&](const std::string& method, base::DictValue params,
+          const std::string&, size_t bytes) {
+        ++events;
+        if (method == "DOM.second") {
+          cut_bytes = bytes;
+          cut_empty = params.size() == 0;
+        }
+      }));
+  const std::string event_one =
+      Padded("{\"method\":\"DOM.first\",\"params\":{\"p\":\"", 40, "\"}}");
+  const std::string event_two =
+      Padded("{\"method\":\"DOM.second\",\"params\":{\"p\":\"", 40, "\"}}");
+  Feed(session.get(), &host, event_one);
+  Feed(session.get(), &host, event_two);
+  Check(session->queued_bytes() == event_one.size(),
+        "an event over the budget is not copied");
+  runner->Drain();
+  Check(events == 2 && cut_empty && cut_bytes == event_two.size(),
+        "an event over the budget arrives cut, with its size, so the reader "
+        "knows it lost data");
+  Check(session->queued_bytes() == 0, "delivered events release the budget");
+
+  session.reset();
+  runner->Drain();
+  Check(host.ref_count == 0, "the session lets go of its DevTools host");
+  content::DevToolsAgentHost::g_instance = nullptr;
+}
+
 }
 
 int main() {
   TestPreSinkEventPreserved();
   TestZeroCopyDropsAndDeliveries();
+  TestAggregateQueuedBudget();
   std::cout << "cdp session fastpaths passed\n";
   return 0;
 }

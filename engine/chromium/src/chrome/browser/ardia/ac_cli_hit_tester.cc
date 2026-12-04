@@ -40,11 +40,6 @@ void FrameHitTester::ForgetScroll() {
   }
 }
 
-void FrameHitTester::SeedScroll(const std::string& session,
-                                gfx::Vector2dF scroll) {
-  scrolls_[session] = scroll;
-}
-
 void FrameHitTester::HitAt(gfx::PointF global, HitDone done) {
   if (!probe_ || !model_) {
     return std::move(done).Run(-1);

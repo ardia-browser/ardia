@@ -16,9 +16,12 @@ class WebContents;
 
 namespace ardia {
 
+inline constexpr size_t kMaxProbeChildSessions = 32;
+
 struct TabProbeTargets {
   std::map<std::string, std::string> children;
   std::map<std::string, std::string> parents;
+  bool incomplete = false;
 };
 
 struct LeasedProbe {
@@ -26,6 +29,7 @@ struct LeasedProbe {
   TabProbeTargets targets;
 };
 
+base::ListValue IframeOnlyTargetFilter();
 base::DictValue TabProbeAutoAttachParams();
 
 bool HandleTabTargetEvent(CdpSession* probe,

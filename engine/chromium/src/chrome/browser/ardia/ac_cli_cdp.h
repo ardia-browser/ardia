@@ -41,6 +41,7 @@ struct CdpAccess {
   bool local_files = false;
   size_t max_event_bytes = 16 * 1024 * 1024;
   size_t max_reply_bytes = 256 * 1024 * 1024;
+  size_t max_queued_bytes = 256 * 1024 * 1024;
 };
 
 inline constexpr base::TimeDelta kCdpStepDeadline = base::Seconds(10);
@@ -70,6 +71,7 @@ class CdpSession : public content::DevToolsAgentHostClient {
   bool attached() const { return !!host_; }
   uint64_t TakeDroppedEvents() { return std::exchange(dropped_events_, 0); }
   size_t pending() const { return pending_.size(); }
+  size_t queued_bytes() const { return queued_bytes_; }
   base::WeakPtr<CdpSession> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
 
   void DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
@@ -88,6 +90,7 @@ class CdpSession : public content::DevToolsAgentHostClient {
   void Deliver(std::string message);
   void DeliverCut(std::string method, std::string session_id, size_t bytes);
   void RefuseReply(int id, size_t bytes);
+  void RefuseQueued(int id, size_t bytes);
   void TimedOut(int id);
   void FailAll(const std::string& why);
 
@@ -98,6 +101,7 @@ class CdpSession : public content::DevToolsAgentHostClient {
   CdpEventSink event_sink_;
   bool sink_ready_ = false;
   size_t queued_events_ = 0;
+  size_t queued_bytes_ = 0;
   uint64_t dropped_events_ = 0;
   base::OnceCallback<void(std::string)> closed_;
   base::WeakPtrFactory<CdpSession> weak_factory_{this};

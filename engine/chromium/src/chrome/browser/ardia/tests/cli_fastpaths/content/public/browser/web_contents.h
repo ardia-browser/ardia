@@ -253,6 +253,9 @@ class DevToolsAgentHost {
   std::string id = "target-1";
   std::function<void(DevToolsAgentHostClient*, std::string_view)> on_message;
   bool attached = false;
+  int ref_count = 0;
+  void AddRef() { ++ref_count; }
+  void Release() { --ref_count; }
   int attach_count = 0;
   int detach_count = 0;
   static inline DevToolsAgentHost* g_instance = nullptr;

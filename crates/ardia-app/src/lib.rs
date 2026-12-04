@@ -6,6 +6,8 @@
 pub mod acted_full_screen;
 pub mod adopt;
 pub mod app_commands;
+#[cfg(target_os = "macos")]
+pub mod app_defaults;
 pub mod app_icon_choice;
 pub mod app_icons;
 pub mod approval_notices;

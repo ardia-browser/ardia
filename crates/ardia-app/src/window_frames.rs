@@ -163,7 +163,6 @@ mod mac {
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::ffi::c_void;
-    use std::path::Path;
     use std::time::Duration;
 
     use objc2::msg_send;
@@ -178,6 +177,7 @@ mod mac {
     use ardia_ui::UtilityWindowKind;
 
     use super::{FrameChange, FrameSink, Placement, Rect};
+    use crate::app_defaults::defaults;
 
     const FULL_SCREEN_MASK: usize = 1 << 14;
 
@@ -224,8 +224,6 @@ mod mac {
         aux: HashMap<usize, Aux>,
         last_placed: Option<(usize, Weak<AnyObject>)>,
         next_registration: u64,
-        defaults: Option<Retained<AnyObject>>,
-        defaults_dir: Option<std::path::PathBuf>,
     }
 
     fn next_registration(book: &mut Book) -> u64 {
@@ -346,51 +344,6 @@ mod mac {
 
     fn app() -> *mut AnyObject {
         unsafe { msg_send![objc2::class!(NSApplication), sharedApplication] }
-    }
-
-    pub fn use_defaults_dir(dir: Option<&Path>) {
-        BOOK.with(|book| {
-            let mut book = book.borrow_mut();
-            book.defaults_dir = dir.map(Path::to_path_buf);
-            book.defaults = None;
-        });
-    }
-
-    fn bundle_id() -> String {
-        unsafe {
-            let bundle: *mut AnyObject = msg_send![objc2::class!(NSBundle), mainBundle];
-            if bundle.is_null() {
-                return "dev.ardia.browser".into();
-            }
-            let id: *mut NSString = msg_send![bundle, bundleIdentifier];
-            if id.is_null() {
-                "dev.ardia.browser".into()
-            } else {
-                (*id).to_string()
-            }
-        }
-    }
-
-    fn defaults() -> Option<Retained<AnyObject>> {
-        if let Some(known) = BOOK.with(|book| book.borrow().defaults.clone()) {
-            return Some(known);
-        }
-        let dir = BOOK.with(|book| book.borrow().defaults_dir.clone());
-        let made: Option<Retained<AnyObject>> = unsafe {
-            match dir {
-                Some(dir) => {
-                    let suite = dir.join("Preferences").join(bundle_id());
-                    let name = NSString::from_str(&suite.to_string_lossy());
-                    let alloc: *mut AnyObject = msg_send![objc2::class!(NSUserDefaults), alloc];
-                    let made: *mut AnyObject = msg_send![alloc, initWithSuiteName: &*name];
-                    Retained::from_raw(made)
-                }
-                None => msg_send![objc2::class!(NSUserDefaults), standardUserDefaults],
-            }
-        };
-        let made = made?;
-        BOOK.with(|book| book.borrow_mut().defaults = Some(made.clone()));
-        Some(made)
     }
 
     fn saved_string(key: &str) -> Option<Retained<NSString>> {
@@ -1177,7 +1130,7 @@ mod mac {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{flush, flush_all, saved_utility_placement, use_defaults_dir};
+pub use mac::{flush, flush_all, saved_utility_placement};
 
 pub fn place_utility(handle: NativeWindowHandle, kind: UtilityWindowKind, focus: bool) -> bool {
     #[cfg(target_os = "macos")]

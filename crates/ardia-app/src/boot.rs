@@ -630,6 +630,8 @@ fn launch(mut config: LaunchConfig) -> anyhow::Result<i32> {
     if let Some(pid) = crate::adopt::other_app_holding(&config.data_dir) {
         return Ok(crate::adopt::refuse_beside(pid, config.background));
     }
+    #[cfg(target_os = "macos")]
+    crate::app_defaults::use_defaults_dir(config.scratch.then_some(config.data_dir.as_path()));
     prepare_environment(&config);
     crate::launch_journey::mark_startup();
     crate::profiling::start(&config.data_dir);
@@ -1022,7 +1024,6 @@ mod chromium {
         }
         crate::symbols::register_icon_symbols();
         ardia_ui::primitives::haptics::install_performer(crate::profile_sync::haptic_alignment);
-        crate::window_frames::use_defaults_dir(config.scratch.then_some(config.data_dir.as_path()));
         let hooks = install_hosted_window_hooks(GpuiInputRoutes)?;
         platform::install_app_events(true, true)?;
         crate::adopt::wait_for_test_gate(&config);

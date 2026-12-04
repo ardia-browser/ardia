@@ -883,7 +883,7 @@ mod macos {
             std::env::temp_dir().join(format!("ardia-native-windows-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&scratch);
         let _ = std::fs::create_dir_all(&scratch);
-        ardia_app::window_frames::use_defaults_dir(Some(&scratch));
+        ardia_app::app_defaults::use_defaults_dir(Some(&scratch));
         let mut run = Run {
             failures: Vec::new(),
             passed: 0,

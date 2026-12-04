@@ -29,8 +29,7 @@ const PENDING_RETRIES: u32 = 8;
 const TROUBLE_RETRIES: u32 = 4;
 const BLOCKED_MESSAGE: &str =
     "Ardia Scripts can only hold content scripts, and the engine blocked this copy.";
-const UNFINISHED_MESSAGE: &str =
-    "The Scripts install didn't finish: Scripts/extension/generation is missing or older than Scripts/generation.";
+const UNFINISHED_MESSAGE: &str = "The Scripts install didn't finish: Scripts/extension/generation is missing or older than Scripts/generation.";
 
 const TOP_KEYS: &[&str] = &[
     "manifest_version",
@@ -69,10 +68,7 @@ const RUN_ATS: &[&str] = &["document_start", "document_end", "document_idle"];
 const WORLDS: &[&str] = &["ISOLATED", "MAIN"];
 
 pub fn plain_name(name: &str) -> bool {
-    !name.is_empty()
-        && name != "."
-        && name != ".."
-        && !name.contains(['/', '\\', ':', '\0'])
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':', '\0'])
 }
 
 fn refused_input(what: &str) -> io::Error {
@@ -207,7 +203,11 @@ mod fd_tree {
                 libc::openat(
                     self.0.as_raw_fd(),
                     c.as_ptr(),
-                    libc::O_RDWR | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+                    libc::O_RDWR
+                        | libc::O_CREAT
+                        | libc::O_NOFOLLOW
+                        | libc::O_CLOEXEC
+                        | libc::O_NONBLOCK,
                     0o644 as libc::c_uint,
                 )
             })
@@ -241,7 +241,11 @@ mod fd_tree {
                 libc::openat(
                     dir,
                     staged.as_ptr(),
-                    libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                    libc::O_WRONLY
+                        | libc::O_CREAT
+                        | libc::O_EXCL
+                        | libc::O_NOFOLLOW
+                        | libc::O_CLOEXEC,
                     0o644 as libc::c_uint,
                 )
             })?;
@@ -864,11 +868,16 @@ enum Opened {
 fn open_scripts(data_dir: &Path) -> Opened {
     let root = match Dir::open(data_dir) {
         Ok(root) => root,
-        Err(problem) => return Opened::Trouble(format!("Couldn't open the data folder: {problem}")),
+        Err(problem) => {
+            return Opened::Trouble(format!("Couldn't open the data folder: {problem}"));
+        }
     };
     match root.sub(SCRIPTS_DIR) {
         Ok(Some(dir)) => Opened::Scripts(dir),
-        Ok(None) => match root.make_sub(SCRIPTS_DIR).and_then(|()| root.sub(SCRIPTS_DIR)) {
+        Ok(None) => match root
+            .make_sub(SCRIPTS_DIR)
+            .and_then(|()| root.sub(SCRIPTS_DIR))
+        {
             Ok(Some(dir)) => Opened::Scripts(dir),
             Ok(None) => Opened::Trouble("Couldn't create Scripts".into()),
             Err(problem) => Opened::Trouble(format!("Couldn't create Scripts: {problem}")),
@@ -1139,7 +1148,9 @@ async fn live_matches(
     let first = loaded.next();
     match expected {
         ScriptsOutcome::Removed => first.is_none(),
-        ScriptsOutcome::Ok => first.is_some_and(|ext| ext.get("enabled") == Some(&Value::Bool(true))),
+        ScriptsOutcome::Ok => {
+            first.is_some_and(|ext| ext.get("enabled") == Some(&Value::Bool(true)))
+        }
         ScriptsOutcome::Disabled => first.is_some_and(|ext| {
             ext.get("enabled") != Some(&Value::Bool(true))
                 && ext.get("blockedByPolicy") != Some(&Value::Bool(true))
@@ -1512,7 +1523,9 @@ impl Shared {
             log::warn!("[scripts] status.json would be too large");
             return Published::Failed;
         }
-        if let Err(problem) = scripts.write_atomic(STATUS_FILE, &status_temp_name(), encoded.as_bytes()) {
+        if let Err(problem) =
+            scripts.write_atomic(STATUS_FILE, &status_temp_name(), encoded.as_bytes())
+        {
             log::warn!("[scripts] couldn't write status.json: {problem}");
             return Published::Failed;
         }
@@ -2106,7 +2119,15 @@ mod tests {
     #[test]
     fn names_with_drive_prefixes_streams_or_separators_are_refused() {
         for odd in [
-            "", ".", "..", "a/b", "a\\b", "C:", "C:evil.js", "file.js:stream", "nul\0",
+            "",
+            ".",
+            "..",
+            "a/b",
+            "a\\b",
+            "C:",
+            "C:evil.js",
+            "file.js:stream",
+            "nul\0",
         ] {
             assert!(!plain_name(odd), "{odd:?}");
         }
@@ -2114,7 +2135,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write_generation(dir.path(), 1, "x");
         let ext = scripts_dir(dir.path()).join(EXTENSION_DIR);
-        for odd in ["C:/Windows/win.ini", "C:script.js", "lib\\script.js", "a//b.js"] {
+        for odd in [
+            "C:/Windows/win.ini",
+            "C:script.js",
+            "lib\\script.js",
+            "a//b.js",
+        ] {
             let manifest = json!({
                 "manifest_version": 3,
                 "name": "n",
@@ -2203,8 +2229,14 @@ mod tests {
         let names = |list: &[&str]| {
             display_names(&list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
         };
-        assert_eq!(names(&["Work", "Work (2)", "Work"]), ["Work", "Work (2)", "Work (3)"]);
-        assert_eq!(names(&["Work", "Work", "Work (2)"]), ["Work", "Work (3)", "Work (2)"]);
+        assert_eq!(
+            names(&["Work", "Work (2)", "Work"]),
+            ["Work", "Work (2)", "Work (3)"]
+        );
+        assert_eq!(
+            names(&["Work", "Work", "Work (2)"]),
+            ["Work", "Work (3)", "Work (2)"]
+        );
         assert_eq!(names(&["A", "A", "A"]), ["A", "A (2)", "A (3)"]);
         let all = names(&["W", "W (2)", "W", "W (3)", "W"]);
         let unique: HashSet<_> = all.iter().collect();
@@ -2238,19 +2270,27 @@ mod tests {
         let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
         write_generation(dir.path(), 1, "console.log('gen1');");
         scripts.notice();
-        pump_until(&rig.app, "generation 1", || status_generation(dir.path()) == Some(1));
+        pump_until(&rig.app, "generation 1", || {
+            status_generation(dir.path()) == Some(1)
+        });
         assert_eq!(rig.installs.load(Ordering::SeqCst), 1);
         pump_until(&rig.app, "settled", || settled(&scripts));
         pump_for(&rig.app, Duration::from_millis(100));
         let before = passes(&scripts);
         pump_for(&rig.app, Duration::from_millis(400));
-        assert_eq!(passes(&scripts), before, "an untouched folder is never re-read");
+        assert_eq!(
+            passes(&scripts),
+            before,
+            "an untouched folder is never re-read"
+        );
         assert!(scripts.shared.inner.lock().retry.is_none());
 
         std::fs::remove_dir_all(scripts_dir(dir.path()).join(EXTENSION_DIR)).unwrap();
         std::fs::write(scripts_dir(dir.path()).join(GENERATION_FILE), "2\n").unwrap();
         scripts.notice();
-        pump_until(&rig.app, "removal", || status_generation(dir.path()) == Some(2));
+        pump_until(&rig.app, "removal", || {
+            status_generation(dir.path()) == Some(2)
+        });
         assert_eq!(rig.uninstalls.load(Ordering::SeqCst), 1);
         assert_eq!(
             status(dir.path())["profiles"][&profile_name(&rig.app)]["removed"],
@@ -2327,7 +2367,9 @@ mod tests {
         assert_eq!(passes(&scripts), spent);
         drop(lock);
         scripts.notice();
-        pump_until(&rig.app, "generation 1", || status_generation(dir.path()) == Some(1));
+        pump_until(&rig.app, "generation 1", || {
+            status_generation(dir.path()) == Some(1)
+        });
         scripts.stop();
     }
 
@@ -2362,7 +2404,9 @@ mod tests {
         let rig = rig(dir.path(), true);
         write_generation(dir.path(), 1, "one");
         std::fs::write(
-            scripts_dir(dir.path()).join(EXTENSION_DIR).join(GENERATION_FILE),
+            scripts_dir(dir.path())
+                .join(EXTENSION_DIR)
+                .join(GENERATION_FILE),
             "one\n",
         )
         .unwrap();
@@ -2424,7 +2468,9 @@ mod tests {
                 }
             }));
         }
-        pump_until(&rig.app, "generation 2", || status_generation(dir.path()) == Some(2));
+        pump_until(&rig.app, "generation 2", || {
+            status_generation(dir.path()) == Some(2)
+        });
         assert_eq!(rig.installs.load(Ordering::SeqCst), 2);
         scripts.stop();
     }
@@ -2449,7 +2495,9 @@ mod tests {
                 }
             }));
         }
-        pump_until(&rig.app, "generation 2", || status_generation(dir.path()) == Some(2));
+        pump_until(&rig.app, "generation 2", || {
+            status_generation(dir.path()) == Some(2)
+        });
         assert_eq!(rig.installs.load(Ordering::SeqCst), 2);
         scripts.stop();
     }
@@ -2506,7 +2554,9 @@ mod tests {
         pump_until(&rig.app, "install despite a saved ok", || {
             rig.installs.load(Ordering::SeqCst) == 1
         });
-        pump_until(&rig.app, "settled", || settled(&scripts) && status_generation(dir.path()) == Some(1));
+        pump_until(&rig.app, "settled", || {
+            settled(&scripts) && status_generation(dir.path()) == Some(1)
+        });
 
         let default_profile = rig.app.store().snapshot().profile_order[0].clone();
         rig.app
@@ -2541,7 +2591,14 @@ mod tests {
         .unwrap();
         let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
         pump_until(&rig.app, "verified", || {
-            settled(&scripts) && scripts.shared.inner.lock().applied.values().any(|a| a.token.is_some())
+            settled(&scripts)
+                && scripts
+                    .shared
+                    .inner
+                    .lock()
+                    .applied
+                    .values()
+                    .any(|a| a.token.is_some())
         });
         assert_eq!(rig.installs.load(Ordering::SeqCst), 0);
         scripts.stop();

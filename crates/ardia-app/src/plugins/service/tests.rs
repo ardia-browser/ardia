@@ -2713,12 +2713,9 @@ mod official_updates_flow {
         assert!(service.official_store().activate("kit", &next_sha));
         service.start();
         wait_for(|| {
-            service
-                .state
-                .lock()
-                .listings
-                .get("kit")
-                .is_some_and(|l| l.hash.is_some() && l.hash.as_deref() != Some(old_approved.as_str()))
+            service.state.lock().listings.get("kit").is_some_and(|l| {
+                l.hash.is_some() && l.hash.as_deref() != Some(old_approved.as_str())
+            })
         });
         let listing = service.state.lock().listings.get("kit").cloned().unwrap();
         let updated = || crate::plugins::records::AutoUpdate {
@@ -2727,9 +2724,14 @@ mod official_updates_flow {
             added: Vec::new(),
             runtime: false,
         };
-        let approved_now = || read_records(&service.folders().data_dir)["kit"].approved.clone();
+        let approved_now = || {
+            read_records(&service.folders().data_dir)["kit"]
+                .approved
+                .clone()
+        };
 
-        let superseded = Basis::of("an-approval-replaced-meanwhile", Source::Listing, &listing).unwrap();
+        let superseded =
+            Basis::of("an-approval-replaced-meanwhile", Source::Listing, &listing).unwrap();
         assert!(!service.approve_update("kit", &listing, updated(), &superseded));
         assert_eq!(approved_now(), Some(old_approved.clone()));
 
@@ -2745,7 +2747,12 @@ mod official_updates_flow {
         service.state.lock().records.get_mut("kit").unwrap().enabled = true;
         assert_eq!(approved_now(), Some(old_approved.clone()));
 
-        assert!(!service.approve_update("kit", &listing, updated(), &Basis::of(&old_approved, Source::Candidate, &listing).unwrap()));
+        assert!(!service.approve_update(
+            "kit",
+            &listing,
+            updated(),
+            &Basis::of(&old_approved, Source::Candidate, &listing).unwrap()
+        ));
 
         assert!(service.approve_update("kit", &listing, updated(), &basis));
         assert_eq!(approved_now(), listing.hash.clone());

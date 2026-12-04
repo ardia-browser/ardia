@@ -1925,8 +1925,10 @@ pub mod socket {
             fn identify(
                 &self,
                 _: std::os::fd::RawFd,
-            ) -> Option<(crate::control_peer::ControlPeer, crate::control_peer::PeerToken)>
-            {
+            ) -> Option<(
+                crate::control_peer::ControlPeer,
+                crate::control_peer::PeerToken,
+            )> {
                 let peer = self.0.lock().clone();
                 let token = crate::control_peer::token_for(
                     unsafe { libc::geteuid() },
@@ -1958,13 +1960,20 @@ pub mod socket {
         fn ask_status(app: &Arc<AppCoordinator>, socket: &Path, wait: Duration) -> Option<Value> {
             use std::io::BufRead;
             let mut stream = UnixStream::connect(socket).expect("connect");
-            writeln!(stream, "{}", serde_json::json!({"id": 7, "method": "status"}))
-                .expect("send");
+            writeln!(
+                stream,
+                "{}",
+                serde_json::json!({"id": 7, "method": "status"})
+            )
+            .expect("send");
             let (sender, answered) = std::sync::mpsc::channel();
             let reader = stream.try_clone().expect("reader");
             std::thread::spawn(move || {
                 let mut line = String::new();
-                if BufReader::new(reader).read_line(&mut line).is_ok_and(|n| n > 0) {
+                if BufReader::new(reader)
+                    .read_line(&mut line)
+                    .is_ok_and(|n| n > 0)
+                {
                     let _ = sender.send(line);
                 }
             });

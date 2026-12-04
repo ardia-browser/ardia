@@ -263,23 +263,26 @@ impl PluginService {
                                         return;
                                     };
                                     Step::Approve(
-                                    candidate.clone(),
-                                    AutoUpdate {
-                                        from: state
-                                            .listings
-                                            .get(name)
-                                            .and_then(|l| l.read.manifest.as_ref())
-                                            .and_then(|m| m.version.clone()),
-                                        to: candidate
-                                            .read
-                                            .manifest
-                                            .as_ref()
-                                            .and_then(|m| m.version.clone()),
-                                        added: added.into_iter().take(MAX_UPDATE_LINES).collect(),
-                                        runtime,
-                                    },
-                                    basis,
-                                )
+                                        candidate.clone(),
+                                        AutoUpdate {
+                                            from: state
+                                                .listings
+                                                .get(name)
+                                                .and_then(|l| l.read.manifest.as_ref())
+                                                .and_then(|m| m.version.clone()),
+                                            to: candidate
+                                                .read
+                                                .manifest
+                                                .as_ref()
+                                                .and_then(|m| m.version.clone()),
+                                            added: added
+                                                .into_iter()
+                                                .take(MAX_UPDATE_LINES)
+                                                .collect(),
+                                            runtime,
+                                        },
+                                        basis,
+                                    )
                                 }
                                 Some(UpdateVerdict::Prompt(reason)) => Step::Waiting(hash, reason),
                                 None => Step::Waiting(hash, PromptReason::Baseline),

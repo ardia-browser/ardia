@@ -291,6 +291,15 @@ std::string Signature(const std::string& data_directory) {
   return signature;
 }
 
+WatchStart StartWatch(const std::string& data_directory, const Hook& arm, const Hook& between) {
+  const std::string before = Signature(data_directory);
+  if (between) between();
+  if (arm) arm();
+  WatchStart start{Signature(data_directory), false};
+  start.moved = start.signature != before;
+  return start;
+}
+
 std::optional<std::string> ReadStatus(const std::string& data_directory) {
   Fd folder = OpenFolder(ScriptsPath(data_directory));
   std::string text;

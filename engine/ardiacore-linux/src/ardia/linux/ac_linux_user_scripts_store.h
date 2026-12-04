@@ -32,6 +32,15 @@ std::optional<int64_t> ParseGeneration(std::string_view text);
 std::optional<std::string> CheckFile(int extension_fd, std::string_view relative, std::string_view at);
 Folder Read(const std::string& data_directory, const ManifestCheck& check);
 std::string Signature(const std::string& data_directory);
+
+using Hook = std::function<void()>;
+
+struct WatchStart {
+  std::string signature;
+  bool moved = false;
+};
+
+WatchStart StartWatch(const std::string& data_directory, const Hook& arm, const Hook& between = {});
 std::optional<std::string> ReadStatus(const std::string& data_directory);
 std::optional<std::string> WriteStatus(const std::string& data_directory, std::string_view json);
 

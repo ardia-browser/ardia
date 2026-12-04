@@ -833,6 +833,7 @@
   "tabSwitcherOrder": "recent",
   "tabSwitcherView": "thumbnails",
   "tidyTabs": false,
+  "toolbarLook": "dia",
   "topAppFolders": true,
   "undoReopensClosedTab": false,
   "unloadProfilesAfter": "never",

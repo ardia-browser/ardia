@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BUILT_IN_ENGINES } from "./engines.ts";
-import { asksForBackspace, findScope, keywordBySpace, offeredSiteSearch, scopedSearchUrl, siteSearchKey, type SearchScope, type SiteSearchKeyState } from "./siteSearch.ts";
+import { BUILT_IN_ENGINES, searchUrl } from "./engines.ts";
+import { asksForBackspace, findScope, keywordBySpace, offeredSiteSearch, scopedSearchUrl, siteSearchKey, sourceScope, type SearchScope, type SiteSearchKeyState } from "./siteSearch.ts";
 
 const sources = { engines: BUILT_IN_ENGINES };
 
@@ -127,4 +127,29 @@ test("Tab-to-search on claude.ai opens a prompt on Claude instead of falling bac
   const action = siteSearchKey("Tab", {}, bar("cla", "ude.ai"));
   assert.deepEqual(action?.kind === "enter" && [action.scope.kind, action.scope.name, action.from], ["engine", "Claude", "claude.ai"]);
   assert.equal(findScope("claude", sources)?.engineId, "claude");
+});
+
+test("@tabs, @bookmarks and @history are source scopes, and a partial or trailing word is not", () => {
+  assert.equal(sourceScope("@tabs")?.kind, "tabs");
+  assert.equal(findScope("@Tabs", sources)?.kind, "tabs");
+  assert.equal(findScope("@bookmarks", sources)?.name, "Bookmarks");
+  assert.equal(findScope("@HISTORY", sources)?.kind, "visits");
+  assert.equal(findScope("@foo", sources), null);
+  assert.equal(findScope("@tabs x", sources), null);
+  assert.equal(sourceScope("@tabs x"), null);
+  assert.equal(sourceScope("@tab"), null);
+  assert.equal(sourceScope("@tabsx"), null);
+  assert.equal(offeredSiteSearch("@tabs x", "", sources), null);
+  const engine = BUILT_IN_ENGINES[0]!;
+  assert.equal(scopedSearchUrl(findScope("@tabs", sources)!, "hello world", engine), searchUrl(engine, "hello world"));
+  assert.equal(offeredSiteSearch("@bookmarks", "", sources)?.kind, "bookmarks");
+  const enter = siteSearchKey("Tab", {}, bar("@history"));
+  assert.equal(enter?.kind === "enter" && enter.scope.name, "History");
+  assert.equal(enter?.kind === "enter" && enter.scope.kind, "visits");
+  assert.equal(enter?.kind === "enter" && enter.from, "@history");
+  const spaced = keywordBySpace("@tabs", "@tabs ");
+  assert.deepEqual(spaced, { keyword: "@tabs", from: "@tabs " });
+  assert.equal(sourceScope(spaced!.keyword)?.kind, "tabs");
+  const entered = findScope("@tabs", sources)!;
+  assert.deepEqual(siteSearchKey("Backspace", {}, bar("", "", entered, "@tabs ")), { kind: "leave", text: "@tabs " });
 });

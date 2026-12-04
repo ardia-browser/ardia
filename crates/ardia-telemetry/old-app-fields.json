@@ -1142,6 +1142,7 @@
    "official_updates_auto",
    "official_updates_waiting",
    "official_verify_failures",
+   "omnibox_source_scopes",
    "onboarding_classic_picks",
    "onboarding_click_moves",
    "onboarding_glass_picks",

@@ -39,8 +39,8 @@ import { useHeldSelection, useProviderEnter } from "./heldSelection";
 import { useBarText } from "./useBarText";
 import { markNewTabBar } from "../../state/omnibox/newTabMarks";
 import { PLATFORM_FEATURES } from "../../lib/platformFeatures";
+import { countSourceScope, enterSourceHint, searchEmptySource } from "./sourceScopeBar";
 import { usePreviewSelection } from "./usePreviewSelection";
-
 
 type Variant = "panel" | "hero" | "sidebar";
 
@@ -72,7 +72,7 @@ export function Omnibox({
   const hero = variant === "hero";
   const dropdown = variant === "sidebar";
   const bar = useBarText(hero, tabId, initialText);
-  const { typed, edited, suppressCompletion, selected, scope, scopeFrom, pendingSelection, dispatch, selection } = bar;
+  const { typed, edited, suppressCompletion, selected, scope, scopeFrom, pendingSelection, selection } = bar, dispatch = countSourceScope(bar.dispatch);
   const input = useRef<TextInput>(null);
   const [bangEnter] = useState(createBangSubmitter);
   useEffect(() => () => bangEnter.cancel(), [bangEnter]);
@@ -158,19 +158,19 @@ export function Omnibox({
 
   const choose = (s: Suggestion | undefined, disposition: Disposition = "current", byEnter = false) => {
     bangEnter.cancel();
+    if (enterSourceHint(s, scope, typed + shownCompletion, dispatch)) return;
     if (s || !scope) trackSuggestionChosen(s, s && via?.[suggestionKey(s)]);
     const typedSearch = !s || (byEnter && selectedIndex === 0 && s.kind === "search" && !s.bang && !s.suggested);
     if (!scope && typedSearch) {
       const text = edited ? value : initialText || value;
       if (mayBeBang(text)) {
         const fallback = s?.kind === "search" ? s.url : resolveInput(text, engine.url);
-        bangEnter.submit(text, (url) => go(url ?? fallback, disposition));
-        return;
+        return void bangEnter.submit(text, (url) => go(url ?? fallback, disposition));
       }
     }
     if (!s) {
-      if (scope) return void waitForProvider(disposition);
       const text = edited ? value : initialText || value;
+      if (scope) return void (searchEmptySource(scope, text, engine, disposition, go) || waitForProvider(disposition));
       return go(resolveInput(text, engine.url), disposition);
     }
     switch (s.kind) {
@@ -211,7 +211,7 @@ export function Omnibox({
 
   const onKeyDown = (e: BarKeyEvent) => {
     previewSelection.settle();
-    return barKeyDown(e, { bar, hero, shownCompletion, input: previewing ? value : typed, items, selectedIndex, previewing, current, tabScope, onDone, reset, forceSearch, go, choose, cancelBang: () => bangEnter.cancel(), removeRow: (url) => rowActions.remove(url), rowsHeld, releaseRows: releaseRowsTo });
+    return enterSourceHint(current, scope, typed + shownCompletion, dispatch, e.nativeEvent.key === "Tab" && !e.nativeEvent.shiftKey && !e.nativeEvent.ctrlKey) ? undefined : barKeyDown(e, { bar: { ...bar, dispatch }, hero, shownCompletion, input: previewing ? value : typed, items, selectedIndex, previewing, current, tabScope, onDone, reset, forceSearch, go, choose, cancelBang: () => bangEnter.cancel(), removeRow: (url) => rowActions.remove(url), rowsHeld, releaseRows: releaseRowsTo });
   };
 
   const onContextMenu = async () => {

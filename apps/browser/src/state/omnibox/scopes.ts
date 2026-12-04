@@ -1,4 +1,4 @@
-import { findScope, offeredSiteSearch, type SearchScope } from "@ardia/core";
+import { findScope, offeredSiteSearch, sourceScope, type SearchScope } from "@ardia/core";
 import { useBrowser } from "../browser/store";
 import { searchEngines } from "../settings/settings";
 import { providerKeywords } from "./activeProviders";
@@ -19,6 +19,8 @@ export function offeredScope(typed: string, completion: string, windowId: string
 }
 
 export function keywordScope(text: string, windowId: string): SearchScope | null {
+  const builtin = sourceScope(text);
+  if (builtin) return builtin;
   const bare = text.trim().replace(/^[a-z]+:\/\//i, "").replace(/\/$/, "");
   if (/[/?#:@]/.test(bare)) return null;
   const scope = scopeFor(text, windowId);

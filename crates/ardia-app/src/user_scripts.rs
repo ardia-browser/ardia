@@ -1918,7 +1918,9 @@ impl Shared {
             let refresh_live = std::mem::take(&mut inner.refresh_live);
             for (folder_key, target) in &targets {
                 let mut verify = None;
+                let owed = inner.keep_disabled.contains(folder_key);
                 if refused.is_none()
+                    && !owed
                     && let Some(done) = inner.applied.get(folder_key)
                     && done.generation == generation
                     && done.wanted == wanted
@@ -3623,6 +3625,134 @@ mod tests {
         let kept = shared.inner.lock().keep_disabled.clone();
         assert!(kept.contains("first"));
         assert!(!kept.contains("second"));
+    }
+
+    #[test]
+    fn a_disable_owed_from_a_cancelled_batch_is_finished_before_a_saved_ok_is_trusted() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = rig(dir.path(), true);
+        write_generation(dir.path(), 1, "one");
+        let name = profile_name(&rig.app);
+        std::fs::write(
+            scripts_dir(dir.path()).join(STATUS_FILE),
+            serde_json::to_string(&json!({
+                "version": 1,
+                "generation": 1,
+                "profiles": { name.clone(): { "ok": true } }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let folder_key = scripts_targets(&rig.app, &rig.app.store().snapshot())
+            .keys()
+            .next()
+            .cloned()
+            .unwrap();
+        let path = extension_path_string(dir.path());
+        let enabled = Arc::new(parking_lot::Mutex::new(false));
+        let refuse_disable = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let batch = Arc::new(Shared {
+            data_dir: dir.path().to_path_buf(),
+            options: FAST,
+            inner: Mutex::new(Inner {
+                watching: true,
+                ..Inner::default()
+            }),
+            changed: Condvar::new(),
+            refuse_streams: std::sync::atomic::AtomicU32::new(0),
+            before_snapshot: Mutex::new(None),
+            before_publish: Mutex::new(None),
+            after_publish_lock: Mutex::new(None),
+            after_publish: Mutex::new(None),
+        });
+        {
+            let path = path.clone();
+            let enabled = Arc::clone(&enabled);
+            rig.engine
+                .set_service_handler("ac_extensions_list", move |_, _| {
+                    let on = *enabled.lock();
+                    Ok(json!({ "extensions": [{
+                        "id": "scripts-ext-id",
+                        "path": path,
+                        "enabled": on,
+                        "state": if on { "ENABLED" } else { "DISABLED" },
+                        "blockedByPolicy": false,
+                        "errors": []
+                    }] }))
+                });
+        }
+        {
+            let enabled = Arc::clone(&enabled);
+            let installs = Arc::clone(&rig.installs);
+            rig.engine
+                .set_service_handler("ac_extensions_install", move |_, _| {
+                    installs.fetch_add(1, Ordering::SeqCst);
+                    *enabled.lock() = true;
+                    Ok(json!({ "id": "scripts-ext-id" }))
+                });
+        }
+        {
+            let enabled = Arc::clone(&enabled);
+            let refuse_disable = Arc::clone(&refuse_disable);
+            let cancelled = Arc::downgrade(&batch);
+            rig.engine
+                .set_service_handler("ac_extensions_set_enabled", move |_, args| {
+                    if refuse_disable.load(Ordering::SeqCst) {
+                        if let Some(batch) = cancelled.upgrade() {
+                            batch.inner.lock().stopped = true;
+                        }
+                        return Err(ardia_engine::EngineError::failed("the profile is busy"));
+                    }
+                    if args["enabled"] == json!(false) {
+                        *enabled.lock() = false;
+                    }
+                    Ok(json!({}))
+                });
+        }
+        let jobs = [folder_key.clone(), "a-second-profile".to_owned()]
+            .into_iter()
+            .map(|folder| Job {
+                folder,
+                work: Work::Load(path.clone()),
+                verify: None,
+                disabled_intent: true,
+            })
+            .collect();
+        let engine = rig.app.engine().unwrap();
+        let reply = futures::executor::block_on(run_jobs(
+            &engine,
+            &rig.app.weak(),
+            &Arc::downgrade(&batch),
+            jobs,
+        ));
+        assert!(reply.is_none());
+        assert!(*enabled.lock(), "the replacement was left enabled");
+        let owed = batch.inner.lock().keep_disabled.clone();
+        assert!(owed.contains(&folder_key));
+
+        let control = |on: bool| {
+            rig.app
+                .dispatch_action(ardia_state::Action::UpdateSettings {
+                    patch: ardia_state::settings::SettingsPatch::new().set("cliControl", on),
+                    from_sync: false,
+                })
+                .unwrap();
+        };
+        control(false);
+        let scripts = UserScripts::start_with_options(&rig.app, dir.path().to_path_buf(), FAST);
+        scripts.shared.inner.lock().keep_disabled = owed;
+        refuse_disable.store(false, Ordering::SeqCst);
+        control(true);
+        scripts.sync();
+        pump_until(&rig.app, "the owed disable finished", || {
+            status(dir.path())["profiles"][&name]["disabled"] == json!(true)
+        });
+        assert!(
+            !*enabled.lock(),
+            "the copy ends disabled, not reported ok while enabled"
+        );
+        assert!(scripts.shared.inner.lock().keep_disabled.is_empty());
+        scripts.stop();
     }
 
     #[test]

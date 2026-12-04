@@ -597,6 +597,15 @@ mod platform {
         roots: Mutex<Vec<Root>>,
         state: Mutex<State>,
         deliveries: Mutex<Option<Deliveries>>,
+        delivery_alive: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    struct DeliveryAlive(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Drop for DeliveryAlive {
+        fn drop(&mut self) {
+            self.0.store(false, std::sync::atomic::Ordering::Release);
+        }
     }
 
     pub struct FolderWatcher {
@@ -719,9 +728,11 @@ mod platform {
     impl FolderWatcher {
         pub fn new(on_change: OnChange) -> FolderWatcher {
             let (sender, receiver) = mpsc::channel();
+            let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
             let shared = Arc::new(Shared {
                 roots: Mutex::new(Vec::new()),
                 deliveries: Mutex::new(None),
+                delivery_alive: Arc::clone(&alive),
                 state: Mutex::new(State {
                     watcher: None,
                     streams: Vec::new(),
@@ -730,12 +741,17 @@ mod platform {
                 }),
             });
             let weak = Arc::downgrade(&shared);
+            let guard_alive = Arc::clone(&alive);
             let started = crate::counted::thread_under(
                 "ardia-folder-watch",
                 crate::counted::token(),
-                move || deliver_each(on_change, weak, receiver),
+                move || {
+                    let _alive = DeliveryAlive(guard_alive);
+                    deliver_each(on_change, weak, receiver);
+                },
             );
             if let Err(problem) = &started {
+                alive.store(false, std::sync::atomic::Ordering::Release);
                 log::warn!("[watch] folder changes can't be delivered: {problem}");
             }
             *shared.deliveries.lock() = started.ok().map(|()| sender);
@@ -873,11 +889,36 @@ mod platform {
         }
 
         pub fn watching(&self) -> bool {
-            let delivering = self.shared.deliveries.lock().is_some();
+            let delivering = self.shared.deliveries.lock().is_some()
+                && self
+                    .shared
+                    .delivery_alive
+                    .load(std::sync::atomic::Ordering::Acquire);
             let state = self.shared.state.lock();
             delivering
                 && state.root_streams != 0
                 && state.root_streams >= stream_paths(&state.roots).len()
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_watcher_whose_delivery_thread_died_is_not_live() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("plugins");
+        std::fs::create_dir(&root).unwrap();
+        let watcher = FolderWatcher::new(Box::new(|_| panic!("a delivery that never returns")));
+        watcher.watch(vec![root.to_str().unwrap().to_owned()]);
+        assert!(watcher.watching());
+        let event = notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        noticed(&watcher.shared, Ok(event));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while watcher.watching() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the dead delivery thread was still reported live"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
 

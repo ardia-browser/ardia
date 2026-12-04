@@ -139,11 +139,31 @@ fn clicks(
     handler: Option<ClickHandler>,
     label: Option<SharedString>,
 ) -> Stateful<Div> {
+    clicks_passing(element, handler, label, None, true)
+}
+
+fn clicks_passing(
+    element: Stateful<Div>,
+    handler: Option<ClickHandler>,
+    label: Option<SharedString>,
+    passes: Option<fn(gpui::Modifiers) -> bool>,
+    speaks: bool,
+) -> Stateful<Div> {
+    let passed = move |modifiers| passes.is_some_and(|passes| passes(modifiers));
     element
-        .a11y_maybe(Role::Button, label)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .when(speaks, |this| this.a11y_maybe(Role::Button, label))
+        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            if !passed(event.modifiers) {
+                cx.stop_propagation();
+            }
+        })
         .when_some(handler, |this, handler| {
             this.on_click(move |event, window, cx| {
+                if let ClickEvent::Mouse(click) = event
+                    && passed(click.down.modifiers)
+                {
+                    return;
+                }
                 cx.stop_propagation();
                 handler(event, window, cx);
             })
@@ -174,6 +194,8 @@ pub struct IconButton {
     weight: SymbolWeight,
     centres_ink: bool,
     selector: Option<&'static str>,
+    passes: Option<fn(gpui::Modifiers) -> bool>,
+    pointer_only: bool,
 }
 
 impl IconButton {
@@ -201,7 +223,19 @@ impl IconButton {
             weight: SymbolWeight::Regular,
             centres_ink: false,
             selector: None,
+            passes: None,
+            pointer_only: false,
         }
+    }
+
+    pub fn pointer_only(mut self) -> Self {
+        self.pointer_only = true;
+        self
+    }
+
+    pub fn passes_presses(mut self, passes: fn(gpui::Modifiers) -> bool) -> Self {
+        self.passes = Some(passes);
+        self
     }
 
     pub fn selector(mut self, name: &'static str) -> Self {
@@ -347,7 +381,8 @@ impl RenderOnce for IconButton {
             .or_else(|| self.tip.as_ref().map(|(text, _)| text.clone()));
         let handler = self.on_click.filter(|_| enabled);
         let selector = self.selector;
-        block_disabled_mouse(clicks(element, handler, label), enabled)
+        let clickable = clicks_passing(element, handler, label, self.passes, !self.pointer_only);
+        block_disabled_mouse(clickable, enabled)
             .when_some(selector, |this, name| {
                 this.debug_selector(move || name.into())
             })

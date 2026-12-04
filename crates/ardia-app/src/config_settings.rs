@@ -28,6 +28,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("tabLayout", "must be sidebar or top"),
     ("autoHideTabs", "must be true or false"),
     ("sidebarSide", "must be left or right"),
+    ("tabCloseButtonSide", "must be right or left"),
     ("hideToolbarWhileScrolling", "must be true or false"),
     ("newTabPosition", "must be top, bottom or nextToCurrent"),
     ("newTabButtonPosition", "must be top or bottom"),

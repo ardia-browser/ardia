@@ -29,6 +29,7 @@
   "showSelectionSearch": true,
   "tabLayout": "sidebar",
   "sidebarSide": "left",
+  "tabCloseButtonSide": "right",
   "autoHideTabs": false,
   "hideToolbarWhileScrolling": false,
   "newTabPosition": "bottom",

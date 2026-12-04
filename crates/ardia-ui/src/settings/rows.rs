@@ -420,7 +420,7 @@ pub const ASK_BEFORE: Options = &[
 ];
 pub const WINDOWS_AND_TABS: Options =
     &[("keep", "Keep windows and tabs"), ("close", "Start fresh")];
-pub const SIDEBAR_SIDES: Options = &[("left", "Left"), ("right", "Right")];
+pub const SIDES: Options = &[("left", "Left"), ("right", "Right")];
 pub const SLEEPING_LOOKS: Options = &[
     ("normal", "Look normal"),
     ("fade", "Fade icon"),
@@ -779,10 +779,13 @@ pub const ROWS: &[Row] = &[
     row("tabs.autoHideTabs", Tabs, "Layout", "Auto-hide tabs", Toggle("autoHideTabs"))
         .explains("Tabs slide away until you point at the edge.")
         .keys("hide tabs hide sidebar show sidebar toggle sidebar sidebar shortcut cmd s hide tab bar tab strip top tabs focus mode full screen zen window edge slide"),
-    row("tabs.sidebarSide", Tabs, "Layout", "Sidebar position", Segmented("sidebarSide", SIDEBAR_SIDES))
+    row("tabs.sidebarSide", Tabs, "Layout", "Sidebar position", Segmented("sidebarSide", SIDES))
         .says("Left, like Dia, or right, like Arc.")
         .keys("right left side position flip mirror sidebar on the right right sidebar arc")
         .when(When::Sidebar, ""),
+    row("tabs.tabCloseButtonSide", Tabs, "Layout", "Tab close button", Segmented("tabCloseButtonSide", SIDES))
+        .says("Left, like Safari, over the tab's icon while you point at the tab, or right, like Dia.")
+        .keys("close button x button close tab left right side position close on the left x on the left safari"),
     row("tabs.buttons", Tabs, "Layout", "Buttons", Control::Custom(C::Buttons))
         .explains("Hide Tabs and Clear in the sidebar.")
         .keys("toggle sidebar sidebar button hide tabs button show the hide tabs button clear unpinned tabs close all tabs clear today divider arc show clear button clear button"),

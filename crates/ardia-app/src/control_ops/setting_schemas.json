@@ -188,6 +188,19 @@
   "synced": true
  },
  {
+  "key": "tabCloseButtonSide",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "right",
+    "left"
+   ]
+  },
+  "default": "right",
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "autoHideTabs",
   "schema": {
    "type": "boolean"

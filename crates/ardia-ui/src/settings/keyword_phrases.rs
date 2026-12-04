@@ -569,6 +569,17 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "tabs.tabCloseButtonSide",
+        &[
+            "close button",
+            "x button",
+            "close tab",
+            "close on the left",
+            "x on the left",
+            "safari",
+        ],
+    ),
+    (
         "tabs.autoHideTabs",
         &[
             "hide tabs",

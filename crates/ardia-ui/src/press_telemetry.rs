@@ -71,6 +71,8 @@ tallies! {
     TabHoverCardPresses => "tab_hover_card_presses",
     TabHoverCardResets => "tab_hover_card_resets",
     TabMenuPinnedResets => "tab_menu_pinned_resets",
+    CloseButtonLeft => "close_button_left",
+    CloseButtonRight => "close_button_right",
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -418,6 +420,14 @@ pub fn note_tile_double_click(what: TileDoubleClick) {
 
 pub fn note_hover_card_shown() {
     with_presses(|p| p.bump(Tally::TabHoverCardsShown, 1));
+}
+
+pub fn note_close_button_press(side: ardia_state::settings::TabCloseButtonSide) {
+    let tally = match side {
+        ardia_state::settings::TabCloseButtonSide::Left => Tally::CloseButtonLeft,
+        ardia_state::settings::TabCloseButtonSide::Right => Tally::CloseButtonRight,
+    };
+    with_presses(|p| p.bump(tally, 1));
 }
 
 pub fn note_hover_card_press(reset: bool) {

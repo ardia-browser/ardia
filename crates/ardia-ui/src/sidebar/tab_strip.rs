@@ -1042,6 +1042,62 @@ fn strip_still() -> bool {
     STILL.with(|f| f.get())
 }
 
+fn chip_selects(modifiers: gpui::Modifiers) -> bool {
+    modifiers.platform || modifiers.shift
+}
+
+fn strip_close_button(
+    c: &Chrome,
+    tab: &Tab,
+    tuck: Option<TabId>,
+    color: gpui::Hsla,
+    close_tip: SharedString,
+) -> IconButton {
+    let side = c.state.settings.tab_close_button_side;
+    IconButton::new(
+        row_id("strip-close", tab.id.as_str()),
+        if tuck.is_some() {
+            Icon::Minus
+        } else {
+            Icon::XMark
+        },
+        c.p,
+    )
+    .glyph(CLOSE_GLYPH)
+    .square(CLOSE_BOX, tab_close_radius())
+    .centres_ink()
+    .color(color)
+    .tooltip(
+        if tuck.is_some() {
+            SharedString::new_static("Hide in Group")
+        } else {
+            close_tip
+        },
+        c.p,
+    )
+    .on_click({
+        let emit = c.emit.clone();
+        let window_key = c.window.id.as_str().to_owned();
+        let closed = tab.id.clone();
+        let tucked = tuck.is_some();
+        let msg = match tuck {
+            Some(target) => Msg::Store(Action::ActivateTab { tab: target }),
+            None => Msg::PressTabClose(tab.id.clone()),
+        };
+        move |event, window, cx| {
+            if switched_by_press_within(&window_key, &closed, CLOSE_AFTER_SELECT, event.position())
+            {
+                ardia_telemetry::counts::count("tab_strip_closes_after_select_ignored");
+                return;
+            }
+            if !tucked {
+                crate::press_telemetry::note_close_button_press(side);
+            }
+            emit.send(msg.clone(), window, cx);
+        }
+    })
+}
+
 fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> AnyElement {
     let active = c.is_active(&tab.id);
     let surface = c.surface();
@@ -1076,16 +1132,23 @@ fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
             .flatten(),
     );
     let renaming = c.renaming_tab(&tab.id);
-    let row = item_row(
-        c,
-        SharedString::from(format!("strip-row:{}", tab.id)),
-        !active,
-        inset,
-    )
-    .child(
+    let close_color = site_ink.map_or(p.icon, |s| s.icon);
+    let left = crate::sidebar::row_look::close_on_left(c.state);
+    let icon_spot = if closing && left && !renaming {
+        crate::sidebar::tab_row::close_over_icon(
+            FAVICON,
+            SharedString::from(format!("strip-close:{}", tab.id)),
+            strip_close_button(c, tab, tuck.clone(), close_color, close_tip.clone()),
+            chip_selects,
+        )
+    } else {
         div()
             .flex_none()
             .relative()
+            .debug_selector({
+                let id = tab.id.clone();
+                move || format!("strip-icon:{id}")
+            })
             .child(crate::media::tab_badges::with_badges(
                 c,
                 tab,
@@ -1125,8 +1188,16 @@ fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
                             ),
                     )
                 },
-            ),
+            )
+            .into_any_element()
+    };
+    let row = item_row(
+        c,
+        SharedString::from(format!("strip-row:{}", tab.id)),
+        !active,
+        inset,
     )
+    .child(icon_spot)
     .when(!compact && sound, |this| {
         let muted = mute.is_some();
         this.child(
@@ -1184,7 +1255,7 @@ fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
                 ),
         )
     })
-    .when(closing, |this| {
+    .when(closing && !left, |this| {
         this.child(div().flex_none().w(px(CLOSE_BOX))).child(
             div()
                 .absolute()
@@ -1194,52 +1265,13 @@ fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
                     let id = tab.id.clone();
                     move || format!("strip-close:{id}")
                 })
-                .child(
-                    IconButton::new(
-                        row_id("strip-close", tab.id.as_str()),
-                        if tuck.is_some() {
-                            Icon::Minus
-                        } else {
-                            Icon::XMark
-                        },
-                        c.p,
-                    )
-                    .glyph(CLOSE_GLYPH)
-                    .square(CLOSE_BOX, tab_close_radius())
-                    .centres_ink()
-                    .color(site_ink.map_or(p.icon, |s| s.icon))
-                    .tooltip(
-                        if tuck.is_some() {
-                            SharedString::new_static("Hide in Group")
-                        } else {
-                            close_tip
-                        },
-                        c.p,
-                    )
-                    .on_click({
-                        let emit = c.emit.clone();
-                        let window_key = c.window.id.as_str().to_owned();
-                        let closed = tab.id.clone();
-                        let msg = match tuck.clone() {
-                            Some(target) => Msg::Store(Action::ActivateTab { tab: target }),
-                            None => Msg::PressTabClose(tab.id.clone()),
-                        };
-                        move |event, window, cx| {
-                            if switched_by_press_within(
-                                &window_key,
-                                &closed,
-                                CLOSE_AFTER_SELECT,
-                                event.position(),
-                            ) {
-                                ardia_telemetry::counts::count(
-                                    "tab_strip_closes_after_select_ignored",
-                                );
-                                return;
-                            }
-                            emit.send(msg.clone(), window, cx);
-                        }
-                    }),
-                ),
+                .child(strip_close_button(
+                    c,
+                    tab,
+                    tuck.clone(),
+                    close_color,
+                    close_tip,
+                )),
         )
     });
     let now = crate::sidebar::motion_clock::now();

@@ -28,6 +28,8 @@ pub struct RowSnap {
     pub favicon: Favicon,
     pub indent: f32,
     pub hovered: bool,
+    pub close_on_left: bool,
+    pub closing: bool,
     pub ink: Hsla,
     pub hover: Hsla,
     pub icon_size: f32,
@@ -862,9 +864,24 @@ pub fn ghosts_under(window: &str, anchor: &TabId) -> Option<AnyElement> {
                     .flex()
                     .items_center()
                     .gap(px(crate::sidebar::tab_row::TITLE_GAP))
-                    .child(render_favicon(&snap.favicon, snap.icon_size, &snap.palette))
+                    .child(if snap.close_on_left && snap.closing {
+                        div()
+                            .flex_none()
+                            .size(px(snap.icon_size))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(
+                                Icon::XMark,
+                                crate::sidebar::row_look::CLOSE_GLYPH,
+                                snap.icon_ink,
+                            ))
+                            .into_any_element()
+                    } else {
+                        render_favicon(&snap.favicon, snap.icon_size, &snap.palette)
+                    })
                     .child(fade_label(snap.title.clone(), snap.ink, snap.title_size))
-                    .when(snap.hovered, |d| {
+                    .when(snap.hovered && !snap.close_on_left, |d| {
                         d.child(
                             div()
                                 .flex_none()

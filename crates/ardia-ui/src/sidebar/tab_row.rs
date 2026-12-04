@@ -337,13 +337,30 @@ fn title_element_with(c: &Chrome, tab: &Tab, active: bool, title: SharedString) 
         .into_any_element()
 }
 
-fn icon_slot(c: &Chrome, tab: &Tab, active: bool, favicon: &Favicon) -> AnyElement {
+fn icon_slot(
+    c: &Chrome,
+    tab: &Tab,
+    active: bool,
+    favicon: &Favicon,
+    left: bool,
+    closing: bool,
+) -> AnyElement {
     let slot = SharedString::from(format!("tab-icon:{}", tab.id.as_str()));
-    div()
+    let slot = div()
         .debug_selector(move || slot.to_string())
         .flex_none()
-        .relative()
-        .child(icon_face(c, tab, active, favicon))
+        .relative();
+    if left && closing {
+        return slot
+            .child(close_over_icon(
+                row_look::icon_size(c),
+                "row-close".into(),
+                close_button(c, tab),
+                row_selects,
+            ))
+            .into_any_element();
+    }
+    slot.child(icon_face(c, tab, active, favicon, left))
         .children(
             crate::content::peek_overlay::peek_mark(c, &tab.id, row_look::icon_size(c)).map(
                 |mark| {
@@ -355,7 +372,7 @@ fn icon_slot(c: &Chrome, tab: &Tab, active: bool, favicon: &Favicon) -> AnyEleme
         .into_any_element()
 }
 
-fn icon_face(c: &Chrome, tab: &Tab, active: bool, favicon: &Favicon) -> AnyElement {
+fn icon_face(c: &Chrome, tab: &Tab, active: bool, favicon: &Favicon, left: bool) -> AnyElement {
     let marks = row_look::row_marks(c.state, tab);
     let size = row_look::icon_size(c);
     let favicon = div()
@@ -374,21 +391,12 @@ fn icon_face(c: &Chrome, tab: &Tab, active: bool, favicon: &Favicon) -> AnyEleme
             row_look::marked_engine(c, tab, size)
                 .map(|engine| row_look::engine_mark(c, engine, size)),
         );
-    let resettable =
-        !matches!(&tab.pin, Some(pin) if pin.is_tile()) && hover_card::away_from_pin(tab);
-    if !resettable {
+    if left || !can_reset(tab) {
         return favicon.into_any_element();
     }
-    let ink = if active {
-        c.p.text_selected
-    } else {
-        c.p.text_tab
-    };
+    let ink = row_ink(c, active);
     let group = SharedString::from(format!("reset:{}", tab.id.as_str()));
-    let tip = match crate::keybindings::hint(c.state, "returnToPinnedUrl") {
-        Some(keys) => format!("Back to Pinned URL {keys}"),
-        None => "Back to Pinned URL".to_owned(),
-    };
+    let tip = reset_tip(c);
     div()
         .id(row_id("reset", tab.id.as_str()))
         .a11y_button("Back to Pinned URL")
@@ -421,6 +429,54 @@ fn icon_face(c: &Chrome, tab: &Tab, active: bool, favicon: &Favicon) -> AnyEleme
                 .opacity(0.)
                 .group_hover(group, |style| style.opacity(1.))
                 .child(icon(Icon::Undo, c.points(11.), ink)),
+        )
+        .into_any_element()
+}
+
+fn can_reset(tab: &Tab) -> bool {
+    !matches!(&tab.pin, Some(pin) if pin.is_tile()) && hover_card::away_from_pin(tab)
+}
+
+fn row_ink(c: &Chrome, active: bool) -> gpui::Hsla {
+    if active {
+        c.p.text_selected
+    } else {
+        c.p.text_tab
+    }
+}
+
+fn row_selects(modifiers: gpui::Modifiers) -> bool {
+    modifiers.platform || modifiers.control || modifiers.shift
+}
+
+fn pane_selects(modifiers: gpui::Modifiers) -> bool {
+    !modifiers.alt && row_selects(modifiers)
+}
+
+fn reset_tip(c: &Chrome) -> String {
+    match crate::keybindings::hint(c.state, "returnToPinnedUrl") {
+        Some(keys) => format!("Back to Pinned URL {keys}"),
+        None => "Back to Pinned URL".to_owned(),
+    }
+}
+
+pub(crate) fn close_over_icon(
+    size: f32,
+    selector: SharedString,
+    button: IconButton,
+    selects: fn(gpui::Modifiers) -> bool,
+) -> AnyElement {
+    div()
+        .flex_none()
+        .size(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .flex_none()
+                .debug_selector(move || selector.to_string())
+                .child(button.passes_presses(selects)),
         )
         .into_any_element()
 }
@@ -521,6 +577,9 @@ pub fn close_control(c: &Chrome, tab: &Tab) -> CloseControl {
 
 pub fn close_button(c: &Chrome, tab: &Tab) -> IconButton {
     let control = close_control(c, tab);
+    let emit = c.emit.clone();
+    let id = tab.id.clone();
+    let side = c.state.settings.tab_close_button_side;
     IconButton::new(row_id("close", tab.id.as_str()), control.glyph, c.p)
         .glyph(row_look::CLOSE_GLYPH)
         .square(row_look::CLOSE_BOX, row_look::close_radius())
@@ -528,20 +587,126 @@ pub fn close_button(c: &Chrome, tab: &Tab) -> IconButton {
         .color(c.p.icon)
         .fills(c.p.toolbar_hover, c.p.toolbar_pressed)
         .tooltip(control.tooltip, c.p)
-        .on_click(c.emit.click(Msg::PressTabClose(tab.id.clone())))
+        .on_click(move |_, window, cx| {
+            crate::press_telemetry::note_close_button_press(side);
+            emit.send(Msg::PressTabClose(id.clone()), window, cx);
+        })
+}
+
+fn row_status(c: &Chrome, tab: &Tab, active: bool) -> Option<gpui::Div> {
+    let loading = tab.live.loading;
+    let unread = tab_unread(&c.state.settings, tab);
+    if !loading && unread.is_none() {
+        return None;
+    }
+    let ink = row_ink(c, active);
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .when(loading, |d| {
+                d.child(
+                    div()
+                        .mr(px(row_look::SPACE_XXS))
+                        .child(spinner(sidebar::SPINNER_SIZE, c.p.text_secondary)),
+                )
+            })
+            .when_some(unread, |d, unread| {
+                d.child(unread_count(&unread, Some(ink), c.p.dark))
+            }),
+    )
+}
+
+fn reset_button(c: &Chrome, tab: &Tab, active: bool) -> IconButton {
+    let ink = row_ink(c, active);
+    IconButton::new(row_id("reset", tab.id.as_str()), Icon::Undo, c.p)
+        .pointer_only()
+        .selector("row-reset")
+        .glyph(c.points(11.))
+        .square(row_look::CLOSE_BOX, row_look::close_radius())
+        .centres_ink()
+        .color(ink)
+        .fills(c.p.toolbar_hover, c.p.toolbar_pressed)
+        .tooltip(reset_tip(c), c.p)
+        .on_click(
+            c.emit
+                .click(Msg::Store(ardia_state::Action::ReturnToPinnedUrl {
+                    tab: tab.id.clone(),
+                })),
+        )
+}
+
+fn reset_slot(c: &Chrome, tab: &Tab, active: bool, renaming: bool, closing: bool) -> AnyElement {
+    let slot = div()
+        .id(row_id("reset-slot", tab.id.as_str()))
+        .flex_none()
+        .size(px(row_look::CLOSE_BOX))
+        .flex()
+        .items_center()
+        .justify_center();
+    if renaming {
+        return slot.into_any_element();
+    }
+    let emit = c.emit.clone();
+    let home = tab.id.clone();
+    slot.a11y_button("Back to Pinned URL")
+        .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
+            emit.send(
+                Msg::Store(ardia_state::Action::ReturnToPinnedUrl { tab: home.clone() }),
+                window,
+                cx,
+            )
+        })
+        .when(closing, |slot| {
+            slot.child(
+                div()
+                    .invisible()
+                    .group_hover(ROW_GROUP, |style| style.visible())
+                    .child(reset_button(c, tab, active)),
+            )
+        })
+        .into_any_element()
+}
+
+fn end_selector(tab: &Tab) -> impl FnOnce() -> String {
+    let id = tab.id.clone();
+    move || format!("row-end:{}", id.as_str())
+}
+
+fn left_end_slot(c: &Chrome, tab: &Tab, active: bool, renaming: bool, closing: bool) -> AnyElement {
+    div()
+        .debug_selector(end_selector(tab))
+        .flex_none()
+        .self_stretch()
+        .flex()
+        .items_center()
+        .justify_end()
+        .children(row_status(c, tab, active))
+        .when(can_reset(tab), |this| {
+            this.child(reset_slot(c, tab, active, renaming, closing))
+        })
+        .into_any_element()
+}
+
+fn end_slot(
+    c: &Chrome,
+    tab: &Tab,
+    active: bool,
+    renaming: bool,
+    left: bool,
+    closing: bool,
+) -> AnyElement {
+    if left {
+        left_end_slot(c, tab, active, renaming, closing)
+    } else {
+        close_slot(c, tab, active, renaming)
+    }
 }
 
 fn close_slot(c: &Chrome, tab: &Tab, active: bool, renaming: bool) -> AnyElement {
-    let loading = tab.live.loading;
-    let unread = tab_unread(&c.state.settings, tab);
-    let ink = if active {
-        c.p.text_selected
-    } else {
-        c.p.text_tab
-    };
-    let status = loading || unread.is_some();
     let hovered = row_look::is_hovered(c.window.id.as_str(), tab.id.as_str());
     div()
+        .debug_selector(end_selector(tab))
         .flex_none()
         .relative()
         .self_stretch()
@@ -551,25 +716,10 @@ fn close_slot(c: &Chrome, tab: &Tab, active: bool, renaming: bool) -> AnyElement
         .when(!renaming && hovered, |this| {
             this.min_w(px(row_look::CLOSE_BOX))
         })
-        .when(status, |this| {
-            this.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .when(!renaming, |d| {
-                        d.group_hover(ROW_GROUP, |style| style.opacity(0.))
-                    })
-                    .when(loading, |d| {
-                        d.child(
-                            div()
-                                .mr(px(row_look::SPACE_XXS))
-                                .child(spinner(sidebar::SPINNER_SIZE, c.p.text_secondary)),
-                        )
-                    })
-                    .when_some(unread, |d, unread| {
-                        d.child(unread_count(&unread, Some(ink), c.p.dark))
-                    }),
-            )
+        .when_some(row_status(c, tab, active), |this, status| {
+            this.child(status.when(!renaming, |d| {
+                d.group_hover(ROW_GROUP, |style| style.opacity(0.))
+            }))
         })
         .when(!renaming && hovered, |this| {
             this.child(
@@ -860,6 +1010,9 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
     let indent = depth as f32 * sidebar::GROUP_INDENT;
     let title = SharedString::from(shown_title(c, tab));
     let favicon = c.favicon(tab);
+    let hovered = row_look::is_hovered(c.window.id.as_str(), tab.id.as_str());
+    let left = row_look::close_on_left(c.state);
+    let closing = hovered && !renaming;
     list_motion::note_row(
         c.window.id.as_str(),
         &tab.id,
@@ -867,7 +1020,9 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
             title: title.clone(),
             favicon: favicon.clone(),
             indent,
-            hovered: row_look::is_hovered(c.window.id.as_str(), tab.id.as_str()),
+            hovered,
+            close_on_left: left,
+            closing,
             ink: row_look::title_color(c, false),
             hover: c.p.tab_hover,
             icon_size: row_look::icon_size(c),
@@ -939,11 +1094,11 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
     });
     let row = hover_card::attach(row, c, tab).map(|this| match split_half {
         None => this
-            .child(icon_slot(c, tab, active, &favicon))
+            .child(icon_slot(c, tab, active, &favicon, left, closing))
             .children(pip_button(c, tab))
             .children(speaker(c, tab))
             .child(title_element_with(c, tab, active, title.clone()))
-            .child(close_slot(c, tab, active, renaming)),
+            .child(end_slot(c, tab, active, renaming, left, closing)),
         Some(look) => this
             .child(
                 div()
@@ -954,11 +1109,11 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
                     .items_center()
                     .gap(px(TITLE_GAP))
                     .opacity(1.0 - look.shown)
-                    .child(icon_slot(c, tab, active, &favicon))
+                    .child(icon_slot(c, tab, active, &favicon, left, closing))
                     .children(pip_button(c, tab))
                     .children(speaker(c, tab))
                     .child(title_element_with(c, tab, active, title))
-                    .child(close_slot(c, tab, active, renaming)),
+                    .child(end_slot(c, tab, active, renaming, left, closing)),
             )
             .child(split_preview(c, tab, look, active))
             .when(look.moving, |d| d.child(frame_pump())),
@@ -1208,10 +1363,30 @@ pub fn split_pane_fill(tones: drag::PaneTones, row_active: bool, current: bool) 
     }
 }
 
-fn split_pane_close(c: &Chrome, tab: &Tab, shape: PaneShape) -> AnyElement {
+fn split_pane_close_button(c: &Chrome, tab: &Tab, shape: PaneShape) -> IconButton {
     let emit = c.emit.clone();
     let id = tab.id.clone();
     let empty = crate::content::split_empty::shows_split_empty(c.state, tab);
+    let side = c.state.settings.tab_close_button_side;
+    let left = side == ardia_state::settings::TabCloseButtonSide::Left;
+    close_button(c, tab)
+        .square(shape.close_box, shape.close_corner)
+        .on_click(move |event, window, cx| {
+            let pull_out = match event {
+                gpui::ClickEvent::Mouse(click) if left => {
+                    click.down.modifiers.alt || click.up.modifiers.alt
+                }
+                _ => event.modifiers().alt,
+            };
+            if !pull_out && !empty {
+                crate::press_telemetry::note_close_button_press(side);
+            }
+            let msg = crate::sidebar::split_rules::pane_close_msg(&id, pull_out, empty);
+            emit.send(msg, window, cx);
+        })
+}
+
+fn split_pane_close(c: &Chrome, tab: &Tab, shape: PaneShape) -> AnyElement {
     div()
         .flex_none()
         .ml(px(PANE_CLOSE_INSET))
@@ -1223,18 +1398,7 @@ fn split_pane_close(c: &Chrome, tab: &Tab, shape: PaneShape) -> AnyElement {
             let id = tab.id.clone();
             move || format!("split-pane-close:{}", id.as_str())
         })
-        .child(
-            close_button(c, tab)
-                .square(shape.close_box, shape.close_corner)
-                .on_click(move |event, window, cx| {
-                    let msg = crate::sidebar::split_rules::pane_close_msg(
-                        &id,
-                        event.modifiers().alt,
-                        empty,
-                    );
-                    emit.send(msg, window, cx);
-                }),
-        )
+        .child(split_pane_close_button(c, tab, shape))
         .into_any_element()
 }
 
@@ -1322,7 +1486,8 @@ fn split_pane(
     let hovered = row_look::is_hovered(&hover_key, &item);
     let closes = hovered && !c.renaming_tab(&tab.id);
     let icon_size = c.look.icon_points(PANE_ICON);
-    let icon_gives_way = closes && pane_icon_gives_way(pane_width, icon_size, shape);
+    let left = row_look::close_on_left(c.state);
+    let icon_gives_way = !left && closes && pane_icon_gives_way(pane_width, icon_size, shape);
     let fill = split_pane_fill(tones, row_active, current);
     let (fade, fading) = if fill.hover.is_some() {
         row_look::hover_fade(&hover_key, &item)
@@ -1358,6 +1523,10 @@ fn split_pane(
             .flex()
             .items_center()
             .self_stretch()
+            .debug_selector({
+                let id = tab.id.clone();
+                move || format!("split-pane-title:{}", id.as_str())
+            })
             .child(
                 fade_label(
                     SharedString::from(shown_title(c, tab)),
@@ -1407,11 +1576,26 @@ fn split_pane(
                 div()
                     .flex_none()
                     .mr(px(PANE_LABEL_GAP))
-                    .child(render_favicon(&c.favicon(tab), icon_size, c.p)),
+                    .debug_selector({
+                        let id = tab.id.clone();
+                        move || format!("split-pane-icon:{}", id.as_str())
+                    })
+                    .child(if left && closes {
+                        close_over_icon(
+                            icon_size,
+                            format!("split-pane-close:{}", tab.id.as_str()).into(),
+                            split_pane_close_button(c, tab, shape),
+                            pane_selects,
+                        )
+                    } else {
+                        render_favicon(&c.favicon(tab), icon_size, c.p)
+                    }),
             )
         })
         .child(title)
-        .when(closes, |this| this.child(split_pane_close(c, tab, shape)));
+        .when(closes && !left, |this| {
+            this.child(split_pane_close(c, tab, shape))
+        });
     attach_pane_drag(chip, c, tab, grip, pane_width).into_any_element()
 }
 

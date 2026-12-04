@@ -170,6 +170,31 @@ impl Browser {
         }
     }
 
+    pub fn settle_strip(&self, cx: &mut TestAppContext) {
+        let frame = std::time::Duration::from_millis(16);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut last = self.bounds(cx, "strip-new-tab");
+        let mut still = 0;
+        while still < 3 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the tab strip never came to rest"
+            );
+            if crate::sidebar::motion_clock::stepped() {
+                crate::sidebar::motion_clock::advance(frame);
+            } else {
+                std::thread::sleep(frame);
+            }
+            self.redraw(cx);
+            let now = self.bounds(cx, "strip-new-tab");
+            let moving = crate::sidebar::strip_motion::with(&self.window, |motion| {
+                motion.running(crate::sidebar::motion_clock::now())
+            });
+            still = if now == last && !moving { still + 1 } else { 0 };
+            last = now;
+        }
+    }
+
     pub fn settle_peek(&self, cx: &mut TestAppContext) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         while self.bounds(cx, "peek-overlay").is_some() && std::time::Instant::now() < deadline {

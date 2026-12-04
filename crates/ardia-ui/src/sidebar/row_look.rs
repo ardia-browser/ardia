@@ -328,6 +328,10 @@ pub fn title_size(c: &Chrome) -> f32 {
     c.points(if quiet(c) { 12.0 } else { 13.0 })
 }
 
+pub fn close_on_left(state: &BrowserState) -> bool {
+    state.settings.tab_close_button_side == ardia_state::settings::TabCloseButtonSide::Left
+}
+
 pub fn icon_size(c: &Chrome) -> f32 {
     c.look
         .icon_points(if quiet(c) { 14.0 } else { sidebar::ROW_FAVICON })

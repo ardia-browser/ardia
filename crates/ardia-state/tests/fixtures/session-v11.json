@@ -817,6 +817,7 @@
   "showUnreadCounts": false,
   "sidebarMediaControls": true,
   "sidebarSide": "left",
+  "tabCloseButtonSide": "right",
   "sidebarTextContrast": "auto",
   "sidebarTextSize": "default",
   "sidebarWidth": 233.3046875,

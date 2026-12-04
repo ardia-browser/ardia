@@ -64,7 +64,7 @@ export const SETTING_SPECS = {
   commandBarHistory: flag(true, SYNCED),
   showSelectionSearch: flag(true, SYNCED),
   tabLayout: oneOf(["sidebar", "top"], "sidebar", SYNCED),
-  sidebarSide: oneOf(["left", "right"], "left", SYNCED),
+  sidebarSide: oneOf(["left", "right"], "left", SYNCED), tabCloseButtonSide: oneOf(["right", "left"], "right", SYNCED),
   autoHideTabs: flag(false, SYNCED),
   hideToolbarWhileScrolling: flag(false, SYNCED),
   newTabPosition: oneOf(["top", "bottom", "nextToCurrent"], "bottom", SYNCED),

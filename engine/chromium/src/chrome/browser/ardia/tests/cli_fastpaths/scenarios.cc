@@ -3033,11 +3033,11 @@ void TestSettleTrackingFailsClosed() {
     ardia::SentCdp attach;
     ardia::SentCdp network;
   };
-  const auto start = [&](int quiet_ms, Started& started) {
+  const auto start = [&](int quiet_ms, Started& started, bool frame = false) {
     base::TimeTicks::MockNow() = base::TimeTicks();
     cdp_state.sent.clear();
     ardia::ArgsCall call;
-    call.args_.Set("tab", 1).Set("quietMs", quiet_ms).Set("idle", false).Set("frame", false);
+    call.args_.Set("tab", 1).Set("quietMs", quiet_ms).Set("idle", false).Set("frame", frame);
     call.reply_.on_ok = [&started](base::DictValue o) { started.out = std::move(o); };
     call.reply_.on_err = [](std::string) { CHECK(false); };
     ac_cli_wait_settled(call);
@@ -3179,6 +3179,34 @@ void TestSettleTrackingFailsClosed() {
     cdp_state.event_sink.Run("Network.loadingFinished", base::DictValue().Set("requestId", "r_root"), "", 10, false);
     base::OneShotTimer::AdvanceAndRun(base::Milliseconds(16));
     CHECK(!tracked(root));
+    finish();
+  }
+  {
+    Started s;
+    start(100, s, true);
+    std::move(s.attach.done).Run(base::DictValue());
+    std::move(s.network.done).Run(base::DictValue());
+    base::OneShotTimer::AdvanceAndRun(base::Milliseconds(100));
+    CHECK(main_rfh.visual_callbacks.size() == 1);
+    auto first_frame = std::move(main_rfh.visual_callbacks);
+    main_rfh.visual_callbacks.clear();
+    cdp_state.event_sink.Run("Target.attachedToTarget", IframeAttached("S_MIDFRAME", "T_MIDFRAME"), "", 10, false);
+    auto midframe = std::move(cdp_state.sent);
+    cdp_state.sent.clear();
+    CHECK(midframe.size() == 2);
+    for (auto& step : midframe) std::move(step.done).Run(base::DictValue());
+    for (auto& callback : first_frame) std::move(callback).Run(true);
+    CHECK(!s.out.has_value());
+    base::OneShotTimer::AdvanceAndRun(base::Milliseconds(99));
+    CHECK(!s.out.has_value());
+    base::OneShotTimer::AdvanceAndRun(base::Milliseconds(1));
+    CHECK(main_rfh.visual_callbacks.size() == 1);
+    auto second_frame = std::move(main_rfh.visual_callbacks);
+    main_rfh.visual_callbacks.clear();
+    for (auto& callback : second_frame) std::move(callback).Run(true);
+    CHECK(tracked(s));
+    CHECK(s.out->FindDouble("waitedMs").value_or(-1) == 200.0);
+    CHECK(s.out->FindInt("loops").value_or(-1) == 1);
     finish();
   }
   {

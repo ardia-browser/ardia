@@ -218,10 +218,8 @@ class SettleOp : public content::WebContentsObserver {
           cdp_.get(), requests_, session, params,
           base::BindRepeating(&SettleOp::TrackingStep,
                               weak_factory_.GetWeakPtr()));
-      if (dropped) {
-        ScheduleQuiet(retried ? kRetryBackoff : base::TimeDelta());
-      }
-      return;
+      retried = ResetToQuiet() || retried;
+      return ScheduleQuiet(retried ? kRetryBackoff : base::TimeDelta());
     }
     if (method == "Target.detachedFromTarget") {
       const std::string* child = params.FindString("sessionId");

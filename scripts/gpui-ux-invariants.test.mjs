@@ -106,3 +106,52 @@ test("steady gives up when the bounds never hold still", async () => {
     /timed out waiting for a sliding row to hold still/,
   );
 });
+
+test("steady never waits past its timeout, even when its last pause would overshoot it", async () => {
+  const clock = fakeClock();
+  let y = 0;
+  await assert.rejects(
+    steady("a sliding row", async () => ({ x: 0, y: (y += 10), w: 10, h: 10 }), { ...clock, timeout: 250 }),
+    /timed out waiting for a sliding row to hold still/,
+  );
+  assert.equal(clock.now(), 250);
+});
+
+test("steady refuses bounds whose read finished after the timeout", async () => {
+  const clock = fakeClock();
+  const spot = { x: 98, y: 86, w: 83, h: 41 };
+  const slowRead = async () => {
+    if (clock.now() >= 240) await clock.pause(300);
+    return spot;
+  };
+  await assert.rejects(steady("second Top App", slowRead, { ...clock, timeout: 250 }), /to hold still/);
+});
+
+test("steady absorbs sub-point accessibility jitter around a resting node", async () => {
+  const clock = fakeClock();
+  const ys = [100, 100.125, 101, 100, 100.5];
+  let read = 0;
+  const node = await steady("jittery tile", async () => ({ x: 98, y: ys[read++ % ys.length], w: 83, h: 41 }), { ...clock, timeout: 2_000 });
+  assert.ok(node);
+  assert.equal(clock.now(), 320);
+});
+
+test("steady restarts its quiet time once small steps add up to real movement", async () => {
+  const clock = fakeClock();
+  let y = 100;
+  await assert.rejects(
+    steady("creeping row", async () => ({ x: 9, y: (y += 0.5), w: 172, h: 34 }), { ...clock, timeout: 1_000 }),
+    /to hold still/,
+  );
+});
+
+test("steady waits for a drag's source and target to rest in the same snapshot", async () => {
+  const clock = fakeClock();
+  const source = { x: 9, y: 262, w: 172, h: 34 };
+  const targets = [{ x: 98, y: 60, w: 83, h: 41 }, { x: 98, y: 74, w: 83, h: 41 }, { x: 98, y: 86, w: 83, h: 41 }];
+  let read = 0;
+  const [from, onto] = await steady("source and target", async () => [source, targets[Math.min(read++, targets.length - 1)]], clock);
+  assert.deepEqual(from, source);
+  assert.deepEqual(onto, targets.at(-1));
+  assert.ok(clock.now() >= 160 + 250);
+});

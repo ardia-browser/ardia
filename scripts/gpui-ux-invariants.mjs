@@ -70,17 +70,29 @@ async function until(description, read, timeout = 10_000) {
   throw new Error(`timed out waiting for ${description}`);
 }
 
-export async function steady(description, read, { quietMs = 250, timeout = 10_000, now = () => performance.now(), pause = sleep } = {}) {
-  const end = now() + timeout;
-  let held = null;
-  do {
-    const node = await read();
-    const key = node ? [node.x, node.y, node.w, node.h].join() : null;
-    if (!key) held = null;
-    else if (held?.key !== key) held = { key, since: now() };
-    else if (now() - held.since >= quietMs) return node;
-    await pause(80);
-  } while (now() < end);
+const boundsOf = (snapshot) => {
+  const nodes = Array.isArray(snapshot) ? snapshot : [snapshot];
+  return nodes.length && nodes.every(Boolean) ? nodes.map((node) => [node.x, node.y, node.w, node.h]) : null;
+};
+
+const within = (anchor, bounds, tolerance) =>
+  anchor.length === bounds.length && anchor.every((box, i) => box.every((edge, j) => Math.abs(edge - bounds[i][j]) <= tolerance));
+
+export async function steady(description, read, { quietMs = 250, timeout = 10_000, tolerance = 1.5, interval = 80, now = () => performance.now(), pause = sleep } = {}) {
+  const deadline = now() + timeout;
+  let anchor = null;
+  for (;;) {
+    const snapshot = await read();
+    const at = now();
+    if (at > deadline) break;
+    const bounds = boundsOf(snapshot);
+    if (!bounds) anchor = null;
+    else if (!anchor || !within(anchor.bounds, bounds, tolerance)) anchor = { bounds, since: at };
+    else if (at - anchor.since >= quietMs) return snapshot;
+    const left = deadline - now();
+    if (left <= 0) break;
+    await pause(Math.min(interval, left));
+  }
   throw new Error(`timed out waiting for ${description} to hold still`);
 }
 
@@ -315,7 +327,14 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
   const expectedFrame = geometry?.frame?.[2] > 0 && geometry?.frame?.[3] > 0 ? geometry.frame : null;
   const ax = () => JSON.parse(exec(probe, ["ax", String(instance.pid)], 8_000)).windows;
   const main = () => mainWindow(ax(), expectedFrame);
-  const mainNode = (text) => main()?.nodes.find((node) => named(node, text) && node.w > 0 && node.h > 0);
+  const visible = (nodes, text) => nodes?.find((node) => named(node, text) && node.w > 0 && node.h > 0);
+  const mainNode = (text) => visible(main()?.nodes, text);
+  const mainNodes = (...texts) => {
+    const nodes = main()?.nodes;
+    const found = texts.map((text) => visible(nodes, text));
+    return found.every(Boolean) ? found : null;
+  };
+  const settled = (label) => steady(label, () => mainNode(label));
   const tile = await until("Top App accessibility bounds", () => mainNode("Fixture tile"));
   const row = await until("pinned row accessibility bounds", () => mainNode("Fixture pin"));
   assert.ok(tile.x >= 0 && tile.x + tile.w <= width + 2, `Top App exceeds the ${width}pt sidebar: ${JSON.stringify(tile)}`);
@@ -376,7 +395,7 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
   }
 
   const click = async (label, expected) => {
-    const node = await until(label, () => mainNode(label));
+    const node = await settled(label);
     await input([{ type: "click", ...point(node) }]);
     await until(`${label} activates its tab`, async () => (await get(expected)).active);
   };
@@ -386,9 +405,10 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
 
   const personalTabs = async () => tabsOf(await describeWindows(), windowId).filter((tab) => tab.profile === "default");
   const before = orderedIds(await personalTabs());
-  const settled = (label) => steady(label, () => mainNode(label));
-  const drag = async (label, target, check, hold = 0) => {
-    const from = point(await settled(label));
+  const drag = async (label, onto, aim, check, hold = 0) => {
+    const [source, landing] = await steady(`${label} and ${onto}`, () => mainNodes(label, onto));
+    const from = point(source);
+    const target = aim(landing);
     await input([{ type: "move", ...from }, { type: "down", ...from }, { type: "drag", x: from.x, y: from.y - 12 }]);
     for (let event = 0; event < 3; event++) {
       await input([{ type: "drag", ...target }]);
@@ -400,16 +420,13 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
     assert.deepEqual(orderedIds(await personalTabs()), before, "dragging must conserve this Space’s tab identities");
   };
   await recordCheck(failures, "dragging into pinned rows preserves every tab", () =>
-    settled("Fixture pin").then((pin) =>
-      drag("Fixture drag", { x: point(pin).x, y: pin.y + 4 }, async () => (await get("fixture-drag")).pinned === "row")));
-  await recordCheck(failures, "dragging into Top Apps preserves every tab", async () => {
-    const second = await settled("Fixture second tile");
-    await drag("Fixture Top App drag", { x: second.x + second.w - 1, y: point(second).y },
-      async () => (await get("fixture-tile-drag")).pinned === "tile");
-  });
+    drag("Fixture drag", "Fixture pin", (pin) => ({ x: point(pin).x, y: pin.y + 4 }),
+      async () => (await get("fixture-drag")).pinned === "row"));
+  await recordCheck(failures, "dragging into Top Apps preserves every tab", () =>
+    drag("Fixture Top App drag", "Fixture second tile", (second) => ({ x: second.x + second.w - 1, y: point(second).y }),
+      async () => (await get("fixture-tile-drag")).pinned === "tile"));
   await recordCheck(failures, "dragging onto a Top App makes a folder and preserves every tab", async () => {
-    const first = await settled("Fixture tile");
-    await drag("Fixture folder drag", point(first), async () => {
+    await drag("Fixture folder drag", "Fixture tile", point, async () => {
       const firstFolder = (await get("fixture-tile")).tileFolder;
       return firstFolder && (await get("fixture-folder-drag")).tileFolder === firstFolder;
     }, 800);

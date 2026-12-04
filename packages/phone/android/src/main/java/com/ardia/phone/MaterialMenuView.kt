@@ -3,6 +3,11 @@ package com.ardia.phone
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
+import android.os.Build
+import android.view.KeyEvent
+import android.view.View
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -25,10 +30,12 @@ import androidx.compose.material3.MenuItemShapes
 import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -37,6 +44,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.group
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -248,6 +256,32 @@ class MaterialMenuView(context: Context, appContext: AppContext) : ExpoView(cont
     }
 }
 
+@Composable
+private fun PopupSubmenuBackHandler(enabled: Boolean, onBack: () -> Unit) {
+    val view = LocalView.current
+    val currentOnBack by rememberUpdatedState(onBack)
+    DisposableEffect(view, enabled) {
+        if (!enabled) return@DisposableEffect onDispose {}
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val dispatcher = view.findOnBackInvokedDispatcher()
+            val callback = OnBackInvokedCallback { currentOnBack() }
+            dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+            onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
+        } else {
+            val listener = View.OnKeyListener { _, keyCode, event ->
+                if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                    currentOnBack()
+                    true
+                } else {
+                    false
+                }
+            }
+            view.setOnKeyListener(listener)
+            onDispose { view.setOnKeyListener(null) }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MaterialExpressiveMenuContent(
@@ -281,10 +315,13 @@ private fun MaterialExpressiveMenuContent(
                 popupPositionProvider = positionProvider,
                 properties = PopupProperties(
                     focusable = true,
-                    dismissOnBackPress = true,
+                    dismissOnBackPress = page == null,
                     dismissOnClickOutside = true,
                 ),
             ) {
+                PopupSubmenuBackHandler(enabled = page != null) {
+                    pages = pages.dropLast(1)
+                }
                 val colorScheme = MaterialTheme.colorScheme
                 val destructiveColors = MenuDefaults.itemColors(
                     textColor = colorScheme.error,

@@ -247,6 +247,10 @@ importers:
       '@ardia/core':
         specifier: workspace:*
         version: link:../core
+    devDependencies:
+      playwright:
+        specifier: 1.64.0
+        version: 1.64.0
 
   packages/core:
     devDependencies:

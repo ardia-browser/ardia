@@ -17,5 +17,8 @@
     "expo": "*",
     "react": "*",
     "react-native": "*"
+  },
+  "devDependencies": {
+    "playwright": "1.64.0"
   }
 }

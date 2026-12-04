@@ -72,19 +72,6 @@ Fd OpenChild(const Fd& parent, const std::string& name, bool create) {
   return Fd(openat(parent.get(), name.c_str(), kDirectoryFlags));
 }
 
-bool EnsureFolder(const std::string& folder) {
-  std::string partial;
-  size_t at = 0;
-  while (at < folder.size()) {
-    const size_t next = folder.find('/', at + 1);
-    partial = folder.substr(0, next == std::string::npos ? folder.size() : next);
-    at = next == std::string::npos ? folder.size() : next;
-    if (partial.empty() || partial == "/") continue;
-    if (mkdir(partial.c_str(), kDirectoryMode) != 0 && errno != EEXIST) return false;
-  }
-  return DirectoryExists(folder);
-}
-
 void SyncDirectory(const Fd& directory) {
   if (directory.valid()) fsync(directory.get());
 }
@@ -192,6 +179,19 @@ bool RemoveContents(const Fd& directory, const std::string& path) {
   return ok;
 }
 
+VaultError AddChain(const std::string& folder, const std::string& tag) {
+  const Fd directory = OpenFolder(folder);
+  if (!OpenChild(directory, tag, true).valid()) return {ErrorText("Couldn't create the sync data folder", errno)};
+  SyncDirectory(directory);
+  return {};
+}
+
+void RemoveStaged(const Fd& parent, const std::string& staging, const std::string& staged) {
+  const Fd directory(openat(parent.get(), staging.c_str(), kDirectoryFlags));
+  if (directory.valid()) RemoveContents(directory, staged);
+  unlinkat(parent.get(), staging.c_str(), AT_REMOVEDIR);
+}
+
 }
 
 void SetRemoveTreeHookForTesting(RemoveTreeHook hook) {
@@ -242,12 +242,30 @@ bool Vault::ChainExists() const {
 
 VaultError Vault::CreateChain() const {
   if (!ValidFolderPath(folder_)) return {"The sync folder path isn't valid"};
-  if (!EnsureFolder(folder_)) return {ErrorText("Couldn't create the sync folder", errno)};
-  const Fd folder = OpenFolder(folder_);
-  if (!OpenChild(folder, keys_.chain_tag(), true).valid())
-    return {ErrorText("Couldn't create the sync data folder", errno)};
-  SyncDirectory(folder);
-  return {};
+  const std::string tag = keys_.chain_tag();
+  if (DirectoryExists(folder_)) return AddChain(folder_, tag);
+  const size_t cut = folder_.rfind('/');
+  const std::string parent = cut == 0 ? "/" : folder_.substr(0, cut);
+  const std::string name = folder_.substr(cut + 1);
+  if (name.empty() || name == "." || name == "..") return {"The sync folder path isn't valid"};
+  const Fd parent_fd = OpenFolder(parent);
+  if (!parent_fd.valid()) return {ErrorText("Couldn't open the folder the sync folder goes in", errno)};
+  const std::string staging = std::string(kStagingPrefix) + NewFileId();
+  if (mkdirat(parent_fd.get(), staging.c_str(), kDirectoryMode) != 0)
+    return {ErrorText("Couldn't create the sync folder", errno)};
+  const std::string staged = Join(parent, staging);
+  VaultError error = AddChain(staged, tag);
+  if (error.ok()) {
+    const int moved = RenameNoReplaceAt(parent_fd, staging, name);
+    if (moved == 0) {
+      SyncDirectory(parent_fd);
+      return {};
+    }
+    error = moved == EEXIST ? VaultError{"The sync folder already exists"}
+                            : VaultError{ErrorText("Couldn't create the sync folder", moved)};
+  }
+  RemoveStaged(parent_fd, staging, staged);
+  return error;
 }
 
 VaultError Vault::MissingOr(std::string message) const {

@@ -410,22 +410,24 @@ impl Tx<'_> {
             .collect();
         let bulk = gone.len() > windows.len().max(1).saturating_mul(FEW_CLOSED_PER_WINDOW);
         for (w, first) in &windows {
-            let current = self
-                .s
-                .windows
-                .get(&w.id)
-                .is_some_and(|current| Arc::ptr_eq(current, w));
-            let mut rows = vec![*first];
-            rows.extend(
-                w.tab_ids[first + 1..]
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, id)| gone.contains(*id))
-                    .map(|(at, _)| first + 1 + at),
-            );
+            let current = record
+                && self
+                    .s
+                    .windows
+                    .get(&w.id)
+                    .is_some_and(|current| Arc::ptr_eq(current, w));
+            let mut later = Vec::new();
             if record {
-                let mut positions = (bulk && current).then(ClosedTabPositions::default);
-                for &at in &rows {
+                later.extend(
+                    w.tab_ids[first + 1..]
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, id)| gone.contains(*id))
+                        .map(|(at, _)| first + 1 + at),
+                );
+                let mut positions = (current && later.len() >= FEW_CLOSED_PER_WINDOW)
+                    .then(ClosedTabPositions::default);
+                for at in std::iter::once(*first).chain(later.iter().copied()) {
                     let id = &w.tab_ids[at];
                     let tab = &self.s.tabs[id];
                     if !tab.url.is_empty() || tab.is_pinned() {
@@ -488,7 +490,7 @@ impl Tx<'_> {
             }
             if let Some(win) = self.window_mut(&w.id) {
                 if current {
-                    remove_closed_rows(&mut win.tab_ids, &rows);
+                    remove_closed_rows(&mut win.tab_ids, *first, &later);
                 } else {
                     win.tab_ids.retain(|t| !gone.contains(t));
                 }
@@ -1154,15 +1156,16 @@ impl Tx<'_> {
     }
 }
 
-fn remove_closed_rows(tabs: &mut Vec<TabId>, rows: &[usize]) {
-    let first = rows[0];
-    let end = rows[rows.len() - 1] + 1;
-    if end - first == rows.len() {
+fn remove_closed_rows(tabs: &mut Vec<TabId>, first: usize, later: &[usize]) {
+    let end = later.last().copied().unwrap_or(first) + 1;
+    if end - first == later.len() + 1 {
         tabs.drain(first..end);
         return;
     }
     let mut at = 0;
-    let mut removed = rows.iter().copied().peekable();
+    let mut removed = std::iter::once(first)
+        .chain(later.iter().copied())
+        .peekable();
     tabs.retain(|_| {
         let keep = removed.next_if_eq(&at).is_none();
         at += 1;

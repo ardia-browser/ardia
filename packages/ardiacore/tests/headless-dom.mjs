@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 
 export const QUIET_CHROME_FLAGS = [
   "--use-mock-keychain",
@@ -9,11 +10,33 @@ export const QUIET_CHROME_FLAGS = [
   "--no-default-browser-check",
 ];
 
-const complete = (out) => /<\/html>\s*$/.test(out);
+export function dumpEnd() {
+  const token = randomBytes(12).toString("hex");
+  const half = token.length / 2;
+  return {
+    script: `document.body.append(Object.assign(document.createElement("i"), { id: "dump-end-" + ${JSON.stringify(token.slice(0, half))} + ${JSON.stringify(token.slice(half))} }));`,
+    marker: `<i id="dump-end-${token}"></i></body></html>`,
+  };
+}
 
-export function dumpDom(chrome, args, { timeoutMs = 60_000 } = {}) {
+function stopTree(child) {
+  if (!child.pid) return;
+  if (process.platform === "win32") {
+    const stopped = spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    if (stopped.status !== 0) child.kill();
+    return;
+  }
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    child.kill("SIGKILL");
+  }
+}
+
+export function dumpDom(chrome, args, { marker, timeoutMs = 60_000 }) {
+  if (!marker) throw new Error("dumpDom needs the end marker the page writes last (see dumpEnd)");
   return new Promise((resolve, reject) => {
-    const child = spawn(chrome, args, { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(chrome, args, { detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
     let outcome = null;
@@ -24,15 +47,10 @@ export function dumpDom(chrome, args, { timeoutMs = 60_000 } = {}) {
       if (outcome.error) reject(outcome.error);
       else resolve(outcome.dom);
     };
-    const killGroup = () => {
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {}
-    };
     const end = (result) => {
       if (outcome) return;
       outcome = result;
-      killGroup();
+      stopTree(child);
       child.stdout.destroy();
       child.stderr.destroy();
       settle();
@@ -46,7 +64,7 @@ export function dumpDom(chrome, args, { timeoutMs = 60_000 } = {}) {
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
       out += chunk;
-      if (complete(out)) end({ dom: out });
+      if (out.includes(marker)) end({ dom: out });
     });
     child.stderr.on("data", (chunk) => {
       err = (err + chunk).slice(-4_000);
@@ -56,9 +74,9 @@ export function dumpDom(chrome, args, { timeoutMs = 60_000 } = {}) {
       closed = true;
       settle();
     });
-    child.on("exit", killGroup);
+    child.on("exit", () => stopTree(child));
     child.on("close", (code, signal) => {
-      if (complete(out)) end({ dom: out });
+      if (out.includes(marker)) end({ dom: out });
       else {
         const tail = err.trim().split("\n").slice(-3).join(" | ");
         end({ error: new Error(`${chrome} exited (code ${code}, signal ${signal}) before dumping a complete document${tail ? `: ${tail}` : ""}`) });

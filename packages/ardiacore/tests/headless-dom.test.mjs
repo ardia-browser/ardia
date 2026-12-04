@@ -1,59 +1,108 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { dumpDom } from "./headless-dom.mjs";
+import { dumpDom, dumpEnd } from "./headless-dom.mjs";
 
-function fakeChrome(t, body) {
+function fakeChrome(t, source) {
   const dir = mkdtempSync(join(tmpdir(), "headless-dom-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const path = join(dir, "chrome");
-  writeFileSync(path, `#!/bin/sh\n${body.replaceAll("$DIR", dir)}\n`);
-  chmodSync(path, 0o755);
-  return { path, dir };
+  const path = join(dir, "chrome.mjs");
+  writeFileSync(path, source);
+  return { dir, run: (marker, timeoutMs) => dumpDom(process.execPath, [path, dir], { marker, timeoutMs }) };
 }
 
-const running = (pid) => {
-  const state = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
-  return state !== "" && !state.startsWith("Z");
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
 };
 
-async function stopsRunning(pid, withinMs = 2_000) {
+async function stops(pid, withinMs = 3_000) {
   const until = performance.now() + withinMs;
-  while (running(pid)) {
+  while (alive(pid)) {
     if (performance.now() > until) return false;
     await new Promise((settle) => setTimeout(settle, 50));
   }
   return true;
 }
 
-const DOM = '<html><head></head><body><pre id="out">ok</pre></body></html>';
+const document = (marker, body = '<pre id="out">ok</pre>') => `<html><head></head><body>${body}${marker.replace("</body></html>", "")}</body></html>\n`;
 
 test("a Chrome that dumps the document and then hangs in its teardown answers at once, and none of its processes outlive the dump", async (t) => {
-  const { path, dir } = fakeChrome(t, `sleep 60 &\necho $! > "$DIR/helper.pid"\nprintf '%s\\n' '${DOM}'\nsleep 60\nexit 2`);
+  const { marker } = dumpEnd();
+  const chrome = fakeChrome(t, `
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+const helper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+writeFileSync(join(process.argv[2], "helper.pid"), String(helper.pid));
+process.stdout.write(${JSON.stringify(document(marker))});
+setTimeout(() => process.exit(2), 60000);
+`);
   const started = performance.now();
-  const dom = await dumpDom(path, [], { timeoutMs: 20_000 });
+  const dom = await chrome.run(marker, 20_000);
   assert.ok(performance.now() - started < 10_000, "waited for the hung teardown");
   assert.match(dom, /<pre id="out">ok<\/pre>/);
-  const helper = Number(readFileSync(join(dir, "helper.pid"), "utf8"));
-  assert.equal(await stopsRunning(helper), true, `the helper ${helper} outlived the dump`);
+  const helper = Number(readFileSync(join(chrome.dir, "helper.pid"), "utf8"));
+  assert.equal(await stops(helper), true, `the helper ${helper} outlived the dump`);
+});
+
+test("a closing html tag inside a script, even at a chunk boundary, is not the end of the document", async (t) => {
+  const { marker } = dumpEnd();
+  const head = `<html><head><script>const s = "x".repeat(65536 - 40) + "</html>`;
+  const rest = `";</script></head><body><pre id="out">whole</pre>${marker.replace("</body></html>", "")}</body></html>\n`;
+  const chrome = fakeChrome(t, `
+process.stdout.write(${JSON.stringify(head)});
+setTimeout(() => process.stdout.write(${JSON.stringify(rest)}), 300);
+setTimeout(() => process.exit(0), 600);
+`);
+  const dom = await chrome.run(marker, 20_000);
+  assert.match(dom, /<pre id="out">whole<\/pre>/);
+  assert.ok(dom.includes(marker));
+});
+
+test("a Chrome that crashes after a closing html tag inside a script fails instead of passing a partial document", async (t) => {
+  const { marker } = dumpEnd();
+  const chrome = fakeChrome(t, `
+process.stdout.write('<html><head><script>const s = "</html>');
+setTimeout(() => process.exit(2), 100);
+`);
+  await assert.rejects(chrome.run(marker, 20_000), /exited \(code 2, signal null\) before dumping a complete document/);
 });
 
 test("a Chrome that exits before dumping a document is a failure that says why", async (t) => {
-  const { path } = fakeChrome(t, "echo 'profile is locked' >&2\nexit 21");
-  await assert.rejects(dumpDom(path, [], { timeoutMs: 20_000 }), /exited \(code 21, signal null\) before dumping a complete document: profile is locked/);
+  const { marker } = dumpEnd();
+  const chrome = fakeChrome(t, `
+process.stderr.write("profile is locked\\n");
+process.exit(21);
+`);
+  await assert.rejects(chrome.run(marker, 20_000), /exited \(code 21, signal null\) before dumping a complete document: profile is locked/);
 });
 
 test("a Chrome that never finishes its document fails at the timeout", async (t) => {
-  const { path } = fakeChrome(t, "printf '<html><body>'\nsleep 60");
+  const { marker } = dumpEnd();
+  const chrome = fakeChrome(t, `
+process.stdout.write("<html><body>");
+setTimeout(() => {}, 60000);
+`);
   const started = performance.now();
-  await assert.rejects(dumpDom(path, [], { timeoutMs: 600 }), /dumped no complete document within 600 ms/);
+  await assert.rejects(chrome.run(marker, 600), /dumped no complete document within 600 ms/);
   assert.ok(performance.now() - started < 5_000);
 });
 
 test("a binary that cannot be started is reported", async () => {
-  await assert.rejects(dumpDom(join(tmpdir(), "no-such-chrome-binary"), [], { timeoutMs: 5_000 }), /ENOENT/);
+  const { marker } = dumpEnd();
+  await assert.rejects(dumpDom(join(tmpdir(), "no-such-chrome-binary"), [], { marker, timeoutMs: 5_000 }), /ENOENT/);
+});
+
+test("the end marker only exists once the page has run, never in the script that writes it", () => {
+  const { script, marker } = dumpEnd();
+  assert.ok(!script.includes(marker.slice(0, marker.indexOf("></i>"))), "the script carries the whole marker");
+  assert.match(marker, /^<i id="dump-end-[0-9a-f]{24}"><\/i><\/body><\/html>$/);
 });

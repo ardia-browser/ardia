@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import vm from "node:vm";
 
-import { dumpDom, QUIET_CHROME_FLAGS } from "./headless-dom.mjs";
+import { dumpDom, dumpEnd, QUIET_CHROME_FLAGS } from "./headless-dom.mjs";
 
 const script = readFileSync(new URL("../scripts/ubo.sh", import.meta.url), "utf8");
 const cleanup = /^hiding_cleanup = r'''\n([\s\S]*?)^'''$/m.exec(script)?.[1];
@@ -33,6 +33,7 @@ const toBase64 = (value) => Buffer.from(JSON.stringify(value), "utf8").toString(
 
 async function cleanInChromium(texts) {
   const dir = mkdtempSync(join(tmpdir(), "ubo-hiding-cleanup-"));
+  const end = dumpEnd();
   try {
     const page = join(dir, "run.html");
     writeFileSync(
@@ -48,11 +49,13 @@ const results = texts.map((text) => {
   return { ...first, again: µb.ardiaCleanHidingRules(first.text).text };
 });
 document.getElementById("out").textContent = encode(results);
+${end.script}
 </script>`,
     );
     const dom = await dumpDom(
       chromium,
       ["--headless", "--disable-gpu", ...QUIET_CHROME_FLAGS, `--user-data-dir=${join(dir, "profile")}`, "--dump-dom", `file://${page}`],
+      { marker: end.marker },
     );
     const b64 = /<pre id="out">([A-Za-z0-9+/=]*)<\/pre>/.exec(dom)?.[1];
     assert.ok(b64, "the cleanup page produced no result");

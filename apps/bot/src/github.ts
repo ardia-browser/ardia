@@ -37,8 +37,39 @@ function summarize(issue: Issue, bodyLimit: number) {
   };
 }
 
+interface Release {
+  tag_name: string;
+  name: string | null;
+  body: string | null;
+  html_url: string;
+  draft: boolean;
+  published_at: string | null;
+}
+
+const USER_FACING_TAG = /^(v\d+\.\d+\.\d+(-nightly\.\d+)?|android-v\d+\.\d+\.\d+)$/;
+
+export function userFacingReleases(releases: Release[], limit = 6) {
+  return releases
+    .filter((release) => !release.draft && USER_FACING_TAG.test(release.tag_name))
+    .slice(0, limit)
+    .map((release) => ({
+      version: release.tag_name,
+      title: release.name ?? release.tag_name,
+      publishedAt: release.published_at,
+      notes: release.body?.slice(0, 2_500),
+      url: release.html_url,
+    }));
+}
+
 export function createGitHubTools(canSearch?: () => Promise<boolean>): ToolSet {
   return {
+    read_release_notes: tool({
+      description: "Read the latest Ardia release notes (stable, nightly and Android builds), newest first. Use it for what's new, what got fixed, platforms, and when a build shipped.",
+      inputSchema: z.object({ limit: z.number().int().min(1).max(10).optional() }),
+      execute: ({ limit }) => lookup("read_release_notes", async () => ({
+        releases: userFacingReleases(await github<Release[]>(`/repos/${REPOSITORY}/releases?per_page=60`), limit ?? 6),
+      })),
+    }),
     ...(canSearch && {
       search_github: tool({
         description: "Search public Ardia GitHub issues and pull requests. Use GitHub qualifiers like is:pr or is:open to narrow results.",

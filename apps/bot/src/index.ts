@@ -1,6 +1,8 @@
 import { createServer } from "node:http";
 import { SupportAssistant, SYSTEM_PROMPT } from "./assistant.js";
 import { loadConfig } from "./config.js";
+import { loadCommunityConfig } from "./community/config.js";
+import { registerCommunity } from "./community/index.js";
 import { createDiscordBot } from "./discord.js";
 import { createBotModel } from "./model.js";
 import { RepositoryCache } from "./repository.js";
@@ -19,6 +21,7 @@ async function main(): Promise<void> {
   const repository = new RepositoryCache();
   const assistant = new SupportAssistant(config, model, repository);
   const client = createDiscordBot(config, assistant);
+  registerCommunity(client, loadCommunityConfig(), model, assistant);
 
   const healthPort = Number.parseInt(process.env.PORT || "", 10);
   const healthServer = Number.isFinite(healthPort) && healthPort > 0

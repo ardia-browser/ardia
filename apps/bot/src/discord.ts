@@ -10,6 +10,7 @@ import {
 import type { SupportAssistant } from "./assistant.js";
 import type { BotConfig } from "./config.js";
 
+import { extractReportOffer, reportOfferButton } from "./community/report.js";
 import { createDiscordSearchTools } from "./discordSearch.js";
 
 const DISCORD_MAX_LENGTH = 1950;
@@ -197,8 +198,10 @@ export function createDiscordBot(config: BotConfig, assistant: SupportAssistant)
         canUseDiscordContext: search.canShare,
       });
 
-      const text = await search.canShare() ? answer.text : "Discord search permissions changed while I was looking that up. Please try again.";
+      const offer = extractReportOffer(answer.text);
+      const text = await search.canShare() ? offer.text : "Discord search permissions changed while I was looking that up. Please try again.";
       const chunks = splitDiscordMessage(text);
+      const offerButton = offer.offer && message.guild ? reportOfferButton(message.channelId, message.id) : [];
       for (let i = 0; i < chunks.length; i++) {
         const chunk = chunks[i];
         if (!chunk) continue;
@@ -206,11 +209,13 @@ export function createDiscordBot(config: BotConfig, assistant: SupportAssistant)
         if (i === 0) {
           await message.reply({
             content: chunk,
+            components: i === chunks.length - 1 ? offerButton : [],
             allowedMentions: { repliedUser: true, parse: [] },
           });
         } else if ("send" in message.channel && typeof message.channel.send === "function") {
           await message.channel.send({
             content: chunk,
+            components: i === chunks.length - 1 ? offerButton : [],
             allowedMentions: { parse: [] },
           });
         }

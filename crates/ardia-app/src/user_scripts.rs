@@ -2094,6 +2094,7 @@ fn worker(shared: Arc<Shared>, watcher: Arc<FolderWatcher>, coordinator: Weak<Ap
 
 pub struct UserScripts {
     shared: Arc<Shared>,
+    #[cfg(test)]
     watcher: Weak<FolderWatcher>,
     coordinator: Weak<AppCoordinator>,
 }
@@ -2130,6 +2131,7 @@ impl UserScripts {
         })));
         let controller = Arc::new(Self {
             shared: Arc::clone(&shared),
+            #[cfg(test)]
             watcher: Arc::downgrade(&watcher),
             coordinator: Arc::downgrade(coordinator),
         });

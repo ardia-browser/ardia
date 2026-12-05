@@ -52,6 +52,7 @@ pub struct LaunchConfig {
     pub onboarding: bool,
     pub ipc: bool,
     pub force_release_notes: bool,
+    pub tab_freezing: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -518,6 +519,9 @@ pub fn parse(
         ardia_engine::launch::instance_flag(instance.as_deref(), "allowOcclusion");
     let force_release_notes = flag_on(env(FORCE_RELEASE_NOTES_ENV))
         || ardia_engine::launch::instance_flag(instance.as_deref(), "releaseNotes");
+    let tab_freezing = ardia_engine::launch::tab_freezing_from(
+        env(ardia_engine::launch::TAB_FREEZING_ENV).as_deref(),
+    );
     CliOutcome::Run(Box::new(LaunchConfig {
         program,
         data_dir,
@@ -542,6 +546,7 @@ pub fn parse(
         onboarding,
         ipc,
         force_release_notes,
+        tab_freezing,
     }))
 }
 
@@ -585,6 +590,7 @@ impl LaunchConfig {
         options.allow_occlusion = self.allow_occlusion;
         options.remote_debugging_port = self.remote_debugging_port;
         options.extra_switches = self.switches.clone();
+        options.tab_freezing = self.tab_freezing;
         options.page_full_screen_without_key_window = crate::adopt::TEST_BUILD
             && self.scratch
             && self.background
@@ -648,6 +654,19 @@ mod tests {
             CliOutcome::Run(config) => *config,
             other => panic!("expected a launch, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn ardia_tab_freezing_off_reaches_the_engine_launch() {
+        assert!(config(&[], &[]).launch_options_for(false).tab_freezing);
+        assert!(
+            config(&[], &[("ARDIA_TAB_FREEZING", "on")])
+                .launch_options_for(false)
+                .tab_freezing
+        );
+        let off = config(&[], &[("ARDIA_TAB_FREEZING", "off")]);
+        assert!(!off.tab_freezing);
+        assert!(!off.launch_options_for(false).tab_freezing);
     }
 
     #[test]

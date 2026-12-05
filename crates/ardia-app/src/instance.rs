@@ -1645,6 +1645,7 @@ mod tests {
             onboarding: false,
             ipc: true,
             force_release_notes: false,
+            tab_freezing: true,
         };
         assert_eq!(
             leave_for_later(&config(&["https://example.com/a"]), Some(&queue), "Ardia"),

@@ -405,7 +405,7 @@ static BOOL OnlySoftDiscardKeeps(NSArray<NSNumber*>* kept) {
 }
 
 - (BOOL)loading {
-  return _contents && _contents->IsLoading();
+  return _contents && _contents->ShouldShowLoadingUI();
 }
 
 - (double)progress {

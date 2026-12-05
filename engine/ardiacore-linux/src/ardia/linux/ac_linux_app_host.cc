@@ -20,6 +20,7 @@
 
 #include "ardia/core/ac_hooks.h"
 #include "ardia/core/ac_host_visibility.h"
+#include "chrome/browser/ardia/ac_load_signals.h"
 #include "ardia/core/ac_launch_switches.h"
 #include "ardia/linux/ac_linux_app_core.h"
 #include "ardia/linux/ac_linux_app_call.h"
@@ -725,6 +726,7 @@ class AppTabObserver
   bool discarded_ = false;
   bool fullscreen_ = false;
   int http_status_ = 0;
+  ardia::LoadSignals load_signals_;
   int64_t opening_navigation_id_ = 0;
   int opening_entry_id_ = 0;
   double pinch_scale_ = 1.0;
@@ -3086,15 +3088,21 @@ void AppTabObserver::DidFinishNavigation(content::NavigationHandle* handle) {
 
 void AppTabObserver::DidStartLoading() {
   ObserveHelpers();
+  load_signals_.NoteLoadingUi(web_contents()->ShouldShowLoadingUI());
   NoteNavigation();
 }
 
 void AppTabObserver::DidStopLoading() {
   CheckSecurity();
+  load_signals_.NoteLoadingUi(web_contents()->ShouldShowLoadingUI());
   NoteNavigation();
 }
 
 void AppTabObserver::LoadProgressChanged(double progress) {
+  load_signals_.NoteLoadingUi(web_contents()->ShouldShowLoadingUI());
+  if (!load_signals_.NoteProgress(progress)) {
+    return;
+  }
   base::DictValue data;
   data.Set("progress", progress);
   Send("progress", std::move(data));

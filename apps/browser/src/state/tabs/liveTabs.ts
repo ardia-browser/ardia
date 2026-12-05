@@ -4,7 +4,7 @@ import type { StripGroup, StripState, StripTab } from "../../platform/tabs";
 import type { BrowserState } from "../browser/store";
 import type { TabGroup } from "../browser/types";
 import { depthOf, rootOf } from "../groups/groups";
-import { engineProfile } from "../browser/model";
+import { engineProfile, inPinnedContainer } from "../browser/model";
 import { forgetOpeners, switchKeepsOpeners } from "./openers";
 import { groupOf, withGroup } from "../pins/tabGrouping";
 import { placing } from "../pins/placing";
@@ -14,6 +14,7 @@ import { splitOf, splitTabIdsOf } from "../splits/splits";
 import { activated, apply, removeTabs } from "./tabs";
 import { isAdoptKind } from "./adoptIds";
 import { adoptOf } from "./pageSession";
+import { newTabPositionIn } from "./stripMode";
 import { orderSections } from "../groups/groups";
 
 type Keyed = StripTab & { key: string };
@@ -93,7 +94,8 @@ export function chromeChanged(
     if (!!tab.pin !== t.pinned && splitOf(s, t.key)) continue;
     const pinFlip = !!tab.pin !== t.pinned && (taken.has(t.key) || was.get(t.browser)!.pinned !== t.pinned);
     if (kept.has(t.key) && !pinFlip) continue;
-    s = placeLike(s, t.key, pinFlip ? t.pinned : !!tab.pin, now, settled, kept, chromeGroup(t));
+    if (!pinFlip && !t.pinned && !tab.openerId && firstFromChrome(t) && newTabPositionIn(s, tab.windowId) === "top") s = placeAtTop(s, t.key);
+    else s = placeLike(s, t.key, pinFlip ? t.pinned : !!tab.pin, now, settled, kept, chromeGroup(t));
     settled.add(t.key);
   }
   for (const t of followed) {
@@ -255,6 +257,15 @@ function keptOrder<T>(items: T[], oldIndex: (t: T) => number, weight: (t: T) => 
   const out: T[] = [];
   for (let i = end; i >= 0; i = back[i]!) out.push(items[i]!);
   return out.reverse();
+}
+
+function placeAtTop(s: BrowserState, key: string): BrowserState {
+  const tab = s.tabs[key]!;
+  const w = s.windows[tab.windowId];
+  if (!w) return s;
+  const first = w.tabIds.find((id) => id !== key && s.tabs[id]?.profileId === tab.profileId && !inPinnedContainer(s, id));
+  const beforeId = first ? (w.tabIds.find((id) => splitTabIdsOf(splitOf(s, first))?.includes(id)) ?? first) : null;
+  return placing(s, [key], { pinned: false, beforeId, groupId: null });
 }
 
 function placeLike(

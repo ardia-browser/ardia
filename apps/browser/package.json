@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
+    "test": "node --test src/state/tabs/liveTabs.test.mjs",
     "typecheck": "tsrs -p ."
   },
   "dependencies": {

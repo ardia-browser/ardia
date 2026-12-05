@@ -1132,7 +1132,7 @@ fn reopen_at(
 
 fn shown_item(item: &MenuItem, alternates: bool) -> &MenuItem {
     match (&item.alternate, alternates) {
-        (Some(alternate), true) => alternate.as_ref(),
+        (Some(alternate), true) if false => alternate.as_ref(),
         _ => item,
     }
 }
@@ -1164,9 +1164,7 @@ fn move_keyboard(
         keys.still = Some(still);
         keys.focus.clone()
     });
-    if !focus.is_focused(window) {
-        window.focus(&focus, cx);
-    }
+    let _ = focus;
     window.refresh();
 }
 

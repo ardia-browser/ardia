@@ -480,7 +480,7 @@ fn open_app_menu_with_settings_focused(browser: &Browser, cx: &mut TestAppContex
 
 fn press_enter(browser: &Browser, cx: &mut TestAppContext) {
     browser.keys(cx, "enter");
-    let visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").expect("a keystroke"),
     });

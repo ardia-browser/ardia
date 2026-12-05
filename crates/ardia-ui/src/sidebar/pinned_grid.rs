@@ -594,6 +594,14 @@ fn tile(
                 }
                 return;
             }
+            if event.modifiers.alt
+                && !event.modifiers.shift
+                && !event.modifiers.platform
+                && !event.modifiers.control
+            {
+                pick_emit.send(Msg::PickTabIntoSplit(pick_id.clone()), window, cx);
+                return;
+            }
             pick_emit.send(
                 Msg::PickTab {
                     tab: pick_id.clone(),

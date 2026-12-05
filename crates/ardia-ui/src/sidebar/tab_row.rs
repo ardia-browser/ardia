@@ -224,6 +224,11 @@ fn pick(
             emit.send(Msg::PickTabIntoGroup(id.clone()), window, cx);
             return;
         }
+        if event.modifiers.alt && !event.modifiers.shift && !event.modifiers.platform && !event.modifiers.control
+        {
+            emit.send(Msg::PickTabIntoSplit(id.clone()), window, cx);
+            return;
+        }
         emit.send(
             Msg::PickTab {
                 tab: id.clone(),

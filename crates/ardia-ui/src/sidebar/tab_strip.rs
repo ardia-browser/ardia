@@ -503,6 +503,14 @@ fn press_handlers_in(
             pick.send(Msg::PickTabIntoGroup(id.clone()), window, cx);
             return;
         }
+        if event.modifiers.alt
+            && !event.modifiers.shift
+            && !event.modifiers.platform
+            && !event.modifiers.control
+        {
+            pick.send(Msg::PickTabIntoSplit(id.clone()), window, cx);
+            return;
+        }
         pick.send(
             Msg::PickTab {
                 tab: id.clone(),

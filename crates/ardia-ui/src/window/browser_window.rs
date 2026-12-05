@@ -1262,6 +1262,7 @@ impl BrowserWindowView {
             Msg::Command(id) => self.run_command(&id, window, cx),
             Msg::PickTab { tab, toggle, range } => self.pick_tab(tab, toggle, range, window, cx),
             Msg::PickTabIntoGroup(tab) => self.pick_tab_into_group(tab, window, cx),
+            Msg::PickTabIntoSplit(tab) => self.pick_tab_into_split(tab, window, cx),
             Msg::CloseTab(tab) => {
                 if self.state.split_of(tab.as_str()).is_some() {
                     ardia_telemetry::counts::count("split_pane_closes");
@@ -1571,6 +1572,81 @@ impl BrowserWindowView {
             ardia_telemetry::counts::count("page_focus_returns_to_page");
             self.refocus_page(window, cx);
         }
+    }
+
+    fn pick_tab_into_split(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(browser) = self.state.window(self.window_id.as_str()).cloned() else {
+            return;
+        };
+        if browser.kind == ardia_state::windows::WindowKind::LittleArdia {
+            return self.pick_tab(tab, false, false, window, cx);
+        }
+        self.ui.menu = None;
+        if !browser.chrome.selection.is_empty() {
+            self.host.dispatch(Action::SelectTabs {
+                window: self.window_id.clone(),
+                tabs: Vec::new(),
+            });
+        }
+        let Some(active) = browser.active_tab().cloned() else {
+            return;
+        };
+        let Some(clicked) = self.state.tab(tab.as_str()).cloned() else {
+            return;
+        };
+        if clicked.window_id != self.window_id {
+            return self.pick_tab(tab, false, false, window, cx);
+        }
+        if active == tab {
+            if crate::content::split_view::split_maxed_out(&self.state, self.window_id.as_str()) {
+                self.dispatch(
+                    crate::content::split_view::maxed_out_toast(&self.window_id),
+                    window,
+                    cx,
+                );
+                return;
+            }
+            let url = (!clicked.url.is_empty()).then(|| clicked.url.clone());
+            ardia_telemetry::counts::count("split_below_opens");
+            self.dispatch(
+                Action::OpenSplitPane {
+                    window: self.window_id.clone(),
+                    side: ardia_state::splits::SplitSide::Bottom,
+                    url,
+                },
+                window,
+                cx,
+            );
+            return;
+        }
+        let Some(anchor) = self.state.tab(active.as_str()).cloned() else {
+            return self.pick_tab(tab, false, false, window, cx);
+        };
+        if clicked.profile_id != anchor.profile_id {
+            return self.pick_tab(tab, false, false, window, cx);
+        }
+        let existing = self.state.split_of(active.as_str());
+        let already = existing.is_some_and(|split| split.contains(tab.as_str()));
+        let full = existing
+            .is_some_and(|split| split.pane_count() >= ardia_state::splits::MAX_SPLIT_PANES);
+        if !already && full {
+            self.dispatch(
+                crate::content::split_view::maxed_out_toast(&self.window_id),
+                window,
+                cx,
+            );
+            return;
+        }
+        ardia_telemetry::counts::count("split_below_opens");
+        self.dispatch(
+            Action::DropIntoSplit {
+                tab,
+                anchor: active,
+                side: ardia_state::splits::SplitSide::Bottom,
+            },
+            window,
+            cx,
+        );
     }
 
     fn pick_tab_into_group(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {

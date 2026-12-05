@@ -181,6 +181,7 @@ pub enum Msg {
         range: bool,
     },
     PickTabIntoGroup(TabId),
+    PickTabIntoSplit(TabId),
     CloseTab(TabId),
     PressTabClose(TabId),
     ClearUnpinned,

@@ -28,10 +28,34 @@ import type { BookmarkFolderChoice } from "./menuParts";
 import { DEFAULT_SIDEBAR_WIDTH } from "../../lib/windowLayout";
 import { activeLook } from "../../lib/activeLook";
 import { measureRow, setSidebarUi, sidebarUi, type Target } from "./sidebarUi";
+import { openSplitPane } from "../splits/actions";
+import { splitViewAvailable } from "../splits/splits";
 
 const store = () => useBrowser.getState();
 
+function openTabAsHorizontalSplit(windowId: string, tabId: string) {
+  const s = store();
+  const tab = s.tabs[tabId];
+  const front = activeTabId(s, windowId);
+  if (!tab || tab.windowId !== windowId || !front) return;
+  if (s.selection[windowId]?.length) s.setSelection(windowId, []);
+  if (front === tabId) {
+    openSplitPane(windowId, { anchorTabId: tabId, url: tab.url || undefined, side: "bottom" });
+    return;
+  }
+  const anchor = s.tabs[front];
+  if (!anchor || anchor.profileId !== tab.profileId) {
+    s.clickTab(windowId, tabId, {});
+    return;
+  }
+  openSplitPane(windowId, { tabId, anchorTabId: front, side: "bottom" });
+}
+
 export function clickTab(windowId: string, tabId: string, mods: ClickMods = {}) {
+  if (mods.altKey && !mods.shiftKey && !mods.metaKey && splitViewAvailable) {
+    openTabAsHorizontalSplit(windowId, tabId);
+    return;
+  }
   const ranging = !!mods.shiftKey && !mods.metaKey;
   const fromShownTab = ranging && anchorOutdated(store(), windowId);
   store().clickTab(windowId, tabId, mods);

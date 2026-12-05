@@ -60,6 +60,7 @@ namespace {
 constexpr size_t kShortcutLimit = 256;
 constexpr size_t kCopyTextLimit = 1024 * 1024;
 constexpr size_t kTitleLimit = 512;
+constexpr std::string_view kProfileDeleteData = "profiles.deleteData";
 
 constexpr std::string_view kWindowCapabilities[] = {
     "ArdiaShell.startWindowMove",
@@ -77,6 +78,7 @@ constexpr std::string_view kWindowCapabilities[] = {
     "documents.unwatch",
     "documents.commit",
     "documents.flush",
+    kProfileDeleteData,
     ardia::desktop_window_state::kWindowButtonLayoutCall,
     ardia::desktop_window_state::kWindowStateCall,
 };
@@ -99,6 +101,7 @@ constexpr std::string_view kBrowserWindowCapabilities[] = {
     "documents.unwatch",
     "documents.commit",
     "documents.flush",
+    kProfileDeleteData,
     "extensionView.create",
     "extensionView.viewport",
     "extensionView.place",
@@ -838,6 +841,43 @@ void ShellHostView::EngineCall(const std::string& name,
   }
   if (name == "extensions.actionStates") {
     return ExtensionActionStates(profile, args, std::move(done));
+  }
+  if (name == kProfileDeleteData) {
+    const auto request = args && args->is_string()
+        ? base::JSONReader::ReadDict(args->GetString(), base::JSON_PARSE_RFC)
+        : std::nullopt;
+    if (!request || !request->empty()) {
+      return std::move(done).Run(
+          false, Failure("ERR_BAD_ARGS", "Profile deletion takes no arguments"));
+    }
+    const ProfileName requested = ParseProfileName(profile);
+    if (private_window() || requested.off_the_record ||
+        requested.directory.size() > 240) {
+      return std::move(done).Run(
+          false, Failure("ERR_PROFILE", "Expected a regular profile"));
+    }
+    base::OnceCallback<void(std::string_view)> reply = base::BindOnce(
+        [](Done done, std::string_view remaining) {
+          base::ListValue left;
+          if (!remaining.empty()) {
+            left.Append(remaining);
+          }
+          std::optional<std::string> json = base::WriteJson(
+              base::DictValue().Set("remaining", std::move(left)));
+          std::move(done).Run(
+              true, base::Value(json.value_or("{\"remaining\":[\"files\"]}")));
+        },
+        std::move(done));
+    if (webui_window::IsAppProfileName(profile)) {
+      return std::move(reply).Run("data");
+    }
+    return DeleteProfileData(
+        requested,
+        base::BindOnce(
+            [](base::OnceCallback<void(std::string_view)> reply, bool deleted) {
+              std::move(reply).Run(deleted ? "" : "files");
+            },
+            std::move(reply)));
   }
   if (const std::optional<webui_window::DocumentVerb> verb =
           webui_window::ParseDocumentVerb(name)) {

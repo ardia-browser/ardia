@@ -835,6 +835,11 @@ impl Command {
                 | Command::SavePage
                 | Command::PrintWithSystemDialog
                 | Command::ToggleReader
+                | Command::FindInPage
+                | Command::FindAndReplace
+                | Command::UseSelectionForFind
+                | Command::FindNext
+                | Command::FindPrevious
         )
     }
 

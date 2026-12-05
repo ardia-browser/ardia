@@ -5,8 +5,8 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, ProfileId};
 use gpui::{
-    AppContext as _, Bounds, Quad, Rgba, TestAppContext, VisualTestContext,
-    WindowBackgroundAppearance, WindowHandle, point, px,
+    AppContext as _, Bounds, Rgba, TestAppContext, VisualTestContext, WindowBackgroundAppearance,
+    WindowHandle, point, px,
 };
 
 use super::support::Browser;
@@ -14,7 +14,7 @@ use crate::little_ardia::LittleArdiaWindowView;
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::window::backdrop::BackdropDriver;
-use crate::window::backdrop_fallback::{FallbackBackdrop, FallbackFill};
+use crate::window::backdrop_fallback::FallbackBackdrop;
 use crate::{OpenWindowTarget, UiHost, open_little_ardia_window, open_settings_window};
 
 const GREEN: Rgba = Rgba {
@@ -75,8 +75,9 @@ fn draw<V: 'static + gpui::Render>(handle: WindowHandle<V>, cx: &mut TestAppCont
 
 struct Painted {
     backdrop: Option<FallbackBackdrop>,
-    shown: Option<gpui::BackdropLayerSpec>,
-    quads: Vec<Quad>,
+    image: Option<Arc<gpui::RenderImage>>,
+    lowest: Option<(Bounds<gpui::ScaledPixels>, bool)>,
+    images: Vec<Bounds<gpui::ScaledPixels>>,
     frame: Bounds<gpui::Pixels>,
     scale: f32,
 }
@@ -90,12 +91,28 @@ fn painted<V: 'static + gpui::Render>(
     handle
         .update(cx, |view, window, _| {
             let driver = driver(view);
-            let mut quads = window.painted_quads();
-            quads.sort_by_key(|quad| quad.order);
+            let scene = window.rendered_scene().flatten_groups();
+            let lowest = scene
+                .quads
+                .iter()
+                .map(|quad| (quad.order, quad.bounds, false))
+                .chain(
+                    scene
+                        .polychrome_sprites
+                        .iter()
+                        .map(|sprite| (sprite.order, sprite.bounds, true)),
+                )
+                .min_by_key(|(order, _, _)| *order)
+                .map(|(_, bounds, image)| (bounds, image));
             Painted {
                 backdrop: driver.fallback_backdrop(window),
-                shown: driver.shown().copied(),
-                quads,
+                image: driver.fallback_image().cloned(),
+                lowest,
+                images: scene
+                    .polychrome_sprites
+                    .iter()
+                    .map(|sprite| sprite.bounds)
+                    .collect(),
                 frame: Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()),
                 scale: window.scale_factor(),
             }
@@ -114,37 +131,65 @@ fn near(a: Bounds<gpui::ScaledPixels>, b: Bounds<gpui::ScaledPixels>) -> bool {
     .all(|(x, y)| (x - y).abs() < 1.5)
 }
 
+fn frame_size(painted: &Painted) -> [f32; 2] {
+    [
+        f32::from(painted.frame.size.width).round().max(1.0),
+        f32::from(painted.frame.size.height).round().max(1.0),
+    ]
+}
+
+fn pixel(image: &gpui::RenderImage, at: [f32; 2], size: [f32; 2]) -> Rgba {
+    let raster = image.size(0);
+    let (columns, rows) = (raster.width.0 as usize, raster.height.0 as usize);
+    let column = ((at[0] / size[0] * columns as f32) as usize).min(columns - 1);
+    let row = ((at[1] / size[1] * rows as f32) as usize).min(rows - 1);
+    let bytes = image.as_bytes(0).expect("one frame");
+    let index = (row * columns + column) * 4;
+    let unit = |byte: u8| f32::from(byte) / 255.0;
+    Rgba {
+        r: unit(bytes[index + 2]),
+        g: unit(bytes[index + 1]),
+        b: unit(bytes[index]),
+        a: unit(bytes[index + 3]),
+    }
+}
+
 fn assert_fallback_under_everything(painted: &Painted, what: &str) -> FallbackBackdrop {
     let backdrop = painted
         .backdrop
         .unwrap_or_else(|| panic!("{what} without native materials paints a backdrop of its own"));
-    let layers = backdrop.layers(painted.frame);
-    assert!(!layers.is_empty(), "{what} paints at least the material");
-    assert_eq!(
-        layers[0].fill,
-        FallbackFill::Solid(backdrop.material()),
-        "{what} paints the opaque material first"
+    let image = painted
+        .image
+        .as_ref()
+        .unwrap_or_else(|| panic!("{what} rasterizes its backdrop"));
+    let full = painted.frame.scale(painted.scale);
+    let (lowest, is_image) = painted
+        .lowest
+        .unwrap_or_else(|| panic!("{what} paints something"));
+    assert!(
+        is_image && near(lowest, full),
+        "{what} paints its backdrop image across the window beneath everything else, not {lowest:?}"
     );
-    assert_eq!(backdrop.material().a, 1.0, "{what}'s material is opaque");
+    let size = frame_size(painted);
+    let expected = crate::content::drag_card::bgra_from_rgba(backdrop.raster(size));
     assert_eq!(
-        layers[0].bounds, painted.frame,
-        "{what}'s material fills the window"
+        image.as_bytes(0),
+        Some(expected.as_raw().as_slice()),
+        "{what} paints the raster of the backdrop it is showing"
     );
-    for (index, layer) in layers.iter().enumerate() {
-        let quad = painted
-            .quads
-            .get(index)
-            .unwrap_or_else(|| panic!("{what} paints backdrop layer {index} of {}", layers.len()));
+    let bytes = image.as_bytes(0).expect("one frame");
+    assert!(
+        bytes.chunks(4).all(|pixel| pixel[3] == 255),
+        "{what}'s backdrop is opaque everywhere"
+    );
+    for at in [[0.0, 0.0], [size[0] / 2.0, size[1] / 2.0], size] {
+        let shown = pixel(image, at, size);
+        let wanted = backdrop.color_at(at, size);
         assert!(
-            near(quad.bounds, layer.bounds.scale(painted.scale)),
-            "{what}'s backdrop layer {index} sits at {:?}, not {:?}",
-            quad.bounds,
-            layer.bounds.scale(painted.scale)
-        );
-        assert_eq!(
-            quad.background,
-            layer.fill.background(),
-            "{what}'s backdrop layer {index} paints beneath everything else"
+            (shown.r - wanted.r).abs() < 0.03
+                && (shown.g - wanted.g).abs() < 0.03
+                && (shown.b - wanted.b).abs() < 0.03,
+            "{what}'s backdrop at {at:?} is {shown:?}, not {wanted:?}"
         );
     }
     backdrop
@@ -155,18 +200,11 @@ fn assert_no_fallback(painted: &Painted, what: &str) {
         painted.backdrop.is_none(),
         "{what} leaves the backdrop to the native materials"
     );
-    let spec = painted.shown.expect("the native backdrop layer is set");
-    let material = FallbackBackdrop {
-        spec,
-        gradients: gpui::BackdropGradients::default(),
-        active: true,
-    }
-    .material();
+    assert!(painted.image.is_none(), "{what} keeps no backdrop raster");
     let full = painted.frame.scale(painted.scale);
     assert!(
-        !painted.quads.iter().any(|quad| near(quad.bounds, full)
-            && quad.background == FallbackFill::Solid(material).background()),
-        "{what} paints no material over the native backdrop"
+        !painted.images.iter().any(|bounds| near(*bounds, full)),
+        "{what} paints no image over the native backdrop"
     );
 }
 
@@ -267,11 +305,6 @@ fn a_light_browser_window_paints_an_opaque_light_backdrop_without_native_materia
     assert!(!backdrop.dark());
     assert!(!browser.view(cx, |view| view.look().dark));
     assert!(backdrop.material().r > 0.8, "{:?}", backdrop.material());
-    assert_eq!(
-        backdrop.layers(painted.frame)[1].fill,
-        FallbackFill::Solid(backdrop.spec.base_tint),
-        "the light window's base tint sits on the material"
-    );
 }
 
 #[gpui::test]
@@ -295,27 +328,19 @@ fn a_themed_space_paints_its_gradient_behind_the_chrome(cx: &mut TestAppContext)
         !backdrop.gradients.is_empty(),
         "the space theme sets the backdrop gradients"
     );
-    let gradient = backdrop
-        .layers(painted.frame)
-        .into_iter()
-        .find_map(|layer| match layer.fill {
-            FallbackFill::Gradient { from, .. } => Some(from.0),
-            FallbackFill::Solid(_) => None,
-        })
-        .expect("the theme gradient paints");
+    let size = frame_size(&painted);
+    let image = painted.image.as_ref().expect("a raster");
+    let shown = pixel(image, [size[0] / 2.0, size[1] / 2.0], size);
+    let base = backdrop.base_gradient(size);
     assert!(
-        (gradient.r - GREEN.r).abs() < 0.02
-            && (gradient.g - GREEN.g).abs() < 0.02
-            && (gradient.b - GREEN.b).abs() < 0.02,
-        "the gradient carries the space's green: {gradient:?}"
+        base.colors()
+            .iter()
+            .all(|stop| (stop.r - GREEN.r).abs() < 0.02
+                && (stop.g - GREEN.g).abs() < 0.02
+                && (stop.b - GREEN.b).abs() < 0.02
+                && stop.a > 0.0),
+        "the gradient carries the space's green: {base:?}"
     );
-    assert!(gradient.a > 0.0);
-    let center = point(
-        f32::from(painted.frame.size.width) / 2.0,
-        f32::from(painted.frame.size.height) / 2.0,
-    );
-    let shown =
-        crate::window::backdrop_fallback::srgb_composite(&backdrop.layers(painted.frame), center);
     let tint = browser.view(cx, |view| view.look().theme.window_tint[0]);
     assert!(
         (shown.r - tint.r).abs() < 0.03

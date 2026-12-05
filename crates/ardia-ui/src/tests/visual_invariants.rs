@@ -1130,8 +1130,6 @@ fn wcag_contrast_holds_across_light_dark_and_saturated_themes(cx: &mut TestAppCo
                 });
             }
         });
-        VisualTestContext::from_window(browser.handle.into(), cx)
-            .set_composites_visual_effects(true);
         let tab = browser.new_tab(cx, "https://contrast.example/docs");
         let second = browser.new_tab(cx, "https://contrast-two.example/page");
         browser.act(
@@ -1172,6 +1170,17 @@ fn wcag_contrast_holds_across_light_dark_and_saturated_themes(cx: &mut TestAppCo
                 (quads, scale, tint)
             })
             .expect("open");
+        let (backdrop, viewport) = browser
+            .handle
+            .update(cx, |view, window, _| {
+                (
+                    view.backdrop().fallback_backdrop(window),
+                    window.viewport_size(),
+                )
+            })
+            .expect("open");
+        let backdrop = backdrop.expect("a test window paints its own backdrop");
+        let viewport = [f32::from(viewport.width), f32::from(viewport.height)];
         let labels = crate::primitives::fade_label::take_painted_labels();
         assert!(
             !labels.is_empty(),
@@ -1181,7 +1190,19 @@ fn wcag_contrast_holds_across_light_dark_and_saturated_themes(cx: &mut TestAppCo
         );
         for (idx, (bounds, fg_hsla)) in labels.into_iter().enumerate() {
             let fg = hsla_to_rgba(fg_hsla);
-            let bg = effective_background_at(bounds, &quads, scale, tint);
+            let center = bounds.center();
+            let under = backdrop.color_at([f32::from(center.x), f32::from(center.y)], viewport);
+            let under = RgbaColor::new(under.r, under.g, under.b, 1.0);
+            let bg = effective_background_at(bounds, &quads, scale, under);
+            let modeled = effective_background_at(bounds, &quads, scale, tint);
+            if let Err(err) = check_wcag_contrast(
+                &format!("modeled-{}/{appearance}/label-{idx}", specimen.name),
+                fg,
+                modeled,
+                NORMAL_TEXT_CONTRAST,
+            ) {
+                violations.push(err);
+            }
             if let Err(err) = check_wcag_contrast(
                 &format!("rendered-{}/{appearance}/label-{idx}", specimen.name),
                 fg,

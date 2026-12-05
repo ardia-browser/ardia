@@ -1,11 +1,15 @@
-use gpui::{
-    BackdropAppearance, BackdropGradient, BackdropGradients, BackdropLayerSpec, Background, Bounds,
-    ColorSpace, ContentMask, IntoElement, Pixels, Point, Rgba, Styled, canvas, fill,
-    linear_color_stop, linear_gradient, point, px, size,
-};
+use std::sync::Arc;
 
-const SPEC_GRADIENT_STOPS: usize = 3;
-const DEGENERATE_GRADIENT_LENGTH: f32 = 0.5;
+use gpui::{
+    BackdropAppearance, BackdropGradient, BackdropGradients, BackdropLayerSpec, Corners,
+    IntoElement, RenderImage, Rgba, Styled, canvas,
+};
+use image::RgbaImage;
+
+use crate::window::backdrop::sample_gradient;
+
+pub const RASTER_LONG_SIDE: f32 = 128.0;
+const DEGENERATE_GRADIENT_LENGTH: f32 = 1e-3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FallbackBackdrop {
@@ -14,47 +18,53 @@ pub struct FallbackBackdrop {
     pub active: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum FallbackFill {
-    Solid(Rgba),
-    Gradient {
-        angle: f32,
-        from: (Rgba, f32),
-        to: (Rgba, f32),
-        color_space: ColorSpace,
-    },
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Premultiplied {
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
 }
 
-impl FallbackFill {
-    pub fn background(self) -> Background {
-        match self {
-            FallbackFill::Solid(color) => color.into(),
-            FallbackFill::Gradient {
-                angle,
-                from,
-                to,
-                color_space,
-            } => linear_gradient(
-                angle,
-                linear_color_stop(from.0, from.1),
-                linear_color_stop(to.0, to.1),
-            )
-            .color_space(color_space),
+impl Premultiplied {
+    fn of(color: Rgba) -> Self {
+        let a = color.a.clamp(0.0, 1.0);
+        Self {
+            r: color.r.clamp(0.0, 1.0) * a,
+            g: color.g.clamp(0.0, 1.0) * a,
+            b: color.b.clamp(0.0, 1.0) * a,
+            a,
         }
     }
 
-    fn is_visible(&self) -> bool {
-        match self {
-            FallbackFill::Solid(color) => color.a > 0.0,
-            FallbackFill::Gradient { from, to, .. } => from.0.a > 0.0 || to.0.a > 0.0,
+    fn over(self, under: Self) -> Self {
+        let rest = 1.0 - self.a;
+        Self {
+            r: self.r + under.r * rest,
+            g: self.g + under.g * rest,
+            b: self.b + under.b * rest,
+            a: self.a + under.a * rest,
         }
     }
-}
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FallbackLayer {
-    pub bounds: Bounds<Pixels>,
-    pub fill: FallbackFill,
+    fn scaled(self, opacity: f32) -> Self {
+        let opacity = opacity.clamp(0.0, 1.0);
+        Self {
+            r: self.r * opacity,
+            g: self.g * opacity,
+            b: self.b * opacity,
+            a: self.a * opacity,
+        }
+    }
+
+    fn opaque(self) -> Rgba {
+        Rgba {
+            r: self.r.clamp(0.0, 1.0),
+            g: self.g.clamp(0.0, 1.0),
+            b: self.b.clamp(0.0, 1.0),
+            a: 1.0,
+        }
+    }
 }
 
 impl FallbackBackdrop {
@@ -80,13 +90,9 @@ impl FallbackBackdrop {
         }
     }
 
-    pub fn base_gradient(&self, frame: Bounds<Pixels>) -> BackdropGradient {
+    pub fn base_gradient(&self, size: [f32; 2]) -> BackdropGradient {
         self.gradients.base.unwrap_or_else(|| {
-            let (start, end) = spec_gradient_points(
-                self.spec.gradient_angle,
-                f32::from(frame.size.width),
-                f32::from(frame.size.height),
-            );
+            let (start, end) = spec_gradient_points(self.spec.gradient_angle, size[0], size[1]);
             BackdropGradient::new(
                 [self.spec.top, self.spec.mid, self.spec.bottom]
                     .into_iter()
@@ -97,56 +103,66 @@ impl FallbackBackdrop {
         })
     }
 
-    pub fn layers(&self, frame: Bounds<Pixels>) -> Vec<FallbackLayer> {
-        let overlay = self.overlay_opacity();
-        let group = overlay * self.gradients.opacity.clamp(0.0, 1.0);
-        let base = self.base_gradient(frame);
-        let mut layers = vec![FallbackLayer {
-            bounds: frame,
-            fill: FallbackFill::Solid(self.material()),
-        }];
-        layers.extend(
-            [
-                Some(FallbackLayer {
-                    bounds: frame,
-                    fill: FallbackFill::Solid(faded(self.spec.base_tint, overlay)),
-                }),
-                gradient_layer(&base, frame, group),
-                self.gradients
-                    .overlay
-                    .as_ref()
-                    .and_then(|gradient| gradient_layer(gradient, frame, group)),
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|layer| layer.fill.is_visible()),
-        );
-        layers
+    pub fn color_at(&self, at: [f32; 2], size: [f32; 2]) -> Rgba {
+        self.shade(&self.base_gradient(size), at, size)
     }
 
-    pub fn element(self) -> impl IntoElement {
-        canvas(
-            |_, _, _| {},
-            move |frame, (), window, _| {
-                window.with_content_mask(Some(ContentMask { bounds: frame }), |window| {
-                    for layer in self.layers(frame) {
-                        window.paint_quad(fill(layer.bounds, layer.fill.background()));
-                    }
-                });
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+    fn shade(&self, base: &BackdropGradient, at: [f32; 2], size: [f32; 2]) -> Rgba {
+        let base = Premultiplied::of(gradient_color(base, at, size));
+        let group = match &self.gradients.overlay {
+            Some(overlay) => Premultiplied::of(gradient_color(overlay, at, size)).over(base),
+            None => base,
+        }
+        .scaled(self.gradients.opacity);
+        let stack = group.over(Premultiplied::of(self.spec.base_tint));
+        stack
+            .scaled(self.overlay_opacity())
+            .over(Premultiplied::of(self.material()))
+            .opaque()
+    }
+
+    pub fn raster_size(size: [f32; 2]) -> [u32; 2] {
+        let [width, height] = size.map(|side| if side.is_finite() { side.max(1.0) } else { 1.0 });
+        let scale = RASTER_LONG_SIDE / width.max(height);
+        [width, height].map(|side| (side * scale).round().clamp(1.0, RASTER_LONG_SIDE) as u32)
+    }
+
+    pub fn raster(&self, size: [f32; 2]) -> RgbaImage {
+        let [columns, rows] = Self::raster_size(size);
+        let base = self.base_gradient(size);
+        RgbaImage::from_fn(columns, rows, |column, row| {
+            let at = [
+                (column as f32 + 0.5) / columns as f32 * size[0],
+                (row as f32 + 0.5) / rows as f32 * size[1],
+            ];
+            let color = self.shade(&base, at, size);
+            let byte = |value: f32| (value * 255.0).round() as u8;
+            image::Rgba([byte(color.r), byte(color.g), byte(color.b), 255])
+        })
+    }
+
+    pub fn image(&self, size: [f32; 2]) -> Arc<RenderImage> {
+        Arc::new(RenderImage::new([image::Frame::new(
+            crate::content::drag_card::bgra_from_rgba(self.raster(size)),
+        )]))
     }
 }
 
-fn faded(color: Rgba, opacity: f32) -> Rgba {
-    Rgba {
-        a: (color.a * opacity).clamp(0.0, 1.0),
-        ..color
-    }
+pub fn element(image: Arc<RenderImage>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |frame, (), window, _| {
+            if let Err(error) =
+                window.paint_image(frame, frame, Corners::default(), image, 0, false)
+            {
+                log::warn!("the window backdrop could not paint: {error:#}");
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 pub fn spec_gradient_points(angle: f32, width: f32, height: f32) -> ([f32; 2], [f32; 2]) {
@@ -164,125 +180,30 @@ pub fn spec_gradient_points(angle: f32, width: f32, height: f32) -> ([f32; 2], [
     )
 }
 
-fn unit_to_frame(frame: Bounds<Pixels>, unit: [f32; 2]) -> Point<f32> {
-    point(
-        f32::from(frame.origin.x) + unit[0] * f32::from(frame.size.width),
-        f32::from(frame.origin.y) + (1.0 - unit[1]) * f32::from(frame.size.height),
-    )
-}
-
-pub fn gradient_layer(
-    gradient: &BackdropGradient,
-    frame: Bounds<Pixels>,
-    opacity: f32,
-) -> Option<FallbackLayer> {
-    let colors = gradient.colors();
-    let locations = gradient.locations();
-    let (first, last) = (*colors.first()?, *colors.last()?);
-    let (first_at, last_at) = (*locations.first()?, *locations.last()?);
-    let start = unit_to_frame(frame, gradient.start_point());
-    let end = unit_to_frame(frame, gradient.end_point());
-    let along = |at: f32| {
-        point(
-            start.x + (end.x - start.x) * at,
-            start.y + (end.y - start.y) * at,
-        )
-    };
-    let (from, to) = (along(first_at), along(last_at));
-    let (dx, dy) = (to.x - from.x, to.y - from.y);
-    let length = dx.hypot(dy);
+pub fn gradient_position(gradient: &BackdropGradient, at: [f32; 2], size: [f32; 2]) -> f32 {
+    let point = |unit: [f32; 2]| [unit[0] * size[0], (1.0 - unit[1]) * size[1]];
+    let start = point(gradient.start_point());
+    let end = point(gradient.end_point());
+    let axis = [end[0] - start[0], end[1] - start[1]];
+    let length = axis[0] * axis[0] + axis[1] * axis[1];
     if !length.is_finite() || length < DEGENERATE_GRADIENT_LENGTH {
-        return Some(FallbackLayer {
-            bounds: frame,
-            fill: FallbackFill::Solid(faded(last, opacity)),
-        });
+        return 1.0;
     }
-    let middle = point((from.x + to.x) / 2.0, (from.y + to.y) / 2.0);
-    let corners = [
-        frame.origin,
-        frame.top_right(),
-        frame.bottom_left(),
-        frame.bottom_right(),
-    ];
-    let reach = corners
-        .iter()
-        .map(|corner| (f32::from(corner.x) - middle.x).hypot(f32::from(corner.y) - middle.y))
-        .fold(length / 2.0, f32::max);
-    let side = 2.0 * reach;
-    let span = length / side;
-    Some(FallbackLayer {
-        bounds: Bounds::new(
-            point(px(middle.x - reach), px(middle.y - reach)),
-            size(px(side), px(side)),
-        ),
-        fill: FallbackFill::Gradient {
-            angle: dx.atan2(-dy).to_degrees().rem_euclid(360.0),
-            from: (faded(first, opacity), 0.5 - span / 2.0),
-            to: (faded(last, opacity), 0.5 + span / 2.0),
-            color_space: if gradient.len() > SPEC_GRADIENT_STOPS {
-                ColorSpace::Oklab
-            } else {
-                ColorSpace::Srgb
-            },
-        },
-    })
+    ((at[0] - start[0]) * axis[0] + (at[1] - start[1]) * axis[1]) / length
 }
 
-#[cfg(test)]
-pub(crate) fn srgb_sample(layer: &FallbackLayer, at: Point<f32>) -> Rgba {
-    let (angle, from, to) = match layer.fill {
-        FallbackFill::Solid(color) => return color,
-        FallbackFill::Gradient {
-            angle, from, to, ..
-        } => (angle, from, to),
-    };
-    let radians = (angle - 90.0).to_radians();
-    let direction = (radians.cos(), radians.sin());
-    let center = layer.bounds.center();
-    let side = f32::from(layer.bounds.size.width);
-    let raw = ((at.x - f32::from(center.x)) * direction.0
-        + (at.y - f32::from(center.y)) * direction.1)
-        / side
-        + 0.5;
-    let t = ((raw - from.1) / (to.1 - from.1)).clamp(0.0, 1.0);
-    let lerp = |a: f32, b: f32| a + (b - a) * t;
-    Rgba {
-        r: lerp(from.0.r, to.0.r),
-        g: lerp(from.0.g, to.0.g),
-        b: lerp(from.0.b, to.0.b),
-        a: lerp(from.0.a, to.0.a),
+pub fn gradient_color(gradient: &BackdropGradient, at: [f32; 2], size: [f32; 2]) -> Rgba {
+    if gradient.is_empty() {
+        return Rgba::default();
     }
-}
-
-#[cfg(test)]
-pub(crate) fn srgb_composite(layers: &[FallbackLayer], at: Point<f32>) -> Rgba {
-    layers.iter().fold(
-        Rgba {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 1.0,
-        },
-        |under, layer| {
-            let over = srgb_sample(layer, at);
-            let mix = |top: f32, bottom: f32| top * over.a + bottom * (1.0 - over.a);
-            Rgba {
-                r: mix(over.r, under.r),
-                g: mix(over.g, under.g),
-                b: mix(over.b, under.b),
-                a: 1.0,
-            }
-        },
-    )
+    sample_gradient(gradient, gradient_position(gradient, at, size))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn frame() -> Bounds<Pixels> {
-        Bounds::new(point(px(0.0), px(0.0)), size(px(1200.0), px(760.0)))
-    }
+    const SIZE: [f32; 2] = [1200.0, 760.0];
 
     fn color(r: f32, g: f32, b: f32, a: f32) -> Rgba {
         Rgba { r, g, b, a }
@@ -294,143 +215,234 @@ mod tests {
             .all(|(x, y)| (x - y).abs() < 2e-3)
     }
 
+    fn clear_spec(appearance: BackdropAppearance) -> BackdropLayerSpec {
+        BackdropLayerSpec {
+            top: Rgba::default(),
+            mid: Rgba::default(),
+            bottom: Rgba::default(),
+            base_tint: Rgba::default(),
+            ..BackdropLayerSpec::treatment(appearance, color(0.5, 0.5, 0.5, 1.0))
+        }
+    }
+
+    fn over_material(backdrop: &FallbackBackdrop, top: Rgba, alpha: f32) -> Rgba {
+        let material = backdrop.material();
+        color(
+            top.r * alpha + material.r * (1.0 - alpha),
+            top.g * alpha + material.g * (1.0 - alpha),
+            top.b * alpha + material.b * (1.0 - alpha),
+            1.0,
+        )
+    }
+
     #[test]
     fn the_material_is_an_opaque_grey_that_follows_the_appearance() {
         let dark = FallbackBackdrop {
-            spec: BackdropLayerSpec::treatment(BackdropAppearance::Dark, color(0.5, 0.2, 0.2, 1.0)),
+            spec: clear_spec(BackdropAppearance::Dark),
             gradients: BackdropGradients::default(),
             active: true,
         };
         let light = FallbackBackdrop {
-            spec: BackdropLayerSpec::treatment(
-                BackdropAppearance::Light,
-                color(0.5, 0.2, 0.2, 1.0),
-            ),
+            spec: clear_spec(BackdropAppearance::Light),
             ..dark
         };
-        assert_eq!(dark.material().a, 1.0);
-        assert_eq!(light.material().a, 1.0);
         assert!(dark.material().r < 0.3, "{:?}", dark.material());
         assert!(light.material().r > 0.8, "{:?}", light.material());
-        let layers = dark.layers(frame());
-        assert_eq!(layers[0].bounds, frame());
-        assert_eq!(layers[0].fill, FallbackFill::Solid(dark.material()));
-        assert_eq!(
-            layers[1].fill,
-            FallbackFill::Solid(dark.spec.base_tint),
-            "the base tint sits right above the material"
-        );
+        assert!(close(dark.color_at([600.0, 380.0], SIZE), dark.material()));
+        assert!(close(light.color_at([10.0, 10.0], SIZE), light.material()));
     }
 
     #[test]
-    fn a_gradient_layer_lands_its_end_colours_where_core_animation_does() {
+    fn the_base_tint_sits_on_the_material() {
+        let tint = color(0.0, 0.0, 0.0, 0.4);
+        let backdrop = FallbackBackdrop {
+            spec: BackdropLayerSpec {
+                base_tint: tint,
+                ..clear_spec(BackdropAppearance::Light)
+            },
+            gradients: BackdropGradients::default(),
+            active: true,
+        };
+        assert!(close(
+            backdrop.color_at([300.0, 300.0], SIZE),
+            over_material(&backdrop, tint, 0.4)
+        ));
+    }
+
+    #[test]
+    fn gradients_land_their_end_colours_where_core_animation_does() {
         let top = color(1.0, 0.0, 0.0, 1.0);
         let bottom = color(0.0, 0.0, 1.0, 1.0);
         for angle in [0.0_f32, 45.0, 90.0, 135.0, 180.0, 225.0, 300.0] {
-            let (start, end) = spec_gradient_points(angle, 1200.0, 760.0);
+            let (start, end) = spec_gradient_points(angle, SIZE[0], SIZE[1]);
             let gradient = BackdropGradient::even(&[top, bottom], start, end);
-            let layer = gradient_layer(&gradient, frame(), 1.0).expect("a layer");
-            let start_px = unit_to_frame(frame(), start);
-            let end_px = unit_to_frame(frame(), end);
+            let at = |unit: [f32; 2]| [unit[0] * SIZE[0], (1.0 - unit[1]) * SIZE[1]];
+            let (from, to) = (at(start), at(end));
             assert!(
-                close(srgb_sample(&layer, start_px), top),
+                close(gradient_color(&gradient, from, SIZE), top),
                 "angle {angle}: the start point shows the first colour"
             );
             assert!(
-                close(srgb_sample(&layer, end_px), bottom),
+                close(gradient_color(&gradient, to, SIZE), bottom),
                 "angle {angle}: the end point shows the last colour"
             );
-            let middle = point((start_px.x + end_px.x) / 2.0, (start_px.y + end_px.y) / 2.0);
+            let middle = [(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0];
             assert!(
-                close(srgb_sample(&layer, middle), color(0.5, 0.0, 0.5, 1.0)),
+                close(
+                    gradient_color(&gradient, middle, SIZE),
+                    color(0.5, 0.0, 0.5, 1.0)
+                ),
                 "angle {angle}: halfway is an even mix"
-            );
-            let covers = |corner: Point<Pixels>| layer.bounds.contains(&corner);
-            assert!(
-                [
-                    frame().origin,
-                    frame().top_right(),
-                    frame().bottom_left(),
-                    frame().bottom_right()
-                ]
-                .into_iter()
-                .all(|corner| {
-                    covers(point(
-                        corner.x.clamp(px(1.0), px(1199.0)),
-                        corner.y.clamp(px(1.0), px(759.0)),
-                    ))
-                }),
-                "angle {angle}: the gradient square covers the whole window"
             );
         }
     }
 
     #[test]
     fn a_top_to_bottom_spec_gradient_runs_down_the_window() {
-        let (start, end) = spec_gradient_points(180.0, 1200.0, 760.0);
-        let gradient = BackdropGradient::even(
-            &[color(1.0, 1.0, 1.0, 1.0), color(0.0, 0.0, 0.0, 1.0)],
-            start,
-            end,
-        );
-        let layer = gradient_layer(&gradient, frame(), 1.0).expect("a layer");
+        let backdrop = FallbackBackdrop {
+            spec: BackdropLayerSpec {
+                top: color(1.0, 1.0, 1.0, 1.0),
+                mid: color(0.5, 0.5, 0.5, 1.0),
+                bottom: color(0.0, 0.0, 0.0, 1.0),
+                gradient_angle: 180.0,
+                ..clear_spec(BackdropAppearance::Dark)
+            },
+            gradients: BackdropGradients::default(),
+            active: true,
+        };
         assert!(close(
-            srgb_sample(&layer, point(600.0, 0.0)),
+            backdrop.color_at([600.0, 0.0], SIZE),
             color(1.0, 1.0, 1.0, 1.0)
         ));
         assert!(close(
-            srgb_sample(&layer, point(600.0, 760.0)),
+            backdrop.color_at([600.0, 760.0], SIZE),
             color(0.0, 0.0, 0.0, 1.0)
         ));
     }
 
     #[test]
-    fn theme_gradients_mix_in_oklab_and_fade_with_their_group() {
+    fn interior_stops_survive_where_the_ends_match() {
+        let black = color(0.0, 0.0, 0.0, 1.0);
+        let white = color(1.0, 1.0, 1.0, 1.0);
+        let gradients = BackdropGradients {
+            base: Some(BackdropGradient::even(
+                &[black, white, black],
+                [0.5, 1.0],
+                [0.5, 0.0],
+            )),
+            overlay: None,
+            opacity: 1.0,
+        };
+        let backdrop = FallbackBackdrop {
+            spec: clear_spec(BackdropAppearance::Dark),
+            gradients,
+            active: true,
+        };
+        assert!(close(backdrop.color_at([600.0, 0.0], SIZE), black));
+        assert!(close(backdrop.color_at([600.0, 760.0], SIZE), black));
+        assert!(
+            close(backdrop.color_at([600.0, 380.0], SIZE), white),
+            "the white interior stop shows halfway down: {:?}",
+            backdrop.color_at([600.0, 380.0], SIZE)
+        );
+    }
+
+    #[test]
+    fn a_profile_swipe_keeps_the_interior_of_its_cross_faded_gradient() {
+        let black = color(0.0, 0.0, 0.0, 1.0);
+        let white = color(1.0, 1.0, 1.0, 1.0);
+        let from = BackdropGradients {
+            base: Some(BackdropGradient::even(
+                &[black, black],
+                [0.5, 1.0],
+                [0.5, 0.0],
+            )),
+            overlay: None,
+            opacity: 1.0,
+        };
+        let to = BackdropGradients {
+            base: Some(BackdropGradient::even(
+                &[black, white, black],
+                [0.5, 1.0],
+                [0.5, 0.0],
+            )),
+            overlay: None,
+            opacity: 1.0,
+        };
+        let halfway = crate::window::backdrop::blend_gradients(&from, &to, 0.5);
+        let backdrop = FallbackBackdrop {
+            spec: clear_spec(BackdropAppearance::Dark),
+            gradients: halfway,
+            active: true,
+        };
+        let middle = backdrop.color_at([600.0, 380.0], SIZE);
+        assert!(close(backdrop.color_at([600.0, 0.0], SIZE), black));
+        assert!(
+            close(middle, color(0.5, 0.5, 0.5, 1.0)),
+            "halfway through the swipe the interior is half lit: {middle:?}"
+        );
+    }
+
+    #[test]
+    fn a_translucent_theme_fades_its_gradients_as_one_group() {
+        let red = color(1.0, 0.0, 0.0, 1.0);
+        let blue = color(0.0, 0.0, 1.0, 1.0);
+        let gradients = BackdropGradients {
+            base: Some(BackdropGradient::even(&[red, red], [0.0, 1.0], [1.0, 0.0])),
+            overlay: Some(BackdropGradient::even(
+                &[blue, blue],
+                [0.0, 1.0],
+                [1.0, 0.0],
+            )),
+            opacity: 0.5,
+        };
+        let backdrop = FallbackBackdrop {
+            spec: clear_spec(BackdropAppearance::Dark),
+            gradients,
+            active: true,
+        };
+        let shown = backdrop.color_at([600.0, 380.0], SIZE);
+        assert!(
+            close(shown, over_material(&backdrop, blue, 0.5)),
+            "the opaque overlay hides the base before the group fades, so no red shows: {shown:?}"
+        );
+    }
+
+    #[test]
+    fn theme_gradients_follow_their_oklab_stops() {
         let colors = [
             color(0.2, 0.7, 0.4, 1.0),
             color(0.9, 0.3, 0.6, 1.0),
             color(0.1, 0.1, 0.9, 1.0),
         ];
-        let gradients = BackdropGradients::arc(135.0, &colors, [1200.0, 760.0]).opacity(0.5);
+        let gradients = BackdropGradients::arc(135.0, &colors, SIZE);
+        let base = gradients.base.expect("a base");
+        assert!(base.len() > 3);
         let backdrop = FallbackBackdrop {
-            spec: BackdropLayerSpec::treatment(BackdropAppearance::Dark, colors[0]),
-            gradients,
+            spec: clear_spec(BackdropAppearance::Dark),
+            gradients: BackdropGradients {
+                overlay: None,
+                ..gradients
+            },
             active: true,
         };
-        let layers = backdrop.layers(frame());
-        let gradient_fills: Vec<_> = layers
-            .iter()
-            .filter_map(|layer| match layer.fill {
-                FallbackFill::Gradient {
-                    from,
-                    to,
-                    color_space,
-                    ..
-                } => Some((from, to, color_space)),
-                FallbackFill::Solid(_) => None,
-            })
-            .collect();
-        assert_eq!(
-            gradient_fills.len(),
-            2,
-            "the base and overlay gradients both paint"
-        );
-        let (from, to, space) = gradient_fills[0];
-        assert_eq!(space, ColorSpace::Oklab);
-        assert!((from.0.a - 0.5).abs() < 1e-4 && (to.0.a - 0.5).abs() < 1e-4);
-        assert!((from.0.g - colors[0].g).abs() < 1e-3);
-        let (overlay_from, overlay_to, overlay_space) = gradient_fills[1];
-        assert_eq!(overlay_space, ColorSpace::Srgb);
-        assert_eq!(overlay_from.0.a, 0.0);
-        assert!((overlay_to.0.a - 0.5).abs() < 1e-4);
+        for at in [[100.0, 100.0], [600.0, 380.0], [1100.0, 700.0]] {
+            let expected = sample_gradient(&base, gradient_position(&base, at, SIZE));
+            assert!(close(
+                backdrop.color_at(at, SIZE),
+                Rgba { a: 1.0, ..expected }
+            ));
+        }
     }
 
     #[test]
     fn an_inactive_window_uses_the_inactive_opacity() {
+        let tint = color(0.0, 0.0, 0.0, 0.6);
         let spec = BackdropLayerSpec {
+            base_tint: tint,
             active_opacity: 1.0,
-            inactive_opacity: 0.4,
-            ..BackdropLayerSpec::treatment(BackdropAppearance::Light, color(0.3, 0.5, 0.9, 1.0))
+            inactive_opacity: 0.5,
+            ..clear_spec(BackdropAppearance::Light)
         };
         let active = FallbackBackdrop {
             spec,
@@ -441,16 +453,36 @@ mod tests {
             active: false,
             ..active
         };
-        let tint = |backdrop: &FallbackBackdrop| match backdrop.layers(frame())[1].fill {
-            FallbackFill::Solid(color) => color,
-            other => panic!("a solid tint: {other:?}"),
+        assert!(close(
+            active.color_at([10.0, 10.0], SIZE),
+            over_material(&active, tint, 0.6)
+        ));
+        assert!(close(
+            inactive.color_at([10.0, 10.0], SIZE),
+            over_material(&inactive, tint, 0.3)
+        ));
+    }
+
+    #[test]
+    fn the_raster_keeps_the_window_aspect_and_is_opaque() {
+        assert_eq!(FallbackBackdrop::raster_size(SIZE), [128, 81]);
+        assert_eq!(FallbackBackdrop::raster_size([400.0, 900.0]), [57, 128]);
+        assert_eq!(FallbackBackdrop::raster_size([0.0, 0.0]), [128, 128]);
+        let backdrop = FallbackBackdrop {
+            spec: BackdropLayerSpec {
+                top: color(1.0, 1.0, 1.0, 1.0),
+                mid: color(0.5, 0.5, 0.5, 1.0),
+                bottom: color(0.0, 0.0, 0.0, 1.0),
+                gradient_angle: 180.0,
+                ..clear_spec(BackdropAppearance::Dark)
+            },
+            gradients: BackdropGradients::default(),
+            active: true,
         };
-        assert!((tint(&active).a - spec.base_tint.a).abs() < 1e-5);
-        assert!((tint(&inactive).a - spec.base_tint.a * 0.4).abs() < 1e-5);
-        assert_eq!(
-            inactive.layers(frame())[0].fill,
-            FallbackFill::Solid(inactive.material()),
-            "the material under the tint stays opaque"
-        );
+        let raster = backdrop.raster(SIZE);
+        assert_eq!(raster.dimensions(), (128, 81));
+        assert!(raster.pixels().all(|pixel| pixel.0[3] == 255));
+        assert!(raster.get_pixel(64, 0).0[0] > 240);
+        assert!(raster.get_pixel(64, 80).0[0] < 15);
     }
 }

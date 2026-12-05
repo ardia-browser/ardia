@@ -77,10 +77,16 @@ fn spend_tab_switch(
 }
 
 const PAGE_SLOT_ATTEMPTS: u32 = 3;
+const PAGE_SLOT_ATTACH_WAITS: u32 = 100;
 const PAGE_SLOT_RETRY_DELAY: Duration = Duration::from_millis(50);
+const PAGE_SLOT_SLOW_ATTACH_DELAY: Duration = Duration::from_secs(1);
 
 fn is_still_opening(problem: &EngineError) -> bool {
     matches!(problem, EngineError::Failed(message) if message.contains("still opening"))
+}
+
+fn is_waiting_for_attach(problem: &EngineError) -> bool {
+    matches!(problem, EngineError::Failed(message) if message.contains("waiting for the app to attach"))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -91,6 +97,7 @@ pub(crate) enum SlotPlacement {
     Pending {
         target: Option<Rect>,
         attempts: u32,
+        waits: u32,
         retry_at: Instant,
     },
 }
@@ -119,29 +126,42 @@ impl SlotPlacement {
         now: Instant,
         apply: impl FnOnce(Option<Rect>) -> Result<(), EngineError>,
     ) -> Option<Result<(), EngineError>> {
-        let attempts = match *self {
+        let (attempts, waits) = match *self {
             Self::Hidden if target.is_none() => return None,
             Self::Placed(frame) if target == Some(frame) => return None,
             Self::Pending {
                 target: pending,
                 attempts,
+                waits,
                 retry_at,
             } if pending == target => {
                 if attempts >= PAGE_SLOT_ATTEMPTS || now < retry_at {
                     return None;
                 }
-                attempts
+                (attempts, waits)
             }
-            _ => 0,
+            _ => (0, 0),
         };
         let outcome = apply(target);
         *self = match (&outcome, target) {
             (Ok(()), Some(frame)) => Self::Placed(frame),
             (Ok(()), None) => Self::Hidden,
             (Err(problem), _) if problem.is_gone() || is_still_opening(problem) => Self::Hidden,
+            (Err(problem), _) if is_waiting_for_attach(problem) => Self::Pending {
+                target,
+                attempts,
+                waits: waits.saturating_add(1),
+                retry_at: now
+                    + if waits < PAGE_SLOT_ATTACH_WAITS {
+                        PAGE_SLOT_RETRY_DELAY
+                    } else {
+                        PAGE_SLOT_SLOW_ATTACH_DELAY
+                    },
+            },
             (Err(_), _) => Self::Pending {
                 target,
                 attempts: attempts.saturating_add(1),
+                waits,
                 retry_at: now + PAGE_SLOT_RETRY_DELAY,
             },
         };
@@ -3841,6 +3861,58 @@ mod tests {
             Some(Ok(()))
         );
         assert_eq!(placement, SlotPlacement::Hidden);
+    }
+
+    #[test]
+    fn page_slot_waits_for_the_app_to_attach_the_page_without_spending_its_budget() {
+        let mut placement = SlotPlacement::default();
+        let mut now = Instant::now();
+        let frame = Rect::new(240.0, 45.0, 700.0, 560.0);
+        let waiting = EngineError::failed("the page is waiting for the app to attach it");
+        for _ in 0..(PAGE_SLOT_ATTEMPTS + 5) {
+            assert_eq!(
+                placement.try_update(Some(frame), now, |_| Err(waiting.clone())),
+                Some(Err(waiting.clone()))
+            );
+            assert!(placement.needs_retry());
+            assert_eq!(
+                placement.try_update(Some(frame), now, |_| unreachable!()),
+                None
+            );
+            now += PAGE_SLOT_RETRY_DELAY;
+        }
+        assert_eq!(
+            placement.try_update(Some(frame), now, |_| Ok(())),
+            Some(Ok(()))
+        );
+        assert_eq!(placement, SlotPlacement::Placed(frame));
+    }
+
+    #[test]
+    fn page_slot_keeps_waiting_slowly_for_an_attach_that_comes_late() {
+        let mut placement = SlotPlacement::default();
+        let mut now = Instant::now();
+        let frame = Rect::new(240.0, 45.0, 700.0, 560.0);
+        let waiting = EngineError::failed("the page is waiting for the app to attach it");
+        for _ in 0..=PAGE_SLOT_ATTACH_WAITS {
+            assert!(
+                placement
+                    .try_update(Some(frame), now, |_| Err(waiting.clone()))
+                    .is_some()
+            );
+            now += PAGE_SLOT_RETRY_DELAY;
+        }
+        assert!(placement.needs_retry());
+        assert_eq!(
+            placement.try_update(Some(frame), now, |_| unreachable!()),
+            None
+        );
+        now += PAGE_SLOT_SLOW_ATTACH_DELAY;
+        assert_eq!(
+            placement.try_update(Some(frame), now, |_| Ok(())),
+            Some(Ok(()))
+        );
+        assert_eq!(placement, SlotPlacement::Placed(frame));
     }
 
     #[test]

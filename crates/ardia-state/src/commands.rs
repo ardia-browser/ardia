@@ -468,7 +468,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec(Command::Reload, "Refresh")
         .bar("Reload Page")
         .symbol("arrow.clockwise")
-        .keys(&["⌘R"])
+        .keys(&["⌘R", "F5"])
         .page(),
     spec(Command::ForceReload, "Force Refresh the Page")
         .bar("Force Reload Page")

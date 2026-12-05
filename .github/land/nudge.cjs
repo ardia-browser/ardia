@@ -5,8 +5,10 @@ const LAND_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/;
 
 function boardAgeMs(boardGeneratedAt, now) {
   if (typeof boardGeneratedAt !== "string" || !LAND_STAMP.test(boardGeneratedAt)) return null;
-  const generated = Date.parse(`${boardGeneratedAt.slice(0, 19)}Z`);
-  return Number.isFinite(generated) ? now - generated : null;
+  const stamp = `${boardGeneratedAt.slice(0, 19)}Z`;
+  const generated = Date.parse(stamp);
+  if (!Number.isFinite(generated) || new Date(generated).toISOString().slice(0, 19) !== stamp.slice(0, 19)) return null;
+  return now - generated;
 }
 
 function describeAge(age) {

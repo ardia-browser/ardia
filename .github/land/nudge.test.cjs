@@ -155,3 +155,9 @@ test("the nudge job uses the same action pins as the other Land jobs", () => {
   const pins = (job) => job.steps.filter((step) => step.uses).map((step) => step.uses).sort();
   assert.deepEqual(pins(jobs.nudge), pins(jobs.sweep));
 });
+
+test("a generatedAt with an impossible calendar date counts as stale, not as a date that rolls over", async () => {
+  const github = fakeGithub();
+  const result = await nudge.run({ github, context, core: fakeCore(), boardGeneratedAt: "2026-02-30T11:58:00Z", now: Date.parse("2026-03-02T12:00:00Z") });
+  assert.equal(result.action, "dispatched");
+});

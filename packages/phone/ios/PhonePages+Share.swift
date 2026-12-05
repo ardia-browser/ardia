@@ -13,6 +13,7 @@ extension PhonePages {
       info.jobName = title.isEmpty ? (BrowserURL.host(of: address) ?? address) : title
       items.append(info)
       items.append(webView.viewPrintFormatter())
+      items.append(webView)
     }
     let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
     return await withCheckedContinuation { continuation in

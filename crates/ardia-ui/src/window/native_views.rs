@@ -295,6 +295,17 @@ impl NativeViews {
             .map(|owned| owned.view.focus_handle(cx))
     }
 
+    pub fn focused_slot(&self, window: &Window, cx: &App) -> Option<(TabId, bool)> {
+        let owners = cx.try_global::<NativeOwners>()?;
+        self.slots.iter().find_map(|((tab, devtools), pointer)| {
+            owners
+                .views
+                .get(pointer)
+                .filter(|owned| owned.view.focus_handle(cx).is_focused(window))
+                .map(|_| (tab.clone(), *devtools))
+        })
+    }
+
     pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
         let Some(owners) = cx.try_global::<NativeOwners>() else {
             return false;

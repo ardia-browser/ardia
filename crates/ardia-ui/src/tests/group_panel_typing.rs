@@ -1,0 +1,485 @@
+use std::time::Duration;
+
+use ardia_state::{Action, GroupId, TabId};
+use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
+
+use super::nested_fold::set_folded;
+use super::support::Browser;
+use crate::sidebar::group_list::{
+    group_panel_input_focused, group_panel_key, group_panel_query, group_panel_rows,
+};
+use crate::sidebar::hover_card::shown_tab;
+
+struct SteppedClock;
+
+impl SteppedClock {
+    fn start() -> SteppedClock {
+        crate::sidebar::motion_clock::step_by_hand();
+        SteppedClock
+    }
+}
+
+impl Drop for SteppedClock {
+    fn drop(&mut self) {
+        crate::sidebar::motion_clock::run_freely();
+    }
+}
+
+struct Folded {
+    browser: Browser,
+    group: GroupId,
+    page: TabId,
+    _clock: SteppedClock,
+}
+
+impl Folded {
+    fn open(cx: &mut TestAppContext) -> Folded {
+        let clock = SteppedClock::start();
+        let browser = Browser::open(cx);
+        let tabs: Vec<TabId> = [
+            "https://alpha.test/",
+            "https://beta.test/",
+            "https://gamma.test/",
+        ]
+        .iter()
+        .map(|url| browser.new_tab(cx, url))
+        .collect();
+        let page = browser.new_tab(cx, "https://outside.test/");
+        browser.act(
+            cx,
+            Action::GroupTabs {
+                tabs,
+                name: "Folded".into(),
+                pinned: false,
+            },
+        );
+        browser.redraw(cx);
+        let group = browser
+            .state()
+            .groups
+            .values()
+            .find(|g| g.name == "Folded")
+            .map(|g| g.id.clone())
+            .expect("the group");
+        set_folded(&browser, cx, &group, true);
+        browser.settle_rows(cx);
+        Folded {
+            browser,
+            group,
+            page,
+            _clock: clock,
+        }
+    }
+
+    fn with_focused_page(cx: &mut TestAppContext) -> Folded {
+        let folded = Folded::open(cx);
+        folded.browser.host.set_native_views(
+            folded.page.clone(),
+            Some(ardia_engine::NativeViewHandle(
+                std::ptr::NonNull::<u8>::dangling().as_ptr().cast(),
+            )),
+            None,
+        );
+        folded.browser.redraw(cx);
+        let page = folded.page.clone();
+        folded
+            .browser
+            .handle
+            .update(cx, |view, window, cx| view.natives.focus(&page, window, cx))
+            .expect("the window is open");
+        cx.run_until_parked();
+        assert!(folded.page_focused(cx), "the page starts with the keyboard");
+        folded
+    }
+
+    fn key(&self) -> TabId {
+        group_panel_key(&self.group)
+    }
+
+    fn window(&self) -> String {
+        self.browser.window.as_str().to_owned()
+    }
+
+    fn visual(&self, cx: &mut TestAppContext) -> VisualTestContext {
+        VisualTestContext::from_window(self.browser.handle.into(), cx)
+    }
+
+    fn header(&self, cx: &mut TestAppContext) -> Point<Pixels> {
+        self.browser
+            .bounds(cx, "group-header")
+            .expect("the header")
+            .center()
+    }
+
+    fn hover_header(&self, cx: &mut TestAppContext) -> VisualTestContext {
+        let header = self.header(cx);
+        let mut visual = self.visual(cx);
+        visual.simulate_mouse_move(header, None, Modifiers::none());
+        visual.run_until_parked();
+        visual.simulate_mouse_move(header + point(px(2.), px(0.)), None, Modifiers::none());
+        wait_for_panel(&mut visual);
+        visual
+    }
+
+    fn query(&self, visual: &mut VisualTestContext) -> Option<String> {
+        let (window, key) = (self.window(), self.key());
+        visual.update(|_, cx| group_panel_query(&window, &key, cx))
+    }
+
+    fn field_focused(&self, visual: &mut VisualTestContext) -> bool {
+        let (window, key) = (self.window(), self.key());
+        visual.update(|w, cx| group_panel_input_focused(&window, &key, w, cx))
+    }
+
+    fn page_focused(&self, cx: &mut TestAppContext) -> bool {
+        let page = self.page.clone();
+        self.browser
+            .handle
+            .update(cx, |view, window, cx| {
+                view.natives
+                    .focus_handle(&page, cx)
+                    .is_some_and(|handle| handle.is_focused(window))
+            })
+            .expect("the window is open")
+    }
+
+    fn shown(&self) -> bool {
+        shown_tab(&self.window()) == Some(self.key())
+    }
+}
+
+fn wait_for_panel(visual: &mut VisualTestContext) {
+    let mut waited = 0;
+    while visual.debug_bounds("group-panel").is_none() {
+        visual.executor().advance_clock(Duration::from_millis(10));
+        visual.run_until_parked();
+        waited += 10;
+        assert!(waited < 2000, "the panel shows once the pointer rests");
+    }
+    let_frames_pass(visual);
+}
+
+fn let_frames_pass(visual: &mut VisualTestContext) {
+    for _ in 0..30 {
+        visual.executor().advance_clock(Duration::from_millis(16));
+        crate::sidebar::motion_clock::advance(Duration::from_millis(16));
+        visual.run_until_parked();
+    }
+}
+
+fn glide(visual: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
+    for i in 1..=20 {
+        let t = i as f32 / 20.0;
+        let at = point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+        visual.simulate_mouse_move(at, None, Modifiers::none());
+        visual.run_until_parked();
+    }
+}
+
+fn leave_behind(visual: &mut VisualTestContext, header: Point<Pixels>) {
+    visual.simulate_mouse_move(point(px(1.), header.y), None, Modifiers::none());
+}
+
+#[gpui::test]
+fn typing_in_a_folded_groups_panel_keeps_the_panel_open(cx: &mut TestAppContext) {
+    let folded = Folded::open(cx);
+    let header = folded.header(cx);
+    let mut visual = folded.hover_header(cx);
+    let panel = visual.debug_bounds("group-panel").expect("panel").center();
+    glide(&mut visual, header, panel);
+    let_frames_pass(&mut visual);
+    assert!(folded.shown(), "the panel is up");
+
+    visual.simulate_input("be");
+    let_frames_pass(&mut visual);
+    assert_eq!(
+        folded.query(&mut visual),
+        Some("be".to_owned()),
+        "the keys reached the panel's search field"
+    );
+    assert!(
+        folded.shown(),
+        "typing with the pointer resting on the panel keeps it open"
+    );
+}
+
+#[gpui::test]
+fn the_panel_takes_typing_while_the_pointer_rests_on_the_folder(cx: &mut TestAppContext) {
+    let folded = Folded::with_focused_page(cx);
+    let header = folded.header(cx);
+    let mut visual = folded.hover_header(cx);
+    assert!(
+        folded.field_focused(&mut visual),
+        "the search field is ready for typing as soon as the panel shows"
+    );
+
+    visual.simulate_input("be");
+    let_frames_pass(&mut visual);
+    assert_eq!(
+        folded.query(&mut visual),
+        Some("be".to_owned()),
+        "keys typed over the folder go to the panel's search field"
+    );
+    assert!(
+        folded.shown(),
+        "typing with the pointer resting on the folder keeps the panel open"
+    );
+
+    leave_behind(&mut visual, header);
+    let_frames_pass(&mut visual);
+    assert!(
+        visual.debug_bounds("group-panel").is_none(),
+        "leaving the folder closes the panel"
+    );
+    assert!(
+        folded.page_focused(cx),
+        "the page gets the keyboard back once the panel closes"
+    );
+}
+
+#[gpui::test]
+fn a_page_field_being_typed_in_keeps_the_keyboard(cx: &mut TestAppContext) {
+    let folded = Folded::with_focused_page(cx);
+    folded
+        .browser
+        .host
+        .set_page_editing_text(&folded.page, Some(true));
+    let mut visual = folded.hover_header(cx);
+    assert!(
+        !folded.field_focused(&mut visual),
+        "the panel doesn't take the keyboard from a page text field"
+    );
+    visual.simulate_input("be");
+    let_frames_pass(&mut visual);
+    assert_eq!(
+        folded.query(&mut visual),
+        Some(String::new()),
+        "keys meant for the page don't land in the panel"
+    );
+    assert!(folded.page_focused(cx), "the page keeps the keyboard");
+}
+
+#[gpui::test]
+fn a_page_whose_editing_state_is_unknown_keeps_the_keyboard(cx: &mut TestAppContext) {
+    let folded = Folded::with_focused_page(cx);
+    folded
+        .browser
+        .host
+        .set_page_editing_text(&folded.page, None);
+    let mut visual = folded.hover_header(cx);
+    assert!(
+        !folded.field_focused(&mut visual),
+        "a page the engine can't answer for keeps the keyboard"
+    );
+    assert!(folded.page_focused(cx), "the page keeps the keyboard");
+}
+
+#[gpui::test]
+fn another_focused_control_keeps_the_keyboard(cx: &mut TestAppContext) {
+    let folded = Folded::open(cx);
+    let other = folded
+        .browser
+        .handle
+        .update(cx, |_, window, cx| {
+            let other = cx.focus_handle();
+            window.focus(&other, cx);
+            other
+        })
+        .expect("the window is open");
+    let mut visual = folded.hover_header(cx);
+    assert!(
+        !folded.field_focused(&mut visual),
+        "the panel takes the keyboard only from the page or the window itself"
+    );
+    assert!(
+        visual.update(|w, _| other.is_focused(w)),
+        "the control that had the keyboard keeps it"
+    );
+}
+
+#[gpui::test]
+fn escape_closes_the_panel_and_gives_the_page_its_keys_back(cx: &mut TestAppContext) {
+    let folded = Folded::with_focused_page(cx);
+    let mut visual = folded.hover_header(cx);
+    visual.simulate_input("be");
+    let_frames_pass(&mut visual);
+
+    visual.simulate_keystrokes("escape");
+    assert!(!folded.shown(), "Escape closes the panel");
+    assert!(
+        folded.page_focused(cx),
+        "Escape hands the keyboard straight back to the page"
+    );
+    let_frames_pass(&mut visual);
+    assert!(visual.debug_bounds("group-panel").is_none());
+}
+
+#[gpui::test]
+fn a_click_on_the_search_field_just_after_escape_leaves_the_keyboard_with_the_page(
+    cx: &mut TestAppContext,
+) {
+    let folded = Folded::with_focused_page(cx);
+    let header = folded.header(cx);
+    let mut visual = folded.hover_header(cx);
+    let panel = visual.debug_bounds("group-panel").expect("panel");
+    let field = point(panel.center().x, panel.origin.y + px(22.));
+    glide(&mut visual, header, field);
+    let_frames_pass(&mut visual);
+    assert!(
+        folded.field_focused(&mut visual),
+        "the field has the keyboard"
+    );
+
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_down(field, gpui::MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_up(field, gpui::MouseButton::Left, Modifiers::none());
+    assert!(
+        !folded.field_focused(&mut visual),
+        "a press on the closing panel's field doesn't take the keyboard back"
+    );
+    assert!(folded.page_focused(cx), "the page keeps the keyboard");
+}
+
+#[gpui::test]
+fn enter_while_the_panel_fades_out_picks_nothing(cx: &mut TestAppContext) {
+    let folded = Folded::with_focused_page(cx);
+    let header = folded.header(cx);
+    let active = folded.browser.active();
+    let mut visual = folded.hover_header(cx);
+    let panel = visual.debug_bounds("group-panel").expect("panel");
+    let first_row = point(panel.center().x, panel.origin.y + px(80.));
+    visual.simulate_input("be");
+    let_frames_pass(&mut visual);
+
+    leave_behind(&mut visual, header);
+    visual.run_until_parked();
+    assert!(!folded.shown(), "the panel is on its way out");
+    visual.simulate_keystrokes("enter");
+    let field = point(panel.center().x, panel.origin.y + px(22.));
+    visual.simulate_mouse_move(field, None, Modifiers::none());
+    visual.run_until_parked();
+    visual.simulate_click(field, Modifiers::none());
+    visual.run_until_parked();
+    assert!(
+        folded.page_focused(cx),
+        "a click on the fading panel's field leaves the keyboard with the page"
+    );
+    visual.simulate_mouse_move(first_row, None, Modifiers::none());
+    visual.run_until_parked();
+    visual.simulate_click(first_row, Modifiers::none());
+    visual.run_until_parked();
+    assert!(
+        !folded.field_focused(&mut visual),
+        "a click on the fading panel doesn't take the keyboard back"
+    );
+    let_frames_pass(&mut visual);
+    assert_eq!(
+        folded.browser.active(),
+        active,
+        "a key or click while the panel fades doesn't open one of its tabs"
+    );
+    assert!(folded.page_focused(cx), "the page has the keyboard");
+}
+
+#[gpui::test]
+fn coming_back_to_the_folder_from_its_panel_keeps_the_search(cx: &mut TestAppContext) {
+    let folded = Folded::open(cx);
+    let header = folded.header(cx);
+    let mut visual = folded.hover_header(cx);
+    let panel = visual.debug_bounds("group-panel").expect("panel").center();
+    glide(&mut visual, header, panel);
+    visual.simulate_input("be");
+    let_frames_pass(&mut visual);
+
+    glide(&mut visual, panel, header);
+    let mut waited = 0;
+    while !folded.shown() || !folded.field_focused(&mut visual) {
+        visual.executor().advance_clock(Duration::from_millis(10));
+        crate::sidebar::motion_clock::advance(Duration::from_millis(10));
+        visual.run_until_parked();
+        waited += 10;
+        assert!(waited < 3000, "the panel comes back with its field ready");
+    }
+    visual.simulate_input("t");
+    let_frames_pass(&mut visual);
+    assert_eq!(
+        folded.query(&mut visual),
+        Some("bet".to_owned()),
+        "going back to the folder keeps the search and lets you go on typing"
+    );
+}
+
+#[gpui::test]
+fn the_group_panel_shows_with_the_tab_hover_menu_turned_off(cx: &mut TestAppContext) {
+    let folded = Folded::open(cx);
+    folded.browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("showTabHoverMenu", false),
+            from_sync: false,
+        },
+    );
+    folded.browser.redraw(cx);
+    let _visual = folded.hover_header(cx);
+    assert!(
+        folded.shown(),
+        "a folded group's panel shows on hover whatever the tab hover menu setting says"
+    );
+}
+
+#[gpui::test]
+fn the_page_gets_the_keyboard_back_as_soon_as_the_panel_starts_to_leave(cx: &mut TestAppContext) {
+    let folded = Folded::with_focused_page(cx);
+    let header = folded.header(cx);
+    let mut visual = folded.hover_header(cx);
+    assert!(
+        folded.field_focused(&mut visual),
+        "the field has the keyboard"
+    );
+
+    leave_behind(&mut visual, header);
+    assert!(!folded.shown(), "the panel is on its way out");
+    assert!(
+        folded.page_focused(cx),
+        "the keyboard is back on the page before the fading panel paints again"
+    );
+}
+
+#[gpui::test]
+fn coming_back_to_the_folder_shows_the_groups_current_tabs(cx: &mut TestAppContext) {
+    let folded = Folded::open(cx);
+    let header = folded.header(cx);
+    let mut visual = folded.hover_header(cx);
+    let panel = visual.debug_bounds("group-panel").expect("panel").center();
+    glide(&mut visual, header, panel);
+    let_frames_pass(&mut visual);
+    let gone = folded.browser.state().groups[&folded.group].tab_ids[0].clone();
+    folded.browser.act(
+        cx,
+        Action::CloseTabs {
+            tabs: vec![gone.clone()],
+            last_closes_window: false,
+        },
+    );
+    let mut visual = folded.visual(cx);
+    let_frames_pass(&mut visual);
+
+    glide(&mut visual, panel, header);
+    let mut waited = 0;
+    while !folded.shown() {
+        visual.executor().advance_clock(Duration::from_millis(10));
+        crate::sidebar::motion_clock::advance(Duration::from_millis(10));
+        visual.run_until_parked();
+        waited += 10;
+        assert!(waited < 3000, "the panel comes back");
+    }
+    let (window, key) = (folded.window(), folded.key());
+    let rows = visual
+        .update(|_, cx| group_panel_rows(&window, &key, cx))
+        .expect("the panel");
+    assert!(
+        !rows.contains(&gone),
+        "a tab that left the group is gone from the panel: {rows:?}"
+    );
+    assert_eq!(rows.len(), 2, "the group's other tabs are still listed");
+}

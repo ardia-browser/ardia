@@ -181,6 +181,8 @@ pub enum Msg {
         range: bool,
     },
     PickTabIntoGroup(TabId),
+    OfferHoverFieldFocus(gpui::FocusHandle),
+    ReturnHoverFieldFocus(gpui::FocusHandle),
     CloseTab(TabId),
     PressTabClose(TabId),
     ClearUnpinned,

@@ -681,6 +681,7 @@ struct GroupPanelBody {
     window: String,
     key: TabId,
     view: gpui::AnyView,
+    field: Option<gpui::FocusHandle>,
 }
 
 thread_local! {
@@ -688,7 +689,12 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-pub(crate) fn remember_group_panel(window: &str, key: TabId, view: gpui::AnyView) {
+pub(crate) fn remember_group_panel(
+    window: &str,
+    key: TabId,
+    view: gpui::AnyView,
+    field: Option<gpui::FocusHandle>,
+) {
     GROUP_PANELS.with(|panels| {
         let mut panels = panels.borrow_mut();
         panels.retain(|body| body.window != window || body.key != key);
@@ -696,6 +702,7 @@ pub(crate) fn remember_group_panel(window: &str, key: TabId, view: gpui::AnyView
             window: window.to_owned(),
             key,
             view,
+            field,
         });
         let mut idle = panels
             .iter()
@@ -713,6 +720,16 @@ pub(crate) fn remember_group_panel(window: &str, key: TabId, view: gpui::AnyView
     });
 }
 
+fn group_panel_field(window: &str, key: &TabId) -> Option<gpui::FocusHandle> {
+    GROUP_PANELS.with(|panels| {
+        panels
+            .borrow()
+            .iter()
+            .find(|body| body.window == window && &body.key == key)
+            .and_then(|body| body.field.clone())
+    })
+}
+
 fn group_panel_body(window: &str, key: &TabId) -> Option<gpui::AnyView> {
     GROUP_PANELS.with(|panels| {
         panels
@@ -724,12 +741,46 @@ fn group_panel_body(window: &str, key: &TabId) -> Option<gpui::AnyView> {
 }
 
 #[cfg(test)]
+pub(crate) fn group_panel_rows(window: &str, key: &TabId, cx: &App) -> Option<Vec<TabId>> {
+    group_panel_body(window, key)?
+        .downcast::<panel::GroupPanel>()
+        .ok()
+        .map(|panel| panel.read(cx).row_ids())
+}
+
+#[cfg(test)]
+pub(crate) fn group_panel_query(window: &str, key: &TabId, cx: &App) -> Option<String> {
+    group_panel_body(window, key)?
+        .downcast::<panel::GroupPanel>()
+        .ok()
+        .map(|panel| panel.read(cx).query().to_owned())
+}
+
+#[cfg(test)]
+pub(crate) fn group_panel_input_focused(
+    window_key: &str,
+    key: &TabId,
+    window: &Window,
+    cx: &App,
+) -> bool {
+    group_panel_body(window_key, key)
+        .and_then(|view| view.downcast::<panel::GroupPanel>().ok())
+        .is_some_and(|panel| panel.read(cx).input_focused(window, cx))
+}
+
+#[cfg(test)]
 pub(crate) fn group_panel_count() -> usize {
     GROUP_PANELS.with(|panels| panels.borrow().len())
 }
 
+const GROUP_PANEL_KEY: &str = "group-panel:";
+
 pub fn group_panel_key(group: &GroupId) -> TabId {
-    TabId::new(format!("group-panel:{}", group.as_str()))
+    TabId::new(format!("{GROUP_PANEL_KEY}{}", group.as_str()))
+}
+
+pub fn is_group_panel_key(key: &TabId) -> bool {
+    key.as_str().starts_with(GROUP_PANEL_KEY)
 }
 
 fn group_panel_card(
@@ -789,16 +840,52 @@ fn group_panel_card(
                 )
             })
             .collect();
-        let view =
-            panel::GroupPanel::build(rows, favicons, emit.clone(), p, glass.clone(), window, cx);
-        remember_group_panel(&build_window, build_key.clone(), view);
+        let presented = group_panel_body(&build_window, &build_key)
+            .filter(|_| crate::sidebar::hover_card::presents(&build_window, &build_key))
+            .and_then(|view| view.downcast::<panel::GroupPanel>().ok());
+        if let Some(panel) = presented {
+            panel.update(cx, |panel, cx| panel.refresh_rows(rows, favicons, cx));
+            return;
+        }
+        let view = panel::GroupPanel::build(
+            rows,
+            favicons,
+            emit.clone(),
+            (p, glass.clone()),
+            (build_window.clone(), build_key.clone()),
+            window,
+            cx,
+        );
+        let field = view
+            .clone()
+            .downcast::<panel::GroupPanel>()
+            .ok()
+            .map(|panel| panel.read(cx).field(cx));
+        remember_group_panel(&build_window, build_key.clone(), view, field);
     };
     let body_key = key.clone();
     let body_window = c.window.id.as_str().to_owned();
-    crate::sidebar::hover_card::attach_card(row, c, &key, panel::WIDTH, also, move || {
-        group_panel_body(&body_window, &body_key)
-            .map_or_else(|| div().into_any_element(), |view| view.into_any_element())
-    })
+    let leave_key = key.clone();
+    let leave_window = c.window.id.as_str().to_owned();
+    let leave_emit = c.emit.clone();
+    let on_leave: crate::sidebar::hover_card::LeaveHook =
+        std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+            if let Some(field) = group_panel_field(&leave_window, &leave_key) {
+                leave_emit.defer(Msg::ReturnHoverFieldFocus(field), window, cx);
+            }
+        });
+    crate::sidebar::hover_card::attach_panel(
+        row,
+        c,
+        &key,
+        panel::WIDTH,
+        also,
+        Some(on_leave),
+        move || {
+            group_panel_body(&body_window, &body_key)
+                .map_or_else(|| div().into_any_element(), |view| view.into_any_element())
+        },
+    )
 }
 
 pub fn entry(c: &Chrome, entry: &Entry) -> AnyElement {
@@ -1639,6 +1726,7 @@ mod ui_tests {
                 "elsewhere",
                 ardia_state::TabId::new(format!("group-panel:elsewhere-{n}")),
                 view,
+                None,
             );
         }
         visual.update(|window, _| window.refresh());

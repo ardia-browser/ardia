@@ -2,8 +2,8 @@ use ardia_state::group_panel::{PanelTab, by_recent_use, group_tab_ids, matching_
 use ardia_state::{BrowserState, TabId};
 use ardia_theme::layout::panel;
 use gpui::{
-    AnyView, App, AppContext, Context, Entity, FontWeight, IntoElement, ParentElement, Render,
-    ScrollHandle, SharedString, Styled, Subscription, Window, div, prelude::*,
+    AnyView, App, AppContext, Context, Entity, Focusable, FontWeight, IntoElement, ParentElement,
+    Render, ScrollHandle, SharedString, Styled, Subscription, Window, div, prelude::*,
 };
 
 use crate::host_data::ago;
@@ -15,7 +15,7 @@ use crate::primitives::glass_states::{
     GLASS_CONTROL_GROUP, GlassBacking, GlassStates, stateful_glass,
 };
 use crate::primitives::icons::{Icon, icon};
-use crate::primitives::text_input::{InputEvent, InputStyle, TextInput, focus_input};
+use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::scale::px;
 
 pub const WIDTH: f32 = 264.0;
@@ -96,7 +96,12 @@ pub struct GroupPanel {
     p: Palette,
     glass: Option<Look>,
     now: i64,
+    window_key: String,
+    key: TabId,
+    presenting: bool,
+    searched: bool,
     _input_events: Subscription,
+    _focus_lost: Subscription,
 }
 
 impl GroupPanel {
@@ -104,11 +109,13 @@ impl GroupPanel {
         rows: Vec<PanelTab>,
         favicons: Vec<(TabId, Favicon)>,
         emit: Emit,
-        p: Palette,
-        glass: Option<Look>,
+        look: (Palette, Option<Look>),
+        card: (String, TabId),
         window: &mut Window,
         cx: &mut App,
     ) -> AnyView {
+        let (p, glass) = look;
+        let (window_key, key) = card;
         cx.new(|cx| {
             let input = cx.new(|cx| {
                 let mut input = TextInput::new("Search Tabs", cx);
@@ -132,6 +139,9 @@ impl GroupPanel {
                     panel.on_input(input.read(cx).text().to_owned(), event, window, cx);
                 },
             );
+            let focus_lost = cx.on_focus_lost(window, |panel: &mut GroupPanel, window, cx| {
+                panel.hand_focus_back(window, cx);
+            });
             GroupPanel {
                 all: rows,
                 favicons,
@@ -143,10 +153,87 @@ impl GroupPanel {
                 p,
                 glass,
                 now: now_millis(),
+                window_key,
+                key,
+                presenting: false,
+                searched: false,
                 _input_events: events,
+                _focus_lost: focus_lost,
             }
         })
         .into()
+    }
+
+    fn offer_focus(&self, window: &mut Window, cx: &mut App) {
+        let field = self.input.focus_handle(cx);
+        self.emit.send(Msg::OfferHoverFieldFocus(field), window, cx);
+    }
+
+    pub fn field(&self, cx: &App) -> gpui::FocusHandle {
+        self.input.focus_handle(cx)
+    }
+
+    pub fn refresh_rows(
+        &mut self,
+        rows: Vec<PanelTab>,
+        favicons: Vec<(TabId, Favicon)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.all = rows;
+        self.favicons = favicons;
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn row_ids(&self) -> Vec<TabId> {
+        self.all.iter().map(|row| row.id.clone()).collect()
+    }
+
+    fn card_shown(&self) -> bool {
+        crate::sidebar::hover_card::shown_tab(&self.window_key).as_ref() == Some(&self.key)
+    }
+
+    fn follow_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.card_shown();
+        if shown == std::mem::replace(&mut self.presenting, shown) {
+            return;
+        }
+        let field = self.input.focus_handle(cx);
+        if shown {
+            self.searched = false;
+            ardia_telemetry::counts::count("group_panels_shown");
+            self.emit
+                .defer(Msg::OfferHoverFieldFocus(field), window, cx);
+        } else {
+            self.emit
+                .defer(Msg::ReturnHoverFieldFocus(field), window, cx);
+        }
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = self.input.focus_handle(cx);
+        crate::sidebar::hover_card::dismiss(&self.window_key, window, cx);
+        self.emit
+            .send(Msg::ReturnHoverFieldFocus(field), window, cx);
+    }
+
+    fn hand_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.input.focus_handle(cx).is_focused(window) {
+            return;
+        }
+        if let Some(target) = window.focus_lost_restore_target(cx) {
+            window.focus(&target, cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn input_focused(&self, window: &Window, cx: &App) -> bool {
+        self.input.focus_handle(cx).is_focused(window)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn query(&self) -> &str {
+        &self.query
     }
 
     fn shown(&self) -> Vec<PanelTab> {
@@ -160,8 +247,16 @@ impl GroupPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.card_shown() && !matches!(event, InputEvent::Changed { .. }) {
+            cx.stop_propagation();
+            return;
+        }
         match event {
             InputEvent::Changed { .. } => {
+                if !self.searched && !text.trim().is_empty() {
+                    self.searched = true;
+                    ardia_telemetry::counts::count("group_panel_searches");
+                }
                 self.query = text;
                 self.selected = 0;
                 self.scroll.scroll_to_item(0);
@@ -175,7 +270,7 @@ impl GroupPanel {
             }
             InputEvent::Cancel => {
                 cx.stop_propagation();
-                window.blur(cx);
+                self.close(window, cx);
             }
             InputEvent::Tab => {}
         }
@@ -193,6 +288,10 @@ impl GroupPanel {
     }
 
     fn choose(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.card_shown() {
+            return;
+        }
+        ardia_telemetry::counts::count("group_panel_picks");
         self.emit.send(
             Msg::PickTab {
                 tab,
@@ -219,12 +318,12 @@ fn now_millis() -> i64 {
 }
 
 impl Render for GroupPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_card(window, cx);
         let p = self.p;
         let rows = self.shown();
         let current = self.selected.min(rows.len().saturating_sub(1));
         let list = list_height(self.all.len());
-        let input = self.input.clone();
         div()
             .id("group-panel")
             .debug_selector(|| "group-panel".into())
@@ -240,9 +339,14 @@ impl Render for GroupPanel {
             .flex_col()
             .text_color(p.text)
             .children(popover_material(panel::RADIUS, &p))
-            .on_hover(cx.listener(move |_, hovered: &bool, window, cx| {
-                if *hovered {
-                    focus_input(&input, window, cx);
+            .capture_any_mouse_down(cx.listener(|panel, _: &gpui::MouseDownEvent, _, cx| {
+                if !panel.card_shown() {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_hover(cx.listener(move |panel, hovered: &bool, window, cx| {
+                if *hovered && panel.card_shown() {
+                    panel.offer_focus(window, cx);
                 }
             }))
             .child(

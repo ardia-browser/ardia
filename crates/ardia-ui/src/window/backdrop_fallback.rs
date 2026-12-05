@@ -1,15 +1,16 @@
 use std::sync::Arc;
 
 use gpui::{
-    BackdropAppearance, BackdropGradient, BackdropGradients, BackdropLayerSpec, Corners,
-    IntoElement, RenderImage, Rgba, Styled, canvas,
+    BackdropAppearance, BackdropGradient, BackdropGradients, BackdropLayerSpec, Bounds, Corners,
+    IntoElement, Pixels, RenderImage, Rgba, Styled, canvas, point, px, size,
 };
 use image::RgbaImage;
 
 use crate::window::backdrop::sample_gradient;
 
 pub const RASTER_LONG_SIDE: f32 = 128.0;
-const DEGENERATE_GRADIENT_LENGTH: f32 = 1e-3;
+pub const RASTER_BORDER: u32 = 1;
+const DEGENERATE_GRADIENT_LENGTH: f32 = 1e-9;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FallbackBackdrop {
@@ -130,15 +131,20 @@ impl FallbackBackdrop {
     pub fn raster(&self, size: [f32; 2]) -> RgbaImage {
         let [columns, rows] = Self::raster_size(size);
         let base = self.base_gradient(size);
-        RgbaImage::from_fn(columns, rows, |column, row| {
-            let at = [
-                (column as f32 + 0.5) / columns as f32 * size[0],
-                (row as f32 + 0.5) / rows as f32 * size[1],
-            ];
-            let color = self.shade(&base, at, size);
-            let byte = |value: f32| (value * 255.0).round() as u8;
-            image::Rgba([byte(color.r), byte(color.g), byte(color.b), 255])
-        })
+        let inside = |index: u32, count: u32| index.saturating_sub(RASTER_BORDER).min(count - 1);
+        RgbaImage::from_fn(
+            columns + 2 * RASTER_BORDER,
+            rows + 2 * RASTER_BORDER,
+            |column, row| {
+                let at = [
+                    (inside(column, columns) as f32 + 0.5) / columns as f32 * size[0],
+                    (inside(row, rows) as f32 + 0.5) / rows as f32 * size[1],
+                ];
+                let color = self.shade(&base, at, size);
+                let byte = |value: f32| (value * 255.0).round() as u8;
+                image::Rgba([byte(color.r), byte(color.g), byte(color.b), 255])
+            },
+        )
     }
 
     pub fn image(&self, size: [f32; 2]) -> Arc<RenderImage> {
@@ -148,12 +154,34 @@ impl FallbackBackdrop {
     }
 }
 
+pub fn image_bounds(frame: Bounds<Pixels>, interior: [u32; 2]) -> Bounds<Pixels> {
+    let border = RASTER_BORDER as f32;
+    let texel = [
+        f32::from(frame.size.width) / interior[0].max(1) as f32,
+        f32::from(frame.size.height) / interior[1].max(1) as f32,
+    ];
+    Bounds::new(
+        point(
+            frame.origin.x - px(texel[0] * border),
+            frame.origin.y - px(texel[1] * border),
+        ),
+        size(
+            frame.size.width + px(2.0 * texel[0] * border),
+            frame.size.height + px(2.0 * texel[1] * border),
+        ),
+    )
+}
+
 pub fn element(image: Arc<RenderImage>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |frame, (), window, _| {
+            let raster = image.size(0);
+            let interior = [raster.width.0, raster.height.0]
+                .map(|side| (side.max(0) as u32).saturating_sub(2 * RASTER_BORDER));
+            let painted = image_bounds(frame, interior);
             if let Err(error) =
-                window.paint_image(frame, frame, Corners::default(), image, 0, false)
+                window.paint_image(frame, painted, Corners::default(), image, 0, false)
             {
                 log::warn!("the window backdrop could not paint: {error:#}");
             }
@@ -181,15 +209,22 @@ pub fn spec_gradient_points(angle: f32, width: f32, height: f32) -> ([f32; 2], [
 }
 
 pub fn gradient_position(gradient: &BackdropGradient, at: [f32; 2], size: [f32; 2]) -> f32 {
-    let point = |unit: [f32; 2]| [unit[0] * size[0], (1.0 - unit[1]) * size[1]];
-    let start = point(gradient.start_point());
-    let end = point(gradient.end_point());
+    let flipped = |unit: [f32; 2]| [unit[0], 1.0 - unit[1]];
+    let start = flipped(gradient.start_point());
+    let end = flipped(gradient.end_point());
     let axis = [end[0] - start[0], end[1] - start[1]];
     let length = axis[0] * axis[0] + axis[1] * axis[1];
     if !length.is_finite() || length < DEGENERATE_GRADIENT_LENGTH {
         return 1.0;
     }
-    ((at[0] - start[0]) * axis[0] + (at[1] - start[1]) * axis[1]) / length
+    let unit = [0, 1].map(|axis| {
+        if size[axis] > 0.0 && size[axis].is_finite() {
+            at[axis] / size[axis]
+        } else {
+            0.5
+        }
+    });
+    ((unit[0] - start[0]) * axis[0] + (unit[1] - start[1]) * axis[1]) / length
 }
 
 pub fn gradient_color(gradient: &BackdropGradient, at: [f32; 2], size: [f32; 2]) -> Rgba {
@@ -480,9 +515,85 @@ mod tests {
             active: true,
         };
         let raster = backdrop.raster(SIZE);
-        assert_eq!(raster.dimensions(), (128, 81));
+        assert_eq!(raster.dimensions(), (130, 83));
         assert!(raster.pixels().all(|pixel| pixel.0[3] == 255));
-        assert!(raster.get_pixel(64, 0).0[0] > 240);
-        assert!(raster.get_pixel(64, 80).0[0] < 15);
+        assert!(raster.get_pixel(65, 1).0[0] > 240);
+        assert!(raster.get_pixel(65, 81).0[0] < 15);
+    }
+
+    #[test]
+    fn the_raster_repeats_its_edge_texels_in_a_one_texel_border() {
+        let red = color(1.0, 0.0, 0.0, 1.0);
+        let blue = color(0.0, 0.0, 1.0, 1.0);
+        let backdrop = FallbackBackdrop {
+            spec: clear_spec(BackdropAppearance::Dark),
+            gradients: BackdropGradients {
+                base: Some(BackdropGradient::even(&[red, blue], [0.0, 0.0], [1.0, 1.0])),
+                overlay: None,
+                opacity: 1.0,
+            },
+            active: true,
+        };
+        let raster = backdrop.raster(SIZE);
+        let (width, height) = raster.dimensions();
+        for column in 0..width {
+            assert_eq!(raster.get_pixel(column, 0), raster.get_pixel(column, 1));
+            assert_eq!(
+                raster.get_pixel(column, height - 1),
+                raster.get_pixel(column, height - 2)
+            );
+        }
+        for row in 0..height {
+            assert_eq!(raster.get_pixel(0, row), raster.get_pixel(1, row));
+            assert_eq!(
+                raster.get_pixel(width - 1, row),
+                raster.get_pixel(width - 2, row)
+            );
+        }
+        assert_ne!(raster.get_pixel(1, 1), raster.get_pixel(width - 2, 1));
+    }
+
+    #[test]
+    fn the_image_reaches_one_texel_past_the_window_on_every_side() {
+        let frame = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
+        let interior = [128, 72];
+        let painted = image_bounds(frame, interior);
+        let texel = [1920.0 / 128.0, 1080.0 / 72.0];
+        assert!((f32::from(painted.origin.x) + texel[0]).abs() < 1e-3);
+        assert!((f32::from(painted.origin.y) + texel[1]).abs() < 1e-3);
+        assert!((f32::from(painted.size.width) - (1920.0 + 2.0 * texel[0])).abs() < 1e-3);
+        assert!((f32::from(painted.size.height) - (1080.0 + 2.0 * texel[1])).abs() < 1e-3);
+        let texels = (interior[0] + 2 * RASTER_BORDER) as f32;
+        let edge_uv = (f32::from(frame.origin.x) - f32::from(painted.origin.x))
+            / f32::from(painted.size.width);
+        assert!(
+            (edge_uv - 1.0 / texels).abs() < 1e-5,
+            "the window edge samples between the border texel and the first real one: {edge_uv}"
+        );
+        assert!(edge_uv > 0.5 / texels);
+        assert_eq!(painted.intersect(&frame), frame);
+    }
+
+    #[test]
+    fn angled_gradients_project_in_unit_space_like_core_animation() {
+        let size = [800.0, 200.0];
+        let (start, end) = gpui::arc_base_points(135.0, size);
+        let gradient = BackdropGradient::even(
+            &[color(0.0, 0.0, 0.0, 1.0), color(1.0, 1.0, 1.0, 1.0)],
+            start,
+            end,
+        );
+        let s = [start[0], 1.0 - start[1]];
+        let g = [end[0] - start[0], start[1] - end[1]];
+        let g2 = g[0] * g[0] + g[1] * g[1];
+        for at in [[450.0, 120.0], [0.0, 0.0], [800.0, 200.0], [200.0, 160.0]] {
+            let model = ((at[0] / size[0] - s[0]) * g[0] + (at[1] / size[1] - s[1]) * g[1]) / g2;
+            let shown = gradient_position(&gradient, at, size);
+            assert!(
+                (shown - model).abs() < 1e-4,
+                "{at:?}: {shown} against the theme model's {model}"
+            );
+        }
+        assert!((gradient_position(&gradient, [450.0, 120.0], size) - 0.7765).abs() < 1e-3);
     }
 }

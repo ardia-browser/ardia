@@ -141,8 +141,13 @@ fn frame_size(painted: &Painted) -> [f32; 2] {
 fn pixel(image: &gpui::RenderImage, at: [f32; 2], size: [f32; 2]) -> Rgba {
     let raster = image.size(0);
     let (columns, rows) = (raster.width.0 as usize, raster.height.0 as usize);
-    let column = ((at[0] / size[0] * columns as f32) as usize).min(columns - 1);
-    let row = ((at[1] / size[1] * rows as f32) as usize).min(rows - 1);
+    let border = crate::window::backdrop_fallback::RASTER_BORDER as usize;
+    let inside = |at: f32, side: f32, count: usize| {
+        let interior = count - 2 * border;
+        border + ((at / side * interior as f32) as usize).min(interior - 1)
+    };
+    let column = inside(at[0], size[0], columns);
+    let row = inside(at[1], size[1], rows);
     let bytes = image.as_bytes(0).expect("one frame");
     let index = (row * columns + column) * 4;
     let unit = |byte: u8| f32::from(byte) / 255.0;

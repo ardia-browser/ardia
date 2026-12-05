@@ -699,6 +699,31 @@ fn settings_search_lists_results_in_the_sidebar_and_reveals_one(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn settings_search_leaves_out_glass_tint_where_liquid_glass_is_unavailable(
+    cx: &mut TestAppContext,
+) {
+    let (_, handle) = settings(cx);
+    assert!(!crate::look::liquid_glass_available());
+    click(cx, handle.into(), "settings-search");
+    cx.simulate_input(handle.into(), "glass tint");
+    cx.run_until_parked();
+    assert_eq!(
+        handle
+            .read_with(cx, |view, _| view.query.clone())
+            .expect("open"),
+        "glass tint"
+    );
+    assert!(
+        !handle
+            .read_with(cx, |view, _| crate::settings::panes::result_rows(view)
+                .iter()
+                .any(|row| row.id == "appearance.glassTint"))
+            .expect("open")
+    );
+    assert!(bounds(cx, handle.into(), "settings-result:appearance.glassTint").is_none());
+}
+
+#[gpui::test]
 fn opening_settings_to_a_pane_drops_the_search_and_counts_it(cx: &mut TestAppContext) {
     let sharing = super::usage_sharing::sharing_on("settings-search-dropped");
     let (_, handle) = settings(cx);

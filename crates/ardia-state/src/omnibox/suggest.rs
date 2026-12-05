@@ -905,10 +905,25 @@ pub fn build_suggestions(
         })
     };
     let known = |url: &str| {
-        index
-            .by_key
-            .get(&page_key(url))
-            .map(|&at| index.pages[at].row(None))
+        let opened = with_root_slash(url);
+        let &at = index.by_key.get(&page_key(url))?;
+        let listed = &index.pages[at];
+        if with_root_slash(&listed.url) == opened {
+            return Some(listed.row(None));
+        }
+        let exact = index
+            .pages
+            .iter()
+            .find(|c| with_root_slash(&c.url) == opened);
+        let lent = exact.unwrap_or(listed);
+        Some(Suggestion::Page {
+            url: opened,
+            title: lent.title.clone(),
+            favicon: lent.favicon.clone(),
+            tab_id: None,
+            bookmarked: exact.is_some_and(|c| c.bookmarked),
+            visited: exact.is_some_and(|c| c.visits > 0),
+        })
     };
     let mut tagged: Vec<(Suggestion, SuggestionVia)> = Vec::new();
     let mut tag = |row: Suggestion, via: Option<SuggestionVia>| {
@@ -1628,5 +1643,33 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn a_pasted_address_opens_as_pasted_not_as_the_saved_page_it_matches() {
+        let share = "https://excalidraw.com/#json=id,key";
+        let engines = built_in_engines();
+        for saved in [
+            "https://excalidraw.com/",
+            "https://excalidraw.com/#json=old,key",
+        ] {
+            let history = [PageRow {
+                url: saved,
+                title: "Excalidraw",
+                favicon: None,
+                visits: 4,
+                last_visit: NOW - 1000,
+            }];
+            let index = SuggestionIndex::build(history, Vec::new());
+            let result =
+                build_suggestions(share, &index, &[], &SuggestOptions::new(&engines[0], NOW));
+            match &result.items[0] {
+                Suggestion::Page { url, title, .. } => {
+                    assert_eq!(url, share, "saved {saved}");
+                    assert_eq!(title, "Excalidraw", "saved {saved}");
+                }
+                other => panic!("saved {saved}: expected a page row, got {other:?}"),
+            }
+        }
     }
 }

@@ -381,6 +381,7 @@ a Windows build needs.
 | `chromium-auto-pip-global-switch.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-media-session-main-frame-handler.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-pip-user-agent-ignores-page-opt-out.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-auto-pip-embedded-player.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-widevine-without-cdm.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-angle-metal-shader-cache.patch` | **skipped** (`series-win`) | Mac only | Adds ANGLE Metal shader data to the macOS framework bundle |
 | `chromium-ungoogled-disable-default-extensions.patch` | applies | OS-neutral | Shared; nothing more |

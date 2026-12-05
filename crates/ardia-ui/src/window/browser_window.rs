@@ -142,6 +142,7 @@ pub struct BrowserWindowView {
     pub(crate) removed: bool,
     frame_removed_in_full_screen: bool,
     sidebar_field: bool,
+    pane_hover: Option<TabId>,
     sidebar_state: Option<(Arc<BrowserState>, Rc<Sections>)>,
     applied_revision: u64,
     gpui_window: gpui::WindowId,
@@ -429,6 +430,7 @@ impl BrowserWindowView {
             removed: false,
             frame_removed_in_full_screen: false,
             sidebar_field: false,
+            pane_hover: None,
             sidebar_state: None,
             applied_revision,
             gpui_window: window.window_handle().window_id(),
@@ -1415,6 +1417,12 @@ impl BrowserWindowView {
             }
             Msg::Rename(target) => self.start_rename(target, window, cx),
             Msg::EdgeHover(hovered) => self.sidebar_edge_strip(hovered, window, cx),
+            Msg::PaneHover(pane) => {
+                if self.pane_hover != pane {
+                    self.pane_hover = pane;
+                    cx.notify();
+                }
+            }
             Msg::PeekHover(hovered) => self.sidebar_peek_hover(hovered, window, cx),
             Msg::SidebarWidth(width) => {
                 if self.ui.sidebar_drag.is_none() && self.peek.target() > 0.5 {
@@ -4005,7 +4013,7 @@ impl BrowserWindowView {
                         Some((id, rect, slot(tab, rect, viewport)))
                     })
                     .collect();
-                split_view(chrome, split, page, radius, panes)
+                split_view(chrome, split, page, radius, panes, self.pane_hover.as_ref())
             }
             None => div()
                 .id("page")
@@ -4418,6 +4426,14 @@ impl BrowserWindowView {
         } else {
             None
         };
+        if !crate::content::pane_handle::watches(
+            &state,
+            self.window_id.as_str(),
+            layout.layout,
+            page_full,
+        ) {
+            self.pane_hover = None;
+        }
         let popover = browser.chrome.popover.clone();
         let command_bar_open = self.panel.is_open() && !self.panel.is_hero();
         let catcher_occludes = self.ui.menu.is_some()

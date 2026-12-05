@@ -18,6 +18,7 @@ function loadPageScript(scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScri
   let nowMs = 1000;
   let userActive = true;
   const openCalls = [];
+  let openResult = null;
   let drmReject = null;
 
   const targetOf = (receiver) => (receiver && typeof receiver === "object" ? receiver : sandbox);
@@ -461,7 +462,7 @@ function loadPageScript(scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScri
     open: {
       value: (...args) => {
         openCalls.push(args);
-        return null;
+        return openResult;
       },
       writable: true,
       configurable: true,
@@ -508,6 +509,9 @@ function loadPageScript(scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScri
     },
     setDrmReject: (error) => {
       drmReject = error;
+    },
+    setOpenResult: (value) => {
+      openResult = value;
     },
     createSvgLink: ({ href, xlinkHref, baseURI = "https://site.example/dir/page" } = {}) => {
       const attrs = href !== undefined ? { href } : {};
@@ -707,4 +711,54 @@ test("DRM key system check resists RegExp.prototype.exec overrides", async () =>
       [{ keySystem: "com.widevine.alpha", stage: "access" }],
     );
   }
+});
+
+test("a peek the app takes opens from the page itself, without an opener", () => {
+  const env = loadPageScript();
+  env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+  const opened = { opener: env.sandbox };
+  env.setOpenResult(opened);
+
+  env.peekElement(env.createSvgLink({ href: "https://other.example/article" }));
+  const peek = env.messages.find((m) => m.kind === "peek");
+  assert.equal(peek.data.url, "https://other.example/article");
+
+  env.receive("peekOpen", JSON.stringify({ url: "https://other.example/article" }));
+
+  assert.deepEqual(env.openCalls, [["https://other.example/article", "_blank"]]);
+  assert.equal(opened.opener, null);
+  assert.equal(env.messages.filter((m) => m.kind === "peekOpenRefused").length, 0);
+});
+
+test("the page opens a peek only once, and only for the link it sent", () => {
+  const env = loadPageScript();
+  env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+  env.setOpenResult({ opener: env.sandbox });
+
+  env.receive("peekOpen", JSON.stringify({ url: "https://other.example/never-clicked" }));
+  env.peekElement(env.createSvgLink({ href: "https://other.example/article" }));
+  env.receive("peekOpen", JSON.stringify({ url: "https://other.example/elsewhere" }));
+  env.receive("peekOpen", JSON.stringify({ url: "https://other.example/article" }));
+  env.receive("peekOpen", JSON.stringify({ url: "https://other.example/article" }));
+
+  assert.deepEqual(env.openCalls, [["https://other.example/article", "_blank"]]);
+  assert.deepEqual(
+    env.messages.filter((m) => m.kind === "peekOpenRefused").map((m) => m.data.url),
+    ["https://other.example/never-clicked", "https://other.example/elsewhere", "https://other.example/article"],
+  );
+});
+
+test("a blocked open hands the peek back to the app", () => {
+  const env = loadPageScript();
+  env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+  env.setOpenResult(null);
+
+  env.peekElement(env.createSvgLink({ href: "https://other.example/article" }));
+  env.receive("peekOpen", JSON.stringify({ url: "https://other.example/article" }));
+
+  assert.deepEqual(env.openCalls, [["https://other.example/article", "_blank"]]);
+  assert.deepEqual(
+    env.messages.filter((m) => m.kind === "peekOpenRefused").map((m) => m.data.url),
+    ["https://other.example/article"],
+  );
 });

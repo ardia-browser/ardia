@@ -1665,6 +1665,21 @@
       apply(setAttribute, a, ["download", ""]);
       apply(clickElement, a, []);
     };
+    const openWindow = window.open;
+    handlers.peekOpen = (request) => {
+      const gesture = sent;
+      const url = request && request.url;
+      if (!gesture || typeof url !== "string" || url !== gesture.url || now() - gesture.at > 60000) return send("peekOpenRefused", { url });
+      sent = null;
+      let opened = null;
+      try {
+        opened = apply(openWindow, window, [url, "_blank"]);
+      } catch (e) {}
+      if (!opened) return send("peekOpenRefused", { url });
+      try {
+        opened.opener = null;
+      } catch (e) {}
+    };
     addEventListener(
       "mousedown",
       guard((e) => {

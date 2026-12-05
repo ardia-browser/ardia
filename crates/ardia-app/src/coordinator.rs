@@ -308,6 +308,7 @@ pub struct Bridge {
     pub settings_data: crate::settings_data::SettingsData,
     pub settings_services: crate::settings_services::SettingsServices,
     pub program_control: crate::program_control::ProgramControlBook,
+    pub handoffs: crate::handoff::HandoffBook,
     pub control_gate: Arc<crate::control_doorbell::ControlGate>,
     pub prompts: PromptBook,
     pub site: crate::site::SiteBook,
@@ -1288,6 +1289,7 @@ impl AppCoordinator {
         }
         if update.changes.topics.intersects(Topics::TABS) {
             self.note_tabs_for_file_arms(&update.state);
+            self.end_closed_handoffs(&update.state);
         }
         self.wake();
     }

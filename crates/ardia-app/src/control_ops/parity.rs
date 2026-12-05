@@ -13,6 +13,10 @@ pub const NEW_ON_MAC: &[(&str, &str)] = &[
         "sync.removeRemoteProfile",
         "added after the port: Settings' Remove… beside a profile from another device (#4577)",
     ),
+    (
+        "tabs.handoff",
+        "new on the Mac: hands a tab to the person for a CAPTCHA or sign-in and answers when they press Done or Cancel",
+    ),
 ];
 
 const OLD_SOCKET_METHODS: &str = include_str!("old_socket_methods.txt");

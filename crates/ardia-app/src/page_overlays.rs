@@ -142,6 +142,9 @@ impl AppCoordinator {
             .lock()
             .page_overlays
             .apply(&tab, event, quitting, from_bottom);
+        if matches!(event, EngineEvent::TabWillClose { .. }) {
+            self.end_handoff_of(&tab);
+        }
         if changed {
             self.signal.emit(HostTopics::PAGE);
         }
@@ -169,7 +172,12 @@ impl AppCoordinator {
     }
 
     pub(crate) fn page_overlay_of(&self, tab: &TabId) -> PageOverlay {
-        self.bridge.lock().page_overlays.overlay(tab)
+        let (mut overlay, handoff) = {
+            let bridge = self.bridge.lock();
+            (bridge.page_overlays.overlay(tab), bridge.handoffs.card(tab))
+        };
+        overlay.handoff = handoff;
+        overlay
     }
 
     pub(crate) fn navigation_steps_of(&self, tab: &TabId) -> Vec<NavigationStep> {

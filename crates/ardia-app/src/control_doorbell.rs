@@ -1398,6 +1398,7 @@ impl AppCoordinator {
 
     pub(crate) fn retire_control_programs(&self) {
         self.clear_file_arms();
+        self.end_all_handoffs();
         let gate = self.control_gate();
         #[cfg(any(unix, windows))]
         let mut revoking: Vec<String> = Vec::new();

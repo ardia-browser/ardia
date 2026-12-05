@@ -37,6 +37,15 @@ pub struct PageOverlay {
     pub status_at_top: bool,
     pub crashed: bool,
     pub unresponsive: bool,
+    pub handoff: Option<HandoffCard>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HandoffCard {
+    pub id: String,
+    pub site: String,
+    pub reason: String,
+    pub hint: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,6 +180,11 @@ pub enum PaneOverlayMsg {
     },
     StopProgramControl,
     DismissControlPill,
+    AnswerHandoff {
+        tab: TabId,
+        id: String,
+        done: bool,
+    },
     Pager {
         phase: TouchPhase,
         dx: f32,
@@ -211,6 +225,7 @@ pub const NOTICE_HEIGHT: f32 = 28.0;
 pub const TAB_SWIPE_DISTANCE: f32 = 16.0;
 pub const HAIRLINE: f32 = 0.5;
 const UNRESPONSIVE_WIDTH: f32 = 320.0;
+const HANDOFF_WIDTH: f32 = 320.0;
 const SAD_TAB_TEXT_WIDTH: f32 = 340.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -993,6 +1008,7 @@ impl PaneOverlays {
                 self.control.dismissed(now);
                 host.dismiss_control_pill();
             }
+            PaneOverlayMsg::AnswerHandoff { tab, id, done } => host.answer_handoff(tab, id, done),
             PaneOverlayMsg::Pager { .. } => {}
             PaneOverlayMsg::Unresponsive { tab, exit } => host.resolve_unresponsive(tab, exit),
             PaneOverlayMsg::DropOnNewTab { tab, inputs } => {
@@ -1095,6 +1111,9 @@ impl PaneOverlays {
                     self.control.reduce_motion,
                 ));
             }
+        }
+        if let Some(card) = overlay.handoff.as_ref() {
+            out.push(handoff_card(c, page, tab, card));
         }
         out
     }
@@ -1270,6 +1289,95 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
             ),
     )
     .into_any_element()
+}
+
+fn handoff_card(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyElement {
+    let p = c.p;
+    let answer = |done: bool| {
+        Msg::PaneOverlay(PaneOverlayMsg::AnswerHandoff {
+            tab: tab.clone(),
+            id: card.id.clone(),
+            done,
+        })
+    };
+    let cancel =
+        PushButton::new("handoff-cancel", "Cancel", p).on_click(c.emit.click(answer(false)));
+    let done = PushButton::new("handoff-done", "Done", p)
+        .kind(ButtonKind::Primary)
+        .on_click(c.emit.click(answer(true)));
+    let width = HANDOFF_WIDTH.min((page.w - 2.0 * space::L).max(0.0));
+    let left = (page.x + page.w - width - space::L).max(page.x);
+    div()
+        .id("handoff-card")
+        .debug_selector(|| "handoff-card".into())
+        .a11y(
+            Role::Alert,
+            format!("Your turn in {}: {}", card.site, card.reason),
+        )
+        .absolute()
+        .left(px(left))
+        .top(px(page.y + space::L))
+        .w(px(width))
+        .occlude()
+        .p(px(space::L))
+        .rounded(px(radius::sheet()))
+        .bg(p.popover_fill)
+        .border(px(HAIRLINE))
+        .border_color(p.popover_border)
+        .shadow(vec![shadow(p.shadow, 10.0, 48.0)])
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::S))
+                .child(icon(Icon::Shield, 14.0, p.text_secondary))
+                .child(
+                    div()
+                        .debug_selector(|| "handoff-site".into())
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(crate::primitives::tokens::type_size::title()))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .child(SharedString::from(format!("Your turn in {}", card.site))),
+                ),
+        )
+        .child(
+            div()
+                .debug_selector(|| "handoff-reason".into())
+                .mt(px(space::S))
+                .text_size(px(crate::primitives::tokens::type_size::small()))
+                .text_color(p.text)
+                .child(SharedString::from(card.reason.clone())),
+        )
+        .when_some(card.hint.clone(), |this, hint| {
+            this.child(
+                div()
+                    .debug_selector(|| "handoff-hint".into())
+                    .mt(px(space::XS))
+                    .text_size(px(crate::primitives::tokens::type_size::caption()))
+                    .text_color(p.text_secondary)
+                    .child(SharedString::from(hint)),
+            )
+        })
+        .child(
+            div()
+                .mt(px(space::L))
+                .flex()
+                .justify_end()
+                .gap(px(space::M))
+                .child(
+                    div()
+                        .debug_selector(|| "handoff-cancel".into())
+                        .child(cancel),
+                )
+                .child(div().debug_selector(|| "handoff-done".into()).child(done)),
+        )
+        .into_any_element()
 }
 
 fn unresponsive_dialog(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {

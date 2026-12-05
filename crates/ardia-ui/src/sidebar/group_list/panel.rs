@@ -169,6 +169,26 @@ impl GroupPanel {
         self.emit.send(Msg::OfferHoverFieldFocus(field), window, cx);
     }
 
+    pub fn field(&self, cx: &App) -> gpui::FocusHandle {
+        self.input.focus_handle(cx)
+    }
+
+    pub fn refresh_rows(
+        &mut self,
+        rows: Vec<PanelTab>,
+        favicons: Vec<(TabId, Favicon)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.all = rows;
+        self.favicons = favicons;
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn row_ids(&self) -> Vec<TabId> {
+        self.all.iter().map(|row| row.id.clone()).collect()
+    }
+
     fn card_shown(&self) -> bool {
         crate::sidebar::hover_card::shown_tab(&self.window_key).as_ref() == Some(&self.key)
     }

@@ -94,7 +94,9 @@ pub fn start(
     config: LaunchConfig,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(!is_running(), "the app already runs on this thread");
-    let instance = prepare_profile(&config)?;
+    let (instance, store_dir) = prepare_profile(&config)?;
+    let mut config = config;
+    config.store_dir = store_dir;
     #[cfg(target_os = "linux")]
     let native_messaging = crate::native_messaging::sync_at_launch(&config.chromium_data_dir());
     crate::telemetry_events::mark_main();
@@ -105,7 +107,20 @@ pub fn start(
     let HostedBoot {
         coordinator,
         once_owned,
-    } = hosted_coordinator(&config, engine, false, Vec::new())?;
+    } = {
+        anyhow::ensure!(
+            instance.holds(&config.data_dir),
+            "Ardia didn't start because {} no longer names the folder it locked",
+            config.data_dir.display()
+        );
+        let booted = hosted_coordinator(&config, engine, false, Vec::new())?;
+        anyhow::ensure!(
+            instance.holds(&config.data_dir),
+            "Ardia didn't start because {} changed while its store opened",
+            config.data_dir.display()
+        );
+        booted
+    };
     let (sender, wakes) = unbounded();
     coordinator.set_waker(move || {
         let _ = sender.unbounded_send(());
@@ -132,8 +147,11 @@ pub fn start(
     Ok(())
 }
 
-pub fn prepare_profile(config: &LaunchConfig) -> anyhow::Result<crate::instance::InstanceLock> {
-    let instance = match crate::instance::claim(&config.data_dir)? {
+pub fn prepare_profile(
+    config: &LaunchConfig,
+) -> anyhow::Result<(crate::instance::InstanceLock, Option<std::path::PathBuf>)> {
+    let folder = crate::webui_import::DataFolder::open(config).map_err(anyhow::Error::msg)?;
+    let instance = match folder.claim()? {
         crate::instance::Claim::Ours(lock) => lock,
         crate::instance::Claim::Taken { pid } => anyhow::bail!(
             "another Ardia{} has {} open",
@@ -142,6 +160,14 @@ pub fn prepare_profile(config: &LaunchConfig) -> anyhow::Result<crate::instance:
             config.data_dir.display()
         ),
     };
+    anyhow::ensure!(
+        folder.is(&config.data_dir),
+        "Ardia didn't start because {} changed while it was being claimed",
+        config.data_dir.display()
+    );
+    crate::webui_import::import_for_start(config, &folder).map_err(anyhow::Error::msg)?;
+    let store_dir = folder.pinned_path();
+    let instance = instance.pinning(folder);
     let env = |name: &str| std::env::var(name).ok();
     let adopts = crate::adopt::adopts(
         config.scratch,
@@ -156,10 +182,10 @@ pub fn prepare_profile(config: &LaunchConfig) -> anyhow::Result<crate::instance:
     }
     let crate::adopt::Prepared::Needed(adoption) = crate::adopt::decide(&config.data_dir, adopts)
     else {
-        return Ok(instance);
+        return Ok((instance, store_dir));
     };
     crate::boot::take_adoption(adoption, config)
-        .map(|()| instance)
+        .map(|()| (instance, store_dir))
         .map_err(|refusal| {
             crate::adopt::refuse_without_backup(&refusal);
             anyhow::anyhow!(

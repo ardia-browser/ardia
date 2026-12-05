@@ -135,6 +135,14 @@ class PagePromptWiringTest(unittest.TestCase):
         self.assertIn('ExternalProtocolHandler::MayRememberAllowDecisionsForThisOrigin', EXTERNAL)
         self.assertIn('"xdg-mime", "query", "default", "x-scheme-handler/" + scheme', EXTERNAL)
 
+    def test_a_remembered_file_restore_answer_allows_every_visit(self):
+        restore = PERMISSIONS[PERMISSIONS.index('class LinuxFileRestorePrompt'):]
+        resolve = restore[restore.index('static std::optional<bool> Resolve('):restore.index('static void RedeliverFor(')]
+        self.assertIn('linux_page_prompts::DecidePermission(false, answer, remember, true)', resolve)
+        accept = resolve.index('case linux_page_prompts::PermissionAction::kAccept:')
+        self.assertEqual(resolve.index('permissions::PermissionAction::GRANTED;', accept),
+                         resolve.index('permissions::PermissionAction::GRANTED', accept))
+
     def test_answers_are_checked_against_the_window_that_shows_the_tab(self):
         self.assertIn('if (TabFor(contents_.get()).window != window) return false;', PERMISSIONS)
         self.assertIn('if (contents && TabFor(contents).window != window) return "The request belongs to another window";',

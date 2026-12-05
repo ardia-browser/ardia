@@ -352,7 +352,8 @@ class ACFileRestorePrompt : public content::WebContentsObserver {
     }
     permissions::PermissionAction action = permissions::PermissionAction::DISMISSED;
     if (result == "accept") {
-      action = permissions::PermissionAction::GRANTED_ONCE;
+      action = remember ? permissions::PermissionAction::GRANTED
+                        : permissions::PermissionAction::GRANTED_ONCE;
     } else if (result == "deny" && remember) {
       action = permissions::PermissionAction::DENIED;
     }

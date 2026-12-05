@@ -339,10 +339,18 @@ class LinuxFileRestorePrompt : public content::WebContentsObserver {
     if (it == All().end()) return std::nullopt;
     if (!it->second->web_contents() || TabFor(it->second->web_contents()).window != window) return false;
     permissions::PermissionAction action = permissions::PermissionAction::DISMISSED;
-    if (answer == linux_page_prompts::PermissionAnswer::kAccept) {
-      action = permissions::PermissionAction::GRANTED_ONCE;
-    } else if (answer == linux_page_prompts::PermissionAnswer::kDeny && remember) {
-      action = permissions::PermissionAction::DENIED;
+    switch (linux_page_prompts::DecidePermission(false, answer, remember, true)) {
+      case linux_page_prompts::PermissionAction::kAccept:
+        action = permissions::PermissionAction::GRANTED;
+        break;
+      case linux_page_prompts::PermissionAction::kAcceptThisTime:
+        action = permissions::PermissionAction::GRANTED_ONCE;
+        break;
+      case linux_page_prompts::PermissionAction::kDeny:
+        action = permissions::PermissionAction::DENIED;
+        break;
+      case linux_page_prompts::PermissionAction::kDismiss:
+        break;
     }
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&LinuxFileRestorePrompt::Finish, id, action, false));

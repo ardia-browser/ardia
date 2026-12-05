@@ -58,7 +58,7 @@ const PAGE = `<!doctype html>
   const script = (url) => new Promise((resolve) => {
     row(url);
     const element = document.createElement("script");
-    element.src = url;
+    element.src = url.startsWith("/") ? url + location.search : url;
     element.onload = () => resolve(network[url] = true);
     element.onerror = () => resolve(network[url] = false);
     document.head.appendChild(element);
@@ -108,7 +108,7 @@ const server = createServer((request, response) => {
     return response.end(JSON.stringify(hits));
   }
   if (url.pathname === AD_SCRIPT || url.pathname === CONTENT_SCRIPT) {
-    hits.push(url.pathname);
+    hits.push(url.pathname + url.search);
     response.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" });
     return response.end("void 0;");
   }

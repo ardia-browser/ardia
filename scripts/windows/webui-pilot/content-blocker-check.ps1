@@ -26,6 +26,44 @@ function Blocker-State {
   if ($json) { $json | ConvertFrom-Json } else { $null }
 }
 function Fixture-Page([string]$url) { Cdp-List | Where-Object { $_.type -eq 'page' -and $_.url -like "$url*" } | Select-Object -First 1 }
+function Fixture-Hits {
+  (Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 "$($site.served)hits").Content | ConvertFrom-Json | ForEach-Object { $_ }
+}
+function Write-Blocker([string]$name, [hashtable]$argsObject) {
+  $wire = ConvertTo-Json -InputObject (ConvertTo-Json -InputObject $argsObject -Compress) -Compress
+  $answer = Cdp-Eval "__ardiaHost.call('$name', 'default', $wire).then(() => 'ok', e => String(e))"
+  if ($answer -ne 'ok') { throw "$($name): $answer" }
+}
+function Set-Ads([bool]$enabled, [string[]]$ids) {
+  $state = Blocker-State
+  if (-not $state.ok) { throw 'the content blocker did not answer' }
+  foreach ($id in $ids) {
+    Write-Blocker 'contentBlocker.setListEnabled' @{ id = $id; enabled = $enabled }
+  }
+  $anyEnabled = $enabled -or ($state.value.enabled -and @($state.value.lists | Where-Object { $_.enabled -and $_.id -notin $ids }).Count -gt 0)
+  if ($state.value.enabled -ne $anyEnabled) {
+    Write-Blocker 'contentBlocker.setEnabled' @{ enabled = $anyEnabled }
+  }
+}
+function Restart-Shell($process) {
+  Cdp-Command 'Browser.close' @{} -NoReply | Out-Null
+  if (-not $process.WaitForExit(20000) -or $process.ExitCode -ne 0) { throw 'the browser did not exit cleanly' }
+  Wait-Until { (Engine-Processes).Count -eq 0 } 15 'the engine processes to exit' | Out-Null
+  $next = Start-Shell -Extra @($site.hostRule)
+  Wait-ShellReady 90 | Out-Null
+  Wait-Until { $answer = Blocker-State; $answer.ok -and $answer.value.stats.ready } $BlockerSeconds 'the content blocker to start after restart' | Out-Null
+  $next
+}
+function Check-FirstParty([string]$label, [bool]$blocked) {
+  $query = "?case=$label"
+  $url = "$base$query"
+  Invoke-RestMethod -Method Put -TimeoutSec 10 "http://127.0.0.1:$(DevTools-Port)/json/new?$url" | Out-Null
+  Wait-Until { Fixture-Page $url } 20 "the $label fixture tab" | Out-Null
+  Wait-Until { (Cdp-Eval '!!window.adCheck?.settled' $url) -eq $true } 45 "the $label fixture requests" | Out-Null
+  $serverReceived = (Fixture-Hits) -contains "$($site.adScript)$query"
+  $reached = Cdp-Eval "window.adCheck.reached['$($site.adScript)']" $url
+  Check "$label-request" ($reached -eq (-not $blocked) -and $serverReceived -eq (-not $blocked)) "script reached the page: $reached; server received the request: $serverReceived"
+}
 
 $fixtureLog = Join-Path $env:PILOT_PROOF "$Label-fixture.txt"
 $fixture = Start-Process node -ArgumentList @((Join-Path $PSScriptRoot 'content-blocker-fixture.mjs'), '0') -PassThru -WindowStyle Hidden -RedirectStandardOutput $fixtureLog
@@ -42,7 +80,7 @@ try {
 
   Stop-Engine
   $run = New-PilotRun
-  Start-Shell -Extra @($site.hostRule) | Out-Null
+  $process = Start-Shell -Extra @($site.hostRule)
   Wait-ShellReady 90 | Out-Null
   $script:state = $null
   Wait-Until { $script:state = Blocker-State; $script:state -and $script:state.ok -and $script:state.value.stats.ready } $BlockerSeconds 'the content blocker to report ready' -NoThrow | Out-Null
@@ -55,13 +93,28 @@ try {
   Wait-Until { Fixture-Page $base } 20 'a tab at the fixture' -NoThrow | Out-Null
   $ready = Wait-Until { (Cdp-Eval '!!(window.adCheck && window.adCheck.settled)' $base) -eq $true } 45 'the fixture to settle its checks' -NoThrow
   $page = if ($ready) { (Cdp-Eval 'JSON.stringify(window.adCheck)' $base) | ConvertFrom-Json } else { $null }
-  $hits = @((Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 "$($site.served)hits").Content | ConvertFrom-Json | ForEach-Object { $_ })
+  $hits = @(Fixture-Hits)
   $pageText = if ($page) { $page | ConvertTo-Json -Compress -Depth 4 } else { 'no result' }
   Check 'content-shown' ([bool]($page -and $page.contentShown)) "ordinary content stays visible: $pageText"
   Check 'content-request-loaded' ($hits -contains $site.contentScript) "the page's own script reached the server, so the page ran: $($hits -join ', ')"
   Check 'ads-hidden' ([bool]($page -and $page.ads -gt 0 -and $page.hiddenAds -eq $page.ads)) "every fake ad EasyList names is hidden: $pageText"
   Check 'ad-request-blocked' (-not ($hits -contains $site.adScript)) "the ad script never reached the server: $($hits -join ', ')"
   Check 'third-party-ad-blocked' ([bool]($page -and $page.reached.($site.thirdPartyAd) -eq $false)) "the third-party ad script was blocked: $pageText"
+
+  if ($results['blocker-ready'].ok) {
+    $adLists = @($state.value.lists | Where-Object { $_.category -eq 'ads' -and $_.enabled } | ForEach-Object id)
+    if ($adLists.Count -eq 0) { throw 'the fresh profile has no enabled ad lists' }
+    foreach ($enabled in @($false, $true)) {
+      $label = if ($enabled) { 'on' } else { 'off' }
+      Set-Ads $enabled $adLists
+      Check-FirstParty $label $enabled
+      $process = Restart-Shell $process
+      $after = Blocker-State
+      $checked = $after.value.enabled -and @($after.value.lists | Where-Object { $_.category -eq 'ads' -and $_.enabled }).Count -gt 0
+      Check "$label-persisted" ($after.ok -and $checked -eq $enabled) "Block ads after restart: $checked"
+      Check-FirstParty "$label-restarted" $enabled
+    }
+  }
 } catch {
   Check 'run' $false $_.Exception.Message
 } finally {

@@ -295,9 +295,46 @@ impl Row {
         self.shown_in(settings, &System::default())
     }
 
+    fn offered_in(&self, system: &System) -> bool {
+        match self.when {
+            When::Unavailable => false,
+            When::GlassAvailable | When::Glass => crate::look::liquid_glass_available(),
+            When::WebKitOffered | When::AutomaticEngine | When::WebKitInUse => system.webkit,
+            When::LoginItems => system.login_items,
+            When::AppIcons => system.app_icons,
+            When::Updater => system.updater,
+            When::OfficialPlugins => system.official_plugins,
+            When::OfficialAi => system.official_ai,
+            When::Always
+            | When::Sidebar
+            | When::TopTabs
+            | When::Outlines
+            | When::ToolbarAddress
+            | When::CentredCommandBar
+            | When::Minimalism
+            | When::Framed
+            | When::NewTabPage
+            | When::NeverCleansUp
+            | When::NotDefaultBrowser
+            | When::SharedDownloads
+            | When::SeparateDownloads
+            | When::KeptSites
+            | When::MemorySaver
+            | When::Calendar
+            | When::SyncOn
+            | When::ExtensionSearch => true,
+        }
+    }
+
     pub fn shown_in(&self, settings: &Settings, system: &System) -> bool {
+        self.offered_in(system) && self.enabled_in(settings, system)
+    }
+
+    fn enabled_in(&self, settings: &Settings, system: &System) -> bool {
         use ardia_state::model::TabLayout;
-        use ardia_state::settings::{AddressBar, CommandBarPlacement, InterfaceStyle, NewTabOpens};
+        use ardia_state::settings::{
+            AddressBar, CommandBarPlacement, EngineMode, InterfaceStyle, NewTabOpens,
+        };
         let top = system
             .top_tabs
             .unwrap_or(settings.tab_layout == TabLayout::Top);
@@ -306,11 +343,8 @@ impl Row {
             When::Unavailable => false,
             When::Sidebar => !top,
             When::TopTabs => top,
-            When::GlassAvailable => crate::look::liquid_glass_available(),
-            When::Glass => {
-                crate::look::liquid_glass_available()
-                    && settings.interface_style == InterfaceStyle::Glass
-            }
+            When::GlassAvailable => true,
+            When::Glass => settings.interface_style == InterfaceStyle::Glass,
             When::Outlines => settings.element_outlines,
             When::ToolbarAddress => top || settings.address_bar == AddressBar::Toolbar,
             When::CentredCommandBar => settings.command_bar_placement != CommandBarPlacement::Field,
@@ -321,9 +355,9 @@ impl Row {
             }
             When::NeverCleansUp => settings.clean_up_inactive_tabs_after_minutes.is_none(),
             When::NotDefaultBrowser => system.default_browser == Some(false),
-            When::LoginItems => system.login_items,
+            When::LoginItems => true,
             When::SharedDownloads => !settings.separate_download_folders,
-            When::AppIcons => system.app_icons,
+            When::AppIcons => true,
             When::KeptSites => settings.memory_saver || settings.busy_tab_warnings,
             When::MemorySaver => settings.memory_saver,
             When::ExtensionSearch => settings
@@ -333,17 +367,12 @@ impl Row {
             When::SeparateDownloads => settings.separate_download_folders,
             When::Calendar => system.calendar,
             When::SyncOn => system.sync_on,
-            When::WebKitOffered => system.webkit,
-            When::AutomaticEngine => {
-                system.webkit
-                    && settings.engine_mode == ardia_state::settings::EngineMode::Automatic
-            }
-            When::WebKitInUse => {
-                system.webkit && settings.engine_mode != ardia_state::settings::EngineMode::Chromium
-            }
-            When::Updater => system.updater,
-            When::OfficialPlugins => system.official_plugins,
-            When::OfficialAi => system.official_ai,
+            When::WebKitOffered => true,
+            When::AutomaticEngine => settings.engine_mode == EngineMode::Automatic,
+            When::WebKitInUse => settings.engine_mode != EngineMode::Chromium,
+            When::Updater => true,
+            When::OfficialPlugins => true,
+            When::OfficialAi => true,
         }
     }
 }
@@ -1378,7 +1407,9 @@ pub fn search_in(query: &str, settings: &Settings, system: &System) -> Vec<&'sta
     let mut hits: Vec<(u8, usize, &'static Row)> = ROWS
         .iter()
         .enumerate()
-        .filter(|(_, row)| row.shown_in(settings, system) || !row.needs.is_empty())
+        .filter(|(_, row)| {
+            row.offered_in(system) && (!row.needs.is_empty() || row.enabled_in(settings, system))
+        })
         .filter_map(|(index, row)| tier_of(&fields[index], &wanted).map(|tier| (tier, index, row)))
         .collect();
     hits.sort_by_key(|(tier, index, _)| (*tier, *index));
@@ -1698,5 +1729,143 @@ mod tests {
             ..Settings::default()
         };
         assert!(!find("tabs.sidebarSide").expect("row").shown(&top));
+    }
+
+    #[test]
+    fn search_leaves_out_glass_tint_where_liquid_glass_is_unavailable() {
+        use ardia_state::settings::InterfaceStyle;
+        let tint = find("appearance.glassTint").expect("row");
+        let seen = |style: InterfaceStyle| {
+            let settings = Settings {
+                interface_style: style,
+                ..Settings::default()
+            };
+            let listed = search_in("glass tint", &settings, &System::default())
+                .iter()
+                .any(|row| row.id == tint.id);
+            (listed, tint.shown_in(&settings, &System::default()))
+        };
+        crate::look::note_liquid_glass_available(true);
+        let available = (seen(InterfaceStyle::Glass), seen(InterfaceStyle::Classic));
+        crate::look::note_liquid_glass_available(false);
+        let unavailable = (seen(InterfaceStyle::Glass), seen(InterfaceStyle::Classic));
+        crate::look::note_liquid_glass_available(true);
+        assert_eq!(available, ((true, true), (true, false)));
+        assert_eq!(unavailable, ((false, false), (false, false)));
+    }
+
+    #[test]
+    fn search_lists_a_hidden_row_with_a_hint_only_when_a_setting_can_show_it() {
+        use ardia_state::model::TabLayout;
+        use ardia_state::settings::{
+            AddressBar, CommandBarPlacement, EngineMode, InterfaceStyle, NewTabOpens,
+        };
+        let sidebar = Settings {
+            tab_layout: TabLayout::Sidebar,
+            interface_style: InterfaceStyle::Glass,
+            element_outlines: true,
+            address_bar: AddressBar::Toolbar,
+            command_bar_placement: CommandBarPlacement::Centred,
+            minimalism_mode: false,
+            borderless_mode: false,
+            new_tab_opens: NewTabOpens::Page,
+            clean_up_inactive_tabs_after_minutes: None,
+            separate_download_folders: false,
+            memory_saver: true,
+            engine_mode: EngineMode::Automatic,
+            ..Settings::default()
+        };
+        let top = Settings {
+            tab_layout: TabLayout::Top,
+            minimalism_mode: true,
+            separate_download_folders: true,
+            ..sidebar.clone()
+        };
+        let hiding = Settings {
+            tab_layout: TabLayout::Top,
+            interface_style: InterfaceStyle::Classic,
+            element_outlines: false,
+            address_bar: AddressBar::Sidebar,
+            command_bar_placement: CommandBarPlacement::Field,
+            minimalism_mode: false,
+            borderless_mode: true,
+            new_tab_opens: NewTabOpens::CommandBar,
+            clean_up_inactive_tabs_after_minutes: Some(60.0),
+            separate_download_folders: true,
+            memory_saver: false,
+            busy_tab_warnings: false,
+            engine_mode: EngineMode::Chromium,
+            ..Settings::default()
+        };
+        let hiding_sidebar = Settings {
+            tab_layout: TabLayout::Sidebar,
+            ..hiding.clone()
+        };
+        let least = System {
+            calendar: true,
+            sync_on: true,
+            ..System::default()
+        };
+        let most = System {
+            default_browser: Some(false),
+            login_items: true,
+            calendar: true,
+            app_icons: true,
+            sync_on: true,
+            webkit: true,
+            updater: true,
+            official_plugins: true,
+            official_ai: true,
+            top_tabs: None,
+        };
+        for (glass, system) in [(false, least), (true, most)] {
+            crate::look::note_liquid_glass_available(glass);
+            for row in ROWS.iter().filter(|row| !row.needs.is_empty()) {
+                let reachable = [&sidebar, &top]
+                    .iter()
+                    .any(|settings| row.shown_in(settings, &system));
+                assert!(reachable || !glass, "{} can never be shown", row.id);
+                for current in [&Settings::default(), &hiding, &hiding_sidebar] {
+                    let listed = search_in(row.title, current, &system)
+                        .iter()
+                        .any(|hit| hit.id == row.id);
+                    assert_eq!(listed, reachable, "{} with Liquid Glass {glass}", row.id);
+                }
+            }
+        }
+        crate::look::note_liquid_glass_available(true);
+    }
+
+    #[test]
+    fn search_leaves_out_engine_rows_where_webkit_is_not_offered() {
+        let chromium = Settings {
+            engine_mode: ardia_state::settings::EngineMode::Chromium,
+            ..Settings::default()
+        };
+        let mut seen = Vec::new();
+        for (glass, webkit) in [(true, false), (false, true)] {
+            crate::look::note_liquid_glass_available(glass);
+            let system = System {
+                webkit,
+                ..System::default()
+            };
+            for id in [
+                "advanced.pageEngine",
+                "advanced.websiteEngines",
+                "advanced.offerWebKitForProtectedVideo",
+                "advanced.webKitFraudWarnings",
+                "advanced.enginesDiffer",
+            ] {
+                let title = find(id).expect("row").title;
+                let listed = search_in(title, &chromium, &system)
+                    .iter()
+                    .any(|row| row.id == id);
+                seen.push((id, webkit, listed));
+            }
+        }
+        crate::look::note_liquid_glass_available(true);
+        for (id, webkit, listed) in seen {
+            assert_eq!(listed, webkit, "{id} with WebKit {webkit}");
+        }
     }
 }

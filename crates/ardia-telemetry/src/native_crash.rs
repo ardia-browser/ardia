@@ -42,6 +42,7 @@ pub const THIRD_PARTY_IMAGE: &str = "third party";
 pub struct Report {
     pub time: f64,
     pub file_time: f64,
+    pub file_name: String,
     pub process: String,
     pub frames: Vec<NativeFrame>,
     pub exception_frames: Vec<NativeFrame>,
@@ -824,6 +825,7 @@ pub fn parse(contents: &[u8], owner: &Owner, modified_ms: f64) -> Option<Report>
     Some(Report {
         time: report_time_exact(body.get("captureTime")).unwrap_or(modified_ms),
         file_time: modified_ms,
+        file_name: String::new(),
         process: process.to_owned(),
         frames,
         exception_frames: simplified(body.get("lastExceptionBacktrace"), &images),
@@ -861,7 +863,13 @@ pub fn reports_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Logs/DiagnosticReports"))
 }
 
-pub fn read_since(dir: &Path, since: f64, owner: &Owner) -> Vec<Report> {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cursor {
+    pub time: f64,
+    pub names: Vec<String>,
+}
+
+pub fn read_since(dir: &Path, cursor: &Cursor, owner: &Owner) -> Vec<Report> {
     let executable_name = owner.executable.rsplit('/').next().unwrap_or("").to_owned();
     let prefixes: Vec<String> = std::iter::once(executable_name)
         .chain(owner.helpers.iter().map(|(n, _)| n.clone()))
@@ -887,10 +895,13 @@ pub fn read_since(dir: &Path, since: f64, owner: &Owner) -> Vec<Report> {
                 .duration_since(std::time::UNIX_EPOCH)
                 .ok()?
                 .as_millis() as f64;
-            if modified <= since {
+            if modified < cursor.time || (modified == cursor.time && cursor.names.contains(&name)) {
                 return None;
             }
-            parse(&std::fs::read(entry.path()).ok()?, owner, modified)
+            parse(&std::fs::read(entry.path()).ok()?, owner, modified).map(|report| Report {
+                file_name: name.clone(),
+                ..report
+            })
         })
         .collect();
     reports.sort_by(|a, b| a.file_time.total_cmp(&b.file_time));
@@ -904,6 +915,41 @@ pub fn read_since(dir: &Path, since: f64, owner: &Owner) -> Vec<Report> {
         .collect();
     kept.sort_by(|a, b| a.file_time.total_cmp(&b.file_time));
     kept
+}
+
+pub fn advance(cursor: &Cursor, reports: &[Report]) -> Option<Cursor> {
+    let newest = reports
+        .iter()
+        .map(|r| r.file_time)
+        .fold(f64::NEG_INFINITY, f64::max);
+    if newest < cursor.time {
+        return None;
+    }
+    let mut names: Vec<String> = reports
+        .iter()
+        .filter(|r| r.file_time == newest)
+        .map(|r| r.file_name.clone())
+        .collect();
+    if newest == cursor.time {
+        names.extend(cursor.names.iter().cloned());
+    }
+    names.sort();
+    names.dedup();
+    let next = Cursor {
+        time: newest,
+        names,
+    };
+    (next != *cursor).then_some(next)
+}
+
+fn saved_cursor(client: &Client) -> Cursor {
+    Cursor {
+        time: client.saved_number("crashCursor").unwrap_or(0) as f64,
+        names: client
+            .saved_text("crashCursorNames")
+            .map(|text| text.lines().map(str::to_owned).collect())
+            .unwrap_or_default(),
+    }
 }
 
 fn whole(value: Option<i64>) -> Option<i64> {
@@ -1010,13 +1056,11 @@ pub fn report_new(
     consent: Option<&Consent>,
     context: &dyn Fn(&Report) -> Map<String, Value>,
 ) -> usize {
-    let since = client.saved_number("crashCursor").unwrap_or(0) as f64;
-    let reports = read_since(dir, since, owner);
+    let cursor = saved_cursor(client);
+    let reports = read_since(dir, &cursor, owner);
     let now = now_ms();
-    let mut latest = since;
     let mut sent = 0;
     for report in &reports {
-        latest = latest.max(report.file_time);
         let (mut props, raw) = properties(report, now);
         props.extend(context(report));
         if client.capture(
@@ -1033,12 +1077,11 @@ pub fn report_new(
             sent += 1;
         }
     }
-    let floor = client.saved_number("crashCursor").unwrap_or(0) as f64;
-    if latest > floor {
-        client.save_fields(Map::from_iter([(
-            "crashCursor".to_owned(),
-            json!(latest as i64),
-        )]));
+    if let Some(next) = advance(&cursor, &reports) {
+        client.save_fields(Map::from_iter([
+            ("crashCursor".to_owned(), json!(next.time as i64)),
+            ("crashCursorNames".to_owned(), json!(next.names.join("\n"))),
+        ]));
     }
     sent
 }
@@ -1306,6 +1349,41 @@ mod tests {
         assert!(!text.contains("secret"));
         assert!(text.contains("<path>"));
         assert_eq!(raw["crash_images"].as_array().map(Vec::len), Some(1));
+    }
+
+    fn write_report(dir: &Path, name: &str, at: std::time::SystemTime) {
+        let path = dir.join(name);
+        std::fs::write(&path, ips()).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_report_written_in_the_cursors_millisecond_is_still_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_800_000_000_123);
+        write_report(dir.path(), "Ardia-first.ips", stamp);
+        let first = read_since(dir.path(), &Cursor::default(), &owner());
+        let cursor = advance(&Cursor::default(), &first).unwrap();
+        write_report(dir.path(), "Ardia-second.ips", stamp);
+        let later = read_since(dir.path(), &cursor, &owner());
+        let names: Vec<&str> = later.iter().map(|r| r.file_name.as_str()).collect();
+        assert_eq!(names, ["Ardia-second.ips"]);
+    }
+
+    #[test]
+    fn a_report_already_sent_at_the_cursors_millisecond_is_not_sent_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_800_000_000_123);
+        write_report(dir.path(), "Ardia-first.ips", stamp);
+        let first = read_since(dir.path(), &Cursor::default(), &owner());
+        let cursor = advance(&Cursor::default(), &first).unwrap();
+        assert!(read_since(dir.path(), &cursor, &owner()).is_empty());
+        assert!(advance(&cursor, &[]).is_none());
     }
 
     #[test]

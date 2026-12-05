@@ -753,6 +753,26 @@ pub(crate) fn group_panel_rows(window: &str, key: &TabId, cx: &App) -> Option<Ve
 }
 
 #[cfg(test)]
+pub(crate) fn group_panel_palette(
+    window: &str,
+    key: &TabId,
+    cx: &App,
+) -> Option<crate::look::Palette> {
+    group_panel_body(window, key)?
+        .downcast::<panel::GroupPanel>()
+        .ok()
+        .map(|panel| panel.read(cx).palette())
+}
+
+#[cfg(test)]
+pub(crate) fn group_panel_selected_row(window: &str, key: &TabId, cx: &App) -> Option<TabId> {
+    group_panel_body(window, key)?
+        .downcast::<panel::GroupPanel>()
+        .ok()
+        .and_then(|panel| panel.read(cx).selected_row())
+}
+
+#[cfg(test)]
 pub(crate) fn group_panel_query(window: &str, key: &TabId, cx: &App) -> Option<String> {
     group_panel_body(window, key)?
         .downcast::<panel::GroupPanel>()
@@ -848,7 +868,9 @@ fn group_panel_card(
             .filter(|_| crate::sidebar::hover_card::presents(&build_window, &build_key))
             .and_then(|view| view.downcast::<panel::GroupPanel>().ok());
         if let Some(panel) = presented {
-            panel.update(cx, |panel, cx| panel.refresh_rows(rows, favicons, cx));
+            panel.update(cx, |panel, cx| {
+                panel.refresh(rows, favicons, (p, glass.clone()), cx)
+            });
             return;
         }
         let view = panel::GroupPanel::build(

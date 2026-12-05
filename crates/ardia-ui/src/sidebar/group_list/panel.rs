@@ -131,17 +131,7 @@ impl GroupPanel {
         cx.new(|cx| {
             let input = cx.new(|cx| {
                 let mut input = TextInput::new("Search Tabs", cx);
-                input.set_style(
-                    InputStyle {
-                        text: p.text,
-                        placeholder: p.placeholder,
-                        caret: p.text,
-                        selection: p.row_selected,
-                        font_size: search_font(),
-                        weight: FontWeight::NORMAL,
-                    },
-                    cx,
-                );
+                input.set_style(search_style(&p), cx);
                 input
             });
             let events = cx.subscribe_in(
@@ -189,15 +179,33 @@ impl GroupPanel {
         self.input.focus_handle(cx)
     }
 
-    pub fn refresh_rows(
+    pub fn refresh(
         &mut self,
         rows: Vec<PanelTab>,
         favicons: Vec<(TabId, Favicon)>,
+        look: (Palette, Option<Look>),
         cx: &mut Context<Self>,
     ) {
+        let (p, glass) = look;
         self.all = rows;
         self.favicons = favicons;
+        self.p = p;
+        self.glass = glass;
+        self.input
+            .update(cx, |input, cx| input.set_style(search_style(&p), cx));
+        self.selected = self.selected.min(self.shown().len().saturating_sub(1));
+        self.scroll.scroll_to_item(self.selected);
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn palette(&self) -> Palette {
+        self.p
+    }
+
+    #[cfg(test)]
+    pub(crate) fn selected_row(&self) -> Option<TabId> {
+        self.shown().get(self.selected).map(|row| row.id.clone())
     }
 
     #[cfg(test)]
@@ -324,6 +332,17 @@ impl GroupPanel {
             .iter()
             .find(|(id, _)| id == tab)
             .map(|(_, f)| f)
+    }
+}
+
+fn search_style(p: &Palette) -> InputStyle {
+    InputStyle {
+        text: p.text,
+        placeholder: p.placeholder,
+        caret: p.text,
+        selection: p.row_selected,
+        font_size: search_font(),
+        weight: FontWeight::NORMAL,
     }
 }
 

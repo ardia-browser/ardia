@@ -128,6 +128,7 @@ internal class WebViewPage(
         }
     }
     private var pendingVisit: VisitKind? = null
+    private var unvisited: Pair<String, VisitKind>? = null
     private val coverNavigation = PageCoverNavigation<Navigation, NavigationPage>(SystemClock::uptimeMillis)
     internal val coverNavigationAborted = coverNavigation.aborted
 
@@ -234,6 +235,7 @@ internal class WebViewPage(
         val url = mutableState.value.url
         val pending = pendingUrl
         pendingUrl = null
+        failedUrl = null
         when {
             popup != null -> {
                 pendingVisit = VisitKind.Link
@@ -1021,16 +1023,30 @@ internal class WebViewPage(
         val sinceLastCommit = now - lastCommitAt
         lastCommitAt = now
         update { it.copy(url = url, canGoBack = web.canGoBack(), canGoForward = web.canGoForward()) }
-        if (isReload) return
+        if (!ErrorPages.takesFromPage(failedUrl)) {
+            val reloaded = previous != null && BrowserUrl.withoutFragment(previous) == BrowserUrl.withoutFragment(url)
+            val held = unvisited
+            unvisited = when {
+                kind != null && kind != VisitKind.Restored -> url to kind
+                reloaded || kind == VisitKind.Restored -> held
+                isReload && held != null -> url to held.second
+                else -> url to VisitKind.Link
+            }
+            return
+        }
+        val moved = previous == null || BrowserUrl.withoutFragment(previous) != BrowserUrl.withoutFragment(url)
+        val retried = unvisited?.takeIf { (isReload && moved) || BrowserUrl.withoutFragment(it.first) == BrowserUrl.withoutFragment(url) }?.second
+        unvisited = null
+        if (isReload && retried == null) return
         val visit = when {
+            retried != null -> retried
             kind != null -> kind
             previous != null && BrowserUrl.withoutFragment(previous) == BrowserUrl.withoutFragment(url) -> null
             previous != null && sinceLastCommit < CLIENT_REDIRECT_WINDOW_MILLIS -> VisitKind.Redirect
             else -> VisitKind.Link
         }
         if (visit == null) return
-        val title = if (ErrorPages.takesFromPage(failedUrl)) cleanTitle(web.title, url) else mutableState.value.title
-        mutableEvents.tryEmit(PageEvent.Visited(url, title, visit))
+        mutableEvents.tryEmit(PageEvent.Visited(url, cleanTitle(web.title, url), visit))
     }
 
     private fun rendererNavigationKind(hasGesture: Boolean): VisitKind = when {

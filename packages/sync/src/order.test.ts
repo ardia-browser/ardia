@@ -19,3 +19,11 @@ test("new siblings find the next kept position once, not once per sibling", () =
   assert.equal(positions[2000], "V");
   for (let i = 1; i < positions.length; i++) assert.ok(positions[i - 1]! < positions[i]!, `${positions[i - 1]} < ${positions[i]}`);
 });
+
+test("a position outside base-62 is not kept as an anchor", () => {
+  const positions = assignPositions(["A", "B#", "C"]);
+  assert.equal(positions[0], "A");
+  assert.equal(positions[2], "C");
+  assert.match(positions[1]!, /^[0-9A-Za-z]+$/);
+  assert.ok(positions[0]! < positions[1]! && positions[1]! < positions[2]!, positions.join(" "));
+});

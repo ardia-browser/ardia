@@ -19,3 +19,10 @@ test("new siblings find the next kept position once, not once per sibling", () =
   assert.equal(positions[2000], "V");
   for (let i = 1; i < positions.length; i++) assert.ok(positions[i - 1]! < positions[i]!, `${positions[i - 1]} < ${positions[i]}`);
 });
+
+test("a long anchor position does not exhaust the call stack", () => {
+  const anchor = "z".repeat(20000);
+  const positions = assignPositions([anchor, undefined]);
+  assert.equal(positions[0], anchor);
+  assert.equal(positions[1], `${anchor}V`);
+});

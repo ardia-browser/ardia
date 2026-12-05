@@ -1371,19 +1371,23 @@ function PanelIncognitoToggle() {
   return (
     <View style={styles.panelIncognitoRow}>
       {showLabel || retainLabel ? (
-        <Animated.Text
-          testID="trayIncognitoLabel"
-          pointerEvents="none"
-          numberOfLines={1}
-          style={[
-            styles.panelIncognitoLabel,
-            showLabel ? styles.panelIncognitoLabelFlow : styles.panelIncognitoLabelLeaving,
-            { color: searchPanel.incognito.label },
-            labelMotion,
-          ]}
+        <Pressable
+          accessible={false}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          disabled={!showLabel}
+          pointerEvents={showLabel ? "auto" : "none"}
+          onPress={toggleTrayIncognito}
+          style={showLabel ? styles.panelIncognitoLabelFlow : styles.panelIncognitoLabelLeaving}
         >
-          {INCOGNITO}
-        </Animated.Text>
+          <Animated.Text
+            testID="trayIncognitoLabel"
+            numberOfLines={1}
+            style={[styles.panelIncognitoLabel, { color: searchPanel.incognito.label }, labelMotion]}
+          >
+            {INCOGNITO}
+          </Animated.Text>
+        </Pressable>
       ) : null}
       <ToggleIconButton testID="trayIncognito" checked={on} onChange={toggleTrayIncognito} label={INCOGNITO} role="switch" visual={searchPanel.eyes} style={styles.panelIncognitoToggle}>
         <View testID="trayIncognitoGlyph">
@@ -1794,6 +1798,8 @@ const styles = StyleSheet.create({
   },
   panelIncognitoLabel: { fontSize: searchPanel.incognitoLabel, fontWeight: "600" },
   panelIncognitoLabelFlow: {
+    height: searchPanel.accessorySlot,
+    justifyContent: "center",
     paddingStart: space.xs,
     marginEnd: searchPanel.eyesGap - (searchPanel.accessorySlot - searchPanel.eyes) / 2,
   },

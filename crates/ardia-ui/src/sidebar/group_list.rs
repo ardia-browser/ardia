@@ -724,12 +724,38 @@ fn group_panel_body(window: &str, key: &TabId) -> Option<gpui::AnyView> {
 }
 
 #[cfg(test)]
+pub(crate) fn group_panel_query(window: &str, key: &TabId, cx: &App) -> Option<String> {
+    group_panel_body(window, key)?
+        .downcast::<panel::GroupPanel>()
+        .ok()
+        .map(|panel| panel.read(cx).query().to_owned())
+}
+
+#[cfg(test)]
+pub(crate) fn group_panel_input_focused(
+    window_key: &str,
+    key: &TabId,
+    window: &Window,
+    cx: &App,
+) -> bool {
+    group_panel_body(window_key, key)
+        .and_then(|view| view.downcast::<panel::GroupPanel>().ok())
+        .is_some_and(|panel| panel.read(cx).input_focused(window, cx))
+}
+
+#[cfg(test)]
 pub(crate) fn group_panel_count() -> usize {
     GROUP_PANELS.with(|panels| panels.borrow().len())
 }
 
+const GROUP_PANEL_KEY: &str = "group-panel:";
+
 pub fn group_panel_key(group: &GroupId) -> TabId {
-    TabId::new(format!("group-panel:{}", group.as_str()))
+    TabId::new(format!("{GROUP_PANEL_KEY}{}", group.as_str()))
+}
+
+pub fn is_group_panel_key(key: &TabId) -> bool {
+    key.as_str().starts_with(GROUP_PANEL_KEY)
 }
 
 fn group_panel_card(
@@ -763,7 +789,10 @@ fn group_panel_card(
     let build_window = c.window.id.as_str().to_owned();
     let also = move |hovered: &bool, window: &mut Window, cx: &mut App| {
         header_hover(hovered, window, cx);
-        if !*hovered {
+        if !*hovered
+            || (crate::sidebar::hover_card::presents(&build_window, &build_key)
+                && group_panel_body(&build_window, &build_key).is_some())
+        {
             return;
         }
         let rows = panel::panel_rows(&state, group_id.as_str());
@@ -789,13 +818,20 @@ fn group_panel_card(
                 )
             })
             .collect();
-        let view =
-            panel::GroupPanel::build(rows, favicons, emit.clone(), p, glass.clone(), window, cx);
+        let view = panel::GroupPanel::build(
+            rows,
+            favicons,
+            emit.clone(),
+            (p, glass.clone()),
+            (build_window.clone(), build_key.clone()),
+            window,
+            cx,
+        );
         remember_group_panel(&build_window, build_key.clone(), view);
     };
     let body_key = key.clone();
     let body_window = c.window.id.as_str().to_owned();
-    crate::sidebar::hover_card::attach_card(row, c, &key, panel::WIDTH, also, move || {
+    crate::sidebar::hover_card::attach_panel(row, c, &key, panel::WIDTH, also, move || {
         group_panel_body(&body_window, &body_key)
             .map_or_else(|| div().into_any_element(), |view| view.into_any_element())
     })

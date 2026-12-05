@@ -401,7 +401,7 @@ fn page_button(bar: &Bar, tab: &Tab) -> AnyElement {
     if c.state.settings.show_bookmarks {
         let bookmarked = c
             .state
-            .bookmarks_of(&tab.profile_id)
+            .bookmarks_of(&crate::bookmarks_bar::bookmark_profile(&tab.profile_id))
             .is_some_and(|tree| tree.find_url(&tab.url).is_some());
         bar.field(
             "url-bookmark",
@@ -410,16 +410,16 @@ fn page_button(bar: &Bar, tab: &Tab) -> AnyElement {
             } else {
                 Icon::Bookmark
             },
-            if bookmarked {
-                SharedString::new_static("Remove Bookmark")
-            } else {
-                crate::content::find_bar::with_shortcut(
-                    "Bookmark This Page",
-                    crate::keybindings::hint(c.state, "bookmarkPage"),
-                )
-            },
+            crate::content::find_bar::with_shortcut(
+                if bookmarked {
+                    "Edit Bookmark"
+                } else {
+                    "Bookmark This Page"
+                },
+                crate::keybindings::hint(c.state, "bookmarkPage"),
+            ),
             false,
-            vec![crate::bookmarks_bar::toggle_message(c, tab)],
+            vec![crate::bookmarks_bar::bookmark_tab_message(&tab.id)],
         )
     } else {
         bar.field(

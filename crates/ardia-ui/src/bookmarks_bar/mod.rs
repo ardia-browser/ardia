@@ -1939,12 +1939,19 @@ impl RenderOnce for LayerView {
     }
 }
 
-pub fn bookmark_page(ctx: &BarCtx, window_ref: &mut Window, cx: &mut App) {
+pub fn bookmark_page(ctx: &BarCtx, tab: Option<&str>, window_ref: &mut Window, cx: &mut App) {
     let state = ctx.host.store().snapshot();
-    let Some(tab) = state.active_tab(ctx.window.as_str()).cloned() else {
+    let tab = match tab {
+        Some(id) => state
+            .tab(id)
+            .filter(|tab| tab.window_id == ctx.window)
+            .cloned(),
+        None => state.active_tab(ctx.window.as_str()).cloned(),
+    };
+    let Some(tab) = tab else {
         return;
     };
-    if tab.url.is_empty() {
+    if tab.url.is_empty() || bookmark_profile(&tab.profile_id) != ctx.profile {
         return;
     }
     let existing = state.bookmarks_of(&ctx.profile).and_then(|tree| {
@@ -1955,13 +1962,18 @@ pub fn bookmark_page(ctx: &BarCtx, window_ref: &mut Window, cx: &mut App) {
             })
             .map(|n| n.id().clone())
     });
+    let saved_before = existing.is_some();
     let title = tab.display_title();
     let url = tab.url.clone();
     let id =
         existing.or_else(|| edits::add_url_to_bar(ctx.host.store(), &ctx.profile, &title, &url));
     if let Some(id) = id {
-        dialog::open_added(ctx, id, window_ref, cx);
+        dialog::open_added(ctx, id, saved_before, window_ref, cx);
     }
+}
+
+pub fn bookmark_tab_message(tab: &ardia_state::TabId) -> Msg {
+    Msg::Command(gpui::SharedString::from(format!("bookmarkPage:{tab}")))
 }
 
 pub fn toggle_tab_bookmark(host: &Arc<dyn UiHost>, window: &WindowId) {
@@ -2024,27 +2036,6 @@ pub fn export_bookmarks(host: &Arc<dyn UiHost>, window: &WindowId) {
     host.export_bookmarks(window.clone(), bookmark_profile(&shown.profile_id));
 }
 
-pub fn toggle_message(c: &Chrome, tab: &ardia_state::tabs::Tab) -> Msg {
-    let profile = bookmark_profile(&tab.profile_id);
-    let found = c.state.bookmarks_of(&profile).and_then(|tree| {
-        tree.nodes()
-            .find(|n| {
-                matches!(n, BookmarkNode::Url { url, .. } if url == &tab.url)
-                    && within_roots(tree, n.id())
-            })
-            .map(|n| n.id().clone())
-    });
-    match found {
-        Some(id) => Msg::Store(Action::RemoveBookmark { profile, id }),
-        None => Msg::Store(Action::AddBookmark {
-            profile,
-            parent: None,
-            title: tab.display_title(),
-            url: tab.url.clone(),
-        }),
-    }
-}
-
 pub fn run_command(
     ctx: &BarCtx,
     command: ardia_state::commands::Command,
@@ -2054,7 +2045,7 @@ pub fn run_command(
 ) {
     use ardia_state::commands::Command;
     match command {
-        Command::BookmarkPage => bookmark_page(ctx, window, cx),
+        Command::BookmarkPage => bookmark_page(ctx, arg, window, cx),
         Command::BookmarkAllTabs => bookmark_all_tabs(ctx, window, cx),
         Command::ExportBookmarks => export_bookmarks(&ctx.host, &ctx.window),
         Command::AddFolderToSidebar => {

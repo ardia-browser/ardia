@@ -1133,7 +1133,7 @@ fn pip_tile(c: &Chrome, tab: &ardia_state::TabId, pip: bool) -> AnyElement {
 
 fn bookmark_of(c: &Chrome, tab: &Tab) -> Option<ardia_state::ids::BookmarkId> {
     c.state
-        .bookmarks_of(&tab.profile_id)
+        .bookmarks_of(&crate::bookmarks_bar::bookmark_profile(&tab.profile_id))
         .filter(|_| !tab.url.is_empty())
         .and_then(|tree| tree.find_url(&tab.url).map(|node| node.id().clone()))
 }
@@ -1158,18 +1158,7 @@ fn actions(c: &Chrome, tab: &Tab) -> Vec<AnyElement> {
     ));
     if !tab.url.is_empty() && c.state.settings.show_bookmarks {
         let existing = bookmark_of(c, tab);
-        let msg = match existing.clone() {
-            Some(id) => Msg::Store(ardia_state::Action::RemoveBookmark {
-                profile: tab.profile_id.clone(),
-                id,
-            }),
-            None => Msg::Store(ardia_state::Action::AddBookmark {
-                profile: tab.profile_id.clone(),
-                parent: None,
-                title: tab.display_title(),
-                url: tab.url.clone(),
-            }),
-        };
+        let msg = crate::bookmarks_bar::bookmark_tab_message(&tab.id);
         out.push(action_tile(
             c,
             "bookmark",

@@ -830,3 +830,124 @@ fn bar_favicons_on_a_light_site_take_the_sites_ink_in_a_dark_window(cx: &mut Tes
     );
     assert!(!scoped.dark);
 }
+
+fn run_bookmark_message(browser: &Browser, cx: &mut TestAppContext, tab: &ardia_state::TabId) {
+    let crate::msg::Msg::Command(id) = crate::bookmarks_bar::bookmark_tab_message(tab) else {
+        panic!("the bookmark button sends a command");
+    };
+    browser
+        .handle
+        .update(cx, |view, window, cx| view.run_command(&id, window, cx))
+        .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_bookmark_button_on_a_saved_page_opens_the_dialog_and_keeps_the_bookmark(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let tab = browser.active();
+    run_bookmark_message(&browser, cx, &tab);
+    assert!(browser.bounds(cx, "bookmark-dialog").is_some());
+    assert_eq!(bar_titles(&browser).len(), 1);
+    browser.click(cx, "bookmark-dialog-button:Done");
+    assert!(browser.bounds(cx, "bookmark-dialog").is_none());
+    run_bookmark_message(&browser, cx, &tab);
+    assert!(
+        browser.bounds(cx, "bookmark-dialog").is_some(),
+        "a second press opens the dialog to edit it"
+    );
+    assert_eq!(
+        bar_titles(&browser).len(),
+        1,
+        "a second press doesn't delete the bookmark or add another"
+    );
+}
+
+#[gpui::test]
+fn the_hover_card_bookmarks_the_tab_it_shows_not_the_active_one(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let behind = browser
+        .host
+        .store()
+        .dispatch(Action::NewTab {
+            window: browser.window.clone(),
+            tab: ardia_state::NewTab {
+                url: Some("https://behind.example/".into()),
+                background: true,
+                ..ardia_state::NewTab::default()
+            },
+        })
+        .ok()
+        .and_then(|outcome| outcome.tab)
+        .expect("a background tab");
+    cx.run_until_parked();
+    run_bookmark_message(&browser, cx, &behind);
+    let state = browser.state();
+    let tree = state.bookmarks_of(&profile(&browser)).unwrap();
+    assert!(tree.find_url("https://behind.example/").is_some());
+    assert_eq!(
+        bar_titles(&browser).len(),
+        1,
+        "only the shown tab was bookmarked"
+    );
+}
+
+#[gpui::test]
+fn a_tab_from_another_profile_never_bookmarks_into_the_window_s_tree(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let home = profile(&browser);
+    browser.act(
+        cx,
+        Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        },
+    );
+    let work = browser
+        .state()
+        .profile_order
+        .iter()
+        .find(|p| {
+            browser
+                .state()
+                .profile(p.as_str())
+                .is_some_and(|p| p.name == "Work")
+        })
+        .cloned()
+        .expect("a work profile");
+    let other = browser
+        .host
+        .store()
+        .dispatch(Action::NewTab {
+            window: browser.window.clone(),
+            tab: ardia_state::NewTab {
+                url: Some("https://work.example/".into()),
+                background: true,
+                profile: Some(work.clone()),
+                ..ardia_state::NewTab::default()
+            },
+        })
+        .ok()
+        .and_then(|outcome| outcome.tab)
+        .expect("a work tab");
+    cx.run_until_parked();
+    assert_eq!(
+        profile(&browser),
+        home,
+        "the window still shows the home profile"
+    );
+    run_bookmark_message(&browser, cx, &other);
+    let state = browser.state();
+    for tree_of in [&home, &work] {
+        assert!(
+            state
+                .bookmarks_of(tree_of)
+                .is_none_or(|tree| tree.find_url("https://work.example/").is_none()),
+            "no bookmark lands in {tree_of}'s tree"
+        );
+    }
+    assert!(browser.bounds(cx, "bookmark-dialog").is_none());
+}

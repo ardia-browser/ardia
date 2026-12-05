@@ -68,6 +68,12 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     if let Err(problem) = c.handoff_room(&tab) {
         return done(Err(refused(problem)));
     }
+    if let Some(holder) = ardia_state::pin_share::holder_of(&state, &tab)
+        && holder.id != tab
+        && let Err(problem) = c.handoff_room(&holder.id)
+    {
+        return done(Err(refused(problem)));
+    }
     let wait = Duration::from_secs(seconds).min(
         crate::request_ticket::current()
             .map_or(HANDOFF_WAIT, |ticket| ticket.left())

@@ -78,12 +78,11 @@ impl HandoffBook {
         self.by_tab.remove(tab)
     }
 
-    pub fn take_tab(&mut self, tab: &TabId) -> Option<Pending> {
-        self.by_tab.remove(tab)
-    }
-
-    pub fn tabs(&self) -> Vec<TabId> {
-        self.by_tab.keys().cloned().collect()
+    pub fn entries(&self) -> Vec<(TabId, String)> {
+        self.by_tab
+            .iter()
+            .map(|(tab, pending)| (tab.clone(), pending.id.clone()))
+            .collect()
     }
 
     pub fn take_connection(&mut self, connection: u64) -> Vec<Pending> {
@@ -155,20 +154,14 @@ impl AppCoordinator {
     }
 
     pub(crate) fn end_closed_handoffs(&self) {
+        let held = self.bridge.lock().handoffs.entries();
+        if held.is_empty() {
+            return;
+        }
         let state = self.store().snapshot();
-        let ended: Vec<TabId> = {
-            let bridge = self.bridge.lock();
-            bridge
-                .handoffs
-                .tabs()
-                .into_iter()
-                .filter(|tab| state.tab(tab.as_str()).is_none())
-                .collect()
-        };
-        for tab in ended {
-            let taken = self.bridge.lock().handoffs.take_tab(&tab);
-            if let Some(pending) = taken {
-                self.finish_handoff(pending, Outcome::Closed);
+        for (tab, id) in held {
+            if state.tab(tab.as_str()).is_none() {
+                self.end_handoff(&tab, &id, Outcome::Closed);
             }
         }
     }

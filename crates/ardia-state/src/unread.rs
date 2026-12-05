@@ -29,6 +29,7 @@ const UNREAD_LABEL_WORDS: &[&str] = &[
     "alerts",
 ];
 const STAR_MEANS_UNREAD: &[&str] = &["slack.com"];
+const ANY_LABEL_SITES: &[&str] = &["mail.google.com"];
 const PHRASE_TAILS: &[&str] = &[
     "unread",
     "new messages",
@@ -217,7 +218,7 @@ fn label_count(segment: &[char], host: &str) -> Option<Unread> {
         return None;
     }
     let label: String = label.iter().collect();
-    label_means_unread(&label, host)
+    (on_site(host, ANY_LABEL_SITES) || label_means_unread(&label, host))
         .then(|| count_of(&counted))
         .flatten()
 }
@@ -418,6 +419,33 @@ mod tests {
         );
         assert_eq!(unread_in_title("Slack (9)", "app.slack.com"), count("9"));
         assert_eq!(unread_in_title("Season (4)", "tv.com"), None);
+    }
+
+    #[test]
+    fn gmail_counts_read_in_every_interface_language() {
+        assert_eq!(
+            unread_in_title("Posteingang (3) - me@x.com - Gmail", "mail.google.com"),
+            count("3")
+        );
+        assert_eq!(
+            unread_in_title(
+                "Boîte de réception (3) - me@x.com - Gmail",
+                "mail.google.com"
+            ),
+            count("3")
+        );
+        assert_eq!(
+            unread_in_title("Recibidos (12) - me@x.com - Gmail", "mail.google.com"),
+            count("12")
+        );
+        assert_eq!(
+            unread_in_title("Posteingang (3) - me@x.com - Gmail", "example.com"),
+            None
+        );
+        assert_eq!(
+            unread_in_title("Posteingang (0) - me@x.com - Gmail", "mail.google.com"),
+            None
+        );
     }
 
     #[test]

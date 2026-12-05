@@ -5758,6 +5758,10 @@ impl UiHost for AppCoordinator {
         self.dismiss_control_pill_now();
     }
 
+    fn answer_handoff(&self, tab: TabId, id: String, done: bool) {
+        self.answer_handoff_now(&tab, &id, done);
+    }
+
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
         log::debug!("focusing the page of {tab_id}");
         if crate::webkit::page::has(&tab_id) {

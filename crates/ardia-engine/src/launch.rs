@@ -106,6 +106,7 @@ impl LaunchOptions {
             self.unfocused_full_screen_switch(),
             "--profile-directory=Default".into(),
             "--js-flags=--no-memory-reducer".into(),
+            "--webrtc-ip-handling-policy=default".into(),
         ];
         if self.mock_keychain {
             args.push("--use-mock-keychain".into());
@@ -415,6 +416,16 @@ mod tests {
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn webrtc_binds_every_interface_as_chrome_does_so_calls_connect_over_a_vpn() {
+        let args = LaunchOptions::new("/tmp/scratch/Chromium").to_args();
+        let policy = args
+            .iter()
+            .find(|arg| arg.starts_with("--webrtc-ip-handling-policy="))
+            .expect("the launcher sets the WebRTC IP handling policy");
+        assert_eq!(policy, "--webrtc-ip-handling-policy=default");
     }
 
     #[test]

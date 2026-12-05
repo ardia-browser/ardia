@@ -6,11 +6,19 @@
 
 #include "ardia/win/private_sessions.h"
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/profiles/delete_profile_helper.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_metrics.h"
 
 namespace ardia_win {
 
@@ -68,6 +76,27 @@ void Deliver(std::string name,
   std::move(callback).Run(profile);
 }
 
+void CheckProfileDataRemoved(const base::FilePath& path,
+                             base::TimeTicks deadline,
+                             base::OnceCallback<void(bool)> done) {
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock()}, base::BindOnce(&base::PathExists, path),
+      base::BindOnce(
+          [](base::FilePath path, base::TimeTicks deadline,
+             base::OnceCallback<void(bool)> done, bool exists) {
+            if (!exists || base::TimeTicks::Now() >= deadline) {
+              std::move(done).Run(!exists);
+              return;
+            }
+            base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+                FROM_HERE,
+                base::BindOnce(&CheckProfileDataRemoved, path, deadline,
+                               std::move(done)),
+                base::Milliseconds(250));
+          },
+          path, deadline, std::move(done)));
+}
+
 }
 
 ProfileName ParseProfileName(std::string_view name,
@@ -114,6 +143,10 @@ void WithProfile(std::string_view name,
   ProfileName parsed = ParseProfileName(name, empty_original);
   ProfileManager* manager = g_browser_process->profile_manager();
   base::FilePath path = ProfilePath(parsed);
+  if (IsProfileDirectoryMarkedForDeletion(path)) {
+    std::move(callback).Run(nullptr);
+    return;
+  }
   if (Profile* loaded = manager->GetProfileByPath(path)) {
     Deliver(std::string(name), parsed.off_the_record, std::move(callback),
             loaded);
@@ -123,6 +156,27 @@ void WithProfile(std::string_view name,
       path,
       base::BindOnce(&Deliver, std::string(name), parsed.off_the_record,
                      std::move(callback)));
+}
+
+void DeleteProfileData(const ProfileName& name,
+                       base::OnceCallback<void(bool)> done) {
+  ProfileManager* manager =
+      g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager || name.off_the_record || name.directory.empty()) {
+    std::move(done).Run(false);
+    return;
+  }
+  const base::FilePath path = ProfilePath(name);
+  if (!manager->IsAllowedProfilePath(path)) {
+    std::move(done).Run(false);
+    return;
+  }
+  if (manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path)) {
+    manager->GetDeleteProfileHelper().MaybeScheduleProfileForDeletion(
+        path, base::DoNothing(), ProfileMetrics::DELETE_PROFILE_SETTINGS);
+  }
+  CheckProfileDataRemoved(path, base::TimeTicks::Now() + base::Seconds(5),
+                          std::move(done));
 }
 
 std::string NameOfProfilePath(const base::FilePath& path) {

@@ -34,6 +34,7 @@ import { AddressesPage, CardsPage } from "./ProfileAutofill";
 import { ExtensionPage, ExtensionsSection } from "./ProfileExtensions";
 import { SitePage, SitesPage } from "./SiteSettings";
 import { homeRelative } from "../../../lib/homePath";
+import { confirmInSettings } from "../SettingsConfirmation";
 
 export function ProfilesPane({ profileId: chosen, detail }: SettingsPlace) {
   const profileId = useSelectedProfile(chosen);
@@ -259,7 +260,7 @@ function DataSection({ profileId }: { profileId: string }) {
             kind="destructive"
             disabled={only}
             onPress={() =>
-              void deleteProfile(profileId).then(() => {
+              void deleteProfile(profileId, undefined, undefined, confirmInSettings).then(() => {
                 if (!currentProfiles()[profileId]) replaceSettingsPlace(null);
               })
             }

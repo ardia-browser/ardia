@@ -1289,7 +1289,7 @@ impl AppCoordinator {
         }
         if update.changes.topics.intersects(Topics::TABS) {
             self.note_tabs_for_file_arms(&update.state);
-            self.end_closed_handoffs(&update.state);
+            self.end_closed_handoffs();
         }
         self.wake();
     }

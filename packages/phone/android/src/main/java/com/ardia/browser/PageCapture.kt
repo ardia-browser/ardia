@@ -59,6 +59,16 @@ internal object PageCapture {
         return bitmap
     }
 
+    fun drawAtNativeScale(view: View, region: Rect, width: Int, height: Int): Bitmap {
+        val frame = drawView(view, region, region.width(), region.height())
+        if (frame.width == width && frame.height == height) return frame
+        return try {
+            Bitmap.createScaledBitmap(frame, width, height, true)
+        } finally {
+            frame.recycle()
+        }
+    }
+
     fun windowCopyIsTrustworthy(view: View): Boolean {
         if (!isVisible(view) || !view.isHardwareAccelerated) return false
         val visible = Rect()
@@ -93,6 +103,10 @@ internal object PageCapture {
     fun isBlank(bitmap: Bitmap, blackIsBlank: Boolean): Boolean = CaptureCheck.isBlank(sample(bitmap, PROBE_GRID), blackIsBlank)
 
     fun isEmptyNavigationFrame(bitmap: Bitmap): Boolean = sample(bitmap, UNIFORM_GRID).all { it ushr 24 == 0 || it == android.graphics.Color.WHITE }
+
+    fun isEmptyFrame(bitmap: Bitmap): Boolean = sample(bitmap, UNIFORM_GRID).all {
+        it ushr 24 == 0 || it == android.graphics.Color.WHITE || it == android.graphics.Color.BLACK
+    }
 
     fun isNearlyUniform(bitmap: Bitmap): Boolean = CaptureCheck.isNearlyUniform(sample(bitmap, UNIFORM_GRID))
 

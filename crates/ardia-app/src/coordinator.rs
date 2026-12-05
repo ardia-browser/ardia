@@ -1233,7 +1233,7 @@ impl AppCoordinator {
         self.touched.lock().insert(window);
     }
 
-    fn note_store_update(&self, update: &Update) {
+    pub(crate) fn note_store_update(&self, update: &Update) {
         for &id in &update.changes.closed_cast_dialogs {
             if self.side.is_owner() {
                 self.close_cast_dialog(id);

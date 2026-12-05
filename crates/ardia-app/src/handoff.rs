@@ -281,6 +281,66 @@ mod tests {
         assert!(!app.handoff_held(&gone), "no card is left behind");
     }
 
+    #[test]
+    fn an_update_from_before_a_tab_existed_never_ends_its_handoff() {
+        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_state::BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(Default::default()),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("handoff-stale"),
+        ));
+        let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
+            std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
+        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        app.start();
+        app.pump();
+        let before_the_tab = app.store().snapshot();
+        let window = app.focused_window().expect("a window");
+        let tab = app
+            .dispatch_action(ardia_state::Action::NewTab {
+                window,
+                tab: ardia_state::NewTab {
+                    url: Some("https://bank.example/".into()),
+                    ..ardia_state::NewTab::default()
+                },
+            })
+            .expect("a tab opens")
+            .tab
+            .expect("its id");
+        let (reply, mut answer) = oneshot::channel();
+        app.begin_handoff(
+            tab.clone(),
+            Pending {
+                id: "fresh".into(),
+                connection: 1,
+                card: HandoffCard::default(),
+                reply,
+            },
+        )
+        .expect("the tab is handed over");
+        app.note_store_update(&ardia_state::Update {
+            revision: 0,
+            changes: std::sync::Arc::new(ardia_state::ChangeSet {
+                topics: ardia_state::Topics::TABS,
+                tabs: Vec::new(),
+                windows: Vec::new(),
+                profiles: Vec::new(),
+                groups: Vec::new(),
+                closed_cast_dialogs: Vec::new(),
+                splits: Vec::new(),
+                cosmetic_only: false,
+                in_memory: false,
+                page_details_only: false,
+                progress_only: false,
+            }),
+            state: before_the_tab,
+            stamp: None,
+        });
+        assert!(app.handoff_held(&tab), "a late update leaves the card");
+        assert_eq!(answer.try_recv(), Ok(None), "and the caller keeps waiting");
+    }
+
     #[cfg(target_os = "macos")]
     mod pressed {
         use std::sync::Arc;

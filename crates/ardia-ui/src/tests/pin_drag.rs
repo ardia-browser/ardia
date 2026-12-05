@@ -299,6 +299,93 @@ fn a_row_dropped_between_two_tiles_lands_between_them(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn top_apps_slide_between_slots_while_a_tile_is_rearranged(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let pinned = docked(
+        &browser,
+        cx,
+        &[
+            "https://one.test/",
+            "https://two.test/",
+            "https://three.test/",
+        ],
+    );
+    let first = bounds_of(&browser, cx, "tile", &pinned[0]);
+    let second_before = bounds_of(&browser, cx, "tile", &pinned[1]);
+    let last = bounds_of(&browser, cx, "tile", &pinned[2]);
+    let target = point(last.right() - px(3.), last.center().y);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    press_and_lift(&mut visual, first.center());
+    let home_gap = visual.debug_bounds("pinned-gap");
+    hover(&mut visual, target);
+    assert_eq!(
+        crate::sidebar::drag::with_drag(browser.window.as_str(), |s| s.spot.clone()),
+        Some(crate::sidebar::drag::DropSpot::Tile(3))
+    );
+    let target_gap = visual
+        .debug_bounds("pinned-gap")
+        .expect("the drag target moves the gap to the requested slot");
+    assert_ne!(
+        Some(target_gap.origin),
+        home_gap.map(|bounds| bounds.origin),
+        "the pinned grid rebuilds when the target slot changes"
+    );
+    visual.executor().advance_clock(Duration::from_millis(100));
+    visual.update(|window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    visual.run_until_parked();
+    let second_mid = visual
+        .debug_bounds(selector("tile", &pinned[1]))
+        .expect("the second tile remains visible while it moves");
+    visual.executor().advance_clock(Duration::from_millis(800));
+    visual.update(|window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    visual.run_until_parked();
+    let second_settled = visual
+        .debug_bounds(selector("tile", &pinned[1]))
+        .expect("the second tile remains visible after it settles");
+    assert!(
+        second_mid.origin.x < second_before.origin.x
+            && second_mid.origin.x > first.origin.x
+            && second_settled.origin == first.origin,
+        "the second tile slides into the lifted tile's home: before={:?}, mid={:?}, settled={:?}",
+        second_before.origin,
+        second_mid.origin,
+        second_settled.origin
+    );
+    let active_drag = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| {
+        (s.dragging.clone(), s.kind, s.lifted)
+    });
+    assert_eq!(
+        active_drag,
+        (
+            Some(pinned[0].clone()),
+            Some(crate::sidebar::drag::DragKind::Tile),
+            true
+        ),
+        "the lifted source tile should drive the reorder layout"
+    );
+    let state = browser.state();
+    let all_tabs: Vec<_> = pinned
+        .iter()
+        .filter_map(|id| state.tab(id.as_str()).cloned())
+        .collect();
+    let cells = crate::sidebar::folders::tile_cells(&all_tabs);
+    let (columns, width) = crate::sidebar::pinned_grid::pin_grid(3, 120.0, false);
+    let motion = crate::sidebar::pinned_grid::cell_motion(&cells, &cells[1], 0, columns, width)
+        .expect("the second tile moves into the lifted tile's home slot");
+    assert!(
+        motion.from_x > motion.to_x,
+        "the second tile's spring moves from the second slot to the home slot: from={} to={}",
+        motion.from_x,
+        motion.to_x
+    );
+    release(&mut visual, target);
+}
+
+#[gpui::test]
 fn a_row_held_on_a_tile_makes_a_folder_with_it(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let pinned = docked(&browser, cx, &["https://one.test/", "https://two.test/"]);

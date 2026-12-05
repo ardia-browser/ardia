@@ -119,7 +119,12 @@ mod mac {
 
         fn film_frame(&mut self, name: &str, n: usize, width: u32, height: u32) {
             self.cx
-                .update_window(self.handle, |_, window, _| window.refresh())
+                .advance_clock(std::time::Duration::from_micros(16_667));
+            self.cx
+                .update_window(self.handle, |_, window, cx| {
+                    window.simulate_next_frame(cx);
+                    window.refresh();
+                })
                 .expect("the window is open");
             self.cx.run_until_parked();
             let image = self
@@ -513,6 +518,17 @@ mod mac {
         gpui::point(gpui::px(left + width / 2.0), gpui::px(top + height / 2.0))
     }
 
+    fn tile_centre(shot: &mut Shot, tab: &TabId) -> Point<Pixels> {
+        shot.settle();
+        let selector = format!("tile:{}", tab.as_str());
+        let bounds = shot
+            .cx
+            .update_window(shot.handle, |_, window, _| window.debug_bounds(&selector))
+            .expect("the window is open")
+            .expect("the pinned tile is visible");
+        bounds.center()
+    }
+
     fn chip_centre(shot: &mut Shot, split_key: &str, index: usize, panes: usize) -> Point<Pixels> {
         let (top, left, width) = placed(shot, split_key);
         let inset = 4.0;
@@ -665,6 +681,62 @@ mod mac {
         drive(&mut shot, "pinned-folder-open", steps, 260, 420);
     }
 
+    fn film_top_apps_rearranging() {
+        let mut tabs = Vec::new();
+        let mut shot = Shot::open(|host, window| {
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("newTabPosition", "nextToCurrent")
+                    .set("appearance", "dark")
+                    .set("addressBar", "sidebar"),
+                from_sync: false,
+            });
+            tabs = ["alpha", "bravo", "charlie", "delta", "echo"]
+                .into_iter()
+                .filter_map(|name| {
+                    let tab = host
+                        .store()
+                        .dispatch(Action::NewTab {
+                            window: window.clone(),
+                            tab: NewTab {
+                                url: Some(format!("https://{name}.example/")),
+                                ..NewTab::default()
+                            },
+                        })
+                        .expect("a new tab")
+                        .tab?;
+                    host.dispatch(Action::UpdatePage {
+                        tab: tab.clone(),
+                        update: ardia_state::actions::PageUpdate {
+                            title: Some(name.to_owned()),
+                            ..Default::default()
+                        },
+                    });
+                    Some(tab)
+                })
+                .collect();
+        });
+        for tab in &tabs[..4] {
+            shot.act(Action::SetPin {
+                tab: tab.clone(),
+                pin: Some(ardia_state::model::TabPin::TILE),
+            });
+        }
+        shot.act(Action::ActivateTab {
+            tab: tabs[4].clone(),
+        });
+        let from = tile_centre(&mut shot, &tabs[0]);
+        let last = tile_centre(&mut shot, &tabs[3]);
+        let target = nudge(last, 24.0, 0.0);
+        let lifted = nudge(from, 0.0, -12.0);
+        let mut steps = vec![Step::Down(from), Step::Move(lifted)];
+        steps.extend(path(lifted, target, 8));
+        steps.push(Step::Wait(18));
+        steps.push(Step::Up(target));
+        steps.push(Step::Wait(18));
+        drive(&mut shot, "top-app-reorder-motion", steps, 240, 420);
+    }
+
     fn shoot_grouping_across_a_nested_group() {
         let mut shot = Shot::open(|host, window| {
             let tabs = titled_tabs(host, window, 4);
@@ -772,7 +844,7 @@ mod mac {
             eprintln!("shots: set ARDIA_SHOTS=<dir> and ARDIA_SHOT_LABEL=<label> to render them");
             return;
         }
-        let films: [(&str, fn()); 14] = [
+        let films: [(&str, fn()); 15] = [
             (
                 "settings-auto-hide",
                 shoot_the_auto_hide_tabs_row_in_settings,
@@ -806,6 +878,7 @@ mod mac {
             ("split-pane-reorder", film_a_split_pane_reordered),
             ("split-pane-drag-out", film_a_split_pane_dragged_out),
             ("pinned-folder-open", film_a_pinned_folder_opening),
+            ("top-app-reorder-motion", film_top_apps_rearranging),
             ("nested-group", shoot_grouping_across_a_nested_group),
             (
                 "selected-row-dark-green",

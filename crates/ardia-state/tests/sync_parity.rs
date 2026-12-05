@@ -68,6 +68,82 @@ fn a_tab_closed_by_another_mac_leaves_no_recently_closed_entry() {
 }
 
 #[test]
+fn a_huge_remote_close_keeps_tabs_this_mac_closed_itself() {
+    let store = store();
+    let window = store
+        .dispatch(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: Some(ProfileId::new("default")),
+            url: Some("https://home.example/".into()),
+            frame: None,
+        })
+        .unwrap()
+        .window
+        .unwrap();
+    let mut local = Vec::new();
+    for i in 0..50 {
+        local.push(
+            store
+                .dispatch(Action::NewTab {
+                    window: window.clone(),
+                    tab: NewTab {
+                        url: Some(format!("https://local{i}.example/")),
+                        ..NewTab::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap(),
+        );
+    }
+    store
+        .dispatch(Action::CloseTabs {
+            tabs: local,
+            last_closes_window: false,
+        })
+        .unwrap();
+    assert_eq!(store.snapshot().closed.tabs.len(), 50);
+    let mut remote = Vec::new();
+    for i in 0..60 {
+        remote.push(
+            store
+                .dispatch(Action::NewTab {
+                    window: window.clone(),
+                    tab: NewTab {
+                        url: Some(format!("https://remote{i}.example/")),
+                        ..NewTab::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap(),
+        );
+    }
+    store
+        .dispatch(Action::CloseTabsClosedElsewhere { tabs: remote })
+        .unwrap();
+    let urls: std::collections::HashSet<String> = store
+        .snapshot()
+        .closed
+        .tabs
+        .iter()
+        .map(|c| c.tab.url.clone())
+        .collect();
+    for i in 0..50 {
+        assert!(
+            urls.contains(&format!("https://local{i}.example/")),
+            "local {i} was pushed out of Recently Closed"
+        );
+    }
+    for i in 0..60 {
+        assert!(
+            urls.contains(&format!("https://remote{i}.example/")),
+            "remote {i} was dropped from the batch"
+        );
+    }
+}
+
+#[test]
 fn going_back_to_a_preset_theme_is_remembered_and_saved_as_null() {
     let store = store();
     let profile = ProfileId::new("default");

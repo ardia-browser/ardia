@@ -146,6 +146,31 @@ mod mac {
         }
     }
 
+    fn shoot_the_handoff_card() {
+        let mut shot = Shot::open(|_, _| {});
+        let tab = shot
+            .host
+            .store()
+            .snapshot()
+            .active_tab(shot.window.as_str())
+            .map(|tab| tab.id.clone())
+            .expect("an active tab");
+        shot.host.set_page_overlay(
+            tab,
+            ardia_ui::window::page_overlays::PageOverlay {
+                handoff: Some(ardia_ui::window::page_overlays::HandoffCard {
+                    id: "shot".into(),
+                    site: "bank.example".into(),
+                    reason: "Solve the CAPTCHA to continue".into(),
+                    hint: Some("when your account opens".into()),
+                }),
+                ..Default::default()
+            },
+        );
+        shot.settle();
+        shot.save("handoff-card", 0, 320);
+    }
+
     fn shoot_a_hovered_strip_tab() {
         let mut tabs: Vec<TabId> = Vec::new();
         let mut shot = Shot::open(|host, window| {
@@ -772,7 +797,7 @@ mod mac {
             eprintln!("shots: set ARDIA_SHOTS=<dir> and ARDIA_SHOT_LABEL=<label> to render them");
             return;
         }
-        let films: [(&str, fn()); 14] = [
+        let films: [(&str, fn()); 15] = [
             (
                 "settings-auto-hide",
                 shoot_the_auto_hide_tabs_row_in_settings,
@@ -811,6 +836,7 @@ mod mac {
                 "selected-row-dark-green",
                 shoot_the_selected_row_resting_and_lifted_in_dark_green,
             ),
+            ("handoff-card", shoot_the_handoff_card),
         ];
         if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {
             for (name, film) in films {

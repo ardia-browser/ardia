@@ -372,6 +372,7 @@ pub(crate) fn connection_ended(connection: u64, coordinator: &Weak<AppCoordinato
         coordinator.post(move |coordinator| {
             crate::control_ops::devtools::close_for(coordinator, connection, &owner);
             coordinator.with_program_control(|book| book.closed(connection));
+            coordinator.end_handoffs_for(connection);
             coordinator.push_cli_holds();
         });
     }

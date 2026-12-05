@@ -1,0 +1,171 @@
+use std::time::{Duration, Instant};
+
+use ardia_state::actions::Action;
+use ardia_state::omnibox::url::host_of;
+use ardia_ui::window::page_overlays::HandoffCard;
+use futures::channel::oneshot;
+use serde_json::{Value, json};
+
+use super::kit::{bad, now, refused};
+use super::table::{Done, Run, SocketMethod};
+use super::targets::tab_of;
+use crate::coordinator::{AppCoordinator, ShellEffect};
+use crate::handoff::{DEFAULT_SECONDS, MAX_SECONDS, Outcome, Pending};
+
+const MAX_TEXT: usize = 200;
+
+fn one_line(value: Option<&Value>) -> Option<String> {
+    let text = value?.as_str()?;
+    let flat: String = text
+        .chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(*c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+        })
+        .collect();
+    let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = flat.chars().take(MAX_TEXT).collect();
+    (!cut.is_empty()).then_some(cut)
+}
+
+fn site_of(url: &str, title: &str) -> String {
+    let host = host_of(url);
+    if !host.is_empty() {
+        return host;
+    }
+    let title = title.trim();
+    if !title.is_empty() {
+        return title.to_owned();
+    }
+    "this page".to_owned()
+}
+
+fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
+    let state = now(c);
+    let tab = match tab_of(&state, params.get("tab")) {
+        Ok(tab) => tab,
+        Err(problem) => return done(Err(problem)),
+    };
+    if c.config.background {
+        return done(Err(refused(
+            "A handoff needs the person in front of Ardia, and a background instance has no window to show it in.",
+        )));
+    }
+    let Some(reason) = one_line(params.get("reason")) else {
+        return done(Err(bad(
+            "tabs.handoff needs a reason: one short sentence on what the person must do.",
+        )));
+    };
+    let hint = one_line(params.get("doneHint"));
+    let seconds = params
+        .get("seconds")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_SECONDS)
+        .clamp(1, MAX_SECONDS);
+    let focus = params.get("focus").and_then(Value::as_bool).unwrap_or(true);
+    if c.handoff_held(&tab) {
+        return done(Err(refused("That tab is already handed to the person.")));
+    }
+    if c.handoff_count() >= crate::handoff::MAX_PENDING {
+        return done(Err(refused(
+            "The person already has the most tabs Ardia hands over at once; wait for one to end.",
+        )));
+    }
+    let Some(listed) = state.tab(tab.as_str()) else {
+        return done(Err(refused("That tab just closed.")));
+    };
+    let window = listed.window_id.clone();
+    let site = site_of(&listed.url, &listed.title);
+    c.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
+    if focus {
+        c.dispatch_quietly(Action::FocusWindow {
+            window: window.clone(),
+        });
+        c.effect(ShellEffect::FocusWindow { window });
+    }
+    let id = crate::handoff::next_id();
+    let card = HandoffCard {
+        id: id.clone(),
+        site,
+        reason,
+        hint,
+    };
+    let (reply, receiver) = oneshot::channel();
+    let pending = Pending {
+        id: id.clone(),
+        connection,
+        card,
+        reply,
+    };
+    if let Err(problem) = c.begin_handoff(tab.clone(), pending) {
+        return done(Err(refused(problem)));
+    }
+    let started = Instant::now();
+    let weak = c.weak();
+    let mut receiver = receiver;
+    c.spawn(async move {
+        let timeout = crate::counted::sleep_under("handoff timeout", Duration::from_secs(seconds));
+        let outcome = match futures::future::select(&mut receiver, timeout).await {
+            futures::future::Either::Left((Ok(outcome), _)) => outcome,
+            futures::future::Either::Left((Err(_), _)) => Outcome::Closed,
+            futures::future::Either::Right(_) => receiver
+                .try_recv()
+                .ok()
+                .flatten()
+                .unwrap_or(Outcome::Timeout),
+        };
+        let Some(c) = weak.upgrade() else {
+            return;
+        };
+        c.end_handoff(&tab, &id, outcome);
+        let state = now(&c);
+        let (url, title) = state
+            .tab(tab.as_str())
+            .map(|tab| (Value::from(tab.url.clone()), Value::from(tab.title.clone())))
+            .unwrap_or((Value::Null, Value::Null));
+        done(Ok(json!({
+            "tab": tab.as_str(),
+            "outcome": outcome.word(),
+            "waitedMs": started.elapsed().as_millis() as u64,
+            "url": url,
+            "title": title,
+        })));
+    });
+}
+
+pub const METHODS: &[SocketMethod] = &[SocketMethod {
+    name: "tabs.handoff",
+    mutates: true,
+    description: "Hand a tab to the person for a step only they can do (a CAPTCHA, a passkey, a one-time code, a site's sign-in approval), then wait: Ardia shows the tab, brings its window forward and puts a card over the page with the reason, Cancel and Done. Ardia asks the person to finish it; the reply comes when they press Done (done) or Cancel (cancelled), when seconds run out (timeout), or when the tab closes or the connection ends (closed). url and title are the tab's at the end, null when it closed",
+    params: || {
+        json!({ "type": "object", "properties": {
+            "tab": { "type": "string", "description": "A tab id from windows or tabs.list" },
+            "reason": { "type": "string", "description": "One short sentence on what the person needs to do, shown on the card" },
+            "doneHint": { "type": "string", "description": "When to hand back, such as when your inbox shows; shown under the reason" },
+            "seconds": { "type": "integer", "minimum": 1, "maximum": MAX_SECONDS, "description": "How long to wait for the person before answering timeout (default 300)" },
+            "focus": { "type": "boolean", "description": "false leaves the window where it is; the tab is shown either way (default true)" }
+        }, "required": ["tab", "reason"], "additionalProperties": false })
+    },
+    result: "{tab, outcome, waitedMs, url, title}",
+    run: Run::Later(handoff),
+    wait: Some(crate::handoff::HANDOFF_WAIT),
+}];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_is_one_flat_line_and_a_site_is_the_host() {
+        assert_eq!(
+            one_line(Some(&json!("  Solve\n the   CAPTCHA  "))),
+            Some("Solve the CAPTCHA".to_owned())
+        );
+        assert_eq!(one_line(Some(&json!("   "))), None);
+        assert_eq!(
+            site_of("https://bank.example/login", "Bank"),
+            "bank.example"
+        );
+        assert_eq!(site_of("", "Bank"), "Bank");
+        assert_eq!(site_of("", ""), "this page");
+    }
+}

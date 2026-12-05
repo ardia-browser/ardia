@@ -236,6 +236,51 @@ pub fn dismiss(window_key: &str, window: &mut Window, cx: &mut App) {
     );
 }
 
+pub fn clear_tab(window_key: &str, key: &TabId, window: &mut Window, cx: &mut App) {
+    let held = with_state(window_key, |s| {
+        let pending = s.pending.as_ref() == Some(key);
+        let shown = s.shown.as_ref().is_some_and(|shown| &shown.tab == key);
+        let leaving = s
+            .leaving
+            .as_ref()
+            .is_some_and(|leaving| &leaving.tab == key);
+        if pending {
+            s.pending = None;
+            s.generation += 1;
+        }
+        if shown {
+            s.shown = None;
+            s.card_hovered = false;
+            s.card = None;
+            s.exit = None;
+            s.drag_bar = None;
+            s.left_during_drag = false;
+            s.aim_generation += 1;
+            s.aiming = false;
+            s.aim_row = None;
+        }
+        if leaving {
+            s.leaving = None;
+            s.leave_generation += 1;
+        }
+        s.anchors.remove(key);
+        pending || shown || leaving
+    });
+    let hook = LEAVE_HOOKS.with(|hooks| {
+        let mut hooks = hooks.borrow_mut();
+        match hooks.get(window_key) {
+            Some((tab, _)) if tab == key => hooks.remove(window_key).map(|(_, hook)| hook),
+            _ => None,
+        }
+    });
+    if let Some(hook) = hook {
+        hook(window, cx);
+    }
+    if held {
+        window.refresh();
+    }
+}
+
 pub fn note_skipped_hover_player(window_key: &str, host: &dyn crate::UiHost, tab: &TabId) {
     if crate::window::hover_hold::hover_held(window_key)
         || crate::window::hover_hold::sidebar_sliding(window_key)

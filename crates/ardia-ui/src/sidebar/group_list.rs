@@ -734,6 +734,29 @@ fn group_panel_field(window: &str, key: &TabId) -> Option<gpui::FocusHandle> {
     })
 }
 
+fn forget_group_panel(window: &str, key: &TabId) {
+    GROUP_PANELS.with(|panels| {
+        panels
+            .borrow_mut()
+            .retain(|body| body.window != window || &body.key != key)
+    });
+}
+
+fn put_away_group_panel(window_key: String, key: TabId) -> AnyElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, _, window, cx| {
+            window.defer(cx, move |window, cx| {
+                crate::sidebar::hover_card::clear_tab(&window_key, &key, window, cx);
+                forget_group_panel(&window_key, &key);
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+    .into_any_element()
+}
+
 fn group_panel_body(window: &str, key: &TabId) -> Option<gpui::AnyView> {
     GROUP_PANELS.with(|panels| {
         panels
@@ -819,14 +842,20 @@ fn group_panel_card(
         group_ui(window, cx).set_hovered(&hover_key, Vec::new(), *hovered);
         redraw.run(window, cx);
     };
-    if !shows_panel {
-        return row.on_hover(crate::sidebar::scroll_hold::held_hover(
-            c.window.id.as_str().to_owned(),
-            format!("group-header:{}", group.id),
-            header_hover,
-        ));
-    }
     let key = group_panel_key(&group.id);
+    if !shows_panel {
+        let window_key = c.window.id.as_str().to_owned();
+        let stale = crate::sidebar::hover_card::holds_card(&window_key, &key);
+        return row
+            .on_hover(crate::sidebar::scroll_hold::held_hover(
+                window_key.clone(),
+                format!("group-header:{}", group.id),
+                header_hover,
+            ))
+            .when(stale, |this| {
+                this.child(put_away_group_panel(window_key, key))
+            });
+    }
     let state = c.state.clone();
     let host = Arc::clone(c.host);
     let emit = c.emit.clone();

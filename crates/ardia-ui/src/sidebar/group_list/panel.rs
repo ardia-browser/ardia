@@ -20,6 +20,7 @@ use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::scale::{points, px};
 
 pub const WIDTH: f32 = 264.0;
+const SEARCH_PLACEHOLDER: &str = "Search Tabs";
 pub const SEARCH_GLYPH: f32 = 13.0;
 pub const SEARCH_GLYPH_BOX: f32 = 16.0;
 pub const SEARCH_GAP: f32 = 6.0;
@@ -130,7 +131,7 @@ impl GroupPanel {
         let (window_key, key) = card;
         cx.new(|cx| {
             let input = cx.new(|cx| {
-                let mut input = TextInput::new("Search Tabs", cx);
+                let mut input = TextInput::new(SEARCH_PLACEHOLDER, cx);
                 input.set_style(search_style(&p), cx);
                 input
             });
@@ -271,7 +272,7 @@ impl GroupPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.card_shown() && !matches!(event, InputEvent::Changed { .. }) {
+        if !self.card_shown() {
             cx.stop_propagation();
             return;
         }
@@ -325,6 +326,34 @@ impl GroupPanel {
             window,
             cx,
         );
+        self.close(window, cx);
+    }
+
+    fn search_field(&self) -> gpui::AnyElement {
+        if self.presenting {
+            return self.input.clone().into_any_element();
+        }
+        let empty = self.query.is_empty();
+        div()
+            .debug_selector(|| "group-panel-search-text".into())
+            .w_full()
+            .h(px((search_font() * 1.3).round()))
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .text_size(px(search_font()))
+            .text_color(if empty {
+                self.p.placeholder
+            } else {
+                self.p.text
+            })
+            .truncate()
+            .child(if empty {
+                SharedString::from(SEARCH_PLACEHOLDER)
+            } else {
+                SharedString::from(self.query.clone())
+            })
+            .into_any_element()
     }
 
     fn favicon(&self, tab: &TabId) -> Option<&Favicon> {
@@ -429,7 +458,7 @@ impl Render for GroupPanel {
                             .flex_1()
                             .min_w_0()
                             .pl(px(SEARCH_TEXT_INSET))
-                            .child(self.input.clone()),
+                            .child(self.search_field()),
                     ),
             )
             .child(

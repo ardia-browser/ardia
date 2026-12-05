@@ -1,13 +1,15 @@
 use std::time::Duration;
 
 use ardia_state::{Action, GroupId, TabId};
-use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    EntityInputHandler, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px,
+};
 
 use super::nested_fold::set_folded;
 use super::support::Browser;
 use crate::sidebar::group_list::{
     group_panel_input_focused, group_panel_key, group_panel_palette, group_panel_query,
-    group_panel_rows, group_panel_selected_row,
+    group_panel_rows, group_panel_search_input, group_panel_selected_row,
 };
 use crate::sidebar::hover_card::{holds_card, shown_tab};
 
@@ -30,6 +32,7 @@ struct Folded {
     browser: Browser,
     group: GroupId,
     page: TabId,
+    views: std::cell::RefCell<Vec<std::rc::Rc<u64>>>,
     _clock: SteppedClock,
 }
 
@@ -68,6 +71,7 @@ impl Folded {
             browser,
             group,
             page,
+            views: std::cell::RefCell::new(Vec::new()),
             _clock: clock,
         }
     }
@@ -87,11 +91,12 @@ impl Folded {
     }
 
     fn give_native_view(&self, cx: &mut TestAppContext, tab: &TabId) {
+        let view = std::rc::Rc::new(0u64);
+        let pointer = std::rc::Rc::as_ptr(&view).cast_mut();
+        self.views.borrow_mut().push(view);
         self.browser.host.set_native_views(
             tab.clone(),
-            Some(ardia_engine::NativeViewHandle(
-                std::ptr::NonNull::<u8>::dangling().as_ptr().cast(),
-            )),
+            Some(ardia_engine::NativeViewHandle(pointer.cast())),
             None,
         );
         self.browser.redraw(cx);
@@ -609,6 +614,11 @@ fn enter_opens_the_highlighted_tab_and_hands_it_the_keyboard(cx: &mut TestAppCon
         .update(|_, cx| group_panel_selected_row(&window, &key, cx))
         .expect("a row is highlighted");
 
+    assert!(
+        !folded.tab_focused(cx, &chosen),
+        "the highlighted tab doesn't have the keyboard before Enter"
+    );
+
     visual.simulate_keystrokes("enter");
     assert_eq!(
         folded.browser.active(),
@@ -626,6 +636,10 @@ fn enter_opens_the_highlighted_tab_and_hands_it_the_keyboard(cx: &mut TestAppCon
         waited += 480;
         assert!(waited < 3000, "the opened tab gets the keyboard");
     }
+    assert!(
+        !folded.page_focused(cx),
+        "the page that had the keyboard lets go of it"
+    );
 
     visual.simulate_input("x");
     let_frames_pass(&mut visual);
@@ -679,6 +693,27 @@ fn tab_while_the_panel_fades_out_skips_its_search_field(cx: &mut TestAppContext)
         folded.query(&mut visual),
         Some("be".to_owned()),
         "keys while the panel fades don't change its search"
+    );
+
+    let (window, key) = (folded.window(), folded.key());
+    let field = visual
+        .update(|_, cx| group_panel_search_input(&window, &key, cx))
+        .expect("the fading panel");
+    visual.update(|window, cx| {
+        field.update(cx, |input, cx| {
+            input.replace_text_in_range(None, "late", window, cx)
+        })
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        folded.query(&mut visual),
+        Some("be".to_owned()),
+        "a late edit while the panel fades doesn't change its search"
+    );
+    assert_eq!(
+        visual.update(|_, cx| field.read(cx).text().to_owned()),
+        "be",
+        "the field goes back to the search the panel kept"
     );
 }
 

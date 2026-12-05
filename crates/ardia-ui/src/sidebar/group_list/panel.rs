@@ -261,6 +261,11 @@ impl GroupPanel {
         &self.query
     }
 
+    #[cfg(test)]
+    pub(crate) fn field_input(&self) -> Entity<TextInput> {
+        self.input.clone()
+    }
+
     fn shown(&self) -> Vec<PanelTab> {
         matching_rows(&self.query, &self.all)
     }
@@ -274,6 +279,11 @@ impl GroupPanel {
     ) {
         if !self.card_shown() {
             cx.stop_propagation();
+            if matches!(event, InputEvent::Changed { .. }) && text != self.query {
+                let kept = self.query.clone();
+                self.input
+                    .update(cx, |input, cx| input.set_text(kept, false, cx));
+            }
             return;
         }
         match event {

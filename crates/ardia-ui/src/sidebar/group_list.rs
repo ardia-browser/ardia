@@ -796,6 +796,18 @@ pub(crate) fn group_panel_selected_row(window: &str, key: &TabId, cx: &App) -> O
 }
 
 #[cfg(test)]
+pub(crate) fn group_panel_search_input(
+    window: &str,
+    key: &TabId,
+    cx: &App,
+) -> Option<gpui::Entity<crate::primitives::text_input::TextInput>> {
+    group_panel_body(window, key)?
+        .downcast::<panel::GroupPanel>()
+        .ok()
+        .map(|panel| panel.read(cx).field_input())
+}
+
+#[cfg(test)]
 pub(crate) fn group_panel_query(window: &str, key: &TabId, cx: &App) -> Option<String> {
     group_panel_body(window, key)?
         .downcast::<panel::GroupPanel>()

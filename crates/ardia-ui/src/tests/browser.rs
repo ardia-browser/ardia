@@ -461,6 +461,7 @@ fn closing_and_reopening_tabs_from_the_keyboard(cx: &mut TestAppContext) {
 #[cfg(target_os = "macos")]
 fn command_s_hides_the_sidebar_and_the_edge_peeks_it_back(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
+    assert!(cx.native_titlebar_visible(browser.handle.into()));
     browser.keys(cx, "cmd-s");
     assert!(!browser.state().sidebar_shown(browser.window.as_str()));
     browser
@@ -468,6 +469,7 @@ fn command_s_hides_the_sidebar_and_the_edge_peeks_it_back(cx: &mut TestAppContex
         .update(cx, |view, _, _| view.dock.snap(0.0))
         .expect("open");
     browser.redraw(cx);
+    assert!(!cx.native_titlebar_visible(browser.handle.into()));
     assert!(browser.bounds(cx, "sidebar").is_none());
     let card = browser.bounds(cx, "content-card").expect("card");
     assert_eq!(card.origin.x, px(9.));
@@ -486,6 +488,7 @@ fn command_s_hides_the_sidebar_and_the_edge_peeks_it_back(cx: &mut TestAppContex
         })
         .expect("open");
     browser.redraw(cx);
+    assert!(cx.native_titlebar_visible(browser.handle.into()));
     let peek = browser
         .bounds(cx, "peek-sidebar")
         .expect("the floating sidebar");

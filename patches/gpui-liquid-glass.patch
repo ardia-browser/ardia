@@ -78864,3 +78864,139 @@ index 34181383bc3016ccfb3c05441581c12fcb00f7a7..929911f9e7493c8fa908cf034d6ce775
      }
  }
  
+diff --git a/third_party/gpui/gpui/src/app/test_context.rs b/third_party/gpui/gpui/src/app/test_context.rs
+index b1d39186ffd20a56b275a8901d51e0406b2e0187..b69b0d64782c22de63843fa7ee8f79fabc55445e 100644
+--- a/third_party/gpui/gpui/src/app/test_context.rs
++++ b/third_party/gpui/gpui/src/app/test_context.rs
+@@ -700,6 +700,11 @@ impl TestAppContext {
+             });
+     }
+ 
++    #[allow(missing_docs)]
++    pub fn native_titlebar_visible(&self, window: AnyWindowHandle) -> bool {
++        self.test_window(window).native_titlebar_visible()
++    }
++
+     /// Returns the native view that mouse input at `position` in `window` reaches, if any.
+     pub fn hit_test_native_view(
+         &self,
+diff --git a/third_party/gpui/gpui/src/platform/test/window.rs b/third_party/gpui/gpui/src/platform/test/window.rs
+index 3a9cb4514583ba15dbd8fbb0e5fe48e220441b86..3b9e19313e457f062e61277b277f4d1efde527bf 100644
+--- a/third_party/gpui/gpui/src/platform/test/window.rs
++++ b/third_party/gpui/gpui/src/platform/test/window.rs
+@@ -70,6 +70,7 @@ pub(crate) struct TestWindowState {
+     scale_factor: f32,
+     appearance: WindowAppearance,
+     decorations: Decorations,
++    native_titlebar_visible: bool,
+     external_drag_files: Vec<(PathBuf, bool)>,
+     external_drag_texts: Vec<String>,
+     start_external_drag_result: bool,
+@@ -175,6 +176,7 @@ impl TestWindow {
+             scale_factor: 2.0,
+             appearance: WindowAppearance::Light,
+             decorations: Decorations::default(),
++            native_titlebar_visible: true,
+             external_drag_files: Vec::new(),
+             external_drag_texts: Vec::new(),
+             start_external_drag_result: false,
+@@ -502,6 +504,10 @@ impl TestWindow {
+         self.0.lock().backdrop_layer
+     }
+ 
++    pub fn native_titlebar_visible(&self) -> bool {
++        self.0.lock().native_titlebar_visible
++    }
++
+     pub fn native_view_corner_radius(&self, id: NativeViewId) -> Option<Corners<Pixels>> {
+         self.0
+             .lock()
+@@ -678,6 +684,11 @@ impl PlatformWindow for TestWindow {
+         self.0.lock().backdrop_layer = spec;
+     }
+ 
++    #[cfg(target_os = "macos")]
++    fn set_native_titlebar_visibility(&self, visible: bool) {
++        self.0.lock().native_titlebar_visible = visible;
++    }
++
+     fn set_native_view_corner_radius(&self, id: NativeViewId, radii: Corners<Pixels>) {
+         self.0.lock().native_view_corner_radii.push((id, radii));
+     }
+diff --git a/third_party/gpui/gpui_platform/tests/attached_macos.rs b/third_party/gpui/gpui_platform/tests/attached_macos.rs
+index d7131f1da36dd2392704fff5f7fbf2ddced84b68..aaca74a6510405305dbb02374f06faa23f58a978 100644
+--- a/third_party/gpui/gpui_platform/tests/attached_macos.rs
++++ b/third_party/gpui/gpui_platform/tests/attached_macos.rs
+@@ -110,6 +110,7 @@ mod macos {
+         }
+         attached_launch_leaves_the_host_application_alone(app, &host_delegate);
+         a11y_window_teardown_preserves_kvo_observers();
++        native_titlebar_visibility_tracks_the_visible_traffic_lights();
+         appearance_change_defers_traffic_light_layout();
+         attached_application_runs_embedded();
+         windows_keep_key_appearance_while_the_app_is_inactive();
+@@ -5167,4 +5168,64 @@ mod macos {
+         drop(window);
+         run_main_queue(0.1);
+     }
++
++    fn native_titlebar_visibility_tracks_the_visible_traffic_lights() {
++        let platform = MacPlatform::new_attached();
++        let mut params = window_params(None);
++        params.titlebar = Some(gpui::TitlebarOptions {
++            appears_transparent: true,
++            traffic_light_position: Some(point(px(22.), px(24.))),
++            ..Default::default()
++        });
++        let window = platform
++            .open_window(
++                WindowHandle::<Blank>::new(WindowId::from(84)).into(),
++                params,
++            )
++            .expect("titled window");
++        let ns_window = gpui_ns_window(&*window);
++        let close_button: *mut AnyObject =
++            unsafe { msg_send![ns_window, standardWindowButton: 0usize] };
++        assert!(!close_button.is_null(), "close button exists");
++        let titlebar_container: *mut AnyObject = unsafe {
++            let button_container: *mut AnyObject = msg_send![close_button, superview];
++            msg_send![button_container, superview]
++        };
++        assert!(!titlebar_container.is_null(), "titlebar container exists");
++
++        let button_frame: Rect = unsafe { msg_send![close_button, frame] };
++        let button_center = Point {
++            x: button_frame.width / 2.0,
++            y: button_frame.height / 2.0,
++        };
++        let window_center: Point = unsafe {
++            msg_send![close_button, convertPoint: button_center, toView: std::ptr::null_mut::<AnyObject>()]
++        };
++        let screen_center: Point =
++            unsafe { msg_send![ns_window, convertPointToScreen: window_center] };
++        let window_frame: Rect = unsafe { msg_send![ns_window, frame] };
++        assert_eq!(
++            (window_frame.y + window_frame.height - screen_center.y).round(),
++            31.0,
++            "the traffic-light hit target follows its visible center"
++        );
++
++        window.set_native_titlebar_visibility(false);
++        let hidden: Bool = unsafe { msg_send![titlebar_container, isHidden] };
++        assert!(
++            hidden.as_bool(),
++            "hidden traffic lights hide their native host"
++        );
++
++        window.set_native_titlebar_visibility(true);
++        let visible: Bool = unsafe { msg_send![titlebar_container, isHidden] };
++        assert!(
++            !visible.as_bool(),
++            "shown traffic lights reveal their native host"
++        );
++
++        window.set_background_appearance(WindowBackgroundAppearance::Blurred);
++        drop(window);
++        run_main_queue(0.1);
++    }
+ }

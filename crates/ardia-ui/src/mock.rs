@@ -269,6 +269,11 @@ pub enum HostCall {
     },
     StopProgramControl,
     DismissControlPill,
+    AnswerHandoff {
+        tab: TabId,
+        id: String,
+        done: bool,
+    },
 }
 
 type PopupRecord = (String, String, usize, (f32, f32), bool);
@@ -1144,6 +1149,10 @@ impl UiHost for MockUiHost {
 
     fn dismiss_control_pill(&self) {
         self.record(HostCall::DismissControlPill);
+    }
+
+    fn answer_handoff(&self, tab: TabId, id: String, done: bool) {
+        self.record(HostCall::AnswerHandoff { tab, id, done });
     }
 
     fn file_icon(&self, path: &str, _points: f32) -> Option<Arc<gpui::Image>> {

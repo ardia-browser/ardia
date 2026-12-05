@@ -68,7 +68,15 @@ fn running() -> Running {
     running_on(MockBrowserEngine::started())
 }
 
+fn running_in(config: CoordinatorConfig) -> Running {
+    running_with(MockBrowserEngine::started(), config)
+}
+
 fn running_on(engine: MockBrowserEngine) -> Running {
+    running_with(engine, CoordinatorConfig::default())
+}
+
+fn running_with(engine: MockBrowserEngine, config: CoordinatorConfig) -> Running {
     let scope = ControlScope::isolated();
     let store = Arc::new(BrowserStore::in_memory(
         BrowserState::from_session(
@@ -79,7 +87,7 @@ fn running_on(engine: MockBrowserEngine) -> Running {
     ));
     let engine = Arc::new(engine);
     let shared: Arc<dyn BrowserEngine> = engine.clone();
-    let app = AppCoordinator::new(store, shared, CoordinatorConfig::default());
+    let app = AppCoordinator::new(store, shared, config);
     let clock = Arc::new(std::sync::Mutex::new(Instant::now()));
     let reading = clock.clone();
     app.set_clock(move || *reading.lock().unwrap());
@@ -3119,4 +3127,156 @@ fn a_declined_quit_leaves_the_off_screen_window_and_its_tabs_alone() {
         matches!(call, MockCall::Window(w, ardia_engine::WindowCommand::Close) if w == offscreen)
     });
     assert!(!window_closed, "the off-screen window stays");
+}
+
+#[test]
+fn tabs_handoff_raises_the_tab_and_answers_when_the_person_finishes() {
+    let r = running();
+    let window = r.main_window();
+    let tab = r.open(&window, "https://bank.example/login");
+    let other = r.open(&window, "https://other.example/");
+    r.app
+        .dispatch_action(Action::ActivateTab { tab: other })
+        .unwrap();
+    pump(&r.app);
+    let id = tab.to_string();
+    let staying = calling_and_staying(
+        r.path.clone(),
+        "tabs.handoff",
+        json!({
+            "tab": id,
+            "reason": "  Solve\n the   CAPTCHA ",
+            "doneHint": "when your account opens"
+        }),
+    );
+    assert!(wait_pumping(
+        &r,
+        || r.app.handoff_held(&tab),
+        Duration::from_secs(10)
+    ));
+    let card = r.app.handoff_card(&tab).expect("a handoff card");
+    assert_eq!(card.site, "bank.example");
+    assert_eq!(card.reason, "Solve the CAPTCHA");
+    assert_eq!(card.hint.as_deref(), Some("when your account opens"));
+    let state = r.app.store().snapshot();
+    assert_eq!(
+        state
+            .active_tab(window.as_str())
+            .map(|shown| shown.id.clone()),
+        Some(tab.clone()),
+        "the tab the person must finish is the one shown"
+    );
+    r.app.answer_handoff(tab.clone(), card.id, true);
+    let reply = staying.reply_while_pumping(&r);
+    assert_eq!(reply["result"]["outcome"], "done", "{reply}");
+    assert_eq!(reply["result"]["url"], "https://bank.example/login");
+    assert!(reply["result"]["waitedMs"].as_u64().is_some());
+    assert!(!r.app.handoff_held(&tab), "the card goes with the answer");
+    staying.leave();
+}
+
+#[test]
+fn a_handoff_cancelled_by_the_person_answers_cancelled() {
+    let r = running();
+    let window = r.main_window();
+    let tab = r.open(&window, "https://bank.example/");
+    let staying = calling_and_staying(
+        r.path.clone(),
+        "tabs.handoff",
+        json!({ "tab": tab.to_string(), "reason": "Sign in" }),
+    );
+    assert!(wait_pumping(
+        &r,
+        || r.app.handoff_held(&tab),
+        Duration::from_secs(10)
+    ));
+    let card = r.app.handoff_card(&tab).expect("a card");
+    r.app.answer_handoff(tab, card.id, false);
+    let reply = staying.reply_while_pumping(&r);
+    assert_eq!(reply["result"]["outcome"], "cancelled", "{reply}");
+    staying.leave();
+}
+
+#[test]
+fn a_handoff_runs_out_of_time_and_a_background_instance_refuses_one() {
+    let r = running();
+    let tab = r.open(&r.main_window(), "https://slow.example/");
+    let staying = calling_and_staying(
+        r.path.clone(),
+        "tabs.handoff",
+        json!({ "tab": tab.to_string(), "reason": "Finish the check", "seconds": 1 }),
+    );
+    assert!(wait_pumping(
+        &r,
+        || r.app.handoff_held(&tab),
+        Duration::from_secs(10)
+    ));
+    let reply = staying.reply_while_pumping(&r);
+    assert_eq!(reply["result"]["outcome"], "timeout", "{reply}");
+    assert!(
+        !r.app.handoff_held(&tab),
+        "the card goes when time runs out"
+    );
+    staying.leave();
+
+    let background = running_in(CoordinatorConfig {
+        background: true,
+        ..CoordinatorConfig::default()
+    });
+    let tab = background.open(&background.main_window(), "https://bank.example/");
+    let id = tab.to_string();
+    let reply = background.talk(move |client| {
+        client.call(
+            "tabs.handoff",
+            json!({ "tab": id, "reason": "Solve the CAPTCHA" }),
+        )
+    });
+    let (code, message) = error(&reply);
+    assert_eq!(code, "refused", "{reply}");
+    assert!(message.contains("background"), "{message}");
+}
+
+#[test]
+fn a_handoff_ends_when_its_tab_closes_or_its_connection_leaves() {
+    let r = running();
+    let window = r.main_window();
+    let tab = r.open(&window, "https://bank.example/");
+    let closing = calling_and_staying(
+        r.path.clone(),
+        "tabs.handoff",
+        json!({ "tab": tab.to_string(), "reason": "Solve the CAPTCHA" }),
+    );
+    assert!(wait_pumping(
+        &r,
+        || r.app.handoff_held(&tab),
+        Duration::from_secs(10)
+    ));
+    r.app
+        .dispatch_action(Action::CloseTabs {
+            tabs: vec![tab],
+            last_closes_window: false,
+        })
+        .unwrap();
+    pump(&r.app);
+    let reply = closing.reply_while_pumping(&r);
+    assert_eq!(reply["result"]["outcome"], "closed", "{reply}");
+    assert_eq!(reply["result"]["url"], Value::Null);
+    closing.leave();
+
+    let tab = r.open(&window, "https://second.example/");
+    let id = tab.to_string();
+    let leaving = staying(r.path.clone(), move |client: &mut Client| {
+        client.send("tabs.handoff", json!({ "tab": id, "reason": "Sign in" }));
+        Value::Null
+    });
+    assert!(wait_pumping(
+        &r,
+        || r.app.handoff_held(&tab),
+        Duration::from_secs(10)
+    ));
+    leaving.leave();
+    assert!(
+        wait_pumping(&r, || !r.app.handoff_held(&tab), Duration::from_secs(10)),
+        "the connection ending takes the card away"
+    );
 }

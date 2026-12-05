@@ -173,6 +173,11 @@ bookmark searches) and their fixed page title.
   size its page (`spec/cli.md` › The engine's token connection). `refused` for the shown tab, one the command didn't
   open, one that has been shown, or a page Ardia couldn't move; `no_window` for an unknown or private tab. The tab
   never comes back: the command opens a new one to show the page.
+- `tabs.handoff` `{"tab", "reason", "doneHint"?, "seconds"?, "focus"?}` → `{tab, outcome, waitedMs, url, title}`:
+  hands a tab to the person for a step only they can do (a CAPTCHA, a passkey, a one-time code, a site's sign-in
+  approval). Ardia shows the tab, raises its window (unless `focus` is false) and puts a card over the page with the
+  reason, Cancel and Done, and the reply waits for them: `done`, `cancelled`, `timeout` or `closed`. A background
+  instance refuses it (`spec/control-socket.md` › Handing a tab to the person).
 
 ### Tabs and groups
 

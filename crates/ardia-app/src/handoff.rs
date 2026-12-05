@@ -1,0 +1,255 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use ardia_state::TabId;
+use ardia_ui::host_data::HostTopics;
+use ardia_ui::window::page_overlays::HandoffCard;
+use futures::channel::oneshot;
+
+use crate::coordinator::AppCoordinator;
+
+pub const DEFAULT_SECONDS: u64 = 300;
+pub const MAX_SECONDS: u64 = 600;
+pub const HANDOFF_WAIT: std::time::Duration = std::time::Duration::from_secs(MAX_SECONDS + 10);
+pub const MAX_PENDING: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    Cancelled,
+    Timeout,
+    Closed,
+}
+
+impl Outcome {
+    pub const fn word(self) -> &'static str {
+        match self {
+            Outcome::Done => "done",
+            Outcome::Cancelled => "cancelled",
+            Outcome::Timeout => "timeout",
+            Outcome::Closed => "closed",
+        }
+    }
+}
+
+pub struct Pending {
+    pub id: String,
+    pub connection: u64,
+    pub card: HandoffCard,
+    pub reply: oneshot::Sender<Outcome>,
+}
+
+#[derive(Default)]
+pub struct HandoffBook {
+    by_tab: HashMap<TabId, Pending>,
+}
+
+impl HandoffBook {
+    pub fn card(&self, tab: &TabId) -> Option<HandoffCard> {
+        self.by_tab.get(tab).map(|pending| pending.card.clone())
+    }
+
+    pub fn held(&self, tab: &TabId) -> bool {
+        self.by_tab.contains_key(tab)
+    }
+
+    pub fn len(&self) -> usize {
+        self.by_tab.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_tab.is_empty()
+    }
+
+    pub fn begin(&mut self, tab: TabId, pending: Pending) -> Result<(), &'static str> {
+        if self.by_tab.contains_key(&tab) {
+            return Err("That tab is already handed to the person.");
+        }
+        if self.by_tab.len() >= MAX_PENDING {
+            return Err(
+                "The person already has the most tabs Ardia hands over at once; wait for one to end.",
+            );
+        }
+        self.by_tab.insert(tab, pending);
+        Ok(())
+    }
+
+    pub fn take(&mut self, tab: &TabId, id: &str) -> Option<Pending> {
+        if self.by_tab.get(tab).is_none_or(|pending| pending.id != id) {
+            return None;
+        }
+        self.by_tab.remove(tab)
+    }
+
+    pub fn take_tab(&mut self, tab: &TabId) -> Option<Pending> {
+        self.by_tab.remove(tab)
+    }
+
+    pub fn tabs(&self) -> Vec<TabId> {
+        self.by_tab.keys().cloned().collect()
+    }
+
+    pub fn take_connection(&mut self, connection: u64) -> Vec<Pending> {
+        let all = std::mem::take(&mut self.by_tab);
+        let (ended, kept): (Vec<_>, Vec<_>) = all
+            .into_iter()
+            .partition(|(_, pending)| pending.connection == connection);
+        self.by_tab = kept.into_iter().collect();
+        ended.into_iter().map(|(_, pending)| pending).collect()
+    }
+
+    pub fn clear(&mut self) -> Vec<Pending> {
+        std::mem::take(&mut self.by_tab).into_values().collect()
+    }
+}
+
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+pub fn next_id() -> String {
+    format!("handoff-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+impl AppCoordinator {
+    pub fn handoff_card(&self, tab: &TabId) -> Option<HandoffCard> {
+        self.bridge.lock().handoffs.card(tab)
+    }
+
+    pub fn handoff_held(&self, tab: &TabId) -> bool {
+        self.bridge.lock().handoffs.held(tab)
+    }
+
+    pub fn handoff_count(&self) -> usize {
+        self.bridge.lock().handoffs.len()
+    }
+
+    pub(crate) fn begin_handoff(&self, tab: TabId, pending: Pending) -> Result<(), &'static str> {
+        self.bridge.lock().handoffs.begin(tab, pending)?;
+        ardia_telemetry::counts::count("cli_handoffs");
+        self.signal.emit(HostTopics::PAGE);
+        Ok(())
+    }
+
+    pub fn answer_handoff(&self, tab: TabId, id: String, done: bool) {
+        let taken = self.bridge.lock().handoffs.take(&tab, &id);
+        if let Some(pending) = taken {
+            self.finish_handoff(
+                pending,
+                if done {
+                    Outcome::Done
+                } else {
+                    Outcome::Cancelled
+                },
+            );
+        }
+    }
+
+    pub(crate) fn end_handoff(&self, tab: &TabId, id: &str, outcome: Outcome) {
+        let taken = self.bridge.lock().handoffs.take(tab, id);
+        if let Some(pending) = taken {
+            self.finish_handoff(pending, outcome);
+        }
+    }
+
+    pub(crate) fn end_handoff_of(&self, tab: &TabId) {
+        let taken = self.bridge.lock().handoffs.take_tab(tab);
+        if let Some(pending) = taken {
+            self.finish_handoff(pending, Outcome::Closed);
+        }
+    }
+
+    pub(crate) fn end_closed_handoffs(&self, state: &ardia_state::BrowserState) {
+        let ended: Vec<TabId> = {
+            let bridge = self.bridge.lock();
+            bridge
+                .handoffs
+                .tabs()
+                .into_iter()
+                .filter(|tab| state.tab(tab.as_str()).is_none())
+                .collect()
+        };
+        for tab in ended {
+            self.end_handoff_of(&tab);
+        }
+    }
+
+    pub(crate) fn end_handoffs_for(&self, connection: u64) {
+        let taken = self.bridge.lock().handoffs.take_connection(connection);
+        for pending in taken {
+            self.finish_handoff(pending, Outcome::Closed);
+        }
+    }
+
+    pub(crate) fn end_all_handoffs(&self) {
+        let taken = self.bridge.lock().handoffs.clear();
+        for pending in taken {
+            self.finish_handoff(pending, Outcome::Closed);
+        }
+    }
+
+    fn finish_handoff(&self, pending: Pending, outcome: Outcome) {
+        ardia_telemetry::counts::count(match outcome {
+            Outcome::Done => "cli_handoff_done",
+            Outcome::Cancelled => "cli_handoff_cancelled",
+            Outcome::Timeout => "cli_handoff_timeout",
+            Outcome::Closed => "cli_handoff_closed",
+        });
+        self.signal.emit(HostTopics::PAGE);
+        let _ = pending.reply.send(outcome);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pending(id: &str, connection: u64) -> Pending {
+        let (reply, _answer) = oneshot::channel();
+        Pending {
+            id: id.into(),
+            connection,
+            card: HandoffCard {
+                id: id.into(),
+                site: "bank.example".into(),
+                reason: "Solve the CAPTCHA".into(),
+                hint: None,
+            },
+            reply,
+        }
+    }
+
+    #[test]
+    fn one_tab_holds_one_handoff_and_an_answer_must_name_it() {
+        let mut book = HandoffBook::default();
+        let tab = TabId::new("t1");
+        assert!(book.begin(tab.clone(), pending("a", 1)).is_ok());
+        assert!(book.begin(tab.clone(), pending("b", 1)).is_err());
+        assert!(book.take(&tab, "b").is_none(), "another id doesn't take it");
+        assert_eq!(book.card(&tab).map(|card| card.id), Some("a".into()));
+        assert!(book.take(&tab, "a").is_some());
+        assert!(!book.held(&tab));
+    }
+
+    #[test]
+    fn a_connection_ends_only_its_own_handoffs() {
+        let mut book = HandoffBook::default();
+        book.begin(TabId::new("a"), pending("a", 1)).unwrap();
+        book.begin(TabId::new("b"), pending("b", 2)).unwrap();
+        let ended = book.take_connection(1);
+        assert_eq!(ended.len(), 1);
+        assert_eq!(ended[0].card.id, "a");
+        assert!(book.held(&TabId::new("b")));
+    }
+
+    #[test]
+    fn four_tabs_at_once_is_the_most() {
+        let mut book = HandoffBook::default();
+        for n in 0..MAX_PENDING {
+            book.begin(TabId::new(format!("t{n}")), pending("a", 1))
+                .unwrap();
+        }
+        assert!(
+            book.begin(TabId::new("one-more"), pending("a", 1)).is_err(),
+            "a fifth tab waits"
+        );
+    }
+}

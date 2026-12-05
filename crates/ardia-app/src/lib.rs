@@ -66,6 +66,7 @@ pub(crate) mod fs_modes;
 pub mod full_screen_menu_bar;
 pub mod global_hotkey;
 pub mod gpu_access;
+pub mod handoff;
 pub mod held_keys;
 pub mod hidden_frames;
 pub mod hidden_pages;

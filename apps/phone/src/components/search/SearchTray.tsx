@@ -1373,8 +1373,9 @@ function PanelIncognitoToggle() {
       {showLabel || retainLabel ? (
         <Pressable
           accessible={false}
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
+          accessibilityElementsHidden={true}
+          importantForAccessibility={"no-hide-descendants"}
+          collapsable={false}
           disabled={!showLabel}
           pointerEvents={showLabel ? "auto" : "none"}
           onPress={toggleTrayIncognito}

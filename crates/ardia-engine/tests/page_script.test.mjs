@@ -18,6 +18,7 @@ function loadPageScript(scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScri
   let nowMs = 1000;
   let userActive = true;
   const openCalls = [];
+  const clicks = [];
   let drmReject = null;
 
   const targetOf = (receiver) => (receiver && typeof receiver === "object" ? receiver : sandbox);
@@ -247,6 +248,7 @@ function loadPageScript(scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScri
       return this._contentEditable;
     }
     click() {
+      clicks.push({ tag: this.localName, href: this.getAttribute("href"), target: this.getAttribute("target") });
       this.dispatchEvent(new MouseEvent("click", { target: this, path: [this] }));
     }
   }
@@ -500,6 +502,7 @@ function loadPageScript(scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScri
     navigator,
     messages,
     openCalls,
+    clicks,
     receive,
     flushTimers,
     peekElement,
@@ -707,4 +710,30 @@ test("DRM key system check resists RegExp.prototype.exec overrides", async () =>
       [{ keySystem: "com.widevine.alpha", stage: "access" }],
     );
   }
+});
+
+test("a Shift-click inside a Peek is followed by the page itself, in this frame", () => {
+  const env = loadPageScript();
+  env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+
+  env.peekElement(env.createSvgLink({ href: "https://other.example/inner" }));
+  assert.equal(env.messages.find((m) => m.kind === "peek").data.url, "https://other.example/inner");
+
+  env.receive("peekFollow", JSON.stringify({ url: "https://other.example/inner" }));
+
+  assert.deepEqual(env.clicks, [{ tag: "a", href: "https://other.example/inner", target: "_self" }]);
+});
+
+test("the page follows only the link it just sent, and only once", () => {
+  const env = loadPageScript();
+  env.receive("peekConfig", JSON.stringify({ modifier: "alt" }));
+
+  env.receive("peekFollow", JSON.stringify({ url: "https://other.example/never-clicked" }));
+  env.peekElement(env.createSvgLink({ href: "https://other.example/inner" }));
+  env.receive("peekFollow", JSON.stringify({ url: "https://other.example/elsewhere" }));
+  env.receive("peekFollow", JSON.stringify({ url: "javascript:alert(1)" }));
+  env.receive("peekFollow", JSON.stringify({ url: "https://other.example/inner" }));
+  env.receive("peekFollow", JSON.stringify({ url: "https://other.example/inner" }));
+
+  assert.deepEqual(env.clicks, [{ tag: "a", href: "https://other.example/inner", target: "_self" }]);
 });

@@ -4,7 +4,7 @@ use ardia_engine::{EngineTabId, PageMessage};
 use ardia_state::settings::{PeekModifier, SplitLinkModifier};
 use ardia_state::splits::SplitSide;
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, BrowserState, TabId};
+use ardia_state::{Action, BrowserState, TabId, WindowId};
 use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
@@ -319,6 +319,28 @@ impl AppCoordinator {
         }
     }
 
+    fn follow_link_in_place(
+        &self,
+        engine_tab: EngineTabId,
+        message: &PageMessage,
+        window: WindowId,
+        tab: TabId,
+        url: String,
+    ) {
+        if message.main_frame {
+            let request = json!({ "url": url }).to_string();
+            let asked = self
+                .engine()
+                .map(|engine| engine.call_page(engine_tab, "peekFollow", &request));
+            if let Some(Ok(())) = asked {
+                ardia_telemetry::counts::count("in_place_peek_links_followed_by_page");
+                return;
+            }
+        }
+        ardia_telemetry::counts::count("in_place_peek_links_loaded_here");
+        ardia_ui::UiHost::navigate(self, window, tab, url);
+    }
+
     fn peek_link(&self, engine_tab: EngineTabId, message: &PageMessage) {
         let Some(tab) = self.state_tab(engine_tab) else {
             return;
@@ -364,7 +386,7 @@ impl AppCoordinator {
                 }
             }
             LinkAction::Peek if little || in_peek => {
-                ardia_ui::UiHost::navigate(self, window, tab, url);
+                self.follow_link_in_place(engine_tab, message, window, tab, url);
             }
             LinkAction::Peek => {
                 let action = match click_px(&data, message.main_frame) {

@@ -1647,6 +1647,16 @@
     let peeked = null;
     let siteClick = null;
     let sent = null;
+    handlers.peekFollow = (request) => {
+      const gesture = sent;
+      const url = request && request.url;
+      if (!gesture || typeof url !== "string" || url !== gesture.url || now() - gesture.at > 60000) return;
+      sent = null;
+      const follow = apply(createElement, document, ["a"]);
+      apply(setAttribute, follow, ["href", url]);
+      apply(setAttribute, follow, ["target", "_self"]);
+      apply(clickElement, follow, []);
+    };
     handlers.peekRefused = (refusal) => {
       const gesture = sent;
       if (!gesture || !refusal || !(refusal.download || refusal.follow) || refusal.url !== gesture.url || now() - gesture.at > 60000) return;

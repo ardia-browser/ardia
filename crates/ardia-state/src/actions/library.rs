@@ -107,6 +107,19 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn set_history_title(
+        &mut self,
+        profile: ProfileId,
+        url: String,
+        title: String,
+    ) -> Result<(), ActionError> {
+        if profile.is_incognito() {
+            return Ok(());
+        }
+        self.history_mut(&profile).set_title(&url, &title);
+        Ok(())
+    }
+
     pub(super) fn remove_history_pages(
         &mut self,
         profile: ProfileId,

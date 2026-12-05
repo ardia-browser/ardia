@@ -5238,3 +5238,38 @@ fn external_link_batch_with_pinned_folder_route_keeps_regular_order() {
         "a pinned-folder route in the middle of a batch must not overwrite the regular-strip anchor"
     );
 }
+
+#[test]
+fn a_title_chromium_reports_for_a_visited_page_reaches_the_command_bar_history() {
+    let h = Harness::new();
+    let profile = ProfileId::default_profile();
+    h.app
+        .dispatch_action(Action::RecordVisit {
+            profile: profile.clone(),
+            url: "https://journal.example/".into(),
+            title: String::new(),
+            favicon: None,
+        })
+        .unwrap();
+    h.engine.emit(ardia_engine::EngineEvent::Service(
+        ardia_engine::ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some("Default".into()),
+            off_the_record: false,
+            payload: json!({
+                "profile": "Default",
+                "changes": [{
+                    "kind": "modified",
+                    "rows": [{ "u": "https://journal.example/", "t": "Journal", "n": 1 }]
+                }]
+            }),
+        },
+    ));
+    h.pump();
+    let state = h.state();
+    let title = state
+        .history_of(&profile)
+        .and_then(|history| history.get("https://journal.example/"))
+        .map(|entry| entry.title.clone());
+    assert_eq!(title.as_deref(), Some("Journal"));
+}

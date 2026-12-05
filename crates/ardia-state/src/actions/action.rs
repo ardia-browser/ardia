@@ -544,6 +544,11 @@ pub enum Action {
         profile: ProfileId,
         urls: Vec<String>,
     },
+    SetHistoryTitle {
+        profile: ProfileId,
+        url: String,
+        title: String,
+    },
     ClearHistory {
         profile: ProfileId,
         since: Option<Millis>,

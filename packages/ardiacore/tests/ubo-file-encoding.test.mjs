@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-const script = readFileSync(new URL("../scripts/ubo.sh", import.meta.url), "utf8");
+const script = readFileSync(new URL("../scripts/ubo.sh", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const python = /<<'PY'\n([\s\S]*?)\nPY\n/.exec(script)?.[1];
 
 test("ubo.sh prepares uBlock Origin with one embedded Python script", () => {

@@ -25,6 +25,9 @@ void WithProfile(std::string_view name,
                  base::OnceCallback<void(Profile*)> callback,
                  std::string_view empty_original = {});
 
+void DeleteProfileData(const ProfileName& name,
+                       base::OnceCallback<void(bool)> callback);
+
 std::string NameOfProfile(Profile* profile);
 
 std::string NameOfProfilePath(const base::FilePath& path);

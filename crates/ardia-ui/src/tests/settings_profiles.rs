@@ -293,6 +293,195 @@ fn profile_pills_align_pick_jump_from_menu_and_reorder(cx: &mut TestAppContext) 
     );
 }
 
+const MORE_THAN_THE_TRAY_FITS: [&str; 7] = [
+    "Work",
+    "Course A",
+    "Course B",
+    "Research lab",
+    "Writing",
+    "Side project",
+    "Travel",
+];
+
+fn draw_requested_frames(handle: WindowHandle<SettingsWindowView>, v: &mut VisualTestContext) {
+    for _ in 0..12 {
+        v.run_until_parked();
+        let ran = handle
+            .update(v, |_, window, cx| window.simulate_next_frame(cx))
+            .expect("open");
+        if ran == 0 {
+            break;
+        }
+    }
+    v.run_until_parked();
+}
+
+fn sits_inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+    inner.left() >= outer.left() && inner.right() <= outer.right()
+}
+
+fn pill_bounds(v: &mut VisualTestContext, id: &ProfileId) -> Bounds<Pixels> {
+    bounds(v, &format!("profile-pill:{id}"))
+}
+
+fn swipe_tray(
+    handle: WindowHandle<SettingsWindowView>,
+    v: &mut VisualTestContext,
+    position: Point<Pixels>,
+    across: f32,
+    down: f32,
+) {
+    v.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(across), px(down))),
+        ..Default::default()
+    });
+    draw_requested_frames(handle, v);
+}
+
+#[gpui::test]
+fn settings_opened_on_a_profile_past_the_tray_edge_shows_its_pill(cx: &mut TestAppContext) {
+    let (host, handle, mut v) = settings(cx, |host| {
+        add_profiles(host, &MORE_THAN_THE_TRAY_FITS);
+        let state = host.store().snapshot();
+        let window = state.main_window_for(None).cloned().expect("a main window");
+        let profile = state.profile_order.last().cloned().expect("a last profile");
+        host.dispatch(Action::SwitchProfile { window, profile });
+    });
+    let ids = host.store().snapshot().profile_order.clone();
+    draw_requested_frames(handle, &mut v);
+    let tray = bounds(&mut v, "profile-tray");
+    let first = pill_bounds(&mut v, &ids[0]);
+    let shown = pill_bounds(&mut v, &ids[ids.len() - 1]);
+    assert!(
+        sits_inside(shown, tray),
+        "the shown profile's pill sits at {shown:?}, outside the tray at {tray:?}"
+    );
+    assert!(
+        first.left() < tray.left(),
+        "the pills have to be wider than the tray"
+    );
+    let thumb = bounds(&mut v, "profile-thumb");
+    assert_eq!(
+        (thumb.origin, thumb.size.width),
+        (shown.origin, shown.size.width)
+    );
+}
+
+#[gpui::test]
+fn swiping_sideways_on_the_tray_reaches_and_picks_the_profiles_past_its_edge(
+    cx: &mut TestAppContext,
+) {
+    let (host, handle, mut v) = settings(cx, |host| add_profiles(host, &MORE_THAN_THE_TRAY_FITS));
+    let ids = host.store().snapshot().profile_order.clone();
+    let last = &ids[ids.len() - 1];
+    draw_requested_frames(handle, &mut v);
+    let tray = bounds(&mut v, "profile-tray");
+    let hidden = pill_bounds(&mut v, last);
+    assert!(
+        hidden.left() > tray.right(),
+        "the last pill has to start past the tray's edge"
+    );
+    swipe_tray(handle, &mut v, tray.center(), -2000., -1.);
+    let reached = pill_bounds(&mut v, last);
+    assert!(
+        sits_inside(reached, tray),
+        "after the swipe the last pill sits at {reached:?}, outside the tray at {tray:?}"
+    );
+    click_at(&mut v, reached.center());
+    let picked = handle
+        .read_with(&v, |view, _| view.profile.clone())
+        .expect("open");
+    assert_eq!(picked.as_ref(), Some(last));
+}
+
+#[gpui::test]
+fn swiping_sideways_on_the_tray_keeps_the_page_in_place(cx: &mut TestAppContext) {
+    let (host, handle, mut v) = settings(cx, |host| add_profiles(host, &MORE_THAN_THE_TRAY_FITS));
+    let ids = host.store().snapshot().profile_order.clone();
+    draw_requested_frames(handle, &mut v);
+    let tray = bounds(&mut v, "profile-tray");
+    let first = pill_bounds(&mut v, &ids[0]);
+    for (across, down) in [(-40., 0.), (-40., -6.), (-2000., 0.), (-40., 0.)] {
+        swipe_tray(handle, &mut v, tray.center(), across, down);
+        let after = bounds(&mut v, "profile-tray");
+        assert_eq!(
+            after.top(),
+            tray.top(),
+            "a swipe of {across} across and {down} down moved the page"
+        );
+    }
+    let scrolled = pill_bounds(&mut v, &ids[0]);
+    assert!(scrolled.left() < first.left(), "the row has to scroll");
+}
+
+#[gpui::test]
+fn a_sideways_swipe_over_a_tray_whose_pills_fit_still_scrolls_the_page(cx: &mut TestAppContext) {
+    let (_host, handle, mut v) = settings(cx, |_| {});
+    draw_requested_frames(handle, &mut v);
+    let tray = bounds(&mut v, "profile-tray");
+    swipe_tray(handle, &mut v, tray.center(), -40., 0.);
+    let after = bounds(&mut v, "profile-tray");
+    assert_eq!(
+        after.top(),
+        tray.top() - px(40.),
+        "the page has to scroll as it does without the fix"
+    );
+}
+
+#[gpui::test]
+fn scrolling_the_page_over_the_tray_keeps_its_pills_in_place(cx: &mut TestAppContext) {
+    let (host, handle, mut v) = settings(cx, |host| add_profiles(host, &MORE_THAN_THE_TRAY_FITS));
+    let ids = host.store().snapshot().profile_order.clone();
+    draw_requested_frames(handle, &mut v);
+    let tray = bounds(&mut v, "profile-tray");
+    let first = pill_bounds(&mut v, &ids[0]);
+    swipe_tray(handle, &mut v, tray.center(), 0., -20.);
+    let scrolled = bounds(&mut v, "profile-tray");
+    let kept = pill_bounds(&mut v, &ids[0]);
+    assert_eq!(
+        scrolled.top(),
+        tray.top() - px(20.),
+        "the page has to scroll"
+    );
+    assert_eq!(kept.left(), first.left(), "the pills slid sideways");
+}
+
+#[gpui::test]
+fn each_shown_profile_scrolls_into_the_tray_at_a_larger_interface_size(cx: &mut TestAppContext) {
+    let scaled = |host: &MockUiHost, scale: f64| {
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(scale)),
+            from_sync: false,
+        });
+    };
+    let (host, handle, mut v) = settings(cx, |host| {
+        scaled(host, 1.25);
+        add_profiles(host, &MORE_THAN_THE_TRAY_FITS);
+    });
+    let ids = host.store().snapshot().profile_order.clone();
+    draw_requested_frames(handle, &mut v);
+    assert_eq!(crate::scale::current(), 1.25);
+    let mut clipped = Vec::new();
+    for id in ids.iter() {
+        handle
+            .update(&mut v, |view, _, cx| {
+                view.profile = Some(id.clone());
+                cx.notify();
+            })
+            .expect("open");
+        draw_requested_frames(handle, &mut v);
+        let tray = bounds(&mut v, "profile-tray");
+        let shown = pill_bounds(&mut v, id);
+        if !sits_inside(shown, tray) {
+            clipped.push(format!("{id}: {shown:?} outside {tray:?}"));
+        }
+    }
+    scaled(&host, 1.0);
+    v.run_until_parked();
+    assert!(clipped.is_empty(), "{clipped:#?}");
+}
+
 #[gpui::test]
 fn profile_icon_picker_shared_top_apps_and_new_tab_url(cx: &mut TestAppContext) {
     let (host, handle, mut v) = settings(cx, |h| {

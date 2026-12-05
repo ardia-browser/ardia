@@ -154,7 +154,8 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn end_closed_handoffs(&self, state: &ardia_state::BrowserState) {
+    pub(crate) fn end_closed_handoffs(&self) {
+        let state = self.store().snapshot();
         let ended: Vec<TabId> = {
             let bridge = self.bridge.lock();
             bridge

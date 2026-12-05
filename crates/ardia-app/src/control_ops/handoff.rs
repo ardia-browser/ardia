@@ -20,6 +20,7 @@ fn one_line(value: Option<&Value>) -> Option<String> {
     let text = value?.as_str()?;
     let flat: String = text
         .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
         .filter(|c| {
             !c.is_control() && !matches!(*c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
         })
@@ -175,6 +176,10 @@ mod tests {
             Some("Solve the CAPTCHA".to_owned())
         );
         assert_eq!(one_line(Some(&json!("   "))), None);
+        assert_eq!(
+            one_line(Some(&json!("Enter\nthe\tcode\r\nhere"))),
+            Some("Enter the code here".to_owned())
+        );
         assert_eq!(
             one_line(Some(&json!("Sign\u{0007} in\u{202E}moc.knab\u{2066} here"))),
             Some("Sign inmoc.knab here".to_owned())

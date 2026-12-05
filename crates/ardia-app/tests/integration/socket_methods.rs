@@ -3207,7 +3207,7 @@ fn a_handoff_cancelled_by_the_person_answers_cancelled() {
 }
 
 #[test]
-fn a_handoff_runs_out_of_time_and_a_background_instance_refuses_one() {
+fn a_handoff_runs_out_of_time_and_a_background_instance_refuses_one_unless_a_test_shows_it() {
     let r = running();
     let tab = r.open(&r.main_window(), "https://slow.example/");
     let staying = calling_and_staying(
@@ -3243,6 +3243,25 @@ fn a_handoff_runs_out_of_time_and_a_background_instance_refuses_one() {
     let (code, message) = error(&reply);
     assert_eq!(code, "refused", "{reply}");
     assert!(message.contains("background"), "{message}");
+
+    background.app.set_control_policy(Policy {
+        same_user_is_enough: true,
+        handoff_in_background: true,
+        ..Policy::default()
+    });
+    let shown = calling_and_staying(
+        background.path.clone(),
+        "tabs.handoff",
+        json!({ "tab": tab.to_string(), "reason": "Solve the CAPTCHA", "seconds": 1 }),
+    );
+    assert!(wait_pumping(
+        &background,
+        || background.app.handoff_held(&tab),
+        Duration::from_secs(10)
+    ));
+    let reply = shown.reply_while_pumping(&background);
+    assert_eq!(reply["result"]["outcome"], "timeout", "{reply}");
+    shown.leave();
 }
 
 #[test]

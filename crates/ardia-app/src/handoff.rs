@@ -128,9 +128,13 @@ impl AppCoordinator {
     }
 
     pub(crate) fn begin_handoff(&self, tab: TabId, pending: Pending) -> Result<(), &'static str> {
-        self.bridge.lock().handoffs.begin(tab, pending)?;
+        let id = pending.id.clone();
+        self.bridge.lock().handoffs.begin(tab.clone(), pending)?;
         ardia_telemetry::counts::count("cli_handoffs");
         self.signal.emit(HostTopics::PAGE);
+        if self.store().snapshot().tab(tab.as_str()).is_none() {
+            self.end_handoff(&tab, &id, Outcome::Closed);
+        }
         Ok(())
     }
 
@@ -245,6 +249,36 @@ mod tests {
             book.begin(TabId::new("one-more"), pending("a", 1)).is_err(),
             "a fifth tab waits"
         );
+    }
+
+    #[test]
+    fn a_tab_that_closed_before_its_handoff_began_answers_closed_at_once() {
+        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_state::BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(Default::default()),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("handoff-gone"),
+        ));
+        let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
+            std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
+        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        app.start();
+        app.pump();
+        let gone = TabId::new("closed-before-the-handoff");
+        let (reply, mut answer) = oneshot::channel();
+        app.begin_handoff(
+            gone.clone(),
+            Pending {
+                id: "late".into(),
+                connection: 1,
+                card: HandoffCard::default(),
+                reply,
+            },
+        )
+        .expect("the book had room");
+        assert_eq!(answer.try_recv(), Ok(Some(Outcome::Closed)));
+        assert!(!app.handoff_held(&gone), "no card is left behind");
     }
 
     #[cfg(target_os = "macos")]

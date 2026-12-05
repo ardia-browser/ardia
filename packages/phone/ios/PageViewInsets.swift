@@ -111,7 +111,7 @@ extension PageView {
         while let self, !Task.isCancelled {
           try? await Task.sleep(for: .milliseconds(50))
           guard !Task.isCancelled else { return }
-          if !self.pinsSafeArea || self.window == nil || !self.isPagePullTransformed {
+          if !self.pinsSafeArea || self.window == nil || !self.isPagePullTransformed || self.hostedWebView.map(Self.isEditing) == true {
             self.pinWatchTask = nil
             self.applyObscuredInsets()
             return
@@ -137,6 +137,7 @@ extension PageView {
     }
     let restsAtTop = scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 0.5
     let preservedOffset = scrollView.contentOffset
+    let measuredSafeArea = heldSafeArea.map { PageEdgeInsets(top: $0.top, left: $0.left, bottom: $0.bottom, right: $0.right) }
     let plan = PageInsetLayout.plan(
       pinsSafeArea: pinsSafeArea,
       inWindow: inWindow,
@@ -147,7 +148,7 @@ extension PageView {
       obscuredTop: obscuredInsets.top,
       obscuredBottom: obscuredInsets.bottom,
       topClearance: topClearance,
-      heldSafeArea: PageEdgeInsets(top: heldSafeArea.top, left: heldSafeArea.left, bottom: heldSafeArea.bottom, right: heldSafeArea.right),
+      heldSafeArea: measuredSafeArea,
       isInteracting: isInteracting,
       isEditing: isEditing,
       isRefreshing: isRefreshing

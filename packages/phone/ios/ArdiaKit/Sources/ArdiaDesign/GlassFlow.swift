@@ -462,6 +462,20 @@ public struct GlassDocumentPacing: Equatable, Sendable {
     nextRefreshAt = now + GlassFlowRules.documentRefresh(unchanged: unchanged, lastDuration: lastDuration)
   }
 
+  public mutating func recordInvalidated(duration: TimeInterval, area: CGRect, now: TimeInterval) {
+    lastDuration = max(duration, 0)
+    lastArea = area
+    if nextRefreshAt == 0 {
+      nextRefreshAt = now + GlassFlowRules.documentRefreshAfterTouch
+    }
+  }
+
+  public mutating func contentChanged(takenAt: TimeInterval) {
+    guard nextRefreshAt > 0 else { return }
+    let base = GlassFlowRules.documentRefresh(unchanged: 0, lastDuration: lastDuration)
+    nextRefreshAt = min(nextRefreshAt, takenAt + base)
+  }
+
   public mutating func nudge(now: TimeInterval, unchanged: Int) {
     let refresh = GlassFlowRules.documentRefresh(unchanged: unchanged, lastDuration: lastDuration)
     nextRefreshAt = max(now + GlassFlowRules.documentRefreshAfterTouch, min(nextRefreshAt, now + refresh))

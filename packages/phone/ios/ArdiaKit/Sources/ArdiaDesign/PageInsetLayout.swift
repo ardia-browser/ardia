@@ -50,25 +50,26 @@ public enum PageInsetLayout {
     obscuredTop: CGFloat,
     obscuredBottom: CGFloat,
     topClearance: CGFloat,
-    heldSafeArea: PageEdgeInsets,
+    heldSafeArea: PageEdgeInsets?,
     isInteracting: Bool,
     isEditing: Bool,
     isRefreshing: Bool
   ) -> PageInsetPlan {
-    let activePin = pinsSafeArea && inWindow && isTransformed && !isEditing
-    let topObscured = (obscuresSafeTop ? (activePin ? heldSafeArea.top : safeAreaTop) : obscuredTop) + topClearance
+    let activePin = pinsSafeArea && inWindow && isTransformed && !isEditing && heldSafeArea != nil
+    let measured = heldSafeArea ?? .zero
+    let topObscured = (obscuresSafeTop ? (activePin ? measured.top : safeAreaTop) : obscuredTop) + topClearance
     let obscured = PageEdgeInsets(
       top: topObscured,
-      left: activePin ? heldSafeArea.left : 0,
+      left: activePin ? measured.left : 0,
       bottom: obscuredBottom,
-      right: activePin ? heldSafeArea.right : 0
+      right: activePin ? measured.right : 0
     )
     let contentInset: PageEdgeInsets
     if activePin {
       contentInset = PageEdgeInsets(
-        top: topClearance + heldSafeArea.top,
-        left: heldSafeArea.left,
-        bottom: max(heldSafeArea.bottom, obscuredBottom),
+        top: topClearance + measured.top,
+        left: measured.left,
+        bottom: max(measured.bottom, obscuredBottom),
         right: 0
       )
     } else {

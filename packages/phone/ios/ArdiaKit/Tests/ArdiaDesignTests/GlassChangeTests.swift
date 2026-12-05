@@ -40,6 +40,25 @@ struct GlassChangeTests {
     #expect(pacing.allows(now: 11.6, needsCoverage: false, area: areaA))
     pacing.reset()
     #expect(pacing.allows(now: 11.4, needsCoverage: false, area: areaA))
+
+    pacing.record(duration: 0.05, unchanged: 3, area: areaA, now: 100)
+    #expect(!pacing.allows(now: 103.3, needsCoverage: false, area: areaA))
+    pacing.contentChanged(takenAt: 100)
+    #expect(pacing.allows(now: 103.3, needsCoverage: false, area: areaA))
+
+    pacing.reset()
+    pacing.record(duration: 0.5, unchanged: 3, area: areaA, now: 100)
+    pacing.contentChanged(takenAt: 100)
+    #expect(!pacing.allows(now: 103.3, needsCoverage: false, area: areaA))
+    #expect(pacing.allows(now: 110, needsCoverage: false, area: areaA))
+
+    pacing.reset()
+    pacing.record(duration: 0.05, unchanged: 0, area: areaA, now: 98)
+    pacing.nudge(now: 100.1, unchanged: 0)
+    pacing.recordInvalidated(duration: 0.3, area: areaA, now: 100.3)
+    #expect(pacing.lastDuration == 0.3)
+    #expect(!pacing.allows(now: 100.5, needsCoverage: false, area: areaA))
+    #expect(pacing.allows(now: 100.7, needsCoverage: false, area: areaA))
   }
 
   @Test func `the glass dozes after half a second of frames with nothing to draw and wakes on the first change`() {

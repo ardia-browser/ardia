@@ -104,6 +104,7 @@ final class GlassPageShot {
       lastVisuals = found.visuals
       unchanged = 0
       resets += 1
+      if image != nil { pacing.contentChanged(takenAt: takenAt) }
     }
     let zoomed = zoomWatch.observe(Double(web.scrollView.zoomScale))
     if zoomed {
@@ -201,16 +202,22 @@ final class GlassPageShot {
               if let hash, self.image != nil, hash == self.contentHash, area == self.area, zoom == self.zoom {
                 self.gate.succeeded()
                 self.kept += 1
-                if !childScrolled, self.resets == resetsAtAsk, web.scrollView.contentSize == self.lastContentSize, Self.look(of: web).visuals == self.lastVisuals {
+                let fresh = !childScrolled && self.resets == resetsAtAsk && web.scrollView.contentSize == self.lastContentSize && Self.look(of: web).visuals == self.lastVisuals
+                if fresh {
                   self.takenAt = landed
                   self.unchanged += 1
-                }
-                self.pacing.record(duration: rasterMs / 1000, unchanged: self.unchanged, area: area, now: landed)
-                if childScrolled {
-                  self.unchanged = 0
-                  let refresh = GlassFlowRules.documentRefresh(unchanged: 0, lastDuration: self.pacing.lastDuration)
-                  self.takenAt = landed - refresh + GlassFlowRules.documentRefreshAfterTouch
-                  self.pacing.refreshSoon(now: landed)
+                  self.pacing.record(duration: rasterMs / 1000, unchanged: self.unchanged, area: area, now: landed)
+                } else {
+                  self.pacing.recordInvalidated(duration: rasterMs / 1000, area: area, now: landed)
+                  if childScrolled {
+                    self.unchanged = 0
+                    let refresh = GlassFlowRules.documentRefresh(unchanged: 0, lastDuration: self.pacing.lastDuration)
+                    self.takenAt = landed - refresh + GlassFlowRules.documentRefreshAfterTouch
+                    self.pacing.refreshSoon(now: landed)
+                  } else if self.pacing.nextRefreshAt > 0 {
+                    let refresh = GlassFlowRules.documentRefresh(unchanged: self.unchanged, lastDuration: self.pacing.lastDuration)
+                    self.takenAt = min(self.takenAt, self.pacing.nextRefreshAt - refresh)
+                  }
                 }
                 if PhoneTestBuild.isOn { NSLog("PAGELAB glass pdf %.0f ms for %.0f points, unchanged %d, next in %.0f s", rasterMs, area.height, self.unchanged, GlassFlowRules.documentRefresh(unchanged: self.unchanged, lastDuration: self.pacing.lastDuration)) }
                 return

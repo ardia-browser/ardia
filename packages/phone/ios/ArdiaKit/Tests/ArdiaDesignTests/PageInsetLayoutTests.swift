@@ -139,4 +139,25 @@ struct PageInsetLayoutTests {
     #expect(plan.contentInset == PageEdgeInsets(top: 63, left: 0, bottom: 0, right: 0))
     #expect(plan.obscuredInsets == PageEdgeInsets(top: 63, left: 0, bottom: 0, right: 0))
   }
+
+  @Test func `attaching under a transformed pull without a resting safe-area measurement keeps automatic adjustment`() {
+    let plan = PageInsetLayout.plan(
+      pinsSafeArea: true,
+      inWindow: true,
+      isTransformed: true,
+      wasPinned: false,
+      obscuresSafeTop: true,
+      safeAreaTop: 59,
+      obscuredTop: 0,
+      obscuredBottom: 75,
+      topClearance: 0,
+      heldSafeArea: nil,
+      isInteracting: false,
+      isEditing: false,
+      isRefreshing: false
+    )
+    #expect(!plan.activePin)
+    #expect(plan.contentInset == .zero)
+    #expect(plan.obscuredInsets == PageEdgeInsets(top: 59, left: 0, bottom: 75, right: 0))
+  }
 }

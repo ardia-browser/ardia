@@ -29,6 +29,10 @@ public final class PageEditingState {
   }
 
   @objc private func keyboardWillChange(_ note: Notification) {
+    updateKeyboardVisibility(from: note)
+  }
+
+  public func updateKeyboardVisibility(from note: Notification) {
     guard let screenFrame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else {
       isKeyboardVisible = true
       return

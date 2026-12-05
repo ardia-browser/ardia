@@ -63,7 +63,7 @@ final class PageView: ExpoView {
   var pinWatchTask: Task<Void, Never>?
   var pinTransformObservation: NSKeyValueObservation?
   weak var observedPagePull: UIView?
-  var heldSafeArea = UIEdgeInsets.zero
+  var heldSafeArea: UIEdgeInsets?
   var drawnTask: Task<Void, Never>?
   var drawnSent = false
   var drawnDelivered = false
@@ -165,12 +165,23 @@ final class PageView: ExpoView {
     pinchGround.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addSubview(pinchGround)
     NotificationCenter.default.addObserver(self, selector: #selector(glassToneChanged(_:)), name: GlassTone.changed, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange(_:)), name: UIResponder.keyboardDidShowNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(keyboardDidHide(_:)), name: UIResponder.keyboardDidHideNotification, object: nil)
+  }
+
+  @objc private func keyboardWillChange(_ note: Notification) {
+    MainActor.assumeIsolated {
+      PageEditingState.shared.updateKeyboardVisibility(from: note)
+      if pinsSafeArea { applyObscuredInsets() }
+    }
   }
 
   @objc private func keyboardDidHide(_ note: Notification) {
     MainActor.assumeIsolated {
       PageEditingState.shared.noteKeyboardHidden()
+      if pinsSafeArea { applyObscuredInsets() }
       guard !parked, window != nil, hostedWebView != nil else { return }
       scheduleToneSample(after: .milliseconds(120))
       if !drawnSent, drawnTask == nil { reportDrawnSoon() }
@@ -503,6 +514,7 @@ final class PageView: ExpoView {
         pinTransformObservation?.invalidate()
         pinTransformObservation = nil
         observedPagePull = nil
+        heldSafeArea = nil
         releasePinnedInsets(from: hostedWebView)
         forgetHostedWebView()
         restoreHiddenCover()

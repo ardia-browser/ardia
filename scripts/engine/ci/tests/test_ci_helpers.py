@@ -681,9 +681,19 @@ class SyncHydrateBaseTest(Scratch):
         self.assertEqual((self.base / "components/detector.cc").read_text(), "after domain substitution")
         self.assertTrue(os.stat(self.base / "components/detector.cc").st_mode & stat.S_IXUSR)
 
-    def test_a_freshly_seeded_tree_without_a_ledger_hydrates_what_its_capture_lacks(self):
+    def test_a_freshly_seeded_tree_without_a_ledger_hydrates_only_upstream_tracked_files(self):
         write(self.tree / "chrome/new.cc", "step 3")
-        self.assertEqual(self.hydrate(["chrome/new.cc"]), ["chrome/new.cc"])
+        write(self.tree / "chrome/seed_created.cc", "created by earlier series")
+        result = sync_tree.hydrate_base(
+            self.tree,
+            self.base,
+            {"files": ["chrome/new.cc", "chrome/seed_created.cc"], "dirs": [], "created": []},
+            None,
+            is_tracked=lambda rel: rel == "chrome/new.cc",
+        )
+        self.assertEqual(result, ["chrome/new.cc"])
+        self.assertTrue((self.base / "chrome/new.cc").exists())
+        self.assertFalse((self.base / "chrome/seed_created.cc").exists())
 
     def test_a_file_the_series_touched_before_is_never_taken_from_the_tree(self):
         write(self.tree / "chrome/patched.cc", "patched by an earlier series")

@@ -129,12 +129,21 @@ def check_base_target(base, platform, cpu):
         sys.exit(f"sync: {base} belongs to {recorded}; use a separate base for {platform}/{cpu}")
 
 
-def hydrate_base(tree, base, inventory, previous):
+def tracked_in_git(tree, rel):
+    return subprocess.run(
+        ["git", "-C", str(tree), "cat-file", "-e", f"HEAD:{rel}"],
+        capture_output=True,
+    ).returncode == 0
+
+
+def hydrate_base(tree, base, inventory, previous, is_tracked=None):
     earlier = set(previous["paths"]) if previous else set()
     created = set(inventory["created"])
     hydrated = []
     for rel in inventory["files"]:
         if rel in created or rel in earlier or os.path.lexists(pathlib.Path(base, rel)):
+            continue
+        if previous is None and is_tracked is not None and not is_tracked(rel):
             continue
         source = pathlib.Path(tree, rel)
         if not os.path.lexists(source) or (source.is_dir() and not source.is_symlink()):
@@ -175,7 +184,13 @@ def main():
             sys.exit(f"sync: {patch} deletes, renames, copies or changes a mode, which series.py can't inventory")
     check_base_target(base, target_os, target_cpu)
     previous = json.loads(ledger.read_text()) if ledger.exists() else None
-    hydrated = hydrate_base(src, base, inventory, previous)
+    hydrated = hydrate_base(
+        src,
+        base,
+        inventory,
+        previous,
+        is_tracked=(lambda rel: tracked_in_git(src, rel)) if previous is None else None,
+    )
     with tempfile.TemporaryDirectory(prefix="ci-sync-") as tmp:
         scratch = pathlib.Path(tmp)
         want = scratch / "want"

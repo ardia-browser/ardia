@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { AppState, View } from "react-native";
 import type { DownloadSettings } from "../../../state/downloads/actions";
 import { setLaunchAtLogin } from "../../../state/app/appSettings";
-import { confirm, pickFolder } from "../../../state/app/system";
+import { pickFolder } from "../../../state/app/system";
 import { Button, PopUp, Toggle } from "../../ui";
 import { updateSettings } from "../../../state/settings/actions";
 import { currentEngineProfile } from "../../../state/browser/current";
@@ -28,6 +28,7 @@ import { PaneSubPage } from "./PaneSubPage";
 import { SyncSection } from "./SyncSection";
 import { UpdatesSection } from "./UpdatesSection";
 import { homeRelative } from "../../../lib/homePath";
+import { confirmInSettings } from "../SettingsConfirmation";
 
 const APP = "Ardia";
 
@@ -195,7 +196,7 @@ function ContentBlockingSection() {
   const toggleCategory = async (c: FilterListCategory, on: boolean) => {
     if (!blocker) return;
     if (!on && c === "ads") {
-      const { confirmed } = await confirm({
+      const { confirmed } = await confirmInSettings({
         title: "Turn Off Ad Blocker?",
         message: "Ardia's Ad Blocker hides ads so pages load faster and feel cleaner.",
         confirmTitle: "Turn Off",

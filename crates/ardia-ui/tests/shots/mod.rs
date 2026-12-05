@@ -590,6 +590,10 @@ pub fn main() {
             "middle-click-autoscroll-settings",
             settings::shoot_middle_click_autoscroll_in_settings,
         ),
+        (
+            "hidden-new-tab-drop",
+            drag_and_drop::film_a_drop_without_the_new_tab_row,
+        ),
     ];
     if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {
         for &(name, film) in films {

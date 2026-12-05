@@ -200,6 +200,7 @@ fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
             surface.layout.first_row_top,
         ))
         .children(drag::pin_slot_overlay(surface))
+        .children(drag_motion::landing_ghost(c.window.id.as_str()))
         .into_any_element()
 }
 

@@ -229,6 +229,54 @@ pub fn gradient_layer(
 }
 
 #[cfg(test)]
+pub(crate) fn srgb_sample(layer: &FallbackLayer, at: Point<f32>) -> Rgba {
+    let (angle, from, to) = match layer.fill {
+        FallbackFill::Solid(color) => return color,
+        FallbackFill::Gradient {
+            angle, from, to, ..
+        } => (angle, from, to),
+    };
+    let radians = (angle - 90.0).to_radians();
+    let direction = (radians.cos(), radians.sin());
+    let center = layer.bounds.center();
+    let side = f32::from(layer.bounds.size.width);
+    let raw = ((at.x - f32::from(center.x)) * direction.0
+        + (at.y - f32::from(center.y)) * direction.1)
+        / side
+        + 0.5;
+    let t = ((raw - from.1) / (to.1 - from.1)).clamp(0.0, 1.0);
+    let lerp = |a: f32, b: f32| a + (b - a) * t;
+    Rgba {
+        r: lerp(from.0.r, to.0.r),
+        g: lerp(from.0.g, to.0.g),
+        b: lerp(from.0.b, to.0.b),
+        a: lerp(from.0.a, to.0.a),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn srgb_composite(layers: &[FallbackLayer], at: Point<f32>) -> Rgba {
+    layers.iter().fold(
+        Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        },
+        |under, layer| {
+            let over = srgb_sample(layer, at);
+            let mix = |top: f32, bottom: f32| top * over.a + bottom * (1.0 - over.a);
+            Rgba {
+                r: mix(over.r, under.r),
+                g: mix(over.g, under.g),
+                b: mix(over.b, under.b),
+                a: 1.0,
+            }
+        },
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -238,31 +286,6 @@ mod tests {
 
     fn color(r: f32, g: f32, b: f32, a: f32) -> Rgba {
         Rgba { r, g, b, a }
-    }
-
-    fn gradient_at(layer: &FallbackLayer, at: Point<f32>) -> Rgba {
-        let FallbackFill::Gradient {
-            angle, from, to, ..
-        } = layer.fill
-        else {
-            panic!("a gradient layer: {layer:?}");
-        };
-        let radians = (angle - 90.0).to_radians();
-        let direction = (radians.cos(), radians.sin());
-        let center = layer.bounds.center();
-        let side = f32::from(layer.bounds.size.width);
-        let raw = ((at.x - f32::from(center.x)) * direction.0
-            + (at.y - f32::from(center.y)) * direction.1)
-            / side
-            + 0.5;
-        let t = ((raw - from.1) / (to.1 - from.1)).clamp(0.0, 1.0);
-        let lerp = |a: f32, b: f32| a + (b - a) * t;
-        color(
-            lerp(from.0.r, to.0.r),
-            lerp(from.0.g, to.0.g),
-            lerp(from.0.b, to.0.b),
-            lerp(from.0.a, to.0.a),
-        )
     }
 
     fn close(a: Rgba, b: Rgba) -> bool {
@@ -310,16 +333,16 @@ mod tests {
             let start_px = unit_to_frame(frame(), start);
             let end_px = unit_to_frame(frame(), end);
             assert!(
-                close(gradient_at(&layer, start_px), top),
+                close(srgb_sample(&layer, start_px), top),
                 "angle {angle}: the start point shows the first colour"
             );
             assert!(
-                close(gradient_at(&layer, end_px), bottom),
+                close(srgb_sample(&layer, end_px), bottom),
                 "angle {angle}: the end point shows the last colour"
             );
             let middle = point((start_px.x + end_px.x) / 2.0, (start_px.y + end_px.y) / 2.0);
             assert!(
-                close(gradient_at(&layer, middle), color(0.5, 0.0, 0.5, 1.0)),
+                close(srgb_sample(&layer, middle), color(0.5, 0.0, 0.5, 1.0)),
                 "angle {angle}: halfway is an even mix"
             );
             let covers = |corner: Point<Pixels>| layer.bounds.contains(&corner);
@@ -352,11 +375,11 @@ mod tests {
         );
         let layer = gradient_layer(&gradient, frame(), 1.0).expect("a layer");
         assert!(close(
-            gradient_at(&layer, point(600.0, 0.0)),
+            srgb_sample(&layer, point(600.0, 0.0)),
             color(1.0, 1.0, 1.0, 1.0)
         ));
         assert!(close(
-            gradient_at(&layer, point(600.0, 760.0)),
+            srgb_sample(&layer, point(600.0, 760.0)),
             color(0.0, 0.0, 0.0, 1.0)
         ));
     }

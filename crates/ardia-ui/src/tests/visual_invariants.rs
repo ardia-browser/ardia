@@ -1130,6 +1130,8 @@ fn wcag_contrast_holds_across_light_dark_and_saturated_themes(cx: &mut TestAppCo
                 });
             }
         });
+        VisualTestContext::from_window(browser.handle.into(), cx)
+            .set_composites_visual_effects(true);
         let tab = browser.new_tab(cx, "https://contrast.example/docs");
         let second = browser.new_tab(cx, "https://contrast-two.example/page");
         browser.act(

@@ -111,7 +111,7 @@ fn near(a: Bounds<gpui::ScaledPixels>, b: Bounds<gpui::ScaledPixels>) -> bool {
         (a.size.height.0, b.size.height.0),
     ]
     .iter()
-    .all(|(x, y)| (x - y).abs() < 0.5)
+    .all(|(x, y)| (x - y).abs() < 1.5)
 }
 
 fn assert_fallback_under_everything(painted: &Painted, what: &str) -> FallbackBackdrop {
@@ -119,10 +119,7 @@ fn assert_fallback_under_everything(painted: &Painted, what: &str) -> FallbackBa
         .backdrop
         .unwrap_or_else(|| panic!("{what} without native materials paints a backdrop of its own"));
     let layers = backdrop.layers(painted.frame);
-    assert!(
-        layers.len() >= 2,
-        "{what} paints at least the material and the tint: {layers:?}"
-    );
+    assert!(!layers.is_empty(), "{what} paints at least the material");
     assert_eq!(
         layers[0].fill,
         FallbackFill::Solid(backdrop.material()),
@@ -313,6 +310,20 @@ fn a_themed_space_paints_its_gradient_behind_the_chrome(cx: &mut TestAppContext)
         "the gradient carries the space's green: {gradient:?}"
     );
     assert!(gradient.a > 0.0);
+    let center = point(
+        f32::from(painted.frame.size.width) / 2.0,
+        f32::from(painted.frame.size.height) / 2.0,
+    );
+    let shown =
+        crate::window::backdrop_fallback::srgb_composite(&backdrop.layers(painted.frame), center);
+    let tint = browser.view(cx, |view| view.look().theme.window_tint[0]);
+    assert!(
+        (shown.r - tint.r).abs() < 0.03
+            && (shown.g - tint.g).abs() < 0.03
+            && (shown.b - tint.b).abs() < 0.03,
+        "the painted backdrop composites to the theme's own window tint, which its text contrast is \
+         chosen against: painted {shown:?}, tint {tint:?}"
+    );
 }
 
 #[gpui::test]

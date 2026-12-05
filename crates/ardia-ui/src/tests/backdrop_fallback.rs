@@ -63,7 +63,7 @@ fn appearance(host: &MockUiHost, appearance: &str) {
     });
 }
 
-fn draw<V: 'static>(handle: WindowHandle<V>, cx: &mut TestAppContext) {
+fn draw<V: 'static + gpui::Render>(handle: WindowHandle<V>, cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         window.refresh();
@@ -81,7 +81,7 @@ struct Painted {
     scale: f32,
 }
 
-fn painted<V: 'static>(
+fn painted<V: 'static + gpui::Render>(
     handle: WindowHandle<V>,
     cx: &mut TestAppContext,
     driver: fn(&V) -> &BackdropDriver,

@@ -72,6 +72,10 @@ pub enum Reason {
         folder: PathBuf,
         limit: usize,
     },
+    TooManyFiles {
+        count: usize,
+        limit: usize,
+    },
     Unreadable {
         path: PathBuf,
         problem: String,
@@ -99,7 +103,7 @@ fn quoted(path: &Path) -> String {
 
 impl Reason {
     pub fn incomplete_read(&self) -> bool {
-        !matches!(self, Reason::NotSaved { .. })
+        !matches!(self, Reason::NotSaved { .. } | Reason::TooManyFiles { .. })
     }
 
     pub fn kind(&self) -> &'static str {
@@ -110,6 +114,7 @@ impl Reason {
             Reason::TooLarge { .. } => "copy_too_large",
             Reason::Grew { .. } => "document_grew",
             Reason::TooMany { .. } => "too_many_entries",
+            Reason::TooManyFiles { .. } => "too_many_files",
             Reason::Unreadable { .. } => "unreadable",
             Reason::NotSaved { .. } => "not_saved",
         }
@@ -141,6 +146,9 @@ impl Reason {
             Reason::TooMany { folder, limit } => format!(
                 "{} holds more than {limit} items, too many for Ardia to look through.",
                 quoted(folder)
+            ),
+            Reason::TooManyFiles { count, limit } => format!(
+                "Your tabs and settings are in {count} files, more than the {limit} Ardia can copy."
             ),
             Reason::Unreadable { path, problem } => {
                 format!("Ardia couldn't read {}: {problem}.", quoted(path))
@@ -728,10 +736,10 @@ fn kept_sources(data_dir: &Path) -> std::io::Result<Vec<String>> {
         }
     }
     if sources.len() > MAX_ENTRIES {
-        return Err(std::io::Error::other(format!(
-            "{} documents to keep, over the {MAX_ENTRIES} a backup holds",
-            sources.len()
-        )));
+        return Err(incomplete(Reason::TooManyFiles {
+            count: sources.len(),
+            limit: MAX_ENTRIES,
+        }));
     }
     sources.sort();
     Ok(sources)
@@ -2746,6 +2754,25 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_with_more_documents_than_a_backup_holds_says_so() {
+        let dir = react_native_folder();
+        for n in 1..=MAX_ENTRIES {
+            std::fs::write(dir.path().join(format!("sync-journal-{n}.nns")), "part").unwrap();
+        }
+        let Prepared::Needed(adoption) = decide(dir.path(), true) else {
+            panic!("no adoption needed");
+        };
+        let Err(refusal) = adoption.take(&RealFs, dir.path()) else {
+            panic!("a backup over the document limit went ahead");
+        };
+        assert_eq!(refusal.reason.kind(), "too_many_files", "{refusal:?}");
+        assert!(!refusal.reason.plain().contains("disk"), "{refusal:?}");
+        assert!(!refusal.reason.incomplete_read(), "{refusal:?}");
+        assert!(!dir.path().join(BACKUPS_DIR).exists());
+        assert!(!adopted(dir.path()));
+    }
+
+    #[test]
     fn a_missing_data_folder_is_fresh() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(decide(&dir.path().join("absent"), true), Prepared::Fresh);
@@ -3412,6 +3439,14 @@ mod tests {
         assert_eq!(
             many.plain(),
             "\u{201C}/x/Chromium\u{201D} holds more than 16384 items, too many for Ardia to look through."
+        );
+        let files = Reason::TooManyFiles {
+            count: 4944,
+            limit: MAX_ENTRIES,
+        };
+        assert_eq!(
+            files.plain(),
+            "Your tabs and settings are in 4944 files, more than the 4096 Ardia can copy."
         );
         let unreadable = Reason::Unreadable {
             path: PathBuf::from("/x/session.json"),

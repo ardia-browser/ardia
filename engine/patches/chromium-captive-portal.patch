@@ -27,7 +27,7 @@
      return;
 --- a/chrome/browser/ssl/chrome_security_blocking_page_factory.cc
 +++ b/chrome/browser/ssl/chrome_security_blocking_page_factory.cc
-@@ -379,8 +379,13 @@
+@@ -355,8 +355,13 @@
    params.disposition = disposition;
    Navigate(&params);
  

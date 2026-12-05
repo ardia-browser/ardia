@@ -1018,6 +1018,39 @@ fn toolbar_extensions_reorder_and_open_their_side_panel_like_the_old_app() {
 }
 
 #[test]
+fn a_toolbar_click_opens_the_side_panel_the_extension_asks_for() {
+    let h = Harness::new(CoordinatorConfig::default(), |engine| {
+        engine.set_service_handler("ac_extensions_list", |_, _| {
+            Ok(json!({"extensions": [
+                {"id": "a", "name": "A", "enabled": true, "pinned": true, "pinnedIndex": 0, "sidePanel": "panel.html"}
+            ]}))
+        });
+        engine.set_extension_action_answer("a", "sidePanel");
+    });
+    let window = h.window();
+    let tab = h.active();
+    h.app.extensions(&window);
+    h.pump_until(|app| app.extensions(&window).loaded);
+    h.app.execute_extension_action(tab.clone(), "a".into());
+    h.app.pump();
+    let panel = h
+        .app
+        .side_panel(&window)
+        .expect("Chrome's sidePanel answer opens the side panel");
+    assert_eq!(panel.extension_id, "a");
+    assert!(
+        h.app.extension_popup(&window).is_none(),
+        "no popup opens for it"
+    );
+    h.app.execute_extension_action(tab, "a".into());
+    h.app.pump();
+    assert!(
+        h.app.side_panel(&window).is_none(),
+        "a second click closes it"
+    );
+}
+
+#[test]
 fn cast_routes_show_in_the_toolbar_and_stop_from_its_menu() {
     let h = Harness::new(CoordinatorConfig::default(), |_| {});
     let window = h.window();

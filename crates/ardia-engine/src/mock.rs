@@ -106,6 +106,7 @@ struct MockState {
     pages_pick_display_media: bool,
     tracing: bool,
     extension_popups: BTreeMap<String, String>,
+    extension_action_answers: BTreeMap<String, String>,
     leave_prompts: BTreeMap<EngineTabId, LeaveAsker>,
     chosen_files: Vec<PathBuf>,
     refuses_popup_windows: bool,
@@ -587,6 +588,13 @@ impl MockBrowserEngine {
                 .insert(extension_id.to_owned(), url.to_owned()),
             None => state.extension_popups.remove(extension_id),
         };
+    }
+
+    pub fn set_extension_action_answer(&self, extension_id: &str, answer: &str) {
+        self.state
+            .lock()
+            .extension_action_answers
+            .insert(extension_id.to_owned(), answer.to_owned());
     }
 
     pub fn set_asks_before_leaving(&self, tab: EngineTabId, asks: bool) -> EngineResult<()> {
@@ -2135,7 +2143,11 @@ impl BrowserEngine for MockBrowserEngine {
         tab: EngineTabId,
         extension_id: &str,
     ) -> EngineResult<String> {
-        self.state.lock().tab(tab)?;
+        let mut state = self.state.lock();
+        state.tab(tab)?;
+        if let Some(answer) = state.extension_action_answers.get(extension_id) {
+            return Ok(answer.clone());
+        }
         Ok(if extension_id.is_empty() {
             "none".into()
         } else {

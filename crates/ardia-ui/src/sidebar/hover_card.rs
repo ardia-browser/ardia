@@ -92,6 +92,17 @@ pub(crate) fn holds_card(window: &str, key: &TabId) -> bool {
     })
 }
 
+pub(crate) fn presents(window: &str, key: &TabId) -> bool {
+    CARDS.with(|cards| {
+        cards.borrow().get(window).is_some_and(|s| {
+            s.shown.as_ref().is_some_and(|shown| &shown.tab == key)
+                || s.leaving
+                    .as_ref()
+                    .is_some_and(|leaving| &leaving.tab == key)
+        })
+    })
+}
+
 pub(crate) fn has_overlay(window: &str) -> bool {
     CARDS.with(|cards| {
         cards
@@ -292,7 +303,9 @@ fn row_hovered(
                         generation,
                         calendar_preview,
                     });
-                    crate::press_telemetry::note_hover_card_shown();
+                    if !crate::sidebar::group_list::is_group_panel_key(&target) {
+                        crate::press_telemetry::note_hover_card_shown();
+                    }
                     true
                 })
             },
@@ -775,14 +788,25 @@ pub fn attach_card(
     also: impl Fn(&bool, &mut Window, &mut App) + 'static,
     body: impl FnOnce() -> AnyElement,
 ) -> gpui::Stateful<gpui::Div> {
-    let window_key = c.window.id.as_str().to_owned();
     if !c.state.settings.show_tab_hover_menu {
         return row.on_hover(crate::sidebar::scroll_hold::held_hover(
-            window_key,
+            c.window.id.as_str().to_owned(),
             key.as_str().to_owned(),
             also,
         ));
     }
+    attach_panel(row, c, key, width, also, body)
+}
+
+pub fn attach_panel(
+    row: gpui::Stateful<gpui::Div>,
+    c: &Chrome,
+    key: &TabId,
+    width: f32,
+    also: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    body: impl FnOnce() -> AnyElement,
+) -> gpui::Stateful<gpui::Div> {
+    let window_key = c.window.id.as_str().to_owned();
     let side = c.state.settings.sidebar_side;
     let id = key.clone();
     let card = card_shell(c, key, width, body);
@@ -797,6 +821,7 @@ pub fn attach_card(
             row_hovered(&window_key, &id, *hovered, side, false, window, cx)
         },
     ))
+    .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
     .on_mouse_move({
         let window_key = c.window.id.as_str().to_owned();
         let id = key.clone();
@@ -840,6 +865,7 @@ fn card_shell(
         .occlude()
         .child(crate::content::web_slot::page_hole(PANEL_RADIUS))
         .on_hover(card_hover(hover_key, generation))
+        .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(card_probe(window_key))
         .child(body());

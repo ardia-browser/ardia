@@ -44,6 +44,8 @@ struct CdpAccess {
 };
 
 inline constexpr base::TimeDelta kCdpStepDeadline = base::Seconds(10);
+inline constexpr char kCdpReplyTooLarge[] =
+    "the reply is over the most a socket line carries; ask for less";
 
 class CdpSession : public content::DevToolsAgentHostClient {
  public:
@@ -84,7 +86,7 @@ class CdpSession : public content::DevToolsAgentHostClient {
 
   void Deliver(std::string message);
   void DeliverCut(std::string method, std::string session_id, size_t bytes);
-  void RefuseReply(int id, size_t bytes);
+  void RefuseReply(int id);
   void TimedOut(int id);
   void FailAll(const std::string& why);
 

@@ -124,8 +124,7 @@ void CdpSession::DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
     if (base::StringToInt(digits.substr(0, end), &id)) {
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE, base::BindOnce(&CdpSession::RefuseReply,
-                                    weak_factory_.GetWeakPtr(), id,
-                                    text.size()));
+                                    weak_factory_.GetWeakPtr(), id));
       return;
     }
   }
@@ -152,16 +151,14 @@ void CdpSession::DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
                                 weak_factory_.GetWeakPtr(), std::string(text)));
 }
 
-void CdpSession::RefuseReply(int id, size_t bytes) {
+void CdpSession::RefuseReply(int id) {
   auto it = pending_.find(id);
   if (it == pending_.end()) {
     return;
   }
   CdpDone done = std::move(it->second);
   pending_.erase(it);
-  std::move(done).Run(base::unexpected(
-      "the reply is " + base::NumberToString(bytes) +
-      " bytes, over the most a socket line carries; ask for less"));
+  std::move(done).Run(base::unexpected(std::string(kCdpReplyTooLarge)));
 }
 
 void CdpSession::DeliverCut(std::string method,

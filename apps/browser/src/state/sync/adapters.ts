@@ -271,6 +271,8 @@ export function passwordsAdapter(profileId: string, logins: SealedPasswords = na
           if (saved) records.landed(key);
           ok = saved && ok;
         } else if (have) {
+          const current = (await read())?.get(key);
+          if (current?.s !== have.s) continue;
           const deleted = await deletePassword(profile(), have.o, have.u).catch(orWarn(false, "sync delete"));
           if (deleted) records.landed(key);
           ok = deleted && ok;

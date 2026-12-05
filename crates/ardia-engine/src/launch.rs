@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub const BACKGROUND_ENV: &str = "ARDIA_BACKGROUND";
 pub const DATA_DIR_ENV: &str = "ARDIA_DATA_DIR";
@@ -78,32 +78,6 @@ impl LaunchOptions {
             extra_switches: Vec::new(),
             passthrough: Vec::new(),
         }
-    }
-
-    pub fn from_environment(installed_data_dir: &Path) -> Self {
-        let scratch = std::env::var_os(DATA_DIR_ENV)
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from);
-        let mut options = Self::new(
-            scratch
-                .as_deref()
-                .unwrap_or(installed_data_dir)
-                .join("Chromium"),
-        );
-        options.scratch_data_dir = scratch.is_some();
-        options.mock_keychain = scratch.is_some();
-        options.background = is_background();
-        options.tab_freezing = tab_freezing_from(std::env::var(TAB_FREEZING_ENV).ok().as_deref());
-        options.remote_debugging_port = std::env::var(REMOTE_DEBUGGING_PORT_ENV)
-            .ok()
-            .and_then(|port| port.parse::<u16>().ok())
-            .filter(|port| *port > 0);
-        let mut args = std::env::args();
-        if let Some(program) = args.next() {
-            options.program = program;
-        }
-        options.passthrough = args.collect();
-        options
     }
 
     pub fn to_args(&self) -> Vec<String> {

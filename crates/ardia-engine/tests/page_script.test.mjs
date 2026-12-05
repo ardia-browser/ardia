@@ -16,6 +16,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   const idles = [];
   const observed = [];
   let layoutReads = 0;
+  let pageColor = "rgb(255, 255, 255)";
   const listeners = new WeakMap();
   const timers = new Map();
   let nextTimerId = 0;
@@ -460,7 +461,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     },
     requestAnimationFrame: (fn) => frames.push(fn),
     queueMicrotask: (fn) => Promise.resolve().then(fn),
-    getComputedStyle: () => ({ backgroundColor: "rgb(255, 255, 255)" }),
+    getComputedStyle: () => ({ backgroundColor: pageColor }),
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   };
 
@@ -495,8 +496,8 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   const runFrames = () => {
     for (const fn of frames.splice(0)) fn(nowMs);
   };
-  const runIdle = () => {
-    for (const { fn } of idles.splice(0)) fn({ didTimeout: false, timeRemaining: () => 50 });
+  const runIdle = ({ timedOut = false } = {}) => {
+    for (const { fn } of idles.splice(0)) fn({ didTimeout: timedOut, timeRemaining: () => (timedOut ? 0 : 50) });
   };
   const pendingDelays = () => [...timers.values()].map((entry) => entry.ms);
   const listenerTypes = (target) => (listeners.get(target) ?? []).map((entry) => entry.type);
@@ -532,6 +533,9 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     pendingDelays,
     listenerTypes,
     layoutReads: () => layoutReads,
+    setPageColor: (css) => {
+      pageColor = css;
+    },
     peekElement,
     setUserActive: (value) => {
       userActive = value;
@@ -795,4 +799,24 @@ test("without requestIdleCallback the top frame's later theme checks still run",
   assert.equal(env.frames.length, 1);
   env.runFrames();
   assert.ok(env.layoutReads() > readsAtStart);
+});
+
+test("a page whose background changes after load gets its new tint from the idle check, idle or timed out", () => {
+  for (const timedOut of [false, true]) {
+    const env = loadPageScript({ idle: true });
+    env.runFrames();
+    env.setPageColor("rgb(20, 30, 40)");
+    env.flushTimers();
+    assert.equal(env.messages.filter((m) => m.kind === "theme").length, 1, "nothing re-reads the page before the idle check");
+    env.runIdle({ timedOut });
+    env.runFrames();
+    assert.deepEqual(
+      env.messages.filter((m) => m.kind === "theme").map((m) => m.data),
+      [
+        { color: "#FFFFFF", source: "background" },
+        { color: "#141E28", source: "background" },
+      ],
+      `timedOut: ${timedOut}`,
+    );
+  }
 });

@@ -146,6 +146,7 @@ struct Row {
 
 struct Navigation {
     ts: f64,
+    index: usize,
     url: String,
     navigation_id: Option<String>,
 }
@@ -325,7 +326,7 @@ fn build_model(raw: &[Value]) -> Model {
         }
     }
     let mut navigation = None;
-    for ev in &events {
+    for (index, ev) in events.iter().enumerate() {
         if ev.name != "navigationStart" {
             continue;
         }
@@ -338,6 +339,7 @@ fn build_model(raw: &[Value]) -> Model {
         }
         navigation = Some(Navigation {
             ts: ev.ts,
+            index,
             url: url.unwrap_or_default(),
             navigation_id: text(field(ev.data(), "navigationId"), 256),
         });
@@ -352,9 +354,8 @@ fn build_model(raw: &[Value]) -> Model {
         let started = nav.ts;
         let until = events
             .iter()
-            .find(|ev| {
-                ev.name == "navigationStart" && ev.ts > started && in_main_frame(ev, &main_frame)
-            })
+            .skip(nav.index + 1)
+            .find(|ev| ev.name == "navigationStart" && in_main_frame(ev, &main_frame))
             .map_or(f64::INFINITY, |ev| ev.ts);
         let from = started - NAVIGATION_SLACK_US;
         events = events
@@ -1238,5 +1239,58 @@ pub fn overall_rating(result: &Value) -> &'static str {
         "needs-improvement"
     } else {
         "good"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::analyze_trace;
+    use serde_json::{Value, json};
+
+    fn event(name: &str, ph: &str, ts: f64, dur: f64, args: Value) -> Value {
+        json!({ "name": name, "ph": ph, "ts": ts, "dur": dur, "pid": 1, "tid": 1, "args": args })
+    }
+
+    fn navigation(url: &str, navigation_id: &str) -> Value {
+        json!({
+            "data": {
+                "documentLoaderURL": url,
+                "frame": "F1",
+                "navigationId": navigation_id
+            }
+        })
+    }
+
+    #[test]
+    fn a_second_navigation_at_the_same_timestamp_ends_the_first_window() {
+        let trace = json!([
+            event(
+                "TracingStartedInBrowser",
+                "I",
+                0.0,
+                0.0,
+                json!({ "data": { "frames": [
+                    { "frame": "F1", "isOutermostMainFrame": true, "processId": 1 }
+                ] } })
+            ),
+            event(
+                "navigationStart",
+                "I",
+                1000.0,
+                0.0,
+                navigation("https://a.test/", "n1")
+            ),
+            event(
+                "navigationStart",
+                "I",
+                1000.0,
+                0.0,
+                navigation("https://b.test/", "n2")
+            ),
+            event("RunTask", "X", 1500.0, 60000.0, json!({})),
+        ]);
+        let result = analyze_trace(&trace);
+        assert_eq!(result["navigation"]["navigationId"], "n1");
+        assert_eq!(result["counts"]["longTasks"], 0);
     }
 }

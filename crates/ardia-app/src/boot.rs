@@ -1239,6 +1239,7 @@ mod launch_session_counts {
             force_release_notes: false,
             kept_engine_dir: None,
             store_dir: None,
+            tab_freezing: true,
         }
     }
 

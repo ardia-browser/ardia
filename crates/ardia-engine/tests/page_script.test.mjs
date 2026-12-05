@@ -9,9 +9,13 @@ const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const XLINK_NS = "http://www.w3.org/1999/xlink";
 const defaultScriptPath = new NativeURL("../src/page_script.js", import.meta.url);
 
-function loadPageScript(scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath) {
+function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false } = {}) {
   const source = readFileSync(scriptPath, "utf8");
   const messages = [];
+  const frames = [];
+  const idles = [];
+  const observed = [];
+  let layoutReads = 0;
   const listeners = new WeakMap();
   const timers = new Map();
   let nextTimerId = 0;
@@ -323,6 +327,10 @@ function loadPageScript(scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScri
     hasFocus() {
       return true;
     }
+    elementFromPoint() {
+      layoutReads++;
+      return null;
+    }
   }
 
   class UserActivation {
@@ -394,7 +402,9 @@ function loadPageScript(scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScri
   }
 
   class MutationObserver {
-    observe() {}
+    observe(target, options) {
+      observed.push({ target, options });
+    }
     disconnect() {}
   }
 
@@ -448,7 +458,7 @@ function loadPageScript(scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScri
     clearTimeout: (id) => {
       timers.delete(id);
     },
-    requestAnimationFrame: () => 0,
+    requestAnimationFrame: (fn) => frames.push(fn),
     queueMicrotask: (fn) => Promise.resolve().then(fn),
     getComputedStyle: () => ({ backgroundColor: "rgb(255, 255, 255)" }),
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
@@ -469,8 +479,11 @@ function loadPageScript(scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScri
     },
   });
 
+  if (idle) sandbox.requestIdleCallback = (fn, options) => idles.push({ fn, options });
+
   sandbox.window = sandbox;
-  sandbox.top = sandbox;
+  sandbox.top = top ? sandbox : { document: {} };
+  sandbox.parent = sandbox.top;
   sandbox.self = sandbox;
 
   const context = vm.createContext(sandbox);
@@ -478,6 +491,15 @@ function loadPageScript(scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScri
   const receive = installer((kind, json) => {
     messages.push({ kind, data: JSON.parse(json) });
   });
+
+  const runFrames = () => {
+    for (const fn of frames.splice(0)) fn(nowMs);
+  };
+  const runIdle = () => {
+    for (const { fn } of idles.splice(0)) fn({ didTimeout: false, timeRemaining: () => 50 });
+  };
+  const pendingDelays = () => [...timers.values()].map((entry) => entry.ms);
+  const listenerTypes = (target) => (listeners.get(target) ?? []).map((entry) => entry.type);
 
   const flushTimers = () => {
     while (timers.size > 0) {
@@ -502,6 +524,14 @@ function loadPageScript(scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScri
     openCalls,
     receive,
     flushTimers,
+    runFrames,
+    runIdle,
+    idles,
+    frames,
+    observed,
+    pendingDelays,
+    listenerTypes,
+    layoutReads: () => layoutReads,
     peekElement,
     setUserActive: (value) => {
       userActive = value;
@@ -707,4 +737,62 @@ test("DRM key system check resists RegExp.prototype.exec overrides", async () =>
       [{ keySystem: "com.widevine.alpha", stage: "access" }],
     );
   }
+});
+
+const TOP_FRAME_ONLY_MESSAGES = ["theme", "scroll", "selection", "pinch"];
+
+test("a subframe runs none of the top frame's theme, scroll, selection or pinch work", () => {
+  const env = loadPageScript({ top: false, idle: true });
+  assert.deepEqual(
+    env.messages.filter((m) => m.kind === "hello").map((m) => m.data.top),
+    [false],
+  );
+  assert.equal(env.layoutReads(), 0);
+  assert.deepEqual(env.observed, []);
+  assert.deepEqual(env.pendingDelays().filter((ms) => ms >= 300), []);
+  assert.equal(env.listenerTypes(env.document).includes("selectionchange"), false);
+  assert.equal(env.listenerTypes(env.sandbox).includes("load"), false);
+  env.flushTimers();
+  env.runIdle();
+  env.runFrames();
+  assert.equal(env.layoutReads(), 0);
+  assert.deepEqual(env.messages.filter((m) => TOP_FRAME_ONLY_MESSAGES.includes(m.kind)), []);
+});
+
+test("the top frame reports its theme at once and watches the page for changes", () => {
+  const env = loadPageScript({ idle: true });
+  assert.deepEqual(
+    env.messages.filter((m) => m.kind === "theme").map((m) => m.data),
+    [{ color: "#FFFFFF", source: "background" }],
+  );
+  assert.ok(env.layoutReads() > 0);
+  assert.ok(env.observed.some((o) => o.target === env.document.head && o.options.childList));
+  assert.ok(env.observed.some((o) => o.target === env.document.body && o.options.attributes));
+  assert.ok(env.listenerTypes(env.document).includes("selectionchange"));
+});
+
+test("the top frame's later theme checks wait for an idle moment before reading layout", () => {
+  const env = loadPageScript({ idle: true });
+  const readsAtStart = env.layoutReads();
+  env.runFrames();
+  assert.deepEqual(env.pendingDelays().filter((ms) => ms >= 300).sort((a, b) => a - b), [300, 1000, 3000]);
+  env.flushTimers();
+  assert.equal(env.frames.length, 0, "a checkpoint asks for no frame before the page is idle");
+  assert.equal(env.layoutReads(), readsAtStart);
+  assert.equal(env.idles.length, 3);
+  for (const { options } of env.idles) assert.ok(options.timeout > 0 && options.timeout <= 1000, `bounded wait: ${options.timeout}`);
+  env.runIdle();
+  assert.equal(env.frames.length, 1, "the idle checks share one frame");
+  env.runFrames();
+  assert.ok(env.layoutReads() > readsAtStart);
+});
+
+test("without requestIdleCallback the top frame's later theme checks still run", () => {
+  const env = loadPageScript();
+  const readsAtStart = env.layoutReads();
+  env.runFrames();
+  env.flushTimers();
+  assert.equal(env.frames.length, 1);
+  env.runFrames();
+  assert.ok(env.layoutReads() > readsAtStart);
 });

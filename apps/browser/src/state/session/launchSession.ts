@@ -3,6 +3,7 @@ import { olderBuildSessionDocument, SESSION_DOCUMENT } from "./sessionDocument";
 import { useBrowser, type BrowserState, type HydrateData } from "../browser/store";
 import { inPinnedContainer, snapshotTab } from "../browser/model";
 import { parkWindowPins } from "../pins/parkedPins";
+import { collapsedPinGroups } from "../pins/collapsedPinGroups";
 import { closedWindowEntry, MAX_CLOSED_WINDOWS } from "../pins/closedTabs";
 import type { Tab } from "../browser/types";
 import { downloadSession, withoutRepeats } from "../downloads/downloadsSlice";
@@ -85,7 +86,7 @@ function closedForLaunch(session: SavedSession): HydrateData {
       )
       .filter((c) => c.tabs.some((t) => t.url)),
   ].slice(-MAX_CLOSED_WINDOWS);
-  return { ...session, parkedPins, closedWindows, windows: {}, windowOrder: [], tabs: {} };
+  return { ...session, parkedPins: collapsedPinGroups(parkedPins), closedWindows, windows: {}, windowOrder: [], tabs: {} };
 }
 
 type Prepared = { session: SavedSession; partial: boolean; rowTables: boolean };

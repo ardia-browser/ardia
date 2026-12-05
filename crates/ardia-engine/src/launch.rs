@@ -954,7 +954,7 @@ mod tests {
             !disabled_features(&args).contains(&TAB_FREEZING.to_owned()),
             "{args:?}"
         );
-        let mut off = installed.clone();
+        let mut off = installed;
         off.tab_freezing = false;
         let args = off.to_args();
         assert!(

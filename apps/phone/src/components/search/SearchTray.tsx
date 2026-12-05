@@ -1369,16 +1369,28 @@ function PanelIncognitoToggle() {
     return { opacity: progress, transform: [{ translateX: (1 - progress) * labelSlide }] };
   });
   return (
-    <ToggleIconButton testID="trayIncognito" checked={on} onChange={toggleTrayIncognito} label={INCOGNITO} role="switch" visual={searchPanel.eyes} style={styles.panelIncognitoToggle}>
+    <View style={styles.panelIncognitoRow}>
       {showLabel || retainLabel ? (
-        <Animated.Text testID="trayIncognitoLabel" numberOfLines={1} style={[styles.panelIncognitoLabel, { color: searchPanel.incognito.label }, labelMotion]}>
+        <Animated.Text
+          testID="trayIncognitoLabel"
+          pointerEvents="none"
+          numberOfLines={1}
+          style={[
+            styles.panelIncognitoLabel,
+            showLabel ? styles.panelIncognitoLabelFlow : styles.panelIncognitoLabelLeaving,
+            { color: searchPanel.incognito.label },
+            labelMotion,
+          ]}
+        >
           {INCOGNITO}
         </Animated.Text>
       ) : null}
-      <View testID="trayIncognitoGlyph">
-        <IncognitoEyes incognito={on} size={searchPanel.eyes} color={Platform.OS === "android" ? theme.foregroundTertiary : theme.label} />
-      </View>
-    </ToggleIconButton>
+      <ToggleIconButton testID="trayIncognito" checked={on} onChange={toggleTrayIncognito} label={INCOGNITO} role="switch" visual={searchPanel.eyes} style={styles.panelIncognitoToggle}>
+        <View testID="trayIncognitoGlyph">
+          <IncognitoEyes incognito={on} size={searchPanel.eyes} color={Platform.OS === "android" ? theme.foregroundTertiary : theme.label} />
+        </View>
+      </ToggleIconButton>
+    </View>
   );
 }
 
@@ -1775,17 +1787,20 @@ const styles = StyleSheet.create({
   panelVoiceSlot: { width: searchPanel.accessorySlot - space.s },
   panelVoice: { position: "absolute", end: searchPanel.accessorySlot, top: 0, bottom: 0, justifyContent: "center" },
   panelVoiceButton: { width: searchPanel.accessorySlot, height: searchPanel.accessorySlot, paddingStart: space.m },
+  panelIncognitoRow: { flexDirection: "row", alignItems: "center" },
   panelIncognitoToggle: {
-    width: "auto",
-    minWidth: searchPanel.accessorySlot,
+    width: searchPanel.accessorySlot,
     height: searchPanel.accessorySlot,
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: searchPanel.eyesGap,
-    paddingStart: space.xs,
-    paddingEnd: (searchPanel.accessorySlot - searchPanel.eyes) / 2,
   },
   panelIncognitoLabel: { fontSize: searchPanel.incognitoLabel, fontWeight: "600" },
+  panelIncognitoLabelFlow: {
+    paddingStart: space.xs,
+    marginEnd: searchPanel.eyesGap - (searchPanel.accessorySlot - searchPanel.eyes) / 2,
+  },
+  panelIncognitoLabelLeaving: {
+    position: "absolute",
+    end: (searchPanel.accessorySlot + searchPanel.eyes) / 2 + searchPanel.eyesGap,
+  },
   searchPanelWeight: { fontWeight: "500" },
   searchPanelRowsContent: { paddingHorizontal: searchPanel.rowInset, paddingBottom: searchPanel.bottom },
   currentPage: { flexDirection: "row", alignItems: "center" },

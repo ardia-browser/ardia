@@ -10,10 +10,11 @@ import android.view.inputmethod.InputMethodManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import com.ardia.design.Motion
+import com.ardia.design.SwiftEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -519,17 +520,13 @@ private class IncognitoEye(val center: Float) {
 }
 
 private val incognitoEyes = listOf(IncognitoEye(30.6f), IncognitoEye(65.4f))
-private const val closeLidMillis = 320
-private const val openLidMillis = 340
-private const val lidDropFraction = 90f / closeLidMillis
+private const val lidDropFraction = 75f / Motion.incognitoLidCloseMillis
 private const val lidDropped = 0.62f
-private val lidDrop = CubicBezierEasing(0.24f, 0.15f, 0.35f, 1f)
-private val lidSettle = CubicBezierEasing(0.25f, 0f, 0.32f, 1f)
 private val closeIncognitoEye = Easing { progress ->
     if (progress <= lidDropFraction) {
-        lidDropped * lidDrop.transform(progress / lidDropFraction)
+        lidDropped * SwiftEasing.incognitoLidDrop.transform(progress / lidDropFraction)
     } else {
-        lidDropped + (1f - lidDropped) * lidSettle.transform((progress - lidDropFraction) / (1f - lidDropFraction))
+        lidDropped + (1f - lidDropped) * SwiftEasing.incognitoLidSettle.transform((progress - lidDropFraction) / (1f - lidDropFraction))
     }
 }
 private val openIncognitoEye = Easing { progress -> 1f - closeIncognitoEye.transform(1f - progress) }
@@ -540,9 +537,9 @@ private fun SearchIncognitoEyes(incognito: Boolean, ink: Color) {
     val lidOffset by animateFloatAsState(
         targetValue = if (incognito) incognitoLidTravel else 0f,
         animationSpec = if (incognito) {
-            tween(durationMillis = closeLidMillis, easing = closeIncognitoEye)
+            tween(durationMillis = Motion.incognitoLidCloseMillis, easing = closeIncognitoEye)
         } else {
-            tween(durationMillis = openLidMillis, easing = openIncognitoEye)
+            tween(durationMillis = Motion.incognitoLidOpenMillis, easing = openIncognitoEye)
         },
         label = "Incognito eyelids",
     )

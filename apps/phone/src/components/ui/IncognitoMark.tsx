@@ -3,14 +3,14 @@ import { processColor } from "react-native";
 import Animated, { Easing, cancelAnimation, useAnimatedProps, useSharedValue, withTiming } from "react-native-reanimated";
 import Svg, { ClipPath, Defs, Ellipse, G, Rect } from "react-native-svg";
 import { useReduceMotion } from "./contrast";
+import { incognitoEyeMotion } from "./motion";
 
 const AnimatedRect = Animated.createAnimatedComponent(Rect);
 const eyes = [30.6, 65.4];
-const lidDrop = Easing.bezierFn(0.24, 0.15, 0.35, 1);
-const lidSettle = Easing.bezierFn(0.25, 0, 0.32, 1);
-const closeDuration = 320;
-const dropFraction = 90 / closeDuration;
-const dropped = 0.62;
+const lidDrop = Easing.bezierFn(...incognitoEyeMotion.lidDropBezier);
+const lidSettle = Easing.bezierFn(...incognitoEyeMotion.lidSettleBezier);
+const dropFraction = incognitoEyeMotion.dropMs / incognitoEyeMotion.closeMs;
+const dropped = incognitoEyeMotion.dropped;
 
 function closeLids(progress: number) {
   "worklet";
@@ -18,8 +18,8 @@ function closeLids(progress: number) {
   return dropped + (1 - dropped) * lidSettle((progress - dropFraction) / (1 - dropFraction));
 }
 
-const close = { duration: closeDuration, easing: closeLids };
-const open = { duration: 340, easing: Easing.out(closeLids) };
+const close = { duration: incognitoEyeMotion.closeMs, easing: closeLids };
+const open = { duration: incognitoEyeMotion.openMs, easing: Easing.out(closeLids) };
 const eyeShape = { cy: 48, rx: 11.25, ry: 22.05 };
 const eyeStroke = 6.3;
 const pupilOffset = 6.6;

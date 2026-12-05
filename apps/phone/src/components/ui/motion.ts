@@ -116,6 +116,15 @@ export const snapSpring = { stiffness: 1500, damping: 2 * Math.sqrt(1500), mass:
 
 export const settingsMotion = { swatchPick: { duration: 150, easing: WorkletEasing.out(WorkletEasing.cubic) }, titleFade: snapSpring } as const;
 
+export const incognitoEyeMotion = {
+  closeMs: 260,
+  openMs: 280,
+  dropMs: 75,
+  dropped: 0.62,
+  lidDropBezier: [0.24, 0.15, 0.35, 1] as const,
+  lidSettleBezier: [0.25, 0, 0.32, 1] as const,
+} as const;
+
 export const departBezier = [0.2, 0, 0, 1] as const;
 
 export const tabsCurve = { easeOut: WorkletEasing.bezier(0, 0, 0.58, 1), easeInOut: WorkletEasing.bezier(0.42, 0, 0.58, 1), depart: WorkletEasing.bezier(...departBezier) } as const;

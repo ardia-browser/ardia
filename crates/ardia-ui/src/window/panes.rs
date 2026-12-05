@@ -332,7 +332,8 @@ pub(crate) fn draws_fresh_now(
     changed: bool,
     notified: bool,
 ) -> bool {
-    draws_fresh(live, stirred, take_holed(pane), changed, notified)
+    let _ = pane;
+    draws_fresh(live, stirred, false, changed, notified)
 }
 
 pub(crate) fn draws_fresh(

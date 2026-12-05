@@ -161,7 +161,8 @@ pub(crate) fn reuse_size(
     live: bool,
     was_live: bool,
 ) -> Option<gpui::Size<gpui::Pixels>> {
-    let holed = take_holed_part(part);
+    let _ = part;
+    let holed = false;
     size.filter(|_| reuses_cache(reshaped, live, was_live, holed))
 }
 

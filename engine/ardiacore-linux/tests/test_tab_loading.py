@@ -76,6 +76,7 @@ struct SequencedTaskRunner {
   std::vector<std::function<void()>> tasks;
   void PostTask(int, std::function<void()> task) { tasks.push_back(std::move(task)); }
 };
+using SingleThreadTaskRunner = SequencedTaskRunner;
 struct Time {
   static Time Now() { return Time(); }
   long long InMillisecondsSinceUnixEpoch() const { return 1763112345678; }
@@ -185,21 +186,48 @@ bool Page::EmitNavigation() {
   return true;
 }
 
+size_t DrainPostedTasks() {
+  auto& queue = base::SingleThreadTaskRunner::GetCurrentDefault()->tasks;
+  size_t ran = 0;
+  while (!queue.empty()) {
+    auto tasks = std::move(queue);
+    queue.clear();
+    for (auto& task : tasks) {
+      task();
+      ++ran;
+    }
+  }
+  return ran;
+}
+
 class AppTabObserver {
  public:
   AppTabObserver(content::WebContents* contents, Log* log) : contents_(contents), log_(log) {}
   content::WebContents* web_contents() const { return contents_; }
-  void NoteNavigation() {
-    log_->push_back("nav");
-    load_signals_.NoteLoadingUi(contents_->ShouldShowLoadingUI());
-    load_signals_.NoteHistory(contents_->controller.CanGoBack(), contents_->controller.CanGoForward());
+  void SendNavigation() {
+    navigation_pending_ = false;
+    const bool shows_loading_ui = contents_->ShouldShowLoadingUI();
+    auto& controller = contents_->GetController();
+    load_signals_.NoteLoadingUi(shows_loading_ui);
+    load_signals_.NoteHistory(controller.CanGoBack(), controller.CanGoForward());
+    log_->push_back(std::string("nav:L") + (shows_loading_ui ? "1" : "0") + "B" + (controller.CanGoBack() ? "1" : "0"));
   }
   void Send(std::string_view name, base::DictValue data) { log_->push_back(std::string(name) + ":" + Number(data.Number("progress"))); }
+  void ObserveHelpers() {}
+  void CheckSecurity() {}
+  void NoteNavigation();
+  void SendPendingNavigation();
+  void NoteLoadingChange();
+  void DidStartLoading();
+  void DidStopLoading();
   void LoadProgressChanged(double progress);
+  void SendProgress(double progress);
   void NoteHistoryChange();
   content::WebContents* contents_;
   Log* log_;
+  bool navigation_pending_ = false;
   ardia::LoadSignals load_signals_;
+  base::WeakPtrFactory<AppTabObserver> weak_factory_{this};
 };
 '''
 
@@ -300,26 +328,76 @@ void IframeHistoryReachesTheHost() {
   ExpectLog(w.log, {"nav:L0B1F0", "nav:L0B1F1"}, "the next load edge still reports history the iframe changed");
 }
 
-void AppHostFollowsTheLoadingUi() {
+struct AppWorld {
   content::WebContents contents;
   Log log;
-  AppTabObserver observer(&contents, &log);
-  observer.NoteNavigation();
-  log.clear();
-  observer.LoadProgressChanged(0.3);
-  contents.shows_loading_ui = true;
-  observer.LoadProgressChanged(0.2);
-  observer.LoadProgressChanged(std::numeric_limits<double>::quiet_NaN());
-  observer.LoadProgressChanged(0.2);
-  contents.shows_loading_ui = false;
-  observer.LoadProgressChanged(1.0);
-  ExpectLog(log, {"nav", "progress:0.2", "nav", "progress:1"},
-            "the app host reports the loading UI turning on and off from progress, with the final progress");
-  log.clear();
-  contents.controller.back = true;
-  observer.NoteHistoryChange();
-  observer.NoteHistoryChange();
-  ExpectLog(log, {"nav"}, "the app host reports an iframe's history change once");
+  AppTabObserver observer{&contents, &log};
+  AppWorld() {
+    DrainPostedTasks();
+    observer.SendNavigation();
+    log.clear();
+  }
+};
+
+void AppHostStartsLoadingBeforeProgress() {
+  AppWorld w;
+  w.contents.shows_loading_ui = true;
+  w.observer.DidStartLoading();
+  w.observer.LoadProgressChanged(0.1);
+  ExpectLog(w.log, {"nav:L1B0", "progress:0.1"}, "the app host sends isLoading before the first progress, without waiting for a task");
+  w.observer.LoadProgressChanged(0.1);
+  w.observer.LoadProgressChanged(std::numeric_limits<double>::quiet_NaN());
+  w.observer.LoadProgressChanged(0.6);
+  w.contents.shows_loading_ui = false;
+  w.observer.LoadProgressChanged(1.0);
+  ExpectLog(w.log, {"nav:L1B0", "progress:0.1", "progress:0.6", "progress:1", "nav:L0B0"},
+            "the app host lands the final progress before isLoading turns off");
+  w.observer.DidStopLoading();
+  DrainPostedTasks();
+  ExpectLog(w.log, {"nav:L1B0", "progress:0.1", "progress:0.6", "progress:1", "nav:L0B0", "nav:L0B0"},
+            "the stop still sends its usual queued navigation once the tasks run");
+}
+
+void AppHostFastLoadKeepsBothEdges() {
+  AppWorld w;
+  w.contents.shows_loading_ui = true;
+  w.observer.DidStartLoading();
+  w.contents.shows_loading_ui = false;
+  w.observer.DidStopLoading();
+  Expect(DrainPostedTasks() == 0, "a fast load leaves no queued navigation behind");
+  ExpectLog(w.log, {"nav:L1B0", "nav:L0B0"}, "a load that starts and stops before any task runs still reports isLoading true then false");
+}
+
+void AppHostPromotesAnIframeLoad() {
+  AppWorld w;
+  w.observer.DidStartLoading();
+  w.observer.LoadProgressChanged(0.3);
+  Expect(DrainPostedTasks() == 1, "an iframe load start queues its usual navigation");
+  w.contents.shows_loading_ui = true;
+  w.observer.LoadProgressChanged(0.2);
+  w.observer.LoadProgressChanged(0.4);
+  ExpectLog(w.log, {"nav:L0B0", "nav:L1B0", "progress:0.2", "progress:0.4"},
+            "a top-frame navigation during an iframe load shows isLoading before its progress");
+}
+
+void AppHostQueuedUpdatesCollapse() {
+  AppWorld w;
+  w.observer.NoteNavigation();
+  w.observer.NoteNavigation();
+  w.contents.shows_loading_ui = true;
+  w.observer.LoadProgressChanged(0.2);
+  Expect(DrainPostedTasks() == 1, "queued navigation updates share one task");
+  ExpectLog(w.log, {"nav:L1B0", "progress:0.2"}, "a navigation sent in order leaves the queued one with nothing to send");
+}
+
+void AppHostReportsIframeHistory() {
+  AppWorld w;
+  w.contents.controller.back = true;
+  w.observer.NoteHistoryChange();
+  w.observer.NoteHistoryChange();
+  ExpectLog(w.log, {}, "history changes go through the queued navigation");
+  DrainPostedTasks();
+  ExpectLog(w.log, {"nav:L0B1"}, "the app host reports an iframe's history change once");
 }
 
 int main() {
@@ -328,7 +406,11 @@ int main() {
   TopFrameNavigationPromotesAnIframeLoad();
   InvalidProgressIsDropped();
   IframeHistoryReachesTheHost();
-  AppHostFollowsTheLoadingUi();
+  AppHostStartsLoadingBeforeProgress();
+  AppHostFastLoadKeepsBothEdges();
+  AppHostPromotesAnIframeLoad();
+  AppHostQueuedUpdatesCollapse();
+  AppHostReportsIframeHistory();
   if (failures) return 1;
   std::printf("tab loading scenarios passed\n");
   return 0;
@@ -345,7 +427,9 @@ class TabLoadingTests(unittest.TestCase):
         methods += [body(host, 'void TabBinding::' + name + '(') for name in [
             'ReportNavigation', 'ReportLoadingChange', 'DidFinishNavigation', 'DidStartLoading', 'DidStopLoading',
             'LoadProgressChanged']]
-        methods += [body(app_host, 'void AppTabObserver::' + name + '(') for name in ['LoadProgressChanged', 'NoteHistoryChange']]
+        methods += [body(app_host, 'void AppTabObserver::' + name + '(') for name in [
+            'NoteNavigation', 'SendPendingNavigation', 'NoteLoadingChange', 'DidStartLoading', 'DidStopLoading',
+            'LoadProgressChanged', 'SendProgress', 'NoteHistoryChange']]
         with tempfile.TemporaryDirectory(prefix='ardia-tab-loading-') as directory:
             test = Path(directory) / 'loading.cc'
             test.write_text(PRELUDE + '\n'.join(methods) + TESTS)
@@ -364,7 +448,11 @@ class TabLoadingTests(unittest.TestCase):
         app_host = APP_HOST.read_text()
         finished = body(app_host, 'void AppTabObserver::DidFinishNavigation(')
         self.assertRegex(finished, r'if \(!handle->IsInPrimaryMainFrame\(\)\) \{\s*if \(handle->HasCommitted\(\)\) \{\s*NoteHistoryChange\(\);')
+        started = body(app_host, 'void AppTabObserver::DidStartNavigation(')
+        self.assertIn('NoteLoadingChange();', started)
+        self.assertNotIn('NoteNavigation();', started)
         sent = body(app_host, 'void AppTabObserver::SendNavigation(')
+        self.assertIn('navigation_pending_ = false;', sent)
         self.assertIn('load_signals_.NoteLoadingUi(shows_loading_ui);', sent)
         self.assertIn('load_signals_.NoteHistory(controller.CanGoBack(), controller.CanGoForward());', sent)
         self.assertIn('data.Set("isLoading", shows_loading_ui);', sent)

@@ -138,7 +138,9 @@ class LinuxTabBindingWiringTests(unittest.TestCase):
         self.assertIn("if (step.loading_changed) ReportNavigation();", progress)
         app_progress = body(self.app_host, "void AppTabObserver::LoadProgressChanged(")
         self.assertIn("load_signals_.NoteProgressTick(\n      progress, web_contents()->ShouldShowLoadingUI());", app_progress)
-        self.assertRegex(app_progress, r"if \(step\.loading_changed\) \{\s*NoteNavigation\(\);\s*\}")
+        self.assertRegex(app_progress, r"if \(step\.loading_changed\) \{\s*SendNavigation\(\);\s*\}")
+        for signature in ("void AppTabObserver::DidStartLoading() {", "void AppTabObserver::DidStopLoading() {"):
+            self.assertIn("NoteLoadingChange();", body(self.app_host, signature))
 
     def test_subframes_never_report_urls_and_only_report_changed_history(self):
         finished = body(self.host, "void TabBinding::DidFinishNavigation(")

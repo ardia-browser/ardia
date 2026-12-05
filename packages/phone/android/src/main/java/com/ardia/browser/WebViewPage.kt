@@ -86,6 +86,8 @@ internal class WebViewPage(
     private var filterHandler: ScriptHandler? = null
     private var desktopViewportHandler: ScriptHandler? = null
     private var nightShadeHandler: ScriptHandler? = null
+    @Volatile
+    private var scriptletsFollowNavigations = false
     private val scriptlets = PageScriptlets(register = { script -> webView?.let { registerScriptlets(it, script) } }, post = { engine.mainHandler.post(it) }, policyFor = ::scriptletsFor)
     private var nightShadeSource: String? = null
     private var nightShadeUrl: String? = null
@@ -629,6 +631,14 @@ internal class WebViewPage(
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
         web.webViewClient = WebViewPageClient(this)
         web.webChromeClient = WebViewPageChromeClient(this)
+        scriptletsFollowNavigations = popup == null && engine.supportsDocumentStartScripts && engine.supportsNavigationListener
+        if (scriptletsFollowNavigations) {
+            WebViewCompat.addNavigationListener(web, Runnable::run, object : NavigationListener {
+                override fun onNavigationStarted(navigation: Navigation) = scriptletsForNavigation(web, navigation)
+
+                override fun onNavigationRedirected(navigation: Navigation) = scriptletsForNavigation(web, navigation)
+            })
+        }
         coverNavigation.listening(observeCoverNavigation(web))
         web.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
             if (web === webView) coverNavigation.legacyDownload(url)
@@ -856,8 +866,12 @@ internal class WebViewPage(
         if (webView != null && engine.supportsDocumentStartScripts) scriptlets.refresh()
     }
 
+    private fun scriptletsForNavigation(web: WebView, navigation: Navigation) {
+        if (web === webView && !navigation.isSameDocument) scriptlets.navigationStarted(navigation.url)
+    }
+
     internal fun scriptletsBeforeMainFrameRequest(web: WebView, url: String) {
-        if (web !== webView || !engine.supportsDocumentStartScripts) return
+        if (web !== webView || !engine.supportsDocumentStartScripts || scriptletsFollowNavigations) return
         if (scriptlets.beforeRequest(url) { web === webView } == PageScriptlets.BeforeRequest.LATE) {
             Log.w(LOG_TAG, "main thread busy: this page started before its scriptlets caught up; later frames and navigations get the current state")
         }
@@ -924,7 +938,7 @@ internal class WebViewPage(
         installNightShade(web, url)
         val changed = installFilterScripts(web, url)
         installScriptlets(web, url)
-        if (scriptlets.isInstalled && engine.filterFor(isPrivate)?.hasScriptlets(url) == true) engine.onScriptletPage?.invoke(isPrivate)
+        if (engine.filterFor(isPrivate)?.hasScriptlets(url) == true && scriptlets.startedWithScriptlets(url)) engine.onScriptletPage?.invoke(isPrivate)
         if (!engine.supportsDocumentStartScripts) {
             nightShadeSource?.let { web.evaluateJavascript(it, null) }
             if (desktopSite) web.evaluateJavascript(PageScripts.desktopViewport, null)

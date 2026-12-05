@@ -13,6 +13,7 @@ internal class PageScriptlets(
 
     private var remove: (() -> Unit)? = null
     private var url: String? = null
+    private var listened = false
 
     @Volatile
     private var installed: String? = null
@@ -22,14 +23,22 @@ internal class PageScriptlets(
 
     val isInstalled: Boolean get() = installed != null
 
+    fun startedWithScriptlets(url: String): Boolean = if (listened) policyFor(url) != null else isInstalled
+
     fun navigate(url: String) {
         generation++
         show(url)
     }
 
     fun pageStarted(url: String) {
+        if (listened) return
         generation++
         show(url)
+    }
+
+    fun navigationStarted(url: String) {
+        listened = true
+        navigate(url)
     }
 
     private fun show(url: String) {
@@ -69,6 +78,7 @@ internal class PageScriptlets(
     fun forget() {
         remove = null
         url = null
+        listened = false
         installed = null
         generation++
     }

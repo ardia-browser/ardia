@@ -57,9 +57,12 @@ class MacTabBridgeWiringTests(unittest.TestCase):
         self.assertNotIn("IsLoading()", loading)
         sync = body(self.bridge, "void TabBridge::SyncLoadingUi() {")
         self.assertIn("load_signals_.NoteLoadingUi(contents->ShouldShowLoadingUI())", sync)
-        self.assertEqual(self.bridge.count("@selector(tabDidChangeLoading:)"), 1,
-                         "only SyncLoadingUi notifies a loading change")
         self.assertIn("@selector(tabDidChangeLoading:)", sync)
+        progress = body(self.bridge, "void TabBridge::LoadProgressChanged(")
+        self.assertEqual(self.bridge.count("@selector(tabDidChangeLoading:)"),
+                         sync.count("@selector(tabDidChangeLoading:)") + progress.count("@selector(tabDidChangeLoading:)"),
+                         "only SyncLoadingUi and a progress tick notify a loading change")
+        self.assertIn("if (alive && step.loading_changed) {", progress)
         for signature in ("void TabBridge::DidStartLoading() {", "void TabBridge::DidStopLoading() {"):
             self.assertIn("SyncLoadingUi();", body(self.bridge, signature))
 
@@ -77,9 +80,15 @@ class MacTabBridgeWiringTests(unittest.TestCase):
 
     def test_progress_only_moves_while_the_loading_ui_shows(self):
         progress = body(self.bridge, "void TabBridge::LoadProgressChanged(")
-        self.assertEqual(self.bridge.count("@selector(tabDidChangeProgress:)"), 1)
-        self.assertRegex(progress, r"if \(alive && load_signals_\.NoteProgress\(progress\)\) \{\s*\[tab_ notify:@selector\(tabDidChangeProgress:\)\];")
-        self.assertLess(progress.index("SyncLoadingUi();"), progress.index("NoteProgress"))
+        self.assertIn("load_signals_.NoteProgressTick(\n      progress, web_contents()->ShouldShowLoadingUI());", progress)
+        self.assertEqual(self.bridge.count("@selector(tabDidChangeProgress:)"), 2)
+        final = progress.index("if (step.progress && step.progress_before_loading) {")
+        loading = progress.index("if (alive && step.loading_changed) {")
+        later = progress.index("if (alive && step.progress && !step.progress_before_loading) {")
+        self.assertLess(final, loading)
+        self.assertLess(loading, later)
+        getter = body(self.tab, "- (double)progress {")
+        self.assertIn("ardia::LoadSignals::Sanitized(_contents->GetLoadProgress())", getter)
 
     def test_only_primary_main_frame_navigations_change_the_url(self):
         finished = body(self.bridge, "void TabBridge::DidFinishNavigation(")
@@ -123,21 +132,19 @@ class LinuxTabBindingWiringTests(unittest.TestCase):
         started = body(self.host, "void TabBinding::DidStartNavigation(")
         self.assertLess(started.index("ReportLoadingChange();"), started.index("discard_reported"))
 
-    def test_progress_only_moves_while_the_loading_ui_shows(self):
+    def test_progress_ticks_carry_loading_changes(self):
         progress = body(self.host, "void TabBinding::LoadProgressChanged(")
-        self.assertIn("if (!weak || !reported_.NoteProgress(clamped)) return;", progress)
-        self.assertLess(progress.index("ReportLoadingChange();"), progress.index("NoteProgress"))
+        self.assertIn("reported_.NoteProgressTick(progress, contents_->ShouldShowLoadingUI());", progress)
+        self.assertIn("if (step.loading_changed) ReportNavigation();", progress)
         app_progress = body(self.app_host, "void AppTabObserver::LoadProgressChanged(")
-        self.assertRegex(app_progress, r"if \(!load_signals_\.NoteProgress\(progress\)\) \{\s*return;\s*\}")
-        for signature in ("void AppTabObserver::DidStartLoading() {", "void AppTabObserver::DidStopLoading() {"):
-            self.assertIn("load_signals_.NoteLoadingUi(web_contents()->ShouldShowLoadingUI());",
-                          body(self.app_host, signature))
+        self.assertIn("load_signals_.NoteProgressTick(\n      progress, web_contents()->ShouldShowLoadingUI());", app_progress)
+        self.assertRegex(app_progress, r"if \(step\.loading_changed\) \{\s*NoteNavigation\(\);\s*\}")
 
-    def test_linux_already_filters_subframe_url_changes(self):
+    def test_subframes_never_report_urls_and_only_report_changed_history(self):
         finished = body(self.host, "void TabBinding::DidFinishNavigation(")
-        self.assertTrue(finished.lstrip("{").lstrip().startswith("if (!handle->IsInPrimaryMainFrame()) return;"))
+        self.assertRegex(finished, r"^\{\s*if \(!handle->IsInPrimaryMainFrame\(\)\) \{\s*if \(handle->HasCommitted\(\)\) ReportLoadingChange\(\);\s*return;\s*\}")
         app_finished = body(self.app_host, "void AppTabObserver::DidFinishNavigation(")
-        self.assertRegex(app_finished, r"if \(!handle->IsInPrimaryMainFrame\(\)\) \{\s*return;\s*\}")
+        self.assertRegex(app_finished, r"if \(!handle->IsInPrimaryMainFrame\(\)\) \{\s*if \(handle->HasCommitted\(\)\) \{\s*NoteHistoryChange\(\);\s*\}\s*return;\s*\}")
 
 
 if __name__ == "__main__":

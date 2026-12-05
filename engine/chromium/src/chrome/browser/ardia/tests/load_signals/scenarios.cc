@@ -1,4 +1,7 @@
 #include <cstdio>
+#include <limits>
+#include <string>
+#include <vector>
 
 #include "chrome/browser/ardia/ac_load_signals.h"
 
@@ -13,38 +16,57 @@ void Expect(bool ok, const char* what) {
   }
 }
 
-struct Sent {
-  int loading = 0;
-  int progress = 0;
-  int history = 0;
-};
+std::string Number(double value) {
+  char text[32];
+  std::snprintf(text, sizeof(text), "%g", value);
+  return text;
+}
 
 struct Tab {
   ardia::LoadSignals signals;
-  Sent sent;
+  std::vector<std::string> sent;
 
   void Loading(bool shows_loading_ui) {
     if (signals.NoteLoadingUi(shows_loading_ui)) {
-      ++sent.loading;
+      sent.push_back(shows_loading_ui ? "loading" : "idle");
     }
   }
 
   void Progress(bool shows_loading_ui, double progress) {
-    Loading(shows_loading_ui);
-    if (signals.NoteProgress(progress)) {
-      ++sent.progress;
+    const ardia::LoadSignals::ProgressStep step = signals.NoteProgressTick(progress, shows_loading_ui);
+    if (step.progress && step.progress_before_loading) {
+      sent.push_back("progress " + Number(*step.progress));
+    }
+    if (step.loading_changed) {
+      sent.push_back(shows_loading_ui ? "loading" : "idle");
+    }
+    if (step.progress && !step.progress_before_loading) {
+      sent.push_back("progress " + Number(*step.progress));
     }
   }
 
   void Committed(bool main_frame, bool can_go_back, bool can_go_forward) {
     if (signals.NoteHistory(can_go_back, can_go_forward) || main_frame) {
-      ++sent.history;
+      sent.push_back(std::string("history ") + (can_go_back ? "B" : "-") + (can_go_forward ? "F" : "-"));
     }
   }
 };
 
+void ExpectSent(const Tab& tab, const std::vector<std::string>& expected, const char* what) {
+  if (tab.sent != expected) {
+    std::printf("  got:");
+    for (const std::string& entry : tab.sent) {
+      std::printf(" [%s]", entry.c_str());
+    }
+    std::printf("\n");
+  }
+  Expect(tab.sent == expected, what);
+}
+
 void SubframeLoadsStayQuiet() {
   Tab tab;
+  tab.Committed(true, false, false);
+  tab.sent.clear();
   for (int run = 0; run < 240; ++run) {
     tab.Loading(false);
     tab.Progress(false, 0.1);
@@ -52,9 +74,7 @@ void SubframeLoadsStayQuiet() {
     tab.Committed(false, false, false);
     tab.Loading(false);
   }
-  Expect(tab.sent.loading == 0, "subframe loads never toggle the tab's loading UI");
-  Expect(tab.sent.progress == 0, "subframe loads never move the load fill");
-  Expect(tab.sent.history == 1, "subframe commits report history only when it first becomes known");
+  ExpectSent(tab, {}, "subframe loads never toggle loading, progress or history");
   Expect(!tab.signals.shows_loading_ui(), "the tab is idle after the subframe runs");
 }
 
@@ -66,13 +86,23 @@ void TopFrameLoadsStillShow() {
   tab.Progress(true, 0.5);
   tab.Committed(true, true, false);
   tab.Progress(true, 0.5);
-  tab.Progress(true, 1.0);
+  tab.Progress(false, 1.0);
   tab.Loading(false);
-  Expect(tab.sent.loading == 2, "a top-frame load starts and stops the loading UI once each");
-  Expect(tab.sent.progress == 3, "identical progress repeats coalesce");
-  Expect(tab.sent.history == 1, "the top-frame commit reports history");
   tab.Progress(false, 0.0);
-  Expect(tab.sent.progress == 3, "progress after the stop is dropped");
+  ExpectSent(tab, {"loading", "progress 0.1", "progress 0.5", "history B-", "progress 1", "idle"},
+             "a top-frame load shows once, coalesces repeats, and lands its final progress before going idle");
+}
+
+void TopFrameFinishesWhileAnIframeKeepsLoading() {
+  Tab tab;
+  tab.Loading(true);
+  tab.Progress(true, 0.7);
+  tab.Progress(false, 1.0);
+  tab.Progress(false, 0.4);
+  tab.Committed(false, false, false);
+  tab.Loading(false);
+  ExpectSent(tab, {"loading", "progress 0.7", "progress 1", "idle", "history --"},
+             "the top frame finishing hides the loading UI while the iframe keeps loading quietly");
 }
 
 void ProgressRestartsWithEachLoad() {
@@ -82,7 +112,8 @@ void ProgressRestartsWithEachLoad() {
   tab.Loading(false);
   tab.Loading(true);
   tab.Progress(true, 1.0);
-  Expect(tab.sent.progress == 2, "a new load reports its progress even when it matches the last load's");
+  ExpectSent(tab, {"loading", "progress 1", "idle", "loading", "progress 1"},
+             "a new load reports its progress even when it matches the last load's");
 }
 
 void SubframeLoadPromotedByTopFrameNavigation() {
@@ -90,10 +121,25 @@ void SubframeLoadPromotedByTopFrameNavigation() {
   tab.Loading(false);
   tab.Progress(false, 0.3);
   tab.Progress(true, 0.3);
-  Expect(tab.sent.loading == 1, "a top-frame navigation during a subframe load shows the loading UI");
-  Expect(tab.sent.progress == 1, "its progress shows once the loading UI does");
-  tab.Loading(false);
-  Expect(tab.sent.loading == 2, "the top frame finishing hides the loading UI while subframes still load");
+  tab.Progress(true, 0.8);
+  ExpectSent(tab, {"loading", "progress 0.3", "progress 0.8"},
+             "a top-frame navigation during a subframe load shows the loading UI before its progress");
+}
+
+void InvalidProgressIsRejected() {
+  Tab tab;
+  tab.Loading(true);
+  tab.Progress(true, std::numeric_limits<double>::quiet_NaN());
+  tab.Progress(true, std::numeric_limits<double>::quiet_NaN());
+  tab.Progress(true, std::numeric_limits<double>::infinity());
+  tab.Progress(true, -std::numeric_limits<double>::infinity());
+  tab.Progress(true, 1.5);
+  tab.Progress(true, 9.0);
+  tab.Progress(true, -0.5);
+  ExpectSent(tab, {"loading", "progress 1", "progress 0"}, "NaN and infinities are dropped, out-of-range values clamp");
+  Expect(!ardia::LoadSignals::Sanitized(std::numeric_limits<double>::quiet_NaN()), "NaN never sanitizes");
+  Expect(ardia::LoadSignals::Sanitized(2.0) == 1.0, "progress above one clamps to one");
+  Expect(ardia::LoadSignals::Sanitized(-1.0) == 0.0, "progress below zero clamps to zero");
 }
 
 void HistoryFollowsRealChanges() {
@@ -104,7 +150,8 @@ void HistoryFollowsRealChanges() {
   tab.Committed(false, true, false);
   tab.Committed(true, true, false);
   tab.Committed(false, false, true);
-  Expect(tab.sent.history == 4, "history reports every top-frame commit and every subframe change, never repeats");
+  ExpectSent(tab, {"history --", "history B-", "history B-", "history -F"},
+             "history reports every top-frame commit and every subframe change, never a repeat");
 }
 
 }
@@ -112,8 +159,10 @@ void HistoryFollowsRealChanges() {
 int main() {
   SubframeLoadsStayQuiet();
   TopFrameLoadsStillShow();
+  TopFrameFinishesWhileAnIframeKeepsLoading();
   ProgressRestartsWithEachLoad();
   SubframeLoadPromotedByTopFrameNavigation();
+  InvalidProgressIsRejected();
   HistoryFollowsRealChanges();
   if (failures) {
     return 1;

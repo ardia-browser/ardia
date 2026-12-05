@@ -675,6 +675,7 @@ class AppTabObserver
   void WatchOpeningBlank(int64_t navigation_id);
   bool OnlyShowedOpeningBlank() const;
   void NoteNavigation();
+  void NoteHistoryChange();
   void NotifyDiscardedIfNeeded();
   void Send(std::string_view name, base::DictValue data);
   void SendZoom(bool user);
@@ -2928,9 +2929,12 @@ void AppTabObserver::SendNavigation() {
   data.Set("url", no_page ? std::string() : contents->GetVisibleURL().spec());
   data.Set("title",
            no_page ? std::string() : base::UTF16ToUTF8(contents->GetTitle()));
+  const bool shows_loading_ui = contents->ShouldShowLoadingUI();
+  load_signals_.NoteLoadingUi(shows_loading_ui);
+  load_signals_.NoteHistory(controller.CanGoBack(), controller.CanGoForward());
   data.Set("canGoBack", controller.CanGoBack());
   data.Set("canGoForward", controller.CanGoForward());
-  data.Set("isLoading", contents->ShouldShowLoadingUI());
+  data.Set("isLoading", shows_loading_ui);
   data.Set("committedUrl", contents->GetLastCommittedURL().spec());
   if (http_status_) {
     data.Set("httpStatus", http_status_);
@@ -3050,6 +3054,9 @@ void AppTabObserver::DidStartNavigation(content::NavigationHandle* handle) {
 void AppTabObserver::DidFinishNavigation(content::NavigationHandle* handle) {
   ObserveHelpers();
   if (!handle->IsInPrimaryMainFrame()) {
+    if (handle->HasCommitted()) {
+      NoteHistoryChange();
+    }
     return;
   }
   if (handle->IsDownload()) {
@@ -3088,24 +3095,34 @@ void AppTabObserver::DidFinishNavigation(content::NavigationHandle* handle) {
 
 void AppTabObserver::DidStartLoading() {
   ObserveHelpers();
-  load_signals_.NoteLoadingUi(web_contents()->ShouldShowLoadingUI());
   NoteNavigation();
 }
 
 void AppTabObserver::DidStopLoading() {
   CheckSecurity();
-  load_signals_.NoteLoadingUi(web_contents()->ShouldShowLoadingUI());
   NoteNavigation();
 }
 
 void AppTabObserver::LoadProgressChanged(double progress) {
-  load_signals_.NoteLoadingUi(web_contents()->ShouldShowLoadingUI());
-  if (!load_signals_.NoteProgress(progress)) {
+  const ardia::LoadSignals::ProgressStep step = load_signals_.NoteProgressTick(
+      progress, web_contents()->ShouldShowLoadingUI());
+  if (step.loading_changed) {
+    NoteNavigation();
+  }
+  if (!step.progress) {
     return;
   }
   base::DictValue data;
-  data.Set("progress", progress);
+  data.Set("progress", *step.progress);
   Send("progress", std::move(data));
+}
+
+void AppTabObserver::NoteHistoryChange() {
+  content::NavigationController& controller = web_contents()->GetController();
+  if (load_signals_.NoteHistory(controller.CanGoBack(),
+                                controller.CanGoForward())) {
+    NoteNavigation();
+  }
 }
 
 void AppTabObserver::TitleWasSet(content::NavigationEntry*) {

@@ -75,8 +75,15 @@ void TabBridge::DidStopLoading() {
 void TabBridge::LoadProgressChanged(double progress) {
   ScopedNotifying notifying(ScopedNotifying::Kind::kNavigation);
   base::WeakPtr<TabBridge> alive = weak_factory_.GetWeakPtr();
-  SyncLoadingUi();
-  if (alive && load_signals_.NoteProgress(progress)) {
+  const ardia::LoadSignals::ProgressStep step = load_signals_.NoteProgressTick(
+      progress, web_contents()->ShouldShowLoadingUI());
+  if (step.progress && step.progress_before_loading) {
+    [tab_ notify:@selector(tabDidChangeProgress:)];
+  }
+  if (alive && step.loading_changed) {
+    [tab_ notify:@selector(tabDidChangeLoading:)];
+  }
+  if (alive && step.progress && !step.progress_before_loading) {
     [tab_ notify:@selector(tabDidChangeProgress:)];
   }
 }

@@ -8669,7 +8669,10 @@ void TabBinding::ReportLoadingChange() {
 }
 
 void TabBinding::DidFinishNavigation(content::NavigationHandle* handle) {
-  if (!handle->IsInPrimaryMainFrame()) return;
+  if (!handle->IsInPrimaryMainFrame()) {
+    if (handle->HasCommitted()) ReportLoadingChange();
+    return;
+  }
   if (handle->HasCommitted() && !handle->IsSameDocument()) {
     const net::HttpResponseHeaders* headers = handle->GetResponseHeaders();
     commits_.Note(static_cast<double>(base::Time::Now().InMillisecondsSinceUnixEpoch()),
@@ -8695,11 +8698,17 @@ void TabBinding::OnWebContentsFocused(content::RenderWidgetHost*) {
 }
 void TabBinding::DidStopLoading() { ReportLoadingChange(); }
 void TabBinding::LoadProgressChanged(double progress) {
+  if (!contents_) return;
   const auto weak = GetWeakPtr();
-  ReportLoadingChange();
-  const double clamped = std::clamp(progress, 0.0, 1.0);
-  if (!weak || !reported_.NoteProgress(clamped)) return;
-  ReportPresentation("progress", base::DictValue().Set("progress", clamped));
+  const ardia::LoadSignals::ProgressStep step =
+      reported_.NoteProgressTick(progress, contents_->ShouldShowLoadingUI());
+  if (step.progress && step.progress_before_loading) {
+    ReportPresentation("progress", base::DictValue().Set("progress", *step.progress));
+  }
+  if (!weak) return;
+  if (step.loading_changed) ReportNavigation();
+  if (!weak || !step.progress || step.progress_before_loading) return;
+  ReportPresentation("progress", base::DictValue().Set("progress", *step.progress));
 }
 void TabBinding::TitleWasSet(content::NavigationEntry*) { ReportNavigation(); }
 void TabBinding::DidFailLoad(content::RenderFrameHost* frame, const GURL& url,

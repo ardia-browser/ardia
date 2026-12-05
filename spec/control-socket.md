@@ -617,7 +617,8 @@ it. A frozen copy of a pinned tab hands over the live page it swaps in, and the 
 
 Only a person in front of Ardia can answer, so a background instance refuses (`refused`, "A handoff needs the person
 in front of Ardia"), as do a tab in Little Ardia or any window other than a browser window, a tab already handed over
-and a fifth tab waiting at once; a refused call doesn't move the person. The card belongs to the connection that
+and a fifth tab waiting at once; a refused call doesn't move the person. A test instance launched with `ARDIA_TEST
+controlHandoff=shown` shows the card in the background, so a hidden run can film it and answer it with `input`. The card belongs to the connection that
 asked: when that connection closes the card goes. Turning control off takes every card away and closes the program's
 connections, so a client waiting then sees its connection end rather than a `closed` reply. It solves nothing itself:
 no OCR, no bot-detection bypass; the person's own click is the answer.

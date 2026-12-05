@@ -88,3 +88,108 @@ fn a_themes_layout_moves_the_sidebar_field_to_the_bottom_or_hides_it(cx: &mut Te
         "the hidden field still shows"
     );
 }
+
+struct SteppedMotion;
+
+impl SteppedMotion {
+    fn new() -> Self {
+        crate::sidebar::motion_clock::step_by_hand();
+        Self
+    }
+}
+
+impl Drop for SteppedMotion {
+    fn drop(&mut self) {
+        crate::sidebar::motion_clock::run_freely();
+    }
+}
+
+fn landing_with_new_tab(cx: &mut TestAppContext, hidden: bool, position: &str, floating: bool) {
+    use gpui::{Modifiers, MouseButton, VisualTestContext, point, px};
+
+    let _clock = SteppedMotion::new();
+    let browser = Browser::open(cx);
+    let _look =
+        wear(serde_json::json!({"layout": {"hide": if hidden { vec!["newTab"] } else { vec![] }}}));
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("newTabButtonPosition", position),
+            from_sync: false,
+        },
+    );
+    browser.new_tab(cx, "https://first.test/");
+    let tab = browser.new_tab(cx, "https://second.test/");
+    browser.settle_rows(cx);
+    if floating {
+        let page = browser.bounds(cx, "page").expect("the page").center();
+        browser.keys(cx, "cmd-s");
+        browser
+            .handle
+            .update(cx, |view, _, _| view.dock.snap(0.0))
+            .expect("the window");
+        browser.redraw(cx);
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.simulate_mouse_move(page, None, Modifiers::none());
+        visual.simulate_mouse_move(point(px(1.), page.y), None, Modifiers::none());
+        visual.run_until_parked();
+        browser
+            .handle
+            .update(cx, |view, _, _| view.peek.snap(1.0))
+            .expect("the window");
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "peek-sidebar").is_some());
+    }
+    assert_eq!(browser.bounds(cx, "new-tab-row").is_none(), hidden);
+    let row = super::support::tab_row(&browser, cx, &tab);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
+    for (dx, dy) in [(0., -12.), (30., -6.), (30., 0.), (0., 0.), (0., 0.)] {
+        visual.simulate_mouse_move(
+            row.center() + point(px(dx), px(dy)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        visual.run_until_parked();
+    }
+    super::support::release(&mut visual, row.center());
+    assert!(
+        crate::sidebar::drag_motion::row_room(browser.window.as_str(), &tab)
+            .is_some_and(|r| r.hidden)
+    );
+    let ghost = browser
+        .bounds(cx, "sidebar-landing-ghost")
+        .expect("the landing ghost replaces the hidden row");
+    assert!((ghost.left() - row.left()).abs() < px(1.));
+    assert!(
+        (ghost.top() - row.top()).abs() < row.size.height,
+        "{ghost:?} should land near {row:?}"
+    );
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(250));
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "sidebar-landing-ghost").is_none());
+    assert!(
+        !crate::sidebar::drag_motion::row_room(browser.window.as_str(), &tab)
+            .is_some_and(|r| r.hidden)
+    );
+}
+
+#[gpui::test]
+fn a_drop_lands_when_the_theme_hides_new_tab(cx: &mut TestAppContext) {
+    landing_with_new_tab(cx, true, "bottom", false);
+}
+
+#[gpui::test]
+fn a_drop_lands_with_new_tab_at_the_top(cx: &mut TestAppContext) {
+    landing_with_new_tab(cx, false, "top", false);
+}
+
+#[gpui::test]
+fn a_drop_lands_with_new_tab_at_the_bottom(cx: &mut TestAppContext) {
+    landing_with_new_tab(cx, false, "bottom", false);
+}
+
+#[gpui::test]
+fn a_drop_lands_in_a_floating_sidebar_without_new_tab(cx: &mut TestAppContext) {
+    landing_with_new_tab(cx, true, "bottom", true);
+}

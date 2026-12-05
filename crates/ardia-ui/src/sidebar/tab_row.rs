@@ -1877,7 +1877,6 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
         })
         .child(drag::note_window_bounds(c))
         .children(at_list_end.then(|| list_end_gap(c)).flatten())
-        .children(drag_motion::landing_ghost(c.window.id.as_str()))
         .when(drag::external_live(c), |this| this.child(frame_pump()))
         .children(drag::edge_glow(c))
         .children(crate::sidebar::selected_pill::selected_row_pill(c))

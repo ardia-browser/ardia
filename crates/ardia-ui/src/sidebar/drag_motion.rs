@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use ardia_state::{GroupId, TabId};
 use ardia_theme::layout::sidebar;
 use gpui::{
-    AnchoredPositionMode, AnyElement, App, Bounds, IntoElement, ParentElement, Pixels, Point,
-    Window, anchored, deferred, div, point, size,
+    AnchoredPositionMode, AnyElement, App, Bounds, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Point, Window, anchored, deferred, div, point, size,
 };
 
 use crate::scale::px;
@@ -753,6 +753,7 @@ pub fn landing_ghost(window: &str) -> Option<AnyElement> {
                 .position(point(gpui::px(at.x), gpui::px(at.y)))
                 .child(
                     div()
+                        .debug_selector(|| "sidebar-landing-ghost".into())
                         .child(crate::sidebar::drag::ghost_face(
                             &landing.ghost,
                             landing.ghost.row_width,

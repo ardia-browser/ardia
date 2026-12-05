@@ -37,7 +37,9 @@ SERIES = REPO / "engine" / "patches" / "series.py"
 UNSUPPORTED = re.compile(r"^(?:\+\+\+ /dev/null(?:\s|$)|(?:rename|copy) (?:from|to) |(?:old|new) mode )", re.M)
 
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(REPO / "engine" / "patches" / "build"))
 import series_inventory  # noqa: E402
+from target_config import configuration  # noqa: E402
 
 
 def files_under(root, rel_dirs):
@@ -123,9 +125,8 @@ def check_base_target(base, platform, cpu):
         recorded = json.loads(marker.read_text())
     except (ValueError, OSError) as error:
         sys.exit(f"sync: {marker}: invalid base identity: {error}")
-    target_cpu = cpu or ("arm64" if platform == "mac" else "x64")
-    if recorded != {"platform": platform, "cpu": target_cpu}:
-        sys.exit(f"sync: {base} belongs to {recorded}; use a separate base for {platform}/{target_cpu}")
+    if recorded != {"platform": platform, "cpu": cpu}:
+        sys.exit(f"sync: {base} belongs to {recorded}; use a separate base for {platform}/{cpu}")
 
 
 def hydrate_base(tree, base, inventory, previous):
@@ -157,17 +158,22 @@ def main():
     p.add_argument("--platform", choices=["mac", "linux"], required=True)
     p.add_argument("--cpu", choices=["arm64", "x64"])
     a = p.parse_args()
+    try:
+        target = configuration(a.platform, a.cpu)
+    except ValueError as error:
+        sys.exit(f"sync: {error}")
+    target_os, target_cpu = target["AC_TARGET_OS"], target["AC_TARGET_CPU"]
     src, base = pathlib.Path(a.src).resolve(), pathlib.Path(a.base).resolve()
     ledger = src.parent / ".ardia-ci-touched.json"
-    env = dict(os.environ, CHROMIUM_SRC=str(src), AC_SERIES_BASE=str(base), AC_TARGET_OS=a.platform,
-               AC_CHROMIUM_BUILD=str(src.parents[2]))
-    platform_args = ["--platform", a.platform] + (["--cpu", a.cpu] if a.cpu else [])
-    inventory = series_inventory.inventory(a.platform, a.cpu)
+    env = dict(os.environ, CHROMIUM_SRC=str(src), AC_SERIES_BASE=str(base), AC_TARGET_OS=target_os,
+               AC_TARGET_CPU=target_cpu, AC_CHROMIUM_BUILD=str(src.parents[2]))
+    platform_args = ["--platform", target_os, "--cpu", target_cpu]
+    inventory = series_inventory.inventory(target_os, target_cpu)
     for patch in inventory["patches"]:
         text = (REPO / "engine" / "patches" / patch).read_text(encoding="utf-8", errors="surrogateescape")
         if UNSUPPORTED.search(text):
             sys.exit(f"sync: {patch} deletes, renames, copies or changes a mode, which series.py can't inventory")
-    check_base_target(base, a.platform, a.cpu)
+    check_base_target(base, target_os, target_cpu)
     previous = json.loads(ledger.read_text()) if ledger.exists() else None
     hydrated = hydrate_base(src, base, inventory, previous)
     with tempfile.TemporaryDirectory(prefix="ci-sync-") as tmp:

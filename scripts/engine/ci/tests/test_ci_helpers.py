@@ -715,13 +715,23 @@ class SyncHydrateBaseTest(Scratch):
         self.assertEqual((self.tree / "components/detector.cc").read_text(), "step 3")
 
     def test_a_mismatched_base_target_is_rejected_before_hydration(self):
+        from unittest.mock import patch
+        src = self.tmp / "cb/chromium_git/chromium/src"
+        write(src / "components/detector.cc", "mac x64 step 3")
         write(self.base / ".ardia-series-target", json.dumps({"platform": "mac", "cpu": "arm64"}))
-        write(self.tree / "components/detector.cc", "linux step 3")
-        with self.assertRaises(SystemExit):
-            sync_tree.check_base_target(self.base, "linux", "x64")
-        sync_tree.check_base_target(self.base, "mac", "arm64")
-        sync_tree.check_base_target(self.base, "mac", None)
+        with patch.dict(os.environ, {"AC_TARGET_CPU": "x64"}), patch.object(
+            sys, "argv", ["sync_tree.py", "--src", str(src), "--base", str(self.base), "--platform", "mac"]
+        ):
+            with self.assertRaises(SystemExit):
+                sync_tree.main()
         self.assertFalse((self.base / "components/detector.cc").exists())
+        write(self.base / ".ardia-series-target", json.dumps({"platform": "mac", "cpu": "x64"}))
+        with patch.dict(os.environ, {"AC_TARGET_CPU": "x64"}), patch.object(
+            sys, "argv", ["sync_tree.py", "--src", str(src), "--base", str(self.base), "--platform", "mac"]
+        ), patch.object(sync_tree, "hydrate_base", side_effect=RuntimeError("hydrated")) as hydrate:
+            with self.assertRaises(RuntimeError):
+                sync_tree.main()
+        self.assertTrue(hydrate.called)
 
 
 class MtimeRescueTest(Scratch):

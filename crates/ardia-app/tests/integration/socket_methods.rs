@@ -3526,3 +3526,50 @@ fn a_handoff_outlives_a_page_ardia_rebuilds_and_ends_with_a_page_that_closes_its
     assert_eq!(reply["result"]["outcome"], "closed", "{reply}");
     staying.leave();
 }
+
+#[test]
+fn a_pinned_copy_is_refused_while_its_live_page_is_handed_over_and_nothing_moves() {
+    let (state, first, second) = super::pin_handoff::shared_pin_state();
+    let r = running_seeded(
+        MockBrowserEngine::started(),
+        CoordinatorConfig::default(),
+        state,
+    );
+    let live = TabId::new("pin-a");
+    let held = calling_and_staying(
+        r.path.clone(),
+        "tabs.handoff",
+        json!({ "tab": "pin-a", "reason": "Approve the sign-in" }),
+    );
+    assert!(wait_pumping(
+        &r,
+        || r.app.handoff_held(&live),
+        Duration::from_secs(10)
+    ));
+    let before = r.app.store().snapshot();
+    let reply = r.talk(|client| {
+        client.call(
+            "tabs.handoff",
+            json!({ "tab": "pin-b", "reason": "Approve it here too" }),
+        )
+    });
+    let (code, message) = error(&reply);
+    assert_eq!(code, "refused", "{reply}");
+    assert!(message.contains("already"), "{message}");
+    let after = r.app.store().snapshot();
+    assert_eq!(
+        after.tabs[&live].window_id, first,
+        "the live page stays put"
+    );
+    assert_eq!(
+        after.active_tab(second.as_str()).map(|t| t.id.clone()),
+        before.active_tab(second.as_str()).map(|t| t.id.clone()),
+        "the other window keeps the tab it showed"
+    );
+    assert_eq!(after.focus_order, before.focus_order, "focus stays put");
+    let card = r.app.handoff_card(&live).expect("the first card stays");
+    press(&r, live, card.id, true);
+    let reply = held.reply_while_pumping(&r);
+    assert_eq!(reply["result"]["outcome"], "done", "{reply}");
+    held.leave();
+}

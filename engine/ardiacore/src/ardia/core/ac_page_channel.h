@@ -1,10 +1,12 @@
 #ifndef ARDIA_CORE_AC_PAGE_CHANNEL_H_
 #define ARDIA_CORE_AC_PAGE_CHANNEL_H_
 
+#include <cstdint>
 #include <memory>
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
@@ -13,6 +15,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/media_player_id.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "mojo/public/cpp/bindings/pending_associated_receiver.h"
 #include "content/public/browser/frame_tree_node_id.h"
@@ -80,11 +83,19 @@ class PageChannel : public content::WebContentsObserver,
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override;
+  void MediaStartedPlaying(const MediaPlayerInfo& video_type,
+                           const content::MediaPlayerId& id) override;
+  void MediaStoppedPlaying(const MediaPlayerInfo& video_type,
+                           const content::MediaPlayerId& id,
+                           WebContentsObserver::MediaStoppedReason reason) override;
+  void MediaDestroyed(const content::MediaPlayerId& id) override;
 
  private:
   friend class content::WebContentsUserData<PageChannel>;
   explicit PageChannel(content::WebContents* contents);
 
+  static mojo::AssociatedRemote<mojom::ACPage> PageOf(
+      content::RenderFrameHost* frame);
   mojom::ACPage* MainPage();
   content::RenderFrameHost* FindFrame(const std::string& frame_id);
   bool Deliver(content::RenderFrameHost& frame,
@@ -100,10 +111,48 @@ class PageChannel : public content::WebContentsObserver,
   bool FrameDocumentUnchangedSince(content::RenderFrameHost* frame,
                                    base::TimeTicks click);
   void EnterPictureInPictureInDocument(
+      uint64_t search,
       content::GlobalRenderFrameHostId frame,
       base::TimeTicks click,
       base::OnceCallback<void(bool)> opened,
       const std::optional<std::string>& document);
+  void CancelPictureInPictureSearches();
+  bool PictureInPictureStillOpen(uint64_t search, base::TimeTicks click);
+  bool NotePictureInPictureOpenedIn(content::GlobalRenderFrameHostId frame,
+                                    std::optional<int32_t> player);
+  uint64_t ArmChildFrameDeadline();
+  void ChildFrameAttemptTimedOut(uint64_t attempt);
+  void MainDocumentEnteredPictureInPicture(uint64_t search,
+                                           base::TimeTicks click,
+                                           base::OnceCallback<void(bool)> opened,
+                                           std::optional<int32_t> player);
+  bool ChildFrameMayEnterPictureInPicture(content::RenderFrameHost* frame,
+                                          base::TimeTicks click);
+  std::vector<content::GlobalRenderFrameHostId> PictureInPictureChildFrames(
+      base::TimeTicks click);
+  void EnterPictureInPictureInChildFrames(
+      uint64_t search,
+      std::vector<content::GlobalRenderFrameHostId> frames,
+      size_t next,
+      base::TimeTicks click,
+      base::OnceCallback<void(bool)> opened);
+  void EnterPictureInPictureInChildFrame(
+      uint64_t search,
+      uint64_t attempt,
+      std::vector<content::GlobalRenderFrameHostId> frames,
+      size_t index,
+      base::TimeTicks click,
+      base::OnceCallback<void(bool)> opened,
+      const std::optional<std::string>& document);
+  void ChildFrameEnteredPictureInPicture(
+      uint64_t search,
+      uint64_t attempt,
+      std::vector<content::GlobalRenderFrameHostId> frames,
+      size_t index,
+      base::TimeTicks click,
+      base::OnceCallback<void(bool)> opened,
+      std::optional<int32_t> player);
+  void ForgetPlayingVideo(const content::MediaPlayerId& id);
 
   struct Held {
     std::string frame_id;
@@ -115,6 +164,15 @@ class PageChannel : public content::WebContentsObserver,
 
   content::RenderFrameHostReceiverSet<mojom::ACPageHost> receivers_;
   mojo::AssociatedRemote<mojom::ACPage> main_page_;
+  mojo::AssociatedRemote<mojom::ACPage> child_picture_in_picture_page_;
+  uint64_t picture_in_picture_search_ = 0;
+  content::GlobalRenderFrameHostId picture_in_picture_opened_in_;
+  std::optional<content::MediaPlayerId> picture_in_picture_player_;
+  uint64_t child_attempts_ = 0;
+  uint64_t pending_child_attempt_ = 0;
+  uint64_t timed_out_child_attempt_ = 0;
+  std::map<content::GlobalRenderFrameHostId, std::map<int, base::TimeTicks>>
+      playing_video_;
   content::GlobalRenderFrameHostId main_page_frame_;
   std::string page_color_;
   base::TimeTicks main_document_at_;

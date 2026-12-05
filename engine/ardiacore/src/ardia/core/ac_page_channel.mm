@@ -17,7 +17,6 @@
 #include "base/task/single_thread_task_runner.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/browser_context.h"
-#include "content/public/browser/media_session.h"
 #include "content/public/browser/page.h"
 #include "content/public/browser/permission_controller.h"
 #include "content/public/browser/permission_descriptor_util.h"
@@ -35,7 +34,6 @@
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "third_party/blink/public/common/permissions/permission_utils.h"
 #include "third_party/blink/public/mojom/permissions/permission_status.mojom.h"
-#include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -59,14 +57,15 @@ bool MayRequestDisplayMedia(content::RenderFrameHost& frame) {
          frame.HasTransientUserActivation();
 }
 
-mojo::AssociatedRemote<mojom::ACPage> PageOf(content::RenderFrameHost* frame) {
+}
+
+mojo::AssociatedRemote<mojom::ACPage> PageChannel::PageOf(
+    content::RenderFrameHost* frame) {
   mojo::AssociatedRemote<mojom::ACPage> page;
   if (frame && frame->IsRenderFrameLive()) {
     frame->GetRemoteAssociatedInterfaces()->GetInterface(&page);
   }
   return page;
-}
-
 }
 
 void RegisterPageChannelBinders(content::RenderFrameHost& render_frame_host,
@@ -253,6 +252,7 @@ bool PageChannel::Deliver(content::RenderFrameHost& frame,
 
 void PageChannel::RenderFrameDeleted(content::RenderFrameHost* frame) {
   document_at_.erase(frame->GetGlobalId());
+  playing_video_.erase(frame->GetGlobalId());
   if (frame->IsInPrimaryMainFrame()) {
     MainDocumentChanged();
   }
@@ -352,47 +352,6 @@ void PageChannel::Execute(const std::string& code) {
 bool PageChannel::HasFrame(const std::string& frame_id) {
   content::RenderFrameHost* frame = FindFrame(frame_id);
   return frame && frame->IsRenderFrameLive();
-}
-
-PictureInPictureRoute PageChannel::EnterPictureInPictureForClick(
-    std::optional<base::TimeTicks> click,
-    base::OnceCallback<void(bool)> element_opened) {
-  if (!click || !MainDocumentUnchangedSince(*click)) {
-    return PictureInPictureRoute::kNone;
-  }
-  if (content::ArdiaMainFrameHandlesEnterPictureInPicture(&GetWebContents())) {
-    content::MediaSession::Get(&GetWebContents())->EnterPictureInPicture();
-    return PictureInPictureRoute::kMediaSession;
-  }
-  mojom::ACPage* page = MainPage();
-  if (!page) {
-    return PictureInPictureRoute::kNone;
-  }
-  auto opened = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-      base::BindPostTaskToCurrentDefault(std::move(element_opened)), false);
-  page->PictureInPictureDocument(base::BindOnce(
-      &PageChannel::EnterPictureInPictureInDocument, weak_factory_.GetWeakPtr(),
-      GetWebContents().GetPrimaryMainFrame()->GetGlobalId(), *click,
-      std::move(opened)));
-  return PictureInPictureRoute::kElement;
-}
-
-void PageChannel::EnterPictureInPictureInDocument(
-    content::GlobalRenderFrameHostId frame,
-    base::TimeTicks click,
-    base::OnceCallback<void(bool)> opened,
-    const std::optional<std::string>& document) {
-  content::RenderFrameHost* main = GetWebContents().GetPrimaryMainFrame();
-  mojom::ACPage* page = nullptr;
-  if (document && main->GetGlobalId() == frame &&
-      MainDocumentUnchangedSince(click)) {
-    page = MainPage();
-  }
-  if (!page) {
-    std::move(opened).Run(false);
-    return;
-  }
-  page->EnterPictureInPictureForUser(*document, std::move(opened));
 }
 
 bool PageChannel::PageWindowDragDocumentCurrent(base::TimeTicks press) {

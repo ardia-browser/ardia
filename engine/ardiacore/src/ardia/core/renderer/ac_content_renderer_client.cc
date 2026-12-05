@@ -1,6 +1,7 @@
 #include "ardia/core/renderer/ac_content_renderer_client.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -25,9 +26,12 @@
 #include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "mojo/public/cpp/bindings/associated_receiver_set.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "ardia/core/ac_page_limits.h"
 #include "ardia/core/ac_prerender_posts.h"
 #include "ardia/core/mojom/ardiacore.mojom.h"
+#include "ardia/core/renderer/ac_blink_hooks.h"
+#include "ardia/core/renderer/ac_picture_in_picture_scripts.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
@@ -38,7 +42,6 @@
 #include "third_party/blink/public/web/web_document_loader.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "third_party/blink/public/web/web_node.h"
-#include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom.h"
 #include "third_party/blink/public/mojom/script/script_evaluation_params.mojom.h"
 #include "third_party/blink/public/web/web_script_execution_callback.h"
 #include "third_party/blink/public/web/web_script_source.h"
@@ -50,14 +53,6 @@
 #include "v8/include/v8-persistent-handle.h"
 #include "v8/include/v8-primitive.h"
 
-namespace blink {
-BLINK_EXPORT bool ArdiaAllowsPageWindowDrag(const WebNode& hit,
-                                            v8::Isolate* isolate,
-                                            int app_script_id,
-                                            double x,
-                                            double y);
-}
-
 namespace ardiacore {
 
 namespace {
@@ -67,22 +62,9 @@ std::string& PageScript() {
   return *script;
 }
 
-constexpr char kPictureInPictureCandidates[] =
-    "const videos = [...document.querySelectorAll('video')].filter((v) => "
-    "v.readyState > 0 && v.clientWidth * v.clientHeight > 0);";
-
-constexpr char kHasPictureInPictureCandidateScript[] =
-    "return videos.length > 0;";
-
-constexpr char kPictureInPictureForUserScript[] =
-    "videos.sort((a, b) => (b.paused ? 0 : 1) - (a.paused ? 0 : 1) || "
-    "b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight);"
-    "if (!videos.length) return false;"
-    "if (document.pictureInPictureElement === videos[0]) return true;"
-    "return videos[0].requestPictureInPicture().then(() => true, () => false);";
-
-std::string PictureInPictureScript(const char* body) {
-  return std::string("(() => {") + kPictureInPictureCandidates + body + "})()";
+bool InOutermostPage(blink::WebLocalFrame* frame) {
+  blink::WebFrame* top = frame->Top();
+  return top && top->IsOutermostMainFrame();
 }
 
 bool FitsUtf8(v8::Isolate* isolate, v8::Local<v8::String> text, size_t limit) {
@@ -262,7 +244,7 @@ class ACPageObserver : public content::RenderFrameObserver,
     v8::HandleScope handle_scope(frame->GetAgentGroupScheduler()->Isolate());
     v8::Local<v8::Value> found = frame->ExecuteScriptInIsolatedWorldAndReturnValue(
         ISOLATED_WORLD_ID_CHROME_INTERNAL,
-        Source(PictureInPictureScript(kHasPictureInPictureCandidateScript),
+        Source(HasPictureInPictureCandidateScript(),
                "ardia://picture-in-picture-candidate"),
         blink::BackForwardCacheAware::kAllow);
     return !found.IsEmpty() && found->IsTrue();
@@ -273,7 +255,7 @@ class ACPageObserver : public content::RenderFrameObserver,
     blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
     base::WeakPtr<ACPageObserver> alive = weak_factory_.GetWeakPtr();
     const std::string document = frame->GetDocument().Token().ToString();
-    if (!frame->IsOutermostMainFrame() || !HasPictureInPictureCandidate(frame) ||
+    if (!InOutermostPage(frame) || !HasPictureInPictureCandidate(frame) ||
         !alive || frame->GetDocument().Token().ToString() != document) {
       std::move(callback).Run(std::nullopt);
       return;
@@ -284,40 +266,103 @@ class ACPageObserver : public content::RenderFrameObserver,
   void EnterPictureInPictureForUser(
       const std::string& document,
       EnterPictureInPictureForUserCallback callback) override {
+    TryPictureInPictureCandidate(document, ++picture_in_picture_search_, 0,
+                                 std::move(callback));
+  }
+
+  void CancelPictureInPictureForUser() override {
+    ++picture_in_picture_search_;
+    ForgetPictureInPictureTries(std::nullopt);
+  }
+
+  int TakeOpenedPictureInPicturePlayer(uint64_t search) {
+    blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+    v8::Isolate* isolate = frame->GetAgentGroupScheduler()->Isolate();
+    v8::HandleScope handle_scope(isolate);
+    v8::Local<v8::Value> window =
+        frame->ExecuteScriptInIsolatedWorldAndReturnValue(
+            ISOLATED_WORLD_ID_CHROME_INTERNAL,
+            Source(TakeOpenedPictureInPictureWindowScript(search),
+                   "ardia://picture-in-picture-opened"),
+            blink::BackForwardCacheAware::kAllow);
+    return window.IsEmpty()
+               ? -1
+               : blink::ArdiaPictureInPictureWindowPlayer(isolate, window);
+  }
+
+  void ForgetPictureInPictureTries(std::optional<uint64_t> search) {
+    blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
+    v8::HandleScope handle_scope(frame->GetAgentGroupScheduler()->Isolate());
+    frame->ExecuteScriptInIsolatedWorld(
+        ISOLATED_WORLD_ID_CHROME_INTERNAL,
+        Source(ForgetPictureInPictureTriesScript(search),
+               "ardia://picture-in-picture-forget"),
+        blink::BackForwardCacheAware::kAllow);
+  }
+
+  void TryPictureInPictureCandidate(
+      const std::string& document,
+      uint64_t search,
+      size_t candidate,
+      EnterPictureInPictureForUserCallback callback) {
     blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
     base::WeakPtr<ACPageObserver> alive = weak_factory_.GetWeakPtr();
-    if (!frame->IsOutermostMainFrame() ||
+    if (search != picture_in_picture_search_ ||
+        candidate >= kMaxPictureInPictureCandidates ||
+        !InOutermostPage(frame) ||
         frame->GetDocument().Token().ToString() != document ||
         !HasPictureInPictureCandidate(frame) || !alive ||
         frame->GetDocument().Token().ToString() != document) {
-      std::move(callback).Run(false);
+      if (alive) {
+        ForgetPictureInPictureTries(search);
+      }
+      std::move(callback).Run(std::nullopt);
       return;
     }
     v8::HandleScope handle_scope(frame->GetAgentGroupScheduler()->Isolate());
-    const std::string script =
-        PictureInPictureScript(kPictureInPictureForUserScript);
+    const std::string script = PictureInPictureForUserScript(search);
     const blink::WebScriptSource source =
         Source(script, "ardia://picture-in-picture-for-user");
-    frame->NotifyUserActivation(
-        blink::mojom::UserActivationNotificationType::kInteraction);
+    blink::ArdiaGrantPictureInPictureRequest(frame->GetDocument());
     frame->RequestExecuteScript(
         ISOLATED_WORLD_ID_CHROME_INTERNAL, base::span_from_ref(source),
         blink::mojom::UserActivationOption::kDoNotActivate,
         blink::mojom::EvaluationTiming::kSynchronous,
         blink::mojom::LoadEventBlockingOption::kDoNotBlock,
-        base::BindOnce(
-            [](EnterPictureInPictureForUserCallback callback,
-               std::optional<base::Value> result, base::TimeTicks) {
-              std::move(callback).Run(result && result->is_bool() &&
-                                      result->GetBool());
-            },
-            std::move(callback)),
+        base::BindOnce(&ACPageObserver::PictureInPictureCandidateTried, alive,
+                       document, search, candidate,
+                       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                           std::move(callback), std::nullopt)),
         blink::BackForwardCacheAware::kAllow,
         blink::mojom::WantResultOption::kWantResult,
         blink::mojom::PromiseResultOption::kAwait, blink::WebString());
     if (alive) {
-      frame->ConsumeTransientUserActivation();
+      blink::ArdiaRevokePictureInPictureRequest(
+          render_frame()->GetWebFrame()->GetDocument());
     }
+  }
+
+  void PictureInPictureCandidateTried(
+      const std::string& document,
+      uint64_t search,
+      size_t candidate,
+      EnterPictureInPictureForUserCallback callback,
+      std::optional<base::Value> result,
+      base::TimeTicks) {
+    if (search != picture_in_picture_search_) {
+      std::move(callback).Run(std::nullopt);
+      return;
+    }
+    if (result && result->is_bool() && !result->GetBool()) {
+      TryPictureInPictureCandidate(document, search, candidate + 1,
+                                   std::move(callback));
+      return;
+    }
+    const int player = result && result->is_bool() && result->GetBool()
+                           ? TakeOpenedPictureInPicturePlayer(search)
+                           : -1;
+    std::move(callback).Run(player >= 0 ? std::optional<int32_t>(player)
+                                        : std::nullopt);
   }
 
   void Evaluate(const std::string& code, EvaluateCallback callback) override {
@@ -488,6 +533,7 @@ class ACPageObserver : public content::RenderFrameObserver,
   int page_script_id_ = -1;
   std::map<int, EvaluateCallback> evaluations_;
   int last_evaluation_ = 0;
+  uint64_t picture_in_picture_search_ = 0;
   std::string page_color_;
   bool installed_for_web_ = false;
   bool installing_ = false;

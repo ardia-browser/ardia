@@ -20,7 +20,7 @@ export function assignPositions(existing: (string | undefined)[]): string[] {
   const tails: number[] = [];
   const previous = new Array<number>(existing.length).fill(-1);
   existing.forEach((p, i) => {
-    if (p === undefined || !p || p.endsWith("0")) return;
+    if (p === undefined || !p || p.endsWith("0") || !/^[0-9A-Za-z]+$/.test(p)) return;
     let lo = 0;
     let hi = tails.length;
     while (lo < hi) {

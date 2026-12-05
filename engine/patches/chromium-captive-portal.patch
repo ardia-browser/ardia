@@ -25,3 +25,20 @@
  
    if (enabled_before == enabled_)
      return;
+--- a/chrome/browser/ssl/chrome_security_blocking_page_factory.cc
++++ b/chrome/browser/ssl/chrome_security_blocking_page_factory.cc
+@@ -379,8 +379,13 @@
+   params.disposition = disposition;
+   Navigate(&params);
+ 
+   content::WebContents* new_contents = params.navigated_or_inserted_contents;
++  if (!new_contents) {
++    return;
++  }
+   captive_portal::CaptivePortalTabHelper* captive_portal_tab_helper =
+       captive_portal::CaptivePortalTabHelper::FromWebContents(new_contents);
+-  captive_portal_tab_helper->SetIsLoginTab();
++  if (captive_portal_tab_helper) {
++    captive_portal_tab_helper->SetIsLoginTab();
++  }
+ }

@@ -147,28 +147,41 @@ mod mac {
     }
 
     fn shoot_the_handoff_card() {
-        let mut shot = Shot::open(|_, _| {});
-        let tab = shot
-            .host
-            .store()
-            .snapshot()
-            .active_tab(shot.window.as_str())
-            .map(|tab| tab.id.clone())
-            .expect("an active tab");
-        shot.host.set_page_overlay(
-            tab,
-            ardia_ui::window::page_overlays::PageOverlay {
-                handoff: Some(ardia_ui::window::page_overlays::HandoffCard {
-                    id: "shot".into(),
-                    site: "bank.example".into(),
-                    reason: "Solve the CAPTCHA to continue".into(),
-                    hint: Some("when your account opens".into()),
-                }),
-                ..Default::default()
-            },
-        );
-        shot.settle();
-        shot.save("handoff-card", 0, 320);
+        for dark in [false, true] {
+            let look = if dark { "dark" } else { "light" };
+            let mut shot = Shot::open(|host, _| {
+                host.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("appearance", look),
+                    from_sync: false,
+                });
+            });
+            let tab = shot
+                .host
+                .store()
+                .snapshot()
+                .active_tab(shot.window.as_str())
+                .map(|tab| tab.id.clone())
+                .expect("an active tab");
+            shot.save(&format!("handoff-before-{look}"), 0, 2000);
+            shot.host.set_page_overlay(
+                tab.clone(),
+                ardia_ui::window::page_overlays::PageOverlay {
+                    handoff: Some(ardia_ui::window::page_overlays::HandoffCard {
+                        id: "shot".into(),
+                        site: "example.com".into(),
+                        reason: "Solve the CAPTCHA to continue".into(),
+                        hint: Some("when your account opens".into()),
+                    }),
+                    ..Default::default()
+                },
+            );
+            shot.settle();
+            shot.save(&format!("handoff-card-{look}"), 0, 2000);
+            shot.host
+                .set_page_overlay(tab, ardia_ui::window::page_overlays::PageOverlay::default());
+            shot.settle();
+            shot.save(&format!("handoff-after-{look}"), 0, 2000);
+        }
     }
 
     fn shoot_a_hovered_strip_tab() {

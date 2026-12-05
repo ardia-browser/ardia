@@ -267,3 +267,4 @@ if ($failures.Count) {
   exit 1
 }
 Write-Host "The shell layouts, the WebUI assembly and the installer's refusals behave as the packaging expects."
+exit 0

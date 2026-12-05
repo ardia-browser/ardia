@@ -219,6 +219,8 @@ issue.
 
 ## Pull requests
 
+- **Title.** Use `<Area>: <lowercase imperative summary>`. Prefer a one-word area and preserve its established
+  capitalization. For example: `Android: skip saved-state restoration`.
 - **Issue first.** Every PR closes an issue. Open one (or find the existing one) describing the bug or the request
   before you open the PR, then put `Closes #<issue>` in the PR description. A PR with no linked issue fails the
   "Land gate" check and won't be reviewed. Take the issue first ([Claiming an issue](#claiming-an-issue)): one

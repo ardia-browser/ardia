@@ -61,9 +61,14 @@ async function send(params: Record<string, unknown>, call: SocketCall) {
   return reply;
 }
 
+const MAX_PARALLEL_BATCH = 8;
+
 async function batch(params: Record<string, unknown>, call: SocketCall) {
   const commands = params.commands as unknown[];
-  const stopOnError = params.stopOnError !== false;
+  const parallel = params.parallel === true;
+  if (parallel && params.stopOnError === true) throw new OpError("bad_request", "parallel and stopOnError cannot both be true.");
+  const stopOnError = !parallel && params.stopOnError !== false;
+  const session = params.session as number;
   const checked = commands.map((command, index) => {
     if (typeof command !== "object" || command === null || Array.isArray(command)) throw new OpError("bad_request", `commands[${index}] must be {method, params?, sessionId?}.`);
     const fields = command as Record<string, unknown>;
@@ -71,14 +76,33 @@ async function batch(params: Record<string, unknown>, call: SocketCall) {
     if (unknown) throw new OpError("bad_request", `commands[${index}] has ${unknown}, which a command doesn't take.`);
     return { method: checkedMethod(fields.method), params: checkedParams(fields.params), sessionId: checkedChild(fields.sessionId) };
   });
-  const results: ({ result: Record<string, unknown>; offscreen?: boolean } | { error: { message: string } })[] = [];
-  for (const command of checked) {
-    call.stillServing();
+  const runOne = async (command: { method: string; params?: Record<string, unknown>; sessionId?: string }) => {
     try {
-      results.push(await sendOn(call.connection, { session: params.session as number, ...command }));
+      return await sendOn(call.connection, { session, ...command });
     } catch (error) {
-      results.push({ error: { message: engineFailure(error).message } });
-      if (stopOnError) break;
+      return { error: { message: engineFailure(error).message } };
+    }
+  };
+  let results: ({ result: Record<string, unknown>; offscreen?: boolean } | { error: { message: string } })[];
+  if (parallel) {
+    call.stillServing();
+    results = new Array(checked.length);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(MAX_PARALLEL_BATCH, checked.length) }, async () => {
+      while (cursor < checked.length) {
+        const index = cursor++;
+        call.stillServing();
+        results[index] = await runOne(checked[index]!);
+      }
+    });
+    await Promise.all(workers);
+  } else {
+    results = [];
+    for (const command of checked) {
+      call.stillServing();
+      const entry = await runOne(command);
+      results.push(entry);
+      if ("error" in entry && stopOnError) break;
     }
   }
   call.stillServing();
@@ -159,10 +183,12 @@ async function screenshot(params: Record<string, unknown>, call: SocketCall) {
   const shot = await engine(
     controlScreenshot(tab, {
       owner: ownerOf(call.connection),
-      format: params.format as "png" | "jpeg" | undefined,
+      format: params.format as "png" | "jpeg" | "webp" | undefined,
       quality: params.quality as number | undefined,
       clip: clip ? { x: clip.x, y: clip.y, width: clip.width, height: clip.height } : undefined,
       scale: params.scale as number | undefined,
+      maxEdge: params.maxEdge as number | undefined,
+      freshFrame: params.freshFrame as boolean | undefined,
     }),
     call,
   );
@@ -206,12 +232,13 @@ const DEVTOOLS_SESSION_METHODS: MethodSpec[] = [
   {
     name: "devtools.batch",
     mutates: true,
-    description: `Send up to ${MAX_BATCH} DevTools commands on one session, one after another, and answer every result in order; by default it stops at the first error`,
+    description: `Send up to ${MAX_BATCH} DevTools commands on one session and answer every result in order; runs one after another and stops at the first error by default, or up to ${MAX_PARALLEL_BATCH} in parallel when parallel is true (which implies stopOnError false)`,
     params: obj(
       {
         session: SESSION,
         commands: { type: "array", minItems: 1, maxItems: MAX_BATCH, items: { type: "object" }, description: "[{method, params?, sessionId?}]" },
         stopOnError: bool("Stop at the first command that fails (default true)"),
+        parallel: bool(`Run up to ${MAX_PARALLEL_BATCH} commands in parallel on this session and answer in order; implies stopOnError false (default false)`),
       },
       ["session", "commands"],
     ),
@@ -294,14 +321,16 @@ const TAB_ENGINE_METHODS: MethodSpec[] = [
     name: "tabs.screenshot",
     mutates: false,
     description:
-      "A screenshot of the tab's page copied from its compositor surface, which works when the tab isn't on screen, its window is minimized or covered or on another Space, or the screen is locked; the page is asked for a fresh frame first. JPEG (quality 80) unless format is png",
+      "A screenshot of the tab's page copied from its compositor surface, which works when the tab isn't on screen, its window is minimized or covered or on another Space, or the screen is locked. By default it asks the page for a fresh frame first; pass freshFrame false to reuse the active surface on a visible tab whose frame tree has already committed, and maxEdge to downscale on the GPU. JPEG (quality 80) unless format is png or webp",
     params: obj(
       {
         tab: TAB,
-        format: oneOf(["jpeg", "png"], "Image format (default jpeg)"),
-        quality: int("JPEG quality (default 80)", 1, 100),
+        format: oneOf(["jpeg", "png", "webp"], "Image format (default jpeg)"),
+        quality: int("JPEG or WebP quality (default 80)", 1, 100),
         clip: obj({ x: COORD, y: COORD, width: { type: "number", minimum: 1, maximum: 100000 }, height: { type: "number", minimum: 1, maximum: 100000 } }, ["x", "y", "width", "height"]),
         scale: { type: "number", minimum: 0.1, maximum: 4, description: "Scale the image (default 1, the screen's pixels)" },
+        maxEdge: int("Shrink on the GPU so the longest edge is at most this many pixels (64 to 8192)", 64, 8192),
+        freshFrame: bool("Ask the page for a fresh compositor frame before copying a visible tab; false reuses the active surface only when a frame has already committed for the current frame tree (default true)"),
       },
       ["tab"],
     ),

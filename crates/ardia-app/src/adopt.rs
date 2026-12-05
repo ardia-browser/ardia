@@ -662,6 +662,7 @@ fn read_manifest(backup: &Path) -> Option<(Vec<Listed>, String)> {
 fn kept_document(name: &str) -> bool {
     name != ADOPTED_FILE
         && !name.starts_with('.')
+        && !(name.starts_with("sync-journal") && name.ends_with(".nns"))
         && (name.ends_with(".json") || name.ends_with(".nns"))
 }
 
@@ -2622,6 +2623,28 @@ mod tests {
         let (size, _) =
             digest_regular(dir.path(), "session.json", &mut Budget::new(LIMITS)).unwrap();
         assert_eq!(size, "{\"version\":11}".len() as u64);
+    }
+
+    #[test]
+    fn sync_journal_parts_are_neither_counted_nor_copied() {
+        let dir = react_native_folder();
+        for n in 1..=(MAX_ENTRIES + 10) {
+            std::fs::write(dir.path().join(format!("sync-journal-{n}.nns")), "journal").unwrap();
+        }
+        let Adopted { backup, files, .. } =
+            adopt_now(dir.path()).unwrap_or_else(|why| panic!("not adopted: {why}"));
+        assert_eq!(files, 7);
+        assert!(backup.join("sync-state.nns").is_file());
+        assert!(!backup.join("sync-journal-1.nns").exists());
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(backup.join(MANIFEST_FILE)).unwrap()).unwrap();
+        let copied: Vec<&str> = manifest["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|file| file["path"].as_str())
+            .collect();
+        assert!(copied.iter().all(|path| !path.starts_with("sync-journal")));
     }
 
     #[test]

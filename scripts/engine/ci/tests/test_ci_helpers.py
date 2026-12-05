@@ -714,6 +714,15 @@ class SyncHydrateBaseTest(Scratch):
         self.assertEqual(result["restored"], ["components/detector.cc"])
         self.assertEqual((self.tree / "components/detector.cc").read_text(), "step 3")
 
+    def test_a_mismatched_base_target_is_rejected_before_hydration(self):
+        write(self.base / ".ardia-series-target", json.dumps({"platform": "mac", "cpu": "arm64"}))
+        write(self.tree / "components/detector.cc", "linux step 3")
+        with self.assertRaises(SystemExit):
+            sync_tree.check_base_target(self.base, "linux", "x64")
+        sync_tree.check_base_target(self.base, "mac", "arm64")
+        sync_tree.check_base_target(self.base, "mac", None)
+        self.assertFalse((self.base / "components/detector.cc").exists())
+
 
 class MtimeRescueTest(Scratch):
     def fake_siso(self, entries):

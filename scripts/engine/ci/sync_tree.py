@@ -115,6 +115,19 @@ def reconcile(tree, want, inventory, previous, original_of):
     return {"paths": sorted(desired), "changed": changed, "removed": removed, "restored": restored}
 
 
+def check_base_target(base, platform, cpu):
+    marker = pathlib.Path(base, ".ardia-series-target")
+    if not marker.exists():
+        return
+    try:
+        recorded = json.loads(marker.read_text())
+    except (ValueError, OSError) as error:
+        sys.exit(f"sync: {marker}: invalid base identity: {error}")
+    target_cpu = cpu or ("arm64" if platform == "mac" else "x64")
+    if recorded != {"platform": platform, "cpu": target_cpu}:
+        sys.exit(f"sync: {base} belongs to {recorded}; use a separate base for {platform}/{target_cpu}")
+
+
 def hydrate_base(tree, base, inventory, previous):
     earlier = set(previous["paths"]) if previous else set()
     created = set(inventory["created"])
@@ -154,6 +167,7 @@ def main():
         text = (REPO / "engine" / "patches" / patch).read_text(encoding="utf-8", errors="surrogateescape")
         if UNSUPPORTED.search(text):
             sys.exit(f"sync: {patch} deletes, renames, copies or changes a mode, which series.py can't inventory")
+    check_base_target(base, a.platform, a.cpu)
     previous = json.loads(ledger.read_text()) if ledger.exists() else None
     hydrated = hydrate_base(src, base, inventory, previous)
     with tempfile.TemporaryDirectory(prefix="ci-sync-") as tmp:

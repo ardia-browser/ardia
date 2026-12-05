@@ -43,7 +43,7 @@
  }
  
  // static
-@@ -370,18 +375,29 @@
+@@ -370,18 +375,31 @@
            ->GetSecureDnsConfiguration(
                false /* force_check_parental_controls */);
  
@@ -70,13 +70,16 @@
        content::WebContents* const contents = tab->GetContents();
        captive_portal::CaptivePortalTabHelper* const captive_portal_tab_helper =
            captive_portal::CaptivePortalTabHelper::FromWebContents(contents);
-       if (captive_portal_tab_helper->IsLoginTab()) {
+-      if (captive_portal_tab_helper->IsLoginTab()) {
 -        BrowserWindowInterface* const browser_with_login_tab =
 -            tab->GetBrowserWindowInterface();
++      if (captive_portal_tab_helper &&
++          captive_portal_tab_helper->is_captive_portal_window() &&
++          captive_portal_tab_helper->IsLoginTab()) {
          browser_with_login_tab->GetWindow()->Show();
          TabStripModel* const tab_strip_model =
              browser_with_login_tab->GetTabStripModel();
-@@ -395,11 +411,6 @@
+@@ -395,11 +413,6 @@
      }
    }
  

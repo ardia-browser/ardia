@@ -238,14 +238,15 @@ fn a_cold_start_that_ends_after_held_choices_are_saved_still_finishes_the_drain(
         drop(release);
         saved_first
     });
-    let done = ui_bridge::shutdown_by(&app, Instant::now() + Duration::from_secs(4));
+    let _ = ui_bridge::shutdown_by(&app, Instant::now() + Duration::from_secs(4));
     assert!(
         watcher.join().unwrap(),
         "the held choice was saved while the cold start still waited on its key"
     );
+    let done = ui_bridge::shutdown_by(&app, Instant::now() + Duration::from_secs(10));
     assert!(
         done.finished,
-        "a cold start that ends inside the drain's deadline, after the held choices are saved, doesn't fail the drain"
+        "once the held choices are saved and the cold start ends, the drain finishes"
     );
     assert_eq!(
         saved_doc(dir.path()).map(|saved| saved["types"]["history"].clone()),

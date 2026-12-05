@@ -11,7 +11,7 @@ use ardia_state::windows::{BrowserWindow, WindowKind};
 use ardia_state::{BrowserState, BrowserStore, TabId, WindowId};
 use ardia_ui::UiHost;
 
-fn shared_pin_state() -> (BrowserState, WindowId, WindowId) {
+pub(super) fn shared_pin_state() -> (BrowserState, WindowId, WindowId) {
     let mut s = BrowserState::from_session(
         SessionData::fresh(LoadOptions::default()),
         1_795_000_000_000,

@@ -177,7 +177,7 @@ bookmark searches) and their fixed page title.
   hands a tab to the person for a step only they can do (a CAPTCHA, a passkey, a one-time code, a site's sign-in
   approval). Ardia shows the tab, raises its window (unless `focus` is false) and puts a card over the page with the
   reason, Cancel and Done, and the reply waits for them: `done`, `cancelled`, `timeout` or `closed`. A background
-  instance refuses it (`spec/control-socket.md` › Handing a tab to the person).
+  instance and a tab outside a browser window are refused (`spec/control-socket.md` › Handing a tab to the person).
 
 ### Tabs and groups
 

@@ -142,9 +142,6 @@ impl AppCoordinator {
             .lock()
             .page_overlays
             .apply(&tab, event, quitting, from_bottom);
-        if matches!(event, EngineEvent::TabWillClose { .. }) {
-            self.end_handoff_of(&tab);
-        }
         if changed {
             self.signal.emit(HostTopics::PAGE);
         }
@@ -176,7 +173,12 @@ impl AppCoordinator {
             let bridge = self.bridge.lock();
             (bridge.page_overlays.overlay(tab), bridge.handoffs.card(tab))
         };
-        overlay.handoff = handoff;
+        overlay.handoff = handoff.map(|mut card| {
+            if let Some(shown) = self.store().snapshot().tab(tab.as_str()) {
+                card.site = crate::handoff::site_of(&shown.url);
+            }
+            card
+        });
         overlay
     }
 

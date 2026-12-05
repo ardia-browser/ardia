@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use ardia_state::actions::Action;
-use ardia_state::omnibox::url::host_of;
+use ardia_state::windows::WindowKind;
 use ardia_ui::window::page_overlays::HandoffCard;
 use futures::channel::oneshot;
 use serde_json::{Value, json};
@@ -10,7 +10,9 @@ use super::kit::{bad, now, refused};
 use super::table::{Done, Run, SocketMethod};
 use super::targets::tab_of;
 use crate::coordinator::{AppCoordinator, ShellEffect};
-use crate::handoff::{DEFAULT_SECONDS, MAX_SECONDS, Outcome, Pending};
+use crate::handoff::{DEFAULT_SECONDS, HANDOFF_WAIT, MAX_SECONDS, Outcome, Pending, site_of};
+
+const ANSWER_ROOM: Duration = Duration::from_secs(1);
 
 const MAX_TEXT: usize = 200;
 
@@ -25,18 +27,6 @@ fn one_line(value: Option<&Value>) -> Option<String> {
     let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
     let cut: String = flat.chars().take(MAX_TEXT).collect();
     (!cut.is_empty()).then_some(cut)
-}
-
-fn site_of(url: &str, title: &str) -> String {
-    let host = host_of(url);
-    if !host.is_empty() {
-        return host;
-    }
-    let title = title.trim();
-    if !title.is_empty() {
-        return title.to_owned();
-    }
-    "this page".to_owned()
 }
 
 fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
@@ -62,34 +52,59 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         .unwrap_or(DEFAULT_SECONDS)
         .clamp(1, MAX_SECONDS);
     let focus = params.get("focus").and_then(Value::as_bool).unwrap_or(true);
-    if c.handoff_held(&tab) {
-        return done(Err(refused("That tab is already handed to the person.")));
-    }
-    if c.handoff_count() >= crate::handoff::MAX_PENDING {
-        return done(Err(refused(
-            "The person already has the most tabs Ardia hands over at once; wait for one to end.",
-        )));
-    }
     let Some(listed) = state.tab(tab.as_str()) else {
         return done(Err(refused("That tab just closed.")));
     };
     let window = listed.window_id.clone();
-    let site = site_of(&listed.url, &listed.title);
+    if state
+        .window(window.as_str())
+        .is_none_or(|shown| shown.kind != WindowKind::Main)
+    {
+        return done(Err(refused(
+            "A handoff needs a tab in a browser window; Little Ardia and other windows can't show the card.",
+        )));
+    }
+    if let Err(problem) = c.handoff_room(&tab) {
+        return done(Err(refused(problem)));
+    }
+    let wait = Duration::from_secs(seconds).min(
+        crate::request_ticket::current()
+            .map_or(HANDOFF_WAIT, |ticket| ticket.left())
+            .saturating_sub(ANSWER_ROOM),
+    );
+    if wait.is_zero() {
+        return done(Err(refused("No time is left to wait for the person.")));
+    }
     c.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
     if focus {
         c.dispatch_quietly(Action::FocusWindow {
             window: window.clone(),
         });
-        c.effect(ShellEffect::FocusWindow { window });
+        c.effect(ShellEffect::FocusWindow {
+            window: window.clone(),
+        });
     }
+    let state = now(c);
+    let tab = match state.tab(tab.as_str()) {
+        Some(asked) if asked.window_id == window => tab,
+        _ => match state.active_tab(window.as_str()) {
+            Some(shown) => shown.id.clone(),
+            None => return done(Err(refused("That tab just closed."))),
+        },
+    };
     let id = crate::handoff::next_id();
     let card = HandoffCard {
         id: id.clone(),
-        site,
+        site: site_of(
+            &state
+                .tab(tab.as_str())
+                .map(|shown| shown.url.clone())
+                .unwrap_or_default(),
+        ),
         reason,
         hint,
     };
-    let (reply, receiver) = oneshot::channel();
+    let (reply, mut receiver) = oneshot::channel();
     let pending = Pending {
         id: id.clone(),
         connection,
@@ -101,9 +116,8 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     }
     let started = Instant::now();
     let weak = c.weak();
-    let mut receiver = receiver;
     c.spawn(async move {
-        let timeout = crate::counted::sleep_under("handoff timeout", Duration::from_secs(seconds));
+        let timeout = crate::counted::sleep_under("handoff timeout", wait);
         let outcome = match futures::future::select(&mut receiver, timeout).await {
             futures::future::Either::Left((Ok(outcome), _)) => outcome,
             futures::future::Either::Left((Err(_), _)) => Outcome::Closed,
@@ -162,10 +176,15 @@ mod tests {
         );
         assert_eq!(one_line(Some(&json!("   "))), None);
         assert_eq!(
-            site_of("https://bank.example/login", "Bank"),
-            "bank.example"
+            one_line(Some(&json!("Sign\u{0007} in\u{202E}moc.knab\u{2066} here"))),
+            Some("Sign inmoc.knab here".to_owned())
         );
-        assert_eq!(site_of("", "Bank"), "Bank");
-        assert_eq!(site_of("", ""), "this page");
+        assert_eq!(
+            one_line(Some(&json!("x".repeat(500)))).map(|line| line.chars().count()),
+            Some(MAX_TEXT)
+        );
+        assert_eq!(site_of("https://bank.example/login"), "bank.example");
+        assert_eq!(site_of("about:blank"), "this page");
+        assert_eq!(site_of(""), "this page");
     }
 }

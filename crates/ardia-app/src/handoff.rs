@@ -53,16 +53,8 @@ impl HandoffBook {
         self.by_tab.contains_key(tab)
     }
 
-    pub fn len(&self) -> usize {
-        self.by_tab.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.by_tab.is_empty()
-    }
-
-    pub fn begin(&mut self, tab: TabId, pending: Pending) -> Result<(), &'static str> {
-        if self.by_tab.contains_key(&tab) {
+    pub fn room_for(&self, tab: &TabId) -> Result<(), &'static str> {
+        if self.by_tab.contains_key(tab) {
             return Err("That tab is already handed to the person.");
         }
         if self.by_tab.len() >= MAX_PENDING {
@@ -70,6 +62,11 @@ impl HandoffBook {
                 "The person already has the most tabs Ardia hands over at once; wait for one to end.",
             );
         }
+        Ok(())
+    }
+
+    pub fn begin(&mut self, tab: TabId, pending: Pending) -> Result<(), &'static str> {
+        self.room_for(&tab)?;
         self.by_tab.insert(tab, pending);
         Ok(())
     }
@@ -103,6 +100,15 @@ impl HandoffBook {
     }
 }
 
+pub(crate) fn site_of(url: &str) -> String {
+    let host = ardia_state::omnibox::url::host_of(url);
+    if host.is_empty() {
+        "this page".to_owned()
+    } else {
+        host
+    }
+}
+
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 pub fn next_id() -> String {
@@ -111,15 +117,15 @@ pub fn next_id() -> String {
 
 impl AppCoordinator {
     pub fn handoff_card(&self, tab: &TabId) -> Option<HandoffCard> {
-        self.bridge.lock().handoffs.card(tab)
+        self.page_overlay_of(tab).handoff
     }
 
     pub fn handoff_held(&self, tab: &TabId) -> bool {
         self.bridge.lock().handoffs.held(tab)
     }
 
-    pub fn handoff_count(&self) -> usize {
-        self.bridge.lock().handoffs.len()
+    pub(crate) fn handoff_room(&self, tab: &TabId) -> Result<(), &'static str> {
+        self.bridge.lock().handoffs.room_for(tab)
     }
 
     pub(crate) fn begin_handoff(&self, tab: TabId, pending: Pending) -> Result<(), &'static str> {
@@ -129,31 +135,22 @@ impl AppCoordinator {
         Ok(())
     }
 
-    pub fn answer_handoff(&self, tab: TabId, id: String, done: bool) {
-        let taken = self.bridge.lock().handoffs.take(&tab, &id);
-        if let Some(pending) = taken {
-            self.finish_handoff(
-                pending,
-                if done {
-                    Outcome::Done
-                } else {
-                    Outcome::Cancelled
-                },
-            );
-        }
+    pub(crate) fn answer_handoff_now(&self, tab: &TabId, id: &str, done: bool) {
+        self.end_handoff(
+            tab,
+            id,
+            if done {
+                Outcome::Done
+            } else {
+                Outcome::Cancelled
+            },
+        );
     }
 
     pub(crate) fn end_handoff(&self, tab: &TabId, id: &str, outcome: Outcome) {
         let taken = self.bridge.lock().handoffs.take(tab, id);
         if let Some(pending) = taken {
             self.finish_handoff(pending, outcome);
-        }
-    }
-
-    pub(crate) fn end_handoff_of(&self, tab: &TabId) {
-        let taken = self.bridge.lock().handoffs.take_tab(tab);
-        if let Some(pending) = taken {
-            self.finish_handoff(pending, Outcome::Closed);
         }
     }
 
@@ -168,7 +165,10 @@ impl AppCoordinator {
                 .collect()
         };
         for tab in ended {
-            self.end_handoff_of(&tab);
+            let taken = self.bridge.lock().handoffs.take_tab(&tab);
+            if let Some(pending) = taken {
+                self.finish_handoff(pending, Outcome::Closed);
+            }
         }
     }
 
@@ -251,5 +251,134 @@ mod tests {
             book.begin(TabId::new("one-more"), pending("a", 1)).is_err(),
             "a fifth tab waits"
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    mod pressed {
+        use std::sync::Arc;
+
+        use ardia_state::actions::Action;
+        use ardia_ui::{OpenWindowTarget, UiHost};
+        use gpui::{AnyWindowHandle, TestAppContext, VisualTestContext};
+
+        use super::*;
+
+        fn settle(app: &AppCoordinator, cx: &mut TestAppContext) {
+            for _ in 0..3 {
+                app.pump();
+                cx.run_until_parked();
+            }
+        }
+
+        fn opened(cx: &mut TestAppContext) -> (Arc<AppCoordinator>, TabId, AnyWindowHandle) {
+            cx.update(ardia_ui::bind_global_keybindings);
+            let store = Arc::new(ardia_state::BrowserStore::in_memory(
+                ardia_state::BrowserState::from_session(
+                    ardia_state::persistence::session::SessionData::fresh(Default::default()),
+                    1_795_000_000_000,
+                ),
+                ardia_state::ids::IdGen::with_launch("handoff-card"),
+            ));
+            let engine: Arc<dyn ardia_engine::BrowserEngine> =
+                Arc::new(ardia_engine::MockBrowserEngine::started());
+            let app = AppCoordinator::new(
+                store,
+                engine,
+                crate::CoordinatorConfig {
+                    background: true,
+                    scratch: true,
+                    ..crate::CoordinatorConfig::default()
+                },
+            );
+            app.start();
+            app.pump();
+            let window = app.focused_window().expect("a window");
+            let tab = app
+                .dispatch_action(Action::NewTab {
+                    window: window.clone(),
+                    tab: ardia_state::NewTab {
+                        url: Some("https://bank.example/login".into()),
+                        ..ardia_state::NewTab::default()
+                    },
+                })
+                .expect("a page")
+                .tab
+                .expect("a tab");
+            let host: Arc<dyn UiHost> = app.clone();
+            let handle = cx
+                .update(|cx| {
+                    ardia_ui::open_browser_window(
+                        host,
+                        OpenWindowTarget {
+                            window_id: window,
+                            ..OpenWindowTarget::default()
+                        },
+                        cx,
+                    )
+                })
+                .expect("the window opens");
+            settle(&app, cx);
+            (app, tab, handle)
+        }
+
+        fn press(
+            app: &AppCoordinator,
+            cx: &mut TestAppContext,
+            handle: AnyWindowHandle,
+            selector: &'static str,
+        ) {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(200));
+            settle(app, cx);
+            let mut visual = VisualTestContext::from_window(handle, cx);
+            visual.run_until_parked();
+            let bounds = visual
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} is on screen"));
+            visual.simulate_click(bounds.center(), gpui::Modifiers::none());
+            visual.run_until_parked();
+            settle(app, cx);
+        }
+
+        fn handed(app: &AppCoordinator, tab: &TabId) -> oneshot::Receiver<Outcome> {
+            let (reply, answer) = oneshot::channel();
+            let id = next_id();
+            app.begin_handoff(
+                tab.clone(),
+                Pending {
+                    id: id.clone(),
+                    connection: 1,
+                    card: HandoffCard {
+                        id,
+                        site: site_of("https://bank.example/login"),
+                        reason: "Solve the CAPTCHA".into(),
+                        hint: None,
+                    },
+                    reply,
+                },
+            )
+            .expect("the tab is handed over");
+            answer
+        }
+
+        #[gpui::test]
+        fn pressing_done_on_the_card_answers_through_the_app(cx: &mut TestAppContext) {
+            let (app, tab, handle) = opened(cx);
+            let mut answer = handed(&app, &tab);
+            settle(&app, cx);
+            press(&app, cx, handle, "handoff-done");
+            assert_eq!(answer.try_recv(), Ok(Some(Outcome::Done)));
+            assert!(!app.handoff_held(&tab), "the card goes with the answer");
+        }
+
+        #[gpui::test]
+        fn pressing_cancel_on_the_card_answers_through_the_app(cx: &mut TestAppContext) {
+            let (app, tab, handle) = opened(cx);
+            let mut answer = handed(&app, &tab);
+            settle(&app, cx);
+            press(&app, cx, handle, "handoff-cancel");
+            assert_eq!(answer.try_recv(), Ok(Some(Outcome::Cancelled)));
+            assert!(!app.handoff_held(&tab));
+        }
     }
 }

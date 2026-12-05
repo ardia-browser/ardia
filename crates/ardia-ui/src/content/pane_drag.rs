@@ -302,7 +302,7 @@ impl RenderOnce for PaneDragLayer {
                             .insert(key, crate::sidebar::motion_clock::now() + CLICK_AFTER_DRAG);
                         if let Some(target) = landing(&ctx, &panes, page, &drag) {
                             super::split_view::note_drop(&drag.tab, &target, &panes);
-                            let actions = drop_actions(&drag.tab, &target);
+                            let actions = drop_actions(&ctx, &drag.tab, &target);
                             crate::primitives::haptics::tick_for_swaps(&actions);
                             if !actions.is_empty() {
                                 emit.send(Msg::Stores(actions), window, cx);
@@ -377,8 +377,11 @@ mod tests {
             (TabId::new("b"), Rect::new(504.0, 0.0, 496.0, 600.0)),
         ];
         let ctx = DropContext {
-            droppable: [TabId::new("a"), TabId::new("b")].into_iter().collect(),
-            recent: vec![TabId::new("a"), TabId::new("b")],
+            droppable: [TabId::new("a"), TabId::new("b")]
+                .into_iter()
+                .map(|id| (id, String::new()))
+                .collect(),
+            ..DropContext::default()
         };
         assert_eq!(
             landing(&ctx, &panes, page, &drag([1190.0, 300.0], false)),

@@ -106,10 +106,15 @@ export function dropTabIntoSplit(tabId: string, targetTabId: string, side: Split
   return openSplitPane(target.windowId, { tabId, anchorTabId: targetTabId, side });
 }
 
+function openCopyInSplit(tabId: string, side: SplitSide): string | null {
+  const tab = store().tabs[tabId];
+  return tab ? openSplitPane(tab.windowId, { anchorTabId: tabId, url: tab.url || undefined, side }) : null;
+}
+
 export function dropTabOnPane(tabId: string, targetTabId: string, side: SplitSide, consent?: ConsentToken | null): string | null {
   const before = splitOf(store(), targetTabId);
   const redock = !!splitTabIdsOf(before)?.includes(tabId);
-  const dropped = dropTabIntoSplit(tabId, targetTabId, side);
+  const dropped = tabId === targetTabId ? openCopyInSplit(tabId, side) : dropTabIntoSplit(tabId, targetTabId, side);
   if (dropped && redock) {
     if (splitOf(store(), targetTabId) !== before) noteSplit("splitPaneDragRedocks", consent);
   } else if (dropped && (side === "top" || side === "bottom")) noteSplit("splitStackedDrops", consent);

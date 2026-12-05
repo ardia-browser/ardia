@@ -3,7 +3,6 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, PanResponder, StyleSheet, View } from "react-native";
 import { useTheme } from "../ui/theme";
 import { updateSplit } from "../../state/splits/actions";
-import { useDragFallbackPane } from "../../state/splits/hooks";
 import type { SplitView } from "../../state/browser/types";
 import { evenPair, resize, type Divider, type Rect } from "../window/geometry";
 import { capsule, Panel, space, Symbol, Text, Toast, usePresence } from "../ui";
@@ -184,11 +183,8 @@ export function DropTargets({ panes, origin }: { panes: Record<string, Rect>; or
   const ownPane = !!dragging && dragging in panes && Object.keys(panes).length > 1;
   const full = Object.keys(panes).length >= 3 && !ownPane;
   const sides = ownPane ? PANE_SIDES : DROP_SIDES;
-  const fallback = useDragFallbackPane(dragging, panes, windowId);
-  const candidates = useMemo((): [string, Rect][] => {
-    if (fallback && dragging) return [[fallback, panes[dragging]!]];
-    return Object.entries(panes).filter(([tabId]) => tabId !== dragging);
-  }, [panes, dragging, fallback]);
+  const alone = !!dragging && dragging in panes && Object.keys(panes).length === 1;
+  const candidates = useMemo((): [string, Rect][] => Object.entries(panes).filter(([tabId]) => alone || tabId !== dragging), [panes, dragging, alone]);
 
   const px = origin ? x - origin.x : -1;
   const py = origin ? y - origin.y : -1;

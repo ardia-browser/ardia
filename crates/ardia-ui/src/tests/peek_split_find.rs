@@ -195,6 +195,7 @@ fn dropping_a_tab_on_a_page_edge_splits_beside_it(cx: &mut TestAppContext) {
     let rules = drop_rules(&ctx, &panes, &second).expect("droppable");
     assert!(!rules.sides.contains(&PaneDropSide::Center));
     let actions = drop_actions(
+        &ctx,
         &second,
         &PaneDrop {
             tab: first.clone(),
@@ -211,6 +212,45 @@ fn dropping_a_tab_on_a_page_edge_splits_beside_it(cx: &mut TestAppContext) {
     assert_eq!(browser.active(), second);
     assert!(browser.bounds(cx, "split-focus-ring").is_some());
     assert!(browser.bounds(cx, "split-handle-0").is_some());
+}
+
+#[gpui::test]
+fn dropping_the_tab_shown_alone_on_its_own_page_edge_splits_with_a_copy(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    let shown = browser.new_tab(cx, "https://shown.example");
+    let state = browser.state();
+    assert_eq!(browser.active(), shown);
+    let window = state
+        .window(browser.window.as_str())
+        .expect("window")
+        .clone();
+    let panes = vec![(shown.clone(), Rect::new(0.0, 0.0, 1000.0, 600.0))];
+    let ctx = DropContext::new(&state, &window);
+    let rules = drop_rules(&ctx, &panes, &shown).expect("its own page");
+    let target = crate::content::split_view::pane_drop_target(
+        &rules.candidates,
+        990.0,
+        300.0,
+        None,
+        rules.sides,
+    )
+    .expect("the right edge");
+    assert_eq!(target.side, PaneDropSide::Right);
+    for action in drop_actions(&ctx, &shown, &target) {
+        browser.act(cx, action);
+    }
+    let state = browser.state();
+    let split = state.split_of(shown.as_str()).expect("a split");
+    let panes = split.tab_ids();
+    assert_eq!(panes.len(), 2);
+    assert_eq!(panes[0], shown);
+    assert!(!panes.contains(&first));
+    assert_eq!(
+        state.tab(panes[1].as_str()).expect("the copy").url,
+        "https://shown.example"
+    );
+    assert_eq!(split.orientation, Orientation::Horizontal);
 }
 
 #[gpui::test]
@@ -282,6 +322,7 @@ fn drops_keep_the_split_orientation_and_stack_across_it(cx: &mut TestAppContext)
         },
     );
     for action in drop_actions(
+        &DropContext::default(),
         &third,
         &PaneDrop {
             tab: second,
@@ -566,7 +607,7 @@ fn dragging_a_pane_onto_the_far_side_of_its_neighbour_moves_it(cx: &mut TestAppC
     )
     .expect("a target");
     assert_eq!(target.side, PaneDropSide::Right);
-    for action in drop_actions(&first, &target) {
+    for action in drop_actions(&ctx, &first, &target) {
         browser.act(cx, action);
     }
     let state = browser.state();

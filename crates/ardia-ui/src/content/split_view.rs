@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -460,30 +460,26 @@ impl DropRules {
     }
 }
 
+/// The window's tabs a drag may drop on its page, each with its URL: the tab showing alone,
+/// dropped on its own page, opens a copy of that page in a new pane.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DropContext {
-    pub droppable: HashSet<TabId>,
-    pub recent: Vec<TabId>,
+    pub window: ardia_state::WindowId,
+    pub droppable: HashMap<TabId, String>,
 }
 
 impl DropContext {
     pub fn new(state: &BrowserState, window: &BrowserWindow) -> Self {
-        let mut tabs: Vec<_> = window
-            .tab_ids
-            .iter()
-            .filter_map(|id| state.tab(id.as_str()))
-            .filter(|t| t.profile_id == window.profile_id)
-            .collect();
-        tabs.sort_by_key(|t| std::cmp::Reverse(t.last_active_at));
-        let recent: Vec<TabId> = tabs.into_iter().map(|t| t.id.clone()).collect();
         DropContext {
-            droppable: recent.iter().cloned().collect(),
-            recent,
+            window: window.id.clone(),
+            droppable: window
+                .tab_ids
+                .iter()
+                .filter_map(|id| state.tab(id.as_str()))
+                .filter(|t| t.profile_id == window.profile_id)
+                .map(|t| (t.id.clone(), t.url.clone()))
+                .collect(),
         }
-    }
-
-    pub fn fallback_for(&self, dragged: &TabId) -> Option<&TabId> {
-        self.recent.iter().find(|id| *id != dragged)
     }
 }
 
@@ -520,16 +516,15 @@ pub fn drop_rules(
     panes: &[(TabId, Rect)],
     dragged: &TabId,
 ) -> Option<DropRules> {
-    if !ctx.droppable.contains(dragged) {
+    if !ctx.droppable.contains_key(dragged) {
         return None;
     }
     if let [(alone, rect)] = panes
         && alone == dragged
     {
-        let fallback = ctx.fallback_for(dragged)?;
         return Some(DropRules {
             sides: &PaneDropSide::EDGES,
-            candidates: vec![(fallback.clone(), *rect)],
+            candidates: vec![(alone.clone(), *rect)],
         });
     }
     let own_pane = panes.len() > 1 && panes.iter().any(|(t, _)| t == dragged);
@@ -562,7 +557,7 @@ pub fn split_side(side: PaneDropSide) -> Option<SplitSide> {
 }
 
 pub fn note_drop(dragged: &TabId, target: &PaneDrop, panes: &[(TabId, Rect)]) {
-    let member = panes.iter().any(|(tab, _)| tab == dragged);
+    let member = panes.len() > 1 && panes.iter().any(|(tab, _)| tab == dragged);
     match split_side(target.side) {
         None => ardia_telemetry::counts::count("split_pane_drag_swaps"),
         Some(_) if member => ardia_telemetry::counts::count("split_pane_drag_redocks"),
@@ -573,11 +568,20 @@ pub fn note_drop(dragged: &TabId, target: &PaneDrop, panes: &[(TabId, Rect)]) {
     }
 }
 
-pub fn drop_actions(dragged: &TabId, target: &PaneDrop) -> Vec<Action> {
+pub fn drop_actions(ctx: &DropContext, dragged: &TabId, target: &PaneDrop) -> Vec<Action> {
     match split_side(target.side) {
         None => vec![Action::SwapPanes {
             a: dragged.clone(),
             b: target.tab.clone(),
+        }],
+        Some(side) if target.tab == *dragged => vec![Action::OpenSplitPane {
+            window: ctx.window.clone(),
+            side,
+            url: ctx
+                .droppable
+                .get(dragged)
+                .filter(|url| !url.is_empty())
+                .cloned(),
         }],
         Some(side) => vec![Action::DropIntoSplit {
             tab: dragged.clone(),
@@ -841,13 +845,13 @@ impl PaneLanding {
             .filter(|_| drop_rules(&self.ctx, &self.panes, tab).is_some())
             .map(|target| {
                 note_drop(tab, &target, &self.panes);
-                drop_actions(tab, &target)
+                drop_actions(&self.ctx, tab, &target)
             })
             .unwrap_or_default();
         crate::primitives::haptics::tick_for_swaps(&actions);
         if !actions.is_empty() {
             self.emit.send(Msg::Stores(actions), window, cx);
-        } else if on_page && self.tears_off && self.ctx.recent.len() > 1 {
+        } else if on_page && self.tears_off && self.ctx.droppable.len() > 1 {
             self.emit.send(
                 Msg::TearOff {
                     tabs: vec![tab.clone()],
@@ -1538,23 +1542,52 @@ mod tests {
     }
 
     #[test]
-    fn a_tab_dragged_over_its_own_page_splits_with_the_last_used_tab() {
+    fn a_tab_dragged_over_its_own_page_splits_with_a_copy_of_it() {
+        let window = ardia_state::WindowId::new("w");
         let ctx = DropContext {
-            droppable: [TabId::new("a"), TabId::new("b"), TabId::new("c")]
+            window: window.clone(),
+            droppable: [("a", "https://a.example"), ("b", ""), ("c", "")]
                 .into_iter()
+                .map(|(id, url)| (TabId::new(id), url.to_owned()))
                 .collect(),
-            recent: vec![TabId::new("a"), TabId::new("c"), TabId::new("b")],
         };
         let page = Rect::new(0.0, 0.0, 1000.0, 600.0);
-        let rules = drop_rules(&ctx, &[(TabId::new("a"), page)], &TabId::new("a"))
-            .expect("a fallback pane");
-        assert_eq!(rules.candidates, vec![(TabId::new("c"), page)]);
+        let rules =
+            drop_rules(&ctx, &[(TabId::new("a"), page)], &TabId::new("a")).expect("its own page");
+        assert_eq!(rules.candidates, vec![(TabId::new("a"), page)]);
         assert!(!rules.sides.contains(&PaneDropSide::Center));
-        let alone = DropContext {
-            droppable: [TabId::new("a")].into_iter().collect(),
-            recent: vec![TabId::new("a")],
+        for (side, split) in [
+            (PaneDropSide::Left, SplitSide::Left),
+            (PaneDropSide::Right, SplitSide::Right),
+            (PaneDropSide::Top, SplitSide::Top),
+            (PaneDropSide::Bottom, SplitSide::Bottom),
+        ] {
+            let target = PaneDrop {
+                tab: TabId::new("a"),
+                side,
+            };
+            assert_eq!(
+                drop_actions(&ctx, &TabId::new("a"), &target),
+                vec![Action::OpenSplitPane {
+                    window: window.clone(),
+                    side: split,
+                    url: Some("https://a.example".to_owned()),
+                }]
+            );
+        }
+        let blank = PaneDrop {
+            tab: TabId::new("b"),
+            side: PaneDropSide::Left,
         };
-        assert!(drop_rules(&alone, &[(TabId::new("a"), page)], &TabId::new("a")).is_none());
+        assert!(matches!(
+            drop_actions(&ctx, &TabId::new("b"), &blank).as_slice(),
+            [Action::OpenSplitPane { url: None, .. }]
+        ));
+        let only = DropContext {
+            window,
+            droppable: [(TabId::new("a"), String::new())].into_iter().collect(),
+        };
+        assert!(drop_rules(&only, &[(TabId::new("a"), page)], &TabId::new("a")).is_some());
     }
 
     #[test]

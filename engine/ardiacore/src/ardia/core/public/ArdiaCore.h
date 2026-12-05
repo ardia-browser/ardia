@@ -336,6 +336,8 @@ ARDIACORE_EXPORT
 - (NSArray<NSNumber*>*)sleepIfUnusedFor:(NSTimeInterval)seconds;
 @property(readonly) BOOL discarded;
 @property(readonly) BOOL hiddenByExtension;
+- (void)setShownByHostForExtensions:(BOOL)shown;
+- (void)showHiddenByExtension;
 - (BOOL)unloadKeepingHistory;
 @property(readonly, nullable) NSString* discardReason;
 @property(nonatomic) BOOL frozen;

@@ -168,7 +168,7 @@ pub fn strip_entries(state: &BrowserState, window: &str) -> Vec<Entry> {
         }
     }
     for tab in state.view_tabs(window, None) {
-        if tab.live.peek || tab.live.hidden_by_extension || state.hidden_empty_card(tab) {
+        if !tab.listed() || state.hidden_empty_card(tab) {
             continue;
         }
         if tab.pin.is_some() {
@@ -208,7 +208,13 @@ pub fn strip_entries(state: &BrowserState, window: &str) -> Vec<Entry> {
             }
             let tabs = state
                 .group(folder.as_str())
-                .map(|g| g.tab_ids.clone())
+                .map(|g| {
+                    g.tab_ids
+                        .iter()
+                        .filter(|id| state.tab(id.as_str()).is_none_or(|t| t.listed()))
+                        .cloned()
+                        .collect()
+                })
                 .unwrap_or_default();
             Member::Folder { id: folder, tabs }
         } else if let Some(split) = split_by_tab.get(tab.id.as_str()).copied() {

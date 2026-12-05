@@ -1,22 +1,38 @@
-Firefox's tabs.hide() for Chrome extensions: chrome.tabs.hide(tabIds) and chrome.tabs.show(tabIds), behind a new
-tabHide permission ("Hide and show tabs"), so extensions built on it (Simple Tab Groups, Panorama-style tab
-managers) can keep tabs open and loaded while they leave the browser's tab list.
+Firefox's tabs.hide() for Chrome extensions: chrome.tabs.hide(tabIds) and chrome.tabs.show(tabIds), for extensions
+holding the tabs permission or the new tabHide permission ("Hide and show tabs"), so extensions built on it (Simple
+Tab Groups, Panorama-style tab managers) can keep tabs open and loaded while they leave the browser's tab list. A
+Chrome Web Store build needs only tabs, so its manifest names no permission Chrome doesn't know; tabHide stays a
+known permission so Firefox-style manifests load without a warning.
 
-As in Firefox: tabs.hide resolves with the ids it hid, and leaves pinned tabs, the active tab, a tab shown on screen
-(a split pane), a tab sharing the screen, camera or microphone and a closing tab alone. tabs.show shows any hidden
-tab, whichever extension hid it. A hidden tab that becomes visible (activated by the user, by tabs.update or by a
-split) is shown again, and every tab an extension hid is shown when it unloads (disabled, removed, updated), never
-at profile shutdown. Tab.hidden reports it, tabs.query({hidden}) filters on it, and tabs.onUpdated fires with
-changeInfo.hidden. Unknown ids fail the whole call before anything changes, with the usual "No tab with id" error.
+As in Firefox: tabs.hide resolves with the ids it hid, and leaves pinned tabs, tabs on screen, tabs sharing the
+screen, camera or microphone and closing tabs alone. tabs.show shows any hidden tab, whichever extension hid it.
+Both take only tabs in windows the tabs API shows the extension: no DevTools windows and none of Ardia's own.
+"On screen" is what the host reports through ExtensionTabUtil::SetTabShownByHost: a split pane is on screen without
+being its strip's active tab, and on the Linux app host every tab is the active tab of its own window. A tab no host
+has reported on falls back to TabInterface::IsActivated(). Putting a hidden tab on screen shows it, and so do
+pinning it and, for a tab no host reports on, activating it. Page visibility plays no part: a tab just switched away
+from stays visible for a moment, which would refuse the hide a tab-group switch makes right after it.
 
-ExtensionTabUtil holds the state (a WebContentsUserData naming the extension that hid the tab) and a callback list,
-RegisterTabHiddenChangedCallback, that ArdiaCore subscribes to so the sidebar leaves hidden tabs out. The state is
-not saved: after a restart every tab is shown, and the extension hides them again from its own storage, as Simple
-Tab Groups does. The permission and histogram ids are in Ardia's own range (2000, 20000-20001), past Helium's.
+An extension's hidden tabs stay hidden while it is updated, reloaded (runtime.reload, Reload on
+chrome://extensions: a DISABLE unload whose only disable reason is DISABLE_RELOAD) or restarted after a crash (UPDATE
+and TERMINATE unloads). They are shown when it is disabled, uninstalled or blocklisted, also while it is terminated
+(ExtensionPrefsObserver: a disable reason other than DISABLE_RELOAD, or the blocklist pref), when an update or a
+reload leaves it disabled, when it loads without the tabs or tabHide permission, and when permissions.remove takes
+the last of them (PermissionsManager::Observer); never at profile shutdown. Tab.hidden reports the state,
+tabs.query({hidden}) filters on it, and tabs.onUpdated fires with changeInfo.hidden. Unknown ids, and tabs in windows
+kept from the extension, fail the whole call before anything changes, with the usual "No tab with id" error.
+
+ExtensionTabUtil holds the state (a WebContentsUserData naming the extension that hid the tab, which also listens
+for the tab's activation and pinning) and a callback list, RegisterTabHiddenChangedCallback, that each host
+subscribes to once and looks the tab up in, so the app leaves hidden tabs out of the sidebar. The state is not
+saved: after a restart every tab is shown, and the extension hides them again from its own storage, as Simple Tab
+Groups does. A tab whose contents are replaced loses it, and the host then reports the tab shown. The permission id
+is 999, below Helium's 1000, because the permission enum feeds an enumeration histogram whose largest value must
+stay under 1001; the histogram ids are in Ardia's own range (20000-20001), past Helium's.
 
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
-@@ -5677,6 +5677,9 @@ are declared in tools/grit/grit_args.gni.
+@@ -5326,6 +5326,9 @@
          <message name="IDS_EXTENSION_PROMPT_WARNING_TAB_GROUPS" desc="Permission string for access to tab groups.">
            View and manage your tab groups
          </message>
@@ -40,7 +56,7 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
    if (query_info_.group_id.has_value()) {
      std::optional<tab_groups::TabGroupId> group = candidate_tab->GetGroup();
      if (query_info_.group_id.value() == -1) {
-@@ -2319,6 +2324,82 @@ bool TabsUngroupFunction::UngroupTab(int tab_id, std::string* error) {
+@@ -2319,6 +2324,92 @@ bool TabsUngroupFunction::UngroupTab(int tab_id, std::string* error) {
    return true;
  }
  
@@ -60,20 +76,27 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
 +  return {*tab_ids.as_integer};
 +}
 +
-+base::expected<std::vector<content::WebContents*>, std::string> TabsWithIds(
-+    const std::vector<int>& tab_ids,
-+    content::BrowserContext* context,
-+    bool include_incognito) {
-+  std::vector<content::WebContents*> found;
++base::expected<std::vector<base::WeakPtr<content::WebContents>>, std::string>
++TabsWithIds(const std::vector<int>& tab_ids,
++            content::BrowserContext* context,
++            bool include_incognito,
++            const Extension* extension) {
++  std::vector<base::WeakPtr<content::WebContents>> found;
 +  for (int tab_id : tab_ids) {
++    WindowController* window = nullptr;
 +    content::WebContents* contents = nullptr;
 +    std::string error;
-+    if (!tabs_util::GetTabById(tab_id, context, include_incognito, nullptr,
++    if (!tabs_util::GetTabById(tab_id, context, include_incognito, &window,
 +                               &contents, nullptr, &error) ||
 +        !contents) {
 +      return base::unexpected(std::move(error));
 +    }
-+    found.push_back(contents);
++    if (!window || !window->IsVisibleToTabsAPIForExtension(
++                       extension, /*include_dev_tools_windows=*/false)) {
++      return base::unexpected(ErrorUtils::FormatErrorMessage(
++          kTabNotFoundError, base::NumberToString(tab_id)));
++    }
++    found.push_back(contents->GetWeakPtr());
 +  }
 +  return found;
 +}
@@ -88,14 +111,15 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
 +
 +  const std::vector<int> tab_ids = TabIdsOf(params->tab_ids);
 +  auto found = TabsWithIds(tab_ids, browser_context(),
-+                           include_incognito_information());
++                           include_incognito_information(), extension());
 +  if (!found.has_value()) {
 +    return RespondNow(Error(std::move(found.error())));
 +  }
 +
 +  std::vector<int> hidden;
 +  for (size_t i = 0; i < found->size(); ++i) {
-+    if (ExtensionTabUtil::HideTab((*found)[i], extension_id())) {
++    content::WebContents* contents = (*found)[i].get();
++    if (contents && ExtensionTabUtil::HideTab(contents, extension_id())) {
 +      hidden.push_back(tab_ids[i]);
 +    }
 +  }
@@ -109,13 +133,15 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
 +                              params->tab_ids.as_integer);
 +
 +  auto found = TabsWithIds(TabIdsOf(params->tab_ids), browser_context(),
-+                           include_incognito_information());
++                           include_incognito_information(), extension());
 +  if (!found.has_value()) {
 +    return RespondNow(Error(std::move(found.error())));
 +  }
 +
-+  for (content::WebContents* contents : *found) {
-+    ExtensionTabUtil::ShowTab(contents);
++  for (const base::WeakPtr<content::WebContents>& contents : *found) {
++    if (contents) {
++      ExtensionTabUtil::ShowTab(contents.get());
++    }
 +  }
 +  return RespondNow(NoArguments());
 +}
@@ -199,19 +225,23 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
  
 --- a/chrome/browser/extensions/extension_tab_util.cc
 +++ b/chrome/browser/extensions/extension_tab_util.cc
-@@ -15,7 +15,11 @@
- 
+@@ -16,17 +16,24 @@
  #include "base/auto_reset.h"
  #include "base/containers/fixed_flat_set.h"
-+#include "base/no_destructor.h"
-+#include "base/scoped_observation.h"
-+#include "base/supports_user_data.h"
  #include "base/hash/hash.h"
 +#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
  #include "base/metrics/histogram_functions.h"
++#include "base/no_destructor.h"
  #include "base/notimplemented.h"
++#include "base/scoped_observation.h"
  #include "base/strings/string_number_conversions.h"
-@@ -27,6 +31,8 @@
+ #include "base/strings/stringprintf.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "base/supports_user_data.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/extensions/browser_extension_window_controller.h"
+ #include "chrome/browser/extensions/browser_window_util.h"
  #include "chrome/browser/extensions/chrome_extension_function_details.h"
  #include "chrome/browser/extensions/extension_management.h"
  #include "chrome/browser/extensions/window_controller_list.h"
@@ -220,23 +250,26 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
  #include "chrome/browser/tab_list/tab_list_interface.h"
-@@ -52,9 +58,15 @@
- #include "content/public/browser/navigation_controller.h"
+@@ -53,8 +60,18 @@
  #include "content/public/browser/navigation_entry.h"
  #include "content/public/browser/render_process_host.h"
-+#include "content/public/browser/visibility.h"
  #include "content/public/browser/web_contents.h"
-+#include "content/public/browser/web_contents_observer.h"
 +#include "content/public/browser/web_contents_user_data.h"
++#include "extensions/browser/blocklist_extension_prefs.h"
++#include "extensions/browser/disable_reason.h"
  #include "extensions/browser/extension_function.h"
++#include "extensions/browser/extension_prefs.h"
++#include "extensions/browser/extension_prefs_observer.h"
 +#include "extensions/browser/extension_registry.h"
 +#include "extensions/browser/extension_registry_observer.h"
  #include "extensions/browser/extension_util.h"
++#include "extensions/browser/permissions_manager.h"
++#include "extensions/browser/uninstall_reason.h"
 +#include "extensions/browser/unloaded_extension_reason.h"
  #include "extensions/buildflags/buildflags.h"
  #include "extensions/common/constants.h"
  #include "extensions/common/error_utils.h"
-@@ -297,6 +309,83 @@ bool HiddenFromExtensions(WindowController* window) {
+@@ -297,6 +314,200 @@ bool HiddenFromExtensions(WindowController* window) {
           g_ardia_hidden_from_extensions(window->GetBrowserWindowInterface());
  }
  
@@ -248,8 +281,46 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
 +  return *callbacks;
 +}
 +
-+class TabHiddenState : public content::WebContentsObserver,
-+                       public content::WebContentsUserData<TabHiddenState> {
++class TabShownByHost : public content::WebContentsUserData<TabShownByHost> {
++ public:
++  TabShownByHost(const TabShownByHost&) = delete;
++  TabShownByHost& operator=(const TabShownByHost&) = delete;
++  ~TabShownByHost() override = default;
++
++  bool shown = false;
++
++ private:
++  friend class content::WebContentsUserData<TabShownByHost>;
++
++  explicit TabShownByHost(content::WebContents* contents)
++      : content::WebContentsUserData<TabShownByHost>(*contents) {}
++
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++
++WEB_CONTENTS_USER_DATA_KEY_IMPL(TabShownByHost);
++
++bool OnScreen(content::WebContents* contents, tabs::TabInterface* tab) {
++  if (const TabShownByHost* host = TabShownByHost::FromWebContents(contents)) {
++    return host->shown;
++  }
++  return tab->IsActivated();
++}
++
++void ShowActivatedTab(tabs::TabInterface* tab) {
++  content::WebContents* contents = tab->GetContents();
++  if (contents && !TabShownByHost::FromWebContents(contents)) {
++    ExtensionTabUtil::ShowTab(contents);
++  }
++}
++
++void ShowPinnedTab(tabs::TabInterface* tab, bool pinned) {
++  if (pinned) {
++    ExtensionTabUtil::ShowTab(tab->GetContents());
++  }
++}
++
++class TabHiddenState : public content::WebContentsUserData<TabHiddenState> {
 + public:
 +  TabHiddenState(const TabHiddenState&) = delete;
 +  TabHiddenState& operator=(const TabHiddenState&) = delete;
@@ -257,29 +328,38 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
 +
 +  const ExtensionId& hidden_by() const { return hidden_by_; }
 +
-+  void OnVisibilityChanged(content::Visibility visibility) override {
-+    if (visibility == content::Visibility::VISIBLE) {
-+      ExtensionTabUtil::ShowTab(web_contents());
-+    }
-+  }
-+
 + private:
 +  friend class content::WebContentsUserData<TabHiddenState>;
 +
-+  TabHiddenState(content::WebContents* contents, const ExtensionId& hidden_by)
-+      : content::WebContentsObserver(contents),
-+        content::WebContentsUserData<TabHiddenState>(*contents),
-+        hidden_by_(hidden_by) {}
++  TabHiddenState(content::WebContents* contents,
++                 tabs::TabInterface* tab,
++                 const ExtensionId& hidden_by)
++      : content::WebContentsUserData<TabHiddenState>(*contents),
++        hidden_by_(hidden_by),
++        activated_subscription_(
++            tab->RegisterDidActivate(base::BindRepeating(&ShowActivatedTab))),
++        pinned_subscription_(tab->RegisterPinnedStateChanged(
++            base::BindRepeating(&ShowPinnedTab))) {}
 +
 +  const ExtensionId hidden_by_;
++  base::CallbackListSubscription activated_subscription_;
++  base::CallbackListSubscription pinned_subscription_;
 +
 +  WEB_CONTENTS_USER_DATA_KEY_DECL();
 +};
 +
 +WEB_CONTENTS_USER_DATA_KEY_IMPL(TabHiddenState);
 +
++bool MayHideTabs(const Extension& extension) {
++  const PermissionsData* permissions = extension.permissions_data();
++  return permissions->HasAPIPermission(mojom::APIPermissionID::kTab) ||
++         permissions->HasAPIPermission(mojom::APIPermissionID::kTabHide);
++}
++
 +class HiddenTabsRestorer : public base::SupportsUserData::Data,
-+                           public ExtensionRegistryObserver {
++                           public ExtensionRegistryObserver,
++                           public ExtensionPrefsObserver,
++                           public PermissionsManager::Observer {
 + public:
 +  static void EnsureFor(content::BrowserContext* context) {
 +    Profile* profile =
@@ -292,21 +372,87 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
 +
 +  explicit HiddenTabsRestorer(Profile* profile) : profile_(profile) {
 +    observation_.Observe(ExtensionRegistry::Get(profile));
++    prefs_observation_.Observe(ExtensionPrefs::Get(profile));
++    permissions_observation_.Observe(PermissionsManager::Get(profile));
 +  }
 +  HiddenTabsRestorer(const HiddenTabsRestorer&) = delete;
 +  HiddenTabsRestorer& operator=(const HiddenTabsRestorer&) = delete;
 +  ~HiddenTabsRestorer() override = default;
 +
-+  void OnExtensionUnloaded(content::BrowserContext* browser_context,
-+                           const Extension* extension,
-+                           UnloadedExtensionReason reason) override {
-+    if (reason != UnloadedExtensionReason::PROFILE_SHUTDOWN) {
++  void OnExtensionLoaded(content::BrowserContext* browser_context,
++                         const Extension* extension) override {
++    if (!MayHideTabs(*extension)) {
 +      ExtensionTabUtil::ShowTabsHiddenBy(profile_, extension->id());
 +    }
 +  }
 +
++  void OnExtensionUnloaded(content::BrowserContext* browser_context,
++                           const Extension* extension,
++                           UnloadedExtensionReason reason) override {
++    if (reason == UnloadedExtensionReason::PROFILE_SHUTDOWN ||
++        reason == UnloadedExtensionReason::UPDATE ||
++        reason == UnloadedExtensionReason::TERMINATE ||
++        (reason == UnloadedExtensionReason::DISABLE &&
++         ExtensionPrefs::Get(profile_)->HasOnlyDisableReason(
++             extension->id(), disable_reason::DISABLE_RELOAD))) {
++      return;
++    }
++    ExtensionTabUtil::ShowTabsHiddenBy(profile_, extension->id());
++  }
++
++  void OnExtensionDisableReasonsChanged(
++      const ExtensionId& extension_id,
++      DisableReasonSet disable_reasons) override {
++    if (!disable_reasons.empty() &&
++        disable_reasons != DisableReasonSet{disable_reason::DISABLE_RELOAD}) {
++      ExtensionTabUtil::ShowTabsHiddenBy(profile_, extension_id);
++    }
++  }
++
++  void OnExtensionPrefsUpdated(const ExtensionId& extension_id) override {
++    if (blocklist_prefs::IsExtensionBlocklisted(extension_id,
++                                                ExtensionPrefs::Get(profile_))) {
++      ExtensionTabUtil::ShowTabsHiddenBy(profile_, extension_id);
++    }
++  }
++
++  void OnExtensionPrefsWillBeDestroyed(ExtensionPrefs* prefs) override {
++    prefs_observation_.Reset();
++  }
++
++  void OnExtensionPermissionsUpdated(
++      const Extension& extension,
++      const PermissionSet& permissions,
++      PermissionsManager::UpdateReason reason) override {
++    if (!MayHideTabs(extension)) {
++      ExtensionTabUtil::ShowTabsHiddenBy(profile_, extension.id());
++    }
++  }
++
++  void OnPermissionsManagerShutdown() override {
++    permissions_observation_.Reset();
++  }
++
++  void OnExtensionInstalled(content::BrowserContext* browser_context,
++                            const Extension* extension,
++                            bool is_update) override {
++    if (is_update && !ExtensionRegistry::Get(browser_context)
++                          ->enabled_extensions()
++                          .Contains(extension->id())) {
++      ExtensionTabUtil::ShowTabsHiddenBy(profile_, extension->id());
++    }
++  }
++
++  void OnExtensionUninstalled(content::BrowserContext* browser_context,
++                              const Extension* extension,
++                              UninstallReason reason) override {
++    ExtensionTabUtil::ShowTabsHiddenBy(profile_, extension->id());
++  }
++
 +  void OnShutdown(ExtensionRegistry* registry) override {
 +    observation_.Reset();
++    prefs_observation_.Reset();
++    permissions_observation_.Reset();
 +  }
 +
 + private:
@@ -315,12 +461,16 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
 +  raw_ptr<Profile> profile_;
 +  base::ScopedObservation<ExtensionRegistry, ExtensionRegistryObserver>
 +      observation_{this};
++  base::ScopedObservation<ExtensionPrefs, ExtensionPrefsObserver>
++      prefs_observation_{this};
++  base::ScopedObservation<PermissionsManager, PermissionsManager::Observer>
++      permissions_observation_{this};
 +};
 +
  }  // namespace
  
  WindowController* ExtensionTabUtil::GetControllerFromWindowID(
-@@ -385,6 +474,7 @@ api::tabs::Tab ExtensionTabUtil::CreateTabObject(
+@@ -385,6 +596,7 @@ api::tabs::Tab ExtensionTabUtil::CreateTabObject(
    tab_object.selected = is_active;
    tab_object.highlighted = tab_interface && tab_interface->IsSelected();
    tab_object.pinned = tab_interface && tab_interface->IsPinned();
@@ -328,7 +478,7 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
  
    tab_object.group_id = -1;
    if (tab_interface) {
-@@ -1338,4 +1428,70 @@ base::AutoReset<bool> ExtensionTabUtil::DisableTabListEditingForTesting() {
+@@ -1338,4 +1550,90 @@ base::AutoReset<bool> ExtensionTabUtil::DisableTabListEditingForTesting() {
    return base::AutoReset<bool>(&g_disable_tab_list_editing_for_testing, true);
  }
  
@@ -337,12 +487,11 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
 +}
 +
 +bool ExtensionTabUtil::CanHideTab(content::WebContents* contents) {
-+  if (!contents || contents->IsBeingDestroyed() || IsTabHidden(contents) ||
-+      contents->GetVisibility() == content::Visibility::VISIBLE) {
++  if (!contents || contents->IsBeingDestroyed() || IsTabHidden(contents)) {
 +    return false;
 +  }
 +  tabs::TabInterface* tab = tabs::TabInterface::MaybeGetFromContents(contents);
-+  if (!tab || tab->IsActivated() || tab->IsPinned()) {
++  if (!tab || tab->IsPinned() || OnScreen(contents, tab)) {
 +    return false;
 +  }
 +  scoped_refptr<MediaStreamCaptureIndicator> capture =
@@ -361,7 +510,9 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
 +    return false;
 +  }
 +  HiddenTabsRestorer::EnsureFor(contents->GetBrowserContext());
-+  TabHiddenState::CreateForWebContents(contents, extension_id);
++  TabHiddenState::CreateForWebContents(
++      contents, tabs::TabInterface::MaybeGetFromContents(contents),
++      extension_id);
 +  TabHiddenChangedCallbacks().Notify(contents);
 +  return true;
 +}
@@ -378,16 +529,35 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
 +void ExtensionTabUtil::ShowTabsHiddenBy(content::BrowserContext* context,
 +                                        const ExtensionId& extension_id) {
 +  Profile* profile = Profile::FromBrowserContext(context);
-+  std::vector<content::WebContents*> hidden;
-+  for (content::WebContents* contents : AllTabContentses()) {
-+    const TabHiddenState* state = TabHiddenState::FromWebContents(contents);
-+    if (state && state->hidden_by() == extension_id &&
-+        profile->IsSameOrParent(
-+            Profile::FromBrowserContext(contents->GetBrowserContext()))) {
-+      hidden.push_back(contents);
++  std::vector<base::WeakPtr<content::WebContents>> hidden;
++  ForEachTab(base::BindRepeating(
++      [](Profile* profile, const ExtensionId& extension_id,
++         std::vector<base::WeakPtr<content::WebContents>>* hidden,
++         content::WebContents* contents) {
++        const TabHiddenState* state =
++            TabHiddenState::FromWebContents(contents);
++        if (state && state->hidden_by() == extension_id &&
++            profile->IsSameOrParent(
++                Profile::FromBrowserContext(contents->GetBrowserContext()))) {
++          hidden->push_back(contents->GetWeakPtr());
++        }
++      },
++      base::Unretained(profile), extension_id, base::Unretained(&hidden)));
++  for (const base::WeakPtr<content::WebContents>& contents : hidden) {
++    if (contents) {
++      ShowTab(contents.get());
 +    }
 +  }
-+  for (content::WebContents* contents : hidden) {
++}
++
++void ExtensionTabUtil::SetTabShownByHost(content::WebContents* contents,
++                                         bool shown) {
++  if (!contents) {
++    return;
++  }
++  TabShownByHost::CreateForWebContents(contents);
++  TabShownByHost::FromWebContents(contents)->shown = shown;
++  if (shown) {
 +    ShowTab(contents);
 +  }
 +}
@@ -417,7 +587,7 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
  #include "extensions/common/mojom/context_type.mojom-forward.h"
  #include "ui/base/window_open_disposition.h"
  
-@@ -330,6 +332,16 @@ class ExtensionTabUtil {
+@@ -330,6 +332,17 @@ class ExtensionTabUtil {
    // Disables editing of the tab list for testing purposes. This will be reset
    // when the returned AutoReset<> goes out of scope.
    static base::AutoReset<bool> DisableTabListEditingForTesting();
@@ -429,6 +599,7 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
 +  static bool ShowTab(content::WebContents* contents);
 +  static void ShowTabsHiddenBy(content::BrowserContext* context,
 +                               const ExtensionId& extension_id);
++  static void SetTabShownByHost(content::WebContents* contents, bool shown);
 +  static base::CallbackListSubscription RegisterTabHiddenChangedCallback(
 +      base::RepeatingCallback<void(content::WebContents*)> callback);
  };
@@ -436,18 +607,24 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
  }  // namespace extensions
 --- a/chrome/common/extensions/api/_api_features.json
 +++ b/chrome/common/extensions/api/_api_features.json
-@@ -842,6 +842,14 @@
+@@ -842,6 +842,20 @@
      ],
      "platforms": ["chromeos"]
    }],
-+  "tabs.hide": {
++  "tabs.hide": [{
 +    "dependencies": ["permission:tabHide"],
 +    "contexts": ["privileged_extension"]
-+  },
-+  "tabs.show": {
++  }, {
++    "dependencies": ["permission:tabs"],
++    "contexts": ["privileged_extension"]
++  }],
++  "tabs.show": [{
 +    "dependencies": ["permission:tabHide"],
 +    "contexts": ["privileged_extension"]
-+  },
++  }, {
++    "dependencies": ["permission:tabs"],
++    "contexts": ["privileged_extension"]
++  }],
    "tabs.createSplit": {
      "feature_flag": "ApiTabsSplitView"
    },
@@ -493,7 +670,7 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
 +      {
 +        "name": "hide",
 +        "type": "function",
-+        "description": "Hides one or more tabs. A hidden tab stays open, loaded and in its window, and is left out of the browser's tab list. Pinned tabs, active tabs, tabs shown on screen, tabs sharing the screen, camera or microphone, and tabs that are closing are not hidden. Showing or activating a hidden tab shows it again, and the tabs an extension hid are shown when it is disabled or removed.",
++        "description": "Hides one or more tabs. A hidden tab stays open, loaded and in its window, and is left out of the browser's tab list. Pinned tabs, active tabs, tabs shown on screen, tabs sharing the screen, camera or microphone, and tabs that are closing are not hidden. Activating, pinning or putting a hidden tab on screen shows it again. The tabs an extension hid stay hidden when it is updated or restarts after a crash, and are shown when it is disabled or removed, or when an update leaves it without the tabs or tabHide permission.",
 +        "parameters": [
 +          {
 +            "name": "tabIds",
@@ -588,7 +765,7 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
    // tools/metrics/histograms/metadata/extensions/enums.xml (by running
    // update_extension_permission.py).
    kSyncVaultProvider = 1000,
-+  kTabHide = 2000,
++  kTabHide = 999,
  };
 --- a/tools/metrics/histograms/metadata/extensions/enums.xml
 +++ b/tools/metrics/histograms/metadata/extensions/enums.xml
@@ -601,11 +778,11 @@ Tab Groups does. The permission and histogram ids are in Ardia's own range (2000
  </enum>
  
  <!-- LINT.ThenChange(//extensions/browser/extension_function_histogram_value.h:HistogramValue) -->
-@@ -3355,6 +3357,7 @@ Called by update_extension_permission.py.-->
+@@ -3354,6 +3356,7 @@ Called by update_extension_permission.py.-->
+   <int value="273" label="kPublicSuffix"/>
    <int value="274" label="kEnterpriseWebrtc"/>
    <int value="275" label="kMimeTypesHandlerPdf"/>
++  <int value="999" label="kTabHide"/>
    <int value="1000" label="kSyncVaultProvider"/>
-+  <int value="2000" label="kTabHide"/>
  </enum>
  
- <enum name="ExtensionPinReason">

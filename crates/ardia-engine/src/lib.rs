@@ -698,6 +698,10 @@ pub trait BrowserEngine {
     fn note_shown(&self, tab: EngineTabId, shown: bool) -> EngineResult<()> {
         self.tab_command(tab, TabCommand::NoteShown { shown })
     }
+
+    fn supports_show_hidden_by_extension(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

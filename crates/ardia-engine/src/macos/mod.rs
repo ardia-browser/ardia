@@ -931,6 +931,10 @@ impl BrowserEngine for MacEngine {
         EngineBackend::Mac
     }
 
+    fn supports_show_hidden_by_extension(&self) -> bool {
+        true
+    }
+
     fn events(&self) -> &EventBus {
         &self.shared.bus
     }

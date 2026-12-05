@@ -59,7 +59,12 @@ impl Tx<'_> {
             let eligible: Vec<&TabId> = panes
                 .iter()
                 .filter(|p| {
-                    !gone.contains(*p) && self.s.tabs.get(*p).is_some_and(|t| !t.is_unloaded())
+                    !gone.contains(*p)
+                        && self
+                            .s
+                            .tabs
+                            .get(*p)
+                            .is_some_and(|t| !t.is_unloaded() && t.listed())
                 })
                 .collect();
             let other = self.most_recent(self.awake_first(eligible).into_iter());
@@ -85,6 +90,7 @@ impl Tx<'_> {
             .filter(|t| !gone.contains(*t))
             .filter(|t| !(keep && self.kept_with_top_app(t)))
             .filter(|t| !self.s.hidden_empty_card(&self.s.tabs[*t]))
+            .filter(|t| self.s.tabs[*t].listed())
             .collect();
         let regular: Vec<&TabId> = left
             .iter()
@@ -180,6 +186,7 @@ impl Tx<'_> {
         }
         let source = self.s.tabs.get(&detour.opener)?;
         (source.window_id == w.id
+            && source.listed()
             && source.profile_id == *profile
             && w.tab_ids.contains(&source.id)
             && !self.s.in_pinned_container(source.id.as_str()))
@@ -349,7 +356,12 @@ impl Tx<'_> {
         let nearest: Vec<&TabId> = ranked
             .into_iter()
             .filter(|t| {
-                !g.tab_ids.contains(t) && self.s.tabs.get(*t).is_some_and(|t| !t.is_unloaded())
+                !g.tab_ids.contains(t)
+                    && self
+                        .s
+                        .tabs
+                        .get(*t)
+                        .is_some_and(|t| !t.is_unloaded() && t.listed())
             })
             .collect();
         let pick = nearest
@@ -588,15 +600,19 @@ impl Tx<'_> {
                             .s
                             .tabs
                             .get(*t)
-                            .is_some_and(|t| self.s.ignored_on_close(t, keep))
+                            .is_some_and(|t| !t.listed() || self.s.ignored_on_close(t, keep))
                 })
             {
+                let keeps_hidden_tabs = view
+                    .iter()
+                    .any(|t| !gone.contains(t) && self.s.tabs.get(*t).is_some_and(|t| !t.listed()));
                 let keeps_beside_top_apps = kept_running
                     && !view
                         .iter()
                         .filter(|t| gone.contains(*t))
                         .all(|t| self.is_empty_card(t));
                 let closes = !keeps_beside_top_apps
+                    && !keeps_hidden_tabs
                     && (last_closes_window || w.kind == WindowKind::LittleArdia);
                 if closes && kept_running {
                     closed_beside_top_apps += 1;
@@ -735,7 +751,12 @@ impl Tx<'_> {
         let eligible: Vec<&TabId> = panes
             .iter()
             .filter(|p| {
-                !closing.contains(*p) && self.s.tabs.get(*p).is_some_and(|t| !t.is_unloaded())
+                !closing.contains(*p)
+                    && self
+                        .s
+                        .tabs
+                        .get(*p)
+                        .is_some_and(|t| !t.is_unloaded() && t.listed())
             })
             .collect();
         self.most_recent(self.awake_first(eligible).into_iter())
@@ -752,7 +773,12 @@ impl Tx<'_> {
             .tab_ids
             .iter()
             .filter(|t| !closing.contains(*t) && !self.s.in_pinned_container(t.as_str()))
-            .filter(|t| self.s.tabs.get(*t).is_some_and(|t| t.profile_id == profile))
+            .filter(|t| {
+                self.s
+                    .tabs
+                    .get(*t)
+                    .is_some_and(|t| t.profile_id == profile && t.listed())
+            })
             .collect();
         let panes = self
             .s

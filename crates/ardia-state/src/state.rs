@@ -389,6 +389,20 @@ impl BrowserState {
         self.new_tab_opens_bar() && self.is_empty_card_tab(tab)
     }
 
+    pub fn listed_tab_count(&self, ids: &[TabId]) -> usize {
+        ids.iter()
+            .filter(|id| self.tabs.get(*id).is_some_and(|t| t.listed()))
+            .count()
+    }
+
+    pub fn hidden_tabs_in(&self, window: &str) -> Vec<TabId> {
+        self.view_tabs(window, None)
+            .into_iter()
+            .filter(|t| t.live.hidden_by_extension)
+            .map(|t| t.id.clone())
+            .collect()
+    }
+
     pub fn view_tabs(&self, window: &str, profile: Option<&ProfileId>) -> Vec<&Arc<Tab>> {
         let Some(w) = self.windows.get(window) else {
             return Vec::new();

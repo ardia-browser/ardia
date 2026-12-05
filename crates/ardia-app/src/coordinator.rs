@@ -236,6 +236,7 @@ pub struct Bridge {
     pub(crate) unbound_commits: crate::control_events::UnboundCommits,
     pub(crate) page_notes: crate::page_notifications::Book,
     pub shown: HashMap<WindowId, Vec<TabId>>,
+    pub(crate) unhides_sent: HashSet<TabId>,
     pub offscreen: crate::control_ops::offscreen::Offscreen,
     pub hidden: crate::hidden_windows::HiddenWindows,
     pub confirm_hold: Option<Vec<futures::channel::oneshot::Sender<bool>>>,
@@ -3534,6 +3535,22 @@ impl UiHost for AppCoordinator {
             crate::counted::token(),
         );
         self.dispatch(Action::SleepTabs { tabs });
+    }
+
+    fn shows_hidden_tabs(&self) -> bool {
+        self.engine()
+            .is_some_and(|engine| engine.supports_show_hidden_by_extension())
+    }
+
+    fn show_hidden_tabs(&self, tabs: Vec<TabId>) {
+        if !self.shows_hidden_tabs() {
+            return;
+        }
+        for tab in tabs {
+            self.with_engine_tab(&tab, "show a hidden tab", |engine, id| {
+                engine.tab_command(id, ardia_engine::TabCommand::ShowHiddenByExtension)
+            });
+        }
     }
 
     fn navigate(&self, _window: WindowId, tab: TabId, input: String) {

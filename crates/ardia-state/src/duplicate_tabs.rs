@@ -23,7 +23,7 @@ struct SamePageTabs {
 fn same_page_tabs<'a>(state: &'a BrowserState, window: &str) -> IndexMap<&'a str, SamePageTabs> {
     let mut pages: IndexMap<&str, SamePageTabs> = IndexMap::new();
     for tab in state.view_tabs(window, None) {
-        if tab.url.is_empty() || tab.live.peek {
+        if tab.url.is_empty() || !tab.listed() {
             continue;
         }
         let pinned = state.in_pinned_container(tab.id.as_str());

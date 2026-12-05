@@ -1026,6 +1026,10 @@ impl BrowserEngine for MockBrowserEngine {
         *self.reported_backend.read()
     }
 
+    fn supports_show_hidden_by_extension(&self) -> bool {
+        self.backend() != EngineBackend::Windows
+    }
+
     fn events(&self) -> &EventBus {
         &self.bus
     }
@@ -1946,6 +1950,9 @@ impl BrowserEngine for MockBrowserEngine {
                     }
                 }
                 TabCommand::NoteShown { shown } => state.tab(tab)?.shown = *shown,
+                TabCommand::ShowHiddenByExtension => {
+                    events.push(EngineEvent::HiddenByExtensionChanged { tab, hidden: false })
+                }
                 TabCommand::SetTemporary { temporary } => {
                     state.tab(tab)?.info.temporary = *temporary
                 }
@@ -2489,6 +2496,44 @@ mod tests {
             engine.sleep_if_unused(tab, -1.0),
             Err(EngineError::BadArgument(_))
         ));
+    }
+
+    #[test]
+    fn showing_a_tab_hidden_by_an_extension_reports_it_shown() {
+        let (engine, window, _) = engine_with_window();
+        let tab = background_tab(&engine, window);
+        let events = engine.subscribe();
+        engine
+            .tab_command(tab, TabCommand::ShowHiddenByExtension)
+            .unwrap();
+        assert!(
+            events
+                .drain()
+                .contains(&EngineEvent::HiddenByExtensionChanged { tab, hidden: false })
+        );
+        assert!(
+            engine
+                .calls()
+                .contains(&MockCall::Tab(tab, TabCommand::ShowHiddenByExtension))
+        );
+    }
+
+    #[test]
+    fn only_a_windows_mock_cannot_show_a_hidden_tab() {
+        for (backend, supported) in [
+            (EngineBackend::Mock, true),
+            (EngineBackend::Mac, true),
+            (EngineBackend::Linux, true),
+            (EngineBackend::Windows, false),
+        ] {
+            assert_eq!(
+                MockBrowserEngine::new()
+                    .reporting(backend)
+                    .supports_show_hidden_by_extension(),
+                supported,
+                "{backend:?}"
+            );
+        }
     }
 
     #[test]

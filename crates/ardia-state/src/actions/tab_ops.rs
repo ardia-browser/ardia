@@ -695,6 +695,7 @@ impl Tx<'_> {
                     && w.chrome.command_bar.initial_text.is_empty()
             });
         let window_id = tab.window_id.clone();
+        let hides = update.hidden_by_extension == Some(true);
         if !tab.live.peek && update.url.as_ref().is_some_and(|u| !same_page(u, &tab.url)) {
             self.settle_peeks(&HashSet::from([id.clone()]));
         }
@@ -776,6 +777,20 @@ impl Tx<'_> {
                 live.fullscreen = v;
             }
         })?;
+        if hides
+            && self
+                .s
+                .windows
+                .get(&window_id)
+                .is_some_and(|w| w.chrome.selection.contains(id))
+        {
+            self.edit_window(&window_id, Topics::CHROME, |w| {
+                w.chrome.selection.retain(|t| t != id);
+                if w.chrome.selection_anchor.as_ref() == Some(id) {
+                    w.chrome.selection_anchor = None;
+                }
+            })?;
+        }
         if filled_blank_little {
             self.edit_window(&window_id, Topics::CHROME, |w| {
                 w.chrome.command_bar.open = false;
@@ -1012,7 +1027,11 @@ impl Tx<'_> {
             }
         }
         let mut out: Vec<NumberedEntry> = Vec::new();
-        for id in &g.tab_ids {
+        for id in g
+            .tab_ids
+            .iter()
+            .filter(|id| self.s.tabs.get(*id).is_none_or(|t| t.listed()))
+        {
             let entry = match child_of.get(id) {
                 Some(child) => NumberedEntry::Group((*child).clone()),
                 None => self.row_entry(id),
@@ -1056,7 +1075,10 @@ impl Tx<'_> {
         let mut list: Vec<NumberedEntry> = Vec::new();
         let mut seen: Vec<NumberedEntry> = Vec::new();
         for tab in self.s.view_tabs(window.as_str(), None) {
-            if (tab.live_item.is_some() && tab.pin.is_none()) || self.s.hidden_empty_card(tab) {
+            if (tab.live_item.is_some() && tab.pin.is_none())
+                || self.s.hidden_empty_card(tab)
+                || !tab.listed()
+            {
                 continue;
             }
             if let Some(pin) = &tab.pin {
@@ -1101,7 +1123,7 @@ impl Tx<'_> {
     fn latest_of(&self, ids: &[TabId], eligible: &dyn Fn(&Tab) -> bool) -> Option<TabId> {
         ids.iter()
             .filter_map(|t| self.s.tabs.get(t))
-            .filter(|t| eligible(t))
+            .filter(|t| t.listed() && eligible(t))
             .fold(None::<&Arc<Tab>>, |best, t| match best {
                 Some(b) if t.last_active_at <= b.last_active_at => Some(b),
                 _ => Some(t),
@@ -1174,7 +1196,9 @@ impl Tx<'_> {
         let active = w.active_tab().cloned();
         let eligible = |t: &Tab| {
             Some(&t.id) == active.as_ref()
-                || (!t.page.is_asleep() && !crate::pin_share::is_page_unloaded(self.s, &t.id))
+                || (t.listed()
+                    && !t.page.is_asleep()
+                    && !crate::pin_share::is_page_unloaded(self.s, &t.id))
         };
         let rows: Vec<TabId> = self
             .numbered_tabs(window, &eligible)

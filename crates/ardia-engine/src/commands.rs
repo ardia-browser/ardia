@@ -95,6 +95,7 @@ pub enum TabCommand {
         shown: bool,
     },
     NoteInShownSlot,
+    ShowHiddenByExtension,
     SetTemporary {
         temporary: bool,
     },
@@ -166,6 +167,7 @@ impl TabCommand {
             Self::SetContentsBackgroundColor { .. } => "setContentsBackgroundColor",
             Self::NoteShown { .. } => "noteShown",
             Self::NoteInShownSlot => "noteInShownSlot",
+            Self::ShowHiddenByExtension => "showHiddenByExtension",
             Self::SetTemporary { .. } => "setTemporary",
             Self::SetTemporarySource { .. } => "setTemporarySource",
         }

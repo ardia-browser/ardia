@@ -304,10 +304,7 @@ pub fn shared_sections_for(
 }
 
 pub(super) fn has_sidebar_row(state: &BrowserState, tab: &Tab) -> bool {
-    !tab.live.peek
-        && !tab.live.hidden_by_extension
-        && !state.hidden_empty_card(tab)
-        && (tab.live_item.is_none() || tab.is_pinned())
+    tab.listed() && !state.hidden_empty_card(tab) && (tab.live_item.is_none() || tab.is_pinned())
 }
 
 fn build_sections(

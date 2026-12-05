@@ -100,7 +100,7 @@ fn measure_probe(texts: Vec<(String, f32)>) -> AnyElement {
 fn group_name(c: &Chrome, id: &GroupId) -> String {
     c.state.group(id.as_str()).map_or_else(String::new, |g| {
         if g.name.is_empty() {
-            let n = g.tab_ids.len();
+            let n = c.state.listed_tab_count(&g.tab_ids);
             format!("{n} {}", if n == 1 { "Tab" } else { "Tabs" })
         } else {
             g.name.clone()
@@ -1024,7 +1024,7 @@ fn tuck_target(c: &Chrome, group: &GroupId) -> Option<TabId> {
     c.state
         .view_tabs(c.window.id.as_str(), None)
         .into_iter()
-        .filter(|t| !members.contains(&t.id))
+        .filter(|t| t.listed() && !members.contains(&t.id))
         .max_by_key(|t| t.last_active_at)
         .map(|t| t.id.clone())
 }

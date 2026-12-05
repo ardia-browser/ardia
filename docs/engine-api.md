@@ -516,7 +516,7 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 | `duplicateTab` | `window.op` | `source` (key), `profile, foreground, key` | `{tab}` | `duplicate_tab` |
 | `chromeWindowId` | `window.op` | `profile` | `{id}` | `chrome_window_id` |
 | `executeChromeCommand` | `window.op` | `command, profile` | `{ok}` | `execute_chrome_command` |
-| every `TabCommand` not in `tab.call` (`setZoom`, `loadIfNeeded`, `closeDevTools`, `callPage`, `callFrame`, `grantUserActivation`, `deliverHeldPageMessages`, `exitPictureInPicture`, `exitFullscreen`, `exitExclusiveAccess`, `resolvePasswordPrompt`, `resolveAutofillPrompt`, `setPageBackgroundColor`, `setPageColor`, `setContentsBackgroundColor`, `noteInShownSlot`, `setTemporary`, `setTemporarySource`, `executeJavaScript` with `frame`) | `tab.op` | the command's fields | `{ok}` | `tab_command` |
+| every `TabCommand` not in `tab.call` (`setZoom`, `loadIfNeeded`, `closeDevTools`, `callPage`, `callFrame`, `grantUserActivation`, `deliverHeldPageMessages`, `exitPictureInPicture`, `exitFullscreen`, `exitExclusiveAccess`, `resolvePasswordPrompt`, `resolveAutofillPrompt`, `setPageBackgroundColor`, `setPageColor`, `setContentsBackgroundColor`, `noteInShownSlot`, `showHiddenByExtension`, `setTemporary`, `setTemporarySource`, `executeJavaScript` with `frame`) | `tab.op` | the command's fields | `{ok}` | `tab_command` |
 | every `TabAction` (`discard`, `unloadKeepingHistory`, `showCastDialog`, `showAutofillSuggestions`, `stopCapture`, `hasLiveFrame`, `executeChromeCommand`, `shareThisTabInsteadFor`, `openPopupWindow`) | `tab.op` | the action's fields (`capturer`/`opener` as keys, `home` as a `windowHandle` string) | `true`/`false` | `tab_action` |
 | `info` | `tab.op` | none | `TabInfo` | `tab_info` (the app keeps its own copy from events; this re-syncs) |
 | `passwordPrompt` / `autofillPrompt` | `tab.op` | none | the prompt or null | `password_prompt`, `autofill_prompt` |
@@ -649,9 +649,9 @@ Each event goes on exactly one topic, and each has one source. These names are d
 
 - `TAB_TOPIC_EVENTS`, the tab state the app derives from the `tab` topic, so it has one source: `title`, `url`,
   `loading`, `progress`, `navigationState`, `committed`, `themeColor`, `zoom`, `audio`, `favicon`, `statusText`,
-  `findMatches`, `failLoad`, `rendererGone`, `security`, `focus`, `discarded`, `becameDownload`, `popupBlocked`,
-  `unresponsive`, `responsive`, `fullscreen`, and the app-driven `tabInserted`, `tabRemoved`, `tabActivated`,
-  `willClose`. `shownTitle` has no `tab` counterpart, so it stays on `bridge`.
+  `findMatches`, `failLoad`, `rendererGone`, `security`, `focus`, `discarded`, `hiddenByExtension`, `becameDownload`,
+  `popupBlocked`, `unresponsive`, `responsive`, `fullscreen`, and the app-driven `tabInserted`, `tabRemoved`,
+  `tabActivated`, `willClose`. `shownTitle` has no `tab` counterpart, so it stays on `bridge`.
 - `APP_OWNED_EVENTS`: `started`. `DesktopEngine::run_with_args` publishes `Started` itself, so the engine's copy
   would be a second one.
 - `MAC_ONLY_EVENTS`: `windowCreatedByEngine` and `windowClosed`, because on desktop the app creates and closes every
@@ -675,6 +675,7 @@ Each event goes on exactly one topic, and each has one source. These names are d
 | `loadError` | `url, code, text` | `LoadFailed` |
 | `fullscreen` | `fullscreen` | `FullscreenChanged` |
 | `discarded` / `ready` | `reason?` | `DiscardedChanged` |
+| `hiddenByExtension` | `hidden` | `HiddenByExtensionChanged` |
 | `downloadNavigation` | `url` | `NavigationBecameDownload` |
 | `popupBlocked` | `id, url, origin` | `PopupBlocked` |
 | `security` | | `SecurityChanged` |
@@ -683,6 +684,23 @@ Each event goes on exactly one topic, and each has one source. These names are d
 | `focus` | | `FocusGained` |
 | `windowClose` | | `TabWillClose`, `TabRemoved` |
 | anything else (`autoplayBlocked`, `command`, `externalApp`, `openWindow`, `pagePress`, …) | | `ServiceEvent { topic: "tab.<name>" }` |
+
+Tabs an extension hid with `chrome.tabs.hide` (`chromium-extension-tabs-hide.patch`, `docs/engine-build.md`):
+
+- The engine refuses to hide a tab that is on screen, and "on screen" is what the host reports, not page visibility.
+  The Linux app host reports it with every `tab.show` (`visible: true` puts the tab on screen, `visible: false` takes
+  it off) and reports `false` when it binds a tab key, through `ExtensionTabUtil::SetTabShownByHost`. Putting a
+  hidden tab on screen shows it. The Mac host reports it from the `noteShown` tab op (`TabCommand::NoteShown`, the
+  app's shown slots) through `ArdiaCoreTab` `setShownByHostForExtensions:`; ArdiaCore's own `NoteTabShownByHost`
+  (whether the user can see the page) plays no part. A tab no host reports on falls back to Chrome's active tab.
+- The host sends `hiddenByExtension {hidden}` once per change, `{hidden: true}` when it binds a key to a tab already
+  hidden, and `{hidden: false}` when new contents replace a hidden tab's (the hidden state stays with the old
+  contents).
+- `TabCommand::ShowHiddenByExtension` (`tab.op showHiddenByExtension`, no fields, `{ok}`) shows the tab, which then
+  sends `hiddenByExtension {hidden: false}`. On the Mac it is the `showHiddenByExtension` tab op (`ArdiaCoreTab`
+  `showHiddenByExtension`). `BrowserEngine::supports_show_hidden_by_extension` is true for the Mac and v2 Linux hosts
+  only: Windows skips the patch (`docs/engine-build-windows.md`) and a v1 host answers `Unsupported`, so the app neither
+  offers Show Hidden Tabs nor sends the command there.
 
 ### `bridge` topic names
 

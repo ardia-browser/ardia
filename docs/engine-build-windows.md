@@ -246,7 +246,7 @@ remade Windows patch, a `take` that moves the ones after it) is refused with the
 `series_win.py rewind` reverses the recorded copies back to that entry, and apply goes on from there. A ledger from
 before the copies (names only) is kept when it is a prefix of the plan the tree still carries, and otherwise needs
 the files the series touches restored from a fresh `03-helium.py` run. `03-helium.py` doesn't touch the ledger, so
-remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. `series-win` today: 23 skips, 24 takes and 23 Windows-only patches ([Windows-only patches](#windows-only-patches)).
+remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. `series-win` today: 25 skips, 25 takes and 23 Windows-only patches ([Windows-only patches](#windows-only-patches)).
 A shared `chromium` line may end in a platform tag since the Linux port: untagged lines are for every platform, and
 Windows takes those and the `mac` ones (the set it started from), never `linux`. A tag can name several platforms
 joined by commas (`linux,win`); Windows takes a line whose platforms include `mac` or `win`. A `layer` line Windows would
@@ -389,6 +389,7 @@ a Windows build needs.
 | `chromium-background-instance-no-default-handlers.patch` | **skipped** (`series-win`) | Mac only | Suppresses default registration in `shell_integration_mac.mm` for background instances |
 | `chromium-apple-passwords-host-skipped.patch` | **skipped** (`series-win`) | Mac only | Gates Apple Passwords on an Apple entitlement in the POSIX launcher. Windows builds a separate launcher |
 | `chromium-extension-tab-move-closing-window.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-extension-tabs-hide.patch` | **skipped** (`series-win`) | OS-neutral | Off until the Windows host sends `hiddenByExtension` |
 | `chromium-enterprise-context-info.patch` | applies | OS-neutral | Shared; `getContextInfo` answers with the device's context in a build without cloud content analysis, which Windows is too (`enterprise_cloud_content_analysis` defaults to false in its tree), so Endpoint Verification gets an answer there as well. Applies strictly to the Windows tree's copy of the file (checked 2026-11-16) |
 | `chromium-password-store-conditional-writes.patch` | applies | OS-neutral | Shared; `chromium-win-strict-login-list.patch` lands after it in two of the same files, at an offset |
 | `chromium-mac-passkey-configured-cached.patch` | **skipped** (`series-win`) | Mac only | Its only change is in `chrome_authenticator_request_delegate_mac.mm`, which Windows doesn't build |
@@ -434,6 +435,7 @@ fails when a line has no row here, a row's Line doesn't match it, a Removable wh
 | `chromium-mac-passkey-configured-cached.patch` | skip | Its only change is in `chrome_authenticator_request_delegate_mac.mm`, which Windows doesn't build, so it would only move the engine key | With the Mac patch |
 | `chromium-mac-soft-navigation-time-origin.patch` | skip | Its only change widens `soft_navigation_heuristics.cc`'s `#if BUILDFLAG(IS_FUCHSIA)` to the Mac (#4318), so on Windows it would only move the engine key | With the Mac patch |
 | `chromium-extension-renderer-relaunch.patch` | skip | Its only change is an `#elif BUILDFLAG(IS_MAC)` branch in `RendererStartupHelper::OnRenderProcessLaunched`, so on Windows it would do nothing but move the engine key; Windows keeps Chromium's CHECK there | With the Mac patch, or when Windows needs the same restart-race handling (a Windows-only patch or a shared line then) |
+| `chromium-extension-tabs-hide.patch` | skip | `chrome.tabs.hide()` and the `tabHide` permission. The Windows host (`//ardia/win`) doesn't send `hiddenByExtension` yet, so a tab an extension hides would stay in the sidebar while `tabs.query` reports it hidden; the API stays out of the Windows build until it does | When `//ardia/win`'s `TabEvents` sends `hiddenByExtension`, its host reports the on-screen flag (`ExtensionTabUtil::SetTabShownByHost`) and a Windows engine with the patch is built |
 | `chromium-browser-tests-without-background-mode-linux-win.patch` | take | Gates the browser-test dependency on background mode at the line shared by the Linux and Windows bases | When Chromium gates the dependency |
 | `chromium-linux-action-popup-hook.patch` | take | `g_ardia_open_action_popup`, a null hook in `extension_action_api.cc` the desktop host sets to open an extension popup in its shell; inert until then | When `series.py` reads platform sets and its line in `engine/patches/series` becomes `linux,win` |
 | `chromium-linux-settings-overrides.patch` | take | The manifest feature list gains `linux`; its `!IS_LINUX` blocks keep Windows exactly as stock | When `series.py` reads platform sets and its line in `engine/patches/series` becomes `linux,win` |

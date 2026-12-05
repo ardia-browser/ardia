@@ -279,6 +279,18 @@ static BOOL OnlySoftDiscardKeeps(NSArray<NSNumber*>* kept) {
   return _contents && extensions::ExtensionTabUtil::IsTabHidden(_contents);
 }
 
+- (void)setShownByHostForExtensions:(BOOL)shown {
+  if (_contents) {
+    extensions::ExtensionTabUtil::SetTabShownByHost(_contents, shown);
+  }
+}
+
+- (void)showHiddenByExtension {
+  if (_contents) {
+    extensions::ExtensionTabUtil::ShowTab(_contents);
+  }
+}
+
 - (BOOL)unloadKeepingHistory {
   if (!_contents || !_contents->WasDiscarded() || ardiacore::IsNotifyingAny() ||
       browser_shutdown::IsTryingToQuit()) {

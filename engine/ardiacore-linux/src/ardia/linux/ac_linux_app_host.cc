@@ -24,6 +24,7 @@
 #include "ardia/linux/ac_linux_app_core.h"
 #include "ardia/linux/ac_linux_app_launch_policy.h"
 #include "ardia/linux/ac_linux_fd_watch.h"
+#include "ardia/linux/ac_linux_hidden_tab_report.h"
 #include "ardia/linux/ac_linux_hosted_frame_view.h"
 #include "ardia/linux/ac_linux_launch_config.h"
 #include "ardia/linux/ac_linux_launch_urls.h"
@@ -62,6 +63,7 @@
 #include "chrome/browser/devtools/chrome_devtools_manager_delegate.h"
 #include "chrome/browser/devtools/devtools_toggle_action.h"
 #include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/extensions/extension_tab_util.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
@@ -156,6 +158,7 @@ using linux_app::FocusedX11Window;
 using linux_app::FocusX11PageWindow;
 using linux_app::FormatDecimalUint64;
 using linux_app::FrameRect;
+using linux_app::HiddenTabReport;
 using linux_app::HideX11PageWindow;
 using linux_app::IsRunningOnX11;
 using linux_app::LinuxDisplayInfo;
@@ -676,6 +679,8 @@ class AppTabObserver
   void NotifyDiscardedIfNeeded();
   void Send(std::string_view name, base::DictValue data);
   void SendZoom(bool user);
+  void SendHiddenByExtension();
+  void ContinueHiddenReport(const AppTabObserver& earlier);
 
  private:
   friend class content::WebContentsUserData<AppTabObserver>;
@@ -727,6 +732,7 @@ class AppTabObserver
   int opening_entry_id_ = 0;
   double pinch_scale_ = 1.0;
   std::string last_security_json_;
+  HiddenTabReport hidden_report_;
   raw_ptr<find_in_page::FindTabHelper> find_helper_ = nullptr;
   raw_ptr<zoom::ZoomController> zoom_ = nullptr;
   raw_ptr<blocked_content::PopupBlockerTabHelper> popups_ = nullptr;
@@ -785,6 +791,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
     closing_all_browsers_subscription_ = chrome::AddClosingAllBrowsersCallback(
         base::BindRepeating(&LinuxAppHost::OnClosingAllBrowsers,
                             weak_factory_.GetWeakPtr()));
+    tab_hidden_subscription_ =
+        extensions::ExtensionTabUtil::RegisterTabHiddenChangedCallback(
+            base::BindRepeating(&LinuxAppHost::OnTabHiddenByExtensionChanged,
+                                weak_factory_.GetWeakPtr()));
 
     dlerror();
     library_handle_ = dlopen(library_path.value().c_str(), RTLD_NOW | RTLD_LOCAL);
@@ -852,6 +862,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   void StopLibrary() {
     closing_all_browsers_subscription_ = {};
+    tab_hidden_subscription_ = {};
     terminate_check_timer_.Stop();
     pending_terminate_attempt_.reset();
     quit_committed_ = true;
@@ -1414,6 +1425,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
     if (ui_task_runner_) {
       ui_task_runner_->PostTask(
           FROM_HERE, base::BindOnce(&chrome::CloseAllBrowsersAndQuit));
+    }
+  }
+
+  void OnTabHiddenByExtensionChanged(content::WebContents* contents) {
+    if (AppTabObserver* observer = AppTabObserver::FromWebContents(contents)) {
+      observer->SendHiddenByExtension();
     }
   }
 
@@ -2323,6 +2340,11 @@ class LinuxAppHost : public BrowserCollectionObserver,
       reply.SendDict(OkDict());
       return;
     }
+    if (op == "showHiddenByExtension") {
+      extensions::ExtensionTabUtil::ShowTab(contents);
+      reply.SendDict(OkDict());
+      return;
+    }
     if (op == "closeDevTools") {
       if (Browser* browser = BrowserOf(contents);
           browser && DevToolsWindow::GetInstanceForInspectedWebContents(contents)) {
@@ -2689,6 +2711,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
     if (was_closed_by_host) {
       new_observer->set_closed_by_host();
     }
+    new_observer->ContinueHiddenReport(*old_observer);
+    new_observer->SendHiddenByExtension();
     if (auto found = hosted_.find(browser);
         found != hosted_.end() && found->second.shown == key) {
       performance_manager::PageLiveStateDecorator::SetIsActiveTab(new_contents,
@@ -2802,6 +2826,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   std::optional<uint64_t> pending_terminate_attempt_;
   base::RepeatingTimer terminate_check_timer_;
   base::CallbackListSubscription closing_all_browsers_subscription_;
+  base::CallbackListSubscription tab_hidden_subscription_;
 
   std::unique_ptr<ScopedKeepAlive> keep_alive_;
   scoped_refptr<base::SingleThreadTaskRunner> ui_task_runner_;
@@ -2837,6 +2862,9 @@ AppTabObserver* AppTabObserver::Bind(content::WebContents* contents,
   AppTabObserver* observer = FromWebContents(contents);
   observer->key_ = std::move(key);
   observer->ObserveHelpers();
+  extensions::ExtensionTabUtil::SetTabShownByHost(
+      contents, ShownByHost(contents).value_or(false));
+  observer->SendHiddenByExtension();
   return observer;
 }
 
@@ -2870,6 +2898,22 @@ void AppTabObserver::Send(std::string_view name, base::DictValue data) {
   payload.Set("name", name);
   payload.Set("data", std::move(data));
   TheHost().Emit("tab", std::move(payload));
+}
+
+void AppTabObserver::SendHiddenByExtension() {
+  if (key_.empty() || !web_contents()) {
+    return;
+  }
+  if (std::optional<bool> hidden = hidden_report_.Change(
+          extensions::ExtensionTabUtil::IsTabHidden(web_contents()))) {
+    base::DictValue data;
+    data.Set("hidden", *hidden);
+    Send("hiddenByExtension", std::move(data));
+  }
+}
+
+void AppTabObserver::ContinueHiddenReport(const AppTabObserver& earlier) {
+  hidden_report_.Continue(earlier.hidden_report_);
 }
 
 void AppTabObserver::NoteNavigation() {

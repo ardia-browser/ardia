@@ -27,6 +27,15 @@ pub const BAR_KEYWORDS: &[(&str, &[&str])] = &[
             "remove duplicate tabs",
         ],
     ),
+    (
+        "showHiddenTabs",
+        &[
+            "hidden tabs",
+            "unhide tabs",
+            "show all tabs",
+            "tabs hidden by extensions",
+        ],
+    ),
     ("reopenClosedTab", &["undo close", "restore tab"]),
     (
         "togglePin",

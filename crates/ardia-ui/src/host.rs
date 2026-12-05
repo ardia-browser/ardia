@@ -40,6 +40,10 @@ pub trait UiHost: Send + Sync + 'static {
     fn sleep_tabs_from_menu(&self, tabs: Vec<TabId>) {
         self.dispatch(Action::SleepTabs { tabs });
     }
+    fn show_hidden_tabs(&self, _tabs: Vec<TabId>) {}
+    fn shows_hidden_tabs(&self) -> bool {
+        false
+    }
     fn navigate(&self, window_id: WindowId, tab_id: TabId, input: String);
     fn note_typed_navigation(&self, _tab_id: &TabId, _url: &str) {}
     fn note_bar_load(&self, _tab_id: &TabId) {}

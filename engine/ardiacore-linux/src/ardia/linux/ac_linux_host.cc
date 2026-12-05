@@ -1287,7 +1287,6 @@ class TabBinding : public content::WebContentsObserver {
   bool frozen = false;
   bool discard_reported = false;
   bool wake_ready_pending = false;
-  base::CallbackListSubscription hidden_subscription;
   std::unique_ptr<ardiacore::LinuxPageCommands> page_commands;
   std::optional<ardiacore::LinuxPageRequest> page_command_request;
   std::unique_ptr<DevToolsFrontendWatch> devtools_watch;
@@ -8268,12 +8267,6 @@ TabBinding::TabBinding(ShellHostView* owner, content::WebContents* contents,
       key_(std::move(key)) {
   StartMedia();
   ardiacore::TrackLinuxAutofillFocus(contents_);
-  hidden_subscription = extensions::ExtensionTabUtil::RegisterTabHiddenChangedCallback(
-      base::BindRepeating([](base::WeakPtr<TabBinding> binding, content::WebContents* contents) {
-        if (!binding || contents != binding->contents()) return;
-        binding->ReportPresentation("hiddenByExtension", base::DictValue().Set(
-            "hidden", extensions::ExtensionTabUtil::IsTabHidden(contents)));
-      }, GetWeakPtr()));
 }
 
 TabBinding::~TabBinding() {
@@ -8738,6 +8731,8 @@ class HostRegistry : public BrowserCollectionObserver,
   void Start() {
     pip_observation_.Observe(PictureInPictureWindowManager::GetInstance());
     observation_.Observe(GlobalBrowserCollection::GetInstance());
+    tab_hidden_subscription_ = extensions::ExtensionTabUtil::RegisterTabHiddenChangedCallback(
+        base::BindRepeating(&HostRegistry::ReportHiddenByExtension, base::Unretained(this)));
     GlobalBrowserCollection::GetInstance()->ForEach(
         [this](BrowserWindowInterface* browser) {
           Attach(browser->GetWeakPtr(), true);
@@ -8746,6 +8741,14 @@ class HostRegistry : public BrowserCollectionObserver,
   }
 
  private:
+  void ReportHiddenByExtension(content::WebContents* contents) {
+    for (const auto& [id, host] : Hosts()) {
+      if (TabBinding* binding = host->BindingForContents(contents)) {
+        binding->ReportPresentation("hiddenByExtension", base::DictValue().Set(
+            "hidden", extensions::ExtensionTabUtil::IsTabHidden(contents)));
+      }
+    }
+  }
   void ReportPictureInPicture(bool active) {
     if (!pip_opener_) return;
     for (const auto& [id, host] : Hosts()) {
@@ -8911,6 +8914,7 @@ class HostRegistry : public BrowserCollectionObserver,
                           PictureInPictureWindowManager::Observer> pip_observation_{this};
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
       observation_{this};
+  base::CallbackListSubscription tab_hidden_subscription_;
 };
 
 void EngineEvent(void*, const char* topic, const char* json) {

@@ -356,6 +356,7 @@ pub fn tab_row(state: &BrowserState, id: &str) -> Value {
         "page": page_kind(&t.page.kind),
         "loading": t.live.loading,
         "playingAudio": t.live.audible,
+        "hidden": t.live.hidden_by_extension,
         "canGoBack": t.live.can_go_back,
         "canGoForward": t.live.can_go_forward,
         "opener": t.opener_id.as_ref().map(TabId::as_str),

@@ -12,7 +12,7 @@ impl Tx<'_> {
                 self.s
                     .tabs
                     .get(*t)
-                    .is_some_and(|t| t.profile_id == w.profile_id)
+                    .is_some_and(|t| t.profile_id == w.profile_id && t.listed())
             })
             .cloned()
             .collect();

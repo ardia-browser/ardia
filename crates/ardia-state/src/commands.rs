@@ -14,6 +14,7 @@ string_enum!(Command {
     CloseTab = "closeTab",
     CloseAllTabs = "closeAllTabs",
     CloseDuplicateTabs = "closeDuplicateTabs",
+    ShowHiddenTabs = "showHiddenTabs",
     Print = "print",
     CopyUrl = "copyUrl",
     CopyUrlAsMarkdown = "copyUrlAsMarkdown",
@@ -422,6 +423,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         .window_off(),
     spec(Command::CloseDuplicateTabs, "Close Duplicate Tabs")
         .symbol("square.on.square")
+        .window_off(),
+    spec(Command::ShowHiddenTabs, "Show Hidden Tabs")
+        .symbol("eye")
         .window_off(),
     spec(Command::Print, "Print…")
         .symbol("printer")

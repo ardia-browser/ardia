@@ -1028,6 +1028,46 @@ mod tests {
     }
 
     #[test]
+    fn showing_a_tab_hidden_by_an_extension_is_a_tab_op() {
+        let s = setup(true);
+        assert!(s.engine.supports_show_hidden_by_extension());
+        let key = key_of(&s);
+        s.engine
+            .tab_command(s.tab, TabCommand::ShowHiddenByExtension)
+            .unwrap();
+        assert_eq!(
+            last(&s.host),
+            (
+                "tab.op".into(),
+                json!({ "op": "showHiddenByExtension", "key": key }),
+                WINDOW
+            )
+        );
+        answer(
+            &s.host,
+            "tab.op showHiddenByExtension",
+            json!({ "error": "unsupported" }),
+        );
+        assert!(matches!(
+            s.engine
+                .tab_command(s.tab, TabCommand::ShowHiddenByExtension),
+            Err(EngineError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn a_v1_host_is_never_asked_to_show_a_hidden_tab() {
+        let s = setup(false);
+        assert!(!s.engine.supports_show_hidden_by_extension());
+        assert!(matches!(
+            s.engine
+                .tab_command(s.tab, TabCommand::ShowHiddenByExtension),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert!(s.host.calls.lock().is_empty(), "nothing went to the host");
+    }
+
+    #[test]
     fn commands_go_out_with_desktop_ids() {
         let s = setup(true);
         let key = key_of(&s);

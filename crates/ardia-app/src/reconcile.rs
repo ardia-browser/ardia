@@ -113,6 +113,22 @@ pub fn shown_tabs(state: &BrowserState, window: &BrowserWindow) -> Vec<TabId> {
     shown
 }
 
+pub fn hidden_tabs_in_view(state: &BrowserState) -> Vec<TabId> {
+    let on_screen: HashSet<TabId> = state
+        .window_order
+        .iter()
+        .filter_map(|id| state.window(id.as_str()))
+        .flat_map(|window| shown_tabs(state, window))
+        .collect();
+    state
+        .tabs
+        .values()
+        .filter(|t| t.live.hidden_by_extension)
+        .filter(|t| on_screen.contains(&t.id) || state.in_pinned_container(t.id.as_str()))
+        .map(|t| t.id.clone())
+        .collect()
+}
+
 pub fn hidden_pages(state: &BrowserState, window: &BrowserWindow, shown: &[TabId]) -> Vec<TabId> {
     window
         .tab_ids
@@ -189,6 +205,7 @@ impl AppCoordinator {
         }
         self.bridge.lock().lifecycle.end_pass();
         self.note_shown_tabs(&state, ardia_state::store::now_ms());
+        self.show_hidden_tabs_in_view(&state, &engine);
         self.release_closed_hidden_pages();
         let state = self.store().snapshot();
         self.apply_tab_settings(&state, &engine);
@@ -864,6 +881,31 @@ impl AppCoordinator {
                 let _ = engine.note_shown(engine_tab, false);
                 self.park_hidden_page(engine_window, engine_tab, first);
             }
+        }
+    }
+
+    fn show_hidden_tabs_in_view(&self, state: &BrowserState, engine: &Arc<dyn BrowserEngine>) {
+        if !engine.supports_show_hidden_by_extension() {
+            return;
+        }
+        let wanted: Vec<(TabId, EngineTabId)> = hidden_tabs_in_view(state)
+            .into_iter()
+            .filter_map(|tab| self.engine_tab(&tab).map(|engine_tab| (tab, engine_tab)))
+            .collect();
+        let fresh: Vec<EngineTabId> = {
+            let mut bridge = self.bridge.lock();
+            bridge
+                .unhides_sent
+                .retain(|tab| wanted.iter().any(|(t, _)| t == tab));
+            wanted
+                .into_iter()
+                .filter(|(tab, _)| bridge.unhides_sent.insert(tab.clone()))
+                .map(|(_, engine_tab)| engine_tab)
+                .collect()
+        };
+        for engine_tab in fresh {
+            ardia_telemetry::counts::count("hidden_tabs_shown_by_app");
+            let _ = engine.tab_command(engine_tab, ardia_engine::TabCommand::ShowHiddenByExtension);
         }
     }
 
@@ -2337,6 +2379,107 @@ mod little_frame_tests {
             }
         }
         (app, engine)
+    }
+
+    #[test]
+    fn a_backend_that_cannot_show_hidden_tabs_is_never_asked_to() {
+        use ardia_engine::mock::MockCall;
+
+        let (app, engine) = coordinator_with_backend(EngineBackend::Windows);
+        assert!(!ardia_ui::UiHost::shows_hidden_tabs(&*app));
+        let window = app.store().snapshot().window_order[0].clone();
+        let tab = app
+            .dispatch_action(Action::NewTab {
+                window,
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://hidden.example/".into()),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        app.pump();
+        app.dispatch_action(Action::UpdatePage {
+            tab: tab.clone(),
+            update: PageUpdate {
+                hidden_by_extension: Some(true),
+                ..PageUpdate::default()
+            },
+        })
+        .unwrap();
+        app.pump();
+        app.pump();
+        ardia_ui::UiHost::show_hidden_tabs(&*app, vec![tab]);
+        assert!(
+            !engine
+                .calls()
+                .iter()
+                .any(|call| matches!(call, MockCall::Tab(_, TabCommand::ShowHiddenByExtension)))
+        );
+    }
+
+    #[test]
+    fn a_hidden_tab_is_shown_again_once_when_it_comes_on_screen_or_is_pinned() {
+        use ardia_engine::mock::MockCall;
+
+        let (app, engine) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let open = |url: &str| {
+            let tab = app
+                .dispatch_action(Action::NewTab {
+                    window: window.clone(),
+                    tab: ardia_state::actions::NewTab {
+                        url: Some(url.into()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            app.pump();
+            tab
+        };
+        let hidden = open("https://hidden.example/");
+        let pinned = open("https://pinned.example/");
+        open("https://front.example/");
+        let hide = |tab: &TabId| {
+            app.dispatch_action(Action::UpdatePage {
+                tab: tab.clone(),
+                update: PageUpdate {
+                    hidden_by_extension: Some(true),
+                    ..PageUpdate::default()
+                },
+            })
+            .unwrap();
+            app.pump();
+        };
+        let shows = |tab: &TabId| {
+            let bound = app.engine_tab(tab).expect("the tab has a page");
+            engine
+                .calls()
+                .into_iter()
+                .filter(|call| *call == MockCall::Tab(bound, TabCommand::ShowHiddenByExtension))
+                .count()
+        };
+        hide(&hidden);
+        hide(&pinned);
+        assert_eq!(shows(&hidden), 0, "a hidden tab off screen stays hidden");
+        assert_eq!(shows(&pinned), 0);
+        app.dispatch_action(Action::ActivateTab {
+            tab: hidden.clone(),
+        })
+        .unwrap();
+        app.pump();
+        app.pump();
+        assert_eq!(shows(&hidden), 1, "switching to it shows it, once");
+        app.dispatch_action(Action::SetPin {
+            tab: pinned.clone(),
+            pin: Some(ardia_state::model::TabPin::Row),
+        })
+        .unwrap();
+        app.pump();
+        assert_eq!(shows(&pinned), 1, "pinning it shows it");
     }
 
     #[test]

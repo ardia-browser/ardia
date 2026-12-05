@@ -168,6 +168,7 @@ pub struct CommandPanel {
     pub add_menu: Option<Point<Pixels>>,
     pub hero_tab: Option<TabId>,
     pub incognito: bool,
+    pub shows_hidden_tabs: bool,
     pub extensions: Vec<ExtensionCandidate>,
     pub providers: Vec<ActiveProvider>,
     pub keyword_scopes: bool,
@@ -207,7 +208,11 @@ fn index_key(
     )
 }
 
-fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandAction> {
+fn window_actions(
+    state: &BrowserState,
+    window: Option<&str>,
+    shows_hidden_tabs: bool,
+) -> Vec<CommandAction> {
     let Some(window) = window.filter(|w| state.window(w).is_some()) else {
         return Vec::new();
     };
@@ -220,6 +225,20 @@ fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandActi
             keywords: keyword_strings(id),
             hint: keybindings::hint(state, id),
             icon: spec_symbol(Command::CloseDuplicateTabs, None),
+        });
+    }
+    let hidden = state.hidden_tabs_in(window).len();
+    if shows_hidden_tabs && hidden > 0 {
+        let id = Command::ShowHiddenTabs.id();
+        rows.push(CommandAction {
+            id: id.to_owned(),
+            title: format!(
+                "{} ({hidden})",
+                Command::ShowHiddenTabs.spec().command_bar_title(None)
+            ),
+            keywords: keyword_strings(id),
+            hint: keybindings::hint(state, id),
+            icon: spec_symbol(Command::ShowHiddenTabs, None),
         });
     }
     if ardia_state::tidy::can_tidy_pins(state, window) {
@@ -290,7 +309,11 @@ fn spec_symbol(command: Command, arg: Option<&str>) -> Option<String> {
 fn needs_a_window(command: Command) -> bool {
     matches!(
         command,
-        Command::CloseDuplicateTabs | Command::SortTabs | Command::ToggleMute | Command::TidyPins
+        Command::CloseDuplicateTabs
+            | Command::ShowHiddenTabs
+            | Command::SortTabs
+            | Command::ToggleMute
+            | Command::TidyPins
     )
 }
 
@@ -305,7 +328,11 @@ impl CommandPanel {
     }
 }
 
-pub fn command_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandAction> {
+pub fn command_actions(
+    state: &BrowserState,
+    window: Option<&str>,
+    shows_hidden_tabs: bool,
+) -> Vec<CommandAction> {
     let mut actions: Vec<CommandAction> = COMMANDS
         .iter()
         .filter(|spec| !spec.command.id().starts_with("std:"))
@@ -339,7 +366,7 @@ pub fn command_actions(state: &BrowserState, window: Option<&str>) -> Vec<Comman
             rows
         })
         .collect();
-    actions.extend(window_actions(state, window));
+    actions.extend(window_actions(state, window, shows_hidden_tabs));
     actions.extend(organize::organize_actions(state, window));
     actions
 }
@@ -393,6 +420,7 @@ impl CommandPanel {
             add_menu: None,
             hero_tab: None,
             incognito: false,
+            shows_hidden_tabs: false,
             extensions: Vec::new(),
             providers: Vec::new(),
             keyword_scopes: true,
@@ -552,6 +580,7 @@ impl CommandPanel {
         self.actions = Arc::new(command_actions(
             state,
             state.focus_order.first().map(|w| w.as_str()),
+            self.shows_hidden_tabs,
         ));
         let incognito = self.incognito;
         self.input.update(cx, |input, cx| {
@@ -584,6 +613,7 @@ impl CommandPanel {
         self.actions = Arc::new(command_actions(
             state,
             state.tab(tab.as_str()).map(|t| t.window_id.as_str()),
+            self.shows_hidden_tabs,
         ));
         self.input.update(cx, |input, cx| {
             input.set_style(style, cx);
@@ -1910,7 +1940,7 @@ mod tests {
     #[test]
     fn the_command_bar_offers_commands_with_their_shortcuts() {
         let state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
-        let actions = command_actions(&state, None);
+        let actions = command_actions(&state, None, false);
         let new_tab = actions.iter().find(|a| a.id == "newTab").expect("new tab");
         assert_eq!(new_tab.title, "New Tab");
         assert!(new_tab.hint.is_some());
@@ -1922,7 +1952,7 @@ mod tests {
     #[test]
     fn the_command_bar_finds_commands_by_the_old_bars_keywords() {
         let state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
-        let actions = command_actions(&state, None);
+        let actions = command_actions(&state, None, false);
         for query in ["hide sidebar", "focus mode", "hotkeys", "dark mode"] {
             let found = ardia_state::omnibox::suggest::match_actions(query, &actions, 3);
             let ids: Vec<&str> = found.iter().map(|(a, _, _)| a.id.as_str()).collect();

@@ -562,6 +562,7 @@ impl AppCoordinator {
                             "split": state.split_of(tab.id.as_str()).map(|s| s.id.to_string()),
                             "loading": tab.live.loading,
                             "canGoBack": tab.live.can_go_back,
+                            "hidden": tab.live.hidden_by_extension,
                             "live": self.engine_tab(&tab.id).is_some(),
                         })
                     })

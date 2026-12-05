@@ -2652,6 +2652,11 @@ NSDictionary<NSString *, TabOp> *TabOps() {
       },
       @"noteShown" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
         ardia_pip::NoteHostShown(tab, Flag(a, @"shown"));
+        if ([tab respondsToSelector:@selector(setShownByHostForExtensions:)]) [tab setShownByHostForExtensions:Flag(a, @"shown")];
+        return nil;
+      },
+      @"showHiddenByExtension" : ^id(ArdiaCoreTab *tab, NSDictionary *) {
+        if ([tab respondsToSelector:@selector(showHiddenByExtension)]) [tab showHiddenByExtension];
         return nil;
       },
       @"noteInShownSlot" : ^id(ArdiaCoreTab *tab, NSDictionary *) {

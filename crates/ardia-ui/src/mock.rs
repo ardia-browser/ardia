@@ -74,6 +74,7 @@ pub enum HostCall {
         url: String,
     },
     BarLoad(TabId),
+    ShowHiddenTabs(Vec<TabId>),
     Back(TabId),
     Forward(TabId),
     Reload {
@@ -336,6 +337,7 @@ struct Recorded {
     arc_themes: Vec<crate::host::ArcThemeChoice>,
     open_when_done: Vec<String>,
     webkit: bool,
+    hidden_tabs_unshowable: bool,
     engine_switching: bool,
     passkeys_entitled: bool,
     held_covers: Option<Vec<futures::channel::oneshot::Sender<Option<u64>>>>,
@@ -619,6 +621,10 @@ impl MockUiHost {
         recorded.webkit = offered;
         recorded.engine_switching = switching;
         recorded.passkeys_entitled = passkeys_entitled;
+    }
+
+    pub fn set_shows_hidden_tabs(&self, shows: bool) {
+        self.recorded.lock().hidden_tabs_unshowable = !shows;
     }
 
     pub fn set_live(&self, live: ardia_state::live::LiveState) {
@@ -1358,6 +1364,14 @@ impl UiHost for MockUiHost {
 
     fn stop_loading(&self, tab: TabId) {
         self.record(HostCall::Stop(tab));
+    }
+
+    fn show_hidden_tabs(&self, tabs: Vec<TabId>) {
+        self.record(HostCall::ShowHiddenTabs(tabs));
+    }
+
+    fn shows_hidden_tabs(&self) -> bool {
+        !self.recorded.lock().hidden_tabs_unshowable
     }
 
     fn set_muted(&self, tab: TabId, muted: bool) {

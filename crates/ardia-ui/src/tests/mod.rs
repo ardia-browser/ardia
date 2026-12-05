@@ -23,6 +23,7 @@ mod glass_material;
 mod go_button_theme;
 mod group_fades;
 mod group_nesting;
+mod hidden_by_extension;
 mod hide_tabs_keys;
 mod history_page;
 mod host_data;

@@ -79,7 +79,7 @@ pub fn open_tabs_by_use<'a>(
     let view = shared_view(s, window);
     s.tabs
         .values()
-        .filter(|t| t.profile_id == *profile && !t.live.peek)
+        .filter(|t| t.profile_id == *profile && t.listed())
         .filter(|t| !view.as_ref().is_some_and(|v| v.elsewhere(t)))
         .map(|t| {
             let at = view.as_ref().map_or(t.last_active_at, |v| v.last_used(t));

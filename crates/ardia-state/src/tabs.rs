@@ -320,6 +320,10 @@ impl Tab {
         self.pin.is_some()
     }
 
+    pub fn listed(&self) -> bool {
+        !self.live.peek && !self.live.hidden_by_extension
+    }
+
     pub fn is_unloaded(&self) -> bool {
         self.page.is_asleep() && !self.live.discarded
     }

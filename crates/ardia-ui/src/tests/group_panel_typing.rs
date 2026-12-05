@@ -5,7 +5,9 @@ use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, p
 
 use super::nested_fold::set_folded;
 use super::support::Browser;
-use crate::sidebar::group_list::{group_panel_input_focused, group_panel_key, group_panel_query};
+use crate::sidebar::group_list::{
+    group_panel_input_focused, group_panel_key, group_panel_query, group_panel_rows,
+};
 use crate::sidebar::hover_card::shown_tab;
 
 struct SteppedClock;
@@ -423,4 +425,61 @@ fn the_group_panel_shows_with_the_tab_hover_menu_turned_off(cx: &mut TestAppCont
         folded.shown(),
         "a folded group's panel shows on hover whatever the tab hover menu setting says"
     );
+}
+
+#[gpui::test]
+fn the_page_gets_the_keyboard_back_as_soon_as_the_panel_starts_to_leave(cx: &mut TestAppContext) {
+    let folded = Folded::with_focused_page(cx);
+    let header = folded.header(cx);
+    let mut visual = folded.hover_header(cx);
+    assert!(
+        folded.field_focused(&mut visual),
+        "the field has the keyboard"
+    );
+
+    leave_behind(&mut visual, header);
+    assert!(!folded.shown(), "the panel is on its way out");
+    assert!(
+        folded.page_focused(cx),
+        "the keyboard is back on the page before the fading panel paints again"
+    );
+}
+
+#[gpui::test]
+fn coming_back_to_the_folder_shows_the_groups_current_tabs(cx: &mut TestAppContext) {
+    let folded = Folded::open(cx);
+    let header = folded.header(cx);
+    let mut visual = folded.hover_header(cx);
+    let panel = visual.debug_bounds("group-panel").expect("panel").center();
+    glide(&mut visual, header, panel);
+    let_frames_pass(&mut visual);
+    let gone = folded.browser.state().groups[&folded.group].tab_ids[0].clone();
+    folded.browser.act(
+        cx,
+        Action::CloseTabs {
+            tabs: vec![gone.clone()],
+            last_closes_window: false,
+        },
+    );
+    let mut visual = folded.visual(cx);
+    let_frames_pass(&mut visual);
+
+    glide(&mut visual, panel, header);
+    let mut waited = 0;
+    while !folded.shown() {
+        visual.executor().advance_clock(Duration::from_millis(10));
+        crate::sidebar::motion_clock::advance(Duration::from_millis(10));
+        visual.run_until_parked();
+        waited += 10;
+        assert!(waited < 3000, "the panel comes back");
+    }
+    let (window, key) = (folded.window(), folded.key());
+    let rows = visual
+        .update(|_, cx| group_panel_rows(&window, &key, cx))
+        .expect("the panel");
+    assert!(
+        !rows.contains(&gone),
+        "a tab that left the group is gone from the panel: {rows:?}"
+    );
+    assert_eq!(rows.len(), 2, "the group's other tabs are still listed");
 }

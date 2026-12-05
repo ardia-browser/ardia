@@ -470,6 +470,9 @@ pub fn pinned_state(
     for (k, v) in visible {
         if let Some(key) = k.strip_prefix(PIN_TAB) {
             let value = pin_value(v);
+            if super::refused_address(&value.u) {
+                continue;
+            }
             let id = tid(&mut ids, &s, profile, key);
             if let Some(g) = &value.g {
                 if !listed(g) && retained_in(&s, &id, g) {

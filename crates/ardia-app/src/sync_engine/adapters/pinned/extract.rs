@@ -366,7 +366,18 @@ pub fn extract_pinned(
 ) -> Option<Extraction> {
     let s = cycle.view.profile_view(profile)?;
     let recorded = super::recorded_folds(cycle, profile, cx.state(), PIN_NEST_GROUP);
-    let values = pinned_values(&s, profile, &|k| cx.base(k), &recorded, cx.now);
+    let mut values = pinned_values(&s, profile, &|k| cx.base(k), &recorded, cx.now);
+    let refused: HashSet<String> = values
+        .iter()
+        .filter(|(k, v)| {
+            k.starts_with(PIN_TAB)
+                && v.get("u")
+                    .and_then(Value::as_str)
+                    .is_some_and(super::refused_address)
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    values.retain(|k, _| !refused.contains(k));
     let chosen = choices(&s, profile);
     let republished: HashSet<String> = cx
         .state()
@@ -405,7 +416,7 @@ pub fn extract_pinned(
     let cycle = cycle.clone();
     let profile = profile.clone();
     let extraction = Extraction::of(values)
-        .ignoring(move |k| k.starts_with(PIN_ROW) || folded.contains(k))
+        .ignoring(move |k| k.starts_with(PIN_ROW) || folded.contains(k) || refused.contains(k))
         .republishing(move |k| republished.contains(k))
         .keeping_local(move |k| kept.contains(k))
         .on_published(move |keys| {

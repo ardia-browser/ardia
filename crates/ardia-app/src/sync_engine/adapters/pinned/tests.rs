@@ -1321,3 +1321,40 @@ fn cleaning_up_a_tab_shared_across_windows_sends_no_close_for_its_other_copy() {
         "no copy of a cleaned-up tab goes out as a close"
     );
 }
+
+#[test]
+fn a_pin_with_a_non_web_address_from_another_mac_opens_no_tab_and_is_never_written_back() {
+    let folder = Folder::default();
+    let mut a_data = base_state("wA", "https://a-home.example/");
+    pin_tab(
+        &mut a_data,
+        "wA",
+        "refused",
+        "javascript:alert(1)",
+        Some(TabPin::TILE),
+    );
+    let mut a = Device::new("devA", a_data);
+    let mut b = Device::new("devB", base_state("wB", "https://b-home.example/"));
+    for _ in 0..2 {
+        a.sync(&folder);
+        b.sync(&folder);
+    }
+    assert!(
+        !b.pins_by_key().contains_key("refused"),
+        "devB opens no tab for the refused pin"
+    );
+    for _ in 0..2 {
+        b.sync(&folder);
+    }
+    assert!(
+        logs(&folder).iter().all(|(device, ops)| {
+            device != "devB" || ops.iter().all(|op| !op.contains("refused"))
+        }),
+        "devB never writes the refused pin"
+    );
+    a.sync(&folder);
+    assert!(
+        a.pins_by_key().contains_key("refused"),
+        "devA's record survives devB's syncs"
+    );
+}

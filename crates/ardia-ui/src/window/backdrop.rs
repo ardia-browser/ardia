@@ -1,8 +1,12 @@
 use std::time::{Duration, Instant};
 
-use gpui::{BackdropGradient, BackdropGradients, BackdropLayerSpec, Pixels, Point, Rgba, Window};
+use gpui::{
+    BackdropGradient, BackdropGradients, BackdropLayerSpec, IntoElement, Pixels, Point, Rgba,
+    Window,
+};
 
 use crate::primitives::theme_bridge::blend_backdrops;
+use crate::window::backdrop_fallback::FallbackBackdrop;
 use crate::window::motion::Curve;
 
 pub const CROSS_FADE: Duration = Duration::from_millis(ardia_theme::motion::PROFILE_SETTLE_MS);
@@ -271,6 +275,22 @@ impl BackdropDriver {
 
     pub fn lights(&self) -> Option<Point<Pixels>> {
         self.lights
+    }
+
+    pub fn fallback_backdrop(&self, window: &Window) -> Option<FallbackBackdrop> {
+        if window.composites_visual_effects() {
+            return None;
+        }
+        Some(FallbackBackdrop {
+            spec: self.shown.or(self.target)?,
+            gradients: self.gradients_shown.unwrap_or(self.gradients),
+            active: crate::window::looks_active(window),
+        })
+    }
+
+    pub fn fallback(&self, window: &Window) -> Option<impl IntoElement + use<>> {
+        self.fallback_backdrop(window)
+            .map(FallbackBackdrop::element)
     }
 }
 

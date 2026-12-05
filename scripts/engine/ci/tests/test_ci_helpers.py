@@ -664,6 +664,57 @@ class SyncReconcileTest(Scratch):
         self.assertEqual(os.readlink(self.tree / "chrome/l"), "b")
 
 
+class SyncHydrateBaseTest(Scratch):
+    def setUp(self):
+        super().setUp()
+        self.tree, self.base = self.tmp / "tree", self.tmp / "base"
+        self.base.mkdir()
+
+    def hydrate(self, files, previous=None, created=()):
+        return sync_tree.hydrate_base(self.tree, self.base, {"files": files, "dirs": [], "created": list(created)},
+                                      previous)
+
+    def test_a_new_patchs_untouched_step3_file_joins_the_base_from_the_tree(self):
+        write(self.tree / "components/detector.cc", "after domain substitution", 0o755)
+        self.assertEqual(self.hydrate(["components/detector.cc"], {"paths": ["chrome/other.cc"]}),
+                         ["components/detector.cc"])
+        self.assertEqual((self.base / "components/detector.cc").read_text(), "after domain substitution")
+        self.assertTrue(os.stat(self.base / "components/detector.cc").st_mode & stat.S_IXUSR)
+
+    def test_a_freshly_seeded_tree_without_a_ledger_hydrates_what_its_capture_lacks(self):
+        write(self.tree / "chrome/new.cc", "step 3")
+        self.assertEqual(self.hydrate(["chrome/new.cc"]), ["chrome/new.cc"])
+
+    def test_a_file_the_series_touched_before_is_never_taken_from_the_tree(self):
+        write(self.tree / "chrome/patched.cc", "patched by an earlier series")
+        self.assertEqual(self.hydrate(["chrome/patched.cc"], {"paths": ["chrome/patched.cc"]}), [])
+        self.assertFalse((self.base / "chrome/patched.cc").exists())
+
+    def test_the_base_keeps_its_captured_files_and_created_or_missing_ones_are_skipped(self):
+        write(self.tree / "chrome/captured.cc", "tree")
+        write(self.base / "chrome/captured.cc", "captured")
+        write(self.tree / "chrome/created.cc", "made by a patch")
+        result = self.hydrate(["chrome/captured.cc", "chrome/created.cc", "chrome/absent.cc"],
+                              created=["chrome/created.cc"])
+        self.assertEqual(result, [])
+        self.assertEqual((self.base / "chrome/captured.cc").read_text(), "captured")
+        self.assertFalse((self.base / "chrome/created.cc").exists())
+        self.assertFalse((self.base / "chrome/absent.cc").exists())
+
+    def test_a_hydrated_file_is_what_the_tree_goes_back_to_once_the_series_drops_it(self):
+        write(self.tree / "components/detector.cc", "step 3")
+        self.hydrate(["components/detector.cc"], {"paths": []})
+        write(self.tree / "components/detector.cc", "patched")
+
+        def original_of(rel):
+            p = self.base / rel
+            return p if p.exists() else None
+        result = sync_tree.reconcile(self.tree, self.tmp / "want", {"files": [], "dirs": []},
+                                     {"paths": ["components/detector.cc"]}, original_of)
+        self.assertEqual(result["restored"], ["components/detector.cc"])
+        self.assertEqual((self.tree / "components/detector.cc").read_text(), "step 3")
+
+
 class MtimeRescueTest(Scratch):
     def fake_siso(self, entries):
         state = self.tmp / "state.json"

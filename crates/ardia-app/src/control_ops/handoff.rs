@@ -36,7 +36,7 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         Ok(tab) => tab,
         Err(problem) => return done(Err(problem)),
     };
-    if c.config.background {
+    if c.config.background && !c.control_policy().handoff_in_background {
         return done(Err(refused(
             "A handoff needs the person in front of Ardia, and a background instance has no window to show it in.",
         )));

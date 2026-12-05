@@ -259,6 +259,7 @@ pub struct Bridge {
     pub(crate) link_clicks: HashMap<EngineTabId, bool>,
     pub(crate) link_waits: HashSet<EngineTabId>,
     pub(crate) link_peeks: HashMap<TabId, std::time::Instant>,
+    pub(crate) peek_handoffs: HashMap<TabId, crate::peek_handoff::PeekHandoff>,
     pub(crate) unbound_commits: crate::control_events::UnboundCommits,
     pub(crate) page_notes: crate::page_notifications::Book,
     pub shown: HashMap<WindowId, Vec<TabId>>,

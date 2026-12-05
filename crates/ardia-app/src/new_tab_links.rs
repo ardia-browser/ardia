@@ -10,6 +10,7 @@ use ardia_state::{BrowserState, TabId, WindowId};
 use ardia_telemetry::Consent;
 
 use crate::coordinator::AppCoordinator;
+use crate::peek_handoff::HandoffArrival;
 use crate::peek_links::{KEY_SHIFT, MouseUp};
 
 pub const CLICK_LIFETIME: Duration = Duration::from_secs(2);
@@ -126,6 +127,39 @@ pub fn route(
 }
 
 impl AppCoordinator {
+    fn bind_link_peek(
+        &self,
+        engine_tab: EngineTabId,
+        window: &WindowId,
+        opener: &TabId,
+        disposition: &str,
+        url: &str,
+        click_px: Option<[f32; 2]>,
+    ) -> bool {
+        let action = crate::peek_handoff::open_peek_action(window, url, opener, click_px);
+        let Some(peek) = self
+            .store()
+            .dispatch(action)
+            .ok()
+            .and_then(|outcome| outcome.tab)
+        else {
+            return false;
+        };
+        log::info!("a {disposition} link from {opener} opens in a peek");
+        self.bridge
+            .lock()
+            .link_peeks
+            .insert(peek.clone(), Instant::now());
+        if disposition == "window" {
+            ardia_telemetry::counts::count("shift_click_window_peeks");
+        }
+        crate::peek_links::spend_mouse_up();
+        self.bind_tab(&peek, engine_tab, window);
+        self.note_page_made_tab(&peek, ardia_state::model::PageEngine::Chromium);
+        self.arrived_on_first_page(&peek, url);
+        true
+    }
+
     pub(crate) fn route_page_link(
         &self,
         engine_tab: EngineTabId,
@@ -145,32 +179,25 @@ impl AppCoordinator {
         let Some(opener) = opener else {
             return false;
         };
+        match self.take_peek_handoff(opener, window, url) {
+            Some(HandoffArrival::Peek(click_px)) => {
+                ardia_telemetry::counts::count("peek_handoffs_opened_by_page");
+                return self.bind_link_peek(engine_tab, window, opener, disposition, url, click_px);
+            }
+            Some(HandoffArrival::AlreadyOpen) => {
+                ardia_telemetry::counts::count("peek_handoffs_late_tabs_closed");
+                self.bridge.lock().closing_tabs.insert(engine_tab);
+                if let Some(engine) = self.engine() {
+                    let _ = engine.close_now(engine_tab);
+                }
+                return true;
+            }
+            None => {}
+        }
         match route(&state, window, Some(opener), url, disposition, keys) {
             LinkRoute::Tab => false,
             LinkRoute::Peek => {
-                let opened = self.store().dispatch(Action::OpenPeek {
-                    window: window.clone(),
-                    url: url.to_owned(),
-                    source: Some(opener.clone()),
-                });
-                match opened.ok().and_then(|outcome| outcome.tab) {
-                    Some(peek) => {
-                        log::info!("a {disposition} link from {opener} opens in a peek");
-                        self.bridge
-                            .lock()
-                            .link_peeks
-                            .insert(peek.clone(), Instant::now());
-                        if disposition == "window" {
-                            ardia_telemetry::counts::count("shift_click_window_peeks");
-                        }
-                        crate::peek_links::spend_mouse_up();
-                        self.bind_tab(&peek, engine_tab, window);
-                        self.note_page_made_tab(&peek, ardia_state::model::PageEngine::Chromium);
-                        self.arrived_on_first_page(&peek, url);
-                        true
-                    }
-                    None => false,
-                }
+                self.bind_link_peek(engine_tab, window, opener, disposition, url, None)
             }
             LinkRoute::InPlace => {
                 log::info!("Little Ardia opens a new-tab link from {opener} in place");

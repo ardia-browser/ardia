@@ -311,6 +311,10 @@ impl AppCoordinator {
                 self.peek_link(engine_tab, message);
                 true
             }
+            "peekOpenRefused" => {
+                self.page_refused_peek_open(engine_tab, message);
+                true
+            }
             "peekTrace" => {
                 log::debug!("peek trace {}", message.json);
                 true
@@ -367,22 +371,13 @@ impl AppCoordinator {
                 ardia_ui::UiHost::navigate(self, window, tab, url);
             }
             LinkAction::Peek => {
-                let action = match click_px(&data, message.main_frame) {
-                    Some(click_px) => Action::OpenPeekAt {
-                        window,
-                        url,
-                        source: Some(tab),
-                        click_px,
-                    },
-                    None => Action::OpenPeek {
-                        window,
-                        url,
-                        source: Some(tab),
-                    },
-                };
-                if let Err(problem) = self.dispatch_action(action) {
-                    log::debug!("a peek didn't open: {problem}");
-                }
+                let handoff = crate::peek_handoff::PeekHandoff::new(
+                    window,
+                    url,
+                    click_px(&data, message.main_frame),
+                    Instant::now(),
+                );
+                self.hand_peek_to_page(engine_tab, message, tab, handoff);
             }
         }
     }

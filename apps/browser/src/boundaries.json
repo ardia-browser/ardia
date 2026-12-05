@@ -403,6 +403,15 @@
    ]
   },
   {
+   "id": "gpui-page-message:peekOpenRefused",
+   "source": "frame",
+   "guard": "Acts only for the tab the app just asked to open a peek (peekOpen, after that tab's own peek message), only when the data is an object whose url is a string equal to the address the app handed over, and only once: the app then opens that same peek itself, as it did before the page opened peeks. Anything else, or a refusal after the peek opened, is dropped",
+   "detected": false,
+   "checks": [
+    "crates/ardia-app/src/peek_handoff.rs#refused_by"
+   ]
+  },
+  {
    "id": "gpui-page-message:fullscreenRefused",
    "source": "frame",
    "guard": "Counted only when the data is an object whose focused is a boolean; anything else is dropped before the per-tab once-a-second limit; counts only, no privilege",

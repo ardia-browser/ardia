@@ -3,6 +3,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -375,6 +376,19 @@ void Core(const std::string& scratch) {
   const std::string slashed = scratch + "/slashed-folder";
   CHECK(core.Dispatch("ArdiaSync.createChain", {S(slashed + "/")}, now).ok);
   CHECK(core.Dispatch("ArdiaSync.chainStatus", {S(slashed)}, now).value.text == "ok");
+  const auto scratch_entries = [&] {
+    std::vector<std::string> entries;
+    DIR* directory = opendir(scratch.c_str());
+    CHECK(directory);
+    if (!directory) return entries;
+    while (const auto* entry = readdir(directory)) entries.emplace_back(entry->d_name);
+    closedir(directory);
+    std::sort(entries.begin(), entries.end());
+    return entries;
+  };
+  const auto entries_before = scratch_entries();
+  CHECK(!core.Dispatch("ArdiaSync.createChain", {S(scratch + "/" + over_long_name)}, now).ok);
+  CHECK(scratch_entries() == entries_before);
   auto written = core.Dispatch("ArdiaSync.write", {S(folder), S("app"), S("{\"v\":1,\"kind\":\"log\"}")}, now);
   CHECK(written.ok && IsTag(written.value.text));
   auto read = core.Dispatch("ArdiaSync.read", {S(folder), S("app"), JsonValue::Array()}, now);

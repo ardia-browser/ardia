@@ -97,7 +97,7 @@ fn merge_history_entry(existing: &mut HistoryEntry, incoming: HistoryEntry) {
 
 pub fn merged_history(engine: Vec<HistoryEntry>, kept: &[HistoryEntry]) -> Vec<HistoryEntry> {
     let mut by_page: HashMap<String, HistoryEntry> = HashMap::new();
-    for entry in engine.into_iter().chain(kept.iter().cloned()) {
+    for entry in kept.iter().cloned().chain(engine) {
         let key = ardia_state::omnibox::suggest::page_key(&entry.url);
         match by_page.entry(key) {
             std::collections::hash_map::Entry::Occupied(mut occupied) => {
@@ -388,5 +388,28 @@ mod tests {
         );
         assert_eq!(replaced[0].visit_times, vec![10, 30]);
         assert_eq!(replaced[0].visits, 2);
+    }
+
+    #[test]
+    fn an_accepted_title_survives_a_load_with_the_same_visit_time() {
+        let engine = vec![HistoryEntry {
+            url: "https://journal.example/".into(),
+            title: "Stale".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 10,
+            visit_times: vec![10],
+        }];
+        let kept = vec![HistoryEntry {
+            url: "https://journal.example/".into(),
+            title: "Journal".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 10,
+            visit_times: vec![10],
+        }];
+        let merged = merged_history(engine, &kept);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].title, "Journal");
     }
 }

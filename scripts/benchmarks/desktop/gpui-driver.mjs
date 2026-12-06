@@ -4,6 +4,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 
 export const SOCKET = "ArdiaControl.sock";
+export const SOCKET_PATH_MAX_BYTES = 103;
 export const PROTOCOL = 4;
 export const NEW_WINDOW_MARK = "bench-window";
 
@@ -57,6 +58,14 @@ export function gpuiPhaseProblems(phases) {
     : [];
 }
 
+export function socketPathProblem(dataDir) {
+  const path = join(dataDir, SOCKET);
+  const bytes = Buffer.byteLength(path);
+  return bytes > SOCKET_PATH_MAX_BYTES
+    ? `the control socket ${path} is ${bytes} bytes, past the ${SOCKET_PATH_MAX_BYTES}-byte Unix socket path limit, so the bench could never connect to it: use a shorter --out`
+    : "";
+}
+
 export const withGpuiControl = (session) => ({ ...session, settings: { ...(session.settings ?? {}), cliControl: true } });
 
 export function readyForGpui(dataDir, client = benchClientKey()) {
@@ -98,6 +107,8 @@ export class GpuiControl {
     this.buf = "";
   }
   static async open(dataDir, { timeoutMs = 60_000, alive = () => true } = {}) {
+    const tooLong = socketPathProblem(dataDir);
+    if (tooLong) throw new Error(tooLong);
     const end = Date.now() + timeoutMs;
     let last;
     while (Date.now() < end) {

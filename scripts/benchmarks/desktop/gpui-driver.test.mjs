@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { GPUI_PHASES, NEW_WINDOW_MARK, clientFromSignature, gpuiOps, gpuiPhaseProblems, gpuiSeedSession, isGpuiApp, readyForGpui } from "./gpui-driver.mjs";
+import { GPUI_PHASES, GpuiControl, NEW_WINDOW_MARK, SOCKET, SOCKET_PATH_MAX_BYTES, clientFromSignature, gpuiOps, gpuiPhaseProblems, gpuiSeedSession, isGpuiApp, readyForGpui, socketPathProblem } from "./gpui-driver.mjs";
 import { buildSeed } from "./seed.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -42,6 +42,30 @@ test("native-bench refuses a GPUI run with a JS-only phase before it prepares or
     const r = spawnSync(process.execPath, [join(here, "native-bench.mjs"), "--app", app, "--out", out, "--only", "launch,newtabkey"], { encoding: "utf8", timeout: 30_000 });
     assert.equal(r.status, 64, r.stderr);
     assert.match(r.stderr, /can't run newtabkey/);
+    assert.throws(() => statSync(join(out, ".tools")), /ENOENT/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a data dir whose control socket path can't fit a Unix socket address is named before anything waits on it", async () => {
+  const fits = `/${"d".repeat(SOCKET_PATH_MAX_BYTES - SOCKET.length - 2)}`;
+  assert.equal(Buffer.byteLength(join(fits, SOCKET)), SOCKET_PATH_MAX_BYTES);
+  assert.equal(socketPathProblem(fits), "");
+  assert.match(socketPathProblem(`${fits}d`), /104 bytes, past the 103-byte Unix socket path limit/);
+  const started = Date.now();
+  await assert.rejects(GpuiControl.open(`${fits}d`, { timeoutMs: 30_000 }), /103-byte Unix socket path limit/);
+  assert.ok(Date.now() - started < 1000);
+});
+
+test("native-bench refuses a GPUI run whose template's control socket path is too long before it prepares or launches anything", () => {
+  const dir = scratch();
+  try {
+    const app = fakeGpuiApp(dir);
+    const out = join(dir, "o".repeat(SOCKET_PATH_MAX_BYTES));
+    const r = spawnSync(process.execPath, [join(here, "native-bench.mjs"), "--app", app, "--out", out, "--only", "launch"], { encoding: "utf8", timeout: 30_000 });
+    assert.equal(r.status, 64, r.stderr);
+    assert.match(r.stderr, /template\/ArdiaControl\.sock is \d+ bytes, past the 103-byte Unix socket path limit/);
     assert.throws(() => statSync(join(out, ".tools")), /ENOENT/);
   } finally {
     rmSync(dir, { recursive: true, force: true });

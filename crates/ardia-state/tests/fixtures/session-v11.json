@@ -735,6 +735,7 @@
   "compactToolbar": false,
   "customSearchEngines": [],
   "customSearchUrl": "",
+  "customSiteSearches": [],
   "defaultProfileId": "default",
   "developerModeSites": {},
   "elementOutlines": true,

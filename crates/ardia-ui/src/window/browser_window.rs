@@ -1225,6 +1225,7 @@ impl BrowserWindowView {
         if self.panel.is_open()
             || !self.focus.is_focused(window)
             || self.state.shown_peek(self.window_id.as_str()).is_some()
+            || crate::sidebar::tab_switcher::is_open(self.window_id.as_str())
         {
             return;
         }

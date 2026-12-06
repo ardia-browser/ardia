@@ -1534,6 +1534,7 @@ impl AppCoordinator {
         {
             return Ok(Outcome::default());
         }
+        let navigated_directly = matches!(action, Action::Navigate { .. });
         let action = match action {
             Action::ReturnToPinnedUrl { tab } => self.return_to_pinned(tab)?,
             other => other,
@@ -1551,7 +1552,9 @@ impl AppCoordinator {
         }
         if let Action::Navigate { tab, input } = &action {
             self.note_leaving_new_tab(tab);
-            self.note_typed_new_tab_page(tab, input);
+            if navigated_directly {
+                self.note_typed_new_tab_page(tab, input);
+            }
         }
         match &action {
             Action::RemoveHistory { profile, url } => {

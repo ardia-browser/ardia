@@ -358,6 +358,39 @@ fn option_typed_characters_open_the_omnibar_on_an_extensions_new_tab_page(cx: &m
 }
 
 #[gpui::test]
+fn an_option_character_does_not_open_the_omnibar_over_the_tab_switcher(cx: &mut TestAppContext) {
+    let browser = extension_page(cx, Layout::Vertical);
+    browser.act(
+        cx,
+        Action::SetShortcut {
+            id: ardia_state::ctrl_tab_keys::SWITCHER_FORWARD.to_owned(),
+            shortcut: ardia_state::shortcuts::Shortcut::parse_glyphs("⌥K"),
+        },
+    );
+    browser.keys(cx, "alt-k");
+    assert!(crate::sidebar::tab_switcher::is_open(
+        browser.window.as_str()
+    ));
+    cx.dispatch_keystroke(
+        browser.handle.into(),
+        gpui::Keystroke {
+            key: "j".into(),
+            key_char: Some("∆".into()),
+            modifiers: gpui::Modifiers {
+                alt: true,
+                ..gpui::Modifiers::default()
+            },
+            ..gpui::Keystroke::default()
+        },
+    );
+    cx.run_until_parked();
+    assert!(
+        !browser.view(cx, |view| view.panel.is_open()),
+        "an unbound ⌥ character stays out of the omnibar while the switcher is open"
+    );
+}
+
+#[gpui::test]
 fn closing_an_article_restores_typing_on_an_extensions_new_tab_page(cx: &mut TestAppContext) {
     let browser = browser(cx, Layout::Vertical, false);
     browser

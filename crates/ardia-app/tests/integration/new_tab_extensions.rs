@@ -365,6 +365,7 @@ fn extension_new_tab_settings_and_window_modes() {
 
 #[test]
 fn a_direct_visit_to_the_override_address_shows_the_address() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
     let h = Harness::ready(true, true);
     let main = h.window();
     let page = h.command_new_tab(&main);
@@ -438,7 +439,44 @@ fn a_direct_visit_to_the_override_address_shows_the_address() {
 }
 
 #[test]
+fn reset_pinned_tab_returns_to_the_extensions_own_new_tab_page() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::ready(true, true);
+    let main = h.window();
+    let tab = h.command_new_tab(&main);
+    h.app
+        .dispatch_action(Action::PinTabs {
+            tabs: vec![tab.clone()],
+            pin: Some(ardia_state::model::TabPin::Row),
+        })
+        .expect("pin");
+    assert_eq!(
+        h.live(&tab).pinned_url.as_deref(),
+        Some(dial_page().as_str())
+    );
+    h.navigate(&tab, "https://a.example/");
+    h.app
+        .dispatch_action(Action::UpdatePage {
+            tab: tab.clone(),
+            update: PageUpdate {
+                url: Some("https://a.example/".into()),
+                ..Default::default()
+            },
+        })
+        .expect("the site loads");
+    h.app
+        .dispatch_action(Action::ReturnToPinnedUrl { tab: tab.clone() })
+        .expect("reset pinned tab");
+    assert_eq!(
+        h.app.extension_new_tab_page(&main, &tab).as_deref(),
+        Some(dial_page().as_str()),
+        "Reset Pinned Tab is not a typed visit to the override address"
+    );
+}
+
+#[test]
 fn a_changed_override_neither_hides_nor_keeps_a_direct_visit_to_the_new_page() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
     let h = Harness::ready(true, true);
     let main = h.window();
     let old = h.command_new_tab(&main);

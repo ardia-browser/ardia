@@ -668,3 +668,23 @@ fn an_older_failed_reply_never_clears_newer_rows(cx: &mut TestAppContext) {
         "a stale failed reply changes nothing"
     );
 }
+
+#[gpui::test]
+fn engine_suggestions_never_come_back_after_an_unrelated_edit(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let rows =
+        |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, "cat");
+    answer_engine(&browser, cx, r#"["cat",["cat food"]]"#);
+    assert_eq!(rows(cx), ["cat food"]);
+    browser.keys(cx, "backspace");
+    assert_eq!(rows(cx), ["cat food"], "a deleted letter keeps them");
+    browser.typed(cx, "r");
+    assert!(rows(cx).is_empty(), "car is unrelated to cat");
+    browser.keys(cx, "backspace");
+    assert!(
+        rows(cx).is_empty(),
+        "going back to ca never brings the cat rows back"
+    );
+}

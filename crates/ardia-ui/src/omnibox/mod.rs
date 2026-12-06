@@ -813,7 +813,7 @@ impl CommandPanel {
         self.split_from = state
             .active_tab(window.as_str())
             .is_some_and(|t| !t.url.is_empty());
-        if self.remote_request(state, window).is_none() {
+        if !self.remote_fits_typed() || self.remote_request(state, window).is_none() {
             self.forget_remote();
         }
         let prevent = deleting || inserted_many(&before, &self.typed);

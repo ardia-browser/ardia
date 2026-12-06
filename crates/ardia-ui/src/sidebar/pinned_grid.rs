@@ -1106,9 +1106,6 @@ pub(crate) fn cell_motion(
     let source = all
         .iter()
         .position(|candidate| same_cell(candidate, cell))?;
-    if source == target {
-        return None;
-    }
     let gap = sidebar::PINNED_TILE_GAP;
     let pitch_x = width + gap;
     let pitch_y = sidebar::pinned_tile_height() + gap;

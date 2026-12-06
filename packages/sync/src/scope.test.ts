@@ -41,6 +41,27 @@ test("re-enabling a type republishes unchanged data after compaction", async () 
   assert.equal(Object.entries(state.records).find(([key]) => key === "x:kept")?.[1].v, "value");
 });
 
+test("re-enabling a type invalidates an extraction cached while it was omitted", async () => {
+  const folder = new Folder();
+  const state = emptyScope();
+  const store = new Map<string, unknown>([["x:kept", "value"]]);
+  const adapter: Adapter = {
+    prefix: "x:",
+    extract: () => ({ values: new Map(store) }),
+    extractsOnlyFrom: () => store,
+    apply: () => true,
+  };
+  const clock = new Clock("devA", null, () => folder.now);
+  const sync = (omittedPrefixes: string[]) => syncScope({
+    scope: "s", state, transport: folder.transport("devA"), adapters: [adapter], clock, device: "devA", now: () => folder.now,
+    options: { omittedPrefixes },
+  });
+  await sync(["x:"]);
+  assert.equal(state.records["x:kept"], undefined);
+  await sync([]);
+  assert.equal(state.records["x:kept"]?.v, "value");
+});
+
 test("an oversized expired-key list leaves records and bases untouched", async () => {
   const folder = new Folder();
   const state = emptyScope();

@@ -43,19 +43,19 @@ const parseBase = (json: string | undefined) => (json === undefined ? undefined 
 type Change = { key: string; value: unknown; json: string };
 type Stamps = Map<string, { json: string; h: HLC }>;
 
-type Extracted = { source: object; baseWrites: number; joined: boolean };
+type Extracted = { source: object; baseWrites: number; joined: boolean; omittedPrefixes: string[] };
 const extractedFrom = new WeakMap<ScopeState, Map<string, Extracted>>();
 
-function unchangedSinceExtracted(state: ScopeState, adapter: Adapter, source: object | undefined) {
+function unchangedSinceExtracted(state: ScopeState, adapter: Adapter, source: object | undefined, omittedPrefixes: string[]) {
   const last = source && extractedFrom.get(state)?.get(adapter.prefix);
-  return !!last && last.source === source && last.joined === state.joined && last.baseWrites === baseWritesUnder(state, adapter.prefix);
+  return !!last && last.source === source && last.joined === state.joined && last.baseWrites === baseWritesUnder(state, adapter.prefix) && last.omittedPrefixes.length === omittedPrefixes.length && last.omittedPrefixes.every((prefix, index) => prefix === omittedPrefixes[index]);
 }
 
-function noteExtracted(state: ScopeState, adapter: Adapter, source: object | undefined) {
+function noteExtracted(state: ScopeState, adapter: Adapter, source: object | undefined, omittedPrefixes: string[]) {
   if (!source) return;
   let byPrefix = extractedFrom.get(state);
   if (!byPrefix) extractedFrom.set(state, (byPrefix = new Map()));
-  byPrefix.set(adapter.prefix, { source, baseWrites: baseWritesUnder(state, adapter.prefix), joined: state.joined });
+  byPrefix.set(adapter.prefix, { source, baseWrites: baseWritesUnder(state, adapter.prefix), joined: state.joined, omittedPrefixes: [...omittedPrefixes] });
 }
 
 export function startRebase(state: ScopeState, id?: string) {
@@ -96,9 +96,9 @@ async function changesOf(state: ScopeState, adapter: Adapter, now: number, optio
   if (adapter.adoptRemoteOnJoin && !state.joined) return null;
   const adopting = rebasing(state, adapter);
   if (adopting && holdsBack(state, now, options.damagedGiveUp ?? DEFAULTS.damagedGiveUp)) return { changes: [], settle: undefined, source: undefined };
-  const source = adapter.extractsOnlyFrom?.();
-  if (unchangedSinceExtracted(state, adapter, source)) return { changes: [], settle: undefined, source: undefined };
   const omittedPrefixes = options.omittedPrefixes ?? state.disabledPrefixes ?? [];
+  const source = adapter.extractsOnlyFrom?.();
+  if (unchangedSinceExtracted(state, adapter, source, omittedPrefixes)) return { changes: [], settle: undefined, source: undefined };
   let pending: Set<string> | null = null;
   const queued = (key: string) => (pending ??= new Set([...state.outbox, ...(state.journal ?? []).flatMap((f) => f.ops)].map((op) => op.k))).has(key);
   const extractWith = (baseJson: (key: string) => string | undefined) =>
@@ -154,7 +154,7 @@ async function publishAdapter(state: ScopeState, adapter: Adapter, clock: Clock,
     state.outbox.push({ k: key, h, v: value });
     published.add(key);
   }
-  noteExtracted(state, adapter, found.source);
+  noteExtracted(state, adapter, found.source, options.omittedPrefixes ?? state.disabledPrefixes ?? []);
   const { settle } = found;
   if (settle && published.size) settleWhenDurable(state, () => settle(published));
   return published;

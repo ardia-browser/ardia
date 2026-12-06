@@ -1,0 +1,13 @@
+{
+  "balances_cu": {
+    "lauren": 2659.85
+  },
+  "total_balance_cu": 2659.85,
+  "reserve_per_account_cu": 100.0,
+  "spendable_cu": 2559.85,
+  "nightly_budget_cu": 182.85,
+  "plan_cu": 50.0,
+  "accounts": [],
+  "sessions": "\n[colab] A new version of Colab CLI is available: 0.8.1 (current: 0.8.1.dev14+g5cafdfaef)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\n[colab] Error: Multiple active sessions found. Specify one with -s: gpu1, gpu2\n",
+  "ok": true
+}

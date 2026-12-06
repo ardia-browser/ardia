@@ -1,6 +1,5 @@
 import { Clock } from "../hlc.ts";
 import { syncScope, visible } from "../scope.ts";
-import { newerPolicy } from "../snapshotIngest.ts";
 import { emptyScope, type Adapter, type Listing, type LogFile, type ScopeOptions, type ScopeState, type Transport } from "../scopeState.ts";
 import {
   bookmarksAdapter,
@@ -22,6 +21,7 @@ import { fromLegacyUrl } from "./legacy.ts";
 import { pruneQueuedLogins, queuedLogins } from "./saves.ts";
 import { buildView, dataOwner, defaultProfileId, liveProfiles, type View } from "./view.ts";
 import { host, loaded, save, viewIsNew, type CompanionState } from "./state.ts";
+import { disabledPolicyForScopes } from "./syncPolicy.ts";
 
 type ChainStatus = "ok" | "missing" | "unavailable";
 
@@ -158,10 +158,7 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
     const state = (c.scopes[scope] ??= emptyScope());
     const appState = c.scopes[APP];
     const canOmitDisabled = peersSupportSnapshotCoverage(appState);
-    const appPolicy = appState?.disabledPolicy, scopePolicy = state.disabledPolicy;
-    const candidatePolicy = appPolicy && scopePolicy ? newerPolicy(appPolicy, scopePolicy) ? appPolicy : scopePolicy : appPolicy ?? scopePolicy;
-    const disabledPrefixes = candidatePolicy?.prefixes ?? appState?.disabledPrefixes ?? state.disabledPrefixes ?? [];
-    const disabledPolicy = candidatePolicy && candidatePolicy.prefixes.length === disabledPrefixes.length && candidatePolicy.prefixes.every((prefix, index) => prefix === disabledPrefixes[index]) ? candidatePolicy : undefined;
+    const { disabledPrefixes, disabledPolicy } = disabledPolicyForScopes(appState, state);
     const options = scopeOptions(scope, profile, driveOptions, disabledPrefixes, disabledPolicy, canOmitDisabled, retiring, device);
     const passes = retiring && !state.joined ? 2 : 1;
     let remaining = 0;

@@ -11,6 +11,7 @@ fn card(id: &str) -> PageOverlay {
             site: "bank.example".into(),
             reason: "Solve the CAPTCHA".into(),
             hint: Some("when your account opens".into()),
+            collapsed: false,
         }),
         ..Default::default()
     }
@@ -71,4 +72,134 @@ fn a_handoff_card_keeps_its_buttons_inside_a_narrow_pane(cx: &mut TestAppContext
         "the card ends inside the pane: {card:?} in {window:?}"
     );
     assert!(done.right() <= card.right(), "Done stays inside the card");
+}
+
+fn collapsed(id: &str) -> PageOverlay {
+    let mut overlay = card(id);
+    if let Some(card) = overlay.handoff.as_mut() {
+        card.collapsed = true;
+    }
+    overlay
+}
+
+fn agent_row(tab: &ardia_state::TabId) -> &'static str {
+    Box::leak(format!("agent-row:{tab}").into_boxed_str())
+}
+
+#[gpui::test]
+fn take_over_asks_the_app_and_a_collapsed_card_keeps_done_and_cancel(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tab = browser.active();
+    browser.host.set_page_overlay(tab.clone(), card("h1"));
+    browser.redraw(cx);
+    let take_over = browser.bounds(cx, "handoff-take-over").expect("take over");
+    let cancel = browser.bounds(cx, "handoff-cancel").expect("cancel");
+    assert!(
+        take_over.right() < cancel.left(),
+        "Take over sits before Cancel and Done"
+    );
+    browser.click(cx, "handoff-take-over");
+    assert!(browser.host.calls().iter().any(|call| matches!(
+        call,
+        HostCall::TakeOverHandoff { tab: taken, id } if *taken == tab && id == "h1"
+    )));
+    assert!(
+        !browser
+            .host
+            .calls()
+            .iter()
+            .any(|call| matches!(call, HostCall::AnswerHandoff { .. })),
+        "taking over doesn't answer the agent"
+    );
+
+    browser.host.set_page_overlay(tab.clone(), collapsed("h1"));
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "handoff-card").is_none(),
+        "the card collapsed"
+    );
+    let pill = browser
+        .bounds(cx, "handoff-pill")
+        .expect("the waiting pill");
+    let done = browser.bounds(cx, "handoff-pill-done").expect("done");
+    assert!(browser.bounds(cx, "handoff-pill-cancel").is_some());
+    assert!(done.right() <= pill.right());
+    browser.click(cx, "handoff-pill-done");
+    assert!(browser.host.calls().iter().any(|call| matches!(
+        call,
+        HostCall::AnswerHandoff { tab: answered, id, done: true } if *answered == tab && id == "h1"
+    )));
+
+    browser.host.set_page_overlay(tab.clone(), collapsed("h2"));
+    browser.redraw(cx);
+    browser.click(cx, "handoff-pill-cancel");
+    assert!(browser.host.calls().iter().any(|call| matches!(
+        call,
+        HostCall::AnswerHandoff { tab: answered, id, done: false } if *answered == tab && id == "h2"
+    )));
+}
+
+#[gpui::test]
+fn an_agent_held_page_draws_a_quiet_edge_and_its_last_point(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tab = browser.active();
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "agent-edge").is_none());
+    assert!(browser.bounds(cx, "agent-cursor").is_none());
+    browser.host.set_page_overlay(
+        tab.clone(),
+        PageOverlay {
+            agent: true,
+            cursor: Some((40, 60)),
+            ..Default::default()
+        },
+    );
+    browser.redraw(cx);
+    let edge = browser.bounds(cx, "agent-edge").expect("the agent edge");
+    let cursor = browser
+        .bounds(cx, "agent-cursor")
+        .expect("the agent cursor");
+    let middle = cursor.center();
+    assert!(
+        (middle.x - edge.left() - px(40.0)).abs() <= px(1.0),
+        "{cursor:?} in {edge:?}"
+    );
+    assert!(
+        (middle.y - edge.top() - px(60.0)).abs() <= px(1.0),
+        "{cursor:?} in {edge:?}"
+    );
+    browser.host.set_page_overlay(
+        tab,
+        PageOverlay {
+            agent: true,
+            ..Default::default()
+        },
+    );
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "agent-edge").is_some());
+    assert!(
+        browser.bounds(cx, "agent-cursor").is_none(),
+        "the cursor goes"
+    );
+}
+
+#[gpui::test]
+fn every_held_tab_row_is_marked_and_a_release_unmarks_only_its_own(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    let second = browser.new_tab(cx, "https://second.example/");
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, agent_row(&first)).is_none());
+    browser.host.set_agent_holds(first.clone(), true);
+    browser.host.set_agent_holds(second.clone(), true);
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, agent_row(&first)).is_some());
+    assert!(browser.bounds(cx, agent_row(&second)).is_some());
+    browser.host.set_agent_holds(first.clone(), false);
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, agent_row(&first)).is_none(), "released");
+    assert!(
+        browser.bounds(cx, agent_row(&second)).is_some(),
+        "still held"
+    );
 }

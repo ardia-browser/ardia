@@ -39,9 +39,22 @@ pub struct Pending {
     pub reply: oneshot::Sender<Outcome>,
 }
 
+pub const NOTICE_ID: &str = "handoff:card";
+pub const AGENT_ECHO: std::time::Duration = std::time::Duration::from_secs(1);
+pub const CURSOR_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[derive(Clone, Debug)]
+pub struct AgentInput {
+    pub connection: u64,
+    pub at: std::time::Instant,
+    pub point: Option<(i32, i32)>,
+}
+
 #[derive(Default)]
 pub struct HandoffBook {
     by_tab: HashMap<TabId, Pending>,
+    noticed: Option<String>,
+    inputs: HashMap<TabId, AgentInput>,
 }
 
 impl HandoffBook {
@@ -97,6 +110,47 @@ impl HandoffBook {
     pub fn clear(&mut self) -> Vec<Pending> {
         std::mem::take(&mut self.by_tab).into_values().collect()
     }
+
+    pub fn collapse(&mut self, tab: &TabId, id: Option<&str>) -> bool {
+        match self.by_tab.get_mut(tab) {
+            Some(pending) if !pending.card.collapsed && id.is_none_or(|id| id == pending.id) => {
+                pending.card.collapsed = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn notice(&mut self, id: &str) {
+        self.noticed = Some(id.to_owned());
+    }
+
+    pub fn noticed(&self, id: &str) -> bool {
+        self.noticed.as_deref() == Some(id)
+    }
+
+    pub fn forget_notice(&mut self, id: &str) -> bool {
+        if !self.noticed(id) {
+            return false;
+        }
+        self.noticed = None;
+        true
+    }
+
+    pub fn note_input(&mut self, tab: TabId, input: AgentInput) {
+        self.inputs.insert(tab, input);
+    }
+
+    pub fn input(&self, tab: &TabId) -> Option<&AgentInput> {
+        self.inputs.get(tab)
+    }
+
+    pub fn forget_inputs_of(&mut self, connection: u64) -> bool {
+        let before = self.inputs.len();
+        self.inputs
+            .retain(|_, input| input.connection != connection);
+        before != self.inputs.len()
+    }
 }
 
 pub(crate) fn site_of(url: &str) -> String {
@@ -136,6 +190,124 @@ impl AppCoordinator {
             self.end_handoff(&tab, &id, Outcome::Closed);
         }
         Ok(())
+    }
+
+    pub(crate) fn take_over_handoff_now(&self, tab: &TabId, id: &str) {
+        if self.bridge.lock().handoffs.collapse(tab, Some(id)) {
+            ardia_telemetry::counts::count("cli_handoff_take_overs");
+            self.signal.emit(HostTopics::PAGE);
+        }
+    }
+
+    pub(crate) fn person_pressed_page(&self, tab: &TabId) {
+        let now = self.clock_now();
+        let collapsed = {
+            let mut bridge = self.bridge.lock();
+            let echo = bridge
+                .handoffs
+                .input(tab)
+                .is_some_and(|input| now.saturating_duration_since(input.at) < AGENT_ECHO);
+            !echo && bridge.handoffs.collapse(tab, None)
+        };
+        if collapsed {
+            ardia_telemetry::counts::count("cli_handoff_page_collapses");
+            self.signal.emit(HostTopics::PAGE);
+        }
+    }
+
+    pub(crate) fn note_agent_input(&self, connection: u64, tab: TabId, point: Option<(i32, i32)>) {
+        self.bridge.lock().handoffs.note_input(
+            tab,
+            AgentInput {
+                connection,
+                at: self.clock_now(),
+                point,
+            },
+        );
+        if point.is_none() {
+            return;
+        }
+        self.signal.emit(HostTopics::PAGE);
+        let weak = self.weak();
+        self.spawn(async move {
+            if crate::counted::sleep_under("ardia-agent-cursor-timer", CURSOR_FOR)
+                .await
+                .is_err()
+            {
+                return;
+            }
+            if let Some(c) = weak.upgrade() {
+                c.signal.emit(HostTopics::PAGE);
+            }
+        });
+    }
+
+    pub(crate) fn agent_cursor(&self, tab: &TabId) -> Option<(i32, i32)> {
+        let now = self.clock_now();
+        self.bridge
+            .lock()
+            .handoffs
+            .input(tab)
+            .filter(|input| now.saturating_duration_since(input.at) < CURSOR_FOR)
+            .and_then(|input| input.point)
+    }
+
+    pub(crate) fn forget_agent_inputs(&self, connection: u64) {
+        if self.bridge.lock().handoffs.forget_inputs_of(connection) {
+            self.signal.emit(HostTopics::PAGE);
+        }
+    }
+
+    pub(crate) fn notice_handoff(&self, tab: &TabId, window: &ardia_state::WindowId, id: &str) {
+        let notifier = self.web_notifier();
+        if notifier.app_active() && self.focused_window().as_ref() == Some(window) {
+            return;
+        }
+        let weak = self.weak();
+        let tab = tab.clone();
+        let id = id.to_owned();
+        notifier.allows_posts(Box::new(move |allowed| {
+            if !allowed {
+                ardia_telemetry::counts::count("cli_handoff_notices_blocked");
+                return;
+            }
+            let Some(c) = weak.upgrade() else {
+                return;
+            };
+            c.post(move |c| c.post_handoff_notice(&tab, &id));
+        }));
+    }
+
+    fn post_handoff_notice(&self, tab: &TabId, id: &str) {
+        let Some(card) = self
+            .bridge
+            .lock()
+            .handoffs
+            .card(tab)
+            .filter(|card| card.id == id)
+        else {
+            return;
+        };
+        let site = self
+            .store()
+            .snapshot()
+            .tab(tab.as_str())
+            .map(|shown| site_of(&shown.url))
+            .unwrap_or(card.site);
+        self.bridge.lock().handoffs.notice(id);
+        ardia_telemetry::counts::count("cli_handoff_notices");
+        self.web_notifier()
+            .post_rich(&crate::notifications::RichNotification {
+                id: NOTICE_ID.to_owned(),
+                title: format!("Your turn in {site}"),
+                body: card.reason,
+                dismissible: true,
+                info: vec![
+                    ("tabId".to_owned(), tab.to_string()),
+                    ("handoff".to_owned(), id.to_owned()),
+                ],
+                ..Default::default()
+            });
     }
 
     pub(crate) fn answer_handoff_now(&self, tab: &TabId, id: &str, done: bool) {
@@ -185,6 +357,9 @@ impl AppCoordinator {
     }
 
     fn finish_handoff(&self, pending: Pending, outcome: Outcome) {
+        if self.bridge.lock().handoffs.forget_notice(&pending.id) {
+            self.web_notifier().remove(&[NOTICE_ID.to_owned()]);
+        }
         ardia_telemetry::counts::count(match outcome {
             Outcome::Done => "cli_handoff_done",
             Outcome::Cancelled => "cli_handoff_cancelled",
@@ -210,6 +385,7 @@ mod tests {
                 site: "bank.example".into(),
                 reason: "Solve the CAPTCHA".into(),
                 hint: None,
+                collapsed: false,
             },
             reply,
         }
@@ -279,6 +455,102 @@ mod tests {
         .expect("the book had room");
         assert_eq!(answer.try_recv(), Ok(Some(Outcome::Closed)));
         assert!(!app.handoff_held(&gone), "no card is left behind");
+    }
+
+    #[test]
+    fn take_over_and_a_page_press_fold_only_the_named_card_once() {
+        let mut book = HandoffBook::default();
+        let tab = TabId::new("t1");
+        book.begin(tab.clone(), pending("a", 1)).unwrap();
+        assert!(!book.collapse(&tab, Some("b")), "another id leaves it open");
+        assert!(book.collapse(&tab, Some("a")));
+        assert!(!book.collapse(&tab, None), "it folds once");
+        assert!(book.card(&tab).is_some_and(|card| card.collapsed));
+        assert!(!book.collapse(&TabId::new("other"), None));
+    }
+
+    #[test]
+    fn a_connection_leaving_forgets_only_its_own_inputs() {
+        let mut book = HandoffBook::default();
+        let at = std::time::Instant::now();
+        for (tab, connection) in [("a", 1), ("b", 2)] {
+            book.note_input(
+                TabId::new(tab),
+                AgentInput {
+                    connection,
+                    at,
+                    point: Some((1, 2)),
+                },
+            );
+        }
+        assert!(book.forget_inputs_of(1));
+        assert!(!book.forget_inputs_of(1));
+        assert!(book.input(&TabId::new("a")).is_none());
+        assert!(book.input(&TabId::new("b")).is_some());
+    }
+
+    #[test]
+    fn clicking_the_handoff_notice_shows_its_tab_before_raising_the_app() {
+        let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
+            ardia_state::BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(Default::default()),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("handoff-notice"),
+        ));
+        let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
+            std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
+        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        app.start();
+        app.pump();
+        let window = app.focused_window().expect("a window");
+        let open = |url: &str| {
+            app.dispatch_action(ardia_state::Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::NewTab {
+                    url: Some(url.into()),
+                    ..ardia_state::NewTab::default()
+                },
+            })
+            .expect("a tab opens")
+            .tab
+            .expect("its id")
+        };
+        let tab = open("https://bank.example/");
+        let other = open("https://other.example/");
+        app.dispatch_action(ardia_state::Action::ActivateTab { tab: other })
+            .unwrap();
+        app.begin_handoff(tab.clone(), pending("notice", 1))
+            .expect("the tab is handed over");
+        app.take_effects();
+        let clicked = |id: &str| crate::notifications::NotificationResponse {
+            id: id.into(),
+            action: "click".into(),
+            activation_token: Some("token".into()),
+            info: vec![("tabId".into(), tab.to_string())],
+        };
+        assert!(app.handle_notification_response(&clicked(NOTICE_ID)));
+        assert_eq!(
+            app.store()
+                .snapshot()
+                .active_tab(window.as_str())
+                .map(|shown| shown.id.clone()),
+            Some(tab.clone()),
+            "the handed tab is shown"
+        );
+        assert!(app.take_effects().iter().any(|effect| matches!(
+            effect,
+            crate::coordinator::ShellEffect::ActivateNotification { window: raised, .. } if *raised == window
+        )));
+        app.end_handoff(&tab, "notice", Outcome::Done);
+        assert!(app.handle_notification_response(&clicked(NOTICE_ID)));
+        assert!(
+            !app.take_effects().iter().any(|effect| matches!(
+                effect,
+                crate::coordinator::ShellEffect::ActivateNotification { .. }
+            )),
+            "a notice for a finished handoff raises nothing"
+        );
     }
 
     #[test]
@@ -441,6 +713,7 @@ mod tests {
                         site: site_of("https://bank.example/login"),
                         reason: "Solve the CAPTCHA".into(),
                         hint: None,
+                        collapsed: false,
                     },
                     reply,
                 },
@@ -467,6 +740,53 @@ mod tests {
             press(&app, cx, handle, "handoff-cancel");
             assert_eq!(answer.try_recv(), Ok(Some(Outcome::Cancelled)));
             assert!(!app.handoff_held(&tab));
+        }
+
+        fn shows(cx: &mut TestAppContext, handle: AnyWindowHandle, selector: &'static str) -> bool {
+            let mut visual = VisualTestContext::from_window(handle, cx);
+            visual.run_until_parked();
+            visual.debug_bounds(selector).is_some()
+        }
+
+        #[gpui::test]
+        fn take_over_folds_the_card_and_the_pill_still_answers_done(cx: &mut TestAppContext) {
+            let (app, tab, handle) = opened(cx);
+            let mut answer = handed(&app, &tab);
+            settle(&app, cx);
+            press(&app, cx, handle, "handoff-take-over");
+            assert!(app.handoff_card(&tab).is_some_and(|card| card.collapsed));
+            assert!(!shows(cx, handle, "handoff-card"), "the card folds away");
+            assert_eq!(answer.try_recv(), Ok(None), "the agent keeps waiting");
+            press(&app, cx, handle, "handoff-pill-done");
+            assert_eq!(answer.try_recv(), Ok(Some(Outcome::Done)));
+            assert!(!app.handoff_held(&tab));
+        }
+
+        #[gpui::test]
+        fn a_press_in_the_page_folds_the_card_and_cancel_still_answers(cx: &mut TestAppContext) {
+            let (app, tab, handle) = opened(cx);
+            let mut answer = handed(&app, &tab);
+            settle(&app, cx);
+            app.person_pressed_page(&tab);
+            settle(&app, cx);
+            assert!(
+                shows(cx, handle, "handoff-pill"),
+                "the pill replaces the card"
+            );
+            press(&app, cx, handle, "handoff-pill-cancel");
+            assert_eq!(answer.try_recv(), Ok(Some(Outcome::Cancelled)));
+        }
+
+        #[gpui::test]
+        fn the_agents_own_input_never_folds_the_card(cx: &mut TestAppContext) {
+            let (app, tab, handle) = opened(cx);
+            let _answer = handed(&app, &tab);
+            settle(&app, cx);
+            app.note_agent_input(7, tab.clone(), Some((20, 30)));
+            app.person_pressed_page(&tab);
+            settle(&app, cx);
+            assert!(shows(cx, handle, "handoff-card"), "the card stays open");
+            assert!(!app.handoff_card(&tab).is_some_and(|card| card.collapsed));
         }
     }
 }

@@ -943,6 +943,9 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
     .on_mouse_down(MouseButton::Middle, middle_close(c, tab));
     let payload = drag_payload_with(c, tab, favicon.clone());
     let row = attach_row_drag_with(row, c, tab, &drops, payload);
+    let row = row.when(c.host.agent_holds(&tab.id), |row| {
+        row.child(agent_row_mark(c, &tab.id))
+    });
     let hold = drag::group_hold(c, &tab.id);
     let row = row.when_some(hold, |row, (shown, moving)| {
         row.child(group_drop_ring(c, shown))
@@ -983,6 +986,18 @@ pub const PREVIEW_MS: u64 = 120;
 pub const GROUP_RING_WIDTH: f32 = 1.5;
 pub const GROUP_GLYPH: f32 = 13.0;
 pub const GROUP_LIFT: (f32, f32, f32) = (0.16, 1.0, 6.0);
+
+fn agent_row_mark(c: &Chrome, tab: &TabId) -> AnyElement {
+    let id = tab.clone();
+    div()
+        .absolute()
+        .inset_0()
+        .debug_selector(move || format!("agent-row:{}", id.as_str()))
+        .rounded(px(row_look::chrome_radius()))
+        .border(px(GROUP_RING_WIDTH))
+        .border_color(c.p.accent.opacity(0.45))
+        .into_any_element()
+}
 
 pub fn group_drop_ring(c: &Chrome, shown: f32) -> AnyElement {
     let tokens = row_look::tokens_of(c);

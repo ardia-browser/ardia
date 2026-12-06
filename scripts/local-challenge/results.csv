@@ -1,0 +1,2 @@
+model,size_gb,params,accuracy_exact,note
+Qwen3.5-2B-Distilled-OPUS-Heretic-MLX-VLM-4bit,1.6,~2B,0/4,"schema obeyed after numbering map; tile-level recall 0.5/1.0/0.5/0.75; no refusals"

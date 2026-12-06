@@ -190,6 +190,7 @@ pub enum Custom {
     SearchControlled,
     EngineMode,
     PageEngine,
+    ChallengeSolver,
     WebsiteEngines,
 }
 
@@ -637,6 +638,9 @@ pub const ROWS: &[Row] = &[
     row("general.engineMode", General, "Web engine", "Engine", Control::Custom(C::EngineMode))
         .keys("engine mode only just chromium only webkit only safari automatic always webkit limitations limitations not supported unsupported passkeys security keys picture in picture client hints midi casting chromecast chrome.debugger webrequest removeparam about engines how automatic works")
         .when(When::WebKitOffered, ""),
+    row("general.challengeSolver", General, "Challenge solving", "Challenges", Control::Custom(C::ChallengeSolver))
+        .keys("challenge solver captcha local model off helper auto on device"),
+
     row("general.downloadsFolder", General, "Downloads", "Downloads folder", Control::Custom(C::DownloadsFolder))
         .says("Where downloaded files are saved.")
         .keys("download location save to path folder")

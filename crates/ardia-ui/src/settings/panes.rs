@@ -3048,6 +3048,7 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
             )
         }
         Custom::EngineMode => crate::settings::engines::engine_mode_control(view),
+        Custom::ChallengeSolver => crate::settings::engines::challenge_solver_control(view),
         Custom::PageEngine => crate::settings::engines::page_engine_control(view),
         Custom::WebsiteEngines => crate::settings::engines::website_engines_control(view),
         Custom::SearchEngine => {

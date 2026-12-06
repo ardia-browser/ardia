@@ -355,6 +355,45 @@ fn controls(children: Vec<AnyElement>) -> AnyElement {
         .into_any_element()
 }
 
+pub fn challenge_solver_control(view: &SettingsWindowView) -> AnyElement {
+    let p = view.look.p;
+    let current = view.state.settings.challenge_solver;
+    let options = [
+        (ardia_state::model::ChallengeSolver::Off, "Off"),
+        (ardia_state::model::ChallengeSolver::Helper, "Helper"),
+        (ardia_state::model::ChallengeSolver::Auto, "Auto"),
+    ];
+    let selected = options
+        .iter()
+        .position(|(mode, _)| *mode == current)
+        .unwrap_or(0);
+    let emit = view.emit.clone();
+    let segmented = options
+        .iter()
+        .fold(
+            Segmented::new("choice:challengeSolver", selected, &p),
+            |control, (_, label)| control.option(*label, None),
+        )
+        .on_select(move |index, window, cx| {
+            if let Some((mode, _)) = options.get(index) {
+                let key = match mode {
+                    ardia_state::model::ChallengeSolver::Off => "off",
+                    ardia_state::model::ChallengeSolver::Helper => "helper",
+                    ardia_state::model::ChallengeSolver::Auto => "auto",
+                };
+                emit.send(
+                    crate::settings::panes::patch(
+                        ardia_state::settings::SettingsPatch::new()
+                            .set("challengeSolver", key.to_owned()),
+                    ),
+                    window,
+                    cx,
+                );
+            }
+        });
+    controls(vec![tagged("challenge-solver", segmented)])
+}
+
 pub fn engine_mode_control(view: &SettingsWindowView) -> AnyElement {
     let p = view.look.p;
     let switching = view.host.engine_mode_switching();

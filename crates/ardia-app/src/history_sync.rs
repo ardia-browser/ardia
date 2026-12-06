@@ -146,6 +146,11 @@ fn owner_of(state: &BrowserState, event_folder: &str) -> Option<ProfileId> {
 }
 
 impl AppCoordinator {
+    pub(crate) fn reread_engine_history(&self) {
+        self.bridge.lock().history_loaded.clear();
+        self.load_engine_history();
+    }
+
     pub(crate) fn load_engine_history(&self) {
         let state = self.store.snapshot();
         for profile in state.profile_order.iter() {
@@ -164,6 +169,7 @@ impl AppCoordinator {
             };
             let expected_folder = crate::reconcile::canonical_profile_folder(&state, profile);
             let expected_gen = self.bridge.lock().profile_generation(profile);
+            let expected_removals = self.bridge.lock().history_removals(profile);
             let watch = Services::new(engine.as_ref(), &profile_dir)
                 .history()
                 .watch();
@@ -183,6 +189,7 @@ impl AppCoordinator {
                     || crate::reconcile::canonical_profile_folder(&current_state, &profile)
                         != expected_folder
                     || me.bridge.lock().profile_generation(&profile) != expected_gen
+                    || me.bridge.lock().history_removals(&profile) != expected_removals
                 {
                     return;
                 }

@@ -248,6 +248,7 @@ pub struct Bridge {
     pub profile_waits: HashMap<ProfileId, u64>,
     pub next_profile_wait: u64,
     pub profile_generations: HashMap<ProfileId, u64>,
+    pub history_removals: HashMap<ProfileId, u64>,
     pub stale_profile_recoveries: HashMap<ProfileId, u32>,
     pub recovering_stale_folders: HashSet<String>,
     pub profile_failures: HashMap<ProfileId, u32>,
@@ -1475,6 +1476,16 @@ impl AppCoordinator {
         report
     }
 
+    fn note_history_removal(&self, action: &Action) {
+        let (Action::RemoveHistory { profile, .. }
+        | Action::RemoveHistoryPages { profile, .. }
+        | Action::ClearHistory { profile, .. }) = action
+        else {
+            return;
+        };
+        self.bridge.lock().bump_history_removals(profile);
+    }
+
     pub(crate) fn dispatch_quietly(&self, action: Action) -> Option<Outcome> {
         let name = action_name(&action);
         let closing = self.pages_closed_by(&action);
@@ -1484,6 +1495,7 @@ impl AppCoordinator {
             }
             _ => Intent::None,
         };
+        self.note_history_removal(&action);
         match self.store.dispatch(action) {
             Ok(outcome) => {
                 self.prune_hard_reloads();
@@ -1602,6 +1614,7 @@ impl AppCoordinator {
             _ => None,
         };
         let arranged = self.arrangement_before(&action);
+        self.note_history_removal(&action);
         let outcome = self.store.dispatch(action)?;
         if let Some(before) = arranged {
             self.remember_move(before);

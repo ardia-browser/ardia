@@ -12,7 +12,7 @@ use ardia_shell::{
 use common::*;
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, Styled, TestAppContext, Window, div,
+    Render, RenderOnce, Styled, TestAppContext, Window, div,
 };
 use parking_lot::Mutex;
 use serde_json::json;
@@ -299,13 +299,37 @@ fn native_widgets_render_and_emit_events(app: &mut TestAppContext) {
         renders.load(Ordering::SeqCst) > 0,
         "the native widget rendered"
     );
-    let emitter = emitter
+    let emitter_slot = emitter;
+    let emitter = emitter_slot
         .lock()
         .clone()
         .expect("the widget captured its emitter");
     assert!(emitter.listens("press"));
-    assert!(emitter.emit("press", &json!({ "times": 3 })));
+    assert_eq!(emitter.emit_seq("missing", &json!(null)), None);
+    let seq = emitter
+        .emit_seq("press", &json!({ "times": 3 }))
+        .expect("the press was queued");
+    assert!(
+        emitter.event_seq() < seq,
+        "the snapshot the widget rendered from predates its own event"
+    );
     wait_for_text(&view, &mut cx, "times 3");
+    let after = common::snapshot(&view, &mut cx).unwrap();
+    assert!(
+        after.event_seq >= seq,
+        "the snapshot committed after the press records that the worker handled it"
+    );
+    let rendered = emitter_slot
+        .lock()
+        .clone()
+        .expect("the widget captured its latest emitter");
+    assert!(rendered.event_seq() >= seq);
+    let next = rendered
+        .emit_seq("press", &json!({ "times": 4 }))
+        .expect("the second press was queued");
+    assert!(next > seq, "event sequence numbers only grow");
+    wait_for_text(&view, &mut cx, "times 4");
+    assert!(common::snapshot(&view, &mut cx).unwrap().event_seq >= next);
 }
 
 #[gpui::test]
@@ -447,4 +471,164 @@ fn generated_dts_covers_ui_jsx_widgets_and_host_modules() {
             method.name
         );
     }
+}
+
+struct Probe;
+
+impl NativeWidget for Probe {
+    fn props_type(&self) -> &str {
+        "{ label: string }"
+    }
+
+    fn render(&self, cx: WidgetContext<'_>, _: &mut Window, _: &mut App) -> AnyElement {
+        ProbeLabel {
+            label: cx.prop_str("label").unwrap_or("").to_owned(),
+        }
+        .into_any_element()
+    }
+}
+
+#[derive(IntoElement)]
+struct ProbeLabel {
+    label: String,
+}
+
+impl RenderOnce for ProbeLabel {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let label = self.label;
+        let kept = window.use_keyed_state("probe-first-label", cx, move |_, _| label);
+        let shown = kept.read(cx).clone();
+        div()
+            .debug_selector(move || format!("probe:{shown}"))
+            .size(gpui::px(10.0))
+    }
+}
+
+const KEYED_PROBES: &str = r#"
+import { Probe } from "ardia/widgets";
+export default function App(props: {}, cx: any) {
+  const [flipped, setFlipped] = cx.useState(false);
+  const rows = flipped ? ["b", "a"] : ["a", "b"];
+  return (
+    <div class="flex flex-col size-full" onClick={() => setFlipped(!flipped)}>
+      {rows.map((row) => (
+        <div key={row}>
+          <Probe label={row} />
+        </div>
+      ))}
+    </div>
+  );
+}
+"#;
+
+#[gpui::test]
+fn keyed_wrappers_give_stateful_widgets_their_own_identity(app: &mut TestAppContext) {
+    let mut widgets = NativeWidgetRegistry::new();
+    widgets.register("Probe", Arc::new(Probe)).unwrap();
+    let runtime = spawn(config(&[("probes.tsx", KEYED_PROBES)]).widgets(Arc::new(widgets)));
+    let (view, mut cx) = open(app, &runtime, MountSpec::new("probes.tsx"));
+    let snapshot = snapshot(&view, &mut cx).unwrap();
+    let keys: Vec<String> = snapshot
+        .nodes
+        .iter()
+        .filter_map(|node| node.key.as_ref().map(|key| key.to_string()))
+        .collect();
+    assert_eq!(keys, vec!["a", "b"]);
+    cx.run_until_parked();
+    let a = cx
+        .debug_bounds("probe:a")
+        .expect("the first row keeps its own state");
+    let b = cx
+        .debug_bounds("probe:b")
+        .expect("the second row keeps its own state");
+    assert!(a.top() < b.top(), "{a:?} {b:?}");
+    click_center(&mut cx);
+    wait_for(&view, &mut cx, "the rows swap", |view| {
+        view.snapshot().is_some_and(|snapshot| {
+            snapshot
+                .nodes
+                .iter()
+                .filter_map(|node| node.key.as_ref().map(|key| key.to_string()))
+                .collect::<Vec<_>>()
+                == vec!["b", "a"]
+        })
+    });
+    settle(&view, &mut cx);
+    let a = cx
+        .debug_bounds("probe:a")
+        .expect("row a still shows its own state");
+    let b = cx
+        .debug_bounds("probe:b")
+        .expect("row b still shows its own state");
+    assert!(
+        b.top() < a.top(),
+        "state follows the key when rows reorder: {a:?} {b:?}"
+    );
+}
+
+struct EagerProbe;
+
+impl NativeWidget for EagerProbe {
+    fn props_type(&self) -> &str {
+        "{ label: string }"
+    }
+
+    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, app: &mut App) -> AnyElement {
+        let label = cx.prop_str("label").unwrap_or("").to_owned();
+        let kept = window.use_keyed_state(cx.id, app, move |_, _| label);
+        let shown = kept.read(app).clone();
+        div()
+            .debug_selector(move || format!("eager:{shown}"))
+            .size(gpui::px(10.0))
+            .into_any_element()
+    }
+}
+
+const KEYED_EAGER_PROBES: &str = r#"
+import { EagerProbe } from "ardia/widgets";
+export default function App(props: {}, cx: any) {
+  const [flipped, setFlipped] = cx.useState(false);
+  const rows = flipped ? ["b", "a"] : ["a", "b"];
+  return (
+    <div class="flex flex-col size-full" onClick={() => setFlipped(!flipped)}>
+      {rows.map((row) => (
+        <div key={row}>
+          <EagerProbe label={row} />
+        </div>
+      ))}
+    </div>
+  );
+}
+"#;
+
+#[gpui::test]
+fn widget_state_taken_while_materializing_follows_its_keyed_row(app: &mut TestAppContext) {
+    let mut widgets = NativeWidgetRegistry::new();
+    widgets
+        .register("EagerProbe", Arc::new(EagerProbe))
+        .unwrap();
+    let runtime = spawn(config(&[("eager.tsx", KEYED_EAGER_PROBES)]).widgets(Arc::new(widgets)));
+    let (view, mut cx) = open(app, &runtime, MountSpec::new("eager.tsx"));
+    cx.run_until_parked();
+    let a = cx.debug_bounds("eager:a").expect("row a has its own draft");
+    let b = cx.debug_bounds("eager:b").expect("row b has its own draft");
+    assert!(a.top() < b.top(), "{a:?} {b:?}");
+    click_center(&mut cx);
+    wait_for(&view, &mut cx, "the rows swap", |view| {
+        view.snapshot().is_some_and(|snapshot| {
+            snapshot
+                .nodes
+                .iter()
+                .filter_map(|node| node.key.as_ref().map(|key| key.to_string()))
+                .collect::<Vec<_>>()
+                == vec!["b", "a"]
+        })
+    });
+    settle(&view, &mut cx);
+    let a = cx.debug_bounds("eager:a").expect("row a kept its draft");
+    let b = cx.debug_bounds("eager:b").expect("row b kept its draft");
+    assert!(
+        b.top() < a.top(),
+        "state a widget takes before layout stays with its row key: {a:?} {b:?}"
+    );
 }

@@ -90,6 +90,8 @@ pub struct SnapshotStats {
 #[derive(Debug)]
 pub struct Snapshot {
     pub generation: u64,
+    pub event_seq: u64,
+    pub origin_seq: u64,
     pub nodes: Vec<Node>,
     pub styles: Vec<Arc<CompiledStyle>>,
     pub key_handlers: Vec<HandlerId>,
@@ -99,6 +101,8 @@ pub struct Snapshot {
 #[derive(Deserialize)]
 struct Wire {
     g: u64,
+    #[serde(default)]
+    o: u64,
     n: Vec<WireNode>,
 }
 
@@ -136,6 +140,8 @@ impl Snapshot {
     pub fn empty(generation: u64) -> Self {
         Self {
             generation,
+            event_seq: 0,
+            origin_seq: 0,
             nodes: vec![Node::div()],
             styles: Vec::new(),
             key_handlers: Vec::new(),
@@ -287,6 +293,8 @@ impl Snapshot {
         stats.nodes = nodes.len() as u32;
         Self {
             generation: wire.g,
+            event_seq: 0,
+            origin_seq: wire.o,
             nodes,
             styles,
             key_handlers,

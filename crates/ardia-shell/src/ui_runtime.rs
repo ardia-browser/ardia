@@ -8,6 +8,7 @@ pub enum FluentParam {
     Length,
     Color,
     Number,
+    Count,
     Raw(&'static str),
 }
 
@@ -47,6 +48,14 @@ const fn number(name: &'static str, template: &'static str) -> FluentMethod {
         name,
         template,
         param: FluentParam::Number,
+    }
+}
+
+const fn count(name: &'static str, template: &'static str) -> FluentMethod {
+    FluentMethod {
+        name,
+        template,
+        param: FluentParam::Count,
     }
 }
 
@@ -199,7 +208,7 @@ pub const FLUENT_METHODS: &[FluentMethod] = &[
     color("border_color", "border-$"),
     number("opacity", "opacity-$"),
     number("font_weight", "font-$"),
-    number("line_clamp", "line-clamp-$"),
+    count("line_clamp", "line-clamp-$"),
     number("aspect_ratio", "aspect-$"),
     raw(
         "cursor",
@@ -262,6 +271,7 @@ fn fluent_table() -> String {
             FluentParam::Color => 2,
             FluentParam::Number => 3,
             FluentParam::Raw(_) => 4,
+            FluentParam::Count => 5,
         };
         let _ = write!(
             table,
@@ -288,6 +298,17 @@ const modules = new Map();
 const loads = new Map();
 const dirty = new Set();
 let current = null;
+let activeEventSeq = 0;
+const origPromiseThen = Promise.prototype.then;
+Promise.prototype.then = function(onFulfilled, onRejected) {
+  const captured = activeEventSeq;
+  const wrap = (fn) => typeof fn === "function" ? function(...args) {
+    const prev = activeEventSeq;
+    activeEventSeq = captured;
+    try { return fn.apply(this, args); } finally { activeEventSeq = prev; }
+  } : fn;
+  return origPromiseThen.call(this, wrap(onFulfilled), wrap(onRejected));
+};
 const flat = (value) => String(value).trim().replace(/\s+/g, "_");
 const tokenish = /^[a-z][a-z0-9-]*(\/[0-9]+)?$/;
 const formatValue = (kind, value) => {
@@ -297,6 +318,7 @@ const formatValue = (kind, value) => {
     return "[" + text + "]";
   }
   if (kind === 2) { const text = String(value).trim(); return tokenish.test(text) ? text : "[" + flat(text) + "]"; }
+  if (kind === 5) { const count = Number(value); return Number.isFinite(count) && count >= 1 ? String(Math.floor(count)) : null; }
   return flat(value);
 };
 const pushChild = (list, node) => {
@@ -330,7 +352,7 @@ class El {
 for (const [name, template, kind] of FLUENT) {
   El.prototype[name] = kind === 0
     ? function () { return this.class(template); }
-    : function (value) { return value == null ? this : this.class(template.replace("$", formatValue(kind, value))); };
+    : function (value) { if (value == null) return this; const formatted = formatValue(kind, value); return formatted == null ? this : this.class(template.replace("$", formatted)); };
 }
 const isElement = (value) => value instanceof El;
 const div = () => new El("div");
@@ -423,13 +445,13 @@ const jsx = (type, props, key) => {
 const makeCx = (view) => ({
   get viewId() { return view.id; },
   get props() { return view.props; },
-  notify() { dirty.add(view.id); },
+  notify() { view.originSeq = activeEventSeq; dirty.add(view.id); },
   useState(initial) {
     const index = view.hook++;
     if (index >= view.hooks.length) view.hooks.push(typeof initial === "function" ? initial() : initial);
     const set = (next) => {
       const value = typeof next === "function" ? next(view.hooks[index]) : next;
-      if (!Object.is(value, view.hooks[index])) { view.hooks[index] = value; dirty.add(view.id); }
+      if (!Object.is(value, view.hooks[index])) { view.hooks[index] = value; view.originSeq = activeEventSeq; dirty.add(view.id); }
     };
     return [view.hooks[index], set];
   },
@@ -455,7 +477,7 @@ const flatten = (root, view) => {
     out.push([KIND[node.$k] ?? 0, node.$s || null, node.$x, handlers, children.length, node.$p, node.$kv]);
     for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]);
   }
-  return jsonStringify({ g: view.gen, n: out });
+  return jsonStringify({ g: view.gen, o: view.originSeq, n: out });
 };
 const releaseView = (view) => {
   for (const off of [...view.subs]) off();
@@ -485,7 +507,7 @@ const ui = Object.freeze({
     if (typeof target !== "function") throw new TypeError("ardia/ui: " + spec + " has no view export named " + exportName);
     const props = jsonParse(propsJson);
     const gen = Number.isFinite(generationBase) && generationBase > 0 ? generationBase : 0;
-    const view = { id, hooks: [], hook: 0, handlers: [], gen, props, cx: null, render: null, hasAsyncError: false, asyncError: null, subs: new Set() };
+    const view = { id, hooks: [], hook: 0, handlers: [], gen, originSeq: 0, props, cx: null, render: null, hasAsyncError: false, asyncError: null, subs: new Set() };
     view.cx = makeCx(view);
     views.set(id, view);
     if (target.prototype && typeof target.prototype.render === "function") {
@@ -523,19 +545,22 @@ const ui = Object.freeze({
       current = previous;
     }
   },
-  dispatch(id, gen, handler, payloadJson) {
+  dispatch(id, gen, handler, payloadJson, seq) {
     const view = views.get(id);
     if (!view || view.gen !== gen) return false;
     const fn = view.handlers[handler];
     if (typeof fn !== "function") return false;
     const previous = current;
+    const prevSeq = activeEventSeq;
     current = view;
+    activeEventSeq = Number.isFinite(seq) && seq > 0 ? seq : 0;
     try {
       const result = fn(jsonParse(payloadJson), view.cx);
       if (result && typeof result.then === "function") {
         result.then(undefined, (error) => { view.hasAsyncError = true; view.asyncError = error === undefined ? new Error("async handler rejected") : error; dirty.add(view.id); });
       }
     } finally {
+      activeEventSeq = prevSeq;
       current = previous;
     }
     return true;
@@ -553,8 +578,9 @@ const host = Object.freeze({
   },
   callAsync(module, name, args) {
     const id = nextCall++;
+    const callSeq = activeEventSeq;
     return new Promise((resolve, reject) => {
-      pending.set(id, [resolve, reject]);
+      pending.set(id, [resolve, reject, callSeq]);
       N.callAsync(id, module, name, jsonStringify(args));
     });
   },
@@ -562,7 +588,13 @@ const host = Object.freeze({
     const entry = pending.get(id);
     if (!entry) return;
     pending.delete(id);
-    if (ok) entry[0](jsonParse(payload)); else entry[1](new Error(payload));
+    const prevSeq = activeEventSeq;
+    activeEventSeq = entry[2];
+    try {
+      if (ok) entry[0](jsonParse(payload)); else entry[1](new Error(payload));
+    } finally {
+      activeEventSeq = prevSeq;
+    }
   },
   event(module, name) {
     const key = module + "\u0000" + name;
@@ -697,14 +729,8 @@ mod tests {
                 FluentParam::None => method.template.to_owned(),
                 FluentParam::Length => method.template.replace('$', "[8]"),
                 FluentParam::Color => method.template.replace('$', "[#1e1e2e]"),
-                FluentParam::Number => {
-                    let value = if method.name == "line_clamp" {
-                        "2"
-                    } else {
-                        "[0.5]"
-                    };
-                    method.template.replace('$', value)
-                }
+                FluentParam::Number => method.template.replace('$', "[0.5]"),
+                FluentParam::Count => method.template.replace('$', "2"),
                 FluentParam::Raw(_) => method
                     .template
                     .replace('$', "pointer")

@@ -1,0 +1,993 @@
+use std::fmt;
+use std::time::{Duration, Instant};
+
+use ardia_state::shortcuts::Modifiers;
+use gpui::Global;
+
+pub const CHORD_TIMEOUT: Duration = Duration::from_millis(1200);
+pub const MAX_CHORD_LEN: usize = 4;
+pub const MAX_BINDINGS: usize = 4096;
+pub const RECOVERY_ESCAPES: usize = 3;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Stroke {
+    pub mods: Modifiers,
+    pub key: String,
+}
+
+impl Stroke {
+    pub fn new(key: &str) -> Stroke {
+        Stroke {
+            mods: Modifiers::NONE,
+            key: key.to_owned(),
+        }
+    }
+
+    pub fn parse(text: &str) -> Result<Stroke, KeymapError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(KeymapError::Invalid(text.to_owned()));
+        }
+        let parts: Vec<&str> = if text.len() > 1 && (text.ends_with("++") || text.ends_with("+-")) {
+            let (head, tail) = text.split_at(text.len() - 1);
+            let mut parts: Vec<&str> = head
+                .trim_end_matches(['+', '-'])
+                .split(['+', '-'])
+                .collect();
+            parts.push(tail);
+            parts
+        } else if text == "+" || text == "-" {
+            vec![text]
+        } else {
+            text.split(['+', '-']).collect()
+        };
+        let (key, modifiers) = parts
+            .split_last()
+            .ok_or_else(|| KeymapError::Invalid(text.to_owned()))?;
+        let mut mods = Modifiers::NONE;
+        for modifier in modifiers {
+            match modifier.to_ascii_lowercase().as_str() {
+                "ctrl" | "control" => mods.control = true,
+                "alt" | "option" | "opt" => mods.option = true,
+                "shift" => mods.shift = true,
+                "cmd" | "command" | "super" | "meta" | "win" | "platform" => mods.command = true,
+                "fn" | "function" => mods.function = true,
+                "mod" | "secondary" => {
+                    if cfg!(target_os = "macos") {
+                        mods.command = true
+                    } else {
+                        mods.control = true
+                    }
+                }
+                _ => return Err(KeymapError::Invalid(text.to_owned())),
+            }
+        }
+        let key = normalize_key(key).ok_or_else(|| KeymapError::Invalid(text.to_owned()))?;
+        Ok(Stroke { mods, key })
+    }
+
+    pub fn from_keystroke(keystroke: &gpui::Keystroke) -> Stroke {
+        let modifiers = keystroke.modifiers;
+        Stroke {
+            mods: Modifiers {
+                control: modifiers.control,
+                option: modifiers.alt,
+                shift: modifiers.shift,
+                command: modifiers.platform,
+                function: modifiers.function,
+            },
+            key: normalize_key(&keystroke.key).unwrap_or_else(|| keystroke.key.clone()),
+        }
+    }
+}
+
+fn normalize_key(key: &str) -> Option<String> {
+    let lower = key.trim().to_ascii_lowercase();
+    let named = match lower.as_str() {
+        "" => return None,
+        "esc" => "escape",
+        "return" => "enter",
+        "spacebar" | " " => "space",
+        "del" => "delete",
+        other => other,
+    };
+    (named.chars().count() <= 16 && !named.chars().any(char::is_whitespace))
+        .then(|| named.to_owned())
+}
+
+impl fmt::Display for Stroke {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (on, name) in [
+            (self.mods.control, "ctrl"),
+            (self.mods.option, "alt"),
+            (self.mods.shift, "shift"),
+            (self.mods.command, "cmd"),
+            (self.mods.function, "fn"),
+        ] {
+            if on {
+                write!(f, "{name}+")?;
+            }
+        }
+        f.write_str(&self.key)
+    }
+}
+
+pub fn parse_sequence(text: &str) -> Result<Vec<Stroke>, KeymapError> {
+    let strokes: Vec<Stroke> = text
+        .split_whitespace()
+        .map(Stroke::parse)
+        .collect::<Result<_, _>>()?;
+    if strokes.is_empty() || strokes.len() > MAX_CHORD_LEN {
+        return Err(KeymapError::Invalid(text.to_owned()));
+    }
+    Ok(strokes)
+}
+
+pub fn sequence_label(strokes: &[Stroke]) -> String {
+    strokes
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReservedKey {
+    SafeMode,
+    EscapeRecovery,
+}
+
+pub fn safe_mode_stroke() -> Stroke {
+    Stroke {
+        mods: Modifiers {
+            control: true,
+            option: true,
+            shift: true,
+            command: false,
+            function: false,
+        },
+        key: "s".to_owned(),
+    }
+}
+
+pub fn reserved(stroke: &Stroke) -> Option<ReservedKey> {
+    (*stroke == safe_mode_stroke()).then_some(ReservedKey::SafeMode)
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RecoveryWatch {
+    escapes: usize,
+    last_escape: Option<Instant>,
+}
+
+impl RecoveryWatch {
+    pub fn note(&mut self, stroke: &Stroke, now: Instant, window: Duration) -> Option<ReservedKey> {
+        if let Some(key) = reserved(stroke) {
+            self.escapes = 0;
+            self.last_escape = None;
+            return Some(key);
+        }
+        if stroke.key != "escape" || stroke.mods != Modifiers::NONE {
+            self.escapes = 0;
+            self.last_escape = None;
+            return None;
+        }
+        let streak = self
+            .last_escape
+            .is_some_and(|at| now.saturating_duration_since(at) <= window);
+        self.escapes = if streak { self.escapes + 1 } else { 1 };
+        self.last_escape = Some(now);
+        if self.escapes >= RECOVERY_ESCAPES {
+            self.escapes = 0;
+            self.last_escape = None;
+            return Some(ReservedKey::EscapeRecovery);
+        }
+        None
+    }
+}
+
+thread_local! {
+    static WINDOW_WATCHES: std::cell::RefCell<std::collections::HashMap<gpui::WindowId, RecoveryWatch>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+pub fn note_recovery_key(
+    window: gpui::WindowId,
+    stroke: &Stroke,
+    now: Instant,
+) -> Option<ReservedKey> {
+    WINDOW_WATCHES.with_borrow_mut(|watches| {
+        watches
+            .entry(window)
+            .or_default()
+            .note(stroke, now, CHORD_TIMEOUT)
+    })
+}
+
+pub fn forget_recovery_watch(window: gpui::WindowId) {
+    WINDOW_WATCHES.with_borrow_mut(|watches| watches.remove(&window));
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum KeyLayer {
+    #[default]
+    Plugin,
+    PluginOverride,
+    User,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct When {
+    terms: Vec<(bool, String)>,
+}
+
+impl When {
+    pub fn parse(text: &str) -> Result<When, KeymapError> {
+        let mut terms = Vec::new();
+        for raw in text.split("&&") {
+            let raw = raw.trim();
+            let (positive, name) = match raw.strip_prefix('!') {
+                Some(name) => (false, name.trim()),
+                None => (true, raw),
+            };
+            let valid = !name.is_empty()
+                && name.len() <= 64
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_');
+            if !valid {
+                return Err(KeymapError::Invalid(text.to_owned()));
+            }
+            terms.push((positive, name.to_owned()));
+        }
+        Ok(When { terms })
+    }
+
+    pub fn matches(&self, contexts: &[&str]) -> bool {
+        self.terms
+            .iter()
+            .all(|(positive, name)| contexts.contains(&name.as_str()) == *positive)
+    }
+
+    fn specificity(&self) -> usize {
+        self.terms.len()
+    }
+
+    pub fn canonical(&self) -> String {
+        let mut terms: Vec<String> = self
+            .terms
+            .iter()
+            .map(|(positive, name)| {
+                if *positive {
+                    name.clone()
+                } else {
+                    format!("!{name}")
+                }
+            })
+            .collect();
+        terms.sort_unstable();
+        terms.dedup();
+        terms.join(" && ")
+    }
+
+    fn can_overlap(&self, other: &When) -> bool {
+        !self.terms.iter().any(|(positive, name)| {
+            other.terms.iter().any(|(other_positive, other_name)| {
+                name == other_name && positive != other_positive
+            })
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginBinding {
+    pub owner: String,
+    pub command: String,
+    pub keys: Vec<Stroke>,
+    pub when: Option<When>,
+    pub layer: KeyLayer,
+    pub priority: i32,
+}
+
+impl PluginBinding {
+    pub fn new(
+        owner: impl Into<String>,
+        command: impl Into<String>,
+        keys: &str,
+    ) -> Result<PluginBinding, KeymapError> {
+        Ok(PluginBinding {
+            owner: owner.into(),
+            command: command.into(),
+            keys: parse_sequence(keys)?,
+            when: None,
+            layer: KeyLayer::Plugin,
+            priority: 0,
+        })
+    }
+
+    pub fn when(mut self, when: &str) -> Result<PluginBinding, KeymapError> {
+        self.when = Some(When::parse(when)?);
+        Ok(self)
+    }
+
+    pub fn layer(mut self, layer: KeyLayer) -> PluginBinding {
+        self.layer = layer;
+        self
+    }
+
+    pub fn priority(mut self, priority: i32) -> PluginBinding {
+        self.priority = priority;
+        self
+    }
+
+    fn active(&self, contexts: &[&str]) -> bool {
+        self.when.as_ref().is_none_or(|when| when.matches(contexts))
+    }
+
+    fn rank(&self) -> (KeyLayer, i32, usize) {
+        (
+            self.layer,
+            self.priority,
+            self.when.as_ref().map_or(0, When::specificity),
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeymapError {
+    Invalid(String),
+    Reserved(ReservedKey),
+    Full,
+}
+
+impl fmt::Display for KeymapError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            KeymapError::Invalid(text) => write!(f, "{text:?} is not a valid key binding"),
+            KeymapError::Reserved(key) => write!(f, "{key:?} is reserved by Ardia"),
+            KeymapError::Full => write!(f, "too many plugin key bindings"),
+        }
+    }
+}
+
+impl std::error::Error for KeymapError {}
+
+#[must_use = "a keymap handle removes its binding only when passed to unregister"]
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct KeymapHandle(u64);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyOutcome {
+    Run { owner: String, command: String },
+    Pending,
+    Unmatched,
+    Reserved(ReservedKey),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyConflict {
+    pub keys: String,
+    pub context: Option<String>,
+    pub winner: (String, String),
+    pub shadowed: Vec<(String, String)>,
+    pub prefix: bool,
+}
+
+#[derive(Default)]
+pub struct PluginKeymapRegistry {
+    bindings: Vec<(u64, PluginBinding)>,
+    next: u64,
+    pending: Vec<Stroke>,
+    pending_since: Option<Instant>,
+    pending_contexts: Vec<String>,
+    recovery: RecoveryWatch,
+    timeout: Option<Duration>,
+}
+
+impl Global for PluginKeymapRegistry {}
+
+impl PluginKeymapRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_timeout(timeout: Duration) -> Self {
+        PluginKeymapRegistry {
+            timeout: Some(timeout),
+            ..Self::default()
+        }
+    }
+
+    fn timeout(&self) -> Duration {
+        self.timeout.unwrap_or(CHORD_TIMEOUT)
+    }
+
+    pub fn len(&self) -> usize {
+        self.bindings.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bindings.is_empty()
+    }
+
+    pub fn register(&mut self, binding: PluginBinding) -> Result<KeymapHandle, KeymapError> {
+        if let Some(key) = binding.keys.iter().find_map(reserved) {
+            return Err(KeymapError::Reserved(key));
+        }
+        if self.bindings.len() >= MAX_BINDINGS {
+            return Err(KeymapError::Full);
+        }
+        self.next += 1;
+        self.bindings.push((self.next, binding));
+        self.cancel();
+        Ok(KeymapHandle(self.next))
+    }
+
+    pub fn unregister(&mut self, handle: KeymapHandle) -> bool {
+        let before = self.bindings.len();
+        self.bindings.retain(|(id, _)| *id != handle.0);
+        self.cancel();
+        self.bindings.len() != before
+    }
+
+    pub fn unregister_owner(&mut self, owner: &str) -> usize {
+        let before = self.bindings.len();
+        self.bindings.retain(|(_, binding)| binding.owner != owner);
+        self.cancel();
+        before - self.bindings.len()
+    }
+
+    pub fn pending(&self) -> &[Stroke] {
+        &self.pending
+    }
+
+    pub fn cancel(&mut self) {
+        self.pending.clear();
+        self.pending_since = None;
+        self.pending_contexts.clear();
+    }
+
+    fn best<'a>(
+        &'a self,
+        contexts: &[&str],
+        keys: &[Stroke],
+        exact: bool,
+    ) -> Option<&'a PluginBinding> {
+        self.bindings
+            .iter()
+            .filter(|(_, binding)| binding.active(contexts))
+            .filter(|(_, binding)| {
+                if exact {
+                    binding.keys == keys
+                } else {
+                    binding.keys.len() > keys.len() && binding.keys.starts_with(keys)
+                }
+            })
+            .max_by(|(a_id, a), (b_id, b)| a.rank().cmp(&b.rank()).then(b_id.cmp(a_id)))
+            .map(|(_, binding)| binding)
+    }
+
+    fn waits_for_chord(&self, contexts: &[&str], keys: &[Stroke]) -> bool {
+        let Some(chord) = self.best(contexts, keys, false) else {
+            return false;
+        };
+        self.best(contexts, keys, true)
+            .is_none_or(|exact| exact.layer <= chord.layer)
+    }
+
+    fn run(binding: &PluginBinding) -> KeyOutcome {
+        KeyOutcome::Run {
+            owner: binding.owner.clone(),
+            command: binding.command.clone(),
+        }
+    }
+
+    pub fn tick(&mut self, now: Instant) -> Option<KeyOutcome> {
+        let since = self.pending_since?;
+        if now.saturating_duration_since(since) < self.timeout() {
+            return None;
+        }
+        let keys = std::mem::take(&mut self.pending);
+        let contexts = std::mem::take(&mut self.pending_contexts);
+        self.pending_since = None;
+        let contexts: Vec<&str> = contexts.iter().map(String::as_str).collect();
+        Some(
+            self.best(&contexts, &keys, true)
+                .map_or(KeyOutcome::Unmatched, Self::run),
+        )
+    }
+
+    pub fn feed(&mut self, stroke: Stroke, contexts: &[&str], now: Instant) -> Vec<KeyOutcome> {
+        let timeout = self.timeout();
+        if let Some(key) = self.recovery.note(&stroke, now, timeout) {
+            self.cancel();
+            return vec![KeyOutcome::Reserved(key)];
+        }
+        let mut out = Vec::new();
+        if let Some(timed_out) = self.tick(now) {
+            out.push(timed_out);
+        }
+        let mut keys = std::mem::take(&mut self.pending);
+        keys.push(stroke.clone());
+        if self.waits_for_chord(contexts, &keys) {
+            self.pending = keys;
+            self.pending_since = Some(now);
+            self.pending_contexts = contexts.iter().map(|c| (*c).to_owned()).collect();
+            out.push(KeyOutcome::Pending);
+            return out;
+        }
+        self.pending_since = None;
+        self.pending_contexts.clear();
+        if let Some(binding) = self.best(contexts, &keys, true) {
+            out.push(Self::run(binding));
+            return out;
+        }
+        if keys.len() > 1 {
+            let lone = [stroke];
+            if self.waits_for_chord(contexts, &lone) {
+                self.pending = lone.to_vec();
+                self.pending_since = Some(now);
+                self.pending_contexts = contexts.iter().map(|c| (*c).to_owned()).collect();
+                out.push(KeyOutcome::Pending);
+                return out;
+            }
+            if let Some(binding) = self.best(contexts, &lone, true) {
+                out.push(Self::run(binding));
+                return out;
+            }
+        }
+        out.push(KeyOutcome::Unmatched);
+        out
+    }
+
+    pub fn conflicts(&self) -> Vec<KeyConflict> {
+        let mut found: Vec<FoundConflict> = Vec::new();
+        for (id, binding) in &self.bindings {
+            let keys = sequence_label(&binding.keys);
+            for (other_id, other) in self
+                .bindings
+                .iter()
+                .filter(|(other_id, other)| *other_id != *id && other.keys == binding.keys)
+            {
+                let Some(overlap) = intersect_when(binding.when.as_ref(), other.when.as_ref())
+                else {
+                    continue;
+                };
+                if !outranks((*other_id, other), (*id, binding)) {
+                    continue;
+                }
+                let (winner_id, winner) =
+                    self.best_covering(&binding.keys, overlap.as_ref(), (*other_id, other));
+                let context = overlap.as_ref().map(When::canonical);
+                note_conflict(
+                    &mut found,
+                    (winner_id, winner),
+                    &keys,
+                    context,
+                    false,
+                    (*id, binding),
+                );
+            }
+            for (longer_id, longer) in self.bindings.iter().filter(|(_, other)| {
+                other.keys.len() > binding.keys.len() && other.keys.starts_with(&binding.keys)
+            }) {
+                let Some(overlap) = intersect_when(binding.when.as_ref(), longer.when.as_ref())
+                else {
+                    continue;
+                };
+                let (winner_id, winner) =
+                    self.best_covering(&binding.keys, overlap.as_ref(), (*id, binding));
+                let context = overlap.as_ref().map(When::canonical);
+                note_conflict(
+                    &mut found,
+                    (winner_id, winner),
+                    &keys,
+                    context,
+                    true,
+                    (*longer_id, longer),
+                );
+            }
+        }
+        found.into_iter().map(|found| found.conflict).collect()
+    }
+
+    fn best_covering<'a>(
+        &'a self,
+        keys: &[Stroke],
+        overlap: Option<&When>,
+        fallback: (u64, &'a PluginBinding),
+    ) -> (u64, &'a PluginBinding) {
+        self.bindings
+            .iter()
+            .filter(|(_, other)| other.keys == keys && when_covers(overlap, other.when.as_ref()))
+            .max_by(|(a_id, a), (b_id, b)| a.rank().cmp(&b.rank()).then(b_id.cmp(a_id)))
+            .map_or(fallback, |(id, binding)| (*id, binding))
+    }
+}
+
+struct FoundConflict {
+    winner: u64,
+    shadowed: Vec<u64>,
+    conflict: KeyConflict,
+}
+
+fn outranks(a: (u64, &PluginBinding), b: (u64, &PluginBinding)) -> bool {
+    a.1.rank().cmp(&b.1.rank()).then(b.0.cmp(&a.0)).is_gt()
+}
+
+fn intersect_when(a: Option<&When>, b: Option<&When>) -> Option<Option<When>> {
+    match (a, b) {
+        (None, None) => Some(None),
+        (Some(only), None) | (None, Some(only)) => Some(Some(only.clone())),
+        (Some(a), Some(b)) => a.can_overlap(b).then(|| {
+            Some(When {
+                terms: a.terms.iter().chain(&b.terms).cloned().collect(),
+            })
+        }),
+    }
+}
+
+fn when_covers(narrow: Option<&When>, broad: Option<&When>) -> bool {
+    let Some(broad) = broad else {
+        return true;
+    };
+    let Some(narrow) = narrow else {
+        return broad.terms.is_empty();
+    };
+    broad
+        .terms
+        .iter()
+        .all(|term| narrow.terms.iter().any(|known| known == term))
+}
+
+fn note_conflict(
+    found: &mut Vec<FoundConflict>,
+    (winner_id, winner): (u64, &PluginBinding),
+    keys: &str,
+    context: Option<String>,
+    prefix: bool,
+    (shadowed_id, shadowed): (u64, &PluginBinding),
+) {
+    if let Some(known) = found.iter_mut().find(|known| {
+        known.winner == winner_id
+            && known.conflict.prefix == prefix
+            && known.conflict.keys == keys
+            && known.conflict.context == context
+    }) {
+        if !known.shadowed.contains(&shadowed_id) {
+            known.shadowed.push(shadowed_id);
+            known
+                .conflict
+                .shadowed
+                .push((shadowed.owner.clone(), shadowed.command.clone()));
+        }
+        return;
+    }
+    found.push(FoundConflict {
+        winner: winner_id,
+        shadowed: vec![shadowed_id],
+        conflict: KeyConflict {
+            keys: keys.to_owned(),
+            context,
+            winner: (winner.owner.clone(), winner.command.clone()),
+            shadowed: vec![(shadowed.owner.clone(), shadowed.command.clone())],
+            prefix,
+        },
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(
+        registry: &mut PluginKeymapRegistry,
+        keys: &str,
+        contexts: &[&str],
+        now: Instant,
+    ) -> Vec<KeyOutcome> {
+        let mut out = Vec::new();
+        for stroke in keys.split_whitespace() {
+            out.extend(registry.feed(Stroke::parse(stroke).unwrap(), contexts, now));
+        }
+        out
+    }
+
+    #[test]
+    fn strokes_parse_with_either_separator_and_normalise_names() {
+        assert_eq!(
+            Stroke::parse("cmd+shift+a").unwrap(),
+            Stroke::parse("Cmd-Shift-A").unwrap()
+        );
+        assert_eq!(Stroke::parse("esc").unwrap().key, "escape");
+        assert_eq!(Stroke::parse("ctrl++").unwrap().key, "+");
+        assert_eq!(parse_sequence("g t").unwrap().len(), 2);
+        assert!(parse_sequence("a b c d e").is_err());
+        assert!(Stroke::parse("hyper+a").is_err());
+        assert!(When::parse("Editor && !").is_err());
+    }
+
+    #[test]
+    fn a_higher_layer_exact_key_runs_at_once_over_a_lower_layer_chord() {
+        let mut registry = PluginKeymapRegistry::new();
+        let _ = registry
+            .register(PluginBinding::new("plugin", "goto-tab", "g t").unwrap())
+            .unwrap();
+        let _ = registry
+            .register(
+                PluginBinding::new("user", "go", "g")
+                    .unwrap()
+                    .layer(KeyLayer::User),
+            )
+            .unwrap();
+        let now = Instant::now();
+        assert_eq!(
+            press(&mut registry, "g", &[], now),
+            vec![KeyOutcome::Run {
+                owner: "user".into(),
+                command: "go".into(),
+            }]
+        );
+        assert!(registry.pending().is_empty());
+        assert_eq!(
+            press(&mut registry, "t", &[], now),
+            vec![KeyOutcome::Unmatched]
+        );
+
+        let mut same_layer = PluginKeymapRegistry::new();
+        let _ = same_layer
+            .register(PluginBinding::new("a", "goto-tab", "g t").unwrap())
+            .unwrap();
+        let _ = same_layer
+            .register(PluginBinding::new("b", "go", "g").unwrap())
+            .unwrap();
+        assert_eq!(
+            press(&mut same_layer, "g", &[], now),
+            vec![KeyOutcome::Pending]
+        );
+        assert_eq!(
+            press(&mut same_layer, "t", &[], now),
+            vec![KeyOutcome::Run {
+                owner: "a".into(),
+                command: "goto-tab".into(),
+            }]
+        );
+
+        let mut higher_chord = PluginKeymapRegistry::new();
+        let _ = higher_chord
+            .register(
+                PluginBinding::new("user", "goto-tab", "g t")
+                    .unwrap()
+                    .layer(KeyLayer::User),
+            )
+            .unwrap();
+        let _ = higher_chord
+            .register(PluginBinding::new("plugin", "go", "g").unwrap())
+            .unwrap();
+        assert_eq!(
+            press(&mut higher_chord, "g", &[], now),
+            vec![KeyOutcome::Pending]
+        );
+    }
+
+    #[test]
+    fn the_safe_mode_chord_is_never_bindable_or_shadowed() {
+        let mut registry = PluginKeymapRegistry::new();
+        assert_eq!(
+            registry.register(PluginBinding::new("p", "x", "g ctrl+alt+shift+s").unwrap()),
+            Err(KeymapError::Reserved(ReservedKey::SafeMode))
+        );
+        let _ = registry
+            .register(PluginBinding::new("p", "x", "g t").unwrap())
+            .unwrap();
+        let now = Instant::now();
+        assert_eq!(
+            press(&mut registry, "g", &[], now),
+            vec![KeyOutcome::Pending]
+        );
+        assert_eq!(
+            registry.feed(safe_mode_stroke(), &[], now),
+            vec![KeyOutcome::Reserved(ReservedKey::SafeMode)]
+        );
+        assert!(registry.pending().is_empty());
+    }
+
+    #[test]
+    fn exact_and_prefix_conflicts_report_independently_and_fn_modifier_round_trips() {
+        let mut registry = PluginKeymapRegistry::new();
+        let _ = registry
+            .register(PluginBinding::new("a", "first", "g").unwrap())
+            .unwrap();
+        let _ = registry
+            .register(PluginBinding::new("b", "second", "g").unwrap())
+            .unwrap();
+        let _ = registry
+            .register(PluginBinding::new("c", "chord", "g t").unwrap())
+            .unwrap();
+        let conflicts = registry.conflicts();
+        assert!(conflicts.iter().any(|c| !c.prefix && c.keys == "g"));
+        assert!(conflicts.iter().any(|c| c.prefix
+            && c.keys == "g"
+            && c.shadowed == vec![("c".into(), "chord".into())]));
+
+        let stroke = Stroke::parse("fn+k").unwrap();
+        assert!(stroke.mods.function);
+        assert_eq!(stroke.to_string(), "fn+k");
+    }
+
+    #[test]
+    fn prefix_conflicts_in_disjoint_contexts_are_each_reported() {
+        let scoped = |owner: &str, command: &str, keys: &str, when: &str| {
+            PluginBinding::new(owner, command, keys)
+                .unwrap()
+                .when(when)
+                .unwrap()
+        };
+        let mut registry = PluginKeymapRegistry::new();
+        for binding in [
+            scoped("a", "editor-g", "g", "Editor"),
+            scoped("b", "editor-gt", "g t", "Editor"),
+            scoped("c", "page-g", "g", "!Editor"),
+            scoped("d", "page-gu", "g u", "!Editor"),
+            scoped("e", "editor-g-too", "g", "Editor"),
+        ] {
+            let _ = registry.register(binding).unwrap();
+        }
+        let conflicts = registry.conflicts();
+        type Prefix<'a> = (Option<&'a str>, &'a [(String, String)]);
+        let mut prefixes: Vec<Prefix<'_>> = conflicts
+            .iter()
+            .filter(|conflict| conflict.prefix && conflict.keys == "g")
+            .map(|conflict| (conflict.context.as_deref(), conflict.shadowed.as_slice()))
+            .collect();
+        prefixes.sort_by_key(|(context, _)| *context);
+        assert_eq!(
+            prefixes,
+            vec![
+                (
+                    Some("!Editor"),
+                    &[("d".to_owned(), "page-gu".to_owned())][..]
+                ),
+                (
+                    Some("Editor"),
+                    &[("b".to_owned(), "editor-gt".to_owned())][..]
+                ),
+            ]
+        );
+        let exact: Vec<&KeyConflict> = conflicts
+            .iter()
+            .filter(|conflict| !conflict.prefix)
+            .collect();
+        assert_eq!(exact.len(), 1, "{conflicts:?}");
+        assert_eq!(exact[0].context.as_deref(), Some("Editor"));
+        assert_eq!(When::parse("b && !a && b").unwrap().canonical(), "!a && b");
+    }
+
+    fn scoped(owner: &str, command: &str, keys: &str, when: Option<&str>) -> PluginBinding {
+        let binding = PluginBinding::new(owner, command, keys).unwrap();
+        match when {
+            Some(when) => binding.when(when).unwrap(),
+            None => binding.layer(KeyLayer::User),
+        }
+    }
+
+    type Found<'a> = (
+        bool,
+        Option<&'a str>,
+        &'a (String, String),
+        &'a [(String, String)],
+    );
+
+    fn summary<'a>(conflicts: &'a [KeyConflict], keys: &str) -> Vec<Found<'a>> {
+        let mut found: Vec<Found<'a>> = conflicts
+            .iter()
+            .filter(|conflict| conflict.keys == keys)
+            .map(|conflict| {
+                (
+                    conflict.prefix,
+                    conflict.context.as_deref(),
+                    &conflict.winner,
+                    conflict.shadowed.as_slice(),
+                )
+            })
+            .collect();
+        found.sort_by_key(|(prefix, context, _, _)| (*prefix, *context));
+        found
+    }
+
+    #[test]
+    fn a_higher_global_prefix_reports_each_context_it_shadows() {
+        let global = ("user".to_owned(), "go".to_owned());
+        let tab = [("b".to_owned(), "editor-gt".to_owned())];
+        let page = [("c".to_owned(), "page-gu".to_owned())];
+        let bindings = [
+            scoped("b", "editor-gt", "g t", Some("Editor")),
+            scoped("c", "page-gu", "g u", Some("!Editor")),
+            scoped("user", "go", "g", None),
+        ];
+        for order in [[0, 1, 2], [2, 0, 1], [1, 2, 0]] {
+            let mut registry = PluginKeymapRegistry::new();
+            for at in order {
+                let _ = registry.register(bindings[at].clone()).unwrap();
+            }
+            let conflicts = registry.conflicts();
+            assert_eq!(
+                summary(&conflicts, "g"),
+                vec![
+                    (true, Some("!Editor"), &global, &page[..]),
+                    (true, Some("Editor"), &global, &tab[..]),
+                ],
+                "{order:?}: {conflicts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_higher_global_binding_reports_each_context_it_shadows_exactly() {
+        let global = ("user".to_owned(), "global-x".to_owned());
+        let editor = [("b".to_owned(), "editor-x".to_owned())];
+        let page = [("c".to_owned(), "page-x".to_owned())];
+        let bindings = [
+            scoped("b", "editor-x", "x", Some("Editor")),
+            scoped("c", "page-x", "x", Some("!Editor")),
+            scoped("user", "global-x", "x", None),
+        ];
+        for order in [[0, 1, 2], [2, 0, 1], [1, 2, 0]] {
+            let mut registry = PluginKeymapRegistry::new();
+            for at in order {
+                let _ = registry.register(bindings[at].clone()).unwrap();
+            }
+            let conflicts = registry.conflicts();
+            assert_eq!(
+                summary(&conflicts, "x"),
+                vec![
+                    (false, Some("!Editor"), &global, &page[..]),
+                    (false, Some("Editor"), &global, &editor[..]),
+                ],
+                "{order:?}: {conflicts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn scoped_higher_priority_overrides_both_report_over_a_global_binding() {
+        let mut registry = PluginKeymapRegistry::new();
+        let _ = registry
+            .register(
+                PluginBinding::new("base", "global-x", "x")
+                    .unwrap()
+                    .priority(0),
+            )
+            .unwrap();
+        let _ = registry
+            .register(
+                PluginBinding::new("ed", "editor-x", "x")
+                    .unwrap()
+                    .when("Editor")
+                    .unwrap()
+                    .priority(2),
+            )
+            .unwrap();
+        let _ = registry
+            .register(
+                PluginBinding::new("pg", "page-x", "x")
+                    .unwrap()
+                    .when("!Editor")
+                    .unwrap()
+                    .priority(1),
+            )
+            .unwrap();
+        let conflicts = registry.conflicts();
+        let global = [("base".to_owned(), "global-x".to_owned())];
+        let ed = ("ed".to_owned(), "editor-x".to_owned());
+        let pg = ("pg".to_owned(), "page-x".to_owned());
+        assert_eq!(
+            summary(&conflicts, "x"),
+            vec![
+                (false, Some("!Editor"), &pg, &global[..]),
+                (false, Some("Editor"), &ed, &global[..]),
+            ],
+            "{conflicts:?}"
+        );
+    }
+}

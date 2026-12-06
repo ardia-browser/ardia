@@ -72,6 +72,8 @@ use uuid::Uuid;
 
 pub(crate) mod a11y;
 #[cfg(test)]
+mod catch_panic_tests;
+#[cfg(test)]
 mod input_frame_tests;
 mod liquid_glass;
 mod native_view;
@@ -293,6 +295,10 @@ impl WindowInvalidator {
 
     pub fn not_drawing(&self) -> bool {
         self.inner.borrow().draw_phase == DrawPhase::None
+    }
+
+    pub(crate) fn is_painting(&self) -> bool {
+        self.inner.borrow().draw_phase == DrawPhase::Paint
     }
 
     #[track_caller]
@@ -1219,6 +1225,47 @@ pub(crate) struct Frame {
     pub(crate) tab_stops: TabStopMap,
     pub(crate) viewport_size: Size<Pixels>,
     pub(crate) generation: u64,
+    caught_prepaints: Vec<CaughtPrepaint>,
+    next_caught_prepaint: usize,
+}
+
+#[allow(missing_docs)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaughtPrepaintToken(usize);
+
+struct CaughtPrepaint {
+    token: CaughtPrepaintToken,
+    range: Range<PrepaintStateIndex>,
+    a11y_ids: Vec<accesskit::NodeId>,
+}
+
+struct PreparedTooltip {
+    request_index: usize,
+    prepaint: CaughtPrepaint,
+    element: AnyElement,
+}
+
+struct DrawCheckpoint {
+    prepaint: PrepaintStateIndex,
+    paint: PaintIndex,
+    scene: crate::scene::SceneMark,
+    dispatch: crate::key_dispatch::DispatchMark,
+    a11y: a11y::A11yMark,
+    a11y_finished: usize,
+    caught_prepaints: usize,
+    focus: Option<FocusId>,
+    rem_sizes: usize,
+    element_ids: usize,
+    text_styles: usize,
+    rendered: usize,
+    offsets: usize,
+    opacity: f32,
+    masks: usize,
+    image_caches: usize,
+    cached_views: usize,
+    refreshing: bool,
+    view_cache_disabled: usize,
+    access: usize,
 }
 
 /// For each element being prepainted, from the outermost, the first hitbox
@@ -1426,6 +1473,34 @@ impl Frame {
         self.debug_bounds_records.push((selector, bounds));
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    fn truncate_debug_bounds(&mut self, index: usize) {
+        if self.debug_bounds_records.len() <= index {
+            return;
+        }
+        let dropped = self
+            .debug_bounds_records
+            .drain(index..)
+            .map(|(selector, _)| selector)
+            .collect::<FxHashSet<_>>();
+        for selector in dropped {
+            let earlier = self
+                .debug_bounds_records
+                .iter()
+                .rev()
+                .find(|(recorded, _)| *recorded == selector)
+                .map(|(_, bounds)| *bounds);
+            match earlier {
+                Some(bounds) => {
+                    self.debug_bounds.insert(selector, bounds);
+                }
+                None => {
+                    self.debug_bounds.remove(&selector);
+                }
+            }
+        }
+    }
+
     pub(crate) fn new(dispatch_tree: DispatchTree) -> Self {
         Frame {
             focus: None,
@@ -1456,6 +1531,8 @@ impl Frame {
             tab_stops: TabStopMap::default(),
             viewport_size: Size::default(),
             generation: 0,
+            caught_prepaints: Vec::new(),
+            next_caught_prepaint: 0,
         }
     }
 
@@ -1473,6 +1550,8 @@ impl Frame {
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
         self.tab_stops.clear();
+        self.caught_prepaints.clear();
+        self.next_caught_prepaint = 0;
         self.focus = None;
 
         #[cfg(any(test, feature = "test-support"))]
@@ -5103,8 +5182,17 @@ impl Window {
             prompt_element.paint(self, cx);
         } else if let Some(mut drag_element) = active_drag_element {
             drag_element.paint(self, cx);
-        } else if let Some(mut tooltip_element) = tooltip_element {
-            tooltip_element.paint(self, cx);
+        } else if let Some(mut prepared) = tooltip_element {
+            if self
+                .next_frame
+                .tooltip_requests
+                .get(prepared.request_index)
+                .is_some_and(Option::is_some)
+            {
+                prepared.element.paint(self, cx);
+            } else {
+                self.discard_prepainted(prepared.prepaint);
+            }
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -5151,7 +5239,7 @@ impl Window {
         }
     }
 
-    fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<AnyElement> {
+    fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<PreparedTooltip> {
         // Use indexing instead of iteration to avoid borrowing self for the duration of the loop.
         for tooltip_request_index in (0..self.next_frame.tooltip_requests.len()).rev() {
             let Some(Some(tooltip_request)) = self
@@ -5207,15 +5295,27 @@ impl Window {
                 continue;
             }
 
+            let start = self.prepaint_index();
+            let a11y_start = self.a11y.finished_node_count();
             self.with_absolute_element_offset(tooltip_bounds.origin, |window| {
                 element.prepaint(window, cx)
             });
+            let end = self.prepaint_index();
+            let a11y_ids = self.a11y.finished_ids_since(a11y_start);
 
             self.tooltip_bounds = Some(TooltipBounds {
                 id: tooltip_request.id,
                 bounds: tooltip_bounds,
             });
-            return Some(element);
+            return Some(PreparedTooltip {
+                request_index: tooltip_request_index,
+                prepaint: CaughtPrepaint {
+                    token: CaughtPrepaintToken(usize::MAX),
+                    range: start..end,
+                    a11y_ids,
+                },
+                element,
+            });
         }
         None
     }
@@ -5471,6 +5571,263 @@ impl Window {
                     rem_dependent: deferred_draw.rem_dependent,
                 }),
         );
+    }
+
+    #[allow(missing_docs)]
+    pub fn catch_panic<R>(
+        &mut self,
+        cx: &mut App,
+        f: impl FnOnce(&mut Window, &mut App) -> R,
+    ) -> Option<R> {
+        let checkpoint = self.draw_checkpoint(cx);
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self, cx))) {
+            Ok(value) => Some(value),
+            Err(_) => {
+                self.roll_back_to(checkpoint, None, cx);
+                None
+            }
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn catch_prepaint<R>(
+        &mut self,
+        cx: &mut App,
+        f: impl FnOnce(&mut Window, &mut App) -> R,
+    ) -> Option<(R, Option<CaughtPrepaintToken>)> {
+        let checkpoint = self.draw_checkpoint(cx);
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self, cx))) {
+            Ok(value) => {
+                let token = self.note_caught_prepaint(&checkpoint);
+                Some((value, token))
+            }
+            Err(_) => {
+                self.roll_back_to(checkpoint, None, cx);
+                None
+            }
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn catch_paint<R>(
+        &mut self,
+        token: Option<CaughtPrepaintToken>,
+        cx: &mut App,
+        f: impl FnOnce(&mut Window, &mut App) -> R,
+    ) -> Option<R> {
+        let checkpoint = self.draw_checkpoint(cx);
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self, cx))) {
+            Ok(value) => {
+                if let Some(token) = token {
+                    self.take_caught_prepaint(token);
+                }
+                Some(value)
+            }
+            Err(_) => {
+                self.roll_back_to(checkpoint, token, cx);
+                None
+            }
+        }
+    }
+
+    fn draw_checkpoint(&self, cx: &mut App) -> DrawCheckpoint {
+        DrawCheckpoint {
+            prepaint: self.prepaint_index(),
+            paint: self.paint_index(),
+            scene: self.next_frame.scene.mark(),
+            dispatch: self.next_frame.dispatch_tree.mark(),
+            a11y: self.a11y.mark(),
+            a11y_finished: self.a11y.finished_node_count(),
+            caught_prepaints: self.next_frame.caught_prepaints.len(),
+            focus: self.next_frame.focus,
+            rem_sizes: self.rem_size_override_stack.len(),
+            element_ids: self.element_id_stack.ids.len(),
+            text_styles: self.text_style_stack.len(),
+            rendered: self.rendered_entity_stack.len(),
+            offsets: self.element_offset_stack.len(),
+            opacity: self.element_opacity,
+            masks: self.content_mask_stack.len(),
+            image_caches: self.image_cache_stack.len(),
+            cached_views: self.cached_view_stack.len(),
+            refreshing: self.refreshing,
+            view_cache_disabled: self.view_cache_disabled,
+            access: cx.entities.access_depth(),
+        }
+    }
+
+    fn note_caught_prepaint(&mut self, checkpoint: &DrawCheckpoint) -> Option<CaughtPrepaintToken> {
+        let end = self.prepaint_index();
+        let start = &checkpoint.prepaint;
+        let a11y_ids = self.a11y.finished_ids_since(checkpoint.a11y_finished);
+        let prepainted = end.hitboxes_index > start.hitboxes_index
+            || end.tooltips_index > start.tooltips_index
+            || end.deferred_draws_index > start.deferred_draws_index
+            || end.dispatch_tree_index > start.dispatch_tree_index
+            || !a11y_ids.is_empty();
+        if !prepainted || self.invalidator.is_painting() {
+            return None;
+        }
+        let token = CaughtPrepaintToken(self.next_frame.next_caught_prepaint);
+        self.next_frame.next_caught_prepaint += 1;
+        self.next_frame.caught_prepaints.push(CaughtPrepaint {
+            token,
+            range: start.clone()..end,
+            a11y_ids,
+        });
+        Some(token)
+    }
+
+    fn take_caught_prepaint(&mut self, token: CaughtPrepaintToken) -> Option<CaughtPrepaint> {
+        let at = self
+            .next_frame
+            .caught_prepaints
+            .iter()
+            .position(|caught| caught.token == token)?;
+        Some(self.next_frame.caught_prepaints.swap_remove(at))
+    }
+
+    fn roll_back_to(
+        &mut self,
+        checkpoint: DrawCheckpoint,
+        token: Option<CaughtPrepaintToken>,
+        cx: &mut App,
+    ) {
+        let DrawCheckpoint {
+            prepaint,
+            paint,
+            scene,
+            dispatch,
+            a11y,
+            caught_prepaints,
+            focus,
+            rem_sizes,
+            element_ids,
+            text_styles,
+            rendered,
+            offsets,
+            opacity,
+            masks,
+            image_caches,
+            cached_views,
+            refreshing,
+            view_cache_disabled,
+            access,
+            ..
+        } = checkpoint;
+        self.rem_size_override_stack.truncate(rem_sizes);
+        self.element_id_stack.ids.truncate(element_ids);
+        self.element_id_stack.hashes.truncate(element_ids);
+        self.text_style_stack.truncate(text_styles);
+        self.rendered_entity_stack.truncate(rendered);
+        self.element_offset_stack.truncate(offsets);
+        self.element_opacity = opacity;
+        self.content_mask_stack.truncate(masks);
+        self.image_cache_stack.truncate(image_caches);
+        self.cached_view_stack.truncate(cached_views);
+        self.refreshing = refreshing;
+        self.view_cache_disabled = view_cache_disabled;
+        cx.entities.close_access_scopes_to(access);
+
+        let frame = &mut self.next_frame;
+        frame.hitboxes.truncate(prepaint.hitboxes_index);
+        frame.tooltip_requests.truncate(prepaint.tooltips_index);
+        frame.deferred_draws.truncate(prepaint.deferred_draws_index);
+        frame.accessed_element_states.truncate(
+            prepaint
+                .accessed_element_states_index
+                .min(paint.accessed_element_states_index),
+        );
+        frame.mouse_listeners.truncate(paint.mouse_listeners_index);
+        frame.input_handlers.truncate(paint.input_handlers_index);
+        frame.cursor_styles.truncate(paint.cursor_styles_index);
+        frame
+            .window_control_hitboxes
+            .truncate(paint.window_controls_index);
+        frame.tab_stops.truncate(paint.tab_handle_index);
+        #[cfg(any(test, feature = "test-support"))]
+        frame.truncate_debug_bounds(paint.debug_bounds_index);
+        frame.dispatch_tree.rollback(&dispatch);
+        frame.scene.rollback(&scene);
+        frame.focus = focus;
+        if !self.invalidator.is_painting() {
+            frame.caught_prepaints.truncate(caught_prepaints);
+        }
+        self.a11y.rollback(&a11y);
+        self.text_system.truncate_layouts(paint.line_layout_index);
+
+        if self.invalidator.is_painting()
+            && let Some(token) = token
+            && let Some(caught) = self.take_caught_prepaint(token)
+        {
+            self.discard_prepainted(caught);
+        }
+    }
+
+    fn discard_prepainted(&mut self, caught: CaughtPrepaint) {
+        self.a11y.discard_finished_ids(&caught.a11y_ids);
+        let frame = &mut self.next_frame;
+        let mut pending = vec![caught.range];
+        let mut discarded_draws = FxHashSet::default();
+        while let Some(range) = pending.pop() {
+            let hitboxes =
+                range.start.hitboxes_index..range.end.hitboxes_index.min(frame.hitboxes.len());
+            if let Some(hitboxes) = frame.hitboxes.get_mut(hitboxes) {
+                for hitbox in hitboxes {
+                    hitbox.bounds = Bounds::default();
+                    hitbox.content_mask = ContentMask::default();
+                }
+            }
+            let tooltips = range.start.tooltips_index
+                ..range.end.tooltips_index.min(frame.tooltip_requests.len());
+            if let Some(requests) = frame.tooltip_requests.get_mut(tooltips) {
+                requests.fill_with(|| None);
+            }
+            frame
+                .dispatch_tree
+                .discard_listeners(range.start.dispatch_tree_index..range.end.dispatch_tree_index);
+            let draws = range.start.deferred_draws_index
+                ..range
+                    .end
+                    .deferred_draws_index
+                    .min(frame.deferred_draws.len());
+            for index in draws {
+                if !discarded_draws.insert(index) {
+                    continue;
+                }
+                let draw = &mut frame.deferred_draws[index];
+                draw.element = None;
+                draw.paint_range = PaintIndex::default()..PaintIndex::default();
+                draw.cached_views = Rc::from(Vec::new());
+                pending.push(draw.prepaint_range.clone());
+            }
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn painted_count(&self) -> usize {
+        self.next_frame.scene.len()
+    }
+
+    #[allow(missing_docs)]
+    pub fn painted_surfaces_since(&self, start: usize) -> Vec<(Bounds<Pixels>, Pixels)> {
+        let scale = self.scale_factor();
+        self.next_frame
+            .scene
+            .painted_surfaces_since(start)
+            .into_iter()
+            .map(|(bounds, radius)| {
+                (
+                    Bounds {
+                        origin: point(px(bounds.origin.x.0 / scale), px(bounds.origin.y.0 / scale)),
+                        size: size(
+                            px(bounds.size.width.0 / scale),
+                            px(bounds.size.height.0 / scale),
+                        ),
+                    },
+                    px(radius.0 / scale),
+                )
+            })
+            .collect()
     }
 
     pub(crate) fn paint_index(&self) -> PaintIndex {

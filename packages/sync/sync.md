@@ -727,8 +727,10 @@ Settings › General › Sync. Dia puts sync in Account › Sync, with the secti
     of these volumes: an empty folder put at the path between the mkdir and the open passes that check and gets the
     chain, since macOS has no exclusive open for a folder and a plain rename replaces an empty one. A failed try leaves
     nothing behind, so it never blocks the next. Linux and Windows serve the call in `hostSync.ts`: they refuse a
-    folder that is there and otherwise use the engine's `createChain`, which keeps a short window and can leave an
-    empty folder if its second mkdir fails, until their engines get the same call (#4638). Pairing stays off until a
+    folder that is there and otherwise use the engine's `createChain`. Linux's `createChain` builds the folder and its
+    chain in a staging folder and renames it into place, so a failed try leaves nothing behind. Windows still makes the
+    folder first and can leave an empty folder if its second mkdir fails. Both keep a short window until their engines
+    get the same call (#4638). Pairing stays off until a
     whole cycle has completed against the new folder, so every owed snapshot and every write queued while the folder
     was gone has landed.
   - **Connect Another Device…** shows the steps for the other Mac and a QR code of the phrase: the

@@ -86,6 +86,7 @@ pub(crate) struct TestWindowState {
     composites_visual_effects: bool,
     composites_opacity_groups: bool,
     visual_effects: Vec<VisualEffectRegion>,
+    pub(crate) fast_popup_host: crate::fast::beyond_window::test_host::TestPopupHost,
 }
 
 #[derive(Clone)]
@@ -192,6 +193,7 @@ impl TestWindow {
             composites_visual_effects: false,
             composites_opacity_groups: true,
             visual_effects: Vec::new(),
+            fast_popup_host: Default::default(),
         })))
     }
     pub fn simulate_close(&self) {
@@ -962,6 +964,10 @@ impl PlatformWindow for TestWindow {
 
     fn as_test(&mut self) -> Option<&mut TestWindow> {
         Some(self)
+    }
+
+    fn popup_host(&self) -> Option<&dyn crate::fast::beyond_window::PlatformPopupHost> {
+        crate::fast::beyond_window::test_host::host(self)
     }
 
     #[cfg(target_os = "windows")]

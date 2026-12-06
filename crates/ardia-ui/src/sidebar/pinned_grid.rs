@@ -1067,7 +1067,7 @@ where
             SpringAnimation::new(spring())
                 .to(px(motion.to_x))
                 .from(px(motion.from_x)),
-            move |this, value| this.left(px(f32::from(value) - motion.to_x)),
+            move |this, value| this.left(px(f32::from(value)) - px(motion.to_x)),
         )
         .with_spring(
             format!("pinned-cell-y:{identity}"),
@@ -1075,7 +1075,7 @@ where
                 .to(px(motion.to_y))
                 .from(px(motion.from_y)),
             move |this, value| {
-                this.map_element(move |element| element.top(px(f32::from(value) - motion.to_y)))
+                this.map_element(move |element| element.top(px(f32::from(value)) - px(motion.to_y)))
             },
         )
         .into_any_element()

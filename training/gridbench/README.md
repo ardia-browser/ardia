@@ -48,6 +48,36 @@ Each line in `predictions.jsonl` is a JSON object aligned with the dataset order
 
 Optional per-record fields `predicted_text`, `expected_text`, `predicted_drag`, and `expected_drag` are scored when present.
 
+## Leaderboard
+
+Run the two built-in baselines (`random` with a deterministic seed and `center` selecting the middle tile) against a dataset and save `results.csv`:
+
+```bash
+python3 -m gridbench.leaderboard \
+  --dataset synth/dataset.jsonl \
+  --baselines random center \
+  --seed 42 \
+  --out results.csv
+```
+
+Run an external model command template per row and append its score row to `results.csv`:
+
+```bash
+python3 -m gridbench.leaderboard \
+  --dataset synth/dataset.jsonl \
+  --model my-grid-model \
+  --size-gb 4.2 \
+  --command "python3 mymodel.py --image {image} --instruction {instruction} --rows {rows} --cols {cols}" \
+  --out results.csv \
+  --append
+```
+
+Supported template placeholders are `{image}`, `{instruction}`, `{rows}`, `{cols}`, `{prompt}`, and `{image_sha256}`. Each command writes JSON cells to stdout (such as `{"cells": [0, 4]}` or `[0, 4]`). Non-zero exit codes, timeouts, invalid JSON, or `{"refused": true}` increment `refusals`. Output rows are written to `results.csv` with one row per model and columns:
+
+```text
+model,size_gb,cells_accuracy,text_accuracy,drag_error,latency_ms,refusals
+```
+
 ## How to add a model
 
 1. Load a dataset with `gridbench.loader.load_jsonl("synth/dataset.jsonl", require_images=True)`.

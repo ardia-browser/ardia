@@ -1,0 +1,3 @@
+model,size_gb,cells_accuracy,text_accuracy,drag_error,latency_ms,refusals
+random,0.0,0.0,0.0,0.0,0.0,0
+center,0.0,0.0,0.0,0.0,0.0,0

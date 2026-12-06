@@ -81,6 +81,12 @@ pub fn auto_pip_menu(c: &Chrome, tab: &Tab) -> Vec<MenuEntry> {
                     from_sync: false,
                 }));
             }
+            if choice == model::AutoPip::OffEverywhere {
+                item = item.msg(Msg::Site(SiteMsg::Answer(
+                    tab.id.clone(),
+                    SiteAnswer::AutoPipOffEverywhere,
+                )));
+            }
             if state.blocks_here_before_turning_on(choice) {
                 item = item.msg(Msg::Site(SiteMsg::Answer(
                     tab.id.clone(),

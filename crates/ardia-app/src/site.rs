@@ -26,6 +26,7 @@ pub const SELECTION_FOR_FIND_SCRIPT: &str = "post(\"result\", JSON.stringify((()
 pub struct SiteBook {
     panels: HashMap<TabId, PagePanel>,
     selections: HashMap<TabId, PageSelection>,
+    auto_pip_turn_on: u64,
 }
 
 #[derive(Default)]
@@ -554,6 +555,7 @@ impl AppCoordinator {
         else {
             return;
         };
+        let turn_on = self.next_auto_pip_turn_on();
         let turned_on_meanwhile = Arc::new(AtomicBool::new(false));
         let seen = turned_on_meanwhile.clone();
         let watch = self.store.subscribe(
@@ -568,6 +570,7 @@ impl AppCoordinator {
             drop(watch);
             let state = me.store.snapshot();
             if turned_on_meanwhile.load(Ordering::Acquire)
+                || me.bridge.lock().site.auto_pip_turn_on != turn_on
                 || state.settings.auto_picture_in_picture
                 || state.window(window.as_str()).is_none()
             {
@@ -580,6 +583,25 @@ impl AppCoordinator {
                 log::warn!("automatic picture in picture didn't turn back on: {problem}");
             }
         });
+    }
+
+    fn next_auto_pip_turn_on(&self) -> u64 {
+        let mut bridge = self.bridge.lock();
+        bridge.site.auto_pip_turn_on += 1;
+        bridge.site.auto_pip_turn_on
+    }
+
+    fn keep_auto_pip_off_everywhere(&self) {
+        self.next_auto_pip_turn_on();
+        if !self.store.snapshot().settings.auto_picture_in_picture {
+            return;
+        }
+        if let Err(problem) = self.dispatch_action(ardia_state::Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set(model::AUTO_PIP, false),
+            from_sync: false,
+        }) {
+            log::warn!("automatic picture in picture didn't turn off: {problem}");
+        }
     }
 
     fn clear_site_data(&self, tab: &TabId) {
@@ -894,6 +916,7 @@ impl AppCoordinator {
                 }
             }
             SiteAnswer::AutoPipOffOnlyHere => self.turn_auto_pip_off_only_here(&tab),
+            SiteAnswer::AutoPipOffEverywhere => self.keep_auto_pip_off_everywhere(),
             SiteAnswer::SetBlocking(on) => self.set_site_blocking(&tab, on),
             SiteAnswer::ClearData => self.clear_site_data(&tab),
             SiteAnswer::RestoreHidden(filters) => self.restore_hidden(&tab, filters),
@@ -1053,6 +1076,7 @@ mod tests {
     enum WhilePending {
         Nothing,
         ToggleOnThenOff,
+        ChooseOffEverywhere,
         CloseItsWindow,
     }
 
@@ -1109,6 +1133,13 @@ mod tests {
                 set_auto_pip_everywhere(&world, true);
                 set_auto_pip_everywhere(&world, false);
             }
+            WhilePending::ChooseOffEverywhere => {
+                world
+                    .app
+                    .site_answer_for(tab, SiteAnswer::AutoPipOffEverywhere);
+                world.pump();
+                assert!(!auto_pip_everywhere(&world));
+            }
             WhilePending::CloseItsWindow => {
                 let window = world
                     .app
@@ -1164,6 +1195,14 @@ mod tests {
         assert!(
             !off_only_here(true, WhilePending::ToggleOnThenOff),
             "turning Auto PiP on and off again while the save is pending keeps it off"
+        );
+    }
+
+    #[test]
+    fn off_everywhere_chosen_while_the_site_block_saves_stays_off() {
+        assert!(
+            !off_only_here(true, WhilePending::ChooseOffEverywhere),
+            "Off Everywhere cancels the pending turn-on from Off for This Site"
         );
     }
 

@@ -814,6 +814,7 @@ fn site_controls_turn_automatic_picture_in_picture_off_for_a_site_or_everywhere(
     open_auto_pip_menu(&browser, cx);
     browser.click(cx, "menu-site-auto-pip:offEverywhere");
     assert!(!browser.state().settings.auto_picture_in_picture);
+    assert!(answers(&browser).contains(&SiteAnswer::AutoPipOffEverywhere));
     assert!(auto_pip_row_shown(&browser, cx));
     open_auto_pip_menu(&browser, cx);
     browser.click(cx, "menu-site-auto-pip:on");
@@ -859,4 +860,11 @@ fn off_for_this_site_leaves_auto_pip_off_everywhere_until_the_site_block_is_save
         !browser.state().settings.auto_picture_in_picture,
         "the switch turns on only after the engine saves the site block"
     );
+    open_auto_pip_menu(&browser, cx);
+    browser.click(cx, "menu-site-auto-pip:offEverywhere");
+    assert!(
+        answers(&browser).contains(&SiteAnswer::AutoPipOffEverywhere),
+        "choosing Off Everywhere while it already reads off still cancels the pending turn-on"
+    );
+    assert!(!browser.state().settings.auto_picture_in_picture);
 }

@@ -483,6 +483,7 @@ pub enum SiteAnswer {
         value: SettingValue,
     },
     AutoPipOffOnlyHere,
+    AutoPipOffEverywhere,
     SetBlocking(bool),
     ClearData,
     RestoreHidden(Vec<String>),

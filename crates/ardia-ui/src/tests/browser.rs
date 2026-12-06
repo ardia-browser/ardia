@@ -1000,27 +1000,41 @@ fn the_native_page_corner_nests_in_the_window_corner_at_every_page_frame(cx: &mu
     let b = H::open(cx);
     let tab = b.active();
     b.set_native(cx, &tab, ptr::<u8>(), None);
-    for (window_radius, page_frame, radius) in [
-        (Some(16.0), 0u8, 0.0),
-        (Some(16.0), 1, 15.0),
-        (Some(16.0), 4, 12.0),
-        (Some(16.0), 9, 7.0),
-        (Some(16.0), 12, 4.0),
-        (Some(26.0), 9, 17.0),
-        (Some(26.0), 12, 14.0),
-        (None, 9, 7.0),
+    let same = |radius: f32| Some(crate::WindowCorner::same(radius));
+    let full_screen = Some(crate::WindowCorner {
+        current: 0.0,
+        windowed: 16.0,
+    });
+    for (window_corner, page_frame, radius, edge) in [
+        (same(16.0), 0u8, 0.0, 16.0),
+        (same(16.0), 1, 15.0, 16.0),
+        (same(16.0), 4, 12.0, 16.0),
+        (same(16.0), 9, 7.0, 16.0),
+        (same(16.0), 12, 4.0, 16.0),
+        (same(26.0), 9, 17.0, 26.0),
+        (same(26.0), 12, 14.0, 26.0),
+        (full_screen, 9, 7.0, 0.0),
+        (full_screen, 0, 0.0, 0.0),
+        (None, 9, 7.0, 16.0),
     ] {
-        b.host.set_window_corner_radius(window_radius);
+        b.host.set_window_corner(window_corner);
         b.set(cx, "pageFrame", page_frame);
         b.redraw(cx);
-        let (inset, laid, corners) = b.read(cx, |v, cx| {
+        let (inset, laid, laid_edge, corners) = b.read(cx, |v, cx| {
             let layout = v.chrome_layout().expect("laid out");
             let corners = v.natives.corners(&tab, cx).expect("the page is mounted");
-            (layout.frame.inset, layout.frame.radius, corners)
+            let frame = &layout.frame;
+            (
+                frame.inset,
+                frame.radius,
+                layout.window_edge_radius,
+                corners,
+            )
         });
-        let case = format!("window {window_radius:?} frame {page_frame}");
+        let case = format!("window {window_corner:?} frame {page_frame}");
         assert_eq!(inset, f32::from(page_frame), "{case}");
         assert_eq!(laid, radius, "{case}");
+        assert_eq!(laid_edge, edge, "{case}");
         let bottom = (corners.bottom_left, corners.bottom_right);
         assert_eq!(bottom, (px(radius), px(radius)), "{case}");
     }

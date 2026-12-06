@@ -1,8 +1,15 @@
 import { covered } from "./applied.ts";
 import { own, type ScopeOptions, type ScopeState, type Transport } from "./scopeState.ts";
 
-export const DEFAULTS: Required<Omit<ScopeOptions, "persist" | "holdApply" | "persistApplying" | "launch" | "nativeSaveMs" | "monotonic" | "maxPayloadBytes" | "checkpointOutgoing" | "countOversized">> = {
+export const DEFAULTS: Required<Omit<ScopeOptions, "persist" | "holdApply" | "persistApplying" | "launch" | "nativeSaveMs" | "monotonic" | "maxPayloadBytes" | "checkpointOutgoing" | "countOversized" | "disabledPolicy">> = {
   expired: () => false,
+  omittedPrefixes: [],
+  snapshotOmittedPrefixes: [],
+  allowOmittedCoverage: true,
+  disabledPrefixes: [],
+  allowOmittedDeletes: [],
+  dropPrefixes: [],
+  preservePrefixes: [],
   tombstoneTTL: 45 * 86_400_000,
   compactAfterFiles: 40,
   compactAfterLogs: 400,

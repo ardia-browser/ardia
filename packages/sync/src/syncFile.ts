@@ -19,7 +19,10 @@ export function parseSyncFile(payload: string): SyncFile | null {
   if (!isObject(file) || file.v !== 1 || typeof file.device !== "string" || !isTime(file.at)) return null;
   if (file.kind === "log") return isCount(file.seq) && Array.isArray(file.ops) && file.ops.every(isOp) ? (file as LogFile) : null;
   if (file.kind === "snapshot") {
-    return isMapOf(file.vv, isCount) && isMapOf(file.seen, isTime) && isMapOf(file.records, isRecord) ? (file as SnapshotFile) : null;
+    const policy = file.disabledPolicy;
+    const validPolicy = policy === undefined || isObject(policy) && typeof policy.device === "string" && isTime(policy.at) && isCount(policy.seq) && Array.isArray(policy.prefixes) && policy.prefixes.every((prefix) => typeof prefix === "string");
+    const validOmissionPolicies = file.omissionPolicies === undefined || isMapOf(file.omissionPolicies, (value) => isObject(value) && typeof value.device === "string" && isCount(value.seq) && Array.isArray(value.prefixes) && value.prefixes.every((prefix) => typeof prefix === "string")) && Object.entries(file.omissionPolicies as Record<string, unknown>).every(([device, value]) => isObject(value) && value.device === device);
+    return isMapOf(file.vv, isCount) && isMapOf(file.seen, isTime) && isMapOf(file.records, isRecord) && (file.omittedPrefixes === undefined || Array.isArray(file.omittedPrefixes) && file.omittedPrefixes.every((prefix) => typeof prefix === "string")) && (file.omittedPrefixSources === undefined || isMapOf(file.omittedPrefixSources, (sources) => Array.isArray(sources) && sources.every((source) => typeof source === "string"))) && (file.disabledPrefixes === undefined || Array.isArray(file.disabledPrefixes) && file.disabledPrefixes.every((prefix) => typeof prefix === "string")) && validPolicy && validOmissionPolicies && (file.omittedKeys === undefined || Array.isArray(file.omittedKeys) && file.omittedKeys.every((key) => typeof key === "string")) ? (file as SnapshotFile) : null;
   }
   return null;
 }

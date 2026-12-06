@@ -68,7 +68,7 @@ function write(value         )                     {
 __define("packages/sync/src/hlc.ts", function (exports, __require) {
   __export(exports, "hlcWall", () => hlcWall);
   __export(exports, "Clock", () => Clock);
-                         
+
 
 const WALL_DIGITS = 9;
 const WALL_MAX = 36 ** WALL_DIGITS - 1;
@@ -203,7 +203,6 @@ function assignPositions(existing                        )           {
 
 });
 __define("packages/sync/src/scope.ts", function (exports, __require) {
-  __export(exports, "ingestSnapshot", () => ingestSnapshot);
   __export(exports, "startRebase", () => startRebase);
   __export(exports, "rebasing", () => rebasing);
   __export(exports, "takeSessionBaseWrites", () => takeSessionBaseWrites);
@@ -214,6 +213,7 @@ __define("packages/sync/src/scope.ts", function (exports, __require) {
   __export(exports, "compact", () => compact);
   __export(exports, "syncScope", () => syncScope);
   __exportAll(exports, __require("packages/sync/src/scopeKeys.ts"));
+  __export(exports, "ingestSnapshot", () => __require("packages/sync/src/snapshotIngest.ts")["ingestSnapshot"]);
   __export(exports, "compactionDue", () => __require("packages/sync/src/compaction.ts")["compactionDue"]);
   __export(exports, "parseSyncFile", () => __require("packages/sync/src/syncFile.ts")["parseSyncFile"]);
 const { canonical } = __require("packages/sync/src/canon.ts");
@@ -221,10 +221,13 @@ const { hlcWall } = __require("packages/sync/src/hlc.ts");
 const { holdsBack, noteFileHealth } = __require("packages/sync/src/fileHealth.ts");
 const { baseKeysWith, baseWritesUnder, dropBase, dropRecord, putBase, putRecord, visible } = __require("packages/sync/src/scopeKeys.ts");
 
-const { covered, isApplied, markApplied, raiseApplied } = __require("packages/sync/src/applied.ts");
+const { isApplied, markApplied } = __require("packages/sync/src/applied.ts");
 const { awaitsRecovery, cancelIfRaced, countReapplied, failedTargets, finishBatch, settleOwedRetirements, startApplying, takeReapplied, writeAhead } = __require("packages/sync/src/applyBatches.ts");
 const { recoverBatches } = __require("packages/sync/src/applyRecovery.ts");
 const { ingestOrder, parseSyncFile } = __require("packages/sync/src/syncFile.ts");
+const { ingestSnapshot } = __require("packages/sync/src/snapshotIngest.ts");
+
+const { saveSnapshotMetadata, snapshotCoverage, snapshotDisabledPolicy, snapshotOmissionPolicies, snapshotPrefixes } = __require("packages/sync/src/snapshotMetadata.ts");
 const { queueOutgoing, settleDurable, settleWhenDurable, utf8Size } = __require("packages/sync/src/outgoing.ts");
 const { DEFAULTS, newestSnapshot, prune, retiredBy, compactionDue } = __require("packages/sync/src/compaction.ts");
 
@@ -254,42 +257,24 @@ function ingestLog(state            , file         , clock       , changed      
   markApplied(state, file.device, file.seq);
 }
 
-function ingestSnapshot(state            , file              , clock       , changed             ) {
-  for (const [device, at] of Object.entries(file.seen)) see(state, device, at);
-  see(state, file.device, file.at);
-  for (const [key, record] of Object.entries(file.records)) {
-    if (isApplied(state, record.o)) continue;
-    if (mergeRecord(state, key, record, clock)) changed.add(key);
-  }
-  const unsent = new Map(state.outbox.map((op) => [op.k, op.h]));
-  for (const key in state.records) {
-    const record = state.records[key] ;
-    if (unsent.get(key) !== record.h && own(state.skippedOversized, key) !== record.h && !has(file.records, key) && covered(file.vv, record.o)) {
-      dropRecord(state, key);
-      changed.add(key);
-    }
-  }
-  for (const [device, seq] of Object.entries(file.vv)) raiseApplied(state, device, seq);
-}
-
 const parseBase = (json                    ) => (json === undefined ? undefined : (JSON.parse(json)           ));
 
-                                                            
-                                                    
 
-                                                                         
+
+
+
 const extractedFrom = new WeakMap                                    ();
 
-function unchangedSinceExtracted(state            , adapter         , source                    ) {
+function unchangedSinceExtracted(state            , adapter         , source                    , omittedPrefixes          ) {
   const last = source && extractedFrom.get(state)?.get(adapter.prefix);
-  return !!last && last.source === source && last.joined === state.joined && last.baseWrites === baseWritesUnder(state, adapter.prefix);
+  return !!last && last.source === source && last.joined === state.joined && last.baseWrites === baseWritesUnder(state, adapter.prefix) && last.omittedPrefixes.length === omittedPrefixes.length && last.omittedPrefixes.every((prefix, index) => prefix === omittedPrefixes[index]);
 }
 
-function noteExtracted(state            , adapter         , source                    ) {
+function noteExtracted(state            , adapter         , source                    , omittedPrefixes          ) {
   if (!source) return;
   let byPrefix = extractedFrom.get(state);
   if (!byPrefix) extractedFrom.set(state, (byPrefix = new Map()));
-  byPrefix.set(adapter.prefix, { source, baseWrites: baseWritesUnder(state, adapter.prefix), joined: state.joined });
+  byPrefix.set(adapter.prefix, { source, baseWrites: baseWritesUnder(state, adapter.prefix), joined: state.joined, omittedPrefixes: [...omittedPrefixes] });
 }
 
 function startRebase(state            , id         ) {
@@ -330,8 +315,10 @@ async function changesOf(state            , adapter         , now        , optio
   if (adapter.adoptRemoteOnJoin && !state.joined) return null;
   const adopting = rebasing(state, adapter);
   if (adopting && holdsBack(state, now, options.damagedGiveUp ?? DEFAULTS.damagedGiveUp)) return { changes: [], settle: undefined, source: undefined };
+  const omittedPrefixes = options.omittedPrefixes ?? state.disabledPrefixes ?? [];
+  const allowedOmittedDeletes = options.allowOmittedDeletes ?? [];
   const source = adapter.extractsOnlyFrom?.();
-  if (unchangedSinceExtracted(state, adapter, source)) return { changes: [], settle: undefined, source: undefined };
+  if (unchangedSinceExtracted(state, adapter, source, omittedPrefixes)) return { changes: [], settle: undefined, source: undefined };
   let pending                     = null;
   const queued = (key        ) => (pending ??= new Set([...state.outbox, ...(state.journal ?? []).flatMap((f) => f.ops)].map((op) => op.k))).has(key);
   const extractWith = (baseJson                                     ) =>
@@ -343,6 +330,7 @@ async function changesOf(state            , adapter         , now        , optio
   const { values, json: knownJson, republish, ignore, keepLocal } = extraction;
   const unsettled = failedTargets(state, adapter.prefix, options);
   values.forEach((value, key) => {
+    if (omittedPrefixes.some((prefix) => key.startsWith(prefix))) return;
     if (value === null || value === undefined) throw new Error(`[sync] ${key}: a live value can't be null`);
     const json = knownJson?.(key, value) ?? canonical(value);
     if (unsettled?.get(key)?.has(json)) return;
@@ -353,6 +341,7 @@ async function changesOf(state            , adapter         , now        , optio
   const keys = adopting ? [] : baseKeysWith(state, adapter.prefix);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i] ;
+    if (omittedPrefixes.some((prefix) => key.startsWith(prefix)) && !allowedOmittedDeletes.includes(key)) continue;
     if (!has(state.base, key) || values.has(key) || ignore?.(key) || unsettled?.get(key)?.has("null")) continue;
     changes.push({ key, value: null, json: "null" });
   }
@@ -385,7 +374,7 @@ async function publishAdapter(state            , adapter         , clock       ,
     state.outbox.push({ k: key, h, v: value });
     published.add(key);
   }
-  noteExtracted(state, adapter, found.source);
+  noteExtracted(state, adapter, found.source, options?.omittedPrefixes ?? state.disabledPrefixes ?? []);
   const { settle } = found;
   if (settle && published.size) settleWhenDurable(state, () => settle(published));
   return published;
@@ -456,7 +445,7 @@ async function pull(state            , transport           , scope        , cloc
   parsed.sort(ingestOrder);
   for (const { id, file, b } of parsed) {
     if (file.kind === "snapshot") {
-      ingestSnapshot(state, file, clock, changed);
+      ingestSnapshot(state, file, clock, changed, options.preservePrefixes ?? options.omittedPrefixes ?? state.disabledPrefixes ?? []);
       state.files[id] = { d: file.device, k: "snapshot", vv: file.vv, at: file.at, b };
     } else {
       ingestLog(state, file, clock, changed);
@@ -524,38 +513,49 @@ async function compact(state            , transport           , scope        , d
     return false;
   }
   await flush(state, transport, scope, device, now, options);
-  const records                             = {};
-  const dropped           = [];
+  const records                             = {}, dropped           = [], omittedKeys = new Set(state.omittedKeys ?? []);
+  const { disabled: disabledPrefixes, drop: dropPrefixes, localOmissions } = snapshotPrefixes(state, options);
+  const vv = { ...state.vv };
+  const omissionPolicies = snapshotOmissionPolicies(state, device, vv, localOmissions, options.allowOmittedCoverage !== false);
+  const { sources: omissionSources, prefixes: omittedPrefixes } = snapshotCoverage(state, omissionPolicies);
   const tombstoneTTL = Object.keys(state.extra).length ? 2 * o.tombstoneTTL : o.tombstoneTTL;
   for (const [key, record] of Object.entries(state.records)) {
-    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : o.expired(key, record.v, now);
-    if (drop) dropped.push(key);
-    else putOwn(records, key, record);
+    const disabled = dropPrefixes.some((prefix) => key.startsWith(prefix));
+    const expired = record.v !== null && o.expired(key, record.v, now);
+    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : disabled || expired;
+    if (drop) {
+      dropped.push(key);
+      if (record.v !== null && expired && !disabled) omittedKeys.add(key);
+    } else putOwn(records, key, record);
   }
-  const vv = { ...state.vv };
-  const file               = { v: 1, kind: "snapshot", device, at: now, vv, seen: { ...state.seen }, records };
+  const disabledPolicy = snapshotDisabledPolicy(state, device, now, vv, disabledPrefixes, options.disabledPolicy);
+  const omittedKeyList = [...omittedKeys].sort();
+  const file               = { v: 1, kind: "snapshot", device, at: now, vv, seen: { ...state.seen }, omittedPrefixes, ...(omittedPrefixes.length ? { omittedPrefixSources: omissionSources } : {}), ...(Object.keys(omissionPolicies).length ? { omissionPolicies } : {}), ...(disabledPrefixes ? { disabledPrefixes: [...disabledPrefixes] } : {}), ...(disabledPolicy ? { disabledPolicy } : {}), omittedKeys: omittedKeyList, records };
   const payload = JSON.stringify(file);
   if (state.skippedOversized && Object.keys(state.skippedOversized).length) return false;
   if (options.maxPayloadBytes !== undefined && utf8Size(payload) > options.maxPayloadBytes) return false;
-  for (const key of dropped) dropRecord(state, key);
+  for (const key of dropped) {
+    dropRecord(state, key);
+    if (!state.unapplied.includes(key)) dropBase(state, key);
+  }
   const id = await transport.write(scope, payload);
   state.files[id] = { d: device, k: "snapshot", vv, at: now, b: payload.length };
-  state.snapshotAt = now;
+  saveSnapshotMetadata(state, omissionSources, omissionPolicies, omittedKeyList, now, disabledPolicy);
   await prune(state, transport, scope, retiredBy(Object.entries(state.files), id, vv, now, o.pruneGrace, "logsAndSnapshots"));
   return true;
 }
 
-                                                                                                                                                                    
 
-async function syncScope(args   
-                
-                    
-                       
-                      
-               
-                 
-                     
-                         
+
+async function syncScope(args
+
+
+
+
+
+
+
+
  )                       {
   const { scope, state, transport, adapters, clock, device, options } = args;
   const now = args.now ?? Date.now;
@@ -612,8 +612,7 @@ async function syncScope(args
   await flush(state, transport, scope, device, now(), options);
   if (journalFailed) throw new Error("[sync] couldn't journal what this cycle was about to apply");
   const compacted = await compact(state, transport, scope, device, now(), options);
-  const snapshotBytes = compacted ? (newestSnapshot(Object.entries(state.files), device)?.[1].b ?? 0) : 0;
-  const sessionBaseWrites = sessionBaseWritesSinceStart(state);
+  const snapshotBytes = compacted ? (newestSnapshot(Object.entries(state.files), device)?.[1].b ?? 0) : 0, sessionBaseWrites = sessionBaseWritesSinceStart(state);
   return { published, changed: changed.size, pending: state.pending, compacted, snapshotBytes, reapplied: takeReapplied(state), sessionBaseWrites };
 }
 
@@ -648,7 +647,7 @@ function recordsWith(state            , prefix        )                         
   return out;
 }
 
-                                                               
+
 const touching = new WeakMap                              ();
 
 function trackTouchedKeys(state            )                                             {
@@ -690,6 +689,10 @@ function countBaseWrite(state            , key        ) {
 function putRecord(state            , key        , record            ) {
   if (own(state.skippedOversized, key) !== record.h) delete state.skippedOversized?.[key];
   putOwn(state.records, key, record);
+  if (state.omittedKeys?.includes(key)) {
+    state.omittedKeys = state.omittedKeys.filter((omitted) => omitted !== key);
+    if (!state.omittedKeys.length) delete state.omittedKeys;
+  }
   touch(state, "records", key);
 }
 
@@ -700,7 +703,7 @@ function dropRecord(state            , key        ) {
   touch(state, "records", key);
 }
 
-                                                                 
+
 const baseIndexes = new WeakMap                                     ();
 
 function baseKeysWith(state            , prefix        )                    {
@@ -745,52 +748,65 @@ __define("packages/sync/src/scopeState.ts", function (exports, __require) {
   __export(exports, "has", () => has);
   __export(exports, "putOwn", () => putOwn);
   __export(exports, "emptyScope", () => emptyScope);
-                                    
 
-                                                   
-                                                           
-                                            
 
-                                                                                                
-                            
-       
-                   
-                 
-             
-                             
-                               
-                                      
-  
-                                              
 
-                                                                                                                                                                                            
 
-                                                                                                                              
 
-                          
-                                      
-                               
-                      
-                             
-                                  
-                                  
-                                  
-                                        
-              
-               
-                                         
-                      
-                               
-                  
-                        
-                      
-                    
-                    
-                                                 
-                          
-                     
-                  
-  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 const own =    (map                                         , key        )                => (map !== undefined && Object.hasOwn(map, key) ? map[key] : undefined);
 
@@ -817,145 +833,167 @@ const emptyScope = ()             => ({
   pending: 0,
 });
 
-                            
-                                                         
-                                                         
-                                                      
- 
 
-                       
-                                           
-                    
-                                         
-                    
-  
 
-                          
-                               
-                                    
-                                       
-                                       
-                                          
-                                                             
-  
 
-                            
-                              
-              
-                  
-                  
-                  
-                     
-                            
-                           
-  
 
-                          
-                 
-          
-                                   
-                                     
-                
-                                    
-                                     
-                                            
-                                                  
-                                                    
-                                                                                                                                                              
-                                                
-                                          
-                              
-                          
-                             
-                            
-                       
- 
 
-                            
-                           
-                                  
-                                           
-                                                                  
-                        
-                             
-                            
-                           
-                           
-                      
-                         
-                                                  
-                            
-                                                         
-                  
-                        
-                           
-  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 });
-__define("packages/sync/src/compaction.ts", function (exports, __require) {
-  __export(exports, "DEFAULTS", () => DEFAULTS);
-  __export(exports, "newestSnapshot", () => newestSnapshot);
-  __export(exports, "retiredBy", () => retiredBy);
-  __export(exports, "prune", () => prune);
-  __export(exports, "compactionDue", () => compactionDue);
-const { covered } = __require("packages/sync/src/applied.ts");
-const { own } = __require("packages/sync/src/scopeState.ts");
+__define("packages/sync/src/snapshotIngest.ts", function (exports, __require) {
+  __export(exports, "newerPolicy", () => newerPolicy);
+  __export(exports, "ingestSnapshot", () => ingestSnapshot);
 
-const DEFAULTS                                                                                                                                                                                    = {
-  expired: () => false,
-  tombstoneTTL: 45 * 86_400_000,
-  compactAfterFiles: 40,
-  compactAfterLogs: 400,
-  compactLogShare: 0.25,
-  compactInterval: 10 * 60_000,
-  pruneGrace: 60 * 60_000,
-  damagedGiveUp: 86_400_000,
-};
+const { covered, isApplied, raiseApplied } = __require("packages/sync/src/applied.ts");
+const { dropRecord, putRecord } = __require("packages/sync/src/scopeKeys.ts");
+const { has, own, putOwn } = __require("packages/sync/src/scopeState.ts");
 
-                                                       
+const newerPolicy = (incoming                                             , current                                           ) =>
+  incoming.at > current.at || incoming.at === current.at && (incoming.device === current.device ? incoming.seq > current.seq : incoming.device > current.device);
 
-const dominates = (vv                        , other                        ) => Object.entries(other).every(([d, s]) => (own(vv, d) ?? 0) >= s);
-
-function newestSnapshot(entries             , device         ) {
-  let newest                       ;
-  for (const entry of entries) if (entry[1].k === "snapshot" && (!device || entry[1].d === device) && (!newest || entry[1].at > newest[1].at)) newest = entry;
-  return newest;
+function see(state            , device        , at        ) {
+  const known = own(state.seen, device);
+  if (known === undefined || at > known) putOwn(state.seen, device, at);
 }
 
-function retiredBy(entries             , snapshotId        , vv                        , now        , pruneGrace        , kinds                             ) {
-  return entries
-    .filter(([fileId, f]) => {
-      if (fileId === snapshotId || now - f.at < pruneGrace) return false;
-      if (f.k === "log") return covered(vv, [f.d, f.s ?? Infinity]);
-      if (f.k === "snapshot") return kinds === "logsAndSnapshots" && dominates(vv, f.vv ?? {});
-      return false;
-    })
-    .map(([fileId]) => fileId);
+function mergeRecord(state            , key        , record            , clock       )          {
+  clock.observe(record.h);
+  const current = own(state.records, key);
+  if (current && current.h >= record.h) return false;
+  putRecord(state, key, record);
+  return true;
 }
 
-async function prune(state            , transport           , scope        , ids          ) {
-  if (!ids.length) return;
-  await transport.remove(scope, ids);
-  for (const fileId of ids) delete state.files[fileId];
-}
-
-function compactionDue(state            , now        , options               = {}) {
-  const o = { ...DEFAULTS, ...options };
-  const entries = Object.entries(state.files);
-  const latest = newestSnapshot(entries);
-  if (now - Math.max(state.snapshotAt, latest?.[1].at ?? 0) < o.compactInterval) return false;
-  const base = latest?.[1].vv ?? {};
-  let logs = 0;
-  let logBytes = 0;
-  for (const [, f] of entries) {
-    if (f.k !== "log" || covered(base, [f.d, f.s ?? Infinity]) || !covered(state.vv, [f.d, f.s ?? Infinity])) continue;
-    logs++;
-    logBytes += f.b ?? 0;
+function ingestSnapshot(state            , file              , clock       , changed             , preservePrefixes           = []) {
+  for (const [device, at] of Object.entries(file.seen)) see(state, device, at);
+  see(state, file.device, file.at);
+  const policy = file.disabledPolicy ?? (file.disabledPrefixes === undefined ? undefined : { device: file.device, at: file.at, seq: file.vv[file.device] ?? 0, prefixes: file.disabledPrefixes });
+  if (policy && (!state.disabledPolicy || newerPolicy(policy, state.disabledPolicy))) {
+    state.disabledPolicy = { ...policy, prefixes: [...policy.prefixes] };
+    state.disabledPrefixes = [...policy.prefixes];
   }
-  if (logs <= o.compactAfterFiles) return false;
-  return logs >= o.compactAfterLogs || logBytes >= o.compactLogShare * (latest?.[1].b ?? 0);
+  const policies = Object.assign(Object.create(null), state.omissionPolicies ?? {})                                  ;
+  if (file.omissionPolicies) {
+    for (const [device, incoming] of Object.entries(file.omissionPolicies)) {
+      const current = own(policies, device);
+      if (!current || incoming.seq > current.seq) putOwn(policies, device, { device, seq: incoming.seq, prefixes: [...incoming.prefixes] });
+    }
+  }
+  if (file.omissionPolicies) state.omissionPolicies = policies;
+  const omittedPrefixes = new Set(file.omittedPrefixes ?? []);
+  const completeCoverage = file.omittedPrefixes !== undefined;
+  const sources = Object.assign(Object.create(null), Object.fromEntries(Object.entries(state.omittedPrefixSources ?? {}).map(([prefix, writers]) => [prefix, writers.filter((writer) => !own(policies, writer))])))                            ;
+  for (const [prefix, writers] of Object.entries(sources)) {
+    if (completeCoverage && !omittedPrefixes.has(prefix) && writers.includes(file.device) && !own(policies, file.device)) {
+      const remaining = writers.filter((writer) => writer !== file.device);
+      if (remaining.length) sources[prefix] = remaining;
+      else delete sources[prefix];
+    }
+  }
+  for (const prefix of omittedPrefixes) {
+    const incoming = (own(file.omittedPrefixSources, prefix) ?? [file.device]).filter((writer) => !own(policies, writer));
+    putOwn(sources, prefix, [...new Set([...(own(sources, prefix) ?? []), ...incoming])].sort());
+  }
+  for (const [prefix, writers] of Object.entries(sources)) if (!writers.length) delete sources[prefix];
+  for (const [device, policy] of Object.entries(policies)) for (const prefix of policy.prefixes) putOwn(sources, prefix, [...new Set([...(own(sources, prefix) ?? []), device])].sort());
+  if (file.omissionPolicies) state.omissionPolicies = policies;
+  if (Object.keys(sources).length) state.omittedPrefixSources = sources;
+  else delete state.omittedPrefixSources;
+  const legacyCoverage = file.omittedPrefixes === undefined && file.omittedKeys === undefined;
+  const preserveLegacy = [...new Set([...(state.disabledPrefixes ?? []), ...preservePrefixes])];
+  const omittedKeys = new Set([...(state.omittedKeys ?? []), ...(file.omittedKeys ?? [])]);
+  if (omittedKeys.size) state.omittedKeys = [...omittedKeys].sort();
+  for (const [key, record] of Object.entries(file.records)) {
+    if (isApplied(state, record.o)) continue;
+    if (mergeRecord(state, key, record, clock)) changed.add(key);
+  }
+  const unsent = new Map(state.outbox.map((op) => [op.k, op.h]));
+  for (const key in state.records) {
+    const record = state.records[key] ;
+    const omitted = file.omittedPrefixes?.some((prefix) => key.startsWith(prefix)) || omittedKeys.has(key) || legacyCoverage && preserveLegacy.some((prefix) => key.startsWith(prefix));
+    if (unsent.get(key) !== record.h && own(state.skippedOversized, key) !== record.h && !has(file.records, key) && !omitted && covered(file.vv, record.o)) {
+      dropRecord(state, key);
+      changed.add(key);
+    }
+  }
+  for (const [device, seq] of Object.entries(file.vv)) raiseApplied(state, device, seq);
 }
-
 
 });
 __define("packages/sync/src/applied.ts", function (exports, __require) {
@@ -1010,10 +1048,83 @@ function raiseApplied(state            , device        , seq        ) {
 }
 
 });
+__define("packages/sync/src/compaction.ts", function (exports, __require) {
+  __export(exports, "DEFAULTS", () => DEFAULTS);
+  __export(exports, "newestSnapshot", () => newestSnapshot);
+  __export(exports, "retiredBy", () => retiredBy);
+  __export(exports, "prune", () => prune);
+  __export(exports, "compactionDue", () => compactionDue);
+const { covered } = __require("packages/sync/src/applied.ts");
+const { own } = __require("packages/sync/src/scopeState.ts");
+
+const DEFAULTS                                                                                                                                                                                                       = {
+  expired: () => false,
+  omittedPrefixes: [],
+  snapshotOmittedPrefixes: [],
+  allowOmittedCoverage: true,
+  disabledPrefixes: [],
+  allowOmittedDeletes: [],
+  dropPrefixes: [],
+  preservePrefixes: [],
+  tombstoneTTL: 45 * 86_400_000,
+  compactAfterFiles: 40,
+  compactAfterLogs: 400,
+  compactLogShare: 0.25,
+  compactInterval: 10 * 60_000,
+  pruneGrace: 60 * 60_000,
+  damagedGiveUp: 86_400_000,
+};
+
+
+
+const dominates = (vv                        , other                        ) => Object.entries(other).every(([d, s]) => (own(vv, d) ?? 0) >= s);
+
+function newestSnapshot(entries             , device         ) {
+  let newest                       ;
+  for (const entry of entries) if (entry[1].k === "snapshot" && (!device || entry[1].d === device) && (!newest || entry[1].at > newest[1].at)) newest = entry;
+  return newest;
+}
+
+function retiredBy(entries             , snapshotId        , vv                        , now        , pruneGrace        , kinds                             ) {
+  return entries
+    .filter(([fileId, f]) => {
+      if (fileId === snapshotId || now - f.at < pruneGrace) return false;
+      if (f.k === "log") return covered(vv, [f.d, f.s ?? Infinity]);
+      if (f.k === "snapshot") return kinds === "logsAndSnapshots" && dominates(vv, f.vv ?? {});
+      return false;
+    })
+    .map(([fileId]) => fileId);
+}
+
+async function prune(state            , transport           , scope        , ids          ) {
+  if (!ids.length) return;
+  await transport.remove(scope, ids);
+  for (const fileId of ids) delete state.files[fileId];
+}
+
+function compactionDue(state            , now        , options               = {}) {
+  const o = { ...DEFAULTS, ...options };
+  const entries = Object.entries(state.files);
+  const latest = newestSnapshot(entries);
+  if (now - Math.max(state.snapshotAt, latest?.[1].at ?? 0) < o.compactInterval) return false;
+  const base = latest?.[1].vv ?? {};
+  let logs = 0;
+  let logBytes = 0;
+  for (const [, f] of entries) {
+    if (f.k !== "log" || covered(base, [f.d, f.s ?? Infinity]) || !covered(state.vv, [f.d, f.s ?? Infinity])) continue;
+    logs++;
+    logBytes += f.b ?? 0;
+  }
+  if (logs <= o.compactAfterFiles) return false;
+  return logs >= o.compactAfterLogs || logBytes >= o.compactLogShare * (latest?.[1].b ?? 0);
+}
+
+
+});
 __define("packages/sync/src/syncFile.ts", function (exports, __require) {
   __export(exports, "parseSyncFile", () => parseSyncFile);
   __export(exports, "ingestOrder", () => ingestOrder);
-                                                                       
+
 
 const isObject = (v         )                               => typeof v === "object" && v !== null && !Array.isArray(v);
 const isCount = (v         )              => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
@@ -1034,7 +1145,10 @@ function parseSyncFile(payload        )                  {
   if (!isObject(file) || file.v !== 1 || typeof file.device !== "string" || !isTime(file.at)) return null;
   if (file.kind === "log") return isCount(file.seq) && Array.isArray(file.ops) && file.ops.every(isOp) ? (file           ) : null;
   if (file.kind === "snapshot") {
-    return isMapOf(file.vv, isCount) && isMapOf(file.seen, isTime) && isMapOf(file.records, isRecord) ? (file                ) : null;
+    const policy = file.disabledPolicy;
+    const validPolicy = policy === undefined || isObject(policy) && typeof policy.device === "string" && isTime(policy.at) && isCount(policy.seq) && Array.isArray(policy.prefixes) && policy.prefixes.every((prefix) => typeof prefix === "string");
+    const validOmissionPolicies = file.omissionPolicies === undefined || isMapOf(file.omissionPolicies, (value) => isObject(value) && typeof value.device === "string" && isCount(value.seq) && Array.isArray(value.prefixes) && value.prefixes.every((prefix) => typeof prefix === "string")) && Object.entries(file.omissionPolicies                           ).every(([device, value]) => isObject(value) && value.device === device);
+    return isMapOf(file.vv, isCount) && isMapOf(file.seen, isTime) && isMapOf(file.records, isRecord) && (file.omittedPrefixes === undefined || Array.isArray(file.omittedPrefixes) && file.omittedPrefixes.every((prefix) => typeof prefix === "string")) && (file.omittedPrefixSources === undefined || isMapOf(file.omittedPrefixSources, (sources) => Array.isArray(sources) && sources.every((source) => typeof source === "string"))) && (file.disabledPrefixes === undefined || Array.isArray(file.disabledPrefixes) && file.disabledPrefixes.every((prefix) => typeof prefix === "string")) && validPolicy && validOmissionPolicies && (file.omittedKeys === undefined || Array.isArray(file.omittedKeys) && file.omittedKeys.every((key) => typeof key === "string")) ? (file                ) : null;
   }
   return null;
 }
@@ -1053,9 +1167,9 @@ __define("packages/sync/src/fileHealth.ts", function (exports, __require) {
   __export(exports, "noteFileHealth", () => noteFileHealth);
   __export(exports, "holdsBack", () => holdsBack);
   __export(exports, "pullSettled", () => pullSettled);
-                                                  
 
-                                                                                                     
+
+
 
 function noteFileHealth(state            , files             , now        , giveUp        ) {
   const setAside = (id        ) => state.files[id]?.k === "bad";
@@ -1164,7 +1278,7 @@ function dropBatch(state            , batch            ) {
   if (!state.applying?.length) delete state.applying;
 }
 
-                                                                       
+
 
 async function writeAhead(state            , prefix        , keys                  , now        , options               = {})                      {
   const persist = options.persistApplying;
@@ -1228,7 +1342,7 @@ function startApplying(state            , now        , options               = {
   if (!state.applying.length) delete state.applying;
 }
 
-                                           
+
 const recovering = new WeakMap                        ();
 const reapplied = new WeakMap                    ();
 
@@ -1287,8 +1401,8 @@ const { ABSENT, launchOf, queueRecovered } = __require("packages/sync/src/applyB
 const { dropBase, putBase, visible } = __require("packages/sync/src/scopeKeys.ts");
 const { own } = __require("packages/sync/src/scopeState.ts");
 
-                                                                       
-                                                                                                        
+
+
 
 const nativeJson = (extraction            , key        ) => {
   if (!extraction.values.has(key)) return ABSENT;
@@ -1323,7 +1437,7 @@ function valueAt(chain        , hypothesis        )         {
 const holds = (chain                    , json        ) => !!chain?.some((s) => s.to === json || s.from === json);
 const leftOver = (chain        , json        , savesWhole         ) => (!savesWhole || chain.some((s) => s.partial)) && holds(chain, json);
 
-                                                                                                                            
+
 
 async function tryHypothesis(state            , chains                     , hypothesis        , first            , extractWith                    )                 {
   const overrides = new Map                ();
@@ -1395,6 +1509,64 @@ async function recoverBatches(state            , prefix        , first          
   keepUnresolved(state, batches, resolved);
   queueRecovered(state, queue);
   return extraction;
+}
+
+});
+__define("packages/sync/src/snapshotMetadata.ts", function (exports, __require) {
+  __export(exports, "snapshotPrefixes", () => snapshotPrefixes);
+  __export(exports, "snapshotOmissionPolicies", () => snapshotOmissionPolicies);
+  __export(exports, "snapshotCoverage", () => snapshotCoverage);
+  __export(exports, "snapshotDisabledPolicy", () => snapshotDisabledPolicy);
+  __export(exports, "saveSnapshotMetadata", () => saveSnapshotMetadata);
+const { own, putOwn } = __require("packages/sync/src/scopeState.ts");
+
+function snapshotPrefixes(state            , options              ) {
+  const disabled = options.disabledPrefixes ?? state.disabledPrefixes ?? options.omittedPrefixes;
+  return {
+    disabled,
+    drop: options.dropPrefixes ?? options.omittedPrefixes ?? state.disabledPrefixes ?? [],
+    localOmissions: options.snapshotOmittedPrefixes ?? disabled ?? [],
+  };
+}
+
+function snapshotOmissionPolicies(state            , device        , vv                        , localOmissions          , allow         ) {
+  const policies = Object.assign(Object.create(null), state.omissionPolicies ?? {})                                  ;
+  const previous = own(policies, device);
+  const prefixes = [...new Set(localOmissions)].sort();
+  if (allow && (!previous || previous.prefixes.length !== prefixes.length || previous.prefixes.some((prefix, index) => prefix !== prefixes[index]))) {
+    putOwn(policies, device, { device, seq: Math.max(vv[device] ?? 0, (previous?.seq ?? 0) + 1), prefixes });
+  }
+  return policies;
+}
+
+function snapshotCoverage(state            , policies                                ) {
+  const sources = Object.assign(Object.create(null), Object.fromEntries(Object.entries(state.omittedPrefixSources ?? {}).map(([prefix, writers]) => [prefix, [...writers]])))                            ;
+  for (const [prefix, writers] of Object.entries(sources)) {
+    const remaining = writers.filter((writer) => own(policies, writer) ? own(policies, writer) .prefixes.includes(prefix) : true);
+    if (remaining.length) sources[prefix] = remaining;
+    else delete sources[prefix];
+  }
+  for (const [writer, policy] of Object.entries(policies)) for (const prefix of policy.prefixes) putOwn(sources, prefix, [...new Set([...(own(sources, prefix) ?? []), writer])].sort());
+  return { sources, prefixes: Object.keys(sources).sort() };
+}
+
+function snapshotDisabledPolicy(state            , device        , at        , vv                        , prefixes                      , override                                ) {
+  if (override) return override;
+  if (!prefixes) return state.disabledPolicy;
+  if (state.disabledPolicy?.prefixes.join("\0") === prefixes.join("\0")) return state.disabledPolicy;
+  const previous = state.disabledPolicy?.device === device ? state.disabledPolicy.seq + 1 : 0;
+  return { device, at, seq: Math.max(vv[device] ?? 0, previous), prefixes: [...prefixes] };
+}
+
+function saveSnapshotMetadata(state            , sources                          , omissionPolicies                                , omittedKeys          , at        , policy                                ) {
+  if (Object.keys(sources).length) state.omittedPrefixSources = sources;
+  else delete state.omittedPrefixSources;
+  if (Object.keys(omissionPolicies).length) state.omissionPolicies = omissionPolicies;
+  else delete state.omissionPolicies;
+  if (omittedKeys.length) state.omittedKeys = omittedKeys;
+  else delete state.omittedKeys;
+  state.snapshotAt = at;
+  if (policy) state.disabledPolicy = { ...policy, prefixes: [...policy.prefixes] };
 }
 
 });
@@ -1494,35 +1666,35 @@ const { canonical } = __require("packages/sync/src/canon.ts");
 const { restoreJournal } = __require("packages/sync/src/scope.ts");
 const { dropBase, putBase, putRecord } = __require("packages/sync/src/scopeKeys.ts");
 const { emptyScope } = __require("packages/sync/src/scopeState.ts");
-                                                                                
 
-                    
-                        
-                                                 
-                                                
-                                                 
-                                                             
-                                                         
-  
 
-                              
-       
-                 
-                  
-                       
-                                     
-                       
-              
-                          
-                          
-                                                 
-                               
-                                                   
-                                             
-                                      
-                                           
-                                
-  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 let companion                        = null;
 let savedJSON = "";
@@ -1657,7 +1829,7 @@ function fingerprint(c                )         {
     .sort()
     .map((name) => {
       const s = c.scopes[name] ;
-      return [name, s.seq, s.journal?.length ?? 0, s.outbox.length, Object.keys(s.files).length, s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, JSON.stringify(s.vv), JSON.stringify(s.extra), JSON.stringify(s.seen), JSON.stringify(s.skippedOversized)].join("|");
+      return [name, s.seq, s.journal?.length ?? 0, s.outbox.length, Object.keys(s.files).length, s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, JSON.stringify(s.vv), JSON.stringify(s.extra), JSON.stringify(s.seen), JSON.stringify(s.skippedOversized), JSON.stringify(s.disabledPrefixes), JSON.stringify(s.disabledPolicy), JSON.stringify(s.omittedPrefixSources), JSON.stringify(s.omissionPolicies), JSON.stringify(s.omittedKeys)].join("|");
     });
   return JSON.stringify([c.folder, c.clock, scopes, c.sends, c.acks, c.bookmarks, c.logins, c.floors, c.pulled, c.visited, c.due, c.removals, c.ghosts, c.sent]);
 }
@@ -1686,6 +1858,7 @@ function viewIsNew(json        )          {
 
 });
 __define("packages/sync/src/companion/cycle.ts", function (exports, __require) {
+  __export(exports, "peersSupportSnapshotCoverage", () => peersSupportSnapshotCoverage);
   __export(exports, "runCompanionCycle", () => runCompanionCycle);
   __export(exports, "companionView", () => companionView);
   __export(exports, "companionSend", () => companionSend);
@@ -1701,35 +1874,36 @@ const { fromLegacyUrl } = __require("packages/sync/src/companion/legacy.ts");
 const { pruneQueuedLogins, queuedLogins } = __require("packages/sync/src/companion/saves.ts");
 const { buildView, dataOwner, defaultProfileId, liveProfiles } = __require("packages/sync/src/companion/view.ts");
 const { host, loaded, save, viewIsNew } = __require("packages/sync/src/companion/state.ts");
+const { disabledPolicyForScopes } = __require("packages/sync/src/companion/syncPolicy.ts");
 
-                                                    
 
-                          
-               
-               
-                     
-                             
-                           
-                               
-                        
-  
 
-                                                                                                                          
-                                                                        
 
-                    
-                      
-              
-                       
-                            
-                      
-                    
-                  
-                  
-                     
-                                            
-                 
-  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 const APP = "app";
 const GHOST_MS = 30 * 86_400_000;
@@ -1780,12 +1954,27 @@ const persistJournal =
     if (host().persistJournal(scope, JSON.stringify(batches.map((batch) => JSON.stringify(batch)))) !== "ok") throw new Error("couldn't save the sync journal");
   };
 
-const scopeOptions = (scope        , profile         , driveOptions              )               => ({
+const scopeOptions = (scope        , profile         , driveOptions              , disabledPrefixes           = [], disabledPolicy                               , canOmitDisabled = false, retiring = false, device = "")               => ({
   ...driveOptions,
   persist: persistJournal(scope),
   compactAfterFiles: Infinity,
+  omittedPrefixes: disabledPrefixes,
+  disabledPrefixes,
+  ...(disabledPolicy ? { disabledPolicy } : {}),
+  dropPrefixes: canOmitDisabled ? disabledPrefixes : [],
+  preservePrefixes: [...new Set([...disabledPrefixes, ...(profile ? ["h:"] : [])])],
+  allowOmittedDeletes: retiring && profile ? [`tabs:${device}`] : [],
+  snapshotOmittedPrefixes: canOmitDisabled ? [...new Set(disabledPrefixes)] : [], allowOmittedCoverage: canOmitDisabled,
   ...(profile ? { expired: historyExpired } : {}),
 });
+
+function peersSupportSnapshotCoverage(state                        )          {
+  const devices = Object.entries(state?.records ?? {}).filter(([key, record]) => key.startsWith("dev:") && record.v !== null);
+  return devices.length > 0 && devices.every(([, record]) =>
+    typeof record.v === "object" && record.v !== null && !Array.isArray(record.v) &&
+    (record.v                           ).snapshotCoverage === 1,
+  );
+}
 
 function dropFrom                                          (list     , scope        , keys             )      {
   return keys.size ? list.filter((x) => x.scope !== scope || !keys.has(x.key)) : list;
@@ -1820,7 +2009,10 @@ async function runCompanionCycle(input            )                       {
   };
   const run = async (scope        , adapters           , profile         ) => {
     const state = (c.scopes[scope] ??= emptyScope());
-    const options = scopeOptions(scope, profile, driveOptions);
+    const appState = c.scopes[APP];
+    const canOmitDisabled = peersSupportSnapshotCoverage(appState);
+    const { disabledPrefixes, disabledPolicy } = disabledPolicyForScopes(appState, state);
+    const options = scopeOptions(scope, profile, driveOptions, disabledPrefixes, disabledPolicy, canOmitDisabled, retiring, device);
     const passes = retiring && !state.joined ? 2 : 1;
     let remaining = 0;
     for (let pass = 0; pass < passes; pass++) {
@@ -2080,10 +2272,10 @@ __define("packages/sync/src/companion/adapters.ts", function (exports, __require
 const { assignPositions } = __require("packages/sync/src/order.ts");
 const { hlcWall } = __require("packages/sync/src/hlc.ts");
 const { visible } = __require("packages/sync/src/scope.ts");
-                                                                                         
-                                                            
 
-                                                                    
+
+
+
 
 const DAY_MS = 86_400_000;
 const HISTORY_WINDOW_MS = 90 * DAY_MS;
@@ -2092,18 +2284,18 @@ const MAX_DEVICE_TABS = 30;
 const MAX_VISIT_TIMES = 50;
 const SAME_VISIT_MS = 1;
 
-                                                                                            
 
-                                                                               
-                                                                                   
 
-                                                                            
-                                                 
-                        
-                                                                                                   
-                                                 
-                                                             
-                                                                                                                               
+
+
+
+
+
+
+
+
+
+
 
 const isWebUrl = (url        ) => /^https?:\/\//i.test(url);
 
@@ -2120,7 +2312,7 @@ function deviceAdapter(device        , name        , retiring         , ghosts  
   return {
     prefix: "dev:",
     extract: (_base, _queued, now) => ({
-      values: retiring ? new Map() : new Map([[key, { n: name, k: "phone", f: ["send"], s: dayOf(now) }                      ]]),
+      values: retiring ? new Map() : new Map([[key, { n: name, k: "phone", f: ["send"], s: dayOf(now), snapshotCoverage: 1 }                      ]]),
       ignore: (k) => k !== key && !old.has(k),
     }),
     apply: () => true,
@@ -2157,16 +2349,16 @@ function unionTimes(a          , b          )           {
 
 const keptTimes = (times          )           => (times.length > MAX_VISIT_TIMES ? unionTimes(times.filter((t) => Number.isFinite(t)), []) : times);
 
-                       
-                                         
-                     
-                    
-                                 
-                                  
-                             
-                                                  
-                       
-  
+
+
+
+
+
+
+
+
+
+
 
 function historyAdapter(ctx                )          {
   return {
@@ -2245,12 +2437,12 @@ function historyAdapter(ctx                )          {
   };
 }
 
-                    
-                
-                             
-                    
-                                                   
-  
+
+
+
+
+
+
 
 function sendsAdapter(ctx             )          {
   return {
@@ -2285,11 +2477,11 @@ function sendsAdapter(ctx             )          {
   };
 }
 
-                     
-                
-                              
-                                                   
-  
+
+
+
+
+
 
 const sameLogin = (record         , value            ) => {
   const r = record                                          ;
@@ -2319,12 +2511,12 @@ function loginsAdapter(ctx              )          {
   };
 }
 
-                        
-                
-                    
-                          
-                                                   
-  
+
+
+
+
+
+
 
 const sameValue = (a         , b         ) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -2429,7 +2621,7 @@ __define("packages/sync/src/companion/saves.ts", function (exports, __require) {
   __export(exports, "queuedLogins", () => queuedLogins);
   __export(exports, "pruneQueuedLogins", () => pruneQueuedLogins);
   __export(exports, "companionSaveLogin", () => companionSaveLogin);
-                                                   
+
 const { loginsAdapter } = __require("packages/sync/src/companion/adapters.ts");
 const { escapedBytes, fillableOrigin, isSeal, LOGIN_SAVE_LIFETIME_MS, LONGEST_USERNAME, MOST_PENDING_LOGINS } = __require("packages/sync/src/companion/logins.ts");
 const { loaded, save } = __require("packages/sync/src/companion/state.ts");
@@ -2497,11 +2689,11 @@ __define("packages/sync/src/companion/logins.ts", function (exports, __require) 
   __export(exports, "LOGIN_SAVE_LIFETIME_MS", () => LOGIN_SAVE_LIFETIME_MS);
   __export(exports, "viewLogins", () => viewLogins);
 const { visible } = __require("packages/sync/src/scope.ts");
-                                                   
 
-                                                                             
-                                                                    
-                                                                          
+
+
+
+
 
 const LONGEST_SEALED = 8192;
 const LONGEST_USERNAME = 512;
@@ -2605,39 +2797,39 @@ const { lastVisitOf } = __require("packages/sync/src/companion/adapters.ts");
 const { viewLogins } = __require("packages/sync/src/companion/logins.ts");
 const { themeOf } = __require("packages/sync/src/companion/theme.ts");
 
-                                            
+
 
 const MAX_HISTORY_ITEMS = 2_000;
 const MAX_BOOKMARK_DEPTH = 100;
 
-                            
-                                                                                          
 
-                                                                                                                                 
-                                                                                                                   
-                                                                                      
-                                                                         
-                                                                             
-                                                                                                                            
-                                                                                                                                                            
-                                                                                     
-                    
-                 
-               
-                       
-                      
-                     
-                          
-                        
-                               
-                                                                     
-                            
-                         
-                      
-  
-                                                                                                                                              
-                                                                                                             
-                                                                                                                                                                            
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 const str = (v         , fallback = "") => (typeof v === "string" ? v : fallback);
 const optStr = (v         ) => (typeof v === "string" && v ? v : null);
@@ -2701,8 +2893,8 @@ function sendTargets(scope                        , me        , devices         
     .map((d) => d.id);
 }
 
-                                                                                                    
-                                                                                       
+
+
 
 function pinnedArea(scope                        )                        {
   if (!scope) return { tiles: [], sections: [] };
@@ -3022,12 +3214,12 @@ function folderChildren(parentOf                     , keys          , fallback 
 });
 __define("packages/sync/src/companion/theme.ts", function (exports, __require) {
   __export(exports, "themeOf", () => themeOf);
-                                                   
 
-                                                                                                     
-                                                             
-                                                                                                                                                  
-                                                                                                                                                            
+
+
+
+
+
 
 function hex(n         ) {
   const v = typeof n === "number" && Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0;
@@ -3087,6 +3279,20 @@ function themeOf(app            , syncId        , profileTheme         )        
   const dark = themeLookOf(t.dark, angles?.d ?? (t.dark                                       )?.angle ?? lightAngle);
   const mode = t.mode === "light" || t.mode === "dark" ? t.mode : "auto";
   return { colors, darkColors: colorsOf(t.dark), mode, look, dark };
+}
+
+});
+__define("packages/sync/src/companion/syncPolicy.ts", function (exports, __require) {
+  __export(exports, "disabledPolicyForScopes", () => disabledPolicyForScopes);
+const { newerPolicy } = __require("packages/sync/src/snapshotIngest.ts");
+
+
+function disabledPolicyForScopes(appState                        , state            ) {
+  const appPolicy = appState?.disabledPolicy, scopePolicy = state.disabledPolicy;
+  const policy = appPolicy && scopePolicy ? newerPolicy(appPolicy, scopePolicy) ? appPolicy : scopePolicy : appPolicy ?? scopePolicy;
+  const prefixes = policy?.prefixes ?? appState?.disabledPrefixes ?? state.disabledPrefixes ?? [];
+  const disabledPolicy = policy && policy.prefixes.length === prefixes.length && policy.prefixes.every((prefix, index) => prefix === prefixes[index]) ? policy : undefined;
+  return { disabledPrefixes: prefixes, disabledPolicy };
 }
 
 });

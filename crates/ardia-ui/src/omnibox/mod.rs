@@ -250,6 +250,7 @@ pub struct CommandPanel {
     remote: Vec<String>,
     remote_sites: Vec<(String, String)>,
     remote_for: String,
+    remote_round: u64,
     typed: String,
     edited: bool,
     completion: String,
@@ -464,6 +465,7 @@ impl CommandPanel {
             remote: Vec::new(),
             remote_sites: Vec::new(),
             remote_for: String::new(),
+            remote_round: 0,
             typed: String::new(),
             edited: false,
             completion: String::new(),
@@ -549,6 +551,7 @@ impl CommandPanel {
         self.provider_enter = None;
         self.remote_sites.clear();
         self.remote_for.clear();
+        self.remote_round = self.remote_round.wrapping_add(1);
         self.shown_rows_key = None;
         self.waiting_rows = None;
         self.hosts = None;
@@ -810,6 +813,9 @@ impl CommandPanel {
         self.split_from = state
             .active_tab(window.as_str())
             .is_some_and(|t| !t.url.is_empty());
+        if self.remote_request(state, window).is_none() {
+            self.forget_remote();
+        }
         let prevent = deleting || inserted_many(&before, &self.typed);
         self.rebuild(state, window, prevent, now, &indexed, cx);
     }
@@ -1589,26 +1595,47 @@ impl CommandPanel {
         Some((profile, url, self.remote_key()))
     }
 
+    pub fn begin_remote(&mut self, state: &BrowserState, window: &WindowId) -> Option<RemoteAsk> {
+        self.remote_round = self.remote_round.wrapping_add(1);
+        let (profile, url, key) = self.remote_request(state, window)?;
+        Some(RemoteAsk {
+            profile,
+            url,
+            key,
+            round: self.remote_round,
+        })
+    }
+
     pub fn take_remote(
         &mut self,
-        key: &str,
-        body: &str,
+        ask: &RemoteAsk,
+        body: Option<&str>,
         state: &BrowserState,
         window: &WindowId,
         now: i64,
         cx: &mut gpui::App,
     ) {
-        if !self.open || key != self.remote_key() {
+        if !self.open || ask.round != self.remote_round || ask.key != self.remote_key() {
             return;
         }
+        let Some(body) = body else {
+            self.drop_remote(state, window, now, cx);
+            return;
+        };
         let parsed = ardia_state::omnibox::engines::parse_remote_suggestions(body);
         self.remote = parsed.queries;
         self.remote_sites = parsed.sites;
-        self.remote_for = key.to_owned();
+        self.remote_for = ask.key.clone();
         self.rebuild_for_remote(state, window, now, cx);
     }
 
-    pub fn drop_remote(
+    fn forget_remote(&mut self) {
+        self.remote.clear();
+        self.remote_sites.clear();
+        self.remote_for.clear();
+    }
+
+    fn drop_remote(
         &mut self,
         state: &BrowserState,
         window: &WindowId,
@@ -1618,12 +1645,11 @@ impl CommandPanel {
         if self.remote_for.is_empty() {
             return;
         }
-        let shown = self.open && self.remote_fits_typed();
-        self.remote.clear();
-        self.remote_sites.clear();
-        self.remote_for.clear();
+        let shown = self.remote_fits_typed();
+        self.forget_remote();
         if shown {
             self.rebuild_for_remote(state, window, now, cx);
+            self.show_waiting_rows(cx);
         }
     }
 
@@ -1649,6 +1675,13 @@ impl CommandPanel {
             .as_ref()
             .map(|scope| format!("Search {}  ⇥", scope.name))
     }
+}
+
+pub struct RemoteAsk {
+    pub profile: ardia_state::ProfileId,
+    pub url: String,
+    pub key: String,
+    pub round: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]

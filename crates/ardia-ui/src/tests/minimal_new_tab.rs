@@ -446,6 +446,34 @@ fn clicking_into_an_extensions_new_tab_split_pane_keeps_the_keyboard_there(
         page_focused && !root_focused && !waiting,
         "the clicked field keeps the keyboard (page={page_focused} root={root_focused} waiting={waiting})"
     );
+
+    for url in ["https://example.com/next", EXTENSION_NEW_TAB] {
+        browser.act(
+            cx,
+            Action::UpdatePage {
+                tab: home.clone(),
+                update: PageUpdate {
+                    url: Some(url.to_owned()),
+                    ..PageUpdate::default()
+                },
+            },
+        );
+        browser.redraw(cx);
+    }
+    let parked = browser
+        .handle
+        .update(cx, |view, window, _cx| view.focus.is_focused(window))
+        .expect("the window is open");
+    assert!(
+        parked,
+        "Back to the extension page after leaving it parks the keyboard again"
+    );
+    browser.typed(cx, "h");
+    assert_eq!(
+        browser.view(cx, |view| view.panel.typed().to_owned()),
+        "h",
+        "the first key after Back opens the omnibar"
+    );
 }
 
 #[gpui::test]
@@ -510,7 +538,11 @@ fn back_and_forward_between_an_article_and_an_extensions_new_tab_page_keep_the_k
     browser.redraw(cx);
     let article_focused = browser
         .handle
-        .update(cx, |view, window, cx| view.natives.focus(&tab, window, cx))
+        .update(cx, |view, window, cx| {
+            let focused = view.natives.focus(&tab, window, cx);
+            view.pane_focused(tab.clone(), window, cx);
+            focused
+        })
         .expect("the window is open");
     assert!(article_focused, "the article starts with the keyboard");
     browser.act(

@@ -129,7 +129,7 @@ pub struct BrowserWindowView {
     glow_end_task: Option<(Instant, Task<()>)>,
     pending_page_focus: Option<(TabId, Instant)>,
     extension_home_shown: Option<TabId>,
-    clicked_page: Option<TabId>,
+    clicked_page: Option<(TabId, String)>,
     rename_opened_by_press: bool,
     page_focus_wait: Option<Task<()>>,
     page_focus_consent: Option<Option<ardia_telemetry::consent::Consent>>,
@@ -3054,12 +3054,16 @@ impl BrowserWindowView {
         self.on_store(Topics::ALL, window, cx);
     }
 
-    fn pane_focused(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        self.clicked_page = Some(tab.clone());
+    pub(crate) fn pane_focused(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_tab().is_some_and(|active| active.id == tab) {
             return;
         }
-        if self.visible_tabs().iter().any(|shown| shown.id == tab) {
+        if let Some(shown) = self
+            .visible_tabs()
+            .into_iter()
+            .find(|shown| shown.id == tab)
+        {
+            self.clicked_page = Some((tab.clone(), shown.url.clone()));
             self.dispatch(Action::ActivateTab { tab }, window, cx);
         }
     }
@@ -3117,6 +3121,7 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.forget_clicked_page_once_left();
         let Some(tab) = self.state.active_tab(self.window_id.as_str()).cloned() else {
             self.extension_home_shown = None;
             return;
@@ -3149,12 +3154,18 @@ impl BrowserWindowView {
         }
     }
 
-    fn clicked_page_holds_focus(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let active = self.active_tab().map(|tab| tab.id.clone());
+    fn forget_clicked_page_once_left(&mut self) {
+        let active = self
+            .active_tab()
+            .map(|tab| (tab.id.clone(), tab.url.clone()));
         if self.clicked_page.is_some() && self.clicked_page != active {
             self.clicked_page = None;
         }
-        self.clicked_page.clone().is_some_and(|tab| {
+    }
+
+    fn clicked_page_holds_focus(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        self.forget_clicked_page_once_left();
+        self.clicked_page.clone().is_some_and(|(tab, _)| {
             self.natives
                 .focus_handle(&tab, cx)
                 .is_some_and(|handle| handle.is_focused(window))

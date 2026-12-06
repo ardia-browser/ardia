@@ -190,6 +190,47 @@ impl AppCoordinator {
         self.bridge.lock().handoffs.held(tab)
     }
 
+    pub(crate) fn hand_off_after_auto(&self, tab: &TabId) -> bool {
+        let state = self.store().snapshot();
+        let Some(listed) = state.tab(tab.as_str()) else {
+            return false;
+        };
+        let window = listed.window_id.clone();
+        let site = site_of(&listed.url);
+        let id = next_id();
+        let (reply, _answer) = oneshot::channel();
+        let pending = Pending {
+            id: id.clone(),
+            connection: 0,
+            card: HandoffCard {
+                id: id.clone(),
+                site,
+                reason: "Ardia's local reader could not finish this one. Solve it to carry on."
+                    .to_owned(),
+                hint: None,
+                collapsed: false,
+            },
+            reply,
+        };
+        if self.begin_handoff(tab.clone(), pending).is_err() {
+            return false;
+        }
+        self.notice_handoff(tab, &window, &id);
+        let weak = self.weak();
+        let tab = tab.clone();
+        self.spawn(async move {
+            let _ = crate::counted::sleep_under(
+                "challenge-auto-handoff",
+                std::time::Duration::from_secs(MAX_SECONDS),
+            )
+            .await;
+            if let Some(c) = weak.upgrade() {
+                c.end_handoff(&tab, &id, Outcome::Timeout);
+            }
+        });
+        true
+    }
+
     pub(crate) fn handoff_room(&self, tab: &TabId) -> Result<(), &'static str> {
         self.bridge.lock().handoffs.room_for(tab)
     }

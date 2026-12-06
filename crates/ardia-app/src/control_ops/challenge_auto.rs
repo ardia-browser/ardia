@@ -57,6 +57,13 @@ pub fn start(c: &AppCoordinator, tab: &TabId) {
                 crate::counted::sleep_under("challenge-auto-round", Duration::from_millis(1500))
                     .await;
         }
+        if let Some(c) = weak.upgrade() {
+            if c.handoff_held(&tab) || !c.hand_off_after_auto(&tab) {
+                ardia_telemetry::counts::count("challenge_auto_handoff_skipped");
+            } else {
+                ardia_telemetry::counts::count("challenge_auto_handoff");
+            }
+        }
         RUNNING.with(|running| running.remove(&tab));
     });
 }

@@ -50,7 +50,7 @@ pub fn model_dir(c: &AppCoordinator) -> PathBuf {
         .join(ID)
 }
 
-pub fn status(c: &AppCoordinator) -> Status {
+pub fn status(_c: &AppCoordinator) -> Status {
     BOOK.with(|book| book.clone())
 }
 

@@ -5404,6 +5404,23 @@ mod macos {
             "hidden traffic lights hide their native host"
         );
 
+        unsafe {
+            let _: () = msg_send![
+                ns_window,
+                windowWillEnterFullScreen: std::ptr::null_mut::<AnyObject>()
+            ];
+        }
+        let visible_on_fullscreen_entry: Bool =
+            unsafe { msg_send![titlebar_container, isHidden] };
+        assert!(
+            !visible_on_fullscreen_entry.as_bool(),
+            "fullscreen entry reveals the native titlebar before AppKit uses its controls"
+        );
+
+        window.set_native_titlebar_visibility(false);
+        let hidden_again: Bool = unsafe { msg_send![titlebar_container, isHidden] };
+        assert!(hidden_again.as_bool(), "hidden traffic lights hide their native host");
+
         window.set_native_titlebar_visibility(true);
         let visible: Bool = unsafe { msg_send![titlebar_container, isHidden] };
         assert!(

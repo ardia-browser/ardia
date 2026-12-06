@@ -120,7 +120,7 @@ impl GroupUi {
             if hovered {
                 entry.ancestors = ancestors;
                 entry.left_at = None;
-            } else {
+            } else if entry.left_at.is_none() {
                 entry.left_at = Some(now);
             }
         } else if hovered {
@@ -349,6 +349,34 @@ mod tests {
         crate::sidebar::motion_clock::advance(fade);
         assert!(ui.innermost(&outer));
         assert!(!ui.leaving());
+    }
+
+    #[test]
+    fn a_remounted_departed_group_keeps_its_first_departure_time() {
+        struct Clock;
+        impl Drop for Clock {
+            fn drop(&mut self) {
+                crate::sidebar::motion_clock::run_freely();
+            }
+        }
+
+        crate::sidebar::motion_clock::step_by_hand();
+        let _clock = Clock;
+        let mut ui = GroupUi::default();
+        let outer = GroupId::new("outer");
+        let inner = GroupId::new("inner");
+        let fade = Duration::from_millis(HOVER_CARD_FADE_MS);
+
+        ui.set_hovered(&outer, Vec::new(), true);
+        ui.set_hovered(&inner, vec![outer.clone()], true);
+        ui.set_hovered(&inner, vec![outer.clone()], false);
+        crate::sidebar::motion_clock::advance(fade / 2);
+        ui.set_hovered(&inner, Vec::new(), false);
+        crate::sidebar::motion_clock::advance(fade / 2);
+        assert!(
+            ui.innermost(&outer),
+            "a second departure report must not restart the fade"
+        );
     }
 
     #[test]

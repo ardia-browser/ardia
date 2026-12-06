@@ -6,6 +6,14 @@ use gpui::{Bounds, MouseButton, Pixels, Point, TestAppContext, VisualTestContext
 
 use super::support::Browser;
 
+struct SteppedMotionClock;
+
+impl Drop for SteppedMotionClock {
+    fn drop(&mut self) {
+        crate::sidebar::motion_clock::run_freely();
+    }
+}
+
 fn selector(prefix: &str, tab: &TabId) -> &'static str {
     Box::leak(format!("{prefix}:{}", tab.as_str()).into_boxed_str())
 }
@@ -300,6 +308,8 @@ fn a_row_dropped_between_two_tiles_lands_between_them(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn top_apps_slide_between_slots_while_a_tile_is_rearranged(cx: &mut TestAppContext) {
+    crate::sidebar::motion_clock::step_by_hand();
+    let _motion_clock = SteppedMotionClock;
     let browser = Browser::open(cx);
     let pinned = docked(
         &browser,
@@ -330,6 +340,7 @@ fn top_apps_slide_between_slots_while_a_tile_is_rearranged(cx: &mut TestAppConte
         home_gap.map(|bounds| bounds.origin),
         "the pinned grid rebuilds when the target slot changes"
     );
+    crate::sidebar::motion_clock::advance(Duration::from_millis(20));
     visual.executor().advance_clock(Duration::from_millis(20));
     visual.update(|window, cx| {
         window.simulate_next_frame(cx);
@@ -381,6 +392,7 @@ fn top_apps_slide_between_slots_while_a_tile_is_rearranged(cx: &mut TestAppConte
         second_after_release.origin,
         first.origin
     );
+    crate::sidebar::motion_clock::advance(Duration::from_millis(100));
     visual.executor().advance_clock(Duration::from_millis(100));
     visual.update(|window, cx| {
         window.simulate_next_frame(cx);
@@ -395,6 +407,7 @@ fn top_apps_slide_between_slots_while_a_tile_is_rearranged(cx: &mut TestAppConte
         second_after_release.origin,
         second_later.origin
     );
+    crate::sidebar::motion_clock::advance(Duration::from_millis(800));
     visual.executor().advance_clock(Duration::from_millis(800));
     visual.update(|window, cx| {
         window.simulate_next_frame(cx);

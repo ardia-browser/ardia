@@ -330,7 +330,7 @@ fn top_apps_slide_between_slots_while_a_tile_is_rearranged(cx: &mut TestAppConte
         home_gap.map(|bounds| bounds.origin),
         "the pinned grid rebuilds when the target slot changes"
     );
-    visual.executor().advance_clock(Duration::from_millis(100));
+    visual.executor().advance_clock(Duration::from_millis(20));
     visual.update(|window, cx| {
         window.simulate_next_frame(cx);
     });
@@ -338,22 +338,11 @@ fn top_apps_slide_between_slots_while_a_tile_is_rearranged(cx: &mut TestAppConte
     let second_mid = visual
         .debug_bounds(selector("tile", &pinned[1]))
         .expect("the second tile remains visible while it moves");
-    visual.executor().advance_clock(Duration::from_millis(800));
-    visual.update(|window, cx| {
-        window.simulate_next_frame(cx);
-    });
-    visual.run_until_parked();
-    let second_settled = visual
-        .debug_bounds(selector("tile", &pinned[1]))
-        .expect("the second tile remains visible after it settles");
     assert!(
-        second_mid.origin.x < second_before.origin.x
-            && second_mid.origin.x > first.origin.x
-            && second_settled.origin == first.origin,
-        "the second tile slides into the lifted tile's home: before={:?}, mid={:?}, settled={:?}",
+        second_mid.origin.x < second_before.origin.x && second_mid.origin.x > first.origin.x,
+        "the second tile slides toward the lifted tile's home: before={:?}, mid={:?}",
         second_before.origin,
-        second_mid.origin,
-        second_settled.origin
+        second_mid.origin
     );
     let active_drag = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| {
         (s.dragging.clone(), s.kind, s.lifted)
@@ -383,6 +372,38 @@ fn top_apps_slide_between_slots_while_a_tile_is_rearranged(cx: &mut TestAppConte
         motion.to_x
     );
     release(&mut visual, target);
+    let second_after_release = visual
+        .debug_bounds(selector("tile", &pinned[1]))
+        .expect("the second tile remains visible after release");
+    assert!(
+        second_after_release.origin.x > first.origin.x,
+        "the second tile keeps its spring after release: release={:?}, target={:?}",
+        second_after_release.origin,
+        first.origin
+    );
+    visual.executor().advance_clock(Duration::from_millis(100));
+    visual.update(|window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    visual.run_until_parked();
+    let second_later = visual
+        .debug_bounds(selector("tile", &pinned[1]))
+        .expect("the second tile remains visible as it settles");
+    assert!(
+        second_later.origin.x < second_after_release.origin.x,
+        "the second tile continues toward its committed slot after release: release={:?}, later={:?}",
+        second_after_release.origin,
+        second_later.origin
+    );
+    visual.executor().advance_clock(Duration::from_millis(800));
+    visual.update(|window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    visual.run_until_parked();
+    let second_settled = visual
+        .debug_bounds(selector("tile", &pinned[1]))
+        .expect("the second tile remains visible after it settles");
+    assert_eq!(second_settled.origin, first.origin);
 }
 
 #[gpui::test]

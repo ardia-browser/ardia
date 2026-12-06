@@ -1256,7 +1256,8 @@ pub fn pinned_grid(
             .child(drag::pin_slot_zone(c))
             .into_any_element();
     }
-    let animate = dragged_tile.is_some() || dragged_folder.is_some();
+    let tile_cells_moving = drag_motion::tile_cells_moving(c.window.id.as_str());
+    let animate = dragged_tile.is_some() || dragged_folder.is_some() || tile_cells_moving;
     let mut children: Vec<AnyElement> = cells
         .iter()
         .enumerate()
@@ -1300,7 +1301,7 @@ pub fn pinned_grid(
         .child(retired_backdrop_sweep(c))
         .on_drop(move |drag: &TabDrag, window, cx| drop_ctx.drop(drag, window, cx))
         .children(grid_rows(children, columns))
-        .when(rings_moving, |this| {
+        .when(rings_moving || tile_cells_moving, |this| {
             this.child(crate::sidebar::tab_row::frame_pump())
         })
         .into_any_element()

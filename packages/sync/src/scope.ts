@@ -316,7 +316,7 @@ export async function compact(state: ScopeState, transport: Transport, scope: st
   if (options.maxPayloadBytes !== undefined && utf8Size(payload) > options.maxPayloadBytes) return false;
   for (const key of dropped) {
     dropRecord(state, key);
-    dropBase(state, key);
+    if (!state.unapplied.includes(key)) dropBase(state, key);
   }
   const id = await transport.write(scope, payload);
   state.files[id] = { d: device, k: "snapshot", vv, at: now, b: payload.length };

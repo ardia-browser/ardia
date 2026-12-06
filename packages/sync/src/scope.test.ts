@@ -82,6 +82,18 @@ test("an oversized expired-key list leaves records and bases untouched", async (
   assert.equal(folder.fileCount(), 0);
 });
 
+test("compaction keeps the reconciliation base for a deletion that still needs application", async () => {
+  const folder = new Folder();
+  folder.now = 2_000_000_000_000;
+  const state = emptyScope();
+  state.records["x:deleted"] = { h: "00g4ruo00.0000.devB", v: null, o: ["devB", 1] };
+  state.base["x:deleted"] = canonical("still present locally");
+  state.unapplied.push("x:deleted");
+  await compact(state, folder.transport("devA"), "s", "devA", folder.now, {}, true);
+  assert.equal(state.records["x:deleted"], undefined);
+  assert.equal(state.base["x:deleted"], canonical("still present locally"));
+});
+
 type Entry = { payload: string; hiddenFrom: Set<string>; partialFor: Set<string>; at: number };
 class Folder {
   scopes = new Map<string, Map<string, Entry>>();

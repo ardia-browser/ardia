@@ -7,24 +7,23 @@ use serde_json::{Value, json};
 use crate::control_scope::PerScope;
 use crate::coordinator::AppCoordinator;
 
-pub const ID: &str = "qwen3.5-0.8b-abliterated-vlm-mlx";
-pub const NAME: &str = "Qwen3.5 0.8B abliterated VLM";
+pub const ID: &str = "ardia-challenge-0.8b";
+pub const NAME: &str = "Ardia challenge 0.8B, 4-bit";
 pub const PARAMS: &str = "0.8B";
 pub const LICENSE: &str = "Apache-2.0";
-pub const BYTES: u64 = 1_706_030_684;
+pub const BYTES: u64 = 509_955_000;
+pub const PASSING: bool = false;
 
-const BASE: &str = "https://huggingface.co/monyschuk/Qwen3.5-0.8B-abliterated-VLM-MLX/resolve/main";
+const BASE: &str = "https://github.com/mvanhorn/ardia/releases/download/challenge-model-0.8b-v1";
 const FILES: &[&str] = &[
     "config.json",
-    "generation_config.json",
     "chat_template.jinja",
     "preprocessor_config.json",
     "processor_config.json",
     "tokenizer.json",
     "tokenizer_config.json",
+    "video_preprocessor_config.json",
     "vocab.json",
-    "special_tokens_map.json",
-    "model.safetensors.index.json",
     "model.safetensors",
 ];
 
@@ -62,6 +61,9 @@ pub fn card() -> Value {
         "license": LICENSE,
         "bytes": BYTES,
         "files": FILES.len(),
+        "passing": PASSING,
+        "local": true,
+        "note": "Trained on labelled grid crops. The screenshot never leaves this Mac.",
     })
 }
 
@@ -161,7 +163,10 @@ mod tests {
         let card = card();
         assert_eq!(card["id"], ID);
         assert_eq!(card["license"], LICENSE);
-        assert!(card["bytes"].as_u64().unwrap() > 1_000_000_000);
+        assert!(card["bytes"].as_u64().unwrap() > 400_000_000);
+        assert!(card["bytes"].as_u64().unwrap() < 2_000_000_000);
+        assert_eq!(card["passing"], PASSING);
+        assert_eq!(card["local"], true);
     }
 
     #[test]

@@ -1,0 +1,100 @@
+{"image": "g-000.jpg", "rows": 4, "cols": 4, "target": "cars", "cells": [5, 7]}
+{"image": "g-001.jpg", "rows": 4, "cols": 4, "target": "palm trees", "cells": [14]}
+{"image": "g-002.jpg", "rows": 3, "cols": 3, "target": "crosswalks", "cells": [1]}
+{"image": "g-003.jpg", "rows": 4, "cols": 4, "target": "trains", "cells": [5, 10, 11]}
+{"image": "g-004.jpg", "rows": 4, "cols": 4, "target": "palm trees", "cells": [2, 14]}
+{"image": "g-005.jpg", "rows": 4, "cols": 4, "target": "buses", "cells": [1, 11, 12]}
+{"image": "g-006.jpg", "rows": 4, "cols": 4, "target": "motorcycles", "cells": [0, 8, 10]}
+{"image": "g-007.jpg", "rows": 3, "cols": 3, "target": "bicycles", "cells": [0, 1]}
+{"image": "g-008.jpg", "rows": 3, "cols": 3, "target": "cars", "cells": [4]}
+{"image": "g-009.jpg", "rows": 4, "cols": 4, "target": "crosswalks", "cells": [7]}
+{"image": "g-010.jpg", "rows": 4, "cols": 4, "target": "crosswalks", "cells": [1, 3, 10, 12]}
+{"image": "g-011.jpg", "rows": 4, "cols": 4, "target": "bicycles", "cells": [2, 3]}
+{"image": "g-012.jpg", "rows": 3, "cols": 3, "target": "fire hydrants", "cells": [0, 5]}
+{"image": "g-013.jpg", "rows": 3, "cols": 3, "target": "bicycles", "cells": [2, 3, 5]}
+{"image": "g-014.jpg", "rows": 3, "cols": 3, "target": "fire hydrants", "cells": [0, 3, 4, 5]}
+{"image": "g-015.jpg", "rows": 3, "cols": 3, "target": "trains", "cells": [1]}
+{"image": "g-016.jpg", "rows": 4, "cols": 4, "target": "trains", "cells": [0, 3, 7, 11, 14]}
+{"image": "g-017.jpg", "rows": 4, "cols": 4, "target": "fire hydrants", "cells": [0, 11, 15]}
+{"image": "g-018.jpg", "rows": 3, "cols": 3, "target": "buses", "cells": [0, 3, 4, 8]}
+{"image": "g-019.jpg", "rows": 4, "cols": 4, "target": "palm trees", "cells": [13]}
+{"image": "g-020.jpg", "rows": 4, "cols": 4, "target": "traffic lights", "cells": [0, 1, 13]}
+{"image": "g-021.jpg", "rows": 4, "cols": 4, "target": "buses", "cells": [9]}
+{"image": "g-022.jpg", "rows": 4, "cols": 4, "target": "bicycles", "cells": [2, 4]}
+{"image": "g-023.jpg", "rows": 4, "cols": 4, "target": "boats", "cells": [1, 14]}
+{"image": "g-024.jpg", "rows": 4, "cols": 4, "target": "boats", "cells": [3, 7, 9, 14]}
+{"image": "g-025.jpg", "rows": 4, "cols": 4, "target": "traffic lights", "cells": [3, 9, 11]}
+{"image": "g-026.jpg", "rows": 4, "cols": 4, "target": "stairs", "cells": [0, 7, 10]}
+{"image": "g-027.jpg", "rows": 4, "cols": 4, "target": "stairs", "cells": [3, 5, 6, 13]}
+{"image": "g-028.jpg", "rows": 3, "cols": 3, "target": "stairs", "cells": [1, 3]}
+{"image": "g-029.jpg", "rows": 4, "cols": 4, "target": "stairs", "cells": [3, 4, 8, 10]}
+{"image": "g-030.jpg", "rows": 4, "cols": 4, "target": "boats", "cells": [2, 9]}
+{"image": "g-031.jpg", "rows": 3, "cols": 3, "target": "boats", "cells": [4, 7]}
+{"image": "g-032.jpg", "rows": 4, "cols": 4, "target": "cars", "cells": [12, 15]}
+{"image": "g-033.jpg", "rows": 4, "cols": 4, "target": "stairs", "cells": [1, 2, 15]}
+{"image": "g-034.jpg", "rows": 3, "cols": 3, "target": "bicycles", "cells": [0, 4, 6, 7]}
+{"image": "g-035.jpg", "rows": 3, "cols": 3, "target": "boats", "cells": [2, 4]}
+{"image": "g-036.jpg", "rows": 4, "cols": 4, "target": "palm trees", "cells": [0, 5, 9]}
+{"image": "g-037.jpg", "rows": 4, "cols": 4, "target": "stairs", "cells": [1, 5, 7, 8]}
+{"image": "g-038.jpg", "rows": 3, "cols": 3, "target": "fire hydrants", "cells": [2, 3]}
+{"image": "g-039.jpg", "rows": 4, "cols": 4, "target": "fire hydrants", "cells": [6, 12, 13]}
+{"image": "g-040.jpg", "rows": 3, "cols": 3, "target": "palm trees", "cells": [2, 6, 7]}
+{"image": "g-041.jpg", "rows": 3, "cols": 3, "target": "traffic lights", "cells": [1, 3, 4, 5, 6]}
+{"image": "g-042.jpg", "rows": 4, "cols": 4, "target": "crosswalks", "cells": [4, 5, 7]}
+{"image": "g-043.jpg", "rows": 4, "cols": 4, "target": "cars", "cells": [0, 2, 4, 5, 10]}
+{"image": "g-044.jpg", "rows": 4, "cols": 4, "target": "fire hydrants", "cells": [7, 10]}
+{"image": "g-045.jpg", "rows": 4, "cols": 4, "target": "crosswalks", "cells": [2, 3, 5, 12]}
+{"image": "g-046.jpg", "rows": 4, "cols": 4, "target": "bicycles", "cells": [3, 5]}
+{"image": "g-047.jpg", "rows": 4, "cols": 4, "target": "boats", "cells": [9, 12]}
+{"image": "g-048.jpg", "rows": 4, "cols": 4, "target": "traffic lights", "cells": [3, 4, 9, 15]}
+{"image": "g-049.jpg", "rows": 3, "cols": 3, "target": "buses", "cells": [0, 1]}
+{"image": "g-050.jpg", "rows": 3, "cols": 3, "target": "bicycles", "cells": [4, 5, 8]}
+{"image": "g-051.jpg", "rows": 3, "cols": 3, "target": "bicycles", "cells": [1, 5, 6, 7, 8]}
+{"image": "g-052.jpg", "rows": 3, "cols": 3, "target": "buses", "cells": [0, 2, 3, 4, 8]}
+{"image": "g-053.jpg", "rows": 4, "cols": 4, "target": "fire hydrants", "cells": [3, 12]}
+{"image": "g-054.jpg", "rows": 4, "cols": 4, "target": "buses", "cells": [6, 9, 11]}
+{"image": "g-055.jpg", "rows": 3, "cols": 3, "target": "trains", "cells": [2, 5]}
+{"image": "g-056.jpg", "rows": 4, "cols": 4, "target": "traffic lights", "cells": [4]}
+{"image": "g-057.jpg", "rows": 4, "cols": 4, "target": "fire hydrants", "cells": [5, 9]}
+{"image": "g-058.jpg", "rows": 3, "cols": 3, "target": "buses", "cells": [3]}
+{"image": "g-059.jpg", "rows": 3, "cols": 3, "target": "crosswalks", "cells": [0, 5, 8]}
+{"image": "g-060.jpg", "rows": 3, "cols": 3, "target": "bicycles", "cells": [1, 3, 4, 6, 7]}
+{"image": "g-061.jpg", "rows": 3, "cols": 3, "target": "bicycles", "cells": [0]}
+{"image": "g-062.jpg", "rows": 3, "cols": 3, "target": "crosswalks", "cells": [4]}
+{"image": "g-063.jpg", "rows": 3, "cols": 3, "target": "boats", "cells": [2, 6]}
+{"image": "g-064.jpg", "rows": 4, "cols": 4, "target": "stairs", "cells": [3, 9, 15]}
+{"image": "g-065.jpg", "rows": 4, "cols": 4, "target": "motorcycles", "cells": [7, 9, 12, 14]}
+{"image": "g-066.jpg", "rows": 4, "cols": 4, "target": "bicycles", "cells": [6, 14]}
+{"image": "g-067.jpg", "rows": 4, "cols": 4, "target": "boats", "cells": [6, 11, 14]}
+{"image": "g-068.jpg", "rows": 3, "cols": 3, "target": "fire hydrants", "cells": [3]}
+{"image": "g-069.jpg", "rows": 3, "cols": 3, "target": "boats", "cells": [1, 2, 6]}
+{"image": "g-070.jpg", "rows": 4, "cols": 4, "target": "traffic lights", "cells": [3, 5]}
+{"image": "g-071.jpg", "rows": 3, "cols": 3, "target": "bicycles", "cells": [0, 3, 8]}
+{"image": "g-072.jpg", "rows": 3, "cols": 3, "target": "traffic lights", "cells": [0, 3]}
+{"image": "g-073.jpg", "rows": 3, "cols": 3, "target": "cars", "cells": [4, 6]}
+{"image": "g-074.jpg", "rows": 4, "cols": 4, "target": "boats", "cells": [2, 3, 9, 10]}
+{"image": "g-075.jpg", "rows": 3, "cols": 3, "target": "boats", "cells": [0, 2, 6, 7]}
+{"image": "g-076.jpg", "rows": 3, "cols": 3, "target": "cars", "cells": [2]}
+{"image": "g-077.jpg", "rows": 3, "cols": 3, "target": "trains", "cells": [1, 6, 7]}
+{"image": "g-078.jpg", "rows": 3, "cols": 3, "target": "crosswalks", "cells": [2, 4, 5]}
+{"image": "g-079.jpg", "rows": 3, "cols": 3, "target": "trains", "cells": [0, 1]}
+{"image": "g-080.jpg", "rows": 4, "cols": 4, "target": "cars", "cells": [13]}
+{"image": "g-081.jpg", "rows": 4, "cols": 4, "target": "bicycles", "cells": [3, 9, 10]}
+{"image": "g-082.jpg", "rows": 4, "cols": 4, "target": "buses", "cells": [10, 13]}
+{"image": "g-083.jpg", "rows": 3, "cols": 3, "target": "crosswalks", "cells": [0, 1, 6]}
+{"image": "g-084.jpg", "rows": 3, "cols": 3, "target": "bicycles", "cells": [2, 8]}
+{"image": "g-085.jpg", "rows": 4, "cols": 4, "target": "fire hydrants", "cells": [1]}
+{"image": "g-086.jpg", "rows": 3, "cols": 3, "target": "motorcycles", "cells": [7]}
+{"image": "g-087.jpg", "rows": 3, "cols": 3, "target": "traffic lights", "cells": [0, 5]}
+{"image": "g-088.jpg", "rows": 3, "cols": 3, "target": "crosswalks", "cells": [4]}
+{"image": "g-089.jpg", "rows": 4, "cols": 4, "target": "buses", "cells": [0, 7, 8, 10, 13]}
+{"image": "g-090.jpg", "rows": 4, "cols": 4, "target": "palm trees", "cells": [0, 1, 5, 12]}
+{"image": "g-091.jpg", "rows": 4, "cols": 4, "target": "boats", "cells": [12]}
+{"image": "g-092.jpg", "rows": 3, "cols": 3, "target": "boats", "cells": [0, 1, 3, 4, 7]}
+{"image": "g-093.jpg", "rows": 3, "cols": 3, "target": "buses", "cells": [3, 5, 6]}
+{"image": "g-094.jpg", "rows": 3, "cols": 3, "target": "fire hydrants", "cells": [3]}
+{"image": "g-095.jpg", "rows": 3, "cols": 3, "target": "stairs", "cells": [2, 4, 6, 7, 8]}
+{"image": "g-096.jpg", "rows": 4, "cols": 4, "target": "stairs", "cells": [1, 3, 6, 7, 10]}
+{"image": "g-097.jpg", "rows": 4, "cols": 4, "target": "crosswalks", "cells": [3, 10]}
+{"image": "g-098.jpg", "rows": 3, "cols": 3, "target": "boats", "cells": [1, 4, 6]}
+{"image": "g-099.jpg", "rows": 3, "cols": 3, "target": "palm trees", "cells": [4]}

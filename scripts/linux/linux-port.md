@@ -39,99 +39,37 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   Logins, cookies, extensions, history and site settings carry over with nothing copied, and the web UI can still open the folder. `ardia-launch`
   passes that folder as `--user-data-dir`, and the app reaches the same answer (`cli::kept_engine_dir_for`), since the
   app refuses an engine folder it doesn't expect; both compare folders the way `readlink -m` does
-  (`cli::resolved_folder`, component by component, following links as they resolve), so a missing `ardia-gpui` behind
-  a linked parent matches on both sides. A `--user-data-dir` naming that same folder (a relaunch carries it) keeps it;
+  (`cli::resolved_folder` canonicalizes the longest part that exists and resolves the rest one component at a time),
+  so a missing `ardia-gpui` behind a linked parent matches on both sides. A `--user-data-dir` naming that same folder (a relaunch carries it) keeps it;
   one naming any other folder turns the rule off on both sides. Launches the engine doesn't host the GPUI app in
   (`--headless`, `--type` and a last `--ardia-shell` of `webui`, matching `ShouldLoadAppLibrary`, each matched after
   trimming ASCII whitespace as Chromium does, a bare `--ardia-shell` clearing an earlier value) never get it, so
   headless keeps Chromium's throwaway profile. `--dump-dom`, `--print-to-pdf` and `--screenshot` without
   `--headless` still host the GPUI app, so they keep the earlier profile like any other launch. Without that profile,
   Chromium lives in `ardia-gpui/Chromium`.
-- **The documents are imported once** (`crates/ardia-app/src/webui_import.rs`), before the store opens. The start
-  first finishes or rolls back any interrupted import (`recover_for_start`), then decides and takes any backup of an
-  earlier GPUI or React Native folder, then imports (`hosted_desktop::adopt_before_import`), so the backup sees the
-  folder as it was before any import. A valid `linux-webui-imported.json` counts as adopted (`has_valid_marker`), so
-  a folder only the import filled is never backed up, on that start or a later one.
+- **The documents are imported once** (`crates/ardia-app/src/webui_import.rs`), before the store opens and after
+  any backup of an earlier GPUI or React Native folder is decided and taken. A valid `linux-webui-imported.json`
+  counts as adopted (`has_valid_marker`), so a folder only the import filled is never backed up, on that start or a
+  later one.
   - Only listed document names are read (`importable`): the session, the shared documents the GPUI app reads and
-    `pins-backup-<ms>[-<n>].json`, never `ardia.lock`, the marker, the journal or `Backups`. The data folder is opened
-    once with `O_NOFOLLOW` (`DataFolder::open`); its real path comes from that descriptor and must not overlap
-    `$XDG_CONFIG_HOME/ardia`, itself opened the same way, checked before the instance lock is claimed or any journal
-    replayed, both by path prefix and by device and inode: the data folder's identity must not match
-    `$XDG_CONFIG_HOME/ardia`, `Default` or `Default/Ardia` or any of their parents, and none of those three may match the
-    data folder or any of its parents, so a bind mount of either folder onto the other or one of those is refused too.
-    The lock is opened with `openat` on that descriptor, and recovery and the import work only through the pinned
-    descriptors; every folder below is opened with `openat` and nothing is opened through a link.
-  - The files are copied into a staging folder in `ardia-gpui`, `linux-session.json` becoming `session.json` (same
-    schema; a session without `version` is stamped 9, as the web UI read it). Its bytes, read through the staging
-    descriptor, must pass the loader's own primary-session check (`usable_session`), or nothing moves.
-  - `linux-webui-import.journal` is written atomically before the first rename. Files the GPUI app already had
-    under those names (a 0.2.50-nightly.5 start, which opened onboarding) move to
-    `Backups/before-linux-webui-import-<ms>/`, the staged files move in, `linux-webui-imported.json` records it, and
-    the journal goes. The web UI's folder is only read. When the GPUI app already has a telemetry choice
-    (`telemetry.json`), none of the earlier app's telemetry documents (the choice, its queue, its daily state) is
-    carried over, so a choice made in the new app, an opt-out included, always stands.
-  - A failure rolls back from the journal at once. A crash leaves the journal, which the next start replays before
-    it opens the store: rolled back exactly, or finished if the marker is already in place. If that fails, or the
-    journal names anything its own stamp and the allowlist don't account for (`journal_problem`), the start stops
-    rather than open a half-imported store. The journal records each file's SHA-256 and must list the session and
-    at most 512 files; rollback does every lookup first, keeps the journal on any error but a missing file that is already back at its live name, removes
-    only files whose content matches their digest, and never restores a set-aside file over one it didn't put there.
-    Every move into, out of and back to a live name is an exclusive rename (`renameat2` with `RENAME_NOREPLACE`,
-    `renameatx_np` with `RENAME_EXCL` on macOS) and nothing else: where the filesystem has neither, nothing is
-    linked and unlinked in its place. Before it creates anything, the import moves a file it made inside a fresh
-    private `.linux-webui-import-probe-` folder; if that move isn't available it stops there, and cleanup elsewhere
-    leaves files where they are. A file is only checked and dropped after it has been moved into a private (0700)
-    folder made for that call inside the staging folder: `.holding-<pid>-<ns>-<n>` for what rollback takes out of
-    the profile, `.checking-<pid>-<ns>-<n>` for staged files being cleared. Replay reads only the holding folders: a
-    held entry that is the same file (device and inode) as the live name is dropped when it is the imported copy (a
-    take-out cut short, so the live copy is taken out again) and kept otherwise; a held imported copy is dropped; a
-    held file that can't be read stops replay with the journal kept, so a later start checks it; anything else (a
-    folder, a changed file) goes back to its name. Before such a file goes back, the journal is rewritten to list it
-    as kept, so however often replay is interrupted that name and the original set aside for it are left alone. A
-    checking folder only ever returns files to the staging folder; if one can't be made (a full disk) or a staged
-    file whose inode matches can't be read, clearing stops with an error, and once the journal has been written it
-    stays so the next start clears them. Files staged by a failed import are removed only if they are still the
-    files it created, by device, inode and the SHA-256 of what it wrote. Recovery opens the staging folder once and
-    hands that descriptor to rollback and commit. A folder (a holding or checking folder, the staging folder, the
-    set-aside folder or a `Backups` folder the import made) is removed by moving it (exclusively where the
-    filesystem can, otherwise with a plain rename, since nothing can be at that name yet) into a fresh private
-    `.retiring-` folder, checking it is the one opened and empty, and removing it there; otherwise it is moved back
-    or left. A folder with anything in it is never moved, and when a set-aside file can't go back to its name the
-    set-aside folder and `Backups` stay where the journal names them. `Backups` counts as the import's only when its
-    own `mkdir` made it; the journal is rewritten with that folder's device and inode before anything is set aside,
-    and rollback removes it only if it is still that folder. A copy stops at the 64 MiB cap without writing past it,
-    so cleanup can check and remove it, and a held file over the cap can't be the imported copy, so replay puts it
-    back rather than stopping. The journal records each staged file's device and inode, and rollback takes a live
-    file out only when it is that very file with the recorded SHA-256, so a file another writer put at a target
-    before the install is never removed. The set-aside folder counts as the import's only once its own `mkdir` made
-    it and, opened right after, it is empty and owned by this user; only then is its identity journaled. Once
-    journaled, rollback requires that very folder: if it is gone or replaced, the journal stays. The journal also
-    records a phase: until right before the first install it is `staging`, and replay in that phase never takes a
-    live file out; in-process rollback takes out only targets this run installed. A committed import is finished
-    without opening `Backups`, even when it has a recorded removal to settle, and rollback opens `Backups` only when
-    the journal records the set-aside folder or a `Backups` the import made. A marker that exists but can't be read
-    or parsed, or isn't a regular file, stops the start with the journal and the folder untouched rather than
-    counting as uncommitted. The journal records the staging folder's identity too. Replay looks at the staging name
-    without following links before opening anything and opens it only when it is a folder with that identity,
-    checking the identity again on the opened folder; anything else there (a file, a link, an unreadable or
-    different folder) is left untouched, so a committed import finishes without it and a rollback stops. When
-    rollback has to make the staging folder again, the journal first marks it pending, and rollback itself uses the
-    folder it made only if it is empty and owned by this user, and the next start adopts a pending folder only on
-    the same terms. A directory listing that fails partway is an error, never a shorter list. Emptiness is judged by
-    raw directory entries, so a name that isn't UTF-8 still counts. A folder being removed is moved into a
-    `.retiring-` folder under its own name, and the journal records that holder, the name and the folder's identity
-    first; replay finishes only that recorded removal (an empty folder that is still the recorded one is removed,
-    anything else goes back, and if it can't go back the journal stays) and never looks at other `.retiring-`
-    folders. The journal write that ends a removal also drops the identity of the set-aside folder or `Backups` it
-    removed, so no crash can leave a journal that requires a folder already gone; a new removal never starts while
-    one is recorded or after an earlier step of the rollback failed. A new set-aside folder, `Backups` and the
-    staging folder are synced, with their parents, before the journal names them. A versionless session that
-    stamping would push over the cap is refused before it is written, the stamped copy is recorded for cleanup from
-    the moment it is created and its record moves to `session.json` as it is renamed there, and every byte a copy
-    writes is hashed as it lands, so a partial copy still matches its digest. Staging folders no journal owns are
-    never swept. A marker that isn't yet synced to disk, or a journal that can't be cleared, stops the start; the
-    next start finishes the import.
-  - Counts: `linux_webui_imports`, `linux_webui_import_failures`, `linux_webui_import_recoveries`.
+    `pins-backup-<ms>[-<n>].json`, never `ardia.lock`, the marker or `Backups`. `Default` and `Default/Ardia` must be
+    real folders and each document a regular file opened with `O_NOFOLLOW`, so nothing is read through a link. Each
+    file is capped at 64 MiB and the import at 512 MiB and 512 files. A data folder that overlaps
+    `$XDG_CONFIG_HOME/ardia` (after resolving links) imports nothing.
+  - The files are copied into `ardia-gpui/.linux-webui-import/`, `linux-session.json` becoming `session.json` (same
+    schema; a session without `version` is stamped 9, as the web UI read it). It must pass the loader's own
+    primary-session check (`usable_session`), or nothing moves and the next start tries again. When the GPUI app
+    already has a telemetry choice (`telemetry.json`), none of the earlier app's telemetry documents (the choice, its
+    queue, its daily state) is carried over, so a choice made in the new app, an opt-out included, always stands.
+  - Files the GPUI app already had under those names (a 0.2.50-nightly.5 start, which opened onboarding) move to
+    `Backups/before-linux-webui-import-<ms>/`, the staged files move in, and `linux-webui-imported.json` is written
+    atomically last. `linux-webui-import.moving` is made durable before the first move and removed after the
+    marker. The web UI's folder is only read, so nothing is ever lost: a failure before anything moves leaves the
+    folder as it was and the start goes on; a crash or failure after that stops the start, and the next start clears
+    the staging folder and imports again, setting what is in the way aside once more. While the flag is there, a
+    retry that can't stage stops the start too, so a half import is never opened, and the marker lands only once
+    every document is in place, so a half import is never taken as done.
+  - Counts: `linux_webui_imports`, `linux_webui_import_failures`.
 
 ## Architecture
 
@@ -579,9 +517,9 @@ Command-line switches win over it.
 | `ARDIA_CLI_HOME`, `ARDIA_CLI_BIN_DIR`, `ARDIA_CLI_URL` | Passed to the `ardia` command's installer (absolute paths only for the first two). |
 | `XDG_DATA_HOME`, `HOME` | Give the default CLI home, `${XDG_DATA_HOME:-$HOME/.local/share}/ardia/cli`. |
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `HOME`, `PATH`, `XDG_CURRENT_DESKTOP` | Give the desktop folders (`LinuxDesktop()`): the autostart folder `${XDG_CONFIG_HOME:-$HOME/.config}/autostart`, the `applications` folders searched for `ardia.desktop` (the user's, then each of `${XDG_DATA_DIRS:-/usr/local/share:/usr/share}`), the folders searched for `xdg-settings`, `xdg-mime`, `env` and a link router's resolver (`omarchy-cmd-default-browser`), and the desktop names that pick how `xdg-settings` is run. Relative entries are dropped. |
-| `ARDIA_PACKAGE_DIR` | Only with an explicit `--user-data-dir`: the folder read for `VERSION` and `cli/` instead of the one holding `chrome`. For tests of a raw build tree. |
+| `ARDIA_PACKAGE_DIR` | Only with an explicit `--user-data-dir`: the folder read for `VERSION` and `cli/` instead of the one holding the browser binary. For tests of a raw build tree. |
 
-It also reads `VERSION` beside `chrome` and appends `DevToolsAcceptDebuggingConnections` to `--disable-features`, as
+It also reads `VERSION` beside the browser binary and appends `DevToolsAcceptDebuggingConnections` to `--disable-features`, as
 the Mac app does: chrome://inspect's approval mode would replace the process's one DevTools handler, the `ardia`
 command's token server.
 
@@ -785,8 +723,8 @@ python3 scripts/linux/package.py \
   the same tree. The Flatpak is built from the finished tarball (`linux_formats.py from-tarball --flatpak <path>`).
   `release.sh` builds all five and smoke-tests the tarball, the `.deb`, the `.rpm` and the AppImage.
 - **Launcher.** Every format starts through `lib/ardia/ardia-launch`, which decides the sandbox before it runs
-  `chrome`: user namespaces when the kernel allows them and AppArmor doesn't restrict them (or a profile grants
-  `userns` to this `chrome`), else the setuid-root `chrome-sandbox` beside it on a mount without `nosuid`. Otherwise it
+  `ardia`: user namespaces when the kernel allows them and AppArmor doesn't restrict them (or a profile grants
+  `userns` to this `ardia`), else the setuid-root `chrome-sandbox` beside it on a mount without `nosuid`. Otherwise it
   says why on stderr and exits 1, whatever the format: Ardia never runs without the sandbox on its own. A tarball run
   in place points at `sudo install.sh` or the `.deb`; an AppImage points at the `.deb` (the sandbox helper and the
   AppArmor profile) or at the `sysctl` that allows user namespaces for the reason it found. Only a user who passes
@@ -821,7 +759,11 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
 - **Compression.** package.py streams the tar through `xz -T0 -6`, every core at once.
 - **Archive contents.**
   - `bin/ardia`;
-  - `lib/ardia/chrome` and the Chromium runtime files from the allowlist in `scripts/linux/runtime_files.py`;
+  - `lib/ardia/ardia`, the engine's `chrome` renamed so the browser's processes are named `ardia`, and the Chromium
+    runtime files from the allowlist in `scripts/linux/runtime_files.py`;
+  - `lib/ardia/chrome`, a script that runs `ardia`, so a browser started before the rename finds its own path when it
+    restarts after an update. It can go once no supported release predates the rename. Chromium's singleton and Mesa's
+    per-application defaults still expect the name `chrome` ([known issue](../../spec/known-issues/linux-binary-name.md));
   - `lib/ardia/libardia_app.so`, and `lib/ardia/ardia-plugin-host` with `--plugin-host`;
   - `lib/ardia/Resources/Extensions/ublock` and `Resources/Extensions/ublock.fingerprint`;
   - `lib/ardia/VERSION` (with `--version`), one line with the Ardia version (`0.2.44`, `0.2.44-nightly.3`);
@@ -843,7 +785,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   checks the layout, starts it under Xvfb and drives it over `ArdiaControl.sock`.
   Test with a throwaway `--user-data-dir` and keep the sandbox on. The tarball has no setuid sandbox helper and the
   installed AppArmor profile does not cover a temporary extraction path, so the smoke run needs a host that lets the
-  extracted `chrome` create unprivileged user namespaces. On Ubuntu 23.10 and later that means
+  extracted `ardia` create unprivileged user namespaces. On Ubuntu 23.10 and later that means
   `kernel.apparmor_restrict_unprivileged_userns=0` (as the Linux workflow sets); otherwise the launcher refuses to
   start before `hello`.
 - **Installing.** `sudo ./ardia/install.sh` installs under `/usr`. It also accepts `--prefix /opt/ardia` and
@@ -887,7 +829,9 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
     deconfigure that dpkg rolls back keeps an admin's choice, and `postrm` unloads and deletes the profile (and its cache) on remove and purge.
 
   `scripts/linux/deb-install-test.sh <deb>` installs it with apt in `debian:13` and `ubuntu:24.04` containers (Ubuntu
-  with the apparmor package): the dependencies resolve, `ldd` finds every library, `ardia --version` runs,
+  with the apparmor package): the dependencies resolve, a build from before the rename (this `.deb` with the browser
+  moved back to `lib/ardia/chrome` and the profile attached there) upgrades to it while its browser runs, and that
+  browser relaunches through `lib/ardia/chrome` into `lib/ardia/ardia`, `ldd` finds every library, `ardia --version` runs,
   `chrome-sandbox` is setuid root, the browser alternatives and `curl` are there, the profile appears only with the
   4.0 ABI, and `apt purge` leaves the file system as it was before the install. apt retries each download and each
   image pull is retried, so a network flake doesn't fail it.
@@ -914,8 +858,9 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   `scripts/linux/rpm-install-test.sh <rpm>` installs it in `fedora:43` and `almalinux:9` with dnf (AlmaLinux
   keeps its `curl-minimal`, so a `curl` requirement would conflict there) and `opensuse/tumbleweed` with
   zypper (Tumbleweed with AppArmor's parser and ABI files, so its run covers the profile): the dependencies resolve,
-  an older build made from this one (`--older`, by default the version before it with a file only it carries)
-  upgrades to it and its own file goes, `rpm --verify` passes, `ldd` finds every library, `ardia --version` runs,
+  an older build made from this one (`--older`, by default the version before it with a file only it carries, and the
+  browser at `lib/ardia/chrome` with the profile attached there, as before the rename) upgrades to it, its own file
+  goes and `lib/ardia/chrome` becomes the relaunch script, `rpm --verify` passes, `ldd` finds every library, `ardia --version` runs,
   `chrome-sandbox` is setuid root, the desktop entries validate, the policy has no update action, `ardia-update kind`
   is `managed`, and removing it leaves the file system as it was (the desktop and icon caches the distribution
   regenerates aside).
@@ -930,7 +875,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
     `linux_formats.py flathub --version <version> --sha256 <tarball sha256> --out <folder>` writes the same manifest
     with the published tarball's URL, its metainfo and `cobalt.ini`: the files a Flathub submission needs.
   - **Sandbox.** In a Flatpak (`/.flatpak-info` and `FLATPAK_ID`), `ardia-launch` execs `cobalt`, the BaseApp's
-    launcher, which starts `/app/lib/ardia/chrome` through `zypak-wrapper.sh`: zypak stands in for the setuid
+    launcher, which starts `/app/lib/ardia/ardia` through `zypak-wrapper.sh`: zypak stands in for the setuid
     `chrome-sandbox` (kept, not setuid) with Flatpak's own sandbox. cobalt reads extra switches from
     `~/.var/app/dev.ardia.Ardia/config/ardia-flags.conf`, one per line. `ExposePids` is optional, so a host without
     Flatpak's expose-pids still starts without a dialog.
@@ -956,6 +901,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   icon, `cobalt.ini` and zypak are there, the permissions hold the grants above and nothing more of the home folder,
   `ardia-update kind` is `managed`, Ardia starts on Xvfb with a scratch data folder, loads a page and quits over
   its control socket with renderers and no `--no-sandbox` through zypak, and `flatpak uninstall --delete-data` leaves no app, export or data folder.
+  With `--drm` it also plays Widevine video in the first container ([linux-ci.md](linux-ci.md#widevine-check)).
 - **Arch.** `scripts/linux/arch/PKGBUILD` is the package `ardia-bin`: it downloads
   `Ardia-<version>-linux-x64.tar.xz` from the `v<version>` release, checks its pinned sha256 and installs it with the
   tarball's `install.sh`, then makes `chrome-sandbox` setuid root, as Arch's own `chromium` does, for kernels without
@@ -978,14 +924,14 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   `makepkg -si`. `pkaction --action-id dev.ardia.linux.reauthenticate` then lists the polkit action.
 - **Ubuntu.** On a host whose AppArmor reads the 4.0 ABI (`/etc/apparmor.d/abi/4.0`, Ubuntu 24.04 and later), an
   install without `--destdir` also writes `/etc/apparmor.d/ardia` and loads it with `apparmor_parser -r`. The profile
-  leaves `<prefix>/lib/ardia/chrome` unconfined and allows it user namespaces, which Ubuntu denies to unprivileged
+  leaves `<prefix>/lib/ardia/ardia` unconfined and allows it user namespaces, which Ubuntu denies to unprivileged
   programs and Chromium's sandbox needs. A staged install writes no profile, and an older AppArmor never gets the
   file, which it couldn't parse.
 
 - **Self-update helper.** `lib/ardia/ardia-update` (`scripts/linux/ardia-update`, bash) installs a release the
   browser downloaded. `ardia-update kind` prints one line: `appimage` (`$APPIMAGE` names a file whose folder the user
   can write, and when `$APPDIR` is set the helper runs from it), `managed` (inside a Flatpak, or pacman or rpm owns
-  `lib/ardia/chrome`, or a dpkg package other than `ardia`), `deb` (dpkg's `ardia` owns it), `tarball`, or
+  `lib/ardia/ardia`, or a dpkg package other than `ardia`), `deb` (dpkg's `ardia` owns it), `tarball`, or
   `unsupported <reason>`: `noVerifier` (no `lib/ardia/ardia-update-verify` that runs here), `noVersion`, `noKey`, and
   for deb and tarball `noPkexec` (no setuid pkexec) and
   `noPolicy` (the installed policy's update action doesn't name this helper, as for a tarball run in place).
@@ -1895,7 +1841,7 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
 
   Hosts installed for Chrome or Chromium, such as Bitwarden and KeePassXC, are found without changes, because Web
   Store installs keep their Chrome ids for `allowed_origins`. Two exceptions:
-  - 1Password talks only to browsers it knows, so add Ardia's binary to `/etc/1password/custom_allowed_browsers`;
+  - 1Password talks only to browsers it knows, so add Ardia's binary, `ardia`, to `/etc/1password/custom_allowed_browsers`;
   - Flatpak and Snap installs write manifests inside their sandbox, where Ardia doesn't look.
 
 ### Live folders
@@ -2193,12 +2139,12 @@ It works as on the Mac ([cli.md](../../spec/cli.md), [automation.md](../../spec/
   one (`minidump.ts`) and keeps the newest five of the browser and five of the other processes, as the Mac does. A
   report carries the process kind (from Chromium's `ptype` annotation), the signal and its code (`SIGSEGV`,
   `SEGV_MAPERR`), the engine version (Ardia's own version for a browser crash, from the `ardia-ver` annotation the
-  engine sets at startup from `VERSION`), the process's uptime, the build IDs of the files beside `chrome`, and the
+  engine sets at startup from `VERSION`), the process's uptime, the build IDs of the files beside the browser binary, and the
   crashing thread's frames as file plus offset: a frame-pointer walk from the signal's registers (Linux builds keep
   frame pointers), and when libc reused the frame pointer, from the first frame record on the stack. A dump written
   without a crash (`DumpWithoutCrashing`) is skipped. Nothing else from the dump leaves the shell: it holds stack
   memory, which can hold page content. The shared client sends it under the same consent as the Mac (sharing on only);
-  `chrome` is stripped, so its frames are offsets, named later against the engine's symbols by build ID.
+  the browser binary is stripped, so its frames are offsets, named later against the engine's symbols by build ID.
 - **One owner for the choice.** A window that isn't the telemetry owner (Settings, a second browser window) doesn't
   write `telemetry.json`. Turning sharing on or off, dismissing the new-tab question, starting or stopping a report's
   14-day watch and making the first anonymous ID are `choice` requests the owner runs (`telemetryChoice.ts`,
@@ -2239,9 +2185,9 @@ It works as on the Mac ([cli.md](../../spec/cli.md), [automation.md](../../spec/
 `xdg-settings` process and the replies. The file and process work runs on one thread-pool sequence, never on the UI
 thread. The reply shapes are the Mac's (`packages/shell/ios/SystemModule.swift`, `AppModule.swift`).
 
-- **This copy of Ardia.** The launcher is `<prefix>/bin/ardia`, found from the running `chrome`
-  (`<prefix>/lib/ardia/chrome`). A desktop entry counts only when its `Exec` program resolves to that launcher or to
-  `chrome` itself (symlinks followed; a bare name is looked up in `PATH`).
+- **This copy of Ardia.** The launcher is `<prefix>/bin/ardia`, found from the running `ardia`
+  (`<prefix>/lib/ardia/ardia`). A desktop entry counts only when its `Exec` program resolves to that launcher or to
+  `ardia` itself (symlinks followed; a bare name is looked up in `PATH`).
 - **The installed entry.** The first `ardia.desktop` in the `applications` folders, in XDG order, the one
   `scripts/linux/package.py` writes and `install.sh` installs with an absolute `Exec`. It must be `Type=Application`,
   not `Hidden`, start this copy and list `x-scheme-handler/http` and `x-scheme-handler/https` in `MimeType`. At most
@@ -2310,6 +2256,214 @@ Mac leaves `source` out too when it doesn't know.
 - **Capability.** `ArdiaShell.onOpenURLs` and `ArdiaShell.listenForOpenURLs`, in regular browser windows only.
 - **Unchanged.** The `ardia` command opens pages over its control connection, never by launching the browser, and a
   second launch without a URL still opens a window.
+
+### A second launch beside a running Ardia
+
+When the engine hosts the GPUI app, a second launch for the same data folder never becomes a second browser. A launch
+normally reaches the running browser through Chromium's process singleton, which hands over its command line as stock:
+links, a new window, `--incognito`, `chrome://` pages and the rest. That singleton only recognises a running owner
+named `chrome` (`IsChromeProcess`), though, so when its socket doesn't answer (cold launches racing the first one's
+`listen()`, or `/tmp/.org.chromium.Chromium.*` cleaned away during a long session) it unlinks a live `ardia`'s
+`SingletonLock`, and the launch would open Local State and the profile beside the running browser. This is a
+prerequisite for naming the Linux executable `ardia`.
+
+- **The profile lock** (`ClaimLocks` and `ClaimProfile`, called by `ClaimArdiaEngine` in
+  `ac_linux_hand_off_launch.cc`, with the rules in `ac_linux_hand_off.cc`, no Chromium and no `/proc` in it).
+  `chromium-linux-launch-config.patch` calls it in `PostEarlyInitialization` before the process singleton, in every
+  mode: the app library, `--headless`, `--ardia-shell=webui`, and launches whose `--data-dir` differs but whose
+  `--user-data-dir` is the same. It tries `flock(LOCK_EX | LOCK_NB)` on `<user data dir>/ardia-profile.lock` (made
+  `0600` with the folders `0700` if missing; opened `O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK` and refused unless it is a
+  regular file with one name that belongs to this user). Taken, it writes its pid and keeps the descriptor for the
+  life of the process, so the kernel lets go at exit; held, it keeps the descriptor without the lock. Unlike
+  `SingletonLock`, nothing unlinks it, so a running Ardia still owns its profile after a hand-off released the
+  singleton's links. A link, a FIFO, a second name or another user's file stops the launch. On a file system without
+  `flock` (`ENOLCK`, `EOPNOTSUPP` or `ENOSYS`), a `--headless` or `--ardia-shell=webui` launch goes on without a
+  profile lock, as stock Chromium would, while an app-library launch is refused, as the app's own `instance::claim`
+  would refuse it; any other `flock` error refuses every mode.
+- **The engine lock** (`ClaimEngine`, app-library mode only), taken after the profile lock so that two cold launches
+  can't each end up holding one of them (the singleton is a third lock, which the next bullet keeps in step). Only when
+  the profile lock is this launch's does it try `flock(LOCK_EX | LOCK_NB)` on `<data dir>/ardia-engine.lock`, made and
+  opened under the same rules. The owner check is the engine's own: the app's `ardia.lock` (`instance::claim`) is
+  checked to be a regular file with one name, but not for its owner. Taken, it writes its pid and keeps the descriptor
+  for the life of the process, and this launch is the engine for the folder. With the profile lock held elsewhere, or
+  the engine lock held by another engine, the launch keeps the descriptor without the lock and goes on to the singleton,
+  which hands it to the running browser as stock. The GPUI app later claims `ardia.lock`, a different file, in the same
+  process, so `instance::claim` is unaffected. Only `InitializeLinuxLaunchConfig` arms it, with the data folder the app
+  will use (`--data-dir`, `ARDIA_DATA_DIR`, else `${XDG_DATA_HOME:-~/.local/share}/ardia-gpui`) and the arguments as
+  launched, before it adds its own switches.
+- **The starting holder** (`AwaitStartingHolder`, in every mode). A launch that finds the profile lock held must not
+  make Chromium's singleton ahead of the launch that holds it: that launch, still on its way to the singleton, would
+  connect to this one's socket and wait 20 seconds for an answer that never comes, while this one waits on a control
+  socket the other can't open yet, and a link would be lost. So when the profile lock is held and `SingletonLock` names
+  no live process, `ClaimArdiaEngine` waits, retrying every 50 ms, until `SingletonLock` names a live browser here
+  (`LiveSingletonOwner`: an `ardia`, a `chrome` or this launch's own executable, never a child process, so a stale link
+  whose pid now belongs to another program keeps the wait; a healthy `chrome`, which the guard leaves to Chromium, ends
+  it too, and for a misjudged one the guard below then waits for its socket), the lock comes free, or the time runs out:
+  at most 3 seconds and never past the holder's tenth second of life. The holder is matched and aged from the lock file
+  alone (`ProfileLockHolder`), since a holder in another pid namespace, as a Flatpak launch beside a native one or
+  beside another Flatpak sandbox, has no `/proc` entry here: `SingletonLock` naming the pid the holder wrote into the
+  lock file ends the wait whatever this launch can resolve, as long as the link is no older than that write (a stale
+  link from an earlier run that reused the pid, common for the low pids in a sandbox, doesn't count, even when this
+  launch sees a browser at that pid). So once a launch holds both the singleton and the profile lock, it rewrites its
+  claim and then touches its own link (`RestampOwnSingletonLock`): a clock stepped back between the claim and the link
+  would otherwise leave its live link older than its claim, and a launch that takes the profile lock only after the
+  singleton, in the restart grace, linked `SingletonLock` before writing its claim. The holder's age is the time since
+  that write (`LockFileAge`, by `CLOCK_REALTIME`; a write time in the future keeps the full wait). A settled holder
+  (an Ardia restarting, or one that lost its singleton links) gets no wait, so those paths are unchanged.
+- **The profile guard** (`GuardProfile`, advisory, in every mode). Right after the locks, `ClaimArdiaEngine` reads
+  `<user data dir>/SingletonLock` as Chromium's `ParseLockPath` does (`host-pid`, split at the last `-`), and when that
+  names no such owner, the `ardia-profile-owner` record described below. When it names this host and a live process
+  other than this one or its descendants (the parent chain read from `/proc/<pid>/stat`, at most 16 steps, so a zygote
+  of this launch reusing a stale lock's pid counts as stale) whose executable Chromium's `IsChromeProcess` would take
+  for a stranger (not named `chrome`, as `/proc/<pid>/exe` reads, ` (deleted)` included, and named `ardia`, `chrome` or
+  like this executable once that suffix is gone) and whose `/proc/<pid>/cmdline` (at most 64 KiB) carries no `--type=`
+  switch before any `--` (a renderer, zygote or utility child that reused a stale lock's pid is no browser), the launch
+  gives `<user data dir>/SingletonSocket` up to 3 seconds to take a connection, cut short so it never waits past the
+  owner's tenth second of life (its start time from `/proc/<pid>/stat` against `CLOCK_BOOTTIME`; Chromium listens right
+  after it links `SingletonLock`, so an older owner without a socket has lost it and is not waited on, and later
+  launches beside it pay no wait), retrying every 100 ms and stopping early when the lock no longer names such a
+  process, so Chromium reaches that Ardia as stock instead of taking its links. It keeps what it read last (`SeenOwner`:
+  that pid and the raw `SingletonLock` target) for after the singleton. An owner past its tenth second still gets one
+  connection attempt, and the guard reports whether the socket answered (`OwnerSocket`). It refuses only a launch that
+  holds no profile lock because the file system has no `flock` (a `--headless` or `--ardia-shell=webui` launch; an app
+  launch needs the lock), and only when the socket stayed silent beside such an owner (`RefuseBesideSilentOwner`,
+  `PROFILE_IN_USE` with the line below naming that pid): Chromium would take that Ardia's singleton and unlink its
+  `SingletonLock`, and no lock of this launch's would stop it, so refusing first keeps that evidence in place for every
+  later launch. It connects where Chromium does: `SingletonSocket` is a symbolic link to Chromium's socket under `/tmp`,
+  so when it points at an absolute path the guard connects to that target (read with `readlink` again on every attempt,
+  `SocketBehind`, so a link Chromium makes during the wait is found), which keeps a long profile path within a socket
+  address; a socket it still can't address is retried like any other miss while the owner's age leaves wait time and
+  then counts as silent, so a launch without `flock` stays refused beside a live owner whatever its path. Every other
+  launch goes on, and the locks decide after the singleton. Its probe connection makes the running browser log an
+  invalid singleton message, which is harmless. `/proc`, `gethostname` and `readlink` of the owner's executable stay in
+  `ac_linux_hand_off_launch.cc`. A known edge: a first Ardia that creates `SingletonLock` between a second launch's
+  guard read and its singleton leaves that launch the 3-second grace below, during which the first Ardia's own
+  beside-check may refuse it. Another: the test is by name, so a stale `SingletonLock` whose pid now belongs to any
+  other live process named `ardia` that isn't a Chromium child (another profile's Ardia, say) reads as a live owner, and
+  a launch with both locks free is refused until that process exits, where stock Chromium would kill it. When the owner
+  changes during the wait, the wait is worked out again from the new owner's age, never past the first 3 seconds.
+- **After the singleton** (`HandOffAfterSingleton`, called right after it, so only by a launch that took it). Every
+  launch that holds the profile lock and, in app-library mode, the engine lock goes on. When either is held, it tries
+  them again in the same order, the engine lock only once the profile lock is its own, and unless the guard saw a live
+  singleton owner that is still starting it keeps trying for the restart grace below, keeping each one that comes free:
+  it becomes the browser only once it holds both. A launch whose profile lock is still held and that isn't an app launch
+  beside the engine holding its own data folder (a `--headless` or `--ardia-shell=webui` launch, or another `--data-dir`
+  on the same profile) releases the singleton once and exits `PROFILE_IN_USE` with `Ardia hand-off: Another Ardia (pid
+  N) is using the profile in <folder>, so this launch won't open that profile beside it. Quit it first, or give this
+  launch a profile folder of its own.`; it never opens the profile. When the guard saw no owner that is still starting
+  (a relaunch from Restart to Update or `chrome://restart` while the old process is still exiting: it has cleaned up its
+  singleton but not yet closed its descriptors), the launch keeps the singleton for a grace of up to 3 seconds, retrying
+  the locks every 50 ms. A connection `ArdiaControl.sock` accepts proves nothing, since a quitting Ardia's backlog still
+  completes connects, so only a reply counts. A launch with links sends its first link as an `open_url` request (the
+  peer checked as below) with the grace's end as the deadline: any reply line ends the grace, and after the release that
+  reply is read as the first link's answer and the rest follow, so no link goes twice. A hang-up or a failed write keeps
+  it retrying the locks for the rest of the grace without reconnecting: let go, the launch becomes the browser and the
+  first link opens as stock; still held at the end, it refuses with that reason and never resends the link. A reply
+  still pending at the grace's end is read on the same connection after the release. A launch without links, or one
+  carrying a switch below, keeps retrying the locks for the whole grace even when the socket answers. Let go within the
+  grace, the launch takes the locks and goes on as the browser with its singleton. Otherwise the singleton was taken
+  from a running Ardia, so the launch releases it (`ChromeProcessSingleton::Cleanup`, passed in from the patch) before
+  it waits on anything else or refuses, then hands off over the control socket. When the guard saw a live owner in
+  `SingletonLock` that is still starting (younger than its tenth second, or of unknown age), there is no grace: the
+  singleton was stolen, and that Ardia's app refuses to start while `SingletonLock` names another live Ardia. An owner
+  past its tenth second has passed that check, and one already gone (Chromium kills a browser that never acknowledged
+  the launch, and the dying process still holds its locks for a moment) gets the grace, so the launch becomes the
+  browser once those locks go, as stock Chromium would. An owner known only from the `ardia-profile-owner` record below
+  keeps the grace (with the earlier Ardia's `ardia.lock` too): that record outlives `SingletonLock`, so the owner may be
+  the Ardia this launch is restarting, and once the grace sees it go, the launch checks that it is gone and becomes the
+  browser. Such an owner lets go of `ardia.lock` when its host stops, before the process exits, so an app launch that
+  finds `ardia.lock` already free keeps checking that owner every 50 ms for the rest of the 3-second grace (counted from
+  the singleton) before it refuses; an owner `SingletonLock` named that is still starting is refused at once. Both new
+  locks go only when the old process ends, so a Restart to Update comes back only when the old process exits within that
+  grace; one that outlives it leaves the relaunch refused with `quit before it took this launch. Open Ardia again.` The
+  patch never calls `Cleanup` again: upstream's `Cleanup` unlinks whatever lock and socket are at those paths, which may
+  by then be another launch's.
+- **An Ardia from before both locks** (a browser from before the rename, still running as `/usr/lib/ardia/chrome
+  (deleted)`, say) holds neither lock, so once its `SingletonSocket` is gone nothing above stops a `--headless` or
+  `--ardia-shell=webui` launch, or one with another `--data-dir`, from taking the free locks and the stolen singleton
+  and opening the profile beside it. So after the singleton, in every mode, a launch whose guard saw an owner checks
+  that pid again (`MisjudgedProcess`, the guard's own test), even when it holds no profile lock because the file system
+  has no `flock`. Still a live Ardia that Chromium misjudges, the launch goes on only where the paths above already lead
+  elsewhere: an engine lock held by another engine hands off, and an app launch for its own data folder whose earlier
+  Ardia holds `ardia.lock` hands off to it. Otherwise it releases the singleton once and exits `PROFILE_IN_USE` with the
+  line above, naming that pid. Once the locks are settled and this launch holds them, it drops an owner it saw before
+  the singleton that has gone since (one that exited during the grace no longer refuses any launch mode), and it also
+  reads the owner again (`OwnerCheck::current`: `SingletonLock`, then the record below), so a launch that saw no owner
+  before the singleton, or one that has gone, still finds an Ardia recorded meanwhile. Every release of a singleton
+  taken from such an owner while this launch holds the profile lock (so the owner holds no lock and is that Ardia from
+  before the locks, never a newer launch passing through), or has none because the file system has no `flock` (where the
+  record is all that protects the profile; such a launch only gets here when the guard's connection was answered and the
+  socket vanished before Chromium's), first records it in `<user data dir>/ardia-profile-owner` (`RememberOwner`: a
+  symbolic link to the `SingletonLock` target plus `:` and the owner's start time from `/proc/<pid>/stat`, made under a
+  name of its own and renamed into place) and only then releases, so no launch sees neither `SingletonLock` nor the
+  record, and the next launch finds the same evidence after `Cleanup` unlinked the `SingletonLock`. `RememberOwner`
+  reports whether the record landed, and only when it did not (no start time, or something else at the record's path)
+  does the release put `SingletonLock` back after `Cleanup` (`PutBackSingletonLock`, a `symlink` that never replaces a
+  lock another launch made meanwhile). That is a last resort: a launch that connected to this launch's singleton socket
+  before `Cleanup` and lost the connection when this launch exited runs Chromium's `KillProcessByLockPath`, which sends
+  `SIGKILL` to whatever pid `SingletonLock` names without asking what it is, and a killed Ardia beats a second browser
+  on its profile. When no `SingletonLock` is left at all, that call reads a `pid` that upstream never initialises
+  (`ParseProcessSingletonLock` returns early); Ardia's engine builds with `is_official_build=true` and
+  `dcheck_always_on=false`, so Chromium's `init_stack_vars_zero` makes it 0 and nothing is killed, and
+  `test_hand_off.py` fails if those arguments change. A known gap: while the running Ardia has lost its singleton links,
+  each launch makes a singleton of its own for a moment, so launches started within milliseconds of each other can
+  connect to one that then releases and exits; each of them runs `KillProcessByLockPath`, and one that reads the
+  `SingletonLock` another just made kills that launch, whose link is lost without a message. The planned
+  `IsChromeProcess` patch also covers this (kill only a pid that stayed the one this launch connected to). The guard
+  reads that record only when `SingletonLock` names no owner, and only while its start time matches, so a reused pid
+  never matches it. An owner gone by then leaves nothing to record, and the launch goes on. A launch that settles both
+  locks in its favour while neither `SingletonLock` nor the record names a live owner removes a record left behind
+  (`ForgetOwner`, through `OwnerCheck::forget`), so a dead owner's record never outlives the next browser; only a launch
+  holding the profile lock does, so no other launch is writing one. The check and the record reach the core as functions
+  (`OwnerCheck`), so it stays free of Chromium and `/proc`.
+- **The hand-off.** The launch's URLs (Chromium's own reading of its arguments: `GetArgs`, each made a URL as
+  `StartupTabProviderImpl` does, a relative file through `url_formatter::FixupRelativeFile`, without the value of a
+  separate `--data-dir`) go to `<data dir>/ArdiaControl.sock` as `open_url` requests, one line each, at most 64 and only
+  those the shell takes from another app (`ShellTakesUrl`: `http`, `https` or `file`, at most 32 KiB). The socket must
+  belong to this user and, when its peer's pid is visible here, be served by the pid the engine lock names (a peer
+  in another pid namespace shows no pid, so only its user is checked). A launch with a switch Chromium must honour itself
+  (`SwitchKeepsChromiumOpening`: `--incognito`, `--guest`, `--app`, `--new-window`, `--profile-directory` and the rest,
+  `--no-startup-window` included when it is in the launch's own arguments: passed by whoever started it, or copied from
+  the old process's command line by a Chromium restart, which is then refused for that switch only once the old process
+  outlived the grace), read from `/proc/self/cmdline` before the engine adds its own switches and as Chromium's
+  `CommandLine` reads it (each argument trimmed of ASCII whitespace, `--` ending the switches), sends nothing and is
+  refused without waiting on the control socket. It still goes through the restart grace, so a relaunch carrying
+  `--profile-directory` or `--incognito` comes back as the browser when the exiting Ardia lets go of its locks within
+  it. Other schemes are refused too, and a launch without links asks for nothing: before it reports that Ardia as
+  running, it tries the lock once more, and if the Ardia quit in the meantime it says so and to open Ardia again.
+- **Who the running Ardia lets in.** It admits a launch-only peer (`open_url` and `open_queued` only, without
+  program control) whose executable is its own, or is `ardia` or `chrome` in the folder its own executable was
+  installed in (`launched_from_own_install`), even after a package update deleted its own binary and `/proc/self/exe`
+  ends in ` (deleted)`, and across the rename from `chrome` to `ardia`. An AppImage (a new mount path for each run) and a
+  Flatpak launch (pid 0 across pid namespaces, so no peer token) aren't admitted, so those fall-backs are refused;
+  their launches still reach a running Ardia through the singleton. With consent, `control_launch_only_admissions`
+  counts the launch-only peers let in and `control_linux_peer_refusals` the Linux peers turned away (unidentified, or
+  with program control off), so how often the fall-back runs is known.
+- **Waiting.** After the release, one absolute 15-second deadline covers connecting, writing and the whole reply,
+  including a first link's reply still pending from the grace. The socket is non-blocking: a socket that isn't bound
+  yet or a full backlog is retried every 100 ms, a reply is read with `poll` against the same deadline, `EINTR` is
+  retried, and the clock, the sleep and the poll come from a `Pacer` the tests replace. If the engine lock is let go
+  while the launch waits, the running Ardia quit, and the launch, which no longer holds the singleton, stops and says
+  to open Ardia again. After a request is written, a lost or invalid answer ends it, since the link may already be
+  open.
+- **An earlier Ardia** that predates the engine lock holds only `ardia.lock`. Chromium's singleton still reaches it
+  first; only when the singleton was taken anyway and the engine lock is this launch's does `HandOffAfterSingleton` find
+  that file held, with a brief `flock(LOCK_SH | LOCK_NB)` that it releases at once and that only the engine lock's
+  holder takes, so no new app's claim can lose to it. It releases the singleton before it waits on anything else or
+  refuses, so the running Ardia's app never sees a `SingletonLock` naming this launch, then hands off the same way,
+  checking the peer against the pid in `ardia.lock`. The same grace, with the same first-link rule, applies first unless
+  the guard saw a live owner that is still starting, so the relaunch that installs this engine over an earlier Ardia
+  still becomes the browser. If that Ardia quits while the launch waits, the launch stops and says so.
+- **The answer.** Every message starts with `Ardia hand-off: `, copied from `kHandOffSentinel` (an exported array kept
+  with `__attribute__((used, retain))` and equal to `kMarker`), so the bytes are certainly in the binary's read-only
+  data and packaging can check that the engine binary carries the hand-off. Every message stays one line: folders, paths
+  and the running Ardia's reasons have newlines and other control characters escaped (`\n`, `\x1b`) and invalid UTF-8
+  (an unpaired `\ud800` in a reply included) replaced. When every link opened, or none was asked and the Ardia still
+  holds its lock, it prints that Ardia is running with the folder and exits `NORMAL_EXIT_PROCESS_NOTIFIED`, which
+  `ChromeMain` reports as a normal exit. Otherwise it prints one line on stderr naming the folder and why (the socket
+  belongs to another user or another process, it refused, it sent an invalid reply, it didn't answer or open in time, it
+  quit, a switch needs a launch of its own, or the links were more than 64 or not ones it takes from another app) and
+  exits `PROFILE_IN_USE` (21); it never opens the profile.
 
 ### Full screen and page editing commands
 

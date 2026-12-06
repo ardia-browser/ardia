@@ -680,7 +680,7 @@ fn bookmark_folder_items(
                 folders.push(file_into(
                     node.id(),
                     format!("folder:{}", node.id()),
-                    node.title().to_owned(),
+                    node.label().to_owned(),
                 ));
             }
         }
@@ -1096,14 +1096,12 @@ pub fn tab_menu_full(
     };
     let unread = unread_entries(state, tab, extras.page_unread);
     let mut last = vec![customize(state, tab, f.housed, unread)];
-    if f.housed
-        && f.tile
-        && state.settings.keep_top_apps_running
-        && !ardia_state::pin_share::open_pages(state, &tab.id).is_empty()
-    {
+    if f.housed && f.tile && !ardia_state::pin_share::open_pages(state, &tab.id).is_empty() {
+        let close_tab_unloads = f.active && !state.settings.keep_top_apps_running;
         last.push(
             MenuItem::new("unloadTopApp", "Unload")
                 .icon(Icon::Moon)
+                .shortcut(hint_when(close_tab_unloads, state, "closeTab"))
                 .msg(Msg::Count("top_apps_unloaded_from_menu"))
                 .msg(store(Action::UnloadTopApp {
                     tab: tab.id.clone(),
@@ -1566,10 +1564,6 @@ pub fn group_menu_full(
         "Customize",
         Some(Icon::Sliders),
         vec![
-            MenuItem::new("rename", "Rename…")
-                .icon(Icon::TextFormat)
-                .msg(Msg::Rename(Some(RenameTarget::Group(group.clone()))))
-                .entry(),
             MenuItem::new(
                 "icon",
                 if g.icon.as_deref().is_some_and(|icon| !icon.is_empty()) {
@@ -1616,6 +1610,10 @@ pub fn group_menu_full(
                 .icon(Icon::Plus)
                 .shortcut(hint_when(shown, state, "newTabInGroup"))
                 .msg(Msg::NewTabInGroup(group.clone()))
+                .entry(),
+            MenuItem::new("rename", "Rename…")
+                .icon(Icon::TextFormat)
+                .msg(Msg::Rename(Some(RenameTarget::Group(group.clone()))))
                 .entry(),
             copy_items(
                 &members,

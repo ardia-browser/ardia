@@ -226,8 +226,7 @@ fn top_tabs(state: &ardia_state::BrowserState) -> bool {
 
 pub fn sleeping_look(settings: &Settings) -> &'static str {
     match (settings.fade_unloaded_tabs, settings.strike_sleeping_tabs) {
-        (true, true) => "both",
-        (true, false) => "fade",
+        (true, _) => "fade",
         (false, true) => "strike",
         (false, false) => "normal",
     }
@@ -1699,22 +1698,29 @@ fn build_menu_paths() -> MenuLayout {
         }
     }
 
-    fn walk(menu: &Menu, path: &mut Vec<String>, out: &mut HashMap<String, Vec<String>>) {
+    fn walk(
+        menu: &Menu,
+        hidden: bool,
+        path: &mut Vec<String>,
+        out: &mut HashMap<String, Vec<String>>,
+    ) {
         path.push(menu.title.clone());
         for item in &menu.items {
             match item {
                 MenuItem::Command(command)
-                    if (!command.hidden && command.arg.is_none())
-                        || command.command == Command::TabSwitcher.id() =>
+                    if (command.hidden == hidden && command.arg.is_none())
+                        || (!hidden && command.command == Command::TabSwitcher.id()) =>
                 {
                     let id = shortcut_id(&command.command, command.arg.as_deref());
                     out.entry(id).or_insert_with(|| path.clone());
                 }
-                MenuItem::Standard(standard) if !standard.hidden && !standard.alternate => {
+                MenuItem::Standard(standard)
+                    if !hidden && !standard.hidden && !standard.alternate =>
+                {
                     out.entry(format!("std:{}", standard.action))
                         .or_insert_with(|| path.clone());
                 }
-                MenuItem::Submenu(menu) => walk(menu, path, out),
+                MenuItem::Submenu(menu) => walk(menu, hidden, path, out),
                 _ => {}
             }
         }
@@ -1725,8 +1731,10 @@ fn build_menu_paths() -> MenuLayout {
         ..MenuContext::default()
     });
     let mut out = HashMap::new();
-    for menu in &bar.menus {
-        walk(menu, &mut Vec::new(), &mut out);
+    for hidden in [false, true] {
+        for menu in &bar.menus {
+            walk(menu, hidden, &mut Vec::new(), &mut out);
+        }
     }
     let order = bar.menus.iter().map(|menu| menu.title.clone()).collect();
     let mut positions = HashMap::new();
@@ -2860,8 +2868,8 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
             150.,
             false,
             |value| {
-                let fade = value == "fade" || value == "both";
-                let strike = value == "strike" || value == "both";
+                let fade = value == "fade";
+                let strike = value == "strike";
                 vec![patch(
                     SettingsPatch::new()
                         .set("fadeUnloadedTabs", fade)

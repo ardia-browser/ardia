@@ -1002,6 +1002,7 @@ impl Shell {
         let routes_undo = state.settings.undo_reopens_closed_tab;
         if routes_undo {
             titles.push(("undo", "Undo"));
+            titles.push(("redo", "Redo"));
         }
         let layer = crate::global_hotkey::live_shift_layer();
         if ardia_ui::keybindings::set_shift_layer(layer.clone(), cx) {
@@ -1215,11 +1216,9 @@ pub fn install(
                 crate::updater::stop_retries();
                 coordinator.begin_shutdown();
                 crate::webkit::page::close_main_pump();
-                let rollback = crate::boot::start_standalone_release_notes_rollback(&coordinator);
                 if !coordinator.flush() {
                     log::warn!("the session didn't finish saving before quitting");
                 }
-                crate::boot::finish_standalone_release_notes_rollback(rollback);
                 crate::telemetry::quit();
             }
         })

@@ -2,7 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { accessSync, chmodSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -12,12 +12,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const USAGE = `usage: node scripts/linux/smoke-gpui.mjs (--app DIR | --package FILE) --out DIR [options]
 
 Verifies a packaged Linux GPUI Ardia build end to end under Xvfb:
-  1. Checks the layout (chrome, libardia_app.so, optional Resources/Extensions/ublock, no retired ardia-ui).
+  1. Checks the layout (the ardia browser binary, chrome in a raw build, libardia_app.so, optional Resources/Extensions/ublock, no retired ardia-ui).
   2. Launches Ardia with ARDIA_BACKGROUND=1 and a scratch ARDIA_DATA_DIR under xvfb-run.
   3. Connects to <data_dir>/ArdiaControl.sock and verifies:
      - hello (protocol 4, app Ardia, optional --expected-version)
      - status (started=true, windows>=1)
      - new_tab + list_tabs against a loopback HTTP server (title "Ardia GPUI Smoke", loading=false)
+     - the page painted: at least 40000 pixels of its solid rgb(31,161,91) on the X screen
+       (scripts/linux/screen_color.py reads the root window Ardia runs on)
      - quit (quitting=true, clean exit code 0)
   4. Checks scratch-data/logs/launch.log for app start failures.
   When Ardia dies from a signal before opening its socket, it runs once more under gdb
@@ -31,8 +33,12 @@ Options:
   --timeout-seconds N    control socket startup deadline in seconds (default 90)
   --require-ubo          require Resources/Extensions/ublock/manifest.json in the runtime
   --layout-only          verify package extraction and layout only without launching Chromium
-  --no-xvfb              run directly on the current DISPLAY instead of wrapping in xvfb-run
+  --no-xvfb              run directly on the current DISPLAY instead of wrapping in xvfb-run; the paint check reads
+                         its root window, so it needs a rootful X server (Xorg), not rootless XWayland
   --no-sandbox           pass --no-sandbox to Ardia
+  --allow-unpainted      report a page that loaded but never reached the screen as WARN instead of FAIL, for an
+                         engine that isn't this commit's own (Linux CI's nearest engine); a screen that can't be
+                         read still fails
   --compositor           run on a compositing display (composited-start): reuse the compositing manager that owns
                          _NET_WM_CM_S<default screen> or start xcompmgr and wait for it, so Chromium sees a
                          compositing desktop as on GNOME, KDE and XWayland and hosted pages take the frame-hint path;
@@ -42,6 +48,9 @@ Options:
 export const SOCKET_NAME = "ArdiaControl.sock";
 export const CONTROL_PROTOCOL = 4;
 export const SMOKE_TITLE = "Ardia GPUI Smoke";
+export const SMOKE_RGB = [31, 161, 91];
+export const PAINT_MIN_PIXELS = 40_000;
+export const SCREEN_COLOR = fileURLToPath(new URL("./screen_color.py", import.meta.url));
 
 export function parseArgs(argv) {
   const options = {
@@ -55,6 +64,7 @@ export function parseArgs(argv) {
     xvfb: true,
     noSandbox: false,
     compositor: false,
+    allowUnpainted: false,
     help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -78,6 +88,7 @@ export function parseArgs(argv) {
     else if (flag === "--no-xvfb") options.xvfb = false;
     else if (flag === "--no-sandbox") options.noSandbox = true;
     else if (flag === "--compositor") options.compositor = true;
+    else if (flag === "--allow-unpainted") options.allowUnpainted = true;
     else if (flag === "-h" || flag === "--help") options.help = true;
     else throw new Error(`unknown argument ${flag}`);
   }
@@ -168,34 +179,67 @@ export function unpackPackage(pkgPath, scratch) {
   throw new Error(`unsupported Linux package format: ${name}`);
 }
 
+export const PACKAGED_BROWSER = "ardia";
+export const BUILT_BROWSER = "chrome";
+export const HAND_OFF_MARKER = "Ardia hand-off: ";
+export const PROFILE_IN_USE_EXIT = 21;
+export const PROFILE_IN_USE_LINE = /Ardia hand-off: Another Ardia (\(pid \d+\) )?is using the profile in /;
+
+function fileStartsWith(path, text) {
+  const wanted = Buffer.from(text, "latin1");
+  const head = Buffer.alloc(wanted.length);
+  const fd = openSync(path, "r");
+  try {
+    return readSync(fd, head, 0, head.length, 0) === head.length && head.equals(wanted);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function engineHandsOff(binary) {
+  return spawnSync("grep", ["-aqsF", HAND_OFF_MARKER, binary]).status === 0;
+}
+
+function browserIn(runtime) {
+  for (const name of [PACKAGED_BROWSER, BUILT_BROWSER]) {
+    const path = join(runtime, name);
+    if (existsSync(path) && statSync(path).isFile()) return path;
+  }
+  return null;
+}
+
 export function resolveAppLayout(appDir) {
   if (!existsSync(appDir) || !statSync(appDir).isDirectory()) throw new Error(`no app directory at ${appDir}`);
   const systemRuntime = join(appDir, "usr/lib/ardia");
-  if (existsSync(join(systemRuntime, "chrome"))) {
-    const launcher = existsSync(join(systemRuntime, "ardia-launch")) ? join(systemRuntime, "ardia-launch") : join(systemRuntime, "chrome");
+  const systemBrowser = browserIn(systemRuntime);
+  if (systemBrowser) {
+    const launcher = existsSync(join(systemRuntime, "ardia-launch")) ? join(systemRuntime, "ardia-launch") : systemBrowser;
     return { format: "dir", root: appDir, runtime: systemRuntime, launcher };
   }
   const nestedRuntime = join(appDir, "lib/ardia");
-  if (existsSync(join(nestedRuntime, "chrome"))) {
+  const nestedBrowser = browserIn(nestedRuntime);
+  if (nestedBrowser) {
     const launcher = existsSync(join(appDir, "bin/ardia"))
       ? join(appDir, "bin/ardia")
       : existsSync(join(nestedRuntime, "ardia-launch"))
         ? join(nestedRuntime, "ardia-launch")
-        : join(nestedRuntime, "chrome");
+        : nestedBrowser;
     return { format: "dir", root: appDir, runtime: nestedRuntime, launcher };
   }
-  if (existsSync(join(appDir, "chrome"))) {
-    const launcher = existsSync(join(appDir, "ardia-launch")) ? join(appDir, "ardia-launch") : join(appDir, "chrome");
+  if (existsSync(join(appDir, BUILT_BROWSER))) {
+    const launcher = existsSync(join(appDir, "ardia-launch")) ? join(appDir, "ardia-launch") : join(appDir, BUILT_BROWSER);
     return { format: "dir", root: appDir, runtime: appDir, launcher };
   }
-  throw new Error(`'${appDir}' has no chrome, lib/ardia/chrome or usr/lib/ardia/chrome`);
+  throw new Error(`'${appDir}' has no chrome, lib/ardia/ardia or usr/lib/ardia/ardia`);
 }
 
 export function checkLayout(layout, { requireUbo = false } = {}) {
-  const chrome = join(layout.runtime, "chrome");
+  const found = layout.format === "dir" ? browserIn(layout.runtime) : null;
+  const browserName = found ? basename(found) : PACKAGED_BROWSER;
+  const chrome = join(layout.runtime, browserName);
   const appLib = join(layout.runtime, "libardia_app.so");
   const legacyUi = join(layout.runtime, "ardia-ui");
-  for (const [path, name] of [[chrome, "chrome"], [appLib, "libardia_app.so"]]) {
+  for (const [path, name] of [[chrome, browserName], [appLib, "libardia_app.so"]]) {
     if (!existsSync(path)) throw new Error(`'${layout.runtime}' has no ${name}`);
     if (!statSync(path).isFile()) throw new Error(`'${layout.runtime}' has ${name}, but it is not a file`);
   }
@@ -212,6 +256,22 @@ export function checkLayout(layout, { requireUbo = false } = {}) {
     } catch {
       throw new Error(`the ${layout.format} package's launcher ${layout.launcher} is not executable`);
     }
+    const relaunch = join(layout.runtime, BUILT_BROWSER);
+    if (!existsSync(relaunch) || !statSync(relaunch).isFile()) {
+      throw new Error(`the ${layout.format} package has no ${relaunch}, the path a browser from before the rename relaunches through`);
+    }
+    try {
+      accessSync(relaunch, constants.X_OK);
+    } catch {
+      throw new Error(`the ${layout.format} package's ${relaunch} is not executable`);
+    }
+    if (!fileStartsWith(relaunch, `#!/bin/sh\nexec `)) {
+      throw new Error(`the ${layout.format} package's ${relaunch} is not the script that runs ${PACKAGED_BROWSER}`);
+    }
+  }
+  const handsOff = engineHandsOff(chrome);
+  if (layout.format !== "dir" && !handsOff) {
+    throw new Error(`the ${layout.format} package's engine has no second-launch hand-off ('${HAND_OFF_MARKER.trim()}'), which a browser named ${PACKAGED_BROWSER} needs: Chromium's singleton only recognises a running browser named chrome`);
   }
   const uboManifest = join(layout.runtime, "Resources/Extensions/ublock/manifest.json");
   if (requireUbo && !existsSync(uboManifest)) {
@@ -222,6 +282,7 @@ export function checkLayout(layout, { requireUbo = false } = {}) {
     appLib,
     hasUbo: existsSync(uboManifest),
     hasPluginHost: existsSync(join(layout.runtime, "ardia-plugin-host")),
+    handsOff,
   };
 }
 
@@ -300,7 +361,7 @@ class UnixControlClient {
   }
 }
 
-function tryConnectUnix(socketPath) {
+export function tryConnectUnix(socketPath) {
   return new Promise((resolvePromise, rejectPromise) => {
     const socket = net.createConnection(socketPath);
     const onError = (error) => {
@@ -319,7 +380,7 @@ function startSmokeServer() {
   let smokeHits = 0;
   const server = http.createServer((req, res) => {
     if ((req.url || "").split("?")[0] === "/smoke") smokeHits += 1;
-    const body = Buffer.from(`<!doctype html><html><head><title>${SMOKE_TITLE}</title></head><body>ok</body></html>`, "utf8");
+    const body = Buffer.from(`<!doctype html><html><head><title>${SMOKE_TITLE}</title></head><body style="margin:0;background:rgb(${SMOKE_RGB.join(",")})">ok</body></html>`, "utf8");
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Length": body.length });
     res.end(body);
   });
@@ -643,8 +704,94 @@ export function tabLoaded(tab, url, hits) {
   return Boolean(tab && hits >= 1 && tab.url === url && tab.title === SMOKE_TITLE && tab.loading === false);
 }
 
+function runLaunch(command, args, cwd, env, timeoutMs) {
+  return new Promise((resolveLaunch) => {
+    const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => { output += chunk; });
+    child.stderr.on("data", (chunk) => { output += chunk; });
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      output += `\n(killed after ${timeoutMs / 1000} s)`;
+    }, timeoutMs);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      resolveLaunch({ code: null, signal: null, output: `${output}${error.message}` });
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      resolveLaunch({ code, signal, output });
+    });
+  });
+}
+
 function waitTick(ms) {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+}
+
+export function xDisplayOf(environs, inherited = {}) {
+  const candidates = [];
+  for (const environ of environs) {
+    const vars = new Map();
+    for (const entry of environ.split("\0")) {
+      const at = entry.indexOf("=");
+      if (at > 0) vars.set(entry.slice(0, at), entry.slice(at + 1));
+    }
+    const display = vars.get("DISPLAY");
+    if (display) candidates.push({ DISPLAY: display, XAUTHORITY: vars.get("XAUTHORITY") ?? "" });
+  }
+  const movedDisplay = candidates.find((found) => found.DISPLAY !== inherited.DISPLAY);
+  const movedAuthorityOnly = candidates.find((found) => found.XAUTHORITY !== (inherited.XAUTHORITY ?? ""));
+  return movedDisplay ?? movedAuthorityOnly ?? null;
+}
+
+function markedEnvirons(marker) {
+  const environs = [];
+  for (const pid of markedPids(marker)) {
+    try {
+      environs.push(readFileSync(`/proc/${pid}/environ`, "latin1"));
+    } catch {}
+  }
+  return environs;
+}
+
+export function sampleScreenWithX11(display) {
+  if (!display?.DISPLAY) throw new Error("no X display found for Ardia");
+  const env = { ...process.env, DISPLAY: display.DISPLAY };
+  if (display.XAUTHORITY) env.XAUTHORITY = display.XAUTHORITY;
+  const res = spawnSync("python3", ["-I", SCREEN_COLOR, "--display", display.DISPLAY, "--rgb", SMOKE_RGB.join(",")], { encoding: "utf8", env, timeout: 20_000 });
+  if (res.error) throw res.error;
+  if (res.status !== 0) throw new Error((res.stderr || `screen_color.py exited ${res.status}`).trim());
+  return JSON.parse(res.stdout);
+}
+
+export async function waitForPaint(display, sample, deadline) {
+  let last = null;
+  let lastError = null;
+  for (;;) {
+    try {
+      last = await sample(display);
+      lastError = null;
+      if (last.matched >= PAINT_MIN_PIXELS) return { painted: true, sample: last, error: null };
+    } catch (error) {
+      lastError = error;
+    }
+    if (Date.now() >= deadline) return { painted: false, sample: last, error: last ? null : lastError };
+    await waitTick(500);
+  }
+}
+
+export function paintVerdict(paint, allowUnpainted) {
+  if (paint.error) {
+    throw new Error(`could not read the X screen to check the page painted: ${paint.error.message} (screen_color.py reads the root window of a rootful X server such as Xvfb or Xorg, not rootless XWayland)`);
+  }
+  const seen = `${paint.sample.matched} px of rgb(${SMOKE_RGB.join(",")}) on the ${paint.sample.width}x${paint.sample.height} screen`;
+  if (paint.painted) return `PASS  page painted -> ${seen}`;
+  const missing = `the loaded page never reached the screen: ${seen}, need ${PAINT_MIN_PIXELS}`;
+  if (allowUnpainted) return `WARN  ${missing} (allowed by --allow-unpainted)`;
+  throw new Error(missing);
 }
 
 export async function runSmoke(options) {
@@ -788,6 +935,54 @@ export async function runSmoke(options) {
       throw new Error(`tab ${opened.tab} did not finish loading ${server.url} (hits=${server.hits()}, tab=${JSON.stringify(lastTab)})`);
     }
     results.push(`PASS  new_tab + list_tabs -> loaded ${loadedTab.id} (${loadedTab.url}, title='${loadedTab.title}', hits=${server.hits()}, total tabs=${tabs.length})`);
+
+    const display = options.xvfb
+      ? xDisplayOf(markedEnvirons(env[RUN_MARKER]), process.env)
+      : { DISPLAY: process.env.DISPLAY ?? "", XAUTHORITY: process.env.XAUTHORITY ?? "" };
+    const paint = await waitForPaint(display, options.sampleScreen ?? sampleScreenWithX11, Date.now() + (options.paintSeconds ?? 30) * 1000);
+    if (exitInfo) throw new Error(`Ardia exited early (code=${exitInfo.code}, signal=${exitInfo.signal}) while the smoke checked its page painted`);
+    results.push(paintVerdict(paint, options.allowUnpainted));
+
+    if (info.handsOff && basename(info.chrome) === PACKAGED_BROWSER) {
+      rmSync(join(dataDir, "Chromium", "SingletonSocket"), { force: true });
+      const handOff = async (label, url) => {
+        const launch = await runLaunch(layout.launcher, [...ardiaArgs, url], layout.runtime, env, 45_000);
+        if (launch.code !== 0) throw new Error(`a ${label} exited ${launch.code ?? launch.signal}: ${launch.output.trim().slice(-600)}`);
+        if (!launch.output.includes(HAND_OFF_MARKER)) throw new Error(`a ${label} never handed off: ${launch.output.trim().slice(-600)}`);
+        const handDeadline = Date.now() + 30_000;
+        while (Date.now() < handDeadline) {
+          if (exitInfo) throw new Error(`Ardia exited (code=${exitInfo.code}) after a ${label} handed it ${url}`);
+          tabs = await client.request(reqId, "list_tabs", {});
+          reqId += 1;
+          const handed = Array.isArray(tabs) ? tabs.find((item) => item.url === url) : null;
+          if (handed) return handed;
+          await waitTick(150);
+        }
+        throw new Error(`a ${label} handed off but ${url} never opened in the running Ardia`);
+      };
+      const secondUrl = `${server.url}?second-launch`;
+      const second = await handOff("second launch with the singleton socket gone", secondUrl);
+      results.push(`PASS  second launch with the singleton socket gone -> handed ${secondUrl} to the running Ardia (${second.id}), exit 0`);
+      const thirdUrl = `${server.url}?third-launch`;
+      const third = await handOff("third launch after the hand-off released the singleton", thirdUrl);
+      results.push(`PASS  third launch after the hand-off released the singleton -> handed ${thirdUrl} to the running Ardia (${third.id}), exit 0`);
+      const bare = await runLaunch(layout.launcher, ardiaArgs, layout.runtime, env, 45_000);
+      if (bare.code !== 0 || !bare.output.includes(HAND_OFF_MARKER)) {
+        throw new Error(`a launch without a link after the hand-off released the singleton exited ${bare.code ?? bare.signal}: ${bare.output.trim().slice(-600)}`);
+      }
+      if (exitInfo) throw new Error(`Ardia exited (code=${exitInfo.code}) after a launch without a link`);
+      results.push("PASS  launch without a link after the hand-off released the singleton -> reported the running Ardia, exit 0");
+      const headlessArgs = ["--headless=new", `--user-data-dir=${join(dataDir, "Chromium")}`, ...(options.noSandbox ? ["--no-sandbox"] : []), "about:blank"];
+      const headless = await runLaunch(info.chrome, headlessArgs, layout.runtime, env, 45_000);
+      if (headless.code !== PROFILE_IN_USE_EXIT || !PROFILE_IN_USE_LINE.test(headless.output)) {
+        throw new Error(`a headless launch on the running Ardia's profile exited ${headless.code ?? headless.signal} instead of refusing it: ${headless.output.trim().slice(-600)}`);
+      }
+      if (exitInfo) throw new Error(`Ardia exited (code=${exitInfo.code}) after a headless launch on its profile`);
+      results.push(`PASS  headless launch on the running Ardia's profile -> refused with exit ${PROFILE_IN_USE_EXIT}, the running Ardia kept it`);
+    } else {
+      const why = info.handsOff ? `the browser is named ${basename(info.chrome)}, and Chromium kills a running chrome whose singleton socket is gone` : "the engine has no second-launch hand-off";
+      results.push(`SKIP  hand-off launches (second, third, without a link, headless) -> ${why}`);
+    }
 
     quitSent = true;
     const quit = await client.request(reqId, "quit", {});

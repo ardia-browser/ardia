@@ -12,6 +12,7 @@
 #include "base/no_destructor.h"
 #include "components/policy/core/browser/url_list/url_list_policy_pref_names.h"
 #include "chrome/browser/ardia/ac_cli_devtools_sessions.h"
+#include "chrome/browser/ardia/ac_cli_tab_ops.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/devtools/devtools_availability_checker.h"
@@ -76,9 +77,17 @@ base::DictValue EngineCliTotals() {
       .Set("screenshots", Clamped(c.screenshots))
       .Set("screenshotsHidden", Clamped(c.screenshots_hidden))
       .Set("screenshotsFailed", Clamped(c.screenshots_failed))
+      .Set("screenshotsDownscaled", Clamped(c.screenshots_downscaled))
+      .Set("screenshotsInstant", Clamped(c.screenshots_instant))
+      .Set("screenshotsInstantFallbacks",
+           Clamped(c.screenshots_instant_fallbacks))
       .Set("cancelled", Clamped(c.cancelled))
       .Set("clicksUnverified", Clamped(c.clicks_unverified))
       .Set("refused", Clamped(c.refused))
+      .Set("probesReused", Clamped(c.probes_reused))
+      .Set("probesMissed", Clamped(c.probes_missed))
+      .Set("quickRechecks", Clamped(c.quick_rechecks))
+      .Set("quickRecheckFallbacks", Clamped(c.quick_recheck_fallbacks))
       .Set("liveSessions", static_cast<int>(LiveCliDevToolsSessions()));
 }
 
@@ -91,6 +100,7 @@ int CancelAllCliOps() {
   }
   const int sessions = static_cast<int>(LiveCliDevToolsSessions());
   CloseAllCliDevToolsSessions();
+  ReleaseAllPooledTabProbes();
   return static_cast<int>(ops.size()) + sessions;
 }
 

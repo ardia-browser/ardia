@@ -609,6 +609,42 @@ mod mac {
         (shot, tabs, split)
     }
 
+    fn shoot_the_tab_switcher_over_a_split() {
+        let mut tabs: Vec<TabId> = Vec::new();
+        let mut shot = Shot::open(|host, window| tabs = titled_tabs(host, window, 4));
+        shot.act(Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("tabSwitcherOrder", "recent")
+                .set("tabSwitcherView", "thumbnails"),
+            from_sync: false,
+        });
+        shot.act(Action::SplitTabs {
+            tabs: vec![tabs[1].clone(), tabs[2].clone()],
+            orientation: ardia_state::model::Orientation::Horizontal,
+        });
+        for tab in [&tabs[3], &tabs[0], &tabs[1], &tabs[2]] {
+            shot.act(Action::ActivateTab { tab: tab.clone() });
+        }
+        shot.cx
+            .update_window(shot.handle, |_, window, cx| {
+                window.dispatch_event(
+                    PlatformInput::KeyDown(gpui::KeyDownEvent {
+                        keystroke: gpui::Keystroke::parse("ctrl-tab").expect("a keystroke"),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                );
+            })
+            .expect("the window is open");
+        shot.settle();
+        assert!(
+            ardia_ui::sidebar::tab_switcher::is_open(shot.window.as_str()),
+            "the switcher stays open while its keys are held"
+        );
+        shot.save("tab-switcher-split", 0, 2000);
+    }
+
     fn film_a_split_pane_reordered() {
         let (mut shot, _, split) = split_film_stage();
         let a = chip_centre(&mut shot, &split, 0, 2);
@@ -767,15 +803,169 @@ mod mac {
         }
     }
 
+    fn shoot_sleeping_and_live_tabs_side_by_side() {
+        let titles = [
+            "Inbox (live)",
+            "Quarterly plan (sleeping)",
+            "Design review (live)",
+            "Release notes (sleeping)",
+            "Team calendar (sleeping)",
+            "Docs home (live)",
+        ];
+        for appearance in ["light", "dark"] {
+            for (layout, name, width, height) in [
+                (TabLayout::Sidebar, "sidebar", 260, 330),
+                (TabLayout::Top, "top", 1100, 48),
+            ] {
+                let mut tabs: Vec<TabId> = Vec::new();
+                let mut shot = Shot::open(|host, window| {
+                    host.dispatch(Action::SetTabLayout {
+                        window: Some(window.clone()),
+                        layout,
+                    });
+                    host.dispatch(Action::UpdateSettings {
+                        patch: SettingsPatch::new()
+                            .set("appearance", appearance)
+                            .set("fadeUnloadedTabs", true)
+                            .set("strikeSleepingTabs", false),
+                        from_sync: false,
+                    });
+                    for (n, title) in titles.iter().enumerate() {
+                        let tab = host
+                            .store()
+                            .dispatch(Action::NewTab {
+                                window: window.clone(),
+                                tab: NewTab {
+                                    url: Some(format!("https://sleeping{n}.example/")),
+                                    ..NewTab::default()
+                                },
+                            })
+                            .expect("a new tab")
+                            .tab;
+                        if let Some(tab) = tab {
+                            host.dispatch(Action::UpdatePage {
+                                tab: tab.clone(),
+                                update: ardia_state::actions::PageUpdate {
+                                    title: Some((*title).into()),
+                                    ..Default::default()
+                                },
+                            });
+                            tabs.push(tab);
+                        }
+                    }
+                });
+                shot.act(Action::SleepTabs {
+                    tabs: vec![tabs[1].clone(), tabs[3].clone(), tabs[4].clone()],
+                });
+                shot.film_frame(
+                    &format!("sleeping-tabs-{name}-{appearance}"),
+                    0,
+                    width,
+                    height,
+                );
+            }
+        }
+    }
+
+    fn shoot_the_theme_editor_hex_field_in_settings() {
+        for dark in [false, true] {
+            let platform = gpui_platform::current_platform(true);
+            let mut cx = HeadlessAppContext::with_platform(
+                platform.text_system(),
+                Arc::new(()),
+                gpui_platform::current_headless_renderer,
+            );
+            cx.update(bind_global_keybindings);
+            let host = MockUiHost::fresh();
+            host.open_window(WindowKind::Main, Some("https://example.com/docs/start"))
+                .expect("a window");
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("appearance", if dark { "dark" } else { "light" }),
+                from_sync: false,
+            });
+            let profile = host.store().snapshot().profile_order[0].clone();
+            let mut theme =
+                ardia_theme::ProfileTheme::starting(ardia_theme::RgbaColor::hex(0x3B82F6));
+            theme.look = theme.look.with_stop_color(
+                0,
+                ardia_theme::ThemeColor::from_rgba(ardia_theme::RgbaColor::hex(0xE0457B)),
+            );
+            host.dispatch(Action::UpdateProfile {
+                profile,
+                patch: ardia_state::actions::ProfilePatch {
+                    theme: Some(Some(Arc::new(theme))),
+                    ..ardia_state::actions::ProfilePatch::default()
+                },
+            });
+            let shared: Arc<dyn UiHost> = host.clone();
+            let handle = cx
+                .update(|cx| {
+                    ardia_ui::settings::request_pane(ardia_ui::settings::rows::Pane::Profiles, cx);
+                    ardia_ui::open_settings_window(shared, cx)
+                })
+                .expect("settings open");
+            let mut shot = Shot {
+                cx,
+                host,
+                window: WindowId::new("settings"),
+                handle,
+            };
+            shot.settle();
+            let centre = shot
+                .cx
+                .update_window(handle, |_, window, _| {
+                    let size = window.viewport_size();
+                    Point::new(size.width * 0.6, size.height * 0.5)
+                })
+                .expect("the window is open");
+            shot.cx
+                .update_window(handle, |_, window, cx| {
+                    window.dispatch_event(
+                        PlatformInput::Scroll(gpui::ScrollEvent {
+                            position: centre,
+                            delta: gpui::ScrollDelta::Pixels(Point::new(
+                                gpui::px(0.),
+                                gpui::px(-450.),
+                            )),
+                            ..gpui::ScrollEvent::default()
+                        }),
+                        cx,
+                    );
+                })
+                .expect("the window is open");
+            shot.settle();
+            let height = shot
+                .cx
+                .update_window(handle, |_, window, _| {
+                    f32::from(window.viewport_size().height) as u32
+                })
+                .expect("the window is open");
+            shot.save(
+                if dark {
+                    "settings-theme-hex-dark"
+                } else {
+                    "settings-theme-hex-light"
+                },
+                0,
+                height,
+            );
+        }
+    }
+
     pub fn main() {
         if std::env::var_os("ARDIA_SHOTS").is_none() {
             eprintln!("shots: set ARDIA_SHOTS=<dir> and ARDIA_SHOT_LABEL=<label> to render them");
             return;
         }
-        let films: [(&str, fn()); 14] = [
+        let films: &[(&str, fn())] = &[
+            ("sleeping-tabs", shoot_sleeping_and_live_tabs_side_by_side),
             (
                 "settings-auto-hide",
                 shoot_the_auto_hide_tabs_row_in_settings,
+            ),
+            (
+                "settings-theme-hex",
+                shoot_the_theme_editor_hex_field_in_settings,
             ),
             (
                 "new-tab-insert",
@@ -805,6 +995,7 @@ mod mac {
             ),
             ("split-pane-reorder", film_a_split_pane_reordered),
             ("split-pane-drag-out", film_a_split_pane_dragged_out),
+            ("tab-switcher-split", shoot_the_tab_switcher_over_a_split),
             ("pinned-folder-open", film_a_pinned_folder_opening),
             ("nested-group", shoot_grouping_across_a_nested_group),
             (
@@ -813,7 +1004,7 @@ mod mac {
             ),
         ];
         if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {
-            for (name, film) in films {
+            for &(name, film) in films {
                 if only.split(',').any(|o| o == name) {
                     film();
                 }
@@ -822,7 +1013,7 @@ mod mac {
         }
         shoot_a_hovered_strip_tab();
         shoot_the_bookmarks_bar_on_a_light_site_in_a_dark_window();
-        for (_, film) in films {
+        for &(_, film) in films {
             film();
         }
     }

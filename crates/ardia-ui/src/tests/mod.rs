@@ -21,6 +21,7 @@ mod downloads_press;
 mod drag_autohide;
 mod drag_rows;
 mod drop_cases;
+mod escape_fresh_tab;
 mod glass_material;
 mod go_button_theme;
 mod group_fades;
@@ -123,6 +124,7 @@ mod tab_strip_close;
 mod tab_switcher_keys;
 #[cfg(target_os = "macos")]
 mod tab_switcher_page_focus;
+mod theme_hex;
 mod theme_layout;
 mod theme_mode;
 mod tick_scope;

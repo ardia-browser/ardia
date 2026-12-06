@@ -12,7 +12,7 @@ use ardia_state::{
     Action, BrowserState, GroupId, Interest, NewTab, ProfileId, TabId, Topics, WindowId,
 };
 use ardia_theme::FieldSurface;
-use ardia_theme::motion::ARC_HIDE_MS;
+use ardia_theme::motion::ARC_DOCK_MS;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, MouseButton, NativeView,
     ParentElement, Render, SharedString, Styled, Subscription, Task, Window, deferred, div,
@@ -972,7 +972,7 @@ impl BrowserWindowView {
                 self.peek.target() > 0.5,
             ) {
                 DockMove::Jump => (Duration::ZERO, Curve::Linear),
-                DockMove::ArcHide => (Duration::from_millis(ARC_HIDE_MS), Curve::EaseOut),
+                DockMove::ArcDock => (Duration::from_millis(ARC_DOCK_MS), Curve::EaseOut),
                 DockMove::Slide => (Duration::from_millis(DOCK_SLIDE_MS), Curve::DockSlide),
             };
             if !duration.is_zero() {

@@ -10,8 +10,8 @@ use ardia_state::windows::BrowserWindow;
 use ardia_state::{Action, BrowserState, Millis, TabId};
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, FontWeight, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, ParentElement, Pixels, ScrollEvent,
-    SharedString, Styled, Window, div, prelude::*, rgba,
+    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseMoveEvent, ParentElement, Pixels,
+    ScrollEvent, SharedString, Styled, Window, div, prelude::*, rgba,
 };
 
 use crate::msg::{Emit, Msg};
@@ -505,8 +505,6 @@ pub struct Switcher {
     pub view: TabSwitcherView,
     pub opened: Instant,
     pub offset: f32,
-    pub hovered: Option<usize>,
-    pub pointer_moved: bool,
     pub drawn: bool,
     pub revealed: Option<(usize, f32)>,
     pub wheeled: bool,
@@ -530,12 +528,8 @@ impl Switcher {
             && now.saturating_duration_since(self.opened) >= SHOW_AFTER
     }
 
-    pub fn chosen(&self, now: Instant) -> Option<&TabId> {
-        let pointed = self
-            .hovered
-            .filter(|_| self.visible(now) && self.pointer_moved)
-            .filter(|i| *i < self.ids.len());
-        self.ids.get(pointed.unwrap_or(self.index))
+    pub fn chosen(&self) -> Option<&TabId> {
+        self.ids.get(self.index)
     }
 
     pub fn content(&self) -> f32 {
@@ -687,14 +681,14 @@ pub fn close_key_up(window: &str) {
     CLOSE_KEY_DOWN.with(|down| down.borrow_mut().remove(window));
 }
 
-pub fn row_to_close(window: &str, now: Instant) -> Option<TabId> {
+pub fn row_to_close(window: &str) -> Option<TabId> {
     SWITCHERS.with(|s| {
         let s = s.borrow();
         let open = s.get(window)?;
         if !open.drawn {
             return None;
         }
-        open.chosen(now).cloned()
+        open.chosen().cloned()
     })
 }
 
@@ -828,7 +822,6 @@ pub fn move_focus(window: &str, delta: i32) -> bool {
         };
         let n = open.ids.len().max(1) as i64;
         open.index = (open.index as i64 + i64::from(delta)).rem_euclid(n) as usize;
-        open.pointer_moved = false;
         true
     })
 }
@@ -896,8 +889,6 @@ pub fn step(state: &BrowserState, window: &str, backward: bool, now: Instant) ->
                 view,
                 opened: now,
                 offset: f32::NAN,
-                hovered: None,
-                pointer_moved: false,
                 drawn: false,
                 revealed: None,
                 wheeled: false,
@@ -936,7 +927,6 @@ fn note_opened(state: &BrowserState, window: &str, ids: &[TabId]) {
 }
 
 pub fn commit(state: &BrowserState, window: &str, index: Option<usize>) -> Option<TabId> {
-    let now = Instant::now();
     let open = SWITCHERS.with(|s| s.borrow_mut().remove(window))?;
     close_key_up(window);
     if !open.drawn && open.view != TabSwitcherView::None {
@@ -944,7 +934,7 @@ pub fn commit(state: &BrowserState, window: &str, index: Option<usize>) -> Optio
     }
     let id = match index {
         Some(i) => open.ids.get(i).cloned(),
-        None => open.chosen(now).cloned(),
+        None => open.chosen().cloned(),
     }?;
     let owner = state.window(window)?;
     let active = state.active_tab(window).map(|t| t.id.clone());
@@ -1059,7 +1049,6 @@ fn sync_tabs(state: &BrowserState, window: &str) {
         open.index = index.unwrap_or_else(|| open.index.min(kept.len() - 1));
         open.ids = kept;
         open.split_entries = split_entries;
-        open.hovered = None;
     });
 }
 
@@ -1172,22 +1161,29 @@ fn tab_glyph(c: &Chrome, tab: &Tab, side: f32, color: Hsla) -> AnyElement {
     crate::primitives::favicon::render_favicon(&c.favicon(tab), side, c.p)
 }
 
-fn row_hover(window_key: String, index: usize) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
-    move |hovered, window, _| {
-        SWITCHERS.with(|s| {
-            if let Some(open) = s.borrow_mut().get_mut(&window_key) {
-                if *hovered {
-                    if open.hovered.is_some() {
-                        open.pointer_moved = true;
-                        open.index = index;
-                    }
-                    open.hovered = Some(index);
-                } else if open.hovered == Some(index) {
-                    open.hovered = None;
-                }
-            }
+fn highlight_on_move(
+    window_key: String,
+    index: usize,
+) -> impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static {
+    move |event, window, cx| {
+        if event.pressed_button.is_some() || cx.has_active_drag() {
+            return;
+        }
+        let changed = SWITCHERS.with(|s| {
+            let mut switchers = s.borrow_mut();
+            let Some(open) = switchers
+                .get_mut(&window_key)
+                .filter(|open| open.index != index)
+            else {
+                return false;
+            };
+            open.index = index;
+            open.revealed = open.revealed.map(|(_, viewport)| (index, viewport));
+            true
         });
-        window.refresh();
+        if changed {
+            window.refresh();
+        }
     }
 }
 
@@ -1277,14 +1273,13 @@ fn card(
         .p(px(CARD_INSET))
         .rounded(px(CARD_RADIUS))
         .when(focused, |this| this.bg(rgba(colors.focus_fill)))
-        .on_hover(row_hover(key, index))
+        .on_mouse_move(highlight_on_move(key, index))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
             note_pick(overflows);
             SWITCHERS.with(|s| {
                 if let Some(open) = s.borrow_mut().get_mut(&state_key) {
                     open.index = index;
-                    open.hovered = None;
                 }
             });
             emit.send(Msg::command(COMMIT_ID), window, cx);
@@ -1367,14 +1362,13 @@ fn list_row(c: &Chrome, tab: &Tab, pick: Pick, colors: &SwitcherColors) -> AnyEl
         .items_center()
         .gap(px(LIST_GAP))
         .when(focused, |this| this.bg(rgba(colors.focus_fill)))
-        .on_hover(row_hover(key, index))
+        .on_mouse_move(highlight_on_move(key, index))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
             note_pick(overflows);
             SWITCHERS.with(|s| {
                 if let Some(open) = s.borrow_mut().get_mut(&state_key) {
                     open.index = index;
-                    open.hovered = None;
                 }
             });
             emit.send(Msg::command(COMMIT_ID), window, cx);

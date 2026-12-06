@@ -1005,7 +1005,7 @@ impl CommandPanel {
         let sections = self.provider_sections();
         options.providers = &sections;
         options.extensions = &self.extensions;
-        if self.remote_fits_typed() {
+        if self.remote_fits_typed() && !self.in_custom_site_scope() {
             options.remote = &self.remote;
             if self.scope.is_none() {
                 options.remote_sites = &self.remote_sites;
@@ -1542,6 +1542,12 @@ impl CommandPanel {
         Some(self.choose(Some(0), wait.disposition, &engine, cx))
     }
 
+    fn in_custom_site_scope(&self) -> bool {
+        self.scope
+            .as_ref()
+            .is_some_and(|s| s.custom_site_id.is_some())
+    }
+
     fn remote_key(&self) -> String {
         let scope = self
             .scope
@@ -1576,7 +1582,7 @@ impl CommandPanel {
                 ardia_state::omnibox::site_search::ScopeKind::History
                     | ardia_state::omnibox::site_search::ScopeKind::Provider
             )
-        );
+        ) || self.in_custom_site_scope();
         if !state.settings.search_suggestions
             || profile.is_incognito()
             || query.is_empty()

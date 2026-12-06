@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BUILT_IN_ENGINES } from "./engines.ts";
+import { BUILT_IN_ENGINES, searchTemplateError, validSearchTemplate } from "./engines.ts";
 import {
+  MAX_CUSTOM_SITE_SEARCHES,
+  MAX_SITE_SEARCH_NAME,
   asksForBackspace,
+  customSiteSearchesFrom,
   findScope,
   keywordBySpace,
   makeCustomSiteSearch,
@@ -10,6 +13,7 @@ import {
   scopedSearchUrl,
   siteSearchKey,
   validateSiteSearch,
+  withoutEngineShortcuts,
   type SearchScope,
   type SiteSearchKeyState,
 } from "./siteSearch.ts";
@@ -197,4 +201,79 @@ test("validateSiteSearch validates URL, brandColor, and duplicate keywords", () 
     validateSiteSearch({ name: "Self", keyword: "prshv", url: "https://prshv.com/search?q=%s", brandColor: "f0a" }, existing, BUILT_IN_ENGINES, "s1"),
     null,
   );
+});
+
+test("search templates keep the query out of the site address", () => {
+  for (const good of ["https://docs.rs/?q=%s", "http://localhost:8080/search/%s", "https://user@intranet.example/find?q=%s#%s", "https://[::1]:443/?q=%s"]) {
+    assert.ok(validSearchTemplate(good), good);
+  }
+  for (const [bad, why] of [
+    ["https://example.com:99999/?q=%s", /valid site address/],
+    ["https://example.com:port/?q=%s", /valid site address/],
+    ["https://%s.example.com/", /after the site's address/],
+    ["https://example.%s/?q=1", /after the site's address/],
+    ["https://example.com:%s/", /after the site's address/],
+    ["https://%s@example.com/", /after the site's address/],
+    ["https://exa mple.com/?q=%s", /valid site address/],
+  ] as const) {
+    assert.ok(!validSearchTemplate(bad), bad);
+    assert.match(searchTemplateError(bad) ?? "", why, bad);
+    assert.match(validateSiteSearch({ name: "Bad", keyword: "bad", url: bad }, [], BUILT_IN_ENGINES) ?? "", why, bad);
+  }
+});
+
+test("site search shortcuts refuse bangs, built-ins and normalized duplicates on save and load", () => {
+  const existing = [makeCustomSiteSearch({ name: "Intra", keyword: "intra.example", url: "https://intra.example/?q=%s" }, "s1")];
+  const error = (keyword: string) => validateSiteSearch({ name: "Site", keyword, url: "https://site.example/?q=%s" }, existing, BUILT_IN_ENGINES) ?? "";
+  assert.match(error("!w"), /!/);
+  for (const builtIn of ["bing.com", "Google.com", "maps", "youtube.com", "www.youtube.com"]) assert.match(error(builtIn), /built-in/, builtIn);
+  assert.match(error("www.intra.example"), /another site search/);
+  const site = (id: string, keyword: string) => ({ id, name: `Site ${id}`, keyword, url: `https://${id}.example/?q=%s` });
+  const loaded = customSiteSearchesFrom([
+    site("a", "alpha"),
+    site("a", "other"),
+    site("b", "ALPHA"),
+    site("c", "www.alpha"),
+    site("d", "!bang"),
+    site("e", "bing.com"),
+    site("f", "maps"),
+    site("g", "gamma"),
+  ]);
+  assert.deepEqual(loaded.map((s) => [s.id, s.keyword]), [["a", "alpha"], ["g", "gamma"]]);
+});
+
+test("site search count and field lengths are capped on save and load", () => {
+  const site = (i: number) => makeCustomSiteSearch({ name: `Site ${i}`, keyword: `k${i}`, url: `https://s${i}.example/?q=%s` }, `s${i}`);
+  const full = Array.from({ length: MAX_CUSTOM_SITE_SEARCHES }, (_, i) => site(i));
+  const input = { name: "New", keyword: "new", url: "https://new.example/?q=%s" };
+  assert.match(validateSiteSearch(input, full, BUILT_IN_ENGINES) ?? "", new RegExp(String(MAX_CUSTOM_SITE_SEARCHES)));
+  assert.equal(validateSiteSearch({ ...input, keyword: "k0" }, full, BUILT_IN_ENGINES, "s0"), null);
+  assert.match(validateSiteSearch({ ...input, name: "n".repeat(MAX_SITE_SEARCH_NAME + 1) }, [], BUILT_IN_ENGINES) ?? "", /name/);
+  const loaded = customSiteSearchesFrom([
+    { id: "long", name: "n".repeat(MAX_SITE_SEARCH_NAME + 1), keyword: "long", url: "https://long.example/?q=%s" },
+    ...Array.from({ length: MAX_CUSTOM_SITE_SEARCHES * 2 }, (_, i) => site(i)),
+  ]);
+  assert.equal(loaded.length, MAX_CUSTOM_SITE_SEARCHES);
+  assert.equal(loaded[0]!.id, "s0");
+});
+
+test("an exact custom shortcut resolves even when it normalizes to nothing", () => {
+  const slash = customSiteSearchesFrom([{ id: "slash", name: "Slash", keyword: "/", url: "https://slash.example/?q=%s" }]);
+  assert.equal(slash.length, 1);
+  assert.equal(validateSiteSearch({ name: "Slash", keyword: "/", url: "https://slash.example/?q=%s" }, [], BUILT_IN_ENGINES), null);
+  const withSlash = { engines: BUILT_IN_ENGINES, customSites: slash };
+  assert.equal(findScope("/", withSlash)?.name, "Slash");
+  assert.equal(findScope(" / ", withSlash)?.name, "Slash");
+  for (const empty of ["", "   ", "https://", "//"]) assert.equal(findScope(empty, withSlash), null, JSON.stringify(empty));
+  assert.equal(findScope("/", sources), null);
+});
+
+test("synced site searches never shadow a custom engine shortcut", () => {
+  const engines = [{ id: "e1", name: "Docs", keyword: "docs", url: "https://docs.rs/?q=%s" }];
+  const sites = customSiteSearchesFrom([
+    { id: "s1", name: "Docs Site", keyword: "DOCS", url: "https://docs.example/?q=%s" },
+    { id: "s2", name: "Www Docs", keyword: "www.docs", url: "https://w.example/?q=%s" },
+    { id: "s3", name: "Intra", keyword: "intra", url: "https://intra.example/?q=%s" },
+  ]);
+  assert.deepEqual(withoutEngineShortcuts(sites, engines).map((s) => s.id), ["s3"]);
 });

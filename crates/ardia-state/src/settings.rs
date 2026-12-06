@@ -3,7 +3,9 @@ use crate::json::Fields;
 use crate::macros::string_enum;
 use crate::model::{PageEngine, SidebarSide, TabLayout};
 use crate::omnibox::engines::{CustomSearchEngine, ExtensionSearchEngine, custom_engines_from};
-use crate::omnibox::site_search::{CustomSiteSearch, custom_site_searches_from};
+use crate::omnibox::site_search::{
+    CustomSiteSearch, custom_site_searches_from, without_engine_shortcuts,
+};
 use ardia_theme::SidebarTextSize;
 use ardia_theme::layout::{
     DEFAULT_SIDEBAR_WIDTH, FrameRules, PAGE_FRAME_DEFAULT, PAGE_FRAME_MAX, PAGE_FRAME_MIN,
@@ -625,6 +627,7 @@ impl Settings {
         }
         settings.custom_search_engines = custom_engines_from(&settings.custom_search_engines);
         settings.custom_site_searches = custom_site_searches_from(&settings.custom_site_searches);
+        settings.keep_site_shortcuts_off_engines();
         if fields.get("hideBookmarksBarImport") == Some(&Value::Bool(true)) {
             settings.bookmarks_import_dismissed = true;
         }
@@ -640,7 +643,17 @@ impl Settings {
         if key == "customSiteSearches" {
             self.custom_site_searches = custom_site_searches_from(&self.custom_site_searches);
         }
+        if key == "customSiteSearches" || key == "customSearchEngines" {
+            self.keep_site_shortcuts_off_engines();
+        }
         Ok(())
+    }
+
+    fn keep_site_shortcuts_off_engines(&mut self) {
+        self.custom_site_searches = without_engine_shortcuts(
+            std::mem::take(&mut self.custom_site_searches),
+            &self.custom_search_engines,
+        );
     }
 
     fn keep_link_keys_apart(&mut self, changed: Option<&str>) {
@@ -739,6 +752,7 @@ impl Settings {
         let before_auto_hide = self.auto_hide_tabs;
         let before_tab_layout = self.tab_layout;
         let before_zero_in_full_screen = self.page_frame_zero_in_full_screen;
+        let sites_before = self.custom_site_searches.clone();
         let mut keys = Vec::new();
         let mut rejected = Vec::new();
         for (key, value) in &patch.0 {
@@ -748,6 +762,9 @@ impl Settings {
             }
         }
         let accepted = |keys: &[String], key: &str| keys.iter().any(|k| k == key);
+        if self.custom_site_searches != sites_before && !accepted(&keys, "customSiteSearches") {
+            keys.push("customSiteSearches".to_owned());
+        }
         if self.page_frame_zero_in_full_screen
             && !before_zero_in_full_screen
             && !self.page_frame_zero_when_tabs_hidden
@@ -902,6 +919,90 @@ mod tests {
             Some("#6366F1")
         );
         assert_eq!(settings.custom_site_searches[1].brand_color, None);
+    }
+
+    #[test]
+    fn synced_custom_site_searches_drop_duplicates_bangs_built_ins_and_overflow() {
+        use crate::omnibox::site_search::MAX_CUSTOM_SITE_SEARCHES;
+        let site = |id: String, keyword: String| {
+            json!({
+                "id": id,
+                "name": "Site",
+                "keyword": keyword,
+                "url": "https://site.example/?q=%s"
+            })
+        };
+        let mut rows = vec![
+            site("dup".into(), "one".into()),
+            site("dup".into(), "two".into()),
+            site("same-keyword".into(), "ONE".into()),
+            site("bang".into(), "!w".into()),
+            site("built-in".into(), "bing.com".into()),
+        ];
+        rows.extend(
+            (0..MAX_CUSTOM_SITE_SEARCHES * 2).map(|i| site(format!("s{i}"), format!("k{i}"))),
+        );
+        let raw = json!({ "customSiteSearches": rows });
+        let loaded = Settings::from_value(Some(&raw)).custom_site_searches;
+        assert_eq!(loaded.len(), MAX_CUSTOM_SITE_SEARCHES);
+        assert_eq!(
+            (loaded[0].id.as_str(), loaded[0].keyword.as_str()),
+            ("dup", "one")
+        );
+        assert_eq!(loaded[1].id, "s0");
+        let mut set = Settings::default();
+        set.set("customSiteSearches", &raw["customSiteSearches"])
+            .expect("set");
+        assert_eq!(set.custom_site_searches, loaded);
+    }
+
+    #[test]
+    fn synced_site_searches_never_shadow_a_custom_engine_shortcut() {
+        let raw = json!({
+            "customSearchEngines": [
+                { "id": "e1", "name": "Docs", "keyword": "docs", "url": "https://docs.rs/?q=%s" }
+            ],
+            "customSiteSearches": [
+                { "id": "s1", "name": "Docs Site", "keyword": "DOCS", "url": "https://docs.example/?q=%s" },
+                { "id": "s2", "name": "Www Docs", "keyword": "www.docs", "url": "https://w.example/?q=%s" },
+                { "id": "s3", "name": "Intra", "keyword": "intra", "url": "https://intra.example/?q=%s" }
+            ]
+        });
+        let loaded = Settings::from_value(Some(&raw));
+        let ids: Vec<&str> = loaded
+            .custom_site_searches
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(ids, ["s3"]);
+
+        let mut synced = Settings::default();
+        synced
+            .set("customSiteSearches", &raw["customSiteSearches"])
+            .expect("sites");
+        assert_eq!(synced.custom_site_searches.len(), 2);
+        synced
+            .set("customSearchEngines", &raw["customSearchEngines"])
+            .expect("engines");
+        assert_eq!(synced.custom_site_searches, loaded.custom_site_searches);
+        synced
+            .set("customSiteSearches", &raw["customSiteSearches"])
+            .expect("sites again");
+        assert_eq!(synced.custom_site_searches, loaded.custom_site_searches);
+
+        let mut applied = Settings::default();
+        let mut meta = SettingsMeta::default();
+        applied.apply(
+            &mut meta,
+            &SettingsPatch::new().set("customSiteSearches", &raw["customSiteSearches"]),
+            true,
+            false,
+        );
+        let engines_only =
+            SettingsPatch::new().set("customSearchEngines", &raw["customSearchEngines"]);
+        let report = applied.apply(&mut meta, &engines_only, true, false);
+        assert!(report.keys.iter().any(|k| k == "customSiteSearches"));
+        assert_eq!(applied.custom_site_searches, loaded.custom_site_searches);
     }
 
     #[test]

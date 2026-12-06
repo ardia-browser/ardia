@@ -152,7 +152,7 @@ pub fn built_in_engines() -> Vec<SearchEngine> {
         .collect()
 }
 
-pub(crate) fn web_prefix(url: &str) -> bool {
+fn web_prefix(url: &str) -> bool {
     let head = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     let rest = if head.starts_with("https://") {
         &url[8..]
@@ -166,8 +166,34 @@ pub(crate) fn web_prefix(url: &str) -> bool {
         .is_some_and(|c| !c.is_whitespace() && !"/?#".contains(c))
 }
 
+const TEMPLATE_QUERY_SENTINEL: &str = "ardiasearchterms";
+
+pub fn search_template_error(url: &str) -> Option<&'static str> {
+    if !web_prefix(url) {
+        return Some("Enter a URL that starts with http:// or https://.");
+    }
+    if !url.contains("%s") {
+        return Some("The URL must contain %s where the search terms go.");
+    }
+    let after_scheme = url.split_once("://").map_or("", |(_, rest)| rest);
+    let authority_end = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    if after_scheme[..authority_end].contains("%s") {
+        return Some("Put %s after the site's address, in its path or query.");
+    }
+    let parsed = url::Url::parse(&url.replace("%s", TEMPLATE_QUERY_SENTINEL));
+    let fixed_authority = parsed.is_ok_and(|u| {
+        matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| !h.is_empty())
+    });
+    if !fixed_authority {
+        return Some("Enter a URL with a valid site address.");
+    }
+    None
+}
+
 pub fn valid_search_template(url: &str) -> bool {
-    web_prefix(url) && url.contains("%s")
+    search_template_error(url).is_none()
 }
 
 pub fn normalize_brand_color(raw: &str) -> Result<Option<String>, String> {
@@ -371,11 +397,8 @@ pub fn validate_engine_with_color(
     if keyword.chars().any(char::is_whitespace) {
         return Err("The shortcut can't contain spaces.".into());
     }
-    if !web_prefix(url) {
-        return Err("Enter a URL that starts with http:// or https://.".into());
-    }
-    if !url.contains("%s") {
-        return Err("The URL must contain %s where the search terms go.".into());
+    if let Some(error) = search_template_error(url) {
+        return Err(error.into());
     }
     let brand_color = normalize_brand_color(brand_color)?;
     if engines
@@ -491,5 +514,40 @@ mod tests {
         );
         assert!(valid_search_template("HTTPS://x.example/%s"));
         assert!(!valid_search_template("https:///%s"));
+    }
+
+    #[test]
+    fn search_templates_keep_the_query_out_of_the_site_address() {
+        for good in [
+            "https://docs.rs/?q=%s",
+            "http://localhost:8080/search/%s",
+            "https://user@intranet.example/find?q=%s#%s",
+            "https://[::1]:443/?q=%s",
+        ] {
+            assert!(valid_search_template(good), "{good}");
+        }
+        for (bad, why) in [
+            ("https://example.com:99999/?q=%s", "valid site address"),
+            ("https://example.com:port/?q=%s", "valid site address"),
+            ("https://%s.example.com/", "after the site's address"),
+            ("https://example.%s/?q=1", "after the site's address"),
+            ("https://example.com:%s/", "after the site's address"),
+            ("https://%s@example.com/", "after the site's address"),
+            ("https://evil.example%s/", "after the site's address"),
+            ("https://exa mple.com/?q=%s", "valid site address"),
+        ] {
+            assert!(!valid_search_template(bad), "{bad}");
+            assert!(
+                search_template_error(bad).is_some_and(|e| e.contains(why)),
+                "{bad}: {:?}",
+                search_template_error(bad)
+            );
+            assert!(
+                validate_engine("Bad", "bad", bad, &built_in_engines(), None)
+                    .unwrap_err()
+                    .contains(why),
+                "{bad}"
+            );
+        }
     }
 }

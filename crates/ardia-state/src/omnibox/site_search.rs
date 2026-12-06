@@ -1,4 +1,7 @@
-use super::engines::{SearchEngine, normalize_brand_color, valid_search_template, web_prefix};
+use super::engines::{
+    CustomSearchEngine, SearchEngine, normalize_brand_color, search_template_error,
+    valid_search_template,
+};
 use super::url::{host_of, search_url_for};
 use serde::{Deserialize, Serialize};
 
@@ -152,26 +155,106 @@ impl CustomSiteSearch {
     }
 }
 
+pub const MAX_CUSTOM_SITE_SEARCHES: usize = 100;
+pub const MAX_SITE_SEARCH_ID: usize = 64;
+pub const MAX_SITE_SEARCH_NAME: usize = 64;
+pub const MAX_SITE_SEARCH_KEYWORD: usize = 64;
+pub const MAX_SITE_SEARCH_URL: usize = 2048;
+pub const MAX_BRAND_COLOR_INPUT: usize = 16;
+
+fn too_long(text: &str, max: usize) -> bool {
+    text.chars().count() > max
+}
+
+fn keyword_key(keyword: &str) -> String {
+    normalize(keyword)
+}
+
+pub fn same_shortcut(a: &str, b: &str) -> bool {
+    keyword_key(a) == keyword_key(b)
+}
+
+fn built_in_shortcut(keyword: &str) -> bool {
+    let key = keyword_key(keyword);
+    super::engines::built_in_engines()
+        .iter()
+        .any(|e| keyword_key(&e.keyword) == key || keyword_key(&e.host()) == key)
+        || POPULAR_SITE_SEARCHES
+            .iter()
+            .any(|s| s.host == key || s.keyword.is_some_and(|k| keyword_key(k) == key))
+}
+
+fn shortcut_error(keyword: &str) -> Option<String> {
+    if keyword.is_empty() {
+        return Some("Enter a shortcut.".into());
+    }
+    if keyword.chars().any(char::is_whitespace) {
+        return Some("The shortcut can't contain spaces.".into());
+    }
+    if keyword.starts_with('!') {
+        return Some("The shortcut can't start with !, which runs a bang.".into());
+    }
+    if too_long(keyword, MAX_SITE_SEARCH_KEYWORD) {
+        return Some(format!(
+            "Keep the shortcut under {MAX_SITE_SEARCH_KEYWORD} characters."
+        ));
+    }
+    if built_in_shortcut(keyword) {
+        return Some(format!(
+            "“{keyword}” is already a built-in search shortcut."
+        ));
+    }
+    None
+}
+
 pub fn custom_site_searches_from(sites: &[CustomSiteSearch]) -> Vec<CustomSiteSearch> {
+    let mut ids = std::collections::HashSet::new();
+    let mut keywords = std::collections::HashSet::new();
     sites
         .iter()
-        .filter(|s| {
-            !s.id.trim().is_empty()
-                && !s.name.trim().is_empty()
-                && !s.keyword.trim().is_empty()
-                && !s.keyword.trim().chars().any(char::is_whitespace)
-                && valid_search_template(&s.url)
+        .filter_map(|s| {
+            let id = s.id.trim();
+            let name = s.name.trim();
+            let keyword = s.keyword.trim().to_lowercase();
+            let url = s.url.trim();
+            let kept = !id.is_empty()
+                && !too_long(id, MAX_SITE_SEARCH_ID)
+                && !name.is_empty()
+                && !too_long(name, MAX_SITE_SEARCH_NAME)
+                && shortcut_error(&keyword).is_none()
+                && !too_long(url, MAX_SITE_SEARCH_URL)
+                && valid_search_template(url);
+            if !kept || !ids.insert(id.to_owned()) || !keywords.insert(keyword_key(&keyword)) {
+                return None;
+            }
+            Some(CustomSiteSearch {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                keyword,
+                url: url.to_owned(),
+                brand_color: s
+                    .brand_color
+                    .as_deref()
+                    .filter(|c| !too_long(c, MAX_BRAND_COLOR_INPUT))
+                    .and_then(|c| normalize_brand_color(c).ok().flatten()),
+            })
         })
-        .map(|s| CustomSiteSearch {
-            id: s.id.clone(),
-            name: s.name.trim().to_owned(),
-            keyword: s.keyword.trim().to_lowercase(),
-            url: s.url.trim().to_owned(),
-            brand_color: s
-                .brand_color
-                .as_deref()
-                .and_then(|c| normalize_brand_color(c).ok().flatten()),
-        })
+        .take(MAX_CUSTOM_SITE_SEARCHES)
+        .collect()
+}
+
+pub fn without_engine_shortcuts(
+    sites: Vec<CustomSiteSearch>,
+    engines: &[CustomSearchEngine],
+) -> Vec<CustomSiteSearch> {
+    let taken: std::collections::HashSet<String> = engines
+        .iter()
+        .map(|e| keyword_key(&e.keyword))
+        .filter(|key| !key.is_empty())
+        .collect();
+    sites
+        .into_iter()
+        .filter(|s| !taken.contains(&keyword_key(&s.keyword)))
         .collect()
 }
 
@@ -187,34 +270,44 @@ pub fn validate_site_search(
     let name = name.trim();
     let keyword = keyword.trim().to_lowercase();
     let url = url.trim();
+    if ignore_id.is_none() && sites.len() >= MAX_CUSTOM_SITE_SEARCHES {
+        return Err(format!(
+            "You can add up to {MAX_CUSTOM_SITE_SEARCHES} site searches."
+        ));
+    }
     if name.is_empty() {
         return Err("Enter a name.".into());
     }
-    if keyword.is_empty() {
-        return Err("Enter a shortcut.".into());
+    if too_long(name, MAX_SITE_SEARCH_NAME) {
+        return Err(format!(
+            "Keep the name under {MAX_SITE_SEARCH_NAME} characters."
+        ));
     }
-    if keyword.chars().any(char::is_whitespace) {
-        return Err("The shortcut can't contain spaces.".into());
+    if let Some(error) = shortcut_error(&keyword) {
+        return Err(error);
     }
-    if !web_prefix(url) {
-        return Err("Enter a URL that starts with http:// or https://.".into());
+    if too_long(url, MAX_SITE_SEARCH_URL) {
+        return Err(format!(
+            "Keep the URL under {MAX_SITE_SEARCH_URL} characters."
+        ));
     }
-    if !url.contains("%s") {
-        return Err("The URL must contain %s where the search terms go.".into());
+    if let Some(error) = search_template_error(url) {
+        return Err(error.into());
+    }
+    if too_long(brand_color.trim(), MAX_BRAND_COLOR_INPUT) {
+        return Err("Enter a hex colour like #D97757.".into());
     }
     let brand_color = normalize_brand_color(brand_color)?;
+    let key = keyword_key(&keyword);
     if sites
         .iter()
-        .any(|s| Some(s.id.as_str()) != ignore_id && s.keyword.trim().to_lowercase() == keyword)
+        .any(|s| Some(s.id.as_str()) != ignore_id && keyword_key(&s.keyword) == key)
     {
         return Err(format!(
             "“{keyword}” is already used by another site search."
         ));
     }
-    if engines
-        .iter()
-        .any(|e| e.custom && e.keyword.trim().to_lowercase() == keyword)
-    {
+    if engines.iter().any(|e| keyword_key(&e.keyword) == key) {
         return Err(format!(
             "“{keyword}” is already used by another search engine."
         ));
@@ -236,6 +329,7 @@ pub struct SearchScope {
     pub url: String,
     pub engine_id: Option<String>,
     pub provider_id: Option<String>,
+    pub custom_site_id: Option<String>,
     pub brand_color: Option<String>,
 }
 
@@ -271,6 +365,7 @@ pub fn provider_scope(text: &str, providers: &[KeywordProvider]) -> Option<Searc
             url: p.url.clone(),
             engine_id: None,
             provider_id: Some(p.id.clone()),
+            custom_site_id: None,
             brand_color: None,
         })
 }
@@ -307,6 +402,7 @@ fn engine_scope(engine: &SearchEngine) -> SearchScope {
         url: engine.url.clone(),
         engine_id: Some(engine.id.clone()),
         provider_id: None,
+        custom_site_id: None,
         brand_color: engine.brand_color.clone(),
     }
 }
@@ -319,16 +415,16 @@ fn custom_site_scope(site: &CustomSiteSearch) -> SearchScope {
         url: site.url.clone(),
         engine_id: None,
         provider_id: None,
+        custom_site_id: Some(site.id.clone()),
         brand_color: site.brand_color.clone(),
     }
 }
 
-fn find_custom_keyword_scope(
-    text: &str,
-    normalized: &str,
-    sources: &ScopeSources<'_>,
-) -> Option<SearchScope> {
+fn find_exact_custom_scope(text: &str, sources: &ScopeSources<'_>) -> Option<SearchScope> {
     let exact = text.trim().to_lowercase();
+    if exact.is_empty() {
+        return None;
+    }
     if let Some(site) = sources
         .custom_sites
         .iter()
@@ -336,12 +432,20 @@ fn find_custom_keyword_scope(
     {
         return Some(custom_site_scope(site));
     }
-    if let Some(engine) = sources
+    sources
         .engines
         .iter()
         .find(|e| e.custom && e.keyword.trim().to_lowercase() == exact)
-    {
-        return Some(engine_scope(engine));
+        .map(engine_scope)
+}
+
+fn find_custom_keyword_scope(
+    text: &str,
+    normalized: &str,
+    sources: &ScopeSources<'_>,
+) -> Option<SearchScope> {
+    if let Some(scope) = find_exact_custom_scope(text, sources) {
+        return Some(scope);
     }
     if let Some(site) = sources
         .custom_sites
@@ -404,8 +508,14 @@ pub fn find_scope(text: &str, sources: &ScopeSources<'_>) -> Option<SearchScope>
     if let Some(provider) = provider_scope(text, sources.providers) {
         return Some(provider);
     }
+    if text.trim().chars().any(char::is_whitespace) {
+        return None;
+    }
+    if let Some(scope) = find_exact_custom_scope(text, sources) {
+        return Some(scope);
+    }
     let t = normalize(text);
-    if t.is_empty() || t.chars().any(char::is_whitespace) {
+    if t.is_empty() {
         return None;
     }
     let parsed = host_of(&format!("https://{t}"));
@@ -441,6 +551,7 @@ pub fn find_scope(text: &str, sources: &ScopeSources<'_>) -> Option<SearchScope>
                 url: s.url.to_owned(),
                 engine_id: None,
                 provider_id: None,
+                custom_site_id: None,
                 brand_color: None,
             });
         }
@@ -462,6 +573,7 @@ pub fn find_scope(text: &str, sources: &ScopeSources<'_>) -> Option<SearchScope>
             url: String::new(),
             engine_id: None,
             provider_id: None,
+            custom_site_id: None,
             brand_color: None,
         });
     }
@@ -689,6 +801,7 @@ mod tests {
             url: String::new(),
             engine_id: None,
             provider_id: None,
+            custom_site_id: None,
             brand_color: None,
         };
         assert!(scoped_search_url(&history, "serde", &engines[0]).contains("site%3Adocs.rs"));
@@ -726,6 +839,7 @@ mod tests {
                 url: "https://claude.ai/new?q=%s".into(),
                 engine_id: Some("claude".into()),
                 provider_id: None,
+                custom_site_id: None,
                 brand_color: None,
             }
         );
@@ -1041,7 +1155,7 @@ mod tests {
         assert!(
             validate_site_search(
                 "Custom GitHub",
-                "github.com",
+                "gh",
                 "https://github.com/search?q=%s&type=code",
                 "#24292F",
                 &existing,
@@ -1050,5 +1164,206 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn exact_custom_shortcuts_resolve_even_when_they_normalize_to_nothing() {
+        let engines = built_in_engines();
+        let slash = vec![CustomSiteSearch {
+            id: "slash".into(),
+            name: "Slash".into(),
+            keyword: "/".into(),
+            url: "https://slash.example/?q=%s".into(),
+            brand_color: None,
+        }];
+        assert_eq!(custom_site_searches_from(&slash), slash);
+        assert!(
+            validate_site_search(
+                "Slash",
+                "/",
+                "https://slash.example/?q=%s",
+                "",
+                &[],
+                &engines,
+                None
+            )
+            .is_ok()
+        );
+        let s = sources_with_sites(&engines, &slash, &[]);
+        let scope = find_scope("/", &s).expect("slash scope");
+        assert_eq!(scope.custom_site_id.as_deref(), Some("slash"));
+        assert_eq!(find_scope(" / ", &s), Some(scope));
+        for empty in ["", "   ", "https://", "//"] {
+            assert_eq!(find_scope(empty, &s), None, "{empty:?}");
+        }
+        assert_eq!(find_scope("/", &sources(&engines, &[])), None);
+    }
+
+    fn site_search(id: &str, keyword: &str) -> CustomSiteSearch {
+        CustomSiteSearch {
+            id: id.into(),
+            name: format!("Site {id}"),
+            keyword: keyword.into(),
+            url: format!("https://{id}.example/search?q=%s"),
+            brand_color: None,
+        }
+    }
+
+    #[test]
+    fn site_search_shortcuts_reject_bangs_built_ins_and_normalized_duplicates() {
+        let engines = built_in_engines();
+        let existing = vec![site_search("s1", "intra.example")];
+        let error = |keyword: &str| {
+            validate_site_search(
+                "Site",
+                keyword,
+                "https://site.example/?q=%s",
+                "",
+                &existing,
+                &engines,
+                None,
+            )
+            .unwrap_err()
+        };
+        assert!(error("!w").contains("!"));
+        assert!(error("!").contains("!"));
+        for built_in in [
+            "bing.com",
+            "Google.com",
+            "maps",
+            "youtube.com",
+            "www.youtube.com",
+        ] {
+            assert!(error(built_in).contains("built-in"), "{built_in}");
+        }
+        assert!(error("www.intra.example").contains("another site search"));
+        assert!(error("https://intra.example/").contains("another site search"));
+
+        let loaded = custom_site_searches_from(&[
+            site_search("a", "alpha"),
+            site_search("a", "other"),
+            site_search("b", "ALPHA"),
+            site_search("c", "www.alpha"),
+            site_search("d", "!bang"),
+            site_search("e", "bing.com"),
+            site_search("f", "maps"),
+            site_search("g", "gamma"),
+        ]);
+        let kept: Vec<(&str, &str)> = loaded
+            .iter()
+            .map(|s| (s.id.as_str(), s.keyword.as_str()))
+            .collect();
+        assert_eq!(kept, [("a", "alpha"), ("g", "gamma")]);
+    }
+
+    #[test]
+    fn site_search_count_and_field_lengths_are_capped_on_save_and_load() {
+        let engines = built_in_engines();
+        let full: Vec<CustomSiteSearch> = (0..MAX_CUSTOM_SITE_SEARCHES)
+            .map(|i| site_search(&format!("s{i}"), &format!("k{i}")))
+            .collect();
+        let add =
+            |sites: &[CustomSiteSearch], name: &str, keyword: &str, url: &str, color: &str| {
+                validate_site_search(name, keyword, url, color, sites, &engines, None)
+            };
+        let ok_url = "https://new.example/?q=%s";
+        assert!(
+            add(&full, "New", "new", ok_url, "")
+                .unwrap_err()
+                .contains(&MAX_CUSTOM_SITE_SEARCHES.to_string())
+        );
+        assert!(
+            validate_site_search("Edit", "k0", ok_url, "", &full, &engines, Some("s0")).is_ok()
+        );
+        assert!(add(&full[1..], "New", "new", ok_url, "").is_ok());
+
+        let long_name = "n".repeat(MAX_SITE_SEARCH_NAME + 1);
+        let long_keyword = "k".repeat(MAX_SITE_SEARCH_KEYWORD + 1);
+        let long_url = format!(
+            "https://new.example/?q=%s&pad={}",
+            "p".repeat(MAX_SITE_SEARCH_URL)
+        );
+        let long_color = format!("#{}", "0".repeat(MAX_BRAND_COLOR_INPUT));
+        assert!(
+            add(&[], &long_name, "new", ok_url, "")
+                .unwrap_err()
+                .contains("name")
+        );
+        assert!(
+            add(&[], "New", &long_keyword, ok_url, "")
+                .unwrap_err()
+                .contains("shortcut")
+        );
+        assert!(
+            add(&[], "New", "new", &long_url, "")
+                .unwrap_err()
+                .contains("URL")
+        );
+        assert!(
+            add(&[], "New", "new", ok_url, &long_color)
+                .unwrap_err()
+                .contains("colour")
+        );
+        assert!(add(&[], &"n".repeat(MAX_SITE_SEARCH_NAME), "new", ok_url, "").is_ok());
+
+        let mut hostile: Vec<CustomSiteSearch> = (0..MAX_CUSTOM_SITE_SEARCHES + 50)
+            .map(|i| site_search(&format!("h{i}"), &format!("h{i}")))
+            .collect();
+        hostile.insert(
+            0,
+            CustomSiteSearch {
+                name: long_name,
+                ..site_search("long-name", "ln")
+            },
+        );
+        hostile.insert(
+            0,
+            CustomSiteSearch {
+                url: long_url,
+                ..site_search("long-url", "lu")
+            },
+        );
+        hostile.insert(0, site_search(&"i".repeat(MAX_SITE_SEARCH_ID + 1), "li"));
+        hostile.insert(0, site_search("long-keyword", &long_keyword));
+        hostile.insert(
+            0,
+            CustomSiteSearch {
+                brand_color: Some(long_color),
+                ..site_search("long-color", "lc")
+            },
+        );
+        let loaded = custom_site_searches_from(&hostile);
+        assert_eq!(loaded.len(), MAX_CUSTOM_SITE_SEARCHES);
+        assert_eq!(loaded[0].id, "long-color");
+        assert_eq!(loaded[0].brand_color, None);
+        assert_eq!(loaded[1].id, "h0");
+        assert!(loaded.iter().all(|s| {
+            s.name.chars().count() <= MAX_SITE_SEARCH_NAME
+                && s.keyword.chars().count() <= MAX_SITE_SEARCH_KEYWORD
+                && s.url.chars().count() <= MAX_SITE_SEARCH_URL
+                && s.id.chars().count() <= MAX_SITE_SEARCH_ID
+        }));
+    }
+
+    #[test]
+    fn site_search_templates_need_a_fixed_site_address() {
+        let engines = built_in_engines();
+        for (url, why) in [
+            ("https://intra.example:99999/?q=%s", "valid site address"),
+            ("https://%s.intra.example/", "after the site's address"),
+            ("https://intra.%s/?q=1", "after the site's address"),
+        ] {
+            assert!(
+                validate_site_search("Site", "site", url, "", &[], &engines, None)
+                    .unwrap_err()
+                    .contains(why),
+                "{url}"
+            );
+            let loaded = custom_site_searches_from(&[CustomSiteSearch {
+                url: url.into(),
+                ..site_search("s", "site")
+            }]);
+            assert!(loaded.is_empty(), "{url}");
+        }
     }
 }

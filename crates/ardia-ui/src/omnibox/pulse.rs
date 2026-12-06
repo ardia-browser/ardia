@@ -154,6 +154,7 @@ mod tests {
             url: "https://prshv.com/search?q=%s".into(),
             engine_id: None,
             provider_id: None,
+            custom_site_id: None,
             brand_color: Some("#6366F1".into()),
         };
         assert_eq!(scope_brand_color(&custom), RgbaColor::parse("#6366F1"));

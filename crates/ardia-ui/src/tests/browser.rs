@@ -474,6 +474,7 @@ fn suggestions_complete_inline_respect_scopes_and_navigate(cx: &mut TestAppConte
                 url: String::new(),
                 engine_id: None,
                 provider_id: Some("notes".into()),
+                custom_site_id: None,
                 brand_color: None,
             });
             let state = Arc::clone(&v.state);
@@ -482,6 +483,25 @@ fn suggestions_complete_inline_respect_scopes_and_navigate(cx: &mut TestAppConte
     };
     assert!(asks(None, cx) && !asks(Some(ScopeKind::History), cx));
     assert!(!asks(Some(ScopeKind::Provider), cx) && asks(None, cx));
+    let site_asks = |custom_site_id: Option<&str>, cx: &mut TestAppContext| {
+        b.update(cx, |v, _, _| {
+            v.panel.scope = Some(SearchScope {
+                kind: ScopeKind::Site,
+                name: "Intranet".into(),
+                host: "intranet.example".into(),
+                url: "https://intranet.example/search?q=%s".into(),
+                engine_id: None,
+                provider_id: None,
+                custom_site_id: custom_site_id.map(str::to_owned),
+                brand_color: None,
+            });
+            let state = Arc::clone(&v.state);
+            let asked = v.panel.remote_request(&state, &v.window_id).is_some();
+            v.panel.scope = None;
+            asked
+        })
+    };
+    assert!(site_asks(None, cx) && !site_asks(Some("site-intranet"), cx));
 
     let comp =
         |cx: &mut TestAppContext| b.read(cx, |v, cx| v.panel().input.read(cx).has_completion());
@@ -513,12 +533,34 @@ fn custom_site_search_tab_to_search_uses_site_url_while_keeping_google_default(
         }]),
     );
     b.typed(cx, "prshv.com");
+    assert!(
+        !b.host.take_suggestion_asks().is_empty(),
+        "typing outside a scope asks the default engine"
+    );
     b.keys(cx, "tab");
     let scope = b.view(cx, |v| v.panel().scope.clone()).expect("scope");
     assert_eq!(scope.kind, ScopeKind::Site);
     assert_eq!(scope.name, "Prshv");
+    assert_eq!(scope.custom_site_id.as_deref(), Some("site-prshv"));
     assert_eq!(scope.brand_color.as_deref(), Some("#6366F1"));
+    b.host.take_suggestion_asks();
     b.typed(cx, "test xyz");
+    cx.run_until_parked();
+    let leaked: Vec<String> = b
+        .host
+        .take_suggestion_asks()
+        .into_iter()
+        .map(|ask| ask.url)
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "a custom site query reached a suggestion endpoint: {leaked:?}"
+    );
+    let asks_in_scope = b.update(cx, |v, _, _| {
+        let state = Arc::clone(&v.state);
+        v.panel.remote_request(&state, &v.window_id).is_some()
+    });
+    assert!(!asks_in_scope);
     b.keys(cx, "enter");
     assert_eq!(b.active_tab().url, "https://prshv.com/search?q=test%20xyz");
     assert_eq!(b.state().default_search_engine().id, "google");

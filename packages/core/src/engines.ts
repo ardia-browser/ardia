@@ -88,7 +88,21 @@ export const BUILT_IN_ENGINES: readonly SearchEngine[] = [
   },
 ];
 
-export const validSearchTemplate = (url: unknown): url is string => typeof url === "string" && /^https?:\/\/[^/?#\s]+/i.test(url) && url.includes("%s");
+const FIXED_SITE_ADDRESS = /^https?:\/\/(?:[^@/?#]*@)?(?:\[[0-9a-f:.]+\]|[^\s#%/:<>?@[\\\]^|]+)(?::(\d*))?(?=[/?#]|$)/i;
+
+export function searchTemplateError(url: unknown): string | null {
+  if (typeof url !== "string" || !/^https?:\/\/[^/?#\s]/i.test(url)) return "Enter a URL that starts with http:// or https://.";
+  if (!url.includes("%s")) return "The URL must contain %s where the search terms go.";
+  const afterScheme = url.slice(url.indexOf("://") + 3);
+  const authorityEnd = afterScheme.search(/[/?#]/);
+  const authority = authorityEnd < 0 ? afterScheme : afterScheme.slice(0, authorityEnd);
+  if (authority.includes("%s")) return "Put %s after the site's address, in its path or query.";
+  const address = FIXED_SITE_ADDRESS.exec(url);
+  if (!address || (address[1] && Number(address[1]) > 65535)) return "Enter a URL with a valid site address.";
+  return null;
+}
+
+export const validSearchTemplate = (url: unknown): url is string => searchTemplateError(url) === null;
 
 export function normalizeBrandColor(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
@@ -200,8 +214,8 @@ export function validateEngine(input: EngineInput, engines: readonly SearchEngin
   if (!name) return "Enter a name.";
   if (!keyword) return "Enter a shortcut.";
   if (/\s/.test(keyword)) return "The shortcut can't contain spaces.";
-  if (!/^https?:\/\/[^/?#\s]+/i.test(url)) return "Enter a URL that starts with http:// or https://.";
-  if (!url.includes("%s")) return "The URL must contain %s where the search terms go.";
+  const templateError = searchTemplateError(url);
+  if (templateError) return templateError;
   const colorError = validateBrandColor(input.brandColor);
   if (colorError) return colorError;
   if (engines.some((e) => e.id !== ignoreId && e.keyword.toLowerCase() === keyword)) return `“${keyword}” is already used by another search engine.`;

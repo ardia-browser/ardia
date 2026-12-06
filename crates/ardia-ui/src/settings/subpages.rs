@@ -2350,7 +2350,7 @@ pub fn engine_patch_with_color(
     if settings
         .custom_site_searches
         .iter()
-        .any(|s| s.keyword.trim().to_lowercase() == engine.keyword)
+        .any(|s| ardia_state::omnibox::site_search::same_shortcut(&s.keyword, &engine.keyword))
     {
         return Err(format!(
             "“{}” is already used by another site search.",

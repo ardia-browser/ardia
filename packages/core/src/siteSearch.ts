@@ -1,4 +1,13 @@
-import { engineHost, normalizeBrandColor, searchUrl, validSearchTemplate, validateBrandColor, type SearchEngine } from "./engines.ts";
+import {
+  BUILT_IN_ENGINES,
+  engineHost,
+  normalizeBrandColor,
+  searchTemplateError,
+  searchUrl,
+  validSearchTemplate,
+  validateBrandColor,
+  type SearchEngine,
+} from "./engines.ts";
 import { hostOf, searchUrlFor } from "./omnibox.ts";
 
 export type SiteSearch = { host: string; name: string; url: string; keyword?: string };
@@ -18,19 +27,76 @@ export type SiteSearchInput = {
   brandColor?: string;
 };
 
+export const MAX_CUSTOM_SITE_SEARCHES = 100;
+export const MAX_SITE_SEARCH_ID = 64;
+export const MAX_SITE_SEARCH_NAME = 64;
+export const MAX_SITE_SEARCH_KEYWORD = 64;
+export const MAX_SITE_SEARCH_URL = 2048;
+export const MAX_BRAND_COLOR_INPUT = 16;
+
+const tooLong = (text: string, max: number) => [...text].length > max;
+
+const keywordKey = (keyword: string) => normalize(keyword);
+
+function builtInShortcut(keyword: string): boolean {
+  const key = keywordKey(keyword);
+  return (
+    BUILT_IN_ENGINES.some((e) => keywordKey(e.keyword) === key || keywordKey(engineHost(e)) === key) ||
+    POPULAR_SITE_SEARCHES.some((s) => s.host === key || (s.keyword !== undefined && keywordKey(s.keyword) === key))
+  );
+}
+
+function shortcutError(keyword: string): string | null {
+  if (!keyword) return "Enter a shortcut.";
+  if (/\s/.test(keyword)) return "The shortcut can't contain spaces.";
+  if (keyword.startsWith("!")) return "The shortcut can't start with !, which runs a bang.";
+  if (tooLong(keyword, MAX_SITE_SEARCH_KEYWORD)) return `Keep the shortcut under ${MAX_SITE_SEARCH_KEYWORD} characters.`;
+  if (builtInShortcut(keyword)) return `“${keyword}” is already a built-in search shortcut.`;
+  return null;
+}
+
 export function customSiteSearchFrom(raw: unknown): CustomSiteSearch | null {
   if (!raw || typeof raw !== "object") return null;
   const { id, name, keyword, url, brandColor } = raw as Record<string, unknown>;
-  if (typeof id !== "string" || !id.trim() || typeof name !== "string" || !name.trim() || typeof keyword !== "string" || !keyword.trim() || /\s/.test(keyword.trim()) || !validSearchTemplate(url)) {
+  if (typeof id !== "string" || typeof name !== "string" || typeof keyword !== "string" || typeof url !== "string") return null;
+  const site = { id: id.trim(), name: name.trim(), keyword: keyword.trim().toLowerCase(), url: url.trim() };
+  if (
+    !site.id ||
+    tooLong(site.id, MAX_SITE_SEARCH_ID) ||
+    !site.name ||
+    tooLong(site.name, MAX_SITE_SEARCH_NAME) ||
+    shortcutError(site.keyword) ||
+    tooLong(site.url, MAX_SITE_SEARCH_URL) ||
+    !validSearchTemplate(site.url)
+  ) {
     return null;
   }
-  const normalized = normalizeBrandColor(brandColor);
-  const base: CustomSiteSearch = { id, name: name.trim(), keyword: keyword.trim().toLowerCase(), url: url.trim() };
-  return normalized ? { ...base, brandColor: normalized } : base;
+  const normalized = typeof brandColor === "string" && !tooLong(brandColor, MAX_BRAND_COLOR_INPUT) ? normalizeBrandColor(brandColor) : undefined;
+  return normalized ? { ...site, brandColor: normalized } : site;
 }
 
-export const customSiteSearchesFrom = (raw: unknown): CustomSiteSearch[] =>
-  Array.isArray(raw) ? raw.flatMap((s) => customSiteSearchFrom(s) ?? []) : [];
+export function customSiteSearchesFrom(raw: unknown): CustomSiteSearch[] {
+  if (!Array.isArray(raw)) return [];
+  const ids = new Set<string>();
+  const keywords = new Set<string>();
+  const out: CustomSiteSearch[] = [];
+  for (const entry of raw) {
+    if (out.length >= MAX_CUSTOM_SITE_SEARCHES) break;
+    const site = customSiteSearchFrom(entry);
+    if (!site || ids.has(site.id)) continue;
+    ids.add(site.id);
+    const key = keywordKey(site.keyword);
+    if (keywords.has(key)) continue;
+    keywords.add(key);
+    out.push(site);
+  }
+  return out;
+}
+
+export function withoutEngineShortcuts(sites: readonly CustomSiteSearch[], engines: readonly Pick<SearchEngine, "keyword">[]): CustomSiteSearch[] {
+  const taken = new Set(engines.map((e) => keywordKey(e.keyword)).filter(Boolean));
+  return sites.filter((s) => !taken.has(keywordKey(s.keyword)));
+}
 
 export function validateSiteSearch(
   input: SiteSearchInput,
@@ -41,17 +107,22 @@ export function validateSiteSearch(
   const name = input.name.trim();
   const keyword = input.keyword.trim().toLowerCase();
   const url = input.url.trim();
+  if (ignoreId === undefined && sites.length >= MAX_CUSTOM_SITE_SEARCHES) return `You can add up to ${MAX_CUSTOM_SITE_SEARCHES} site searches.`;
   if (!name) return "Enter a name.";
-  if (!keyword) return "Enter a shortcut.";
-  if (/\s/.test(keyword)) return "The shortcut can't contain spaces.";
-  if (!/^https?:\/\/[^/?#\s]+/i.test(url)) return "Enter a URL that starts with http:// or https://.";
-  if (!url.includes("%s")) return "The URL must contain %s where the search terms go.";
+  if (tooLong(name, MAX_SITE_SEARCH_NAME)) return `Keep the name under ${MAX_SITE_SEARCH_NAME} characters.`;
+  const keywordError = shortcutError(keyword);
+  if (keywordError) return keywordError;
+  if (tooLong(url, MAX_SITE_SEARCH_URL)) return `Keep the URL under ${MAX_SITE_SEARCH_URL} characters.`;
+  const templateError = searchTemplateError(url);
+  if (templateError) return templateError;
+  if (input.brandColor !== undefined && tooLong(input.brandColor.trim(), MAX_BRAND_COLOR_INPUT)) return "Enter a hex colour like #D97757.";
   const colorError = validateBrandColor(input.brandColor);
   if (colorError) return colorError;
-  if (sites.some((s) => s.id !== ignoreId && s.keyword.trim().toLowerCase() === keyword)) {
+  const key = keywordKey(keyword);
+  if (sites.some((s) => s.id !== ignoreId && keywordKey(s.keyword) === key)) {
     return `“${keyword}” is already used by another site search.`;
   }
-  if (engines.some((e) => e.custom && e.keyword.trim().toLowerCase() === keyword)) {
+  if (engines.some((e) => keywordKey(e.keyword) === key)) {
     return `“${keyword}” is already used by another search engine.`;
   }
   return null;
@@ -132,17 +203,23 @@ function customSiteScope(s: CustomSiteSearch): SearchScope {
   return brandColor ? { ...scope, brandColor } : scope;
 }
 
+function findExactCustomScope(text: string, engines: readonly SearchEngine[], customSites: readonly CustomSiteSearch[]): SearchScope | null {
+  const exact = text.trim().toLowerCase();
+  if (!exact) return null;
+  const exactSite = customSites.find((s) => s.keyword.trim().toLowerCase() === exact);
+  if (exactSite) return customSiteScope(exactSite);
+  const exactEngine = engines.find((e) => e.custom && e.keyword.trim().toLowerCase() === exact);
+  return exactEngine ? engineScope(exactEngine) : null;
+}
+
 function findCustomKeywordScope(
   text: string,
   normalized: string,
   engines: readonly SearchEngine[],
   customSites: readonly CustomSiteSearch[],
 ): SearchScope | null {
-  const exact = text.trim().toLowerCase();
-  const exactSite = customSites.find((s) => s.keyword.trim().toLowerCase() === exact);
-  if (exactSite) return customSiteScope(exactSite);
-  const exactEngine = engines.find((e) => e.custom && e.keyword.trim().toLowerCase() === exact);
-  if (exactEngine) return engineScope(exactEngine);
+  const exactScope = findExactCustomScope(text, engines, customSites);
+  if (exactScope) return exactScope;
   const normSite = customSites.find((s) => normalize(s.keyword) === normalized);
   if (normSite) return customSiteScope(normSite);
   const normEngine = engines.find((e) => e.custom && normalize(e.keyword) === normalized);
@@ -190,8 +267,11 @@ function findCustomLabelScope(
 export function findScope(text: string, { engines, customSites = [], sites = POPULAR_SITE_SEARCHES, hosts = [], providers }: ScopeSources): SearchScope | null {
   const provider = providerScope(text, providers);
   if (provider) return provider;
+  if (/\s/.test(text.trim())) return null;
+  const exactScope = findExactCustomScope(text, engines, customSites);
+  if (exactScope) return exactScope;
   const t = normalize(text);
-  if (!t || /\s/.test(t)) return null;
+  if (!t) return null;
   const host = hostOf(`https://${t}`) || t;
 
   const customKeyword = findCustomKeywordScope(text, t, engines, customSites);

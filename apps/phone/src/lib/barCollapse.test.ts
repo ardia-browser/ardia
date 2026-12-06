@@ -59,17 +59,21 @@ test("a new page in the same tab, Back included, starts with the bar shown", () 
   assert.equal(followScroll(followScroll(back, "a", "https://zero/", "up", true), "a", "https://zero/", "down", true).hidden, true);
 });
 
-test("where the page view can't scroll past the bar, the page runs under a bar that collapses, and under nothing at all for full-screen video, Find or the search tray", () => {
-  const cover = { insetsScroll: false, bar: 75, collapses: true, cleared: false };
+test("where the page view can't scroll past the bar, the page stops above the collapsed pill, so the last lines and fixed footers can't hide behind it", () => {
+  const cover = { insetsScroll: false, bar: 75, pill: 30, collapses: true, cleared: false };
+  assert.equal(obscuredBottom(cover), 30);
+});
+
+test("full-screen video, Find and the search tray leave nothing over the page", () => {
+  const cover = { insetsScroll: false, bar: 75, pill: 30, collapses: true, cleared: true };
   assert.equal(obscuredBottom(cover), 0);
-  assert.equal(obscuredBottom({ ...cover, cleared: true }), 0);
-  assert.equal(obscuredBottom({ ...cover, collapses: false, cleared: true }), 0);
+  assert.equal(obscuredBottom({ ...cover, collapses: false }), 0);
 });
 
 test("a bar that never collapses keeps the page above it, so the last lines and fixed footers stay reachable", () => {
-  assert.equal(obscuredBottom({ insetsScroll: false, bar: 75, collapses: false, cleared: false }), 75);
+  assert.equal(obscuredBottom({ insetsScroll: false, bar: 75, pill: 30, collapses: false, cleared: false }), 75);
 });
 
 test("where the page view scrolls past the bar, as on iPhone, the bottom stays the bar's height", () => {
-  assert.equal(obscuredBottom({ insetsScroll: true, bar: 75, collapses: true, cleared: true }), 75);
+  assert.equal(obscuredBottom({ insetsScroll: true, bar: 75, pill: 30, collapses: true, cleared: true }), 75);
 });

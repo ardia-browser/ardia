@@ -25,6 +25,6 @@ export function pageInsets(collapses: boolean, barHeight: number, overlap: numbe
   return collapses ? { pageBottom: 0, toneBottom: barHeight } : { pageBottom: barHeight - overlap, toneBottom: overlap };
 }
 
-export type BarCover = { insetsScroll: boolean; bar: number; collapses: boolean; cleared: boolean };
+export type BarCover = { insetsScroll: boolean; bar: number; pill: number; collapses: boolean; cleared: boolean };
 
-export const obscuredBottom = ({ insetsScroll, bar, collapses, cleared }: BarCover) => (insetsScroll ? bar : collapses || cleared ? 0 : bar);
+export const obscuredBottom = ({ insetsScroll, bar, pill, collapses, cleared }: BarCover) => (insetsScroll ? bar : cleared ? 0 : collapses ? pill : bar);

@@ -169,6 +169,7 @@ struct ResearchView: View {
       ProgressView()
       Text(statusText)
         .font(.subheadline.weight(.medium))
+        .monospacedDigit()
         .foregroundStyle(.secondary)
         .contentTransition(.numericText())
     }

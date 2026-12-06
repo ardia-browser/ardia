@@ -694,6 +694,7 @@ class AppTabObserver
   void OnRecentlyAudibleChanged(bool was_recently_audible);
   void SendBlockedPopup(int32_t popup_id, base::DictValue popup);
 
+  void OnVisibilityChanged(content::Visibility visibility) override;
   void DidStartNavigation(content::NavigationHandle* handle) override;
   void DidFinishNavigation(content::NavigationHandle* handle) override;
   void DidStartLoading() override;
@@ -1934,11 +1935,11 @@ class LinuxAppHost : public BrowserCollectionObserver,
         window && !window->IsVisible()) {
       window->ShowInactive();
     }
-    contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
     hosted.shown = key;
     performance_manager::PageLiveStateDecorator::SetIsActiveTab(contents, true);
     NoteTabInShownSlot(contents);
     NoteTabShownByHost(contents, true);
+    contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
     return OkDict();
   }
 
@@ -3050,6 +3051,24 @@ void AppTabObserver::CheckSecurity() {
   }
   last_security_json_ = std::move(json);
   Send("security", std::move(info));
+}
+
+void AppTabObserver::OnVisibilityChanged(content::Visibility visibility) {
+  if (visibility == content::Visibility::HIDDEN ||
+      ShownByHost(web_contents()) != false) {
+    return;
+  }
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<content::WebContents> contents) {
+            if (contents && ShownByHost(contents.get()) == false &&
+                contents->GetVisibility() != content::Visibility::HIDDEN) {
+              contents->UpdateWebContentsVisibility(
+                  content::Visibility::HIDDEN);
+            }
+          },
+          web_contents()->GetWeakPtr()));
 }
 
 void AppTabObserver::OnRecentlyAudibleChanged(bool) {

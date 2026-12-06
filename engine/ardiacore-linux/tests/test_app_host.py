@@ -354,13 +354,18 @@ Log("stop_fn_(now)", 'x', 1'000);
         placement_end = show.index('hosted.parent = parent;', placement)
         self.assertLess(placement_end, show.index('ShowInactive()'))
         self.assertLess(show.index('ShowInactive()'), show.index('NoteTabShownByHost(contents, true);'))
-        self.assertLess(show.index('ShowInactive()'), show.index('contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);'))
+        self.assertLess(show.index('NoteTabShownByHost(contents, true);'), show.index('contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);'))
 
     def test_a_hidden_page_stops_rendering_but_its_window_stays_mapped_for_gpui(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         hide = host[host.index('void HidePage('):host.index('void CreateTab(')]
         self.assertIn('NoteTabShownByHost(shown, false);\n      shown->UpdateWebContentsVisibility(content::Visibility::HIDDEN);', hide)
         self.assertNotIn('->Hide()', hide)
+        rehide = host[host.index('void AppTabObserver::OnVisibilityChanged('):host.index('void AppTabObserver::OnRecentlyAudibleChanged(')]
+        self.assertIn('ShownByHost(web_contents()) != false) {\n    return;', rehide)
+        self.assertIn('PostTask(', rehide)
+        self.assertIn('ShownByHost(contents.get()) == false', rehide)
+        self.assertIn('contents->UpdateWebContentsVisibility(\n                  content::Visibility::HIDDEN);', rehide)
 
     def test_app_host_wires_v2_api_never_dlcloses_and_hooks_lifecycle(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()

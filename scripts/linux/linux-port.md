@@ -2433,7 +2433,10 @@ prerequisite for naming the Linux executable `ardia`.
   admits and answers how many (`links`), so a launch with an `https` link and a `mailto:` one still opens the `https`
   one and reports the other as refused; it opens nothing only when it admits none. A running Ardia
   from before `open_window` answers either way above, and the launch falls back to the old answer: a bare launch reports it
-  as running, the others are refused for their switch or their links. The socket must
+  as running, one with a window switch is refused for it, and one with links the shell doesn't take still hands over
+  the ones it does, one `open_url` at a time, and reports the rest. An argument Chromium couldn't read as a URL never
+  makes a launch ask for a window: with nothing else to send it is refused, beside links it is reported as not
+  opened, and in a window launch it counts against the links the window opened. The socket must
   belong to this user and, when its peer's pid is visible here, be served by the pid the engine lock names (a peer
   in another pid namespace shows no pid, so only its user is checked). A launch with a switch Chromium must honour itself and no window can stand in for
   (`SwitchKeepsChromiumOpening` minus `--new-window`, `--incognito` and `--app`: `--guest`, `--profile-directory` and the rest,

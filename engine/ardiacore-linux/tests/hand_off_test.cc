@@ -386,6 +386,15 @@ void Plans() {
   assert(foreign.kind == Kind::kWindow && !foreign.bare && !foreign.private_window);
   assert(foreign.window_urls == (Strings{"https://a/", "chrome://settings/"}));
   assert(foreign.reason == "it takes only http, https and file links from other apps");
+  assert(foreign.unread == 1 && !foreign.switched);
+  const hand_off::Plan unreadable = hand_off::PlanLaunch({"ardia"}, {"https://a/", ""});
+  assert(unreadable.kind == Kind::kLinks && unreadable.takeable.urls == (Strings{"https://a/"}));
+  assert(unreadable.takeable.asked == 2 && unreadable.takeable.unsupported == 1);
+  const hand_off::Plan nothing_read = hand_off::PlanLaunch({"ardia"}, {"", ""});
+  assert(nothing_read.kind == Kind::kLinks && nothing_read.takeable.urls.empty());
+  const hand_off::Plan unread_window = hand_off::PlanLaunch({"ardia", "--new-window"}, {""});
+  assert(unread_window.kind == Kind::kWindow && unread_window.switched && unread_window.window_urls.empty());
+  assert(unread_window.unread == 1 && !unread_window.bare);
   const hand_off::Plan search = hand_off::PlanLaunch({"ardia"}, {"? launch words"});
   assert(search.kind == Kind::kWindow && search.window_urls == (Strings{"? launch words"}));
   Strings crowded(65, "https://a/");
@@ -605,6 +614,36 @@ void Window(const std::string& directory) {
   assert(partly.HandOff({"https://a/", "mailto:a@b.c"}).err ==
          "Ardia hand-off: Another Ardia (pid " + pid + ") is running with " + directory +
              "/partly, but it opened only 1 of 2 links in a new window, because it refused a link.");
+  Running unread(directory + "/unread", Mine());
+  unread.server.answer = [](const std::string&, size_t index) {
+    return "{\"id\":" + std::to_string(index) + ",\"result\":{\"opened\":true,\"links\":1}}\n";
+  };
+  assert(unread.HandOff({"mailto:a@b.c", ""}).err ==
+         "Ardia hand-off: Another Ardia (pid " + pid + ") is running with " + directory +
+             "/unread, but it opened only 1 of 2 links in a new window, because a link couldn't be read.");
+  assert((unread.server.lines == Strings{hand_off::OpenWindowRequest(1, false, {"mailto:a@b.c"})}));
+  Running mixed_unread(directory + "/mixed-unread", Mine());
+  assert(mixed_unread.HandOff({"https://a/", ""}).err ==
+         "Ardia hand-off: Another Ardia (pid " + pid + ") is running with " + directory +
+             "/mixed-unread, but it opened only 1 of 2 links, because it takes only http, https and file links from "
+             "other apps.");
+  assert((mixed_unread.server.lines == Strings{hand_off::OpenUrlRequest(1, "https://a/")}));
+  Running only_unread(directory + "/only-unread", Mine());
+  assert(only_unread.HandOff({"", ""}).err ==
+         Refusal(directory + "/only-unread", "it takes only http, https and file links from other apps"));
+  assert(only_unread.server.lines.empty());
+  const std::vector<std::pair<std::string, decltype(&BeforeBatches)>> olders = {{"unknown", &BeforeBatches},
+                                                                               {"launch-only", &BeforeBatchesToALaunch}};
+  for (const auto& [name, older] : olders) {
+    const std::string folder = directory + "/mixed-older-" + name;
+    Running mixed_older(folder, Mine());
+    mixed_older.server.answer = older;
+    assert(mixed_older.HandOff({"https://a/", "mailto:a@b.c"}).err ==
+           "Ardia hand-off: Another Ardia (pid " + pid + ") is running with " + folder +
+               ", but it opened only 1 of 2 links, because it takes only http, https and file links from other apps.");
+    assert((mixed_older.server.lines == Strings{hand_off::OpenWindowRequest(1, false, {"https://a/", "mailto:a@b.c"}),
+                                                hand_off::OpenUrlRequest(2, "https://a/")}));
+  }
   Running counted(directory + "/counted", Mine());
   counted.server.answer = [](const std::string&, size_t index) {
     return "{\"id\":" + std::to_string(index) + ",\"result\":{\"opened\":true,\"links\":2}}\n";

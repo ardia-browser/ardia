@@ -639,9 +639,10 @@ Sent Deliver(int connection,
              bool first_sent,
              std::string& buffer,
              Pacer& pacer,
-             int64_t deadline) {
+             int64_t deadline,
+             size_t first_id = 1) {
   Sent sent;
-  size_t id = 1;
+  size_t id = first_id;
   if (SentAsOneBatch(urls)) {
     const Asked asked =
         Ask(connection, first_sent ? std::string() : OpenUrlsRequest(id, urls), id, urls.size(), buffer, pacer, deadline);
@@ -696,6 +697,15 @@ Sent Deliver(int connection,
   return sent;
 }
 
+std::string Unread(size_t count) {
+  return count == 1 ? std::string("a link couldn't be read") : std::to_string(count) + " links couldn't be read";
+}
+
+std::string WindowShortfall(size_t refused, size_t unread) {
+  if (refused > 0 && unread > 0) return Declined(refused) + ", and " + Unread(unread);
+  return refused > 0 ? Declined(refused) : Unread(unread);
+}
+
 std::string WindowName(const Plan& plan) {
   return plan.private_window ? "a new private window" : "a new window";
 }
@@ -740,6 +750,7 @@ Outcome Hand(const Launch& launch,
   const std::string who = Who(holder());
   const auto refuse = [&](const std::string& why) { return refuse_as(who, why); };
   if (!reach.problem.empty()) return refuse(reach.problem);
+  size_t first_id = 1;
   if (plan.kind == Plan::Kind::kWindow) {
     if (plan.bare && Released(recheck)) {
       *released = true;
@@ -753,20 +764,25 @@ Outcome Hand(const Launch& launch,
     outcome.verdict = Verdict::kHandedOff;
     switch (asked.reply) {
       case Reply::kOpened: {
-        const size_t asked_for = plan.window_urls.size();
-        const size_t opened = asked.links.value_or(asked_for);
+        const size_t sent_links = plan.window_urls.size();
+        const size_t opened = std::min(asked.links.value_or(sent_links), sent_links);
+        const size_t asked_for = sent_links + plan.unread;
         if (opened < asked_for) {
           return Failed(who + " is running with " + folder + ", but it opened only " + std::to_string(opened) + " of " +
                         std::to_string(asked_for) + " links in " + WindowName(plan) + ", because " +
-                        Declined(asked_for - opened) + ".");
+                        WindowShortfall(sent_links - opened, plan.unread) + ".");
         }
         outcome.out = Line(who + " is running with " + folder + ", " + WindowOpened(plan) + ".");
         return outcome;
       }
       case Reply::kUnknownMethod:
-        if (!plan.bare) return refuse(plan.reason);
-        outcome.out = Line(who + " is already running with " + folder + ".");
-        return outcome;
+        if (plan.switched) return refuse(plan.reason);
+        if (plan.bare) {
+          outcome.out = Line(who + " is already running with " + folder + ".");
+          return outcome;
+        }
+        first_id = 2;
+        break;
       case Reply::kRefused:
         return refuse("it refused to open a window: " + asked.message);
       case Reply::kClosed:
@@ -776,7 +792,8 @@ Outcome Hand(const Launch& launch,
     }
   }
   const Takeable& takeable = plan.takeable;
-  const Sent sent = Deliver(reach.socket.get(), takeable.urls, graced.first_sent, graced.buffer, pacer, deadline);
+  const Sent sent =
+      Deliver(reach.socket.get(), takeable.urls, graced.first_sent, graced.buffer, pacer, deadline, first_id);
   if (sent.opened < takeable.asked) {
     const std::string why = sent.problem.empty() ? Shortfall(takeable) : sent.problem;
     if (sent.opened == 0) return refuse(why);
@@ -1082,8 +1099,9 @@ Plan PlanLaunch(const std::vector<std::string>& argv, const std::vector<std::str
     plan.reason = "--" + Shown(refused->name) + " needs a launch of its own";
     return plan;
   }
-  if (switches.empty() && !candidates.empty() &&
-      (plan.takeable.unsupported == 0 || candidates.size() > ardia::linux_open_urls::kLaunchUrls)) {
+  const bool foreign = std::ranges::any_of(
+      candidates, [](const std::string& url) { return !url.empty() && !ardia::linux_open_urls::ShellTakesUrl(url); });
+  if (switches.empty() && !candidates.empty() && (!foreign || candidates.size() > ardia::linux_open_urls::kLaunchUrls)) {
     return plan;
   }
   plan.kind = Plan::Kind::kWindow;
@@ -1092,8 +1110,13 @@ Plan PlanLaunch(const std::vector<std::string>& argv, const std::vector<std::str
     if (own.name == "app" && !own.value.empty()) plan.window_urls.push_back(own.value);
   }
   for (const std::string& candidate : candidates) {
-    if (!candidate.empty()) plan.window_urls.push_back(candidate);
+    if (candidate.empty()) {
+      ++plan.unread;
+    } else {
+      plan.window_urls.push_back(candidate);
+    }
   }
+  plan.switched = !switches.empty();
   plan.bare = switches.empty() && candidates.empty();
   if (!switches.empty()) {
     plan.reason = "--" + Shown(switches.front().name) + " needs a launch of its own";

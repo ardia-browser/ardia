@@ -107,6 +107,8 @@ struct Plan {
   Takeable takeable;
   bool private_window = false;
   std::vector<std::string> window_urls;
+  size_t unread = 0;
+  bool switched = false;
   bool bare = false;
   std::string reason;
 };

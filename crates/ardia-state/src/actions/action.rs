@@ -571,6 +571,10 @@ pub enum Action {
     SetHistoryTitles {
         profile: ProfileId,
         titles: Vec<(String, String)>,
+        preserve_on_replace: bool,
+    },
+    CommitHistoryTitles {
+        profile: ProfileId,
     },
     ClearHistory {
         profile: ProfileId,
@@ -662,6 +666,43 @@ mod tests {
                 ..NewTab::default()
             },
         }
+    }
+
+    #[test]
+    fn unchanged_history_title_action_does_not_change_history_outside_a_load() {
+        let ids = IdGen::with_launch("history-title");
+        let profile = ProfileId::default_profile();
+        let mut state = BrowserState::default();
+        state
+            .apply(
+                Action::ReplaceHistory {
+                    profile: profile.clone(),
+                    entries: vec![crate::history::HistoryEntry {
+                        url: "https://journal.example/".into(),
+                        title: "Journal".into(),
+                        favicon: None,
+                        visits: 1,
+                        last_visit: 10,
+                        title_at: 10,
+                        visit_times: vec![10],
+                    }],
+                },
+                0,
+                &ids,
+            )
+            .unwrap();
+        let outcome = state
+            .apply(
+                Action::SetHistoryTitles {
+                    profile,
+                    titles: vec![("https://journal.example/".into(), "Journal".into())],
+                    preserve_on_replace: false,
+                },
+                1,
+                &ids,
+            )
+            .unwrap();
+        assert!(outcome.changes.is_empty());
     }
 
     #[test]

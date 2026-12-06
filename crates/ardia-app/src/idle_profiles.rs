@@ -18,6 +18,7 @@ impl crate::coordinator::Bridge {
         self.profiles.forget(profile);
         self.profile_keys.remove(profile);
         self.profile_paths.remove(profile);
+        self.history_loading.remove(profile);
         self.history_loaded.remove(profile);
         self.forget_extension_load(profile);
     }

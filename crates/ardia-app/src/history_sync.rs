@@ -67,8 +67,12 @@ pub fn engine_entries(answer: &Value) -> Vec<HistoryEntry> {
 }
 
 fn merge_history_entry(existing: &mut HistoryEntry, incoming: HistoryEntry) {
-    let kept_title_is_fresher =
-        existing.title_at > 0 && existing.title_at >= incoming.title_at.max(incoming.last_visit);
+    let incoming_title_at = if incoming.title_at > 0 {
+        incoming.title_at
+    } else {
+        incoming.last_visit
+    };
+    let kept_title_is_fresher = existing.title_at > 0 && existing.title_at >= incoming_title_at;
     let mut visit_times = std::mem::take(&mut existing.visit_times);
     visit_times.extend(incoming.visit_times);
     visit_times.sort_unstable();
@@ -97,7 +101,7 @@ fn merge_history_entry(existing: &mut HistoryEntry, incoming: HistoryEntry) {
 
 pub fn merged_history(engine: Vec<HistoryEntry>, kept: &[HistoryEntry]) -> Vec<HistoryEntry> {
     let mut by_page: HashMap<String, HistoryEntry> = HashMap::new();
-    for entry in kept.iter().cloned().chain(engine) {
+    for entry in engine.into_iter().chain(kept.iter().cloned()) {
         let key = ardia_state::omnibox::suggest::page_key(&entry.url);
         match by_page.entry(key) {
             std::collections::hash_map::Entry::Occupied(mut occupied) => {
@@ -140,26 +144,80 @@ fn owners_of(state: &BrowserState, event_folder: &str) -> Vec<ProfileId> {
         .collect()
 }
 
+fn history_load_active(
+    state: &BrowserState,
+    owners: &[ProfileId],
+    loading: &HashMap<ProfileId, u64>,
+    engine_profile: &str,
+) -> bool {
+    owners
+        .iter()
+        .any(|owner| state.engine_profile(owner) == engine_profile && loading.contains_key(owner))
+}
+
+impl crate::coordinator::Bridge {
+    pub(crate) fn finish_history_load(&mut self, profile: &ProfileId, load_id: u64) -> bool {
+        if self.history_loading.get(profile) == Some(&load_id) {
+            self.history_loading.remove(profile);
+            true
+        } else {
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 fn owner_of(state: &BrowserState, event_folder: &str) -> Option<ProfileId> {
     owners_of(state, event_folder).into_iter().next()
 }
 
 impl AppCoordinator {
+    fn finish_history_load(&self, profile: &ProfileId, load_id: u64) {
+        let state = self.store.snapshot();
+        let engine_profile = state.engine_profile(profile);
+        let should_commit = {
+            let mut bridge = self.bridge.lock();
+            if !bridge.finish_history_load(profile, load_id) {
+                return;
+            }
+            !state.profile_order.iter().any(|owner| {
+                state.engine_profile(owner) == engine_profile
+                    && bridge.history_loading.contains_key(owner)
+            })
+        };
+        if should_commit && state.profiles.contains_key(profile) {
+            self.dispatch_quietly(Action::CommitHistoryTitles {
+                profile: profile.clone(),
+            });
+        }
+    }
+
     pub(crate) fn load_engine_history(&self) {
         let state = self.store.snapshot();
         for profile in state.profile_order.iter() {
             if profile.is_incognito() || self.engine_profile(profile).is_none() {
                 continue;
             }
-            let started = self.bridge.lock().history_loaded.insert(profile.clone());
-            if !started {
+            let load_id = {
+                let mut bridge = self.bridge.lock();
+                let started = bridge.history_loaded.insert(profile.clone());
+                if !started {
+                    None
+                } else {
+                    let load_id = bridge.next_history_load;
+                    bridge.next_history_load = bridge.next_history_load.wrapping_add(1);
+                    bridge.history_loading.insert(profile.clone(), load_id);
+                    Some(load_id)
+                }
+            };
+            let Some(load_id) = load_id else {
                 continue;
-            }
+            };
             let (Some(engine), Some(profile_dir)) =
                 (self.engine(), self.service_profile_dir(profile))
             else {
                 self.bridge.lock().history_loaded.remove(profile);
+                self.finish_history_load(profile, load_id);
                 continue;
             };
             let expected_folder = crate::reconcile::canonical_profile_folder(&state, profile);
@@ -179,11 +237,14 @@ impl AppCoordinator {
                     return;
                 };
                 let current_state = me.store.snapshot();
-                if !current_state.profiles.contains_key(&profile)
+                let active_load = me.bridge.lock().history_loading.get(&profile) == Some(&load_id);
+                if !active_load
+                    || !current_state.profiles.contains_key(&profile)
                     || crate::reconcile::canonical_profile_folder(&current_state, &profile)
                         != expected_folder
                     || me.bridge.lock().profile_generation(&profile) != expected_gen
                 {
+                    me.finish_history_load(&profile, load_id);
                     return;
                 }
                 match answer {
@@ -195,13 +256,14 @@ impl AppCoordinator {
                             .unwrap_or_default();
                         me.dispatch_quietly(Action::ReplaceHistory {
                             entries: merged_history(engine, &kept),
-                            profile,
+                            profile: profile.clone(),
                         });
                     }
                     Err(problem) => {
                         log::warn!("{profile}'s history couldn't be read: {problem}");
                     }
                 }
+                me.finish_history_load(&profile, load_id);
             });
         }
     }
@@ -235,10 +297,15 @@ impl AppCoordinator {
             })
             .collect();
         if !titles.is_empty() {
+            let history_loading = self.bridge.lock().history_loading.clone();
             for profile in &distinct_owners {
+                let engine_profile = state.engine_profile(profile);
+                let preserve_on_replace =
+                    history_load_active(&state, &owners, &history_loading, &engine_profile);
                 self.dispatch_quietly(Action::SetHistoryTitles {
                     profile: profile.clone(),
                     titles: titles.clone(),
+                    preserve_on_replace,
                 });
             }
         }
@@ -250,6 +317,13 @@ impl AppCoordinator {
                 let mut bridge = self.bridge.lock();
                 for profile in &owners {
                     bridge.history_loaded.remove(profile);
+                    bridge.history_loading.remove(profile);
+                }
+                drop(bridge);
+                for profile in &distinct_owners {
+                    self.dispatch_quietly(Action::CommitHistoryTitles {
+                        profile: profile.clone(),
+                    });
                 }
                 continue;
             }
@@ -312,6 +386,54 @@ mod tests {
             owner_of(&state, event_profile_folder(&prefixed_default)),
             None
         );
+    }
+
+    #[test]
+    fn a_shared_history_title_is_protected_while_any_owner_is_loading() {
+        let mut state = BrowserState::default();
+        let ids = ardia_state::ids::IdGen::with_launch("history-load");
+        let default = state.profile_order[0].clone();
+        let shared = ProfileId::new("shared");
+        state
+            .apply(
+                Action::CreateProfileAs {
+                    id: shared.clone(),
+                    name: "Shared".into(),
+                    color: None,
+                    icon: None,
+                },
+                0,
+                &ids,
+            )
+            .unwrap();
+        state
+            .apply(
+                Action::ShareProfileData {
+                    profile: shared.clone(),
+                    with: default.clone(),
+                },
+                0,
+                &ids,
+            )
+            .unwrap();
+        let loading = HashMap::from([(shared.clone(), 1)]);
+        assert!(history_load_active(
+            &state,
+            &[default.clone(), shared],
+            &loading,
+            &state.engine_profile(&default),
+        ));
+    }
+
+    #[test]
+    fn finishing_an_older_history_load_keeps_the_newer_load_active() {
+        let profile = ProfileId::default_profile();
+        let mut bridge = crate::coordinator::Bridge::default();
+        bridge.history_loading.insert(profile.clone(), 2);
+        bridge.finish_history_load(&profile, 1);
+        assert_eq!(bridge.history_loading.get(&profile), Some(&2));
+        bridge.finish_history_load(&profile, 2);
+        assert!(!bridge.history_loading.contains_key(&profile));
     }
 
     #[test]
@@ -395,10 +517,10 @@ mod tests {
     }
 
     #[test]
-    fn an_accepted_title_survives_a_load_with_the_same_visit_time() {
+    fn the_engine_title_wins_a_same_visit_time_without_a_pending_event() {
         let engine = vec![HistoryEntry {
             url: "https://journal.example/".into(),
-            title: "Stale".into(),
+            title: "Journal".into(),
             favicon: None,
             visits: 1,
             last_visit: 10,
@@ -407,7 +529,7 @@ mod tests {
         }];
         let kept = vec![HistoryEntry {
             url: "https://journal.example/".into(),
-            title: "Journal".into(),
+            title: "Stale".into(),
             favicon: None,
             visits: 1,
             last_visit: 10,
@@ -443,5 +565,59 @@ mod tests {
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].title, "New");
         assert_eq!(merged[0].last_visit, 20);
+    }
+
+    #[test]
+    fn a_newer_engine_title_survives_an_older_title_with_a_later_visit() {
+        let engine = vec![HistoryEntry {
+            url: "https://news.example/".into(),
+            title: "Engine title".into(),
+            favicon: None,
+            visits: 2,
+            last_visit: 200,
+            title_at: 150,
+            visit_times: vec![100, 200],
+        }];
+        let kept = vec![HistoryEntry {
+            url: "https://news.example/".into(),
+            title: "Older carried title".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 200,
+            title_at: 90,
+            visit_times: vec![200],
+        }];
+        let merged = merged_history(engine, &kept);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].title, "Engine title");
+        assert_eq!(merged[0].title_at, 150);
+    }
+
+    #[test]
+    fn a_target_profile_keeps_its_fields_when_shared_history_timestamps_tie() {
+        let target = vec![HistoryEntry {
+            url: "https://journal.example/".into(),
+            title: "Target title".into(),
+            favicon: Some("https://target.example/icon.png".into()),
+            visits: 1,
+            last_visit: 10,
+            title_at: 10,
+            visit_times: vec![10],
+        }];
+        let carried = vec![HistoryEntry {
+            url: "https://journal.example/".into(),
+            title: "Carried title".into(),
+            favicon: Some("https://carried.example/icon.png".into()),
+            visits: 1,
+            last_visit: 10,
+            title_at: 10,
+            visit_times: vec![10],
+        }];
+        let merged = merged_history(target.clone(), &carried);
+        assert!(merged.iter().any(|entry| {
+            entry.url == target[0].url
+                && entry.title == target[0].title
+                && entry.favicon == target[0].favicon
+        }));
     }
 }

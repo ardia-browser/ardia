@@ -111,24 +111,43 @@ impl Tx<'_> {
         &mut self,
         profile: ProfileId,
         titles: Vec<(String, String)>,
+        preserve_on_replace: bool,
     ) -> Result<(), ActionError> {
         if profile.is_incognito() {
             return Ok(());
         }
-        let key = self.s.engine_profile(&profile);
-        let changes_a_title = self.s.history.get(&key).is_some_and(|history| {
-            titles
-                .iter()
-                .any(|(url, title)| history.get(url).is_some_and(|entry| entry.title != *title))
-        });
-        if !changes_a_title {
+        let now = self.now;
+        if !preserve_on_replace
+            && titles.iter().all(|(url, title)| {
+                self.s.history_of(&profile).map_or(true, |history| {
+                    !history.has_pending_title(url)
+                        && history.get(url).map_or(true, |entry| entry.title == *title)
+                })
+            })
+        {
             return Ok(());
         }
-        let now = self.now;
         let history = self.history_mut(&profile);
         for (url, title) in &titles {
-            history.set_title(url, title, now);
+            if preserve_on_replace {
+                history.set_title_during_load(url, title, now);
+            } else {
+                history.set_title(url, title, now);
+            }
         }
+        Ok(())
+    }
+
+    pub(super) fn commit_history_titles(&mut self, profile: ProfileId) -> Result<(), ActionError> {
+        if profile.is_incognito()
+            || !self
+                .s
+                .history_of(&profile)
+                .is_some_and(|history| history.has_pending_titles())
+        {
+            return Ok(());
+        }
+        self.history_mut(&profile).commit_observed_titles();
         Ok(())
     }
 
@@ -178,7 +197,7 @@ impl Tx<'_> {
         if profile.is_incognito() {
             return Ok(());
         }
-        *self.history_mut(&profile) = crate::history::History::from_entries(entries);
+        self.history_mut(&profile).replace_entries(entries);
         Ok(())
     }
 

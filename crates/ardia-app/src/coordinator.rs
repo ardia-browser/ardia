@@ -296,6 +296,8 @@ pub struct Bridge {
     pub backdrops: crate::backdrop::BackdropCache,
     pub readers: crate::reader::ReaderBook,
     pub open_when_done: HashSet<String>,
+    pub history_loading: HashMap<ProfileId, u64>,
+    pub next_history_load: u64,
     pub history_loaded: HashSet<ProfileId>,
     pub downloads_watched: HashSet<String>,
     pub(crate) downloads_relist_pending: HashMap<String, crate::counted::Counted<()>>,
@@ -1771,6 +1773,7 @@ impl AppCoordinator {
                                     .profile_keys
                                     .insert(profile.clone(), current_key.clone());
                             }
+                            bridge.history_loading.remove(&profile);
                             bridge.history_loaded.remove(&profile);
                         }
                         if let Some(previous_history) = state.history.get(&previous_key) {
@@ -1784,7 +1787,7 @@ impl AppCoordinator {
                             if !carried.is_empty() {
                                 self.dispatch_quietly(Action::ReplaceHistory {
                                     entries: crate::history_sync::merged_history(
-                                        carried, &existing,
+                                        existing, &carried,
                                     ),
                                     profile,
                                 });

@@ -4,7 +4,7 @@ use crate::omnibox::suggest::{PageRow, page_key};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 pub const MAX_ENTRIES: usize = 100_000;
 pub const MAX_VISIT_TIMES: usize = 50;
@@ -183,6 +183,14 @@ impl HistoryEntry {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct History {
     entries: IndexMap<String, HistoryEntry>,
+    observed_titles: HashMap<String, PendingTitle>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct PendingTitle {
+    title: String,
+    title_at: Millis,
+    last_visit: Option<Millis>,
 }
 
 impl History {
@@ -193,6 +201,19 @@ impl History {
         }
         history.trim();
         history
+    }
+
+    pub fn replace_entries(&mut self, entries: impl IntoIterator<Item = HistoryEntry>) {
+        let observed_titles = self.observed_titles.clone();
+        let mut replacement = Self::from_entries(entries);
+        replacement.observed_titles = observed_titles.clone();
+        for (key, pending) in observed_titles {
+            if let Some(entry) = replacement.entries.get_mut(&key) {
+                entry.title = pending.title;
+                entry.title_at = pending.title_at;
+            }
+        }
+        *self = replacement;
     }
 
     pub fn len(&self) -> usize {
@@ -207,24 +228,61 @@ impl History {
         self.entries.get(&page_key(url))
     }
 
+    pub fn has_pending_title(&self, url: &str) -> bool {
+        self.observed_titles.contains_key(&page_key(url))
+    }
+
+    pub fn has_pending_titles(&self) -> bool {
+        !self.observed_titles.is_empty()
+    }
+
+    pub fn commit_observed_titles(&mut self) -> bool {
+        if self.observed_titles.is_empty() {
+            return false;
+        }
+        self.observed_titles.clear();
+        true
+    }
+
     pub fn record_visit(&mut self, url: &str, title: &str, favicon: Option<&str>, at: Millis) {
         if url.is_empty() || crate::omnibox::url::is_javascript_url(url) {
             return;
         }
         let key = page_key(url);
-        let entry = self.entries.entry(key).or_insert_with(|| HistoryEntry {
-            url: url.to_owned(),
-            title: String::new(),
-            favicon: None,
-            visits: 0,
-            last_visit: at,
-            title_at: 0,
-            visit_times: Vec::new(),
+        let observed_title = self.observed_titles.get_mut(&key).map(|pending| {
+            if !title.is_empty() {
+                if pending.title == title {
+                    pending.title_at = pending.title_at.max(at);
+                } else {
+                    pending.title = title.to_owned();
+                    pending.title_at = at;
+                }
+            }
+            (pending.title.clone(), pending.title_at)
         });
+        let entry = self
+            .entries
+            .entry(key.clone())
+            .or_insert_with(|| HistoryEntry {
+                url: url.to_owned(),
+                title: String::new(),
+                favicon: None,
+                visits: 0,
+                last_visit: at,
+                title_at: 0,
+                visit_times: Vec::new(),
+            });
         entry.url = url.to_owned();
-        if !title.is_empty() {
-            entry.title = title.to_owned();
-            entry.title_at = at;
+        if let Some((observed, title_at)) = observed_title {
+            entry.title = observed;
+            entry.title_at = title_at;
+        } else if !title.is_empty() {
+            if entry.title == title {
+                entry.title_at = entry.title_at.max(at);
+            } else {
+                entry.title = title.to_owned();
+                entry.title_at = at;
+            }
         }
         if favicon.is_some() {
             entry.favicon = favicon.map(str::to_owned);
@@ -234,33 +292,76 @@ impl History {
         entry.visit_times.push(at);
         let over = entry.visit_times.len().saturating_sub(MAX_VISIT_TIMES);
         entry.visit_times.drain(..over);
+        let last_visit = entry.last_visit;
+        if let Some(pending) = self.observed_titles.get_mut(&key) {
+            pending.last_visit = Some(last_visit);
+        }
         self.trim();
     }
 
     pub fn set_title(&mut self, url: &str, title: &str, at: Millis) -> bool {
-        match self.entries.get_mut(&page_key(url)) {
+        self.set_title_inner(url, title, at, false)
+    }
+
+    pub fn set_title_during_load(&mut self, url: &str, title: &str, at: Millis) -> bool {
+        self.set_title_inner(url, title, at, true)
+    }
+
+    fn set_title_inner(
+        &mut self,
+        url: &str,
+        title: &str,
+        at: Millis,
+        preserve_on_replace: bool,
+    ) -> bool {
+        let key = page_key(url);
+        if preserve_on_replace {
+            self.observed_titles.insert(
+                key.clone(),
+                PendingTitle {
+                    title: title.to_owned(),
+                    title_at: at,
+                    last_visit: self.entries.get(&key).map(|entry| entry.last_visit),
+                },
+            );
+        }
+        let pending_removed = !preserve_on_replace && self.observed_titles.remove(&key).is_some();
+        match self.entries.get_mut(&key) {
             Some(entry) if entry.title != title => {
                 entry.title = title.to_owned();
                 entry.title_at = at;
                 true
             }
-            _ => false,
+            Some(_) => pending_removed,
+            None => pending_removed,
         }
     }
 
     pub fn remove(&mut self, url: &str) -> bool {
-        self.entries.shift_remove(&page_key(url)).is_some()
+        let key = page_key(url);
+        self.observed_titles.remove(&key);
+        self.entries.shift_remove(&key).is_some()
     }
 
     pub fn remove_between(&mut self, from: Millis, to: Millis) -> usize {
         let before = self.entries.len();
+        let removed: HashSet<String> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.last_visit >= from && entry.last_visit < to)
+            .map(|(key, _)| key.clone())
+            .collect();
         self.entries
             .retain(|_, e| e.last_visit < from || e.last_visit >= to);
+        self.observed_titles.retain(|key, pending| {
+            !removed.contains(key) && !pending.last_visit.is_some_and(|at| at >= from && at < to)
+        });
         before - self.entries.len()
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.observed_titles.clear();
     }
 
     fn trim(&mut self) {
@@ -490,6 +591,246 @@ mod tests {
         history.record_visit("javascript:alert(1)", "x", None, NOW);
         history.record_visit("", "x", None, NOW);
         assert_eq!(history.len(), 1);
+    }
+
+    #[test]
+    fn unchanged_visit_title_does_not_move_its_timestamp_backwards() {
+        let url = "https://journal.example/";
+        let mut history = History::default();
+        history.record_visit(url, "Old", None, NOW + 50);
+        assert!(history.set_title(url, "New", NOW + 100));
+        history.record_visit(url, "New", None, NOW + 60);
+        let entry = history.get(url).unwrap();
+        assert_eq!(entry.title, "New");
+        assert_eq!(entry.title_at, NOW + 100);
+    }
+
+    #[test]
+    fn observed_title_survives_replacing_a_history_entry_with_a_newer_visit() {
+        let url = "https://journal.example/";
+        let mut history = History::from_entries([HistoryEntry {
+            url: url.into(),
+            title: "Old".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 10,
+
+            title_at: 10,
+            visit_times: vec![10],
+        }]);
+        history.set_title_during_load(url, "New", 30);
+        history.replace_entries([HistoryEntry {
+            url: url.into(),
+            title: "Old".into(),
+            favicon: None,
+            visits: 2,
+            last_visit: 20,
+
+            title_at: 20,
+            visit_times: vec![10, 20],
+        }]);
+        let entry = history.get(url).unwrap();
+        assert_eq!(entry.title, "New");
+        assert_eq!(entry.last_visit, 20);
+    }
+
+    #[test]
+    fn observed_title_survives_a_replacement_with_the_same_visit_time() {
+        let url = "https://journal.example/";
+        let mut history = History::from_entries([HistoryEntry {
+            url: url.into(),
+            title: "Old".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 10,
+
+            title_at: 10,
+            visit_times: vec![10],
+        }]);
+        history.set_title_during_load(url, "New", 30);
+        history.replace_entries([HistoryEntry {
+            url: url.into(),
+            title: "Old".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 10,
+
+            title_at: 10,
+            visit_times: vec![10],
+        }]);
+        assert_eq!(history.get(url).unwrap().title, "New");
+    }
+
+    #[test]
+    fn observed_title_is_applied_when_the_history_entry_arrives_later() {
+        let url = "https://journal.example/";
+        let mut history = History::default();
+        history.set_title_during_load(url, "New", 30);
+        history.replace_entries([HistoryEntry {
+            url: url.into(),
+            title: "Old".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 10,
+
+            title_at: 10,
+            visit_times: vec![10],
+        }]);
+        assert_eq!(history.get(url).unwrap().title, "New");
+    }
+
+    #[test]
+    fn observed_title_survives_a_replacement_that_omits_its_entry() {
+        let url = "https://journal.example/";
+        let mut history = History::default();
+        history.set_title_during_load(url, "New", 30);
+        history.replace_entries(Vec::new());
+        history.replace_entries([HistoryEntry {
+            url: url.into(),
+            title: "Old".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 10,
+
+            title_at: 10,
+            visit_times: vec![10],
+        }]);
+        assert_eq!(history.get(url).unwrap().title, "New");
+    }
+
+    #[test]
+    fn removing_one_visit_range_keeps_unrelated_observed_titles() {
+        let removed_url = "https://removed.example/";
+        let kept_url = "https://kept.example/";
+        let mut history = History::from_entries([
+            HistoryEntry {
+                url: removed_url.into(),
+                title: "Old removed".into(),
+                favicon: None,
+                visits: 1,
+                last_visit: 10,
+
+                title_at: 10,
+                visit_times: vec![10],
+            },
+            HistoryEntry {
+                url: kept_url.into(),
+                title: "Old kept".into(),
+                favicon: None,
+                visits: 1,
+                last_visit: 20,
+
+                title_at: 20,
+                visit_times: vec![20],
+            },
+        ]);
+        history.set_title_during_load(removed_url, "New removed", 30);
+        history.set_title_during_load(kept_url, "New kept", 30);
+        history.remove_between(0, 15);
+        history.replace_entries([
+            HistoryEntry {
+                url: removed_url.into(),
+                title: "Old removed".into(),
+                favicon: None,
+                visits: 1,
+                last_visit: 10,
+
+                title_at: 10,
+                visit_times: vec![10],
+            },
+            HistoryEntry {
+                url: kept_url.into(),
+                title: "Old kept".into(),
+                favicon: None,
+                visits: 1,
+                last_visit: 20,
+
+                title_at: 20,
+                visit_times: vec![20],
+            },
+        ]);
+        assert_eq!(history.get(removed_url).unwrap().title, "Old removed");
+        let kept = history.get(kept_url).unwrap();
+        assert_eq!(kept.title, "New kept");
+    }
+
+    #[test]
+    fn later_visit_title_is_not_held_back_after_the_load_replacement() {
+        let url = "https://journal.example/";
+        let mut history = History::default();
+        history.set_title_during_load(url, "New", 30);
+        history.replace_entries([HistoryEntry {
+            url: url.into(),
+            title: "Old".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 10,
+
+            title_at: 10,
+            visit_times: vec![10],
+        }]);
+        history.record_visit(url, "Later", None, 20);
+        assert_eq!(history.get(url).unwrap().title, "Later");
+    }
+
+    #[test]
+    fn newer_visit_title_updates_the_pending_title_timestamp() {
+        let url = "https://journal.example/";
+        let mut history = History::from_entries([HistoryEntry {
+            url: url.into(),
+            title: "Old".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: NOW + 10,
+            title_at: NOW + 10,
+            visit_times: vec![NOW + 10],
+        }]);
+        history.set_title_during_load(url, "Observed", NOW + 20);
+        history.record_visit(url, "Later", None, NOW + 30);
+        assert_eq!(history.get(url).unwrap().title, "Later");
+        assert_eq!(history.get(url).unwrap().title_at, NOW + 30);
+        history.replace_entries([HistoryEntry {
+            url: url.into(),
+            title: "Old".into(),
+            favicon: None,
+            visits: 2,
+            last_visit: NOW + 30,
+            title_at: NOW + 30,
+            visit_times: vec![NOW + 10, NOW + 30],
+        }]);
+        let entry = history.get(url).unwrap();
+        assert_eq!(entry.title, "Later");
+        assert_eq!(entry.title_at, NOW + 30);
+    }
+
+    #[test]
+    fn committing_observed_titles_retires_the_load_overlay() {
+        let url = "https://journal.example/";
+        let mut history = History::from_entries([HistoryEntry {
+            url: url.into(),
+            title: "New".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 10,
+
+            title_at: 10,
+            visit_times: vec![10],
+        }]);
+        history.set_title_during_load(url, "New", 30);
+        assert!(history.has_pending_titles());
+        assert!(history.commit_observed_titles());
+        assert!(!history.has_pending_titles());
+        assert!(!history.commit_observed_titles());
+    }
+
+    #[test]
+    fn later_visit_title_updates_a_pending_title_after_an_empty_replacement() {
+        let url = "https://journal.example/";
+        let mut history = History::default();
+        history.set_title_during_load(url, "New", 30);
+        history.replace_entries(Vec::new());
+        history.record_visit(url, "Later", None, 20);
+        assert_eq!(history.get(url).unwrap().title, "Later");
     }
 
     #[test]

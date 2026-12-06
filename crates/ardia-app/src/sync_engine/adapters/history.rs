@@ -373,7 +373,13 @@ pub fn merged_state(
     }
     let mut list: Vec<HistoryEntry> = by_url.into_values().collect();
     list.sort_by_key(|e| std::cmp::Reverse(e.last_visit));
-    let next_history = History::from_entries(list);
+    let mut next_history = current.as_ref().clone();
+    for (url, update) in updates {
+        if update.is_none() {
+            next_history.remove(url);
+        }
+    }
+    next_history.replace_entries(list);
     if next_history == *current {
         return None;
     }
@@ -432,6 +438,45 @@ mod tests {
             &json!({ "t": "", "n": 1, "vt": [1] }),
             now
         ));
+    }
+
+    #[test]
+    fn sync_updates_preserve_a_pending_engine_title() {
+        let profile = ProfileId::default_profile();
+        let url = "https://a.com/";
+        let mut state = state_with(vec![]);
+        let engine = state.engine_profile(&profile);
+        let mut history = History::from_entries([entry(url, "Old", &[10])]);
+        history.set_title_during_load(url, "New");
+        Arc::make_mut(&mut state.history).insert(engine, Arc::new(history));
+        let updates = IndexMap::from([(url.to_owned(), Some(entry(url, "Old", &[10, 20])))]);
+        let merged = merged_state(&state, &profile, &updates).unwrap();
+        assert_eq!(
+            merged
+                .history_of(&profile)
+                .and_then(|history| history.get(url))
+                .map(|entry| entry.title.as_str()),
+            Some("New")
+        );
+    }
+
+    #[test]
+    fn sync_removal_discards_a_pending_title_for_the_removed_page() {
+        let profile = ProfileId::default_profile();
+        let url = "https://a.com/";
+        let mut state = state_with(vec![]);
+        let engine = state.engine_profile(&profile);
+        let mut history = History::from_entries([entry(url, "Old", &[10])]);
+        history.set_title_during_load(url, "New");
+        Arc::make_mut(&mut state.history).insert(engine, Arc::new(history));
+        let updates = IndexMap::from([(url.to_owned(), None)]);
+        let merged = merged_state(&state, &profile, &updates).unwrap();
+        assert!(
+            merged
+                .history_of(&profile)
+                .and_then(|history| history.get(url))
+                .is_none()
+        );
     }
 
     #[test]

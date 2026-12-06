@@ -142,16 +142,15 @@ function holdCarriesWhile<T>(profile: string, consent: ConsentToken | null, clea
 }
 
 export function whileClearingSiteData<T>(profile: string, types: readonly string[], clear: () => Promise<T>): Promise<T> {
+  if (!types.includes("siteData")) return clear();
   const consent = consentToken();
   return holdCarriesWhile(profile, consent, clear, () => {
     const p = book()[profile];
     if (!p) return;
-    if (types.includes("siteData")) {
-      p.cookies = {};
-      p.storage = {};
-    }
+    p.cookies = {};
+    p.storage = {};
     if (types.includes("history")) p.sites = {};
-    if (types.includes("siteData") || types.includes("history")) saveNow(consent);
+    saveNow(consent);
   });
 }
 

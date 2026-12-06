@@ -626,3 +626,45 @@ fn engine_suggestions_go_when_the_latest_reply_fails(cx: &mut TestAppContext) {
         "a failed reply clears them too, even under the pointer"
     );
 }
+
+#[gpui::test]
+fn engine_suggestions_go_when_the_latest_reply_has_none_even_under_the_pointer(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let rows =
+        |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, "githu");
+    answer_engine(&browser, cx, r#"["githu",["github desktop"]]"#);
+    assert_eq!(rows(cx), ["github desktop"]);
+    hover_rows(&browser, cx, true);
+    browser.typed(cx, "b");
+    answer_engine(&browser, cx, r#"["github",[]]"#);
+    assert!(
+        rows(cx).is_empty(),
+        "a reply with no suggestions clears the old query's rows"
+    );
+    assert!(!browser.view(cx, |view| view.panel.rows_held()));
+}
+
+#[gpui::test]
+fn an_older_failed_reply_never_clears_newer_rows(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let rows =
+        |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, "cat");
+    let first = last_engine_ask(&browser);
+    browser.keys(cx, "backspace backspace backspace");
+    browser.typed(cx, "cat");
+    let second = last_engine_ask(&browser);
+    reply(cx, second, Some(r#"["cat",["cat second"]]"#));
+    assert_eq!(rows(cx), ["cat second"]);
+    reply(cx, first, None);
+    assert_eq!(
+        rows(cx),
+        ["cat second"],
+        "a stale failed reply changes nothing"
+    );
+}

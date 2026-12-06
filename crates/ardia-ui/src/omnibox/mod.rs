@@ -1623,6 +1623,10 @@ impl CommandPanel {
             return;
         };
         let parsed = ardia_state::omnibox::engines::parse_remote_suggestions(body);
+        if parsed.queries.is_empty() && parsed.sites.is_empty() {
+            self.drop_remote(state, window, now, cx);
+            return;
+        }
         self.remote = parsed.queries;
         self.remote_sites = parsed.sites;
         self.remote_for = ask.key.clone();

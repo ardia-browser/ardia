@@ -2804,6 +2804,7 @@ impl BrowserWindowView {
             return;
         }
         let order = sections(&self.state, self.window_id.as_str()).ordered_tabs();
+        let took_over = matches!(msg, PaneOverlayMsg::TakeOverHandoff { .. });
         let command = self.overlays.handle(
             msg,
             &self.host,
@@ -2814,6 +2815,9 @@ impl BrowserWindowView {
         );
         if let Some(command) = command {
             self.run_command(command, window, cx);
+        }
+        if took_over {
+            self.refocus_page(window, cx);
         }
         cx.notify();
     }

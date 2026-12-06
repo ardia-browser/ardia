@@ -743,6 +743,70 @@ class SyncHydrateBaseTest(Scratch):
                 sync_tree.main()
         self.assertTrue(hydrate.called)
 
+    def test_a_failed_reconcile_records_attempted_paths_before_writing_and_blocks_retry_hydration(self):
+        from unittest.mock import patch
+        src = self.tmp / "cb/chromium_git/chromium/src"
+        src.mkdir(parents=True)
+        ledger = src.parent / ".ardia-ci-touched.json"
+        write(ledger, json.dumps({"paths": ["chrome/existing.cc"]}))
+        write(self.base / ".ardia-series-target", json.dumps({"platform": "mac", "cpu": "arm64"}))
+        inventory = {"patches": [], "files": ["chrome/created.cc"], "dirs": [], "created": ["chrome/created.cc"], "last": "step"}
+
+        def fake_series(_env, *args):
+            if args[0] == "materialize":
+                write(pathlib.Path(args[3]) / "chrome/created.cc", "generated")
+            elif args[0] == "check":
+                raise SystemExit("check failed")
+
+        with patch.object(sync_tree.series_inventory, "inventory", return_value=inventory), \
+                patch.object(sync_tree, "run_series", side_effect=fake_series), \
+                patch.object(sys, "argv", ["sync_tree.py", "--src", str(src), "--base", str(self.base),
+                                           "--platform", "mac", "--cpu", "arm64"]):
+            with self.assertRaises(SystemExit):
+                sync_tree.main()
+
+        recorded = json.loads(ledger.read_text())
+        self.assertEqual(recorded, {"paths": ["chrome/created.cc", "chrome/existing.cc"]})
+        self.assertEqual((src / "chrome/created.cc").read_text(), "generated")
+        self.assertEqual(
+            sync_tree.hydrate_base(src, self.base, {"files": ["chrome/created.cc"], "dirs": [], "created": []}, recorded),
+            [],
+        )
+        self.assertFalse((self.base / "chrome/created.cc").exists())
+
+    def test_a_failed_first_sync_keeps_untracked_hydration_guard_until_complete(self):
+        from unittest.mock import patch
+        src = self.tmp / "cb/chromium_git/chromium/src"
+        write(src / "chrome/seed_created.cc", "seed created")
+        ledger = src.parent / ".ardia-ci-touched.json"
+        write(self.base / ".ardia-series-target", json.dumps({"platform": "mac", "cpu": "arm64"}))
+        inventory = {"patches": [], "files": ["chrome/created.cc"], "dirs": [], "created": ["chrome/created.cc"], "last": "step"}
+
+        def fake_series(_env, *args):
+            if args[0] == "materialize":
+                write(pathlib.Path(args[3]) / "chrome/created.cc", "generated")
+            elif args[0] == "check":
+                raise SystemExit("check failed")
+
+        with patch.object(sync_tree.series_inventory, "inventory", return_value=inventory), \
+                patch.object(sync_tree, "run_series", side_effect=fake_series), \
+                patch.object(sys, "argv", ["sync_tree.py", "--src", str(src), "--base", str(self.base),
+                                           "--platform", "mac", "--cpu", "arm64"]):
+            with self.assertRaises(SystemExit):
+                sync_tree.main()
+
+        recorded = json.loads(ledger.read_text())
+        self.assertEqual(recorded, {"complete": False, "paths": ["chrome/created.cc"]})
+        retry_inventory = {"patches": [], "files": ["chrome/seed_created.cc"], "dirs": [], "created": [], "last": "step"}
+        with patch.object(sync_tree.series_inventory, "inventory", return_value=retry_inventory), \
+                patch.object(sync_tree, "tracked_in_git", return_value=False), \
+                patch.object(sync_tree, "run_series", side_effect=RuntimeError("stop")):
+            with patch.object(sys, "argv", ["sync_tree.py", "--src", str(src), "--base", str(self.base),
+                                            "--platform", "mac", "--cpu", "arm64"]):
+                with self.assertRaises(RuntimeError):
+                    sync_tree.main()
+        self.assertFalse((self.base / "chrome/seed_created.cc").exists())
+
 
 class MtimeRescueTest(Scratch):
     def fake_siso(self, entries):

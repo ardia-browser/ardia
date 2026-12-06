@@ -136,6 +136,15 @@ def tracked_in_git(tree, rel):
     ).returncode == 0
 
 
+def write_ledger(ledger, paths, complete=True):
+    record = {"paths": sorted(paths)}
+    if not complete:
+        record["complete"] = False
+    tmp_ledger = ledger.with_name(ledger.name + ".tmp")
+    tmp_ledger.write_text(json.dumps(record) + "\n")
+    os.replace(tmp_ledger, ledger)
+
+
 def hydrate_base(tree, base, inventory, previous, is_tracked=None):
     earlier = set(previous["paths"]) if previous else set()
     created = set(inventory["created"])
@@ -143,7 +152,7 @@ def hydrate_base(tree, base, inventory, previous, is_tracked=None):
     for rel in inventory["files"]:
         if rel in created or rel in earlier or os.path.lexists(pathlib.Path(base, rel)):
             continue
-        if previous is None and is_tracked is not None and not is_tracked(rel):
+        if is_tracked is not None and not is_tracked(rel):
             continue
         source = pathlib.Path(tree, rel)
         if not os.path.lexists(source) or (source.is_dir() and not source.is_symlink()):
@@ -184,12 +193,13 @@ def main():
             sys.exit(f"sync: {patch} deletes, renames, copies or changes a mode, which series.py can't inventory")
     check_base_target(base, target_os, target_cpu)
     previous = json.loads(ledger.read_text()) if ledger.exists() else None
+    had_complete_ledger = previous is not None and previous.get("complete", True)
     hydrated = hydrate_base(
         src,
         base,
         inventory,
         previous,
-        is_tracked=(lambda rel: tracked_in_git(src, rel)) if previous is None else None,
+        is_tracked=None if had_complete_ledger else (lambda rel: tracked_in_git(src, rel)),
     )
     with tempfile.TemporaryDirectory(prefix="ci-sync-") as tmp:
         scratch = pathlib.Path(tmp)
@@ -210,11 +220,12 @@ def main():
             return out
 
         run_series(env, "materialize", "--until", inventory["last"], str(want), *platform_args)
+        earlier = set(previous["paths"]) if previous else set()
+        desired = set(inventory["files"]) | files_under(want, inventory["dirs"])
+        write_ledger(ledger, earlier | desired, complete=had_complete_ledger)
         result = reconcile(src, want, inventory, previous, original_of)
     run_series(env, "check", *platform_args)
-    tmp_ledger = ledger.with_name(ledger.name + ".tmp")
-    tmp_ledger.write_text(json.dumps({"paths": result["paths"]}) + "\n")
-    os.replace(tmp_ledger, ledger)
+    write_ledger(ledger, result["paths"])
     print(f"sync: {len(hydrated)} added to the base, {len(result['changed'])} written, "
           f"{len(result['restored'])} put back to the base, {len(result['removed'])} removed")
     for rel in hydrated[:100]:

@@ -5417,6 +5417,31 @@ mod macos {
             "fullscreen entry reveals the native titlebar before AppKit uses its controls"
         );
 
+        unsafe {
+            let _: () = msg_send![
+                ns_window,
+                windowDidFailToEnterFullScreen: std::ptr::null_mut::<AnyObject>()
+            ];
+        }
+        let hidden_after_failed_entry: Bool = unsafe { msg_send![titlebar_container, isHidden] };
+        assert!(
+            hidden_after_failed_entry.as_bool(),
+            "failed fullscreen entry restores the prior hidden titlebar state"
+        );
+
+        unsafe {
+            let _: () = msg_send![
+                ns_window,
+                windowWillEnterFullScreen: std::ptr::null_mut::<AnyObject>()
+            ];
+        }
+        let visible_on_successful_entry: Bool =
+            unsafe { msg_send![titlebar_container, isHidden] };
+        assert!(
+            !visible_on_successful_entry.as_bool(),
+            "successful fullscreen entry still reveals the native titlebar"
+        );
+
         window.set_native_titlebar_visibility(false);
         let hidden_again: Bool = unsafe { msg_send![titlebar_container, isHidden] };
         assert!(hidden_again.as_bool(), "hidden traffic lights hide their native host");

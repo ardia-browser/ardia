@@ -712,6 +712,7 @@ struct MacWindowState {
     native_titlebar_visible: bool,
     traffic_light_frames: Option<TrafficLightFrames>,
     pre_fullscreen_traffic_light_frames: Option<TrafficLightFrames>,
+    pre_fullscreen_native_titlebar_visible: Option<bool>,
     transparent_titlebar: bool,
     previous_modifiers_changed_event: Option<PlatformInput>,
     keystroke_for_do_command: DoCommandKeystroke,
@@ -1440,6 +1441,7 @@ impl MacWindow {
                 native_titlebar_visible: true,
                 traffic_light_frames: None,
                 pre_fullscreen_traffic_light_frames: None,
+                pre_fullscreen_native_titlebar_visible: None,
                 transparent_titlebar: host_window.is_none()
                     && titlebar
                         .as_ref()
@@ -4374,6 +4376,7 @@ extern "C" fn window_did_resize(this: &AnyObject, _: Sel, _: *mut AnyObject) {
 extern "C" fn window_will_enter_fullscreen(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.as_ref().lock();
+    lock.pre_fullscreen_native_titlebar_visible = Some(lock.native_titlebar_visible);
     lock.native_titlebar_visible = true;
     lock.update_native_titlebar_visibility();
     lock.fullscreen_restore_bounds = lock.bounds();
@@ -4387,6 +4390,10 @@ extern "C" fn window_did_fail_to_enter_fullscreen(this: &AnyObject, _: Sel, _: *
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.as_ref().lock();
     lock.restore_windowed_titlebar_transparency();
+    if let Some(visible) = lock.pre_fullscreen_native_titlebar_visible.take() {
+        lock.native_titlebar_visible = visible;
+        lock.update_native_titlebar_visibility();
+    }
     lock.traffic_light_frames = lock.pre_fullscreen_traffic_light_frames.take();
     lock.move_traffic_light();
 }
@@ -4395,6 +4402,7 @@ extern "C" fn window_will_exit_fullscreen(this: &AnyObject, _: Sel, _: *mut AnyO
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.as_ref().lock();
     lock.is_exiting_fullscreen = true;
+    lock.pre_fullscreen_native_titlebar_visible = None;
     lock.restore_windowed_titlebar_transparency();
     lock.move_traffic_light();
 }

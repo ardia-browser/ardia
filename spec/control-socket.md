@@ -686,7 +686,8 @@ Telemetry (counts only): `cli_challenge_probes`, `cli_challenge_found`, `cli_cha
 ### Solving a challenge yourself
 
 `tabs.challenge` only reports; the agent decides what to click. The loop is: call `tabs.challenge`, take
-`tabs.screenshot` (image pixels are CSS pixels from the viewport's top left, the same units `tabs.click` takes), act
+`tabs.screenshot` (the image can be larger than the page: divide image pixels by the factor between the image width and
+`tabs.snapshot`'s `viewport` width, or pass `scale: 0.5` on a 2x display, before using `tabs.click`'s CSS units), act
 with `tabs.click` at a point or at a `tabs.snapshot` ref, then call `tabs.challenge` again. Stop when `state` is
 `solved`. `tabs.click` reaches widgets inside cross-site frames because it sends CDP input the browser routes; the
 `tabs.input` mouse actions only reach as far as the main frame's own hit test, so they are for in-page widgets.

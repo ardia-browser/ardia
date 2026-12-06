@@ -1,5 +1,6 @@
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -393,6 +394,44 @@ void Core(const std::string& scratch) {
     return entries;
   };
   const auto entries_before = scratch_entries();
+  struct rlimit original_limit;
+  if (getrlimit(RLIMIT_NOFILE, &original_limit) != 0) {
+    CHECK(false);
+  } else {
+    DIR* descriptors = opendir("/proc/self/fd");
+    CHECK(descriptors);
+    if (descriptors) {
+      rlim_t descriptor_count = 0;
+      while (const auto* entry = readdir(descriptors)) {
+        if (std::strcmp(entry->d_name, ".") != 0 && std::strcmp(entry->d_name, "..") != 0) ++descriptor_count;
+      }
+      closedir(descriptors);
+      struct rlimit limited_limit = original_limit;
+      limited_limit.rlim_cur = descriptor_count + 1;
+      if (setrlimit(RLIMIT_NOFILE, &limited_limit) != 0) {
+        CHECK(false);
+      } else {
+        std::vector<int> held;
+        int descriptor;
+        while ((descriptor = open("/dev/null", O_RDONLY | O_CLOEXEC)) >= 0) held.push_back(descriptor);
+        CHECK(held.size() == 2);
+        while (held.size() > 2) {
+          close(held.back());
+          held.pop_back();
+        }
+        if (held.size() == 2) {
+          close(held.back());
+          held.pop_back();
+          close(held.back());
+          held.pop_back();
+          CHECK(!core.Dispatch("ArdiaSync.createChain", {S(scratch + "/fd-exhausted")}, now).ok);
+          CHECK(scratch_entries() == entries_before);
+        }
+        for (const int held_descriptor : held) close(held_descriptor);
+        CHECK(setrlimit(RLIMIT_NOFILE, &original_limit) == 0);
+      }
+    }
+  }
   CHECK(!core.Dispatch("ArdiaSync.createChain", {S(scratch + "/" + over_long_name)}, now).ok);
   CHECK(scratch_entries() == entries_before);
   auto written = core.Dispatch("ArdiaSync.write", {S(folder), S("app"), S("{\"v\":1,\"kind\":\"log\"}")}, now);

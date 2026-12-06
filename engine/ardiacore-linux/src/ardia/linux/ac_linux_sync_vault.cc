@@ -195,9 +195,12 @@ VaultError AddChain(const std::string& folder, const std::string& tag) {
   return {};
 }
 
-void RemoveStaged(const Fd& parent, const std::string& staging, const std::string& staged) {
+void RemoveStaged(const Fd& parent, const std::string& staging, const std::string& tag) {
   const Fd directory(openat(parent.get(), staging.c_str(), kDirectoryFlags));
-  if (directory.valid()) RemoveContents(directory, staged);
+  if (directory.valid())
+    unlinkat(directory.get(), tag.c_str(), AT_REMOVEDIR);
+  else
+    unlinkat(parent.get(), Join(staging, tag).c_str(), AT_REMOVEDIR);
   unlinkat(parent.get(), staging.c_str(), AT_REMOVEDIR);
 }
 
@@ -264,8 +267,7 @@ VaultError Vault::CreateChain() const {
   const std::string staging = std::string(kStagingPrefix) + NewFileId();
   if (mkdirat(parent_fd.get(), staging.c_str(), kDirectoryMode) != 0)
     return {ErrorText("Couldn't create the sync folder", errno)};
-  const std::string staged = Join(parent, staging);
-  VaultError error = AddChain(staged, tag);
+  VaultError error = AddChain(Join(parent, staging), tag);
   if (error.ok()) {
     const int moved = RenameDirectoryNoReplaceAt(parent_fd, staging, name);
     if (moved == 0) {
@@ -275,7 +277,7 @@ VaultError Vault::CreateChain() const {
     error = moved == EEXIST ? VaultError{"The sync folder already exists"}
                             : VaultError{ErrorText("Couldn't create the sync folder", moved)};
   }
-  RemoveStaged(parent_fd, staging, staged);
+  RemoveStaged(parent_fd, staging, tag);
   return error;
 }
 

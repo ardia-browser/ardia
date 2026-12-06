@@ -3947,3 +3947,50 @@ fn a_dropped_notification_without_resync_rereads_history_bookmarks_and_extension
         );
     }
 }
+
+#[test]
+fn a_history_delete_while_a_reread_is_pending_stays_deleted() {
+    let h = Harness::with_engine(|engine| {
+        engine.set_service_handler("ac_history_query", |_, _| {
+            Ok(json!({
+                "entries": [{ "u": "https://gone.example/", "t": "Gone", "v": [1795000000000.0], "n": 1 }]
+            }))
+        });
+    });
+    let window = h.window();
+    h.open(&window, "https://gone.example/");
+    h.pump();
+    let profile = ProfileId::default_profile();
+    let has_gone = || {
+        h.state()
+            .history_of(&profile)
+            .is_some_and(|hist| hist.get("https://gone.example/").is_some())
+    };
+    assert!(has_gone());
+
+    h.engine.gate().hold_services(&["ac_history_query"]);
+    h.engine.emit(EngineEvent::EventsDropped {
+        count: 1,
+        resync: false,
+    });
+    h.pump();
+    h.app.dispatch(Action::RemoveHistoryPages {
+        profile: profile.clone(),
+        urls: vec!["https://gone.example/".into()],
+    });
+    h.pump();
+    assert!(!has_gone());
+
+    h.engine.gate().stop_holding();
+    assert_eq!(h.engine.gate().release_all(), 1);
+    for _ in 0..12 {
+        h.app.poll_parked();
+        if h.app.pump().rounds == 0 && h.app.poll_parked() == 0 {
+            break;
+        }
+    }
+    assert!(
+        !has_gone(),
+        "a reread that was in flight when the URL was deleted brought the deleted row back"
+    );
+}

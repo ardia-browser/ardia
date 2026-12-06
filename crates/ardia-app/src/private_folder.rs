@@ -5,7 +5,10 @@ use std::path::Path;
 pub fn ensure(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     if let Some(parent) = dir.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(ardia_state::persistence::SHARED_PARENT_MODE)
+            .create(parent)?;
     }
     match std::fs::DirBuilder::new()
         .mode(ardia_state::persistence::PRIVATE_FOLDER_MODE)
@@ -119,9 +122,16 @@ mod tests {
         let fresh = real.join("share/ardia-gpui");
         ensure(&fresh).unwrap();
         assert_eq!(mode(&fresh), 0o700);
+        assert_eq!(mode(&real.join("share")), 0o755 & !mask);
         let data = ardia_state::persistence::DataDir::new(&fresh);
         data.write_atomic("session.json", b"{}").unwrap();
         assert_eq!(mode(&fresh.join("session.json")), 0o600);
+        let nested = real.join("state-parent/state");
+        ardia_state::persistence::DataDir::new(&nested)
+            .write_atomic("session.json", b"{}")
+            .unwrap();
+        assert_eq!(mode(&nested), 0o700);
+        assert_eq!(mode(&real.join("state-parent")), 0o755 & !mask);
         let earlier = real.join("earlier");
         std::fs::create_dir(&earlier).unwrap();
         assert_eq!(mode(&earlier), 0o777 & !mask);

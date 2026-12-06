@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const PRIVATE_FILE_MODE: u32 = 0o600;
 pub const PRIVATE_FOLDER_MODE: u32 = 0o700;
+pub const SHARED_PARENT_MODE: u32 = 0o755;
 
 pub use guard::{JsonProblem, Limits};
 
@@ -179,7 +180,14 @@ fn create_private_root(root: &Path) -> io::Result<()> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
     {
-        fs::create_dir_all(parent)?;
+        let mut parents = fs::DirBuilder::new();
+        parents.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            parents.mode(SHARED_PARENT_MODE);
+        }
+        parents.create(parent)?;
     }
     #[cfg(unix)]
     let builder = {

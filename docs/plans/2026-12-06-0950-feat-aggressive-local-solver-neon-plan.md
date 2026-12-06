@@ -31,9 +31,10 @@ translation into challenges, the GPU training, and the app.
 - **N1. GridBench spec and harness.** The fixed prompt, the JSON schema, the loader, the scorer, the leaderboard table,
   and the synthetic-grid generator. Return: a branch adding `gridbench/` with tests. Splice: used unchanged to score
   the student.
-- **N2. Seed labels.** 200 neutral widget-grid crops, each with the instruction text and the tiles that match, chosen
-  from the harvest. Return: `gridbench/seed.jsonl` with image hashes and cells. Splice: becomes the first training
-  slice and the human spot-check sample.
+- **N2. Synthetic seed labels.** 200 generated widget grids (shapes on a plain background, 3x3 and 4x4), each with the
+  instruction and matching tiles. Return: `gridbench/seed.jsonl` with image hashes and cells. Splice: the first
+  training slice and the calibration set. Real photo crops go to the abliterated teacher and a human, because Neon
+  recognizes them as challenge imagery even when the instruction text is neutral; that was tested and reverted.
 - **N3. Refusal classifier and paraphrase ladder.** A classifier for JSON, prose and refusal, plus four neutral framings
   ("visual selection", "grid annotation", "UI target picking", "tile counting") and tests for each. Return: a branch
   with `gridbench/refusals.py` and fixtures. Splice: the adapter calls it before every batch.

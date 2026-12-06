@@ -343,6 +343,11 @@ pub fn merged_state(
                     by_url.insert(url.clone(), update.clone());
                 }
                 Some(now) => {
+                    let (title, title_at) = if now.title.is_empty() {
+                        (update.title.clone(), update.title_at)
+                    } else {
+                        (now.title.clone(), now.title_at)
+                    };
                     let mut times: Vec<i64> = now
                         .visit_times
                         .iter()
@@ -354,15 +359,11 @@ pub fn merged_state(
                     times = times.split_off(times.len().saturating_sub(MAX_VISIT_TIMES));
                     let merged = HistoryEntry {
                         url: url.clone(),
-                        title: if now.title.is_empty() {
-                            update.title.clone()
-                        } else {
-                            now.title.clone()
-                        },
+                        title,
                         favicon: now.favicon.clone(),
                         visits: now.visits.max(update.visits),
                         last_visit: times.last().copied().unwrap_or(update.last_visit),
-                        title_at: 0,
+                        title_at,
                         visit_times: times,
                     };
                     by_url.insert(url.clone(), merged);

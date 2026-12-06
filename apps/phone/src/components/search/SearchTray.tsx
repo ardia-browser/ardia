@@ -1373,6 +1373,7 @@ function PanelIncognitoToggle() {
       {showLabel || retainLabel ? (
         <Pressable
           accessible={false}
+          focusable={false}
           accessibilityElementsHidden={true}
           importantForAccessibility={"no-hide-descendants"}
           collapsable={false}

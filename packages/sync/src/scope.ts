@@ -3,10 +3,12 @@ import { hlcWall, type Clock, type HLC } from "./hlc.ts";
 import { holdsBack, noteFileHealth } from "./fileHealth.ts";
 import { baseKeysWith, baseWritesUnder, dropBase, dropRecord, putBase, putRecord, visible } from "./scopeKeys.ts";
 export * from "./scopeKeys.ts";
-import { covered, isApplied, markApplied, raiseApplied } from "./applied.ts";
+import { isApplied, markApplied } from "./applied.ts";
 import { awaitsRecovery, cancelIfRaced, countReapplied, failedTargets, finishBatch, settleOwedRetirements, startApplying, takeReapplied, writeAhead, type WriteAhead } from "./applyBatches.ts";
 import { recoverBatches } from "./applyRecovery.ts";
 import { ingestOrder, parseSyncFile } from "./syncFile.ts";
+import { ingestSnapshot } from "./snapshotIngest.ts";
+export { ingestSnapshot } from "./snapshotIngest.ts";
 import { queueOutgoing, settleDurable, settleWhenDurable, utf8Size } from "./outgoing.ts";
 import { DEFAULTS, newestSnapshot, prune, retiredBy, compactionDue } from "./compaction.ts";
 export { compactionDue } from "./compaction.ts";
@@ -34,27 +36,6 @@ function ingestLog(state: ScopeState, file: LogFile, clock: Clock, changed: Set<
     if (mergeRecord(state, op.k, { h: op.h, v: op.v, o: [file.device, file.seq] }, clock)) changed.add(op.k);
   }
   markApplied(state, file.device, file.seq);
-}
-
-export function ingestSnapshot(state: ScopeState, file: SnapshotFile, clock: Clock, changed: Set<string>, omittedPrefixes: string[] = []) {
-  for (const [device, at] of Object.entries(file.seen)) see(state, device, at);
-  see(state, file.device, file.at);
-  if (file.omittedPrefixes !== undefined) state.omittedPrefixes = [...file.omittedPrefixes];
-  if (file.disabledPrefixes !== undefined) state.disabledPrefixes = [...file.disabledPrefixes];
-  const omitted = file.omittedPrefixes ?? [...new Set([...(state.disabledPrefixes ?? []), ...omittedPrefixes])];
-  for (const [key, record] of Object.entries(file.records)) {
-    if (isApplied(state, record.o)) continue;
-    if (mergeRecord(state, key, record, clock)) changed.add(key);
-  }
-  const unsent = new Map(state.outbox.map((op) => [op.k, op.h]));
-  for (const key in state.records) {
-    const record = state.records[key]!;
-    if (unsent.get(key) !== record.h && own(state.skippedOversized, key) !== record.h && !has(file.records, key) && !omitted.some((prefix) => key.startsWith(prefix)) && covered(file.vv, record.o)) {
-      dropRecord(state, key);
-      changed.add(key);
-    }
-  }
-  for (const [device, seq] of Object.entries(file.vv)) raiseApplied(state, device, seq);
 }
 
 const parseBase = (json: string | undefined) => (json === undefined ? undefined : (JSON.parse(json) as unknown));
@@ -314,17 +295,22 @@ export async function compact(state: ScopeState, transport: Transport, scope: st
   await flush(state, transport, scope, device, now, options);
   const records: Record<string, SyncRecord> = {};
   const dropped: string[] = [];
+  const omittedKeys: string[] = [];
   const disabledPrefixes = options.disabledPrefixes ?? state.disabledPrefixes ?? options.omittedPrefixes;
   const dropPrefixes = options.dropPrefixes ?? options.omittedPrefixes ?? state.disabledPrefixes ?? [];
-  const omittedPrefixes = options.snapshotOmittedPrefixes ?? state.omittedPrefixes ?? (options.expired ? undefined : disabledPrefixes);
+  const omittedPrefixes = options.snapshotOmittedPrefixes ?? (options.expired ? undefined : disabledPrefixes);
   const tombstoneTTL = Object.keys(state.extra).length ? 2 * o.tombstoneTTL : o.tombstoneTTL;
   for (const [key, record] of Object.entries(state.records)) {
-    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : dropPrefixes.some((prefix) => key.startsWith(prefix)) || o.expired(key, record.v, now);
-    if (drop) dropped.push(key);
-    else putOwn(records, key, record);
+    const disabled = dropPrefixes.some((prefix) => key.startsWith(prefix));
+    const expired = record.v !== null && o.expired(key, record.v, now);
+    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : disabled || expired;
+    if (drop) {
+      dropped.push(key);
+      if (record.v !== null && expired && !disabled) omittedKeys.push(key);
+    } else putOwn(records, key, record);
   }
   const vv = { ...state.vv };
-  const file: SnapshotFile = { v: 1, kind: "snapshot", device, at: now, vv, seen: { ...state.seen }, ...(omittedPrefixes ? { omittedPrefixes: [...omittedPrefixes] } : {}), ...(disabledPrefixes ? { disabledPrefixes: [...disabledPrefixes] } : {}), records };
+  const file: SnapshotFile = { v: 1, kind: "snapshot", device, at: now, vv, seen: { ...state.seen }, ...(omittedPrefixes ? { omittedPrefixes: [...omittedPrefixes] } : {}), ...(disabledPrefixes ? { disabledPrefixes: [...disabledPrefixes] } : {}), omittedKeys, records };
   const payload = JSON.stringify(file);
   if (state.skippedOversized && Object.keys(state.skippedOversized).length) return false;
   if (options.maxPayloadBytes !== undefined && utf8Size(payload) > options.maxPayloadBytes) return false;

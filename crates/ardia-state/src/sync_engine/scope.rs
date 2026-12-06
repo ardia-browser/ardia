@@ -69,6 +69,8 @@ pub struct SnapshotFile {
     pub omitted_prefixes: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_prefixes: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omitted_keys: Option<Vec<String>>,
     pub records: IndexMap<String, SyncRecord>,
 }
 
@@ -615,6 +617,16 @@ pub fn parse_sync_file(payload: &str) -> Option<SyncFile> {
                 ),
                 _ => return None,
             };
+            let omitted_keys = match o.get("omittedKeys") {
+                None => None,
+                Some(Value::Array(keys)) if keys.iter().all(Value::is_string) => Some(
+                    keys.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                ),
+                _ => return None,
+            };
             Some(SyncFile::Snapshot(SnapshotFile {
                 v: 1,
                 kind: "snapshot".into(),
@@ -624,6 +636,7 @@ pub fn parse_sync_file(payload: &str) -> Option<SyncFile> {
                 seen,
                 omitted_prefixes,
                 disabled_prefixes,
+                omitted_keys,
                 records,
             }))
         }
@@ -671,6 +684,12 @@ pub fn snapshot_payload(file: &SnapshotFile) -> String {
         out.push_str(&format!(
             ",\"disabledPrefixes\":{}",
             serde_json::to_string(prefixes).unwrap_or_else(|_| "[]".into())
+        ));
+    }
+    if let Some(keys) = &file.omitted_keys {
+        out.push_str(&format!(
+            ",\"omittedKeys\":{}",
+            serde_json::to_string(keys).unwrap_or_else(|_| "[]".into())
         ));
     }
     out.push_str(",\"records\":{");
@@ -1236,10 +1255,11 @@ pub fn ingest_snapshot(
             !unsent.contains(&(key.as_str(), record.h.as_str()))
                 && state.skipped_oversized.get(*key) != Some(&record.h)
                 && !file.records.contains_key(*key)
-                && !file.omitted_prefixes.as_ref().map_or_else(
-                    || omitted_prefixes.iter().any(|prefix| key.starts_with(prefix)),
-                    |prefixes| prefixes.iter().any(|prefix| key.starts_with(prefix)),
-                )
+                && !(file.omitted_prefixes.as_ref().is_some_and(|prefixes| {
+                    prefixes.iter().any(|prefix| key.starts_with(prefix))
+                }) || file.omitted_keys.as_ref().is_some_and(|keys| keys.contains(*key)))
+                && ((file.omitted_prefixes.is_some() || file.omitted_keys.is_some())
+                    || !omitted_prefixes.iter().any(|prefix| key.starts_with(prefix)))
                 && covered(&file.vv, (&record.o.0, record.o.1))
         })
         .map(|(key, _)| key.clone())
@@ -1991,6 +2011,7 @@ pub fn compact(
     };
     let mut records = IndexMap::new();
     let mut dropped = Vec::new();
+    let mut omitted_keys = Vec::new();
     for (key, record) in &state.records {
         let drop = if record.v.is_null() {
             now - hlc_wall(&record.h) > ttl
@@ -2001,6 +2022,14 @@ pub fn compact(
         };
         if drop {
             dropped.push(key.clone());
+            if !record.v.is_null()
+                && !options
+                    .snapshot_omitted_prefixes
+                    .iter()
+                    .any(|prefix| key.starts_with(prefix))
+            {
+                omitted_keys.push(key.clone());
+            }
         } else {
             records.insert(key.clone(), record.clone());
         }
@@ -2015,6 +2044,7 @@ pub fn compact(
         seen: state.seen.clone(),
         omitted_prefixes: Some(options.snapshot_omitted_prefixes.clone()),
         disabled_prefixes: Some(options.disabled_prefixes.clone()),
+        omitted_keys: Some(omitted_keys),
         records,
     };
     let payload = snapshot_payload(&file);

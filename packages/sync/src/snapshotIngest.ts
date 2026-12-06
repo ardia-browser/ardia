@@ -1,0 +1,40 @@
+import type { Clock } from "./hlc.ts";
+import { covered, isApplied, raiseApplied } from "./applied.ts";
+import { dropRecord, putRecord } from "./scopeKeys.ts";
+import { has, own, putOwn, type ScopeState, type SnapshotFile, type SyncRecord } from "./scopeState.ts";
+
+function see(state: ScopeState, device: string, at: number) {
+  const known = own(state.seen, device);
+  if (known === undefined || at > known) putOwn(state.seen, device, at);
+}
+
+function mergeRecord(state: ScopeState, key: string, record: SyncRecord, clock: Clock): boolean {
+  clock.observe(record.h);
+  const current = own(state.records, key);
+  if (current && current.h >= record.h) return false;
+  putRecord(state, key, record);
+  return true;
+}
+
+export function ingestSnapshot(state: ScopeState, file: SnapshotFile, clock: Clock, changed: Set<string>, preservePrefixes: string[] = []) {
+  for (const [device, at] of Object.entries(file.seen)) see(state, device, at);
+  see(state, file.device, file.at);
+  if (file.disabledPrefixes !== undefined) state.disabledPrefixes = [...file.disabledPrefixes];
+  const legacyCoverage = file.omittedPrefixes === undefined && file.omittedKeys === undefined;
+  const preserveLegacy = [...new Set([...(state.disabledPrefixes ?? []), ...preservePrefixes])];
+  const omittedKeys = new Set(file.omittedKeys ?? []);
+  for (const [key, record] of Object.entries(file.records)) {
+    if (isApplied(state, record.o)) continue;
+    if (mergeRecord(state, key, record, clock)) changed.add(key);
+  }
+  const unsent = new Map(state.outbox.map((op) => [op.k, op.h]));
+  for (const key in state.records) {
+    const record = state.records[key]!;
+    const omitted = file.omittedPrefixes?.some((prefix) => key.startsWith(prefix)) || omittedKeys.has(key) || legacyCoverage && preserveLegacy.some((prefix) => key.startsWith(prefix));
+    if (unsent.get(key) !== record.h && own(state.skippedOversized, key) !== record.h && !has(file.records, key) && !omitted && covered(file.vv, record.o)) {
+      dropRecord(state, key);
+      changed.add(key);
+    }
+  }
+  for (const [device, seq] of Object.entries(file.vv)) raiseApplied(state, device, seq);
+}

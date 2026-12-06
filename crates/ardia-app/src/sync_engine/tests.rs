@@ -1231,6 +1231,24 @@ fn a_snapshot_leaves_out_the_bookmarks_of_a_type_turned_off() {
             .all(|keys| !keys.iter().any(|k| k.starts_with("bm:"))),
         "a snapshot kept bookmarks of a type that is off: {snapshots:?}"
     );
+
+    let before_reenable = scope_files(&vault, &scope)
+        .into_iter()
+        .filter_map(|file| match file {
+            SyncFile::Log(log) => Some(log.seq),
+            SyncFile::Snapshot(_) => None,
+        })
+        .max()
+        .unwrap_or_default();
+    assert!(a.engine.set_type_synced("bookmarks", true));
+    cycle(&[&a]);
+    let after_reenable = scope_files(&vault, &scope);
+    assert!(
+        after_reenable
+            .iter()
+            .any(|file| matches!(file, SyncFile::Log(log) if log.seq > before_reenable && log.ops.iter().any(|op| op.k.starts_with("bm:")))),
+        "an unchanged bookmark was not republished after re-enabling its type: {after_reenable:?}"
+    );
 }
 
 #[test]
@@ -1263,8 +1281,8 @@ fn snapshot_omissions_wait_until_every_device_supports_coverage() {
     );
     assert!(super::safe_to_drop_prefixes(&doc, Some(&legacy)).is_empty());
     assert_eq!(
-        super::coverage_holes(&doc, true),
-        vec![super::adapters::HISTORY.to_owned(), super::adapters::settings::SETTING.to_owned()]
+        super::coverage_holes(&doc),
+        vec![super::adapters::settings::SETTING.to_owned()]
     );
 
     let mut capable = ardia_state::sync_engine::scope::ScopeState::default();

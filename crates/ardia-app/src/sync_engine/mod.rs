@@ -126,11 +126,8 @@ fn safe_to_drop_prefixes(doc: &SyncDoc, app_scope: Option<&ScopeState>) -> Vec<S
     off_prefixes(doc).into_iter().map(str::to_owned).collect()
 }
 
-fn coverage_holes(doc: &SyncDoc, history_scope: bool) -> Vec<String> {
+fn coverage_holes(doc: &SyncDoc) -> Vec<String> {
     let mut omissions: Vec<_> = off_prefixes(doc).into_iter().map(str::to_owned).collect();
-    if history_scope {
-        omissions.push(adapters::HISTORY.to_owned());
-    }
     omissions.sort_unstable();
     omissions.dedup();
     omissions
@@ -1741,8 +1738,8 @@ impl SyncEngine {
         };
         let sync_doc = doc.lock();
         let omitted_prefixes = safe_to_drop_prefixes(&sync_doc, app_scope);
-        let snapshot_omitted_prefixes = coverage_holes(&sync_doc, scope != APP_SCOPE);
-        let disabled_prefixes = off_prefixes(&sync_doc)
+        let snapshot_omitted_prefixes = coverage_holes(&sync_doc);
+        let disabled_prefixes: Vec<String> = off_prefixes(&sync_doc)
             .into_iter()
             .map(str::to_owned)
             .collect();
@@ -2904,8 +2901,8 @@ fn reseed_one(
     };
     let sync_doc = doc.lock();
     let omitted_prefixes = safe_to_drop_prefixes(&sync_doc, app_scope);
-    let snapshot_omitted_prefixes = coverage_holes(&sync_doc, scope != APP_SCOPE);
-    let disabled_prefixes = off_prefixes(&sync_doc)
+    let snapshot_omitted_prefixes = coverage_holes(&sync_doc);
+    let disabled_prefixes: Vec<String> = off_prefixes(&sync_doc)
         .into_iter()
         .map(str::to_owned)
         .collect();

@@ -494,7 +494,7 @@ test("the tabs record holds the 30 most recently active web tabs", async () => {
   assert.equal(tabs.tabs[0]!.u, "https://site39.example/");
   assert.equal(tabs.tabs.at(-1)!.u, "https://site10.example/");
   assert.deepEqual((mac.scopes[s2]!.records[`tabs:${PHONE}`]!.v as { tabs: unknown[] }).tabs, [{ u: "https://work-phone.example/", t: "Work on phone" }]);
-  assert.deepEqual(mac.scopes.app!.records[`dev:${PHONE}`]!.v, { n: "iPhone", k: "phone", f: ["send"], s: new Date(START + 1000).toISOString().slice(0, 10).replaceAll("-", "") });
+  assert.deepEqual(mac.scopes.app!.records[`dev:${PHONE}`]!.v, { n: "iPhone", k: "phone", f: ["send"], s: new Date(START + 1000).toISOString().slice(0, 10).replaceAll("-", ""), snapshotCoverage: 1 });
 });
 
 test("history is the union both ways, and a deletion made on the Mac sticks", async () => {
@@ -1132,9 +1132,9 @@ test("a record that only aged out of a snapshot is not a deletion, and a Mac clo
   await phone.cycle({ visits: [{ u: old, t: "Old", vt: [START - 80 * DAY], p: P1 }] });
   await mac.sync();
   folder.now += 11 * DAY;
-  await compact(mac.scopes[s1]!, folder.transport(), s1, MAC, folder.now, { expired: (k, v, now) => k.startsWith("h:") && Math.max(...(v as { vt: number[] }).vt) < now - 90 * DAY, snapshotOmittedPrefixes: ["h:"], disabledPrefixes: [] }, true);
-  const snapshots = [...folder.scope(s1).values()].map(({ payload }) => JSON.parse(payload) as { kind?: string; omittedPrefixes?: string[] }).filter((file) => file.kind === "snapshot");
-  assert.ok(snapshots.some((file) => file.omittedPrefixes?.includes("h:")), "the snapshot declares history coverage incomplete");
+  await compact(mac.scopes[s1]!, folder.transport(), s1, MAC, folder.now, { expired: (k, v, now) => k.startsWith("h:") && Math.max(...(v as { vt: number[] }).vt) < now - 90 * DAY, snapshotOmittedPrefixes: [], disabledPrefixes: [] }, true);
+  const snapshots = [...folder.scope(s1).values()].map(({ payload }) => JSON.parse(payload) as { kind?: string; omittedKeys?: string[] }).filter((file) => file.kind === "snapshot");
+  assert.ok(snapshots.some((file) => file.omittedKeys?.includes(`h:${old}`)), "the snapshot declares the aged history key omitted");
   const out = await phone.cycle({ visits: null });
   assert.deepEqual(out.historyRemoved, []);
   assert.equal(phone.state().floors[s1]?.[old], undefined);
@@ -1157,7 +1157,7 @@ test("the phone's device record carries the day, so an idle phone still says it'
   await phone.cycle();
   const day = (at: number) => new Date(at).toISOString().slice(0, 10).replaceAll("-", "");
   const records = () => folder.logs(PHONE).flatMap((f) => f.ops).filter((op) => op.k === `dev:${PHONE}`);
-  assert.deepEqual(records().map((op) => op.v), [{ n: "iPhone", k: "phone", f: ["send"], s: day(folder.now) }]);
+  assert.deepEqual(records().map((op) => op.v), [{ n: "iPhone", k: "phone", f: ["send"], s: day(folder.now), snapshotCoverage: 1 }]);
   for (let i = 0; i < 4; i++) {
     folder.now += 3_600_000;
     await phone.cycle();

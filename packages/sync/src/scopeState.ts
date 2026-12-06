@@ -14,6 +14,7 @@ export type SnapshotFile = {
   seen: Record<string, number>;
   omittedPrefixes?: string[];
   disabledPrefixes?: string[];
+  omittedKeys?: string[];
   records: Record<string, SyncRecord>;
 };
 export type SyncFile = LogFile | SnapshotFile;
@@ -36,7 +37,6 @@ export type ScopeState = {
   skippedOversized?: Record<string, HLC>;
   journal?: LogFile[];
   seen: Record<string, number>;
-  omittedPrefixes?: string[];
   disabledPrefixes?: string[];
   joined: boolean;
   awaitRemote?: boolean;

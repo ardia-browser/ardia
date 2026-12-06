@@ -1,8 +1,9 @@
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use ardia_state::sync_engine::scope::{
     Listing, ScopeOptions, ScopeState, SnapshotFile, SyncRecord, Transport, TransportError,
-    ingest_snapshot, mark_applied, parse_sync_file, pull, snapshot_payload, SyncFile,
+    compact, ingest_snapshot, mark_applied, parse_sync_file, pull, snapshot_payload, SyncFile,
 };
 use ardia_state::sync_engine::{Clock, IndexMap, IndexSet, format_hlc};
 use serde_json::{Value, json};
@@ -67,6 +68,7 @@ fn snapshot(
         seen: BTreeMap::new(),
         omitted_prefixes: None,
         disabled_prefixes: None,
+        omitted_keys: None,
         records: records
             .iter()
             .map(|(k, r)| ((*k).to_owned(), r.clone()))
@@ -106,6 +108,7 @@ fn a_snapshot_preserves_records_for_omitted_prefixes() {
         seen: BTreeMap::new(),
         omitted_prefixes: Some(vec!["bm:".to_owned()]),
         disabled_prefixes: None,
+        omitted_keys: None,
         records: IndexMap::new(),
     };
     let mut clock = Clock::with_now("C", None, fixed_now);
@@ -120,12 +123,14 @@ fn snapshot_coverage_and_disabled_policy_round_trip_separately() {
     let mut snapshot = snapshot("B", NOW, &[("A", 1)], &[]);
     snapshot.omitted_prefixes = Some(vec!["h:".to_owned()]);
     snapshot.disabled_prefixes = Some(vec!["bm:".to_owned()]);
+    snapshot.omitted_keys = Some(vec!["h:expired".to_owned()]);
     let parsed = parse_sync_file(&snapshot_payload(&snapshot)).expect("the snapshot parses");
     let SyncFile::Snapshot(parsed) = parsed else {
         panic!("the payload is a snapshot");
     };
     assert_eq!(parsed.omitted_prefixes, Some(vec!["h:".to_owned()]));
     assert_eq!(parsed.disabled_prefixes, Some(vec!["bm:".to_owned()]));
+    assert_eq!(parsed.omitted_keys, Some(vec!["h:expired".to_owned()]));
 }
 
 #[test]
@@ -151,6 +156,72 @@ fn a_legacy_snapshot_preserves_disabled_types_but_declared_coverage_deletes() {
     covered.omitted_prefixes = Some(Vec::new());
     ingest_snapshot(&mut state, &covered, &mut clock, &mut changed, &["bm:".to_owned()]);
     assert!(!state.records.contains_key("bm:kept"));
+}
+
+#[test]
+fn a_snapshot_preserves_expired_history_keys_without_preserving_real_deletions() {
+    let mut state = ScopeState::default();
+    for key in ["h:expired", "h:deleted"] {
+        state.put_record(
+            key,
+            record(format_hlc(NOW - 1_000, 0, "A"), json!(key), "A", 1),
+        );
+    }
+    let mut snapshot = snapshot("B", NOW, &[("A", 1)], &[]);
+    snapshot.omitted_prefixes = Some(Vec::new());
+    snapshot.disabled_prefixes = Some(Vec::new());
+    snapshot.omitted_keys = Some(vec!["h:expired".to_owned()]);
+    let mut clock = Clock::with_now("C", None, fixed_now);
+    let mut changed = IndexSet::new();
+    ingest_snapshot(&mut state, &snapshot, &mut clock, &mut changed, &["h:".to_owned()]);
+    assert!(state.records.contains_key("h:expired"));
+    assert!(!state.records.contains_key("h:deleted"));
+}
+
+struct LimitedTransport {
+    writes: Cell<usize>,
+}
+
+impl Transport for LimitedTransport {
+    fn max_payload_bytes(&self) -> Option<usize> {
+        Some(200)
+    }
+
+    fn write(&self, _scope: &str, _payload: &str) -> Result<String, TransportError> {
+        self.writes.set(self.writes.get() + 1);
+        Ok("snapshot".to_owned())
+    }
+
+    fn read(&self, _scope: &str, _known: &[String]) -> Result<Listing, TransportError> {
+        Ok(Listing::default())
+    }
+
+    fn remove(&self, _scope: &str, _ids: &[String]) -> Result<(), TransportError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn an_oversized_omitted_key_list_keeps_records_and_bases_until_compaction_can_write() {
+    let mut state = ScopeState::default();
+    for i in 0..20 {
+        let key = format!("h:expired-{i:03}");
+        state.put_record(
+            &key,
+            record(format_hlc(NOW - 1_000, 0, "A"), json!("value"), "A", i + 1),
+        );
+        state.put_base(&key, "\"value\"".to_owned());
+    }
+    let expired = |key: &str, _value: &Value, _now: i64| key.starts_with("h:");
+    let mut options = ScopeOptions {
+        expired: Some(&expired),
+        ..ScopeOptions::default()
+    };
+    let transport = LimitedTransport { writes: Cell::new(0) };
+    assert!(!compact(&mut state, &transport, "s", "A", NOW, &mut options, true).unwrap());
+    assert_eq!(state.records.len(), 20);
+    assert_eq!(state.base.len(), 20);
+    assert_eq!(transport.writes.get(), 0);
 }
 
 fn pulled_in(order: &[(&str, &SnapshotFile)]) -> ScopeState {

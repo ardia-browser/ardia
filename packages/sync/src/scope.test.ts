@@ -15,6 +15,51 @@ test("legacy snapshots preserve disabled types until coverage is declared", () =
   assert.equal(state.records["bm:kept"], undefined);
 });
 
+test("re-enabling a type republishes unchanged data after compaction", async () => {
+  const folder = new Folder();
+  const state = emptyScope();
+  const store = new Map<string, unknown>([["x:kept", "value"]]);
+  const adapter: Adapter = {
+    prefix: "x:",
+    extract: () => ({ values: new Map(store) }),
+    extractsOnlyFrom: () => store,
+    apply: () => true,
+  };
+  const clock = new Clock("devA", null, () => folder.now);
+  const sync = (options: ScopeOptions) => syncScope({
+    scope: "s", state, transport: folder.transport("devA"), adapters: [adapter], clock, device: "devA", now: () => folder.now, options,
+  });
+  await sync({});
+  assert.ok(state.base["x:kept"]);
+  await compact(state, folder.transport("devA"), "s", "devA", folder.now, {
+    omittedPrefixes: ["x:"], dropPrefixes: ["x:"], snapshotOmittedPrefixes: ["x:"], disabledPrefixes: ["x:"],
+  }, true);
+  assert.equal(state.records["x:kept"], undefined);
+  assert.equal(state.base["x:kept"], undefined);
+  await sync({ omittedPrefixes: [], dropPrefixes: [], snapshotOmittedPrefixes: [], disabledPrefixes: [] });
+  assert.equal(state.records["x:kept"]?.v, "value");
+});
+
+test("an oversized expired-key list leaves records and bases untouched", async () => {
+  const folder = new Folder();
+  const state = emptyScope();
+  for (let i = 0; i < 20; i++) {
+    const key = `h:expired-${String(i).padStart(3, "0")}`;
+    state.records[key] = { h: "00g4ruo00.0000.A", v: key, o: ["A", i + 1] };
+    state.base[key] = canonical(key);
+  }
+  const compacted = await compact(state, folder.transport("devA"), "s", "devA", folder.now, {
+    expired: () => true,
+    snapshotOmittedPrefixes: [],
+    disabledPrefixes: [],
+    maxPayloadBytes: 200,
+  }, true);
+  assert.equal(compacted, false);
+  assert.equal(Object.keys(state.records).length, 20);
+  assert.equal(Object.keys(state.base).length, 20);
+  assert.equal(folder.fileCount(), 0);
+});
+
 type Entry = { payload: string; hiddenFrom: Set<string>; partialFor: Set<string>; at: number };
 class Folder {
   scopes = new Map<string, Map<string, Entry>>();

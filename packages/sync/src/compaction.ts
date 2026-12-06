@@ -3,6 +3,11 @@ import { own, type ScopeOptions, type ScopeState, type Transport } from "./scope
 
 export const DEFAULTS: Required<Omit<ScopeOptions, "persist" | "holdApply" | "persistApplying" | "launch" | "nativeSaveMs" | "monotonic" | "maxPayloadBytes" | "checkpointOutgoing" | "countOversized">> = {
   expired: () => false,
+  omittedPrefixes: [],
+  snapshotOmittedPrefixes: [],
+  disabledPrefixes: [],
+  dropPrefixes: [],
+  preservePrefixes: [],
   tombstoneTTL: 45 * 86_400_000,
   compactAfterFiles: 40,
   compactAfterLogs: 400,

@@ -115,6 +115,15 @@ impl Tx<'_> {
         if profile.is_incognito() {
             return Ok(());
         }
+        let key = self.s.engine_profile(&profile);
+        let changes_a_title = self.s.history.get(&key).is_some_and(|history| {
+            titles
+                .iter()
+                .any(|(url, title)| history.get(url).is_some_and(|entry| entry.title != *title))
+        });
+        if !changes_a_title {
+            return Ok(());
+        }
         let now = self.now;
         let history = self.history_mut(&profile);
         for (url, title) in &titles {

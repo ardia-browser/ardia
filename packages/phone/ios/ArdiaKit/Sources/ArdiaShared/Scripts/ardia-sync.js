@@ -906,6 +906,7 @@ const emptyScope = ()             => ({
 
 });
 __define("packages/sync/src/snapshotIngest.ts", function (exports, __require) {
+  __export(exports, "newerPolicy", () => newerPolicy);
   __export(exports, "ingestSnapshot", () => ingestSnapshot);
                                       
 const { covered, isApplied, raiseApplied } = __require("packages/sync/src/applied.ts");
@@ -1828,6 +1829,7 @@ __define("packages/sync/src/companion/cycle.ts", function (exports, __require) {
   __export(exports, "companionRemoveBookmark", () => companionRemoveBookmark);
 const { Clock } = __require("packages/sync/src/hlc.ts");
 const { syncScope, visible } = __require("packages/sync/src/scope.ts");
+const { newerPolicy } = __require("packages/sync/src/snapshotIngest.ts");
 const { emptyScope } = __require("packages/sync/src/scopeState.ts");
 const { bookmarksAdapter, deviceAdapter, deviceTabsAdapter, historyAdapter, historyExpired, HISTORY_WINDOW_MS, isWebUrl, sendsAdapter, SEND_LIFETIME_MS, DAY_MS } = __require("packages/sync/src/companion/adapters.ts");
 const { fromLegacyUrl } = __require("packages/sync/src/companion/legacy.ts");
@@ -1970,7 +1972,9 @@ async function runCompanionCycle(input            )                       {
     const state = (c.scopes[scope] ??= emptyScope());
     const appState = c.scopes[APP];
     const canOmitDisabled = peersSupportSnapshotCoverage(appState);
-    const disabledPrefixes = appState?.disabledPrefixes ?? state.disabledPrefixes ?? [], candidatePolicy = appState?.disabledPolicy ?? state.disabledPolicy;
+    const appPolicy = appState?.disabledPolicy, scopePolicy = state.disabledPolicy;
+    const candidatePolicy = appPolicy && scopePolicy ? newerPolicy(appPolicy, scopePolicy) ? appPolicy : scopePolicy : appPolicy ?? scopePolicy;
+    const disabledPrefixes = candidatePolicy?.prefixes ?? appState?.disabledPrefixes ?? state.disabledPrefixes ?? [];
     const disabledPolicy = candidatePolicy && candidatePolicy.prefixes.length === disabledPrefixes.length && candidatePolicy.prefixes.every((prefix, index) => prefix === disabledPrefixes[index]) ? candidatePolicy : undefined;
     const options = scopeOptions(scope, profile, driveOptions, disabledPrefixes, disabledPolicy, canOmitDisabled, retiring, device);
     const passes = retiring && !state.joined ? 2 : 1;

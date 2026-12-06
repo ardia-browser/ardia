@@ -1017,6 +1017,21 @@ test("the app's re-enabled sync policy overrides a stale profile snapshot policy
   assert.ok(phone.state().scopes[s1]!.records["bm:re-enabled"]);
 });
 
+test("a newer profile sync policy overrides an older app snapshot policy", async () => {
+  const { phone } = await joined();
+  await phone.cycle();
+  const state = phone.state();
+  state.scopes.app!.disabledPrefixes = ["bm:"];
+  state.scopes.app!.disabledPolicy = { device: PHONE, at: START, seq: 1, prefixes: ["bm:"] };
+  state.scopes[s1]!.disabledPrefixes = [];
+  state.scopes[s1]!.disabledPolicy = { device: MAC, at: START + 1, seq: 1, prefixes: [] };
+  phone.stateJSON = JSON.stringify(state);
+  phone.launch();
+  companionAddBookmark({ profile: P1, key: "newer-profile-policy", u: "https://enabled.example/", t: "Enabled", at: START });
+  await phone.cycle();
+  assert.ok(phone.state().scopes[s1]!.records["bm:newer-profile-policy"]);
+});
+
 test("a chain that disappeared reports a reset and writes nothing", async () => {
   const { folder, phone } = await joined();
   await phone.cycle();

@@ -3,7 +3,7 @@ import { covered, isApplied, raiseApplied } from "./applied.ts";
 import { dropRecord, putRecord } from "./scopeKeys.ts";
 import { has, own, putOwn, type ScopeState, type SnapshotFile, type SyncRecord } from "./scopeState.ts";
 
-const newerPolicy = (incoming: NonNullable<SnapshotFile["disabledPolicy"]>, current: NonNullable<ScopeState["disabledPolicy"]>) =>
+export const newerPolicy = (incoming: NonNullable<SnapshotFile["disabledPolicy"]>, current: NonNullable<ScopeState["disabledPolicy"]>) =>
   incoming.at > current.at || incoming.at === current.at && (incoming.device === current.device ? incoming.seq > current.seq : incoming.device > current.device);
 
 function see(state: ScopeState, device: string, at: number) {

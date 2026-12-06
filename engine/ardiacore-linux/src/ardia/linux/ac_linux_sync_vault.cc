@@ -163,6 +163,11 @@ int RenameNoReplaceAt(const Fd& directory, const std::string& from, const std::s
   return renameat(fd, from.c_str(), fd, to.c_str()) == 0 ? 0 : errno;
 }
 
+int RenameDirectoryNoReplaceAt(const Fd& directory, const std::string& from, const std::string& to) {
+  const int fd = directory.get();
+  return syscall(SYS_renameat2, fd, from.c_str(), fd, to.c_str(), kRenameNoReplace) == 0 ? 0 : errno;
+}
+
 bool RemoveContents(const Fd& directory, const std::string& path) {
   bool ok = true;
   for (const auto& name : NamesAt(directory)) {
@@ -258,7 +263,7 @@ VaultError Vault::CreateChain() const {
   const std::string staged = Join(parent, staging);
   VaultError error = AddChain(staged, tag);
   if (error.ok()) {
-    const int moved = RenameNoReplaceAt(parent_fd, staging, name);
+    const int moved = RenameDirectoryNoReplaceAt(parent_fd, staging, name);
     if (moved == 0) {
       SyncDirectory(parent_fd);
       return {};

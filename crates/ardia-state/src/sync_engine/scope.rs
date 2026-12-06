@@ -2159,7 +2159,10 @@ pub fn compact(
         Vec::new()
     };
     for (prefix, writers) in &mut omission_sources {
-        if local_omissions.contains(prefix) || !writers.iter().any(|writer| writer == device) {
+        if !allow_omitted_prefixes
+            || local_omissions.contains(prefix)
+            || !writers.iter().any(|writer| writer == device)
+        {
             continue;
         }
         writers.retain(|writer| writer != device);

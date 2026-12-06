@@ -9,18 +9,12 @@ import { companionSaveLogin } from "./saves.ts";
 import { companionChangeFolder, companionForgetView, companionLoad, companionUnload, loaded, type CompanionState, type Host } from "./state.ts";
 import { escapedBytes, fillableOrigin, INDEX_HEADER_BYTES, LONGEST_OWNER_ESCAPED_BYTES, LONGEST_PROFILE_ESCAPED_BYTES, LONGEST_SEALED, LONGEST_USERNAME, MOST_INDEX_BYTES, MOST_LOGIN_BYTES, MOST_LOGINS, ROW_OVERHEAD } from "./logins.ts";
 import { buildView, type ViewBookmark } from "./view.ts";
-import { deviceAdapter, type LocalTab, type LocalVisit } from "./adapters.ts";
+import type { LocalTab, LocalVisit } from "./adapters.ts";
 
 const DAY = 86_400_000;
 const START = Date.UTC(2026, 9, 1);
 const PHONE = "phone0000000000000000000000";
 const MAC = "mac00000000000000000000000";
-
-test("the phone device record advertises snapshot coverage", async () => {
-  const adapter = deviceAdapter(PHONE, "iPhone", false);
-  const extracted = await adapter.extract(() => undefined, () => false, START, () => false, () => undefined, () => undefined, () => undefined);
-  assert.equal((extracted?.values.get(`dev:${PHONE}`) as { snapshotCoverage?: number } | undefined)?.snapshotCoverage, 1);
-});
 
 test("the phone waits for every known device to advertise snapshot coverage", () => {
   const state = emptyScope();

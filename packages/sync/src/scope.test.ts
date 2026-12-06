@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { canonical } from "./canon.ts";
 import { Clock } from "./hlc.ts";
 import { compact, ingestSnapshot, restoreJournal, startRebase, syncScope } from "./scope.ts";
 import { emptyScope, type Adapter, type Listing, type LogFile, type ScopeOptions, type ScopeState, type SnapshotFile, type Transport } from "./scopeState.ts";
@@ -37,7 +38,7 @@ test("re-enabling a type republishes unchanged data after compaction", async () 
   assert.equal(state.records["x:kept"], undefined);
   assert.equal(state.base["x:kept"], undefined);
   await sync({ omittedPrefixes: [], dropPrefixes: [], snapshotOmittedPrefixes: [], disabledPrefixes: [] });
-  assert.equal(state.records["x:kept"]?.v, "value");
+  assert.equal(Object.entries(state.records).find(([key]) => key === "x:kept")?.[1].v, "value");
 });
 
 test("an oversized expired-key list leaves records and bases untouched", async () => {

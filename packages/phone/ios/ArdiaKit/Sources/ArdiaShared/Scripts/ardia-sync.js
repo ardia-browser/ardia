@@ -1903,7 +1903,7 @@ async function runCompanionCycle(input            )                       {
     const state = (c.scopes[scope] ??= emptyScope());
     const appState = c.scopes[APP];
     const canOmitDisabled = peersSupportSnapshotCoverage(appState);
-    const options = scopeOptions(scope, profile, driveOptions, state.disabledPrefixes ?? appState?.disabledPrefixes ?? [], canOmitDisabled, retiring, device);
+    const options = scopeOptions(scope, profile, driveOptions, appState?.disabledPrefixes ?? state.disabledPrefixes ?? [], canOmitDisabled, retiring, device);
     const passes = retiring && !state.joined ? 2 : 1;
     let remaining = 0;
     for (let pass = 0; pass < passes; pass++) {

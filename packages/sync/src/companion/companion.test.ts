@@ -1004,6 +1004,18 @@ test("retirement tombstones the phone's own tabs record while tabs are disabled"
   assert.ok(mac.store[s1]!.has(`tabs:${MAC}`), "another device's disabled tabs stay untouched");
 });
 
+test("the app's re-enabled sync policy overrides a stale profile snapshot policy", async () => {
+  const { phone } = await joined();
+  const state = phone.state();
+  state.scopes.app!.disabledPrefixes = [];
+  state.scopes[s1]!.disabledPrefixes = ["bm:"];
+  phone.stateJSON = JSON.stringify(state);
+  phone.launch();
+  companionAddBookmark({ profile: P1, key: "re-enabled", u: "https://enabled.example/", t: "Enabled", at: START });
+  await phone.cycle();
+  assert.ok(phone.state().scopes[s1]!.records["bm:re-enabled"]);
+});
+
 test("a chain that disappeared reports a reset and writes nothing", async () => {
   const { folder, phone } = await joined();
   await phone.cycle();

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Arc;
 
@@ -342,7 +342,7 @@ struct Recorded {
     find_matches: u32,
     extensions: Vec<ExtensionItem>,
     extension_new_tab_page: Option<String>,
-    extension_new_tab_tabs: HashSet<TabId>,
+    extension_new_tab_tabs: HashMap<TabId, String>,
     popups: HashMap<WindowId, PopupRecord>,
     casts: HashMap<TabId, CastPanel>,
     import: Option<ImportProgress>,
@@ -863,7 +863,11 @@ impl MockUiHost {
     }
 
     pub fn open_extension_new_tab_page_in(&self, tab: TabId) {
-        self.recorded.lock().extension_new_tab_tabs.insert(tab);
+        let mut recorded = self.recorded.lock();
+        if let Some(page) = recorded.extension_new_tab_page.clone() {
+            recorded.extension_new_tab_tabs.insert(tab, page);
+        }
+        drop(recorded);
         self.signal.emit(HostTopics::EXTENSIONS);
     }
 
@@ -1045,11 +1049,17 @@ impl MockUiHost {
     fn act(&self, action: Action) {
         if let Action::Navigate { tab, input } = &action {
             let mut recorded = self.recorded.lock();
-            if recorded
-                .extension_new_tab_page
-                .as_deref()
-                .is_some_and(|page| page.eq_ignore_ascii_case(input.trim()))
-            {
+            let typed_home =
+                |page: &str| ardia_state::new_tab_extensions::same_page_address(input, page);
+            let typed = recorded
+                .extension_new_tab_tabs
+                .get(tab)
+                .is_some_and(|page| typed_home(page))
+                || recorded
+                    .extension_new_tab_page
+                    .as_deref()
+                    .is_some_and(typed_home);
+            if typed {
                 recorded.extension_new_tab_tabs.remove(tab);
             }
         }
@@ -1906,10 +1916,9 @@ impl UiHost for MockUiHost {
     fn extension_new_tab_page(&self, _window_id: &WindowId, tab_id: &TabId) -> Option<String> {
         let recorded = self.recorded.lock();
         recorded
-            .extension_new_tab_tabs
-            .contains(tab_id)
-            .then(|| recorded.extension_new_tab_page.clone())
-            .flatten()
+            .extension_new_tab_page
+            .as_ref()
+            .and_then(|_| recorded.extension_new_tab_tabs.get(tab_id).cloned())
     }
 
     fn opened_new_tab_home(
@@ -1917,11 +1926,13 @@ impl UiHost for MockUiHost {
         tab_id: &TabId,
         home: &ardia_state::new_tab_extensions::NewTabChoice,
     ) {
-        if home.via == Some(ardia_state::new_tab_extensions::NewTabVia::Override) {
+        if home.via == Some(ardia_state::new_tab_extensions::NewTabVia::Override)
+            && let Some(url) = &home.url
+        {
             self.recorded
                 .lock()
                 .extension_new_tab_tabs
-                .insert(tab_id.clone());
+                .insert(tab_id.clone(), url.clone());
         }
     }
 

@@ -423,6 +423,43 @@ fn a_direct_visit_to_the_override_address_shows_the_address() {
         None,
         "navigating the new tab page to its own address shows that address"
     );
+
+    let dotted = h.command_new_tab(&main);
+    assert!(h.app.extension_new_tab_page(&main, &dotted).is_some());
+    h.navigate(
+        &dotted,
+        &format!("chrome-extension://{SPEED_DIAL}/./dial.html"),
+    );
+    assert_eq!(
+        h.app.extension_new_tab_page(&main, &dotted),
+        None,
+        "an equivalent spelling of the override address is a direct visit too"
+    );
+}
+
+#[test]
+fn a_changed_override_neither_hides_nor_keeps_a_direct_visit_to_the_new_page() {
+    let h = Harness::ready(true, true);
+    let main = h.window();
+    let old = h.command_new_tab(&main);
+    assert_eq!(h.url(&old), dial_page());
+
+    let cadran_page = format!("chrome-extension://{CADRAN}/app/app.html");
+    manifest(Path::new(&h.cadran), Some("app/app.html"));
+    h.arrive(false, true);
+    h.pump_until(|h| h.app.new_tab_home(&main).url.as_deref() == Some(cadran_page.as_str()));
+    assert_eq!(
+        h.app.extension_new_tab_page(&main, &old).as_deref(),
+        Some(dial_page().as_str()),
+        "the old tab remembers the page it opened, not the new override"
+    );
+
+    h.navigate(&old, &cadran_page);
+    assert_eq!(
+        h.app.extension_new_tab_page(&main, &old),
+        None,
+        "typing the new override address into the old tab is a direct visit"
+    );
 }
 
 #[test]

@@ -292,7 +292,9 @@ pub fn is_new_tab_page(tab: Option<&Tab>) -> bool {
 }
 
 pub fn shows_extension_new_tab_page(tab: Option<&Tab>, home: Option<&str>) -> bool {
-    tab.is_some_and(|tab| home.is_some_and(|home| !home.is_empty() && tab.url == home))
+    tab.is_some_and(|tab| {
+        home.is_some_and(|home| ardia_state::new_tab_extensions::same_page_address(&tab.url, home))
+    })
 }
 
 pub fn split_url(url: &str) -> (String, String) {

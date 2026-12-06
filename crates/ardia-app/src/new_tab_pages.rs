@@ -5,7 +5,7 @@ use std::sync::Arc;
 use ardia_state::actions::Action;
 use ardia_state::new_tab_extensions::{
     NewTabCandidate, NewTabChoice, NewTabExtensions, NewTabPlace, NewTabVia, OverridableTabs,
-    is_extension_id, new_tab_override_ranks, new_tab_place,
+    is_extension_id, new_tab_override_ranks, new_tab_place, same_page_address,
 };
 use ardia_state::state::BrowserState;
 use ardia_state::windows::WindowKind;
@@ -40,11 +40,12 @@ impl NewTabPages {
         }
     }
 
-    pub(crate) fn note_typed(&mut self, tab: &TabId, input: &str) {
+    pub(crate) fn note_typed(&mut self, tab: &TabId, input: &str, current: Option<&str>) {
+        let typed_home = |url: &str| same_page_address(input, url);
         if self
             .override_tabs
             .get(tab)
-            .is_some_and(|url| url.eq_ignore_ascii_case(input.trim()))
+            .is_some_and(|recorded| typed_home(recorded) || current.is_some_and(typed_home))
         {
             self.override_tabs.remove(tab);
         }
@@ -234,19 +235,26 @@ impl AppCoordinator {
     ) -> Option<String> {
         let state = self.store().snapshot();
         let place = new_tab_place(&state, Some(window.as_str()), None);
-        let choice = {
-            let bridge = self.bridge.lock();
-            let pages = &bridge.new_tab_pages;
-            if !pages.override_tabs.contains_key(tab) {
-                return None;
-            }
-            pages.book.choice(&state.settings, place.as_ref())
-        };
-        if choice.via == Some(NewTabVia::Override) {
-            choice.url
-        } else {
-            None
-        }
+        let bridge = self.bridge.lock();
+        let pages = &bridge.new_tab_pages;
+        let recorded = pages.override_tabs.get(tab)?;
+        let choice = pages.book.choice(&state.settings, place.as_ref());
+        (choice.via == Some(NewTabVia::Override)).then(|| recorded.clone())
+    }
+
+    fn current_new_tab_override(&self, tab: &TabId) -> Option<String> {
+        let state = self.store().snapshot();
+        let window = state.tab(tab.as_str())?.window_id.clone();
+        let place = new_tab_place(&state, Some(window.as_str()), None);
+        let choice = self
+            .bridge
+            .lock()
+            .new_tab_pages
+            .book
+            .choice(&state.settings, place.as_ref());
+        choice
+            .url
+            .filter(|_| choice.via == Some(NewTabVia::Override))
     }
 
     pub(crate) fn open_home_window_now(&self, profile: Option<ProfileId>) {
@@ -282,7 +290,20 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_typed_new_tab_page(&self, tab: &TabId, input: &str) {
-        self.bridge.lock().new_tab_pages.note_typed(tab, input);
+        if !self
+            .bridge
+            .lock()
+            .new_tab_pages
+            .override_tabs
+            .contains_key(tab)
+        {
+            return;
+        }
+        let current = self.current_new_tab_override(tab);
+        self.bridge
+            .lock()
+            .new_tab_pages
+            .note_typed(tab, input, current.as_deref());
     }
 
     pub(crate) fn settle_new_tab_page(&self, window: &WindowId, tab: &TabId) {

@@ -128,6 +128,7 @@ pub struct BrowserWindowView {
     new_tab_linger_task: Option<Task<()>>,
     glow_end_task: Option<(Instant, Task<()>)>,
     pending_page_focus: Option<(TabId, Instant)>,
+    extension_home_shown: Option<TabId>,
     rename_opened_by_press: bool,
     page_focus_wait: Option<Task<()>>,
     page_focus_consent: Option<Option<ardia_telemetry::consent::Consent>>,
@@ -442,6 +443,7 @@ impl BrowserWindowView {
             new_tab_linger_task: None,
             glow_end_task: None,
             pending_page_focus: None,
+            extension_home_shown: None,
             rename_opened_by_press: false,
             page_focus_wait: None,
             page_focus_consent: None,
@@ -3111,23 +3113,25 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.state.active_tab(self.window_id.as_str()) else {
+        let Some(tab) = self.state.active_tab(self.window_id.as_str()).cloned() else {
+            self.extension_home_shown = None;
             return;
         };
+        let home = self.host.extension_new_tab_page(&self.window_id, &tab.id);
+        let now = shows_extension_new_tab_page(Some(tab.as_ref()), home.as_deref());
+        let shown_before =
+            std::mem::replace(&mut self.extension_home_shown, now.then(|| tab.id.clone()));
         let Some((previous_id, previous_url)) = previous else {
             return;
         };
-        if (tab.id == previous_id && tab.url == previous_url) || self.panel.is_open() {
+        let was = shown_before.as_ref() == Some(&previous_id);
+        if (tab.id == previous_id && tab.url == previous_url && was == now) || self.panel.is_open()
+        {
             return;
         }
         if self.state.shown_peek(self.window_id.as_str()).is_some() {
             return;
         }
-        let home = self.host.extension_new_tab_page(&self.window_id, &tab.id);
-        let was = home
-            .as_deref()
-            .is_some_and(|home| !home.is_empty() && previous_url == home);
-        let now = shows_extension_new_tab_page(Some(tab.as_ref()), home.as_deref());
         let switched = tab.id != previous_id;
         if now && (switched || !was) && !self.field_holds_focus(window, cx) {
             let reclaim = self.natives.holds_focus(window, cx)

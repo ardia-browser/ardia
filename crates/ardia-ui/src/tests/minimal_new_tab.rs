@@ -239,30 +239,69 @@ fn a_direct_visit_to_the_override_address_shows_it_and_keeps_typing_on_the_page(
         EXTENSION_NEW_TAB,
         "a directly visited override address is shown like any other page"
     );
-    browser.keys(cx, "escape");
+}
 
+#[gpui::test]
+fn retyping_the_override_address_hands_the_keyboard_to_the_page(cx: &mut TestAppContext) {
+    let browser = browser(cx, Layout::Vertical, false);
+    browser
+        .host
+        .set_extension_new_tab_page(Some(EXTENSION_NEW_TAB.to_owned()));
     let opened = extension_new_tab(&browser, cx);
+    browser
+        .host
+        .set_native_views(opened.clone(), Some(view_at(0x4100_7500)), None);
     browser.redraw(cx);
-    browser.typed(cx, "h");
+    browser.typed(cx, EXTENSION_NEW_TAB);
     assert_eq!(
         browser.view(cx, |view| view.panel.typed().to_owned()),
-        "h",
+        EXTENSION_NEW_TAB,
         "the extension's own new tab page sends typing to the omnibar"
     );
-    browser.keys(cx, "escape");
-    browser.act(
-        cx,
-        Action::Navigate {
-            tab: opened,
-            input: EXTENSION_NEW_TAB.to_owned(),
-        },
+    browser.keys(cx, "enter");
+    settle_page_focus(&browser, cx);
+    assert_eq!(
+        browser.active(),
+        opened,
+        "Enter loads the address in the same tab"
     );
-    browser.redraw(cx);
-    browser.typed(cx, "h");
+    assert_eq!(
+        browser
+            .host
+            .extension_new_tab_page(&browser.window, &opened),
+        None,
+        "retyping the override address makes it an ordinary page"
+    );
+    let (panel_open, root_focused, page_focused) = browser
+        .handle
+        .update(cx, |view, window, cx| {
+            (
+                view.panel.is_open(),
+                view.focus.is_focused(window),
+                view.natives
+                    .focus_handle(&opened, cx)
+                    .is_some_and(|handle| handle.is_focused(window)),
+            )
+        })
+        .expect("the window is open");
     assert!(
-        !browser.view(cx, |view| view.panel.is_open()),
-        "navigating straight to the override address makes it an ordinary page"
+        !panel_open && !root_focused && page_focused,
+        "retyping the override address hands the keyboard to the page (root={root_focused} page={page_focused})"
     );
+}
+
+fn settle_page_focus(browser: &Browser, cx: &mut TestAppContext) {
+    let frames = (crate::window::browser_window::PAGE_FOCUS_RETRY.as_micros()
+        / Duration::from_micros(16_667).as_micros()) as usize
+        + 3;
+    for _ in 0..frames {
+        cx.executor().advance_clock(Duration::from_micros(16_667));
+        cx.update_window(browser.handle.into(), |_, window, cx| {
+            window.simulate_next_frame(cx);
+        })
+        .expect("the window is open");
+        cx.run_until_parked();
+    }
 }
 
 #[gpui::test]

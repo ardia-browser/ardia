@@ -447,6 +447,9 @@ fn find_custom_keyword_scope(
     if let Some(scope) = find_exact_custom_scope(text, sources) {
         return Some(scope);
     }
+    if normalized.is_empty() {
+        return None;
+    }
     if let Some(site) = sources
         .custom_sites
         .iter()
@@ -1195,6 +1198,17 @@ mod tests {
         assert_eq!(find_scope(" / ", &s), Some(scope));
         for empty in ["", "   ", "https://", "//"] {
             assert_eq!(find_scope(empty, &s), None, "{empty:?}");
+        }
+        assert_eq!(
+            offered_site_search("/", "", &s).and_then(|scope| scope.custom_site_id),
+            Some("slash".into())
+        );
+        for scheme_only in ["https://", "HTTP://", "ftp://"] {
+            assert_ne!(
+                offered_site_search(scheme_only, "", &s).and_then(|scope| scope.custom_site_id),
+                Some("slash".into()),
+                "{scheme_only}"
+            );
         }
         assert_eq!(find_scope("/", &sources(&engines, &[])), None);
     }

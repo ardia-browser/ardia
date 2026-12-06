@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BUILT_IN_ENGINES, searchTemplateError, validSearchTemplate } from "./engines.ts";
+import { BUILT_IN_ENGINES, customEnginesFrom, searchTemplateError, validSearchTemplate } from "./engines.ts";
 import {
   MAX_CUSTOM_SITE_SEARCHES,
   MAX_SITE_SEARCH_NAME,
@@ -204,7 +204,7 @@ test("validateSiteSearch validates URL, brandColor, and duplicate keywords", () 
 });
 
 test("search templates keep the query out of the site address", () => {
-  for (const good of ["https://docs.rs/?q=%s", "http://localhost:8080/search/%s", "https://user@intranet.example/find?q=%s#%s", "https://[::1]:443/?q=%s"]) {
+  for (const good of ["https://docs.rs/?q=%s", "http://localhost:8080/search/%s", "https://user@intranet.example/find?q=%s#%s", "https://[::1]:443/?q=%s", "https://%65xample.com/?q=%s"]) {
     assert.ok(validSearchTemplate(good), good);
   }
   for (const [bad, why] of [
@@ -215,6 +215,8 @@ test("search templates keep the query out of the site address", () => {
     ["https://example.com:%s/", /after the site's address/],
     ["https://%s@example.com/", /after the site's address/],
     ["https://exa mple.com/?q=%s", /valid site address/],
+    ["https://%2Fevil.example/?q=%s", /valid site address/],
+    ["https://%zzevil.example/?q=%s", /valid site address/],
   ] as const) {
     assert.ok(!validSearchTemplate(bad), bad);
     assert.match(searchTemplateError(bad) ?? "", why, bad);
@@ -265,6 +267,8 @@ test("an exact custom shortcut resolves even when it normalizes to nothing", () 
   assert.equal(findScope("/", withSlash)?.name, "Slash");
   assert.equal(findScope(" / ", withSlash)?.name, "Slash");
   for (const empty of ["", "   ", "https://", "//"]) assert.equal(findScope(empty, withSlash), null, JSON.stringify(empty));
+  assert.equal(offeredSiteSearch("/", "", withSlash)?.name, "Slash");
+  for (const schemeOnly of ["https://", "HTTP://", "ftp://"]) assert.notEqual(offeredSiteSearch(schemeOnly, "", withSlash)?.name, "Slash", schemeOnly);
   assert.equal(findScope("/", sources), null);
 });
 
@@ -276,4 +280,9 @@ test("synced site searches never shadow a custom engine shortcut", () => {
     { id: "s3", name: "Intra", keyword: "intra", url: "https://intra.example/?q=%s" },
   ]);
   assert.deepEqual(withoutEngineShortcuts(sites, engines).map((s) => s.id), ["s3"]);
+});
+
+test("a custom engine with a percent-encoded host survives loading, as it does on the Mac", () => {
+  const engines = customEnginesFrom([{ id: "e1", name: "Escaped", keyword: "esc", url: "https://%65xample.com/?q=%s" }]);
+  assert.deepEqual(engines.map((e) => e.id), ["e1"]);
 });

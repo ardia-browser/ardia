@@ -204,6 +204,10 @@ fn page_zoom_stop(v: f64) -> Option<f64> {
         .map(|(_, factor)| *factor)
 }
 
+fn touches_search_shortcuts(key: &str) -> bool {
+    key == "customSiteSearches" || key == "customSearchEngines"
+}
+
 pub fn valid_default_page_zoom(v: &f64) -> bool {
     page_zoom_stop(*v).is_some()
 }
@@ -636,15 +640,20 @@ impl Settings {
     }
 
     pub fn set(&mut self, key: &str, value: &Value) -> Result<(), SettingError> {
+        self.set_one(key, value)?;
+        if touches_search_shortcuts(key) {
+            self.keep_site_shortcuts_off_engines();
+        }
+        Ok(())
+    }
+
+    fn set_one(&mut self, key: &str, value: &Value) -> Result<(), SettingError> {
         self.assign(key, value)?;
         if key == "customSearchEngines" {
             self.custom_search_engines = custom_engines_from(&self.custom_search_engines);
         }
         if key == "customSiteSearches" {
             self.custom_site_searches = custom_site_searches_from(&self.custom_site_searches);
-        }
-        if key == "customSiteSearches" || key == "customSearchEngines" {
-            self.keep_site_shortcuts_off_engines();
         }
         Ok(())
     }
@@ -756,10 +765,13 @@ impl Settings {
         let mut keys = Vec::new();
         let mut rejected = Vec::new();
         for (key, value) in &patch.0 {
-            match self.set(key, value) {
+            match self.set_one(key, value) {
                 Ok(()) => keys.push(key.clone()),
                 Err(_) => rejected.push(key.clone()),
             }
+        }
+        if keys.iter().any(|key| touches_search_shortcuts(key)) {
+            self.keep_site_shortcuts_off_engines();
         }
         let accepted = |keys: &[String], key: &str| keys.iter().any(|k| k == key);
         if self.custom_site_searches != sites_before && !accepted(&keys, "customSiteSearches") {
@@ -1003,6 +1015,45 @@ mod tests {
         let report = applied.apply(&mut meta, &engines_only, true, false);
         assert!(report.keys.iter().any(|k| k == "customSiteSearches"));
         assert_eq!(applied.custom_site_searches, loaded.custom_site_searches);
+    }
+
+    #[test]
+    fn one_patch_that_adds_a_site_and_frees_its_shortcut_keeps_the_site() {
+        let engine = json!([
+            { "id": "e1", "name": "Docs", "keyword": "docs", "url": "https://docs.rs/?q=%s" }
+        ]);
+        let site = json!([
+            { "id": "s1", "name": "Docs Site", "keyword": "docs", "url": "https://docs.example/?q=%s" }
+        ]);
+        let mut settings = Settings::default();
+        let mut meta = SettingsMeta::default();
+        settings.apply(
+            &mut meta,
+            &SettingsPatch::new().set("customSearchEngines", &engine),
+            false,
+            false,
+        );
+        assert_eq!(settings.custom_search_engines.len(), 1);
+        let swap = SettingsPatch::new()
+            .set("customSiteSearches", &site)
+            .set("customSearchEngines", json!([]));
+        let report = settings.apply(&mut meta, &swap, true, false);
+        assert!(settings.custom_search_engines.is_empty());
+        let ids: Vec<&str> = settings
+            .custom_site_searches
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(ids, ["s1"]);
+        assert!(report.keys.iter().any(|k| k == "customSiteSearches"));
+
+        let clash = SettingsPatch::new()
+            .set("customSearchEngines", &engine)
+            .set("customSiteSearches", &site);
+        let report = settings.apply(&mut meta, &clash, true, false);
+        assert!(settings.custom_site_searches.is_empty());
+        assert_eq!(settings.custom_search_engines.len(), 1);
+        assert!(report.keys.iter().any(|k| k == "customSiteSearches"));
     }
 
     #[test]

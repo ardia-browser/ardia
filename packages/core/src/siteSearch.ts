@@ -220,6 +220,7 @@ function findCustomKeywordScope(
 ): SearchScope | null {
   const exactScope = findExactCustomScope(text, engines, customSites);
   if (exactScope) return exactScope;
+  if (!normalized) return null;
   const normSite = customSites.find((s) => normalize(s.keyword) === normalized);
   if (normSite) return customSiteScope(normSite);
   const normEngine = engines.find((e) => e.custom && normalize(e.keyword) === normalized);

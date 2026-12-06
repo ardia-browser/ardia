@@ -523,6 +523,7 @@ mod tests {
             "http://localhost:8080/search/%s",
             "https://user@intranet.example/find?q=%s#%s",
             "https://[::1]:443/?q=%s",
+            "https://%65xample.com/?q=%s",
         ] {
             assert!(valid_search_template(good), "{good}");
         }
@@ -535,6 +536,8 @@ mod tests {
             ("https://%s@example.com/", "after the site's address"),
             ("https://evil.example%s/", "after the site's address"),
             ("https://exa mple.com/?q=%s", "valid site address"),
+            ("https://%2Fevil.example/?q=%s", "valid site address"),
+            ("https://%zzevil.example/?q=%s", "valid site address"),
         ] {
             assert!(!valid_search_template(bad), "{bad}");
             assert!(

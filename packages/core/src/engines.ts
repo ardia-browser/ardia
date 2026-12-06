@@ -88,7 +88,19 @@ export const BUILT_IN_ENGINES: readonly SearchEngine[] = [
   },
 ];
 
-const FIXED_SITE_ADDRESS = /^https?:\/\/(?:[^@/?#]*@)?(?:\[[0-9a-f:.]+\]|[^\s#%/:<>?@[\\\]^|]+)(?::(\d*))?(?=[/?#]|$)/i;
+const FIXED_SITE_ADDRESS = /^https?:\/\/(?:[^@/?#]*@)?(\[[0-9a-f:.]+\]|[^\s#/:<>?@[\\\]^|]+)(?::(\d*))?(?=[/?#]|$)/i;
+const FORBIDDEN_HOST_CHARACTER = /[\u0000-\u0020#%/:<>?@[\\\]^|\u007f]/;
+
+function validHost(host: string): boolean {
+  if (host.startsWith("[")) return true;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(host);
+  } catch {
+    return false;
+  }
+  return decoded.length > 0 && !FORBIDDEN_HOST_CHARACTER.test(decoded);
+}
 
 export function searchTemplateError(url: unknown): string | null {
   if (typeof url !== "string" || !/^https?:\/\/[^/?#\s]/i.test(url)) return "Enter a URL that starts with http:// or https://.";
@@ -98,7 +110,7 @@ export function searchTemplateError(url: unknown): string | null {
   const authority = authorityEnd < 0 ? afterScheme : afterScheme.slice(0, authorityEnd);
   if (authority.includes("%s")) return "Put %s after the site's address, in its path or query.";
   const address = FIXED_SITE_ADDRESS.exec(url);
-  if (!address || (address[1] && Number(address[1]) > 65535)) return "Enter a URL with a valid site address.";
+  if (!address || !validHost(address[1]!) || (address[2] && Number(address[2]) > 65535)) return "Enter a URL with a valid site address.";
   return null;
 }
 

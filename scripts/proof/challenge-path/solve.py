@@ -48,6 +48,24 @@ class Client:
         return json.loads(line) if line.strip() else self.read_line(deadline)
 
 
+def image_width(data: bytes):
+    if data[:2] == b"\xff\xd8":
+        i = 2
+        while i + 9 < len(data):
+            if data[i] != 0xFF:
+                i += 1
+                continue
+            marker = data[i + 1]
+            length = int.from_bytes(data[i + 2 : i + 4], "big")
+            if marker in (0xC0, 0xC1, 0xC2):
+                return int.from_bytes(data[i + 7 : i + 9], "big")
+            i += 2 + length
+        return None
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return int.from_bytes(data[16:20], "big")
+    return None
+
+
 def drag(client, session, start, end, steps):
     x0, y0 = start
     x1, y1 = end
@@ -109,7 +127,14 @@ def solve(data: Path, tab: str, out: Path, wait: int):
                 reloads = 1
         shot = client.send("tabs.screenshot", {"tab": tab})
         if shot.get("data"):
-            (out / f"page-{round_number}.jpg").write_bytes(base64.b64decode(shot["data"]))
+            image = base64.b64decode(shot["data"])
+            (out / f"page-{round_number}.jpg").write_bytes(image)
+            snapshot = client.send("tabs.snapshot", {"tab": tab})
+            width = image_width(image)
+            viewport = (snapshot.get("viewport") or [0])[0]
+            (out / f"page-{round_number}.json").write_text(
+                json.dumps({"imageWidth": width, "cssWidth": viewport, "scale": (width / viewport) if viewport else None}, indent=2)
+            )
         actions_file = out / f"actions-{round_number}.json"
         deadline = time.time() + wait
         while not actions_file.exists() and time.time() < deadline:

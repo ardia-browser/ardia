@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { copy, selectCopy } from "./platformCopy.ts";
 import { shownSharingFootnote, shownWhatsSent } from "./shownWhatsSent.ts";
+import { PHONE_WHATS_SENT } from "./telemetryCopy.ts";
 
 const texts = (os: string, offersSync: boolean) => shownWhatsSent(os, offersSync).flatMap((section) => section.items.map((item) => item.text));
 
@@ -55,6 +56,15 @@ test("only Android lists why Gemini Nano wasn't used", () => {
   const listed = (os: string) => shownWhatsSent(os, false).some((section) => section.items.some((item) => item.fields.includes("gemini_nano_not_offered")));
   assert.ok(listed("android"));
   assert.ok(!listed("ios"));
+});
+
+test("each platform's disclosure excludes explicitly tagged rows for the other platform", () => {
+  for (const os of ["ios", "android"] as const) {
+    const items = shownWhatsSent(os, true).flatMap((section) => section.items);
+    assert.ok(items.every((item) => item.os === undefined || item.os === os));
+  }
+  assert.ok(PHONE_WHATS_SENT.flatMap((section) => section.items).some((item) => item.os === "android"));
+  assert.ok(PHONE_WHATS_SENT.flatMap((section) => section.items).some((item) => item.os === "ios"));
 });
 
 test("both phones' What's Sent list the download notification counts", () => {

@@ -129,6 +129,7 @@ pub struct BrowserWindowView {
     glow_end_task: Option<(Instant, Task<()>)>,
     pending_page_focus: Option<(TabId, Instant)>,
     extension_home_shown: Option<TabId>,
+    clicked_page: Option<TabId>,
     rename_opened_by_press: bool,
     page_focus_wait: Option<Task<()>>,
     page_focus_consent: Option<Option<ardia_telemetry::consent::Consent>>,
@@ -444,6 +445,7 @@ impl BrowserWindowView {
             glow_end_task: None,
             pending_page_focus: None,
             extension_home_shown: None,
+            clicked_page: None,
             rename_opened_by_press: false,
             page_focus_wait: None,
             page_focus_consent: None,
@@ -3053,6 +3055,7 @@ impl BrowserWindowView {
     }
 
     fn pane_focused(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        self.clicked_page = Some(tab.clone());
         if self.active_tab().is_some_and(|active| active.id == tab) {
             return;
         }
@@ -3146,7 +3149,23 @@ impl BrowserWindowView {
         }
     }
 
+    fn clicked_page_holds_focus(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let active = self.active_tab().map(|tab| tab.id.clone());
+        if self.clicked_page.is_some() && self.clicked_page != active {
+            self.clicked_page = None;
+        }
+        self.clicked_page.clone().is_some_and(|tab| {
+            self.natives
+                .focus_handle(&tab, cx)
+                .is_some_and(|handle| handle.is_focused(window))
+        })
+    }
+
     fn park_extension_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.clicked_page_holds_focus(window, cx) {
+            self.pending_page_focus = None;
+            return;
+        }
         self.pending_page_focus = None;
         self.webkit_focus_restore = None;
         window.focus(&self.focus, cx);

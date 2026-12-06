@@ -391,6 +391,64 @@ fn an_option_character_does_not_open_the_omnibar_over_the_tab_switcher(cx: &mut 
 }
 
 #[gpui::test]
+fn clicking_into_an_extensions_new_tab_split_pane_keeps_the_keyboard_there(
+    cx: &mut TestAppContext,
+) {
+    let browser = browser(cx, Layout::Vertical, false);
+    browser
+        .host
+        .set_extension_new_tab_page(Some(EXTENSION_NEW_TAB.to_owned()));
+    let home = extension_new_tab(&browser, cx);
+    let article = browser.new_tab(cx, "https://example.com/article");
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: vec![article.clone(), home.clone()],
+            orientation: ardia_state::model::Orientation::Horizontal,
+        },
+    );
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: article.clone(),
+        },
+    );
+    browser
+        .host
+        .set_native_views(article.clone(), Some(view_at(0x4100_7600)), None);
+    browser
+        .host
+        .set_native_views(home.clone(), Some(view_at(0x4100_7700)), None);
+    browser.redraw(cx);
+    assert_eq!(browser.active(), article);
+    let clicked = browser
+        .handle
+        .update(cx, |view, window, cx| view.natives.focus(&home, window, cx))
+        .expect("the window is open");
+    assert!(clicked, "the click focuses the extension page's view");
+    cx.run_until_parked();
+    browser.redraw(cx);
+    settle_page_focus(&browser, cx);
+    let (page_focused, root_focused, waiting) = browser
+        .handle
+        .update(cx, |view, window, cx| {
+            (
+                view.natives
+                    .focus_handle(&home, cx)
+                    .is_some_and(|handle| handle.is_focused(window)),
+                view.focus.is_focused(window),
+                view.waits_for_page_focus(),
+            )
+        })
+        .expect("the window is open");
+    assert_eq!(browser.active(), home, "the clicked pane becomes active");
+    assert!(
+        page_focused && !root_focused && !waiting,
+        "the clicked field keeps the keyboard (page={page_focused} root={root_focused} waiting={waiting})"
+    );
+}
+
+#[gpui::test]
 fn closing_an_article_restores_typing_on_an_extensions_new_tab_page(cx: &mut TestAppContext) {
     let browser = browser(cx, Layout::Vertical, false);
     browser

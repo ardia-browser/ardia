@@ -2245,7 +2245,9 @@ pub fn compact(
     }
     for key in dropped {
         state.drop_record(&key);
-        state.drop_base(&key);
+        if !state.unapplied.iter().any(|pending| pending == &key) {
+            state.drop_base(&key);
+        }
     }
     let id = transport.write(scope, &payload)?;
     state.files.insert(

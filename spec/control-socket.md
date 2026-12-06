@@ -630,15 +630,18 @@ the call keeps waiting, and the pill's Done and Cancel answer exactly as the car
 a second of the agent's own `tabs.click` or `tabs.input` on that tab is the agent's echo and never folds the card.
 
 When Ardia isn't the active app or the handoff's window isn't the focused one, Ardia posts one system notification,
-"Your turn in <host>" with the reason. Every handoff uses the same notification id, so a second handoff replaces the
-text instead of stacking, and the notification goes when the handoff it speaks for ends. A click on it shows the tab
+"Your turn in <host>" with the reason (re-checking active and focused state after the permission check, so a window
+that came forward meanwhile posts nothing). Every handoff uses the same notification id, so when multiple handoffs wait
+at once a second handoff replaces the earlier one's text instead of stacking, and the notification goes when the handoff
+it speaks for ends. A click on it shows the tab
 first and then brings Ardia forward. A handoff never asks for notification permission: without it nothing is posted
 and the card still works.
 
 While a connection holds tabs (`tabs.hold`), each held tab that the command can use draws a quiet accent ring on its
 sidebar row and around its page, so the person can tell which tabs an agent is driving; private tabs never do, and the
-ring goes when the hold ends or the connection closes. A `tabs.click` or `tabs.input` with `x` and `y` on a held tab
-also draws a small dot at that point for two seconds; a disconnect clears it at once.
+ring goes when the hold ends or the connection closes. A `tabs.click` (by `ref` or `x` and `y`) that lands, or a
+`tabs.input` with `x` and `y` that is accepted on a held tab, also draws a small dot at that point for two seconds; a
+refused click or input draws nothing, and a disconnect clears it at once.
 
 Telemetry (counts only): `cli_handoffs`, and `cli_handoff_done`, `cli_handoff_cancelled`, `cli_handoff_timeout` and
 `cli_handoff_closed` for how each one ended; `cli_handoff_take_overs` and `cli_handoff_page_collapses` for each way the
@@ -661,8 +664,11 @@ widget's own frame address and `box` its rectangle in the frame that shows it. A
 `present: false` rather than a guess.
 
 `present: false` comes with a `reason` when Ardia couldn't look: `policy` when an administrator turned DevTools off,
-`webui` (and `skipped: ["webui"]`) for Ardia's own and `chrome://` pages, `nopage` for a tab with no page, `timeout`,
-`closed` or `failed`. A navigation while it looks answers `stale: true` with reason `navigated`, never the old
+`webui` (and `skipped: ["webui"]`) for Ardia's own and `chrome://` pages, `nopage` for a tab with no Chromium page
+(including WebKit tabs), `timeout`,
+`closed` or `failed`. Detection inspects the main frame and its direct cross-site iframes (nested cross-site iframes
+inside another cross-site iframe are not recursively attached, so a solved token inside a nested frame isn't read). A
+navigation while it looks answers `stale: true` with reason `navigated`, never the old
 document's provider. Private tabs, Peek tabs and Little Ardia's tabs are `no_window` like every tab method.
 
 The last answer rides on `tabs.get` and `tabs.list` as `challenge: {provider, kind, state, seenAt}` (null before a
@@ -670,11 +676,12 @@ probe, after one that found nothing, and after the tab's next document commits).
 `challenge.shown` and `challenge.cleared` (`{windowId, tabId, profile, url, title, provider, kind, state}`, URLs
 redacted like other tab events): `shown` once when an open challenge appears on a tab, `cleared` once when it is
 solved or gone, never again for the same one. While a connection subscribes to either, Ardia looks every 2 s at the
-tabs held with `tabs.hold` and the tabs with a `devtools.attach` session; a tab nobody holds or inspects is never
+tabs held with `tabs.hold` and the tabs with a `devtools.attach` session (skipping any tab whose handoff card is still
+expanded so background attaches don't disturb the widget before Take over); a tab nobody holds or inspects is never
 looked at on its own.
 
-Telemetry (counts only): `cli_challenge_probes`, `cli_challenge_found`, `cli_challenge_policy`,
-`cli_challenge_shown` and `cli_challenge_cleared`.
+Telemetry (counts only): `cli_challenge_probes`, `cli_challenge_found`, `cli_challenge_policy` (for explicit
+`tabs.challenge` calls), `cli_challenge_shown` and `cli_challenge_cleared`.
 
 ### Window geometry
 

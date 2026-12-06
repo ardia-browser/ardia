@@ -145,6 +145,19 @@ impl HandoffBook {
         self.inputs.get(tab)
     }
 
+    pub fn clear_input(&mut self, connection: u64, tab: &TabId, at: std::time::Instant) -> bool {
+        if self
+            .inputs
+            .get(tab)
+            .is_some_and(|input| input.connection == connection && input.at == at)
+        {
+            self.inputs.remove(tab);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn forget_inputs_of(&mut self, connection: u64) -> bool {
         let before = self.inputs.len();
         self.inputs
@@ -215,17 +228,23 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn note_agent_input(&self, connection: u64, tab: TabId, point: Option<(i32, i32)>) {
+    pub(crate) fn note_agent_input(
+        &self,
+        connection: u64,
+        tab: TabId,
+        point: Option<(i32, i32)>,
+    ) -> std::time::Instant {
+        let at = self.clock_now();
         self.bridge.lock().handoffs.note_input(
             tab,
             AgentInput {
                 connection,
-                at: self.clock_now(),
+                at,
                 point,
             },
         );
         if point.is_none() {
-            return;
+            return at;
         }
         self.signal.emit(HostTopics::PAGE);
         let weak = self.weak();
@@ -240,6 +259,13 @@ impl AppCoordinator {
                 c.signal.emit(HostTopics::PAGE);
             }
         });
+        at
+    }
+
+    pub(crate) fn clear_agent_input(&self, connection: u64, tab: &TabId, at: std::time::Instant) {
+        if self.bridge.lock().handoffs.clear_input(connection, tab, at) {
+            self.signal.emit(HostTopics::PAGE);
+        }
     }
 
     pub(crate) fn agent_cursor(&self, tab: &TabId) -> Option<(i32, i32)> {
@@ -265,6 +291,7 @@ impl AppCoordinator {
         }
         let weak = self.weak();
         let tab = tab.clone();
+        let window = window.clone();
         let id = id.to_owned();
         notifier.allows_posts(Box::new(move |allowed| {
             if !allowed {
@@ -274,11 +301,14 @@ impl AppCoordinator {
             let Some(c) = weak.upgrade() else {
                 return;
             };
-            c.post(move |c| c.post_handoff_notice(&tab, &id));
+            c.post(move |c| c.post_handoff_notice(&tab, &window, &id));
         }));
     }
 
-    fn post_handoff_notice(&self, tab: &TabId, id: &str) {
+    fn post_handoff_notice(&self, tab: &TabId, window: &ardia_state::WindowId, id: &str) {
+        if self.web_notifier().app_active() && self.focused_window().as_ref() == Some(window) {
+            return;
+        }
         let Some(card) = self
             .bridge
             .lock()

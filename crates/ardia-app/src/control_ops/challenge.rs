@@ -587,6 +587,10 @@ async fn read_all(session: &Session, expression: &str) -> Found {
 }
 
 pub async fn look(c: &AppCoordinator, tab: &TabId) -> Found {
+    look_with(c, tab, true).await
+}
+
+async fn look_with(c: &AppCoordinator, tab: &TabId, count_probe: bool) -> Found {
     let state = now(c);
     let Some(listed) = state.tab(tab.as_str()) else {
         return Found::because("closed");
@@ -617,12 +621,14 @@ pub async fn look(c: &AppCoordinator, tab: &TabId) -> Found {
             ..Found::default()
         };
     }
-    ardia_telemetry::counts::count("cli_challenge_probes");
-    if found.present() {
-        ardia_telemetry::counts::count("cli_challenge_found");
-    }
-    if found.reason == Some("policy") {
-        ardia_telemetry::counts::count("cli_challenge_policy");
+    if count_probe {
+        ardia_telemetry::counts::count("cli_challenge_probes");
+        if found.present() {
+            ardia_telemetry::counts::count("cli_challenge_found");
+        }
+        if found.reason == Some("policy") {
+            ardia_telemetry::counts::count("cli_challenge_policy");
+        }
     }
     found
 }
@@ -746,6 +752,28 @@ fn watched_tabs(c: &AppCoordinator) -> Vec<TabId> {
     tabs
 }
 
+struct WatchGuard;
+
+impl Drop for WatchGuard {
+    fn drop(&mut self) {
+        with_book(|book| book.watching = false);
+    }
+}
+
+struct ProbeGuard(TabId);
+
+impl Drop for ProbeGuard {
+    fn drop(&mut self) {
+        with_book(|book| {
+            book.probing.remove(&self.0);
+        });
+    }
+}
+
+fn try_claim_probe(tab: &TabId) -> Option<ProbeGuard> {
+    with_book(|book| book.probing.insert(tab.clone())).then(|| ProbeGuard(tab.clone()))
+}
+
 pub fn watch(c: &AppCoordinator) {
     if !watching_wanted() {
         return;
@@ -755,6 +783,7 @@ pub fn watch(c: &AppCoordinator) {
     }
     let weak = c.weak();
     c.spawn(async move {
+        let _watching = WatchGuard;
         loop {
             let _ = timer(WATCH_EVERY).await;
             let Some(c) = weak.upgrade() else {
@@ -765,15 +794,17 @@ pub fn watch(c: &AppCoordinator) {
             }
             forget_closed(&now(&c));
             for tab in watched_tabs(&c) {
-                if !with_book(|book| book.probing.insert(tab.clone())) {
+                if c.handoff_card(&tab).is_some_and(|card| !card.collapsed) {
                     continue;
                 }
-                let found = look(&c, &tab).await;
-                with_book(|book| book.probing.remove(&tab));
+                let Some(_probe) = try_claim_probe(&tab) else {
+                    continue;
+                };
+                let found = look_with(&c, &tab, false).await;
+                drop(_probe);
                 record(&tab, &found);
             }
         }
-        with_book(|book| book.watching = false);
     });
 }
 
@@ -786,11 +817,27 @@ fn challenge(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let serving = Serving::new(c, connection, "tabs.challenge");
     let weak = c.weak();
     c.spawn(async move {
+        let started = Instant::now();
+        let probe = loop {
+            if let Some(guard) = try_claim_probe(&tab) {
+                break Some(guard);
+            }
+            if started.elapsed() >= BUDGET {
+                break None;
+            }
+            let _ = timer(Duration::from_millis(50)).await;
+            if let Err(problem) = serving.still() {
+                return done(Err(problem));
+            }
+        };
+        let Some(_probe) = probe else {
+            return done(Ok(Found::because("timeout").answer(&tab, started.elapsed())));
+        };
         let Some(coordinator) = weak.upgrade() else {
             return done(Err(ControlError::new("failed", STOPPED)));
         };
-        let started = Instant::now();
-        let found = look(&coordinator, &tab).await;
+        let found = look_with(&coordinator, &tab, true).await;
+        drop(_probe);
         drop(coordinator);
         record(&tab, &found);
         if let Err(problem) = serving.still() {

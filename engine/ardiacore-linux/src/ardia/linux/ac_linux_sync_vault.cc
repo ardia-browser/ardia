@@ -67,7 +67,7 @@ Fd OpenFolder(const std::string& folder) {
 }
 
 Fd OpenParentFolder(const std::string& folder) {
-  return Fd(open(folder.c_str(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+  return Fd(open(folder.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
 }
 
 Fd OpenChild(const Fd& parent, const std::string& name, bool create) {

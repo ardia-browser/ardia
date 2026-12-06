@@ -383,6 +383,12 @@ void Core(const std::string& scratch) {
   CHECK(core.Dispatch("ArdiaSync.createChain", {S(search_only + "/created")}, now).ok);
   CHECK(chmod(search_only.c_str(), 0700) == 0);
   CHECK(core.Dispatch("ArdiaSync.chainStatus", {S(search_only + "/created")}, now).value.text == "ok");
+  const std::string symlink_target = scratch + "/symlink-target";
+  const std::string symlink_parent = scratch + "/symlink-parent";
+  CHECK(mkdir(symlink_target.c_str(), 0700) == 0);
+  CHECK(symlink(symlink_target.c_str(), symlink_parent.c_str()) == 0);
+  CHECK(core.Dispatch("ArdiaSync.createChain", {S(symlink_parent + "/created")}, now).ok);
+  CHECK(core.Dispatch("ArdiaSync.chainStatus", {S(symlink_target + "/created")}, now).value.text == "ok");
   const auto scratch_entries = [&] {
     std::vector<std::string> entries;
     DIR* directory = opendir(scratch.c_str());

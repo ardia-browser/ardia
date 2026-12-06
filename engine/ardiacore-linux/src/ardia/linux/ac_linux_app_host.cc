@@ -2732,7 +2732,6 @@ class LinuxAppHost : public BrowserCollectionObserver,
       NoteTabShownByHost(new_contents, true);
     } else if (ShownByHost(old_contents) == false) {
       NoteTabShownByHost(new_contents, false);
-      new_contents->UpdateWebContentsVisibility(content::Visibility::HIDDEN);
     }
     if (new_contents->WasDiscarded()) {
       new_observer->NotifyDiscardedIfNeeded();

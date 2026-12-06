@@ -4,7 +4,10 @@ import { connect } from "node:net";
 import { join } from "node:path";
 
 export const SOCKET = "ArdiaControl.sock";
-export const SOCKET_PATH_MAX_BYTES = 103;
+export const SOCKET_PATH_MAX_BYTES = { darwin: 103, linux: 107 };
+const UNIX_SOCKET_PATH_MAX_BYTES = 103;
+
+export const socketPathLimit = (platform = process.platform) => platform === "win32" ? null : SOCKET_PATH_MAX_BYTES[platform] ?? UNIX_SOCKET_PATH_MAX_BYTES;
 export const PROTOCOL = 4;
 export const NEW_WINDOW_MARK = "bench-window";
 
@@ -58,11 +61,12 @@ export function gpuiPhaseProblems(phases) {
     : [];
 }
 
-export function socketPathProblem(dataDir) {
+export function socketPathProblem(dataDir, platform = process.platform) {
+  const limit = socketPathLimit(platform);
   const path = join(dataDir, SOCKET);
   const bytes = Buffer.byteLength(path);
-  return bytes > SOCKET_PATH_MAX_BYTES
-    ? `the control socket ${path} is ${bytes} bytes, past the ${SOCKET_PATH_MAX_BYTES}-byte Unix socket path limit, so the bench could never connect to it: use a shorter --out`
+  return limit !== null && bytes > limit
+    ? `the control socket ${path} is ${bytes} bytes, past ${platform}'s ${limit}-byte Unix socket path limit, so the bench could never connect to it: use a shorter --out`
     : "";
 }
 

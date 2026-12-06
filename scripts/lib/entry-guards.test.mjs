@@ -30,22 +30,30 @@ const GUARDED = [
   "scripts/windows/sign-update.mjs",
   "apps/browser/scripts/command-tables.mjs",
   "apps/phone/scripts/glass-plate-check.mjs",
+  "scripts/ci/parity-tests.mjs",
+  "scripts/ci/promises.mjs",
+  "scripts/ci/cache-trust.mjs",
+  "scripts/ci/prune-caches.mjs",
+  "scripts/lib/worktree-deps.mjs",
 ];
+
+const EXISTS = /\bexistsSync\(process\.argv\[1\]\)/;
+const RESOLVES = /\brealpathSync\(process\.argv\[1\]\)/;
 
 const guardLine = (file) => readFileSync(join(root, file), "utf8").split("\n").find((line) => /^if \(.*process\.argv\[1\]/.test(line)) ?? "";
 
 test("every main-module guard checks that argv[1] exists before resolving it, and resolves it before comparing", () => {
   for (const file of GUARDED) {
     const line = guardLine(file);
-    const exists = line.search(/existsSync\(process\.argv\[1\]\)/);
-    const resolves = line.search(/realpathSync\(process\.argv\[1\]\)/);
+    const exists = line.search(EXISTS);
+    const resolves = line.search(RESOLVES);
     assert.ok(exists > 0 && resolves > exists, `${file}: ${line}`);
   }
 });
 
-test("no script compares argv[1] with its own module URL without resolving symlinks first", () => {
+test("no script compares argv[1] with its own module without resolving symlinks, or resolves argv[1] before checking it exists", () => {
   const files = execFileSync("git", ["-C", root, "ls-files", "-z", "*.mjs", "*.js", "*.cjs", "*.ts", "*.mts"], { encoding: "utf8" }).split("\0").filter(Boolean);
-  const unresolved = files.flatMap((file) => {
+  const problems = files.flatMap((file) => {
     let text;
     try {
       text = readFileSync(join(root, file), "utf8");
@@ -53,10 +61,16 @@ test("no script compares argv[1] with its own module URL without resolving symli
       return [];
     }
     if (!text.includes("process.argv[1]")) return [];
-    return text.split("\n").flatMap((line, i) =>
-      line.includes("process.argv[1]") && line.includes("import.meta.url") && !line.includes("realpathSync(process.argv[1])") ? [`${file}:${i + 1}: ${line.trim()}`] : []);
+    return text.split("\n").flatMap((line, i) => {
+      if (!line.includes("process.argv[1]")) return [];
+      const where = `${file}:${i + 1}: ${line.trim()}`;
+      const resolves = line.search(RESOLVES);
+      if (line.includes("import.meta.url") && resolves < 0) return [`unresolved: ${where}`];
+      if (resolves >= 0 && !(line.search(EXISTS) >= 0 && line.search(EXISTS) < resolves)) return [`resolved before checking it exists: ${where}`];
+      return [];
+    });
   });
-  assert.deepEqual(unresolved, []);
+  assert.deepEqual(problems, []);
 });
 
 test("a script run through a symlinked path still runs its main", () => {
@@ -74,11 +88,15 @@ test("a script run through a symlinked path still runs its main", () => {
   }
 });
 
-test("importing a script while the process's first argument is a path that doesn't exist neither throws nor runs its main", () => {
+test("importing a script while the process's first argument is a path that doesn't exist neither throws nor runs its main", async (t) => {
   const missing = join(root, "no-such-dir-for-entry-guards");
   for (const file of GUARDED) {
-    const run = spawnSync(process.execPath, ["--no-warnings", "--input-type=module", "-e", `await import(${JSON.stringify(join(root, file))}); console.log("imported");`, missing], { encoding: "utf8", timeout: 30_000 });
-    assert.doesNotMatch(run.stderr, /ENOENT[^\n]*no-such-dir-for-entry-guards/, `${file}: ${run.stderr.slice(0, 400)}`);
-    if (run.status === 0) assert.match(run.stdout, /imported\s*$/, file);
+    await t.test(file, (st) => {
+      const run = spawnSync(process.execPath, ["--no-warnings", "--input-type=module", "-e", `await import(${JSON.stringify(join(root, file))}); console.log("imported");`, missing], { encoding: "utf8", timeout: 30_000 });
+      const absentPackage = run.stderr.match(/ERR_MODULE_NOT_FOUND[^\n]*Cannot find package '([^']+)'/);
+      if (run.status !== 0 && absentPackage) return st.skip(`${absentPackage[1]} isn't installed, so the import can't reach the guard`);
+      assert.equal(run.status, 0, run.stderr.slice(0, 600));
+      assert.match(run.stdout, /^imported\s*$/);
+    });
   }
 });

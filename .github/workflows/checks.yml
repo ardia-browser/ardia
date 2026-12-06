@@ -115,6 +115,7 @@ jobs:
               - "apps/phone/package.json"
               - "apps/browser/official-plugins.json"
               - "apps/browser/official-plugins-history.json"
+              - "apps/browser/scripts/command-tables.mjs"
               - "apps/browser/assets/offline-game/**"
               - "apps/browser/assets/offline-game-pipeline/**"
               - "engine/**"

@@ -361,6 +361,7 @@ pub fn challenge_solver_control(view: &SettingsWindowView) -> AnyElement {
     let options = [
         (ardia_state::model::ChallengeSolver::Off, "Off"),
         (ardia_state::model::ChallengeSolver::Helper, "Helper"),
+        (ardia_state::model::ChallengeSolver::Auto, "Auto"),
     ];
     let selected = options
         .iter()

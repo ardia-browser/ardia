@@ -685,7 +685,7 @@ Telemetry (counts only): `cli_challenge_probes`, `cli_challenge_found`, `cli_cha
 
 ### The local challenge helper
 
-`challengeSolver` is a setting with `off` (the default) and `helper`; `auto`, where Ardia solves before handing over, is reserved for the next release. `off` changes nothing. In `helper`,
+`challengeSolver` is a setting with `off` (the default), `helper` and `auto`. `auto` is labelled experimental until the model manifest says passing; it reads, clicks and re-probes up to three rounds, then hands the tab to the person. `off` changes nothing. In `helper`,
 `challenges.read` runs a helper binary named by `ARDIA_CHALLENGE_HELPER` with `--image`, `--rows`, `--cols` and
 `--target`, and returns its JSON untouched as `answer`; without the helper the method refuses and the agent keeps the
 handoff. In `auto`, a held tab's challenge is solved by the same helper before the card appears. The helper reads the

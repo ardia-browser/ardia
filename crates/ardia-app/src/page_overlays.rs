@@ -179,7 +179,14 @@ impl AppCoordinator {
             }
             card
         });
+        overlay.agent = self.agent_marks(tab);
+        overlay.cursor = overlay.agent.then(|| self.agent_cursor(tab)).flatten();
         overlay
+    }
+
+    pub(crate) fn agent_marks(&self, tab: &TabId) -> bool {
+        crate::control_tabs::held_by_cli(tab)
+            && crate::control_methods::eligible_tab(&self.store().snapshot(), tab.as_str())
     }
 
     pub(crate) fn navigation_steps_of(&self, tab: &TabId) -> Vec<NavigationStep> {

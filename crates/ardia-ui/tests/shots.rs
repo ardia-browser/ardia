@@ -171,6 +171,7 @@ mod mac {
                         site: "example.com".into(),
                         reason: "Solve the CAPTCHA to continue".into(),
                         hint: Some("when your account opens".into()),
+                        collapsed: false,
                     }),
                     ..Default::default()
                 },

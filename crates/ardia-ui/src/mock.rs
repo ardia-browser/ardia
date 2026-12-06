@@ -274,6 +274,10 @@ pub enum HostCall {
         id: String,
         done: bool,
     },
+    TakeOverHandoff {
+        tab: TabId,
+        id: String,
+    },
 }
 
 type PopupRecord = (String, String, usize, (f32, f32), bool);
@@ -316,6 +320,7 @@ struct Recorded {
     page_holes: Vec<(TabId, ardia_engine::PageHole)>,
     mounted_viewports: HashMap<WindowId, Vec<TabId>>,
     page_presses: std::collections::HashSet<WindowId>,
+    agent_tabs: std::collections::HashSet<TabId>,
     inert_pages: std::collections::HashSet<WindowId>,
     tab_pictures: HashMap<TabId, Arc<gpui::RenderImage>>,
     retired_tab_pictures: Vec<Arc<gpui::RenderImage>>,
@@ -856,6 +861,17 @@ impl MockUiHost {
         self.recorded.lock().page_overlays.insert(tab, overlay);
     }
 
+    pub fn set_agent_holds(&self, tab: TabId, held: bool) {
+        let mut recorded = self.recorded.lock();
+        if held {
+            recorded.agent_tabs.insert(tab);
+        } else {
+            recorded.agent_tabs.remove(&tab);
+        }
+        drop(recorded);
+        self.signal.emit(HostTopics::PAGE);
+    }
+
     pub fn refuse_page_focus(&self, tab: TabId) {
         self.recorded.lock().page_focus_refused.insert(tab);
     }
@@ -1153,6 +1169,14 @@ impl UiHost for MockUiHost {
 
     fn answer_handoff(&self, tab: TabId, id: String, done: bool) {
         self.record(HostCall::AnswerHandoff { tab, id, done });
+    }
+
+    fn take_over_handoff(&self, tab: TabId, id: String) {
+        self.record(HostCall::TakeOverHandoff { tab, id });
+    }
+
+    fn agent_holds(&self, tab_id: &TabId) -> bool {
+        self.recorded.lock().agent_tabs.contains(tab_id)
     }
 
     fn file_icon(&self, path: &str, _points: f32) -> Option<Arc<gpui::Image>> {

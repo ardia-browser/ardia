@@ -110,6 +110,7 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         ),
         reason,
         hint,
+        collapsed: false,
     };
     let (reply, mut receiver) = oneshot::channel();
     let pending = Pending {
@@ -121,6 +122,7 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     if let Err(problem) = c.begin_handoff(tab.clone(), pending) {
         return done(Err(refused(problem)));
     }
+    c.notice_handoff(&tab, &window, &id);
     let started = Instant::now();
     let weak = c.weak();
     c.spawn(async move {

@@ -204,14 +204,22 @@ fn hit_test(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     );
 }
 
+fn agent_point(params: &Value) -> Option<(i32, i32)> {
+    let x = params.get("x")?.as_f64()?;
+    let y = params.get("y")?.as_f64()?;
+    Some((x.round() as i32, y.round() as i32))
+}
+
 fn click(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let state = c.store().snapshot();
-    if let Err(problem) = tab_of(&state, params.get("tab")) {
-        return done(Err(problem));
-    }
+    let tab = match tab_of(&state, params.get("tab")) {
+        Ok(tab) => tab,
+        Err(problem) => return done(Err(problem)),
+    };
     if let Some(problem) = point_problem(&params) {
         return done(Err(problem));
     }
+    c.note_agent_input(connection, tab, agent_point(&params));
     forward(
         c,
         connection,
@@ -830,6 +838,11 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         count(&consent, "cli_tab_tools_engine_missing");
         return done(Err(ControlError::new("failed", MISSING)));
     };
+    c.note_agent_input(
+        connection,
+        target.tab.clone(),
+        agent_point(&Value::Object(checked.clone())),
+    );
     let send = move |extra: Map<String, Value>| {
         let mut args = checked.clone();
         args.insert("tab".into(), json!(target.chrome_tab));

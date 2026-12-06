@@ -3356,6 +3356,250 @@ fn a_tab_already_handed_over_is_refused_without_moving_the_person() {
     first.leave();
 }
 
+#[derive(Default)]
+struct Notes {
+    active: bool,
+    denied: bool,
+    posted: std::sync::Mutex<Vec<(String, String, String)>>,
+    removed: std::sync::Mutex<Vec<String>>,
+}
+
+impl ardia_app::notifications::Notifier for Notes {
+    fn post(&self, id: &str, title: &str, body: &str) {
+        self.posted
+            .lock()
+            .unwrap()
+            .push((id.into(), title.into(), body.into()));
+    }
+
+    fn remove(&self, ids: &[String]) {
+        self.removed.lock().unwrap().extend_from_slice(ids);
+    }
+
+    fn app_active(&self) -> bool {
+        self.active
+    }
+
+    fn allows_posts(&self, answer: Box<dyn FnOnce(bool) + Send>) {
+        answer(!self.denied);
+    }
+}
+
+fn noted(notes: Notes) -> (Running, Arc<Notes>) {
+    let r = running();
+    let notes = Arc::new(notes);
+    assert!(r.app.use_notifier(notes.clone()));
+    (r, notes)
+}
+
+fn linger(r: &Running) {
+    let _ = wait_pumping(r, || false, Duration::from_millis(300));
+}
+
+fn handed(r: &Running, tab: &TabId, reason: &str) -> Staying {
+    let staying = calling_and_staying(
+        r.path.clone(),
+        "tabs.handoff",
+        json!({ "tab": tab.to_string(), "reason": reason }),
+    );
+    assert!(wait_pumping(
+        r,
+        || r.app.handoff_held(tab),
+        Duration::from_secs(10)
+    ));
+    staying
+}
+
+fn finish(r: &Running, tab: &TabId, staying: Staying, done: bool) -> Value {
+    let card = r.app.handoff_card(tab).expect("a card");
+    press(r, tab.clone(), card.id, done);
+    let reply = staying.reply_while_pumping(r);
+    staying.leave();
+    reply
+}
+
+#[test]
+fn a_handoff_posts_no_notice_while_the_person_is_looking_at_ardia() {
+    let (r, notes) = noted(Notes {
+        active: true,
+        ..Notes::default()
+    });
+    let tab = r.open(&r.main_window(), "https://bank.example/");
+    let staying = handed(&r, &tab, "Solve the CAPTCHA");
+    linger(&r);
+    assert!(notes.posted.lock().unwrap().is_empty());
+    let reply = finish(&r, &tab, staying, true);
+    assert_eq!(reply["result"]["outcome"], "done", "{reply}");
+    assert!(notes.removed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_handoff_behind_another_app_posts_one_notice_and_the_next_replaces_it() {
+    let (r, notes) = noted(Notes::default());
+    let window = r.main_window();
+    let first = r.open(&window, "https://bank.example/login");
+    let second = r.open(&window, "https://mail.example/");
+    let first_call = handed(&r, &first, "Solve the CAPTCHA");
+    assert!(wait_pumping(
+        &r,
+        || notes.posted.lock().unwrap().len() == 1,
+        Duration::from_secs(5)
+    ));
+    linger(&r);
+    {
+        let posted = notes.posted.lock().unwrap();
+        assert_eq!(posted.len(), 1, "one notice per handoff: {posted:?}");
+        assert_eq!(posted[0].0, "handoff:card");
+        assert_eq!(posted[0].1, "Your turn in bank.example");
+        assert_eq!(posted[0].2, "Solve the CAPTCHA");
+    }
+    let second_call = handed(&r, &second, "Enter the code");
+    assert!(wait_pumping(
+        &r,
+        || notes.posted.lock().unwrap().len() == 2,
+        Duration::from_secs(5)
+    ));
+    {
+        let posted = notes.posted.lock().unwrap();
+        assert_eq!(posted[1].0, posted[0].0, "the second replaces the first");
+        assert_eq!(posted[1].1, "Your turn in mail.example");
+    }
+    let reply = finish(&r, &first, first_call, true);
+    assert_eq!(reply["result"]["outcome"], "done", "{reply}");
+    assert!(
+        notes.removed.lock().unwrap().is_empty(),
+        "the notice now speaks for the second handoff"
+    );
+    let reply = finish(&r, &second, second_call, false);
+    assert_eq!(reply["result"]["outcome"], "cancelled", "{reply}");
+    assert_eq!(*notes.removed.lock().unwrap(), ["handoff:card".to_owned()]);
+}
+
+#[test]
+fn a_handoff_without_notification_permission_posts_nothing_and_still_answers() {
+    let (r, notes) = noted(Notes {
+        denied: true,
+        ..Notes::default()
+    });
+    let tab = r.open(&r.main_window(), "https://bank.example/");
+    let staying = handed(&r, &tab, "Solve the CAPTCHA");
+    linger(&r);
+    assert!(notes.posted.lock().unwrap().is_empty());
+    let reply = finish(&r, &tab, staying, true);
+    assert_eq!(reply["result"]["outcome"], "done", "{reply}");
+}
+
+#[test]
+fn an_agent_held_tab_is_marked_and_its_last_point_shows_for_two_seconds() {
+    use ardia_ui::UiHost;
+    let r = running();
+    let window = r.main_window();
+    let held = r.open(&window, "https://shop.example/");
+    let other = r.open(&window, "https://other.example/");
+    assert!(!r.app.agent_holds(&held));
+    let (id, other_id) = (held.to_string(), other.to_string());
+    let staying = staying(r.path.clone(), move |client| {
+        let hold = client.call(
+            "tabs.hold",
+            json!({ "session": "agent", "tabs": [id, other_id], "untilDisconnect": true }),
+        );
+        let _ = client.call("tabs.click", json!({ "tab": id, "x": 40, "y": 60 }));
+        hold
+    });
+    let hold = staying.reply_while_pumping(&r);
+    assert!(hold.get("error").is_none(), "{hold}");
+    assert!(wait_pumping(
+        &r,
+        || r.app.page_overlay(&held).cursor.is_some(),
+        Duration::from_secs(5)
+    ));
+    assert!(r.app.agent_holds(&held) && r.app.agent_holds(&other));
+    let overlay = r.app.page_overlay(&held);
+    assert!(overlay.agent);
+    assert_eq!(overlay.cursor, Some((40, 60)));
+    assert_eq!(
+        r.app.page_overlay(&other).cursor,
+        None,
+        "only where it acted"
+    );
+    r.advance(Duration::from_millis(2100));
+    assert_eq!(r.app.page_overlay(&held).cursor, None, "the point fades");
+    assert!(r.app.page_overlay(&held).agent, "the mark stays while held");
+    staying.leave();
+    assert!(wait_pumping(
+        &r,
+        || !r.app.agent_holds(&held) && !r.app.agent_holds(&other),
+        Duration::from_secs(5)
+    ));
+    assert!(!r.app.page_overlay(&held).agent);
+}
+
+#[test]
+fn a_disconnect_clears_the_agents_point_at_once() {
+    use ardia_ui::UiHost;
+    let r = running();
+    let tab = r.open(&r.main_window(), "https://shop.example/");
+    let id = tab.to_string();
+    let staying = staying(r.path.clone(), move |client| {
+        client.call(
+            "tabs.hold",
+            json!({ "session": "agent", "tabs": [id], "untilDisconnect": true }),
+        );
+        client.call(
+            "tabs.input",
+            json!({ "tab": id, "action": "click", "x": 5, "y": 6 }),
+        )
+    });
+    let _ = staying.reply_while_pumping(&r);
+    assert!(wait_pumping(
+        &r,
+        || r.app.page_overlay(&tab).cursor == Some((5, 6)),
+        Duration::from_secs(5)
+    ));
+    staying.leave();
+    assert!(wait_pumping(
+        &r,
+        || {
+            let overlay = r.app.page_overlay(&tab);
+            !overlay.agent && overlay.cursor.is_none()
+        },
+        Duration::from_secs(5)
+    ));
+}
+
+#[test]
+fn a_private_tab_is_never_marked_for_the_agent() {
+    use ardia_ui::UiHost;
+    let r = running();
+    let before = r.app.store().snapshot().window_order.clone();
+    r.app
+        .dispatch_action(Action::OpenWindow {
+            kind: WindowKind::Incognito,
+            profile: None,
+            url: Some("https://private.example/".into()),
+            frame: None,
+        })
+        .unwrap();
+    pump(&r.app);
+    let state = r.app.store().snapshot();
+    let private = state
+        .window_order
+        .iter()
+        .find(|w| !before.contains(w))
+        .and_then(|w| state.window(w.as_str()))
+        .map(|w| w.tab_ids[0].clone())
+        .expect("a private tab");
+    let id = private.to_string();
+    let _ = r.talk(move |client| {
+        client.call(
+            "tabs.hold",
+            json!({ "session": "agent", "tabs": [id], "untilDisconnect": true }),
+        )
+    });
+    assert!(!r.app.agent_holds(&private));
+    assert!(!r.app.page_overlay(&private).agent);
+}
+
 fn press(r: &Running, tab: TabId, id: String, done: bool) {
     ardia_ui::UiHost::answer_handoff(&*r.app, tab, id, done);
 }

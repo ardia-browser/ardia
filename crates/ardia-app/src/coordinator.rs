@@ -5762,6 +5762,14 @@ impl UiHost for AppCoordinator {
         self.answer_handoff_now(&tab, &id, done);
     }
 
+    fn take_over_handoff(&self, tab: TabId, id: String) {
+        self.take_over_handoff_now(&tab, &id);
+    }
+
+    fn agent_holds(&self, tab_id: &TabId) -> bool {
+        self.agent_marks(tab_id)
+    }
+
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
         log::debug!("focusing the page of {tab_id}");
         if crate::webkit::page::has(&tab_id) {

@@ -623,8 +623,26 @@ asked: when that connection closes the card goes. Turning control off takes ever
 connections, so a client waiting then sees its connection end rather than a `closed` reply. It solves nothing itself:
 no OCR, no bot-detection bypass; the person's own click is the answer.
 
+The card also has Take over. Take over, or the person's first press in the page (the engine's `tab.pagePress`), folds
+the card into a small pill at the top of the page with the site, Cancel and Done, so it stops covering the challenge;
+the call keeps waiting, and the pill's Done and Cancel answer exactly as the card's. A press that lands within a second
+of the agent's own `tabs.click` or `tabs.input` on that tab is the agent's echo and never folds the card.
+
+When Ardia isn't the active app or the handoff's window isn't the focused one, Ardia posts one system notification,
+"Your turn in <host>" with the reason. Every handoff uses the same notification id, so a second handoff replaces the
+text instead of stacking, and the notification goes when the handoff it speaks for ends. A click on it shows the tab
+first and then brings Ardia forward. A handoff never asks for notification permission: without it nothing is posted
+and the card still works.
+
+While a connection holds tabs (`tabs.hold`), each held tab that the command can use draws a quiet accent ring on its
+sidebar row and around its page, so the person can tell which tabs an agent is driving; private tabs never do, and the
+ring goes when the hold ends or the connection closes. A `tabs.click` or `tabs.input` with `x` and `y` on a held tab
+also draws a small dot at that point for two seconds; a disconnect clears it at once.
+
 Telemetry (counts only): `cli_handoffs`, and `cli_handoff_done`, `cli_handoff_cancelled`, `cli_handoff_timeout` and
-`cli_handoff_closed` for how each one ended.
+`cli_handoff_closed` for how each one ended; `cli_handoff_take_overs` and `cli_handoff_page_collapses` for each way the
+card folds, `cli_handoff_notices` for each notification posted, `cli_handoff_notices_blocked` for one held back
+without permission, and `cli_handoff_notice_clicks` for a click that showed its tab.
 
 ### Seeing a bot challenge
 

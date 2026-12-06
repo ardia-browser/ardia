@@ -12,7 +12,9 @@ const SYNC_ONLY_FIELDS = ["passwords_mirrored_bucket", "autofill_fills_suggestio
 const shownOn = (os: string, item: SentItem) => (item.os === undefined || item.os === (os === "ios" ? "ios" : "android")) && !notOfferedOn(os).some((field) => item.fields.includes(field));
 
 function shownItem(item: SentItem, offersSync: boolean, platform: string): SentItem {
-  const text = platform === "ios" || !item.fields.includes("browse_for_me_opened") ? item.text : item.text.replace("(Apple Intelligence on iPhone, Gemini Nano on Android)", "(Gemini Nano on Android)");
+  let text = item.text;
+  if (platform === "android" && item.fields.includes("browse_for_me_opened")) text = text.replace("(Apple Intelligence on iPhone, Gemini Nano on Android)", "(Gemini Nano on Android)");
+  if (platform === "android" && item.fields.includes("talk_to_me_answers_read")) text = text.replace(", and on iPhone how often it couldn’t play through the speaker or earpiece", "");
   if (offersSync) return text === item.text ? item : { ...item, text };
   if (item.fields.includes("interface_style")) return { ...item, text: APPEARANCE_WITHOUT_SYNC };
   if (item.fields.includes("color_choice")) return { ...item, text: COLOR_WITHOUT_SYNC };

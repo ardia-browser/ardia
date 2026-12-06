@@ -20,6 +20,22 @@ export function ingestSnapshot(state: ScopeState, file: SnapshotFile, clock: Clo
   for (const [device, at] of Object.entries(file.seen)) see(state, device, at);
   see(state, file.device, file.at);
   if (file.disabledPrefixes !== undefined) state.disabledPrefixes = [...file.disabledPrefixes];
+  const omittedPrefixes = new Set(file.omittedPrefixes ?? []);
+  const completeCoverage = file.omittedPrefixes !== undefined;
+  const sources = state.omittedPrefixSources ?? {};
+  for (const [prefix, writers] of Object.entries(sources)) {
+    if (completeCoverage && !omittedPrefixes.has(prefix) && writers.includes(file.device)) {
+      const remaining = writers.filter((writer) => writer !== file.device);
+      if (remaining.length) sources[prefix] = remaining;
+      else delete sources[prefix];
+    }
+  }
+  for (const prefix of omittedPrefixes) {
+    const incoming = file.omittedPrefixSources?.[prefix] ?? [file.device];
+    sources[prefix] = [...new Set([...(sources[prefix] ?? []), ...incoming])].sort();
+  }
+  if (Object.keys(sources).length) state.omittedPrefixSources = sources;
+  else delete state.omittedPrefixSources;
   const legacyCoverage = file.omittedPrefixes === undefined && file.omittedKeys === undefined;
   const preserveLegacy = [...new Set([...(state.disabledPrefixes ?? []), ...preservePrefixes])];
   const omittedKeys = new Set(file.omittedKeys ?? []);

@@ -68,6 +68,7 @@ fn snapshot(
         vv: vv.iter().map(|(d, s)| ((*d).to_owned(), *s)).collect(),
         seen: BTreeMap::new(),
         omitted_prefixes: None,
+        omitted_prefix_sources: None,
         disabled_prefixes: None,
         omitted_keys: None,
         records: records
@@ -113,6 +114,7 @@ fn a_snapshot_preserves_records_for_omitted_prefixes() {
         vv: BTreeMap::from([("A".to_owned(), 1)]),
         seen: BTreeMap::new(),
         omitted_prefixes: Some(vec!["bm:".to_owned()]),
+        omitted_prefix_sources: None,
         disabled_prefixes: None,
         omitted_keys: None,
         records: IndexMap::new(),
@@ -128,6 +130,8 @@ fn a_snapshot_preserves_records_for_omitted_prefixes() {
 fn snapshot_coverage_and_disabled_policy_round_trip_separately() {
     let mut snapshot = snapshot("B", NOW, &[("A", 1)], &[]);
     snapshot.omitted_prefixes = Some(vec!["h:".to_owned()]);
+    snapshot.omitted_prefix_sources =
+        Some(BTreeMap::from([("h:".to_owned(), vec!["A".to_owned()])]));
     snapshot.disabled_prefixes = Some(vec!["bm:".to_owned()]);
     snapshot.omitted_keys = Some(vec!["h:expired".to_owned()]);
     let parsed = parse_sync_file(&snapshot_payload(&snapshot)).expect("the snapshot parses");
@@ -135,6 +139,10 @@ fn snapshot_coverage_and_disabled_policy_round_trip_separately() {
         panic!("the payload is a snapshot");
     };
     assert_eq!(parsed.omitted_prefixes, Some(vec!["h:".to_owned()]));
+    assert_eq!(
+        parsed.omitted_prefix_sources,
+        Some(BTreeMap::from([("h:".to_owned(), vec!["A".to_owned()])]))
+    );
     assert_eq!(parsed.disabled_prefixes, Some(vec!["bm:".to_owned()]));
     assert_eq!(parsed.omitted_keys, Some(vec!["h:expired".to_owned()]));
 }

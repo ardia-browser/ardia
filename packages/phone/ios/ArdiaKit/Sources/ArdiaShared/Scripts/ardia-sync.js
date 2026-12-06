@@ -517,7 +517,16 @@ async function compact(state            , transport           , scope        , d
   const omittedKeys           = [];
   const disabledPrefixes = options.disabledPrefixes ?? state.disabledPrefixes ?? options.omittedPrefixes;
   const dropPrefixes = options.dropPrefixes ?? options.omittedPrefixes ?? state.disabledPrefixes ?? [];
-  const omittedPrefixes = options.snapshotOmittedPrefixes ?? (options.expired ? undefined : disabledPrefixes);
+  const omissionSources = Object.fromEntries(Object.entries(state.omittedPrefixSources ?? {}).map(([prefix, sources]) => [prefix, [...sources]]));
+  const localOmissions = options.snapshotOmittedPrefixes ?? (options.expired ? undefined : disabledPrefixes) ?? [];
+  for (const [prefix, sources] of Object.entries(omissionSources)) {
+    if (localOmissions.includes(prefix) || !sources.includes(device)) continue;
+    const remaining = sources.filter((source) => source !== device);
+    if (remaining.length) omissionSources[prefix] = remaining;
+    else delete omissionSources[prefix];
+  }
+  for (const prefix of localOmissions) omissionSources[prefix] = [...new Set([...(omissionSources[prefix] ?? []), device])].sort();
+  const omittedPrefixes = Object.keys(omissionSources).sort();
   const tombstoneTTL = Object.keys(state.extra).length ? 2 * o.tombstoneTTL : o.tombstoneTTL;
   for (const [key, record] of Object.entries(state.records)) {
     const disabled = dropPrefixes.some((prefix) => key.startsWith(prefix));
@@ -529,7 +538,7 @@ async function compact(state            , transport           , scope        , d
     } else putOwn(records, key, record);
   }
   const vv = { ...state.vv };
-  const file               = { v: 1, kind: "snapshot", device, at: now, vv, seen: { ...state.seen }, ...(omittedPrefixes ? { omittedPrefixes: [...omittedPrefixes] } : {}), ...(disabledPrefixes ? { disabledPrefixes: [...disabledPrefixes] } : {}), omittedKeys, records };
+  const file               = { v: 1, kind: "snapshot", device, at: now, vv, seen: { ...state.seen }, omittedPrefixes, ...(omittedPrefixes.length ? { omittedPrefixSources: omissionSources } : {}), ...(disabledPrefixes ? { disabledPrefixes: [...disabledPrefixes] } : {}), omittedKeys, records };
   const payload = JSON.stringify(file);
   if (state.skippedOversized && Object.keys(state.skippedOversized).length) return false;
   if (options.maxPayloadBytes !== undefined && utf8Size(payload) > options.maxPayloadBytes) return false;
@@ -539,6 +548,8 @@ async function compact(state            , transport           , scope        , d
   }
   const id = await transport.write(scope, payload);
   state.files[id] = { d: device, k: "snapshot", vv, at: now, b: payload.length };
+  if (omittedPrefixes.length) state.omittedPrefixSources = omissionSources;
+  else delete state.omittedPrefixSources;
   state.snapshotAt = now;
   await prune(state, transport, scope, retiredBy(Object.entries(state.files), id, vv, now, o.pruneGrace, "logsAndSnapshots"));
   return true;
@@ -759,6 +770,7 @@ __define("packages/sync/src/scopeState.ts", function (exports, __require) {
                              
                                
                              
+                                                  
                               
                          
                                       
@@ -784,6 +796,7 @@ __define("packages/sync/src/scopeState.ts", function (exports, __require) {
                       
                                
                               
+                                                  
                   
                         
                       
@@ -925,6 +938,22 @@ function ingestSnapshot(state            , file              , clock       , cha
   for (const [device, at] of Object.entries(file.seen)) see(state, device, at);
   see(state, file.device, file.at);
   if (file.disabledPrefixes !== undefined) state.disabledPrefixes = [...file.disabledPrefixes];
+  const omittedPrefixes = new Set(file.omittedPrefixes ?? []);
+  const completeCoverage = file.omittedPrefixes !== undefined;
+  const sources = state.omittedPrefixSources ?? {};
+  for (const [prefix, writers] of Object.entries(sources)) {
+    if (completeCoverage && !omittedPrefixes.has(prefix) && writers.includes(file.device)) {
+      const remaining = writers.filter((writer) => writer !== file.device);
+      if (remaining.length) sources[prefix] = remaining;
+      else delete sources[prefix];
+    }
+  }
+  for (const prefix of omittedPrefixes) {
+    const incoming = file.omittedPrefixSources?.[prefix] ?? [file.device];
+    sources[prefix] = [...new Set([...(sources[prefix] ?? []), ...incoming])].sort();
+  }
+  if (Object.keys(sources).length) state.omittedPrefixSources = sources;
+  else delete state.omittedPrefixSources;
   const legacyCoverage = file.omittedPrefixes === undefined && file.omittedKeys === undefined;
   const preserveLegacy = [...new Set([...(state.disabledPrefixes ?? []), ...preservePrefixes])];
   const omittedKeys = new Set(file.omittedKeys ?? []);
@@ -1093,7 +1122,7 @@ function parseSyncFile(payload        )                  {
   if (!isObject(file) || file.v !== 1 || typeof file.device !== "string" || !isTime(file.at)) return null;
   if (file.kind === "log") return isCount(file.seq) && Array.isArray(file.ops) && file.ops.every(isOp) ? (file           ) : null;
   if (file.kind === "snapshot") {
-    return isMapOf(file.vv, isCount) && isMapOf(file.seen, isTime) && isMapOf(file.records, isRecord) && (file.omittedPrefixes === undefined || Array.isArray(file.omittedPrefixes) && file.omittedPrefixes.every((prefix) => typeof prefix === "string")) && (file.disabledPrefixes === undefined || Array.isArray(file.disabledPrefixes) && file.disabledPrefixes.every((prefix) => typeof prefix === "string")) && (file.omittedKeys === undefined || Array.isArray(file.omittedKeys) && file.omittedKeys.every((key) => typeof key === "string")) ? (file                ) : null;
+    return isMapOf(file.vv, isCount) && isMapOf(file.seen, isTime) && isMapOf(file.records, isRecord) && (file.omittedPrefixes === undefined || Array.isArray(file.omittedPrefixes) && file.omittedPrefixes.every((prefix) => typeof prefix === "string")) && (file.omittedPrefixSources === undefined || isMapOf(file.omittedPrefixSources, (sources) => Array.isArray(sources) && sources.every((source) => typeof source === "string"))) && (file.disabledPrefixes === undefined || Array.isArray(file.disabledPrefixes) && file.disabledPrefixes.every((prefix) => typeof prefix === "string")) && (file.omittedKeys === undefined || Array.isArray(file.omittedKeys) && file.omittedKeys.every((key) => typeof key === "string")) ? (file                ) : null;
   }
   return null;
 }
@@ -1716,7 +1745,7 @@ function fingerprint(c                )         {
     .sort()
     .map((name) => {
       const s = c.scopes[name] ;
-      return [name, s.seq, s.journal?.length ?? 0, s.outbox.length, Object.keys(s.files).length, s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, JSON.stringify(s.vv), JSON.stringify(s.extra), JSON.stringify(s.seen), JSON.stringify(s.skippedOversized), JSON.stringify(s.disabledPrefixes)].join("|");
+      return [name, s.seq, s.journal?.length ?? 0, s.outbox.length, Object.keys(s.files).length, s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, JSON.stringify(s.vv), JSON.stringify(s.extra), JSON.stringify(s.seen), JSON.stringify(s.skippedOversized), JSON.stringify(s.disabledPrefixes), JSON.stringify(s.omittedPrefixSources)].join("|");
     });
   return JSON.stringify([c.folder, c.clock, scopes, c.sends, c.acks, c.bookmarks, c.logins, c.floors, c.pulled, c.visited, c.due, c.removals, c.ghosts, c.sent]);
 }
@@ -1849,7 +1878,7 @@ const scopeOptions = (scope        , profile         , driveOptions             
   dropPrefixes: canOmitDisabled ? disabledPrefixes : [],
   preservePrefixes: [...new Set([...disabledPrefixes, ...(profile ? ["h:"] : [])])],
   allowOmittedDeletes: retiring && profile ? [`tabs:${device}`] : [],
-  snapshotOmittedPrefixes: [...new Set(disabledPrefixes)],
+  snapshotOmittedPrefixes: canOmitDisabled ? [...new Set(disabledPrefixes)] : [],
   ...(profile ? { expired: historyExpired } : {}),
 });
 

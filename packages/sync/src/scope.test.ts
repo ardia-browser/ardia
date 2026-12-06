@@ -16,6 +16,33 @@ test("legacy snapshots preserve disabled types until coverage is declared", () =
   assert.equal(state.records["bm:kept"], undefined);
 });
 
+test("relayed snapshots preserve inherited coverage holes until the original writer is complete", async () => {
+  const state = emptyScope();
+  const clock = new Clock("B", null, () => 1_790_000_010_000);
+  const omitted: SnapshotFile = {
+    v: 1, kind: "snapshot", device: "A", at: 1_790_000_010_000, vv: { A: 1 }, seen: {},
+    omittedPrefixes: ["bm:"], omittedPrefixSources: { "bm:": ["A"] }, records: {},
+  };
+  ingestSnapshot(state, omitted, clock, new Set());
+  const folder = new Folder();
+  await compact(state, folder.transport("B"), "s", "B", folder.now, {
+    omittedPrefixes: [], snapshotOmittedPrefixes: [], disabledPrefixes: [],
+  }, true);
+  const relayed = JSON.parse([...folder.scope("s").values()][0]!.payload) as SnapshotFile;
+  assert.deepEqual(relayed.omittedPrefixes, ["bm:"]);
+  assert.deepEqual(relayed.omittedPrefixSources, { "bm:": ["A"] });
+
+  const complete: SnapshotFile = {
+    ...omitted, at: omitted.at + 1, vv: { A: 2 }, omittedPrefixes: [], omittedPrefixSources: undefined,
+  };
+  ingestSnapshot(state, complete, clock, new Set());
+  await compact(state, folder.transport("B"), "s", "B", folder.now, {
+    omittedPrefixes: [], snapshotOmittedPrefixes: [], disabledPrefixes: [],
+  }, true);
+  const snapshots = [...folder.scope("s").values()].map(({ payload }) => JSON.parse(payload) as SnapshotFile);
+  assert.deepEqual(snapshots.at(-1)?.omittedPrefixes, []);
+});
+
 test("re-enabling a type republishes unchanged data after compaction", async () => {
   const folder = new Folder();
   const state = emptyScope();

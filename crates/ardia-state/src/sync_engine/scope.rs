@@ -68,6 +68,8 @@ pub struct SnapshotFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omitted_prefixes: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omitted_prefix_sources: Option<BTreeMap<String, Vec<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_prefixes: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omitted_keys: Option<Vec<String>>,
@@ -161,6 +163,8 @@ pub struct ScopeState {
     pub seen: BTreeMap<String, Millis>,
     #[serde(default)]
     pub joined: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub omitted_prefix_sources: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub await_remote: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -204,6 +208,7 @@ impl Default for ScopeState {
             journal: None,
             seen: BTreeMap::new(),
             joined: false,
+            omitted_prefix_sources: BTreeMap::new(),
             await_remote: None,
             await_since: None,
             rebase: None,
@@ -268,6 +273,7 @@ impl ScopeState {
             journal: &'a Option<Vec<LogFile>>,
             seen: &'a BTreeMap<String, Millis>,
             joined: bool,
+            omitted_prefix_sources: &'a BTreeMap<String, Vec<String>>,
             #[serde(skip_serializing_if = "Option::is_none")]
             await_remote: &'a Option<bool>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -296,6 +302,7 @@ impl ScopeState {
             journal: &self.journal,
             seen: &self.seen,
             joined: self.joined,
+            omitted_prefix_sources: &self.omitted_prefix_sources,
             await_remote: &self.await_remote,
             await_since: &self.await_since,
             rebase: &self.rebase,
@@ -608,6 +615,35 @@ pub fn parse_sync_file(payload: &str) -> Option<SyncFile> {
                 ),
                 _ => return None,
             };
+            let omitted_prefix_sources = match o.get("omittedPrefixSources") {
+                None => None,
+                Some(Value::Object(sources))
+                    if sources.values().all(|writers| {
+                        writers
+                            .as_array()
+                            .is_some_and(|writers| writers.iter().all(Value::is_string))
+                    }) =>
+                {
+                    Some(
+                        sources
+                            .iter()
+                            .map(|(prefix, writers)| {
+                                (
+                                    prefix.clone(),
+                                    writers
+                                        .as_array()
+                                        .into_iter()
+                                        .flatten()
+                                        .filter_map(Value::as_str)
+                                        .map(str::to_owned)
+                                        .collect(),
+                                )
+                            })
+                            .collect(),
+                    )
+                }
+                _ => return None,
+            };
             let disabled_prefixes = match o.get("disabledPrefixes") {
                 None => None,
                 Some(Value::Array(prefixes)) if prefixes.iter().all(Value::is_string) => Some(
@@ -637,6 +673,7 @@ pub fn parse_sync_file(payload: &str) -> Option<SyncFile> {
                 vv,
                 seen,
                 omitted_prefixes,
+                omitted_prefix_sources,
                 disabled_prefixes,
                 omitted_keys,
                 records,
@@ -680,6 +717,12 @@ pub fn snapshot_payload(file: &SnapshotFile) -> String {
         out.push_str(&format!(
             ",\"omittedPrefixes\":{}",
             serde_json::to_string(prefixes).unwrap_or_else(|_| "[]".into())
+        ));
+    }
+    if let Some(sources) = &file.omitted_prefix_sources {
+        out.push_str(&format!(
+            ",\"omittedPrefixSources\":{}",
+            serde_json::to_string(sources).unwrap_or_else(|_| "{}".into())
         ));
     }
     if let Some(prefixes) = &file.disabled_prefixes {
@@ -1226,6 +1269,41 @@ pub fn ingest_snapshot(
     changed: &mut IndexSet<String>,
     omitted_prefixes: &[String],
 ) {
+    let declared_omitted_prefixes: HashSet<&str> = file
+        .omitted_prefixes
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let complete_coverage = file.omitted_prefixes.is_some();
+    state.omitted_prefix_sources.retain(|prefix, writers| {
+        if !complete_coverage
+            || declared_omitted_prefixes.contains(prefix.as_str())
+            || !writers.iter().any(|d| d == &file.device)
+        {
+            return true;
+        }
+        writers.retain(|writer| writer != &file.device);
+        !writers.is_empty()
+    });
+    if let Some(prefixes) = &file.omitted_prefixes {
+        for prefix in prefixes {
+            let writers = file
+                .omitted_prefix_sources
+                .as_ref()
+                .and_then(|sources| sources.get(prefix))
+                .cloned()
+                .unwrap_or_else(|| vec![file.device.clone()]);
+            let known = state
+                .omitted_prefix_sources
+                .entry(prefix.clone())
+                .or_default();
+            known.extend(writers);
+            known.sort();
+            known.dedup();
+        }
+    }
     for (device, at) in &file.seen {
         state.see(device, *at);
     }
@@ -2019,12 +2097,32 @@ pub fn compact(
     } else {
         2 * options.tombstone_ttl
     };
-    let mut records = IndexMap::new();
-    let mut dropped = Vec::new();
-    let mut omitted_keys = Vec::new();
     let allow_omitted_prefixes = options
         .allow_omitted_prefixes
         .is_none_or(|allow| allow(state));
+    let mut omission_sources = state.omitted_prefix_sources.clone();
+    let local_omissions = if allow_omitted_prefixes {
+        options.snapshot_omitted_prefixes.clone()
+    } else {
+        Vec::new()
+    };
+    for (prefix, writers) in &mut omission_sources {
+        if local_omissions.contains(prefix) || !writers.iter().any(|writer| writer == device) {
+            continue;
+        }
+        writers.retain(|writer| writer != device);
+    }
+    omission_sources.retain(|_, writers| !writers.is_empty());
+    for prefix in &local_omissions {
+        let writers = omission_sources.entry(prefix.clone()).or_default();
+        writers.push(device.to_owned());
+        writers.sort();
+        writers.dedup();
+    }
+    let omitted_prefixes: Vec<String> = omission_sources.keys().cloned().collect();
+    let mut records = IndexMap::new();
+    let mut dropped = Vec::new();
+    let mut omitted_keys = Vec::new();
     for (key, record) in &state.records {
         let drop = if record.v.is_null() {
             now - hlc_wall(&record.h) > ttl
@@ -2061,11 +2159,8 @@ pub fn compact(
         at: now,
         vv: vv.clone(),
         seen: state.seen.clone(),
-        omitted_prefixes: Some(if allow_omitted_prefixes {
-            options.snapshot_omitted_prefixes.clone()
-        } else {
-            Vec::new()
-        }),
+        omitted_prefixes: Some(omitted_prefixes),
+        omitted_prefix_sources: (!omission_sources.is_empty()).then_some(omission_sources.clone()),
         disabled_prefixes: Some(options.disabled_prefixes.clone()),
         omitted_keys: Some(omitted_keys),
         records,
@@ -2094,6 +2189,7 @@ pub fn compact(
         },
     );
     state.snapshot_at = now;
+    state.omitted_prefix_sources = omission_sources;
     let ids = retired_by(&state.files, &id, &vv, now, options.prune_grace, true);
     prune(state, transport, scope, ids)?;
     Ok(true)

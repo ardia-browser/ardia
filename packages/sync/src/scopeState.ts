@@ -13,6 +13,7 @@ export type SnapshotFile = {
   vv: Record<string, number>;
   seen: Record<string, number>;
   omittedPrefixes?: string[];
+  omittedPrefixSources?: Record<string, string[]>;
   disabledPrefixes?: string[];
   omittedKeys?: string[];
   records: Record<string, SyncRecord>;
@@ -38,6 +39,7 @@ export type ScopeState = {
   journal?: LogFile[];
   seen: Record<string, number>;
   disabledPrefixes?: string[];
+  omittedPrefixSources?: Record<string, string[]>;
   joined: boolean;
   awaitRemote?: boolean;
   awaitSince?: number;

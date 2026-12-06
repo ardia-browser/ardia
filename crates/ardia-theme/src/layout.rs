@@ -124,7 +124,7 @@ impl PageFrame {
     }
 
     pub fn edge_watch_band(&self) -> f32 {
-        PEEK_EDGE_STRIP
+        self.inset.max(PEEK_EDGE_STRIP)
     }
 
     pub fn peek_hold_width(&self, sidebar_width: f32) -> f32 {
@@ -721,8 +721,8 @@ mod tests {
             PageFrame::default_window(9.0).docked_card_left(190.0),
             190.0
         );
-        assert_eq!(PageFrame::default_window(4.0).edge_watch_band(), 3.0);
-        assert_eq!(PageFrame::default_window(12.0).edge_watch_band(), 3.0);
+        assert_eq!(PageFrame::default_window(0.0).edge_watch_band(), 3.0);
+        assert_eq!(PageFrame::default_window(12.0).edge_watch_band(), 12.0);
         assert_eq!(PageFrame::default_window(9.0).peek_hold_width(190.0), 239.0);
     }
 

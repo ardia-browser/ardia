@@ -881,9 +881,7 @@ mod mac {
                     frame,
                     screen,
                     hold: watch_hold(&watch),
-                    strip: f64::from(
-                        ardia_theme::layout::PEEK_EDGE_STRIP * ardia_ui::scale::current(),
-                    ),
+                    strip: f64::from(watch.strip),
                     trailing: watch.trailing,
                 };
                 let probe = LiveProbe {

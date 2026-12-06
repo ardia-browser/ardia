@@ -294,7 +294,7 @@ impl BrowserWindowView {
             x,
             layout.trailing,
             layout.width,
-            reveal_band(dragging),
+            reveal_band(layout.edge_band, dragging),
         );
         let front = self.app_in_front();
         let Some(outcome) = self.sidebar_edge.peek.native(
@@ -409,6 +409,7 @@ impl BrowserWindowView {
         let holding = self.sidebar_edge.peek.gate.is_out();
         let hold_width = layout.frame.peek_hold_width(layout.sidebar_width);
         let native = SidebarEdgeWatch {
+            strip: layout.edge_band * crate::scale::current(),
             hold: edge_watch_width(holding, dragging, hold_width, layout.frame.inset)
                 * crate::scale::current(),
             trailing: layout.trailing,
@@ -425,7 +426,7 @@ impl BrowserWindowView {
         }
         let pointer = PointerWatch {
             holding,
-            band: reveal_band(dragging),
+            band: reveal_band(layout.edge_band, dragging),
             hold_width,
             trailing: layout.trailing,
             width: layout.width,

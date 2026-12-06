@@ -17,6 +17,7 @@ pub const EDGE_REACH: f32 = 24.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SidebarEdgeWatch {
     pub hold: f32,
+    pub strip: f32,
     pub trailing: bool,
     pub while_pressed: bool,
 }
@@ -65,11 +66,11 @@ pub fn edge_reveal_allowed(
     watches_edge && has_sidebar && !page_holds_pointer
 }
 
-pub fn reveal_band(dragging_tab: bool) -> f32 {
+pub fn reveal_band(edge_band: f32, dragging_tab: bool) -> f32 {
     if dragging_tab {
-        TAB_DRAG_EDGE_STRIP
+        edge_band.max(TAB_DRAG_EDGE_STRIP)
     } else {
-        PEEK_EDGE_STRIP
+        edge_band
     }
 }
 
@@ -77,7 +78,7 @@ pub fn edge_watch_width(holding: bool, dragging_tab: bool, hold_width: f32, inse
     if holding {
         hold_width
     } else if dragging_tab {
-        TAB_DRAG_EDGE_STRIP
+        inset.max(TAB_DRAG_EDGE_STRIP)
     } else if edge_strip_over_page(inset) {
         PEEK_EDGE_STRIP
     } else {
@@ -483,25 +484,26 @@ mod tests {
     }
 
     #[test]
-    fn the_reveal_band_is_three_points_and_eight_while_dragging_a_tab() {
-        assert_eq!(reveal_band(false), 3.0);
-        assert_eq!(reveal_band(true), 8.0);
-        let rest = watch(false, reveal_band(false));
+    fn the_reveal_band_covers_the_frame_on_either_side() {
+        assert_eq!(reveal_band(9.0, false), 9.0);
+        assert_eq!(reveal_band(3.0, true), 8.0);
+        let rest = watch(false, reveal_band(9.0, false));
         assert!(rest.over(0.0, 300.0));
         assert!(rest.over(2.9, 300.0));
-        assert!(!rest.over(3.0, 300.0));
-        assert!(!rest.over(5.0, 300.0));
+        assert!(rest.over(3.0, 300.0));
+        assert!(rest.over(5.0, 300.0));
+        assert!(!rest.over(9.0, 300.0));
         assert!(rest.over(-24.0, 300.0));
         assert!(!rest.over(-24.5, 300.0));
-        let dragging = watch(false, reveal_band(true));
+        let dragging = watch(false, reveal_band(3.0, true));
         assert!(dragging.over(7.0, 300.0));
         assert!(!dragging.over(8.0, 300.0));
         let trailing = PointerWatch {
             trailing: true,
             ..rest
         };
-        assert!(trailing.over(997.0, 10.0));
-        assert!(!trailing.over(996.5, 10.0));
+        assert!(trailing.over(991.0, 10.0));
+        assert!(!trailing.over(990.5, 10.0));
         assert!(trailing.over(1020.0, 10.0));
     }
 
@@ -522,7 +524,7 @@ mod tests {
     #[test]
     fn the_native_watch_width_follows_the_old_dock() {
         assert_eq!(edge_watch_width(true, false, 239.0, 9.0), 239.0);
-        assert_eq!(edge_watch_width(false, true, 239.0, 9.0), 8.0);
+        assert_eq!(edge_watch_width(false, true, 239.0, 9.0), 9.0);
         assert_eq!(edge_watch_width(false, false, 239.0, 9.0), 0.0);
         assert_eq!(edge_watch_width(false, false, 239.0, 3.0), 0.0);
         assert_eq!(edge_watch_width(false, false, 239.0, 2.0), 3.0);

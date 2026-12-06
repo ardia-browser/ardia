@@ -590,7 +590,7 @@ impl TrayMotion {
         if width <= 0.0 {
             return;
         }
-        let current = -f32::from(self.scroll.offset().x);
+        let current = -crate::scale::points(self.scroll.offset().x);
         if !self.restored {
             self.restored = true;
             let saved = SAVED_STRIP_X.with(Cell::get);
@@ -987,6 +987,7 @@ impl RenderOnce for ProfileTray {
         });
         div()
             .id("profile-tray")
+            .debug_selector(|| "profile-tray".into())
             .flex_1()
             .min_w_0()
             .rounded(px((PILL_HEIGHT + TRAY_PAD * 2.) / 2.))
@@ -999,9 +1000,21 @@ impl RenderOnce for ProfileTray {
                 div()
                     .id("profile-tray-scroll")
                     .relative()
+                    .flex()
                     .w_full()
                     .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
                     .track_scroll(&scroll)
+                    .on_scroll({
+                        let scroll = scroll.clone();
+                        move |event, window, cx| {
+                            let delta = event.delta.pixel_delta(window.line_height());
+                            if scroll.max_offset().x > Pixels::ZERO && delta.x.abs() > delta.y.abs()
+                            {
+                                cx.stop_propagation();
+                            }
+                        }
+                    })
                     .child(
                         canvas(
                             move |bounds, _, _| {

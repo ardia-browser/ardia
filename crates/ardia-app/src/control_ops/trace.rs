@@ -352,19 +352,22 @@ fn build_model(raw: &[Value]) -> Model {
     let targets = target_frames_of(&events, &main_frame);
     if let Some(nav) = &navigation {
         let started = nav.ts;
-        let until = events
+        let until_index = events
             .iter()
+            .enumerate()
             .skip(nav.index + 1)
-            .find(|ev| ev.name == "navigationStart" && in_main_frame(ev, &main_frame))
-            .map_or(f64::INFINITY, |ev| ev.ts);
+            .find(|(_, ev)| ev.name == "navigationStart" && in_main_frame(ev, &main_frame))
+            .map_or(events.len(), |(index, _)| index);
+        let until = events.get(until_index).map_or(f64::INFINITY, |ev| ev.ts);
         let from = started - NAVIGATION_SLACK_US;
         events = events
             .into_iter()
-            .filter_map(|mut ev| {
+            .enumerate()
+            .filter_map(|(index, mut ev)| {
                 if ev.ph == "M" {
                     return Some(ev);
                 }
-                if ev.ts >= from && ev.ts < until {
+                if ev.ts >= from && index < until_index {
                     if ev.ts + ev.dur > until {
                         ev.dur = until - ev.ts;
                     }
@@ -1280,6 +1283,7 @@ mod tests {
                 0.0,
                 navigation("https://a.test/", "n1")
             ),
+            event("Paint", "X", 1000.0, 0.0, json!({})),
             event(
                 "navigationStart",
                 "I",
@@ -1291,6 +1295,7 @@ mod tests {
         ]);
         let result = analyze_trace(&trace);
         assert_eq!(result["navigation"]["navigationId"], "n1");
+        assert_eq!(result["counts"]["events"], 3);
         assert_eq!(result["counts"]["longTasks"], 0);
     }
 }

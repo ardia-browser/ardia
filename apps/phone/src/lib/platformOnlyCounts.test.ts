@@ -49,20 +49,28 @@ async function usageRecordOn(platform: "ios" | "android", fields: Counted[] = []
 }
 
 test("on Android, usage counts leave out iPhone-only counts instead of sending them as 0", async () => {
-  const properties = (await usageRecordOn("android", ["browse_for_me_opened", "page_summaries_pinched", "talk_to_me_answers_read"])).properties;
+  const properties = (await usageRecordOn("android", ["browse_for_me_opened", "page_summaries_pinched", "talk_to_me_answers_read", "scroll_capture_started", "scroll_capture_ended_complete", "scroll_capture_ended_cancelled", "scroll_capture_failed"])).properties;
   assert.equal(properties.glass_doze_misses, undefined, "iPhone-only count sent on Android");
   assert.equal(properties.browse_for_me_opened, 1);
   assert.equal(properties.page_summaries_pinched, 1);
   assert.equal(properties.talk_to_me_answers_read, 1);
   assert.equal(properties.app_update_checks, 0);
   assert.equal(properties.app_update_installs_completed, 0);
+  assert.equal(properties.scroll_capture_started, 1);
+  assert.equal(properties.scroll_capture_ended_complete, 1);
+  assert.equal(properties.scroll_capture_ended_cancelled, 1);
+  assert.equal(properties.scroll_capture_failed, 1);
 });
 
 test("on iPhone, usage counts leave out Android-only counts instead of sending them as 0", async () => {
-  const properties = (await usageRecordOn("ios")).properties;
+  const properties = (await usageRecordOn("ios", ["scroll_capture_started", "scroll_capture_ended_complete", "scroll_capture_ended_cancelled", "scroll_capture_failed"])).properties;
   assert.equal(properties.app_update_checks, undefined, "Android-only count sent on iPhone");
   assert.equal(properties.app_update_installs_completed, undefined, "Android update count sent on iPhone");
   assert.equal(properties.page_tone_samples_discarded, undefined, "Android-only page color count sent on iPhone");
   assert.equal(properties.page_blank_frames_held, undefined, "Android-only tab swipe count sent on iPhone");
+  assert.equal(properties.scroll_capture_started, undefined, "Android-only scroll capture count sent on iPhone");
+  assert.equal(properties.scroll_capture_ended_complete, undefined);
+  assert.equal(properties.scroll_capture_ended_cancelled, undefined);
+  assert.equal(properties.scroll_capture_failed, undefined);
   assert.equal(properties.glass_doze_misses, 0);
 });

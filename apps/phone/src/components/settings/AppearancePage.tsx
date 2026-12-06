@@ -2,6 +2,7 @@ import { useContext, useEffect, useMemo, useRef, type ReactNode, type Ref } from
 import { themeAccent, themePalette } from "@ardia/core/src/theme.ts";
 import { Pressable, StyleSheet, Text, View, type ViewInstance } from "react-native";
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import { contrastBetween } from "../../lib/color";
 import { linearGradientCss } from "../../lib/gradient";
 import { wallpaperColorsEnabled } from "../../lib/material/schemePick";
 import { rainbow } from "../../lib/themeEditor";
@@ -15,7 +16,7 @@ import { usePreferences } from "../../state/settings/hooks";
 import { popSettings, pushSettings } from "../../state/settings/nav";
 import { matchMyMac } from "../../state/sync/actions";
 import { useSyncEnabled } from "../../state/sync/hooks";
-import { capsule, concentricRadius, font, materialYouOffered, PROFILE_COLORS, settingsLayout, settingsMotion, settingsTint, space, Symbol, themeEditorLayout, useDesign, useProfileLook, useReduceMotion, useTheme, type ProfileColor, usePressStyle } from "../ui";
+import { capsule, concentricRadius, font, ink, materialYouOffered, PROFILE_COLORS, settingsLayout, settingsMotion, settingsTint, space, Symbol, themeEditorLayout, useDesign, useProfileLook, useReduceMotion, useTheme, type ProfileColor, usePressStyle } from "../ui";
 import { MaterialCheckRow, MaterialSettingsLeading } from "./MaterialSettingsKit";
 import { useMaterialYouSwitch } from "./materialYouSwitch";
 import { Divider, Group, IconTile, NavRow, SettingsFormColorsContext, SettingsPage, ToggleRow } from "./SettingsKit";
@@ -163,16 +164,19 @@ function InterfaceSpecimen({ choice, selected, selectedRef, onPress }: { choice:
       accessibilityLabel={label}
       accessibilityState={{ checked: selected }}
       onPress={onPress}
-      style={[styles.specimen, { backgroundColor: theme.tertiaryFill, borderColor: selected ? theme.formAccent : theme.separator }]}
+      style={styles.specimen}
     >
       {({ pressed }) => (
         <>
-          {pressed ? <View pointerEvents="none" style={[styles.specimenPress, { backgroundColor: theme.rowHighlight }]} /> : null}
-          <InterfaceDeckPreview choice={choice} />
-          <Text style={[font.footnote, styles.specimenLabel, { color: theme.label }]}>{label}</Text>
-          <View style={styles.specimenCheck}>
-            {selected ? <Symbol name="checkmark" size={13} color={theme.formAccent} /> : null}
+          <View style={[styles.specimenRing, { borderColor: selected ? theme.formAccent : ink.clear }, pressed ? styles.specimenPressed : null]}>
+            <InterfaceDeckPreview choice={choice} />
+            {selected ? (
+              <View pointerEvents="none" style={[styles.specimenCheck, { backgroundColor: theme.formAccent }]}>
+                <Symbol name="checkmark" size={10} color={contrastBetween(theme.formAccent, ink.white) >= contrastBetween(theme.formAccent, ink.black) ? ink.white : ink.black} />
+              </View>
+            ) : null}
           </View>
+          <Text numberOfLines={1} style={[font.caption, styles.specimenLabel, selected ? styles.specimenLabelSelected : null, { color: selected ? theme.label : theme.secondaryLabel }]}>{label}</Text>
         </>
       )}
     </Pressable>
@@ -322,14 +326,20 @@ const RING = settingsLayout.swatch + (settingsLayout.swatchGap + settingsLayout.
 
 const PICKED_DISC = (RING - 2 * (2 * (settingsLayout.swatchGap + settingsLayout.swatchRing) - settingsLayout.swatchRing)) / settingsLayout.swatch;
 
+const SPECIMEN_RADIUS = 9;
+const SPECIMEN_RING = 2;
+const SPECIMEN_RING_GAP = 2;
+
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   optionSpacing: { gap: space.xxl },
-  specimens: { flexDirection: "row", gap: space.xs, padding: space.s },
-  specimen: { flex: 1, gap: space.xs, padding: space.xs, borderRadius: 14, borderWidth: 1, alignItems: "stretch" },
-  specimenPress: { ...StyleSheet.absoluteFill, borderRadius: 13 },
+  specimens: { flexDirection: "row", gap: space.s, paddingHorizontal: space.m, paddingTop: space.m, paddingBottom: space.s },
+  specimen: { flex: 1, gap: space.xs, alignItems: "stretch" },
+  specimenRing: { padding: SPECIMEN_RING_GAP, borderWidth: SPECIMEN_RING, borderRadius: SPECIMEN_RADIUS + SPECIMEN_RING_GAP + SPECIMEN_RING },
+  specimenPressed: { opacity: 0.6 },
   specimenLabel: { textAlign: "center" },
-  specimenCheck: { height: 14, alignItems: "center", justifyContent: "center" },
+  specimenLabelSelected: { fontWeight: "600" },
+  specimenCheck: { position: "absolute", top: SPECIMEN_RING_GAP + space.xs, left: SPECIMEN_RING_GAP + space.xs, width: 16, height: 16, borderRadius: capsule(16), alignItems: "center", justifyContent: "center", elevation: 2 },
   previewBox: { padding: space.m },
   picturesBox: { paddingHorizontal: settingsLayout.rowInset },
   row: { flexDirection: "row", alignItems: "center", gap: space.s, minHeight: settingsLayout.rowMinHeight, paddingHorizontal: settingsLayout.rowInset, paddingVertical: space.s },

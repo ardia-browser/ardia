@@ -24,15 +24,17 @@ export function InterfaceDeckPreview({ choice }: { choice: InterfaceStyleChoice 
   const surface = choice === "glass" && !reduced ? "glass" : "classic";
   const dark = material ? materialDark : theme.dark;
   const page = dark ? appearancePreviewInk.dark : appearancePreviewInk.light;
-  const otherPage = dark ? appearancePreviewInk.light : appearancePreviewInk.dark;
   const accent = material ? scheme.primary : look.swatch;
   const wash = mixColors(theme.canvas, accent, dark ? 0.22 : 0.20);
   const backdrop = `linear-gradient(135deg, ${theme.canvas}, ${wash})`;
+  const sceneBase = material ? scheme.surface : theme.canvas;
+  const backPage = mixColors(page.page, sceneBase, 0.55);
+  const middlePage = mixColors(page.page, sceneBase, 0.28);
   const sceneColors = material ? { backgroundColor: scheme.surface } : { backgroundColor: theme.canvas, experimental_backgroundImage: backdrop };
   const cards = (
     <View style={[styles.scene, sceneColors]}>
-      <View style={[styles.card, styles.backCard, { backgroundColor: otherPage.page, borderColor: otherPage.rule }]} />
-      <View style={[styles.card, styles.middleCard, { backgroundColor: otherPage.page, borderColor: otherPage.rule }]} />
+      <View style={[styles.card, styles.backCard, { backgroundColor: backPage, borderColor: page.rule }]} />
+      <View style={[styles.card, styles.middleCard, { backgroundColor: middlePage, borderColor: page.rule }]} />
       <View style={[styles.card, styles.frontCard, { backgroundColor: page.page, borderColor: page.rule }]}>
         <View style={[styles.line, { backgroundColor: page.rule }]} />
         <View style={[styles.line, styles.accentLine, { backgroundColor: withAlpha(accent, 0.55) }]} />

@@ -7,6 +7,7 @@ use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use ardia_state::tabs::Tab;
 use ardia_theme::layout::sidebar;
+use ardia_theme::motion::Spring;
 use ardia_theme::{
     DockFill, DockGlyph, DockRing, DockSelection, IconTheme, SelectionStyle, dock_selection,
 };

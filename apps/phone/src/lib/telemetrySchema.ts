@@ -324,7 +324,7 @@ export function counted(state: DailyCounts | null, field: Counted, today: string
 
 export function usageProps(counts: DailyCounts, platform: string): EventProps<"usage_counts"> {
   const hidden = notOfferedOn(platform);
-  return Object.fromEntries(COUNTED.filter((field) => !hidden.includes(field)).map((field) => [field, counts[field]])) as EventProps<"usage_counts">;
+  return Object.fromEntries(COUNTED.filter((field) => !hidden.includes(field)).map((field) => [field, counts[field]])) as unknown as EventProps<"usage_counts">;
 }
 
 export const passwordsUsageProps = (counts: DailyCounts) =>

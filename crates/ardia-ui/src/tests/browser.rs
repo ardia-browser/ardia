@@ -619,6 +619,20 @@ fn command_s_hides_the_sidebar_and_the_edge_peeks_it_back(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+#[cfg(target_os = "macos")]
+fn native_titlebar_stays_visible_in_full_screen_with_tucked_lights(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    b.hide_sidebar(cx);
+    assert!(!cx.native_titlebar_visible(b.handle.into()));
+    b.handle
+        .update(cx, |_, window, _| window.toggle_fullscreen())
+        .expect("open");
+    cx.run_until_parked();
+    b.redraw(cx);
+    assert!(cx.native_titlebar_visible(b.handle.into()));
+}
+
+#[gpui::test]
 fn the_sidebar_peek_closes_two_hundred_ms_after_the_pointer_leaves(cx: &mut TestAppContext) {
     let b = H::open(cx);
     b.hide_sidebar(cx);

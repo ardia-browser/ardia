@@ -4415,7 +4415,7 @@ impl BrowserWindowView {
             .unwrap_or_else(|| tucked_traffic_lights(ardia_theme::layout::lights::CENTER[1]));
         self.backdrop.place_lights(origin, window);
         #[cfg(target_os = "macos")]
-        window.set_native_titlebar_visibility(layout.lights.is_some());
+        window.set_native_titlebar_visibility(layout.lights.is_some() || window.is_fullscreen());
         fading
     }
 

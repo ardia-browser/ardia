@@ -7,6 +7,13 @@ pub const CLOSE_TAB_BELOW_FALLBACKS: &str = "close_tab_below_fallbacks";
 const FEW_CLOSED_PER_WINDOW: usize = 8;
 const FEW_CANDIDATES: usize = 16;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RecordClosed {
+    None,
+    Local,
+    Elsewhere,
+}
+
 impl Tx<'_> {
     fn close_activation(
         &self,
@@ -297,6 +304,7 @@ impl Tx<'_> {
             pinned_tile: false,
             pin_key: tab.pin_key.clone(),
             small,
+            closed_elsewhere: false,
             extra: Default::default(),
         }
     }
@@ -395,7 +403,12 @@ impl Tx<'_> {
     }
 
     pub(crate) fn remove_tabs(&mut self, ids: &[TabId], record: bool) -> Vec<ClosedTab> {
-        self.remove_tabs_after(ids, record, None)
+        let mode = if record {
+            RecordClosed::Local
+        } else {
+            RecordClosed::None
+        };
+        self.remove_tabs_recording(ids, mode, None)
     }
 
     pub(super) fn above_group_pick(&self, g: &TabGroup) -> Option<(WindowId, ProfileId, TabId)> {
@@ -447,6 +460,21 @@ impl Tx<'_> {
         record: bool,
         group_pick: Option<(WindowId, ProfileId, TabId)>,
     ) -> Vec<ClosedTab> {
+        let mode = if record {
+            RecordClosed::Local
+        } else {
+            RecordClosed::None
+        };
+        self.remove_tabs_recording(ids, mode, group_pick)
+    }
+
+    fn remove_tabs_recording(
+        &mut self,
+        ids: &[TabId],
+        record_mode: RecordClosed,
+        group_pick: Option<(WindowId, ProfileId, TabId)>,
+    ) -> Vec<ClosedTab> {
+        let record = record_mode != RecordClosed::None;
         let gone: HashSet<TabId> = ids
             .iter()
             .filter(|id| self.s.tabs.contains_key(*id))
@@ -638,8 +666,15 @@ impl Tx<'_> {
                 self.activate(&active);
             }
         }
-        if record && !closed.is_empty() {
-            self.closed_mut().push_tabs(closed.iter().cloned());
+        match record_mode {
+            RecordClosed::Local if !closed.is_empty() => {
+                self.closed_mut().push_tabs(closed.iter().cloned());
+            }
+            RecordClosed::Elsewhere if !closed.is_empty() => {
+                self.closed_mut()
+                    .push_closed_elsewhere(closed.iter().cloned());
+            }
+            _ => {}
         }
         closed
     }
@@ -703,7 +738,10 @@ impl Tx<'_> {
             .filter(|id| self.s.tabs.contains_key(*id) && !self.s.in_pinned_container(id.as_str()))
             .cloned()
             .collect();
-        self.close_tabs_recording(&regular, false, true);
+        if regular.is_empty() {
+            return;
+        }
+        self.close_tabs_with_mode(&regular, false, RecordClosed::Elsewhere);
     }
 
     pub(super) fn close_tabs_recording(
@@ -712,6 +750,21 @@ impl Tx<'_> {
         last_closes_window: bool,
         record: bool,
     ) {
+        let mode = if record {
+            RecordClosed::Local
+        } else {
+            RecordClosed::None
+        };
+        self.close_tabs_with_mode(ids, last_closes_window, mode);
+    }
+
+    fn close_tabs_with_mode(
+        &mut self,
+        ids: &[TabId],
+        last_closes_window: bool,
+        record_mode: RecordClosed,
+    ) {
+        let record_pinned = record_mode == RecordClosed::Local;
         let peeks: Vec<WindowId> = ids
             .iter()
             .filter_map(|id| self.s.tabs.get(id))
@@ -725,7 +778,7 @@ impl Tx<'_> {
             .iter()
             .filter(|id| self.s.tabs.contains_key(*id))
             .cloned()
-            .partition(|id| record && self.s.in_pinned_container(id.as_str()));
+            .partition(|id| record_pinned && self.s.in_pinned_container(id.as_str()));
         let left_top_apps = self.pinned_panes(&pinned);
         self.forget_returns_to(&left_top_apps);
         self.close_pinned(&pinned);
@@ -801,7 +854,7 @@ impl Tx<'_> {
                 }
             }
         }
-        self.remove_tabs(&regular, record);
+        self.remove_tabs_recording(&regular, record_mode, None);
         self.forget_returns_to(&left_top_apps);
         if switched > 0 {
             self.out

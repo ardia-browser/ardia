@@ -252,7 +252,17 @@ fn a_switch_flipped_mid_search_keeps_the_search_until_settings_is_left_and_reope
     assert_eq!(texts(cx), (String::new(), String::new()));
     assert!(bounds(cx, handle.into(), "settings-pane:General").is_some());
     assert_eq!(sharing.take_one("settings_reopens_cleared_search"), 1);
+    assert_eq!(sharing.take_one("settings_searches_dropped"), 0);
     activate(cx, browser);
     assert!(bring_forward(cx, handle.into()));
+    assert_eq!(sharing.take_one("settings_reopens_cleared_search"), 0);
+
+    click(cx, handle.into(), "settings-search");
+    cx.simulate_input(handle.into(), "outlines");
+    cx.run_until_parked();
+    cx.update(|cx| crate::settings::request_pane(Pane::Shortcuts, cx));
+    cx.run_until_parked();
+    assert_eq!(texts(cx), (String::new(), String::new()));
+    assert_eq!(sharing.take_one("settings_searches_dropped"), 1);
     assert_eq!(sharing.take_one("settings_reopens_cleared_search"), 0);
 }

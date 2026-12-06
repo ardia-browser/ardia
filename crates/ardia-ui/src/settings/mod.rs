@@ -465,6 +465,9 @@ impl SettingsWindowView {
         cx: &mut Context<Self>,
     ) {
         self.stop_recording(cx);
+        if !self.query.trim().is_empty() {
+            ardia_telemetry::counts::count("settings_searches_dropped");
+        }
         self.drop_searches(cx);
         if self.automations.has_sheet() {
             automations::close_sheet(self, cx);
@@ -590,9 +593,6 @@ impl SettingsWindowView {
         self.search.update(cx, |input, cx| input.clear(cx));
         if self.query.is_empty() {
             return false;
-        }
-        if !self.query.trim().is_empty() {
-            ardia_telemetry::counts::count("settings_searches_dropped");
         }
         self.query.clear();
         self.selected_result = 0;

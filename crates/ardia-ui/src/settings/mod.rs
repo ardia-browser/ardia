@@ -267,13 +267,17 @@ impl SettingsWindowView {
         crate::scale::sync(&state, cx);
         crate::look::note_window_glass(window);
         let look = Look::new(&state, "", window.appearance());
-        let search = cx.new(|cx| TextInput::new("Search", cx));
-        let shortcut_search = cx.new(|cx| TextInput::new("Search menu commands", cx));
-        let profile_name = cx.new(|cx| TextInput::new("", cx).labelled("Name"));
-        let sheet_amount = cx.new(|cx| TextInput::new("", cx).labelled("Close unused tabs after"));
-        let new_tab_url = cx.new(|cx| TextInput::new("New Tab page", cx));
-        let rename_input = cx.new(|cx| TextInput::new("Profile name", cx));
-        let site_input = cx.new(|cx| TextInput::new("youtube.com", cx));
+        let search = cx.new(|cx| TextInput::new("Search", cx).tab_to_next());
+        let shortcut_search = cx.new(|cx| TextInput::new("Search menu commands", cx).tab_to_next());
+        let profile_name = cx.new(|cx| TextInput::new("", cx).tab_to_next().labelled("Name"));
+        let sheet_amount = cx.new(|cx| {
+            TextInput::new("", cx)
+                .tab_to_next()
+                .labelled("Close unused tabs after")
+        });
+        let new_tab_url = cx.new(|cx| TextInput::new("New Tab page", cx).tab_to_next());
+        let rename_input = cx.new(|cx| TextInput::new("Profile name", cx).tab_to_next());
+        let site_input = cx.new(|cx| TextInput::new("youtube.com", cx).tab_to_next());
         let style = Self::input_style(&look);
         search.update(cx, |input, cx| input.set_style(style, cx));
         shortcut_search.update(cx, |input, cx| input.set_style(style, cx));
@@ -315,10 +319,6 @@ impl SettingsWindowView {
             cx.subscribe_in(&new_tab_url, window, Self::on_new_tab_url),
             cx.subscribe_in(&rename_input, window, Self::on_rename_input),
             cx.subscribe_in(&site_input, window, Self::on_site_input),
-            cx.subscribe_in(&search, window, Self::tab_out_of_field),
-            cx.subscribe_in(&shortcut_search, window, Self::tab_out_of_field),
-            cx.subscribe_in(&profile_name, window, Self::tab_out_of_field),
-            cx.subscribe_in(&new_tab_url, window, Self::tab_out_of_field),
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.sync(Topics::ALL, window, cx)
             }),
@@ -2104,19 +2104,6 @@ impl SettingsWindowView {
         if back {
             window.focus_prev(cx);
         } else {
-            window.focus_next(cx);
-        }
-    }
-
-    fn tab_out_of_field(
-        &mut self,
-        _: &Entity<TextInput>,
-        event: &InputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if matches!(event, InputEvent::Tab) && self.recording.is_none() {
-            ardia_telemetry::counts::count("settings_tab_moves");
             window.focus_next(cx);
         }
     }

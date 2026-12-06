@@ -510,6 +510,7 @@ struct TrayMotion {
     slots: HashMap<ProfileId, (f32, f32)>,
     content_left: Rc<Cell<f32>>,
     view_width: Rc<Cell<f32>>,
+    width_asked: Rc<Cell<f32>>,
     shown: Option<ProfileId>,
     thumb: SpringPair,
     offsets: HashMap<ProfileId, Tween>,
@@ -553,6 +554,7 @@ impl TrayMotion {
             slots: HashMap::new(),
             content_left: Rc::new(Cell::new(0.0)),
             view_width: Rc::new(Cell::new(0.0)),
+            width_asked: Rc::new(Cell::new(0.0)),
             shown: None,
             thumb: SpringPair::at((0.0, 0.0)),
             offsets: HashMap::new(),
@@ -745,6 +747,14 @@ pub fn reveal_target(scroll_x: f32, view_width: f32, slot_x: f32, slot_width: f3
 pub fn pill_in_view(scroll_x: f32, view_width: f32, slot_x: f32, slot_width: f32) -> bool {
     let left = slot_x + TRAY_PAD;
     left >= scroll_x - LAYOUT_SLACK && left + slot_width <= scroll_x + view_width + LAYOUT_SLACK
+}
+
+pub fn crossed_slack(baseline: &Cell<f32>, width: f32) -> bool {
+    let crossed = (baseline.get() - width).abs() > LAYOUT_SLACK;
+    if crossed {
+        baseline.set(width);
+    }
+    crossed
 }
 
 pub fn follow_reveal(
@@ -1035,6 +1045,7 @@ impl RenderOnce for ProfileTray {
         .size_full();
         let content_origin = Rc::clone(&content_left);
         let width_cell = Rc::clone(&view_width);
+        let width_asked = Rc::clone(&state.read(cx).width_asked);
         let pills = self.profiles.iter().enumerate().map(|(index, found)| {
             let id = found.id.clone();
             let chosen = selected.as_ref() == Some(&id);
@@ -1210,7 +1221,8 @@ impl RenderOnce for ProfileTray {
                         canvas(
                             move |bounds, window, _| {
                                 let width = crate::scale::points(bounds.size.width);
-                                if (width_cell.replace(width) - width).abs() > LAYOUT_SLACK {
+                                width_cell.set(width);
+                                if crossed_slack(&width_asked, width) {
                                     window.request_animation_frame();
                                 }
                             },
@@ -1321,6 +1333,17 @@ mod tests {
                 track_reveal(&mut seen, key("a", slot, width), before, scroll).unwrap_or(scroll);
         }
         scroll
+    }
+
+    #[test]
+    fn small_width_steps_add_up_to_a_follow_up_frame() {
+        let asked = Cell::new(500.0);
+        assert!(!crossed_slack(&asked, 499.6));
+        assert!(crossed_slack(&asked, 499.2));
+        assert_eq!(asked.get(), 499.2);
+        assert!(!crossed_slack(&asked, 499.0));
+        assert!(!crossed_slack(&asked, 498.8));
+        assert!(crossed_slack(&asked, 498.6));
     }
 
     #[test]

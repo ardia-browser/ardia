@@ -545,8 +545,32 @@ impl AppCoordinator {
     }
 
     fn turn_auto_pip_off_only_here(&self, tab: &TabId) {
-        self.set_site_setting_then(tab, model::AUTO_PIP, "block", |me| {
-            if me.store.snapshot().settings.auto_picture_in_picture {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let Some(window) = self
+            .store
+            .snapshot()
+            .tab(tab.as_str())
+            .map(|t| t.window_id.clone())
+        else {
+            return;
+        };
+        let turned_on_meanwhile = Arc::new(AtomicBool::new(false));
+        let seen = turned_on_meanwhile.clone();
+        let watch = self.store.subscribe(
+            ardia_state::Interest::Topics(ardia_state::Topics::SETTINGS),
+            move |update| {
+                if update.state.settings.auto_picture_in_picture {
+                    seen.store(true, Ordering::Release);
+                }
+            },
+        );
+        self.set_site_setting_then(tab, model::AUTO_PIP, "block", move |me| {
+            drop(watch);
+            let state = me.store.snapshot();
+            if turned_on_meanwhile.load(Ordering::Acquire)
+                || state.settings.auto_picture_in_picture
+                || state.window(window.as_str()).is_none()
+            {
                 return;
             }
             if let Err(problem) = me.dispatch_action(ardia_state::Action::UpdateSettings {
@@ -1014,69 +1038,141 @@ mod tests {
             .auto_picture_in_picture
     }
 
-    fn settle_until(world: &crate::tab_lifecycle::tests::World, done: impl Fn() -> bool) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !done() && std::time::Instant::now() < deadline {
+    fn set_auto_pip_everywhere(world: &crate::tab_lifecycle::tests::World, on: bool) {
+        world
+            .app
+            .dispatch_quietly(ardia_state::Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set(model::AUTO_PIP, on),
+                from_sync: false,
+            });
+        world.pump();
+        assert_eq!(auto_pip_everywhere(world), on);
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum WhilePending {
+        Nothing,
+        ToggleOnThenOff,
+        CloseItsWindow,
+    }
+
+    fn off_only_here(accepts: bool, meanwhile: WhilePending) -> bool {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = crate::tab_lifecycle::tests::World::new(1);
+        let tab = world.hidden[0].clone();
+        let blocked_here = Arc::new(AtomicBool::new(false));
+        let blocked = blocked_here.clone();
+        let reloads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reloaded = reloads.clone();
+        world
+            .engine
+            .set_service_handler("ac_site_settings_get", move |_, _| {
+                reloaded.fetch_add(1, Ordering::SeqCst);
+                Ok(json!({ model::AUTO_PIP: { "value": "allow", "isDefault": true } }))
+            });
+        world
+            .engine
+            .set_service_handler("ac_site_settings_set", move |_, args| {
+                if !accepts {
+                    return Err(ardia_engine::EngineError::failed("rejected"));
+                }
+                blocked.store(
+                    args["type"] == model::AUTO_PIP && args["value"] == "block",
+                    Ordering::SeqCst,
+                );
+                Ok(json!({ "ok": true }))
+            });
+        set_auto_pip_everywhere(&world, false);
+        if meanwhile == WhilePending::CloseItsWindow {
+            world.app.dispatch_quietly(ardia_state::Action::OpenWindow {
+                kind: ardia_state::windows::WindowKind::Main,
+                profile: None,
+                url: Some("https://other.example/".into()),
+                frame: None,
+            });
             world.pump();
-            world.app.poll_parked();
+        }
+        world.engine.gate().hold_services(&["ac_site_settings_set"]);
+        world
+            .app
+            .site_answer_for(tab.clone(), SiteAnswer::AutoPipOffOnlyHere);
+        world.pump();
+        world.app.poll_parked();
+        assert!(
+            !auto_pip_everywhere(&world),
+            "the switch waits for the site block to be saved"
+        );
+        match meanwhile {
+            WhilePending::Nothing => {}
+            WhilePending::ToggleOnThenOff => {
+                set_auto_pip_everywhere(&world, true);
+                set_auto_pip_everywhere(&world, false);
+            }
+            WhilePending::CloseItsWindow => {
+                let window = world
+                    .app
+                    .store()
+                    .snapshot()
+                    .tab(tab.as_str())
+                    .map(|t| t.window_id.clone())
+                    .expect("the tab's window");
+                world
+                    .app
+                    .dispatch_quietly(ardia_state::Action::CloseWindow { window });
+                world.pump();
+                assert!(!world.app.store().snapshot().window_order.is_empty());
+            }
+        }
+        let held = world.engine.gate().held();
+        assert_eq!(held.len(), 1, "one site write waits on the engine");
+        let parked = world.app.poll_parked();
+        let reloads_before = reloads.load(Ordering::SeqCst);
+        assert!(world.engine.gate().release(held[0].id));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while world.app.poll_parked() >= parked && std::time::Instant::now() < deadline {
+            world.pump();
             std::thread::yield_now();
         }
+        world.pump();
+        assert!(
+            world.app.poll_parked() < parked,
+            "the save reply was consumed"
+        );
+        assert!(world.engine.gate().held().is_empty());
+        if meanwhile != WhilePending::CloseItsWindow {
+            assert!(
+                reloads.load(Ordering::SeqCst) > reloads_before,
+                "the panel reloads once the reply is handled"
+            );
+        }
+        assert_eq!(blocked_here.load(Ordering::SeqCst), accepts);
+        auto_pip_everywhere(&world)
     }
 
     #[test]
     fn off_for_this_site_turns_auto_pip_back_on_only_once_the_site_block_is_saved() {
-        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-        for accepts in [false, true] {
-            let _scope = crate::control_scope::ControlScope::isolated();
-            let world = crate::tab_lifecycle::tests::World::new(1);
-            let tab = world.hidden[0].clone();
-            let writes = Arc::new(AtomicUsize::new(0));
-            let blocked_here = Arc::new(AtomicBool::new(false));
-            let (counted, blocked) = (writes.clone(), blocked_here.clone());
-            world
-                .engine
-                .set_service_handler("ac_site_settings_set", move |_, args| {
-                    counted.fetch_add(1, Ordering::SeqCst);
-                    if !accepts {
-                        return Err(ardia_engine::EngineError::failed("rejected"));
-                    }
-                    blocked.store(
-                        args["type"] == model::AUTO_PIP && args["value"] == "block",
-                        Ordering::SeqCst,
-                    );
-                    Ok(json!({ "ok": true }))
-                });
-            world
-                .app
-                .dispatch_quietly(ardia_state::Action::UpdateSettings {
-                    patch: ardia_state::settings::SettingsPatch::new().set(model::AUTO_PIP, false),
-                    from_sync: false,
-                });
-            world.pump();
-            assert!(!auto_pip_everywhere(&world));
-            world.engine.gate().hold_services(&["ac_site_settings_set"]);
-            world
-                .app
-                .site_answer_for(tab, SiteAnswer::AutoPipOffOnlyHere);
-            world.pump();
-            world.app.poll_parked();
-            assert!(
-                !auto_pip_everywhere(&world),
-                "the switch waits for the site block to be saved"
-            );
-            assert_eq!(world.engine.gate().release_all(), 1);
-            settle_until(&world, || {
-                writes.load(Ordering::SeqCst) > 0 && (!accepts || auto_pip_everywhere(&world))
-            });
-            world.pump();
-            assert_eq!(writes.load(Ordering::SeqCst), 1);
-            assert_eq!(blocked_here.load(Ordering::SeqCst), accepts);
-            assert_eq!(
-                auto_pip_everywhere(&world),
-                accepts,
-                "a rejected site block leaves Auto PiP off everywhere"
-            );
-        }
+        assert!(
+            !off_only_here(false, WhilePending::Nothing),
+            "a rejected site block leaves Auto PiP off everywhere"
+        );
+        assert!(off_only_here(true, WhilePending::Nothing));
+    }
+
+    #[test]
+    fn a_global_choice_made_while_the_site_block_saves_wins() {
+        assert!(
+            !off_only_here(true, WhilePending::ToggleOnThenOff),
+            "turning Auto PiP on and off again while the save is pending keeps it off"
+        );
+    }
+
+    #[test]
+    fn closing_the_window_cancels_turning_auto_pip_back_on() {
+        assert!(
+            !off_only_here(true, WhilePending::CloseItsWindow),
+            "the save lands but the closed window's choice no longer turns Auto PiP on"
+        );
     }
 
     #[test]

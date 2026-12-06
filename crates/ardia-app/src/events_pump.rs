@@ -1192,12 +1192,7 @@ impl AppCoordinator {
             EngineEvent::Unresponsive { tab } => {
                 log::info!("{tab} stopped responding");
             }
-            EngineEvent::TabOffered { offer } => {
-                log::info!(
-                    "the engine offered a tab for {} that this host doesn't adopt",
-                    offer.url
-                );
-            }
+            EngineEvent::TabOffered { offer } => self.take_tab_offer(offer),
             EngineEvent::PageMessage { tab, message } => {
                 if self.peek_page_message(tab, &message) {
                 } else if message.kind == "newTabLink" {

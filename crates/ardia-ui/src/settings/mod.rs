@@ -1982,6 +1982,8 @@ impl SettingsWindowView {
                 {
                     ardia_telemetry::counts::count(destination.count_name());
                     self.arrive(destination, window, cx);
+                } else {
+                    self.reopen(window, cx);
                 }
                 window.focus(&self.focus, cx);
             }

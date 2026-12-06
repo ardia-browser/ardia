@@ -143,12 +143,18 @@ fn settings_used_again_after_coming_back_keeps_its_search(cx: &mut TestAppContex
     click(cx, handle.into(), "profile-name");
     assert!(bring_forward(cx, handle.into()));
     assert_eq!(search(cx), "dark", "a click puts it in use");
+    cx.simulate_keystrokes(handle.into(), &chord("cmd-,"));
+    cx.run_until_parked();
+    assert_eq!(search(cx), "dark", "⌘, in Settings while in use keeps it");
 
     leave_and_return(cx);
     cx.simulate_keystrokes(handle.into(), &chord("cmd-,"));
     cx.run_until_parked();
-    assert!(bring_forward(cx, handle.into()));
-    assert_eq!(search(cx), "", "the key that asks for Settings isn't use");
+    assert_eq!(
+        search(cx),
+        "",
+        "⌘, in a Settings window that was left clears it, and isn't use"
+    );
 
     click(cx, handle.into(), "settings-search");
     cx.simulate_input(handle.into(), "dark");

@@ -2248,7 +2248,7 @@ pub fn compact(
     };
     let mut omission_policies = state.omission_policies.clone();
     if allow_omitted_prefixes {
-        let mut prefixes = local_omissions.clone();
+        let mut prefixes = local_omissions;
         prefixes.sort();
         prefixes.dedup();
         let previous = omission_policies.get(device);

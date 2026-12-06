@@ -505,10 +505,21 @@ impl AppCoordinator {
     }
 
     fn set_site_setting(&self, tab: &TabId, kind: &str, value: &str) {
+        self.set_site_setting_then(tab, kind, value, |_| {});
+    }
+
+    fn set_site_setting_then(
+        &self,
+        tab: &TabId,
+        kind: &str,
+        value: &str,
+        once_saved: impl FnOnce(&AppCoordinator) + 'static,
+    ) {
         if value == "block" {
             self.stop_blocked_webkit_capture(tab, kind);
         }
         if self.set_webkit_private_site_setting(tab, kind, value) {
+            once_saved(self);
             self.reload_site_settings(tab);
             return;
         }
@@ -521,11 +532,28 @@ impl AppCoordinator {
         let me = self.weak();
         let tab = tab.clone();
         self.spawn(async move {
-            if let Err(problem) = reply.await {
-                log::warn!("the site setting wasn't saved: {problem}");
+            let saved = reply.await;
+            let Some(me) = me.upgrade() else {
+                return;
+            };
+            match saved {
+                Ok(_) => once_saved(&me),
+                Err(problem) => log::warn!("the site setting wasn't saved: {problem}"),
             }
-            if let Some(me) = me.upgrade() {
-                me.reload_site_settings(&tab);
+            me.reload_site_settings(&tab);
+        });
+    }
+
+    fn turn_auto_pip_off_only_here(&self, tab: &TabId) {
+        self.set_site_setting_then(tab, model::AUTO_PIP, "block", |me| {
+            if me.store.snapshot().settings.auto_picture_in_picture {
+                return;
+            }
+            if let Err(problem) = me.dispatch_action(ardia_state::Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set(model::AUTO_PIP, true),
+                from_sync: false,
+            }) {
+                log::warn!("automatic picture in picture didn't turn back on: {problem}");
             }
         });
     }
@@ -841,6 +869,7 @@ impl AppCoordinator {
                     }
                 }
             }
+            SiteAnswer::AutoPipOffOnlyHere => self.turn_auto_pip_off_only_here(&tab),
             SiteAnswer::SetBlocking(on) => self.set_site_blocking(&tab, on),
             SiteAnswer::ClearData => self.clear_site_data(&tab),
             SiteAnswer::RestoreHidden(filters) => self.restore_hidden(&tab, filters),
@@ -975,6 +1004,80 @@ impl AppCoordinator {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn auto_pip_everywhere(world: &crate::tab_lifecycle::tests::World) -> bool {
+        world
+            .app
+            .store()
+            .snapshot()
+            .settings
+            .auto_picture_in_picture
+    }
+
+    fn settle_until(world: &crate::tab_lifecycle::tests::World, done: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !done() && std::time::Instant::now() < deadline {
+            world.pump();
+            world.app.poll_parked();
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn off_for_this_site_turns_auto_pip_back_on_only_once_the_site_block_is_saved() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        for accepts in [false, true] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let world = crate::tab_lifecycle::tests::World::new(1);
+            let tab = world.hidden[0].clone();
+            let writes = Arc::new(AtomicUsize::new(0));
+            let blocked_here = Arc::new(AtomicBool::new(false));
+            let (counted, blocked) = (writes.clone(), blocked_here.clone());
+            world
+                .engine
+                .set_service_handler("ac_site_settings_set", move |_, args| {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    if !accepts {
+                        return Err(ardia_engine::EngineError::failed("rejected"));
+                    }
+                    blocked.store(
+                        args["type"] == model::AUTO_PIP && args["value"] == "block",
+                        Ordering::SeqCst,
+                    );
+                    Ok(json!({ "ok": true }))
+                });
+            world
+                .app
+                .dispatch_quietly(ardia_state::Action::UpdateSettings {
+                    patch: ardia_state::settings::SettingsPatch::new().set(model::AUTO_PIP, false),
+                    from_sync: false,
+                });
+            world.pump();
+            assert!(!auto_pip_everywhere(&world));
+            world.engine.gate().hold_services(&["ac_site_settings_set"]);
+            world
+                .app
+                .site_answer_for(tab, SiteAnswer::AutoPipOffOnlyHere);
+            world.pump();
+            world.app.poll_parked();
+            assert!(
+                !auto_pip_everywhere(&world),
+                "the switch waits for the site block to be saved"
+            );
+            assert_eq!(world.engine.gate().release_all(), 1);
+            settle_until(&world, || {
+                writes.load(Ordering::SeqCst) > 0 && (!accepts || auto_pip_everywhere(&world))
+            });
+            world.pump();
+            assert_eq!(writes.load(Ordering::SeqCst), 1);
+            assert_eq!(blocked_here.load(Ordering::SeqCst), accepts);
+            assert_eq!(
+                auto_pip_everywhere(&world),
+                accepts,
+                "a rejected site block leaves Auto PiP off everywhere"
+            );
+        }
+    }
 
     #[test]
     fn each_external_app_request_is_counted_as_a_prompt_or_as_one_with_no_app() {

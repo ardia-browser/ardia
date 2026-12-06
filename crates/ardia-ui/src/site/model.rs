@@ -482,6 +482,7 @@ pub enum SiteAnswer {
         kind: String,
         value: SettingValue,
     },
+    AutoPipOffOnlyHere,
     SetBlocking(bool),
     ClearData,
     RestoreHidden(Vec<String>),
@@ -698,6 +699,9 @@ impl SiteAutoPip {
     }
 
     pub fn site_value_for(self, choice: AutoPip) -> Option<SettingValue> {
+        if self.blocks_here_before_turning_on(choice) {
+            return None;
+        }
         match choice {
             AutoPip::On if self.site_off => Some(SettingValue::Default),
             AutoPip::OffForSite if !self.site_off => Some(SettingValue::Block),
@@ -706,8 +710,19 @@ impl SiteAutoPip {
     }
 
     pub fn everywhere_for(self, choice: AutoPip) -> Option<bool> {
+        if self.blocks_here_before_turning_on(choice) {
+            return None;
+        }
         let wanted = choice != AutoPip::OffEverywhere;
         (wanted != self.everywhere).then_some(wanted)
+    }
+
+    pub fn blocks_here_before_turning_on(self, choice: AutoPip) -> bool {
+        choice == AutoPip::OffForSite && !self.everywhere
+    }
+
+    pub fn offered_by(settings: Option<&SiteSettings>) -> bool {
+        settings.is_some_and(|s| s.get(AUTO_PIP).is_some())
     }
 }
 
@@ -1546,10 +1561,23 @@ mod tests {
         assert_eq!(site_off.everywhere_for(AutoPip::On), None);
         assert_eq!(all_off.everywhere_for(AutoPip::On), Some(true));
         assert_eq!(all_off.site_value_for(AutoPip::On), None);
-        assert_eq!(all_off.everywhere_for(AutoPip::OffForSite), Some(true));
-        assert_eq!(
-            all_off.site_value_for(AutoPip::OffForSite),
-            Some(SettingValue::Block)
-        );
+        assert!(all_off.blocks_here_before_turning_on(AutoPip::OffForSite));
+        assert!(!on.blocks_here_before_turning_on(AutoPip::OffForSite));
+        assert!(!all_off.blocks_here_before_turning_on(AutoPip::On));
+        assert_eq!(all_off.everywhere_for(AutoPip::OffForSite), None);
+        assert_eq!(all_off.site_value_for(AutoPip::OffForSite), None);
+    }
+
+    #[test]
+    fn auto_pip_is_offered_only_when_the_engine_reports_it() {
+        let reported = SiteSettings::from_json(&serde_json::json!({
+            AUTO_PIP: {"value": "allow", "isDefault": true}
+        }));
+        let older_engine = SiteSettings::from_json(&serde_json::json!({
+            "javascript": {"value": "allow", "isDefault": true}
+        }));
+        assert!(SiteAutoPip::offered_by(Some(&reported)));
+        assert!(!SiteAutoPip::offered_by(Some(&older_engine)));
+        assert!(!SiteAutoPip::offered_by(None));
     }
 }

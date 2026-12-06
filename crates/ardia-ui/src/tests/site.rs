@@ -786,6 +786,20 @@ fn site_controls_turn_automatic_picture_in_picture_off_for_a_site_or_everywhere(
     let (browser, tab) = web_browser(cx);
     send(&browser, cx, Msg::TogglePopover(Popover::SiteControls));
     assert!(browser.bounds(cx, "site-auto-pip").is_none());
+    browser.host.set_site_panel(
+        tab.clone(),
+        SitePanel {
+            video: true,
+            settings: Some(SiteSettings::from_json(&serde_json::json!({
+                "javascript": {"value": "allow", "isDefault": true}
+            }))),
+            ..SitePanel::default()
+        },
+    );
+    assert!(
+        !auto_pip_row_shown(&browser, cx),
+        "an engine that doesn't report the setting can't save it, so the row stays out"
+    );
     auto_pip_panel(&browser, &tab, false);
     assert!(auto_pip_row_shown(&browser, cx));
     open_auto_pip_menu(&browser, cx);
@@ -816,4 +830,33 @@ fn private_windows_offer_no_per_site_automatic_picture_in_picture(cx: &mut TestA
     let tab = browser.new_tab(cx, "https://video.example/watch");
     auto_pip_panel(&browser, &tab, false);
     assert!(!auto_pip_row_shown(&browser, cx));
+}
+
+#[gpui::test]
+fn off_for_this_site_leaves_auto_pip_off_everywhere_until_the_site_block_is_saved(
+    cx: &mut TestAppContext,
+) {
+    let (browser, tab) = web_browser(cx);
+    auto_pip_panel(&browser, &tab, false);
+    send(
+        &browser,
+        cx,
+        Msg::Store(ardia_state::Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new()
+                .set(crate::site::model::AUTO_PIP, false),
+            from_sync: false,
+        }),
+    );
+    assert!(!browser.state().settings.auto_picture_in_picture);
+    open_auto_pip_menu(&browser, cx);
+    browser.click(cx, "menu-site-auto-pip:offForSite");
+    assert!(answers(&browser).contains(&SiteAnswer::AutoPipOffOnlyHere));
+    assert!(!answers(&browser).iter().any(|answer| matches!(
+        answer,
+        SiteAnswer::SetPermission { kind, .. } if kind == crate::site::model::AUTO_PIP
+    )));
+    assert!(
+        !browser.state().settings.auto_picture_in_picture,
+        "the switch turns on only after the engine saves the site block"
+    );
 }

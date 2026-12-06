@@ -724,7 +724,7 @@ pub fn site_controls_panel(
             model::SiteAutoPip::of(settings.auto_picture_in_picture, data.settings.as_ref());
         if !webkit_page
             && !tab.profile_id.is_incognito()
-            && data.settings.is_some()
+            && model::SiteAutoPip::offered_by(data.settings.as_ref())
             && (video || auto_pip.site_off)
         {
             let current = auto_pip.current();

@@ -261,19 +261,19 @@ const parseBase = (json                    ) => (json === undefined ? undefined 
                                                             
                                                     
 
-                                                                         
+                                                                                                    
 const extractedFrom = new WeakMap                                    ();
 
-function unchangedSinceExtracted(state            , adapter         , source                    ) {
+function unchangedSinceExtracted(state            , adapter         , source                    , omittedPrefixes          ) {
   const last = source && extractedFrom.get(state)?.get(adapter.prefix);
-  return !!last && last.source === source && last.joined === state.joined && last.baseWrites === baseWritesUnder(state, adapter.prefix);
+  return !!last && last.source === source && last.joined === state.joined && last.baseWrites === baseWritesUnder(state, adapter.prefix) && last.omittedPrefixes.length === omittedPrefixes.length && last.omittedPrefixes.every((prefix, index) => prefix === omittedPrefixes[index]);
 }
 
-function noteExtracted(state            , adapter         , source                    ) {
+function noteExtracted(state            , adapter         , source                    , omittedPrefixes          ) {
   if (!source) return;
   let byPrefix = extractedFrom.get(state);
   if (!byPrefix) extractedFrom.set(state, (byPrefix = new Map()));
-  byPrefix.set(adapter.prefix, { source, baseWrites: baseWritesUnder(state, adapter.prefix), joined: state.joined });
+  byPrefix.set(adapter.prefix, { source, baseWrites: baseWritesUnder(state, adapter.prefix), joined: state.joined, omittedPrefixes: [...omittedPrefixes] });
 }
 
 function startRebase(state            , id         ) {
@@ -314,9 +314,10 @@ async function changesOf(state            , adapter         , now        , optio
   if (adapter.adoptRemoteOnJoin && !state.joined) return null;
   const adopting = rebasing(state, adapter);
   if (adopting && holdsBack(state, now, options.damagedGiveUp ?? DEFAULTS.damagedGiveUp)) return { changes: [], settle: undefined, source: undefined };
-  const source = adapter.extractsOnlyFrom?.();
-  if (unchangedSinceExtracted(state, adapter, source)) return { changes: [], settle: undefined, source: undefined };
   const omittedPrefixes = options.omittedPrefixes ?? state.disabledPrefixes ?? [];
+  const allowedOmittedDeletes = options.allowOmittedDeletes ?? [];
+  const source = adapter.extractsOnlyFrom?.();
+  if (unchangedSinceExtracted(state, adapter, source, omittedPrefixes)) return { changes: [], settle: undefined, source: undefined };
   let pending                     = null;
   const queued = (key        ) => (pending ??= new Set([...state.outbox, ...(state.journal ?? []).flatMap((f) => f.ops)].map((op) => op.k))).has(key);
   const extractWith = (baseJson                                     ) =>
@@ -339,7 +340,7 @@ async function changesOf(state            , adapter         , now        , optio
   const keys = adopting ? [] : baseKeysWith(state, adapter.prefix);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i] ;
-    if (omittedPrefixes.some((prefix) => key.startsWith(prefix))) continue;
+    if (omittedPrefixes.some((prefix) => key.startsWith(prefix)) && !allowedOmittedDeletes.includes(key)) continue;
     if (!has(state.base, key) || values.has(key) || ignore?.(key) || unsettled?.get(key)?.has("null")) continue;
     changes.push({ key, value: null, json: "null" });
   }
@@ -372,7 +373,7 @@ async function publishAdapter(state            , adapter         , clock       ,
     state.outbox.push({ k: key, h, v: value });
     published.add(key);
   }
-  noteExtracted(state, adapter, found.source);
+  noteExtracted(state, adapter, found.source, options.omittedPrefixes ?? state.disabledPrefixes ?? []);
   const { settle } = found;
   if (settle && published.size) settleWhenDurable(state, () => settle(published));
   return published;
@@ -534,7 +535,7 @@ async function compact(state            , transport           , scope        , d
   if (options.maxPayloadBytes !== undefined && utf8Size(payload) > options.maxPayloadBytes) return false;
   for (const key of dropped) {
     dropRecord(state, key);
-    dropBase(state, key);
+    if (!state.unapplied.includes(key)) dropBase(state, key);
   }
   const id = await transport.write(scope, payload);
   state.files[id] = { d: device, k: "snapshot", vv, at: now, b: payload.length };
@@ -883,6 +884,7 @@ const emptyScope = ()             => ({
                               
                           
                               
+                                 
                         
                              
                             
@@ -1837,7 +1839,15 @@ const persistJournal =
     if (host().persistJournal(scope, JSON.stringify(batches.map((batch) => JSON.stringify(batch)))) !== "ok") throw new Error("couldn't save the sync journal");
   };
 
-const scopeOptions = (scope        , profile         , driveOptions              , disabledPrefixes           = [], canOmitDisabled = false)               => ({
+const scopeOptions = (
+  scope        ,
+  profile         ,
+  driveOptions              ,
+  disabledPrefixes           = [],
+  canOmitDisabled = false,
+  retiring = false,
+  device = "",
+)               => ({
   ...driveOptions,
   persist: persistJournal(scope),
   compactAfterFiles: Infinity,
@@ -1845,6 +1855,7 @@ const scopeOptions = (scope        , profile         , driveOptions             
   disabledPrefixes,
   dropPrefixes: canOmitDisabled ? disabledPrefixes : [],
   preservePrefixes: [...new Set([...disabledPrefixes, ...(profile ? ["h:"] : [])])],
+  allowOmittedDeletes: retiring && profile ? [`tabs:${device}`] : [],
   snapshotOmittedPrefixes: [...new Set(disabledPrefixes)],
   ...(profile ? { expired: historyExpired } : {}),
 });
@@ -1892,7 +1903,7 @@ async function runCompanionCycle(input            )                       {
     const state = (c.scopes[scope] ??= emptyScope());
     const appState = c.scopes[APP];
     const canOmitDisabled = peersSupportSnapshotCoverage(appState);
-    const options = scopeOptions(scope, profile, driveOptions, state.disabledPrefixes ?? appState?.disabledPrefixes ?? [], canOmitDisabled);
+    const options = scopeOptions(scope, profile, driveOptions, state.disabledPrefixes ?? appState?.disabledPrefixes ?? [], canOmitDisabled, retiring, device);
     const passes = retiring && !state.joined ? 2 : 1;
     let remaining = 0;
     for (let pass = 0; pass < passes; pass++) {

@@ -986,6 +986,24 @@ test("stopping removes the iPhone's device and tabs from the Mac's view", async 
   assert.ok(mac.store[s1]!.has("bm:f1"));
 });
 
+test("retirement tombstones the phone's own tabs record while tabs are disabled", async () => {
+  const { folder, mac, phone } = await joined();
+  phone.tabs = [{ u: "https://phone.example/", t: "Phone", at: START }];
+  await phone.cycle();
+  const state = phone.state();
+  state.scopes.app!.disabledPrefixes = ["tabs:"];
+  state.scopes[s1]!.disabledPrefixes = ["tabs:"];
+  phone.stateJSON = JSON.stringify(state);
+  phone.launch();
+
+  folder.now += 1000;
+  await phone.cycle({ retiring: true });
+  const ops = folder.logs(PHONE).flatMap((file) => file.ops);
+  assert.ok(ops.some((op) => op.k === `tabs:${PHONE}` && op.v === null));
+  assert.ok(ops.every((op) => op.k === `tabs:${PHONE}` || op.k === `dev:${PHONE}` || op.k.startsWith("send:")));
+  assert.ok(mac.store[s1]!.has(`tabs:${MAC}`), "another device's disabled tabs stay untouched");
+});
+
 test("a chain that disappeared reports a reset and writes nothing", async () => {
   const { folder, phone } = await joined();
   await phone.cycle();

@@ -97,6 +97,7 @@ async function changesOf(state: ScopeState, adapter: Adapter, now: number, optio
   const adopting = rebasing(state, adapter);
   if (adopting && holdsBack(state, now, options.damagedGiveUp ?? DEFAULTS.damagedGiveUp)) return { changes: [], settle: undefined, source: undefined };
   const omittedPrefixes = options.omittedPrefixes ?? state.disabledPrefixes ?? [];
+  const allowedOmittedDeletes = options.allowOmittedDeletes ?? [];
   const source = adapter.extractsOnlyFrom?.();
   if (unchangedSinceExtracted(state, adapter, source, omittedPrefixes)) return { changes: [], settle: undefined, source: undefined };
   let pending: Set<string> | null = null;
@@ -121,7 +122,7 @@ async function changesOf(state: ScopeState, adapter: Adapter, now: number, optio
   const keys = adopting ? [] : baseKeysWith(state, adapter.prefix);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i]!;
-    if (omittedPrefixes.some((prefix) => key.startsWith(prefix))) continue;
+    if (omittedPrefixes.some((prefix) => key.startsWith(prefix)) && !allowedOmittedDeletes.includes(key)) continue;
     if (!has(state.base, key) || values.has(key) || ignore?.(key) || unsettled?.get(key)?.has("null")) continue;
     changes.push({ key, value: null, json: "null" });
   }

@@ -138,6 +138,7 @@ export type ScopeOptions = {
   disabledPrefixes?: string[];
   dropPrefixes?: string[];
   preservePrefixes?: string[];
+  allowOmittedDeletes?: string[];
   tombstoneTTL?: number;
   compactAfterFiles?: number;
   compactAfterLogs?: number;

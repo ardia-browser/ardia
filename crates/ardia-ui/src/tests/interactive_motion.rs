@@ -297,8 +297,9 @@ fn dock_slide_resizes_split_viewports_with_the_card_and_follows_live_window_resi
     };
     let docked = widths(cx);
     assert_eq!(docked.len(), 2);
-    let all =
-        |a: &[f32], b: &[f32], f: fn(f32, f32) -> bool| a.iter().zip(b).all(|(x, y)| f(*x, *y));
+    let all = |a: &[f32], b: &[f32], f: fn(f32, f32) -> bool| {
+        a.len() == b.len() && !a.is_empty() && a.iter().zip(b).all(|(x, y)| f(*x, *y))
+    };
     toggle(cx);
     motion_clock::advance(Duration::from_millis(55));
     let growing = widths(cx);

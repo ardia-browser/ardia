@@ -58,5 +58,7 @@ test("on iPhone, usage counts leave out Android-only counts instead of sending t
   const properties = (await usageRecordOn("ios")).properties;
   assert.equal(properties.app_update_checks, undefined, "Android-only count sent on iPhone");
   assert.equal(properties.app_update_installs_completed, undefined, "Android update count sent on iPhone");
+  assert.equal(properties.page_tone_samples_discarded, undefined, "Android-only page color count sent on iPhone");
+  assert.equal(properties.page_blank_frames_held, undefined, "Android-only tab swipe count sent on iPhone");
   assert.equal(properties.glass_doze_misses, 0);
 });

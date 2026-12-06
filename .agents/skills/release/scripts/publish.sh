@@ -146,8 +146,8 @@ if [ "$channel" = nightly ]; then
 else
   release_flags=(--latest)
 fi
-run gh release create "v$version" -R "$REPO" "${release_flags[@]}" --verify-tag --title "Ardia $version" \
-  --notes-file "$dist/release-notes.md" "${assets[@]}"
+run "$here/create-release.sh" "$REPO" "v$version" "${assets[@]}" -- "${release_flags[@]}" --verify-tag --title "Ardia $version" \
+  --notes-file "$dist/release-notes.md"
 if [ "$channel" = nightly ]; then
   nightly_notes="The newest nightly, always as Ardia-Nightly.dmg (https://ardia.dev/nightly). Now $version: its notes and source are at $REPO_URL/releases/tag/v$version. Every nightly's notes: $RELEASE_NOTES_URL"
   if ! gh release view nightly -R "$REPO" >/dev/null 2>&1; then

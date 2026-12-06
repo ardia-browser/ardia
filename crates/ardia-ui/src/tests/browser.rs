@@ -496,6 +496,75 @@ fn suggestions_complete_inline_respect_scopes_and_navigate(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn an_inline_completion_keeps_row_0_its_hint_and_enter_over_an_action_keyword(
+    cx: &mut TestAppContext,
+) {
+    use ardia_state::omnibox::suggest::Suggestion;
+
+    let sharing = super::little_ardia_counts::sharing_on("inline-over-action");
+    let browser = Browser::open(cx);
+    let profile = browser
+        .state()
+        .window(browser.window.as_str())
+        .expect("window")
+        .profile_id
+        .clone();
+    browser.act(
+        cx,
+        Action::RecordVisit {
+            profile,
+            url: "https://console.cloud.google.com/".into(),
+            title: "Google Cloud console".into(),
+            favicon: None,
+        },
+    );
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, "consol");
+    let before = super::little_ardia_counts::taken(&sharing);
+    assert_eq!(before("command_bar_inline_completions_over_actions"), 0);
+
+    browser.typed(cx, "e");
+    let (completion, first, hint, devtools_listed) = browser.view(cx, |view| {
+        let panel = view.panel();
+        (
+            panel.shown_completion().to_owned(),
+            panel
+                .result
+                .items
+                .first()
+                .and_then(|s| s.url())
+                .map(str::to_owned),
+            panel.tab_scope_hint(),
+            panel
+                .result
+                .items
+                .iter()
+                .any(|s| matches!(s, Suggestion::Action { id, .. } if id == "devTools")),
+        )
+    });
+    assert_eq!(completion, ".cloud.google.com");
+    assert_eq!(first.as_deref(), Some("https://console.cloud.google.com/"));
+    assert!(devtools_listed, "Developer Tools stays in the list");
+    assert_eq!(
+        hint.as_deref(),
+        Some("Search console.cloud.google.com  ⇥"),
+        "the hint is for the page on row 0"
+    );
+    let after = super::little_ardia_counts::taken(&sharing);
+    assert!(after("command_bar_inline_completions") >= 1);
+    assert!(after("command_bar_inline_completions_over_actions") >= 1);
+
+    browser.keys(cx, "enter");
+    let tab = browser.active();
+    let url = browser.state().tab(tab.as_str()).expect("tab").url.clone();
+    assert!(
+        url.starts_with("https://console.cloud.google.com"),
+        "{url} after {:?}",
+        browser.host.calls()
+    );
+}
+
+#[gpui::test]
 #[cfg(target_os = "macos")]
 fn control_n_and_p_walk_the_command_bar_suggestions(cx: &mut TestAppContext) {
     let zed = [("https://github.com/zed-industries/zed", "Zed on GitHub")];

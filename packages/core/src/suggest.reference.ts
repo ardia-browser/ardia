@@ -482,8 +482,8 @@ export function buildSuggestions(raw: string, source: SuggestionSource, options:
 
   let first: Suggestion;
   if (creates.length && /^\S+\s+\S/.test(query)) first = createRow(creates[0]!);
-  else if (actionMatches[0]?.exact) first = actionRow(actionMatches[0].action);
   else if (target && completion) first = openTabAt(target.url) ?? (tabOnSite ? pageSuggestion(tabOnSite.c, tabOnSite.tabId) : (known(target.url) ?? { kind: "page", url: target.url, title: "", favicon: target.favicon }));
+  else if (actionMatches[0]?.exact) first = actionRow(actionMatches[0].action);
   else if (typedUrl) first = openTabAt(typedUrl) ?? known(typedUrl) ?? { kind: "page", url: typedUrl, title: "", favicon: null };
   else if (!guessedUrl && websiteFirst && best && best.m >= 40 && typedIs(best)) first = tabLeads && !best.tabId && tabLeads.m >= best.m ? pageSuggestion(tabLeads.c, tabLeads.tabId) : pageSuggestion(best.c, best.tabId);
   else first = tabLeads ? pageSuggestion(tabLeads.c, tabLeads.tabId) : search;

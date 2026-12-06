@@ -144,7 +144,8 @@ impl Render for TooltipView {
             .when(!shown, |this| this.opacity(0.))
             .child(
                 div()
-                    .h(px(NATIVE_TOOLTIP_HEIGHT))
+                    .debug_selector(|| "native-tooltip-plate".into())
+                    .min_h(px(NATIVE_TOOLTIP_HEIGHT))
                     .px(px(NATIVE_TOOLTIP_PAD_X))
                     .flex()
                     .items_center()
@@ -380,6 +381,25 @@ mod tests {
             tooltip_reveal_after(Some(now - Duration::from_millis(16)), now),
             Duration::ZERO
         );
+    }
+
+    fn plate_height(cx: &mut gpui::TestAppContext, text: &'static str) -> f32 {
+        let (_, cx) = cx.add_window_view(|_, _| TooltipView::new(text.into(), true));
+        cx.run_until_parked();
+        f32::from(
+            cx.debug_bounds("native-tooltip-plate")
+                .expect("plate")
+                .size
+                .height,
+        )
+    }
+
+    #[gpui::test]
+    fn a_two_line_tooltip_grows_taller_than_a_one_line_one(cx: &mut gpui::TestAppContext) {
+        let one = plate_height(cx, "Commits");
+        let two = plate_height(cx, "Commits\ngithub.com");
+        assert_eq!(one, NATIVE_TOOLTIP_HEIGHT);
+        assert!(two > one * 1.5, "one line {one}, two lines {two}");
     }
 
     #[test]

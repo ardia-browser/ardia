@@ -330,6 +330,9 @@ impl BrowserWindowView {
     fn request_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((profile, url, key)) = self.panel.remote_request(&self.state, &self.window_id)
         else {
+            let state = std::sync::Arc::clone(&self.state);
+            self.panel
+                .drop_remote(&state, &self.window_id, Self::now(), cx);
             return;
         };
         let reply = self.host.search_suggestions(profile, url);

@@ -996,8 +996,7 @@ impl CommandPanel {
         let sections = self.provider_sections();
         options.providers = &sections;
         options.extensions = &self.extensions;
-        let remote_fresh = self.remote_for == self.remote_key();
-        if remote_fresh {
+        if self.remote_fits_typed() {
             options.remote = &self.remote;
             if self.scope.is_none() {
                 options.remote_sites = &self.remote_sites;
@@ -1540,6 +1539,19 @@ impl CommandPanel {
         format!("{scope}\n{}", self.typed.trim())
     }
 
+    fn remote_fits_typed(&self) -> bool {
+        let key = self.remote_key();
+        let Some((asked_scope, asked)) = self.remote_for.split_once('\n') else {
+            return false;
+        };
+        let Some((scope, typed)) = key.split_once('\n') else {
+            return false;
+        };
+        asked_scope == scope
+            && !typed.is_empty()
+            && (typed.starts_with(asked) || asked.starts_with(typed))
+    }
+
     pub fn remote_request(
         &self,
         state: &BrowserState,
@@ -1593,6 +1605,35 @@ impl CommandPanel {
         self.remote = parsed.queries;
         self.remote_sites = parsed.sites;
         self.remote_for = key.to_owned();
+        self.rebuild_for_remote(state, window, now, cx);
+    }
+
+    pub fn drop_remote(
+        &mut self,
+        state: &BrowserState,
+        window: &WindowId,
+        now: i64,
+        cx: &mut gpui::App,
+    ) {
+        if self.remote_for.is_empty() {
+            return;
+        }
+        let shown = self.open && self.remote_fits_typed();
+        self.remote.clear();
+        self.remote_sites.clear();
+        self.remote_for.clear();
+        if shown {
+            self.rebuild_for_remote(state, window, now, cx);
+        }
+    }
+
+    fn rebuild_for_remote(
+        &mut self,
+        state: &BrowserState,
+        window: &WindowId,
+        now: i64,
+        cx: &mut gpui::App,
+    ) {
         let held = held_key(&self.result.items, self.selected_index(), &self.typed);
         let indexed = self.index(state, window);
         let prevent = self.completion.is_empty();

@@ -448,3 +448,63 @@ fn scoped_keyword_hook_queries_with_empty_text_on_tab(cx: &mut TestAppContext) {
     let titles = browser.view(cx, |view| provider_titles(&view.panel.result.items));
     assert_eq!(titles, vec!["tab-note".to_owned()]);
 }
+
+fn engine_rows(items: &[Suggestion]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            Suggestion::Search {
+                query,
+                suggested: true,
+                ..
+            } => Some(query.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn answer_engine(browser: &Browser, cx: &mut TestAppContext, body: &str) {
+    let ask = browser
+        .host
+        .take_suggestion_asks()
+        .pop()
+        .expect("a search suggestion request");
+    let _ = ask.answer.send(Some(body.to_owned()));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn engine_suggestions_stay_while_the_next_reply_is_on_its_way(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let rows = |cx: &mut TestAppContext| {
+        browser.view(cx, |view| engine_rows(&view.panel.result.items))
+    };
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, "githu");
+    answer_engine(&browser, cx, r#"["githu",["github desktop","github copilot"]]"#);
+    assert_eq!(rows(cx), ["github desktop", "github copilot"]);
+    browser.typed(cx, "b");
+    assert_eq!(
+        rows(cx),
+        ["github desktop", "github copilot"],
+        "a typed letter keeps the rows until the engine answers"
+    );
+    answer_engine(&browser, cx, r#"["github",["github status"]]"#);
+    assert_eq!(rows(cx), ["github status"]);
+    browser.keys(cx, "backspace");
+    assert_eq!(rows(cx), ["github status"], "a deleted letter keeps them too");
+}
+
+#[gpui::test]
+fn engine_suggestions_go_when_no_new_reply_is_coming(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let rows = |cx: &mut TestAppContext| {
+        browser.view(cx, |view| engine_rows(&view.panel.result.items))
+    };
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, "http");
+    answer_engine(&browser, cx, r#"["http",["http cat"]]"#);
+    assert_eq!(rows(cx), ["http cat"]);
+    browser.typed(cx, "s://");
+    assert!(rows(cx).is_empty(), "an address asks no engine, so the old rows go");
+}

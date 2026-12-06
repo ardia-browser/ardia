@@ -1163,7 +1163,7 @@ fn tab_glyph(c: &Chrome, tab: &Tab, side: f32, color: Hsla) -> AnyElement {
 
 fn highlight_on_move(
     window_key: String,
-    index: usize,
+    tab: TabId,
 ) -> impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static {
     move |event, window, cx| {
         if event.pressed_button.is_some() || cx.has_active_drag() {
@@ -1171,9 +1171,14 @@ fn highlight_on_move(
         }
         let changed = SWITCHERS.with(|s| {
             let mut switchers = s.borrow_mut();
-            let Some(open) = switchers
-                .get_mut(&window_key)
-                .filter(|open| open.index != index)
+            let Some(open) = switchers.get_mut(&window_key) else {
+                return false;
+            };
+            let Some(index) = open
+                .ids
+                .iter()
+                .position(|id| *id == tab)
+                .filter(|index| *index != open.index)
             else {
                 return false;
             };
@@ -1187,9 +1192,35 @@ fn highlight_on_move(
     }
 }
 
+fn pick_on_click(
+    window_key: String,
+    tab: TabId,
+    overflows: bool,
+    emit: Emit,
+) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+    move |_, window, cx| {
+        cx.stop_propagation();
+        let listed = SWITCHERS.with(|s| {
+            let mut switchers = s.borrow_mut();
+            let Some(open) = switchers.get_mut(&window_key) else {
+                return false;
+            };
+            let Some(index) = open.ids.iter().position(|id| *id == tab) else {
+                return false;
+            };
+            open.index = index;
+            true
+        });
+        if !listed {
+            return;
+        }
+        note_pick(overflows);
+        emit.send(Msg::command(COMMIT_ID), window, cx);
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Pick {
-    index: usize,
     focused: bool,
     overflows: bool,
 }
@@ -1249,11 +1280,7 @@ fn card(
     colors: &SwitcherColors,
     picture: Option<std::sync::Arc<gpui::RenderImage>>,
 ) -> AnyElement {
-    let Pick {
-        index,
-        focused,
-        overflows,
-    } = pick;
+    let Pick { focused, overflows } = pick;
     let (fill, glyph_color) = backdrop(tab, colors);
     let ring = if focused {
         c.p.accent
@@ -1263,7 +1290,6 @@ fn card(
     let title = SharedString::from(tab.display_title());
     let emit = c.emit.clone();
     let key = c.window.id.as_str().to_owned();
-    let state_key = key.clone();
     let debug_id = tab.id.clone();
     div()
         .id(SharedString::from(format!("switcher-card:{}", tab.id)))
@@ -1273,17 +1299,11 @@ fn card(
         .p(px(CARD_INSET))
         .rounded(px(CARD_RADIUS))
         .when(focused, |this| this.bg(rgba(colors.focus_fill)))
-        .on_mouse_move(highlight_on_move(key, index))
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            cx.stop_propagation();
-            note_pick(overflows);
-            SWITCHERS.with(|s| {
-                if let Some(open) = s.borrow_mut().get_mut(&state_key) {
-                    open.index = index;
-                }
-            });
-            emit.send(Msg::command(COMMIT_ID), window, cx);
-        })
+        .on_mouse_move(highlight_on_move(key.clone(), tab.id.clone()))
+        .on_mouse_down(
+            MouseButton::Left,
+            pick_on_click(key, tab.id.clone(), overflows, emit),
+        )
         .child(
             div()
                 .relative()
@@ -1338,11 +1358,7 @@ fn card(
 }
 
 fn list_row(c: &Chrome, tab: &Tab, pick: Pick, colors: &SwitcherColors) -> AnyElement {
-    let Pick {
-        index,
-        focused,
-        overflows,
-    } = pick;
+    let Pick { focused, overflows } = pick;
     let site = if tab.url.is_empty() {
         String::new()
     } else {
@@ -1350,7 +1366,6 @@ fn list_row(c: &Chrome, tab: &Tab, pick: Pick, colors: &SwitcherColors) -> AnyEl
     };
     let emit = c.emit.clone();
     let key = c.window.id.as_str().to_owned();
-    let state_key = key.clone();
     let debug_id = tab.id.clone();
     div()
         .id(SharedString::from(format!("switcher-row:{}", tab.id)))
@@ -1362,17 +1377,11 @@ fn list_row(c: &Chrome, tab: &Tab, pick: Pick, colors: &SwitcherColors) -> AnyEl
         .items_center()
         .gap(px(LIST_GAP))
         .when(focused, |this| this.bg(rgba(colors.focus_fill)))
-        .on_mouse_move(highlight_on_move(key, index))
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            cx.stop_propagation();
-            note_pick(overflows);
-            SWITCHERS.with(|s| {
-                if let Some(open) = s.borrow_mut().get_mut(&state_key) {
-                    open.index = index;
-                }
-            });
-            emit.send(Msg::command(COMMIT_ID), window, cx);
-        })
+        .on_mouse_move(highlight_on_move(key.clone(), tab.id.clone()))
+        .on_mouse_down(
+            MouseButton::Left,
+            pick_on_click(key, tab.id.clone(), overflows, emit),
+        )
         .child(tab_glyph(c, tab, LIST_ICON, rgba(colors.on_panel).into()))
         .child(
             div()
@@ -1503,11 +1512,7 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
             continue;
         };
         let focused = i == open.index;
-        let pick = Pick {
-            index: i,
-            focused,
-            overflows,
-        };
+        let pick = Pick { focused, overflows };
         items.push(if list {
             list_row(c, tab, pick, &colors)
         } else {

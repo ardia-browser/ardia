@@ -97,6 +97,75 @@ fn the_preview_highlight_follows_mouse_moves_across_card_gaps(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_mouse_move_before_the_repaint_after_a_row_closes_picks_the_card_under_it(
+    cx: &mut TestAppContext,
+) {
+    use crate::sidebar::tab_switcher::{move_focus, peek};
+
+    let browser = browser_with_tabs(cx);
+    open(&browser, cx);
+    let window_key = browser.window.as_str().to_owned();
+    let selected = || {
+        let open = peek(&window_key).expect("the switcher");
+        open.ids[open.index].clone()
+    };
+    let active = browser.active();
+    let ids = peek(&window_key).expect("the switcher").ids;
+    let closing = (0..ids.len().saturating_sub(2))
+        .find(|&i| ids[i..i + 3].iter().all(|id| *id != active))
+        .expect("three cards in a row that are not the active tab");
+    let (closed, next, after) = (
+        ids[closing].clone(),
+        ids[closing + 1].clone(),
+        ids[closing + 2].clone(),
+    );
+    let center = |cx: &mut TestAppContext, id: &ardia_state::TabId| {
+        browser
+            .bounds(
+                cx,
+                Box::leak(format!("switcher-card:{id}").into_boxed_str()),
+            )
+            .expect("the card")
+            .center()
+    };
+    let (closed_at, next_at) = (center(cx, &closed), center(cx, &next));
+    let pointer = |position| {
+        gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers: gpui::Modifiers::control(),
+        })
+    };
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(closed_at, None, gpui::Modifiers::control());
+    browser.redraw(cx);
+    assert_eq!(selected(), closed);
+
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let (over_closed, over_next) = visual.update(|window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-w").expect("a key"), cx);
+        assert!(move_focus(&window_key, 1));
+        window.dispatch_event(pointer(closed_at), cx);
+        let over_closed = selected();
+        window.dispatch_event(pointer(next_at), cx);
+        (over_closed, selected())
+    });
+    assert!(
+        browser.state().tab(closed.as_str()).is_none(),
+        "the row closed"
+    );
+    assert_eq!(
+        over_closed, after,
+        "the closed card's stale picture is ignored"
+    );
+    assert_eq!(over_next, next, "the card under the pointer is picked");
+
+    browser.redraw(cx);
+    browser.keys(cx, "ctrl-enter");
+    assert_eq!(browser.active(), next);
+}
+
+#[gpui::test]
 fn escape_or_a_click_outside_closes_the_switcher_without_switching(cx: &mut TestAppContext) {
     let browser = browser_with_tabs(cx);
     let before = browser.active();

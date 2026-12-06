@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use ardia_state::windows::Popover;
 use ardia_state::{Action, NewTab};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 
 use super::support::Browser;
 use super::usage_sharing::sharing_on;
@@ -499,4 +499,202 @@ fn leaving_the_window_from_the_floating_sidebar_lets_it_close(cx: &mut TestAppCo
         closed,
         "the floating sidebar closes once the pointer leaves the window"
     );
+}
+struct Uncovered {
+    shown: gpui::Bounds<gpui::ScaledPixels>,
+    sidebar: gpui::Bounds<gpui::ScaledPixels>,
+    handle: gpui::Bounds<gpui::ScaledPixels>,
+}
+
+fn shown_page_beside_floating_sidebar(
+    cx: &mut TestAppContext,
+    side: &str,
+    pages_cover_overlays: bool,
+) -> Uncovered {
+    let browser = Browser::open(cx);
+    if pages_cover_overlays {
+        browser.host.stack_pages_above_overlays();
+    }
+    browser.host.set_native_views(
+        browser.active(),
+        Some(ardia_engine::NativeViewHandle(
+            0x4200_0300 as *mut std::ffi::c_void,
+        )),
+        None,
+    );
+    put_sidebar_on(&browser, cx, side);
+    hide_sidebar(&browser, cx);
+    peek_out(&browser, cx);
+    let sidebar = browser
+        .bounds(cx, "peek-sidebar")
+        .expect("the floating sidebar");
+    let handle = browser
+        .bounds(cx, "sidebar-resize")
+        .expect("the floating sidebar's resize edge");
+    cx.update_window(browser.handle.into(), |_, window, _| {
+        let scene = window.rendered_scene().flatten_groups();
+        let page = scene
+            .attached_native_views()
+            .next()
+            .expect("the native page");
+        Uncovered {
+            shown: page.bounds.intersect(&page.content_mask.bounds),
+            sidebar: sidebar.scale(window.scale_factor()),
+            handle: handle.scale(window.scale_factor()),
+        }
+    })
+    .expect("the window is open")
+}
+
+#[gpui::test]
+fn a_page_stacked_above_overlays_shows_only_beside_the_floating_left_sidebar(
+    cx: &mut TestAppContext,
+) {
+    let page = shown_page_beside_floating_sidebar(cx, "left", true);
+    assert!(
+        !page.shown.is_empty(),
+        "the page still shows: {:?}",
+        page.shown
+    );
+    assert!(
+        page.shown.left() >= page.sidebar.right(),
+        "the page shows only right of the floating sidebar: {:?} {:?}",
+        page.shown,
+        page.sidebar
+    );
+}
+
+#[gpui::test]
+fn a_page_stacked_above_overlays_shows_only_beside_the_floating_right_sidebar(
+    cx: &mut TestAppContext,
+) {
+    let page = shown_page_beside_floating_sidebar(cx, "right", true);
+    assert!(
+        !page.shown.is_empty(),
+        "the page still shows: {:?}",
+        page.shown
+    );
+    assert!(
+        page.shown.right() <= page.sidebar.left(),
+        "the page shows only left of the floating sidebar: {:?} {:?}",
+        page.shown,
+        page.sidebar
+    );
+}
+
+#[gpui::test]
+fn a_page_stacked_above_overlays_leaves_the_floating_sidebar_resize_edge_whole(
+    cx: &mut TestAppContext,
+) {
+    for side in ["left", "right"] {
+        let page = shown_page_beside_floating_sidebar(cx, side, true);
+        assert!(
+            !page.shown.intersects(&page.handle),
+            "{side}: a press anywhere on the resize edge reaches the edge, not the page: {:?} {:?}",
+            page.shown,
+            page.handle
+        );
+    }
+}
+
+#[gpui::test]
+fn a_page_with_holes_keeps_its_whole_frame_under_the_floating_sidebar(cx: &mut TestAppContext) {
+    let page = shown_page_beside_floating_sidebar(cx, "left", false);
+    assert!(
+        page.shown.intersects(&page.sidebar),
+        "the page's hole, not a clip, uncovers the floating sidebar: {:?} {:?}",
+        page.shown,
+        page.sidebar
+    );
+}
+
+type PageSlotFrames = Vec<(ardia_state::TabId, ardia_engine::Rect)>;
+
+fn split_slots_as_the_floating_sidebar_covers_a_pane(
+    cx: &mut TestAppContext,
+    side: &str,
+) -> (
+    PageSlotFrames,
+    PageSlotFrames,
+    gpui::Bounds<gpui::Pixels>,
+    gpui::Bounds<gpui::Pixels>,
+) {
+    let browser = Browser::open(cx);
+    browser.host.enable_page_slots();
+    browser.host.stack_pages_above_overlays();
+    VisualTestContext::from_window(browser.handle.into(), cx)
+        .simulate_resize(gpui::size(px(700.0), px(600.0)));
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new()
+                .set("pageFrame", 9u8)
+                .set("sidebarWidth", 390)
+                .set("sidebarSide", side),
+            from_sync: false,
+        },
+    );
+    let first = browser.active();
+    let second = browser.new_tab(cx, "https://second-pane.test/");
+    for (tab, view) in [(&first, 0x4200_0400usize), (&second, 0x4200_0500usize)] {
+        browser.host.set_native_views(
+            tab.clone(),
+            Some(ardia_engine::NativeViewHandle(
+                view as *mut std::ffi::c_void,
+            )),
+            None,
+        );
+    }
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: vec![first.clone(), second.clone()],
+            orientation: ardia_state::model::Orientation::Horizontal,
+        },
+    );
+    let covered = if side == "left" { first } else { second };
+    browser.act(cx, Action::ActivateTab { tab: covered });
+    hide_sidebar(&browser, cx);
+    browser.redraw(cx);
+    let before = browser.host.measured_page_slots();
+    peek_out(&browser, cx);
+    let sidebar = browser
+        .bounds(cx, "peek-sidebar")
+        .expect("the floating sidebar");
+    let split = browser.bounds(cx, "split-view").expect("the split");
+    (before, browser.host.measured_page_slots(), sidebar, split)
+}
+
+fn assert_split_slots_hold(side: &str, cx: &mut TestAppContext) {
+    let (before, during, sidebar, split) =
+        split_slots_as_the_floating_sidebar_covers_a_pane(cx, side);
+    assert_eq!(
+        before.len(),
+        2,
+        "{side}: both panes are measured: {before:?}"
+    );
+    let half = split.size.width / 2.0;
+    let covers_a_pane = if side == "left" {
+        sidebar.right() >= split.left() + half
+    } else {
+        sidebar.left() <= split.right() - half
+    };
+    assert!(
+        covers_a_pane,
+        "{side}: the floating sidebar covers a whole pane: {sidebar:?} {split:?}"
+    );
+    assert_eq!(
+        during, before,
+        "{side}: the floating sidebar only changes what is drawn, never a page's slot"
+    );
+}
+
+#[gpui::test]
+fn a_split_pane_under_the_floating_left_sidebar_keeps_its_slot(cx: &mut TestAppContext) {
+    assert_split_slots_hold("left", cx);
+}
+
+#[gpui::test]
+fn a_split_pane_under_the_floating_right_sidebar_keeps_its_slot(cx: &mut TestAppContext) {
+    assert_split_slots_hold("right", cx);
 }

@@ -5834,6 +5834,19 @@ impl Window {
         result
     }
 
+    #[allow(missing_docs)]
+    pub fn local_content_mask_from_window_bounds(
+        &self,
+        bounds: Bounds<Pixels>,
+    ) -> ContentMask<Pixels> {
+        match self.next_frame.scene.paint_transform() {
+            Some(transform) => ContentMask {
+                bounds: transform.inverse_logical_bounds(bounds, self.scale_factor()),
+            },
+            None => ContentMask { bounds },
+        }
+    }
+
     fn window_content_mask(&self) -> ContentMask<Pixels> {
         let mask = self.content_mask();
         match self.next_frame.scene.paint_transform() {

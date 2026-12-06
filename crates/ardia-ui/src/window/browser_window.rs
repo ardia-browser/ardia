@@ -5006,6 +5006,19 @@ impl BrowserWindowView {
             },
             cx,
         );
+        crate::content::web_slot::keep_pages_inside(
+            window,
+            cx,
+            layout
+                .peek
+                .filter(|_| self.host.pages_cover_overlays())
+                .map(|sidebar| {
+                    crate::content::web_slot::band_beside(
+                        layout.resize.unwrap_or(sidebar),
+                        layout.trailing,
+                    )
+                }),
+        );
         let control_platform = crate::window::caption_buttons::platform();
         let (maximized, full_screen) = (window.is_maximized(), window.is_fullscreen());
         let peek_controls = layout
@@ -5231,7 +5244,10 @@ impl BrowserWindowView {
                     bottom: layout.frame.radius,
                 };
                 let live = match natives.get(&tab.id).and_then(|(page, _)| page.clone()) {
-                    Some(view) => div().size_full().child(view).into_any_element(),
+                    Some(view) => div()
+                        .size_full()
+                        .child(crate::content::web_slot::inside_uncovered_band(view))
+                        .into_any_element(),
                     None => placeholder(&chrome, tab, peek_corners),
                 };
                 let live = if let Some(slots) = &page_slots {

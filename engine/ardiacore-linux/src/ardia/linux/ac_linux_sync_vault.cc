@@ -244,9 +244,11 @@ VaultError Vault::CreateChain() const {
   if (!ValidFolderPath(folder_)) return {"The sync folder path isn't valid"};
   const std::string tag = keys_.chain_tag();
   if (DirectoryExists(folder_)) return AddChain(folder_, tag);
-  const size_t cut = folder_.rfind('/');
-  const std::string parent = cut == 0 ? "/" : folder_.substr(0, cut);
-  const std::string name = folder_.substr(cut + 1);
+  std::string_view path = folder_;
+  while (path.size() > 1 && path.back() == '/') path.remove_suffix(1);
+  const size_t cut = path.rfind('/');
+  const std::string parent = cut == 0 ? "/" : std::string(path.substr(0, cut));
+  const std::string name = std::string(path.substr(cut + 1));
   if (name.empty() || name == "." || name == "..") return {"The sync folder path isn't valid"};
   const Fd parent_fd = OpenFolder(parent);
   if (!parent_fd.valid()) return {ErrorText("Couldn't open the folder the sync folder goes in", errno)};

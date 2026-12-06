@@ -372,6 +372,9 @@ void Core(const std::string& scratch) {
   CHECK(!core.Dispatch("ArdiaSync.createChain", {S(half_made + "/" + over_long_name + "/Ardia Sync")}, now).ok);
   struct stat half_info;
   CHECK(stat(half_made.c_str(), &half_info) != 0);
+  const std::string slashed = scratch + "/slashed-folder";
+  CHECK(core.Dispatch("ArdiaSync.createChain", {S(slashed + "/")}, now).ok);
+  CHECK(core.Dispatch("ArdiaSync.chainStatus", {S(slashed)}, now).value.text == "ok");
   auto written = core.Dispatch("ArdiaSync.write", {S(folder), S("app"), S("{\"v\":1,\"kind\":\"log\"}")}, now);
   CHECK(written.ok && IsTag(written.value.text));
   auto read = core.Dispatch("ArdiaSync.read", {S(folder), S("app"), JsonValue::Array()}, now);

@@ -294,6 +294,11 @@ fn extension_new_tab_settings_and_window_modes() {
     let main = h.window();
     let tab = h.command_new_tab(&main);
     assert_eq!(h.url(&tab), dial_page(), "⌘T");
+    assert_eq!(
+        h.app.extension_new_tab_page(&main).as_deref(),
+        Some(dial_page().as_str()),
+        "only the extension's own new tab override counts"
+    );
     assert_eq!(h.url(&h.home_window()), dial_page(), "a new window");
 
     let private = h
@@ -319,6 +324,10 @@ fn extension_new_tab_settings_and_window_modes() {
     let disabled = Harness::ready(false, true);
     let tab = disabled.command_new_tab(&disabled.window());
     assert_eq!(disabled.url(&tab), "", "a disabled extension");
+    assert_eq!(
+        disabled.app.extension_new_tab_page(&disabled.window()),
+        None
+    );
 
     let cadran_url = format!("chrome-extension://{CADRAN}/app/app.html");
     for (cadran_enabled, expected) in [(true, Some(cadran_url.as_str())), (false, None)] {
@@ -327,6 +336,11 @@ fn extension_new_tab_settings_and_window_modes() {
         h.settings(SettingsPatch::new().set("newTabUrl", cadran_url.as_str()));
         h.listed_now();
         assert_eq!(h.app.new_tab_home(&h.window()).url.as_deref(), expected);
+        assert_eq!(
+            h.app.extension_new_tab_page(&h.window()),
+            None,
+            "a typed extension address is not the extension's own new tab override"
+        );
         if !cadran_enabled {
             h.settings(SettingsPatch::new().set("newTabUrl", "https://home.example/"));
             assert_eq!(

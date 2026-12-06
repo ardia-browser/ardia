@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use ardia_state::actions::Action;
 use ardia_state::new_tab_extensions::{
-    NewTabCandidate, NewTabChoice, NewTabExtensions, NewTabPlace, OverridableTabs, is_extension_id,
-    new_tab_override_ranks, new_tab_place,
+    NewTabCandidate, NewTabChoice, NewTabExtensions, NewTabPlace, NewTabVia, OverridableTabs,
+    is_extension_id, new_tab_override_ranks, new_tab_place,
 };
 use ardia_state::state::BrowserState;
 use ardia_state::windows::WindowKind;
@@ -197,6 +197,22 @@ impl AppCoordinator {
         let state = self.store().snapshot();
         let place = new_tab_place(&state, Some(window.as_str()), None);
         self.choose_new_tab_page(&state, place.as_ref())
+    }
+
+    pub(crate) fn extension_new_tab_page_in(&self, window: &WindowId) -> Option<String> {
+        let state = self.store().snapshot();
+        let place = new_tab_place(&state, Some(window.as_str()), None);
+        let choice = self
+            .bridge
+            .lock()
+            .new_tab_pages
+            .book
+            .choice(&state.settings, place.as_ref());
+        if choice.via == Some(NewTabVia::Override) {
+            choice.url
+        } else {
+            None
+        }
     }
 
     pub(crate) fn open_home_window_now(&self, profile: Option<ProfileId>) {

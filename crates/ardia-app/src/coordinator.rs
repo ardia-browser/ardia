@@ -5818,6 +5818,10 @@ impl UiHost for AppCoordinator {
         self.new_tab_page_choice(window_id)
     }
 
+    fn extension_new_tab_page(&self, window_id: &WindowId) -> Option<String> {
+        self.extension_new_tab_page_in(window_id)
+    }
+
     fn settle_new_tab_home(&self, window_id: &WindowId, tab_id: &TabId) {
         self.settle_new_tab_page(window_id, tab_id);
     }

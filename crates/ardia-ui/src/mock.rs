@@ -341,6 +341,7 @@ struct Recorded {
     icon_themes: HashMap<TabId, IconTheme>,
     find_matches: u32,
     extensions: Vec<ExtensionItem>,
+    extension_new_tab_page: Option<String>,
     popups: HashMap<WindowId, PopupRecord>,
     casts: HashMap<TabId, CastPanel>,
     import: Option<ImportProgress>,
@@ -852,6 +853,11 @@ impl MockUiHost {
 
     pub fn set_extensions(&self, items: Vec<ExtensionItem>) {
         self.recorded.lock().extensions = items;
+        self.signal.emit(HostTopics::EXTENSIONS);
+    }
+
+    pub fn set_extension_new_tab_page(&self, page: Option<String>) {
+        self.recorded.lock().extension_new_tab_page = page;
         self.signal.emit(HostTopics::EXTENSIONS);
     }
 
@@ -1879,6 +1885,10 @@ impl UiHost for MockUiHost {
             loaded: true,
             items: Arc::new(self.recorded.lock().extensions.clone()),
         }
+    }
+
+    fn extension_new_tab_page(&self, _window_id: &WindowId) -> Option<String> {
+        self.recorded.lock().extension_new_tab_page.clone()
     }
 
     fn set_extension_pinned(&self, window_id: WindowId, extension_id: String, pinned: bool) {

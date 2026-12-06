@@ -71,7 +71,10 @@ fn off_prefixes(doc: &SyncDoc) -> Vec<&'static str> {
         ("history", &[adapters::HISTORY][..]),
         (
             "tabs",
-            &[adapters::DEVICE_TABS, adapters::pinned::open_tabs::OPEN_TABS][..],
+            &[
+                adapters::DEVICE_TABS,
+                adapters::pinned::open_tabs::OPEN_TABS,
+            ][..],
         ),
         (
             "pinned",
@@ -113,13 +116,8 @@ fn safe_to_drop_prefixes(doc: &SyncDoc, app_scope: Option<&ScopeState>) -> Vec<S
         .filter(|(key, record)| key.starts_with(adapters::DEVICE) && !record.v.is_null());
     let mut devices = devices.peekable();
     if devices.peek().is_none()
-        || devices.any(|(_, record)| {
-            record
-                .v
-                .get("snapshotCoverage")
-                .and_then(Value::as_u64)
-                != Some(1)
-        })
+        || devices
+            .any(|(_, record)| record.v.get("snapshotCoverage").and_then(Value::as_u64) != Some(1))
     {
         return Vec::new();
     }

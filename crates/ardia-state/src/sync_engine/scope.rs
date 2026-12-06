@@ -599,11 +599,13 @@ pub fn parse_sync_file(payload: &str) -> Option<SyncFile> {
                 .collect();
             let omitted_prefixes = match o.get("omittedPrefixes") {
                 None => None,
-                Some(Value::Array(prefixes)) if prefixes.iter().all(Value::is_string) => Some(prefixes
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()),
+                Some(Value::Array(prefixes)) if prefixes.iter().all(Value::is_string) => Some(
+                    prefixes
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                ),
                 _ => return None,
             };
             let disabled_prefixes = match o.get("disabledPrefixes") {
@@ -1248,22 +1250,28 @@ pub fn ingest_snapshot(
         .iter()
         .map(|op| (op.k.as_str(), op.h.as_str()))
         .collect();
-    let gone: Vec<String> = state
-        .records
-        .iter()
-        .filter(|(key, record)| {
-            !unsent.contains(&(key.as_str(), record.h.as_str()))
-                && state.skipped_oversized.get(*key) != Some(&record.h)
-                && !file.records.contains_key(*key)
-                && !(file.omitted_prefixes.as_ref().is_some_and(|prefixes| {
-                    prefixes.iter().any(|prefix| key.starts_with(prefix))
-                }) || file.omitted_keys.as_ref().is_some_and(|keys| keys.contains(*key)))
-                && ((file.omitted_prefixes.is_some() || file.omitted_keys.is_some())
-                    || !omitted_prefixes.iter().any(|prefix| key.starts_with(prefix)))
-                && covered(&file.vv, (&record.o.0, record.o.1))
-        })
-        .map(|(key, _)| key.clone())
-        .collect();
+    let gone: Vec<String> =
+        state
+            .records
+            .iter()
+            .filter(|(key, record)| {
+                !unsent.contains(&(key.as_str(), record.h.as_str()))
+                    && state.skipped_oversized.get(*key) != Some(&record.h)
+                    && !file.records.contains_key(*key)
+                    && !(file.omitted_prefixes.as_ref().is_some_and(|prefixes| {
+                        prefixes.iter().any(|prefix| key.starts_with(prefix))
+                    }) || file
+                        .omitted_keys
+                        .as_ref()
+                        .is_some_and(|keys| keys.contains(*key)))
+                    && ((file.omitted_prefixes.is_some() || file.omitted_keys.is_some())
+                        || !omitted_prefixes
+                            .iter()
+                            .any(|prefix| key.starts_with(prefix)))
+                    && covered(&file.vv, (&record.o.0, record.o.1))
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
     for key in gone {
         state.drop_record(&key);
         changed.insert(key);

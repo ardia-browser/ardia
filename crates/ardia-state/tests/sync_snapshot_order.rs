@@ -2,8 +2,9 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use ardia_state::sync_engine::scope::{
-    Listing, ScopeOptions, ScopeState, SnapshotFile, SyncRecord, Transport, TransportError,
-    compact, ingest_snapshot, mark_applied, parse_sync_file, pull, snapshot_payload, SyncFile,
+    Listing, ScopeOptions, ScopeState, SnapshotFile, SyncFile, SyncRecord, Transport,
+    TransportError, compact, ingest_snapshot, mark_applied, parse_sync_file, pull,
+    snapshot_payload,
 };
 use ardia_state::sync_engine::{Clock, IndexMap, IndexSet, format_hlc};
 use serde_json::{Value, json};
@@ -97,7 +98,12 @@ fn a_snapshot_preserves_records_for_omitted_prefixes() {
     let mut state = ScopeState::default();
     state.put_record(
         "bm:kept",
-        record(format_hlc(NOW - 1_000, 0, "A"), json!({"url": "https://example.com"}), "A", 1),
+        record(
+            format_hlc(NOW - 1_000, 0, "A"),
+            json!({"url": "https://example.com"}),
+            "A",
+            1,
+        ),
     );
     let snapshot = SnapshotFile {
         v: 1,
@@ -154,7 +160,13 @@ fn a_legacy_snapshot_preserves_disabled_types_but_declared_coverage_deletes() {
 
     let mut covered = legacy;
     covered.omitted_prefixes = Some(Vec::new());
-    ingest_snapshot(&mut state, &covered, &mut clock, &mut changed, &["bm:".to_owned()]);
+    ingest_snapshot(
+        &mut state,
+        &covered,
+        &mut clock,
+        &mut changed,
+        &["bm:".to_owned()],
+    );
     assert!(!state.records.contains_key("bm:kept"));
 }
 
@@ -173,7 +185,13 @@ fn a_snapshot_preserves_expired_history_keys_without_preserving_real_deletions()
     snapshot.omitted_keys = Some(vec!["h:expired".to_owned()]);
     let mut clock = Clock::with_now("C", None, fixed_now);
     let mut changed = IndexSet::new();
-    ingest_snapshot(&mut state, &snapshot, &mut clock, &mut changed, &["h:".to_owned()]);
+    ingest_snapshot(
+        &mut state,
+        &snapshot,
+        &mut clock,
+        &mut changed,
+        &["h:".to_owned()],
+    );
     assert!(state.records.contains_key("h:expired"));
     assert!(!state.records.contains_key("h:deleted"));
 }
@@ -217,7 +235,9 @@ fn an_oversized_omitted_key_list_keeps_records_and_bases_until_compaction_can_wr
         expired: Some(&expired),
         ..ScopeOptions::default()
     };
-    let transport = LimitedTransport { writes: Cell::new(0) };
+    let transport = LimitedTransport {
+        writes: Cell::new(0),
+    };
     assert!(!compact(&mut state, &transport, "s", "A", NOW, &mut options, true).unwrap());
     assert_eq!(state.records.len(), 20);
     assert_eq!(state.base.len(), 20);

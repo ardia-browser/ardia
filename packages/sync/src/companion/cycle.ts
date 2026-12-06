@@ -157,8 +157,7 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
     const state = (c.scopes[scope] ??= emptyScope());
     const appState = c.scopes[APP];
     const canOmitDisabled = peersSupportSnapshotCoverage(appState);
-    const disabledPrefixes = appState?.disabledPrefixes ?? state.disabledPrefixes ?? [];
-    const candidatePolicy = appState?.disabledPolicy ?? state.disabledPolicy;
+    const disabledPrefixes = appState?.disabledPrefixes ?? state.disabledPrefixes ?? [], candidatePolicy = appState?.disabledPolicy ?? state.disabledPolicy;
     const disabledPolicy = candidatePolicy && candidatePolicy.prefixes.length === disabledPrefixes.length && candidatePolicy.prefixes.every((prefix, index) => prefix === disabledPrefixes[index]) ? candidatePolicy : undefined;
     const options = scopeOptions(scope, profile, driveOptions, disabledPrefixes, disabledPolicy, canOmitDisabled, retiring, device);
     const passes = retiring && !state.joined ? 2 : 1;

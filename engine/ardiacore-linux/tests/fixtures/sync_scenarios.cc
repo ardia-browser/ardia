@@ -376,6 +376,12 @@ void Core(const std::string& scratch) {
   const std::string slashed = scratch + "/slashed-folder";
   CHECK(core.Dispatch("ArdiaSync.createChain", {S(slashed + "/")}, now).ok);
   CHECK(core.Dispatch("ArdiaSync.chainStatus", {S(slashed)}, now).value.text == "ok");
+  const std::string search_only = scratch + "/search-only";
+  CHECK(mkdir(search_only.c_str(), 0700) == 0);
+  CHECK(chmod(search_only.c_str(), 0300) == 0);
+  CHECK(core.Dispatch("ArdiaSync.createChain", {S(search_only + "/created")}, now).ok);
+  CHECK(chmod(search_only.c_str(), 0700) == 0);
+  CHECK(core.Dispatch("ArdiaSync.chainStatus", {S(search_only + "/created")}, now).value.text == "ok");
   const auto scratch_entries = [&] {
     std::vector<std::string> entries;
     DIR* directory = opendir(scratch.c_str());

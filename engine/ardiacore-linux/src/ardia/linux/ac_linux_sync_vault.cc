@@ -66,6 +66,10 @@ Fd OpenFolder(const std::string& folder) {
   return Fd(open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
 }
 
+Fd OpenParentFolder(const std::string& folder) {
+  return Fd(open(folder.c_str(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+}
+
 Fd OpenChild(const Fd& parent, const std::string& name, bool create) {
   if (!parent.valid()) return Fd();
   if (create && mkdirat(parent.get(), name.c_str(), kDirectoryMode) != 0 && errno != EEXIST) return Fd();
@@ -255,7 +259,7 @@ VaultError Vault::CreateChain() const {
   const std::string parent = cut == 0 ? "/" : std::string(path.substr(0, cut));
   const std::string name = std::string(path.substr(cut + 1));
   if (name.empty() || name == "." || name == "..") return {"The sync folder path isn't valid"};
-  const Fd parent_fd = OpenFolder(parent);
+  const Fd parent_fd = OpenParentFolder(parent);
   if (!parent_fd.valid()) return {ErrorText("Couldn't open the folder the sync folder goes in", errno)};
   const std::string staging = std::string(kStagingPrefix) + NewFileId();
   if (mkdirat(parent_fd.get(), staging.c_str(), kDirectoryMode) != 0)
@@ -265,7 +269,7 @@ VaultError Vault::CreateChain() const {
   if (error.ok()) {
     const int moved = RenameDirectoryNoReplaceAt(parent_fd, staging, name);
     if (moved == 0) {
-      SyncDirectory(parent_fd);
+      SyncDirectory(OpenFolder(parent));
       return {};
     }
     error = moved == EEXIST ? VaultError{"The sync folder already exists"}

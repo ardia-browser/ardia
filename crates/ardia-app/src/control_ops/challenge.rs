@@ -851,7 +851,11 @@ fn read(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let started = Instant::now();
     let image = match params.get("image").and_then(Value::as_str) {
         Some(path) if !path.is_empty() => path.to_owned(),
-        _ => return done(Err(bad("challenges.read needs an image path from tabs.screenshot."))),
+        _ => {
+            return done(Err(bad(
+                "challenges.read needs an image path from tabs.screenshot.",
+            )));
+        }
     };
     let rows = params.get("rows").and_then(Value::as_u64).unwrap_or(3);
     let cols = params.get("cols").and_then(Value::as_u64).unwrap_or(3);
@@ -860,7 +864,9 @@ fn read(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         .and_then(Value::as_str)
         .unwrap_or("the challenge tiles")
         .to_owned();
-    let Some(helper) = std::env::var("ARDIA_CHALLENGE_HELPER").ok().filter(|p| !p.is_empty())
+    let Some(helper) = std::env::var("ARDIA_CHALLENGE_HELPER")
+        .ok()
+        .filter(|p| !p.is_empty())
     else {
         return done(Err(refused(
             "No local challenge helper is installed; set challengeSolver to off or install one.",
@@ -891,46 +897,54 @@ fn read(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             Ok(reply) if reply.status.success() => {
                 let text = String::from_utf8_lossy(&reply.stdout).trim().to_owned();
                 let parsed: Value = serde_json::from_str(&text).unwrap_or(json!({ "raw": text }));
-                done(Ok(json!({ "answer": parsed, "tookMs": started.elapsed().as_millis() as u64 })))
+                done(Ok(
+                    json!({ "answer": parsed, "tookMs": started.elapsed().as_millis() as u64 }),
+                ))
             }
             Ok(reply) => done(Err(ControlError::new(
                 "failed",
-                format!("the local helper exited {}: {}", reply.status, String::from_utf8_lossy(&reply.stderr).trim()),
+                format!(
+                    "the local helper exited {}: {}",
+                    reply.status,
+                    String::from_utf8_lossy(&reply.stderr).trim()
+                ),
             ))),
             Err(problem) => done(Err(ControlError::new("failed", problem.to_string()))),
         }
     });
 }
 
-pub const METHODS: &[SocketMethod] = &[SocketMethod {
-    name: "tabs.challenge",
-    mutates: false,
-    description: "Whether a known bot challenge is on a tab: reCAPTCHA, hCaptcha, Cloudflare Turnstile, Cloudflare's managed interstitial, GeeTest or Arkose, in the page or its iframes. Ardia looks in an isolated world the page can't see and changes nothing; it never solves one. present: false when none is known, with reason policy when an administrator turned DevTools off, webui for Ardia's own and chrome:// pages, nopage for a tab with no page, timeout or failed. stale: true when the tab navigated while Ardia looked. state is open, or solved once the provider's answer token is filled. Hand an open one to the person with tabs.handoff",
-    params: || {
-        json!({ "type": "object", "properties": {
+pub const METHODS: &[SocketMethod] = &[
+    SocketMethod {
+        name: "tabs.challenge",
+        mutates: false,
+        description: "Whether a known bot challenge is on a tab: reCAPTCHA, hCaptcha, Cloudflare Turnstile, Cloudflare's managed interstitial, GeeTest or Arkose, in the page or its iframes. Ardia looks in an isolated world the page can't see and changes nothing; it never solves one. present: false when none is known, with reason policy when an administrator turned DevTools off, webui for Ardia's own and chrome:// pages, nopage for a tab with no page, timeout or failed. stale: true when the tab navigated while Ardia looked. state is open, or solved once the provider's answer token is filled. Hand an open one to the person with tabs.handoff",
+        params: || {
+            json!({ "type": "object", "properties": {
             "tab": { "type": "string", "description": "A tab id from windows or tabs.list" }
         }, "required": ["tab"], "additionalProperties": false })
+        },
+        result: "{tab, present, provider, kind, state, frame, box, frames, skipped, stale, reason, tookMs}",
+        run: Run::Later(challenge),
+        wait: Some(Duration::from_secs(10)),
     },
-    result: "{tab, present, provider, kind, state, frame, box, frames, skipped, stale, reason, tookMs}",
-    run: Run::Later(challenge),
-    wait: Some(Duration::from_secs(10)),
-},
-SocketMethod {
-    name: "challenges.read",
-    mutates: false,
-    description: "Ask the local challenge helper what to click. Give it an image path from tabs.screenshot, the grid rows and columns, and the target text; it answers the cells, a drag or text as JSON. Ardia itself never reads the image",
-    params: || {
-        json!({ "type": "object", "properties": {
+    SocketMethod {
+        name: "challenges.read",
+        mutates: false,
+        description: "Ask the local challenge helper what to click. Give it an image path from tabs.screenshot, the grid rows and columns, and the target text; it answers the cells, a drag or text as JSON. Ardia itself never reads the image",
+        params: || {
+            json!({ "type": "object", "properties": {
             "image": { "type": "string", "description": "Path to a crop saved from tabs.screenshot" },
             "rows": { "type": "integer", "minimum": 1, "maximum": 8 },
             "cols": { "type": "integer", "minimum": 1, "maximum": 8 },
             "target": { "type": "string", "description": "The provider's instruction, such as crosswalks" }
         }, "required": ["image"], "additionalProperties": false })
+        },
+        result: "{answer, tookMs}",
+        run: Run::Later(read),
+        wait: Some(Duration::from_secs(30)),
     },
-    result: "{answer, tookMs}",
-    run: Run::Later(read),
-    wait: Some(Duration::from_secs(30)),
-}];
+];
 
 #[cfg(test)]
 mod tests {

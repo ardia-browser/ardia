@@ -3708,6 +3708,36 @@ fn a_private_tab_is_never_marked_for_the_agent() {
     assert!(!r.app.page_overlay(&private).agent);
 }
 
+#[test]
+fn the_local_challenge_reader_returns_the_helpers_json() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = running();
+    let dir = tempfile::tempdir().expect("dir");
+    let helper = dir.path().join("helper.sh");
+    std::fs::write(&helper, "#!/bin/sh\nprintf '{\"cells\":[1,4]}'\n").expect("helper");
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let image = dir.path().join("crop.jpg");
+    std::fs::write(&image, b"crop").expect("image");
+    unsafe { std::env::set_var("ARDIA_CHALLENGE_HELPER", &helper) };
+    let reply = r.talk(move |client| {
+        client.call(
+            "challenges.read",
+            json!({ "image": image.to_string_lossy(), "rows": 3, "cols": 3, "target": "crosswalks" }),
+        )
+    });
+    unsafe { std::env::remove_var("ARDIA_CHALLENGE_HELPER") };
+    assert_eq!(reply["result"]["answer"]["cells"], json!([1, 4]), "{reply}");
+}
+
+#[test]
+fn a_local_reader_without_a_helper_is_refused() {
+    let r = running();
+    unsafe { std::env::remove_var("ARDIA_CHALLENGE_HELPER") };
+    let reply =
+        r.talk(|client| client.call("challenges.read", json!({ "image": "/tmp/crop.jpg" })));
+    assert_eq!(reply["error"]["code"], "refused", "{reply}");
+}
+
 fn press(r: &Running, tab: TabId, id: String, done: bool) {
     ardia_ui::UiHost::answer_handoff(&*r.app, tab, id, done);
 }

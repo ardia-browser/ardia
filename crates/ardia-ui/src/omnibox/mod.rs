@@ -793,6 +793,7 @@ impl CommandPanel {
             let keywords = keyword_providers(&self.providers);
             let sources = ScopeSources {
                 engines: &engines,
+                custom_sites: &state.settings.custom_site_searches,
                 hosts: &hosts,
                 providers: &keywords,
                 hosts_sorted: true,
@@ -846,6 +847,7 @@ impl CommandPanel {
             let keywords = keyword_providers(&self.providers);
             let sources = ScopeSources {
                 engines: &engines,
+                custom_sites: &state.settings.custom_site_searches,
                 hosts: &hosts,
                 providers: &keywords,
                 hosts_sorted: true,

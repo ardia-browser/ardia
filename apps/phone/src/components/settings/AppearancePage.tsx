@@ -1,12 +1,12 @@
 import { useContext, useEffect, useMemo, useRef, type ReactNode, type Ref } from "react";
 import { themeAccent, themePalette } from "@ardia/core/src/theme.ts";
-import { Pressable, StyleSheet, Text, View, type ViewInstance } from "react-native";
+import { Pressable, StyleSheet, Text, useWindowDimensions, View, type ViewInstance } from "react-native";
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { contrastBetween } from "../../lib/color";
 import { linearGradientCss } from "../../lib/gradient";
 import { wallpaperColorsEnabled } from "../../lib/material/schemePick";
 import { rainbow } from "../../lib/themeEditor";
-import { BAR_MATCH_WORDS, barMatchOffered, INTERFACE_STYLE_NAMES, INTERFACE_STYLES, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES, type InterfaceStyleChoice } from "../../lib/appearance";
+import { androidInterfaceStylesStack, BAR_MATCH_WORDS, barMatchOffered, INTERFACE_STYLE_NAMES, INTERFACE_STYLES, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES, type InterfaceStyleChoice } from "../../lib/appearance";
 import { syncOffered } from "../../state/sync/offer";
 import { setBarMatchesPage, setColorChoice, setDynamicColors, setGlassClarity, setInterfaceStyle, setSchemeChoice, settleGlassClarity } from "../../state/settings/actions";
 import { useAppearanceSummary } from "../../state/settings/appearance";
@@ -137,6 +137,7 @@ type AndroidInterfaceStyle = InterfaceStyleChoice | "material";
 
 function AndroidInterfaceStyles({ material, selectedRef, onMaterialYou }: { material: boolean; selectedRef: Ref<ViewInstance>; onMaterialYou: (value: boolean) => void }) {
   const interfaceStyle = usePreferences((p) => p.interfaceStyle);
+  const stacks = androidInterfaceStylesStack(useWindowDimensions().fontScale, settingsLayout.accessibilityFontScale);
   const selected = material ? "material" : interfaceStyle;
   const select = (choice: AndroidInterfaceStyle) => {
     if (choice === selected) return;
@@ -144,15 +145,15 @@ function AndroidInterfaceStyles({ material, selectedRef, onMaterialYou }: { mate
     if (material !== (choice === "material")) onMaterialYou(choice === "material");
   };
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel="Interface style" style={styles.specimens}>
+    <View accessibilityRole="radiogroup" accessibilityLabel="Interface style" style={[styles.specimens, stacks ? styles.specimensStacked : null]}>
       {ANDROID_INTERFACE_STYLES.map((choice) => (
-        <InterfaceSpecimen key={choice} choice={choice} selected={selected === choice} selectedRef={selected === choice ? selectedRef : undefined} onPress={() => select(choice)} />
+        <InterfaceSpecimen key={choice} choice={choice} selected={selected === choice} stacked={stacks} selectedRef={selected === choice ? selectedRef : undefined} onPress={() => select(choice)} />
       ))}
     </View>
   );
 }
 
-function InterfaceSpecimen({ choice, selected, selectedRef, onPress }: { choice: AndroidInterfaceStyle; selected: boolean; selectedRef?: Ref<ViewInstance>; onPress: () => void }) {
+function InterfaceSpecimen({ choice, selected, stacked, selectedRef, onPress }: { choice: AndroidInterfaceStyle; selected: boolean; stacked: boolean; selectedRef?: Ref<ViewInstance>; onPress: () => void }) {
   const theme = useTheme();
   const material = choice === "material";
   const label = material ? "Material 3" : INTERFACE_STYLE_NAMES[choice];
@@ -164,7 +165,7 @@ function InterfaceSpecimen({ choice, selected, selectedRef, onPress }: { choice:
       accessibilityLabel={label}
       accessibilityState={{ checked: selected }}
       onPress={onPress}
-      style={styles.specimen}
+      style={[styles.specimen, stacked ? styles.specimenStacked : null]}
     >
       {({ pressed }) => (
         <>
@@ -176,7 +177,7 @@ function InterfaceSpecimen({ choice, selected, selectedRef, onPress }: { choice:
               </View>
             ) : null}
           </View>
-          <Text numberOfLines={1} style={[font.caption, styles.specimenLabel, selected ? styles.specimenLabelSelected : null, { color: selected ? theme.label : theme.secondaryLabel }]}>{label}</Text>
+          <Text style={[font.caption, styles.specimenLabel, selected ? styles.specimenLabelSelected : null, { color: selected ? theme.label : theme.secondaryLabel }]}>{label}</Text>
         </>
       )}
     </Pressable>
@@ -334,7 +335,9 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   optionSpacing: { gap: space.xxl },
   specimens: { flexDirection: "row", gap: space.s, paddingHorizontal: space.m, paddingTop: space.m, paddingBottom: space.s },
+  specimensStacked: { flexDirection: "column" },
   specimen: { flex: 1, gap: space.xs, alignItems: "stretch" },
+  specimenStacked: { flex: 0 },
   specimenRing: { padding: SPECIMEN_RING_GAP, borderWidth: SPECIMEN_RING, borderRadius: SPECIMEN_RADIUS + SPECIMEN_RING_GAP + SPECIMEN_RING },
   specimenPressed: { opacity: 0.6 },
   specimenLabel: { textAlign: "center" },

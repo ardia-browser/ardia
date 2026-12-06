@@ -3,7 +3,7 @@ import { mixColors, withAlpha } from "../../lib/color";
 import type { InterfaceStyleChoice } from "../../lib/appearance";
 import { capsule, ChromeSurface, FrostSource, GlassPrivacy, GlassSource, PlateInk, smoothCorners, space, Symbol, useProfileLook, useReduceTransparency, useTheme } from "../ui";
 import { IncognitoEyes } from "../ui/IncognitoEyes";
-import { useMaterialTheme } from "../ui/materialTheme";
+import { useMaterialPreviewTheme } from "../ui/materialTheme";
 import { MaterialBottomBarSurface } from "../ui/MaterialBottomBar";
 import { materialBottomBar, materialShape, materialSize } from "../ui/materialTokens";
 import { appearancePreviewInk } from "./appearancePreviewTokens";
@@ -19,7 +19,7 @@ export function InterfaceDeckPreview({ choice }: { choice: InterfaceStyleChoice 
   const theme = useTheme();
   const look = useProfileLook();
   const reduced = useReduceTransparency();
-  const { scheme, dark: materialDark } = useMaterialTheme();
+  const { scheme, dark: materialDark } = useMaterialPreviewTheme();
   const material = choice === "material";
   const surface = choice === "glass" && !reduced ? "glass" : "classic";
   const dark = material ? materialDark : theme.dark;

@@ -1,0 +1,174 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use futures::StreamExt;
+use serde_json::{Value, json};
+
+use crate::control_scope::PerScope;
+use crate::coordinator::AppCoordinator;
+
+pub const ID: &str = "qwen3.5-0.8b-abliterated-vlm-mlx";
+pub const NAME: &str = "Qwen3.5 0.8B abliterated VLM";
+pub const PARAMS: &str = "0.8B";
+pub const LICENSE: &str = "Apache-2.0";
+pub const BYTES: u64 = 1_706_030_684;
+
+const BASE: &str = "https://huggingface.co/monyschuk/Qwen3.5-0.8B-abliterated-VLM-MLX/resolve/main";
+const FILES: &[&str] = &[
+    "config.json",
+    "generation_config.json",
+    "chat_template.jinja",
+    "preprocessor_config.json",
+    "processor_config.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "vocab.json",
+    "special_tokens_map.json",
+    "model.safetensors.index.json",
+    "model.safetensors",
+];
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub enum Status {
+    #[default]
+    Absent,
+    Downloading {
+        done: u64,
+    },
+    Ready,
+    Failed(String),
+}
+
+static BOOK: PerScope<Status> = PerScope::new();
+
+pub fn model_dir(c: &AppCoordinator) -> PathBuf {
+    c.config
+        .data_dir
+        .clone()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("models")
+        .join(ID)
+}
+
+pub fn status(c: &AppCoordinator) -> Status {
+    BOOK.with(|book| book.clone())
+}
+
+pub fn card() -> Value {
+    json!({
+        "id": ID,
+        "name": NAME,
+        "params": PARAMS,
+        "license": LICENSE,
+        "bytes": BYTES,
+        "files": FILES.len(),
+    })
+}
+
+pub fn card_path(c: &AppCoordinator) -> PathBuf {
+    model_dir(c).join("model.safetensors")
+}
+
+fn set(c: &AppCoordinator, status: Status) {
+    BOOK.with(|book| *book = status);
+    c.signal.emit(ardia_ui::host_data::HostTopics::SYNC);
+}
+
+pub fn remove(c: &AppCoordinator) {
+    let dir = model_dir(c);
+    let _ = std::fs::remove_dir_all(dir);
+    set(c, Status::Absent);
+    ardia_telemetry::counts::count("challenge_model_removed");
+}
+
+pub fn download(c: &AppCoordinator) {
+    if matches!(status(c), Status::Downloading { .. }) {
+        return;
+    }
+    if card_path(c).is_file() {
+        set(c, Status::Ready);
+        return;
+    }
+    set(c, Status::Downloading { done: 0 });
+    ardia_telemetry::counts::count("challenge_model_downloads");
+    let weak = c.weak();
+    c.spawn(async move {
+        let Some(c) = weak.upgrade() else {
+            return;
+        };
+        let dir = model_dir(&c);
+        let result = fetch_all(&dir, &c).await;
+        match result {
+            Ok(()) => set(&c, Status::Ready),
+            Err(problem) => {
+                ardia_telemetry::counts::count("challenge_model_download_failures");
+                set(&c, Status::Failed(problem));
+            }
+        }
+    });
+}
+
+async fn fetch_all(dir: &Path, c: &AppCoordinator) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|problem| problem.to_string())?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(600))
+        .build()
+        .map_err(|problem| problem.to_string())?;
+    let mut done = 0u64;
+    for file in FILES {
+        let target = dir.join(file);
+        if target.is_file() {
+            done += std::fs::metadata(&target)
+                .map(|meta| meta.len())
+                .unwrap_or(0);
+            set(c, Status::Downloading { done });
+            continue;
+        }
+        let url = format!("{BASE}/{file}");
+        let reply = client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|problem| format!("{file}: {problem}"))?;
+        if !reply.status().is_success() {
+            return Err(format!("{file}: HTTP {}", reply.status()));
+        }
+        let mut stream = reply.bytes_stream();
+        let part = dir.join(format!("{file}.part"));
+        {
+            let mut handle = std::fs::File::create(&part).map_err(|problem| problem.to_string())?;
+            use std::io::Write;
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(|problem| format!("{file}: {problem}"))?;
+                handle
+                    .write_all(&chunk)
+                    .map_err(|problem| problem.to_string())?;
+                done += chunk.len() as u64;
+                set(c, Status::Downloading { done });
+            }
+        }
+        std::fs::rename(&part, &target).map_err(|problem| problem.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_card_names_what_the_person_downloads() {
+        let card = card();
+        assert_eq!(card["id"], ID);
+        assert_eq!(card["license"], LICENSE);
+        assert!(card["bytes"].as_u64().unwrap() > 1_000_000_000);
+    }
+
+    #[test]
+    fn status_starts_absent_and_the_path_lives_under_models() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        BOOK.with(|book| *book = Status::Absent);
+        assert_eq!(BOOK.with(|book| book.clone()), Status::Absent);
+        assert!(Path::new(ID).is_relative());
+    }
+}

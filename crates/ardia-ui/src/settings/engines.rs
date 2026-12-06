@@ -393,6 +393,46 @@ pub fn challenge_solver_control(view: &SettingsWindowView) -> AnyElement {
     controls(vec![tagged("challenge-solver", segmented)])
 }
 
+pub fn challenge_model_control(view: &SettingsWindowView) -> AnyElement {
+    let p = view.look.p;
+    let data = view.host.challenge_model();
+    let card = &data["card"];
+    let status = data["status"]["state"].as_str().unwrap_or("absent");
+    let name = card["name"].as_str().unwrap_or("Local challenge model");
+    let params = card["params"].as_str().unwrap_or("");
+    let license = card["license"].as_str().unwrap_or("");
+    let gigabytes = card["bytes"].as_u64().unwrap_or(0) as f64 / 1_000_000_000.0;
+    let _ = (name, params, license, gigabytes);
+    let line = match status {
+        "ready" => "Ready".to_owned(),
+        "downloading" => "Downloading…".to_owned(),
+        "failed" => format!(
+            "Download failed: {}",
+            data["status"]["reason"].as_str().unwrap_or("unknown")
+        ),
+        _ => "Not downloaded".to_owned(),
+    };
+    let emit = view.emit.clone();
+    let action = if status == "ready" {
+        PushButton::new("challenge-model-remove", "Remove", &p)
+            .kind(ButtonKind::Plain)
+            .on_click(emit.click(msg("challengeModel:remove")))
+    } else {
+        PushButton::new("challenge-model-download", "Download", &p)
+            .kind(ButtonKind::Primary)
+            .on_click(emit.click(msg("challengeModel:download")))
+    };
+    controls(vec![tagged(
+        "challenge-model",
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space::XS))
+            .child(SharedString::from(line))
+            .child(action),
+    )])
+}
+
 pub fn engine_mode_control(view: &SettingsWindowView) -> AnyElement {
     let p = view.look.p;
     let switching = view.host.engine_mode_switching();

@@ -24,10 +24,21 @@ struct Running {
 static BOOK: PerScope<Option<Running>> = PerScope::new();
 
 fn program() -> Option<PathBuf> {
-    std::env::var("ARDIA_CHALLENGE_HELPER")
+    if let Some(env) = std::env::var("ARDIA_CHALLENGE_HELPER")
         .ok()
         .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
+    {
+        return Some(PathBuf::from(env));
+    }
+    let bundled = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_owned))
+        .and_then(|folder| {
+            folder
+                .parent()
+                .map(|contents| contents.join("Helpers/ard-challenge-helper"))
+        });
+    bundled.filter(|path| path.is_file())
 }
 
 fn socket_path(c: &AppCoordinator) -> PathBuf {
@@ -48,9 +59,19 @@ fn stop(running: &mut Running) {
 fn spawn(c: &AppCoordinator, program: &Path) -> Result<Running, String> {
     let socket = socket_path(c);
     let _ = std::fs::remove_file(&socket);
-    let child = Command::new(program)
-        .arg("--socket")
-        .arg(&socket)
+    let mut command = Command::new(program);
+    command.arg("--socket").arg(&socket);
+    let model = c
+        .config
+        .data_dir
+        .clone()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("models")
+        .join(crate::challenge_model::ID);
+    if model.is_dir() {
+        command.arg("--model").arg(&model);
+    }
+    let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

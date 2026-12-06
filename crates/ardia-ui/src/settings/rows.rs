@@ -191,6 +191,7 @@ pub enum Custom {
     EngineMode,
     PageEngine,
     ChallengeSolver,
+    ChallengeModel,
     WebsiteEngines,
 }
 
@@ -640,6 +641,9 @@ pub const ROWS: &[Row] = &[
         .when(When::WebKitOffered, ""),
     row("general.challengeSolver", General, "Challenge solving", "Challenges", Control::Custom(C::ChallengeSolver))
         .keys("challenge solver captcha local model off helper auto on device"),
+    row("general.labsChallengeModel", General, "Labs", "Local challenge model", Control::Custom(C::ChallengeModel))
+        .says("Qwen3.5 0.8B abliterated · 1.7 GB · Apache-2.0. Images go only to this Mac.")
+        .keys("labs local model download remove abliterated captcha on device size license"),
 
     row("general.downloadsFolder", General, "Downloads", "Downloads folder", Control::Custom(C::DownloadsFolder))
         .says("Where downloaded files are saved.")

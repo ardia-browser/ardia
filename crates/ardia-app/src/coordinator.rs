@@ -5766,6 +5766,30 @@ impl UiHost for AppCoordinator {
         self.take_over_handoff_now(&tab, &id);
     }
 
+    fn challenge_model(&self) -> serde_json::Value {
+        let card = crate::challenge_model::card();
+        let status = crate::challenge_model::status(self);
+        let status = match status {
+            crate::challenge_model::Status::Absent => serde_json::json!({ "state": "absent" }),
+            crate::challenge_model::Status::Downloading { done } => {
+                serde_json::json!({ "state": "downloading", "done": done })
+            }
+            crate::challenge_model::Status::Ready => serde_json::json!({ "state": "ready" }),
+            crate::challenge_model::Status::Failed(problem) => {
+                serde_json::json!({ "state": "failed", "reason": problem })
+            }
+        };
+        serde_json::json!({ "card": card, "status": status })
+    }
+
+    fn challenge_model_download(&self) {
+        crate::challenge_model::download(self);
+    }
+
+    fn challenge_model_remove(&self) {
+        crate::challenge_model::remove(self);
+    }
+
     fn agent_holds(&self, tab_id: &TabId) -> bool {
         self.agent_marks(tab_id)
     }

@@ -1748,6 +1748,14 @@ impl SettingsWindowView {
 
     fn run_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
+            "challengeModel:download" => {
+                self.host.challenge_model_download();
+                cx.notify();
+            }
+            "challengeModel:remove" => {
+                self.host.challenge_model_remove();
+                cx.notify();
+            }
             other if other.starts_with(sync_sheets::PREFIX) => {
                 sync_sheets::run(self, other, window, cx)
             }

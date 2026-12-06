@@ -366,6 +366,8 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertIn('PostTask(', rehide)
         self.assertIn('ShownByHost(contents.get()) == false', rehide)
         self.assertIn('contents->UpdateWebContentsVisibility(\n                  content::Visibility::HIDDEN);', rehide)
+        replace = host[host.index('void ReplaceTabContents('):host.index('void OnTabStripModelChanged(')]
+        self.assertIn('} else if (ShownByHost(old_contents) == false) {\n      NoteTabShownByHost(new_contents, false);\n      new_contents->UpdateWebContentsVisibility(content::Visibility::HIDDEN);', replace)
 
     def test_app_host_wires_v2_api_never_dlcloses_and_hooks_lifecycle(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()

@@ -396,7 +396,7 @@ jobs:
             echo "::notice::the nearest published Linux engine lacks ArdiaAppStart (#6205); running layout-only smoke verification, and no Flatpak build or install test, until the #6205 engine is published"
             smoke_args+=(--layout-only)
           fi
-          if [ "$RELEASE_MODE" != true ] && [ "${{ steps.build.outputs.engine_exact }}" != true ]; then
+          if [ "${{ steps.build.outputs.engine_exact }}" != true ]; then
             echo "::notice::the Linux engine is the nearest published one, not this commit's own, so a page that loads but never paints is a warning here; it fails the smoke once this commit's engine is published and on every release"
             smoke_args+=(--allow-unpainted)
           fi

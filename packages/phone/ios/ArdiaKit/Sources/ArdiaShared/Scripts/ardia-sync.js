@@ -1839,15 +1839,7 @@ const persistJournal =
     if (host().persistJournal(scope, JSON.stringify(batches.map((batch) => JSON.stringify(batch)))) !== "ok") throw new Error("couldn't save the sync journal");
   };
 
-const scopeOptions = (
-  scope        ,
-  profile         ,
-  driveOptions              ,
-  disabledPrefixes           = [],
-  canOmitDisabled = false,
-  retiring = false,
-  device = "",
-)               => ({
+const scopeOptions = (scope        , profile         , driveOptions              , disabledPrefixes           = [], canOmitDisabled = false, retiring = false, device = "")               => ({
   ...driveOptions,
   persist: persistJournal(scope),
   compactAfterFiles: Infinity,

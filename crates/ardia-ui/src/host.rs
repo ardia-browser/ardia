@@ -901,6 +901,17 @@ pub trait UiHost: Send + Sync + 'static {
 
     fn dismiss_control_pill(&self) {}
 
+    fn answer_handoff(&self, tab: TabId, id: String, done: bool);
+
+    fn take_over_handoff(&self, tab: TabId, id: String) {
+        let _ = (tab, id);
+    }
+
+    fn agent_holds(&self, tab_id: &TabId) -> bool {
+        let _ = tab_id;
+        false
+    }
+
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
         let _ = tab_id;
         None

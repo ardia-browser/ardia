@@ -487,6 +487,7 @@ impl AppCoordinator {
         else {
             return;
         };
+        self.person_pressed_page(&tab);
         self.page_pressed_in(window);
     }
 

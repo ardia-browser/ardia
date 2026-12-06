@@ -17,6 +17,7 @@ struct Pushing {
     refreshing: bool,
     last_pushed: usize,
     counting_since: Option<Consent>,
+    marked: Vec<TabId>,
 }
 
 static PUSHING: PerScope<Pushing> = PerScope::new();
@@ -82,6 +83,12 @@ impl AppCoordinator {
         let left = holds_left();
         if !left.is_empty() {
             self.keep_refreshing_cli_holds();
+        }
+        let mut marked: Vec<TabId> = left.iter().map(|held| held.tab.clone()).collect();
+        marked.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        if PUSHING.with(|pushing| std::mem::replace(&mut pushing.marked, marked.clone())) != marked
+        {
+            self.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
         }
         let holds = engine_holds(
             &left,

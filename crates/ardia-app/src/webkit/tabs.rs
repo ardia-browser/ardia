@@ -901,6 +901,10 @@ impl AppCoordinator {
             WebKitEvent::UnclaimedEscape => {
                 self.handle_unclaimed_escape_in_window(listed.window_id.clone());
             }
+            WebKitEvent::PersonInput => {
+                self.person_pressed_page(&tab);
+                self.page_pressed_in(listed.window_id.clone());
+            }
             WebKitEvent::ProtectedMedia { .. } | WebKitEvent::Unsaved(_) => {}
         }
     }

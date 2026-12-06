@@ -1,12 +1,14 @@
 pub mod air_traffic;
 pub mod bookmarks;
 pub mod cascade;
+pub mod challenge;
 pub mod devtools;
 pub mod devtools_inspect;
 pub mod downloads;
 pub mod extensions;
 pub mod favicons;
 pub mod files;
+pub mod handoff;
 pub mod history;
 pub mod issues;
 pub mod kit;

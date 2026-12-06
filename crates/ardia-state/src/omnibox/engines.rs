@@ -1,5 +1,5 @@
 use crate::omnibox::url::{host_of, search_url_for};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,8 +21,21 @@ pub struct CustomSearchEngine {
     pub name: String,
     pub keyword: String,
     pub url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "string_brand_color",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub brand_color: Option<String>,
+}
+
+pub(crate) fn string_brand_color<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(match Option::<Value>::deserialize(deserializer)? {
+        Some(Value::String(color)) => Some(color),
+        _ => None,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,6 +228,8 @@ pub fn search_template_error(url: &str) -> Option<&'static str> {
     }
 }
 
+pub const LEGACY_CUSTOM_KEYWORD: &str = "custom";
+
 pub fn template_host(template: &str) -> String {
     let probe = template.replace("%s", "q");
     let decoded = percent_encoding::percent_decode_str(&host_of(&probe))
@@ -305,7 +320,7 @@ pub fn all_engines(
         engines.push(SearchEngine {
             id: "custom".into(),
             name: "Custom".into(),
-            keyword: "custom".into(),
+            keyword: LEGACY_CUSTOM_KEYWORD.into(),
             url: legacy_custom_url.into(),
             suggest_url: None,
             custom: true,

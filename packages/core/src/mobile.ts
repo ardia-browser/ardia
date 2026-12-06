@@ -1,7 +1,7 @@
 import { BANG_LIST, BANG_LIST_UNICODE } from "./bangList.ts";
 import { bangDocument, bangTable, findBang, joinBangTables, readBangDocument, slimBangs, type BangTable } from "./bangs.ts";
 import { cleanUrl } from "./cleanUrl.ts";
-import { allEngines, customEnginesFrom, engineById, parseSuggestions, suggestRequestUrl, validSearchTemplate, type CustomSearchEngine, type SearchEngine } from "./engines.ts";
+import { allEngines, engineById, parseSuggestions, suggestRequestUrl, validSearchTemplate, type CustomSearchEngine, type SearchEngine } from "./engines.ts";
 import { breadcrumb, fixupUrl, searchUrlFor, urlForDisplay } from "./omnibox.ts";
 import { customSiteSearchesFrom, findScope, withoutEngineShortcuts, type CustomSiteSearch, type SearchScope } from "./siteSearch.ts";
 import { buildSuggestions, prepareSuggestions, type SuggestionResult, type SuggestionSource } from "./suggest.ts";
@@ -73,7 +73,10 @@ export function mobileSetSearch(search: MobileSearch): { id: string; name: strin
   const list = allEngines(search.customEngines ?? []);
   if (validSearchTemplate(search.customUrl)) list.push({ id: "custom", name: "Custom", keyword: "custom", url: search.customUrl, custom: true });
   engines = list;
-  customSites = withoutEngineShortcuts(customSiteSearchesFrom(search.customSites ?? []), customEnginesFrom(search.customEngines ?? []));
+  customSites = withoutEngineShortcuts(
+    customSiteSearchesFrom(search.customSites ?? []),
+    list.filter((e) => e.custom),
+  );
   engine = engineById(engines, search.engineId ?? undefined);
   return { id: engine.id, name: engine.name, url: engine.url, suggests: Boolean(engine.suggestUrl) };
 }

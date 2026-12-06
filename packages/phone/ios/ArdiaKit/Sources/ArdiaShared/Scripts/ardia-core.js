@@ -30,7 +30,7 @@ __define("packages/core/src/mobile.ts", function (exports, __require) {
 const { BANG_LIST, BANG_LIST_UNICODE } = __require("packages/core/src/bangList.ts");
 const { bangDocument, bangTable, findBang, joinBangTables, readBangDocument, slimBangs } = __require("packages/core/src/bangs.ts");
 const { cleanUrl } = __require("packages/core/src/cleanUrl.ts");
-const { allEngines, customEnginesFrom, engineById, parseSuggestions, suggestRequestUrl, validSearchTemplate } = __require("packages/core/src/engines.ts");
+const { allEngines, engineById, parseSuggestions, suggestRequestUrl, validSearchTemplate } = __require("packages/core/src/engines.ts");
 const { breadcrumb, fixupUrl, searchUrlFor, urlForDisplay } = __require("packages/core/src/omnibox.ts");
 const { customSiteSearchesFrom, findScope, withoutEngineShortcuts } = __require("packages/core/src/siteSearch.ts");
 const { buildSuggestions, prepareSuggestions } = __require("packages/core/src/suggest.ts");
@@ -102,7 +102,10 @@ function mobileSetSearch(search              )                                  
   const list = allEngines(search.customEngines ?? []);
   if (validSearchTemplate(search.customUrl)) list.push({ id: "custom", name: "Custom", keyword: "custom", url: search.customUrl, custom: true });
   engines = list;
-  customSites = withoutEngineShortcuts(customSiteSearchesFrom(search.customSites ?? []), customEnginesFrom(search.customEngines ?? []));
+  customSites = withoutEngineShortcuts(
+    customSiteSearchesFrom(search.customSites ?? []),
+    list.filter((e) => e.custom),
+  );
   engine = engineById(engines, search.engineId ?? undefined);
   return { id: engine.id, name: engine.name, url: engine.url, suggests: Boolean(engine.suggestUrl) };
 }
@@ -3174,7 +3177,9 @@ const MAX_BRAND_COLOR_INPUT = 16;
 
 const tooLong = (text        , max        ) => [...text].length > max;
 
-const keywordKey = (keyword        ) => normalize(keyword);
+function keywordKey(keyword        )         {
+  return normalize(keyword) || keyword.trim().toLowerCase();
+}
 
 function builtInShortcut(keyword        )          {
   const key = keywordKey(keyword);
@@ -3232,7 +3237,7 @@ function customSiteSearchesFrom(raw         )                     {
 }
 
 function withoutEngineShortcuts(sites                             , engines                                          )                     {
-  const taken = new Set(engines.map((e) => keywordKey(e.keyword)).filter(Boolean));
+  const taken = new Set(engines.map((e) => keywordKey(e.keyword)));
   return sites.filter((s) => !taken.has(keywordKey(s.keyword)));
 }
 

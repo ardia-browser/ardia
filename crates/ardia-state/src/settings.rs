@@ -205,7 +205,10 @@ fn page_zoom_stop(v: f64) -> Option<f64> {
 }
 
 fn touches_search_shortcuts(key: &str) -> bool {
-    key == "customSiteSearches" || key == "customSearchEngines"
+    matches!(
+        key,
+        "customSiteSearches" | "customSearchEngines" | "customSearchUrl"
+    )
 }
 
 pub fn valid_default_page_zoom(v: &f64) -> bool {
@@ -659,10 +662,15 @@ impl Settings {
     }
 
     fn keep_site_shortcuts_off_engines(&mut self) {
-        self.custom_site_searches = without_engine_shortcuts(
-            std::mem::take(&mut self.custom_site_searches),
-            &self.custom_search_engines,
-        );
+        let legacy = crate::omnibox::engines::valid_search_template(&self.custom_search_url)
+            .then_some(crate::omnibox::engines::LEGACY_CUSTOM_KEYWORD);
+        let keywords = self
+            .custom_search_engines
+            .iter()
+            .map(|e| e.keyword.as_str())
+            .chain(legacy);
+        self.custom_site_searches =
+            without_engine_shortcuts(std::mem::take(&mut self.custom_site_searches), keywords);
     }
 
     fn keep_link_keys_apart(&mut self, changed: Option<&str>) {
@@ -1015,6 +1023,69 @@ mod tests {
         let report = applied.apply(&mut meta, &engines_only, true, false);
         assert!(report.keys.iter().any(|k| k == "customSiteSearches"));
         assert_eq!(applied.custom_site_searches, loaded.custom_site_searches);
+    }
+
+    #[test]
+    fn a_non_string_brand_colour_is_dropped_without_losing_any_engine_or_site() {
+        let raw = json!({
+            "customSearchEngines": [
+                { "id": "e1", "name": "Numeric", "keyword": "num", "url": "https://num.example/?q=%s", "brandColor": 42 },
+                { "id": "e2", "name": "Hex", "keyword": "hex", "url": "https://hex.example/?q=%s", "brandColor": "#20808d" }
+            ],
+            "customSiteSearches": [
+                { "id": "s1", "name": "Numeric", "keyword": "sn", "url": "https://sn.example/?q=%s", "brandColor": 42 },
+                { "id": "s2", "name": "List", "keyword": "sl", "url": "https://sl.example/?q=%s", "brandColor": ["#fff"] },
+                { "id": "s3", "name": "Hex", "keyword": "sh", "url": "https://sh.example/?q=%s", "brandColor": "f0a" }
+            ]
+        });
+        let settings = Settings::from_value(Some(&raw));
+        let engines: Vec<(&str, Option<&str>)> = settings
+            .custom_search_engines
+            .iter()
+            .map(|e| (e.id.as_str(), e.brand_color.as_deref()))
+            .collect();
+        assert_eq!(engines, [("e1", None), ("e2", Some("#20808D"))]);
+        let sites: Vec<(&str, Option<&str>)> = settings
+            .custom_site_searches
+            .iter()
+            .map(|s| (s.id.as_str(), s.brand_color.as_deref()))
+            .collect();
+        assert_eq!(sites, [("s1", None), ("s2", None), ("s3", Some("#FF00AA"))]);
+    }
+
+    #[test]
+    fn the_legacy_custom_engine_and_exact_only_shortcuts_keep_their_shortcut() {
+        let site = |id: &str, keyword: &str| json!({ "id": id, "name": id, "keyword": keyword, "url": format!("https://{id}.example/?q=%s") });
+        let sites = json!([
+            site("legacy", "custom"),
+            site("slash", "/"),
+            site("www", "www.")
+        ]);
+        let ids = |settings: &Settings| -> Vec<String> {
+            settings
+                .custom_site_searches
+                .iter()
+                .map(|s| s.id.clone())
+                .collect()
+        };
+        let plain = Settings::from_value(Some(&json!({ "customSiteSearches": sites })));
+        assert_eq!(ids(&plain), ["legacy", "slash", "www"]);
+
+        let raw = json!({
+            "customSearchUrl": "https://legacy.example/?q=%s",
+            "customSearchEngines": [
+                { "id": "e1", "name": "Slash", "keyword": "/", "url": "https://slash-engine.example/?q=%s" }
+            ],
+            "customSiteSearches": sites
+        });
+        let loaded = Settings::from_value(Some(&raw));
+        assert_eq!(ids(&loaded), ["www"]);
+
+        let mut later = plain;
+        later
+            .set("customSearchUrl", &raw["customSearchUrl"])
+            .expect("legacy url");
+        assert_eq!(ids(&later), ["slash", "www"]);
     }
 
     #[test]

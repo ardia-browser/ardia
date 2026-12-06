@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mobileFindScope, mobileSetSearch } from "./mobile.ts";
 import { BUILT_IN_ENGINES, customEnginesFrom, engineHost, searchTemplateError, validSearchTemplate } from "./engines.ts";
 import {
   MAX_CUSTOM_SITE_SEARCHES,
@@ -321,4 +322,18 @@ test("escaped template hosts match the host people type", () => {
   const engines = [...BUILT_IN_ENGINES, { id: "esc-engine", name: "Escaped Engine", keyword: "ee", url: "https://intranet.%65xample/find\\%s", custom: true }];
   assert.equal(engineHost(engines[engines.length - 1]!), "intranet.example");
   assert.equal(findScope("intranet.example", { engines })?.engineId, "esc-engine");
+});
+
+test("the legacy custom engine and exact-only engine shortcuts keep their shortcut on the phone", () => {
+  const site = (id: string, keyword: string) => ({ id, name: id, keyword, url: `https://${id}.example/?q=%s` });
+  assert.deepEqual(withoutEngineShortcuts(customSiteSearchesFrom([site("slash", "/"), site("www", "www.")]), [{ keyword: "/" }]).map((s) => s.id), ["www"]);
+  const sites = [site("legacy", "custom"), site("slash", "/"), site("www", "www.")];
+  mobileSetSearch({ engineId: "google", customUrl: "https://legacy.example/?q=%s", customEngines: [{ id: "e1", name: "Slash", keyword: "/", url: "https://slash-engine.example/?q=%s" }], customSites: sites });
+  assert.equal(mobileFindScope("custom")?.engineId, "custom");
+  assert.equal(mobileFindScope("/")?.engineId, "e1");
+  assert.equal(mobileFindScope("www.")?.name, "www");
+  mobileSetSearch({ engineId: "google", customSites: sites });
+  assert.equal(mobileFindScope("custom")?.name, "legacy");
+  assert.equal(mobileFindScope("/")?.name, "slash");
+  mobileSetSearch({ engineId: "google" });
 });

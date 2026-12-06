@@ -1,6 +1,5 @@
 use super::engines::{
-    CustomSearchEngine, SearchEngine, normalize_brand_color, search_template_error,
-    valid_search_template,
+    SearchEngine, normalize_brand_color, search_template_error, valid_search_template,
 };
 use super::url::{host_of, search_url_for};
 use serde::{Deserialize, Serialize};
@@ -145,7 +144,11 @@ pub struct CustomSiteSearch {
     pub name: String,
     pub keyword: String,
     pub url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::engines::string_brand_color",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub brand_color: Option<String>,
 }
 
@@ -167,7 +170,12 @@ fn too_long(text: &str, max: usize) -> bool {
 }
 
 fn keyword_key(keyword: &str) -> String {
-    normalize(keyword)
+    let alias = normalize(keyword);
+    if alias.is_empty() {
+        keyword.trim().to_lowercase()
+    } else {
+        alias
+    }
 }
 
 pub fn same_shortcut(a: &str, b: &str) -> bool {
@@ -246,15 +254,12 @@ pub fn custom_site_searches_from(sites: &[CustomSiteSearch]) -> Vec<CustomSiteSe
         .collect()
 }
 
-pub fn without_engine_shortcuts(
+pub fn without_engine_shortcuts<'a>(
     sites: Vec<CustomSiteSearch>,
-    engines: &[CustomSearchEngine],
+    engine_keywords: impl IntoIterator<Item = &'a str>,
 ) -> Vec<CustomSiteSearch> {
-    let taken: std::collections::HashSet<String> = engines
-        .iter()
-        .map(|e| keyword_key(&e.keyword))
-        .filter(|key| !key.is_empty())
-        .collect();
+    let taken: std::collections::HashSet<String> =
+        engine_keywords.into_iter().map(keyword_key).collect();
     sites
         .into_iter()
         .filter(|s| !taken.contains(&keyword_key(&s.keyword)))
@@ -1261,6 +1266,31 @@ mod tests {
             find_scope("intranet.example", &s).and_then(|scope| scope.engine_id),
             Some("esc-engine".into())
         );
+    }
+
+    #[test]
+    fn a_site_shortcut_can_not_take_the_legacy_custom_engine_or_an_exact_engine_shortcut() {
+        use crate::omnibox::engines::all_engines;
+        let url = "https://site.example/?q=%s";
+        let with_legacy = all_engines(&[], &[], "https://legacy.example/?q=%s");
+        assert!(
+            validate_site_search("Site", "custom", url, "", &[], &with_legacy, None)
+                .unwrap_err()
+                .contains("search engine")
+        );
+        let without_legacy = all_engines(&[], &[], "");
+        assert!(
+            validate_site_search("Site", "custom", url, "", &[], &without_legacy, None).is_ok()
+        );
+
+        let kept = without_engine_shortcuts(
+            vec![site_search("slash", "/"), site_search("www", "www.")],
+            ["/"],
+        );
+        let ids: Vec<&str> = kept.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["www"]);
+        assert!(!same_shortcut("/", "www."));
+        assert!(same_shortcut("www.docs.rs", "docs.rs"));
     }
 
     fn site_search(id: &str, keyword: &str) -> CustomSiteSearch {

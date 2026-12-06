@@ -30,7 +30,9 @@ export const MAX_BRAND_COLOR_INPUT = 16;
 
 const tooLong = (text: string, max: number) => [...text].length > max;
 
-const keywordKey = (keyword: string) => normalize(keyword);
+function keywordKey(keyword: string): string {
+  return normalize(keyword) || keyword.trim().toLowerCase();
+}
 
 function builtInShortcut(keyword: string): boolean {
   const key = keywordKey(keyword);
@@ -88,7 +90,7 @@ export function customSiteSearchesFrom(raw: unknown): CustomSiteSearch[] {
 }
 
 export function withoutEngineShortcuts(sites: readonly CustomSiteSearch[], engines: readonly Pick<SearchEngine, "keyword">[]): CustomSiteSearch[] {
-  const taken = new Set(engines.map((e) => keywordKey(e.keyword)).filter(Boolean));
+  const taken = new Set(engines.map((e) => keywordKey(e.keyword)));
   return sites.filter((s) => !taken.has(keywordKey(s.keyword)));
 }
 

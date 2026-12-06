@@ -2397,7 +2397,7 @@ pub fn site_search_patch_for(
     let engines = all_engines(
         &settings.custom_search_engines,
         &settings.extension_search_engines,
-        "",
+        &settings.custom_search_url,
     );
     let mut site = validate_site_search(name, keyword, url, brand_color, &list, &engines, id)?;
     match id {
@@ -3233,6 +3233,19 @@ pub fn install_sheet_for(result: &Result<Value, String>) -> Option<Sheet> {
     }
 }
 
+const SEARCH_FIELD_NAMES: [&str; 4] = [
+    "Name",
+    "Shortcut",
+    "URL with %s in place of the query",
+    "Brand colour (optional)",
+];
+
+fn name_search_fields(view: &SettingsWindowView, cx: &mut Context<SettingsWindowView>) {
+    for (field, name) in view.sub.fields.iter().zip(SEARCH_FIELD_NAMES) {
+        field.update(cx, |input, _| input.set_label(name));
+    }
+}
+
 fn run_engine(
     view: &mut SettingsWindowView,
     rest: &str,
@@ -3258,6 +3271,7 @@ fn run_engine(
             window,
             cx,
         );
+        name_search_fields(view, cx);
     } else if let Some(id) = rest.strip_prefix("edit:") {
         let Some(engine) = view
             .state
@@ -3284,6 +3298,7 @@ fn run_engine(
             window,
             cx,
         );
+        name_search_fields(view, cx);
     } else if rest == "delete"
         && let Some(Sheet::Engine { id: Some(id), .. }) = view.sub.sheet.clone()
     {
@@ -3311,7 +3326,7 @@ fn run_site_search(
             },
             &[
                 ("Wikipedia", String::new()),
-                ("w or wikipedia.org", String::new()),
+                ("w or wiki", String::new()),
                 (
                     "https://en.wikipedia.org/w/index.php?search=%s",
                     String::new(),
@@ -3321,6 +3336,7 @@ fn run_site_search(
             window,
             cx,
         );
+        name_search_fields(view, cx);
     } else if let Some(id) = rest.strip_prefix("edit:") {
         let Some(site) = view
             .state
@@ -3340,13 +3356,14 @@ fn run_site_search(
             },
             &[
                 ("Wikipedia", site.name),
-                ("w or wikipedia.org", site.keyword),
+                ("w or wiki", site.keyword),
                 ("https://en.wikipedia.org/w/index.php?search=%s", site.url),
                 ("#D97757", site.brand_color.unwrap_or_default()),
             ],
             window,
             cx,
         );
+        name_search_fields(view, cx);
     } else if rest == "delete"
         && let Some(Sheet::SiteSearch { id: Some(id), .. }) = view.sub.sheet.clone()
     {
@@ -4008,13 +4025,13 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
             Dialog::sheet(sheet_id, SheetSize::M, &p)
                 .on_dismiss(dismiss)
                 .child(dialog_title(title, None, None, &p))
-                .child(label("Name"))
+                .child(label(SEARCH_FIELD_NAMES[0]))
                 .child(field(0))
-                .child(label("Shortcut"))
+                .child(label(SEARCH_FIELD_NAMES[1]))
                 .child(field(1))
-                .child(label("URL with %s in place of the query"))
+                .child(label(SEARCH_FIELD_NAMES[2]))
                 .child(field(2))
-                .child(label("Brand colour (optional)"))
+                .child(label(SEARCH_FIELD_NAMES[3]))
                 .child(color_field)
                 .when_some(error, |this, error| {
                     this.child(

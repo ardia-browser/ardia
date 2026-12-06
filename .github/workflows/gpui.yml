@@ -164,6 +164,26 @@ jobs:
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
       GPUI_CRATES: ${{ needs.plan.outputs.crates_csv }}
     steps:
+      - name: Runner kernel has Landlock
+        run: |
+          if ! landlock=$(python3 -I - <<'PY'
+          import ctypes, errno, os, sys
+          libc = ctypes.CDLL(None, use_errno=True)
+          libc.syscall.restype = ctypes.c_long
+          abi = libc.syscall(ctypes.c_long(444), None, ctypes.c_size_t(0), ctypes.c_uint32(1))
+          if abi > 0:
+              print(abi)
+              sys.exit(0)
+          code = ctypes.get_errno()
+          print({errno.ENOSYS: "the kernel wasn't built with Landlock", errno.EOPNOTSUPP: "Landlock is turned off at boot"}.get(code, os.strerror(code)))
+          sys.exit(1)
+          PY
+          ); then
+            lsm=$(cat /sys/kernel/security/lsm 2>/dev/null || echo unreadable)
+            echo "::error title=Runner without Landlock::This runner's kernel $(uname -r) can't sandbox plugins: $landlock (LSMs: $lsm). The plugin jail tests need Landlock, so this job stops before building. It's the runner, not the change: re-run the job to get another one (#6798)."
+            exit 1
+          fi
+          echo "Landlock ABI $landlock on kernel $(uname -r)"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false

@@ -90,8 +90,19 @@ fn agent_row(tab: &ardia_state::TabId) -> &'static str {
 fn take_over_asks_the_app_and_a_collapsed_card_keeps_done_and_cancel(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
+    let raw = std::ptr::NonNull::<u32>::dangling().as_ptr() as usize;
+    browser.host.set_native_views(
+        tab.clone(),
+        Some(ardia_engine::NativeViewHandle(raw as *mut std::ffi::c_void)),
+        None,
+    );
     browser.host.set_page_overlay(tab.clone(), card("h1"));
     browser.redraw(cx);
+    let focused = browser
+        .handle
+        .update(cx, |view, window, cx| view.natives.focus(&tab, window, cx))
+        .expect("the window is open");
+    assert!(focused, "the page takes focus");
     let take_over = browser.bounds(cx, "handoff-take-over").expect("take over");
     let cancel = browser.bounds(cx, "handoff-cancel").expect("cancel");
     assert!(
@@ -110,6 +121,18 @@ fn take_over_asks_the_app_and_a_collapsed_card_keeps_done_and_cancel(cx: &mut Te
             .iter()
             .any(|call| matches!(call, HostCall::AnswerHandoff { .. })),
         "taking over doesn't answer the agent"
+    );
+    browser.redraw(cx);
+    assert!(
+        browser
+            .handle
+            .update(cx, |view, window, cx| {
+                view.natives
+                    .focus_handle(&tab, cx)
+                    .is_some_and(|handle| handle.is_focused(window))
+            })
+            .unwrap_or(false),
+        "taking over puts the person back in the page"
     );
 
     browser.host.set_page_overlay(tab.clone(), collapsed("h1"));

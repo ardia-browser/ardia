@@ -185,6 +185,70 @@ mod mac {
         }
     }
 
+    fn shoot_the_handoff_pill() {
+        for dark in [false, true] {
+            let look = if dark { "dark" } else { "light" };
+            let mut shot = Shot::open(|host, _| {
+                host.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("appearance", look),
+                    from_sync: false,
+                });
+            });
+            let tab = shot
+                .host
+                .store()
+                .snapshot()
+                .active_tab(shot.window.as_str())
+                .map(|tab| tab.id.clone())
+                .expect("an active tab");
+            shot.host.set_page_overlay(
+                tab,
+                ardia_ui::window::page_overlays::PageOverlay {
+                    handoff: Some(ardia_ui::window::page_overlays::HandoffCard {
+                        id: "shot".into(),
+                        site: "example.com".into(),
+                        reason: "Solve the CAPTCHA to continue".into(),
+                        hint: Some("when your account opens".into()),
+                        collapsed: true,
+                    }),
+                    ..Default::default()
+                },
+            );
+            shot.settle();
+            shot.save(&format!("handoff-pill-{look}"), 0, 2000);
+        }
+    }
+
+    fn shoot_the_agent_mark() {
+        for dark in [false, true] {
+            let look = if dark { "dark" } else { "light" };
+            let mut shot = Shot::open(|host, _| {
+                host.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("appearance", look),
+                    from_sync: false,
+                });
+            });
+            let tab = shot
+                .host
+                .store()
+                .snapshot()
+                .active_tab(shot.window.as_str())
+                .map(|tab| tab.id.clone())
+                .expect("an active tab");
+            shot.host.set_agent_holds(tab.clone(), true);
+            shot.host.set_page_overlay(
+                tab,
+                ardia_ui::window::page_overlays::PageOverlay {
+                    agent: true,
+                    cursor: Some((220, 140)),
+                    ..Default::default()
+                },
+            );
+            shot.settle();
+            shot.save(&format!("agent-mark-{look}"), 0, 2000);
+        }
+    }
+
     fn shoot_a_hovered_strip_tab() {
         let mut tabs: Vec<TabId> = Vec::new();
         let mut shot = Shot::open(|host, window| {
@@ -1531,6 +1595,8 @@ mod mac {
                 shoot_the_selected_row_resting_and_lifted_in_dark_green,
             ),
             ("handoff-card", shoot_the_handoff_card),
+            ("handoff-pill", shoot_the_handoff_pill),
+            ("agent-mark", shoot_the_agent_mark),
         ];
         if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {
             for &(name, film) in films {

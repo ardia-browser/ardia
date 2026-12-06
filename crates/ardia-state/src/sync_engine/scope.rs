@@ -273,6 +273,7 @@ impl ScopeState {
             journal: &'a Option<Vec<LogFile>>,
             seen: &'a BTreeMap<String, Millis>,
             joined: bool,
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
             omitted_prefix_sources: &'a BTreeMap<String, Vec<String>>,
             #[serde(skip_serializing_if = "Option::is_none")]
             await_remote: &'a Option<bool>,

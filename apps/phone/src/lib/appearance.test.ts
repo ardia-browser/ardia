@@ -89,13 +89,16 @@ test("Match Bar to Page is offered across the redesign, under Glass and Classic 
 });
 
 test("Material 3 preview resolves Light or Dark from Material's own scheme choice instead of any Classic or Glass custom-theme override", () => {
-  assert.equal(materialDarkScheme("light", classicDarkMac, true), false);
-  assert.equal(materialDarkScheme("dark", glassLightMac, false), true);
-  assert.equal(materialDarkScheme("system", classicDarkMac, false), false);
-  assert.equal(materialDarkScheme("system", glassLightMac, true), true);
-  assert.equal(materialDarkScheme("matchMac", classicDarkMac, false), true);
-  assert.equal(materialDarkScheme("matchMac", glassLightMac, true), false);
-  assert.equal(materialDarkScheme("matchMac", autoMac, true), true);
+  assert.equal(materialDarkScheme("light", classicDarkMac, true, true), false);
+  assert.equal(materialDarkScheme("dark", glassLightMac, false, false), true);
+  assert.equal(materialDarkScheme("system", classicDarkMac, true, false), false);
+  assert.equal(materialDarkScheme("system", glassLightMac, false, true), true);
+  assert.equal(materialDarkScheme("system", classicDarkMac, false, null), false);
+  assert.equal(materialDarkScheme("system", glassLightMac, true, null), true);
+  assert.equal(materialDarkScheme("matchMac", classicDarkMac, false, false), true);
+  assert.equal(materialDarkScheme("matchMac", glassLightMac, true, true), false);
+  assert.equal(materialDarkScheme("matchMac", autoMac, true, false), false);
+  assert.equal(materialDarkScheme("matchMac", autoMac, true, null), true);
 });
 
 test("Android interface style cards stack vertically once fontScale reaches the accessibility threshold", () => {

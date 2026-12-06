@@ -81,10 +81,11 @@ export function useDarkScheme(): boolean {
 }
 
 export function useMaterialDarkScheme(): boolean {
+  const reported = usePageDark((s) => s.dark);
   const choice = usePreferences((p) => p.schemeChoice);
   const mac = useMacLook();
   const system = useColorScheme() === "dark";
-  return materialDarkScheme(choice, mac, system);
+  return materialDarkScheme(choice, mac, system, reported);
 }
 
 export function useChromeStyle(): ChromeStyle {

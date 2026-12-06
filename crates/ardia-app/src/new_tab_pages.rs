@@ -1,6 +1,6 @@
-use std::sync::Arc;
-
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ardia_state::actions::Action;
 use ardia_state::new_tab_extensions::{
@@ -28,9 +28,37 @@ pub struct LateHome {
 pub struct NewTabPages {
     book: NewTabExtensions<LateHome>,
     overridable: OverridableTabs<TabId>,
+    override_tabs: HashMap<TabId, String>,
 }
 
 impl NewTabPages {
+    pub(crate) fn note_opened(&mut self, tab: &TabId, choice: &NewTabChoice) {
+        if choice.via == Some(NewTabVia::Override)
+            && let Some(url) = &choice.url
+        {
+            self.override_tabs.insert(tab.clone(), url.clone());
+        }
+    }
+
+    pub(crate) fn note_typed(&mut self, tab: &TabId, input: &str) {
+        if self
+            .override_tabs
+            .get(tab)
+            .is_some_and(|url| url.eq_ignore_ascii_case(input.trim()))
+        {
+            self.override_tabs.remove(tab);
+        }
+    }
+
+    pub(crate) fn keep_tabs(&mut self, open: impl Fn(&TabId) -> bool) {
+        self.override_tabs.retain(|tab, _| open(tab));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn override_tab_count(&self) -> usize {
+        self.override_tabs.len()
+    }
+
     pub fn has_waiter(&self, profile: &ProfileId) -> bool {
         self.book.has_waiter(profile)
     }
@@ -199,15 +227,21 @@ impl AppCoordinator {
         self.choose_new_tab_page(&state, place.as_ref())
     }
 
-    pub(crate) fn extension_new_tab_page_in(&self, window: &WindowId) -> Option<String> {
+    pub(crate) fn extension_new_tab_page_in(
+        &self,
+        window: &WindowId,
+        tab: &TabId,
+    ) -> Option<String> {
         let state = self.store().snapshot();
         let place = new_tab_place(&state, Some(window.as_str()), None);
-        let choice = self
-            .bridge
-            .lock()
-            .new_tab_pages
-            .book
-            .choice(&state.settings, place.as_ref());
+        let choice = {
+            let bridge = self.bridge.lock();
+            let pages = &bridge.new_tab_pages;
+            if !pages.override_tabs.contains_key(tab) {
+                return None;
+            }
+            pages.book.choice(&state.settings, place.as_ref())
+        };
         if choice.via == Some(NewTabVia::Override) {
             choice.url
         } else {
@@ -225,18 +259,30 @@ impl AppCoordinator {
         let opened = self.dispatch_action(Action::OpenWindow {
             kind: WindowKind::Main,
             profile,
-            url: choice.url,
+            url: choice.url.clone(),
             frame: None,
         });
         match opened {
-            Ok(outcome) if choice.waits => {
-                if let (Some(window), Some(tab)) = (outcome.window, outcome.tab) {
+            Ok(outcome) => {
+                if let Some(tab) = &outcome.tab {
+                    self.note_new_tab_page_opened(tab, &choice);
+                }
+                if choice.waits
+                    && let (Some(window), Some(tab)) = (outcome.window, outcome.tab)
+                {
                     self.settle_new_tab_page(&window, &tab);
                 }
             }
-            Ok(_) => {}
             Err(problem) => log::debug!("OpenWindow changed nothing: {problem}"),
         }
+    }
+
+    pub(crate) fn note_new_tab_page_opened(&self, tab: &TabId, choice: &NewTabChoice) {
+        self.bridge.lock().new_tab_pages.note_opened(tab, choice);
+    }
+
+    pub(crate) fn note_typed_new_tab_page(&self, tab: &TabId, input: &str) {
+        self.bridge.lock().new_tab_pages.note_typed(tab, input);
     }
 
     pub(crate) fn settle_new_tab_page(&self, window: &WindowId, tab: &TabId) {
@@ -277,7 +323,7 @@ impl AppCoordinator {
         let window = listed.window_id.clone();
         let place = new_tab_place(&state, Some(window.as_str()), Some(&listed.profile_id));
         let choice = self.choose_new_tab_page(&state, place.as_ref());
-        let Some(url) = choice.url else {
+        let Some(url) = choice.url.clone() else {
             if choice.waits {
                 self.settle_new_tab_page(&window, tab);
             }
@@ -287,8 +333,9 @@ impl AppCoordinator {
             tab: tab.clone(),
             input: url,
         });
-        if let Err(problem) = navigated {
-            log::debug!("{tab} didn't open its New Tab page: {problem}");
+        match navigated {
+            Ok(_) => self.note_new_tab_page_opened(tab, &choice),
+            Err(problem) => log::debug!("{tab} didn't open its New Tab page: {problem}"),
         }
     }
 
@@ -380,6 +427,7 @@ impl AppCoordinator {
             .choice(&state.settings, place.as_ref());
         let Some(url) = choice
             .url
+            .clone()
             .filter(|url| !crate::control_decide::is_gated_url(url))
         else {
             return;
@@ -393,8 +441,9 @@ impl AppCoordinator {
                 input: url,
             })
         });
-        if let Err(problem) = navigated {
-            log::debug!("{} didn't open its New Tab page: {problem}", late.tab);
+        match navigated {
+            Ok(_) => self.note_new_tab_page_opened(&late.tab, &choice),
+            Err(problem) => log::debug!("{} didn't open its New Tab page: {problem}", late.tab),
         }
     }
 }

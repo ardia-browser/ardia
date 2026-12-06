@@ -229,7 +229,6 @@ fn function_key_name(key: &str) -> bool {
 
 fn typeable_extension_key(key: &gpui::Keystroke) -> Option<&str> {
     if key.modifiers.control
-        || key.modifiers.alt
         || key.modifiers.platform
         || key.modifiers.function
         || function_key_name(&key.key)
@@ -1233,7 +1232,7 @@ impl BrowserWindowView {
         let Some(tab) = self.state.active_tab(self.window_id.as_str()) else {
             return;
         };
-        let home = self.host.extension_new_tab_page(&self.window_id);
+        let home = self.host.extension_new_tab_page(&self.window_id, &tab.id);
         if !shows_extension_new_tab_page(Some(tab.as_ref()), home.as_deref()) {
             return;
         }
@@ -2113,7 +2112,9 @@ impl BrowserWindowView {
             return;
         }
         let active = self.active_tab();
-        let extension_home = self.host.extension_new_tab_page(&self.window_id);
+        let extension_home = active
+            .as_ref()
+            .and_then(|tab| self.host.extension_new_tab_page(&self.window_id, &tab.id));
         let initial = text.unwrap_or_else(|| match (&active, new_tab) {
             (Some(tab), false)
                 if !is_new_tab_page(Some(tab))
@@ -3057,13 +3058,30 @@ impl BrowserWindowView {
         }
     }
 
+    pub(crate) fn note_opened_new_tab_home(
+        &self,
+        before: Option<&TabId>,
+        home: &ardia_state::new_tab_extensions::NewTabChoice,
+    ) {
+        let opened = self
+            .host
+            .store()
+            .snapshot()
+            .active_tab(self.window_id.as_str())
+            .map(|t| t.id.clone())
+            .filter(|id| Some(id) != before);
+        if let Some(tab) = opened {
+            self.host.opened_new_tab_home(&tab, home);
+        }
+    }
+
     fn new_tab_in_group(&mut self, group: GroupId, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.active_tab().map(|t| t.id.clone());
         let home = self.host.new_tab_home(&self.window_id);
         self.host.dispatch(Action::NewTab {
             window: self.window_id.clone(),
             tab: NewTab {
-                url: home.url,
+                url: home.url.clone(),
                 ..NewTab::default()
             },
         });
@@ -3075,6 +3093,7 @@ impl BrowserWindowView {
             .map(|t| t.id.clone())
             .filter(|id| Some(id) != before.as_ref());
         if let Some(tab) = newest {
+            self.host.opened_new_tab_home(&tab, &home);
             self.host.dispatch(Action::AddToGroup {
                 group,
                 tabs: vec![tab.clone()],
@@ -3104,7 +3123,7 @@ impl BrowserWindowView {
         if self.state.shown_peek(self.window_id.as_str()).is_some() {
             return;
         }
-        let home = self.host.extension_new_tab_page(&self.window_id);
+        let home = self.host.extension_new_tab_page(&self.window_id, &tab.id);
         let was = home
             .as_deref()
             .is_some_and(|home| !home.is_empty() && previous_url == home);
@@ -3158,7 +3177,9 @@ impl BrowserWindowView {
             return;
         }
         if self.state.shown_peek(self.window_id.as_str()).is_none() {
-            let home = self.host.extension_new_tab_page(&self.window_id);
+            let home = self
+                .host
+                .extension_new_tab_page(&self.window_id, &target.id);
             if shows_extension_new_tab_page(Some(target.as_ref()), home.as_deref()) {
                 self.park_extension_focus(window, cx);
                 return;
@@ -3292,7 +3313,7 @@ impl BrowserWindowView {
         }
         if self.state.shown_peek(self.window_id.as_str()).is_none()
             && self.state.tab(tab.as_str()).is_some_and(|shown| {
-                let home = self.host.extension_new_tab_page(&self.window_id);
+                let home = self.host.extension_new_tab_page(&self.window_id, &shown.id);
                 shows_extension_new_tab_page(Some(shown.as_ref()), home.as_deref())
             })
         {

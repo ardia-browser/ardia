@@ -59,12 +59,31 @@ fn view_at(raw: usize) -> ardia_engine::NativeViewHandle {
     ardia_engine::NativeViewHandle(raw as *mut std::ffi::c_void)
 }
 
+fn extension_new_tab(browser: &Browser, cx: &mut TestAppContext) -> TabId {
+    let tab = browser
+        .host
+        .store()
+        .dispatch(Action::NewTab {
+            window: browser.window.clone(),
+            tab: NewTab {
+                url: Some(EXTENSION_NEW_TAB.to_owned()),
+                ..NewTab::default()
+            },
+        })
+        .expect("a new tab")
+        .tab
+        .expect("a tab id");
+    browser.host.open_extension_new_tab_page_in(tab.clone());
+    cx.run_until_parked();
+    tab
+}
+
 fn extension_page(cx: &mut TestAppContext, layout: Layout) -> Browser {
     let browser = browser(cx, layout, false);
     browser
         .host
         .set_extension_new_tab_page(Some(EXTENSION_NEW_TAB.to_owned()));
-    browser.new_tab(cx, EXTENSION_NEW_TAB);
+    extension_new_tab(&browser, cx);
     browser.redraw(cx);
     browser
 }
@@ -157,7 +176,7 @@ fn the_sidebar_address_hides_an_extensions_new_tab_page(cx: &mut TestAppContext)
     browser
         .host
         .set_extension_new_tab_page(Some(EXTENSION_NEW_TAB.to_owned()));
-    browser.new_tab(cx, EXTENSION_NEW_TAB);
+    extension_new_tab(&browser, cx);
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "arc-address").is_some(),
@@ -200,12 +219,112 @@ fn a_typed_extension_address_stays_a_normal_page(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_direct_visit_to_the_override_address_shows_it_and_keeps_typing_on_the_page(
+    cx: &mut TestAppContext,
+) {
+    let browser = browser(cx, Layout::Vertical, false);
+    browser
+        .host
+        .set_extension_new_tab_page(Some(EXTENSION_NEW_TAB.to_owned()));
+    browser.new_tab(cx, EXTENSION_NEW_TAB);
+    browser.redraw(cx);
+    browser.typed(cx, "h");
+    assert!(
+        !browser.view(cx, |view| view.panel.is_open()),
+        "typing on a directly visited override address stays on the page"
+    );
+    browser.click(cx, "url-field");
+    assert_eq!(
+        browser.view(cx, |view| view.panel.typed().to_owned()),
+        EXTENSION_NEW_TAB,
+        "a directly visited override address is shown like any other page"
+    );
+    browser.keys(cx, "escape");
+
+    let opened = extension_new_tab(&browser, cx);
+    browser.redraw(cx);
+    browser.typed(cx, "h");
+    assert_eq!(
+        browser.view(cx, |view| view.panel.typed().to_owned()),
+        "h",
+        "the extension's own new tab page sends typing to the omnibar"
+    );
+    browser.keys(cx, "escape");
+    browser.act(
+        cx,
+        Action::Navigate {
+            tab: opened,
+            input: EXTENSION_NEW_TAB.to_owned(),
+        },
+    );
+    browser.redraw(cx);
+    browser.typed(cx, "h");
+    assert!(
+        !browser.view(cx, |view| view.panel.is_open()),
+        "navigating straight to the override address makes it an ordinary page"
+    );
+}
+
+#[gpui::test]
+fn option_typed_characters_open_the_omnibar_on_an_extensions_new_tab_page(cx: &mut TestAppContext) {
+    for (key, typed) in [("k", "˚"), ("2", "€"), ("l", "@"), ("5", "[")] {
+        let browser = extension_page(cx, Layout::Vertical);
+        cx.dispatch_keystroke(
+            browser.handle.into(),
+            gpui::Keystroke {
+                key: key.into(),
+                key_char: Some(typed.into()),
+                modifiers: gpui::Modifiers {
+                    alt: true,
+                    ..gpui::Modifiers::default()
+                },
+                ..gpui::Keystroke::default()
+            },
+        );
+        cx.run_until_parked();
+        assert_eq!(
+            browser.view(cx, |view| view.panel.typed().to_owned()),
+            typed,
+            "⌥{key} types {typed} into the omnibar"
+        );
+    }
+    let browser = extension_page(cx, Layout::Vertical);
+    for modifiers in [
+        gpui::Modifiers {
+            alt: true,
+            control: true,
+            ..gpui::Modifiers::default()
+        },
+        gpui::Modifiers {
+            alt: true,
+            platform: true,
+            ..gpui::Modifiers::default()
+        },
+    ] {
+        cx.dispatch_keystroke(
+            browser.handle.into(),
+            gpui::Keystroke {
+                key: "k".into(),
+                key_char: Some("˚".into()),
+                modifiers,
+                ..gpui::Keystroke::default()
+            },
+        );
+        cx.run_until_parked();
+        assert!(
+            !browser.view(cx, |view| view.panel.is_open()),
+            "a shortcut chord with ⌥ does not type into the omnibar ({modifiers:?})"
+        );
+    }
+}
+
+#[gpui::test]
 fn closing_an_article_restores_typing_on_an_extensions_new_tab_page(cx: &mut TestAppContext) {
     let browser = browser(cx, Layout::Vertical, false);
     browser
         .host
         .set_extension_new_tab_page(Some(EXTENSION_NEW_TAB.to_owned()));
-    let new_tab = browser.new_tab(cx, EXTENSION_NEW_TAB);
+    let new_tab = extension_new_tab(&browser, cx);
     browser
         .host
         .set_native_views(new_tab.clone(), Some(view_at(0x4100_7100)), None);
@@ -254,6 +373,7 @@ fn back_and_forward_between_an_article_and_an_extensions_new_tab_page_keep_the_k
         .host
         .set_extension_new_tab_page(Some(EXTENSION_NEW_TAB.to_owned()));
     let tab = browser.new_tab(cx, "https://example.com/article");
+    browser.host.open_extension_new_tab_page_in(tab.clone());
     browser
         .host
         .set_native_views(tab.clone(), Some(view_at(0x4100_7300)), None);
@@ -327,6 +447,7 @@ fn a_pending_page_focus_cannot_steal_the_keyboard_back_from_an_extensions_new_ta
         .host
         .set_extension_new_tab_page(Some(EXTENSION_NEW_TAB.to_owned()));
     let tab = browser.new_tab(cx, "https://example.com/article");
+    browser.host.open_extension_new_tab_page_in(tab.clone());
     browser.redraw(cx);
     assert!(
         browser.view(cx, |view| view.waits_for_page_focus()),

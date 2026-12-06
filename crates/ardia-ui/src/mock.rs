@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::Arc;
 
@@ -342,6 +342,7 @@ struct Recorded {
     find_matches: u32,
     extensions: Vec<ExtensionItem>,
     extension_new_tab_page: Option<String>,
+    extension_new_tab_tabs: HashSet<TabId>,
     popups: HashMap<WindowId, PopupRecord>,
     casts: HashMap<TabId, CastPanel>,
     import: Option<ImportProgress>,
@@ -861,6 +862,11 @@ impl MockUiHost {
         self.signal.emit(HostTopics::EXTENSIONS);
     }
 
+    pub fn open_extension_new_tab_page_in(&self, tab: TabId) {
+        self.recorded.lock().extension_new_tab_tabs.insert(tab);
+        self.signal.emit(HostTopics::EXTENSIONS);
+    }
+
     pub fn set_extension_popup(&self, window: WindowId, popup: Option<ExtensionPopupView>) {
         {
             let mut recorded = self.recorded.lock();
@@ -1037,6 +1043,16 @@ impl MockUiHost {
     }
 
     fn act(&self, action: Action) {
+        if let Action::Navigate { tab, input } = &action {
+            let mut recorded = self.recorded.lock();
+            if recorded
+                .extension_new_tab_page
+                .as_deref()
+                .is_some_and(|page| page.eq_ignore_ascii_case(input.trim()))
+            {
+                recorded.extension_new_tab_tabs.remove(tab);
+            }
+        }
         if let Err(error) = self.store.dispatch(action) {
             log::debug!("mock host action failed: {error}");
         }
@@ -1887,8 +1903,26 @@ impl UiHost for MockUiHost {
         }
     }
 
-    fn extension_new_tab_page(&self, _window_id: &WindowId) -> Option<String> {
-        self.recorded.lock().extension_new_tab_page.clone()
+    fn extension_new_tab_page(&self, _window_id: &WindowId, tab_id: &TabId) -> Option<String> {
+        let recorded = self.recorded.lock();
+        recorded
+            .extension_new_tab_tabs
+            .contains(tab_id)
+            .then(|| recorded.extension_new_tab_page.clone())
+            .flatten()
+    }
+
+    fn opened_new_tab_home(
+        &self,
+        tab_id: &TabId,
+        home: &ardia_state::new_tab_extensions::NewTabChoice,
+    ) {
+        if home.via == Some(ardia_state::new_tab_extensions::NewTabVia::Override) {
+            self.recorded
+                .lock()
+                .extension_new_tab_tabs
+                .insert(tab_id.clone());
+        }
     }
 
     fn set_extension_pinned(&self, window_id: WindowId, extension_id: String, pinned: bool) {

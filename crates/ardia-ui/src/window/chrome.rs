@@ -76,10 +76,14 @@ impl<'a> Chrome<'a> {
     }
 
     pub fn shows_extension_new_tab_page(&self, tab: Option<&Tab>) -> bool {
-        crate::content::toolbar::shows_extension_new_tab_page(
-            tab,
-            self.host.extension_new_tab_page(&self.window.id).as_deref(),
-        )
+        tab.is_some_and(|tab| {
+            crate::content::toolbar::shows_extension_new_tab_page(
+                Some(tab),
+                self.host
+                    .extension_new_tab_page(&self.window.id, &tab.id)
+                    .as_deref(),
+            )
+        })
     }
 
     pub fn is_selected(&self, tab: &TabId) -> bool {

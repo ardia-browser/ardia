@@ -191,13 +191,14 @@ impl Harness {
             .dispatch_action(Action::NewTab {
                 window: window.clone(),
                 tab: NewTab {
-                    url: home.url,
+                    url: home.url.clone(),
                     ..NewTab::default()
                 },
             })
             .expect("new tab")
             .tab
             .expect("a tab");
+        self.app.opened_new_tab_home(&tab, &home);
         if home.waits {
             self.app.settle_new_tab_home(window, &tab);
         }
@@ -295,11 +296,18 @@ fn extension_new_tab_settings_and_window_modes() {
     let tab = h.command_new_tab(&main);
     assert_eq!(h.url(&tab), dial_page(), "⌘T");
     assert_eq!(
-        h.app.extension_new_tab_page(&main).as_deref(),
+        h.app.extension_new_tab_page(&main, &tab).as_deref(),
         Some(dial_page().as_str()),
         "only the extension's own new tab override counts"
     );
-    assert_eq!(h.url(&h.home_window()), dial_page(), "a new window");
+    let home = h.home_window();
+    assert_eq!(h.url(&home), dial_page(), "a new window");
+    let home_window = h.live(&home).window_id;
+    assert_eq!(
+        h.app.extension_new_tab_page(&home_window, &home).as_deref(),
+        Some(dial_page().as_str()),
+        "a new window opens on the extension's own new tab override"
+    );
 
     let private = h
         .app
@@ -325,7 +333,9 @@ fn extension_new_tab_settings_and_window_modes() {
     let tab = disabled.command_new_tab(&disabled.window());
     assert_eq!(disabled.url(&tab), "", "a disabled extension");
     assert_eq!(
-        disabled.app.extension_new_tab_page(&disabled.window()),
+        disabled
+            .app
+            .extension_new_tab_page(&disabled.window(), &tab),
         None
     );
 
@@ -336,8 +346,9 @@ fn extension_new_tab_settings_and_window_modes() {
         h.settings(SettingsPatch::new().set("newTabUrl", cadran_url.as_str()));
         h.listed_now();
         assert_eq!(h.app.new_tab_home(&h.window()).url.as_deref(), expected);
+        let tab = h.command_new_tab(&h.window());
         assert_eq!(
-            h.app.extension_new_tab_page(&h.window()),
+            h.app.extension_new_tab_page(&h.window(), &tab),
             None,
             "a typed extension address is not the extension's own new tab override"
         );
@@ -350,6 +361,68 @@ fn extension_new_tab_settings_and_window_modes() {
             );
         }
     }
+}
+
+#[test]
+fn a_direct_visit_to_the_override_address_shows_the_address() {
+    let h = Harness::ready(true, true);
+    let main = h.window();
+    let page = h.command_new_tab(&main);
+    assert_eq!(h.url(&page), dial_page());
+    assert_eq!(
+        h.app.extension_new_tab_page(&main, &page).as_deref(),
+        Some(dial_page().as_str()),
+        "⌘T opens the extension's own new tab override"
+    );
+
+    let typed = h
+        .app
+        .dispatch_action(Action::NewTab {
+            window: main.clone(),
+            tab: NewTab::default(),
+        })
+        .expect("a blank tab")
+        .tab
+        .expect("a tab");
+    h.navigate(&typed, &dial_page());
+    assert_eq!(h.url(&typed), dial_page());
+    assert_eq!(
+        h.app.extension_new_tab_page(&main, &typed),
+        None,
+        "typing the override address into a tab is an ordinary visit"
+    );
+
+    let opened = h
+        .app
+        .dispatch_action(Action::NewTab {
+            window: main.clone(),
+            tab: NewTab {
+                url: Some(dial_page()),
+                ..NewTab::default()
+            },
+        })
+        .expect("a tab at the override address")
+        .tab
+        .expect("a tab");
+    assert_eq!(h.url(&opened), dial_page());
+    assert_eq!(
+        h.app.extension_new_tab_page(&main, &opened),
+        None,
+        "opening the override address directly is an ordinary visit"
+    );
+
+    h.navigate(&page, "https://a.example/");
+    assert_eq!(
+        h.app.extension_new_tab_page(&main, &page).as_deref(),
+        Some(dial_page().as_str()),
+        "Back from a typed site still returns to the extension's new tab page"
+    );
+    h.navigate(&page, &format!("  {}  ", dial_page()));
+    assert_eq!(
+        h.app.extension_new_tab_page(&main, &page),
+        None,
+        "navigating the new tab page to its own address shows that address"
+    );
 }
 
 #[test]

@@ -623,10 +623,11 @@ asked: when that connection closes the card goes. Turning control off takes ever
 connections, so a client waiting then sees its connection end rather than a `closed` reply. It solves nothing itself:
 no OCR, no bot-detection bypass; the person's own click is the answer.
 
-The card also has Take over. Take over, or the person's first press in the page (the engine's `tab.pagePress`), folds
-the card into a small pill at the top of the page with the site, Cancel and Done, so it stops covering the challenge;
-the call keeps waiting, and the pill's Done and Cancel answer exactly as the card's. A press that lands within a second
-of the agent's own `tabs.click` or `tabs.input` on that tab is the agent's echo and never folds the card.
+The card also has Take over. Take over, or the person's first click or keystroke in the page (the engine's
+`tab.pagePress`, or a mouse press or key the WebKit page hands on), folds the card into a small pill at the top of the
+page with the site, Cancel and Done, so it stops covering the challenge;
+the call keeps waiting, and the pill's Done and Cancel answer exactly as the card's. A press or key that lands within
+a second of the agent's own `tabs.click` or `tabs.input` on that tab is the agent's echo and never folds the card.
 
 When Ardia isn't the active app or the handoff's window isn't the focused one, Ardia posts one system notification,
 "Your turn in <host>" with the reason. Every handoff uses the same notification id, so a second handoff replaces the

@@ -67,7 +67,7 @@ pub fn engine_entries(answer: &Value) -> Vec<HistoryEntry> {
 }
 
 fn merge_history_entry(existing: &mut HistoryEntry, incoming: HistoryEntry) {
-    let kept_title_is_fresher = existing.title_at.max(existing.last_visit) >= incoming.last_visit;
+    let kept_title_is_fresher = existing.title_at > 0 && existing.title_at >= incoming.last_visit;
     let mut visit_times = std::mem::take(&mut existing.visit_times);
     visit_times.extend(incoming.visit_times);
     visit_times.sort_unstable();

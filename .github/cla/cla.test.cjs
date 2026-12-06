@@ -338,3 +338,13 @@ test("the workflow runs the default branch's script with no pull request code an
   assert.ok(!/head\.(sha|ref)|pull_request\.head/.test(text), "never checks out the pull request");
   assert.match(text, /require\(`\$\{process\.env\.GITHUB_WORKSPACE\}\/\.github\/cla\/cla\.cjs`\)/);
 });
+
+test("a comment that quotes the sign phrase to refuse it does not sign the CLA", async () => {
+  const github = fakeGithub({
+    commits: [commitBy(users.alice)],
+    comments: [commentBy("github-actions[bot]", NOT_SIGNED_ONE, 500, { bot: true }), commentBy("alice", `No. ${SIGN}? I will not.`, 501)],
+  });
+  const { core } = await runWith(github, pullEvent("synchronize"));
+  assert.ok(core.failed);
+  assert.equal(github.named("repos.createOrUpdateFileContents").length, 0);
+});

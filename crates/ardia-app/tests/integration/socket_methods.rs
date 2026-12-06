@@ -3713,8 +3713,23 @@ fn the_local_challenge_reader_returns_the_helpers_json() {
     use std::os::unix::fs::PermissionsExt;
     let r = running();
     let dir = tempfile::tempdir().expect("dir");
-    let helper = dir.path().join("helper.sh");
-    std::fs::write(&helper, "#!/bin/sh\nprintf '{\"cells\":[1,4]}'\n").expect("helper");
+    let helper = dir.path().join("helper.py");
+    let script = r#"#!/usr/bin/env python3
+import json, socket, sys
+path = sys.argv[sys.argv.index("--socket") + 1]
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind(path)
+s.listen(4)
+c, _ = s.accept()
+json.loads(c.makefile().readline())
+c.sendall((json.dumps({"ok": True, "version": 1}) + "\n").encode())
+c.close()
+c, _ = s.accept()
+request = json.loads(c.makefile().readline())
+c.sendall((json.dumps({"cells": [1, 4], "target": request.get("target")}) + "\n").encode())
+c.close()
+"#;
+    std::fs::write(&helper, script).expect("helper");
     std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).expect("mode");
     let image = dir.path().join("crop.jpg");
     std::fs::write(&image, b"crop").expect("image");
@@ -3727,6 +3742,7 @@ fn the_local_challenge_reader_returns_the_helpers_json() {
     });
     unsafe { std::env::remove_var("ARDIA_CHALLENGE_HELPER") };
     assert_eq!(reply["result"]["answer"]["cells"], json!([1, 4]), "{reply}");
+    assert_eq!(reply["result"]["answer"]["target"], "crosswalks", "{reply}");
 }
 
 #[test]

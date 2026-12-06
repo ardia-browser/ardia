@@ -24,6 +24,7 @@ pub mod busy_tabs;
 pub mod calendar;
 pub mod capture;
 pub mod cast;
+pub mod challenge_helper;
 pub mod child_cpu;
 pub mod cli;
 pub mod clock;

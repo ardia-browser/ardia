@@ -864,52 +864,31 @@ fn read(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         .and_then(Value::as_str)
         .unwrap_or("the challenge tiles")
         .to_owned();
-    let Some(helper) = std::env::var("ARDIA_CHALLENGE_HELPER")
-        .ok()
-        .filter(|p| !p.is_empty())
-    else {
-        return done(Err(refused(
-            "No local challenge helper is installed; set challengeSolver to off or install one.",
-        )));
-    };
     let serving = Serving::new(c, connection, "challenges.read");
     let weak = c.weak();
     c.spawn(async move {
-        let Some(_c) = weak.upgrade() else {
+        let Some(c) = weak.upgrade() else {
             return done(Err(ControlError::new("failed", STOPPED)));
         };
-        let output = std::process::Command::new(helper)
-            .args([
-                "--image",
-                &image,
-                "--rows",
-                &rows.to_string(),
-                "--cols",
-                &cols.to_string(),
-                "--target",
-                &target,
-            ])
-            .output();
+        let request = json!({ "image": image, "rows": rows, "cols": cols, "target": target });
+        let asked = crate::challenge_helper::ask(&c, request);
         if let Err(problem) = serving.still() {
             return done(Err(problem));
         }
-        match output {
-            Ok(reply) if reply.status.success() => {
-                let text = String::from_utf8_lossy(&reply.stdout).trim().to_owned();
-                let parsed: Value = serde_json::from_str(&text).unwrap_or(json!({ "raw": text }));
+        match asked {
+            Ok(answer) => {
+                ardia_telemetry::counts::count("challenge_read_ok");
                 done(Ok(
-                    json!({ "answer": parsed, "tookMs": started.elapsed().as_millis() as u64 }),
+                    json!({ "answer": answer, "tookMs": started.elapsed().as_millis() as u64 }),
                 ))
             }
-            Ok(reply) => done(Err(ControlError::new(
-                "failed",
-                format!(
-                    "the local helper exited {}: {}",
-                    reply.status,
-                    String::from_utf8_lossy(&reply.stderr).trim()
-                ),
+            Err(problem) if problem.contains("no local challenge helper") => done(Err(refused(
+                "No local challenge helper is installed; set challengeSolver to off or install one.",
             ))),
-            Err(problem) => done(Err(ControlError::new("failed", problem.to_string()))),
+            Err(problem) => {
+                ardia_telemetry::counts::count("challenge_read_failed");
+                done(Err(ControlError::new("failed", problem)))
+            }
         }
     });
 }

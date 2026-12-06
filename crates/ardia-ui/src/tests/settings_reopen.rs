@@ -6,6 +6,7 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::settings::rows::Pane;
+use crate::tests::usage_sharing::Sharing;
 use crate::{UiHost, bind_global_keybindings, open_settings_window};
 
 fn settings(cx: &mut TestAppContext) -> (Arc<MockUiHost>, WindowHandle<SettingsWindowView>) {
@@ -251,8 +252,12 @@ fn a_switch_flipped_mid_search_keeps_the_search_until_settings_is_left_and_reope
     assert!(bring_forward(cx, handle.into()));
     assert_eq!(texts(cx), (String::new(), String::new()));
     assert!(bounds(cx, handle.into(), "settings-pane:General").is_some());
-    assert_eq!(sharing.take_one("settings_reopens_cleared_search"), 1);
-    assert_eq!(sharing.take_one("settings_searches_dropped"), 0);
+    let counted = sharing.taken();
+    assert_eq!(
+        Sharing::count_of(&counted, "settings_reopens_cleared_search"),
+        1
+    );
+    assert_eq!(Sharing::count_of(&counted, "settings_searches_dropped"), 0);
     activate(cx, browser);
     assert!(bring_forward(cx, handle.into()));
     assert_eq!(sharing.take_one("settings_reopens_cleared_search"), 0);
@@ -263,6 +268,10 @@ fn a_switch_flipped_mid_search_keeps_the_search_until_settings_is_left_and_reope
     cx.update(|cx| crate::settings::request_pane(Pane::Shortcuts, cx));
     cx.run_until_parked();
     assert_eq!(texts(cx), (String::new(), String::new()));
-    assert_eq!(sharing.take_one("settings_searches_dropped"), 1);
-    assert_eq!(sharing.take_one("settings_reopens_cleared_search"), 0);
+    let counted = sharing.taken();
+    assert_eq!(Sharing::count_of(&counted, "settings_searches_dropped"), 1);
+    assert_eq!(
+        Sharing::count_of(&counted, "settings_reopens_cleared_search"),
+        0
+    );
 }

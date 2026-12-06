@@ -155,7 +155,7 @@ async function publishAdapter(state: ScopeState, adapter: Adapter, clock: Clock,
     state.outbox.push({ k: key, h, v: value });
     published.add(key);
   }
-  noteExtracted(state, adapter, found.source, options.omittedPrefixes ?? state.disabledPrefixes ?? []);
+  noteExtracted(state, adapter, found.source, options?.omittedPrefixes ?? state.disabledPrefixes ?? []);
   const { settle } = found;
   if (settle && published.size) settleWhenDurable(state, () => settle(published));
   return published;

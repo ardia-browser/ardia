@@ -68,7 +68,6 @@ pub struct ChromeLayout {
     pub header: f32,
     pub first_row_top: f32,
     pub card: Rect,
-    pub(crate) undocked_card_width: f32,
     pub toolbar: f32,
     pub strip: Option<Rect>,
     pub lights: Option<[f32; 2]>,
@@ -96,17 +95,6 @@ impl ChromeLayout {
                 .max(crate::window::caption_buttons::corner_floor());
         }
         self.card.w = narrowed;
-        self.undocked_card_width = (self.undocked_card_width - room).max(0.0);
-    }
-
-    pub(crate) fn native_page(&self, dock_sliding: bool) -> Rect {
-        let page = self.page();
-        let width = self.undocked_card_width;
-        if dock_sliding && self.layout != EffectiveLayout::TopStrip && width > page.w {
-            Rect::new(self.frame.inset, page.y, width, page.h)
-        } else {
-            page
-        }
     }
 
     pub fn resting_peek(&self) -> Rect {
@@ -258,7 +246,6 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
             header,
             first_row_top,
             card,
-            undocked_card_width: card.w,
             toolbar: row.height,
             strip,
             lights: strip
@@ -350,7 +337,6 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         header,
         first_row_top,
         card,
-        undocked_card_width: (width - 2.0 * inset).max(0.0),
         toolbar: if arc { 0.0 } else { row.height },
         strip: None,
         lights: visible_lights,
@@ -897,17 +883,11 @@ mod tests {
                 };
                 let undocked = frame(0.0).page();
                 for dock in [0.0, 0.25, 0.75, 1.0, 0.75, 0.25, 0.0] {
-                    let layout = frame(dock);
-                    let native = layout.native_page(true);
-                    assert_eq!(
-                        native.w, undocked.w,
+                    let page = frame(dock).page();
+                    assert!(
+                        page.w <= undocked.w,
                         "dock {dock}, right {trailing}, window {width}"
                     );
-                    if native.w > 0.0 {
-                        assert_eq!(native, undocked);
-                    }
-                    assert_eq!(layout.native_page(false), layout.page());
-                    assert!(layout.page().w <= undocked.w);
                 }
             }
         }

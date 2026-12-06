@@ -598,6 +598,18 @@ void Window(const std::string& directory) {
   };
   assert(refused.HandOff({}, {"ardia", "--new-window"}).err ==
          Refusal(directory + "/refused", "it refused to open a window: Ardia is quitting."));
+  Running partly(directory + "/partly", Mine());
+  partly.server.answer = [](const std::string&, size_t index) {
+    return "{\"id\":" + std::to_string(index) + ",\"result\":{\"opened\":true,\"links\":1}}\n";
+  };
+  assert(partly.HandOff({"https://a/", "mailto:a@b.c"}).err ==
+         "Ardia hand-off: Another Ardia (pid " + pid + ") is running with " + directory +
+             "/partly, but it opened only 1 of 2 links in a new window, because it refused a link.");
+  Running counted(directory + "/counted", Mine());
+  counted.server.answer = [](const std::string&, size_t index) {
+    return "{\"id\":" + std::to_string(index) + ",\"result\":{\"opened\":true,\"links\":2}}\n";
+  };
+  assert(counted.HandOff({"https://a/", "chrome://version/"}).out == opened(directory + "/counted", "the 2 links in a new window"));
   Running flooded(directory + "/flooded", Mine());
   assert(flooded.HandOff(Strings(65, "https://a/"), {"ardia", "--incognito"}).err ==
          Refusal(directory + "/flooded", "it takes at most 64 links at once from another app"));

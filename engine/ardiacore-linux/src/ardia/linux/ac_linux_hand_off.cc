@@ -448,6 +448,7 @@ Reply ReadReply(const Json& reply, size_t id, size_t most, std::string* message,
 struct Asked {
   Reply reply = Reply::kInvalid;
   size_t opened = 0;
+  std::optional<size_t> links;
   std::string message;
   std::string problem;
 };
@@ -465,6 +466,9 @@ Asked Ask(int connection,
   if (!line) return asked;
   const std::optional<Json> reply = JsonReader(*line).Document();
   asked.reply = reply ? ReadReply(*reply, id, most, &asked.message, &asked.opened) : Reply::kInvalid;
+  const Json* result = reply && asked.reply == Reply::kOpened ? reply->Find("result") : nullptr;
+  const Json* links = result ? result->Find("links") : nullptr;
+  if (links && links->kind == Json::Kind::kNumber) asked.links = ParseNumber<size_t>(links->text, 10);
   return asked;
 }
 
@@ -692,8 +696,12 @@ Sent Deliver(int connection,
   return sent;
 }
 
+std::string WindowName(const Plan& plan) {
+  return plan.private_window ? "a new private window" : "a new window";
+}
+
 std::string WindowOpened(const Plan& plan) {
-  const std::string window = plan.private_window ? "a new private window" : "a new window";
+  const std::string window = WindowName(plan);
   const size_t links = plan.window_urls.size();
   if (links == 0) return "so it opened " + window;
   if (links == 1) return "so it opened the link in " + window;
@@ -744,9 +752,17 @@ Outcome Hand(const Launch& launch,
     Outcome outcome;
     outcome.verdict = Verdict::kHandedOff;
     switch (asked.reply) {
-      case Reply::kOpened:
+      case Reply::kOpened: {
+        const size_t asked_for = plan.window_urls.size();
+        const size_t opened = asked.links.value_or(asked_for);
+        if (opened < asked_for) {
+          return Failed(who + " is running with " + folder + ", but it opened only " + std::to_string(opened) + " of " +
+                        std::to_string(asked_for) + " links in " + WindowName(plan) + ", because " +
+                        Declined(asked_for - opened) + ".");
+        }
         outcome.out = Line(who + " is running with " + folder + ", " + WindowOpened(plan) + ".");
         return outcome;
+      }
       case Reply::kUnknownMethod:
         if (!plan.bare) return refuse(plan.reason);
         outcome.out = Line(who + " is already running with " + folder + ".");

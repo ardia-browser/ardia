@@ -93,20 +93,21 @@ impl AppCoordinator {
         };
         let urls = launch_urls(OPEN_WINDOW, params, false)?;
         let search = self.store().snapshot().default_search_engine().url;
-        let Some(targets) = urls
+        let targets: Vec<String> = urls
             .iter()
-            .map(|input| launch_window_target(input, &search))
-            .collect::<Option<Vec<String>>>()
-        else {
+            .filter_map(|input| launch_window_target(input, &search))
+            .collect();
+        if !urls.is_empty() && targets.is_empty() {
             return Err(ControlError::new("bad_request", "that url can't be opened"));
-        };
+        }
+        let links = targets.len();
         if self.is_shutting_down() {
             return Err(ControlError::new("failed", QUITTING));
         }
         ardia_telemetry::counts::count(WINDOWS_OPENED);
         if !private && urls.is_empty() {
             self.open_home_window_now(None);
-            return Ok(json!({ "opened": true }));
+            return Ok(json!({ "opened": true, "links": 0 }));
         }
         let mut targets = targets.into_iter();
         let failed = |problem: ardia_state::actions::ActionError| {
@@ -142,7 +143,7 @@ impl AppCoordinator {
                 .map_err(failed)?;
             last = added.tab.or(last);
         }
-        Ok(json!({ "opened": true }))
+        Ok(json!({ "opened": true, "links": links }))
     }
 }
 
@@ -282,17 +283,42 @@ mod tests {
                 &json!({ "urls": ["https://b.test/", "https://a.test/"] })
             )
             .unwrap(),
-            json!({ "opened": true })
+            json!({ "opened": true, "links": 2 })
         );
         settle(&app);
         let main = windows(&app, WindowKind::Main);
         assert_eq!(main.len(), before + 1);
         let (_, urls) = main.last().unwrap();
         assert_eq!(urls, &["https://b.test/", "https://a.test/"]);
-        app.answer_control("open_window", &json!({ "private": false }))
-            .unwrap();
+        assert_eq!(
+            app.answer_control("open_window", &json!({ "private": false }))
+                .unwrap(),
+            json!({ "opened": true, "links": 0 })
+        );
         settle(&app);
         assert_eq!(windows(&app, WindowKind::Main).len(), before + 2);
+    }
+
+    #[test]
+    fn a_launch_window_opens_the_links_it_admits_and_counts_them() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let app = app(links_first());
+        let before = windows(&app, WindowKind::Main).len();
+        assert_eq!(
+            app.answer_control(
+                "open_window",
+                &json!({ "urls": ["https://a.test/", "mailto:a@b.test", "data:text/html,x", "https://b.test/"] })
+            )
+            .unwrap(),
+            json!({ "opened": true, "links": 2 })
+        );
+        settle(&app);
+        let main = windows(&app, WindowKind::Main);
+        assert_eq!(main.len(), before + 1);
+        assert_eq!(
+            main.last().unwrap().1,
+            ["https://a.test/", "https://b.test/"]
+        );
     }
 
     #[test]
@@ -348,7 +374,7 @@ mod tests {
             json!({ "urls": ["javascript:alert(1)"] }),
             json!({ "urls": ["data:text/html,<script>alert(1)</script>"] }),
             json!({ "urls": ["view-source:https://a.test/"] }),
-            json!({ "urls": ["https://a.test/", "chrome://net-internals"] }),
+            json!({ "urls": ["mailto:a@b.test", "chrome://net-internals"] }),
             json!({ "urls": ["https://a.test/\u{200b}"] }),
             json!({ "urls": [""] }),
             json!({ "urls": "https://a.test/" }),

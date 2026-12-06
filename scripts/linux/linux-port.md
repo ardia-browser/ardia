@@ -2429,7 +2429,9 @@ prerequisite for naming the Linux executable `ardia`.
   search text`) sends one `open_window` request (`private` for `--incognito`, its `--app` link and other links as
   `urls`), which opens a new window as the singleton would, its links resolved like typed input and then held to the
   same allowlist as links from other apps (`admit_incoming_url`, so `data:`, `view-source:` and most engine pages are
-  refused), each tab placed after the last so the window keeps their order wherever new tabs go. A running Ardia
+  refused), each tab placed after the last so the window keeps their order wherever new tabs go. A window opens the links it
+  admits and answers how many (`links`), so a launch with an `https` link and a `mailto:` one still opens the `https`
+  one and reports the other as refused; it opens nothing only when it admits none. A running Ardia
   from before `open_window` answers either way above, and the launch falls back to the old answer: a bare launch reports it
   as running, the others are refused for their switch or their links. The socket must
   belong to this user and, when its peer's pid is visible here, be served by the pid the engine lock names (a peer

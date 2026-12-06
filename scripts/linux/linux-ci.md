@@ -20,9 +20,10 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
 | [`scripts/linux/smoke.mjs`](smoke.mjs) | Strict smoke gate for a packaged tarball |
 | `scripts/linux/release.sh` on the legacy desktop release line | Builds a versioned Linux release with the CLI, smoke-tests it and prints the upload command; the Release workflow's `linux` job runs it |
 | [`scripts/linux/linux_formats.py`](linux_formats.py) | Builds the `.deb` (its `Depends` read from the binaries), the `.rpm` (rpm's own dependency generator) and the AppImage from package.py's staged tree, and the Flatpak bundle and its Flathub manifest from the tarball |
-| [`scripts/linux/deb-install-test.sh`](deb-install-test.sh) | Installs and purges a `.deb` in Debian 13 and Ubuntu 24.04 containers |
+| [`scripts/linux/deb-install-test.sh`](deb-install-test.sh) | Upgrades a `.deb` from a pre-rename build of itself while its browser runs, then purges it, in Debian 13 and Ubuntu 24.04 containers |
 | [`scripts/linux/rpm-install-test.sh`](rpm-install-test.sh) | Installs, upgrades and removes an `.rpm` in Fedora 43 and AlmaLinux 9 (dnf) and openSUSE Tumbleweed (zypper) containers |
-| [`scripts/linux/flatpak-install-test.sh`](flatpak-install-test.sh) | Installs, runs and uninstalls the Flatpak bundle in Ubuntu 24.04 and Fedora 43 containers |
+| [`scripts/linux/flatpak-install-test.sh`](flatpak-install-test.sh) | Installs, runs and uninstalls the Flatpak bundle in Ubuntu 24.04 and Fedora 43 containers; `--drm` also plays Widevine video in the first |
+| [`scripts/linux/drm-check.mjs`](drm-check.mjs) | Proves a package plays Widevine video: the component updater installs the CDM, and after a restart [`widevine-check.html`](widevine-check.html) plays Shaka's "Angel One" stream |
 | [`scripts/linux/arch/`](arch) | The Arch package `ardia-bin`: PKGBUILD and `.SRCINFO`, `update-pkgbuild.sh` to point them at a release, `publish-aur.sh` to push them to the AUR |
 
 ## Engine archives
@@ -69,7 +70,7 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
   `ArdiaCore-<key12>-linux-x64-symbols.tar.xz`, with its own `.sha256`, uploaded to the same prerelease. It holds
   `ardiacore-linux-x64-symbols/.build-id/<2>/<rest>.debug` per file, the layout gdb and debuginfod read, and a
   `symbols.json` naming each file's build ID. A `symbol_level=0` build has no debug info, so this is the symbol
-  table: function names, no lines. Crash reports name `chrome` by its build ID (`crash_images`) and give each frame as
+  table: function names, no lines. Crash reports name the browser binary (`ardia` in a package, `chrome` in a raw build) by its build ID (`crash_images`) and give each frame as
   an offset; [`scripts/linux/symbolize.py`](symbolize.py) names them:
   `scripts/linux/symbolize.py --symbols ArdiaCore-<key12>-linux-x64-symbols.tar.xz --build-id <id> <offset>...`
   (crashing frame first; the others are return addresses). The fetcher never downloads the symbols.
@@ -133,8 +134,12 @@ package job red after almost every merge.
      --rpm <path> --appimage <path>` (package.py refuses to build without `--plugin-launcher` unless
      `--without-plugin-launcher` is passed; a release runs `scripts/linux/release.sh`, which also adds `--version` and
      the pinned `ardia` command);
-  6. runs `scripts/linux/smoke-gpui.mjs` on the tarball under Xvfb: the layout, then `hello`, `status`, a loaded tab and
-     `quit` over `ArdiaControl.sock` (layout only while the engine can't load `libardia_app.so`);
+  6. runs `scripts/linux/smoke-gpui.mjs` on the tarball under Xvfb: the layout, then `hello`, `status`, a loaded tab,
+     that tab's solid-colour page on the X screen (`scripts/linux/screen_color.py` reads the root window; a tab can
+     finish loading while its page never draws) and `quit` over `ArdiaControl.sock` (layout only while the engine
+     can't load `libardia_app.so`). An unpainted page fails the smoke unless the engine is the nearest published one
+     rather than this commit's own (`runtime_files.py serves`), when it passes `--allow-unpainted` and only warns
+     (releases smoke through `scripts/linux/release.sh`, which never passes it);
   7. installs the `.deb` with `scripts/linux/deb-install-test.sh` in Debian 13 and Ubuntu 24.04 containers
      (dependencies resolve, every library is found, `chrome-sandbox` is setuid root, the AppArmor profile only where
      the 4.0 ABI is, `apt purge` leaves nothing); a failure fails the job;
@@ -144,10 +149,16 @@ package job red after almost every merge.
   `libardia_app.so`, the Flatpak from the tarball, and runs `scripts/linux/rpm-install-test.sh` and
   `scripts/linux/flatpak-install-test.sh` on them. The Flatpak test launches Ardia on Xvfb with a scratch data folder
   and drives it over its control socket, as `smoke-gpui.mjs` does, since the GPUI app needs X11 and has no DevTools
-  tabs. Each install test gates the workflow, so a change that breaks a package fails CI before a release: its PR
+  tabs, then removes the running Ardia's `SingletonSocket` and starts a second `flatpak run` with a link, in a sandbox
+  and pid namespace of its own, which must hand that link over `ArdiaControl.sock`, exit 0 within 30 seconds and leave
+  it open in the running Ardia (with the socket in place, Chromium's singleton would take the link, and a background
+  instance leaves such links to Chromium). Each install test gates the workflow, so a change that breaks a package fails CI before a release: its PR
   when it touches `scripts/linux` or `linux.yml` (or has the `full-ci` label), otherwise its push to main.
 
   Its apt list covers the libraries `chrome` links (`readelf -d`) plus GTK and libsecret, which it loads at runtime.
+- **Widevine.** A release build, a release candidate included, and a run dispatched with `drm` also prove DRM
+  video plays, since the smoke tests launch without component updates or the network. `scripts/linux/drm-check.mjs`
+  runs on the tarball, and `flatpak-install-test.sh --drm` in its Ubuntu container. See [Widevine check](#widevine-check).
 
 The Ubuntu compatibility risk is small. The engine builds against Chromium's own sysroot (`use_sysroot=true`), and
 `chrome` needs at most GLIBC 2.25.
@@ -171,7 +182,7 @@ It refuses any sandbox-disabling switch. Every check must run and pass:
 5. Every renderer runs under seccomp in its own user and pid namespace.
 6. The shipped uBlock Origin and its Linux bridge are present and the content blocker reports ready.
 7. A clean quit and relaunch restores the tab.
-8. `install.sh --destdir` stages the launcher, desktop entry, chrome, UI and polkit policy with the right modes, plus
+8. `install.sh --destdir` stages the launcher, desktop entry, `ardia` binary, UI and polkit policy with the right modes, plus
    `lib/ardia/VERSION` and `lib/ardia/cli/` when the package has them. For a `.deb` it checks the control file, the
    maintainer scripts, root ownership, the setuid `chrome-sandbox`, the policy and the AppArmor profile; for an
    `.rpm` its name, architecture and version, root ownership, the setuid `chrome-sandbox`, the launcher link, the
@@ -212,6 +223,34 @@ It takes about 8 s without the CLI, and writes `results.json`, the launch logs a
 
 A headless smoke can't cover focus, GPU, keyring or desktop dialogs, and no automated check here does.
 
+## Widevine check
+
+`node scripts/linux/drm-check.mjs --package <tar.xz|.deb|.rpm|.AppImage> --out <dir>` proves a package plays
+Widevine video as a new user gets it. Under Xvfb with a scratch data folder it:
+
+1. launches Ardia with component updates on (`--component-updater=fast-update`) and waits, up to 10 minutes, until
+   `Chromium/WidevineCdm/latest-component-updated-widevine-cdm` names a folder holding
+   `_platform_specific/linux_x64/libwidevinecdm.so`;
+2. quits and launches Ardia again on the same data folder, because Chromium loads a CDM that arrived while it ran
+   only after a restart;
+3. opens [`widevine-check.html`](widevine-check.html) from a loopback server. The page plays Shaka's Widevine stream
+   "Angel One" (`cwip-shaka-proxy` licence) muted, with Shaka pinned by version and SRI hash. It titles itself
+   `drm: pass ...` once a licence arrived and `currentTime` advanced 5 s, or `drm: fail ...` with Shaka's error
+   (6001: no Widevine; 6002: the CDM didn't load);
+4. quits and requires exit code 0.
+
+It needs the network: Google's update and licence servers, `storage.googleapis.com` and `cdn.jsdelivr.net`. It
+writes `drm-check.md`, `results.json` and each launch's logs.
+
+`flatpak-install-test.sh --drm <bundle>` runs the same steps inside the Flatpak in its first image, before the
+uninstall, with a Python driver in the sandbox. That also proves the launcher sets `ZYPAK_EXPOSE_WIDEVINE_PATH`,
+without which the CDM downloads but can't load (#4800).
+
+The check runs on release builds (release candidates included) and on a `linux.yml` run dispatched with `drm`. It
+doesn't run on pull requests, because it depends on outside servers and takes a few minutes. When the tarball fails
+it, the job fails, since every Linux package shares that engine, and the Flatpak skips its own Widevine run. When
+only the Flatpak fails, the Flatpak is dropped like any other install test failure.
+
 ## Linux releases
 
 `scripts/linux/release.sh <version>` is the Linux half of a release (`.agents/guides/releasing-reference.md` › Linux package). In order,
@@ -240,8 +279,8 @@ a stable the AUR update. `--allow-dirty` builds from a dirty tree for testing.
 The key's paths must still be clean for a fetched engine, so pass an engine dir then.
 
 The Release workflow (`release.yml`) runs it in its `linux` job, beside the Mac build, with `--engine exact`, runs
-`deb-install-test.sh` on the `.deb`, `rpm-install-test.sh` on the `.rpm` and `flatpak-install-test.sh` on the
-Flatpak, and uploads the assets, their `.sha256` files and `provenance.txt` as the `linux` artifact. When an install
+the [Widevine check](#widevine-check) on the tarball, `deb-install-test.sh` on the `.deb`, `rpm-install-test.sh` on
+the `.rpm` and `flatpak-install-test.sh --drm` on the Flatpak, and uploads the assets, their `.sha256` files and `provenance.txt` as the `linux` artifact. When an install
 test fails (after the package managers' and the image pulls' retries), the job deletes that package and its
 `.sha256`, adds a `deb dropped`, `rpm dropped` or `flatpak dropped` line to `provenance.txt` and reports an error, and still
 succeeds: the other assets ship without it. An `.rpm` or Flatpak that `release.sh` already left out skips its install
@@ -287,7 +326,7 @@ hand. The one-time setup is in [releasing.md](../../.agents/guides/releasing-ref
 - **In CI.** The workflow lifts the restriction on its throwaway runner before the smoke step and never passes
   `--no-sandbox`.
 - **For users.** Users on Ubuntu 24.04 hit the same restriction. `sudo ./ardia/install.sh` installs and loads an
-  AppArmor profile for the installed `chrome`, as Chrome's `.deb` does ([linux-port.md](linux-port.md) › Packaging
+  AppArmor profile for the installed `ardia`, as Chrome's `.deb` does ([linux-port.md](linux-port.md) › Packaging
   and installing). An extracted tarball run in place says how to fix it and exits; an AppImage runs without the
   sandbox there and says so.
 

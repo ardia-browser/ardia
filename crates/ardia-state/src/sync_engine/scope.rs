@@ -993,6 +993,7 @@ pub type BeforeDurable<'a> = dyn FnMut(Durable) -> Result<(), TransportError> + 
 
 pub struct ScopeOptions<'a> {
     pub expired: Option<Expiry<'a>>,
+    pub allow_omitted_prefixes: Option<&'a dyn Fn(&ScopeState) -> bool>,
     pub omitted_prefixes: Vec<String>,
     pub snapshot_omitted_prefixes: Vec<String>,
     pub disabled_prefixes: Vec<String>,
@@ -1041,6 +1042,7 @@ impl Default for ScopeOptions<'_> {
     fn default() -> Self {
         ScopeOptions {
             expired: None,
+            allow_omitted_prefixes: None,
             omitted_prefixes: Vec::new(),
             snapshot_omitted_prefixes: Vec::new(),
             disabled_prefixes: Vec::new(),
@@ -2020,21 +2022,30 @@ pub fn compact(
     let mut records = IndexMap::new();
     let mut dropped = Vec::new();
     let mut omitted_keys = Vec::new();
+    let allow_omitted_prefixes = options
+        .allow_omitted_prefixes
+        .is_none_or(|allow| allow(state));
     for (key, record) in &state.records {
         let drop = if record.v.is_null() {
             now - hlc_wall(&record.h) > ttl
         } else {
-            options
-                .expired
-                .is_some_and(|expired| expired(key, &record.v, now))
+            (allow_omitted_prefixes
+                && options
+                    .omitted_prefixes
+                    .iter()
+                    .any(|prefix| key.starts_with(prefix)))
+                || options
+                    .expired
+                    .is_some_and(|expired| expired(key, &record.v, now))
         };
         if drop {
             dropped.push(key.clone());
             if !record.v.is_null()
-                && !options
-                    .snapshot_omitted_prefixes
-                    .iter()
-                    .any(|prefix| key.starts_with(prefix))
+                && !(allow_omitted_prefixes
+                    && options
+                        .snapshot_omitted_prefixes
+                        .iter()
+                        .any(|prefix| key.starts_with(prefix)))
             {
                 omitted_keys.push(key.clone());
             }
@@ -2050,7 +2061,11 @@ pub fn compact(
         at: now,
         vv: vv.clone(),
         seen: state.seen.clone(),
-        omitted_prefixes: Some(options.snapshot_omitted_prefixes.clone()),
+        omitted_prefixes: Some(if allow_omitted_prefixes {
+            options.snapshot_omitted_prefixes.clone()
+        } else {
+            Vec::new()
+        }),
         disabled_prefixes: Some(options.disabled_prefixes.clone()),
         omitted_keys: Some(omitted_keys),
         records,

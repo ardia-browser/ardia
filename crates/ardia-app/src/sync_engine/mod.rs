@@ -110,18 +110,21 @@ fn safe_to_drop_prefixes(doc: &SyncDoc, app_scope: Option<&ScopeState>) -> Vec<S
     let Some(app_scope) = app_scope else {
         return Vec::new();
     };
+    if !snapshot_coverage_supported(app_scope) {
+        return Vec::new();
+    }
+    off_prefixes(doc).into_iter().map(str::to_owned).collect()
+}
+
+fn snapshot_coverage_supported(app_scope: &ScopeState) -> bool {
     let devices = app_scope
         .records
         .iter()
         .filter(|(key, record)| key.starts_with(adapters::DEVICE) && !record.v.is_null());
     let mut devices = devices.peekable();
-    if devices.peek().is_none()
-        || devices
-            .any(|(_, record)| record.v.get("snapshotCoverage").and_then(Value::as_u64) != Some(1))
-    {
-        return Vec::new();
-    }
-    off_prefixes(doc).into_iter().map(str::to_owned).collect()
+    devices.peek().is_some()
+        && devices
+            .all(|(_, record)| record.v.get("snapshotCoverage").and_then(Value::as_u64) == Some(1))
 }
 
 fn coverage_holes(doc: &SyncDoc) -> Vec<String> {
@@ -1735,6 +1738,7 @@ impl SyncEngine {
             scopes.get(APP_SCOPE)
         };
         let sync_doc = doc.lock();
+        let initially_supported = app_scope.is_some_and(snapshot_coverage_supported);
         let omitted_prefixes = safe_to_drop_prefixes(&sync_doc, app_scope);
         let snapshot_omitted_prefixes = coverage_holes(&sync_doc);
         let disabled_prefixes: Vec<String> = off_prefixes(&sync_doc)
@@ -1746,10 +1750,15 @@ impl SyncEngine {
             preserve_prefixes.push(adapters::HISTORY.to_owned());
         }
         drop(sync_doc);
-        let off_types = omitted_prefixes.clone();
+        let allow_omitted_prefixes = move |after_pull: &ScopeState| {
+            if scope == APP_SCOPE {
+                snapshot_coverage_supported(after_pull)
+            } else {
+                initially_supported
+            }
+        };
         let expired = move |key: &str, value: &Value, now: i64| {
-            (history && adapters::history::expired(key, value, now))
-                || off_types.iter().any(|prefix| key.starts_with(prefix))
+            history && adapters::history::expired(key, value, now)
         };
         let result = {
             let held = std::cell::RefCell::new((&mut *writer, &mut *scopes));
@@ -1796,6 +1805,7 @@ impl SyncEngine {
             #[allow(unused_mut)]
             let mut options = ScopeOptions {
                 expired: Some(&expired as &dyn Fn(&str, &Value, i64) -> bool),
+                allow_omitted_prefixes: Some(&allow_omitted_prefixes),
                 omitted_prefixes,
                 snapshot_omitted_prefixes,
                 disabled_prefixes,

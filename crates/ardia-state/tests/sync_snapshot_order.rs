@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use ardia_state::sync_engine::scope::{
@@ -242,6 +242,64 @@ fn an_oversized_omitted_key_list_keeps_records_and_bases_until_compaction_can_wr
     assert_eq!(state.records.len(), 20);
     assert_eq!(state.base.len(), 20);
     assert_eq!(transport.writes.get(), 0);
+}
+
+#[test]
+fn compaction_rechecks_disabled_type_drop_permission_against_current_devices() {
+    let mut state = ScopeState::default();
+    state.put_record(
+        "bm:kept",
+        record(format_hlc(NOW - 1_000, 0, "A"), json!("url"), "A", 1),
+    );
+    state.put_record(
+        "dev:legacy",
+        record(
+            format_hlc(NOW - 1_000, 0, "legacy"),
+            json!({"n": "old"}),
+            "legacy",
+            1,
+        ),
+    );
+    let allow_omitted = |state: &ScopeState| {
+        let devices = state
+            .records
+            .iter()
+            .filter(|(key, record)| key.starts_with("dev:") && !record.v.is_null());
+        let mut devices = devices.peekable();
+        devices.peek().is_some()
+            && devices.all(|(_, record)| {
+                record.v.get("snapshotCoverage").and_then(Value::as_u64) == Some(1)
+            })
+    };
+    let mut options = ScopeOptions {
+        allow_omitted_prefixes: Some(&allow_omitted),
+        omitted_prefixes: vec!["bm:".to_owned()],
+        snapshot_omitted_prefixes: vec!["bm:".to_owned()],
+        disabled_prefixes: vec!["bm:".to_owned()],
+        ..ScopeOptions::default()
+    };
+    struct CaptureTransport(RefCell<Option<String>>);
+    impl Transport for CaptureTransport {
+        fn write(&self, _scope: &str, payload: &str) -> Result<String, TransportError> {
+            *self.0.borrow_mut() = Some(payload.to_owned());
+            Ok("snapshot".to_owned())
+        }
+        fn read(&self, _scope: &str, _known: &[String]) -> Result<Listing, TransportError> {
+            Ok(Listing::default())
+        }
+        fn remove(&self, _scope: &str, _ids: &[String]) -> Result<(), TransportError> {
+            Ok(())
+        }
+    }
+    let transport = CaptureTransport(RefCell::new(None));
+    assert!(compact(&mut state, &transport, "s", "B", NOW, &mut options, true).unwrap());
+    let payload = transport.0.borrow();
+    let SyncFile::Snapshot(snapshot) = parse_sync_file(payload.as_deref().unwrap()).unwrap() else {
+        panic!("a snapshot was written");
+    };
+    assert!(snapshot.records.contains_key("bm:kept"));
+    assert_eq!(snapshot.omitted_prefixes, Some(Vec::new()));
+    assert_eq!(snapshot.disabled_prefixes, Some(vec!["bm:".to_owned()]));
 }
 
 fn pulled_in(order: &[(&str, &SnapshotFile)]) -> ScopeState {

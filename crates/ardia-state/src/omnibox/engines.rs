@@ -166,7 +166,32 @@ fn web_prefix(url: &str) -> bool {
         .is_some_and(|c| !c.is_whitespace() && !"/?#".contains(c))
 }
 
-const TEMPLATE_QUERY_SENTINEL: &str = "ardiasearchterms";
+const TEMPLATE_QUERY_PROBES: [&str; 2] = ["ardiaprobeone", "ardiaprobetwo"];
+const QUERY_IN_ADDRESS: &str = "Put %s after the site's address, in its path or query.";
+
+#[derive(PartialEq, Eq)]
+struct TemplateSite {
+    scheme: String,
+    host: String,
+    port: Option<u16>,
+    username: String,
+    password: Option<String>,
+}
+
+fn template_site(url: &str, probe: &str) -> Option<TemplateSite> {
+    let parsed = url::Url::parse(&url.replace("%s", probe)).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = parsed.host_str().filter(|h| !h.is_empty())?.to_owned();
+    Some(TemplateSite {
+        scheme: parsed.scheme().to_owned(),
+        host,
+        port: parsed.port_or_known_default(),
+        username: parsed.username().to_owned(),
+        password: parsed.password().map(str::to_owned),
+    })
+}
 
 pub fn search_template_error(url: &str) -> Option<&'static str> {
     if !web_prefix(url) {
@@ -177,19 +202,33 @@ pub fn search_template_error(url: &str) -> Option<&'static str> {
     }
     let after_scheme = url.split_once("://").map_or("", |(_, rest)| rest);
     let authority_end = after_scheme
-        .find(['/', '?', '#'])
+        .find(['/', '\\', '?', '#'])
         .unwrap_or(after_scheme.len());
     if after_scheme[..authority_end].contains("%s") {
-        return Some("Put %s after the site's address, in its path or query.");
+        return Some(QUERY_IN_ADDRESS);
     }
-    let parsed = url::Url::parse(&url.replace("%s", TEMPLATE_QUERY_SENTINEL));
-    let fixed_authority = parsed.is_ok_and(|u| {
-        matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| !h.is_empty())
-    });
-    if !fixed_authority {
-        return Some("Enter a URL with a valid site address.");
+    let [one, two] = TEMPLATE_QUERY_PROBES.map(|probe| template_site(url, probe));
+    match (one, two) {
+        (Some(one), Some(two)) if one == two => None,
+        (Some(_), Some(_)) => Some(QUERY_IN_ADDRESS),
+        _ => Some("Enter a URL with a valid site address."),
     }
-    None
+}
+
+pub fn template_host(template: &str) -> String {
+    let probe = template.replace("%s", "q");
+    let decoded = percent_encoding::percent_decode_str(&host_of(&probe))
+        .decode_utf8_lossy()
+        .to_lowercase();
+    let host = if decoded.is_ascii() {
+        url::Url::parse(&probe)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or(decoded)
+    } else {
+        decoded
+    };
+    host.strip_prefix("www.").map(str::to_owned).unwrap_or(host)
 }
 
 pub fn valid_search_template(url: &str) -> bool {
@@ -308,7 +347,7 @@ impl SearchEngine {
     }
 
     pub fn host(&self) -> String {
-        host_of(&self.url.replace("%s", "q"))
+        template_host(&self.url)
     }
 
     pub fn suggest_request(&self, query: &str) -> Option<String> {
@@ -517,6 +556,31 @@ mod tests {
     }
 
     #[test]
+    fn typed_text_never_moves_an_accepted_template_to_another_host() {
+        for (template, host) in [
+            ("https://a\\@%s/q", "a"),
+            ("https://intranet.example\\%s", "intranet.example"),
+            ("https://%65xample.com/?q=%s", "example.com"),
+            (
+                "https://user@intranet.example/find?q=%s#%s",
+                "intranet.example",
+            ),
+        ] {
+            assert!(valid_search_template(template), "{template}");
+            for typed in [
+                "evil.example",
+                "@evil.example",
+                "\\evil.example",
+                "x:1@evil.example",
+            ] {
+                let url = crate::omnibox::url::search_url_for(template, typed);
+                let landed = url::Url::parse(&url).expect("parses");
+                assert_eq!(landed.host_str(), Some(host), "{template} with {typed}");
+            }
+        }
+    }
+
+    #[test]
     fn search_templates_keep_the_query_out_of_the_site_address() {
         for good in [
             "https://docs.rs/?q=%s",
@@ -524,6 +588,9 @@ mod tests {
             "https://user@intranet.example/find?q=%s#%s",
             "https://[::1]:443/?q=%s",
             "https://%65xample.com/?q=%s",
+            "https://[2001:db8::192.168.0.1]/?q=%s",
+            "https://a\\@%s/q",
+            "https://intranet.example\\%s",
         ] {
             assert!(valid_search_template(good), "{good}");
         }
@@ -538,6 +605,21 @@ mod tests {
             ("https://exa mple.com/?q=%s", "valid site address"),
             ("https://%2Fevil.example/?q=%s", "valid site address"),
             ("https://%zzevil.example/?q=%s", "valid site address"),
+            ("https://\\%s/", "after the site's address"),
+            ("https://\\/%s", "after the site's address"),
+            (
+                "https://\\/%s@intranet.example/",
+                "after the site's address",
+            ),
+            ("https://\\/intranet.example:%s/", "valid site address"),
+            (
+                "https://\\/a:%s@intranet.example/",
+                "after the site's address",
+            ),
+            ("https://[::1::2]/?q=%s", "valid site address"),
+            ("https://[1:2:3]/?q=%s", "valid site address"),
+            ("https://[::1/?q=%s", "valid site address"),
+            ("https://[1]/?q=%s", "valid site address"),
         ] {
             assert!(!valid_search_template(bad), "{bad}");
             assert!(

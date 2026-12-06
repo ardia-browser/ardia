@@ -151,7 +151,7 @@ pub struct CustomSiteSearch {
 
 impl CustomSiteSearch {
     pub fn host(&self) -> String {
-        host_of(&self.url.replace("%s", "q"))
+        super::engines::template_host(&self.url)
     }
 }
 
@@ -224,9 +224,12 @@ pub fn custom_site_searches_from(sites: &[CustomSiteSearch]) -> Vec<CustomSiteSe
                 && shortcut_error(&keyword).is_none()
                 && !too_long(url, MAX_SITE_SEARCH_URL)
                 && valid_search_template(url);
-            if !kept || !ids.insert(id.to_owned()) || !keywords.insert(keyword_key(&keyword)) {
+            let key = keyword_key(&keyword);
+            if !kept || ids.contains(id) || keywords.contains(&key) {
                 return None;
             }
+            ids.insert(id.to_owned());
+            keywords.insert(key);
             Some(CustomSiteSearch {
                 id: id.to_owned(),
                 name: name.to_owned(),
@@ -1213,6 +1216,53 @@ mod tests {
         assert_eq!(find_scope("/", &sources(&engines, &[])), None);
     }
 
+    #[test]
+    fn escaped_template_hosts_match_the_host_people_type() {
+        let mut engines = built_in_engines();
+        let escaped = vec![CustomSiteSearch {
+            id: "esc".into(),
+            name: "Escaped".into(),
+            keyword: "esc".into(),
+            url: "https://%65xample.com/?q=%s".into(),
+            brand_color: None,
+        }];
+        assert_eq!(escaped[0].host(), "example.com");
+        let s = sources_with_sites(&engines, &escaped, &[]);
+        for typed in ["example.com", "www.example.com", "example"] {
+            assert_eq!(
+                find_scope(typed, &s).and_then(|scope| scope.custom_site_id),
+                Some("esc".into()),
+                "{typed}"
+            );
+        }
+        let scope = find_scope("example.com", &s).expect("scope");
+        assert_eq!(scope.host, "example.com");
+        assert_eq!(
+            scoped_search_url(&scope, "rust", &engines[0]),
+            "https://%65xample.com/?q=rust"
+        );
+
+        engines.push(SearchEngine {
+            id: "esc-engine".into(),
+            name: "Escaped Engine".into(),
+            keyword: "ee".into(),
+            url: "https://intranet.%65xample/find\\%s".into(),
+            suggest_url: None,
+            custom: true,
+            extension: None,
+            brand_color: None,
+        });
+        assert_eq!(
+            engines.last().map(SearchEngine::host).as_deref(),
+            Some("intranet.example")
+        );
+        let s = sources(&engines, &[]);
+        assert_eq!(
+            find_scope("intranet.example", &s).and_then(|scope| scope.engine_id),
+            Some("esc-engine".into())
+        );
+    }
+
     fn site_search(id: &str, keyword: &str) -> CustomSiteSearch {
         CustomSiteSearch {
             id: id.into(),
@@ -1268,6 +1318,19 @@ mod tests {
             .map(|s| (s.id.as_str(), s.keyword.as_str()))
             .collect();
         assert_eq!(kept, [("a", "alpha"), ("g", "gamma")]);
+
+        let reused = custom_site_searches_from(&[
+            site_search("x", "alpha"),
+            site_search("y", "ALPHA"),
+            site_search("y", "zeta"),
+            site_search("x", "omega"),
+            site_search("z", "omega"),
+        ]);
+        let kept: Vec<(&str, &str)> = reused
+            .iter()
+            .map(|s| (s.id.as_str(), s.keyword.as_str()))
+            .collect();
+        assert_eq!(kept, [("x", "alpha"), ("y", "zeta"), ("z", "omega")]);
     }
 
     #[test]

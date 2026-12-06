@@ -6,6 +6,7 @@ import {
   searchUrl,
   validSearchTemplate,
   validateBrandColor,
+  type EngineInput,
   type SearchEngine,
 } from "./engines.ts";
 import { hostOf, searchUrlFor } from "./omnibox.ts";
@@ -14,13 +15,6 @@ export type SiteSearch = { host: string; name: string; url: string; keyword?: st
 
 export type CustomSiteSearch = {
   id: string;
-  name: string;
-  keyword: string;
-  url: string;
-  brandColor?: string;
-};
-
-export type SiteSearchInput = {
   name: string;
   keyword: string;
   url: string;
@@ -83,10 +77,10 @@ export function customSiteSearchesFrom(raw: unknown): CustomSiteSearch[] {
   for (const entry of raw) {
     if (out.length >= MAX_CUSTOM_SITE_SEARCHES) break;
     const site = customSiteSearchFrom(entry);
-    if (!site || ids.has(site.id)) continue;
-    ids.add(site.id);
+    if (!site) continue;
     const key = keywordKey(site.keyword);
-    if (keywords.has(key)) continue;
+    if (ids.has(site.id) || keywords.has(key)) continue;
+    ids.add(site.id);
     keywords.add(key);
     out.push(site);
   }
@@ -99,7 +93,7 @@ export function withoutEngineShortcuts(sites: readonly CustomSiteSearch[], engin
 }
 
 export function validateSiteSearch(
-  input: SiteSearchInput,
+  input: EngineInput,
   sites: readonly CustomSiteSearch[],
   engines: readonly SearchEngine[],
   ignoreId?: string,
@@ -128,7 +122,7 @@ export function validateSiteSearch(
   return null;
 }
 
-export function makeCustomSiteSearch(input: SiteSearchInput, id: string): CustomSiteSearch {
+export function makeCustomSiteSearch(input: EngineInput, id: string): CustomSiteSearch {
   const brandColor = normalizeBrandColor(input.brandColor);
   const base: CustomSiteSearch = { id, name: input.name.trim(), keyword: input.keyword.trim().toLowerCase(), url: input.url.trim() };
   return brandColor ? { ...base, brandColor } : base;

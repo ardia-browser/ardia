@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BUILT_IN_ENGINES, customEnginesFrom, searchTemplateError, validSearchTemplate } from "./engines.ts";
+import { BUILT_IN_ENGINES, customEnginesFrom, engineHost, searchTemplateError, validSearchTemplate } from "./engines.ts";
 import {
   MAX_CUSTOM_SITE_SEARCHES,
   MAX_SITE_SEARCH_NAME,
@@ -204,7 +204,16 @@ test("validateSiteSearch validates URL, brandColor, and duplicate keywords", () 
 });
 
 test("search templates keep the query out of the site address", () => {
-  for (const good of ["https://docs.rs/?q=%s", "http://localhost:8080/search/%s", "https://user@intranet.example/find?q=%s#%s", "https://[::1]:443/?q=%s", "https://%65xample.com/?q=%s"]) {
+  for (const good of [
+    "https://docs.rs/?q=%s",
+    "http://localhost:8080/search/%s",
+    "https://user@intranet.example/find?q=%s#%s",
+    "https://[::1]:443/?q=%s",
+    "https://[2001:db8::192.168.0.1]/?q=%s",
+    "https://%65xample.com/?q=%s",
+    "https://a\\@%s/q",
+    "https://intranet.example\\%s",
+  ]) {
     assert.ok(validSearchTemplate(good), good);
   }
   for (const [bad, why] of [
@@ -217,6 +226,15 @@ test("search templates keep the query out of the site address", () => {
     ["https://exa mple.com/?q=%s", /valid site address/],
     ["https://%2Fevil.example/?q=%s", /valid site address/],
     ["https://%zzevil.example/?q=%s", /valid site address/],
+    ["https://\\%s/", /after the site's address/],
+    ["https://\\/%s", /after the site's address/],
+    ["https://\\/%s@intranet.example/", /after the site's address/],
+    ["https://\\/intranet.example:%s/", /valid site address/],
+    ["https://\\/a:%s@intranet.example/", /after the site's address/],
+    ["https://[::1::2]/?q=%s", /valid site address/],
+    ["https://[1:2:3]/?q=%s", /valid site address/],
+    ["https://[::1/?q=%s", /valid site address/],
+    ["https://[1]/?q=%s", /valid site address/],
   ] as const) {
     assert.ok(!validSearchTemplate(bad), bad);
     assert.match(searchTemplateError(bad) ?? "", why, bad);
@@ -285,4 +303,22 @@ test("synced site searches never shadow a custom engine shortcut", () => {
 test("a custom engine with a percent-encoded host survives loading, as it does on the Mac", () => {
   const engines = customEnginesFrom([{ id: "e1", name: "Escaped", keyword: "esc", url: "https://%65xample.com/?q=%s" }]);
   assert.deepEqual(engines.map((e) => e.id), ["e1"]);
+});
+
+test("a site search dropped as a duplicate never reserves its id or shortcut for a later one", () => {
+  const site = (id: string, keyword: string) => ({ id, name: `Site ${id}`, keyword, url: `https://${id}.example/?q=%s` });
+  const kept = customSiteSearchesFrom([site("x", "alpha"), site("y", "ALPHA"), site("y", "zeta"), site("x", "omega"), site("z", "omega")]);
+  assert.deepEqual(kept.map((s) => [s.id, s.keyword]), [["x", "alpha"], ["y", "zeta"], ["z", "omega"]]);
+});
+
+test("escaped template hosts match the host people type", () => {
+  const escaped = customSiteSearchesFrom([{ id: "esc", name: "Escaped", keyword: "esc", url: "https://%65xample.com/?q=%s" }]);
+  const withEscaped = { engines: BUILT_IN_ENGINES, customSites: escaped };
+  for (const typed of ["example.com", "www.example.com", "example"]) assert.equal(findScope(typed, withEscaped)?.name, "Escaped", typed);
+  const scope = findScope("example.com", withEscaped)!;
+  assert.equal(scope.host, "example.com");
+  assert.equal(scopedSearchUrl(scope, "rust", BUILT_IN_ENGINES[0]!), "https://%65xample.com/?q=rust");
+  const engines = [...BUILT_IN_ENGINES, { id: "esc-engine", name: "Escaped Engine", keyword: "ee", url: "https://intranet.%65xample/find\\%s", custom: true }];
+  assert.equal(engineHost(engines[engines.length - 1]!), "intranet.example");
+  assert.equal(findScope("intranet.example", { engines })?.engineId, "esc-engine");
 });

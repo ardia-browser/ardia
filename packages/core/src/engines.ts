@@ -88,30 +88,68 @@ export const BUILT_IN_ENGINES: readonly SearchEngine[] = [
   },
 ];
 
-const FIXED_SITE_ADDRESS = /^https?:\/\/(?:[^@/?#]*@)?(\[[0-9a-f:.]+\]|[^\s#/:<>?@[\\\]^|]+)(?::(\d*))?(?=[/?#]|$)/i;
+const TEMPLATE_QUERY_PROBES = ["ardiaprobeone", "ardiaprobetwo"] as const;
+const QUERY_IN_ADDRESS = "Put %s after the site's address, in its path or query.";
 const FORBIDDEN_HOST_CHARACTER = /[\u0000-\u0020#%/:<>?@[\\\]^|\u007f]/;
 
-function validHost(host: string): boolean {
-  if (host.startsWith("[")) return true;
+type TemplateSite = { scheme: string; host: string; port: number; userinfo: string };
+
+function validIpv6(text: string): boolean {
+  let address = text.toLowerCase();
+  const embedded = /^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/.exec(address);
+  if (embedded) {
+    if (embedded[2]!.split(".").some((part) => Number(part) > 255 || (part.length > 1 && part.startsWith("0")))) return false;
+    address = `${embedded[1]}0:0`;
+  }
+  const halves = address.split("::");
+  if (halves.length > 2) return false;
+  const groupsOf = (half: string) => (half === "" ? [] : half.split(":"));
+  const groups = halves.flatMap(groupsOf);
+  if (!groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))) return false;
+  return halves.length === 2 ? groups.length <= 7 : groups.length === 8;
+}
+
+function canonicalHost(raw: string): string | null {
+  if (raw.startsWith("[")) return raw.endsWith("]") && validIpv6(raw.slice(1, -1)) ? raw.toLowerCase() : null;
   let decoded: string;
   try {
-    decoded = decodeURIComponent(host);
+    decoded = decodeURIComponent(raw);
   } catch {
-    return false;
+    return null;
   }
-  return decoded.length > 0 && !FORBIDDEN_HOST_CHARACTER.test(decoded);
+  return decoded && !FORBIDDEN_HOST_CHARACTER.test(decoded) ? decoded.toLowerCase() : null;
 }
+
+function templateSite(url: string): TemplateSite | null {
+  const flat = url.replace(/[\t\n\r]/g, "");
+  const scheme = /^(https?):/i.exec(flat);
+  if (!scheme) return null;
+  const rest = flat.slice(scheme[0].length).replace(/^[/\\]+/, "");
+  const authorityEnd = rest.search(/[/\\?#]/);
+  const authority = authorityEnd < 0 ? rest : rest.slice(0, authorityEnd);
+  const at = authority.lastIndexOf("@");
+  const address = /^(\[[^\]]*\]|[^:]*)(?::(\d*))?$/.exec(authority.slice(at + 1));
+  if (!address) return null;
+  const host = canonicalHost(address[1]!);
+  if (!host) return null;
+  const name = scheme[1]!.toLowerCase();
+  const port = address[2] ? Number(address[2]) : name === "https" ? 443 : 80;
+  if (port > 65535) return null;
+  return { scheme: name, host, port, userinfo: at < 0 ? "" : authority.slice(0, at) };
+}
+
+const sameSite = (a: TemplateSite, b: TemplateSite) => a.scheme === b.scheme && a.host === b.host && a.port === b.port && a.userinfo === b.userinfo;
 
 export function searchTemplateError(url: unknown): string | null {
   if (typeof url !== "string" || !/^https?:\/\/[^/?#\s]/i.test(url)) return "Enter a URL that starts with http:// or https://.";
   if (!url.includes("%s")) return "The URL must contain %s where the search terms go.";
   const afterScheme = url.slice(url.indexOf("://") + 3);
-  const authorityEnd = afterScheme.search(/[/?#]/);
+  const authorityEnd = afterScheme.search(/[/\\?#]/);
   const authority = authorityEnd < 0 ? afterScheme : afterScheme.slice(0, authorityEnd);
-  if (authority.includes("%s")) return "Put %s after the site's address, in its path or query.";
-  const address = FIXED_SITE_ADDRESS.exec(url);
-  if (!address || !validHost(address[1]!) || (address[2] && Number(address[2]) > 65535)) return "Enter a URL with a valid site address.";
-  return null;
+  if (authority.includes("%s")) return QUERY_IN_ADDRESS;
+  const [one, two] = TEMPLATE_QUERY_PROBES.map((probe) => templateSite(url.split("%s").join(probe)));
+  if (!one || !two) return "Enter a URL with a valid site address.";
+  return sameSite(one, two) ? null : QUERY_IN_ADDRESS;
 }
 
 export const validSearchTemplate = (url: unknown): url is string => searchTemplateError(url) === null;
@@ -185,7 +223,13 @@ export const suggestRequestUrl = (engine: SearchEngine, query: string) => {
   return url.length <= MAX_SUGGEST_URL ? url : null;
 };
 
-export const engineHost = (engine: Pick<SearchEngine, "url">) => hostOf(engine.url.replace(/%s/g, "q"));
+export function templateHost(template: string): string {
+  const probe = template.split("%s").join("q");
+  const site = templateSite(probe);
+  return site ? site.host.replace(/^www\./, "") : hostOf(probe);
+}
+
+export const engineHost = (engine: Pick<SearchEngine, "url">) => templateHost(engine.url);
 
 const NOT_QUERIES = new Set(["NAVIGATION", "PERSONALIZED_NAVIGATION", "CALCULATOR"]);
 const SITES = new Set(["NAVIGATION", "PERSONALIZED_NAVIGATION"]);

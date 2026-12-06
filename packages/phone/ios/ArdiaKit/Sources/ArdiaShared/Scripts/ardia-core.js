@@ -1103,6 +1103,7 @@ __define("packages/core/src/engines.ts", function (exports, __require) {
   __export(exports, "searchUrl", () => searchUrl);
   __export(exports, "MAX_SUGGEST_QUERY", () => MAX_SUGGEST_QUERY);
   __export(exports, "suggestRequestUrl", () => suggestRequestUrl);
+  __export(exports, "templateHost", () => templateHost);
   __export(exports, "engineHost", () => engineHost);
   __export(exports, "suggestReplyJson", () => suggestReplyJson);
   __export(exports, "isSuggestReplyShape", () => isSuggestReplyShape);
@@ -1200,30 +1201,68 @@ const BUILT_IN_ENGINES                          = [
   },
 ];
 
-const FIXED_SITE_ADDRESS = /^https?:\/\/(?:[^@/?#]*@)?(\[[0-9a-f:.]+\]|[^\s#/:<>?@[\\\]^|]+)(?::(\d*))?(?=[/?#]|$)/i;
+const TEMPLATE_QUERY_PROBES = ["ardiaprobeone", "ardiaprobetwo"]         ;
+const QUERY_IN_ADDRESS = "Put %s after the site's address, in its path or query.";
 const FORBIDDEN_HOST_CHARACTER = /[\u0000-\u0020#%/:<>?@[\\\]^|\u007f]/;
 
-function validHost(host        )          {
-  if (host.startsWith("[")) return true;
+                                                                                     
+
+function validIpv6(text        )          {
+  let address = text.toLowerCase();
+  const embedded = /^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/.exec(address);
+  if (embedded) {
+    if (embedded[2] .split(".").some((part) => Number(part) > 255 || (part.length > 1 && part.startsWith("0")))) return false;
+    address = `${embedded[1]}0:0`;
+  }
+  const halves = address.split("::");
+  if (halves.length > 2) return false;
+  const groupsOf = (half        ) => (half === "" ? [] : half.split(":"));
+  const groups = halves.flatMap(groupsOf);
+  if (!groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))) return false;
+  return halves.length === 2 ? groups.length <= 7 : groups.length === 8;
+}
+
+function canonicalHost(raw        )                {
+  if (raw.startsWith("[")) return raw.endsWith("]") && validIpv6(raw.slice(1, -1)) ? raw.toLowerCase() : null;
   let decoded        ;
   try {
-    decoded = decodeURIComponent(host);
+    decoded = decodeURIComponent(raw);
   } catch {
-    return false;
+    return null;
   }
-  return decoded.length > 0 && !FORBIDDEN_HOST_CHARACTER.test(decoded);
+  return decoded && !FORBIDDEN_HOST_CHARACTER.test(decoded) ? decoded.toLowerCase() : null;
 }
+
+function templateSite(url        )                      {
+  const flat = url.replace(/[\t\n\r]/g, "");
+  const scheme = /^(https?):/i.exec(flat);
+  if (!scheme) return null;
+  const rest = flat.slice(scheme[0].length).replace(/^[/\\]+/, "");
+  const authorityEnd = rest.search(/[/\\?#]/);
+  const authority = authorityEnd < 0 ? rest : rest.slice(0, authorityEnd);
+  const at = authority.lastIndexOf("@");
+  const address = /^(\[[^\]]*\]|[^:]*)(?::(\d*))?$/.exec(authority.slice(at + 1));
+  if (!address) return null;
+  const host = canonicalHost(address[1] );
+  if (!host) return null;
+  const name = scheme[1] .toLowerCase();
+  const port = address[2] ? Number(address[2]) : name === "https" ? 443 : 80;
+  if (port > 65535) return null;
+  return { scheme: name, host, port, userinfo: at < 0 ? "" : authority.slice(0, at) };
+}
+
+const sameSite = (a              , b              ) => a.scheme === b.scheme && a.host === b.host && a.port === b.port && a.userinfo === b.userinfo;
 
 function searchTemplateError(url         )                {
   if (typeof url !== "string" || !/^https?:\/\/[^/?#\s]/i.test(url)) return "Enter a URL that starts with http:// or https://.";
   if (!url.includes("%s")) return "The URL must contain %s where the search terms go.";
   const afterScheme = url.slice(url.indexOf("://") + 3);
-  const authorityEnd = afterScheme.search(/[/?#]/);
+  const authorityEnd = afterScheme.search(/[/\\?#]/);
   const authority = authorityEnd < 0 ? afterScheme : afterScheme.slice(0, authorityEnd);
-  if (authority.includes("%s")) return "Put %s after the site's address, in its path or query.";
-  const address = FIXED_SITE_ADDRESS.exec(url);
-  if (!address || !validHost(address[1] ) || (address[2] && Number(address[2]) > 65535)) return "Enter a URL with a valid site address.";
-  return null;
+  if (authority.includes("%s")) return QUERY_IN_ADDRESS;
+  const [one, two] = TEMPLATE_QUERY_PROBES.map((probe) => templateSite(url.split("%s").join(probe)));
+  if (!one || !two) return "Enter a URL with a valid site address.";
+  return sameSite(one, two) ? null : QUERY_IN_ADDRESS;
 }
 
 const validSearchTemplate = (url         )                => searchTemplateError(url) === null;
@@ -1297,7 +1336,13 @@ const suggestRequestUrl = (engine              , query        ) => {
   return url.length <= MAX_SUGGEST_URL ? url : null;
 };
 
-const engineHost = (engine                           ) => hostOf(engine.url.replace(/%s/g, "q"));
+function templateHost(template        )         {
+  const probe = template.split("%s").join("q");
+  const site = templateSite(probe);
+  return site ? site.host.replace(/^www\./, "") : hostOf(probe);
+}
+
+const engineHost = (engine                           ) => templateHost(engine.url);
 
 const NOT_QUERIES = new Set(["NAVIGATION", "PERSONALIZED_NAVIGATION", "CALCULATOR"]);
 const SITES = new Set(["NAVIGATION", "PERSONALIZED_NAVIGATION"]);
@@ -3120,13 +3165,6 @@ const { hostOf, searchUrlFor } = __require("packages/core/src/omnibox.ts");
                       
   
 
-                               
-               
-                  
-              
-                      
-  
-
 const MAX_CUSTOM_SITE_SEARCHES = 100;
 const MAX_SITE_SEARCH_ID = 64;
 const MAX_SITE_SEARCH_NAME = 64;
@@ -3183,10 +3221,10 @@ function customSiteSearchesFrom(raw         )                     {
   for (const entry of raw) {
     if (out.length >= MAX_CUSTOM_SITE_SEARCHES) break;
     const site = customSiteSearchFrom(entry);
-    if (!site || ids.has(site.id)) continue;
-    ids.add(site.id);
+    if (!site) continue;
     const key = keywordKey(site.keyword);
-    if (keywords.has(key)) continue;
+    if (ids.has(site.id) || keywords.has(key)) continue;
+    ids.add(site.id);
     keywords.add(key);
     out.push(site);
   }
@@ -3199,7 +3237,7 @@ function withoutEngineShortcuts(sites                             , engines     
 }
 
 function validateSiteSearch(
-  input                 ,
+  input             ,
   sites                             ,
   engines                         ,
   ignoreId         ,
@@ -3228,7 +3266,7 @@ function validateSiteSearch(
   return null;
 }
 
-function makeCustomSiteSearch(input                 , id        )                   {
+function makeCustomSiteSearch(input             , id        )                   {
   const brandColor = normalizeBrandColor(input.brandColor);
   const base                   = { id, name: input.name.trim(), keyword: input.keyword.trim().toLowerCase(), url: input.url.trim() };
   return brandColor ? { ...base, brandColor } : base;

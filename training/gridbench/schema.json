@@ -82,7 +82,7 @@
         "text_accuracy",
         "drag_error",
         "latency_ms",
-        "refusals"
+        "declined"
       ],
       "properties": {
         "model": {
@@ -117,7 +117,7 @@
           "minimum": 0,
           "description": "Mean response latency in milliseconds."
         },
-        "refusals": {
+        "declined": {
           "type": "integer",
           "minimum": 0,
           "description": "Count of refused or unparseable responses."

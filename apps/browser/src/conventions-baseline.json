@@ -28,6 +28,18 @@
     "packages/phone/ios/ArdiaKit/Sources/ArdiaSync/SyncFolderAccess.swift": 1
   },
   "comments": {
+    "training/gridbench/__init__.py": 1,
+    "training/gridbench/answers.py": 4,
+    "training/gridbench/leaderboard.py": 4,
+    "training/gridbench/loader.py": 7,
+    "training/gridbench/prompts.py": 3,
+    "training/gridbench/scorer.py": 8,
+    "training/gridbench/synth.py": 3,
+    "training/gridbench/tests/test_answers.py": 1,
+    "training/gridbench/tests/test_gridbench.py": 1,
+    "training/gridbench/tests/test_leaderboard.py": 4,
+    "training/gridbench/tests/test_variants.py": 1,
+    "training/gridbench/variants.py": 3,
     "apps/browser/assets/offline-game-pipeline/build_assets.py": 3,
     "apps/browser/assets/offline-game-pipeline/inline.py": 1,
     "apps/browser/assets/offline-game-pipeline/tint_maps.py": 1,

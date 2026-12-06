@@ -122,11 +122,11 @@ def test_score_schema_validation() -> None:
         "text_accuracy": 0.9,
         "drag_error": 3.2,
         "latency_ms": 145.0,
-        "refusals": 1,
+        "declined": 1,
     }
     assert validate_score(valid) == valid
 
-    invalid = dict(valid, refusals=-1)
+    invalid = dict(valid, declined=-1)
     with pytest.raises(ValidationError):
         validate_score(invalid)
 
@@ -254,7 +254,7 @@ def test_ci_and_score_table() -> None:
     assert summary["score"]["cells_accuracy"] == pytest.approx(0.5)
     assert summary["score"]["text_accuracy"] == pytest.approx(2 / 3, abs=1e-5)
     assert summary["score"]["drag_error"] == pytest.approx(3.5)
-    assert summary["score"]["refusals"] == 1
+    assert summary["score"]["declined"] == 1
 
     table = format_score_table(
         [summary["score"]],

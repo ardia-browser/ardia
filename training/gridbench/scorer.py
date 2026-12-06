@@ -153,16 +153,16 @@ def evaluate_predictions(
     drag_within = 0
 
     latencies: list[float] = []
-    refusals = 0
+    declined = 0
 
     for record, pred in zip(records, predictions):
         if pred.get("refused"):
-            refusals += 1
+            declined += 1
             pred_cells: list[int] = []
         else:
             raw_cells = pred.get("cells")
             if raw_cells is None:
-                refusals += 1
+                declined += 1
                 pred_cells = []
             else:
                 pred_cells = list(raw_cells)
@@ -205,7 +205,7 @@ def evaluate_predictions(
         "text_accuracy": round(text_accuracy, 6),
         "drag_error": round(mean_drag_error, 4),
         "latency_ms": round(mean_latency_ms, 2),
-        "refusals": refusals,
+        "declined": declined,
     }
     validate_score(score)
 
@@ -235,7 +235,7 @@ def format_score_table(
         "text_acc",
         "drag_err_px",
         "latency_ms",
-        "refusals",
+        "declined",
     ]
     rows: list[list[str]] = []
     for entry in scores:
@@ -252,7 +252,7 @@ def format_score_table(
                 f"{entry['text_accuracy']:.3f}",
                 f"{entry['drag_error']:.2f}",
                 f"{entry['latency_ms']:.1f}",
-                str(entry["refusals"]),
+                str(entry["declined"]),
             ]
         )
 

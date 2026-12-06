@@ -144,18 +144,24 @@ function IconChoice({ id, selected, width }: { id: string; selected: boolean; wi
   if (isMaterial) {
     return (
       <Pressable {...choiceProps} style={[grid.cell, { width }]}>
-        <Pressable
-          accessible={false}
-          importantForAccessibility="no-hide-descendants"
-          onPress={choiceProps.onPress}
-          style={[grid.ringBox, grid.rippleClip]}
-          android_ripple={ripple}
-        >
-          {picture}
-        </Pressable>
-        <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={grid.titleBox}>
-          {title}
-        </View>
+        {({ pressed }) => (
+          <>
+            <Pressable
+              accessible={false}
+              focusable={false}
+              importantForAccessibility="no-hide-descendants"
+              onPress={choiceProps.onPress}
+              style={[grid.ringBox, grid.rippleClip]}
+              android_ripple={ripple}
+            >
+              {picture}
+              {pressed ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ripple.color }]} /> : null}
+            </Pressable>
+            <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={grid.titleBox}>
+              {title}
+            </View>
+          </>
+        )}
       </Pressable>
     );
   }

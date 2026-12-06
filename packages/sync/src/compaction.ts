@@ -5,6 +5,7 @@ export const DEFAULTS: Required<Omit<ScopeOptions, "persist" | "holdApply" | "pe
   expired: () => false,
   omittedPrefixes: [],
   snapshotOmittedPrefixes: [],
+  allowOmittedCoverage: true,
   disabledPrefixes: [],
   allowOmittedDeletes: [],
   dropPrefixes: [],

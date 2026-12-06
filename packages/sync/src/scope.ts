@@ -9,7 +9,7 @@ import { recoverBatches } from "./applyRecovery.ts";
 import { ingestOrder, parseSyncFile } from "./syncFile.ts";
 import { ingestSnapshot } from "./snapshotIngest.ts";
 export { ingestSnapshot } from "./snapshotIngest.ts";
-import { saveSnapshotMetadata, snapshotCoverage, snapshotDisabledPolicy, snapshotPrefixes } from "./snapshotMetadata.ts";
+import { saveSnapshotMetadata, snapshotCoverage, snapshotDisabledPolicy, snapshotOmissionPolicies, snapshotPrefixes } from "./snapshotMetadata.ts";
 import { queueOutgoing, settleDurable, settleWhenDurable, utf8Size } from "./outgoing.ts";
 import { DEFAULTS, newestSnapshot, prune, retiredBy, compactionDue } from "./compaction.ts";
 export { compactionDue } from "./compaction.ts";
@@ -295,9 +295,11 @@ export async function compact(state: ScopeState, transport: Transport, scope: st
     return false;
   }
   await flush(state, transport, scope, device, now, options);
-  const records: Record<string, SyncRecord> = {}, dropped: string[] = [], omittedKeys: string[] = [];
+  const records: Record<string, SyncRecord> = {}, dropped: string[] = [], omittedKeys = new Set(state.omittedKeys ?? []);
   const { disabled: disabledPrefixes, drop: dropPrefixes, localOmissions } = snapshotPrefixes(state, options);
-  const { sources: omissionSources, prefixes: omittedPrefixes } = snapshotCoverage(state, device, localOmissions);
+  const vv = { ...state.vv };
+  const omissionPolicies = snapshotOmissionPolicies(state, device, vv, localOmissions, options.allowOmittedCoverage !== false);
+  const { sources: omissionSources, prefixes: omittedPrefixes } = snapshotCoverage(state, omissionPolicies);
   const tombstoneTTL = Object.keys(state.extra).length ? 2 * o.tombstoneTTL : o.tombstoneTTL;
   for (const [key, record] of Object.entries(state.records)) {
     const disabled = dropPrefixes.some((prefix) => key.startsWith(prefix));
@@ -305,12 +307,12 @@ export async function compact(state: ScopeState, transport: Transport, scope: st
     const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : disabled || expired;
     if (drop) {
       dropped.push(key);
-      if (record.v !== null && expired && !disabled) omittedKeys.push(key);
+      if (record.v !== null && expired && !disabled) omittedKeys.add(key);
     } else putOwn(records, key, record);
   }
-  const vv = { ...state.vv };
   const disabledPolicy = snapshotDisabledPolicy(state, device, now, vv, disabledPrefixes, options.disabledPolicy);
-  const file: SnapshotFile = { v: 1, kind: "snapshot", device, at: now, vv, seen: { ...state.seen }, omittedPrefixes, ...(omittedPrefixes.length ? { omittedPrefixSources: omissionSources } : {}), ...(disabledPrefixes ? { disabledPrefixes: [...disabledPrefixes] } : {}), ...(disabledPolicy ? { disabledPolicy } : {}), omittedKeys, records };
+  const omittedKeyList = [...omittedKeys].sort();
+  const file: SnapshotFile = { v: 1, kind: "snapshot", device, at: now, vv, seen: { ...state.seen }, omittedPrefixes, ...(omittedPrefixes.length ? { omittedPrefixSources: omissionSources } : {}), ...(Object.keys(omissionPolicies).length ? { omissionPolicies } : {}), ...(disabledPrefixes ? { disabledPrefixes: [...disabledPrefixes] } : {}), ...(disabledPolicy ? { disabledPolicy } : {}), omittedKeys: omittedKeyList, records };
   const payload = JSON.stringify(file);
   if (state.skippedOversized && Object.keys(state.skippedOversized).length) return false;
   if (options.maxPayloadBytes !== undefined && utf8Size(payload) > options.maxPayloadBytes) return false;
@@ -320,7 +322,7 @@ export async function compact(state: ScopeState, transport: Transport, scope: st
   }
   const id = await transport.write(scope, payload);
   state.files[id] = { d: device, k: "snapshot", vv, at: now, b: payload.length };
-  saveSnapshotMetadata(state, omissionSources, now, disabledPolicy);
+  saveSnapshotMetadata(state, omissionSources, omissionPolicies, omittedKeyList, now, disabledPolicy);
   await prune(state, transport, scope, retiredBy(Object.entries(state.files), id, vv, now, o.pruneGrace, "logsAndSnapshots"));
   return true;
 }

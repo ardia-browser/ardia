@@ -52,7 +52,7 @@ test("omission sources named after Object.prototype members are ingested as own 
     omittedPrefixSources: JSON.parse('{"constructor":["A"]}'), records: {},
   };
   ingestSnapshot(state, file, new Clock("B", null, () => NOW), new Set());
-  assert.deepEqual(state.omittedPrefixSources, { constructor: ["A"] });
+  assert.deepEqual(Object.fromEntries(Object.entries(state.omittedPrefixSources ?? {})), { constructor: ["A"] });
 });
 
 function folder(): Transport {

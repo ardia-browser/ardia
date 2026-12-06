@@ -68,7 +68,7 @@ function write(value         )                     {
 __define("packages/sync/src/hlc.ts", function (exports, __require) {
   __export(exports, "hlcWall", () => hlcWall);
   __export(exports, "Clock", () => Clock);
-                         
+
 
 const WALL_DIGITS = 9;
 const WALL_MAX = 36 ** WALL_DIGITS - 1;
@@ -227,7 +227,7 @@ const { recoverBatches } = __require("packages/sync/src/applyRecovery.ts");
 const { ingestOrder, parseSyncFile } = __require("packages/sync/src/syncFile.ts");
 const { ingestSnapshot } = __require("packages/sync/src/snapshotIngest.ts");
 
-const { saveSnapshotMetadata, snapshotCoverage, snapshotDisabledPolicy, snapshotPrefixes } = __require("packages/sync/src/snapshotMetadata.ts");
+const { saveSnapshotMetadata, snapshotCoverage, snapshotDisabledPolicy, snapshotOmissionPolicies, snapshotPrefixes } = __require("packages/sync/src/snapshotMetadata.ts");
 const { queueOutgoing, settleDurable, settleWhenDurable, utf8Size } = __require("packages/sync/src/outgoing.ts");
 const { DEFAULTS, newestSnapshot, prune, retiredBy, compactionDue } = __require("packages/sync/src/compaction.ts");
 
@@ -259,10 +259,10 @@ function ingestLog(state            , file         , clock       , changed      
 
 const parseBase = (json                    ) => (json === undefined ? undefined : (JSON.parse(json)           ));
 
-                                                            
-                                                    
 
-                                                                                                    
+
+
+
 const extractedFrom = new WeakMap                                    ();
 
 function unchangedSinceExtracted(state            , adapter         , source                    , omittedPrefixes          ) {
@@ -513,9 +513,11 @@ async function compact(state            , transport           , scope        , d
     return false;
   }
   await flush(state, transport, scope, device, now, options);
-  const records                             = {}, dropped           = [], omittedKeys           = [];
+  const records                             = {}, dropped           = [], omittedKeys = new Set(state.omittedKeys ?? []);
   const { disabled: disabledPrefixes, drop: dropPrefixes, localOmissions } = snapshotPrefixes(state, options);
-  const { sources: omissionSources, prefixes: omittedPrefixes } = snapshotCoverage(state, device, localOmissions);
+  const vv = { ...state.vv };
+  const omissionPolicies = snapshotOmissionPolicies(state, device, vv, localOmissions, options.allowOmittedCoverage !== false);
+  const { sources: omissionSources, prefixes: omittedPrefixes } = snapshotCoverage(state, omissionPolicies);
   const tombstoneTTL = Object.keys(state.extra).length ? 2 * o.tombstoneTTL : o.tombstoneTTL;
   for (const [key, record] of Object.entries(state.records)) {
     const disabled = dropPrefixes.some((prefix) => key.startsWith(prefix));
@@ -523,12 +525,12 @@ async function compact(state            , transport           , scope        , d
     const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : disabled || expired;
     if (drop) {
       dropped.push(key);
-      if (record.v !== null && expired && !disabled) omittedKeys.push(key);
+      if (record.v !== null && expired && !disabled) omittedKeys.add(key);
     } else putOwn(records, key, record);
   }
-  const vv = { ...state.vv };
   const disabledPolicy = snapshotDisabledPolicy(state, device, now, vv, disabledPrefixes, options.disabledPolicy);
-  const file               = { v: 1, kind: "snapshot", device, at: now, vv, seen: { ...state.seen }, omittedPrefixes, ...(omittedPrefixes.length ? { omittedPrefixSources: omissionSources } : {}), ...(disabledPrefixes ? { disabledPrefixes: [...disabledPrefixes] } : {}), ...(disabledPolicy ? { disabledPolicy } : {}), omittedKeys, records };
+  const omittedKeyList = [...omittedKeys].sort();
+  const file               = { v: 1, kind: "snapshot", device, at: now, vv, seen: { ...state.seen }, omittedPrefixes, ...(omittedPrefixes.length ? { omittedPrefixSources: omissionSources } : {}), ...(Object.keys(omissionPolicies).length ? { omissionPolicies } : {}), ...(disabledPrefixes ? { disabledPrefixes: [...disabledPrefixes] } : {}), ...(disabledPolicy ? { disabledPolicy } : {}), omittedKeys: omittedKeyList, records };
   const payload = JSON.stringify(file);
   if (state.skippedOversized && Object.keys(state.skippedOversized).length) return false;
   if (options.maxPayloadBytes !== undefined && utf8Size(payload) > options.maxPayloadBytes) return false;
@@ -538,22 +540,22 @@ async function compact(state            , transport           , scope        , d
   }
   const id = await transport.write(scope, payload);
   state.files[id] = { d: device, k: "snapshot", vv, at: now, b: payload.length };
-  saveSnapshotMetadata(state, omissionSources, now, disabledPolicy);
+  saveSnapshotMetadata(state, omissionSources, omissionPolicies, omittedKeyList, now, disabledPolicy);
   await prune(state, transport, scope, retiredBy(Object.entries(state.files), id, vv, now, o.pruneGrace, "logsAndSnapshots"));
   return true;
 }
 
-                                                                                                                                                                    
 
-async function syncScope(args   
-                
-                    
-                       
-                      
-               
-                 
-                     
-                         
+
+async function syncScope(args
+
+
+
+
+
+
+
+
  )                       {
   const { scope, state, transport, adapters, clock, device, options } = args;
   const now = args.now ?? Date.now;
@@ -645,7 +647,7 @@ function recordsWith(state            , prefix        )                         
   return out;
 }
 
-                                                               
+
 const touching = new WeakMap                              ();
 
 function trackTouchedKeys(state            )                                             {
@@ -687,6 +689,10 @@ function countBaseWrite(state            , key        ) {
 function putRecord(state            , key        , record            ) {
   if (own(state.skippedOversized, key) !== record.h) delete state.skippedOversized?.[key];
   putOwn(state.records, key, record);
+  if (state.omittedKeys?.includes(key)) {
+    state.omittedKeys = state.omittedKeys.filter((omitted) => omitted !== key);
+    if (!state.omittedKeys.length) delete state.omittedKeys;
+  }
   touch(state, "records", key);
 }
 
@@ -697,7 +703,7 @@ function dropRecord(state            , key        ) {
   touch(state, "records", key);
 }
 
-                                                                 
+
 const baseIndexes = new WeakMap                                     ();
 
 function baseKeysWith(state            , prefix        )                    {
@@ -742,61 +748,65 @@ __define("packages/sync/src/scopeState.ts", function (exports, __require) {
   __export(exports, "has", () => has);
   __export(exports, "putOwn", () => putOwn);
   __export(exports, "emptyScope", () => emptyScope);
-                                    
 
-                                                   
-                                                           
-                                            
 
-                                                                                                
-                            
-       
-                   
-                 
-             
-                             
-                               
-                             
-                                                  
-                              
-                                  
-                         
-                                      
-  
-                                                                                             
-                                              
 
-                                                                                                                                                                                            
 
-                                                                                                                              
 
-                          
-                                      
-                               
-                      
-                             
-                                  
-                                  
-                                  
-                                        
-              
-               
-                                         
-                      
-                               
-                              
-                                  
-                                                  
-                  
-                        
-                      
-                    
-                    
-                                                 
-                          
-                     
-                  
-  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 const own =    (map                                         , key        )                => (map !== undefined && Object.hasOwn(map, key) ? map[key] : undefined);
 
@@ -823,92 +833,93 @@ const emptyScope = ()             => ({
   pending: 0,
 });
 
-                            
-                                                         
-                                                         
-                                                      
- 
 
-                       
-                                           
-                    
-                                         
-                    
-  
 
-                          
-                               
-                                    
-                                       
-                                       
-                                          
-                                                             
-  
 
-                            
-                              
-              
-                  
-                  
-                  
-                     
-                            
-                           
-  
 
-                          
-                 
-          
-                                   
-                                     
-                
-                                    
-                                     
-                                            
-                                                  
-                                                    
-                                                                                                                                                              
-                                                
-                                          
-                              
-                          
-                             
-                            
-                       
- 
 
-                            
-                           
-                                  
-                                           
-                                                                  
-                             
-                                     
-                              
-                                  
-                          
-                              
-                                 
-                        
-                             
-                            
-                           
-                           
-                      
-                         
-                                                  
-                            
-                                                         
-                  
-                        
-                           
-  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 });
 __define("packages/sync/src/snapshotIngest.ts", function (exports, __require) {
   __export(exports, "newerPolicy", () => newerPolicy);
   __export(exports, "ingestSnapshot", () => ingestSnapshot);
-                                      
+
 const { covered, isApplied, raiseApplied } = __require("packages/sync/src/applied.ts");
 const { dropRecord, putRecord } = __require("packages/sync/src/scopeKeys.ts");
 const { has, own, putOwn } = __require("packages/sync/src/scopeState.ts");
@@ -937,25 +948,37 @@ function ingestSnapshot(state            , file              , clock       , cha
     state.disabledPolicy = { ...policy, prefixes: [...policy.prefixes] };
     state.disabledPrefixes = [...policy.prefixes];
   }
+  const policies = Object.assign(Object.create(null), state.omissionPolicies ?? {})                                  ;
+  if (file.omissionPolicies) {
+    for (const [device, incoming] of Object.entries(file.omissionPolicies)) {
+      const current = own(policies, device);
+      if (!current || incoming.seq > current.seq) putOwn(policies, device, { device, seq: incoming.seq, prefixes: [...incoming.prefixes] });
+    }
+  }
+  if (file.omissionPolicies) state.omissionPolicies = policies;
   const omittedPrefixes = new Set(file.omittedPrefixes ?? []);
   const completeCoverage = file.omittedPrefixes !== undefined;
-  const sources = state.omittedPrefixSources ?? {};
+  const sources = Object.assign(Object.create(null), Object.fromEntries(Object.entries(state.omittedPrefixSources ?? {}).map(([prefix, writers]) => [prefix, writers.filter((writer) => !own(policies, writer))])))                            ;
   for (const [prefix, writers] of Object.entries(sources)) {
-    if (completeCoverage && !omittedPrefixes.has(prefix) && writers.includes(file.device)) {
+    if (completeCoverage && !omittedPrefixes.has(prefix) && writers.includes(file.device) && !own(policies, file.device)) {
       const remaining = writers.filter((writer) => writer !== file.device);
       if (remaining.length) sources[prefix] = remaining;
       else delete sources[prefix];
     }
   }
   for (const prefix of omittedPrefixes) {
-    const incoming = own(file.omittedPrefixSources, prefix) ?? [file.device];
+    const incoming = (own(file.omittedPrefixSources, prefix) ?? [file.device]).filter((writer) => !own(policies, writer));
     putOwn(sources, prefix, [...new Set([...(own(sources, prefix) ?? []), ...incoming])].sort());
   }
+  for (const [prefix, writers] of Object.entries(sources)) if (!writers.length) delete sources[prefix];
+  for (const [device, policy] of Object.entries(policies)) for (const prefix of policy.prefixes) putOwn(sources, prefix, [...new Set([...(own(sources, prefix) ?? []), device])].sort());
+  if (file.omissionPolicies) state.omissionPolicies = policies;
   if (Object.keys(sources).length) state.omittedPrefixSources = sources;
   else delete state.omittedPrefixSources;
   const legacyCoverage = file.omittedPrefixes === undefined && file.omittedKeys === undefined;
   const preserveLegacy = [...new Set([...(state.disabledPrefixes ?? []), ...preservePrefixes])];
-  const omittedKeys = new Set(file.omittedKeys ?? []);
+  const omittedKeys = new Set([...(state.omittedKeys ?? []), ...(file.omittedKeys ?? [])]);
+  if (omittedKeys.size) state.omittedKeys = [...omittedKeys].sort();
   for (const [key, record] of Object.entries(file.records)) {
     if (isApplied(state, record.o)) continue;
     if (mergeRecord(state, key, record, clock)) changed.add(key);
@@ -1038,6 +1061,7 @@ const DEFAULTS                                                                  
   expired: () => false,
   omittedPrefixes: [],
   snapshotOmittedPrefixes: [],
+  allowOmittedCoverage: true,
   disabledPrefixes: [],
   allowOmittedDeletes: [],
   dropPrefixes: [],
@@ -1051,7 +1075,7 @@ const DEFAULTS                                                                  
   damagedGiveUp: 86_400_000,
 };
 
-                                                       
+
 
 const dominates = (vv                        , other                        ) => Object.entries(other).every(([d, s]) => (own(vv, d) ?? 0) >= s);
 
@@ -1100,7 +1124,7 @@ function compactionDue(state            , now        , options               = {
 __define("packages/sync/src/syncFile.ts", function (exports, __require) {
   __export(exports, "parseSyncFile", () => parseSyncFile);
   __export(exports, "ingestOrder", () => ingestOrder);
-                                                                       
+
 
 const isObject = (v         )                               => typeof v === "object" && v !== null && !Array.isArray(v);
 const isCount = (v         )              => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
@@ -1123,7 +1147,8 @@ function parseSyncFile(payload        )                  {
   if (file.kind === "snapshot") {
     const policy = file.disabledPolicy;
     const validPolicy = policy === undefined || isObject(policy) && typeof policy.device === "string" && isTime(policy.at) && isCount(policy.seq) && Array.isArray(policy.prefixes) && policy.prefixes.every((prefix) => typeof prefix === "string");
-    return isMapOf(file.vv, isCount) && isMapOf(file.seen, isTime) && isMapOf(file.records, isRecord) && (file.omittedPrefixes === undefined || Array.isArray(file.omittedPrefixes) && file.omittedPrefixes.every((prefix) => typeof prefix === "string")) && (file.omittedPrefixSources === undefined || isMapOf(file.omittedPrefixSources, (sources) => Array.isArray(sources) && sources.every((source) => typeof source === "string"))) && (file.disabledPrefixes === undefined || Array.isArray(file.disabledPrefixes) && file.disabledPrefixes.every((prefix) => typeof prefix === "string")) && validPolicy && (file.omittedKeys === undefined || Array.isArray(file.omittedKeys) && file.omittedKeys.every((key) => typeof key === "string")) ? (file                ) : null;
+    const validOmissionPolicies = file.omissionPolicies === undefined || isMapOf(file.omissionPolicies, (value) => isObject(value) && typeof value.device === "string" && isCount(value.seq) && Array.isArray(value.prefixes) && value.prefixes.every((prefix) => typeof prefix === "string")) && Object.entries(file.omissionPolicies                           ).every(([device, value]) => isObject(value) && value.device === device);
+    return isMapOf(file.vv, isCount) && isMapOf(file.seen, isTime) && isMapOf(file.records, isRecord) && (file.omittedPrefixes === undefined || Array.isArray(file.omittedPrefixes) && file.omittedPrefixes.every((prefix) => typeof prefix === "string")) && (file.omittedPrefixSources === undefined || isMapOf(file.omittedPrefixSources, (sources) => Array.isArray(sources) && sources.every((source) => typeof source === "string"))) && (file.disabledPrefixes === undefined || Array.isArray(file.disabledPrefixes) && file.disabledPrefixes.every((prefix) => typeof prefix === "string")) && validPolicy && validOmissionPolicies && (file.omittedKeys === undefined || Array.isArray(file.omittedKeys) && file.omittedKeys.every((key) => typeof key === "string")) ? (file                ) : null;
   }
   return null;
 }
@@ -1142,9 +1167,9 @@ __define("packages/sync/src/fileHealth.ts", function (exports, __require) {
   __export(exports, "noteFileHealth", () => noteFileHealth);
   __export(exports, "holdsBack", () => holdsBack);
   __export(exports, "pullSettled", () => pullSettled);
-                                                  
 
-                                                                                                     
+
+
 
 function noteFileHealth(state            , files             , now        , giveUp        ) {
   const setAside = (id        ) => state.files[id]?.k === "bad";
@@ -1253,7 +1278,7 @@ function dropBatch(state            , batch            ) {
   if (!state.applying?.length) delete state.applying;
 }
 
-                                                                       
+
 
 async function writeAhead(state            , prefix        , keys                  , now        , options               = {})                      {
   const persist = options.persistApplying;
@@ -1317,7 +1342,7 @@ function startApplying(state            , now        , options               = {
   if (!state.applying.length) delete state.applying;
 }
 
-                                           
+
 const recovering = new WeakMap                        ();
 const reapplied = new WeakMap                    ();
 
@@ -1376,8 +1401,8 @@ const { ABSENT, launchOf, queueRecovered } = __require("packages/sync/src/applyB
 const { dropBase, putBase, visible } = __require("packages/sync/src/scopeKeys.ts");
 const { own } = __require("packages/sync/src/scopeState.ts");
 
-                                                                       
-                                                                                                        
+
+
 
 const nativeJson = (extraction            , key        ) => {
   if (!extraction.values.has(key)) return ABSENT;
@@ -1412,7 +1437,7 @@ function valueAt(chain        , hypothesis        )         {
 const holds = (chain                    , json        ) => !!chain?.some((s) => s.to === json || s.from === json);
 const leftOver = (chain        , json        , savesWhole         ) => (!savesWhole || chain.some((s) => s.partial)) && holds(chain, json);
 
-                                                                                                                            
+
 
 async function tryHypothesis(state            , chains                     , hypothesis        , first            , extractWith                    )                 {
   const overrides = new Map                ();
@@ -1489,10 +1514,11 @@ async function recoverBatches(state            , prefix        , first          
 });
 __define("packages/sync/src/snapshotMetadata.ts", function (exports, __require) {
   __export(exports, "snapshotPrefixes", () => snapshotPrefixes);
+  __export(exports, "snapshotOmissionPolicies", () => snapshotOmissionPolicies);
   __export(exports, "snapshotCoverage", () => snapshotCoverage);
   __export(exports, "snapshotDisabledPolicy", () => snapshotDisabledPolicy);
   __export(exports, "saveSnapshotMetadata", () => saveSnapshotMetadata);
-const { own } = __require("packages/sync/src/scopeState.ts");
+const { own, putOwn } = __require("packages/sync/src/scopeState.ts");
 
 function snapshotPrefixes(state            , options              ) {
   const disabled = options.disabledPrefixes ?? state.disabledPrefixes ?? options.omittedPrefixes;
@@ -1503,15 +1529,24 @@ function snapshotPrefixes(state            , options              ) {
   };
 }
 
-function snapshotCoverage(state            , device        , localOmissions          ) {
+function snapshotOmissionPolicies(state            , device        , vv                        , localOmissions          , allow         ) {
+  const policies = Object.assign(Object.create(null), state.omissionPolicies ?? {})                                  ;
+  const previous = own(policies, device);
+  const prefixes = [...new Set(localOmissions)].sort();
+  if (allow && (!previous || previous.prefixes.length !== prefixes.length || previous.prefixes.some((prefix, index) => prefix !== prefixes[index]))) {
+    putOwn(policies, device, { device, seq: Math.max(vv[device] ?? 0, (previous?.seq ?? 0) + 1), prefixes });
+  }
+  return policies;
+}
+
+function snapshotCoverage(state            , policies                                ) {
   const sources = Object.assign(Object.create(null), Object.fromEntries(Object.entries(state.omittedPrefixSources ?? {}).map(([prefix, writers]) => [prefix, [...writers]])))                            ;
   for (const [prefix, writers] of Object.entries(sources)) {
-    if (localOmissions.includes(prefix) || !writers.includes(device)) continue;
-    const remaining = writers.filter((writer) => writer !== device);
+    const remaining = writers.filter((writer) => own(policies, writer) ? own(policies, writer) .prefixes.includes(prefix) : true);
     if (remaining.length) sources[prefix] = remaining;
     else delete sources[prefix];
   }
-  for (const prefix of localOmissions) sources[prefix] = [...new Set([...(own(sources, prefix) ?? []), device])].sort();
+  for (const [writer, policy] of Object.entries(policies)) for (const prefix of policy.prefixes) putOwn(sources, prefix, [...new Set([...(own(sources, prefix) ?? []), writer])].sort());
   return { sources, prefixes: Object.keys(sources).sort() };
 }
 
@@ -1523,9 +1558,13 @@ function snapshotDisabledPolicy(state            , device        , at        , v
   return { device, at, seq: Math.max(vv[device] ?? 0, previous), prefixes: [...prefixes] };
 }
 
-function saveSnapshotMetadata(state            , sources                          , at        , policy                                ) {
+function saveSnapshotMetadata(state            , sources                          , omissionPolicies                                , omittedKeys          , at        , policy                                ) {
   if (Object.keys(sources).length) state.omittedPrefixSources = sources;
   else delete state.omittedPrefixSources;
+  if (Object.keys(omissionPolicies).length) state.omissionPolicies = omissionPolicies;
+  else delete state.omissionPolicies;
+  if (omittedKeys.length) state.omittedKeys = omittedKeys;
+  else delete state.omittedKeys;
   state.snapshotAt = at;
   if (policy) state.disabledPolicy = { ...policy, prefixes: [...policy.prefixes] };
 }
@@ -1627,35 +1666,35 @@ const { canonical } = __require("packages/sync/src/canon.ts");
 const { restoreJournal } = __require("packages/sync/src/scope.ts");
 const { dropBase, putBase, putRecord } = __require("packages/sync/src/scopeKeys.ts");
 const { emptyScope } = __require("packages/sync/src/scopeState.ts");
-                                                                                
 
-                    
-                        
-                                                 
-                                                
-                                                 
-                                                             
-                                                         
-  
 
-                              
-       
-                 
-                  
-                       
-                                     
-                       
-              
-                          
-                          
-                                                 
-                               
-                                                   
-                                             
-                                      
-                                           
-                                
-  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 let companion                        = null;
 let savedJSON = "";
@@ -1790,7 +1829,7 @@ function fingerprint(c                )         {
     .sort()
     .map((name) => {
       const s = c.scopes[name] ;
-      return [name, s.seq, s.journal?.length ?? 0, s.outbox.length, Object.keys(s.files).length, s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, JSON.stringify(s.vv), JSON.stringify(s.extra), JSON.stringify(s.seen), JSON.stringify(s.skippedOversized), JSON.stringify(s.disabledPrefixes), JSON.stringify(s.disabledPolicy), JSON.stringify(s.omittedPrefixSources)].join("|");
+      return [name, s.seq, s.journal?.length ?? 0, s.outbox.length, Object.keys(s.files).length, s.pending, Object.keys(s.damaged).length, s.unapplied.length, s.joined, JSON.stringify(s.vv), JSON.stringify(s.extra), JSON.stringify(s.seen), JSON.stringify(s.skippedOversized), JSON.stringify(s.disabledPrefixes), JSON.stringify(s.disabledPolicy), JSON.stringify(s.omittedPrefixSources), JSON.stringify(s.omissionPolicies), JSON.stringify(s.omittedKeys)].join("|");
     });
   return JSON.stringify([c.folder, c.clock, scopes, c.sends, c.acks, c.bookmarks, c.logins, c.floors, c.pulled, c.visited, c.due, c.removals, c.ghosts, c.sent]);
 }
@@ -1837,34 +1876,34 @@ const { buildView, dataOwner, defaultProfileId, liveProfiles } = __require("pack
 const { host, loaded, save, viewIsNew } = __require("packages/sync/src/companion/state.ts");
 const { disabledPolicyForScopes } = __require("packages/sync/src/companion/syncPolicy.ts");
 
-                                                    
 
-                          
-               
-               
-                     
-                             
-                           
-                               
-                        
-  
 
-                                                                                                                          
-                                                                        
 
-                    
-                      
-              
-                       
-                            
-                      
-                    
-                  
-                  
-                     
-                                            
-                 
-  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 const APP = "app";
 const GHOST_MS = 30 * 86_400_000;
@@ -1925,7 +1964,7 @@ const scopeOptions = (scope        , profile         , driveOptions             
   dropPrefixes: canOmitDisabled ? disabledPrefixes : [],
   preservePrefixes: [...new Set([...disabledPrefixes, ...(profile ? ["h:"] : [])])],
   allowOmittedDeletes: retiring && profile ? [`tabs:${device}`] : [],
-  snapshotOmittedPrefixes: canOmitDisabled ? [...new Set(disabledPrefixes)] : [],
+  snapshotOmittedPrefixes: canOmitDisabled ? [...new Set(disabledPrefixes)] : [], allowOmittedCoverage: canOmitDisabled,
   ...(profile ? { expired: historyExpired } : {}),
 });
 
@@ -2233,10 +2272,10 @@ __define("packages/sync/src/companion/adapters.ts", function (exports, __require
 const { assignPositions } = __require("packages/sync/src/order.ts");
 const { hlcWall } = __require("packages/sync/src/hlc.ts");
 const { visible } = __require("packages/sync/src/scope.ts");
-                                                                                         
-                                                            
 
-                                                                    
+
+
+
 
 const DAY_MS = 86_400_000;
 const HISTORY_WINDOW_MS = 90 * DAY_MS;
@@ -2245,18 +2284,18 @@ const MAX_DEVICE_TABS = 30;
 const MAX_VISIT_TIMES = 50;
 const SAME_VISIT_MS = 1;
 
-                                                                                                                  
 
-                                                                               
-                                                                                   
 
-                                                                            
-                                                 
-                        
-                                                                                                   
-                                                 
-                                                             
-                                                                                                                               
+
+
+
+
+
+
+
+
+
+
 
 const isWebUrl = (url        ) => /^https?:\/\//i.test(url);
 
@@ -2310,16 +2349,16 @@ function unionTimes(a          , b          )           {
 
 const keptTimes = (times          )           => (times.length > MAX_VISIT_TIMES ? unionTimes(times.filter((t) => Number.isFinite(t)), []) : times);
 
-                       
-                                         
-                     
-                    
-                                 
-                                  
-                             
-                                                  
-                       
-  
+
+
+
+
+
+
+
+
+
+
 
 function historyAdapter(ctx                )          {
   return {
@@ -2398,12 +2437,12 @@ function historyAdapter(ctx                )          {
   };
 }
 
-                    
-                
-                             
-                    
-                                                   
-  
+
+
+
+
+
+
 
 function sendsAdapter(ctx             )          {
   return {
@@ -2438,11 +2477,11 @@ function sendsAdapter(ctx             )          {
   };
 }
 
-                     
-                
-                              
-                                                   
-  
+
+
+
+
+
 
 const sameLogin = (record         , value            ) => {
   const r = record                                          ;
@@ -2472,12 +2511,12 @@ function loginsAdapter(ctx              )          {
   };
 }
 
-                        
-                
-                    
-                          
-                                                   
-  
+
+
+
+
+
+
 
 const sameValue = (a         , b         ) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -2582,7 +2621,7 @@ __define("packages/sync/src/companion/saves.ts", function (exports, __require) {
   __export(exports, "queuedLogins", () => queuedLogins);
   __export(exports, "pruneQueuedLogins", () => pruneQueuedLogins);
   __export(exports, "companionSaveLogin", () => companionSaveLogin);
-                                                   
+
 const { loginsAdapter } = __require("packages/sync/src/companion/adapters.ts");
 const { escapedBytes, fillableOrigin, isSeal, LOGIN_SAVE_LIFETIME_MS, LONGEST_USERNAME, MOST_PENDING_LOGINS } = __require("packages/sync/src/companion/logins.ts");
 const { loaded, save } = __require("packages/sync/src/companion/state.ts");
@@ -2650,11 +2689,11 @@ __define("packages/sync/src/companion/logins.ts", function (exports, __require) 
   __export(exports, "LOGIN_SAVE_LIFETIME_MS", () => LOGIN_SAVE_LIFETIME_MS);
   __export(exports, "viewLogins", () => viewLogins);
 const { visible } = __require("packages/sync/src/scope.ts");
-                                                   
 
-                                                                             
-                                                                    
-                                                                          
+
+
+
+
 
 const LONGEST_SEALED = 8192;
 const LONGEST_USERNAME = 512;
@@ -2758,39 +2797,39 @@ const { lastVisitOf } = __require("packages/sync/src/companion/adapters.ts");
 const { viewLogins } = __require("packages/sync/src/companion/logins.ts");
 const { themeOf } = __require("packages/sync/src/companion/theme.ts");
 
-                                            
+
 
 const MAX_HISTORY_ITEMS = 2_000;
 const MAX_BOOKMARK_DEPTH = 100;
 
-                            
-                                                                                          
 
-                                                                                                                                 
-                                                                                                                   
-                                                                                      
-                                                                         
-                                                                             
-                                                                                                                            
-                                                                                                                                                            
-                                                                                     
-                    
-                 
-               
-                       
-                      
-                     
-                          
-                        
-                               
-                                                                     
-                            
-                         
-                      
-  
-                                                                                                                                              
-                                                                                                             
-                                                                                                                                                                            
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 const str = (v         , fallback = "") => (typeof v === "string" ? v : fallback);
 const optStr = (v         ) => (typeof v === "string" && v ? v : null);
@@ -2854,8 +2893,8 @@ function sendTargets(scope                        , me        , devices         
     .map((d) => d.id);
 }
 
-                                                                                                    
-                                                                                       
+
+
 
 function pinnedArea(scope                        )                        {
   if (!scope) return { tiles: [], sections: [] };
@@ -3175,12 +3214,12 @@ function folderChildren(parentOf                     , keys          , fallback 
 });
 __define("packages/sync/src/companion/theme.ts", function (exports, __require) {
   __export(exports, "themeOf", () => themeOf);
-                                                   
 
-                                                                                                     
-                                                             
-                                                                                                                                                  
-                                                                                                                                                            
+
+
+
+
+
 
 function hex(n         ) {
   const v = typeof n === "number" && Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0;
@@ -3246,7 +3285,7 @@ function themeOf(app            , syncId        , profileTheme         )        
 __define("packages/sync/src/companion/syncPolicy.ts", function (exports, __require) {
   __export(exports, "disabledPolicyForScopes", () => disabledPolicyForScopes);
 const { newerPolicy } = __require("packages/sync/src/snapshotIngest.ts");
-                                                   
+
 
 function disabledPolicyForScopes(appState                        , state            ) {
   const appPolicy = appState?.disabledPolicy, scopePolicy = state.disabledPolicy;

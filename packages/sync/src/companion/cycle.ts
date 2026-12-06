@@ -111,7 +111,7 @@ const scopeOptions = (scope: string, profile: boolean, driveOptions: ScopeOption
   dropPrefixes: canOmitDisabled ? disabledPrefixes : [],
   preservePrefixes: [...new Set([...disabledPrefixes, ...(profile ? ["h:"] : [])])],
   allowOmittedDeletes: retiring && profile ? [`tabs:${device}`] : [],
-  snapshotOmittedPrefixes: canOmitDisabled ? [...new Set(disabledPrefixes)] : [],
+  snapshotOmittedPrefixes: canOmitDisabled ? [...new Set(disabledPrefixes)] : [], allowOmittedCoverage: canOmitDisabled,
   ...(profile ? { expired: historyExpired } : {}),
 });
 

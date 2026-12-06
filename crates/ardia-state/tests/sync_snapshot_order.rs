@@ -2,9 +2,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use ardia_state::sync_engine::scope::{
-    DisabledPolicy, Listing, ScopeOptions, ScopeState, SnapshotFile, SyncFile, SyncRecord,
-    Transport, TransportError, compact, ingest_snapshot, mark_applied, parse_sync_file, pull,
-    snapshot_payload,
+    DisabledPolicy, Listing, OmissionPolicy, ScopeOptions, ScopeState, SnapshotFile, SyncFile,
+    SyncRecord, Transport, TransportError, compact, ingest_snapshot, mark_applied, parse_sync_file,
+    pull, snapshot_payload,
 };
 use ardia_state::sync_engine::{Clock, IndexMap, IndexSet, format_hlc};
 use serde_json::{Value, json};
@@ -69,6 +69,7 @@ fn snapshot(
         seen: BTreeMap::new(),
         omitted_prefixes: None,
         omitted_prefix_sources: None,
+        omission_policies: None,
         disabled_prefixes: None,
         disabled_policy: None,
         omitted_keys: None,
@@ -116,6 +117,7 @@ fn a_snapshot_preserves_records_for_omitted_prefixes() {
         seen: BTreeMap::new(),
         omitted_prefixes: Some(vec!["bm:".to_owned()]),
         omitted_prefix_sources: None,
+        omission_policies: None,
         disabled_prefixes: None,
         disabled_policy: None,
         omitted_keys: None,
@@ -139,6 +141,7 @@ fn older_disabled_policy_does_not_win_with_a_larger_version_vector() {
         seen: BTreeMap::new(),
         omitted_prefixes: Some(vec![]),
         omitted_prefix_sources: None,
+        omission_policies: None,
         disabled_prefixes: Some(vec![]),
         disabled_policy: Some(DisabledPolicy {
             device: "A".into(),
@@ -189,6 +192,14 @@ fn snapshot_coverage_and_disabled_policy_round_trip_separately() {
         prefixes: vec!["bm:".to_owned()],
     });
     snapshot.omitted_keys = Some(vec!["h:expired".to_owned()]);
+    snapshot.omission_policies = Some(BTreeMap::from([(
+        "A".to_owned(),
+        OmissionPolicy {
+            device: "A".to_owned(),
+            seq: 2,
+            prefixes: vec!["h:".to_owned()],
+        },
+    )]));
     let parsed = parse_sync_file(&snapshot_payload(&snapshot)).expect("the snapshot parses");
     let SyncFile::Snapshot(parsed) = parsed else {
         panic!("the payload is a snapshot");
@@ -201,6 +212,132 @@ fn snapshot_coverage_and_disabled_policy_round_trip_separately() {
     assert_eq!(parsed.disabled_prefixes, Some(vec!["bm:".to_owned()]));
     assert_eq!(parsed.disabled_policy, snapshot.disabled_policy);
     assert_eq!(parsed.omitted_keys, Some(vec!["h:expired".to_owned()]));
+    assert_eq!(parsed.omission_policies, snapshot.omission_policies);
+}
+
+#[test]
+fn omission_policy_withdrawals_survive_relay_and_reject_stale_claims() {
+    struct Capture(RefCell<Vec<String>>);
+    impl Transport for Capture {
+        fn write(&self, _scope: &str, payload: &str) -> Result<String, TransportError> {
+            let mut writes = self.0.borrow_mut();
+            writes.push(payload.to_owned());
+            Ok(format!("snapshot-{}", writes.len()))
+        }
+        fn read(&self, _scope: &str, _known: &[String]) -> Result<Listing, TransportError> {
+            Ok(Listing::default())
+        }
+        fn remove(&self, _scope: &str, _ids: &[String]) -> Result<(), TransportError> {
+            Ok(())
+        }
+    }
+    let mut b = ScopeState::default();
+    let omitted = SnapshotFile {
+        v: 1,
+        kind: "snapshot".into(),
+        device: "A".into(),
+        at: NOW,
+        vv: BTreeMap::from([("A".into(), 1)]),
+        seen: BTreeMap::new(),
+        omitted_prefixes: Some(vec!["bm:".into()]),
+        omitted_prefix_sources: Some(BTreeMap::from([("bm:".into(), vec!["A".into()])])),
+        omission_policies: Some(BTreeMap::from([(
+            "A".into(),
+            OmissionPolicy {
+                device: "A".into(),
+                seq: 2,
+                prefixes: vec!["bm:".into()],
+            },
+        )])),
+        disabled_prefixes: None,
+        disabled_policy: None,
+        omitted_keys: None,
+        records: IndexMap::new(),
+    };
+    let mut clock = Clock::with_now("B", None, fixed_now);
+    let mut changed = IndexSet::new();
+    ingest_snapshot(&mut b, &omitted, &mut clock, &mut changed, &[]);
+    let first = Capture(RefCell::new(Vec::new()));
+    let mut options = ScopeOptions::default();
+    assert!(compact(&mut b, &first, "s", "B", NOW, &mut options, true).unwrap());
+    let SyncFile::Snapshot(relayed) = parse_sync_file(&first.0.borrow()[0]).unwrap() else {
+        panic!("a snapshot was written");
+    };
+    assert_eq!(relayed.omission_policies.as_ref().unwrap()["A"].seq, 2);
+
+    let mut c = ScopeState::default();
+    let mut c_clock = Clock::with_now("C", None, fixed_now);
+    ingest_snapshot(&mut c, &relayed, &mut c_clock, &mut changed, &[]);
+    let mut withdrawn = omitted.clone();
+    withdrawn.at += 1;
+    withdrawn.vv.insert("A".into(), 2);
+    withdrawn.omitted_prefixes = Some(Vec::new());
+    withdrawn.omitted_prefix_sources = None;
+    withdrawn.omission_policies = Some(BTreeMap::from([(
+        "A".into(),
+        OmissionPolicy {
+            device: "A".into(),
+            seq: 3,
+            prefixes: Vec::new(),
+        },
+    )]));
+    ingest_snapshot(&mut b, &withdrawn, &mut clock, &mut changed, &[]);
+    ingest_snapshot(&mut b, &omitted, &mut clock, &mut changed, &[]);
+    let second = Capture(RefCell::new(Vec::new()));
+    assert!(compact(&mut b, &second, "s", "B", NOW, &mut options, true).unwrap());
+    let SyncFile::Snapshot(latest) = parse_sync_file(&second.0.borrow()[0]).unwrap() else {
+        panic!("a snapshot was written");
+    };
+    assert_eq!(latest.omitted_prefixes, Some(Vec::new()));
+    assert_eq!(latest.omission_policies.as_ref().unwrap()["A"].seq, 3);
+    ingest_snapshot(&mut c, &latest, &mut c_clock, &mut changed, &[]);
+    assert!(c.omitted_prefix_sources.is_empty());
+    let restored = ScopeState::from_value(&c.to_value()).expect("the omission policy persists");
+    assert_eq!(restored.omission_policies["A"].seq, 3);
+}
+
+#[test]
+fn per_key_omission_coverage_survives_repeated_compaction_until_replaced() {
+    struct Capture(RefCell<Vec<String>>);
+    impl Transport for Capture {
+        fn write(&self, _scope: &str, payload: &str) -> Result<String, TransportError> {
+            let mut writes = self.0.borrow_mut();
+            writes.push(payload.to_owned());
+            Ok(format!("snapshot-{}", writes.len()))
+        }
+        fn read(&self, _scope: &str, _known: &[String]) -> Result<Listing, TransportError> {
+            Ok(Listing::default())
+        }
+        fn remove(&self, _scope: &str, _ids: &[String]) -> Result<(), TransportError> {
+            Ok(())
+        }
+    }
+    let mut state = ScopeState::default();
+    state.put_record(
+        "h:old",
+        record(format_hlc(NOW - 1_000, 0, "A"), json!({"vt": [1]}), "A", 1),
+    );
+    let expired = |_key: &str, _value: &Value, _now: i64| true;
+    let mut options = ScopeOptions {
+        expired: Some(&expired),
+        ..ScopeOptions::default()
+    };
+    let first = Capture(RefCell::new(Vec::new()));
+    assert!(compact(&mut state, &first, "s", "B", NOW, &mut options, true).unwrap());
+    let second = Capture(RefCell::new(Vec::new()));
+    assert!(compact(&mut state, &second, "s", "B", NOW, &mut options, true).unwrap());
+    let SyncFile::Snapshot(latest) = parse_sync_file(&second.0.borrow()[0]).unwrap() else {
+        panic!("a snapshot was written");
+    };
+    assert_eq!(latest.omitted_keys, Some(vec!["h:old".to_owned()]));
+    assert!(state.omitted_keys.contains("h:old"));
+    let restored = ScopeState::from_value(&state.to_value()).expect("the omitted key persists");
+    assert!(restored.omitted_keys.contains("h:old"));
+    state.put_record(
+        "h:old",
+        record(format_hlc(NOW + 1, 0, "C"), json!({"vt": [2]}), "C", 1),
+    );
+    assert!(!state.omitted_keys.contains("h:old"));
 }
 
 #[test]

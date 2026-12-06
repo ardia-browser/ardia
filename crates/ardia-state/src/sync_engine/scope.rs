@@ -6,7 +6,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub type Origin = (String, u64);
 
@@ -67,6 +67,14 @@ pub struct DisabledPolicy {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OmissionPolicy {
+    pub device: String,
+    pub seq: u64,
+    pub prefixes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotFile {
     pub v: u8,
     pub kind: String,
@@ -78,6 +86,8 @@ pub struct SnapshotFile {
     pub omitted_prefixes: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omitted_prefix_sources: Option<BTreeMap<String, Vec<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omission_policies: Option<BTreeMap<String, OmissionPolicy>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_prefixes: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,6 +186,10 @@ pub struct ScopeState {
     pub joined: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub omitted_prefix_sources: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub omission_policies: BTreeMap<String, OmissionPolicy>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub omitted_keys: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_policy: Option<DisabledPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,6 +236,8 @@ impl Default for ScopeState {
             seen: BTreeMap::new(),
             joined: false,
             omitted_prefix_sources: BTreeMap::new(),
+            omission_policies: BTreeMap::new(),
+            omitted_keys: BTreeSet::new(),
             disabled_policy: None,
             await_remote: None,
             await_since: None,
@@ -246,6 +262,8 @@ impl PartialEq for ScopeState {
             && self.seq == other.seq
             && self.skipped_oversized == other.skipped_oversized
             && self.joined == other.joined
+            && self.omission_policies == other.omission_policies
+            && self.omitted_keys == other.omitted_keys
     }
 }
 
@@ -289,6 +307,10 @@ impl ScopeState {
             joined: bool,
             #[serde(skip_serializing_if = "BTreeMap::is_empty")]
             omitted_prefix_sources: &'a BTreeMap<String, Vec<String>>,
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+            omission_policies: &'a BTreeMap<String, OmissionPolicy>,
+            #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+            omitted_keys: &'a BTreeSet<String>,
             #[serde(skip_serializing_if = "Option::is_none")]
             disabled_policy: &'a Option<DisabledPolicy>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -320,6 +342,8 @@ impl ScopeState {
             seen: &self.seen,
             joined: self.joined,
             omitted_prefix_sources: &self.omitted_prefix_sources,
+            omission_policies: &self.omission_policies,
+            omitted_keys: &self.omitted_keys,
             disabled_policy: &self.disabled_policy,
             await_remote: &self.await_remote,
             await_since: &self.await_since,
@@ -338,6 +362,7 @@ impl ScopeState {
     }
 
     pub fn put_record(&mut self, key: &str, record: SyncRecord) {
+        self.omitted_keys.remove(key);
         if self
             .skipped_oversized
             .get(key)
@@ -662,6 +687,21 @@ pub fn parse_sync_file(payload: &str) -> Option<SyncFile> {
                 }
                 _ => return None,
             };
+            let omission_policies = match o.get("omissionPolicies") {
+                None => None,
+                Some(Value::Object(policies)) => {
+                    let parsed: BTreeMap<String, OmissionPolicy> =
+                        serde_json::from_value(Value::Object(policies.clone())).ok()?;
+                    if parsed
+                        .iter()
+                        .any(|(device, policy)| device != &policy.device)
+                    {
+                        return None;
+                    }
+                    Some(parsed)
+                }
+                _ => return None,
+            };
             let disabled_prefixes = match o.get("disabledPrefixes") {
                 None => None,
                 Some(Value::Array(prefixes)) if prefixes.iter().all(Value::is_string) => Some(
@@ -696,6 +736,7 @@ pub fn parse_sync_file(payload: &str) -> Option<SyncFile> {
                 seen,
                 omitted_prefixes,
                 omitted_prefix_sources,
+                omission_policies,
                 disabled_prefixes,
                 disabled_policy,
                 omitted_keys,
@@ -746,6 +787,12 @@ pub fn snapshot_payload(file: &SnapshotFile) -> String {
         out.push_str(&format!(
             ",\"omittedPrefixSources\":{}",
             serde_json::to_string(sources).unwrap_or_else(|_| "{}".into())
+        ));
+    }
+    if let Some(policies) = &file.omission_policies {
+        out.push_str(&format!(
+            ",\"omissionPolicies\":{}",
+            serde_json::to_string(policies).unwrap_or_else(|_| "{}".into())
         ));
     }
     if let Some(prefixes) = &file.disabled_prefixes {
@@ -1329,9 +1376,32 @@ pub fn ingest_snapshot(
         .map(String::as_str)
         .collect();
     let complete_coverage = file.omitted_prefixes.is_some();
+    if let Some(policies) = &file.omission_policies {
+        for (device, incoming) in policies {
+            if state
+                .omission_policies
+                .get(device)
+                .is_none_or(|current| incoming.seq > current.seq)
+            {
+                state
+                    .omission_policies
+                    .insert(device.clone(), incoming.clone());
+            }
+        }
+    }
+    state.omitted_prefix_sources.retain(|prefix, writers| {
+        writers.retain(|writer| {
+            state
+                .omission_policies
+                .get(writer)
+                .is_none_or(|policy| policy.prefixes.contains(prefix))
+        });
+        !writers.is_empty()
+    });
     state.omitted_prefix_sources.retain(|prefix, writers| {
         if !complete_coverage
             || declared_omitted_prefixes.contains(prefix.as_str())
+            || state.omission_policies.contains_key(&file.device)
             || !writers.iter().any(|d| d == &file.device)
         {
             return true;
@@ -1351,11 +1421,29 @@ pub fn ingest_snapshot(
                 .omitted_prefix_sources
                 .entry(prefix.clone())
                 .or_default();
-            known.extend(writers);
+            known.extend(
+                writers
+                    .into_iter()
+                    .filter(|writer| !state.omission_policies.contains_key(writer)),
+            );
             known.sort();
             known.dedup();
         }
     }
+    for (device, policy) in &state.omission_policies {
+        for prefix in &policy.prefixes {
+            let writers = state
+                .omitted_prefix_sources
+                .entry(prefix.clone())
+                .or_default();
+            writers.push(device.clone());
+            writers.sort();
+            writers.dedup();
+        }
+    }
+    state
+        .omitted_keys
+        .extend(file.omitted_keys.iter().flatten().cloned());
     for (device, at) in &file.seen {
         state.see(device, *at);
     }
@@ -2158,26 +2246,48 @@ pub fn compact(
     } else {
         Vec::new()
     };
-    for (prefix, writers) in &mut omission_sources {
-        if !allow_omitted_prefixes
-            || local_omissions.contains(prefix)
-            || !writers.iter().any(|writer| writer == device)
-        {
-            continue;
+    let mut omission_policies = state.omission_policies.clone();
+    if allow_omitted_prefixes {
+        let mut prefixes = local_omissions.clone();
+        prefixes.sort();
+        prefixes.dedup();
+        let previous = omission_policies.get(device);
+        if previous.is_none_or(|policy| policy.prefixes != prefixes) {
+            omission_policies.insert(
+                device.to_owned(),
+                OmissionPolicy {
+                    device: device.to_owned(),
+                    seq: state
+                        .vv
+                        .get(device)
+                        .copied()
+                        .unwrap_or_default()
+                        .max(previous.map_or(1, |policy| policy.seq.saturating_add(1))),
+                    prefixes,
+                },
+            );
         }
-        writers.retain(|writer| writer != device);
+    }
+    for (prefix, writers) in &mut omission_sources {
+        writers.retain(|writer| {
+            omission_policies
+                .get(writer)
+                .is_none_or(|policy| policy.prefixes.contains(prefix))
+        });
     }
     omission_sources.retain(|_, writers| !writers.is_empty());
-    for prefix in &local_omissions {
-        let writers = omission_sources.entry(prefix.clone()).or_default();
-        writers.push(device.to_owned());
-        writers.sort();
-        writers.dedup();
+    for (writer, policy) in &omission_policies {
+        for prefix in &policy.prefixes {
+            let writers = omission_sources.entry(prefix.clone()).or_default();
+            writers.push(writer.clone());
+            writers.sort();
+            writers.dedup();
+        }
     }
     let omitted_prefixes: Vec<String> = omission_sources.keys().cloned().collect();
     let mut records = IndexMap::new();
     let mut dropped = Vec::new();
-    let mut omitted_keys = Vec::new();
+    let mut omitted_keys = state.omitted_keys.clone();
     for (key, record) in &state.records {
         let drop = if record.v.is_null() {
             now - hlc_wall(&record.h) > ttl
@@ -2200,7 +2310,7 @@ pub fn compact(
                         .iter()
                         .any(|prefix| key.starts_with(prefix)))
             {
-                omitted_keys.push(key.clone());
+                omitted_keys.insert(key.clone());
             }
         } else {
             records.insert(key.clone(), record.clone());
@@ -2236,7 +2346,8 @@ pub fn compact(
         omitted_prefix_sources: (!omission_sources.is_empty()).then_some(omission_sources.clone()),
         disabled_prefixes: Some(options.disabled_prefixes.clone()),
         disabled_policy: disabled_policy.clone(),
-        omitted_keys: Some(omitted_keys),
+        omission_policies: (!omission_policies.is_empty()).then_some(omission_policies.clone()),
+        omitted_keys: Some(omitted_keys.iter().cloned().collect()),
         records,
     };
     let payload = snapshot_payload(&file);
@@ -2266,6 +2377,8 @@ pub fn compact(
     );
     state.snapshot_at = now;
     state.omitted_prefix_sources = omission_sources;
+    state.omission_policies = omission_policies;
+    state.omitted_keys = omitted_keys;
     state.disabled_policy = disabled_policy;
     let ids = retired_by(&state.files, &id, &vv, now, options.prune_grace, true);
     prune(state, transport, scope, ids)?;

@@ -1,2 +1,4 @@
 model,size_gb,params,accuracy_exact,note
 Qwen3.5-2B-Distilled-OPUS-Heretic-MLX-VLM-4bit,1.6,~2B,0/4,"schema obeyed after numbering map; tile-level recall 0.5/1.0/0.5/0.75; no refusals"
+Qwen3.5-0.8B-abliterated-VLM-MLX,1.6,0.8B,0/4,"reads the grid and names tiles, but off-by-one indices; bare array not JSON cells; no refusals"
+Qwen2.5-VL-3B-Instruct-abliterated-mlx,7.0,3B,0/4,"all-cells answer on every grid; sees the image; far over 2 GB"

@@ -10,6 +10,7 @@ use ardia_theme::layout::sidebar;
 use ardia_theme::{
     DockFill, DockGlyph, DockRing, DockSelection, IconTheme, SelectionStyle, dock_selection,
 };
+use ardia_theme::motion::Spring;
 use gpui::{
     AnimationExt, AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement,
     SharedString, SpringAnimation, SpringConfig, Styled, div, prelude::*,
@@ -1060,7 +1061,13 @@ where
     let Some(motion) = motion else {
         return element.into_any_element();
     };
-    let spring = || SpringConfig::new(280.0, 33.5, 1.0);
+    let spring = || {
+        SpringConfig::new(
+            Spring::REORDER.stiffness() as f32,
+            Spring::REORDER.damping() as f32,
+            1.0,
+        )
+    };
     element
         .with_spring(
             format!("pinned-cell-x:{identity}"),

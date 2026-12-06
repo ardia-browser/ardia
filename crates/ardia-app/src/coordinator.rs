@@ -60,6 +60,7 @@ pub struct CoordinatorConfig {
     pub release_notes_launch: Option<ardia_state::ntp_extras::InspectedReleaseNotes>,
     pub release_notes_page: Option<String>,
     pub app_version: Option<String>,
+    pub quits_with_last_window: bool,
 }
 
 impl Default for CoordinatorConfig {
@@ -80,6 +81,7 @@ impl Default for CoordinatorConfig {
             release_notes_launch: None,
             release_notes_page: None,
             app_version: None,
+            quits_with_last_window: false,
         }
     }
 }
@@ -236,6 +238,7 @@ pub struct TabSwitchTicket {
 
 #[derive(Default)]
 pub struct Bridge {
+    pub(crate) last_window: crate::last_window::LastWindowWatch,
     pub linux_page_holds: crate::linux_page_keys::PageHolds,
     pub windows: BiMap<WindowId, EngineWindowId>,
     pub tabs: BiMap<TabId, EngineTabId>,
@@ -445,9 +448,9 @@ pub struct AppCoordinator {
     pub(crate) bridge: ardia_profile::strict::Mutex<Bridge>,
     #[cfg(not(target_os = "macos"))]
     sync_pickers: Mutex<HashMap<uuid::Uuid, SyncFolderReply>>,
-    effects: Mutex<Vec<ShellEffect>>,
+    pub(crate) effects: Mutex<Vec<ShellEffect>>,
     pub(crate) key_history: Mutex<crate::undo_reopen::KeyHistory>,
-    jobs: Mutex<VecDeque<Job>>,
+    pub(crate) jobs: Mutex<VecDeque<Job>>,
     pub(crate) feed: Arc<EngineFeed>,
     waker: Mutex<Option<Waker>>,
     touched: Mutex<HashSet<WindowId>>,
@@ -471,7 +474,7 @@ pub struct AppCoordinator {
     pub(crate) launch_config_pending: AtomicBool,
     release_notes_launch:
         Mutex<Option<crate::counted::Counted<ardia_state::ntp_extras::InspectedReleaseNotes>>>,
-    pending_urls: Mutex<Vec<crate::counted::Counted<(String, Batch)>>>,
+    pub(crate) pending_urls: Mutex<Vec<crate::counted::Counted<(String, Batch)>>>,
     link_batches: Mutex<crate::links::LinkBatches>,
     next_link_batch: std::sync::atomic::AtomicU64,
     platform_focus: Mutex<Option<WindowId>>,
@@ -1298,11 +1301,14 @@ impl AppCoordinator {
         let urls: Vec<String> = urls.into_iter().collect();
         let len = urls.len();
         let id = self.new_link_batch();
-        self.pending_urls.lock().extend(
-            urls.into_iter()
-                .enumerate()
-                .map(|(index, url)| crate::counted::Counted::new((url, Batch { index, len, id }))),
-        );
+        {
+            let _quit_commits_wait = self.jobs.lock();
+            self.pending_urls.lock().extend(
+                urls.into_iter().enumerate().map(|(index, url)| {
+                    crate::counted::Counted::new((url, Batch { index, len, id }))
+                }),
+            );
+        }
         self.wake();
     }
 
@@ -1315,6 +1321,7 @@ impl AppCoordinator {
         for link in due {
             link(self, &opened);
         }
+        self.link_decided();
     }
 
     pub fn start(&self) {
@@ -1464,6 +1471,9 @@ impl AppCoordinator {
             self.watch_engine_downloads();
             self.load_engine_bookmarks();
             crate::sync_engine::ui_bridge::engine(self);
+        }
+        if self.is_started() && self.feed.is_idle() && self.jobs.lock().is_empty() {
+            self.settle_last_window_quit();
         }
         let busy = !self.feed.is_idle()
             || !self.jobs.lock().is_empty()
@@ -2451,6 +2461,7 @@ impl AppCoordinator {
         batch: Batch,
         front_incognito: Option<crate::links::FrontIncognito>,
     ) -> bool {
+        self.link_deciding();
         let state = self.store.snapshot();
         let scripted =
             state.settings.allow_javascript_from_apple_events && crate::links::runs_javascript(url);

@@ -651,6 +651,7 @@ pub fn hosted_coordinator(
             delays_new_tab_pages: true,
             reads_config_at_launch: true,
             force_release_notes: config.force_release_notes,
+            quits_with_last_window: crate::last_window::QUITS_WITH_LAST_WINDOW,
             ..CoordinatorConfig::default()
         },
     );

@@ -911,15 +911,19 @@ mod fake {
             let detached = DETACHED.lock().unwrap();
             windows.iter().all(|window| detached.contains(window))
         });
-        let after_close = Instant::now() + Duration::from_secs(1);
-        pump_until("a moment after the last window closed", 5, || {
-            Instant::now() >= after_close
+        pump_until("the last window closing to quit the app", 5, || {
+            !calls("app.quit").is_empty()
         });
-        assert!(
-            calls("app.quit").is_empty(),
-            "closing the last window quit the app instead of leaving the quit to the engine"
+        let after_quit = Instant::now() + Duration::from_secs(1);
+        pump_until("a moment after the app asked to quit", 5, || {
+            Instant::now() >= after_quit
+        });
+        assert_eq!(
+            calls("app.quit").len(),
+            1,
+            "closing the last window asks the engine to quit exactly once"
         );
-        eprintln!("fake_engine: the last window closed and the app kept running");
+        eprintln!("fake_engine: the last window closed and the app asked the engine to quit once");
 
         let again = unsafe { start(table) };
         assert_ne!(again, ARDIA_APP_START_OK, "a second start is refused");

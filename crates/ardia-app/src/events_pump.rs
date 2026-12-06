@@ -1149,6 +1149,9 @@ impl AppCoordinator {
                         },
                     );
                 }
+                if urls.is_empty() {
+                    self.open_a_window_for_an_empty_relaunch();
+                }
                 let len = urls.len();
                 let id = self.new_link_batch();
                 let front_incognito = crate::links::front_incognito(&self.store.snapshot());

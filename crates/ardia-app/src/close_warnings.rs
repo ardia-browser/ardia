@@ -716,6 +716,7 @@ impl AppCoordinator {
             if answer.dismissed {
                 ardia_telemetry::counts::count("quit_questions_dismissed");
                 log::info!("the quit warning closed because its quit ended");
+                me.retire_quit_attempt(attempt);
                 return;
             }
             log::info!("the quit warning answered {answer:?}");

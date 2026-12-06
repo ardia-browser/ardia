@@ -10,6 +10,7 @@ use crate::links::Batch;
 pub const LAUNCH_URLS: usize = 64;
 pub const LINK_BATCHES: &str = "launch_link_batches";
 pub const WINDOWS_OPENED: &str = "launch_windows_opened";
+pub const WINDOWLESS_HAND_OFFS: &str = "launch_hand_offs_windowless";
 pub const LAUNCH_ONLY_REFUSAL: &str = "This connection can only open links.";
 
 pub fn opens_launch_links(method: &str) -> bool {
@@ -106,6 +107,9 @@ impl AppCoordinator {
         }
         ardia_telemetry::counts::count(WINDOWS_OPENED);
         if !private && urls.is_empty() {
+            if crate::last_window::has_no_browser_window(&self.store().snapshot()) {
+                ardia_telemetry::counts::count(WINDOWLESS_HAND_OFFS);
+            }
             self.open_home_window_now(None);
             return Ok(json!({ "opened": true, "links": 0 }));
         }
@@ -387,5 +391,64 @@ mod tests {
         }
         settle(&app);
         assert_eq!(app.store().snapshot().window_order.len(), before);
+    }
+
+    fn close_every_browser_window(app: &AppCoordinator) {
+        let state = app.store().snapshot();
+        let open: Vec<_> = state
+            .window_order
+            .iter()
+            .filter(|w| state.windows[*w].kind.has_tabs())
+            .cloned()
+            .collect();
+        for window in open {
+            app.dispatch_action(ardia_state::actions::Action::CloseWindow { window })
+                .unwrap();
+            settle(app);
+        }
+        assert!(windows(app, WindowKind::Main).is_empty());
+    }
+
+    #[test]
+    fn a_new_window_launch_to_a_windowless_ardia_opens_a_fresh_window() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let app = app(links_first());
+        app.answer_control("open_url", &json!({ "url": "https://kept.test/" }))
+            .unwrap();
+        settle(&app);
+        assert!(main_urls(&app).contains(&"https://kept.test/".to_owned()));
+        close_every_browser_window(&app);
+        assert_eq!(
+            app.answer_control("open_window", &json!({ "private": false, "urls": [] }))
+                .unwrap(),
+            json!({ "opened": true, "links": 0 })
+        );
+        settle(&app);
+        assert_eq!(windows(&app, WindowKind::Main).len(), 1);
+        assert!(
+            !main_urls(&app).contains(&"https://kept.test/".to_owned()),
+            "ardia --new-window sends this same request, so old tabs stay closed: {:?}",
+            main_urls(&app)
+        );
+    }
+
+    #[test]
+    fn a_link_handed_to_a_windowless_ardia_opens_a_window_for_it() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let app = app(links_first());
+        close_every_browser_window(&app);
+        assert_eq!(
+            app.answer_control("open_urls", &json!({ "urls": ["https://a.test/"] }))
+                .unwrap(),
+            json!({ "opened": 1 })
+        );
+        settle(&app);
+        assert_eq!(windows(&app, WindowKind::Main).len(), 1);
+        assert!(main_urls(&app).contains(&"https://a.test/".to_owned()));
+        close_every_browser_window(&app);
+        app.answer_control("open_window", &json!({ "urls": ["https://b.test/"] }))
+            .unwrap();
+        settle(&app);
+        assert_eq!(main_urls(&app), ["https://b.test/"]);
     }
 }

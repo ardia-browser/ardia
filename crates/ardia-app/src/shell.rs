@@ -767,6 +767,7 @@ impl Shell {
                     Ok(handle) => handle,
                     Err(problem) => {
                         log::error!("{window} has no window on screen: {problem}");
+                        self.coordinator.browser_window_could_not_open(&window);
                         return;
                     }
                 }
@@ -923,6 +924,8 @@ impl Shell {
                 }
             });
         }
+        self.coordinator
+            .note_utility_window_opened(handle.window_id());
         self.utility.insert(kind, handle);
     }
 
@@ -1239,6 +1242,7 @@ pub fn install(
     {
         let coordinator = coordinator.clone();
         cx.on_window_closed(move |_, closed| {
+            coordinator.note_gpui_window_closed(closed);
             #[cfg(target_os = "macos")]
             coordinator.unregister_settings_window(closed);
             if let Some(window) = coordinator.state_window_for_gpui(closed) {

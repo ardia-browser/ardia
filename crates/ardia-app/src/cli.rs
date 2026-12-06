@@ -19,6 +19,7 @@ Options:
   --background                   Never take focus or show dialogs (or ARDIA_BACKGROUND=1)
   --remote-debugging-port <port> Open Chromium's DevTools port (scratch data dirs only)
   --open-url <url>               Open <url> once the browser is up (repeatable)
+  --incognito                    Open the links in a new private window
   --framework <path>             Load this Chromium Framework (or set ARDIACORE_FRAMEWORK)
   --no-onboarding                Skip onboarding even if it was never finished
   --no-ipc                       Don't open the control socket
@@ -54,6 +55,7 @@ pub struct LaunchConfig {
     pub force_release_notes: bool,
     pub kept_engine_dir: Option<PathBuf>,
     pub tab_freezing: bool,
+    pub private_window: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -498,6 +500,7 @@ pub fn parse(
     let mut ipc = true;
     let mut engine_only = false;
     let mut named_engine: Option<PathBuf> = None;
+    let mut private_window = false;
     while let Some(arg) = args.next() {
         if engine_only {
             switches.push(arg);
@@ -527,6 +530,7 @@ pub fn parse(
             "--background" => background = true,
             "--no-onboarding" => onboarding = false,
             "--no-ipc" => ipc = false,
+            "--incognito" => private_window = true,
             "--remote-debugging-port" => match value("a port").map(|v| port(&v)) {
                 Ok(Some(parsed)) => remote_debugging_port = Some(parsed),
                 Ok(None) => {
@@ -643,6 +647,7 @@ pub fn parse(
         force_release_notes,
         kept_engine_dir,
         tab_freezing,
+        private_window,
     }))
 }
 
@@ -826,6 +831,25 @@ mod tests {
                     .page_full_screen_without_key_window
             );
         }
+    }
+
+    #[test]
+    fn incognito_asks_ardia_for_a_private_window_instead_of_chromium() {
+        for flag in ["--incognito", "--incognito=1"] {
+            let launch = config(&[flag, "https://a.test/"], &[("HOME", "/Users/x")]);
+            assert!(launch.private_window, "{flag}");
+            assert_eq!(launch.open_urls, ["https://a.test/"]);
+            assert!(launch.switches.is_empty(), "{flag}: {:?}", launch.switches);
+            assert!(
+                !launch
+                    .launch_options()
+                    .to_args()
+                    .iter()
+                    .any(|arg| arg.starts_with("--incognito")),
+                "{flag}"
+            );
+        }
+        assert!(!config(&[], &[("HOME", "/Users/x")]).private_window);
     }
 
     #[test]

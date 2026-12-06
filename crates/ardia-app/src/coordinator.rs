@@ -472,6 +472,7 @@ pub struct AppCoordinator {
     release_notes_launch:
         Mutex<Option<crate::counted::Counted<ardia_state::ntp_extras::InspectedReleaseNotes>>>,
     pending_urls: Mutex<Vec<crate::counted::Counted<(String, Batch)>>>,
+    pending_private_windows: Mutex<Vec<crate::counted::Counted<Vec<String>>>>,
     link_batches: Mutex<crate::links::LinkBatches>,
     next_link_batch: std::sync::atomic::AtomicU64,
     platform_focus: Mutex<Option<WindowId>>,
@@ -600,6 +601,7 @@ impl AppCoordinator {
             launch_config_pending: AtomicBool::new(reads_config_at_launch),
             release_notes_launch: Mutex::new(release_notes_launch),
             pending_urls: Mutex::new(Vec::new()),
+            pending_private_windows: Mutex::new(Vec::new()),
             link_batches: Mutex::new(crate::links::LinkBatches::default()),
             next_link_batch: std::sync::atomic::AtomicU64::new(1),
             platform_focus: Mutex::new(None),
@@ -1306,6 +1308,21 @@ impl AppCoordinator {
         self.wake();
     }
 
+    pub fn queue_launch_links(&self, urls: Vec<String>, private_window: bool) {
+        if private_window {
+            self.queue_private_window(urls);
+        } else {
+            self.queue_urls(urls);
+        }
+    }
+
+    pub fn queue_private_window(&self, urls: Vec<String>) {
+        self.pending_private_windows
+            .lock()
+            .push(crate::counted::Counted::new(urls));
+        self.wake();
+    }
+
     pub(crate) fn new_link_batch(&self) -> u64 {
         self.next_link_batch.fetch_add(1, Ordering::Relaxed)
     }
@@ -1362,7 +1379,8 @@ impl AppCoordinator {
         self.install_page_swipes();
         let state = self.store.snapshot();
         let has_browser = state.windows.values().any(|w| w.kind.has_tabs());
-        if !has_browser {
+        let private_launch = !self.pending_private_windows.lock().is_empty();
+        if !has_browser && !private_launch {
             self.open_last_window_or_new(crate::last_window::LastWindowSource::Launch);
         }
         self.effect(ShellEffect::InstallMenu);
@@ -1418,14 +1436,24 @@ impl AppCoordinator {
         for _ in 0..MAX_PUMP_ROUNDS {
             let events = self.feed.take_counted();
             let jobs: Vec<Job> = self.jobs.lock().drain(..).collect();
-            let urls: Vec<crate::counted::Counted<(String, Batch)>> =
-                if self.is_started() && !self.plugins_discovering() {
-                    std::mem::take(&mut *self.pending_urls.lock())
-                } else {
-                    Vec::new()
-                };
+            let links_due = self.is_started() && !self.plugins_discovering();
+            let urls: Vec<crate::counted::Counted<(String, Batch)>> = if links_due {
+                std::mem::take(&mut *self.pending_urls.lock())
+            } else {
+                Vec::new()
+            };
+            let private_windows: Vec<crate::counted::Counted<Vec<String>>> = if links_due {
+                std::mem::take(&mut *self.pending_private_windows.lock())
+            } else {
+                Vec::new()
+            };
             let dirty = self.dirty.swap(false, Ordering::AcqRel);
-            if events.is_empty() && jobs.is_empty() && urls.is_empty() && !dirty {
+            if events.is_empty()
+                && jobs.is_empty()
+                && urls.is_empty()
+                && private_windows.is_empty()
+                && !dirty
+            {
                 break;
             }
             report.rounds += 1;
@@ -1434,7 +1462,8 @@ impl AppCoordinator {
             let events_need_reconcile = events
                 .iter()
                 .any(|event| event_needs_reconcile(event.get()));
-            let had_jobs_or_urls = !jobs.is_empty() || !urls.is_empty();
+            let had_jobs_or_urls =
+                !jobs.is_empty() || !urls.is_empty() || !private_windows.is_empty();
             self.apply_counted_events(events);
             for job in jobs {
                 job(self);
@@ -1444,6 +1473,9 @@ impl AppCoordinator {
                 .flatten();
             for url in urls {
                 url.run(|(url, batch)| self.open_url_seen(&url, batch, front_incognito.clone()));
+            }
+            for request in private_windows {
+                request.run(|urls| self.open_private_launch(&urls));
             }
             let needs_reconcile = dirty
                 || had_jobs_or_urls

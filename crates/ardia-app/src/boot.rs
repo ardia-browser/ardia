@@ -656,7 +656,7 @@ pub fn hosted_coordinator(
     );
     engine.set_policy(Arc::new(AppPolicy::new(coordinator.weak(), reserved)));
     ardia_telemetry::counts::add("launch_command_line_links", config.open_urls.len() as u64);
-    coordinator.queue_urls(config.open_urls.clone());
+    coordinator.queue_launch_links(config.open_urls.clone(), config.private_window);
     let once_owned: Owned = {
         let coordinator = coordinator.clone();
         let config = config.clone();
@@ -736,7 +736,7 @@ fn run_standalone(
     crate::telemetry::started(&coordinator);
     let _clean_up = crate::auto_clean_up::start(coordinator.store());
     ardia_telemetry::counts::add("launch_command_line_links", config.open_urls.len() as u64);
-    coordinator.queue_urls(config.open_urls.clone());
+    coordinator.queue_launch_links(config.open_urls.clone(), config.private_window);
     coordinator.start_plugins_async(&config.data_dir, config.scratch);
     coordinator.start_user_scripts(&config.data_dir);
     start_ipc(&config, &coordinator);
@@ -1161,6 +1161,7 @@ mod launch_session_counts {
             force_release_notes: false,
             kept_engine_dir: None,
             tab_freezing: true,
+            private_window: false,
         }
     }
 

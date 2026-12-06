@@ -10,6 +10,7 @@ use crate::links::Batch;
 pub const LAUNCH_URLS: usize = 64;
 pub const LINK_BATCHES: &str = "launch_link_batches";
 pub const WINDOWS_OPENED: &str = "launch_windows_opened";
+pub const PRIVATE_WINDOWS: &str = "launch_private_windows";
 pub const LAUNCH_ONLY_REFUSAL: &str = "This connection can only open links.";
 
 pub fn opens_launch_links(method: &str) -> bool {
@@ -92,6 +93,38 @@ impl AppCoordinator {
             }
         };
         let urls = launch_urls(OPEN_WINDOW, params, false)?;
+        self.open_window_for_launch(private, &urls)
+    }
+
+    pub(crate) fn open_private_launch(&self, urls: &[String]) {
+        let urls = &urls[..urls.len().min(LAUNCH_URLS)];
+        let opened = self.open_window_for_launch(true, urls).or_else(|problem| {
+            log::warn!(
+                "a private launch window opens without its links: {}",
+                problem.message
+            );
+            self.open_window_for_launch(true, &[])
+        });
+        match opened {
+            Ok(answer) => {
+                ardia_telemetry::counts::count(PRIVATE_WINDOWS);
+                let links = answer["links"].as_u64().unwrap_or(0) as usize;
+                if links < urls.len() {
+                    ardia_telemetry::counts::add(
+                        "incoming_links_refused",
+                        (urls.len() - links) as u64,
+                    );
+                }
+            }
+            Err(problem) => log::warn!("a private launch window didn't open: {}", problem.message),
+        }
+    }
+
+    fn open_window_for_launch(
+        &self,
+        private: bool,
+        urls: &[String],
+    ) -> Result<Value, ControlError> {
         let search = self.store().snapshot().default_search_engine().url;
         let targets: Vec<String> = urls
             .iter()
@@ -387,5 +420,97 @@ mod tests {
         }
         settle(&app);
         assert_eq!(app.store().snapshot().window_order.len(), before);
+    }
+
+    fn cold_launch(urls: &[&str]) -> Arc<AppCoordinator> {
+        let store = Arc::new(BrowserStore::in_memory(
+            ardia_state::BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(
+                    ardia_state::persistence::session::LoadOptions::default(),
+                ),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("cold-private"),
+        ));
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+        let app = AppCoordinator::new(store, engine, CoordinatorConfig::default());
+        app.queue_launch_links(urls.iter().map(|url| (*url).to_owned()).collect(), true);
+        app.start();
+        settle(&app);
+        app
+    }
+
+    fn link_windows(app: &AppCoordinator, url: &str) -> Vec<WindowKind> {
+        let state = app.store().snapshot();
+        state
+            .window_order
+            .iter()
+            .filter(|w| {
+                state.windows[*w]
+                    .tab_ids
+                    .iter()
+                    .any(|t| state.tabs[t].url == url)
+            })
+            .map(|w| state.windows[w].kind)
+            .collect()
+    }
+
+    #[test]
+    fn an_incognito_cold_launch_opens_its_links_only_in_a_private_window() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let env = |name: &str| (name == "HOME").then(|| "/tmp/ardia-cold-private".to_owned());
+        let crate::cli::CliOutcome::Run(config) = crate::cli::parse(
+            [
+                "ardia".into(),
+                "--incognito".into(),
+                "https://a.test/".into(),
+                "https://b.test/".into(),
+            ],
+            &env,
+        ) else {
+            panic!("no launch config");
+        };
+        assert!(config.private_window);
+        let links: Vec<&str> = config.open_urls.iter().map(String::as_str).collect();
+        let app = cold_launch(&links);
+        assert_eq!(
+            windows(&app, WindowKind::Incognito),
+            [(
+                2,
+                vec!["https://a.test/".to_owned(), "https://b.test/".to_owned()]
+            )]
+        );
+        for url in ["https://a.test/", "https://b.test/"] {
+            assert_eq!(link_windows(&app, url), [WindowKind::Incognito], "{url}");
+        }
+        assert!(windows(&app, WindowKind::Main).is_empty());
+    }
+
+    #[test]
+    fn an_incognito_cold_launch_without_openable_links_still_opens_a_private_window() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let app = cold_launch(&["javascript:alert(1)"]);
+        let private = windows(&app, WindowKind::Incognito);
+        assert_eq!(private.len(), 1);
+        assert!(
+            private[0]
+                .1
+                .iter()
+                .all(|url| !url.starts_with("javascript:")),
+            "{private:?}"
+        );
+    }
+
+    #[test]
+    fn an_incognito_cold_launch_keeps_the_first_links_a_launch_window_takes() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let links: Vec<String> = (0..70)
+            .map(|index| format!("https://{index}.test/"))
+            .collect();
+        let links: Vec<&str> = links.iter().map(String::as_str).collect();
+        let app = cold_launch(&links);
+        let private = windows(&app, WindowKind::Incognito);
+        assert_eq!(private.len(), 1);
+        assert_eq!(private[0].1, links[..super::LAUNCH_URLS]);
     }
 }

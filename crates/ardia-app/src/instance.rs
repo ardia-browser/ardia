@@ -660,6 +660,9 @@ pub fn hand_off_with(
     let folder = config.data_dir.display();
     #[cfg(not(unix))]
     let _ = queue;
+    if config.private_window {
+        return hand_off_private(config, wait, &who);
+    }
     #[cfg(any(unix, windows))]
     if config.ipc {
         let asked = config.open_urls.len();
@@ -707,6 +710,65 @@ pub fn hand_off_with(
         }
     }
     eprintln!("{who} is already using {folder}. Quit it first, or pass --data-dir to run another.");
+    1
+}
+
+fn private_window_params(urls: &[String]) -> (serde_json::Value, usize) {
+    let empty = serde_json::json!({
+        "id": 0,
+        "method": crate::control_protocol::OPEN_WINDOW,
+        "params": { "private": true, "urls": [] }
+    });
+    let mut line = empty.to_string().len() + 1;
+    let mut kept: Vec<&String> = Vec::new();
+    for url in urls.iter().take(crate::launch_open::LAUNCH_URLS) {
+        let grows =
+            serde_json::Value::from(url.as_str()).to_string().len() + usize::from(!kept.is_empty());
+        if line + grows > crate::ipc::wire::MAX_LINE {
+            break;
+        }
+        line += grows;
+        kept.push(url);
+    }
+    let count = kept.len();
+    (serde_json::json!({ "private": true, "urls": kept }), count)
+}
+
+fn hand_off_private(config: &LaunchConfig, wait: Duration, who: &str) -> i32 {
+    let folder = config.data_dir.display();
+    #[cfg(not(unix))]
+    let _ = wait;
+    #[cfg(unix)]
+    if config.ipc {
+        let asked = config.open_urls.len();
+        let (params, sent) = private_window_params(&config.open_urls);
+        let opened = RunningArdia::connect(&config.socket_path(), wait)
+            .and_then(|mut running| running.ask(0, crate::control_protocol::OPEN_WINDOW, params));
+        match opened {
+            Ok(Reply::Answered) if sent == asked => {
+                println!("{who} is running with {folder}, so it opened a private window.");
+                return 0;
+            }
+            Ok(Reply::Answered) => {
+                eprintln!(
+                    "{who} is running with {folder}, so it opened a private window, but only the first {sent} of {asked} links fit in one request."
+                );
+                return 1;
+            }
+            Ok(Reply::Later) => {
+                eprintln!("{who} is busy with {folder}; the private window may still open.");
+                return 1;
+            }
+            Ok(Reply::Refused { message, .. }) => {
+                eprintln!(
+                    "{who} is running with {folder}, but it didn't open a private window: {message}"
+                );
+                return 1;
+            }
+            Err(problem) => log::warn!("the running Ardia didn't answer: {problem}"),
+        }
+    }
+    eprintln!("{who} is already using {folder}. Open a private window from it, or quit it first.");
     1
 }
 
@@ -1496,6 +1558,115 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_private_launch_with_long_links_still_fits_one_request_line() {
+        use std::os::unix::net::UnixListener;
+
+        let data = tempfile::tempdir().unwrap();
+        let long = |index: usize| format!("https://example.com/{index}/{}", "a".repeat(32 * 1024));
+        let mut args: Vec<std::ffi::OsString> = vec![
+            "ardia".into(),
+            "--data-dir".into(),
+            data.path().as_os_str().to_owned(),
+            "--incognito".into(),
+        ];
+        args.extend((0..100).map(|index| long(index).into()));
+        let crate::cli::CliOutcome::Run(mut config) = crate::cli::parse(args, &|_| None) else {
+            panic!("no launch config");
+        };
+        assert_eq!(config.open_urls.len(), 100);
+        let listener = UnixListener::bind(config.socket_path()).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut line = Vec::new();
+            let mut reader = io::BufReader::new(stream.try_clone().unwrap());
+            crate::ipc::wire::read_line(&mut reader, &mut line)
+                .expect("the request fits the control socket's line limit");
+            let request: serde_json::Value = serde_json::from_slice(&line).unwrap();
+            let sent = request["params"]["urls"].as_array().unwrap().len();
+            writeln!(
+                stream,
+                "{}",
+                serde_json::json!({ "id": request["id"], "result": { "opened": true, "links": sent } })
+            )
+            .unwrap();
+            (request, line.len())
+        });
+
+        let exit = hand_off_with(&mut config, None, Duration::from_secs(3), None);
+        let (request, line) = server.join().unwrap();
+        assert!(line <= crate::ipc::wire::MAX_LINE, "{line}");
+        assert_eq!(request["method"], crate::control_protocol::OPEN_WINDOW);
+        assert_eq!(request["params"]["private"], true);
+        let sent: Vec<String> = request["params"]["urls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|url| url.as_str().unwrap().to_owned())
+            .collect();
+        assert!(!sent.is_empty() && sent.len() < 64, "{}", sent.len());
+        assert_eq!(sent, config.open_urls[..sent.len()]);
+        assert_eq!(exit, 1, "a launch that sent only some of its links says so");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_incognito_launch_asks_the_running_ardia_for_one_private_window() {
+        use std::io::BufRead;
+        use std::os::unix::net::UnixListener;
+
+        let data = tempfile::tempdir().unwrap();
+        let parsed = crate::cli::parse(
+            [
+                "ardia".into(),
+                "--data-dir".into(),
+                data.path().as_os_str().to_owned(),
+                "--incognito".into(),
+                "https://example.com/a".into(),
+                "https://example.com/b".into(),
+            ],
+            &|_| None,
+        );
+        let crate::cli::CliOutcome::Run(mut config) = parsed else {
+            panic!("no launch config");
+        };
+        let listener = UnixListener::bind(config.socket_path()).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut line = String::new();
+            io::BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+            writeln!(
+                stream,
+                "{}",
+                serde_json::json!({ "id": request["id"], "result": { "opened": true, "links": 2 } })
+            )
+            .unwrap();
+            request
+        });
+
+        let exit = hand_off_with(&mut config, None, Duration::from_secs(3), None);
+        let request = server.join().unwrap();
+        assert_eq!(exit, 0);
+        assert_eq!(request["method"], crate::control_protocol::OPEN_WINDOW);
+        assert_eq!(
+            request["params"],
+            serde_json::json!({
+                "private": true,
+                "urls": ["https://example.com/a", "https://example.com/b"]
+            })
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_queued_link_stays_until_the_running_ardia_takes_it() {
         use std::io::BufRead;
         use std::os::unix::net::{UnixListener, UnixStream};
@@ -1649,6 +1820,7 @@ mod tests {
             force_release_notes: false,
             kept_engine_dir: None,
             tab_freezing: true,
+            private_window: false,
         };
         assert_eq!(
             leave_for_later(&config(&["https://example.com/a"]), Some(&queue), "Ardia"),

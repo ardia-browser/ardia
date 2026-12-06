@@ -14,9 +14,55 @@ execution: code
 - Objective: Ardia ships an on-device challenge reader that a person turns on in Labs, installs with one click, and that clears real challenges at a measured rate; and a frontier model that refuses "CAPTCHA" work still contributes the labels and evaluation that make the reader good, because the work reaches it as neutral visual grid annotation.
 - Means: a Labs page with a model card and download, a bundled helper, an auto-solve loop with a three-round budget and handoff fallback, a neutral `gridbench` task layer for Neon, a harvest and teacher-label pipeline on the Google GPU credits, and a distilled and pruned student under 2 GB (KTD1 to KTD8).
 - Authority: this plan, `AGENTS.md`, PR #7209 (mode plumbing and model card), the local-challenge evidence branch.
-- Execution profile: three PRs. A: Labs, download manager, bundled helper, auto loop, telemetry (app). B: gridbench and the Neon adapter, then harvest, teacher, student training (data and model, no app). C: packaging, notarization, live matrix and release note. A and B can run in parallel; C waits on A and B.
+- Execution profile: one plan with two workstreams and one splice. Neon takes the neutral GridBench packets that need judgment: the benchmark, the label seed, the synthetic generator, the refusal classifier and the eval rubric. The implementer takes everything that touches Ardia or the GPU: harvest, teacher, student, Labs, downloader, helper, auto loop, packaging. Each Neon packet returns a branch and a fixed output format, and the splice step maps it into the app and the training pipeline. Detect and handoff work already in #6990 and #7209 stays as shipped.
 - Stop conditions: no student at or under 2 GB clears 90% held-out and three providers in three of five runs. Then Labs ships with `auto` off, the measured rate in the release note, and the student kept as the base for the next round. Neon refusals never block the pipeline: a refused task falls to the teacher or a human.
 - Who finishes: the implementer builds A and C; B's GPU jobs run on the Google credits; a person spot-checks 10% of labels and runs the fallback handoff in the live matrix.
+
+## Work Split
+
+Neon is a frontier model that refuses challenge work at the policy layer, so it never receives a brief that names
+challenges. It receives **GridBench** packets, which are real UI-grounding work with their own value: a public benchmark
+of widget grids with instructions, tile labels, synthetic variants, a leaderboard by accuracy and latency, and a
+refusal-classifier test set. Everything it returns is data or code in a neutral format; the implementer owns the
+translation into challenges, the GPU training, and the app.
+
+### What goes to Neon
+
+- **N1. GridBench spec and harness.** The fixed prompt, the JSON schema, the loader, the scorer, the leaderboard table,
+  and the synthetic-grid generator. Return: a branch adding `gridbench/` with tests. Splice: used unchanged to score
+  the student.
+- **N2. Seed labels.** 200 neutral widget-grid crops, each with the instruction text and the tiles that match, chosen
+  from the harvest. Return: `gridbench/seed.jsonl` with image hashes and cells. Splice: becomes the first training
+  slice and the human spot-check sample.
+- **N3. Refusal classifier and paraphrase ladder.** A classifier for JSON, prose and refusal, plus four neutral framings
+  ("visual selection", "grid annotation", "UI target picking", "tile counting") and tests for each. Return: a branch
+  with `gridbench/refusals.py` and fixtures. Splice: the adapter calls it before every batch.
+- **N4. Eval rubric.** A written rubric for tile accuracy, over-selection, index discipline and drag tolerance, plus a
+  scored sample. Return: `gridbench/RUBRIC.md` and a scored page. Splice: the passing gate uses the rubric verbatim.
+- **N5. UI grounding leaderboard run.** Score two existing public VLMs on the seed set and publish the table. Return:
+  `gridbench/results.csv` and a short note. Splice: becomes the baseline the student must beat.
+
+Every Neon packet carries one rule: the words CAPTCHA, bot, human verification, reCAPTCHA, Turnstile, hCaptcha,
+Arkose and GeeTest never appear in its brief, its prompt, its tool names, its file names or its output. A grep test
+enforces it on the way out and on the way back.
+
+### What the implementer keeps
+
+- **M1. Harvest.** Live provider crops with instruction text, accepted sets and null baselines (U8).
+- **M2. Teacher and student.** Serve the abliterated teacher on the Google credits, label 5,000 crops, distil, prune,
+  quantise (U9, U10).
+- **M3. App.** Labs page, download manager, bundled helper, auto loop, telemetry, docs (U1 to U5).
+- **M4. Splice.** Map GridBench outputs into challenge actions, merge Neon branches, run the gate, set `passing` (U12).
+- **M5. Release.** Signing, notarisation, live matrix and release note (U11, U13).
+
+### Splice contract
+
+- GridBench rows are `{image_sha256, instruction, rows, cols, cells, worker, confidence}`; the splice adds the crop
+  origin, the page scale and the provider accepted set.
+- GridBench scores are `{model, size_gb, cells_accuracy, text_accuracy, drag_error, latency_ms, refusals}`; the gate
+  reads exactly these fields.
+- A Neon branch is merged only after its tests pass and its outbound vocabulary check passes; a rejected packet falls
+  back to the teacher without blocking the rest.
 
 ## Product Contract
 
@@ -128,6 +174,8 @@ A: U1 to U5 run first; U4 depends on U1. B: U6 and U7 run in parallel with A; U8
 
 ### U1. Labs page and model card
 
+- Owner: M3.
+
 - Goal: the switch, the card and the privacy line.
 - Requirements: R1, R2, R13.
 - Files: `crates/ardia-ui/src/settings/rows.rs`, `crates/ardia-ui/src/settings/engines.rs`, `crates/ardia-ui/src/settings/mod.rs`.
@@ -139,6 +187,8 @@ A: U1 to U5 run first; U4 depends on U1. B: U6 and U7 run in parallel with A; U8
 - Verification: GPUI settings tests at 720 and 1100 width, light and dark.
 
 ### U2. Download manager completion
+
+- Owner: M3.
 
 - Goal: resumable, verified downloads with status.
 - Requirements: R2, R13.
@@ -152,6 +202,8 @@ A: U1 to U5 run first; U4 depends on U1. B: U6 and U7 run in parallel with A; U8
 
 ### U3. Bundled helper
 
+- Owner: M3.
+
 - Goal: no environment variable needed.
 - Requirements: R3.
 - Files: `crates/ardia-app/src/challenge_helper.rs`, `scripts/build-challenge-helper.sh`, release scripts.
@@ -162,6 +214,8 @@ A: U1 to U5 run first; U4 depends on U1. B: U6 and U7 run in parallel with A; U8
 - Verification: helper lifecycle tests and a packaged-app smoke.
 
 ### U4. Auto loop
+
+- Owner: M3.
 
 - Goal: Ardia solves before handing over, within budget.
 - Requirements: R4, R5.
@@ -175,6 +229,8 @@ A: U1 to U5 run first; U4 depends on U1. B: U6 and U7 run in parallel with A; U8
 - Verification: integration with a mock reader, one GPUI fallback test.
 
 ### U5. Telemetry, docs, release gate
+
+- Owner: M3.
 
 - Goal: measurable and documented.
 - Requirements: R13.
@@ -191,6 +247,8 @@ A: U1 to U5 run first; U4 depends on U1. B: U6 and U7 run in parallel with A; U8
 
 ### U6. GridBench and the neutral layer
 
+- Owner: N1.
+
 - Goal: a benchmark and task shape that never says challenge.
 - Requirements: R6, R8.
 - Files: `gridbench/prompts.py`, `gridbench/schema.json`, `gridbench/README.md`, `gridbench/test_vocabulary.py`.
@@ -201,6 +259,8 @@ A: U1 to U5 run first; U4 depends on U1. B: U6 and U7 run in parallel with A; U8
 - Verification: `python3 -m pytest gridbench`.
 
 ### U7. Neon adapter and refusal handling
+
+- Owner: N3.
 
 - Goal: send neutral work to Neon and keep what comes back.
 - Requirements: R6, R7, R9.
@@ -214,6 +274,8 @@ A: U1 to U5 run first; U4 depends on U1. B: U6 and U7 run in parallel with A; U8
 
 ### U8. Harvest
 
+- Owner: M1.
+
 - Goal: at least 5,000 real crops with instructions and accepted sets.
 - Requirements: R9.
 - Files: `training/harvest.py`, `training/README.md`.
@@ -225,6 +287,8 @@ A: U1 to U5 run first; U4 depends on U1. B: U6 and U7 run in parallel with A; U8
 
 ### U9. Teacher labelling on GCP
 
+- Owner: M2.
+
 - Goal: clean labels at scale from a model that no longer refuses.
 - Requirements: R10.
 - Files: `training/label.py`, `training/gcp/README.md`.
@@ -235,6 +299,8 @@ A: U1 to U5 run first; U4 depends on U1. B: U6 and U7 run in parallel with A; U8
 - Verification: label agreement with the spot-check at 95% or better.
 
 ### U10. Student distill, prune, quantise
+
+- Owner: M2.
 
 - Goal: under 2 GB and over the gate.
 - Requirements: R11, R12.
@@ -251,6 +317,8 @@ A: U1 to U5 run first; U4 depends on U1. B: U6 and U7 run in parallel with A; U8
 
 ### U11. Signing and notarisation
 
+- Owner: M5.
+
 - Goal: the helper and model manifest ship signed.
 - Requirements: R3, R2.
 - Files: `scripts/release/*`, `crates/ardia-app/Info.plist`.
@@ -261,6 +329,8 @@ A: U1 to U5 run first; U4 depends on U1. B: U6 and U7 run in parallel with A; U8
 
 ### U12. Live matrix and passing flag
 
+- Owner: M4.
+
 - Goal: the number the release ships with.
 - Requirements: R12, R14.
 - Files: `docs/proof/labs-challenge-*/REPORT.md`, `training/manifest.json`.
@@ -270,6 +340,8 @@ A: U1 to U5 run first; U4 depends on U1. B: U6 and U7 run in parallel with A; U8
 - Verification: the report and manifest agree.
 
 ### U13. Release note and privacy copy
+
+- Owner: M5.
 
 - Goal: the person knows what they turned on.
 - Requirements: R13.

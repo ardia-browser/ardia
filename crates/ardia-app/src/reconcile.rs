@@ -3005,6 +3005,15 @@ impl crate::coordinator::Bridge {
         next
     }
 
+    pub(crate) fn history_removals(&self, profile: &ProfileId) -> u64 {
+        self.history_removals.get(profile).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn bump_history_removals(&mut self, profile: &ProfileId) {
+        let next = self.history_removals(profile).wrapping_add(1);
+        self.history_removals.insert(profile.clone(), next);
+    }
+
     pub(crate) fn forget_closed_tabs(&mut self, open: impl Fn(&TabId) -> bool) {
         self.media_access.retain(|tab, _| open(tab));
         self.scrolled_down.retain(|tab| open(tab));

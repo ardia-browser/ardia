@@ -226,3 +226,47 @@ fn every_held_tab_row_is_marked_and_a_release_unmarks_only_its_own(cx: &mut Test
         "still held"
     );
 }
+
+#[gpui::test]
+fn handoff_and_agent_overlays_cut_holes_in_a_native_page(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| host.enable_page_slots());
+    browser.redraw(cx);
+    cx.run_until_parked();
+    let (tab, page) = browser.host.measured_page_slots()[0].clone();
+    assert!(browser.host.measured_page_holes_for(&tab).is_empty());
+
+    for (overlay, name) in [(card("h1"), "the card"), (collapsed("h1"), "the pill")] {
+        browser.host.set_page_overlay(tab.clone(), overlay);
+        browser.redraw(cx);
+        cx.run_until_parked();
+        let holes = browser.host.measured_page_holes_for(&tab);
+        assert!(
+            holes.iter().any(|hole| hole.radius > 0.0
+                && hole.frame.x > page.x + page.width / 2.0
+                && hole.frame.y < page.y + page.height / 3.0),
+            "{name} cuts its hole at the top right of {page:?}: {holes:?}"
+        );
+    }
+
+    browser.host.set_page_overlay(
+        tab.clone(),
+        PageOverlay {
+            agent: true,
+            cursor: Some((40, 60)),
+            ..Default::default()
+        },
+    );
+    browser.redraw(cx);
+    cx.run_until_parked();
+    let holes = browser.host.measured_page_holes_for(&tab);
+    assert!(
+        holes.len() >= 5,
+        "four edge strips and the cursor: {holes:?}"
+    );
+    assert!(
+        holes
+            .iter()
+            .all(|hole| hole.frame.width.min(hole.frame.height) <= 32.0),
+        "the edge and cursor cut only narrow holes: {holes:?}"
+    );
+}

@@ -1355,6 +1355,7 @@ fn handoff_card(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
         .shadow(vec![shadow(p.shadow, 10.0, 48.0)])
         .flex()
         .flex_col()
+        .child(crate::content::web_slot::page_hole(radius::sheet()))
         .child(
             div()
                 .flex()
@@ -1456,6 +1457,9 @@ fn handoff_pill(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
         .flex()
         .items_center()
         .gap(px(space::S))
+        .child(crate::content::web_slot::page_hole(
+            CONTROL_PILL_HEIGHT / 2.0,
+        ))
         .child(icon(Icon::Shield, 12.0, p.text_secondary))
         .child(
             div()
@@ -1493,11 +1497,23 @@ fn agent_edge(c: &Chrome, page: Rect) -> AnyElement {
             .w(px(page.w))
             .h(px(page.h))
             .border(px(AGENT_EDGE))
-            .border_color(c.p.accent.opacity(0.45)),
+            .border_color(c.p.accent.opacity(0.45))
+            .child(edge_hole().top_0().left_0().w_full().h(px(AGENT_EDGE)))
+            .child(edge_hole().bottom_0().left_0().w_full().h(px(AGENT_EDGE)))
+            .child(edge_hole().top_0().left_0().h_full().w(px(AGENT_EDGE)))
+            .child(edge_hole().top_0().right_0().h_full().w(px(AGENT_EDGE))),
         c,
     )
     .debug_selector(|| "agent-edge".into())
     .into_any_element()
+}
+
+/// A strip along one side of the agent edge. Only the strip is cut out of a
+/// native page, so the page under the edge stays visible and clickable.
+fn edge_hole() -> gpui::Div {
+    div()
+        .absolute()
+        .child(crate::content::web_slot::page_hole(0.0))
 }
 
 fn agent_cursor(c: &Chrome, page: Rect, point: (i32, i32)) -> AnyElement {
@@ -1513,6 +1529,7 @@ fn agent_cursor(c: &Chrome, page: Rect, point: (i32, i32)) -> AnyElement {
         .border(px(AGENT_EDGE))
         .border_color(c.p.accent)
         .bg(c.p.accent.opacity(0.25))
+        .child(crate::content::web_slot::page_hole(AGENT_CURSOR / 2.0))
         .into_any_element()
 }
 

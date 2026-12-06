@@ -2,6 +2,7 @@ pub mod air_traffic;
 pub mod bookmarks;
 pub mod cascade;
 pub mod challenge;
+pub mod challenge_auto;
 pub mod devtools;
 pub mod devtools_inspect;
 pub mod downloads;

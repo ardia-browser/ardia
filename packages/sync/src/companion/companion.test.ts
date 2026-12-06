@@ -1006,6 +1006,7 @@ test("retirement tombstones the phone's own tabs record while tabs are disabled"
 
 test("the app's re-enabled sync policy overrides a stale profile snapshot policy", async () => {
   const { phone } = await joined();
+  await phone.cycle();
   const state = phone.state();
   state.scopes.app!.disabledPrefixes = [];
   state.scopes[s1]!.disabledPrefixes = ["bm:"];

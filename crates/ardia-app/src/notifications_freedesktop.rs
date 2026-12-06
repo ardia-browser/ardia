@@ -1,5 +1,4 @@
-use std::collections::VecDeque;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -33,6 +32,8 @@ const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const PORTAL_INTERFACE: &str = "org.freedesktop.portal.Notification";
 const ACTIVATION_WAIT: Duration = Duration::from_secs(5);
 const CLOSE_ATTEMPTS: usize = 3;
+const MAX_WITHDRAWALS: usize = MAX_TRACKED * 4;
+const MAX_IN_FLIGHT_CLOSES: usize = 16;
 const MAX_ICON_BYTES: u64 = 1024 * 1024;
 static NEXT_ACTION: AtomicU32 = AtomicU32::new(1);
 static NEXT_PORTAL_ID: AtomicU32 = AtomicU32::new(1);
@@ -99,18 +100,10 @@ struct Shown {
     dismissible: bool,
     info: Vec<(String, String)>,
     eligible: bool,
-    closing: bool,
     clicked: bool,
     action: String,
     activation: Option<(Instant, String)>,
     since: Instant,
-}
-
-impl Shown {
-    fn withdraw(&mut self) {
-        self.eligible = false;
-        self.closing = true;
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,7 +152,7 @@ impl Tracked {
         self.shown
             .iter()
             .rev()
-            .find(|s| s.id == id && !s.closing)
+            .find(|s| s.id == id)
             .map(|s| s.server)
     }
 
@@ -169,11 +162,28 @@ impl Tracked {
         }
     }
 
+    fn queue_withdrawal(&mut self, server: u32, id: String) {
+        if !self.withdrawals.contains_key(&server) && self.withdrawals.len() >= MAX_WITHDRAWALS {
+            let drop_server = self
+                .withdrawals
+                .keys()
+                .copied()
+                .filter(|candidate| !self.closing_requests.contains_key(candidate))
+                .min()
+                .or_else(|| self.withdrawals.keys().copied().min());
+            if let Some(evicted) = drop_server {
+                self.withdrawals.remove(&evicted);
+                self.closing_requests.remove(&evicted);
+            }
+        }
+        self.withdrawals.insert(server, id);
+    }
+
     fn defer_withdrawal(&mut self, server: u32) {
         if let Some(index) = self.shown.iter().position(|entry| entry.server == server)
             && let Some(entry) = self.shown.remove(index)
         {
-            self.withdrawals.insert(server, entry.id);
+            self.queue_withdrawal(server, entry.id);
         }
     }
 
@@ -186,25 +196,27 @@ impl Tracked {
         info: Vec<(String, String)>,
         eligible: bool,
     ) -> Option<NotificationResponse> {
-        self.add_post(Shown {
-            id: id.to_owned(),
-            server,
-            dismissible,
-            info,
-            eligible,
-            closing: false,
-            clicked: false,
-            action: String::new(),
-            activation: None,
-            since: Instant::now(),
-        })
+        self.add_post(
+            Shown {
+                id: id.to_owned(),
+                server,
+                dismissible,
+                info,
+                eligible,
+                clicked: false,
+                action: String::new(),
+                activation: None,
+                since: Instant::now(),
+            },
+            false,
+        )
     }
 
-    fn add_post(&mut self, shown: Shown) -> Option<NotificationResponse> {
+    fn add_post(&mut self, shown: Shown, withdraw: bool) -> Option<NotificationResponse> {
         let server = shown.server;
         self.forget_server(server);
-        if shown.closing {
-            self.withdrawals.insert(server, shown.id);
+        if withdraw {
+            self.queue_withdrawal(server, shown.id);
             return None;
         }
         if let Some(previous) = self.server_of(&shown.id) {
@@ -223,29 +235,26 @@ impl Tracked {
     }
 
     fn suppress(&mut self, ids: &[String]) {
-        for shown in &mut self.shown {
-            if ids.contains(&shown.id) {
-                shown.withdraw();
-            }
+        let servers: Vec<_> = self
+            .shown
+            .iter()
+            .filter(|shown| ids.contains(&shown.id))
+            .map(|shown| shown.server)
+            .collect();
+        for server in servers {
+            self.defer_withdrawal(server);
         }
     }
 
     fn closing_servers(&self, ids: Option<&HashSet<String>>) -> Vec<u32> {
-        self.shown
+        let mut servers: Vec<u32> = self
+            .withdrawals
             .iter()
-            .filter(|shown| shown.closing && ids.is_none_or(|ids| ids.contains(&shown.id)))
-            .map(|shown| shown.server)
-            .chain(
-                self.withdrawals
-                    .iter()
-                    .filter(|(_, id)| ids.is_none_or(|ids| ids.contains(*id)))
-                    .map(|(server, _)| *server),
-            )
-            .collect()
-    }
-
-    fn replacement_needs_withdrawal_slot(&self, id: &str) -> bool {
-        self.withdrawals.len() >= MAX_TRACKED && self.server_of(id).is_some()
+            .filter(|(_, id)| ids.is_none_or(|ids| ids.contains(*id)))
+            .map(|(server, _)| *server)
+            .collect();
+        servers.sort_unstable();
+        servers
     }
 
     fn forget_server(&mut self, server: u32) {
@@ -325,7 +334,7 @@ impl Tracked {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 enum Backend {
     #[default]
     Desktop,
@@ -375,12 +384,48 @@ struct BackendState {
     service: Mutex<Service>,
 }
 
+#[derive(Default)]
+struct SlotSignal {
+    state: Mutex<(u64, Vec<std::task::Waker>)>,
+}
+
+impl SlotSignal {
+    fn generation(&self) -> u64 {
+        self.state.lock().0
+    }
+
+    fn notify(&self) {
+        let mut state = self.state.lock();
+        state.0 = state.0.wrapping_add(1);
+        for waker in state.1.drain(..) {
+            waker.wake();
+        }
+    }
+
+    async fn changed_since(&self, seen: u64) {
+        std::future::poll_fn(|cx| {
+            let mut state = self.state.lock();
+            if state.0 != seen {
+                std::task::Poll::Ready(())
+            } else {
+                if !state.1.iter().any(|w| w.will_wake(cx.waker())) {
+                    state.1.push(cx.waker().clone());
+                }
+                std::task::Poll::Pending
+            }
+        })
+        .await;
+    }
+}
+
 struct Shared {
     states: [BackendState; 2],
     preferred: Mutex<Backend>,
     responder: Option<Responder>,
     bus: Option<String>,
     withdrawal_backoff: Duration,
+    eviction_wait: Duration,
+    slot_signal: SlotSignal,
 }
 
 async fn bus_of(address: Option<&str>) -> zbus::Result<zbus::Connection> {
@@ -407,6 +452,7 @@ impl Shared {
         let mut known = state.service.lock();
         if known.owner != owner {
             state.tracked.lock().forget_all();
+            self.slot_signal.notify();
             *known = Service {
                 backend,
                 owner,
@@ -432,6 +478,13 @@ enum Job {
 }
 
 impl Job {
+    fn id(&self) -> &str {
+        match self {
+            Self::Show(note, _, _) => &note.id,
+            Self::Remove(_) => unreachable!(),
+        }
+    }
+
     fn rejected(self) {
         if let Self::Show(_, Some(done), _) = self {
             done(PostReport {
@@ -444,55 +497,11 @@ impl Job {
 
 #[derive(Default)]
 struct Pending {
-    posts: VecDeque<crate::counted::Counted<QueuedJob>>,
-    removals: Option<crate::counted::Counted<QueuedJob>>,
+    posts: VecDeque<crate::counted::Counted<Job>>,
+    removals: Option<crate::counted::Counted<Job>>,
     posting: Option<(String, Option<u64>, Arc<PostCancellation>)>,
-    withdrawal_started: [u64; 2],
-    withdrawal_completed: [u64; 2],
+    explicit_removals: HashSet<(Backend, u32)>,
     closed: bool,
-}
-
-#[derive(Default)]
-struct PostWait {
-    waited: [bool; 2],
-    pending: Option<(Capacity, u64)>,
-}
-
-#[derive(Clone, Copy)]
-enum Capacity {
-    Withdrawals(Backend),
-    Shown(Backend),
-}
-
-impl Capacity {
-    fn backend(self) -> Backend {
-        match self {
-            Self::Withdrawals(backend) | Self::Shown(backend) => backend,
-        }
-    }
-
-    fn is_full(self, shared: &Shared) -> bool {
-        match self {
-            Self::Withdrawals(backend) => {
-                shared.state(backend).tracked.lock().withdrawals.len() >= MAX_TRACKED
-            }
-            Self::Shown(_) => shared.active_count() >= MAX_TRACKED,
-        }
-    }
-}
-
-struct QueuedJob {
-    job: Job,
-    wait: PostWait,
-}
-
-impl QueuedJob {
-    fn id(&self) -> &str {
-        let Job::Show(note, _, _) = &self.job else {
-            unreachable!();
-        };
-        &note.id
-    }
 }
 
 #[derive(Default)]
@@ -508,81 +517,58 @@ impl JobQueue {
             drop(pending);
             post.rejected();
         } else {
-            pending
-                .posts
-                .push_back(crate::counted::Counted::new(QueuedJob {
-                    job: post,
-                    wait: PostWait::default(),
-                }));
+            pending.posts.push_back(crate::counted::Counted::new(post));
             self.ready.notify_one();
         }
     }
 
-    fn next_withdrawal_generation(&self, backend: Backend) -> u64 {
-        self.pending.lock().withdrawal_started[backend.index()] + 1
-    }
-
-    fn withdrawal_started(&self, backend: Backend) -> u64 {
+    fn begin_explicit_removals(
+        &self,
+        shared: &Shared,
+        backend: Backend,
+        ids: &HashSet<String>,
+    ) -> Vec<u32> {
         let mut pending = self.pending.lock();
-        let started = &mut pending.withdrawal_started[backend.index()];
-        *started += 1;
-        *started
+        let servers = shared
+            .state(backend)
+            .tracked
+            .lock()
+            .closing_servers(Some(ids));
+        for &server in &servers {
+            pending.explicit_removals.insert((backend, server));
+        }
+        servers
     }
 
-    fn withdrawal_finished(&self, backend: Backend, generation: u64) {
+    fn explicit_withdrawal_finished(&self, backend: Backend, server: u32) {
         let mut pending = self.pending.lock();
-        let completed = &mut pending.withdrawal_completed[backend.index()];
-        *completed = (*completed).max(generation);
-        self.ready.notify_one();
+        if pending.explicit_removals.remove(&(backend, server)) {
+            self.ready.notify_one();
+        }
     }
 
-    fn withdrawal_slot_freed(&self) {
-        let _pending = self.pending.lock();
-        self.ready.notify_one();
+    fn clear_explicit_removals(&self) {
+        let mut pending = self.pending.lock();
+        if !pending.explicit_removals.is_empty() {
+            pending.explicit_removals.clear();
+            self.ready.notify_one();
+        }
     }
 
-    fn flush_withdrawals(&self, generations: [u64; 2]) {
+    fn flush_withdrawals(&self) {
         let deadline = Instant::now() + WITHDRAWAL_SHUTDOWN_WAIT;
         let mut pending = self.pending.lock();
-        while pending
-            .withdrawal_completed
-            .iter()
-            .zip(generations)
-            .any(|(&completed, requested)| completed < requested)
-        {
+        while !pending.explicit_removals.is_empty() {
             if self.ready.wait_until(&mut pending, deadline).timed_out() {
                 break;
             }
         }
     }
 
-    fn defer(&self, job: Job, wait: PostWait) {
-        let mut pending = self.pending.lock();
-        if let Job::Show(_, _, cancelled) = &job
-            && cancelled.cancelled()
-        {
-            drop(pending);
-            if let Job::Show(_, Some(done), cancelled) = job
-                && !cancelled.explicitly_cancelled()
-            {
-                done(PostReport::default());
-            }
-            return;
-        }
-        if pending.closed || pending.posts.len() == MAX_PENDING {
-            drop(pending);
-            job.rejected();
-        } else {
-            pending
-                .posts
-                .push_front(crate::counted::Counted::new(QueuedJob { job, wait }));
-        }
-    }
-
     fn cancel_queued_post(&self, id: &str, token: u64) -> bool {
         let mut pending = self.pending.lock();
         let index = pending.posts.iter().position(|job| {
-            matches!(&job.get().job, Job::Show(note, _, _) if note.id == id && note.post_token() == Some(token))
+            matches!(job.get(), Job::Show(note, _, _) if note.id == id && note.post_token() == Some(token))
         });
         if index
             .and_then(|index| pending.posts.remove(index))
@@ -617,9 +603,12 @@ impl JobQueue {
             .filter(|id| posting.is_some_and(|(posting, _, _)| posting == *id))
             .cloned()
             .collect();
+        let mut suppressed = false;
         for state in &shared.states {
             let mut tracked = state.tracked.lock();
+            let before = tracked.shown.len();
             tracked.suppress(ids);
+            suppressed |= tracked.shown.len() < before;
             relevant.extend(
                 tracked
                     .shown
@@ -632,14 +621,11 @@ impl JobQueue {
         }
         if !relevant.is_empty() {
             if let Some(removals) = pending.removals.as_mut()
-                && let Job::Remove(ids) = &mut removals.get_mut().job
+                && let Job::Remove(ids) = removals.get_mut()
             {
                 ids.extend(relevant);
             } else {
-                pending.removals = Some(crate::counted::Counted::new(QueuedJob {
-                    job: Job::Remove(relevant),
-                    wait: PostWait::default(),
-                }));
+                pending.removals = Some(crate::counted::Counted::new(Job::Remove(relevant)));
             }
             self.ready.notify_one();
         }
@@ -647,41 +633,27 @@ impl JobQueue {
             self.ready.notify_one();
         }
         drop(pending);
+        if suppressed {
+            shared.slot_signal.notify();
+        }
         for job in cancelled {
-            job.run(|queued| {
-                if let Job::Show(_, Some(done), _) = queued.job {
+            job.run(|job| {
+                if let Job::Show(_, Some(done), _) = job {
                     done(PostReport::default());
                 }
             });
         }
     }
 
-    fn next(&self, shared: &Shared) -> Option<crate::counted::Counted<QueuedJob>> {
+    fn next(&self) -> Option<crate::counted::Counted<Job>> {
         let mut pending = self.pending.lock();
         pending.posting = None;
         loop {
             if let Some(removals) = pending.removals.take() {
                 return Some(removals);
             }
-            let mut blocked = HashSet::new();
-            let index = pending.posts.iter().position(|post| {
-                if !pending.closed
-                    && post
-                        .get()
-                        .wait
-                        .pending
-                        .is_some_and(|(capacity, generation)| {
-                            pending.withdrawal_completed[capacity.backend().index()] < generation
-                                && capacity.is_full(shared)
-                        })
-                {
-                    blocked.insert(post.get().id());
-                    return false;
-                }
-                !blocked.contains(post.get().id())
-            });
-            if let Some(post) = index.and_then(|index| pending.posts.remove(index)) {
-                if let Job::Show(note, _, cancelled) = &post.get().job {
+            if let Some(post) = pending.posts.pop_front() {
+                if let Job::Show(note, _, cancelled) = post.get() {
                     pending.posting = Some((note.id.clone(), note.post_token(), cancelled.clone()));
                 }
                 return Some(post);
@@ -919,6 +891,7 @@ fn owner_changed(shared: &Shared, message: &zbus::Message) -> bool {
         return false;
     }
     if let Ok((name, old, new)) = message.body().deserialize::<(String, String, String)>() {
+        let mut cleared = false;
         for backend in Backend::ALL {
             let state = shared.state(backend);
             let mut service = state.service.lock();
@@ -930,7 +903,11 @@ fn owner_changed(shared: &Shared, message: &zbus::Message) -> bool {
                 service.owner = None;
                 service.markup = None;
                 service.portal_version = None;
+                cleared = true;
             }
+        }
+        if cleared {
+            shared.slot_signal.notify();
         }
     }
     true
@@ -959,6 +936,7 @@ fn listen(shared: &Arc<Shared>, connection: &zbus::Connection) -> zbus::Result<A
                     if owner_changed(&heard, &message) {
                         continue;
                     }
+                    let mut released = false;
                     let response = Backend::ALL.into_iter().find_map(|backend| {
                         let (server, signal) = parse_signal(backend, &message)?;
                         let state = heard.state(backend);
@@ -968,8 +946,12 @@ fn listen(shared: &Arc<Shared>, connection: &zbus::Connection) -> zbus::Result<A
                         if service.owner.as_deref() != Some(sender) {
                             return None;
                         }
+                        released = matches!(signal, Signal::Closed(_));
                         state.tracked.lock().response(server, signal)
                     });
+                    if released {
+                        heard.slot_signal.notify();
+                    }
                     if let Some(response) = response {
                         heard.answer(response);
                     }
@@ -1129,34 +1111,24 @@ fn inline_icon(bytes: &[u8]) -> Option<Value<'static>> {
     ))))
 }
 
-struct WithdrawalLane {
-    deadline: Arc<Mutex<Option<Instant>>>,
-    wake: async_mpsc::Sender<crate::counted::Counted<()>>,
+#[derive(Default)]
+struct WithdrawalSchedule {
+    due: [HashMap<u32, Instant>; 2],
 }
 
-impl WithdrawalLane {
-    fn new() -> (Self, async_mpsc::Receiver<crate::counted::Counted<()>>) {
-        let (wake, changes) = async_mpsc::channel(1);
-        (
-            Self {
-                deadline: Arc::default(),
-                wake,
-            },
-            changes,
-        )
-    }
-
-    fn schedule(&mut self, at: Instant) {
-        let mut deadline = self.deadline.lock();
-        if deadline.is_none_or(|previous| at < previous) {
-            *deadline = Some(at);
-            let _ = self.wake.try_send(crate::counted::Counted::new(()));
+impl WithdrawalSchedule {
+    fn schedule_server(&mut self, backend: Backend, server: u32, at: Instant) {
+        let entry = self.due[backend.index()].entry(server).or_insert(at);
+        if at < *entry {
+            *entry = at;
         }
     }
 }
 
 struct Withdrawals {
-    lanes: [WithdrawalLane; 2],
+    shared: Arc<Shared>,
+    schedule: Arc<Mutex<WithdrawalSchedule>>,
+    wake: async_mpsc::Sender<crate::counted::Counted<()>>,
     _shutdown: oneshot::Sender<()>,
 }
 
@@ -1166,11 +1138,11 @@ impl Withdrawals {
         jobs: Arc<JobQueue>,
         connection: zbus::Connection,
     ) -> std::io::Result<Self> {
-        let (desktop, desktop_changes) = WithdrawalLane::new();
-        let (portal, portal_changes) = WithdrawalLane::new();
-        let desktop_deadline = desktop.deadline.clone();
-        let portal_deadline = portal.deadline.clone();
+        let schedule = Arc::new(Mutex::new(WithdrawalSchedule::default()));
+        let (wake, changes) = async_mpsc::channel(1);
         let (shutdown, stopping) = oneshot::channel();
+        let loop_shared = shared.clone();
+        let loop_schedule = schedule.clone();
         crate::counted::thread_under(
             "ardia-notification-withdrawals",
             crate::counted::token(),
@@ -1179,153 +1151,248 @@ impl Withdrawals {
                     async {
                         let _ = stopping.await;
                     },
-                    async {
-                        futures::future::join(
-                            withdrawal_lane(
-                                &shared,
-                                &jobs,
-                                &connection,
-                                Backend::Desktop,
-                                desktop_deadline,
-                                desktop_changes,
-                            ),
-                            withdrawal_lane(
-                                &shared,
-                                &jobs,
-                                &connection,
-                                Backend::Portal,
-                                portal_deadline,
-                                portal_changes,
-                            ),
-                        )
-                        .await;
-                    },
+                    withdrawals_loop(loop_shared, jobs, connection, loop_schedule, changes),
                 ))
             },
         )?;
         Ok(Self {
-            lanes: [desktop, portal],
+            shared,
+            schedule,
+            wake,
             _shutdown: shutdown,
         })
     }
 
     fn schedule(&mut self, backend: Backend, at: Instant) {
-        self.lanes[backend.index()].schedule(at);
+        let servers = self
+            .shared
+            .state(backend)
+            .tracked
+            .lock()
+            .closing_servers(None);
+        self.schedule_servers(backend, &servers, at);
+    }
+
+    fn schedule_servers(&mut self, backend: Backend, servers: &[u32], at: Instant) {
+        if servers.is_empty() {
+            return;
+        }
+        {
+            let mut schedule = self.schedule.lock();
+            for &server in servers {
+                schedule.schedule_server(backend, server, at);
+            }
+        }
+        let _ = self.wake.try_send(crate::counted::Counted::new(()));
     }
 }
 
-async fn withdrawal_lane(
-    shared: &Shared,
-    jobs: &JobQueue,
-    connection: &zbus::Connection,
-    backend: Backend,
-    deadline: Arc<Mutex<Option<Instant>>>,
+async fn withdrawals_loop(
+    shared: Arc<Shared>,
+    jobs: Arc<JobQueue>,
+    connection: zbus::Connection,
+    schedule: Arc<Mutex<WithdrawalSchedule>>,
     mut changes: async_mpsc::Receiver<crate::counted::Counted<()>>,
 ) {
+    use futures::future::FutureExt;
+
+    enum Event {
+        Changed(bool),
+        Done(Option<(Backend, u32, bool)>),
+        Timer,
+    }
+
+    let mut in_flight = [HashSet::new(), HashSet::new()];
+    let mut tasks = futures::stream::FuturesUnordered::new();
+    let mut channel_open = true;
     loop {
-        let (at, due) = {
-            let mut deadline = deadline.lock();
-            if deadline.is_some_and(|at| at <= Instant::now()) {
-                (deadline.take(), true)
-            } else {
-                (*deadline, false)
-            }
-        };
-        if let Some(at) = at {
-            if !due {
-                let open =
-                    futures_lite::future::or(async { changes.next().await.is_some() }, async {
-                        async_io::Timer::at(at).await;
-                        true
-                    })
-                    .await;
-                if !open {
-                    return;
+        let now = Instant::now();
+        let (ready_by_backend, earliest) = {
+            let mut due = schedule.lock();
+            let mut ready = [Vec::new(), Vec::new()];
+            let mut earliest: Option<Instant> = None;
+            for backend in Backend::ALL {
+                let idx = backend.index();
+                let mut available = MAX_IN_FLIGHT_CLOSES.saturating_sub(in_flight[idx].len());
+                let mut due_servers: Vec<u32> = due.due[idx]
+                    .iter()
+                    .filter_map(|(&server, &at)| (at <= now).then_some(server))
+                    .collect();
+                due_servers.sort_unstable();
+                let mut ready_servers = Vec::new();
+                for server in due_servers {
+                    if in_flight[idx].contains(&server) {
+                        due.due[idx].remove(&server);
+                        continue;
+                    }
+                    if available == 0 {
+                        break;
+                    }
+                    due.due[idx].remove(&server);
+                    ready_servers.push(server);
+                    available -= 1;
                 }
+                for &at in due.due[idx].values() {
+                    if at > now {
+                        earliest = Some(earliest.map_or(at, |prev| prev.min(at)));
+                    }
+                }
+                ready[idx] = ready_servers;
+            }
+            (ready, earliest)
+        };
+        for backend in Backend::ALL {
+            let idx = backend.index();
+            let ready_servers = &ready_by_backend[idx];
+            if ready_servers.is_empty() {
                 continue;
             }
-            let generation = jobs.withdrawal_started(backend);
             let state = shared.state(backend);
             let owner = state.service.lock().owner.clone();
-            if let Some(owner) = owner {
-                withdraw_batch(state, connection, backend, &owner, CLOSE_ATTEMPTS, || {
-                    jobs.withdrawal_slot_freed();
-                })
-                .await;
-                if !state.tracked.lock().closing_servers(None).is_empty() {
-                    let mut deadline = deadline.lock();
-                    deadline.get_or_insert_with(|| Instant::now() + shared.withdrawal_backoff);
+            let mut finished = Vec::new();
+            {
+                let mut tracked = state.tracked.lock();
+                for &server in ready_servers {
+                    if !tracked.withdrawals.contains_key(&server) {
+                        finished.push(server);
+                        continue;
+                    }
+                    if in_flight[idx].contains(&server) {
+                        continue;
+                    }
+                    let Some(owner) = owner.clone() else {
+                        finished.push(server);
+                        continue;
+                    };
+                    let claim = NEXT_WITHDRAWAL.fetch_add(1, Ordering::Relaxed);
+                    tracked.closing_requests.insert(server, claim);
+                    in_flight[idx].insert(server);
+                    let shared = shared.clone();
+                    let connection = connection.clone();
+                    tasks.push(Box::pin(async move {
+                        let (_, retry) = close_server(
+                            shared.state(backend),
+                            &connection,
+                            backend,
+                            &owner,
+                            server,
+                            claim,
+                            CLOSE_ATTEMPTS,
+                        )
+                        .await;
+                        (backend, server, retry)
+                    }));
                 }
             }
-            jobs.withdrawal_finished(backend, generation);
-        } else if changes.next().await.is_none() {
+            for server in finished {
+                jobs.explicit_withdrawal_finished(backend, server);
+            }
+        }
+        if !channel_open && tasks.is_empty() && earliest.is_none() {
             return;
+        }
+        let event = {
+            let change_fut = if channel_open {
+                futures::future::Either::Left(
+                    changes
+                        .next()
+                        .map(|message| Event::Changed(message.is_some())),
+                )
+            } else {
+                futures::future::Either::Right(futures::future::pending())
+            };
+            let task_fut = if tasks.is_empty() {
+                futures::future::Either::Right(futures::future::pending())
+            } else {
+                futures::future::Either::Left(tasks.next().map(Event::Done))
+            };
+            let timer_fut = match earliest {
+                Some(at) => futures::future::Either::Left(async move {
+                    async_io::Timer::at(at).await;
+                    Event::Timer
+                }),
+                None => futures::future::Either::Right(futures::future::pending()),
+            };
+            let change_fut = std::pin::pin!(change_fut);
+            let task_fut = std::pin::pin!(task_fut);
+            let timer_fut = std::pin::pin!(timer_fut);
+            futures_lite::future::or(change_fut, futures_lite::future::or(task_fut, timer_fut))
+                .await
+        };
+        match event {
+            Event::Changed(open) => {
+                if !open {
+                    channel_open = false;
+                    if tasks.is_empty() && earliest.is_none() {
+                        return;
+                    }
+                }
+            }
+            Event::Done(Some((backend, server, retry))) => {
+                in_flight[backend.index()].remove(&server);
+                if retry {
+                    schedule.lock().schedule_server(
+                        backend,
+                        server,
+                        Instant::now() + shared.withdrawal_backoff,
+                    );
+                }
+                jobs.explicit_withdrawal_finished(backend, server);
+            }
+            Event::Done(None) | Event::Timer => {}
         }
     }
 }
 
-async fn withdraw_batch(
+async fn close_server(
     state: &BackendState,
     connection: &zbus::Connection,
     backend: Backend,
     owner: &str,
+    server: u32,
+    claim: u64,
     attempts: usize,
-    slot_freed: impl Fn(),
-) {
-    let claim = NEXT_WITHDRAWAL.fetch_add(1, Ordering::Relaxed);
-    let servers = {
-        let known = state.service.lock();
-        if known.owner.as_deref() != Some(owner) {
-            return;
+) -> (bool, bool) {
+    let mut closed = false;
+    for attempt in 0..attempts {
+        if state.tracked.lock().closing_requests.get(&server) != Some(&claim) {
+            return (false, false);
         }
-        let mut tracked = state.tracked.lock();
-        let servers = tracked.closing_servers(None);
-        for &server in &servers {
-            tracked.closing_requests.insert(server, claim);
-        }
-        servers
-    };
-    let slot_freed = &slot_freed;
-    futures::future::join_all(servers.into_iter().map(|server| async move {
-        let mut closed = false;
-        for attempt in 0..attempts {
-            if state.tracked.lock().closing_requests.get(&server) != Some(&claim) {
-                return;
+        match within_wait(CALL_WAIT, close(connection, backend, owner, server)).await {
+            Some(Ok(())) => {
+                closed = true;
+                break;
             }
-            match within_wait(CALL_WAIT, close(connection, backend, owner, server)).await {
-                Some(Ok(())) => {
-                    closed = true;
-                    break;
-                }
-                None => break,
-                Some(Err(_)) if attempt + 1 < attempts => {
-                    async_io::Timer::after(Duration::from_millis(100)).await;
-                }
-                Some(Err(problem)) => {
-                    log::debug!("[notifications] a withdrawal will be retried: {problem}");
-                }
+            None => break,
+            Some(Err(_)) if attempt + 1 < attempts => {
+                async_io::Timer::after(Duration::from_millis(100)).await;
+            }
+            Some(Err(problem)) => {
+                log::debug!("[notifications] a withdrawal will be retried: {problem}");
             }
         }
-        {
-            let mut tracked = state.tracked.lock();
-            if tracked.closing_requests.get(&server) == Some(&claim) {
-                tracked.closing_requests.remove(&server);
-                if closed {
-                    tracked.forget_server(server);
-                }
-            }
-        }
+    }
+    let mut tracked = state.tracked.lock();
+    let still_claimed = tracked.closing_requests.get(&server) == Some(&claim);
+    if still_claimed {
+        tracked.closing_requests.remove(&server);
         if closed {
-            slot_freed();
+            tracked.forget_server(server);
         }
-    }))
-    .await;
+    }
+    let retry = !closed && still_claimed && tracked.withdrawals.contains_key(&server);
+    (closed, retry)
+}
+
+enum EvictionAttempt {
+    Closed(zbus::Result<()>),
+    SlotReleased,
+    TimedOut,
 }
 
 enum Slot {
     Available,
     Evicted(Backend),
-    Closing(Backend),
 }
 
 fn reserve_slot(
@@ -1342,17 +1409,6 @@ fn reserve_slot(
     {
         return Ok(Slot::Available);
     }
-    if let Some(backend) = Backend::ALL.into_iter().find(|&backend| {
-        shared
-            .state(backend)
-            .tracked
-            .lock()
-            .shown
-            .iter()
-            .any(|entry| entry.closing)
-    }) {
-        return Ok(Slot::Closing(backend));
-    }
     let mut candidates = Vec::new();
     for backend in Backend::ALL {
         let state = shared.state(backend);
@@ -1366,39 +1422,58 @@ fn reserve_slot(
                 .lock()
                 .shown
                 .iter()
-                .filter(|entry| entry.id != id && !entry.closing)
+                .filter(|entry| entry.id != id)
                 .map(|entry| (entry.since, backend, owner.clone(), entry.server)),
         );
     }
     candidates.sort_by_key(|&(since, _, _, _)| since);
     let deadline = Instant::now() + CALL_WAIT;
     for (_, backend, owner, server) in candidates {
+        let mut seen = shared.slot_signal.generation();
         if cancelled.cancelled() || shared.active_count() < MAX_TRACKED {
             return Ok(Slot::Available);
         }
         let tracker = &shared.state(backend).tracked;
-        if tracker.lock().withdrawals.len() >= MAX_TRACKED - 1 {
-            continue;
-        }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             break;
         }
-        let result = async_io::block_on(within_wait(
-            remaining.min(EVICTION_WAIT),
-            close(connection, backend, &owner, server),
-        ));
+        let attempt = async_io::block_on(within_wait(
+            remaining.min(shared.eviction_wait),
+            futures_lite::future::or(
+                async { EvictionAttempt::Closed(close(connection, backend, &owner, server).await) },
+                async {
+                    loop {
+                        shared.slot_signal.changed_since(seen).await;
+                        if cancelled.cancelled() || shared.active_count() < MAX_TRACKED {
+                            return EvictionAttempt::SlotReleased;
+                        }
+                        seen = shared.slot_signal.generation();
+                    }
+                },
+            ),
+        ))
+        .unwrap_or(EvictionAttempt::TimedOut);
+        if matches!(attempt, EvictionAttempt::SlotReleased)
+            || cancelled.cancelled()
+            || shared.active_count() < MAX_TRACKED
+        {
+            return Ok(Slot::Available);
+        }
         let mut tracked = tracker.lock();
-        match result {
-            Some(Ok(())) => {
+        match attempt {
+            EvictionAttempt::Closed(Ok(())) => {
                 tracked.forget_server(server);
                 return Ok(Slot::Available);
             }
-            Some(Err(zbus::Error::MethodError(..))) => tracked.demote_eviction_candidate(server),
-            _ => {
+            EvictionAttempt::Closed(Err(zbus::Error::MethodError(..))) => {
+                tracked.demote_eviction_candidate(server);
+            }
+            EvictionAttempt::Closed(Err(_)) | EvictionAttempt::TimedOut => {
                 tracked.defer_withdrawal(server);
                 return Ok(Slot::Evicted(backend));
             }
+            EvictionAttempt::SlotReleased => unreachable!(),
         }
     }
     if cancelled.cancelled() || shared.active_count() < MAX_TRACKED {
@@ -1436,7 +1511,7 @@ fn post_to(
     cancelled: &PostCancellation,
     done: &mut Option<PostDone>,
     withdrawals: &mut Withdrawals,
-) -> zbus::Result<Option<Capacity>> {
+) -> zbus::Result<()> {
     let owner = service
         .owner
         .as_deref()
@@ -1450,27 +1525,16 @@ fn post_to(
     let previous_backend = service.backend.other();
     let previous = shared.state(previous_backend);
     if cancelled.cancelled() {
-        return Ok(None);
-    }
-    if state.tracked.lock().withdrawals.len() >= MAX_TRACKED {
-        return Ok(Some(Capacity::Withdrawals(service.backend)));
-    }
-    if previous
-        .tracked
-        .lock()
-        .replacement_needs_withdrawal_slot(&note.id)
-    {
-        return Ok(Some(Capacity::Withdrawals(previous_backend)));
+        return Ok(());
     }
     match reserve_slot(shared, connection, &note.id, cancelled)? {
         Slot::Available => {}
         Slot::Evicted(backend) => {
             withdrawals.schedule(backend, Instant::now() + shared.withdrawal_backoff)
         }
-        Slot::Closing(backend) => return Ok(Some(Capacity::Shown(backend))),
     }
     if cancelled.cancelled() {
-        return Ok(None);
+        return Ok(());
     }
     let portal_server = (!desktop).then(|| NEXT_PORTAL_ID.fetch_add(1, Ordering::Relaxed));
     let action = if shared.responder.is_none() {
@@ -1597,18 +1661,20 @@ fn post_to(
                 .server_of(&note.id)
                 .filter(|previous| *previous != server);
             let closing = late || !cancelled.commit();
-            let answered = tracked.add_post(Shown {
-                id: note.id.clone(),
-                server,
-                dismissible: note.dismissible,
-                info: note.info.clone(),
-                eligible: !closing,
+            let answered = tracked.add_post(
+                Shown {
+                    id: note.id.clone(),
+                    server,
+                    dismissible: note.dismissible,
+                    info: note.info.clone(),
+                    eligible: !closing,
+                    clicked: false,
+                    action,
+                    activation: None,
+                    since: Instant::now(),
+                },
                 closing,
-                clicked: false,
-                action,
-                activation: None,
-                since: Instant::now(),
-            });
+            );
             (
                 answered,
                 if closing { Some(server) } else { superseded },
@@ -1650,7 +1716,7 @@ fn post_to(
     if cross_backend_predecessor.is_some() {
         withdrawals.schedule(previous_backend, Instant::now());
     }
-    Ok(None)
+    Ok(())
 }
 
 fn show(
@@ -1660,7 +1726,7 @@ fn show(
     cancelled: &PostCancellation,
     done: &mut Option<PostDone>,
     withdrawals: &mut Withdrawals,
-) -> zbus::Result<Option<Capacity>> {
+) -> zbus::Result<()> {
     let service = service_for_post(shared, connection, note.silent)?;
     let backend = service.backend;
     match post_to(
@@ -1699,12 +1765,11 @@ fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
     let mut connection: Option<zbus::Connection> = None;
     let mut listener = None;
     let mut withdrawals = None;
-    let mut explicit_removals = [0; 2];
-    while let Some(queued) = jobs.next(&shared) {
-        queued.run(|QueuedJob { job, mut wait }| {
+    while let Some(queued) = jobs.next() {
+        queued.run(|job| {
             if connection.as_ref().is_some_and(zbus::Connection::is_closed) {
                 withdrawals = None;
-                explicit_removals = [0; 2];
+                jobs.clear_explicit_removals();
                 connection = None;
                 listener = None;
                 for backend in Backend::ALL {
@@ -1741,33 +1806,14 @@ fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
             match job {
                 Job::Show(note, mut done, cancelled) => {
                     let shown = match (&connection, &mut withdrawals) {
-                        (Some(connection), Some(withdrawals)) => {
-                            match show(
-                                &shared,
-                                connection,
-                                &note,
-                                &cancelled,
-                                &mut done,
-                                withdrawals,
-                            ) {
-                                Ok(Some(capacity)) if !wait.waited[capacity.backend().index()] => {
-                                    let backend = capacity.backend();
-                                    wait.waited[backend.index()] = true;
-                                    wait.pending =
-                                        Some((capacity, jobs.next_withdrawal_generation(backend)));
-                                    if !cancelled.explicitly_cancelled() {
-                                        jobs.defer(Job::Show(note, done, cancelled), wait);
-                                        withdrawals.schedule(backend, Instant::now());
-                                    }
-                                    return;
-                                }
-                                Ok(Some(_)) => Err(zbus::Error::Failure(
-                                    "no notification withdrawal slot is available".into(),
-                                )),
-                                Ok(None) => Ok(()),
-                                Err(problem) => Err(problem),
-                            }
-                        }
+                        (Some(connection), Some(withdrawals)) => show(
+                            &shared,
+                            connection,
+                            &note,
+                            &cancelled,
+                            &mut done,
+                            withdrawals,
+                        ),
                         _ => Err(zbus::Error::Failure(
                             "no session bus or withdrawal worker".into(),
                         )),
@@ -1788,16 +1834,9 @@ fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
                 Job::Remove(ids) => {
                     if let Some(withdrawals) = &mut withdrawals {
                         for backend in Backend::ALL {
-                            if !shared
-                                .state(backend)
-                                .tracked
-                                .lock()
-                                .closing_servers(Some(&ids))
-                                .is_empty()
-                            {
-                                explicit_removals[backend.index()] =
-                                    jobs.next_withdrawal_generation(backend);
-                                withdrawals.schedule(backend, Instant::now());
+                            let servers = jobs.begin_explicit_removals(&shared, backend, &ids);
+                            if !servers.is_empty() {
+                                withdrawals.schedule_servers(backend, &servers, Instant::now());
                             }
                         }
                     }
@@ -1805,7 +1844,7 @@ fn work(shared: Arc<Shared>, jobs: Arc<JobQueue>) {
             }
         });
     }
-    jobs.flush_withdrawals(explicit_removals);
+    jobs.flush_withdrawals();
     drop(withdrawals);
     if let Some(connection) = connection {
         let _ = run(connection.close());
@@ -1821,6 +1860,8 @@ impl DesktopNotifications {
                 responder,
                 bus,
                 withdrawal_backoff: CALL_WAIT,
+                eviction_wait: EVICTION_WAIT,
+                slot_signal: SlotSignal::default(),
             }),
             jobs: Mutex::new(None),
         }
@@ -1933,13 +1974,36 @@ mod tests {
     struct PrivateBus {
         daemon: std::process::Child,
         address: String,
+        _config: tempfile::NamedTempFile,
     }
 
     impl PrivateBus {
         fn start() -> Self {
-            use std::io::BufRead;
+            use std::io::{BufRead, Write};
+            let mut config = tempfile::NamedTempFile::new().expect("bus config temp file");
+            config
+                .write_all(
+                    br#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"#,
+                )
+                .expect("write private bus config");
             let mut daemon = std::process::Command::new("dbus-daemon")
-                .args(["--session", "--nofork", "--print-address=1"])
+                .args([
+                    &format!("--config-file={}", config.path().display()),
+                    "--nofork",
+                    "--print-address=1",
+                ])
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null())
                 .spawn()
@@ -1951,6 +2015,7 @@ mod tests {
             Self {
                 daemon,
                 address: address.trim().to_owned(),
+                _config: config,
             }
         }
     }
@@ -2061,12 +2126,21 @@ mod tests {
         }
 
         fn call(&self, backend: Backend, method: &str) {
+            self.call_args(backend, method, &());
+        }
+
+        fn call_args<B: serde::Serialize + zbus::zvariant::DynamicType>(
+            &self,
+            backend: Backend,
+            method: &str,
+            body: &B,
+        ) {
             run(async {
                 let conn = zbus::connection::Builder::address(self.bus.address.as_str())?
                     .build()
                     .await?;
                 let (dest, path, iface) = backend.endpoint();
-                conn.call_method(Some(dest), path, Some(iface), method, &())
+                conn.call_method(Some(dest), path, Some(iface), method, body)
                     .await?;
                 zbus::Result::Ok(())
             })
@@ -2170,17 +2244,6 @@ mod tests {
         fn wait_withdrawals(&self, backend: Backend) {
             wait_until(SHORT_WAIT, || {
                 self.tracked(backend).closing_servers(None).is_empty()
-            });
-        }
-
-        fn wait_capacity(&self) {
-            let jobs = self.notifier.jobs.lock().as_ref().unwrap().clone();
-            wait_until(SHORT_WAIT, || {
-                jobs.pending
-                    .lock()
-                    .posts
-                    .iter()
-                    .any(|j| j.get().wait.pending.is_some())
             });
         }
 
@@ -2458,6 +2521,17 @@ mod tests {
                                 conn.reply(&msg.header(), &(server,)).await?;
                             }
                         }
+                        "EmitClosed" => {
+                            let (server, reason): (u32, u32) = message.body().deserialize()?;
+                            conn.emit_signal(
+                                Option::<&str>::None,
+                                path,
+                                iface,
+                                "NotificationClosed",
+                                &(server, reason),
+                            )
+                            .await?;
+                        }
                         "ClickDeferred" | "ReleaseAndClick" => {
                             let release = control == "ReleaseAndClick";
                             if release {
@@ -2564,19 +2638,18 @@ mod tests {
             dismissible: true,
             info: vec![("post".into(), action.into())],
             eligible: true,
-            closing: false,
             clicked: false,
             action: action.into(),
             activation: None,
             since: Instant::now(),
         };
         let act = |a: &str, tok: Option<&str>| Signal::Action(a.into(), tok.map(str::to_owned));
-        t.add_post(make("open-1"));
+        t.add_post(make("open-1"), false);
         t.begin_post(Some(51), "open-3");
         assert!(t.response(51, act("open-2", Some("old-token"))).is_none());
         assert!(t.early.is_empty());
         assert!(t.response(51, act("open-3", None)).is_none());
-        let r = t.add_post(make("open-3")).unwrap();
+        let r = t.add_post(make("open-3"), false).unwrap();
         assert_eq!((r.info[0].1.as_str(), r.activation_token), ("open-3", None));
         assert!(t.response(51, act("open-3", None)).is_none());
         assert_eq!(t.server_of("replace"), Some(51));
@@ -2653,9 +2726,8 @@ mod tests {
                 n.post_rich(&note(&id.to_string()));
             }
         };
-        let pop =
-            |q: &JobQueue, n: &DesktopNotifications| q.next(&n.shared).unwrap().into_inner().job;
-        let back_id = |q: &JobQueue| match &q.pending.lock().posts.back().unwrap().get().job {
+        let pop = |q: &JobQueue, _: &DesktopNotifications| q.next().unwrap().into_inner();
+        let back_id = |q: &JobQueue| match q.pending.lock().posts.back().unwrap().get() {
             Job::Show(n, _, _) => n.id.clone(),
             _ => panic!("expected queued show"),
         };
@@ -2765,28 +2837,29 @@ mod tests {
 
     #[test]
     fn failed_evictions_stay_actionable_and_do_not_block_other_closes() {
-        let env = Env::single(Desktop, false);
-        let (conn, owner) = env.adopt_and_fill(Desktop, 1000);
+        let mut env = Env::single(Desktop, false);
+        env.set_backoff(60_000);
+        let (conn, _) = env.adopt_and_fill(Desktop, 1000);
         let shared = &env.notifier.shared;
         reserve_slot(shared, &conn, "new", &PostCancellation::default()).unwrap();
         env.heard.close(1000);
         env.heard.close(1001);
-        {
-            let mut t = env.tracked(Desktop);
-            assert!(t.response(1000, click()).is_some());
-            t.suppress(&["0", "2"].map(str::to_owned));
-        }
-        let work = withdraw_batch(shared.state(Desktop), &conn, Desktop, &owner, 1, || {});
-        async_io::block_on(work);
-        let mut attempted: Vec<_> = (0..2)
-            .map(|_| match env.heard.recv() {
-                Heard::Close(id) => id,
+        assert!(env.tracked(Desktop).response(1000, click()).is_some());
+        env.post_notify(&note("start-worker"), false);
+        env.remove(&["0", "2"]);
+        let mut attempted: Vec<u32> = Vec::new();
+        for _ in 0..CLOSE_ATTEMPTS + 1 {
+            match env.heard.recv() {
+                Heard::Close(id) => attempted.push(id),
                 other => panic!("expected close, got {other:?}"),
-            })
-            .collect();
-        attempted.sort_unstable();
-        assert_eq!(attempted, [1000, 1002]);
-        assert_eq!(env.tracked(Desktop).closing_servers(None), [1000]);
+            }
+        }
+        assert!(attempted.contains(&1000));
+        assert!(attempted.contains(&1002));
+        assert!(env.tracked(Desktop).server_of("2").is_none());
+        wait_until(SHORT_WAIT, || {
+            env.tracked(Desktop).closing_servers(None) == [1000]
+        });
     }
 
     #[test]
@@ -3063,121 +3136,132 @@ mod tests {
     }
 
     #[test]
-    fn a_replacement_cancelled_during_cleanup_never_reaches_the_daemon() {
+    fn explicit_shutdown_removal_runs_while_an_earlier_close_reply_is_held() {
         let env = Env::both_adopted();
-        env.prefer(Desktop);
-        env.post_notify(&note("same-tag"), false);
-        env.fill(Desktop, 0..MAX_TRACKED, 2000, false, true);
-        env.call(Desktop, "HoldAllCloses");
-        let report = env.report(&tokenized(note("same-tag"), 7));
-        assert!(matches!(env.heard.recv(), Heard::Close(_)));
-        env.prefer(Portal);
-        assert!(!recv_in(&env.report(&note("unrelated")), FAST_WAIT).failed);
-        assert!(env.notifier.cancel_queued_post("same-tag", 7));
-        let err = report.recv_timeout(CALL_WAIT);
-        assert!(matches!(err, Err(mpsc::RecvTimeoutError::Disconnected)));
-        let no_notify = env
+        let first = env.post_portal(&note("first"));
+        let second = env.post_portal(&note("second"));
+        env.call(Portal, "HoldClose");
+        env.remove(&["first"]);
+        env.heard.remove_portal(&first);
+        env.remove(&["second"]);
+        drop(env.notifier);
+        env.heard.remove_portal_in(SHORT_WAIT, &second);
+    }
+
+    #[test]
+    fn a_persistently_failing_close_does_not_block_later_evictions_at_capacity() {
+        let env = Env::single(Desktop, false);
+        env.post_notify(&note("initial"), false);
+        {
+            let mut t = env.tracked(Desktop);
+            t.add("uncloseable", 1000, true, Vec::new(), true);
+            for slot in 0..MAX_TRACKED - 2 {
+                t.add(
+                    &format!("shown-{slot}"),
+                    2000 + slot as u32,
+                    true,
+                    Vec::new(),
+                    true,
+                );
+            }
+        }
+        env.remove(&["uncloseable"]);
+        env.heard.close(1000);
+        assert!(!recv(&env.report(&note("fill-back-to-64"))).failed);
+        assert!(!recv(&env.report(&note("post-after-failing-close"))).failed);
+        let t = env.tracked(Desktop);
+        assert_eq!(t.shown.len(), MAX_TRACKED);
+        assert!(t.server_of("post-after-failing-close").is_some());
+        assert_eq!(t.server_of("uncloseable"), None);
+    }
+
+    #[test]
+    fn full_withdrawal_backlog_and_shown_capacity_on_same_backend_do_not_exhaust_retries() {
+        let env = Env::single(Desktop, false);
+        let _adopted = env.adopt_and_fill(Desktop, 2000);
+        {
+            let mut t = env.tracked(Desktop);
+            for slot in 0..MAX_TRACKED {
+                t.withdrawals
+                    .insert(3000 + slot as u32, format!("stalled-{slot}"));
+            }
+        }
+        env.call(Desktop, "FailCloseBatch");
+        for id in ["first-replacement", "second-replacement"] {
+            assert!(!recv(&env.report(&note(id))).failed);
+        }
+        let notifications = env
             .heard
             .0
             .try_iter()
-            .all(|e| matches!(e, Heard::Close(_) | Heard::Portal(_)));
-        assert!(no_notify);
-        assert_eq!(env.tracked(Desktop).server_of("same-tag"), Some(42));
+            .filter(|e| matches!(e, Heard::Notify { .. }))
+            .count();
+        assert_eq!(notifications, 2);
+        assert_eq!(env.tracked(Desktop).shown.len(), MAX_TRACKED);
     }
 
     #[test]
-    fn a_full_inactive_withdrawal_list_drains_before_replacing_its_notification() {
-        for inactive in Backend::ALL {
-            let env = Env::both_adopted();
-            let active = inactive.other();
-            env.prefer(active);
-            env.tracked(inactive)
-                .add("replace", 1200, false, Vec::new(), false);
-            env.fill(inactive, 0..MAX_TRACKED, 2000, false, true);
-            let needs = env
-                .tracked(inactive)
-                .replacement_needs_withdrawal_slot("replace");
-            assert!(needs);
-            if inactive == Portal {
-                env.call(Portal, "SlowNextPortalRemoval");
-            }
-            let report = env.report(&note("replace"));
-            match (inactive, env.heard.recv()) {
-                (Desktop, Heard::Close(s)) if s >= 2000 => {}
-                (Portal, Heard::RemovePortal(_)) => {}
-                other => panic!("unexpected withdrawal event: {other:?}"),
-            }
-            assert!(!recv(&report).failed);
-            let server = env.tracked(active).server_of("replace");
-            let replaced = if active == Desktop {
-                server == Some(42)
-            } else {
-                server.is_some()
-            };
-            assert!(replaced);
-            let t = env.tracked(inactive);
-            assert!(t.withdrawals.len() < MAX_TRACKED);
-            assert_eq!(t.server_of("replace"), None);
-        }
+    fn explicit_removal_during_a_failed_eviction_does_not_evict_another_entry() {
+        let env = Env::single(Desktop, false);
+        let (conn, _) = env.adopt_and_fill(Desktop, 2000);
+        env.call(Desktop, "HoldClose");
+        let shared = env.notifier.shared.clone();
+        let reserve = std::thread::spawn(move || {
+            reserve_slot(&shared, &conn, "new", &PostCancellation::default())
+        });
+        env.heard.close(2000);
+        env.tracked(Desktop).suppress(&["0".into()]);
+        env.call(Desktop, "FailHeldClose");
+        assert!(matches!(reserve.join().unwrap(), Ok(Slot::Available)));
+        assert!(env.heard.empty());
     }
 
     #[test]
-    fn a_capacity_wait_ignores_the_batch_that_started_before_the_post() {
-        let env = Env::both_adopted();
-        env.post_portal(&note("portal"));
+    fn notification_closed_wakes_a_capacity_blocked_post_before_the_close_reply() {
+        let mut env = Env::single(Desktop, false);
+        Arc::get_mut(&mut env.notifier.shared)
+            .unwrap()
+            .eviction_wait = CALL_WAIT;
+        let _adopted = env.adopt_and_fill(Desktop, 2000);
+        env.call(Desktop, "HoldClose");
+        let report = env.report(&note("waiting"));
+        env.heard.close(2000);
+        env.call_args(Desktop, "EmitClosed", &(2001u32, 3u32));
+        assert!(matches!(
+            env.heard.recv_in(SHORT_WAIT),
+            Heard::Notify { .. }
+        ));
+        assert!(!recv_in(&report, SHORT_WAIT).failed);
         {
-            let mut t = env.tracked(Portal);
-            t.add("first-batch", 1200, false, Vec::new(), false);
-            t.defer_withdrawal(1200);
+            let t = env.tracked(Desktop);
+            assert_eq!(t.server_of("0"), Some(2000));
+            assert_eq!(t.server_of("1"), None);
+            assert!(t.withdrawals.is_empty());
         }
-        env.call(Portal, "HoldClose");
-        env.remove(&["first-batch"]);
-        env.heard.remove_portal(&portal_id(1200));
-        env.tracked(Portal)
-            .add("replace", 1201, false, Vec::new(), false);
-        env.fill(Portal, 0..MAX_TRACKED - 1, 2000, false, true);
-        let report = env.report(&note("replace"));
-        env.wait_capacity();
-        env.call(Portal, "FailCloseBatch");
-        env.call(Portal, "FailHeldClose");
-        assert!(!recv(&report).failed);
-        env.wait_withdrawals(Portal);
+        env.call(Desktop, "FinishClose");
     }
 
     #[test]
-    fn a_post_at_capacity_waits_for_a_closing_slot_without_evicting() {
-        for closing in [1, MAX_TRACKED] {
-            let env = Env::both_adopted();
-            env.prefer(Desktop);
-            env.post_notify(&note("first"), false);
-            env.fill(Desktop, 1..MAX_TRACKED, 2000, false, false);
-            let ids: Vec<_> = std::iter::once("first".into())
-                .chain((1..closing).map(|s| s.to_string()))
-                .collect();
-            env.call(Desktop, "HoldAllCloses");
-            env.notifier.remove(&ids);
-            let withdrawn: HashSet<_> = (0..closing)
-                .map(|_| match env.heard.recv() {
-                    Heard::Close(s) => s,
-                    e => panic!("expected a withdrawal, got {e:?}"),
-                })
-                .collect();
-            let expected = std::iter::once(42)
-                .chain((1..closing).map(|s| 2000 + s as u32))
-                .collect();
-            assert_eq!(withdrawn, expected);
-            let report = env.report(&note("new"));
-            env.wait_capacity();
-            assert!(env.heard.empty());
-            env.call(Desktop, "FinishOneClose");
-            assert!(!recv_in(&report, SHORT_WAIT).failed);
-            let t = env.tracked(Desktop);
-            assert_eq!(t.shown.len(), MAX_TRACKED);
-            assert!(t.server_of("new").is_some());
-            let intact = (closing..MAX_TRACKED)
-                .all(|s| t.server_of(&s.to_string()) == Some(2000 + s as u32));
-            assert!(intact);
+    fn withdrawal_queue_cap_drops_oldest_unclaimed_entry_first() {
+        let mut t = Tracked::default();
+        for server in 1..=(MAX_WITHDRAWALS as u32) {
+            t.queue_withdrawal(server, format!("w-{server}"));
         }
+        t.closing_requests.insert(1, 99);
+        t.queue_withdrawal(MAX_WITHDRAWALS as u32 + 1, "overflow-1".into());
+        assert_eq!(t.withdrawals.len(), MAX_WITHDRAWALS);
+        assert!(t.withdrawals.contains_key(&1));
+        assert!(!t.withdrawals.contains_key(&2));
+        assert!(t.withdrawals.contains_key(&(MAX_WITHDRAWALS as u32 + 1)));
+
+        for &server in t.withdrawals.keys() {
+            t.closing_requests.insert(server, 100);
+        }
+        t.queue_withdrawal(MAX_WITHDRAWALS as u32 + 2, "overflow-2".into());
+        assert_eq!(t.withdrawals.len(), MAX_WITHDRAWALS);
+        assert!(!t.withdrawals.contains_key(&1));
+        assert!(!t.closing_requests.contains_key(&1));
+        assert!(t.withdrawals.contains_key(&(MAX_WITHDRAWALS as u32 + 2)));
     }
 
     #[test]

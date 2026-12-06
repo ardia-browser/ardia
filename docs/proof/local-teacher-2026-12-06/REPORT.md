@@ -27,3 +27,11 @@ The 7B teacher is too weak: it over-selects on the first grid and fails to emit 
 ## Next
 
 The 32B abliterated teacher (`huihui-ai/Qwen2.5-VL-32B-Instruct-abliterated`, Q4_K_M 20 GB plus mmproj) fits L4 at 20.8 GB and is the next run, served by llama.cpp rather than transformers to keep memory under 23 GB. If L4 cannot hold it with KV room, retry A100 at a different hour or use the 7B with a stricter prompt and a repair pass.
+
+## 32B attempt
+
+- A second L4 (23 GB) was acquired for `huihui-ai/Qwen2.5-VL-32B-Instruct-abliterated` at 4-bit (bitsandbytes NF4, about 18 GB with KV room).
+- The VM lost its Jupyter connection during the 20 GB download twice, and a kernel restart did not recover it. A third L4 creation never became ready while the T4 sessions held slots.
+- Total spend across trials: 9.40 CU (2,659.85 to 2,650.45). Teardown: 0 active, audit PASS.
+
+Next: run the 32B from a background process started with `nohup` so the Jupyter exec timeout cannot kill the download, after a fresh kernel, and poll the log file instead of holding the connection.

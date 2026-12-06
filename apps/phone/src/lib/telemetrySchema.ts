@@ -107,7 +107,7 @@ export const EVENT_FIELDS = {
     mac_interface_style: { kind: "enum", values: ["glass", "classic", "none"] },
     color_scheme: { kind: "enum", values: ["match_mac", "system", "light", "dark"] },
     material_colors: { kind: "enum", values: ["wallpaper", "profile", "fallback", "not_material"] },
-    material_inks_fixed: { kind: "count" },
+    material_inks_fixed: { kind: "count", onlyWhereOffered: true },
     color_choice: { kind: "enum", values: ["match_mac", "preset", "custom"] },
     theme_fixed_scheme: { kind: "flag" },
     glass_render: { kind: "enum", values: ["lens", "frost", "clear", "solid", "classic", "native", "none"] },
@@ -326,6 +326,9 @@ export function usageProps(counts: DailyCounts, platform: string): EventProps<"u
   const hidden = notOfferedOn(platform);
   return Object.fromEntries(COUNTED.filter((field) => !hidden.includes(field)).map((field) => [field, counts[field]])) as unknown as EventProps<"usage_counts">;
 }
+
+export const materialInkLaunchProps = (platform: string, materialColors: string, inksFixed: number): Pick<EventProps<"app_launched">, "material_inks_fixed"> =>
+  platform === "android" ? { material_inks_fixed: materialColors === "wallpaper" ? inksFixed : 0 } : {};
 
 export const passwordsUsageProps = (counts: DailyCounts) =>
   Object.fromEntries(PASSWORDS_COUNTED.map((field) => [field, counts[field] ?? 0])) as Record<(typeof PASSWORDS_COUNTED)[number], number>;

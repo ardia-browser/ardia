@@ -55,7 +55,7 @@ export const ALL_COUNTED = [...COUNTED, ...PASSWORDS_COUNTED] as const;
 export type Counted = (typeof ALL_COUNTED)[number];
 
 const PLATFORM_ONLY_FIELDS = {
-  ios: ["perf_backdrop", "page_blanks_recovered", "browse_for_me_opened", "page_summaries_pinched", "talk_to_me_answers_read", "page_covers_capped", "glass_captures_over_budget", "glass_lens_bridged", "glass_lens_withheld", "glass_doze_misses", "launch_looks_stale", "full_page_pdf_provided", "page_swipes_overlapped"],
+  ios: ["perf_backdrop", "page_blanks_recovered", "page_covers_capped", "glass_captures_over_budget", "glass_lens_bridged", "glass_lens_withheld", "glass_doze_misses", "launch_looks_stale", "full_page_pdf_provided", "page_swipes_overlapped"],
   android: ["app_update_checks", "app_update_offers_shown", "app_update_offers_opened", "app_update_handoffs_failed", "app_update_installs_started", "app_update_installs_cancelled", "app_update_installs_failed", "app_update_installs_completed", "app_update_checksums_refused", "material_inks_fixed", "page_summaries_chatgpt", "start_logo_taps", "gemini_nano_not_offered", "glass_plates_pulled", "scroll_capture_started", "standby_icons_uncached", "page_tone_samples_discarded", "page_blank_frames_held"],
 } as const;
 

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createGate, type GateDeps } from "./telemetryGate.ts";
-import type { PhoneRecord } from "./telemetrySchema.ts";
+import type { Counted, PhoneRecord } from "./telemetrySchema.ts";
 
 const DAY = 86_400_000;
 const START = Date.parse("2026-12-01T10:00:00.000Z");
 
-async function usageRecordOn(platform: "ios" | "android"): Promise<PhoneRecord> {
+async function usageRecordOn(platform: "ios" | "android", fields: Counted[] = []): Promise<PhoneRecord> {
   const stored = new Map<string, string>();
   const posts: string[] = [];
   const timers: (() => void)[] = [];
@@ -29,6 +29,7 @@ async function usageRecordOn(platform: "ios" | "android"): Promise<PhoneRecord> 
   gate.load();
   gate.setSharing(true, "settings");
   gate.count("tabs_opened");
+  for (const field of fields) gate.count(field);
   clock += DAY;
   gate.rollDaily();
   while (timers.length) {
@@ -48,8 +49,11 @@ async function usageRecordOn(platform: "ios" | "android"): Promise<PhoneRecord> 
 }
 
 test("on Android, usage counts leave out iPhone-only counts instead of sending them as 0", async () => {
-  const properties = (await usageRecordOn("android")).properties;
+  const properties = (await usageRecordOn("android", ["browse_for_me_opened", "page_summaries_pinched", "talk_to_me_answers_read"])).properties;
   assert.equal(properties.glass_doze_misses, undefined, "iPhone-only count sent on Android");
+  assert.equal(properties.browse_for_me_opened, 1);
+  assert.equal(properties.page_summaries_pinched, 1);
+  assert.equal(properties.talk_to_me_answers_read, 1);
   assert.equal(properties.app_update_checks, 0);
   assert.equal(properties.app_update_installs_completed, 0);
 });

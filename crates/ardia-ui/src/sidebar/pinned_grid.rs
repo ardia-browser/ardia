@@ -11,7 +11,6 @@ use ardia_theme::motion::Spring;
 use ardia_theme::{
     DockFill, DockGlyph, DockRing, DockSelection, IconTheme, SelectionStyle, dock_selection,
 };
-use ardia_theme::motion::Spring;
 use gpui::{
     AnimationExt, AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement,
     SharedString, SpringAnimation, SpringConfig, Styled, div, prelude::*,

@@ -106,6 +106,8 @@ struct MockState {
     pages_pick_display_media: bool,
     tracing: bool,
     extension_popups: BTreeMap<String, String>,
+    tab_side_panels: BTreeMap<(EngineTabId, String), String>,
+    side_panels_off_by_default: BTreeSet<String>,
     leave_prompts: BTreeMap<EngineTabId, LeaveAsker>,
     chosen_files: Vec<PathBuf>,
     refuses_popup_windows: bool,
@@ -587,6 +589,20 @@ impl MockBrowserEngine {
                 .insert(extension_id.to_owned(), url.to_owned()),
             None => state.extension_popups.remove(extension_id),
         };
+    }
+
+    pub fn set_side_panel_off_by_default(&self, extension_id: &str) {
+        self.state
+            .lock()
+            .side_panels_off_by_default
+            .insert(extension_id.to_owned());
+    }
+
+    pub fn set_tab_side_panel(&self, tab: EngineTabId, extension_id: &str, path: &str) {
+        self.state
+            .lock()
+            .tab_side_panels
+            .insert((tab, extension_id.to_owned()), path.to_owned());
     }
 
     pub fn set_asks_before_leaving(&self, tab: EngineTabId, asks: bool) -> EngineResult<()> {
@@ -2193,9 +2209,14 @@ impl BrowserEngine for MockBrowserEngine {
     }
 
     fn side_panel_url(&self, tab: EngineTabId, extension_id: &str) -> EngineResult<Option<String>> {
-        self.state.lock().tab(tab)?;
-        Ok((!extension_id.is_empty())
-            .then(|| format!("chrome-extension://{extension_id}/panel.html")))
+        let mut state = self.state.lock();
+        state.tab(tab)?;
+        let path = match state.tab_side_panels.get(&(tab, extension_id.to_owned())) {
+            Some(path) => path.as_str(),
+            None if state.side_panels_off_by_default.contains(extension_id) => return Ok(None),
+            None => "panel.html",
+        };
+        Ok((!extension_id.is_empty()).then(|| format!("chrome-extension://{extension_id}/{path}")))
     }
 
     fn evaluate_js(&self, tab: EngineTabId, code: &str) -> Reply<Option<Value>> {

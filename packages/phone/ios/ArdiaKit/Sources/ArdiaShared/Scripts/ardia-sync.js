@@ -1829,13 +1829,13 @@ __define("packages/sync/src/companion/cycle.ts", function (exports, __require) {
   __export(exports, "companionRemoveBookmark", () => companionRemoveBookmark);
 const { Clock } = __require("packages/sync/src/hlc.ts");
 const { syncScope, visible } = __require("packages/sync/src/scope.ts");
-const { newerPolicy } = __require("packages/sync/src/snapshotIngest.ts");
 const { emptyScope } = __require("packages/sync/src/scopeState.ts");
 const { bookmarksAdapter, deviceAdapter, deviceTabsAdapter, historyAdapter, historyExpired, HISTORY_WINDOW_MS, isWebUrl, sendsAdapter, SEND_LIFETIME_MS, DAY_MS } = __require("packages/sync/src/companion/adapters.ts");
 const { fromLegacyUrl } = __require("packages/sync/src/companion/legacy.ts");
 const { pruneQueuedLogins, queuedLogins } = __require("packages/sync/src/companion/saves.ts");
 const { buildView, dataOwner, defaultProfileId, liveProfiles } = __require("packages/sync/src/companion/view.ts");
 const { host, loaded, save, viewIsNew } = __require("packages/sync/src/companion/state.ts");
+const { disabledPolicyForScopes } = __require("packages/sync/src/companion/syncPolicy.ts");
 
                                                     
 
@@ -1972,10 +1972,7 @@ async function runCompanionCycle(input            )                       {
     const state = (c.scopes[scope] ??= emptyScope());
     const appState = c.scopes[APP];
     const canOmitDisabled = peersSupportSnapshotCoverage(appState);
-    const appPolicy = appState?.disabledPolicy, scopePolicy = state.disabledPolicy;
-    const candidatePolicy = appPolicy && scopePolicy ? newerPolicy(appPolicy, scopePolicy) ? appPolicy : scopePolicy : appPolicy ?? scopePolicy;
-    const disabledPrefixes = candidatePolicy?.prefixes ?? appState?.disabledPrefixes ?? state.disabledPrefixes ?? [];
-    const disabledPolicy = candidatePolicy && candidatePolicy.prefixes.length === disabledPrefixes.length && candidatePolicy.prefixes.every((prefix, index) => prefix === disabledPrefixes[index]) ? candidatePolicy : undefined;
+    const { disabledPrefixes, disabledPolicy } = disabledPolicyForScopes(appState, state);
     const options = scopeOptions(scope, profile, driveOptions, disabledPrefixes, disabledPolicy, canOmitDisabled, retiring, device);
     const passes = retiring && !state.joined ? 2 : 1;
     let remaining = 0;
@@ -3243,6 +3240,20 @@ function themeOf(app            , syncId        , profileTheme         )        
   const dark = themeLookOf(t.dark, angles?.d ?? (t.dark                                       )?.angle ?? lightAngle);
   const mode = t.mode === "light" || t.mode === "dark" ? t.mode : "auto";
   return { colors, darkColors: colorsOf(t.dark), mode, look, dark };
+}
+
+});
+__define("packages/sync/src/companion/syncPolicy.ts", function (exports, __require) {
+  __export(exports, "disabledPolicyForScopes", () => disabledPolicyForScopes);
+const { newerPolicy } = __require("packages/sync/src/snapshotIngest.ts");
+                                                   
+
+function disabledPolicyForScopes(appState                        , state            ) {
+  const appPolicy = appState?.disabledPolicy, scopePolicy = state.disabledPolicy;
+  const policy = appPolicy && scopePolicy ? newerPolicy(appPolicy, scopePolicy) ? appPolicy : scopePolicy : appPolicy ?? scopePolicy;
+  const prefixes = policy?.prefixes ?? appState?.disabledPrefixes ?? state.disabledPrefixes ?? [];
+  const disabledPolicy = policy && policy.prefixes.length === prefixes.length && policy.prefixes.every((prefix, index) => prefix === prefixes[index]) ? policy : undefined;
+  return { disabledPrefixes: prefixes, disabledPolicy };
 }
 
 });

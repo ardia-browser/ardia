@@ -1306,6 +1306,32 @@ fn open_external(url: &str, from: Option<TabId>) {
     }
 }
 
+fn external_sequence(id: &str) -> u64 {
+    id.strip_prefix("wk-external-")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(u64::MAX)
+}
+
+fn remember_external(
+    pending: &mut HashMap<String, PendingExternal>,
+    id: String,
+    entry: PendingExternal,
+) -> Option<String> {
+    let oldest = if pending.len() >= 50 {
+        pending
+            .keys()
+            .min_by_key(|known| external_sequence(known))
+            .cloned()
+    } else {
+        None
+    };
+    if let Some(oldest) = &oldest {
+        pending.remove(oldest);
+    }
+    pending.insert(id, entry);
+    oldest
+}
+
 fn external_request(delegate: &PageDelegate, url: &NSURL, text_url: &str, origin: Option<String>) {
     let scheme = url
         .scheme()
@@ -1340,7 +1366,7 @@ fn external_request(delegate: &PageDelegate, url: &NSURL, text_url: &str, origin
         format!("wk-external-{next}")
     });
     if app.is_some() {
-        store_pending_external(
+        let dropped = store_pending_external(
             id.clone(),
             PendingExternal {
                 url: text_url.to_owned(),
@@ -1349,6 +1375,9 @@ fn external_request(delegate: &PageDelegate, url: &NSURL, text_url: &str, origin
                 delegate: key(delegate),
             },
         );
+        if let Some(dropped) = dropped {
+            delegate.emit(WebKitEvent::Page(PageEvent::ExternalAskDropped(dropped)));
+        }
     }
     let icon = app.as_ref().and_then(|(_, path)| icon_data_url(path));
     let request = text::external_app_request(&text::ExternalApp {
@@ -1364,14 +1393,8 @@ fn external_request(delegate: &PageDelegate, url: &NSURL, text_url: &str, origin
     delegate.emit(WebKitEvent::Page(PageEvent::ExternalApp(request)));
 }
 
-fn store_pending_external(id: String, pending: PendingExternal) {
-    PENDING_EXTERNAL.with(|p| {
-        let mut p = p.borrow_mut();
-        if p.len() >= 50 {
-            p.clear();
-        }
-        p.insert(id, pending);
-    });
+fn store_pending_external(id: String, pending: PendingExternal) -> Option<String> {
+    PENDING_EXTERNAL.with(|p| remember_external(&mut p.borrow_mut(), id, pending))
 }
 
 fn forget_external_asks_for_delegate_key(delegate_key: usize) {
@@ -4663,5 +4686,32 @@ mod challenge_tests {
         assert!(!pending("wk-external-test-unbound"));
         assert!(pending("wk-external-test-replacement"));
         PENDING_EXTERNAL.with(|p| p.borrow_mut().remove("wk-external-test-replacement"));
+    }
+}
+
+#[cfg(test)]
+mod external_ask_tests {
+    use super::*;
+
+    fn pending_entry() -> PendingExternal {
+        PendingExternal {
+            url: "https://zoom.us/j/1".to_owned(),
+            rememberable: None,
+            from: None,
+            delegate: 0,
+        }
+    }
+
+    #[test]
+    fn a_full_queue_drops_only_its_oldest_external_ask() {
+        let mut pending = HashMap::new();
+        for n in 1..=50 {
+            remember_external(&mut pending, format!("wk-external-{n}"), pending_entry());
+        }
+        let dropped = remember_external(&mut pending, "wk-external-51".to_owned(), pending_entry());
+        assert_eq!(dropped, Some("wk-external-1".to_owned()));
+        assert_eq!(pending.len(), 50);
+        assert!(pending.contains_key("wk-external-2"));
+        assert!(pending.contains_key("wk-external-51"));
     }
 }

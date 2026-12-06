@@ -14,6 +14,7 @@ use crate::coordinator::AppCoordinator;
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageEvent {
     ExternalApp(Value),
+    ExternalAskDropped(String),
     PopupBlocked {
         id: String,
         url: String,
@@ -166,6 +167,12 @@ impl AppCoordinator {
                 let changed = self.bridge.lock().prompts.external_app(tab, &request);
                 if changed {
                     self.publish_prompts(tab);
+                }
+            }
+            PageEvent::ExternalAskDropped(id) => {
+                let owner = self.bridge.lock().prompts.settle_request(&id);
+                if let Some(owner) = owner {
+                    self.publish_prompts(&owner);
                 }
             }
             PageEvent::PopupBlocked { id, url, origin } => {

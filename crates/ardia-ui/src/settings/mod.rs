@@ -315,6 +315,10 @@ impl SettingsWindowView {
             cx.subscribe_in(&new_tab_url, window, Self::on_new_tab_url),
             cx.subscribe_in(&rename_input, window, Self::on_rename_input),
             cx.subscribe_in(&site_input, window, Self::on_site_input),
+            cx.subscribe_in(&search, window, Self::tab_out_of_field),
+            cx.subscribe_in(&shortcut_search, window, Self::tab_out_of_field),
+            cx.subscribe_in(&profile_name, window, Self::tab_out_of_field),
+            cx.subscribe_in(&new_tab_url, window, Self::tab_out_of_field),
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.sync(Topics::ALL, window, cx)
             }),
@@ -2077,6 +2081,46 @@ impl SettingsWindowView {
         self.run_command(&action.id, window, cx);
     }
 
+    fn tab_through(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(back) = crate::primitives::sheets::sheet_tab_back(&event.keystroke) else {
+            return;
+        };
+        if self.recording.is_some() {
+            return;
+        }
+        let on_a_stop = window
+            .focused(cx)
+            .is_none_or(|focused| focused == self.focus || focused.tab_stop);
+        if !on_a_stop {
+            return;
+        }
+        cx.stop_propagation();
+        ardia_telemetry::counts::count("settings_tab_moves");
+        if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+    }
+
+    fn tab_out_of_field(
+        &mut self,
+        _: &Entity<TextInput>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(event, InputEvent::Tab) && self.recording.is_none() {
+            ardia_telemetry::counts::count("settings_tab_moves");
+            window.focus_next(cx);
+        }
+    }
+
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_top(window, cx);
     }
@@ -2554,6 +2598,7 @@ impl SettingsWindowView {
             .flex()
             .font_family(ui_font())
             .text_color(p.text)
+            .on_key_down(cx.listener(Self::tab_through))
             .on_action(cx.listener(Self::on_run_command))
             .on_action(cx.listener(Self::on_reserved_command))
             .on_action(cx.listener(Self::on_dismiss))

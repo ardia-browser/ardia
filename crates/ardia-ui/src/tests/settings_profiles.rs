@@ -638,22 +638,42 @@ fn the_shown_profile_stays_in_the_tray_when_the_interface_grows(cx: &mut TestApp
     );
 }
 
+#[gpui::test]
+fn the_shown_profile_stays_in_the_tray_when_the_window_narrows(cx: &mut TestAppContext) {
+    let (host, handle, mut v) = settings(cx, show_last_profile);
+    let ids = host.store().snapshot().profile_order.clone();
+    let last = &ids[ids.len() - 1];
+    let height = v.update(|w, _| w.viewport_size().height);
+    v.simulate_resize(gpui::size(px(820.), height));
+    draw_requested_frames(handle, &mut v);
+    let wide = bounds(&mut v, "profile-tray");
+    assert!(sits_inside(pill_bounds(&mut v, last), wide));
+    v.simulate_resize(gpui::size(px(700.), height));
+    draw_requested_frames(handle, &mut v);
+    let tray = bounds(&mut v, "profile-tray");
+    assert!(
+        tray.size.width < wide.size.width,
+        "the tray has to narrow with the window"
+    );
+    let shown = pill_bounds(&mut v, last);
+    assert!(
+        sits_inside(shown, tray),
+        "after narrowing the shown profile's pill sits at {shown:?}, outside the tray at {tray:?}"
+    );
+}
+
 fn ring(v: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     v.update(|w, _| w.debug_bounds("profile-pill-ring"))
 }
 
 fn tab_into_the_tray(handle: WindowHandle<SettingsWindowView>, v: &mut VisualTestContext) {
-    v.simulate_keystrokes("tab");
-    for _ in 0..400 {
-        handle
-            .update(v, |_, window, cx| window.focus_next(cx))
-            .expect("open");
-        draw_requested_frames(handle, v);
+    for _ in 0..200 {
+        press(handle, v, "tab");
         if ring(v).is_some() {
             return;
         }
     }
-    panic!("moving through the window's tab stops never reached a profile pill");
+    panic!("pressing Tab never reached a profile pill");
 }
 
 fn press(handle: WindowHandle<SettingsWindowView>, v: &mut VisualTestContext, keys: &str) {
@@ -680,10 +700,22 @@ fn the_keyboard_reaches_scrolls_to_and_picks_every_profile(cx: &mut TestAppConte
     assert!(pill_bounds(&mut v, last).left() > bounds(&mut v, "profile-tray").right());
     tab_into_the_tray(handle, &mut v);
     ringed_and_shown(&mut v, &ids[0]);
+    press(handle, &mut v, "shift-tab");
+    assert_eq!(
+        ring(&mut v),
+        None,
+        "Shift-Tab on the first pill leaves the tray"
+    );
+    press(handle, &mut v, "tab");
+    ringed_and_shown(&mut v, &ids[0]);
     for id in ids.iter().skip(1) {
         press(handle, &mut v, "tab");
         ringed_and_shown(&mut v, id);
     }
+    press(handle, &mut v, "tab");
+    assert_eq!(ring(&mut v), None, "Tab on the last pill leaves the tray");
+    press(handle, &mut v, "shift-tab");
+    ringed_and_shown(&mut v, last);
     press(handle, &mut v, "shift-tab");
     ringed_and_shown(&mut v, &ids[ids.len() - 2]);
     press(handle, &mut v, "home");

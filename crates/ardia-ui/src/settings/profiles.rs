@@ -520,6 +520,7 @@ struct TrayMotion {
     selected_seen: Option<RevealKey>,
     focused_seen: Option<RevealKey>,
     scale_seen: f32,
+    scroll_seen: f32,
     restored: bool,
 }
 
@@ -540,6 +541,10 @@ impl RevealKey {
     fn target(&self, scroll_x: f32) -> f32 {
         reveal_target(scroll_x, self.width, self.slot.0, self.slot.1)
     }
+
+    fn in_view(&self, scroll_x: f32) -> bool {
+        pill_in_view(scroll_x, self.width, self.slot.0, self.slot.1)
+    }
 }
 
 impl TrayMotion {
@@ -558,6 +563,7 @@ impl TrayMotion {
             selected_seen: None,
             focused_seen: None,
             scale_seen: crate::scale::current(),
+            scroll_seen: 0.0,
             restored: false,
         }
     }
@@ -640,18 +646,19 @@ impl TrayMotion {
             self.restored = true;
             let next = key.target(SAVED_STRIP_X.with(Cell::get));
             self.selected_seen = Some(key);
+            self.scroll_seen = next;
             self.set_scroll(next);
             return;
         }
+        let before = self.scroll_seen;
         let mut next = current;
         if let Some(key) = selected_key {
-            next = follow_reveal(self.selected_seen.as_ref(), &key, next).unwrap_or(next);
-            self.selected_seen = Some(key);
+            next = track_reveal(&mut self.selected_seen, key, before, next).unwrap_or(next);
         }
         if let Some(key) = focused_key {
-            next = follow_reveal(self.focused_seen.as_ref(), &key, next).unwrap_or(next);
-            self.focused_seen = Some(key);
+            next = track_reveal(&mut self.focused_seen, key, before, next).unwrap_or(next);
         }
+        self.scroll_seen = next;
         if rescaled || (next - current).abs() > f32::EPSILON {
             self.set_scroll(next);
         } else {
@@ -735,15 +742,41 @@ pub fn reveal_target(scroll_x: f32, view_width: f32, slot_x: f32, slot_width: f3
     }
 }
 
-pub fn follow_reveal(seen: Option<&RevealKey>, next: &RevealKey, scroll_x: f32) -> Option<f32> {
-    if let Some(seen) = seen.filter(|seen| seen.id == next.id) {
-        let was_in_view = (seen.target(scroll_x) - scroll_x).abs() < LAYOUT_SLACK;
-        if seen.same_layout(next) || !was_in_view {
-            return None;
-        }
+pub fn pill_in_view(scroll_x: f32, view_width: f32, slot_x: f32, slot_width: f32) -> bool {
+    let left = slot_x + TRAY_PAD;
+    left >= scroll_x - LAYOUT_SLACK && left + slot_width <= scroll_x + view_width + LAYOUT_SLACK
+}
+
+pub fn follow_reveal(
+    seen: Option<&RevealKey>,
+    next: &RevealKey,
+    seen_scroll_x: f32,
+    scroll_x: f32,
+) -> Option<f32> {
+    if let Some(seen) = seen.filter(|seen| seen.id == next.id)
+        && (seen.same_layout(next) || !seen.in_view(seen_scroll_x))
+    {
+        return None;
     }
     let to = next.target(scroll_x);
     ((to - scroll_x).abs() > f32::EPSILON).then_some(to)
+}
+
+pub fn track_reveal(
+    seen: &mut Option<RevealKey>,
+    next: RevealKey,
+    seen_scroll_x: f32,
+    scroll_x: f32,
+) -> Option<f32> {
+    let unchanged = seen
+        .as_ref()
+        .is_some_and(|seen| seen.id == next.id && seen.same_layout(&next));
+    if unchanged {
+        return None;
+    }
+    let to = follow_reveal(seen.as_ref(), &next, seen_scroll_x, scroll_x);
+    *seen = Some(next);
+    to
 }
 
 pub fn claims_sideways(raw: Point<Pixels>, locked: Point<Pixels>) -> bool {
@@ -1175,8 +1208,11 @@ impl RenderOnce for ProfileTray {
                     })
                     .child(
                         canvas(
-                            move |bounds, _, _| {
-                                width_cell.set(crate::scale::points(bounds.size.width))
+                            move |bounds, window, _| {
+                                let width = crate::scale::points(bounds.size.width);
+                                if (width_cell.replace(width) - width).abs() > LAYOUT_SLACK {
+                                    window.request_animation_frame();
+                                }
                             },
                             |_, _, _, _| {},
                         )
@@ -1275,21 +1311,81 @@ mod tests {
         }
     }
 
+    fn narrow_in_small_steps(slot: (f32, f32), scroll_x: f32) -> f32 {
+        let mut seen = Some(key("a", slot, 286.0));
+        let mut scroll = scroll_x;
+        for step in 0..=20u8 {
+            let width = 286.0 - 0.4 * f32::from(step);
+            let before = scroll;
+            scroll =
+                track_reveal(&mut seen, key("a", slot, width), before, scroll).unwrap_or(scroll);
+        }
+        scroll
+    }
+
+    #[test]
+    fn small_width_steps_add_up_to_a_reveal() {
+        let scroll = narrow_in_small_steps((200.0, 80.0), 0.0);
+        assert!(
+            pill_in_view(scroll, 278.0, 200.0, 80.0),
+            "the pill ended clipped at scroll {scroll}"
+        );
+        assert_eq!(narrow_in_small_steps((400.0, 80.0), 0.0), 0.0);
+    }
+
+    #[test]
+    fn a_pill_shown_before_the_offset_was_clamped_is_still_followed() {
+        let seen = key("a", (308.0, 196.0), 300.0);
+        let after_removal = key("a", (158.0, 196.0), 300.0);
+        assert!(!seen.in_view(170.0));
+        assert_eq!(
+            follow_reveal(Some(&seen), &after_removal, 300.0, 170.0),
+            Some(156.0)
+        );
+        assert!(pill_in_view(156.0, 300.0, 158.0, 196.0));
+    }
+
+    #[test]
+    fn a_pill_flush_against_either_edge_counts_as_in_view() {
+        assert!(pill_in_view(100.0, 300.0, 98.0, 80.0));
+        assert!(pill_in_view(0.0, 300.0, 218.0, 80.0));
+        assert!(!pill_in_view(100.0, 300.0, 96.0, 80.0));
+        assert!(!pill_in_view(0.0, 300.0, 220.0, 80.0));
+        let flush_right = key("a", (218.0, 80.0), 300.0);
+        let narrowed = key("a", (218.0, 80.0), 250.0);
+        assert_eq!(
+            follow_reveal(Some(&flush_right), &narrowed, 0.0, 0.0),
+            Some(54.0)
+        );
+        let flush_left = key("a", (98.0, 80.0), 300.0);
+        let grown = key("a", (98.0, 120.0), 300.0);
+        assert_eq!(
+            follow_reveal(Some(&flush_left), &grown, 100.0, 100.0),
+            Some(96.0)
+        );
+    }
+
     #[test]
     fn the_shown_pill_follows_a_layout_change_only_while_it_was_in_view() {
         let before = key("a", (200.0, 80.0), 300.0);
-        assert_eq!(follow_reveal(Some(&before), &before, 0.0), None);
+        assert_eq!(follow_reveal(Some(&before), &before, 0.0, 0.0), None);
         let renamed = key("a", (260.0, 80.0), 300.0);
-        assert_eq!(follow_reveal(Some(&before), &renamed, 0.0), Some(46.0));
+        assert_eq!(follow_reveal(Some(&before), &renamed, 0.0, 0.0), Some(46.0));
         let narrowed = key("a", (200.0, 80.0), 250.0);
-        assert_eq!(follow_reveal(Some(&before), &narrowed, 0.0), Some(36.0));
+        assert_eq!(
+            follow_reveal(Some(&before), &narrowed, 0.0, 0.0),
+            Some(36.0)
+        );
         let scrolled_away = key("a", (400.0, 80.0), 300.0);
         let shifted = key("a", (420.0, 80.0), 300.0);
-        assert_eq!(follow_reveal(Some(&scrolled_away), &shifted, 0.0), None);
+        assert_eq!(
+            follow_reveal(Some(&scrolled_away), &shifted, 0.0, 0.0),
+            None
+        );
         let other = key("b", (400.0, 80.0), 300.0);
-        assert_eq!(follow_reveal(Some(&before), &other, 0.0), Some(186.0));
-        assert_eq!(follow_reveal(None, &before, 0.0), None);
-        assert_eq!(follow_reveal(None, &other, 0.0), Some(186.0));
+        assert_eq!(follow_reveal(Some(&before), &other, 0.0, 0.0), Some(186.0));
+        assert_eq!(follow_reveal(None, &before, 0.0, 0.0), None);
+        assert_eq!(follow_reveal(None, &other, 0.0, 0.0), Some(186.0));
     }
 
     fn claims(gesture: &[(f32, f32)]) -> Vec<bool> {

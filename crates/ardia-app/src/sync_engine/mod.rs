@@ -69,6 +69,7 @@ fn off_prefixes(doc: &SyncDoc) -> Vec<&'static str> {
     [
         ("bookmarks", adapters::BOOKMARK),
         ("history", adapters::HISTORY),
+        ("extensions", adapters::extensions::EXTENSION),
     ]
     .into_iter()
     .filter(|(data_type, _)| !doc.types.get(*data_type).copied().unwrap_or(false))

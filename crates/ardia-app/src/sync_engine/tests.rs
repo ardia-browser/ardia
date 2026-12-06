@@ -1232,3 +1232,18 @@ fn a_snapshot_leaves_out_the_bookmarks_of_a_type_turned_off() {
         "a snapshot kept bookmarks of a type that is off: {snapshots:?}"
     );
 }
+
+#[test]
+fn only_the_record_prefixes_of_turned_off_types_are_dropped() {
+    let doc: ardia_state::sync::SyncDoc = serde_json::from_value(serde_json::json!({
+        "types": { "bookmarks": false, "history": true, "extensions": false }
+    }))
+    .unwrap();
+    assert_eq!(
+        super::off_prefixes(&doc),
+        vec![
+            super::adapters::BOOKMARK,
+            super::adapters::extensions::EXTENSION
+        ]
+    );
+}

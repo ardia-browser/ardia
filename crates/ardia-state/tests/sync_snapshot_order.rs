@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use ardia_state::sync_engine::scope::{
     Listing, ScopeOptions, ScopeState, SnapshotFile, SyncRecord, Transport, TransportError,
-    ingest_snapshot, mark_applied, pull, snapshot_payload,
+    ingest_snapshot, mark_applied, parse_sync_file, pull, snapshot_payload, SyncFile,
 };
 use ardia_state::sync_engine::{Clock, IndexMap, IndexSet, format_hlc};
 use serde_json::{Value, json};
@@ -65,6 +65,8 @@ fn snapshot(
         at,
         vv: vv.iter().map(|(d, s)| ((*d).to_owned(), *s)).collect(),
         seen: BTreeMap::new(),
+        omitted_prefixes: None,
+        disabled_prefixes: None,
         records: records
             .iter()
             .map(|(k, r)| ((*k).to_owned(), r.clone()))
@@ -86,6 +88,69 @@ fn written_by_a() -> SnapshotFile {
 
 fn deleted_by_b() -> SnapshotFile {
     snapshot("B", NOW - 2_000, &[("A", 1), ("B", 1)], &[])
+}
+
+#[test]
+fn a_snapshot_preserves_records_for_omitted_prefixes() {
+    let mut state = ScopeState::default();
+    state.put_record(
+        "bm:kept",
+        record(format_hlc(NOW - 1_000, 0, "A"), json!({"url": "https://example.com"}), "A", 1),
+    );
+    let snapshot = SnapshotFile {
+        v: 1,
+        kind: "snapshot".to_owned(),
+        device: "B".to_owned(),
+        at: NOW,
+        vv: BTreeMap::from([("A".to_owned(), 1)]),
+        seen: BTreeMap::new(),
+        omitted_prefixes: Some(vec!["bm:".to_owned()]),
+        disabled_prefixes: None,
+        records: IndexMap::new(),
+    };
+    let mut clock = Clock::with_now("C", None, fixed_now);
+    let mut changed = IndexSet::new();
+    ingest_snapshot(&mut state, &snapshot, &mut clock, &mut changed, &[]);
+    assert!(state.records.contains_key("bm:kept"));
+    assert_eq!(state.vv.get("A"), Some(&1));
+}
+
+#[test]
+fn snapshot_coverage_and_disabled_policy_round_trip_separately() {
+    let mut snapshot = snapshot("B", NOW, &[("A", 1)], &[]);
+    snapshot.omitted_prefixes = Some(vec!["h:".to_owned()]);
+    snapshot.disabled_prefixes = Some(vec!["bm:".to_owned()]);
+    let parsed = parse_sync_file(&snapshot_payload(&snapshot)).expect("the snapshot parses");
+    let SyncFile::Snapshot(parsed) = parsed else {
+        panic!("the payload is a snapshot");
+    };
+    assert_eq!(parsed.omitted_prefixes, Some(vec!["h:".to_owned()]));
+    assert_eq!(parsed.disabled_prefixes, Some(vec!["bm:".to_owned()]));
+}
+
+#[test]
+fn a_legacy_snapshot_preserves_disabled_types_but_declared_coverage_deletes() {
+    let mut state = ScopeState::default();
+    state.put_record(
+        "bm:kept",
+        record(format_hlc(NOW - 1_000, 0, "A"), json!("url"), "A", 1),
+    );
+    let legacy = snapshot("B", NOW, &[("A", 1)], &[]);
+    let mut clock = Clock::with_now("C", None, fixed_now);
+    let mut changed = IndexSet::new();
+    ingest_snapshot(
+        &mut state,
+        &legacy,
+        &mut clock,
+        &mut changed,
+        &["bm:".to_owned()],
+    );
+    assert!(state.records.contains_key("bm:kept"));
+
+    let mut covered = legacy;
+    covered.omitted_prefixes = Some(Vec::new());
+    ingest_snapshot(&mut state, &covered, &mut clock, &mut changed, &["bm:".to_owned()]);
+    assert!(!state.records.contains_key("bm:kept"));
 }
 
 fn pulled_in(order: &[(&str, &SnapshotFile)]) -> ScopeState {
@@ -131,8 +196,8 @@ fn a_snapshot_whose_write_is_already_applied_never_brings_it_back_over_a_local_r
     let mut state = holding_an_older_concurrent_write();
     let mut clock = Clock::with_now("D", None, fixed_now);
     let mut changed = IndexSet::new();
-    ingest_snapshot(&mut state, &deleted_by_b(), &mut clock, &mut changed);
-    ingest_snapshot(&mut state, &written_by_a(), &mut clock, &mut changed);
+    ingest_snapshot(&mut state, &deleted_by_b(), &mut clock, &mut changed, &[]);
+    ingest_snapshot(&mut state, &written_by_a(), &mut clock, &mut changed, &[]);
     assert_eq!(state.records["kv:k"].v, json!("vc"));
     assert!(!changed.contains("kv:k"));
 }

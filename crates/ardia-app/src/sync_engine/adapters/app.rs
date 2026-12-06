@@ -92,6 +92,7 @@ impl DeviceAdapter {
         record.insert("n".into(), Value::String(cx.device_name.clone()));
         record.insert("k".into(), Value::String("mac".into()));
         record.insert("f".into(), json!([RECEIVES_TABS]));
+        record.insert("snapshotCoverage".into(), Value::from(1));
         if let Some(v) = &cx.details.version {
             record.insert("v".into(), Value::String(v.clone()));
         }

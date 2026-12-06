@@ -13,7 +13,7 @@ export const MAX_DEVICE_TABS = 30;
 export const MAX_VISIT_TIMES = 50;
 const SAME_VISIT_MS = 1;
 
-export type DeviceValue = { n: string; k?: string; f?: string[]; s?: string; o?: string[] };
+export type DeviceValue = { n: string; k?: string; f?: string[]; s?: string; o?: string[]; snapshotCoverage?: 1 };
 
 export type LocalTab = { u: string; t: string; at: number; p?: string | null };
 export type LocalVisit = { u: string; t: string; vt: number[]; p?: string | null };
@@ -41,7 +41,7 @@ export function deviceAdapter(device: string, name: string, retiring: boolean, g
   return {
     prefix: "dev:",
     extract: (_base, _queued, now) => ({
-      values: retiring ? new Map() : new Map([[key, { n: name, k: "phone", f: ["send"], s: dayOf(now) } satisfies DeviceValue]]),
+      values: retiring ? new Map() : new Map([[key, { n: name, k: "phone", f: ["send"], s: dayOf(now), snapshotCoverage: 1 } satisfies DeviceValue]]),
       ignore: (k) => k !== key && !old.has(k),
     }),
     apply: () => true,

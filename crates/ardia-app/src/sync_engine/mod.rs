@@ -67,14 +67,73 @@ pub const SETTING_EDITS_REFUSED: &str = "sync_setting_edits_refused";
 
 fn off_prefixes(doc: &SyncDoc) -> Vec<&'static str> {
     [
-        ("bookmarks", adapters::BOOKMARK),
-        ("history", adapters::HISTORY),
-        ("extensions", adapters::extensions::EXTENSION),
+        ("bookmarks", &[adapters::BOOKMARK][..]),
+        ("history", &[adapters::HISTORY][..]),
+        (
+            "tabs",
+            &[adapters::DEVICE_TABS, adapters::pinned::open_tabs::OPEN_TABS][..],
+        ),
+        (
+            "pinned",
+            &[
+                adapters::pinned::PIN_TAB,
+                adapters::pinned::PIN_GROUP,
+                adapters::pinned::PIN_NEST,
+                adapters::pinned::GROUP_LOOK,
+                adapters::pinned::PIN_ORDER,
+                adapters::pinned::PIN_ROW,
+                adapters::pinned::PIN_HOME,
+                adapters::pinned::PIN_LETTERS,
+                adapters::pinned::TILE_FOLDER,
+            ][..],
+        ),
+        (
+            "passwords",
+            &[
+                adapters::passwords::PASSWORD,
+                adapters::passwords::LEGACY_PASSWORD,
+            ][..],
+        ),
+        ("extensions", &[adapters::extensions::EXTENSION][..]),
+        ("settings", &[adapters::settings::SETTING][..]),
     ]
     .into_iter()
-    .filter(|(data_type, _)| !doc.types.get(*data_type).copied().unwrap_or(false))
-    .map(|(_, prefix)| prefix)
+    .filter(|(data_type, _)| !doc.types.get(*data_type).copied().unwrap_or(true))
+    .flat_map(|(_, prefixes)| prefixes.iter().copied())
     .collect()
+}
+
+fn safe_to_drop_prefixes(doc: &SyncDoc, app_scope: Option<&ScopeState>) -> Vec<String> {
+    let Some(app_scope) = app_scope else {
+        return Vec::new();
+    };
+    let devices = app_scope
+        .records
+        .iter()
+        .filter(|(key, record)| key.starts_with(adapters::DEVICE) && !record.v.is_null());
+    let mut devices = devices.peekable();
+    if devices.peek().is_none()
+        || devices.any(|(_, record)| {
+            record
+                .v
+                .get("snapshotCoverage")
+                .and_then(Value::as_u64)
+                != Some(1)
+        })
+    {
+        return Vec::new();
+    }
+    off_prefixes(doc).into_iter().map(str::to_owned).collect()
+}
+
+fn coverage_holes(doc: &SyncDoc, history_scope: bool) -> Vec<String> {
+    let mut omissions: Vec<_> = off_prefixes(doc).into_iter().map(str::to_owned).collect();
+    if history_scope {
+        omissions.push(adapters::HISTORY.to_owned());
+    }
+    omissions.sort_unstable();
+    omissions.dedup();
+    omissions
 }
 
 pub fn profile_scope(sync_id: &str) -> String {
@@ -1675,9 +1734,26 @@ impl SyncEngine {
             return Err(TransportError::Failed(problem.to_string()));
         }
         state.track_touched();
-        let off_types = off_prefixes(&doc.lock());
-        let expired = |key: &str, value: &Value, now: i64| {
-            adapters::history::expired(key, value, now)
+        let app_scope = if scope == APP_SCOPE {
+            Some(&state)
+        } else {
+            scopes.get(APP_SCOPE)
+        };
+        let sync_doc = doc.lock();
+        let omitted_prefixes = safe_to_drop_prefixes(&sync_doc, app_scope);
+        let snapshot_omitted_prefixes = coverage_holes(&sync_doc, scope != APP_SCOPE);
+        let disabled_prefixes = off_prefixes(&sync_doc)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let mut preserve_prefixes = disabled_prefixes.clone();
+        if scope != APP_SCOPE {
+            preserve_prefixes.push(adapters::HISTORY.to_owned());
+        }
+        drop(sync_doc);
+        let off_types = omitted_prefixes.clone();
+        let expired = move |key: &str, value: &Value, now: i64| {
+            (history && adapters::history::expired(key, value, now))
                 || off_types.iter().any(|prefix| key.starts_with(prefix))
         };
         let result = {
@@ -1724,7 +1800,11 @@ impl SyncEngine {
             let now = || now_ms();
             #[allow(unused_mut)]
             let mut options = ScopeOptions {
-                expired: history.then_some(&expired as &dyn Fn(&str, &Value, i64) -> bool),
+                expired: Some(&expired as &dyn Fn(&str, &Value, i64) -> bool),
+                omitted_prefixes,
+                snapshot_omitted_prefixes,
+                disabled_prefixes,
+                preserve_prefixes,
                 persist: Some(Box::new(persist)),
                 hold_apply: Some(&hold),
                 persist_applying: Some(Box::new(persist_applying)),
@@ -2816,9 +2896,27 @@ fn reseed_one(
     state.damaged.clear();
     state.pending_since = None;
     state.pending = 0;
-    let off_types = off_prefixes(&doc.lock());
-    let expired = |key: &str, value: &Value, now: i64| {
-        adapters::history::expired(key, value, now)
+    let history = scope != APP_SCOPE;
+    let app_scope = if scope == APP_SCOPE {
+        Some(&state)
+    } else {
+        scopes.get(APP_SCOPE)
+    };
+    let sync_doc = doc.lock();
+    let omitted_prefixes = safe_to_drop_prefixes(&sync_doc, app_scope);
+    let snapshot_omitted_prefixes = coverage_holes(&sync_doc, scope != APP_SCOPE);
+    let disabled_prefixes = off_prefixes(&sync_doc)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let mut preserve_prefixes = disabled_prefixes.clone();
+    if scope != APP_SCOPE {
+        preserve_prefixes.push(adapters::HISTORY.to_owned());
+    }
+    drop(sync_doc);
+    let off_types = omitted_prefixes.clone();
+    let expired = move |key: &str, value: &Value, now: i64| {
+        (history && adapters::history::expired(key, value, now))
             || off_types.iter().any(|prefix| key.starts_with(prefix))
     };
     let result = {
@@ -2842,7 +2940,11 @@ fn reseed_one(
             Ok(())
         };
         let mut options = ScopeOptions {
-            expired: (scope != APP_SCOPE).then_some(&expired as &dyn Fn(&str, &Value, i64) -> bool),
+            expired: Some(&expired as &dyn Fn(&str, &Value, i64) -> bool),
+            omitted_prefixes,
+            snapshot_omitted_prefixes,
+            disabled_prefixes,
+            preserve_prefixes,
             persist: Some(Box::new(persist)),
             before_durable: Some(Box::new(before_durable)),
             ..ScopeOptions::default()

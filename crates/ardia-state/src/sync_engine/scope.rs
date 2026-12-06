@@ -65,6 +65,10 @@ pub struct SnapshotFile {
     pub at: Millis,
     pub vv: BTreeMap<String, u64>,
     pub seen: BTreeMap<String, Millis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omitted_prefixes: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled_prefixes: Option<Vec<String>>,
     pub records: IndexMap<String, SyncRecord>,
 }
 
@@ -591,6 +595,26 @@ pub fn parse_sync_file(payload: &str) -> Option<SyncFile> {
                     )
                 })
                 .collect();
+            let omitted_prefixes = match o.get("omittedPrefixes") {
+                None => None,
+                Some(Value::Array(prefixes)) if prefixes.iter().all(Value::is_string) => Some(prefixes
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()),
+                _ => return None,
+            };
+            let disabled_prefixes = match o.get("disabledPrefixes") {
+                None => None,
+                Some(Value::Array(prefixes)) if prefixes.iter().all(Value::is_string) => Some(
+                    prefixes
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                ),
+                _ => return None,
+            };
             Some(SyncFile::Snapshot(SnapshotFile {
                 v: 1,
                 kind: "snapshot".into(),
@@ -598,6 +622,8 @@ pub fn parse_sync_file(payload: &str) -> Option<SyncFile> {
                 at,
                 vv,
                 seen,
+                omitted_prefixes,
+                disabled_prefixes,
                 records,
             }))
         }
@@ -629,12 +655,25 @@ pub fn log_payload(file: &LogFile) -> String {
 
 pub fn snapshot_payload(file: &SnapshotFile) -> String {
     let mut out = format!(
-        "{{\"v\":1,\"kind\":\"snapshot\",\"device\":{},\"at\":{},\"vv\":{},\"seen\":{},\"records\":{{",
+        "{{\"v\":1,\"kind\":\"snapshot\",\"device\":{},\"at\":{},\"vv\":{},\"seen\":{}",
         js_json(&Value::from(file.device.clone())),
         file.at,
         serde_json::to_string(&file.vv).unwrap_or_else(|_| "{}".into()),
         serde_json::to_string(&file.seen).unwrap_or_else(|_| "{}".into())
     );
+    if let Some(prefixes) = &file.omitted_prefixes {
+        out.push_str(&format!(
+            ",\"omittedPrefixes\":{}",
+            serde_json::to_string(prefixes).unwrap_or_else(|_| "[]".into())
+        ));
+    }
+    if let Some(prefixes) = &file.disabled_prefixes {
+        out.push_str(&format!(
+            ",\"disabledPrefixes\":{}",
+            serde_json::to_string(prefixes).unwrap_or_else(|_| "[]".into())
+        ));
+    }
+    out.push_str(",\"records\":{");
     for (i, (key, record)) in file.records.iter().enumerate() {
         if i > 0 {
             out.push(',');
@@ -933,6 +972,10 @@ pub type BeforeDurable<'a> = dyn FnMut(Durable) -> Result<(), TransportError> + 
 
 pub struct ScopeOptions<'a> {
     pub expired: Option<Expiry<'a>>,
+    pub omitted_prefixes: Vec<String>,
+    pub snapshot_omitted_prefixes: Vec<String>,
+    pub disabled_prefixes: Vec<String>,
+    pub preserve_prefixes: Vec<String>,
     pub tombstone_ttl: Millis,
     pub compact_after_files: usize,
     pub compact_after_logs: usize,
@@ -977,6 +1020,10 @@ impl Default for ScopeOptions<'_> {
     fn default() -> Self {
         ScopeOptions {
             expired: None,
+            omitted_prefixes: Vec::new(),
+            snapshot_omitted_prefixes: Vec::new(),
+            disabled_prefixes: Vec::new(),
+            preserve_prefixes: Vec::new(),
             tombstone_ttl: 45 * 86_400_000,
             compact_after_files: 40,
             compact_after_logs: 400,
@@ -1154,6 +1201,7 @@ pub fn ingest_snapshot(
     file: &SnapshotFile,
     clock: &mut Clock,
     changed: &mut IndexSet<String>,
+    omitted_prefixes: &[String],
 ) {
     for (device, at) in &file.seen {
         state.see(device, *at);
@@ -1188,6 +1236,10 @@ pub fn ingest_snapshot(
             !unsent.contains(&(key.as_str(), record.h.as_str()))
                 && state.skipped_oversized.get(*key) != Some(&record.h)
                 && !file.records.contains_key(*key)
+                && !file.omitted_prefixes.as_ref().map_or_else(
+                    || omitted_prefixes.iter().any(|prefix| key.starts_with(prefix)),
+                    |prefixes| prefixes.iter().any(|prefix| key.starts_with(prefix)),
+                )
                 && covered(&file.vv, (&record.o.0, record.o.1))
         })
         .map(|(key, _)| key.clone())
@@ -1759,7 +1811,13 @@ pub fn pull(
     for (id, file, b) in &parsed {
         match file {
             SyncFile::Snapshot(snapshot) => {
-                ingest_snapshot(state, snapshot, clock, &mut changed);
+                ingest_snapshot(
+                    state,
+                    snapshot,
+                    clock,
+                    &mut changed,
+                    &options.preserve_prefixes,
+                );
                 state.files.insert(
                     id.clone(),
                     FileMeta {
@@ -1955,6 +2013,8 @@ pub fn compact(
         at: now,
         vv: vv.clone(),
         seen: state.seen.clone(),
+        omitted_prefixes: Some(options.snapshot_omitted_prefixes.clone()),
+        disabled_prefixes: Some(options.disabled_prefixes.clone()),
         records,
     };
     let payload = snapshot_payload(&file);
@@ -1966,6 +2026,7 @@ pub fn compact(
     }
     for key in dropped {
         state.drop_record(&key);
+        state.drop_base(&key);
     }
     let id = transport.write(scope, &payload)?;
     state.files.insert(

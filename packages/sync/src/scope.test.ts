@@ -1,8 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Clock } from "./hlc.ts";
-import { compact, restoreJournal, startRebase, syncScope } from "./scope.ts";
-import { emptyScope, type Adapter, type Listing, type LogFile, type ScopeOptions, type ScopeState, type Transport } from "./scopeState.ts";
+import { compact, ingestSnapshot, restoreJournal, startRebase, syncScope } from "./scope.ts";
+import { emptyScope, type Adapter, type Listing, type LogFile, type ScopeOptions, type ScopeState, type SnapshotFile, type Transport } from "./scopeState.ts";
+
+test("legacy snapshots preserve disabled types until coverage is declared", () => {
+  const state = emptyScope();
+  state.records["bm:kept"] = { h: "00g4ruo00.0000.A", v: "url", o: ["A", 1] };
+  const legacy: SnapshotFile = { v: 1, kind: "snapshot", device: "B", at: 1_790_000_010_000, vv: { A: 1 }, seen: {}, records: {} };
+  const clock = new Clock("C", null, () => 1_790_000_010_000);
+  ingestSnapshot(state, legacy, clock, new Set(), ["bm:"]);
+  assert.ok(state.records["bm:kept"]);
+  ingestSnapshot(state, { ...legacy, omittedPrefixes: [] }, clock, new Set(), ["bm:"]);
+  assert.equal(state.records["bm:kept"], undefined);
+});
 
 type Entry = { payload: string; hiddenFrom: Set<string>; partialFor: Set<string>; at: number };
 class Folder {

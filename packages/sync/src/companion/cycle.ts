@@ -100,12 +100,25 @@ const persistJournal =
     if (host().persistJournal(scope, JSON.stringify(batches.map((batch) => JSON.stringify(batch)))) !== "ok") throw new Error("couldn't save the sync journal");
   };
 
-const scopeOptions = (scope: string, profile: boolean, driveOptions: ScopeOptions): ScopeOptions => ({
+const scopeOptions = (scope: string, profile: boolean, driveOptions: ScopeOptions, disabledPrefixes: string[] = [], canOmitDisabled = false): ScopeOptions => ({
   ...driveOptions,
   persist: persistJournal(scope),
   compactAfterFiles: Infinity,
+  omittedPrefixes: disabledPrefixes,
+  disabledPrefixes,
+  dropPrefixes: canOmitDisabled ? disabledPrefixes : [],
+  preservePrefixes: [...new Set([...disabledPrefixes, ...(profile ? ["h:"] : [])])],
+  snapshotOmittedPrefixes: [...new Set([...disabledPrefixes, ...(profile ? ["h:"] : [])])],
   ...(profile ? { expired: historyExpired } : {}),
 });
+
+export function peersSupportSnapshotCoverage(state: ScopeState | undefined): boolean {
+  const devices = Object.entries(state?.records ?? {}).filter(([key, record]) => key.startsWith("dev:") && record.v !== null);
+  return devices.length > 0 && devices.every(([, record]) =>
+    typeof record.v === "object" && record.v !== null && !Array.isArray(record.v) &&
+    (record.v as Record<string, unknown>).snapshotCoverage === 1,
+  );
+}
 
 function dropFrom<T extends { scope: string; key: string }>(list: T[], scope: string, keys: Set<string>): T[] {
   return keys.size ? list.filter((x) => x.scope !== scope || !keys.has(x.key)) : list;
@@ -140,7 +153,9 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
   };
   const run = async (scope: string, adapters: Adapter[], profile: boolean) => {
     const state = (c.scopes[scope] ??= emptyScope());
-    const options = scopeOptions(scope, profile, driveOptions);
+    const appState = c.scopes[APP];
+    const canOmitDisabled = peersSupportSnapshotCoverage(appState);
+    const options = scopeOptions(scope, profile, driveOptions, state.disabledPrefixes ?? appState?.disabledPrefixes ?? [], canOmitDisabled);
     const passes = retiring && !state.joined ? 2 : 1;
     let remaining = 0;
     for (let pass = 0; pass < passes; pass++) {

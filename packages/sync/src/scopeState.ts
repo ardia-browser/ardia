@@ -12,6 +12,8 @@ export type SnapshotFile = {
   at: number;
   vv: Record<string, number>;
   seen: Record<string, number>;
+  omittedPrefixes?: string[];
+  disabledPrefixes?: string[];
   records: Record<string, SyncRecord>;
 };
 export type SyncFile = LogFile | SnapshotFile;
@@ -34,6 +36,8 @@ export type ScopeState = {
   skippedOversized?: Record<string, HLC>;
   journal?: LogFile[];
   seen: Record<string, number>;
+  omittedPrefixes?: string[];
+  disabledPrefixes?: string[];
   joined: boolean;
   awaitRemote?: boolean;
   awaitSince?: number;
@@ -129,6 +133,11 @@ export type ScopeOptions = {
   checkpointOutgoing?: () => void;
   countOversized?: (count: number) => void;
   expired?: (key: string, value: unknown, now: number) => boolean;
+  omittedPrefixes?: string[];
+  snapshotOmittedPrefixes?: string[];
+  disabledPrefixes?: string[];
+  dropPrefixes?: string[];
+  preservePrefixes?: string[];
   tombstoneTTL?: number;
   compactAfterFiles?: number;
   compactAfterLogs?: number;

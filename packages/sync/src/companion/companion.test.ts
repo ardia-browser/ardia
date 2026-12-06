@@ -4,17 +4,34 @@ import { canonical } from "../canon.ts";
 import { Clock } from "../hlc.ts";
 import { compact, syncScope, visible } from "../scope.ts";
 import { emptyScope, type Adapter, type SyncRecord, type Listing, type LogFile, type ScopeState, type Transport } from "../scopeState.ts";
-import { companionAcknowledge, companionAddBookmark, companionRemoveBookmark, companionRemovalsDone, companionSend, runCompanionCycle, type CycleInput } from "./cycle.ts";
+import { companionAcknowledge, companionAddBookmark, companionRemoveBookmark, companionRemovalsDone, companionSend, peersSupportSnapshotCoverage, runCompanionCycle, type CycleInput } from "./cycle.ts";
 import { companionSaveLogin } from "./saves.ts";
 import { companionChangeFolder, companionForgetView, companionLoad, companionUnload, loaded, type CompanionState, type Host } from "./state.ts";
 import { escapedBytes, fillableOrigin, INDEX_HEADER_BYTES, LONGEST_OWNER_ESCAPED_BYTES, LONGEST_PROFILE_ESCAPED_BYTES, LONGEST_SEALED, LONGEST_USERNAME, MOST_INDEX_BYTES, MOST_LOGIN_BYTES, MOST_LOGINS, ROW_OVERHEAD } from "./logins.ts";
 import { buildView, type ViewBookmark } from "./view.ts";
-import type { LocalTab, LocalVisit } from "./adapters.ts";
+import { deviceAdapter, type LocalTab, type LocalVisit } from "./adapters.ts";
 
 const DAY = 86_400_000;
 const START = Date.UTC(2026, 9, 1);
 const PHONE = "phone0000000000000000000000";
 const MAC = "mac00000000000000000000000";
+
+test("the phone device record advertises snapshot coverage", async () => {
+  const adapter = deviceAdapter(PHONE, "iPhone", false);
+  const extracted = await adapter.extract(() => undefined, () => false, START, () => false, () => undefined, () => undefined, () => undefined);
+  assert.equal((extracted?.values.get(`dev:${PHONE}`) as { snapshotCoverage?: number } | undefined)?.snapshotCoverage, 1);
+});
+
+test("the phone waits for every known device to advertise snapshot coverage", () => {
+  const state = emptyScope();
+  state.records["dev:old"] = { h: "00g4ruo00.0000.A", v: { n: "old Mac" }, o: ["A", 1] };
+  state.records[`dev:${PHONE}`] = { h: "00g4ruo00.0000.B", v: { n: "iPhone", snapshotCoverage: 1 }, o: ["B", 1] };
+  assert.equal(peersSupportSnapshotCoverage(state), false);
+  state.records["dev:old"]!.v = { n: "old Mac", snapshotCoverage: 1 };
+  state.records["dev:retired"] = { h: "00g4ruo00.0000.R", v: null, o: ["R", 2] };
+  assert.equal(peersSupportSnapshotCoverage(state), true);
+  assert.equal(peersSupportSnapshotCoverage(emptyScope()), false);
+});
 
 type Entry = { payload: string; partial?: boolean };
 
@@ -1115,7 +1132,9 @@ test("a record that only aged out of a snapshot is not a deletion, and a Mac clo
   await phone.cycle({ visits: [{ u: old, t: "Old", vt: [START - 80 * DAY], p: P1 }] });
   await mac.sync();
   folder.now += 11 * DAY;
-  await compact(mac.scopes[s1]!, folder.transport(), s1, MAC, folder.now, { expired: (k, v, now) => k.startsWith("h:") && Math.max(...(v as { vt: number[] }).vt) < now - 90 * DAY }, true);
+  await compact(mac.scopes[s1]!, folder.transport(), s1, MAC, folder.now, { expired: (k, v, now) => k.startsWith("h:") && Math.max(...(v as { vt: number[] }).vt) < now - 90 * DAY, snapshotOmittedPrefixes: ["h:"], disabledPrefixes: [] }, true);
+  const snapshots = [...folder.scope(s1).values()].map(({ payload }) => JSON.parse(payload) as { kind?: string; omittedPrefixes?: string[] }).filter((file) => file.kind === "snapshot");
+  assert.ok(snapshots.some((file) => file.omittedPrefixes?.includes("h:")), "the snapshot declares history coverage incomplete");
   const out = await phone.cycle({ visits: null });
   assert.deepEqual(out.historyRemoved, []);
   assert.equal(phone.state().floors[s1]?.[old], undefined);

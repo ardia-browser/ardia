@@ -1247,3 +1247,45 @@ fn only_the_record_prefixes_of_turned_off_types_are_dropped() {
         ]
     );
 }
+
+#[test]
+fn snapshot_omissions_wait_until_every_device_supports_coverage() {
+    let mut doc = ardia_state::sync::SyncDoc::default();
+    doc.types.insert("settings".to_owned(), false);
+    let mut legacy = ardia_state::sync_engine::scope::ScopeState::default();
+    legacy.put_record(
+        "dev:old",
+        ardia_state::sync_engine::scope::SyncRecord {
+            h: "1:0:old".to_owned(),
+            v: serde_json::json!({"n": "old Mac"}),
+            o: ("old".to_owned(), 1),
+        },
+    );
+    assert!(super::safe_to_drop_prefixes(&doc, Some(&legacy)).is_empty());
+    assert_eq!(
+        super::coverage_holes(&doc, true),
+        vec![super::adapters::HISTORY.to_owned(), super::adapters::settings::SETTING.to_owned()]
+    );
+
+    let mut capable = ardia_state::sync_engine::scope::ScopeState::default();
+    capable.put_record(
+        "dev:new",
+        ardia_state::sync_engine::scope::SyncRecord {
+            h: "1:0:new".to_owned(),
+            v: serde_json::json!({"n": "new Mac", "snapshotCoverage": 1}),
+            o: ("new".to_owned(), 1),
+        },
+    );
+    capable.put_record(
+        "dev:retired",
+        ardia_state::sync_engine::scope::SyncRecord {
+            h: "1:0:retired".to_owned(),
+            v: Value::Null,
+            o: ("retired".to_owned(), 2),
+        },
+    );
+    assert_eq!(
+        super::safe_to_drop_prefixes(&doc, Some(&capable)),
+        vec![super::adapters::settings::SETTING.to_owned()]
+    );
+}

@@ -119,9 +119,9 @@ impl Tx<'_> {
         let now = self.now;
         if !preserve_on_replace
             && titles.iter().all(|(url, title)| {
-                self.s.history_of(&profile).map_or(true, |history| {
+                self.s.history_of(&profile).is_none_or(|history| {
                     !history.has_pending_title(url)
-                        && history.get(url).map_or(true, |entry| entry.title == *title)
+                        && history.get(url).is_none_or(|entry| entry.title == *title)
                 })
             })
         {

@@ -447,7 +447,7 @@ mod tests {
         let mut state = state_with(vec![]);
         let engine = state.engine_profile(&profile);
         let mut history = History::from_entries([entry(url, "Old", &[10])]);
-        history.set_title_during_load(url, "New");
+        history.set_title_during_load(url, "New", 30);
         Arc::make_mut(&mut state.history).insert(engine, Arc::new(history));
         let updates = IndexMap::from([(url.to_owned(), Some(entry(url, "Old", &[10, 20])))]);
         let merged = merged_state(&state, &profile, &updates).unwrap();
@@ -467,7 +467,7 @@ mod tests {
         let mut state = state_with(vec![]);
         let engine = state.engine_profile(&profile);
         let mut history = History::from_entries([entry(url, "Old", &[10])]);
-        history.set_title_during_load(url, "New");
+        history.set_title_during_load(url, "New", 30);
         Arc::make_mut(&mut state.history).insert(engine, Arc::new(history));
         let updates = IndexMap::from([(url.to_owned(), None)]);
         let merged = merged_state(&state, &profile, &updates).unwrap();

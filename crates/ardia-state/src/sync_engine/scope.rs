@@ -90,7 +90,7 @@ pub struct SnapshotFile {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SyncFile {
     Log(LogFile),
-    Snapshot(SnapshotFile),
+    Snapshot(Box<SnapshotFile>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -687,7 +687,7 @@ pub fn parse_sync_file(payload: &str) -> Option<SyncFile> {
                 ),
                 _ => return None,
             };
-            Some(SyncFile::Snapshot(SnapshotFile {
+            Some(SyncFile::Snapshot(Box::new(SnapshotFile {
                 v: 1,
                 kind: "snapshot".into(),
                 device,
@@ -700,7 +700,7 @@ pub fn parse_sync_file(payload: &str) -> Option<SyncFile> {
                 disabled_policy,
                 omitted_keys,
                 records,
-            }))
+            })))
         }
         _ => None,
     }

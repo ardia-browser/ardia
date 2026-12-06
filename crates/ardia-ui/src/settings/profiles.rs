@@ -9,9 +9,10 @@ use ardia_state::profiles::Profile;
 use ardia_state::{Action, ProfileId};
 use ardia_theme::motion::Spring;
 use gpui::{
-    AnyElement, App, Bounds, DispatchPhase, Entity, FontWeight, Hsla, IntoElement, MouseButton,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString,
-    Styled, Window, canvas, deferred, div, point, prelude::*, rgba,
+    AnyElement, App, Bounds, DispatchPhase, ElementId, Entity, FocusHandle, FontWeight, Hsla,
+    IntoElement, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, MouseUpEvent, OngoingScroll,
+    ParentElement, Pixels, Point, RenderOnce, ScrollHandle, SharedString, Styled, Window, canvas,
+    deferred, div, point, prelude::*, rgba,
 };
 
 use crate::host::UiHost;
@@ -20,7 +21,9 @@ use crate::icon_picker::symbols::icon_symbol;
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 use crate::primitives::a11y::Accessible;
-use crate::primitives::controls::{IconButton, PushButton, Toggle};
+use crate::primitives::controls::{
+    IconButton, PushButton, Toggle, focus_ring, keyboard_focus, presses_focused_button,
+};
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::{Curve, SpringPair, Tween, duration};
@@ -38,6 +41,7 @@ pub const PILL_NAME_MAX: f32 = 160.0;
 pub const TRAY_PAD: f32 = 2.0;
 pub const BAR_TOP: f32 = 20.0;
 pub const DRAG_SLOP: f32 = 3.0;
+pub const LAYOUT_SLACK: f32 = 0.5;
 pub const HEAD_BADGE: f32 = 64.0;
 pub const HEAD_GAP: f32 = 10.0;
 pub const HEAD_NAME_LINE: f32 = 18.0;
@@ -512,8 +516,30 @@ struct TrayMotion {
     press: Option<Press>,
     order_seen: Vec<ProfileId>,
     scroll: ScrollHandle,
-    revealed: Option<ProfileId>,
+    gesture: OngoingScroll,
+    selected_seen: Option<RevealKey>,
+    focused_seen: Option<RevealKey>,
+    scale_seen: f32,
     restored: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RevealKey {
+    pub id: ProfileId,
+    pub slot: (f32, f32),
+    pub width: f32,
+}
+
+impl RevealKey {
+    fn same_layout(&self, other: &RevealKey) -> bool {
+        (self.slot.0 - other.slot.0).abs() < LAYOUT_SLACK
+            && (self.slot.1 - other.slot.1).abs() < LAYOUT_SLACK
+            && (self.width - other.width).abs() < LAYOUT_SLACK
+    }
+
+    fn target(&self, scroll_x: f32) -> f32 {
+        reveal_target(scroll_x, self.width, self.slot.0, self.slot.1)
+    }
 }
 
 impl TrayMotion {
@@ -528,7 +554,10 @@ impl TrayMotion {
             press: None,
             order_seen: Vec::new(),
             scroll: ScrollHandle::new(),
-            revealed: None,
+            gesture: OngoingScroll::default(),
+            selected_seen: None,
+            focused_seen: None,
+            scale_seen: crate::scale::current(),
             restored: false,
         }
     }
@@ -579,34 +608,54 @@ impl TrayMotion {
         self.shown = Some(selected.clone());
     }
 
-    fn reveal(&mut self, selected: Option<&ProfileId>) {
+    fn reveal(&mut self, selected: Option<&ProfileId>, focused: Option<&ProfileId>) {
         let width = self.view_width.get();
-        let Some(selected) = selected else {
-            return;
-        };
-        let Some((x, w)) = self.slot(selected) else {
-            return;
-        };
         if width <= 0.0 {
             return;
         }
-        let current = -crate::scale::points(self.scroll.offset().x);
+        let key_of = |id: &ProfileId| {
+            self.slot(id).map(|slot| RevealKey {
+                id: id.clone(),
+                slot,
+                width,
+            })
+        };
+        let selected_key = selected.and_then(&key_of);
+        let focused_key = focused.and_then(&key_of);
+        if focused.is_none() {
+            self.focused_seen = None;
+        }
+        let scale = crate::scale::current();
+        let rescaled = (scale - self.scale_seen).abs() > f32::EPSILON;
+        self.scale_seen = scale;
+        let current = if rescaled {
+            SAVED_STRIP_X.with(Cell::get)
+        } else {
+            -crate::scale::points(self.scroll.offset().x)
+        };
         if !self.restored {
+            let Some(key) = selected_key else {
+                return;
+            };
             self.restored = true;
-            let saved = SAVED_STRIP_X.with(Cell::get);
-            let next = reveal_target(saved, width, x, w);
-            self.revealed = Some(selected.clone());
+            let next = key.target(SAVED_STRIP_X.with(Cell::get));
+            self.selected_seen = Some(key);
             self.set_scroll(next);
             return;
         }
-        if self.revealed.as_ref() == Some(selected) {
+        let mut next = current;
+        if let Some(key) = selected_key {
+            next = follow_reveal(self.selected_seen.as_ref(), &key, next).unwrap_or(next);
+            self.selected_seen = Some(key);
+        }
+        if let Some(key) = focused_key {
+            next = follow_reveal(self.focused_seen.as_ref(), &key, next).unwrap_or(next);
+            self.focused_seen = Some(key);
+        }
+        if rescaled || (next - current).abs() > f32::EPSILON {
+            self.set_scroll(next);
+        } else {
             SAVED_STRIP_X.with(|saved| saved.set(current));
-            return;
-        }
-        self.revealed = Some(selected.clone());
-        let next = reveal_target(current, width, x, w);
-        if (next - current).abs() > f32::EPSILON {
-            self.set_scroll(next);
         }
     }
 
@@ -684,6 +733,66 @@ pub fn reveal_target(scroll_x: f32, view_width: f32, slot_x: f32, slot_width: f3
     } else {
         scroll_x
     }
+}
+
+pub fn follow_reveal(seen: Option<&RevealKey>, next: &RevealKey, scroll_x: f32) -> Option<f32> {
+    if let Some(seen) = seen.filter(|seen| seen.id == next.id) {
+        let was_in_view = (seen.target(scroll_x) - scroll_x).abs() < LAYOUT_SLACK;
+        if seen.same_layout(next) || !was_in_view {
+            return None;
+        }
+    }
+    let to = next.target(scroll_x);
+    ((to - scroll_x).abs() > f32::EPSILON).then_some(to)
+}
+
+pub fn claims_sideways(raw: Point<Pixels>, locked: Point<Pixels>) -> bool {
+    let vertical_held_back = locked.y == Pixels::ZERO && raw.y != Pixels::ZERO;
+    vertical_held_back || locked.x.abs() > locked.y.abs()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PillKey {
+    Focus(usize),
+    Pick,
+}
+
+pub fn pill_key(keystroke: &Keystroke, index: usize, count: usize) -> Option<PillKey> {
+    if count == 0 {
+        return None;
+    }
+    let last = count - 1;
+    let held = keystroke.modifiers;
+    if held.control || held.alt || held.platform || held.function {
+        return None;
+    }
+    if keystroke.key == "tab" {
+        return if held.shift {
+            index.checked_sub(1).map(PillKey::Focus)
+        } else {
+            (index < last).then_some(PillKey::Focus(index + 1))
+        };
+    }
+    if held.shift {
+        return None;
+    }
+    match keystroke.key.as_str() {
+        "left" => Some(PillKey::Focus(index.saturating_sub(1))),
+        "right" => Some(PillKey::Focus((index + 1).min(last))),
+        "home" => Some(PillKey::Focus(0)),
+        "end" => Some(PillKey::Focus(last)),
+        _ if presses_focused_button(keystroke) => Some(PillKey::Pick),
+        _ => None,
+    }
+}
+
+fn pick_profile(emit: &Emit, id: &ProfileId, window: &mut Window, cx: &mut App) {
+    ardia_telemetry::counts::count("settings_profile_picks");
+    emit.send(
+        Msg::Command(SharedString::from(format!("settings:profile:{id}"))),
+        window,
+        cx,
+    );
 }
 
 pub fn drag_shift(slot: (f32, f32), first: (f32, f32), last: (f32, f32), dx: f32) -> f32 {
@@ -787,12 +896,7 @@ fn end_press(
             });
         }
     } else if selected != Some(&press.id) {
-        ardia_telemetry::counts::count("settings_profile_picks");
-        emit.send(
-            Msg::Command(SharedString::from(format!("settings:profile:{}", press.id))),
-            window,
-            cx,
-        );
+        pick_profile(emit, &press.id, window, cx);
     }
     window.refresh();
 }
@@ -805,10 +909,24 @@ impl RenderOnce for ProfileTray {
         let ids: Vec<ProfileId> = self.profiles.iter().map(|found| found.id.clone()).collect();
         let selected = self.selected.clone();
         let state = window.use_keyed_state(TRAY_KEY, cx, |_, _| TrayMotion::new());
+        let focus: Rc<Vec<FocusHandle>> = Rc::new(
+            ids.iter()
+                .map(|id| {
+                    let key = ElementId::from(SharedString::from(format!("profile-pill:{id}")));
+                    keyboard_focus(&key, true, window, cx)
+                })
+                .collect(),
+        );
+        let focused = ids
+            .iter()
+            .zip(focus.iter())
+            .find(|(_, handle)| handle.is_focused(window))
+            .map(|(id, _)| id.clone())
+            .filter(|_| window.last_input_was_keyboard());
         let (content_left, view_width, scroll, thumb, offsets, press, settling, measured_all) =
             state.update(cx, |motion, _| {
                 motion.sync(&ids, selected.as_ref(), now, reduce);
-                motion.reveal(selected.as_ref());
+                motion.reveal(selected.as_ref(), focused.as_ref());
                 let thumb = selected
                     .as_ref()
                     .and_then(|id| motion.slot(id).map(|_| id))
@@ -887,6 +1005,7 @@ impl RenderOnce for ProfileTray {
         let pills = self.profiles.iter().enumerate().map(|(index, found)| {
             let id = found.id.clone();
             let chosen = selected.as_ref() == Some(&id);
+            let ringed = focused.as_ref() == Some(&id);
             let is_lifted = lifted.as_ref() == Some(&id);
             let offset = offsets.get(&id).copied().unwrap_or(0.0);
             let measured = state.clone();
@@ -919,6 +1038,29 @@ impl RenderOnce for ProfileTray {
                 .when_some(fill, |this, fill| this.bg(fill))
                 .when(!chosen && !dragging, |this| {
                     this.hover(move |style| style.bg(hover))
+                })
+                .track_focus(&focus[index])
+                .on_key_down({
+                    let focus = Rc::clone(&focus);
+                    let emit = self.emit.clone();
+                    let id = id.clone();
+                    move |event: &KeyDownEvent, window, cx| match pill_key(
+                        &event.keystroke,
+                        index,
+                        focus.len(),
+                    ) {
+                        Some(PillKey::Focus(to)) => {
+                            cx.stop_propagation();
+                            window.focus(&focus[to], cx);
+                        }
+                        Some(PillKey::Pick) => {
+                            cx.stop_propagation();
+                            if !chosen {
+                                pick_profile(&emit, &id, window, cx);
+                            }
+                        }
+                        None => {}
+                    }
                 })
                 .on_mouse_down(MouseButton::Left, {
                     let id = id.clone();
@@ -978,7 +1120,16 @@ impl RenderOnce for ProfileTray {
                                 .text_color(if chosen { p.on_accent } else { p.text })
                                 .child(found.name.clone()),
                         ),
-                );
+                )
+                .when(ringed, |this| {
+                    this.child(
+                        div()
+                            .debug_selector(|| "profile-pill-ring".into())
+                            .absolute()
+                            .inset_0()
+                            .child(focus_ring(p.form_accent, PILL_HEIGHT / 2., true)),
+                    )
+                });
             if is_lifted {
                 deferred(pill).with_priority(1).into_any_element()
             } else {
@@ -1007,9 +1158,16 @@ impl RenderOnce for ProfileTray {
                     .track_scroll(&scroll)
                     .on_scroll({
                         let scroll = scroll.clone();
+                        let gesture = state.clone();
                         move |event, window, cx| {
-                            let delta = event.delta.pixel_delta(window.line_height());
-                            if scroll.max_offset().x > Pixels::ZERO && delta.x.abs() > delta.y.abs()
+                            let raw = event.delta.pixel_delta(window.line_height());
+                            let mut locked = raw;
+                            if event.delta.precise() {
+                                gesture.update(cx, |motion, _| {
+                                    motion.gesture.filter(&mut locked, event.touch_phase)
+                                });
+                            }
+                            if scroll.max_offset().x > Pixels::ZERO && claims_sideways(raw, locked)
                             {
                                 cx.stop_propagation();
                             }
@@ -1107,6 +1265,88 @@ mod tests {
         assert_eq!(reveal_target(0.0, 300.0, 100.0, 80.0), 0.0);
         assert_eq!(reveal_target(0.0, 300.0, 280.0, 80.0), 66.0);
         assert_eq!(reveal_target(200.0, 300.0, 50.0, 80.0), 48.0);
+    }
+
+    fn key(id: &str, slot: (f32, f32), width: f32) -> RevealKey {
+        RevealKey {
+            id: ProfileId::new(id),
+            slot,
+            width,
+        }
+    }
+
+    #[test]
+    fn the_shown_pill_follows_a_layout_change_only_while_it_was_in_view() {
+        let before = key("a", (200.0, 80.0), 300.0);
+        assert_eq!(follow_reveal(Some(&before), &before, 0.0), None);
+        let renamed = key("a", (260.0, 80.0), 300.0);
+        assert_eq!(follow_reveal(Some(&before), &renamed, 0.0), Some(46.0));
+        let narrowed = key("a", (200.0, 80.0), 250.0);
+        assert_eq!(follow_reveal(Some(&before), &narrowed, 0.0), Some(36.0));
+        let scrolled_away = key("a", (400.0, 80.0), 300.0);
+        let shifted = key("a", (420.0, 80.0), 300.0);
+        assert_eq!(follow_reveal(Some(&scrolled_away), &shifted, 0.0), None);
+        let other = key("b", (400.0, 80.0), 300.0);
+        assert_eq!(follow_reveal(Some(&before), &other, 0.0), Some(186.0));
+        assert_eq!(follow_reveal(None, &before, 0.0), None);
+        assert_eq!(follow_reveal(None, &other, 0.0), Some(186.0));
+    }
+
+    fn claims(gesture: &[(f32, f32)]) -> Vec<bool> {
+        let mut lock = OngoingScroll::default();
+        gesture
+            .iter()
+            .enumerate()
+            .map(|(step, &(x, y))| {
+                let raw = point(gpui::px(x), gpui::px(y));
+                let mut locked = raw;
+                let phase = if step == 0 {
+                    gpui::TouchPhase::Started
+                } else {
+                    gpui::TouchPhase::Moved
+                };
+                lock.filter(&mut locked, phase);
+                claims_sideways(raw, locked)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_tray_claims_a_swipe_by_the_axis_it_started_on() {
+        assert_eq!(
+            claims(&[(-1.0, -8.0), (-4.0, -3.0), (-1.0, -8.0)]),
+            [false, false, false]
+        );
+        assert_eq!(
+            claims(&[(-8.0, -1.0), (-3.0, -4.0), (0.0, -2.0), (-8.0, -1.0)]),
+            [true, true, true, true]
+        );
+        let at = |x: f32, y: f32| point(gpui::px(x), gpui::px(y));
+        assert!(claims_sideways(at(-12.0, -10.0), at(-12.0, -10.0)));
+        assert!(!claims_sideways(at(-10.0, -12.0), at(-10.0, -12.0)));
+        assert!(!claims_sideways(at(-12.0, 0.0), at(0.0, 0.0)));
+    }
+
+    #[test]
+    fn keys_walk_the_pills_and_press_the_focused_one() {
+        let press = |keys: &'static str, index: usize| {
+            pill_key(&Keystroke::parse(keys).expect("a key"), index, 3)
+        };
+        assert_eq!(press("right", 0), Some(PillKey::Focus(1)));
+        assert_eq!(press("right", 2), Some(PillKey::Focus(2)));
+        assert_eq!(press("left", 0), Some(PillKey::Focus(0)));
+        assert_eq!(press("left", 2), Some(PillKey::Focus(1)));
+        assert_eq!(press("home", 2), Some(PillKey::Focus(0)));
+        assert_eq!(press("end", 0), Some(PillKey::Focus(2)));
+        assert_eq!(press("tab", 1), Some(PillKey::Focus(2)));
+        assert_eq!(press("tab", 2), None);
+        assert_eq!(press("shift-tab", 2), Some(PillKey::Focus(1)));
+        assert_eq!(press("shift-tab", 0), None);
+        assert_eq!(press("space", 1), Some(PillKey::Pick));
+        assert_eq!(press("enter", 1), Some(PillKey::Pick));
+        assert_eq!(press("shift-right", 0), None);
+        assert_eq!(press("cmd-right", 0), None);
+        assert_eq!(press("a", 0), None);
     }
 
     #[test]

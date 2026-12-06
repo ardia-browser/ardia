@@ -59,7 +59,7 @@ test("re-enabling a type invalidates an extraction cached while it was omitted",
   await sync(["x:"]);
   assert.equal(state.records["x:kept"], undefined);
   await sync([]);
-  assert.equal(state.records["x:kept"]?.v, "value");
+  assert.equal(Object.entries(state.records).find(([key]) => key === "x:kept")?.[1].v, "value");
 });
 
 test("an oversized expired-key list leaves records and bases untouched", async () => {

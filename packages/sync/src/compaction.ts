@@ -6,6 +6,7 @@ export const DEFAULTS: Required<Omit<ScopeOptions, "persist" | "holdApply" | "pe
   omittedPrefixes: [],
   snapshotOmittedPrefixes: [],
   disabledPrefixes: [],
+  allowOmittedDeletes: [],
   dropPrefixes: [],
   preservePrefixes: [],
   tombstoneTTL: 45 * 86_400_000,

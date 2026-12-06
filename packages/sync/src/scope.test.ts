@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { canonical } from "./canon.ts";
 import { Clock } from "./hlc.ts";
 import { compact, ingestSnapshot, restoreJournal, startRebase, syncScope } from "./scope.ts";
+import { snapshotPrefixes } from "./snapshotMetadata.ts";
 import { emptyScope, type Adapter, type Listing, type LogFile, type ScopeOptions, type ScopeState, type SnapshotFile, type Transport } from "./scopeState.ts";
 
 test("legacy snapshots preserve disabled types until coverage is declared", () => {
@@ -14,6 +15,11 @@ test("legacy snapshots preserve disabled types until coverage is declared", () =
   assert.ok(state.records["bm:kept"]);
   ingestSnapshot(state, { ...legacy, omittedPrefixes: [] }, clock, new Set(), ["bm:"]);
   assert.equal(state.records["bm:kept"], undefined);
+});
+
+test("expired records do not remove disabled-prefix coverage", () => {
+  const state = emptyScope();
+  assert.deepEqual(snapshotPrefixes(state, { disabledPrefixes: ["bm:"], expired: () => true }).localOmissions, ["bm:"]);
 });
 
 test("relayed snapshots preserve inherited coverage holes until the original writer is complete", async () => {

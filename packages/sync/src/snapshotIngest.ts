@@ -38,8 +38,8 @@ export function ingestSnapshot(state: ScopeState, file: SnapshotFile, clock: Clo
     }
   }
   for (const prefix of omittedPrefixes) {
-    const incoming = file.omittedPrefixSources?.[prefix] ?? [file.device];
-    sources[prefix] = [...new Set([...(sources[prefix] ?? []), ...incoming])].sort();
+    const incoming = own(file.omittedPrefixSources, prefix) ?? [file.device];
+    putOwn(sources, prefix, [...new Set([...(own(sources, prefix) ?? []), ...incoming])].sort());
   }
   if (Object.keys(sources).length) state.omittedPrefixSources = sources;
   else delete state.omittedPrefixSources;

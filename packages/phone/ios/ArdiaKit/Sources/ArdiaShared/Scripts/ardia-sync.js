@@ -947,8 +947,8 @@ function ingestSnapshot(state            , file              , clock       , cha
     }
   }
   for (const prefix of omittedPrefixes) {
-    const incoming = file.omittedPrefixSources?.[prefix] ?? [file.device];
-    sources[prefix] = [...new Set([...(sources[prefix] ?? []), ...incoming])].sort();
+    const incoming = own(file.omittedPrefixSources, prefix) ?? [file.device];
+    putOwn(sources, prefix, [...new Set([...(own(sources, prefix) ?? []), ...incoming])].sort());
   }
   if (Object.keys(sources).length) state.omittedPrefixSources = sources;
   else delete state.omittedPrefixSources;
@@ -1491,26 +1491,26 @@ __define("packages/sync/src/snapshotMetadata.ts", function (exports, __require) 
   __export(exports, "snapshotCoverage", () => snapshotCoverage);
   __export(exports, "snapshotDisabledPolicy", () => snapshotDisabledPolicy);
   __export(exports, "saveSnapshotMetadata", () => saveSnapshotMetadata);
-                                                                              
+const { own } = __require("packages/sync/src/scopeState.ts");
 
 function snapshotPrefixes(state            , options              ) {
   const disabled = options.disabledPrefixes ?? state.disabledPrefixes ?? options.omittedPrefixes;
   return {
     disabled,
     drop: options.dropPrefixes ?? options.omittedPrefixes ?? state.disabledPrefixes ?? [],
-    localOmissions: options.snapshotOmittedPrefixes ?? (options.expired ? undefined : disabled) ?? [],
+    localOmissions: options.snapshotOmittedPrefixes ?? disabled ?? [],
   };
 }
 
 function snapshotCoverage(state            , device        , localOmissions          ) {
-  const sources = Object.fromEntries(Object.entries(state.omittedPrefixSources ?? {}).map(([prefix, writers]) => [prefix, [...writers]]));
+  const sources = Object.assign(Object.create(null), Object.fromEntries(Object.entries(state.omittedPrefixSources ?? {}).map(([prefix, writers]) => [prefix, [...writers]])))                            ;
   for (const [prefix, writers] of Object.entries(sources)) {
     if (localOmissions.includes(prefix) || !writers.includes(device)) continue;
     const remaining = writers.filter((writer) => writer !== device);
     if (remaining.length) sources[prefix] = remaining;
     else delete sources[prefix];
   }
-  for (const prefix of localOmissions) sources[prefix] = [...new Set([...(sources[prefix] ?? []), device])].sort();
+  for (const prefix of localOmissions) sources[prefix] = [...new Set([...(own(sources, prefix) ?? []), device])].sort();
   return { sources, prefixes: Object.keys(sources).sort() };
 }
 

@@ -1,23 +1,23 @@
-import type { ScopeOptions, ScopeState, SnapshotFile } from "./scopeState.ts";
+import { own, type ScopeOptions, type ScopeState, type SnapshotFile } from "./scopeState.ts";
 
 export function snapshotPrefixes(state: ScopeState, options: ScopeOptions) {
   const disabled = options.disabledPrefixes ?? state.disabledPrefixes ?? options.omittedPrefixes;
   return {
     disabled,
     drop: options.dropPrefixes ?? options.omittedPrefixes ?? state.disabledPrefixes ?? [],
-    localOmissions: options.snapshotOmittedPrefixes ?? (options.expired ? undefined : disabled) ?? [],
+    localOmissions: options.snapshotOmittedPrefixes ?? disabled ?? [],
   };
 }
 
 export function snapshotCoverage(state: ScopeState, device: string, localOmissions: string[]) {
-  const sources = Object.fromEntries(Object.entries(state.omittedPrefixSources ?? {}).map(([prefix, writers]) => [prefix, [...writers]]));
+  const sources = Object.assign(Object.create(null), Object.fromEntries(Object.entries(state.omittedPrefixSources ?? {}).map(([prefix, writers]) => [prefix, [...writers]]))) as Record<string, string[]>;
   for (const [prefix, writers] of Object.entries(sources)) {
     if (localOmissions.includes(prefix) || !writers.includes(device)) continue;
     const remaining = writers.filter((writer) => writer !== device);
     if (remaining.length) sources[prefix] = remaining;
     else delete sources[prefix];
   }
-  for (const prefix of localOmissions) sources[prefix] = [...new Set([...(sources[prefix] ?? []), device])].sort();
+  for (const prefix of localOmissions) sources[prefix] = [...new Set([...(own(sources, prefix) ?? []), device])].sort();
   return { sources, prefixes: Object.keys(sources).sort() };
 }
 

@@ -107,16 +107,18 @@ impl Tx<'_> {
         Ok(())
     }
 
-    pub(super) fn set_history_title(
+    pub(super) fn set_history_titles(
         &mut self,
         profile: ProfileId,
-        url: String,
-        title: String,
+        titles: Vec<(String, String)>,
     ) -> Result<(), ActionError> {
         if profile.is_incognito() {
             return Ok(());
         }
-        self.history_mut(&profile).set_title(&url, &title);
+        let history = self.history_mut(&profile);
+        for (url, title) in &titles {
+            history.set_title(url, title);
+        }
         Ok(())
     }
 

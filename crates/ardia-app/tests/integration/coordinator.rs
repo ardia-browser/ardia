@@ -3951,3 +3951,46 @@ fn a_title_chromium_reports_for_a_visited_page_reaches_the_command_bar_history()
         .map(|entry| entry.title.clone());
     assert_eq!(title.as_deref(), Some("Journal"));
 }
+
+#[test]
+fn a_history_batch_with_several_titled_rows_updates_each_visited_page() {
+    let h = Harness::new();
+    let profile = ProfileId::default_profile();
+    for url in ["https://a.example/", "https://b.example/"] {
+        h.app
+            .dispatch_action(Action::RecordVisit {
+                profile: profile.clone(),
+                url: url.into(),
+                title: String::new(),
+                favicon: None,
+            })
+            .unwrap();
+    }
+    h.engine.emit(ardia_engine::EngineEvent::Service(
+        ardia_engine::ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some("Default".into()),
+            off_the_record: false,
+            payload: json!({
+                "profile": "Default",
+                "changes": [{
+                    "kind": "modified",
+                    "rows": [
+                        { "u": "https://a.example/", "t": "Alpha", "n": 1 },
+                        { "u": "https://b.example/", "t": "Beta", "n": 1 }
+                    ]
+                }]
+            }),
+        },
+    ));
+    h.pump();
+    let state = h.state();
+    let title_of = |url: &str| {
+        state
+            .history_of(&profile)
+            .and_then(|history| history.get(url))
+            .map(|entry| entry.title.clone())
+    };
+    assert_eq!(title_of("https://a.example/").as_deref(), Some("Alpha"));
+    assert_eq!(title_of("https://b.example/").as_deref(), Some("Beta"));
+}

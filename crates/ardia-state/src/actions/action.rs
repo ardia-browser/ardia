@@ -568,10 +568,9 @@ pub enum Action {
         profile: ProfileId,
         urls: Vec<String>,
     },
-    SetHistoryTitle {
+    SetHistoryTitles {
         profile: ProfileId,
-        url: String,
-        title: String,
+        titles: Vec<(String, String)>,
     },
     ClearHistory {
         profile: ProfileId,

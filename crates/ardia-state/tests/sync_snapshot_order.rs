@@ -2,8 +2,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use ardia_state::sync_engine::scope::{
-    Listing, ScopeOptions, ScopeState, SnapshotFile, SyncFile, SyncRecord, Transport,
-    TransportError, compact, ingest_snapshot, mark_applied, parse_sync_file, pull,
+    DisabledPolicy, Listing, ScopeOptions, ScopeState, SnapshotFile, SyncFile, SyncRecord,
+    Transport, TransportError, compact, ingest_snapshot, mark_applied, parse_sync_file, pull,
     snapshot_payload,
 };
 use ardia_state::sync_engine::{Clock, IndexMap, IndexSet, format_hlc};
@@ -70,6 +70,7 @@ fn snapshot(
         omitted_prefixes: None,
         omitted_prefix_sources: None,
         disabled_prefixes: None,
+        disabled_policy: None,
         omitted_keys: None,
         records: records
             .iter()
@@ -116,6 +117,7 @@ fn a_snapshot_preserves_records_for_omitted_prefixes() {
         omitted_prefixes: Some(vec!["bm:".to_owned()]),
         omitted_prefix_sources: None,
         disabled_prefixes: None,
+        disabled_policy: None,
         omitted_keys: None,
         records: IndexMap::new(),
     };
@@ -127,12 +129,65 @@ fn a_snapshot_preserves_records_for_omitted_prefixes() {
 }
 
 #[test]
+fn older_disabled_policy_does_not_win_with_a_larger_version_vector() {
+    let newer = SnapshotFile {
+        v: 1,
+        kind: "snapshot".into(),
+        device: "A".into(),
+        at: NOW,
+        vv: BTreeMap::from([("A".into(), 2)]),
+        seen: BTreeMap::new(),
+        omitted_prefixes: Some(vec![]),
+        omitted_prefix_sources: None,
+        disabled_prefixes: Some(vec![]),
+        disabled_policy: Some(DisabledPolicy {
+            device: "A".into(),
+            at: NOW,
+            seq: 2,
+            prefixes: vec![],
+        }),
+        omitted_keys: Some(vec![]),
+        records: IndexMap::new(),
+    };
+    let mut state = ScopeState::default();
+    let mut clock = Clock::with_now("B", None, fixed_now);
+    let mut changed = IndexSet::new();
+    ingest_snapshot(&mut state, &newer, &mut clock, &mut changed, &[]);
+    let mut older = newer.clone();
+    older.at = NOW - 1;
+    older.vv.insert("A".into(), 100);
+    older.disabled_prefixes = Some(vec!["bm:".into()]);
+    older.disabled_policy = Some(DisabledPolicy {
+        device: "A".into(),
+        at: NOW - 1,
+        seq: 1,
+        prefixes: vec!["bm:".into()],
+    });
+    ingest_snapshot(&mut state, &older, &mut clock, &mut changed, &[]);
+    assert_eq!(
+        state.disabled_policy.as_ref().unwrap().prefixes,
+        Vec::<String>::new()
+    );
+    let encoded = snapshot_payload(&newer);
+    assert!(matches!(
+        parse_sync_file(&encoded),
+        Some(SyncFile::Snapshot(_))
+    ));
+}
+
+#[test]
 fn snapshot_coverage_and_disabled_policy_round_trip_separately() {
     let mut snapshot = snapshot("B", NOW, &[("A", 1)], &[]);
     snapshot.omitted_prefixes = Some(vec!["h:".to_owned()]);
     snapshot.omitted_prefix_sources =
         Some(BTreeMap::from([("h:".to_owned(), vec!["A".to_owned()])]));
     snapshot.disabled_prefixes = Some(vec!["bm:".to_owned()]);
+    snapshot.disabled_policy = Some(DisabledPolicy {
+        device: "A".to_owned(),
+        at: NOW - 1,
+        seq: 2,
+        prefixes: vec!["bm:".to_owned()],
+    });
     snapshot.omitted_keys = Some(vec!["h:expired".to_owned()]);
     let parsed = parse_sync_file(&snapshot_payload(&snapshot)).expect("the snapshot parses");
     let SyncFile::Snapshot(parsed) = parsed else {
@@ -144,6 +199,7 @@ fn snapshot_coverage_and_disabled_policy_round_trip_separately() {
         Some(BTreeMap::from([("h:".to_owned(), vec!["A".to_owned()])]))
     );
     assert_eq!(parsed.disabled_prefixes, Some(vec!["bm:".to_owned()]));
+    assert_eq!(parsed.disabled_policy, snapshot.disabled_policy);
     assert_eq!(parsed.omitted_keys, Some(vec!["h:expired".to_owned()]));
 }
 

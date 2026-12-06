@@ -43,6 +43,36 @@ test("relayed snapshots preserve inherited coverage holes until the original wri
   assert.deepEqual(snapshots.at(-1)?.omittedPrefixes, []);
 });
 
+test("snapshot version vectors do not roll back a newer disabled-prefix policy", () => {
+  const state = emptyScope();
+  const clock = new Clock("B", null, () => 1_790_000_010_000);
+  ingestSnapshot(state, {
+    v: 1, kind: "snapshot", device: "A", at: 1_790_000_020_000, vv: { A: 2 }, seen: {},
+    disabledPrefixes: [], disabledPolicy: { device: "A", at: 1_790_000_020_000, seq: 2, prefixes: [] }, records: {},
+  }, clock, new Set());
+  ingestSnapshot(state, {
+    v: 1, kind: "snapshot", device: "A", at: 1_790_000_010_000, vv: { A: 100 }, seen: {},
+    disabledPrefixes: ["bm:"], disabledPolicy: { device: "A", at: 1_790_000_010_000, seq: 1, prefixes: ["bm:"] }, records: {},
+  }, clock, new Set());
+  assert.deepEqual(state.disabledPrefixes, []);
+  assert.equal(state.disabledPolicy?.seq, 2);
+});
+
+test("relayed snapshots keep the original disabled-policy writer and age", async () => {
+  const state = emptyScope();
+  const policy = { device: "A", at: 1_790_000_020_000, seq: 2, prefixes: ["bm:"] };
+  ingestSnapshot(state, {
+    v: 1, kind: "snapshot", device: "A", at: policy.at, vv: { A: 2 }, seen: {},
+    disabledPrefixes: policy.prefixes, disabledPolicy: policy, records: {},
+  }, new Clock("B", null, () => policy.at), new Set());
+  const folder = new Folder();
+  await compact(state, folder.transport("B"), "s", "B", folder.now, {
+    disabledPrefixes: policy.prefixes, disabledPolicy: state.disabledPolicy,
+  }, true);
+  const relayed = JSON.parse([...folder.scope("s").values()][0]!.payload) as SnapshotFile;
+  assert.deepEqual(relayed.disabledPolicy, policy);
+});
+
 test("re-enabling a type republishes unchanged data after compaction", async () => {
   const folder = new Folder();
   const state = emptyScope();

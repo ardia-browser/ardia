@@ -3,6 +3,9 @@ import { covered, isApplied, raiseApplied } from "./applied.ts";
 import { dropRecord, putRecord } from "./scopeKeys.ts";
 import { has, own, putOwn, type ScopeState, type SnapshotFile, type SyncRecord } from "./scopeState.ts";
 
+const newerPolicy = (incoming: NonNullable<SnapshotFile["disabledPolicy"]>, current: NonNullable<ScopeState["disabledPolicy"]>) =>
+  incoming.at > current.at || incoming.at === current.at && (incoming.device === current.device ? incoming.seq > current.seq : incoming.device > current.device);
+
 function see(state: ScopeState, device: string, at: number) {
   const known = own(state.seen, device);
   if (known === undefined || at > known) putOwn(state.seen, device, at);
@@ -19,7 +22,11 @@ function mergeRecord(state: ScopeState, key: string, record: SyncRecord, clock: 
 export function ingestSnapshot(state: ScopeState, file: SnapshotFile, clock: Clock, changed: Set<string>, preservePrefixes: string[] = []) {
   for (const [device, at] of Object.entries(file.seen)) see(state, device, at);
   see(state, file.device, file.at);
-  if (file.disabledPrefixes !== undefined) state.disabledPrefixes = [...file.disabledPrefixes];
+  const policy = file.disabledPolicy ?? (file.disabledPrefixes === undefined ? undefined : { device: file.device, at: file.at, seq: file.vv[file.device] ?? 0, prefixes: file.disabledPrefixes });
+  if (policy && (!state.disabledPolicy || newerPolicy(policy, state.disabledPolicy))) {
+    state.disabledPolicy = { ...policy, prefixes: [...policy.prefixes] };
+    state.disabledPrefixes = [...policy.prefixes];
+  }
   const omittedPrefixes = new Set(file.omittedPrefixes ?? []);
   const completeCoverage = file.omittedPrefixes !== undefined;
   const sources = state.omittedPrefixSources ?? {};

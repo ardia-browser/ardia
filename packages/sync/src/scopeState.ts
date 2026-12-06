@@ -15,9 +15,11 @@ export type SnapshotFile = {
   omittedPrefixes?: string[];
   omittedPrefixSources?: Record<string, string[]>;
   disabledPrefixes?: string[];
+  disabledPolicy?: DisabledPolicy;
   omittedKeys?: string[];
   records: Record<string, SyncRecord>;
 };
+export type DisabledPolicy = { device: string; at: number; seq: number; prefixes: string[] };
 export type SyncFile = LogFile | SnapshotFile;
 
 export type ApplyBatch = { id: number; p: string; l: string; at: number; done?: number; r?: 1; f?: 1; ok?: 1; cut?: string[]; k: Record<string, [from: string | null, to: string | null]> };
@@ -39,6 +41,7 @@ export type ScopeState = {
   journal?: LogFile[];
   seen: Record<string, number>;
   disabledPrefixes?: string[];
+  disabledPolicy?: DisabledPolicy;
   omittedPrefixSources?: Record<string, string[]>;
   joined: boolean;
   awaitRemote?: boolean;
@@ -138,6 +141,7 @@ export type ScopeOptions = {
   omittedPrefixes?: string[];
   snapshotOmittedPrefixes?: string[];
   disabledPrefixes?: string[];
+  disabledPolicy?: DisabledPolicy;
   dropPrefixes?: string[];
   preservePrefixes?: string[];
   allowOmittedDeletes?: string[];

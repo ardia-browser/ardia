@@ -58,6 +58,15 @@ pub struct LogFile {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisabledPolicy {
+    pub device: String,
+    pub at: Millis,
+    pub seq: u64,
+    pub prefixes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotFile {
     pub v: u8,
     pub kind: String,
@@ -71,6 +80,8 @@ pub struct SnapshotFile {
     pub omitted_prefix_sources: Option<BTreeMap<String, Vec<String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_prefixes: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled_policy: Option<DisabledPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omitted_keys: Option<Vec<String>>,
     pub records: IndexMap<String, SyncRecord>,
@@ -166,6 +177,8 @@ pub struct ScopeState {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub omitted_prefix_sources: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled_policy: Option<DisabledPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub await_remote: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub await_since: Option<Millis>,
@@ -209,6 +222,7 @@ impl Default for ScopeState {
             seen: BTreeMap::new(),
             joined: false,
             omitted_prefix_sources: BTreeMap::new(),
+            disabled_policy: None,
             await_remote: None,
             await_since: None,
             rebase: None,
@@ -276,6 +290,8 @@ impl ScopeState {
             #[serde(skip_serializing_if = "BTreeMap::is_empty")]
             omitted_prefix_sources: &'a BTreeMap<String, Vec<String>>,
             #[serde(skip_serializing_if = "Option::is_none")]
+            disabled_policy: &'a Option<DisabledPolicy>,
+            #[serde(skip_serializing_if = "Option::is_none")]
             await_remote: &'a Option<bool>,
             #[serde(skip_serializing_if = "Option::is_none")]
             await_since: &'a Option<Millis>,
@@ -304,6 +320,7 @@ impl ScopeState {
             seen: &self.seen,
             joined: self.joined,
             omitted_prefix_sources: &self.omitted_prefix_sources,
+            disabled_policy: &self.disabled_policy,
             await_remote: &self.await_remote,
             await_since: &self.await_since,
             rebase: &self.rebase,
@@ -656,6 +673,10 @@ pub fn parse_sync_file(payload: &str) -> Option<SyncFile> {
                 ),
                 _ => return None,
             };
+            let disabled_policy = match o.get("disabledPolicy") {
+                None => None,
+                Some(policy) => Some(serde_json::from_value(policy.clone()).ok()?),
+            };
             let omitted_keys = match o.get("omittedKeys") {
                 None => None,
                 Some(Value::Array(keys)) if keys.iter().all(Value::is_string) => Some(
@@ -676,6 +697,7 @@ pub fn parse_sync_file(payload: &str) -> Option<SyncFile> {
                 omitted_prefixes,
                 omitted_prefix_sources,
                 disabled_prefixes,
+                disabled_policy,
                 omitted_keys,
                 records,
             }))
@@ -730,6 +752,12 @@ pub fn snapshot_payload(file: &SnapshotFile) -> String {
         out.push_str(&format!(
             ",\"disabledPrefixes\":{}",
             serde_json::to_string(prefixes).unwrap_or_else(|_| "[]".into())
+        ));
+    }
+    if let Some(policy) = &file.disabled_policy {
+        out.push_str(&format!(
+            ",\"disabledPolicy\":{}",
+            serde_json::to_string(policy).unwrap_or_else(|_| "{}".into())
         ));
     }
     if let Some(keys) = &file.omitted_keys {
@@ -1270,6 +1298,29 @@ pub fn ingest_snapshot(
     changed: &mut IndexSet<String>,
     omitted_prefixes: &[String],
 ) {
+    let policy = file.disabled_policy.clone().or_else(|| {
+        file.disabled_prefixes
+            .as_ref()
+            .map(|prefixes| DisabledPolicy {
+                device: file.device.clone(),
+                at: file.at,
+                seq: file.vv.get(&file.device).copied().unwrap_or_default(),
+                prefixes: prefixes.clone(),
+            })
+    });
+    if let Some(policy) = policy
+        && state.disabled_policy.as_ref().is_none_or(|current| {
+            policy.at > current.at
+                || policy.at == current.at
+                    && if policy.device == current.device {
+                        policy.seq > current.seq
+                    } else {
+                        policy.device > current.device
+                    }
+        })
+    {
+        state.disabled_policy = Some(policy);
+    }
     let declared_omitted_prefixes: HashSet<&str> = file
         .omitted_prefixes
         .as_deref()
@@ -2153,6 +2204,24 @@ pub fn compact(
         }
     }
     let vv = state.vv.clone();
+    let disabled_policy = match (
+        state.disabled_policy.as_ref(),
+        options.disabled_prefixes.as_slice(),
+    ) {
+        (Some(policy), prefixes) if policy.prefixes == prefixes => Some(policy.clone()),
+        (_, prefixes) => Some(DisabledPolicy {
+            device: device.to_owned(),
+            at: now,
+            seq: vv.get(device).copied().unwrap_or_default().max(
+                state
+                    .disabled_policy
+                    .as_ref()
+                    .filter(|policy| policy.device == device)
+                    .map_or(0, |policy| policy.seq.saturating_add(1)),
+            ),
+            prefixes: prefixes.to_vec(),
+        }),
+    };
     let file = SnapshotFile {
         v: 1,
         kind: "snapshot".into(),
@@ -2163,6 +2232,7 @@ pub fn compact(
         omitted_prefixes: Some(omitted_prefixes),
         omitted_prefix_sources: (!omission_sources.is_empty()).then_some(omission_sources.clone()),
         disabled_prefixes: Some(options.disabled_prefixes.clone()),
+        disabled_policy: disabled_policy.clone(),
         omitted_keys: Some(omitted_keys),
         records,
     };
@@ -2191,6 +2261,7 @@ pub fn compact(
     );
     state.snapshot_at = now;
     state.omitted_prefix_sources = omission_sources;
+    state.disabled_policy = disabled_policy;
     let ids = retired_by(&state.files, &id, &vv, now, options.prune_grace, true);
     prune(state, transport, scope, ids)?;
     Ok(true)

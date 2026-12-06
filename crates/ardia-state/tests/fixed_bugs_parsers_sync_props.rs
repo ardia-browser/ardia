@@ -437,6 +437,7 @@ proptest! {
             omitted_prefixes: None,
             omitted_prefix_sources: None,
             disabled_prefixes: None,
+            disabled_policy: None,
         omitted_keys: None,
             records,
         };
@@ -618,6 +619,7 @@ proptest! {
             omitted_prefixes: None,
             omitted_prefix_sources: None,
             disabled_prefixes: None,
+            disabled_policy: None,
         omitted_keys: None,
             records: old_snap_records,
         };

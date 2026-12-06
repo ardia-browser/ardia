@@ -100,12 +100,13 @@ const persistJournal =
     if (host().persistJournal(scope, JSON.stringify(batches.map((batch) => JSON.stringify(batch)))) !== "ok") throw new Error("couldn't save the sync journal");
   };
 
-const scopeOptions = (scope: string, profile: boolean, driveOptions: ScopeOptions, disabledPrefixes: string[] = [], canOmitDisabled = false, retiring = false, device = ""): ScopeOptions => ({
+const scopeOptions = (scope: string, profile: boolean, driveOptions: ScopeOptions, disabledPrefixes: string[] = [], disabledPolicy?: ScopeState["disabledPolicy"], canOmitDisabled = false, retiring = false, device = ""): ScopeOptions => ({
   ...driveOptions,
   persist: persistJournal(scope),
   compactAfterFiles: Infinity,
   omittedPrefixes: disabledPrefixes,
   disabledPrefixes,
+  ...(disabledPolicy ? { disabledPolicy } : {}),
   dropPrefixes: canOmitDisabled ? disabledPrefixes : [],
   preservePrefixes: [...new Set([...disabledPrefixes, ...(profile ? ["h:"] : [])])],
   allowOmittedDeletes: retiring && profile ? [`tabs:${device}`] : [],
@@ -156,7 +157,10 @@ export async function runCompanionCycle(input: CycleInput): Promise<CycleOutput>
     const state = (c.scopes[scope] ??= emptyScope());
     const appState = c.scopes[APP];
     const canOmitDisabled = peersSupportSnapshotCoverage(appState);
-    const options = scopeOptions(scope, profile, driveOptions, appState?.disabledPrefixes ?? state.disabledPrefixes ?? [], canOmitDisabled, retiring, device);
+    const disabledPrefixes = appState?.disabledPrefixes ?? state.disabledPrefixes ?? [];
+    const candidatePolicy = appState?.disabledPolicy ?? state.disabledPolicy;
+    const disabledPolicy = candidatePolicy && candidatePolicy.prefixes.length === disabledPrefixes.length && candidatePolicy.prefixes.every((prefix, index) => prefix === disabledPrefixes[index]) ? candidatePolicy : undefined;
+    const options = scopeOptions(scope, profile, driveOptions, disabledPrefixes, disabledPolicy, canOmitDisabled, retiring, device);
     const passes = retiring && !state.joined ? 2 : 1;
     let remaining = 0;
     for (let pass = 0; pass < passes; pass++) {

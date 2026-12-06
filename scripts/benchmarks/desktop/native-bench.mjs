@@ -1600,7 +1600,7 @@ if (opt.control) {
 }
 const sides = control ? [candidate, control] : [candidate];
 for (const side of sides.filter((s) => s.gpui)) for (const problem of gpuiPhaseProblems(only)) fail(`${side.label}: ${problem}`);
-for (const side of sides.filter((s) => s.gpui)) {
+for (const side of sides.filter((s) => s.gpui && !opt.seed)) {
   const problem = socketPathProblem(side.template);
   if (problem) fail(`${side.label}: ${problem}`);
 }

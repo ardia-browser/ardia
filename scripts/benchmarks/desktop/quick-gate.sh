@@ -67,7 +67,7 @@ unpack() {
   echo "$app"
 }
 version=""
-[ -d "$candidate" ] && version="$(info "$candidate" CFBundleShortVersionString || true)"
+[[ "$candidate" == *.app ]] && [ -d "$candidate" ] && version="$(info "$candidate" CFBundleShortVersionString || true)"
 work_name="${version:-$(basename "$candidate" | sed -E 's/\.(app|dmg|zip)$//; s/^[Aa][Rr][Dd][Ii][Aa]-//')}"
 out="${out:-$HOME/ardia-scratch/qg-${work_name//-nightly./n}}"
 mkdir -p "$out"

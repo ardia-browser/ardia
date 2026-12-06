@@ -85,6 +85,19 @@ test("native-bench refuses a GPUI run whose template's control socket path is to
   }
 });
 
+test("native-bench leaves the template's socket path alone for a seeded template, which it writes without launching", () => {
+  const dir = scratch();
+  try {
+    const app = fakeGpuiApp(dir);
+    const out = join(dir, "o".repeat(120));
+    const r = spawnSync(process.execPath, [join(here, "native-bench.mjs"), "--app", app, "--out", out, "--seed", "big", "--only", "prepare"], { encoding: "utf8", timeout: 60_000 });
+    assert.notEqual(r.status, 64, r.stderr);
+    assert.doesNotMatch(r.stderr, /Unix socket path limit/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the big seed gets the same GPUI setup as the one-tab seed: control on, the bench approved, the window rule", () => {
   const dir = scratch();
   try {

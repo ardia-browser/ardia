@@ -65,7 +65,7 @@ Status: ✅ compliant, ❌ gap, ⚠️ unsure or a deliberate Dia/Ardia choice.
 | Input | Chrome (`AutocompleteInput::Parse`) | Ours | |
 |---|---|---|---|
 | `localhost`, `localhost:3000`, `192.168.1.1`, `[::1]:80`, `foo.local`, `a.b.c`/`1.2.3` | URL (http for local), URL, URL, URL, URL, query | same (http for local); `a.b`, `1.2.3` search | ✅ |
-| `foo/bar` | UNKNOWN: search is default | search | ✅ |
+| `foo/bar`, `go/server` | UNKNOWN: search is default; once the single-label host is a typed intranet host in history, what-you-typed wins (`HistoryURLProvider::AsKnownIntranetURL`), and the accidental-search infobar offers `http://foo/bar` | search, except the host `go`: `go/<link>` always opens `http://go/<link>` for go links (`url.rs` `fixup`, #2204); `and/or`, `1/2`, `wiki/Setup` stay searches. No visited-host rule and no infobar | ✅ |
 | `foo/`, `x.y/`, `foo/bar?x=1` | path ends in `/`, or two of path/query/fragment → URL | fixed 2026-10-08: `http://foo/` (single label: intranet, http), `https://x.y/`, `http://foo/bar?x=1`; `foo/bar` stays a search | ✅ |
 | `foo:8080`, `myserver:8080/x` | has port → URL | fixed: `http://foo:8080` (single label), `https://foo.zzzz:8080`; `10:30`, `3:2`, `8080` stay searches (Chrome: all-digit host → IPv4 → query) | ✅ |
 | `münchen.de`, `яндекс.рф`, `例え.jp` | URL (IDN host, known TLD) | fixed: labels take any non-ASCII character (`omnibox.ts` `HOST`), typed text goes to the engine as typed (it punycodes); `münchen.zzzz`, `café` stay searches | ✅ |

@@ -71,6 +71,7 @@ const PASSTHROUGH: [&str; 7] = [
 ];
 pub const APP_SCHEME: &str = "ardia";
 const APP_PAGES: [&str; 3] = ["history", "bookmarks", "downloads"];
+const GO_LINK_HOST: &str = "go";
 
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -360,8 +361,18 @@ fn fixup(raw: &str) -> Option<String> {
         + usize::from(!path.is_empty())
         + usize::from(query.len() > 1)
         + usize::from(fragment.len() > 1);
-    (!host.port.is_empty() || path.ends_with('/') || parts > 1)
-        .then(|| format!("{proto}://{input}"))
+    if !host.port.is_empty() || path.ends_with('/') || parts > 1 {
+        return Some(format!("{proto}://{input}"));
+    }
+    (!path.is_empty() && name == GO_LINK_HOST).then(|| format!("http://{input}"))
+}
+
+pub fn is_go_link(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed
+        .get(..GO_LINK_HOST.len() + 1)
+        .is_some_and(|head| head.eq_ignore_ascii_case(&format!("{GO_LINK_HOST}/")))
+        && fixup(trimmed).is_some()
 }
 
 pub fn is_javascript_url(url: &str) -> bool {
@@ -1056,6 +1067,56 @@ mod tests {
             classify("c++ & rust"),
             InputKind::Search("c++ & rust".into())
         );
+    }
+
+    #[test]
+    fn go_links_open_over_http_while_other_one_word_paths_search() {
+        for (typed, url) in [
+            ("go/server", "http://go/server"),
+            (" go/server ", "http://go/server"),
+            ("GO/Team-Wiki", "http://GO/Team-Wiki"),
+            ("go/a/b", "http://go/a/b"),
+            ("go/", "http://go/"),
+            ("go/x?y=1", "http://go/x?y=1"),
+        ] {
+            assert_eq!(fixup_url(typed).as_deref(), Some(url), "{typed}");
+            assert!(is_go_link(typed), "{typed}");
+        }
+        assert_eq!(resolve_input("go/server", GOOGLE), "http://go/server");
+        assert_eq!(
+            classify_paste("go/server"),
+            Some(PasteAction::Go("http://go/server".into()))
+        );
+        for text in [
+            "go",
+            "go server",
+            "go/ server",
+            "go/x y",
+            "go.zzzz/x",
+            "ago/x",
+            "gogo/x",
+            "and/or",
+            "foo/bar",
+            "wiki/Setup",
+            "w/o",
+            "tcp/ip",
+            "1/2",
+            "24/7",
+            "c++/x",
+        ] {
+            assert_eq!(fixup_url(text), None, "{text}");
+            assert!(!is_go_link(text), "{text}");
+        }
+        assert_eq!(
+            resolve_input("go server", GOOGLE),
+            "https://www.google.com/search?q=go%20server"
+        );
+        assert_eq!(
+            resolve_input("1/2", GOOGLE),
+            "https://www.google.com/search?q=1%2F2"
+        );
+        assert!(!is_go_link("https://go/server"));
+        assert!(!is_go_link("g€/x"));
     }
 
     #[test]

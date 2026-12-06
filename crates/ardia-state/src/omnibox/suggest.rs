@@ -9,7 +9,8 @@ use crate::omnibox::providers::{
 };
 use crate::omnibox::site_search::{ScopeKind, SearchScope, scoped_search_url};
 use crate::omnibox::url::{
-    display_url, fixup_url, host_of, preserve_chrome_scheme, same_address, spaced_address_guess,
+    display_url, fixup_url, host_of, is_go_link, preserve_chrome_scheme, same_address,
+    spaced_address_guess,
 };
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
@@ -121,6 +122,7 @@ pub enum SuggestionVia {
     OpenTab,
     LeadingTab,
     MatchingTab,
+    GoLink,
 }
 
 impl SuggestionVia {
@@ -134,6 +136,7 @@ impl SuggestionVia {
             SuggestionVia::OpenTab => "open_tab",
             SuggestionVia::LeadingTab => "leading_tab",
             SuggestionVia::MatchingTab => "matching_tab",
+            SuggestionVia::GoLink => "go_link",
         }
     }
 }
@@ -1103,17 +1106,20 @@ pub fn build_suggestions(
             }
         }
     } else if let Some(url) = &typed {
-        open_tab_at(url)
-            .map(|tab| tag(tab, Some(SuggestionVia::OpenTab)))
-            .or_else(|| known(url))
-            .unwrap_or(Suggestion::Page {
-                url: url.clone(),
-                title: String::new(),
-                favicon: None,
-                tab_id: None,
-                bookmarked: false,
-                visited: false,
-            })
+        match open_tab_at(url) {
+            Some(tab) => tag(tab, Some(SuggestionVia::OpenTab)),
+            None => {
+                let row = known(url).unwrap_or(Suggestion::Page {
+                    url: url.clone(),
+                    title: String::new(),
+                    favicon: None,
+                    tab_id: None,
+                    bookmarked: false,
+                    visited: false,
+                });
+                tag(row, is_go_link(query).then_some(SuggestionVia::GoLink))
+            }
+        }
     } else if let Some(row) = extension_rows.first().filter(|_| extension_exact) {
         row.clone()
     } else if let Some(best) = ranked.first().filter(|b| {
@@ -1609,6 +1615,32 @@ mod tests {
             search_first.via_of(&search_first.items[0]),
             Some(SuggestionVia::SearchFirstInline)
         );
+    }
+
+    #[test]
+    fn return_on_a_go_link_opens_it_even_with_search_first() {
+        let result = suggest("go/server", &[]);
+        assert!(
+            matches!(&result.items[0], Suggestion::Page { url, .. } if url == "http://go/server"),
+            "{:?}",
+            result.items
+        );
+        assert!(
+            matches!(&result.items[1], Suggestion::Search { query, .. } if query == "go/server")
+        );
+        assert_eq!(result.via_of(&result.items[0]), Some(SuggestionVia::GoLink));
+        let index = SuggestionIndex::build(history(), bookmarks());
+        let engines = built_in_engines();
+        let mut options = SuggestOptions::new(&engines[0], NOW);
+        options.website_first = false;
+        let search_first = build_suggestions("go/server", &index, &[], &options);
+        assert!(
+            matches!(&search_first.items[0], Suggestion::Page { url, .. } if url == "http://go/server")
+        );
+        let plain = suggest("github.com", &[]);
+        assert_eq!(plain.via_of(&plain.items[0]), None);
+        let other = suggest("wiki/Setup", &[]);
+        assert!(matches!(&other.items[0], Suggestion::Search { .. }));
     }
 
     #[test]

@@ -683,6 +683,26 @@ looked at on its own.
 Telemetry (counts only): `cli_challenge_probes`, `cli_challenge_found`, `cli_challenge_policy` (for explicit
 `tabs.challenge` calls), `cli_challenge_shown` and `cli_challenge_cleared`.
 
+### Solving a challenge yourself
+
+`tabs.challenge` only reports; the agent decides what to click. The loop is: call `tabs.challenge`, take
+`tabs.screenshot` (image pixels are CSS pixels from the viewport's top left, the same units `tabs.click` takes), act
+with `tabs.click` at a point or at a `tabs.snapshot` ref, then call `tabs.challenge` again. Stop when `state` is
+`solved`. `tabs.click` reaches widgets inside cross-site frames because it sends CDP input the browser routes; the
+`tabs.input` mouse actions only reach as far as the main frame's own hit test, so they are for in-page widgets.
+
+A slider drag is CDP input too: `devtools.attach` the tab, then send `Input.dispatchMouseEvent` with `mousePressed`,
+several `mouseMoved` steps and `mouseReleased`, and `devtools.detach` when done. That routes into child frames, where
+`tabs.input` cannot. No engine change is involved.
+
+Keep the loop to three rounds. A probe can reset a widget that watches for an attached debugger, so take a screenshot
+first and probe only between actions. A frame URL that carries `auto_timeout`, or a widget that resets
+after a probe, earns one page reload, and the reload counts as one of the three rounds. When the rounds run out, call
+`tabs.handoff`: the person is then the only one who acts, and their outcome is the reply.
+
+Ardia itself never reads or answers a challenge. There is no OCR, no bundled model and no token forging; the calling
+agent's own eyes on `tabs.screenshot` are the solver.
+
 ### Window geometry
 
 `windows.geometry`, `windows.setFrame`, `windows.setMaximized` and `windows.setFullScreen` call four public

@@ -688,3 +688,29 @@ fn engine_suggestions_never_come_back_after_an_unrelated_edit(cx: &mut TestAppCo
         "going back to ca never brings the cat rows back"
     );
 }
+
+#[gpui::test]
+fn engine_suggestions_never_come_back_after_a_keyword_scope(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| {
+        host.set_hook_providers(vec![hook("Notes", Some("nt"), false)])
+    });
+    let rows =
+        |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
+    let scope = |cx: &mut TestAppContext| {
+        browser.view(cx, |view| view.panel.scope.as_ref().map(|s| s.kind))
+    };
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, "n");
+    answer_engine(&browser, cx, r#"["n",["n stale"]]"#);
+    assert_eq!(rows(cx), ["n stale"]);
+    browser.typed(cx, "t");
+    browser.keys(cx, "tab");
+    assert_eq!(scope(cx), Some(ScopeKind::Provider));
+    browser.keys(cx, "escape");
+    assert_eq!(scope(cx), None);
+    browser.typed(cx, "n");
+    assert!(
+        rows(cx).is_empty(),
+        "rows asked before the scope never come back after leaving it"
+    );
+}

@@ -801,6 +801,7 @@ impl CommandPanel {
                 self.scope = Some(scope);
                 self.scope_from = by_space.from;
                 self.typed.clear();
+                self.forget_remote();
                 self.edited = true;
                 self.input
                     .update(cx, |input, cx| input.set_text("", false, cx));
@@ -1122,6 +1123,7 @@ impl CommandPanel {
         self.scope_from = from;
         self.typed.clear();
         self.completion.clear();
+        self.forget_remote();
         self.edited = true;
         self.input
             .update(cx, |input, cx| input.set_text("", false, cx));
@@ -1138,6 +1140,7 @@ impl CommandPanel {
         cx: &mut gpui::App,
     ) {
         self.scope = None;
+        self.forget_remote();
         if let Some(text) = restore {
             self.typed = text;
             self.edited = true;

@@ -249,12 +249,12 @@ fn a_cold_start_that_ends_after_held_choices_are_saved_still_finishes_the_drain(
     );
     drained.store(true, std::sync::atomic::Ordering::Release);
     assert!(
-        watcher.join().unwrap(),
-        "the held choice was saved while the cold start still waited on its key"
+        done.finished,
+        "once the held choices are saved and the cold start ends, the drain finishes"
     );
     assert!(
-        done.finished,
-        "a cold start that ends inside the drain's deadline, after the held choices are saved, doesn't fail the drain"
+        watcher.join().unwrap(),
+        "the held choice was saved while the cold start still waited on its key"
     );
     assert_eq!(
         saved_doc(dir.path()).map(|saved| saved["types"]["history"].clone()),

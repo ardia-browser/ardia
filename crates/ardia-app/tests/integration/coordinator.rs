@@ -820,6 +820,7 @@ fn little_ardia_promotion_hooks_and_air_traffic_routing() {
 
 #[test]
 fn a_new_default_page_zoom_reaches_the_engine_and_new_tabs_push_no_stale_zoom() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
     let h = Harness::with_engine(|engine| {
         engine.set_service_handler("ac_zoom_default", |_, args| {
             Ok(json!({ "level": args["level"] }))

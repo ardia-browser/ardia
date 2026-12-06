@@ -3490,9 +3490,60 @@ fn a_handoff_without_notification_permission_posts_nothing_and_still_answers() {
 }
 
 #[test]
+fn a_handoff_that_becomes_active_before_the_permission_callback_posts_no_notice() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    type AllowCallback = Box<dyn FnOnce(bool) + Send>;
+    struct DeferredNotes {
+        active: AtomicBool,
+        pending: std::sync::Mutex<Vec<AllowCallback>>,
+        posted: std::sync::Mutex<Vec<(String, String, String)>>,
+    }
+    impl ardia_app::notifications::Notifier for DeferredNotes {
+        fn post(&self, id: &str, title: &str, body: &str) {
+            self.posted
+                .lock()
+                .unwrap()
+                .push((id.into(), title.into(), body.into()));
+        }
+        fn remove(&self, _ids: &[String]) {}
+        fn app_active(&self) -> bool {
+            self.active.load(Ordering::SeqCst)
+        }
+        fn allows_posts(&self, answer: Box<dyn FnOnce(bool) + Send>) {
+            self.pending.lock().unwrap().push(answer);
+        }
+    }
+    let r = running();
+    let notes = Arc::new(DeferredNotes {
+        active: AtomicBool::new(false),
+        pending: std::sync::Mutex::new(Vec::new()),
+        posted: std::sync::Mutex::new(Vec::new()),
+    });
+    assert!(r.app.use_notifier(notes.clone()));
+    let tab = r.open(&r.main_window(), "https://bank.example/");
+    let staying = handed(&r, &tab, "Solve the CAPTCHA");
+    assert!(wait_pumping(
+        &r,
+        || !notes.pending.lock().unwrap().is_empty(),
+        Duration::from_secs(5)
+    ));
+    notes.active.store(true, Ordering::SeqCst);
+    for callback in notes.pending.lock().unwrap().drain(..) {
+        callback(true);
+    }
+    linger(&r);
+    assert!(notes.posted.lock().unwrap().is_empty());
+    let reply = finish(&r, &tab, staying, true);
+    assert_eq!(reply["result"]["outcome"], "done", "{reply}");
+}
+
+#[test]
 fn an_agent_held_tab_is_marked_and_its_last_point_shows_for_two_seconds() {
     use ardia_ui::UiHost;
     let r = running();
+    r.engine.set_service_handler("ac_cli_click", |_, args| {
+        Ok(json!({ "clicked": true, "point": [args["x"], args["y"]] }))
+    });
     let window = r.main_window();
     let held = r.open(&window, "https://shop.example/");
     let other = r.open(&window, "https://other.example/");
@@ -3535,9 +3586,66 @@ fn an_agent_held_tab_is_marked_and_its_last_point_shows_for_two_seconds() {
 }
 
 #[test]
+fn a_ref_click_draws_its_resolved_point_and_refused_input_draws_nothing() {
+    use ardia_ui::UiHost;
+    let r = running();
+    r.engine.set_service_handler("ac_cli_click", |_, args| {
+        if args.get("ref") == Some(&json!("e6")) {
+            Ok(json!({ "clicked": true, "point": [120.4, 88.6] }))
+        } else {
+            Ok(json!({ "clicked": false, "blocked": true }))
+        }
+    });
+    r.engine.set_service_handler("ac_tab_input", |_, _| {
+        Ok(json!({ "ok": false, "code": "not_inspectable", "reason": "blocked" }))
+    });
+    let tab = r.open(&r.main_window(), "https://shop.example/");
+    let id = tab.to_string();
+    let staying = staying(r.path.clone(), move |client| {
+        client.call(
+            "tabs.hold",
+            json!({ "session": "agent", "tabs": [id], "untilDisconnect": true }),
+        );
+        let refused_click = client.call("tabs.click", json!({ "tab": id, "x": 15, "y": 25 }));
+        let refused_input = client.call(
+            "tabs.input",
+            json!({ "tab": id, "action": "click", "x": 35, "y": 45 }),
+        );
+        json!({ "click": refused_click, "input": refused_input })
+    });
+    let replies = staying.reply_while_pumping(&r);
+    assert_eq!(replies["click"]["result"]["clicked"], false, "{replies}");
+    assert!(replies["input"].get("error").is_some(), "{replies}");
+    assert_eq!(r.app.page_overlay(&tab).cursor, None);
+    let ref_call = staying_ref_click(r.path.clone(), tab.to_string());
+    let reply = ref_call.reply_while_pumping(&r);
+    assert_eq!(reply["result"]["clicked"], true, "{reply}");
+    assert!(wait_pumping(
+        &r,
+        || r.app.page_overlay(&tab).cursor == Some((120, 89)),
+        Duration::from_secs(5)
+    ));
+    ref_call.leave();
+    staying.leave();
+}
+
+fn staying_ref_click(path: std::path::PathBuf, id: String) -> Staying {
+    staying(path, move |client| {
+        client.call("tabs.click", json!({ "tab": id, "ref": "e6" }))
+    })
+}
+
+#[test]
 fn a_disconnect_clears_the_agents_point_at_once() {
     use ardia_ui::UiHost;
     let r = running();
+    r.engine.set_service_handler("ac_tab_input", |_, args| {
+        if args.get("prime") == Some(&Value::Bool(true)) {
+            Ok(json!({ "painted": true, "token": 1 }))
+        } else {
+            Ok(json!({ "acked": true, "viewport": { "width": 800, "height": 600 } }))
+        }
+    });
     let tab = r.open(&r.main_window(), "https://shop.example/");
     let id = tab.to_string();
     let staying = staying(r.path.clone(), move |client| {

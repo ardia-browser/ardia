@@ -1502,13 +1502,21 @@ impl AppCoordinator {
         if response.action != "click" {
             return;
         }
+        let expected = response
+            .info
+            .iter()
+            .find(|(key, _)| key == "handoff")
+            .map(|(_, id)| id.as_str());
         let state = self.store().snapshot();
         let Some((tab, window)) = response
             .info
             .iter()
             .find(|(key, _)| key == "tabId")
             .and_then(|(_, tab)| state.tab(tab))
-            .filter(|tab| self.handoff_held(&tab.id))
+            .filter(|tab| match expected {
+                Some(id) => self.handoff_card(&tab.id).is_some_and(|card| card.id == id),
+                None => self.handoff_held(&tab.id),
+            })
             .map(|tab| (tab.id.clone(), tab.window_id.clone()))
         else {
             return;

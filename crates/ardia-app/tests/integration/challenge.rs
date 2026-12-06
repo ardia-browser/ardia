@@ -653,3 +653,62 @@ fn a_navigation_forgets_the_cached_challenge_and_an_unheld_tab_is_never_watched(
         rig.events
     );
 }
+
+#[test]
+fn an_expanded_handoff_card_pauses_background_watcher_probes_until_collapsed() {
+    use ardia_ui::UiHost;
+    let mut rig = Rig::new();
+    let tab = rig.open("https://bank.example/login");
+    rig.result(
+        "subscribe",
+        json!({ "events": ["challenge.shown", "challenge.cleared"] }),
+    );
+    rig.result(
+        "tabs.hold",
+        json!({ "session": "agent", "tabs": [tab.as_str()], "untilDisconnect": true }),
+    );
+    rig.page.lock().main = facts(
+        "https://bank.example/login",
+        widget(
+            "turnstile",
+            "checkbox",
+            "https://challenges.cloudflare.com/x",
+        ),
+        json!([]),
+    );
+    let path = rig._dir.path().join("ArdiaControl.sock");
+    let tab_str = tab.to_string();
+    let handoff_thread = std::thread::spawn(move || {
+        let mut stream = UnixStream::connect(&path).expect("connect");
+        let line = json!({
+            "id": 99,
+            "method": "tabs.handoff",
+            "params": { "tab": tab_str, "reason": "Solve the CAPTCHA", "seconds": 30 }
+        });
+        writeln!(stream, "{line}").expect("write");
+        stream.flush().expect("flush");
+        let mut reader = BufReader::new(stream);
+        let mut reply = String::new();
+        let _ = reader.read_line(&mut reply);
+        reply
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !rig.app.handoff_held(&tab) && Instant::now() < deadline {
+        rig.app.pump();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(rig.app.handoff_held(&tab));
+    rig.idle(Duration::from_millis(2600));
+    assert_eq!(
+        rig.page.lock().opened,
+        0,
+        "watcher skips expanded handoff cards"
+    );
+    let card = rig.app.handoff_card(&tab).expect("a card");
+    rig.app.take_over_handoff(tab.clone(), card.id.clone());
+    let shown = rig.wait_for_event("challenge.shown", Duration::from_secs(8));
+    assert_eq!(shown["data"]["provider"], "turnstile");
+    rig.app.answer_handoff(tab, card.id, true);
+    rig.idle(Duration::from_millis(100));
+    let _ = handoff_thread.join();
+}

@@ -684,6 +684,7 @@ mod tests {
             favicon: None,
             visits: 1,
             last_visit: at,
+            title_at: 0,
             visit_times: vec![at],
         }
     }

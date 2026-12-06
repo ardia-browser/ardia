@@ -306,6 +306,7 @@ pub fn plan_apply(
                         favicon: None,
                         visits,
                         last_visit: last,
+                        title_at: 0,
                         visit_times: times,
                     }),
                 );
@@ -361,6 +362,7 @@ pub fn merged_state(
                         favicon: now.favicon.clone(),
                         visits: now.visits.max(update.visits),
                         last_visit: times.last().copied().unwrap_or(update.last_visit),
+                        title_at: 0,
                         visit_times: times,
                     };
                     by_url.insert(url.clone(), merged);
@@ -393,6 +395,7 @@ mod tests {
             favicon: None,
             visits: times.len() as u32,
             last_visit: *times.last().unwrap(),
+            title_at: 0,
             visit_times: times.to_vec(),
         }
     }

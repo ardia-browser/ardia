@@ -115,9 +115,10 @@ impl Tx<'_> {
         if profile.is_incognito() {
             return Ok(());
         }
+        let now = self.now;
         let history = self.history_mut(&profile);
         for (url, title) in &titles {
-            history.set_title(url, title);
+            history.set_title(url, title, now);
         }
         Ok(())
     }

@@ -52,11 +52,13 @@ pub fn engine_entries(answer: &Value) -> Vec<HistoryEntry> {
                 .map_or(visit_times.len() as u32, |n| {
                     n.min(u64::from(u32::MAX)) as u32
                 });
+            let last_visit = visit_times.last().copied().unwrap_or(0);
             Some(HistoryEntry {
                 title: text(row, "t"),
                 favicon: None,
                 visits,
-                last_visit: visit_times.last().copied().unwrap_or(0),
+                last_visit,
+                title_at: last_visit,
                 visit_times,
                 url,
             })
@@ -65,6 +67,7 @@ pub fn engine_entries(answer: &Value) -> Vec<HistoryEntry> {
 }
 
 fn merge_history_entry(existing: &mut HistoryEntry, incoming: HistoryEntry) {
+    let kept_title_is_fresher = existing.title_at.max(existing.last_visit) >= incoming.last_visit;
     let mut visit_times = std::mem::take(&mut existing.visit_times);
     visit_times.extend(incoming.visit_times);
     visit_times.sort_unstable();
@@ -79,19 +82,15 @@ fn merge_history_entry(existing: &mut HistoryEntry, incoming: HistoryEntry) {
     if incoming.last_visit > existing.last_visit {
         existing.url = incoming.url;
         existing.last_visit = incoming.last_visit;
-        if !incoming.title.is_empty() {
-            existing.title = incoming.title;
-        }
         if incoming.favicon.is_some() {
             existing.favicon = incoming.favicon;
         }
-    } else {
-        if existing.title.is_empty() && !incoming.title.is_empty() {
-            existing.title = incoming.title;
-        }
-        if existing.favicon.is_none() && incoming.favicon.is_some() {
-            existing.favicon = incoming.favicon;
-        }
+    } else if existing.favicon.is_none() && incoming.favicon.is_some() {
+        existing.favicon = incoming.favicon;
+    }
+    if !incoming.title.is_empty() && (!kept_title_is_fresher || existing.title.is_empty()) {
+        existing.title = incoming.title;
+        existing.title_at = incoming.title_at;
     }
 }
 
@@ -337,6 +336,7 @@ mod tests {
             favicon: None,
             visits: 1,
             last_visit: 10,
+            title_at: 10,
             visit_times: vec![10],
         }];
         let kept = vec![HistoryEntry {
@@ -345,6 +345,7 @@ mod tests {
             favicon: None,
             visits: 2,
             last_visit: 20,
+            title_at: 20,
             visit_times: vec![10, 20],
         }];
         let merged = merged_history(engine, &kept);
@@ -357,6 +358,7 @@ mod tests {
             favicon: None,
             visits: 1,
             last_visit: 30,
+            title_at: 30,
             visit_times: vec![30],
         }];
         let base_older = vec![HistoryEntry {
@@ -365,6 +367,7 @@ mod tests {
             favicon: Some("https://example.com/fav.ico".into()),
             visits: 1,
             last_visit: 10,
+            title_at: 10,
             visit_times: vec![10],
         }];
         let combined = merged_history(fragment_newer.clone(), &base_older);
@@ -398,6 +401,7 @@ mod tests {
             favicon: None,
             visits: 1,
             last_visit: 10,
+            title_at: 10,
             visit_times: vec![10],
         }];
         let kept = vec![HistoryEntry {
@@ -406,10 +410,37 @@ mod tests {
             favicon: None,
             visits: 1,
             last_visit: 10,
+            title_at: 10,
             visit_times: vec![10],
         }];
         let merged = merged_history(engine, &kept);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].title, "Journal");
+    }
+
+    #[test]
+    fn a_title_set_after_the_engine_visit_survives_the_load() {
+        let engine = vec![HistoryEntry {
+            url: "https://news.example/".into(),
+            title: "Old".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 20,
+            title_at: 20,
+            visit_times: vec![20],
+        }];
+        let kept = vec![HistoryEntry {
+            url: "https://news.example/".into(),
+            title: "New".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: 10,
+            title_at: 25,
+            visit_times: vec![10],
+        }];
+        let merged = merged_history(engine, &kept);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].title, "New");
+        assert_eq!(merged[0].last_visit, 20);
     }
 }

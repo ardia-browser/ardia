@@ -1608,6 +1608,7 @@ impl AppCoordinator {
             if let Some(path) = bridge.profile_paths.remove(profile) {
                 bridge.downloads_watched.remove(&path);
             }
+            bridge.history_loading.remove(profile);
             bridge.history_loaded.remove(profile);
             bridge.forget_extension_load(profile);
             bridge.settings_services.forget_profile(profile);
@@ -1645,6 +1646,7 @@ impl AppCoordinator {
         bridge.profile_waits.remove(profile);
         bridge.profile_failures.remove(profile);
         bridge.stale_profile_recoveries.remove(profile);
+        bridge.history_loading.remove(profile);
         bridge.history_loaded.remove(profile);
         bridge.forget_extension_load(profile);
         bridge.settings_services.forget_profile(profile);

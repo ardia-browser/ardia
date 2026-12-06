@@ -431,6 +431,7 @@ fn large_history_page_renders_selects_and_navigates_with_items_with_revision(
             favicon: None,
             visits: 1,
             last_visit: now - (i as i64) * 60_000,
+            title_at: 0,
             visit_times: vec![now - (i as i64) * 60_000],
         })
         .collect();
@@ -462,6 +463,7 @@ fn six_pages(browser: &Browser, cx: &mut TestAppContext) -> Vec<String> {
             favicon: None,
             visits: 1,
             last_visit: now - (i as i64) * 60_000,
+            title_at: 0,
             visit_times: vec![now - (i as i64) * 60_000],
         })
         .collect();

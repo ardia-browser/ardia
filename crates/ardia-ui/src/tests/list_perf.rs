@@ -88,6 +88,7 @@ fn history_case(cx: &mut TestAppContext, n: usize, query: &str) -> Duration {
             favicon: None,
             visits: 1,
             last_visit: now - (i as i64) * 600_000,
+            title_at: 0,
             visit_times: Vec::new(),
         })
         .collect();

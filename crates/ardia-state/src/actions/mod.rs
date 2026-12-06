@@ -813,6 +813,12 @@ impl<'a> Tx<'a> {
                 favicon,
             } => self.record_visit(profile, url, title, favicon),
             Action::RemoveHistory { profile, url } => self.remove_history(profile, url),
+            Action::SetHistoryTitles {
+                profile,
+                titles,
+                preserve_on_replace,
+            } => self.set_history_titles(profile, titles, preserve_on_replace),
+            Action::CommitHistoryTitles { profile } => self.commit_history_titles(profile),
             Action::RemoveHistoryPages { profile, urls } => {
                 self.remove_history_pages(profile, urls)
             }

@@ -306,6 +306,7 @@ pub fn plan_apply(
                         favicon: None,
                         visits,
                         last_visit: last,
+                        title_at: 0,
                         visit_times: times,
                     }),
                 );
@@ -342,6 +343,11 @@ pub fn merged_state(
                     by_url.insert(url.clone(), update.clone());
                 }
                 Some(now) => {
+                    let (title, title_at) = if now.title.is_empty() {
+                        (update.title.clone(), update.title_at)
+                    } else {
+                        (now.title.clone(), now.title_at)
+                    };
                     let mut times: Vec<i64> = now
                         .visit_times
                         .iter()
@@ -353,14 +359,11 @@ pub fn merged_state(
                     times = times.split_off(times.len().saturating_sub(MAX_VISIT_TIMES));
                     let merged = HistoryEntry {
                         url: url.clone(),
-                        title: if now.title.is_empty() {
-                            update.title.clone()
-                        } else {
-                            now.title.clone()
-                        },
+                        title,
                         favicon: now.favicon.clone(),
                         visits: now.visits.max(update.visits),
                         last_visit: times.last().copied().unwrap_or(update.last_visit),
+                        title_at,
                         visit_times: times,
                     };
                     by_url.insert(url.clone(), merged);
@@ -370,7 +373,13 @@ pub fn merged_state(
     }
     let mut list: Vec<HistoryEntry> = by_url.into_values().collect();
     list.sort_by_key(|e| std::cmp::Reverse(e.last_visit));
-    let next_history = History::from_entries(list);
+    let mut next_history = current.as_ref().clone();
+    for (url, update) in updates {
+        if update.is_none() {
+            next_history.remove(url);
+        }
+    }
+    next_history.replace_entries(list);
     if next_history == *current {
         return None;
     }
@@ -393,6 +402,7 @@ mod tests {
             favicon: None,
             visits: times.len() as u32,
             last_visit: *times.last().unwrap(),
+            title_at: 0,
             visit_times: times.to_vec(),
         }
     }
@@ -428,6 +438,45 @@ mod tests {
             &json!({ "t": "", "n": 1, "vt": [1] }),
             now
         ));
+    }
+
+    #[test]
+    fn sync_updates_preserve_a_pending_engine_title() {
+        let profile = ProfileId::default_profile();
+        let url = "https://a.com/";
+        let mut state = state_with(vec![]);
+        let engine = state.engine_profile(&profile);
+        let mut history = History::from_entries([entry(url, "Old", &[10])]);
+        history.set_title_during_load(url, "New", 30);
+        Arc::make_mut(&mut state.history).insert(engine, Arc::new(history));
+        let updates = IndexMap::from([(url.to_owned(), Some(entry(url, "Old", &[10, 20])))]);
+        let merged = merged_state(&state, &profile, &updates).unwrap();
+        assert_eq!(
+            merged
+                .history_of(&profile)
+                .and_then(|history| history.get(url))
+                .map(|entry| entry.title.as_str()),
+            Some("New")
+        );
+    }
+
+    #[test]
+    fn sync_removal_discards_a_pending_title_for_the_removed_page() {
+        let profile = ProfileId::default_profile();
+        let url = "https://a.com/";
+        let mut state = state_with(vec![]);
+        let engine = state.engine_profile(&profile);
+        let mut history = History::from_entries([entry(url, "Old", &[10])]);
+        history.set_title_during_load(url, "New", 30);
+        Arc::make_mut(&mut state.history).insert(engine, Arc::new(history));
+        let updates = IndexMap::from([(url.to_owned(), None)]);
+        let merged = merged_state(&state, &profile, &updates).unwrap();
+        assert!(
+            merged
+                .history_of(&profile)
+                .and_then(|history| history.get(url))
+                .is_none()
+        );
     }
 
     #[test]

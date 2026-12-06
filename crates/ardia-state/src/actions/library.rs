@@ -107,6 +107,50 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn set_history_titles(
+        &mut self,
+        profile: ProfileId,
+        titles: Vec<(String, String)>,
+        preserve_on_replace: bool,
+    ) -> Result<(), ActionError> {
+        if profile.is_incognito() {
+            return Ok(());
+        }
+        let now = self.now;
+        if !preserve_on_replace
+            && titles.iter().all(|(url, title)| {
+                self.s.history_of(&profile).is_none_or(|history| {
+                    !history.has_pending_title(url)
+                        && history.get(url).is_none_or(|entry| entry.title == *title)
+                })
+            })
+        {
+            return Ok(());
+        }
+        let history = self.history_mut(&profile);
+        for (url, title) in &titles {
+            if preserve_on_replace {
+                history.set_title_during_load(url, title, now);
+            } else {
+                history.set_title(url, title, now);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn commit_history_titles(&mut self, profile: ProfileId) -> Result<(), ActionError> {
+        if profile.is_incognito()
+            || !self
+                .s
+                .history_of(&profile)
+                .is_some_and(|history| history.has_pending_titles())
+        {
+            return Ok(());
+        }
+        self.history_mut(&profile).commit_observed_titles();
+        Ok(())
+    }
+
     pub(super) fn remove_history_pages(
         &mut self,
         profile: ProfileId,
@@ -153,7 +197,7 @@ impl Tx<'_> {
         if profile.is_incognito() {
             return Ok(());
         }
-        *self.history_mut(&profile) = crate::history::History::from_entries(entries);
+        self.history_mut(&profile).replace_entries(entries);
         Ok(())
     }
 

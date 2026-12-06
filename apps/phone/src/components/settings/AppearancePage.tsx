@@ -1,13 +1,13 @@
-import { useContext, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { useContext, useEffect, useMemo, useRef, type ReactNode, type Ref } from "react";
 import { themeAccent, themePalette } from "@ardia/core/src/theme.ts";
 import { Pressable, StyleSheet, Text, View, type ViewInstance } from "react-native";
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { linearGradientCss } from "../../lib/gradient";
 import { wallpaperColorsEnabled } from "../../lib/material/schemePick";
 import { rainbow } from "../../lib/themeEditor";
-import { BAR_MATCH_WORDS, barMatchOffered, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES } from "../../lib/appearance";
+import { BAR_MATCH_WORDS, barMatchOffered, INTERFACE_STYLE_NAMES, INTERFACE_STYLES, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES, type InterfaceStyleChoice } from "../../lib/appearance";
 import { syncOffered } from "../../state/sync/offer";
-import { setBarMatchesPage, setColorChoice, setDynamicColors, setGlassClarity, setSchemeChoice, settleGlassClarity } from "../../state/settings/actions";
+import { setBarMatchesPage, setColorChoice, setDynamicColors, setGlassClarity, setInterfaceStyle, setSchemeChoice, settleGlassClarity } from "../../state/settings/actions";
 import { useAppearanceSummary } from "../../state/settings/appearance";
 import { chooseCustomTheme, resetPresetTheme } from "../../state/settings/customTheme";
 import { selectedSwatch } from "../../state/settings/themeDraft";
@@ -15,7 +15,7 @@ import { usePreferences } from "../../state/settings/hooks";
 import { popSettings, pushSettings } from "../../state/settings/nav";
 import { matchMyMac } from "../../state/sync/actions";
 import { useSyncEnabled } from "../../state/sync/hooks";
-import { capsule, concentricRadius, font, materialYouOffered, PROFILE_COLORS, settingsLayout, settingsMotion, settingsTint, space, Symbol, themeEditorLayout, useDesign, useProfileLook, useTheme, type ProfileColor, usePressStyle } from "../ui";
+import { capsule, concentricRadius, font, materialYouOffered, PROFILE_COLORS, settingsLayout, settingsMotion, settingsTint, space, Symbol, themeEditorLayout, useDesign, useProfileLook, useReduceMotion, useTheme, type ProfileColor, usePressStyle } from "../ui";
 import { MaterialCheckRow, MaterialSettingsLeading } from "./MaterialSettingsKit";
 import { useMaterialYouSwitch } from "./materialYouSwitch";
 import { Divider, Group, IconTile, NavRow, SettingsFormColorsContext, SettingsPage, ToggleRow } from "./SettingsKit";
@@ -23,6 +23,7 @@ import { actionWords } from "../../lib/sharedWords";
 import { GLASS_CLARITY_ENDS, GLASS_CLARITY_WORDS, glassClarityText, useGlassClarityOffer, useSettlesGlassClarity } from "./glassClarity";
 import { ThemeSlider } from "./ThemeControls";
 import { AppIconGroup } from "./AppIconPage";
+import { InterfaceDeckPreview } from "./InterfaceDeckPreview";
 import { AppearancePreview, InterfaceStylePictures } from "./AppearancePreview";
 
 const COLORS = Object.keys(PROFILE_COLORS) as ProfileColor[];
@@ -40,43 +41,65 @@ export function AppearanceRow() {
 export function AppearancePage() {
   const syncEnabled = useSyncEnabled();
   const offersSync = syncOffered();
-  const material = usePreferences((p) => materialYouOffered() && p.materialYou);
+  const android = materialYouOffered();
+  const material = usePreferences((p) => android && p.materialYou);
   const wallpaper = usePreferences((p) => material && wallpaperColorsEnabled(p.colorChoice, p.dynamicColors));
   const scheme = offeredScheme(usePreferences((p) => p.schemeChoice), offersSync);
   const schemeChoices = offersSync ? SCHEME_CHOICES : SCHEME_CHOICES.filter((choice) => choice !== "matchMac");
-  const materialSwitch = useRef<ViewInstance>(null);
-  const { reveal, change } = useMaterialYouSwitch(material, () => materialSwitch.current);
+  const selectedStyle = useRef<ViewInstance>(null);
+  const { reveal, change } = useMaterialYouSwitch(material, () => selectedStyle.current);
   const glass = useGlassClarityOffer();
   const barMatch = barMatchOffered(useDesign());
   return (
     <SettingsPage title="Appearance" onBack={popSettings} revealRef={reveal}>
-      {material ? null : (
+      {android ? (
+        <Group header="Interface style">
+          <AndroidInterfaceStyles material={material} selectedRef={selectedStyle} onMaterialYou={change} />
+        </Group>
+      ) : (
         <Group>
           <View style={styles.previewBox}>
             <AppearancePreview radius={PREVIEW_RADIUS} />
           </View>
         </Group>
       )}
-      <Group footer={wallpaper ? "Turn off Dynamic Colors to choose a color." : material ? "Custom themes are available with Material You off." : undefined}>
-        <ColorRow labelled={false} customAvailable={!material} presetsAvailable={!wallpaper} />
-        {syncEnabled ? <MatchMyMac labelled={false} /> : null}
-      </Group>
-      <Group header="Interface style" footer={material ? "Turn off Material You to use Glass or Classic." : undefined}>
-        <View style={styles.picturesBox}>
-          <InterfaceStylePictures disabled={material} />
-        </View>
-      </Group>
-      {glass === "hidden" ? null : <GlassGroup reduced={glass === "reduced"} />}
-      {barMatch ? <BarMatchGroup /> : null}
-      <Group header="Light or dark" footer={offersSync ? "Match My Mac follows your Mac. System follows this device." : "System follows this device."}>
-        {schemeChoices.map((choice, index) => (
-          <CheckRow key={choice} title={SCHEME_NAMES[choice]} checked={scheme === choice} divider={index < schemeChoices.length - 1} onPress={() => setSchemeChoice(choice)} />
-        ))}
-      </Group>
-      <AppIconGroup />
-      {materialYouOffered() ? <AndroidAppearanceControls materialSwitch={materialSwitch} onMaterialYou={change} /> : null}
+      <AppearanceOptions material={material}>
+        <Group header={android ? actionWords.color : undefined} footer={wallpaper ? "Uses your device wallpaper colors." : material ? "Custom themes are available in Glass and Classic." : undefined}>
+          {material ? <ToggleRow title="Dynamic Colors" value={wallpaper} onChange={setDynamicColors} /> : null}
+          {wallpaper ? null : <ColorRow labelled={false} showLabel={!android} customAvailable={!material} />}
+          {syncEnabled ? <MatchMyMac labelled={false} /> : null}
+        </Group>
+        {android ? null : (
+          <Group header="Interface style">
+            <View style={styles.picturesBox}>
+              <InterfaceStylePictures />
+            </View>
+          </Group>
+        )}
+        {glass === "hidden" ? null : <GlassGroup reduced={glass === "reduced"} />}
+        {barMatch ? <BarMatchGroup /> : null}
+        <Group header="Light or dark" footer={offersSync ? "Match My Mac follows your Mac. System follows this device." : "System follows this device."}>
+          {schemeChoices.map((choice, index) => (
+            <CheckRow key={choice} title={SCHEME_NAMES[choice]} checked={scheme === choice} divider={index < schemeChoices.length - 1} onPress={() => setSchemeChoice(choice)} />
+          ))}
+        </Group>
+        <AppIconGroup />
+      </AppearanceOptions>
     </SettingsPage>
   );
+}
+
+function AppearanceOptions({ material, children }: { material: boolean; children: ReactNode }) {
+  const reducedMotion = useReduceMotion();
+  const progress = useSharedValue(reducedMotion ? 1 : 0);
+  useEffect(() => {
+    progress.value = reducedMotion ? 1 : withTiming(1, { duration: 140, easing: Easing.out(Easing.cubic), reduceMotion: ReduceMotion.System });
+  }, [progress, reducedMotion]);
+  const entrance = useAnimatedStyle(() => ({
+    opacity: 0.8 + progress.value * 0.2,
+    transform: [{ translateY: 4 * (1 - progress.value) }],
+  }));
+  return <Animated.View testID="appearanceOptions" style={[material ? null : styles.optionSpacing, entrance]}>{children}</Animated.View>;
 }
 
 function GlassGroup({ reduced }: { reduced: boolean }) {
@@ -107,15 +130,52 @@ function BarMatchGroup() {
   );
 }
 
-function AndroidAppearanceControls({ materialSwitch, onMaterialYou }: { materialSwitch: RefObject<ViewInstance | null>; onMaterialYou: (value: boolean) => void }) {
-  const material = usePreferences((p) => p.materialYou);
-  const colorChoice = usePreferences((p) => p.colorChoice);
-  const dynamic = usePreferences((p) => p.dynamicColors);
+const ANDROID_INTERFACE_STYLES = [...INTERFACE_STYLES, "material"] as const;
+
+type AndroidInterfaceStyle = InterfaceStyleChoice | "material";
+
+function AndroidInterfaceStyles({ material, selectedRef, onMaterialYou }: { material: boolean; selectedRef: Ref<ViewInstance>; onMaterialYou: (value: boolean) => void }) {
+  const interfaceStyle = usePreferences((p) => p.interfaceStyle);
+  const selected = material ? "material" : interfaceStyle;
+  const select = (choice: AndroidInterfaceStyle) => {
+    if (choice === selected) return;
+    if (choice !== "material") setInterfaceStyle(choice);
+    if (material !== (choice === "material")) onMaterialYou(choice === "material");
+  };
   return (
-    <Group>
-      <ToggleRow buttonRef={materialSwitch} title="Material You" value={material} divider={material} onChange={onMaterialYou} />
-      {material ? <ToggleRow title="Dynamic Colors" value={wallpaperColorsEnabled(colorChoice, dynamic)} onChange={setDynamicColors} /> : null}
-    </Group>
+    <View accessibilityRole="radiogroup" accessibilityLabel="Interface style" style={styles.specimens}>
+      {ANDROID_INTERFACE_STYLES.map((choice) => (
+        <InterfaceSpecimen key={choice} choice={choice} selected={selected === choice} selectedRef={selected === choice ? selectedRef : undefined} onPress={() => select(choice)} />
+      ))}
+    </View>
+  );
+}
+
+function InterfaceSpecimen({ choice, selected, selectedRef, onPress }: { choice: AndroidInterfaceStyle; selected: boolean; selectedRef?: Ref<ViewInstance>; onPress: () => void }) {
+  const theme = useTheme();
+  const material = choice === "material";
+  const label = material ? "Material 3" : INTERFACE_STYLE_NAMES[choice];
+  return (
+    <Pressable
+      ref={selectedRef}
+      testID={`interfaceStyle:${choice}`}
+      accessibilityRole="radio"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: selected }}
+      onPress={onPress}
+      style={[styles.specimen, { backgroundColor: theme.tertiaryFill, borderColor: selected ? theme.formAccent : theme.separator }]}
+    >
+      {({ pressed }) => (
+        <>
+          {pressed ? <View pointerEvents="none" style={[styles.specimenPress, { backgroundColor: theme.rowHighlight }]} /> : null}
+          <InterfaceDeckPreview choice={choice} />
+          <Text style={[font.footnote, styles.specimenLabel, { color: theme.label }]}>{label}</Text>
+          <View style={styles.specimenCheck}>
+            {selected ? <Symbol name="checkmark" size={13} color={theme.formAccent} /> : null}
+          </View>
+        </>
+      )}
+    </Pressable>
   );
 }
 
@@ -156,7 +216,7 @@ export function MatchMyMac({ labelled = true }: { labelled?: boolean }) {
   );
 }
 
-export function ColorRow({ labelled = true, plainIcon = false, customAvailable = true, presetsAvailable = true }: { labelled?: boolean; plainIcon?: boolean; customAvailable?: boolean; presetsAvailable?: boolean }) {
+export function ColorRow({ labelled = true, showLabel = true, plainIcon = false, customAvailable = true, presetsAvailable = true }: { labelled?: boolean; showLabel?: boolean; plainIcon?: boolean; customAvailable?: boolean; presetsAvailable?: boolean }) {
   const theme = useTheme();
   const look = useProfileLook();
   const choice = usePreferences((p) => p.colorChoice);
@@ -167,10 +227,10 @@ export function ColorRow({ labelled = true, plainIcon = false, customAvailable =
   return (
     <>
       <View style={[styles.colorRow, labelled ? null : styles.colorRowPlain]}>
-        <View style={[styles.colorLabel, plainIcon ? styles.plainColorLabel : null]}>
+        {showLabel ? <View style={[styles.colorLabel, plainIcon ? styles.plainColorLabel : null]}>
           {labelled ? plainIcon ? <MaterialSettingsLeading icon="paintpaletteFill" /> : <IconTile icon="paintpaletteFill" tint={look.swatch} /> : null}
           <Text style={[font.body, { color: theme.label }]}>{actionWords.color}</Text>
-        </View>
+        </View> : null}
         <View style={[styles.swatches, material ? null : styles.swatchGrid]} accessibilityRole="radiogroup">
           {COLORS.map((color) => (
             <Swatch key={color} color={color} selected={color === selected} grid={!material} disabled={!presetsAvailable} />
@@ -264,6 +324,12 @@ const PICKED_DISC = (RING - 2 * (2 * (settingsLayout.swatchGap + settingsLayout.
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  optionSpacing: { gap: space.xxl },
+  specimens: { flexDirection: "row", gap: space.xs, padding: space.s },
+  specimen: { flex: 1, gap: space.xs, padding: space.xs, borderRadius: 14, borderWidth: 1, alignItems: "stretch" },
+  specimenPress: { ...StyleSheet.absoluteFill, borderRadius: 13 },
+  specimenLabel: { textAlign: "center" },
+  specimenCheck: { height: 14, alignItems: "center", justifyContent: "center" },
   previewBox: { padding: space.m },
   picturesBox: { paddingHorizontal: settingsLayout.rowInset },
   row: { flexDirection: "row", alignItems: "center", gap: space.s, minHeight: settingsLayout.rowMinHeight, paddingHorizontal: settingsLayout.rowInset, paddingVertical: space.s },

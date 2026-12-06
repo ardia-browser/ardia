@@ -237,8 +237,8 @@ export async function pull(state: ScopeState, transport: Transport, scope: strin
   for (const { id, file, b } of parsed) {
     const retry = file.kind === "snapshot" ? ingestSnapshot(state, file, clock, changed) : ingestLog(state, file, clock, changed);
     if (retry !== undefined) deferred.set(id, retry);
-    else if (file.kind === "snapshot") state.files[id] = { d: file.device, k: "snapshot", vv: file.vv, at: file.at, b };
-    else state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b };
+    else if (file.kind === "snapshot") putOwn(state.files, id, { d: file.device, k: "snapshot", vv: file.vv, at: file.at, b });
+    else putOwn(state.files, id, { d: file.device, k: "log", s: file.seq, at: file.at, b });
   }
   const present = new Set(listing.present);
   for (const id of Object.keys(state.files)) if (!present.has(id)) delete state.files[id];
@@ -246,7 +246,7 @@ export async function pull(state: ScopeState, transport: Transport, scope: strin
   noteFileHealth(state, { read: parsed.map(({ id }) => id), unreadable, pending: listing.pending, present }, now, damagedGiveUp);
   for (const at of deferred.values()) if (Number.isFinite(at)) state.pending++;
   if (bounded) for (const id of unreadable) {
-    const file = state.files[id];
+    const file = own(state.files, id);
     if (file?.k === "bad") file.at = now;
   }
   return changed;
@@ -319,7 +319,7 @@ export async function compact(state: ScopeState, transport: Transport, scope: st
   const id = await transport.write(scope, payload);
   if (id === null) return false;
   for (const [key, h] of dropped) if (own(state.records, key)?.h === h) dropRecord(state, key);
-  state.files[id] = { d: device, k: "snapshot", vv, at: now, b: payload.length };
+  putOwn(state.files, id, { d: device, k: "snapshot", vv, at: now, b: payload.length });
   state.snapshotAt = now;
   await prune(state, transport, scope, retiredBy(Object.entries(state.files), id, vv, now, o.pruneGrace, "logsAndSnapshots"));
   return true;

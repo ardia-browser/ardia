@@ -152,6 +152,10 @@ impl GroupUi {
                 .any(|h| &h.group != group && h.ancestors.contains(group))
     }
 
+    pub fn leaving(&self) -> bool {
+        self.hovered.iter().any(|h| h.left_at.is_some())
+    }
+
     pub fn open(&mut self, group: &GroupId, open: bool) -> (f32, bool) {
         let entry = self
             .folds
@@ -309,6 +313,42 @@ mod tests {
             ui.innermost(&outer),
             "the outer hover returns after the handoff"
         );
+    }
+
+    #[test]
+    fn departed_nested_hovers_keep_the_frames_coming_until_they_expire() {
+        struct Clock;
+        impl Drop for Clock {
+            fn drop(&mut self) {
+                crate::sidebar::motion_clock::run_freely();
+            }
+        }
+
+        crate::sidebar::motion_clock::step_by_hand();
+        let _clock = Clock;
+        let mut ui = GroupUi::default();
+        let outer = GroupId::new("outer");
+        let first = GroupId::new("first");
+        let second = GroupId::new("second");
+        let fade = Duration::from_millis(HOVER_CARD_FADE_MS);
+        let step = Duration::from_millis(10);
+
+        ui.set_hovered(&outer, Vec::new(), true);
+        ui.set_hovered(&first, vec![outer.clone()], true);
+        ui.set_hovered(&first, vec![outer.clone()], false);
+        assert!(ui.leaving());
+        crate::sidebar::motion_clock::advance(fade - step);
+        ui.set_hovered(&second, vec![outer.clone()], true);
+        ui.set_hovered(&second, vec![outer.clone()], false);
+        crate::sidebar::motion_clock::advance(step);
+        assert!(!ui.innermost(&outer));
+        assert!(
+            ui.leaving(),
+            "the second departed hover outlasts the first and still needs frames"
+        );
+        crate::sidebar::motion_clock::advance(fade);
+        assert!(ui.innermost(&outer));
+        assert!(!ui.leaving());
     }
 
     #[test]

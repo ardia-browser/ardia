@@ -1205,6 +1205,7 @@ impl AppCoordinator {
             {
                 let mut bridge = self.bridge.lock();
                 bridge.windows.remove_left(&window);
+                bridge.engine_made_unshown.remove(&window);
                 bridge
                     .closing_windows
                     .insert(engine_window, crate::counted::token());
@@ -1320,17 +1321,24 @@ impl AppCoordinator {
                 }
             }
         }
-        let mut wanted = shown_tabs(state, window);
-        let mounted = self
-            .bridge
-            .lock()
-            .mounted_viewports
-            .get(&window.id)
-            .cloned()
-            .unwrap_or_default();
-        for tab in crate::tab_lifecycle::mounted_in(state, &window.id, &mounted) {
-            if !wanted.contains(tab) {
-                wanted.push(tab.clone());
+        let unshown = self.bridge.lock().engine_made_unshown.contains(&window.id);
+        let mut wanted = if unshown {
+            Vec::new()
+        } else {
+            shown_tabs(state, window)
+        };
+        if !unshown {
+            let mounted = self
+                .bridge
+                .lock()
+                .mounted_viewports
+                .get(&window.id)
+                .cloned()
+                .unwrap_or_default();
+            for tab in crate::tab_lifecycle::mounted_in(state, &window.id, &mounted) {
+                if !wanted.contains(tab) {
+                    wanted.push(tab.clone());
+                }
             }
         }
         let mut live: Vec<(TabId, EngineTabId)> = Vec::new();
@@ -1361,12 +1369,14 @@ impl AppCoordinator {
                         .get(&window.id)
                         .is_some_and(|slots| slots.get(tab).is_some_and(SlotPlacement::is_visible))
             });
-        let tabs_shown =
-            if active.is_some() || window.active_tab().is_none_or(crate::webkit::page::has) {
-                WindowTabs::Started
-            } else {
-                WindowTabs::Waiting
-            };
+        let tabs_shown = if active.is_some()
+            || unshown
+            || window.active_tab().is_none_or(crate::webkit::page::has)
+        {
+            WindowTabs::Started
+        } else {
+            WindowTabs::Waiting
+        };
         self.drop_stale_deferral(&window.id, window.active_tab());
         let mut profile_page_shown = false;
         if let Some(engine_tab) = active {

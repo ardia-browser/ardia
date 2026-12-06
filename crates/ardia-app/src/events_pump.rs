@@ -1128,15 +1128,26 @@ impl AppCoordinator {
             }
             EngineEvent::WindowCloseCancelled { window } => self.on_close_cancelled(window),
             EngineEvent::WindowCanTakeTabs { .. } => self.mark_dirty(),
-            EngineEvent::ShowRequested { window, active } => {
-                let Some(window) = self.state_window(window) else {
+            EngineEvent::ShowRequested {
+                window: engine_window,
+                active,
+            } => {
+                let Some(window) = self.state_window(engine_window) else {
                     return;
                 };
                 let awaited = self.bridge.lock().engine_made_unshown.remove(&window);
                 if !awaited {
                     ardia_telemetry::counts::count("show_requests_kept_focus");
-                } else if active {
-                    self.effect(ShellEffect::FocusWindow { window });
+                } else {
+                    if active && !self.config.background {
+                        self.effect(ShellEffect::FocusWindow {
+                            window: window.clone(),
+                        });
+                    } else if let Some(engine) = self.engine() {
+                        let _ = engine.show_inactive(engine_window);
+                    }
+                    self.touch(window);
+                    self.mark_dirty();
                 }
             }
             EngineEvent::PopupBlocked { tab, popup } => {
@@ -2505,7 +2516,29 @@ impl AppCoordinator {
         info: TabInfo,
     ) {
         let state_tab = state_tab.clone();
+        let state = self.store.snapshot();
+        let unshown_window = self
+            .bridge
+            .lock()
+            .engine_made_unshown
+            .contains(state_window);
+        let hidden = unshown_window
+            || state.window(state_window.as_str()).is_none_or(|window| {
+                !crate::reconcile::shown_tabs(&state, window).contains(&state_tab)
+            });
+        let first = hidden
+            && state.tab(state_tab.as_str()).is_some_and(|listed| {
+                self.strip_is_empty(&state, state_window, &listed.profile_id)
+            });
         self.bind_tab(&state_tab, tab, state_window);
+        if hidden {
+            if let Some(engine) = self.engine() {
+                let _ = engine.note_shown(tab, false);
+            }
+            if let Some(engine_window) = self.engine_window(state_window) {
+                self.park_hidden_page(engine_window, tab, first);
+            }
+        }
         if ardia_state::tabs::is_new_tab_address(&info.url) {
             self.arrive_on_engine_new_tab(&state_tab, &info);
         } else {

@@ -437,6 +437,11 @@ impl<'a> Tx<'a> {
                 }
                 Ok(())
             }
+            Action::ForgetWindow { window } => {
+                self.require_window(&window)?;
+                self.close_window_recording(&window, false, false);
+                Ok(())
+            }
             Action::TearOffTabs { tabs, frame } => self
                 .open_torn_off_window(&tabs, frame)
                 .and_then(|(window, blank)| self.move_torn_off(&tabs, &window, &blank)),

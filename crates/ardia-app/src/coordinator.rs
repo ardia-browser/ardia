@@ -210,6 +210,7 @@ pub enum ShellEffect {
 pub enum Presentation {
     Activate,
     ShowInactive,
+    KeepHidden,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1251,6 +1252,11 @@ impl AppCoordinator {
     }
 
     pub(crate) fn effect(&self, effect: ShellEffect) {
+        if let ShellEffect::FocusWindow { window } = &effect
+            && self.bridge.lock().engine_made_unshown.remove(window)
+        {
+            self.mark_dirty();
+        }
         self.effects.lock().push(effect);
         self.wake();
     }
@@ -1701,6 +1707,11 @@ impl AppCoordinator {
                     ardia_telemetry::counts::count("recently_closed_clears");
                     ardia_telemetry::counts::add("recently_closed_entries_cleared", gone);
                 }
+            }
+            Action::FocusWindow { window }
+                if self.bridge.lock().engine_made_unshown.remove(window) =>
+            {
+                self.mark_dirty();
             }
             _ => {}
         }
@@ -3085,7 +3096,7 @@ impl AppCoordinator {
     }
 
     pub fn should_focus_browser_window(&self, window: &WindowId) -> bool {
-        if self.config.background {
+        if self.config.background || self.bridge.lock().engine_made_unshown.contains(window) {
             return false;
         }
         let state = self.store.snapshot();
@@ -3096,6 +3107,9 @@ impl AppCoordinator {
     }
 
     pub fn present_window(&self, window: &WindowId) -> Presentation {
+        if self.bridge.lock().engine_made_unshown.contains(window) {
+            return Presentation::KeepHidden;
+        }
         let focused = self.store.snapshot().focus_order.first() == Some(window);
         if focused && !self.config.background {
             return Presentation::Activate;
@@ -3124,7 +3138,7 @@ impl AppCoordinator {
 
     pub fn tab_views(&self, tab: &TabId) -> Option<HostTabView> {
         let state = self.store.snapshot();
-        state.tab(tab.as_str())?;
+        let listed = state.tab(tab.as_str())?;
         if let Some(views) = self.webkit_views(tab) {
             return Some(views);
         }
@@ -3133,7 +3147,13 @@ impl AppCoordinator {
             page_view: None,
             devtools_view: None,
         };
-        if !self.hands_out_page_views() {
+        if !self.hands_out_page_views()
+            || self
+                .bridge
+                .lock()
+                .engine_made_unshown
+                .contains(&listed.window_id)
+        {
             return Some(empty);
         }
         let engine_tab = self.engine_tab(tab)?;

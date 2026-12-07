@@ -1,4 +1,5 @@
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -9,10 +10,14 @@ use serde_json::{Value, json};
 use crate::control_scope::PerScope;
 use crate::coordinator::AppCoordinator;
 
+#[cfg(unix)]
 pub const VERSION: u64 = 1;
+#[cfg(unix)]
 pub const IDLE: Duration = Duration::from_secs(600);
+#[cfg(unix)]
 const START_WAIT: Duration = Duration::from_secs(30);
 
+#[cfg(unix)]
 struct Running {
     child: Child,
     socket: PathBuf,
@@ -21,8 +26,10 @@ struct Running {
     version: u64,
 }
 
+#[cfg(unix)]
 static BOOK: PerScope<Option<Running>> = PerScope::new();
 
+#[cfg(unix)]
 fn program() -> Option<PathBuf> {
     if let Some(env) = std::env::var("ARDIA_CHALLENGE_HELPER")
         .ok()
@@ -41,21 +48,25 @@ fn program() -> Option<PathBuf> {
     bundled.filter(|path| path.is_file())
 }
 
+#[cfg(unix)]
 fn socket_path(c: &AppCoordinator) -> PathBuf {
     let dir = c.config.data_dir.clone().unwrap_or_else(std::env::temp_dir);
     dir.join("challenge-helper.sock")
 }
 
+#[cfg(unix)]
 fn reachable(socket: &Path) -> bool {
     UnixStream::connect(socket).is_ok()
 }
 
+#[cfg(unix)]
 fn stop(running: &mut Running) {
     let _ = running.child.kill();
     let _ = running.child.wait();
     let _ = std::fs::remove_file(&running.socket);
 }
 
+#[cfg(unix)]
 fn spawn(c: &AppCoordinator, program: &Path) -> Result<Running, String> {
     let socket = socket_path(c);
     let _ = std::fs::remove_file(&socket);
@@ -115,6 +126,7 @@ fn spawn(c: &AppCoordinator, program: &Path) -> Result<Running, String> {
     })
 }
 
+#[cfg(unix)]
 fn ensure(c: &AppCoordinator) -> Result<PathBuf, String> {
     let Some(program) = program() else {
         return Err("no local challenge helper is installed".to_owned());
@@ -139,6 +151,7 @@ fn ensure(c: &AppCoordinator) -> Result<PathBuf, String> {
     })
 }
 
+#[cfg(unix)]
 fn once(socket: &Path, request: &Value) -> Result<Value, String> {
     let mut stream = UnixStream::connect(socket)
         .map_err(|problem| format!("the local helper is unreachable: {problem}"))?;
@@ -155,6 +168,7 @@ fn once(socket: &Path, request: &Value) -> Result<Value, String> {
         .map_err(|problem| format!("the local helper answered badly: {problem}"))
 }
 
+#[cfg(unix)]
 pub fn ask(c: &AppCoordinator, request: Value) -> Result<Value, String> {
     let socket = ensure(c)?;
     match once(&socket, &request) {
@@ -180,4 +194,9 @@ pub fn ask(c: &AppCoordinator, request: Value) -> Result<Value, String> {
             once(&socket, &request).map_err(|second| format!("{first}; retry: {second}"))
         }
     }
+}
+
+#[cfg(not(unix))]
+pub fn ask(_c: &AppCoordinator, _request: Value) -> Result<Value, String> {
+    Err("no local challenge helper is installed".to_owned())
 }

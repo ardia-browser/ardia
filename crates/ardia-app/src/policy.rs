@@ -1067,6 +1067,7 @@ mod tests {
 
     #[test]
     fn install_page_as_app_policy_matches_installable_pages() {
+        let _scope = crate::control_scope::ControlScope::isolated();
         let store = std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
             ardia_state::BrowserState::from_session(
                 ardia_state::persistence::session::SessionData::fresh(

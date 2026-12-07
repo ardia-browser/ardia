@@ -698,11 +698,11 @@ impl SettingsWindowView {
                 self.host.sync_command(crate::host::SyncCommand::Refresh);
             }
             self.pane = pane;
-            if pane == Pane::Automations {
-                crate::settings::automations::live_folders::check_github_session(self);
-            }
             if let Some(profile) = profile.filter(|id| self.state.profile(id.as_str()).is_some()) {
                 self.profile = Some(profile);
+            }
+            if pane == Pane::Automations {
+                crate::settings::automations::live_folders::check_github_session(self);
             }
             subpages::prepare_detail(self, detail.as_ref(), window, cx);
             self.sub.detail = detail;

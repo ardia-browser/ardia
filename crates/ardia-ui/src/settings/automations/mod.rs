@@ -277,6 +277,7 @@ pub fn run(
         "ruleGroup" => rules::pick_group(view, argument, cx),
         "ruleEnabled" => rules::set_enabled(view, argument),
         "ruleMove" => rules::move_rule(view, argument),
+        "rulePlace" => rules::place_rule(view, argument),
         "ruleDelete" => rules::delete(view, argument),
         "testApp" => links::pick_test_app(view, argument, cx),
         "fallback" => links::set_fallback(view, argument),

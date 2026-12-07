@@ -9,11 +9,15 @@ use ardia_state::link_routing::{
 };
 use ardia_state::{Action, ProfileId, RuleId};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
+    AnyElement, Context, IntoElement, MouseButton, ParentElement, Render, SharedString,
+    StyleRefinement, Styled, Window, div, prelude::*,
 };
 
+use crate::look::Palette;
 use crate::msg::Msg;
-use crate::primitives::controls::{ButtonKind, IconButton, PushButton, Toggle};
+use crate::primitives::controls::{
+    ButtonKind, IconButton, PushButton, SWITCH_HIT_SLOP, Toggle, shadow,
+};
 use crate::primitives::icons::Icon;
 use crate::primitives::pop_up_menu::PopUpChoice;
 use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title};
@@ -371,6 +375,59 @@ pub fn move_rule(view: &SettingsWindowView, argument: &str) {
     }
 }
 
+pub fn place_rule(view: &SettingsWindowView, argument: &str) {
+    let Some((id, index)) = argument.rsplit_once('=') else {
+        return;
+    };
+    let Ok(index) = index.parse() else {
+        return;
+    };
+    let mut config = config(view);
+    if config.place(id, index) {
+        store(view, config);
+    }
+}
+
+#[derive(Clone)]
+pub struct RuleDrag {
+    id: String,
+    index: usize,
+    title: SharedString,
+    grab: gpui::Point<gpui::Pixels>,
+    p: Palette,
+}
+
+impl Render for RuleDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        div()
+            .ml(self.grab.x - px(24.))
+            .mt(self.grab.y - px(15.))
+            .max_w(px(420.))
+            .px(px(12.))
+            .py(px(6.))
+            .rounded(px(crate::primitives::tokens::radius::panel()))
+            .bg(p.popover_fill)
+            .border(px(1.))
+            .border_color(p.popover_border)
+            .shadow(vec![shadow(p.card_shadow, 4., 12.)])
+            .text_size(px(crate::primitives::tokens::type_size::body()))
+            .line_height(px(crate::primitives::tokens::line_height::body()))
+            .text_color(p.text)
+            .truncate()
+            .child(self.title.clone())
+    }
+}
+
+fn drop_line(style: StyleRefinement, from: usize, to: usize, color: gpui::Hsla) -> StyleRefinement {
+    let line = px(2.);
+    match from.cmp(&to) {
+        std::cmp::Ordering::Less => style.border_b(line).border_color(color),
+        std::cmp::Ordering::Greater => style.border_t(line).border_color(color),
+        std::cmp::Ordering::Equal => style,
+    }
+}
+
 pub fn delete(view: &SettingsWindowView, id: &str) {
     let mut config = config(view);
     if config.remove(id) {
@@ -422,6 +479,7 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
             let id = id.clone();
             move || format!("rule-more:{id}")
         })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             IconButton::new(
                 SharedString::from(format!("rule-more:{id}")),
@@ -455,8 +513,11 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
             .icon(Icon::Trash)
             .after_separator(true),
     ];
-    RowSpec::new(SharedString::from(format!("rule:{id}")))
-        .title(rule_title(view, rule))
+    let title = rule_title(view, rule);
+    let drag_title = SharedString::from(title.clone());
+    let drop_emit = view.emit.clone();
+    let row = RowSpec::new(SharedString::from(format!("rule:{id}")))
+        .title(title)
         .description(rule_problem(&view.state, &rule.target))
         .control(
             div()
@@ -464,6 +525,9 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
                     let id = id.clone();
                     move || format!("rule-enabled:{id}")
                 })
+                .p(px(SWITCH_HIT_SLOP))
+                .m(px(-SWITCH_HIT_SLOP))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     Toggle::new(
                         SharedString::from(format!("rule-enabled:{id}")),
@@ -482,7 +546,43 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
                 ),
         )
         .control(anchored_menu(view, &menu, trigger, 160., items))
-        .render(view)
+        .render(view);
+    let drag_id = id.clone();
+    div()
+        .id(SharedString::from(format!("rule-drag:{id}")))
+        .relative()
+        .child(row)
+        .child(
+            div()
+                .id(SharedString::from(format!("rule-drop:{id}")))
+                .absolute()
+                .inset_0()
+                .drag_over::<RuleDrag>(move |style, drag, _, _| {
+                    drop_line(style, drag.index, index, p.accent)
+                }),
+        )
+        .on_drag(
+            RuleDrag {
+                id: drag_id,
+                index,
+                title: drag_title,
+                grab: gpui::Point::default(),
+                p,
+            },
+            |drag, grab, _, cx| {
+                let mut ghost = drag.clone();
+                ghost.grab = grab;
+                cx.new(|_| ghost)
+            },
+        )
+        .on_drop(move |drag: &RuleDrag, window, cx| {
+            drop_emit.send(
+                command("rulePlace", &format!("{}={index}", drag.id)),
+                window,
+                cx,
+            )
+        })
+        .into_any_element()
 }
 
 pub fn app_choices(

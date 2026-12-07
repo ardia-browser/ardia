@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { DeckLookProbe } from "./DeckLookProbe";
-import { deckHitAccepted, newTab as openNewTab, openSpacesFromDeck, switchDeckIncognito } from "../../state/browse/store";
+import { deckHitAccepted, newTab as openNewTab, openSpacesFromDeck, primePage, switchDeckIncognito, unprimePage } from "../../state/browse/store";
 import { actionWords, destinationWords, incognitoWords } from "../../lib/sharedWords";
 import { IncognitoLook } from "../ui/theme";
 import { GlassPrivacy } from "../ui/LookViews";
@@ -1275,7 +1275,11 @@ export const TabDeck = memo(function TabDeck() {
       const at = gestureActions.current.order.indexOf(id);
       if (at >= 0) act(at);
     };
-    const openCard = (id: string) => withCard(id, (at) => gestureActions.current.open(at));
+    const openCard = (id: string) => {
+      withCard(id, (at) => gestureActions.current.open(at));
+      unprimePage();
+    };
+    const primes = pulls && !grid && !cutsAway;
     const flyOff = (id: string, at: number, spec: DeckLeave, next: readonly string[], after: number) => gestureActions.current.flownOff(id, at, spec, next, after);
     const closeCardFromX = (id: string) => withCard(id, (at) => gestureActions.current.closeFromX(at));
     const holdCardMenu = (id: string, x: number, y: number) => withCard(id, (at) => gestureActions.current.showHeldCardMenu(at, x, y));
@@ -1293,6 +1297,7 @@ export const TabDeck = memo(function TabDeck() {
       })
       .onStart((e) => {
         panActive.value = true;
+        if (primes) runOnJS(unprimePage)();
         releaseLiveDeckPreview(deckTurn.live.value);
         const down = touchDown.value;
         const card = deckCardAt(g, count, scroll.value, down.x, down.y, anchor, DECK_MOUNT_REACH, dragIndex.value, dragLift.value, orderIds.value, fromSlots.value, shiftBy.value, gap.value);
@@ -1427,6 +1432,7 @@ export const TabDeck = memo(function TabDeck() {
       .onStart((e) => {
         const card = deckCardAt(g, count, scroll.value, e.x, e.y, anchor, DECK_MOUNT_REACH, dragIndex.value, dragLift.value, orderIds.value, fromSlots.value, shiftBy.value, gap.value);
         const id = card >= 0 ? orderIds.value[card] : undefined;
+        if (primes) runOnJS(unprimePage)();
         if (id !== undefined) {
           releaseLiveDeckPreview(deckTurn.live.value);
           runOnJS(holdCardMenu)(id, e.absoluteX, e.absoluteY);
@@ -1439,10 +1445,16 @@ export const TabDeck = memo(function TabDeck() {
         const touch = e.allTouches[0];
         if (!touch) return;
         tapFrom.value = { x: touch.x, y: touch.y };
-        if (!handsPageBar || grid || deckCommandPending() || deckPhase.value === DECK_PHASE.closing) return;
+        if (!(handsPageBar && !grid) && !primes) return;
+        if (deckCommandPending() || deckPhase.value === DECK_PHASE.closing || (primes && deckPhase.value !== DECK_PHASE.settled)) return;
         const pressed = deckCardAt(g, count, scroll.value, touch.x, touch.y, anchor, DECK_MOUNT_REACH, dragIndex.value, dragLift.value, orderIds.value, fromSlots.value, shiftBy.value, gap.value);
         const pressedId = pressed >= 0 ? orderIds.value[pressed] : undefined;
-        if (pressedId !== undefined) runOnJS(pressDestination)(pressedId);
+        if (pressedId === undefined) return;
+        if (primes) runOnJS(primePage)(pressedId);
+        else runOnJS(pressDestination)(pressedId);
+      })
+      .onTouchesCancelled(() => {
+        if (primes) runOnJS(unprimePage)();
       })
       .onTouchesUp((e, manager) => {
         const touch = e.changedTouches[0];
@@ -1466,10 +1478,11 @@ export const TabDeck = memo(function TabDeck() {
             } else if (cardId !== undefined && !deckAwaitsEntrance() && !deckCommandPending()) runOnJS(openCard)(cardId);
           } else if (redesigned || (material && touch.y < bottomRowTop)) runOnJS(dismissKeyboard)();
         }
+        if (primes) runOnJS(unprimePage)();
         manager.fail();
       });
     return Gesture.Race(pan, longPress, tap);
-  }, [g, count, anchor, reduceMotion, material, redesigned, grid, bottomRowTop, barBandBottom, panEnabled, longPressEnabled, measuresInteractions]);
+  }, [g, count, anchor, reduceMotion, material, redesigned, grid, bottomRowTop, barBandBottom, panEnabled, longPressEnabled, measuresInteractions, pulls, cutsAway]);
 
   const cardMenuItems = (index: number): MenuItem[] => {
     const tab = tabs.get(order[index] ?? "");

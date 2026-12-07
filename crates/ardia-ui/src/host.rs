@@ -1166,6 +1166,14 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
+    fn offers_calendar(&self) -> bool {
+        false
+    }
+
+    fn offers_global_shortcut(&self) -> bool {
+        false
+    }
+
     fn settings_value(
         &self,
         query: &crate::settings::data::SettingsQuery,
@@ -1200,6 +1208,14 @@ pub trait UiHost: Send + Sync + 'static {
 
     fn plugin_rows(&self) -> Vec<PluginRow> {
         Vec::new()
+    }
+
+    fn access_disclosures(&self) -> Vec<crate::plugins::disclosure::AccessDisclosure> {
+        Vec::new()
+    }
+
+    fn set_access_toggle(&self, change: crate::plugins::disclosure::AccessChange) {
+        let _ = change;
     }
 
     fn plugin_folder(&self) -> Option<String> {

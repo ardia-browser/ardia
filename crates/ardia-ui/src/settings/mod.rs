@@ -968,10 +968,12 @@ impl SettingsWindowView {
 
     pub(crate) fn refresh_system(&mut self) {
         self.login = self.host.open_at_login();
+        let official = self.host.official_plugins();
         self.system = rows::System {
             default_browser: self.host.default_browser(),
             login_items: self.login.is_some(),
             app_icons: self.host.app_icon_count() >= 2,
+            calendar_source: self.host.offers_calendar(),
             calendar: self
                 .host
                 .calendar()
@@ -979,15 +981,16 @@ impl SettingsWindowView {
             sync_on: self.sync_status.enabled,
             webkit: self.host.offers_engine_choice(),
             updater: self.host.updater().is_some(),
-            official_plugins: self
-                .host
-                .official_plugins()
-                .is_some_and(|plugins| extras::official_in_settings(&plugins)),
-            official_ai: self.host.official_plugins().is_some_and(|plugins| {
-                plugins.iter().any(|p| {
-                    p.name == "ai" && p.state != crate::host::OfficialPluginState::Unsupported
-                })
-            }),
+            official_plugins: official
+                .as_deref()
+                .is_some_and(extras::official_in_settings),
+            official_cli: official
+                .as_deref()
+                .is_some_and(|plugins| extras::official_offered(plugins, "cli")),
+            official_ai: official
+                .as_deref()
+                .is_some_and(|plugins| extras::official_offered(plugins, "ai")),
+            global_shortcut: self.host.offers_global_shortcut(),
             top_tabs: Some(self.shows_top_tabs()),
         };
     }
@@ -2527,11 +2530,7 @@ impl SettingsWindowView {
             .items_center()
             .gap(px(2.))
             .on_mouse_down(MouseButton::Left, |event, window, _| {
-                if event.click_count >= 2 {
-                    window.titlebar_double_click();
-                } else {
-                    crate::sidebar::header::move_window_natively(window);
-                }
+                crate::sidebar::header::titlebar_press(event, window)
             })
             .child(
                 div().debug_selector(|| "settings-back".into()).child(
@@ -2665,11 +2664,7 @@ impl SettingsWindowView {
                     .w(px(NAV_WIDTH))
                     .h(px(TITLEBAR))
                     .on_mouse_down(MouseButton::Left, |event, window, _| {
-                        if event.click_count >= 2 {
-                            window.titlebar_double_click();
-                        } else {
-                            crate::sidebar::header::move_window_natively(window);
-                        }
+                        crate::sidebar::header::titlebar_press(event, window)
                     }),
             )
             .children(plugin_consent)
@@ -2725,7 +2720,7 @@ impl SettingsWindowView {
             .children(crate::window::caption_buttons::caption_buttons(
                 ardia_theme::layout::lights::SETTINGS_CENTER,
                 &p,
-                ardia_state::shortcuts::Platform::current(),
+                crate::window::caption_buttons::platform(),
                 window.is_maximized(),
                 window.is_fullscreen(),
                 crate::window::caption_buttons::removes_the_window(),

@@ -1062,7 +1062,7 @@ fn fitted_menu(
                 gpui::anchored()
                     .position(gpui::point(gpui::px(place.left), gpui::px(place.top)))
                     .child(
-                        popover(id, false, width, &p)
+                        popover(id, p.glass, width, &p)
                             .debug_selector(move || selector.to_string())
                             .occlude()
                             .w(gpui::px(place.width))
@@ -2780,6 +2780,7 @@ fn plugin_list(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
                 ),
         )
         .child(group(&p, rows))
+        .children(crate::settings::extras::access_cards(view))
         .into_any_element()
 }
 

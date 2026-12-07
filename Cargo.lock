@@ -288,6 +288,7 @@ dependencies = [
  "ardia-import-core",
  "ardia-plugin-jail",
  "ardia-profile",
+ "ardia-shell",
  "ardia-state",
  "ardia-telemetry",
  "ardia-theme",
@@ -333,6 +334,8 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "reqwest_client",
+ "rustls",
+ "rustls-native-certs",
  "security-framework",
  "serde",
  "serde_json",
@@ -341,6 +344,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tungstenite",
  "url",
  "uuid",
  "windows 0.62.2",
@@ -2937,7 +2941,6 @@ dependencies = [
 [[package]]
 name = "gpui_wgpu"
 version = "0.1.0"
-source = "git+https://github.com/longbridge/gpui-fast?rev=5ac1f03aa1d9a570159c06db4996f35de1e1a1ba#5ac1f03aa1d9a570159c06db4996f35de1e1a1ba"
 dependencies = [
  "anyhow",
  "bytemuck",

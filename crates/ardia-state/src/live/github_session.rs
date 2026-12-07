@@ -52,9 +52,13 @@ pub const PULLS_PAGE_SCRIPT: &str = r#"post('result', JSON.stringify((() => {
     category: r.category || null,
     labels: slimLabels(r),
   });
+  const validRow = (r) => r && typeof r.id === 'string' && r.id.length > 0 && typeof r.number === 'number' && r.number > 0 && typeof r.title === 'string' && r.title.length > 0 && typeof r.url === 'string' && r.url.indexOf('https://github.com/') === 0 && typeof r.repo === 'string' && r.repo.length > 0;
   const slimDeferred = (r) => ({ id: r.id, review: r.reviewDecisionState || null });
-  const login = document.querySelector('meta[name="user-login"]')?.content;
-  if (!login) return { signedOut: true };
+  const loginMeta = document.querySelector('meta[name="user-login"]');
+  const onLogin = (typeof location !== 'undefined' && location && typeof location.pathname === 'string' && location.pathname.indexOf('/login') !== -1);
+  if (onLogin || (loginMeta && !loginMeta.content)) return { signedOut: true };
+  if (!loginMeta) return { signedOut: false, error: 'GitHub page unavailable', authored: [], reviewRequested: [], deferred: [], conflicts: [] };
+  const login = loginMeta.content;
   let error = null;
   const MAX_PAGES = 4;
   const listAll = (first, path, keys) => {
@@ -63,7 +67,8 @@ pub const PULLS_PAGE_SCRIPT: &str = r#"post('result', JSON.stringify((() => {
     for (let page = 1; page <= MAX_PAGES; page++) {
       const res = page === 1 ? first : getJson(path + '?page=' + page);
       if (!res.ok) {
-        if (page === 1) error = error || res.error;
+        if (res.signedOut) return null;
+        error = error || res.error || 'failed to load pulls page ' + page;
         break;
       }
       const raw = pick(res.json, keys);
@@ -74,6 +79,10 @@ pub const PULLS_PAGE_SCRIPT: &str = r#"post('result', JSON.stringify((() => {
       let rows = [];
       try { rows = raw.filter(Boolean).map(slim); }
       catch (e) { error = error || String((e && e.message) || e); rows = []; }
+      if (rows.length > 0 && rows.some((row) => !validRow(row))) {
+        error = error || 'unexpected pulls row shape';
+        break;
+      }
       out.push(...rows);
       const info = pick(res.json, infoKeys) || {};
       if (!rows.length || Number(info.currentPage) !== page || !(Number(info.totalPages) > page)) break;
@@ -87,9 +96,11 @@ pub const PULLS_PAGE_SCRIPT: &str = r#"post('result', JSON.stringify((() => {
     return { signedOut: false, login, error: authoredRes.error || 'failed to load authored pulls', authored: [], reviewRequested: [], deferred: [], conflicts: [] };
   }
   const authored = listAll(authoredRes, '/pulls/authored', DASHBOARD_KEYS);
+  if (authored === null) return { signedOut: true };
   const reviewsRes = getJson('/pulls/reviews');
   if (!reviewsRes.ok && reviewsRes.signedOut) return { signedOut: true };
   const reviewRequested = reviewsRes.ok ? listAll(reviewsRes, '/pulls/reviews', DASHBOARD_KEYS) : [];
+  if (reviewRequested === null) return { signedOut: true };
   if (!reviewsRes.ok) error = error || reviewsRes.error;
   const conflicts = [];
   for (const filter of ['waiting-for-review', 'ready-to-merge']) {
@@ -185,12 +196,12 @@ pub struct PullsPage {
 }
 
 pub fn parse_pulls_page(value: &Value) -> Result<PullsPage, LiveError> {
-    if !value.is_object() {
+    let Some(map) = value.as_object() else {
         return Err(LiveError::new(
             LiveErrorKind::Other,
             "GitHub's session page couldn't be read",
         ));
-    }
+    };
     let page: PullsPage = serde_json::from_value(value.clone()).map_err(|_| {
         LiveError::new(
             LiveErrorKind::Other,
@@ -206,11 +217,40 @@ pub fn parse_pulls_page(value: &Value) -> Result<PullsPage, LiveError> {
     if let Some(err) = page.error.as_deref().filter(|s| !s.trim().is_empty()) {
         return Err(LiveError::new(LiveErrorKind::Other, err));
     }
+    let has_lists = map.get("authored").is_some_and(Value::is_array)
+        && map.get("reviewRequested").is_some_and(Value::is_array);
+    if !has_lists {
+        return Err(LiveError::new(
+            LiveErrorKind::Other,
+            "GitHub's session page had an unexpected shape",
+        ));
+    }
+    let invalid_row = page
+        .authored
+        .iter()
+        .chain(page.review_requested.iter())
+        .any(|it| !valid_pulls_item(it));
+    if invalid_row {
+        return Err(LiveError::new(
+            LiveErrorKind::Other,
+            "GitHub's session page had an unexpected pull request row",
+        ));
+    }
     Ok(page)
 }
 
 fn safe_github_url(url: &str) -> bool {
-    url.starts_with("https://github.com/") || url.starts_with("https://")
+    url.starts_with("https://github.com/")
+        && url.contains("/pull/")
+        && !url.chars().any(char::is_whitespace)
+}
+
+fn valid_pulls_item(it: &PullsPageItem) -> bool {
+    !it.id.is_empty()
+        && !it.repo.is_empty()
+        && !it.title.is_empty()
+        && it.number > 0
+        && safe_github_url(&it.url)
 }
 
 fn clean_labels(raw: &[PullsLabel]) -> Vec<PullRequestLabel> {
@@ -239,13 +279,7 @@ pub fn map_pulls_page(page: &PullsPage, filters: LiveFilters) -> Vec<LiveItem> {
     let conflicts: HashSet<&str> = page.conflicts.iter().map(String::as_str).collect();
     let map_section = |rows: &[PullsPageItem], section: PullRequestSection| -> Vec<LiveItem> {
         rows.iter()
-            .filter(|it| {
-                !it.id.is_empty()
-                    && !it.repo.is_empty()
-                    && !it.title.is_empty()
-                    && it.number > 0
-                    && safe_github_url(&it.url)
-            })
+            .filter(|it| valid_pulls_item(it))
             .map(|it| {
                 let author_login = it.author.as_deref().filter(|s| !s.trim().is_empty());
                 let review = match reviews.get(it.id.as_str()).copied().flatten() {
@@ -344,19 +378,6 @@ mod tests {
                         { "name": "bad-color", "color": "not-hex" },
                         { "name": "", "color": "ffffff" }
                     ]
-                },
-                {
-                    "id": "PR_kwDOFIXTURE_NO_URL",
-                    "number": 103,
-                    "title": "Missing url",
-                    "url": "",
-                    "repo": "fixtures-org/fixtures-repo",
-                    "author": "octofixture",
-                    "updatedAt": "2026-11-14T10:00:00+00:00",
-                    "draft": false,
-                    "comments": 0,
-                    "category": null,
-                    "labels": []
                 }
             ],
             "reviewRequested": [
@@ -452,6 +473,33 @@ mod tests {
         }))
         .expect("empty signed-in list succeeds");
         assert!(map_pulls_page(&valid_empty, LiveFilters::default()).is_empty());
+
+        let missing_lists = parse_pulls_page(&json!({})).unwrap_err();
+        assert_eq!(missing_lists.kind, LiveErrorKind::Other);
+
+        let bad_row = parse_pulls_page(&json!({
+            "signedOut": false,
+            "login": "octo",
+            "authored": [{ "id": "PR_1", "number": 1, "title": "No url", "repo": "o/r", "url": "" }],
+            "reviewRequested": []
+        }))
+        .unwrap_err();
+        assert_eq!(bad_row.kind, LiveErrorKind::Other);
+
+        let non_github_url = parse_pulls_page(&json!({
+            "signedOut": false,
+            "login": "octo",
+            "authored": [{
+                "id": "PR_1",
+                "number": 1,
+                "title": "Bad host",
+                "repo": "o/r",
+                "url": "https://evil.example/o/r/pull/1"
+            }],
+            "reviewRequested": []
+        }))
+        .unwrap_err();
+        assert_eq!(non_github_url.kind, LiveErrorKind::Other);
     }
 
     #[test]

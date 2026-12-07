@@ -486,15 +486,20 @@ fn pr_preview(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyElement {
             .items_center()
             .gap(px(4.))
             .children(pr.labels.iter().take(3).map(|label| {
-                let color = parse_hex_color(&label.color).unwrap_or(p.text_secondary);
+                let parsed = parse_hex_color(&label.color);
+                let fill = parsed
+                    .map(|c| c.opacity(if p.dark { 0.22 } else { 0.14 }))
+                    .unwrap_or(colors.chip);
+                let border = parsed.map(|c| c.opacity(0.45)).unwrap_or(colors.badge_ring);
                 div()
                     .px(px(5.))
                     .rounded(px(4.))
                     .border(px(1.))
-                    .border_color(color)
+                    .border_color(border)
+                    .bg(fill)
                     .text_size(px(crate::primitives::tokens::type_size::tiny()))
                     .line_height(px(crate::primitives::tokens::line_height::tiny()))
-                    .text_color(color)
+                    .text_color(p.text)
                     .child(label.name.clone())
             }))
             .when(extra > 0, |this| {

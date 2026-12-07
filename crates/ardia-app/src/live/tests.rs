@@ -920,4 +920,6 @@ fn github_session_signed_out_reports_signed_out_error() {
         .as_ref()
         .expect("signed out error");
     assert_eq!(err.kind, LiveErrorKind::SignedOut);
+    let retry_at = hub.next_auto_at.lock().get(&folder).copied().unwrap_or(0);
+    assert_ne!(retry_at, i64::MAX);
 }

@@ -187,7 +187,7 @@ impl LiveHub {
             || matches!(
                 net.secrets
                     .read(&net.endpoints.account(LiveSourceId::Github)),
-                crate::secrets::SecretRead::Found(_)
+                crate::secrets::SecretRead::Found(_) | crate::secrets::SecretRead::Error
             )
     }
 
@@ -773,11 +773,10 @@ impl LiveHub {
         source: LiveSourceId,
         folder: &LiveFolder,
         run: FetchRun,
+        use_github_session: bool,
     ) -> Fetched {
-        let session_profile = (source == LiveSourceId::Github
-            && !self.github_uses_token(net, state)
-            && self.has_session_runner())
-        .then(|| folder.profile_id.clone());
+        let session_profile = (source == LiveSourceId::Github && use_github_session)
+            .then(|| folder.profile_id.clone());
         let key: FetchKey = (
             source,
             state.accounts.get(&source).map(|a| a.connected_at),
@@ -802,8 +801,15 @@ impl LiveHub {
             return fetched;
         }
         ardia_telemetry::counts::count("live_source_fetches");
-        let (fetched, held) =
-            self.fetch_source_now(net, state, source, folder, run.interactive, run.github_gen);
+        let (fetched, held) = self.fetch_source_now(
+            net,
+            state,
+            source,
+            folder,
+            run.interactive,
+            run.github_gen,
+            use_github_session,
+        );
         if (source != LiveSourceId::Github
             || self.github_generation.load(Ordering::Acquire) == run.github_gen)
             && self.source_gen(source) == run.source_gen
@@ -815,6 +821,7 @@ impl LiveHub {
         fetched
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn fetch_source_now(
         &self,
         net: &Net,
@@ -823,21 +830,23 @@ impl LiveHub {
         folder: &LiveFolder,
         interactive: bool,
         github_gen: u64,
+        use_github_session: bool,
     ) -> (Fetched, bool) {
         let now = now_ms();
         match source {
             LiveSourceId::Github => {
-                if !self.github_uses_token(net, state)
-                    && let Some(runner) = self.session.lock().clone()
-                {
-                    return (
-                        session::fetch_github_session(
-                            runner.as_ref(),
-                            &folder.profile_id,
-                            folder.filters,
-                        ),
-                        false,
-                    );
+                if use_github_session {
+                    let runner = self.session.lock().clone();
+                    if let Some(runner) = runner {
+                        return (
+                            session::fetch_github_session(
+                                runner.as_ref(),
+                                &folder.profile_id,
+                                folder.filters,
+                            ),
+                            false,
+                        );
+                    }
                 }
                 let mut github = self.github.lock();
                 let res = github.fetch_folder_for_gen(
@@ -1002,6 +1011,8 @@ impl LiveHub {
             })
         });
         let has_github = folder.sources.contains(&LiveSourceId::Github);
+        let use_github_session =
+            has_github && !self.github_uses_token(&net, &before) && self.has_session_runner();
         let mut fetched: Vec<LiveItem> = Vec::new();
         let mut failed: Vec<(LiveSourceId, LiveError)> = Vec::new();
         for (source, source_gen) in &source_gens {
@@ -1011,7 +1022,14 @@ impl LiveHub {
                 github_gen,
                 source_gen: *source_gen,
             };
-            match self.fetch_source(&net, &before, *source, &folder, fetch_run) {
+            match self.fetch_source(
+                &net,
+                &before,
+                *source,
+                &folder,
+                fetch_run,
+                use_github_session,
+            ) {
                 Ok(items) => fetched.extend(items),
                 Err(error) => failed.push((*source, error)),
             }
@@ -1262,7 +1280,8 @@ impl LiveHub {
                             } else if matches!(
                                 f,
                                 Some(LiveErrorKind::SignedOut | LiveErrorKind::NotConfigured)
-                            ) {
+                            ) && !(src == LiveSourceId::Github && use_github_session)
+                            {
                                 i64::MAX
                             } else {
                                 normal

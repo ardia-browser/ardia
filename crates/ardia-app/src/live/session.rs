@@ -17,7 +17,12 @@ use crate::hidden_windows::Purpose;
 const LOAD_POLL_INTERVAL: Duration = Duration::from_millis(150);
 const LOAD_MAX_TRIES: usize = 100;
 const EVALUATE_TIMEOUT: Duration = Duration::from_secs(30);
-const TOTAL_TIMEOUT: Duration = Duration::from_secs(45);
+const SETUP_MARGIN: Duration = Duration::from_secs(10);
+const TOTAL_TIMEOUT: Duration = Duration::from_millis(
+    (LOAD_POLL_INTERVAL.as_millis() as u64) * (LOAD_MAX_TRIES as u64)
+        + EVALUATE_TIMEOUT.as_millis() as u64
+        + SETUP_MARGIN.as_millis() as u64,
+);
 
 pub trait SessionPageRunner: Send + Sync {
     fn run_session_page(
@@ -75,7 +80,12 @@ async fn run_on_coordinator(
         .ok_or_else(|| LiveError::new(LiveErrorKind::Other, "Browser engine unavailable"))?;
     let profile = coordinator
         .engine_profile(&ProfileId::new(profile_id))
-        .ok_or_else(|| LiveError::new(LiveErrorKind::Other, "That profile isn't loaded"))?;
+        .ok_or_else(|| {
+            LiveError::new(
+                LiveErrorKind::Other,
+                "Open a window in this profile to refresh GitHub",
+            )
+        })?;
     let mut made_error = None;
     let _reservation = coordinator
         .reserve_hidden(

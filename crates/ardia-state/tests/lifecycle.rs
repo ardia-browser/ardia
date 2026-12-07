@@ -1368,3 +1368,29 @@ fn a_pin_parked_at_the_old_default_page_zoom_comes_back_at_the_new_one() {
     assert_eq!(parked_zooms(&w), [1.25, 1.5]);
     check_invariants(&w.state);
 }
+
+#[test]
+fn a_page_opened_in_a_new_shared_window_follows_new_tab_position() {
+    for (position, expected) in [
+        (
+            "top",
+            ["https://fresh.com", "https://a.com", "https://b.com"],
+        ),
+        (
+            "bottom",
+            ["https://a.com", "https://b.com", "https://fresh.com"],
+        ),
+    ] {
+        let mut e = Env::new();
+        e.set("shareTabsAcrossWindows", true);
+        e.set("newTabPosition", "bottom");
+        e.tabs(["a.com", "b.com"]);
+        e.set("newTabPosition", position);
+        let other = e.open_win(WindowKind::Main, None, "fresh.com");
+        for w in [e.win.clone(), other] {
+            let urls: Vec<String> = e.w.urls(&w).into_iter().filter(|u| !u.is_empty()).collect();
+            assert_eq!(urls, expected, "{position} in {w:?}");
+        }
+        e.check();
+    }
+}

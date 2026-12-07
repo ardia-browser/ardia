@@ -1122,11 +1122,13 @@ fn a_desktop_close_group_asks_in_its_window_and_closes_only_on_confirm() {
     h.effects();
 
     for confirmed in [false, true] {
-        h.app
-            .dispatch_action(Action::CloseGroup {
-                group: group.clone(),
-            })
-            .unwrap();
+        for _ in 0..2 {
+            h.app
+                .dispatch_action(Action::CloseGroup {
+                    group: group.clone(),
+                })
+                .unwrap();
+        }
         h.app.poll_parked();
         h.pump();
         let confirmations: Vec<_> = h
@@ -1141,6 +1143,7 @@ fn a_desktop_close_group_asks_in_its_window_and_closes_only_on_confirm() {
             panic!("expected one close group confirmation, got {confirmations:?}");
         };
         assert_eq!(request.confirm, "Close Group");
+        assert_eq!(request.cancel, "Cancel");
         assert_eq!(request.window.as_ref(), Some(&window));
         assert!(h.state().groups.contains_key(&group));
         h.app.answer_confirm(request.id, confirmed);

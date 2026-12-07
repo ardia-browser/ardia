@@ -150,21 +150,29 @@ pub const PROVIDERS: &[Provider] = &[
 const PROBE: &str = "((rows) => {\
 const seen = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); \
 return r.width > 1 && r.height > 1 && r.bottom > 0 && r.right > 0 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0; };\
-const filled = (sel) => Array.from(document.querySelectorAll(sel)).some((el) => typeof el.value === 'string' && el.value.trim().length > 0);\
+const full = (el) => typeof el.value === 'string' && el.value.trim().length > 0;\
+const all = (scope, sels) => { const out = []; sels.forEach((sel) => scope.querySelectorAll(sel).forEach((el) => { if (!out.includes(el)) { out.push(el); } })); return out; };\
+const roots = (sels) => { const found = all(document, sels); return found.filter((el) => !found.some((other) => other !== el && other.contains(el))); };\
+const marked = (row) => row.solved.some((sel) => document.querySelector(sel) !== null);\
+const near = (row, el) => { for (let up = el.parentElement; up; up = up.parentElement) { const tokens = all(up, row.tokens); \
+if (tokens.length > 0) { return roots(row.widgets).filter((w) => up.contains(w)).length === 1 && tokens.some(full); } } return false; };\
 const here = location.href;\
 const roomy = innerWidth > 1 && innerHeight > 1;\
 const hits = [];\
 const solved = [];\
 rows.forEach((row, index) => {\
-if (row.tokens.some(filled) || row.solved.some((sel) => document.querySelector(sel) !== null)) { solved.push(index); }\
-let box = null; let frame = null;\
+const tokens = all(document, row.tokens);\
+const alone = roots(row.widgets).length <= 1 && tokens.length <= 1;\
+const here_solved = (alone && tokens.some(full)) || marked(row);\
+if (here_solved) { solved.push(index); }\
+let box = null; let frame = null; let mine = false;\
 for (const sel of row.widgets) {\
 const el = Array.from(document.querySelectorAll(sel)).find(seen);\
 if (el) { const r = el.getBoundingClientRect(); box = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }; \
-frame = el.tagName === 'IFRAME' && el.src ? el.src : here; break; }\
+frame = el.tagName === 'IFRAME' && el.src ? el.src : here; mine = near(row, el); break; }\
 }\
 const framed = roomy && row.frames.some((part) => here.includes(part));\
-if (box || framed) { hits.push({ row: index, box, frame: frame || here }); }\
+if (box || framed) { hits.push({ row: index, box, frame: frame || here, solved: mine || here_solved }); }\
 });\
 return { url: here, hits, solved };\
 })";
@@ -253,14 +261,15 @@ pub fn merged(frames: &[Value]) -> Found {
         frames: frames.len(),
         ..Found::default()
     };
-    let mut solved: HashSet<&'static str> = HashSet::new();
+    let mut solved: HashSet<(&'static str, String)> = HashSet::new();
     let mut best: Option<(usize, Option<String>, Option<Value>)> = None;
     for facts in frames {
-        for index in facts["solved"].as_array().into_iter().flatten() {
-            if let Some(row) = index.as_u64().and_then(|i| PROVIDERS.get(i as usize)) {
-                solved.insert(row.provider);
-            }
-        }
+        let here: HashSet<usize> = facts["solved"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|index| index.as_u64().map(|i| i as usize))
+            .collect();
         for hit in facts["hits"].as_array().into_iter().flatten() {
             let Some(row) = hit["row"]
                 .as_u64()
@@ -270,6 +279,10 @@ pub fn merged(frames: &[Value]) -> Found {
                 continue;
             };
             let frame = hit["frame"].as_str().map(str::to_owned);
+            let marked = hit["solved"].as_bool() == Some(true) || here.contains(&row);
+            if let Some(frame) = frame.as_ref().filter(|_| marked) {
+                solved.insert((PROVIDERS[row].provider, frame.clone()));
+            }
             let area = hit.get("box").filter(|b| b.is_object()).cloned();
             best = match best {
                 Some((kept, kept_frame, kept_area)) if kept < row => {
@@ -293,7 +306,9 @@ pub fn merged(frames: &[Value]) -> Found {
     }
     if let Some((row, frame, area)) = best {
         found.row = Some(row);
-        found.solved = solved.contains(PROVIDERS[row].provider);
+        found.solved = frame
+            .as_ref()
+            .is_some_and(|frame| solved.contains(&(PROVIDERS[row].provider, frame.clone())));
         found.frame = frame;
         found.area = area;
     }
@@ -931,6 +946,37 @@ mod tests {
         ]);
         assert_eq!(both.provider().map(|r| r.provider), Some("cloudflare"));
         assert_eq!(both.provider().map(|r| r.kind), Some("interstitial"));
+    }
+
+    #[test]
+    fn a_solved_signal_counts_only_for_the_widget_it_belongs_to() {
+        let checkbox = row_of("recaptcha", "checkbox");
+        let other = merged(&[
+            json!({ "url": "https://a.test/", "hits": [{ "row": checkbox, "box": { "x": 0, "y": 400, "width": 304, "height": 78 }, "frame": "https://www.google.com/recaptcha/api2/anchor?k=2", "solved": false }], "solved": [] }),
+            json!({ "url": "https://www.google.com/recaptcha/api2/anchor?k=1", "hits": [{ "row": checkbox, "box": null, "frame": "https://www.google.com/recaptcha/api2/anchor?k=1", "solved": true }], "solved": [checkbox] }),
+        ]);
+        assert_eq!(
+            other.frame.as_deref(),
+            Some("https://www.google.com/recaptcha/api2/anchor?k=2")
+        );
+        assert_eq!(
+            other.state(),
+            Some("open"),
+            "another widget's token leaves the reported one open"
+        );
+        let own = merged(&[
+            json!({ "url": "https://a.test/", "hits": [{ "row": checkbox, "box": { "x": 0, "y": 0, "width": 304, "height": 78 }, "frame": "https://www.google.com/recaptcha/api2/anchor?k=1", "solved": false }], "solved": [] }),
+            json!({ "url": "https://www.google.com/recaptcha/api2/anchor?k=1", "hits": [{ "row": checkbox, "box": null, "frame": "https://www.google.com/recaptcha/api2/anchor?k=1", "solved": true }], "solved": [checkbox] }),
+        ]);
+        assert_eq!(
+            own.state(),
+            Some("solved"),
+            "the widget's own frame can mark it solved"
+        );
+        let scoped = merged(&[
+            json!({ "url": "https://a.test/", "hits": [{ "row": checkbox, "box": { "x": 0, "y": 0, "width": 304, "height": 78 }, "frame": "https://www.google.com/recaptcha/api2/anchor?k=1", "solved": true }], "solved": [] }),
+        ]);
+        assert_eq!(scoped.state(), Some("solved"));
     }
 
     #[test]

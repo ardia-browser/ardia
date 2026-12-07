@@ -27,7 +27,7 @@ import { useIsPinned, useSendTargets, useSyncEnabled, useSyncView } from "../../
 import { pinToMac, sendTab, type sendTargetsFor } from "../../state/sync/actions";
 import { useTabSpaces } from "../../state/tabs/hooks";
 import { moveTargets } from "../../state/tabs/spaces";
-import { moveTabToSpace } from "../../state/tabs/store";
+import { moveToSpaceWithUndo } from "./deckUndo";
 import type { SyncedProfile } from "../../state/sync/store";
 import { isLabBuild } from "../../platform/lab";
 import { launchArguments } from "../../state/app/launchFlags";
@@ -420,7 +420,6 @@ const CARD_MENU_ICONS: Record<string, { icon: SymbolName; systemImage: string }>
   [actionWords.copyLink]: { icon: iconRoles.copyLink, systemImage: "link" },
   [actionWords.share]: { icon: iconRoles.share, systemImage: "square.and.arrow.up" },
   "Pin to Mac": { icon: "star", systemImage: "star" },
-  "Pinned to Mac": { icon: "starFill", systemImage: "star.fill" },
   "Move to Space": { icon: "squareStack", systemImage: "square.stack" },
   [CLOSE_TAB]: { icon: "xmark", systemImage: "xmark" },
 };
@@ -442,9 +441,9 @@ function plainCardMenuItems(tab: BrowserTab, { devices, pinned, syncEnabled, spa
       : devices.length > 1
         ? [{ label: "Send to Device", children: devices.map((device): MenuItem => ({ label: device.name, icon: device.kind === "phone" ? "iphone" : "laptop", systemImage: deviceSystemImage(device), onPress: send(device) })) }]
         : [];
-  const pin: MenuItem[] = tab.isPrivate || !syncEnabled ? [] : pinned ? [{ label: "Pinned to Mac", disabled: true, onPress: () => undefined }] : [{ label: "Pin to Mac", onPress: () => void pinToMac(tab, () => openSettings({ page: "sync" })) }];
+  const pin: MenuItem[] = tab.isPrivate || !syncEnabled ? [] : [{ label: "Pin to Mac", checked: pinned, onPress: () => void pinToMac(tab, () => openSettings({ page: "sync" })) }];
   const others = tab.isPrivate ? [] : spaces;
-  const move: MenuItem[] = others.length ? [{ label: "Move to Space", children: others.map((space): MenuItem => ({ label: space.name, systemImage: spaceSystemImage(space.name, space.icon), onPress: () => moveTabToSpace(tab.id, space.syncId) })) }] : [];
+  const move: MenuItem[] = others.length ? [{ label: "Move to Space", children: others.map((space): MenuItem => ({ label: space.name, systemImage: spaceSystemImage(space.name, space.icon), onPress: () => moveToSpaceWithUndo(tab, space) })) }] : [];
   return [{ label: actionWords.copyLink, onPress: () => copyTabLink(tab) }, { label: actionWords.share, onPress: () => shareTab(tab) }, ...sends, ...pin, ...move, "divider", closing];
 }
 

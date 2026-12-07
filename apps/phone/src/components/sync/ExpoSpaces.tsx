@@ -131,7 +131,7 @@ function SpacesSheetContent() {
 function SpacesFallback({ off, waiting }: { off: boolean; waiting: boolean }) {
   const action = <ExpoSettingsAction title={off ? syncWords.connect : destinationWords.sync} size="compact" onPress={() => openSettings({ page: off ? "syncConnect" : "sync" })} />;
   if (waiting) return <ListLoading label={WAITING_FOR_MAC} action={action} />;
-  return <ContentUnavailableView title="Your Mac’s Spaces" systemImage="macbook.and.iphone" description={off ? "Every tab, anywhere." : WAITING_FOR_MAC} modifiers={[frame({ maxHeight: FILL })]} actions={action} />;
+  return <ContentUnavailableView title="Your Mac’s Spaces" systemImage="macbook.and.iphone" description={off ? "Spaces come from Ardia on your Mac." : WAITING_FOR_MAC} modifiers={[frame({ maxHeight: FILL })]} actions={action} />;
 }
 
 function HeaderFace({ label, onPress, children }: { label: string; onPress: () => void; children: ReactElement }) {

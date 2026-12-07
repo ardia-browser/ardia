@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { useShallow } from "zustand/react/shallow";
 import { haptics } from "../../state/app/haptics";
-import { hideArchiveCard } from "../../state/browse/archiveCard";
-import { closeAllFromDeck, closeTabFromDeck, leaveIncognito, newTab, openTab } from "../../state/browse/store";
+import { closeTabFromDeck, leaveIncognito, newTab, openTab } from "../../state/browse/store";
 import { deckMoreMenuItems } from "../tabs/DeckHeader";
+import { closeAllWithUndo } from "../tabs/deckUndo";
 import { PLUS_HINT, plusMenuItems } from "../tabs/ChromeButtons";
 import { menuOpenedHaptic, tabTitle } from "../../state/browse/tabMenus";
 import { editPageQuery } from "../../state/page/actions";
@@ -20,6 +20,7 @@ import { countUsage } from "../../state/telemetry/telemetry";
 import { actionWords, incognitoWords } from "../../lib/sharedWords";
 import { backdropShade, capsule, ChromeSurface, ConfirmSheet, Favicon, font, iconRoles, IncognitoSpecs, PlateInk, rolesFor, shadowCss, smoothCorners, startInk, startLayout, SurfaceInkProvider, surfaceInkFor, Symbol, Tappable, tabsInk, tabsLayout, useTheme, type Confirmation, usePressStyle } from "../ui";
 import { legibleInk } from "../../lib/color";
+import { archiveDayTitle } from "../../lib/archiveDay";
 import { plateIsDark } from "../../lib/readableInk";
 import { confirmInSheet, MenuTrigger, spaceSystemImage } from "../ui/MenuTrigger";
 import { barAddress } from "../browsing/FloatingBar";
@@ -47,16 +48,13 @@ export function DuoSidebar({ variant, onClose }: Props) {
   const privateCount = usePrivateCount();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const confirmCloseAll = () => {
+    if (!privateCount) return closeAllWithUndo();
     const count = order.length;
     const ask: Confirmation = {
       title: count === 1 ? "Close 1 Tab?" : `Close ${count} Tabs?`,
-      message: privateCount ? "Incognito tabs aren’t saved. Other tabs stay in your Archive." : "They’ll stay in your Archive.",
+      message: "Incognito tabs aren’t saved. Other tabs stay in your Archive.",
       action: count === 1 ? "Close Tab" : "Close All Tabs",
-      run: () => {
-        hideArchiveCard();
-        haptics.press();
-        closeAllFromDeck();
-      },
+      run: closeAllWithUndo,
     };
     confirmInSheet(ask, () => setConfirmation(ask));
   };
@@ -221,25 +219,33 @@ function SpaceList({ space, isCurrent, showsTiles, dark, onClose, onCloseAll }: 
   const tabs = useSpaceTabs(space, isCurrent, order);
   const selected = useSelectedTab();
   const tiles = showsTiles ? (space?.pinned.tiles ?? []) : [];
+  const now = Date.now();
   return (
     <ScrollView bounces={false} overScrollMode="never" testID="duoSidebarList" style={styles.pages} contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
       {tiles.length && space ? <SidebarTiles tiles={tiles} profileId={space.syncId} dark={dark} onClose={onClose} /> : null}
-      <Text accessibilityRole="header" style={[font.subheadline, styles.heading, { color: roles.secondaryLabel }]}>
-        Today
-      </Text>
-      {tabs.map((tab) => (
-        <TabRow
-          key={tab.id}
-          tab={tab}
-          dark={dark}
-          selected={tab.id === selected?.id}
-          onOpen={() => {
-            onClose();
-            openTab(tab.id);
-          }}
-          onCloseTab={() => closeTabFromDeck(tab.id)}
-        />
-      ))}
+      {tabs.map((tab, index) => {
+        const day = archiveDayTitle(tab.lastActive, now);
+        const startsDay = index === 0 || archiveDayTitle(tabs[index - 1]!.lastActive, now) !== day;
+        return (
+          <Fragment key={tab.id}>
+            {startsDay ? (
+              <Text accessibilityRole="header" style={[font.subheadline, styles.heading, { color: roles.secondaryLabel }]}>
+                {day}
+              </Text>
+            ) : null}
+            <TabRow
+              tab={tab}
+              dark={dark}
+              selected={tab.id === selected?.id}
+              onOpen={() => {
+                onClose();
+                openTab(tab.id);
+              }}
+              onCloseTab={() => closeTabFromDeck(tab.id)}
+            />
+          </Fragment>
+        );
+      })}
       <NewTabRow dark={dark} onClose={onClose} onCloseAll={onCloseAll} />
     </ScrollView>
   );

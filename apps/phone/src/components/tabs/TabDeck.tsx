@@ -55,7 +55,6 @@ import {
 } from "../../lib/deckGeometry";
 import {
   beginOpeningTab,
-  closeAllFromDeck,
   closeTabFromDeck,
   stayIncognito,
   consumeDeckEntrance,
@@ -97,7 +96,8 @@ import { sendDeckCommand, takeDeckCommand, useDeckCommand } from "../../state/br
 import { ArchiveIntervalCard } from "./ArchiveIntervalCard";
 import { DeckBottomBar } from "./DeckBottomBar";
 import { useBottomBarLayout } from "../ui/useBottomBarLayout";
-import { DeckHeader, deckHeaderBottom } from "./DeckHeader";
+import { DeckHeader, deckHeaderBottom, useDeckSpaces } from "./DeckHeader";
+import { SpaceDots, useSpacePager } from "./SpacePager";
 import { DeckStripCurtain } from "./DeckStripCurtain";
 import { deckLook } from "./deckLook";
 import { tabSwitchCuts } from "../../state/browse/tabSwitch";
@@ -111,6 +111,7 @@ import { PageBarGhost } from "../browsing/PageBarGhost";
 import { materialMenuWidth } from "../ui/MaterialSurfaces";
 import { useMaterialBarHosted } from "../browsing/PersistentMaterialBar";
 import { screenCornerRadius } from "../../state/app/displayCorner";
+import { closeAllWithUndo } from "./deckUndo";
 import { GridGrowingTile, TabGrid, type GridFrame, type GridPlaces } from "./TabGrid";
 import { tabGridMotion } from "./tabGridLayout";
 import { useDeckGrid } from "../../state/browse/deckGrid";
@@ -343,6 +344,9 @@ export const TabDeck = memo(function TabDeck() {
   );
   const sideFade = useSharedValue(1);
   const sideFadeStyle = useAnimatedStyle(() => ({ opacity: sideFade.value }));
+  const { spaces: deckSpaces } = useDeckSpaces();
+  const pager = useSpacePager(deckSpaces, shownSpace, g.width, redesigned && !side && needle === "" && phase.kind === "settled", reduceMotion);
+  const spaceShiftStyle = useAnimatedStyle(() => ({ transform: [{ translateX: pager.shift.value }] }));
   const handedOverAway = useSharedValue(0);
   const parked = pulls && !shown;
   const handOverStyle = useAnimatedStyle(() => ({ transform: [{ translateX: handedOverAway.value * HANDED_OVER_AWAY + (parked && !waking.value ? HANDED_OVER_AWAY : 0) }] }), [parked]);
@@ -351,7 +355,8 @@ export const TabDeck = memo(function TabDeck() {
   }, [shown]);
   const cardsStyle = useAnimatedStyle(() => {
     const pose = deckEnterPose(deckEnterReveal({ pulling: pulling.value, warm: deckPull.warm.value, liveTurn: deckLive.value, reveal: deckReveal.value }));
-    const transform = pose ? [{ translateY: pose.translateY }, { scale: pose.scale }] : [];
+    const shift = { translateX: pager.shift.value };
+    const transform = pose ? [shift, { translateY: pose.translateY }, { scale: pose.scale }] : [shift];
     if (!redesigned) return { opacity: cardsOpacity.value, transform };
     return { opacity: waking.value ? 1 : cardsOpacity.value * sideFade.value, transform };
   }, [redesigned]);
@@ -659,10 +664,11 @@ export const TabDeck = memo(function TabDeck() {
     const alive = new Set(allTabs.map((t) => t.id));
     if (spaceShown.current !== shownSpace) {
       runOnUI(releaseLiveDeckPreview)(deckTurn.live.value);
+      const slides = pager.entered(spaceShown.current, shownSpace);
       spaceShown.current = shownSpace;
       sideShown.current = side;
       searchedFor.current = needle;
-      showNewSpace(ids, alive);
+      showNewSpace(ids, alive, slides);
       if (sideLeaving.current && side === wantedSide) {
         sideLeaving.current = false;
         sideFade.value = withTiming(1, { duration: tabsMotion.fade });
@@ -700,14 +706,14 @@ export const TabDeck = memo(function TabDeck() {
     sideFade.value = withTiming(1, { duration: tabsMotion.fade });
   }, [order]);
 
-  const showNewSpace = (ids: string[], alive: ReadonlySet<string>) => {
-    showSide(ids, alive, initialDeckScroll(ids.length));
+  const showNewSpace = (ids: string[], alive: ReadonlySet<string>, slides: boolean) => {
+    showSide(ids, alive, initialDeckScroll(ids.length), false, slides);
     offerArchiveAgain(sideTabs.length);
   };
 
   const offerArchiveAgain = (openTabs: number) => !archiveOffered && !redesigned && offerArchiveCard(openTabs);
 
-  const showSide = (ids: string[], alive: ReadonlySet<string>, to: number, faded = false) => {
+  const showSide = (ids: string[], alive: ReadonlySet<string>, to: number, faded = false, slides = false) => {
     for (const id of hidden.current) if (!alive.has(id)) hidden.current.delete(id);
     runOnUI((next: readonly string[], at: number) => {
       "worklet";
@@ -724,6 +730,7 @@ export const TabDeck = memo(function TabDeck() {
     leavingIds.current.clear();
     setLeavingCards(NO_LEAVING_CARDS);
     if (faded) sideEntering.current = true;
+    else if (slides) cardsOpacity.value = 1;
     else {
       cardsOpacity.value = 0;
       cardsOpacity.value = withTiming(1, { duration: tabsMotion.fade });
@@ -1499,16 +1506,14 @@ export const TabDeck = memo(function TabDeck() {
 
   const ask = (confirmation: Confirmation) => confirmInSheet(confirmation, () => setConfirmation(confirmation));
   const confirmCloseAll = () =>
-    ask({
-      title: allTabs.length === 1 ? "Close 1 Tab?" : `Close ${allTabs.length} Tabs?`,
-      message: privateCount ? "Incognito tabs aren’t saved. Other tabs stay in your Archive." : "They’ll stay in your Archive.",
-      action: allTabs.length === 1 ? "Close Tab" : "Close All Tabs",
-      run: () => {
-        hideArchiveCard();
-        haptics.press();
-        closeAllFromDeck();
-      },
-    });
+    privateCount
+      ? ask({
+          title: allTabs.length === 1 ? "Close 1 Tab?" : `Close ${allTabs.length} Tabs?`,
+          message: "Incognito tabs aren’t saved. Other tabs stay in your Archive.",
+          action: allTabs.length === 1 ? "Close Tab" : "Close All Tabs",
+          run: closeAllWithUndo,
+        })
+      : closeAllWithUndo();
   const confirmLeaveIncognito = () =>
     ask({
       title: `${incognitoWords.closeIncognitoTabs}?`,
@@ -1707,7 +1712,7 @@ export const TabDeck = memo(function TabDeck() {
             }}
           >
             <Animated.View testID="tabGridPull" style={[StyleSheet.absoluteFill, gridPullStyle]} pointerEvents="box-none">
-              <Animated.View testID="tabGridSide" style={[StyleSheet.absoluteFill, sideFadeStyle]} pointerEvents="box-none" collapsable={false}>
+              <Animated.View testID="tabGridSide" style={[StyleSheet.absoluteFill, sideFadeStyle, spaceShiftStyle]} pointerEvents="box-none" collapsable={false}>
                 <TabGrid tabs={gridTabs} selectedId={heldSelected} geometry={g} reduceMotion={reduceMotion} shown={shown} covering={pulled.covering} places={gridPlaces} onFocusFrame={gridFocused} onOpen={cardActions.openTab} onClose={cardActions.closeTab} onMove={needle ? undefined : moveTabBefore} />
               </Animated.View>
             </Animated.View>
@@ -1742,7 +1747,9 @@ export const TabDeck = memo(function TabDeck() {
               />
           </Animated.View>
         ) : redesigned ? (
+          <GestureDetector gesture={pager.gesture}>
           <Animated.View testID="deckRedesignedChrome" style={glassChrome ? [StyleSheet.absoluteFill, cutsAway ? chromeCutAway : null] : [StyleSheet.absoluteFill, chromeStyle, cutsAway ? chromeCutAway : null]} pointerEvents={phase.kind === "settled" ? "box-none" : "none"} collapsable={false} importantForAccessibility={phase.kind === "settled" ? "auto" : "no-hide-descendants"} animatedProps={chromeOwnership} accessibilityElementsHidden={phase.kind !== "settled"}>
+            <SpaceDots spaces={deckSpaces} current={shownSpace} dark={darkLook} dots={pager.dots} top={g.barCenterY - SPACE_DOTS_ABOVE_BAR} />
             <ChromeGlassShown progress={chromeProgress} initiallyIn={first.progress >= DECK_CHROME_FROM} hidden={!shown} away={phase.kind === "closing" || openingCard !== null}>
               {(glassShown, barShown, barHanded) => (
                 <>
@@ -1789,6 +1796,7 @@ export const TabDeck = memo(function TabDeck() {
               )}
             </ChromeGlassShown>
           </Animated.View>
+          </GestureDetector>
         ) : privateCount > 0 ? (
           <Animated.View style={[StyleSheet.absoluteFill, chipStyle]} pointerEvents={phase.kind === "settled" ? "box-none" : "none"} collapsable={false} importantForAccessibility={phase.kind === "settled" ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={phase.kind !== "settled"}>
             <IncognitoChip count={privateCount} top={g.safeTop} onPress={() => setMenu("chip")} />
@@ -1900,6 +1908,7 @@ const DECK_FROST = "deck";
 const SHOWN = { opacity: 1 };
 const HIDDEN = { opacity: 0 };
 const HANDOVER_CAP_MS = 250;
+const SPACE_DOTS_ABOVE_BAR = 40;
 const DRAWN_CAP_MS = 200;
 const COVER_LOST_MS = DRAWN_CAP_MS + 300;
 const HANDED_OVER_AWAY = 100_000;

@@ -7,7 +7,6 @@ import { DoneToolbarItem } from "../settings/ExpoSettingsDone";
 import { ARCHIVE_SEARCH_DELAY_MS, archiveDayTitle } from "../../lib/archiveDay";
 import { eagerSections, LIST_PAGE_ROWS, sectionOverscan, sectionsWithin, sheetWasSlow } from "../../lib/sectionWindow";
 import { countUsage } from "../../state/telemetry/telemetry";
-import { haptics } from "../../state/app/haptics";
 import { closeArchive, useBrowse } from "../../state/browse/store";
 import { canShareTab, copyTabLink, deleteArchivedTab, deleteArchivedTabs, openArchivedTab } from "../../state/browse/tabMenus";
 import { display } from "../../state/search/omnibox";
@@ -95,7 +94,7 @@ function ArchiveNavigation({ requestedAt }: { requestedAt: MutableRefObject<numb
           <ArchiveRows tabs={results} />
         </Section>
       ) : (
-        days.slice(0, listed).filter((_, index) => shown || eager[index]).map((day, index) => <ArchiveDaySection key={day.tabs[0]!.id} title={archiveDayTitle(day.tabs[0]!.archivedAt ?? day.tabs[0]!.lastActive, now).toLocaleUpperCase()} tabs={day.tabs} eager={eager[index] ?? false} onLast={shown && index === listed - 1 && listed < days.length ? more : undefined} />)
+        days.slice(0, listed).filter((_, index) => shown || eager[index]).map((day, index) => <ArchiveDaySection key={day.tabs[0]!.id} title={archiveDayTitle(day.tabs[0]!.archivedAt ?? day.tabs[0]!.lastActive, now)} tabs={day.tabs} eager={eager[index] ?? false} onLast={shown && index === listed - 1 && listed < days.length ? more : undefined} />)
       )}
     </List>
   );
@@ -108,10 +107,7 @@ function ArchiveNavigation({ requestedAt }: { requestedAt: MutableRefObject<numb
             <Button
               role="destructive"
               label={listSheetWords.deleteAll}
-              onPress={() => {
-                haptics.warning();
-                clearArchivedTabs();
-              }}
+              onPress={clearArchivedTabs}
             />
           </ConfirmationDialog.Actions>
           <ConfirmationDialog.Message>

@@ -93,7 +93,7 @@ export function withSpaces(data: TabsData, spaces: TabSpaces): TabsData {
   return reselectForSpace({ ...data, spaces });
 }
 
-export function moveToSpace(data: TabsData, id: string, space: string): TabsChange {
+export function moveToSpace(data: TabsData, id: string, space: string | null): TabsChange {
   const index = data.open.findIndex((t) => t.id === id);
   const tab = data.open[index];
   if (!tab || tab.profileSyncId === space) return unchanged(data);
@@ -315,7 +315,7 @@ export function reopenLastClosed(data: TabsData, now: number): { change: TabsCha
     const current = data.archive?.find((t) => t.id === closed.tab.id) ?? closed.tab;
     const clash = next.open.some((t) => t.position === closed.tab.position);
     const end = next.open.length ? next.open[next.open.length - 1]!.position + POSITION_STEP : 0;
-    const tab = { ...current, archivedAt: null, lastActive: now, position: clash ? end : closed.tab.position };
+    const tab = { ...current, archivedAt: null, lastActive: group.length > 1 ? closed.tab.lastActive : now, position: clash ? end : closed.tab.position };
     next = { ...unarchive(next, [tab]), open: insertSorted(next.open, tab) };
     reopened.push(tab);
     if (closed.wasSelected) selection = tab.id;

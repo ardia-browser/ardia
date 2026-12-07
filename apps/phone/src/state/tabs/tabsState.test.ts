@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AUTO_ARCHIVE_INTERVALS, autoArchiveSymbol, coverIsCapturable, offersArchiveCard, isAutoArchiveDue, pageStatePatch, plusMenuCloses, POSITION_STEP, tabMatchesQuery, titleAfterFailedLoad } from "./tabModels.ts";
+import { AUTO_ARCHIVE_INTERVALS, autoArchiveSymbol, coverIsCapturable, offersArchiveCard, isAutoArchiveDue, pageStatePatch, plusMenuCloses, POSITION_STEP, recencyOrder, tabMatchesQuery, titleAfterFailedLoad } from "./tabModels.ts";
 import {
   isPrivateOnScreen,
   archiveTabs,
@@ -129,11 +129,14 @@ test("reopening a closed tab puts it back where it was and selects it", () => {
 
 test("reopening after Close All brings every tab back with the one that was in front selected", () => {
   const { data, a, b, c } = threeTabs();
-  const closed = closeAllTabs(selectTab(data, b.id, 4).data, 5).data;
-  const { change, reopened } = reopenLastClosed(closed, 6);
+  const before = selectTab(selectTab(selectTab(data, c.id, 3).data, a.id, 4).data, b.id, 5).data;
+  const closed = closeAllTabs(before, 6).data;
+  const { change, reopened } = reopenLastClosed(closed, 7);
   assert.deepEqual(reopened.map((t) => t.id).sort(), [a.id, b.id, c.id].sort());
   assert.equal(change.data.selectedId, b.id);
   assert.deepEqual(change.data.open.map((t) => t.id), [a.id, b.id, c.id]);
+  assert.deepEqual(recencyOrder(change.data.open, b.id).map((t) => t.id), recencyOrder(before.open, b.id).map((t) => t.id));
+  assert.deepEqual(recencyOrder(change.data.open, b.id).map((t) => t.id), [c.id, a.id, b.id]);
 });
 
 test("private tabs stay out of the store and out of the regular order", () => {

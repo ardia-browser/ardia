@@ -420,6 +420,21 @@ export function moveTabToSpace(id: string, space: string) {
   countUsage("tabs_moved_to_space");
 }
 
+export function returnTabToSpace(id: string, space: string | null, select: boolean) {
+  apply(moveToSpace(data(), id, space));
+  if (select) selectTabById(id);
+}
+
+export function lastClosedGroup(): readonly string[] {
+  return data().undo[data().undo.length - 1]?.map((closed) => closed.tab.id) ?? [];
+}
+
+export function reopenClosedGroup(ids: readonly string[]): BrowserTab | null {
+  const last = lastClosedGroup();
+  if (!ids.length || last.length !== ids.length || !ids.every((id) => last.includes(id))) return null;
+  return reopenClosedTab();
+}
+
 export const moveTabBefore = (id: string, before: string | null) => apply(movedTab(data(), id, before));
 
 export const selectTabById = (id: string | null) => apply(selectTab(data(), id, now()), "afterFrame");

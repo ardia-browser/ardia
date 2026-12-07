@@ -5,7 +5,6 @@ import { Platform, Pressable, StyleSheet, TextInput, View, type StyleProp, type 
 import Animated, { dispatchCommand, runOnJS, useAnimatedKeyboard, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useEvent, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { floatingBarCenter } from "../../lib/deckGeometry";
-import { haptics } from "../../state/app/haptics";
 import { deckHitAccepted, openSpacesFromDeck, switchDeckIncognito } from "../../state/browse/store";
 import { useSyncEnabled } from "../../state/sync/hooks";
 import { menuOpenedHaptic } from "../../state/browse/tabMenus";
@@ -58,7 +57,6 @@ export function IncognitoSwitch({ incognito, dark, onLongPress, screenReaderLong
       onLongPress={onLongPress}
       longPressLabel={onLongPress ? incognitoWords.closeIncognitoTabs : undefined}
       screenReaderLongPress={screenReaderLongPress}
-      onPressIn={haptics.barPress}
       visual={diameter}
       dims="glyph"
     >

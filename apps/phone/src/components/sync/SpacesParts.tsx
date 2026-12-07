@@ -168,7 +168,7 @@ export function Unavailable({ isOff }: { isOff: boolean }) {
     <View style={styles.unavailable}>
       <Symbol name="macAndPhone" size={48} color={theme.secondaryLabel} />
       <Text style={[font.title2, styles.bold, styles.centered, { color: theme.label }]}>Your Mac’s Spaces</Text>
-      <Text style={[font.subheadline, styles.centered, { color: theme.secondaryLabel }]}>{isOff ? "Every tab, anywhere." : "Waiting for your Mac."}</Text>
+      <Text style={[font.subheadline, styles.centered, { color: theme.secondaryLabel }]}>{isOff ? "Spaces come from Ardia on your Mac." : "Waiting for your Mac."}</Text>
       <View style={styles.primary}>
         <ActionButton title={destinationWords.sync} variant="filled" tone="accent" size="compact" onPress={() => openSettings({ page: isOff ? "syncConnect" : "sync" })} />
       </View>

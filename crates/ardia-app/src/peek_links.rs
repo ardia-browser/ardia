@@ -136,8 +136,7 @@ pub fn link_action(key: &str, peek: &str, split: &str) -> Option<LinkAction> {
 }
 
 pub fn peeks_other_sites(state: &BrowserState, tab: &TabId) -> bool {
-    state.settings.peek_links_to_other_sites
-        && state.tab(tab.as_str()).is_some_and(|t| t.pin.is_some())
+    state.settings.peek_links_to_other_sites && state.in_pinned_container(tab.as_str())
 }
 
 pub fn peek_test_hooks() -> bool {
@@ -340,6 +339,10 @@ impl AppCoordinator {
                 if let (Some(tab), Some(engine)) = (self.state_tab(engine_tab), self.engine()) {
                     let config = peek_config(&state, &tab);
                     let sent = if message.main_frame {
+                        self.bridge
+                            .lock()
+                            .pages_peeking_other_sites
+                            .insert(engine_tab, peeks_other_sites(&state, &tab));
                         engine.call_page(engine_tab, "peekConfig", &config)
                     } else {
                         engine.call_frame(engine_tab, &message.frame_id, "peekConfig", &config)
@@ -402,6 +405,41 @@ impl AppCoordinator {
                 self.bridge.lock().link_keys_applied = Some(keys);
             }
             Err(problem) => log::debug!("the engine didn't take the link peek keys: {problem}"),
+        }
+    }
+
+    pub(crate) fn tell_pages_other_site_peeks(
+        &self,
+        state: &BrowserState,
+        engine: &Arc<dyn BrowserEngine>,
+    ) {
+        let changed: Vec<(EngineTabId, TabId, bool)> = {
+            let mut bridge = self.bridge.lock();
+            let crate::coordinator::Bridge {
+                tabs,
+                pages_peeking_other_sites,
+                ..
+            } = &mut *bridge;
+            pages_peeking_other_sites.retain(|engine_tab, _| tabs.by_right(engine_tab).is_some());
+            pages_peeking_other_sites
+                .iter()
+                .filter_map(|(engine_tab, told)| {
+                    let tab = tabs.by_right(engine_tab)?.clone();
+                    let wanted = peeks_other_sites(state, &tab);
+                    (wanted != *told).then_some((*engine_tab, tab, wanted))
+                })
+                .collect()
+        };
+        for (engine_tab, tab, wanted) in changed {
+            self.bridge
+                .lock()
+                .pages_peeking_other_sites
+                .insert(engine_tab, wanted);
+            if let Err(problem) =
+                engine.call_page(engine_tab, "peekConfig", &peek_config(state, &tab))
+            {
+                log::debug!("peek config didn't reach the page: {problem}");
+            }
         }
     }
 

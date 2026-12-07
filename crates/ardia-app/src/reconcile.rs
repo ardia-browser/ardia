@@ -341,6 +341,7 @@ impl AppCoordinator {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let state = self.store().snapshot();
         self.apply_link_keys(&state, &engine);
+        self.tell_pages_other_site_peeks(&state, &engine);
         let requested = self.bridge.lock().gpui_requested.len();
         let shows_before_tabs = show_windows_first
             && self

@@ -134,11 +134,17 @@ impl Tx<'_> {
             .collect();
         let pinned_closed = self.s.in_pinned_container(closed.as_str());
         let keep = self.keep_top_apps();
+        let previously_active =
+            self.s.settings.after_closing_tab == AfterClosingTab::PreviouslyActive;
         let left: Vec<&TabId> = order
             .iter()
             .copied()
             .filter(|t| !gone.contains(*t))
-            .filter(|t| !(keep && self.kept_with_top_app(t)))
+            .filter(|t| {
+                !(keep
+                    && self.kept_with_top_app(t)
+                    && (!previously_active || self.s.tabs[*t].live.left_kept_running))
+            })
             .filter(|t| !self.s.hidden_empty_card(&self.s.tabs[*t]))
             .collect();
         let regular: Vec<&TabId> = left
@@ -1169,6 +1175,11 @@ impl Tx<'_> {
         } else {
             Vec::new()
         };
+        for id in &switched_away {
+            if let Some(t) = self.tab_mut_as(id, Topics::TABS, true) {
+                t.live.left_kept_running = true;
+            }
+        }
         let leaving: HashSet<TabId> = switched_away.iter().cloned().collect();
         let rest: Vec<TabId> = asked
             .iter()

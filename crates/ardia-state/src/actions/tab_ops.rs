@@ -230,6 +230,7 @@ impl Tx<'_> {
                 };
             }
             t.live.discarded = false;
+            t.live.left_kept_running = false;
         }
         let kind = self.s.windows.get(&tab.window_id).map(|w| w.kind);
         let leaving = self

@@ -420,3 +420,172 @@ fn a_frozen_tab_used_later_does_not_block_the_way_back() {
     w.close(&[&opened]);
     assert_eq!(w.active(&window), top_app);
 }
+
+fn pin_top_app(w: &mut World, window: &WindowId, url: &str) -> TabId {
+    let top_app = w.open_tab(window, url);
+    w.act(Action::SetPin {
+        tab: top_app.clone(),
+        pin: Some(TabPin::TILE),
+    });
+    top_app
+}
+
+#[test]
+fn closing_a_tab_switched_to_from_a_top_app_goes_back_to_the_top_app() {
+    for keep in [false, true] {
+        let Setup {
+            mut w,
+            window,
+            top_app,
+            regular,
+        } = top_app_in_front(keep);
+        activate(&mut w, &regular);
+        let older = w.open_tab(&window, "https://older.test/");
+        assert_eq!(w.state.tabs[&older].close_return_to, None);
+        activate(&mut w, &top_app);
+        activate(&mut w, &older);
+        w.close(&[&older]);
+        assert_eq!(w.active(&window), top_app, "keep={keep}");
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
+fn closing_a_tab_opened_over_one_top_app_goes_back_to_the_top_app_used_after_it() {
+    for keep in [false, true] {
+        let Setup {
+            mut w,
+            window,
+            top_app,
+            ..
+        } = top_app_in_front(keep);
+        let other_top_app = pin_top_app(&mut w, &window, "https://other-top-app.test/");
+        activate(&mut w, &top_app);
+        let opened = new_tab(&mut w, &window, Some("https://opened.test/"));
+        activate(&mut w, &other_top_app);
+        activate(&mut w, &opened);
+        w.close(&[&opened]);
+        assert_eq!(w.active(&window), other_top_app, "keep={keep}");
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
+fn a_top_app_left_with_cmd_w_is_not_returned_to_by_closing_the_next_tab() {
+    let Setup {
+        mut w,
+        window,
+        top_app,
+        regular,
+    } = top_app_in_front(true);
+    let older = w.open_tab(&window, "https://older.test/");
+    activate(&mut w, &regular);
+    activate(&mut w, &top_app);
+    w.close(&[&top_app]);
+    assert_eq!(w.active(&window), regular);
+    w.close(&[&regular]);
+    assert_eq!(w.active(&window), older);
+    check_invariants(&w.state);
+}
+
+#[test]
+fn held_cmd_w_visits_each_kept_top_app_once_and_never_loops_back() {
+    let Setup {
+        mut w,
+        window,
+        top_app,
+        regular,
+    } = top_app_in_front(true);
+    let other_top_app = pin_top_app(&mut w, &window, "https://other-top-app.test/");
+    let first = w.open_tab(&window, "https://first.test/");
+    let last = w.open_tab(&window, "https://last.test/");
+    for tab in [&regular, &top_app, &first, &other_top_app, &last] {
+        activate(&mut w, tab);
+    }
+    let mut landed = vec![w.active(&window)];
+    let mut left = Vec::new();
+    for _ in 0..16 {
+        let active = w.active(&window);
+        let regular_left = w.order(&window).iter().any(|id| {
+            !w.state.in_pinned_container(id.as_str()) && *id != active && !w.state.tabs[id].unseen
+        });
+        if !regular_left {
+            break;
+        }
+        if [&top_app, &other_top_app].contains(&&active) {
+            left.push(active.clone());
+        }
+        w.close(&[&active]);
+        let now = w.active(&window);
+        assert!(
+            !left.contains(&now),
+            "looped back to {now} after {landed:?}"
+        );
+        landed.push(now);
+        check_invariants(&w.state);
+    }
+    assert_eq!(
+        landed[..5],
+        [last, other_top_app.clone(), first, top_app.clone(), regular],
+        "{landed:?}"
+    );
+    assert_eq!(left, [other_top_app, top_app]);
+}
+
+#[test]
+fn a_top_app_left_with_cmd_w_comes_back_once_it_is_used_again() {
+    let Setup {
+        mut w,
+        window,
+        top_app,
+        regular,
+    } = top_app_in_front(true);
+    let later = w.open_tab(&window, "https://later.test/");
+    activate(&mut w, &top_app);
+    w.close(&[&top_app]);
+    assert_ne!(w.active(&window), top_app);
+    activate(&mut w, &top_app);
+    activate(&mut w, &regular);
+    w.close(&[&regular]);
+    assert_eq!(w.active(&window), top_app);
+    activate(&mut w, &later);
+    w.close(&[&later]);
+    assert_eq!(w.active(&window), top_app);
+    check_invariants(&w.state);
+}
+
+#[test]
+fn closing_a_tab_switched_to_from_a_top_app_ignores_it_under_other_closing_rules() {
+    for after in [AfterClosingTab::TabAbove, AfterClosingTab::TabBelow] {
+        let Setup {
+            mut w,
+            window,
+            top_app,
+            regular,
+        } = top_app_in_front(true);
+        w.act(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("afterClosingTab", after),
+            from_sync: false,
+        });
+        activate(&mut w, &regular);
+        w.close(&[&regular]);
+        assert_ne!(w.active(&window), top_app, "{after:?}");
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
+fn closing_a_tab_switched_to_from_a_sleeping_top_app_never_wakes_it() {
+    let Setup {
+        mut w,
+        window,
+        top_app,
+        regular,
+    } = top_app_in_front(true);
+    let older = w.open_tab(&window, "https://older.test/");
+    activate(&mut w, &top_app);
+    activate(&mut w, &regular);
+    put_to_sleep(&mut w, &top_app, false);
+    w.close(&[&regular]);
+    assert_eq!(w.active(&window), older);
+}

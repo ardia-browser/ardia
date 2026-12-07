@@ -262,6 +262,7 @@ pub fn run(
         "disconnect" => live_folders::disconnect(view, argument),
         "githubSession" => live_folders::set_github_session(view, argument),
         "githubSignIn" => live_folders::sign_in_github(view, window, cx),
+        "githubCheck" => live_folders::check_github_session(view),
         "connect" => connect::open(view, argument, window, cx),
         "connectCancel" | "sheetClose" => close_sheet(view, cx),
         "connectGo" => connect::go(view, window, cx),

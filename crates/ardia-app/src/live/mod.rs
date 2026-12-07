@@ -506,6 +506,14 @@ impl LiveHub {
                 self.ask_refresh_github_folders();
             }
             LiveCommand::CheckGithubSession { profile } => {
+                self.update(false, |s| {
+                    if matches!(
+                        s.github_sessions.get(&profile),
+                        Some(ardia_state::live::GithubSessionStatus::CheckFailed { .. })
+                    ) {
+                        s.record_github_session(&profile, None);
+                    }
+                });
                 self.send(Job::CheckSession { profile });
             }
             other => {

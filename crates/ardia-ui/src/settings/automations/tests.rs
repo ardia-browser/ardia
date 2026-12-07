@@ -292,6 +292,50 @@ fn connect_sheets_open_per_account_and_close_on_cancel(cx: &mut TestAppContext) 
     );
 }
 
+#[gpui::test]
+fn github_session_off_opens_token_sheet_and_failed_check_retries(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    let window = host
+        .store()
+        .snapshot()
+        .main_window_for(None)
+        .expect("the main window")
+        .clone();
+    let profile = host
+        .store()
+        .snapshot()
+        .window(window.as_str())
+        .expect("the main window")
+        .profile_id
+        .clone();
+    let mut live = LiveState::default();
+    live.github_session_off = true;
+    live.github_sessions.insert(
+        profile.as_str().to_owned(),
+        GithubSessionStatus::SignedIn {
+            login: "octo".to_owned(),
+        },
+    );
+    host.set_live(live);
+    let _ = handle.update(cx, |_, _, cx| cx.notify());
+    assert!(shows(cx, handle, "account:github-token"));
+    click(cx, handle, "account:github-token");
+    assert!(shows(cx, handle, "connect-token"));
+    click(cx, handle, "connect-cancel");
+
+    let mut failed = LiveState::default();
+    failed.github_sessions.insert(
+        profile.as_str().to_owned(),
+        GithubSessionStatus::CheckFailed {
+            message: "offline".to_owned(),
+        },
+    );
+    host.set_live(failed);
+    let _ = handle.update(cx, |_, _, cx| cx.notify());
+    assert!(shows(cx, handle, "account:github"));
+    click(cx, handle, "account:github");
+}
+
 #[test]
 fn search_anchors_land_on_their_blocks() {
     assert_eq!(block_index("automations.calendarAccess"), Some(1));

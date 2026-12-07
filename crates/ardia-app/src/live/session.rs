@@ -216,7 +216,12 @@ pub fn fetch_github_session(
 ) {
     let raw = match runner.run_session_page(profile_id, PULLS_PAGE_URL, PULLS_PAGE_SCRIPT) {
         Ok(raw) => raw,
-        Err(error) => return (Err(error), None),
+        Err(error) => {
+            let status = Some(GithubSessionStatus::CheckFailed {
+                message: error.message.clone(),
+            });
+            return (Err(error), status);
+        }
     };
     let status = session_status(&raw);
     let page = match parse_pulls_page(&raw) {
@@ -226,7 +231,12 @@ pub fn fetch_github_session(
                 ardia_telemetry::counts::count("live_github_session_signed_out");
                 return (Err(error), Some(GithubSessionStatus::SignedOut));
             }
-            return (Err(error), status);
+            let fallback = status.or_else(|| {
+                Some(GithubSessionStatus::CheckFailed {
+                    message: error.message.clone(),
+                })
+            });
+            return (Err(error), fallback);
         }
     };
     let items = map_pulls_page(&page, filters);

@@ -958,3 +958,28 @@ fn github_session_page_error_keeps_the_signed_in_status() {
         }
     );
 }
+
+#[test]
+fn github_session_runner_error_records_check_failed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let transport = StubTransport::new(Box::new(|_, _, _| reply(500, json!({}))));
+    let hub = hub_with(dir.path(), transport, None);
+    let runner = Arc::new(MockSessionRunner {
+        calls: Mutex::new(Vec::new()),
+        reply: Box::new(|_| Err(LiveError::new(LiveErrorKind::Network, "offline"))),
+    });
+    hub.set_session_runner(runner);
+
+    hub.check_github_session("default");
+    assert_eq!(
+        hub.snapshot().github_sessions.get("default"),
+        Some(&ardia_state::live::GithubSessionStatus::CheckFailed {
+            message: "offline".to_owned()
+        })
+    );
+
+    hub.command(LiveCommand::CheckGithubSession {
+        profile: "default".to_owned(),
+    });
+    assert!(!hub.snapshot().github_sessions.contains_key("default"));
+}

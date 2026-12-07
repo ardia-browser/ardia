@@ -486,6 +486,7 @@ pub struct MeetingGroup {
 pub enum GithubSessionStatus {
     SignedIn { login: String },
     SignedOut,
+    CheckFailed { message: String },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

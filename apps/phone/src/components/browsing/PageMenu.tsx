@@ -53,7 +53,7 @@ import type { BrowserTab } from "../../state/tabs/tabModels";
 import { concentricRadius, ConfirmDialog, FloatingMenu, font, iconRoles, MaterialIconButton, menuLayout, PressInPlace, shape, Sheet, smoothCorners, space, stroke, Symbol, tabsMotion, ToggleRow as SharedToggleRow, useDesign, usePressStyle, useTheme, type SymbolName } from "../ui";
 import { MaterialPageMenu, MaterialPageMenuItems, MaterialSiteSettingsContent, MaterialSiteSettingsHeader } from "./MaterialPageMenu";
 import { countSearchExpansion, MaterialSearchField, MaterialSearchResults, useMaterialSheetSearch } from "../search/MaterialSearchView";
-import { barAddress } from "./FloatingBar";
+import { barAddress } from "../../state/page/shownAddress";
 import { PageMenuWords, usePageMenuInk } from "./PageMenuWords";
 import { useMenuToneCoverage, type MenuToneCoverage } from "./pageMenuTone";
 import { AddressButton, useMenuAddress } from "./pageMenuAddress";

@@ -605,7 +605,7 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
     "./NotSecureLock": { NotSecureLock: Stub("NotSecureLock") },
     "./tabsMenu": { TabsMenuTrigger: Stub("TabsMenuTrigger") },
     "./addressMenu": { AddressMenuTrigger: Stub("AddressMenuTrigger"), BrowsingPlusMenuTrigger: Stub("BrowsingPlusMenuTrigger") },
-    "../../state/search/omnibox": { display: () => ({ host: "example.com" }) },
+    "../../state/page/shownAddress": { barAddress: (tab: { id: string; url: string; isPrivate: boolean }) => ({ tabId: tab.id, label: "example.com", trail: "", insecure: false, isPrivate: tab.isPrivate, iconUrl: null, pageUrl: tab.url }), spokenAddress: () => "example.com" },
     "./barWords": { newTabLabel: (isPrivate: boolean) => (isPrivate ? "New Incognito Tab" : "New Tab") },
     "./pageMenuOpener": {
       openPageMenuFrom: (_getRef: () => unknown, onMore: () => void) => {

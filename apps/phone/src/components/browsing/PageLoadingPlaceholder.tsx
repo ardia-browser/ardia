@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Platform, StyleSheet, Text } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
 import { Favicon, motionAliases, smoothCorners, usePageTheme } from "../ui";
-import { siteHost } from "./FloatingBar";
+import { siteHost } from "../../state/page/shownAddress";
 import { loadingPlaceholderLayout as layout } from "./pageStateTokens";
 import { pageWords } from "../../lib/sharedWords";
 

@@ -1,13 +1,15 @@
 import type { Ref } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View, type GestureResponderEvent, type PressableProps, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View, type GestureResponderEvent, type PressableProps, type StyleProp, type TextStyle, type ViewInstance, type ViewStyle } from "react-native";
 import Animated, { useAnimatedProps, useAnimatedStyle } from "react-native-reanimated";
 import { destination, destinationAddresses, destinationStandsIn } from "../../state/browse/destination";
 import { pageBarPreviewShown } from "../../state/browse/deckPull";
 import { usePageBusy } from "../../state/page/hooks";
+import { usePreferences } from "../../state/settings/hooks";
 import { Favicon, floatingBarLayout, screenReaderActions, Symbol, usePressStyle, useSurfaceInk } from "../ui";
 import { privateMark } from "../ui/IncognitoSpecs";
-import { spokenAddress, type BarAddress } from "./FloatingBar";
+import { spokenAddress, type BarAddress } from "../../state/page/shownAddress";
 import { NotSecureLock } from "./NotSecureLock";
+import { AddressRunsText } from "./AddressRunsText";
 
 type Props = {
   address: BarAddress | null;
@@ -60,9 +62,7 @@ function AddressGlyphs({ address, ink, testIDPrefix }: { address: BarAddress | n
       ) : address?.isPrivate ? null : address?.pageUrl ? (
         <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={floatingBarLayout.siteIcon} />
       ) : null}
-      <Text testID={`${testIDPrefix}Host`} maxFontSizeMultiplier={floatingBarLayout.maxTextScale} numberOfLines={1} ellipsizeMode="middle" style={[styles.host, { color: ink.foreground }]}>
-        {address?.host ?? ""}
-      </Text>
+      <AddressText testID={`${testIDPrefix}Host`} address={address} color={ink.foreground} faded={ink.secondary} style={styles.host} maxFontSizeMultiplier={floatingBarLayout.maxTextScale} />
     </>
   );
 }
@@ -77,11 +77,15 @@ export function AddressLeaf({ address, testIDPrefix, style }: { address: Props["
       ) : address?.isPrivate ? null : address?.pageUrl ? (
         <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={floatingBarLayout.siteIcon} />
       ) : null}
-      <Text testID={`${testIDPrefix}Host`} maxFontSizeMultiplier={floatingBarLayout.maxTextScale} numberOfLines={1} ellipsizeMode="middle" style={[styles.host, { color: ink.foreground }]}>
-        {address?.host ?? ""}
-      </Text>
+      <AddressText testID={`${testIDPrefix}Host`} address={address} color={ink.foreground} faded={ink.secondary} style={styles.host} maxFontSizeMultiplier={floatingBarLayout.maxTextScale} />
     </View>
   );
+}
+
+export function AddressText({ address, color, faded, style, testID, maxFontSizeMultiplier, collapsedEllipsis = "middle" }: { address: Pick<BarAddress, "label" | "trail"> | null; color: string; faded: string; style: StyleProp<TextStyle>; testID?: string; maxFontSizeMultiplier?: number; collapsedEllipsis?: "middle" | "tail" }) {
+  const showsTrail = usePreferences((p) => p.showsFullUrl) && Boolean(address?.trail);
+  const runs = [{ text: address?.label ?? "", strong: true }, ...(showsTrail && address ? [{ text: address.trail, strong: false }] : [])];
+  return <AddressRunsText testID={testID} runs={runs} ink={color} faded={faded} style={style} maxFontSizeMultiplier={maxFontSizeMultiplier} ellipsizeMode={showsTrail ? "tail" : collapsedEllipsis} />;
 }
 
 const styles = StyleSheet.create({

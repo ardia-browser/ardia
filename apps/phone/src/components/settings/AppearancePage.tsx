@@ -6,9 +6,9 @@ import { contrastBetween } from "../../lib/color";
 import { linearGradientCss } from "../../lib/gradient";
 import { wallpaperColorsEnabled } from "../../lib/material/schemePick";
 import { rainbow } from "../../lib/themeEditor";
-import { androidInterfaceStylesStack, BAR_MATCH_WORDS, barMatchOffered, INTERFACE_STYLE_NAMES, INTERFACE_STYLES, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES, type InterfaceStyleChoice } from "../../lib/appearance";
+import { androidInterfaceStylesStack, BAR_MATCH_WORDS, FULL_URL_WORDS, barMatchOffered, INTERFACE_STYLE_NAMES, INTERFACE_STYLES, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES, type InterfaceStyleChoice } from "../../lib/appearance";
 import { syncOffered } from "../../state/sync/offer";
-import { setBarMatchesPage, setColorChoice, setDynamicColors, setGlassClarity, setInterfaceStyle, setSchemeChoice, settleGlassClarity } from "../../state/settings/actions";
+import { setBarMatchesPage, setShowsFullUrl, setColorChoice, setDynamicColors, setGlassClarity, setInterfaceStyle, setSchemeChoice, settleGlassClarity } from "../../state/settings/actions";
 import { useAppearanceSummary } from "../../state/settings/appearance";
 import { chooseCustomTheme, resetPresetTheme } from "../../state/settings/customTheme";
 import { selectedSwatch } from "../../state/settings/themeDraft";
@@ -79,6 +79,7 @@ export function AppearancePage() {
         )}
         {glass === "hidden" ? null : <GlassGroup reduced={glass === "reduced"} />}
         {barMatch ? <BarMatchGroup /> : null}
+        <FullUrlGroup />
         <Group header="Light or dark" footer={offersSync ? "Match My Mac follows your Mac. System follows this device." : "System follows this device."}>
           {schemeChoices.map((choice, index) => (
             <CheckRow key={choice} title={SCHEME_NAMES[choice]} checked={scheme === choice} divider={index < schemeChoices.length - 1} onPress={() => setSchemeChoice(choice)} />
@@ -118,6 +119,15 @@ function GlassGroup({ reduced }: { reduced: boolean }) {
         onChange={setGlassClarity}
         onCancel={settleGlassClarity}
       />
+    </Group>
+  );
+}
+
+function FullUrlGroup() {
+  const shows = usePreferences((p) => p.showsFullUrl);
+  return (
+    <Group footer={FULL_URL_WORDS.footer}>
+      <ToggleRow title={FULL_URL_WORDS.title} value={shows} onChange={setShowsFullUrl} />
     </Group>
   );
 }

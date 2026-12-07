@@ -43,7 +43,7 @@ import { useMaterialRipple } from "../ui/MaterialSurfaces";
 import { useMaterialTheme } from "../ui/materialTheme";
 import { MATERIAL_SEGMENT_GAP, materialDuration, materialSegmentCorners, materialShape, materialSize, materialType } from "../ui/materialTokens";
 import { MenuTrigger } from "../ui/MenuTrigger";
-import { barAddress } from "./FloatingBar";
+import { barAddress } from "../../state/page/shownAddress";
 import { AddressButton, useMenuAddress } from "./pageMenuAddress";
 import { pageMenuCards } from "./pageMenuTokens";
 

@@ -108,7 +108,7 @@ async fn run_on_coordinator(
                 made_error.unwrap_or_else(|| "Ardia couldn't make an off-screen window".to_owned()),
             )
         })?;
-    let window = _reservation.window();
+    let window = _reservation.window;
     let tab = engine
         .open_tab(
             window,
@@ -183,9 +183,10 @@ impl SessionPageRunner for CoordinatorSessionRunner {
         let profile = profile_id.to_owned();
         let target_url = url.to_owned();
         let code = script.to_owned();
-        coordinator.post(move |coordinator| {
-            let task = run_on_coordinator(Arc::clone(coordinator), profile, target_url, code);
-            coordinator.spawn(async move {
+        let coord = Arc::clone(&coordinator);
+        coordinator.post(move |_| {
+            let task = run_on_coordinator(Arc::clone(&coord), profile, target_url, code);
+            coord.spawn(async move {
                 let _ = tx.send(task.await);
             });
         });

@@ -771,7 +771,7 @@ fn session_pr(id: &str, number: u64, title: &str) -> Value {
 #[test]
 fn github_session_fetches_per_profile_and_shares_within_same_profile() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let transport = Arc::new(MockTransport(|_, _, _| reply(500, json!({}))));
+    let transport = StubTransport::new(Box::new(|_, _, _| reply(500, json!({}))));
     let hub = hub_with(dir.path(), transport, None);
     let runner = Arc::new(MockSessionRunner {
         calls: Mutex::new(Vec::new()),
@@ -839,7 +839,7 @@ fn github_session_fetches_per_profile_and_shares_within_same_profile() {
 #[test]
 fn github_session_transient_error_preserves_existing_items_and_does_not_sign_out() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let transport = Arc::new(MockTransport(|_, _, _| reply(500, json!({}))));
+    let transport = StubTransport::new(Box::new(|_, _, _| reply(500, json!({}))));
     let hub = hub_with(dir.path(), transport, None);
     let fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let fail_flag = Arc::clone(&fail);
@@ -893,7 +893,7 @@ fn github_session_transient_error_preserves_existing_items_and_does_not_sign_out
 #[test]
 fn github_session_signed_out_reports_signed_out_error() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let transport = Arc::new(MockTransport(|_, _, _| reply(500, json!({}))));
+    let transport = StubTransport::new(Box::new(|_, _, _| reply(500, json!({}))));
     let hub = hub_with(dir.path(), transport, None);
     let runner = Arc::new(MockSessionRunner {
         calls: Mutex::new(Vec::new()),

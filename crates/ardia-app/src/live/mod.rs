@@ -184,10 +184,11 @@ impl LiveHub {
 
     fn github_uses_token(&self, net: &Net, state: &LiveState) -> bool {
         state.accounts.contains_key(&LiveSourceId::Github)
-            || net
-                .secrets
-                .read(&net.endpoints.account(LiveSourceId::Github))
-                .is_ok_and(|stored| stored.is_some())
+            || matches!(
+                net.secrets
+                    .read(&net.endpoints.account(LiveSourceId::Github)),
+                crate::secrets::SecretRead::Found(_)
+            )
     }
 
     pub(crate) fn on_main(&self, work: MainWork) {

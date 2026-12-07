@@ -6,7 +6,7 @@
   "base_weights": "Qwen3.5-0.8B-abliterated-VLM-MLX (monyschuk)",
   "source_commit": "",
   "model_path": "/private/tmp/final-model",
-  "host": "https://github.com/mvanhorn/ardia/releases/download/challenge-model-0.8b-v1",
+  "host": "https://github.com/mvanhorn/ardia-challenge-model/releases/download/challenge-model-0.8b-v1",
   "files": {
     "config.json": {
       "bytes": 2614,

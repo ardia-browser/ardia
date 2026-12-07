@@ -42,6 +42,12 @@ solved in three of five live runs.
 A solve needs every tile right, so an 89% tile verdict still misses a 3x3 set
 often. That is why `passing` stays false and Auto stays hidden.
 
+## Where the weights live
+
+`mvanhorn/ardia-challenge-model`, a private repository, release
+`challenge-model-0.8b-v1`. The model stays private until it clears the gate;
+the download reads it with `ARDIA_CHALLENGE_MODEL_TOKEN` until it is published.
+
 ## What this cost and what is left
 
 - Compute: local Apple silicon only; no cloud model reads a screenshot.

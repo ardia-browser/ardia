@@ -18,7 +18,7 @@ import { useReduceMotion } from "./contrast";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { backgroundScale, draggedOffset, sheetDismisses, sheetProgress } from "../../lib/sheetDrag";
 import { initialPresence, presenceSettled, presenceShown, presenceTarget } from "../../lib/sheetPresence";
-import { reducedMotionMs, tabsCurve, tabsMotion } from "./motion";
+import { reducedFade, reducedMotionMs, tabsMotion } from "./motion";
 import { screenCornerRadius } from "../../state/app/displayCorner";
 import { useTheme } from "./theme";
 import { sheetInk, sheetLayout, smoothCorners, tabsLayout } from "./tokens";
@@ -74,6 +74,8 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
   const offset = useSharedValue(sheet ? 0 : initialHeight);
   const dragFrom = useSharedValue(0);
   const panActive = useSharedValue(false);
+  const fading = useSharedValue(false);
+  const releaseSpeed = useSharedValue(0);
   const closing = useSharedValue(sheet === null);
   const scrollTop = useSharedValue(0);
   const touch = useSharedValue({ x: 0, y: 0, inList: false });
@@ -97,13 +99,15 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
       scrollTop.value = 0;
       const changesFrame = framedFullScreen.current !== fullScreen;
       framedFullScreen.current = fullScreen;
+      fading.value = reduceMotion;
       if (step.fromHidden) offset.value = height.value;
       else if (changesFrame) offset.value = fullScreen ? 0 : height.value;
       if (material) offset.value = materialMove(0, enter.easing, reduceMotion ? SHEET_REDUCED_MS : enter.durationMs);
-      else offset.value = reduceMotion ? withTiming(0, { duration: SHEET_REDUCED_MS, easing: tabsCurve.easeOut }) : withSpring(0, tabsMotion.sheetRise);
+      else offset.value = reduceMotion ? withTiming(0, reducedFade(SHEET_REDUCED_MS)) : withSpring(0, tabsMotion.sheetRise);
       return;
     }
     closing.value = true;
+    fading.value = reduceMotion;
     const generation = step.presence.generation;
     const settle = (finished: boolean) => {
       const next = presenceSettled(presence.current, generation, finished);
@@ -118,8 +122,9 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
     if (material) offset.value = materialMove(height.value, exit.easing, reduceMotion ? SHEET_REDUCED_MS : exit.durationMs, settled);
     else
       offset.value = reduceMotion
-        ? withTiming(height.value, { duration: SHEET_REDUCED_MS, easing: tabsCurve.easeInOut }, settled)
-        : withSpring(height.value, tabsMotion.sheetDismiss, settled);
+        ? withTiming(height.value, reducedFade(SHEET_REDUCED_MS), settled)
+        : withSpring(height.value, { ...tabsMotion.sheetDismiss, velocity: releaseSpeed.value }, settled);
+    releaseSpeed.value = 0;
     const fallback = setTimeout(() => settle(true), HIDE_FALLBACK_MS);
     return () => clearTimeout(fallback);
   }, [sheet]);
@@ -163,6 +168,7 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
         .onStart(() => {
           if (closing.value) return;
           panActive.value = true;
+          fading.value = false;
           cancelAnimation(offset);
           dragFrom.value = offset.value;
           if (probesFrames) runOnJS(beginInteraction)("sheet drag", INTERACTION_WINDOW_MS.sheetDrag);
@@ -175,8 +181,10 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
           if (!success || !panActive.value) return;
           panActive.value = false;
           if (closing.value) return;
-          if (sheetDismisses(offset.value, height.value, event.velocityY)) runOnJS(onDismiss)();
-          else {
+          if (sheetDismisses(offset.value, height.value, event.velocityY)) {
+            releaseSpeed.value = Math.max(event.velocityY, 0);
+            runOnJS(onDismiss)();
+          } else {
             const velocity = offset.value <= 0 && event.velocityY < 0 ? 0 : event.velocityY;
             offset.value = material
               ? materialMove(0, "standard", materialDuration.short4)
@@ -216,7 +224,7 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
   );
 
   const scrim = useAnimatedStyle(() => ({ opacity: fullScreen ? 0 : progress.value }));
-  const slide = useAnimatedStyle(() => (fullScreen ? { opacity: sheetProgress(offset.value, height.value), transform: [{ translateY: 0 }] } : { opacity: 1, transform: [{ translateY: offset.value }] }));
+  const slide = useAnimatedStyle(() => (fullScreen || fading.value ? { opacity: sheetProgress(offset.value, height.value), transform: [{ translateY: 0 }] } : { opacity: 1, transform: [{ translateY: offset.value }] }));
   const sheetMotionNow = () => {
     "worklet";
     return offset.value;

@@ -10,13 +10,15 @@ import { backdropIsDark, compositeOver } from "../../lib/readableInk";
 import { useBottomLift } from "../search/useKeyboardHeight";
 import { useSurface } from "../../state/browse/hooks";
 import { useDeckBarTop, usePageBarDark, usePageBarShown, useToast } from "../../state/toasts/hooks";
-import { floatingBarClearance, floatingPillClearance, materialPillClearance, pageBarClearance, shownBarClearance, TOAST_MOTION, toastPlace, toastSideInset, type ToastPlacement } from "../../state/toasts/placement";
+import { floatingBarClearance, floatingPillClearance, materialPillClearance, pageBarClearance, shownBarClearance, TOAST_MOTION, toastCorner, toastInnerCorner, toastPlace, toastSideInset, type ToastPlacement } from "../../state/toasts/placement";
 import { IDLE_TOAST_TOUCH, toastTouchDown, toastTouchDrag, toastTouchMove, toastTouchUp, type ToastTouch } from "../../state/toasts/touch";
 import { FLOATING_BAR_PLACE, floatingBarCenter } from "../../lib/deckGeometry";
 import { activatesToast, dismissesToast, toastAnnouncement, toastDragReturn, toastSemantics } from "../../state/toasts/semantics";
 import { dismissToast, holdToast, noteToastRoom, tapToast, type Toast, type ToastAction, type ToastIcon, type ToastTile } from "../../state/toasts/store";
-import { browseLayout, chromeLayout, concentricRadius, font, PlateSymbol, PlateText, press, space, stroke, SurfaceInkProvider, Symbol, tabsMotion, toastLayout, toastMotion, useDesign, useSurfaceInk, useTheme, type SymbolName, useReduceMotion } from "../ui";
+import { browseLayout, chromeLayout, font, PlateSymbol, PlateText, press, space, stroke, SurfaceInkProvider, Symbol, tabsMotion, toastLayout, toastMotion, useDesign, useSurfaceInk, useTheme, type SymbolName, tabsLayout, useReduceMotion } from "../ui";
 import { toastGesture, toastTileInk } from "./toastTokens";
+import { screenCornerRadius } from "../../state/app/displayCorner";
+import { reducedFade } from "../ui/motion";
 import { materialBarPill, materialBottomBar } from "../ui/materialTokens";
 import { IncognitoLook, rolesFor } from "../ui/theme";
 import { useIncognito } from "../../state/tabs/hooks";
@@ -45,7 +47,7 @@ export function ToastHost({ covered = false }: { covered?: boolean }) {
   );
 }
 
-type ToastSpot = ToastPlacement & { safeTop: number; side: number };
+type ToastSpot = ToastPlacement & { safeTop: number; side: number; corner: number };
 
 function ToastLayer({ covered }: { covered: boolean }) {
   const insets = useSafeAreaInsets();
@@ -61,6 +63,7 @@ function ToastLayer({ covered }: { covered: boolean }) {
   const pill = design === "redesigned" ? floatingPillClearance(floatingCenter, FLOATING_BAR_PLACE.control, hostPillLayout.height, gap, insets.bottom) : design === "material" ? materialPillClearance(materialBottomBar, materialBarPill.height, gap) : null;
   const browsing = surface === "browsing";
   const barSide = design === "redesigned" ? chromeLayout.barSideInset : design === "material" ? materialBottomBar.edge : browseLayout.barSideInset - 4;
+  const side = toastSideInset(barSide, Math.max(insets.left, insets.right));
   const miniPlayer = useMiniPlayerRoom((s) => s.room);
   const spot: ToastSpot = {
     safeTop: insets.top,
@@ -71,7 +74,8 @@ function ToastLayer({ covered }: { covered: boolean }) {
     barTopY: browsing || barTop === null ? null : barTop - miniPlayer,
     covered,
     gap,
-    side: toastSideInset(barSide, Math.max(insets.left, insets.right)),
+    side,
+    corner: toastCorner(screenCornerRadius(tabsLayout.displayCornerRadius), side, toastLayout.radius, toastLayout.minHeight),
   };
   return (
     <View
@@ -143,7 +147,7 @@ function useShownToast(reduceMotion: boolean) {
       setLeaving(null);
       departing.value = 0;
       appear.value = 0;
-      appear.value = reduceMotion ? withTiming(1, { duration: tabsMotion.surfaceFade }) : withSpring(1, toastMotion.snappy);
+      appear.value = reduceMotion ? withTiming(1, reducedFade(tabsMotion.surfaceFade)) : withSpring(1, toastMotion.snappy);
       return;
     }
     const gone = last.current;
@@ -155,7 +159,7 @@ function useShownToast(reduceMotion: boolean) {
       "worklet";
       if (finished) runOnJS(setLeaving)(null);
     };
-    appear.value = reduceMotion ? withTiming(0, { duration: tabsMotion.surfaceFade }, settle) : withSpring(0, toastMotion.snappy, settle);
+    appear.value = reduceMotion ? withTiming(0, reducedFade(tabsMotion.surfaceFade), settle) : withSpring(0, toastMotion.snappy, settle);
   }, [shownId]);
   return { toast, card: toast ?? leaving, appear, departing };
 }
@@ -180,6 +184,7 @@ function ToastView({ spot }: { spot: ToastSpot }) {
     actionable.value = semantics.pressable;
   }, [semantics.pressable]);
   useEffect(() => {
+    if (!toast) return;
     drag.value = 0;
     pressed.value = 0;
     touch.value = IDLE_TOAST_TOUCH;
@@ -193,7 +198,7 @@ function ToastView({ spot }: { spot: ToastSpot }) {
     const travel = departing.value ? (1 - progress) * TOAST_MOTION.exitTravel : (1 - progress) * TOAST_MOTION.enterTravel;
     const scale = departing.value ? 1 : TOAST_MOTION.enterScale + (1 - TOAST_MOTION.enterScale) * progress;
     const held = Math.max(drag.value, drag.value / 4);
-    return { opacity: progress * (pressed.value ? press.filledOpacity : 1), transform: [{ translateY: travel + held }, { scale }] };
+    return { opacity: progress, transform: [{ translateY: travel + held }, { scale: scale * (pressed.value && !reduceMotion ? press.filledScale : 1) }] };
   });
   if (!card) return null;
   const live = toast !== null;
@@ -221,12 +226,12 @@ function ToastView({ spot }: { spot: ToastSpot }) {
           onAccessibilityAction={onAccessibilityAction}
           onAccessibilityEscape={escape}
           pointerEvents={live ? "auto" : "none"}
-          style={[styles.origin, styles.press, shown]}
+          style={[styles.origin, styles.press, { borderRadius: spot.corner }, shown]}
         >
-          <ToastPlate>
-            <ToastTileView tile={card.tile} />
+          <ToastPlate corner={spot.corner}>
+            <ToastTileView tile={card.tile} corner={toastInnerCorner(spot.corner, toastLayout.inset)} />
             <TextBlock toast={card} reduceMotion={reduceMotion} />
-            {card.action ? <ToastButton action={card.action} /> : null}
+            {card.action ? <ToastButton action={card.action} corner={toastInnerCorner(spot.corner, toastLayout.inset)} /> : null}
           </ToastPlate>
         </Animated.View>
       </GestureDetector>
@@ -272,7 +277,8 @@ export function toastTouchGesture({ touch, drag, pressed, actionable, departing,
       drag.value = toastTouchDrag(next);
     })
     .onTouchesUp((_event, manager) => {
-      const end = toastTouchUp(touch.value, now());
+      const released = touch.value;
+      const end = toastTouchUp(released, now());
       touch.value = IDLE_TOAST_TOUCH;
       pressed.value = 0;
       if (end === "tap") {
@@ -281,13 +287,14 @@ export function toastTouchGesture({ touch, drag, pressed, actionable, departing,
         return;
       }
       if (end === "dismiss") {
+        if (!reduceMotion) drag.value = withSpring(toastTouchDrag(released) + TOAST_MOTION.flingDistance, { ...toastMotion.snappy, velocity: Math.max(released.velocityY, 0) });
         runOnJS(dismissToast)();
         manager.end();
         return;
       }
       if (end === "settle") {
         runOnJS(holdToast)(false);
-        drag.value = toastDragReturn(reduceMotion) === "snap" ? 0 : withSpring(0, toastMotion.snappy);
+        drag.value = toastDragReturn(reduceMotion) === "snap" ? 0 : withSpring(0, { ...toastMotion.snappy, velocity: released.velocityY });
       }
       manager.end();
     })
@@ -311,7 +318,7 @@ function TextBlock({ toast, reduceMotion }: { toast: Toast; reduceMotion: boolea
     seen.current = stage;
     if (reduceMotion) return;
     fade.value = 0;
-    fade.value = withTiming(1, { duration: tabsMotion.surfaceFade });
+    fade.value = withTiming(1, reducedFade(tabsMotion.surfaceFade));
   }, [stage]);
   const faded = useAnimatedStyle(() => ({ opacity: fade.value }));
   return (
@@ -343,29 +350,29 @@ function usePlateDark(): boolean {
   return useDesign() === "material" ? backdropIsDark([compositeOver(theme.toastFill, "#808080")]) : ink.dark;
 }
 
-function ToastTileView({ tile }: { tile: ToastTile }) {
+function ToastTileView({ tile, corner }: { tile: ToastTile; corner: number }) {
   const dark = usePlateDark();
   if (tile.icon === "warning") {
     return (
-      <View testID="toastTile" style={[styles.tile, { backgroundColor: toastTileInk.warning }]}>
+      <View testID="toastTile" style={[styles.tile, { borderRadius: corner, backgroundColor: toastTileInk.warning }]}>
         <Symbol name={ICONS.warning} size={toastLayout.iconSize} color={toastTileInk.warningGlyph} />
       </View>
     );
   }
   return (
-    <View testID="toastTile" style={[styles.tile, { backgroundColor: dark ? toastTileInk.neutral.dark : toastTileInk.neutral.light }]}>
+    <View testID="toastTile" style={[styles.tile, { borderRadius: corner, backgroundColor: dark ? toastTileInk.neutral.dark : toastTileInk.neutral.light }]}>
       <PlateSymbol name={ICONS[tile.icon]} size={toastLayout.iconSize} role="toastLabel" />
     </View>
   );
 }
 
-function ToastButton({ action }: { action: ToastAction }) {
+function ToastButton({ action, corner }: { action: ToastAction; corner: number }) {
   const ink = useSurfaceInk();
   const { roles } = useCardRoles();
   const dark = usePlateDark();
   const fill = compositeOver(roles.toastFill, dark ? "#000000" : "#FFFFFF");
   return (
-    <View style={[styles.button, { backgroundColor: ink.roles.toastLabel }]}>
+    <View style={[styles.button, { borderRadius: corner, backgroundColor: ink.roles.toastLabel }]}>
       <Text testID="toastAction" numberOfLines={1} style={[font.footnote, styles.buttonText, { color: fill }]}>
         {action.label}
       </Text>
@@ -373,21 +380,22 @@ function ToastButton({ action }: { action: ToastAction }) {
   );
 }
 
-function ToastPlate({ children }: { children: ReactNode }) {
+function ToastPlate({ corner, children }: { corner: number; children: ReactNode }) {
   const { dark, roles } = useCardRoles();
   const material = useDesign() === "material";
-  const face = [styles.plate, { backgroundColor: roles.toastFill, borderColor: roles.panelBorder, shadowColor: roles.toastShadow }];
+  const rounded = { borderRadius: corner };
+  const face = [styles.plate, rounded, { backgroundColor: roles.toastFill, borderColor: roles.panelBorder, shadowColor: roles.toastShadow }];
   if (material) {
     return (
       <View testID="toastPlate" style={[face, styles.materialPlate]}>
-        <View style={styles.clip}>{children}</View>
+        <View style={[styles.clip, rounded]}>{children}</View>
       </View>
     );
   }
   return (
     <View testID="toastPlate" style={[face, styles.cardPlate]}>
       <SurfaceInkProvider dark={dark}>
-        <View style={styles.clip}>{children}</View>
+        <View style={[styles.clip, rounded]}>{children}</View>
       </SurfaceInkProvider>
     </View>
   );
@@ -396,9 +404,8 @@ function ToastPlate({ children }: { children: ReactNode }) {
 const styles = StyleSheet.create({
   host: { position: "absolute", alignItems: "stretch" },
   origin: { transformOrigin: "50% 100%" },
-  press: { borderRadius: toastLayout.radius, borderCurve: "continuous" },
+  press: { borderCurve: "continuous" },
   plate: {
-    borderRadius: toastLayout.radius,
     borderCurve: "continuous",
     borderWidth: stroke.hairline,
     shadowOpacity: 1,
@@ -415,14 +422,13 @@ const styles = StyleSheet.create({
     paddingLeft: toastLayout.leadingPadding,
     paddingRight: toastLayout.trailingPadding,
     paddingVertical: toastLayout.verticalPadding,
-    borderRadius: toastLayout.radius,
     borderCurve: "continuous",
     overflow: "hidden",
   },
-  tile: { width: toastLayout.tile, height: toastLayout.tile, borderRadius: concentricRadius(toastLayout.radius, toastLayout.leadingPadding), borderCurve: "continuous", alignItems: "center", justifyContent: "center" },
+  tile: { width: toastLayout.tile, height: toastLayout.tile, borderCurve: "continuous", alignItems: "center", justifyContent: "center" },
   lines: { flex: 1, minWidth: 0, gap: toastLayout.textGap },
   title: { fontWeight: "600" },
   detail: { fontWeight: "400" },
-  button: { minHeight: toastLayout.buttonHeight, paddingVertical: toastLayout.buttonVerticalPadding, paddingHorizontal: toastLayout.buttonPadding, borderRadius: 999, alignItems: "center", justifyContent: "center" },
+  button: { minHeight: toastLayout.buttonHeight, paddingVertical: toastLayout.buttonVerticalPadding, paddingHorizontal: toastLayout.buttonPadding, borderCurve: "continuous", alignItems: "center", justifyContent: "center" },
   buttonText: { fontWeight: "600" },
 });

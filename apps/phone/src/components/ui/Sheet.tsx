@@ -23,7 +23,7 @@ import {
 import { floatingSheetHalfRest, floatingSheetScale, halfSheetPosition, sheetDetentAfterDrag, sheetHalfRest } from "../../lib/sheetDetent";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCoverFocus } from "./coverFocus";
-import { reducedMotionMs, tabsCurve, tabsMotion, trayMotion } from "./motion";
+import { reducedFade, reducedMotionMs, tabsMotion, trayMotion } from "./motion";
 import { useTheme } from "./theme";
 import { concentricRadius, floatingSheetLayout, menuLayout, sheetInk, tabsLayout } from "./tokens";
 import { screenCornerRadius } from "../../state/app/displayCorner";
@@ -153,6 +153,7 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
   useCoverFocus(panel, open);
   const sheetHeight = useSharedValue(height);
   const drag = useSharedValue(0);
+  const releaseSpeed = useSharedValue(0);
   const reduceMotion = useReduceMotion();
   const screenReader = useScreenReader();
   const atTop = useSharedValue(true);
@@ -194,10 +195,7 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
       shown.value = reduceMotion
         ? withTiming(
             1,
-            {
-              duration: SHEET_REDUCED_MS,
-              easing: tabsCurve.easeOut,
-            },
+            reducedFade(SHEET_REDUCED_MS),
             arrived,
           )
         : withSpring(1, tabsMotion.sheetIn, arrived);
@@ -210,10 +208,11 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
     shown.value = reduceMotion
       ? withTiming(
           0,
-          { duration: SHEET_REDUCED_MS, easing: tabsCurve.easeInOut },
+          reducedFade(SHEET_REDUCED_MS),
           hidden,
         )
-      : withSpring(0, tabsMotion.sheetOut, hidden);
+      : withSpring(0, { ...tabsMotion.sheetOut, velocity: -releaseSpeed.value / Math.max(sheetHeight.value, 1) }, hidden);
+    releaseSpeed.value = 0;
     const fallback = setTimeout(onHidden, HIDE_FALLBACK_MS);
     return () => clearTimeout(fallback);
   }, [open]);
@@ -229,6 +228,13 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
       panActive.value = true;
       cancelAnimation(rest);
       cancelAnimation(drag);
+      if (shown.value < 1) {
+        cancelAnimation(shown);
+        const rising = reduceMotion ? 0 : (1 - shown.value) * sheetHeight.value;
+        shown.value = 1;
+        if (halfRest.value === 0 || rest.value <= AT_TOP_SLOP) drag.value += rising;
+        else rest.value += rising;
+      }
       startedFull.value = rest.value <= AT_TOP_SLOP;
       grabbed.value = halfRest.value === 0 || startedFull.value ? trayDragTranslation(drag.value) : 0;
     })
@@ -253,7 +259,7 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
           const to = committedFull.value ? 0 : halfRest.value;
           if (rest.value !== to) {
             rest.value = reduceMotion
-              ? withTiming(to, { duration: SHEET_REDUCED_MS, easing: tabsCurve.easeOut })
+              ? withTiming(to, reducedFade(SHEET_REDUCED_MS))
               : withSpring(to, trayMotion.settle);
           }
           return;
@@ -261,6 +267,7 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
         const position = rest.value + drag.value;
         const target = sheetDetentAfterDrag(position, event.velocityY, halfRest.value, sheetHeight.value - halfRest.value);
         if (target === "dismiss") {
+          releaseSpeed.value = Math.max(event.velocityY, 0);
           runOnJS(onDismiss)();
           return;
         }
@@ -270,7 +277,7 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
         rest.value = position;
         drag.value = 0;
         rest.value = reduceMotion
-          ? withTiming(to, { duration: SHEET_REDUCED_MS, easing: tabsCurve.easeOut })
+          ? withTiming(to, reducedFade(SHEET_REDUCED_MS))
           : withSpring(to, { ...trayMotion.settle, velocity, overshootClamping: true });
         const nextFull = to === 0;
         if (nextFull !== committedFull.value) {
@@ -287,6 +294,7 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
       const translation = base + pulled;
       const speed = pulled === 0 ? 0 : event.velocityY;
       if ((!scrolls.value || drag.value > 0) && trayDragDismisses(translation, speed, sheetHeight.value)) {
+        releaseSpeed.value = Math.max(speed, 0);
         runOnJS(onDismiss)();
         return;
       }
@@ -294,10 +302,7 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
       const velocity = drag.value <= 0 && rawVelocity < 0 ? 0 : rawVelocity;
       if (drag.value === 0 && velocity === 0) return;
       drag.value = reduceMotion
-        ? withTiming(0, {
-            duration: SHEET_REDUCED_MS,
-            easing: tabsCurve.easeOut,
-          })
+        ? withTiming(0, reducedFade(SHEET_REDUCED_MS))
         : withSpring(0, { ...trayMotion.settle, velocity, overshootClamping: true });
     })
     .onFinalize((_event, success) => {
@@ -311,14 +316,14 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
         drag.value = 0;
         if (rest.value !== to) {
           rest.value = reduceMotion
-            ? withTiming(to, { duration: SHEET_REDUCED_MS, easing: tabsCurve.easeOut })
+            ? withTiming(to, reducedFade(SHEET_REDUCED_MS))
             : withSpring(to, trayMotion.settle);
         }
         return;
       }
       if (drag.value !== 0) {
         drag.value = reduceMotion
-          ? withTiming(0, { duration: SHEET_REDUCED_MS, easing: tabsCurve.easeOut })
+          ? withTiming(0, reducedFade(SHEET_REDUCED_MS))
           : withSpring(0, trayMotion.settle);
       }
     });
@@ -328,14 +333,13 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
       (1 -
         clampedProgress(rest.value + drag.value - halfRest.value, menuLayout.sheetRadius * DIM_TRAVEL_RADII)),
   }));
-  const slide = useAnimatedStyle(() => ({
-    transform: [
-      { translateY: (1 - shown.value) * sheetHeight.value + rest.value + drag.value },
-    ],
-  }));
+  const slide = useAnimatedStyle(() => {
+    if (reduceMotion) return { opacity: Math.min(Math.max(shown.value, 0), 1), transform: [{ translateY: rest.value + drag.value }] };
+    return { opacity: 1, transform: [{ translateY: (1 - shown.value) * sheetHeight.value + rest.value + drag.value }] };
+  }, [reduceMotion]);
   const sheetMotionNow = () => {
     "worklet";
-    return (1 - shown.value) * sheetHeight.value + rest.value + drag.value;
+    return (reduceMotion ? 0 : (1 - shown.value) * sheetHeight.value) + rest.value + drag.value;
   };
   const dimLayer = (
     <Animated.View style={[StyleSheet.absoluteFill, dim]}>
@@ -358,6 +362,7 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
           gesture={pull}
           panel={panel}
           motion={{ shown, rest, drag, halfRest, sheetHeight }}
+          reduceMotion={reduceMotion}
           scale={floatScale}
           height={settled}
           insets={insets}
@@ -434,17 +439,18 @@ type FloatingCardProps = {
   fill: string;
   handleInk: string;
   onEscape?: () => void;
+  reduceMotion: boolean;
   children: ReactNode;
 };
 
-function FloatingCard({ gesture, panel, motion: { shown, rest, drag, halfRest, sheetHeight }, scale, height, insets, fill, handleInk, onEscape, children }: FloatingCardProps) {
+function FloatingCard({ gesture, panel, motion: { shown, rest, drag, halfRest, sheetHeight }, scale, height, insets, fill, handleInk, onEscape, reduceMotion, children }: FloatingCardProps) {
   const card = useAnimatedStyle(() => {
     const y = rest.value + drag.value;
     const window = Math.min(y, halfRest.value);
     const lifted = halfRest.value > 0 ? clampedProgress(window, halfRest.value) : 0;
-    const away = (1 - shown.value) * (sheetHeight.value - window + floatingSheetLayout.inset);
-    return { transform: [{ translateY: away + Math.max(y - halfRest.value, 0) - lifted * floatingSheetLayout.inset }, { scale: 1 - lifted * (1 - scale) }] };
-  });
+    const away = reduceMotion ? 0 : (1 - shown.value) * (sheetHeight.value - window + floatingSheetLayout.inset);
+    return { opacity: reduceMotion ? Math.min(Math.max(shown.value, 0), 1) : 1, transform: [{ translateY: away + Math.max(y - halfRest.value, 0) - lifted * floatingSheetLayout.inset }, { scale: 1 - lifted * (1 - scale) }] };
+  }, [reduceMotion]);
   const top = useAnimatedStyle(() => ({ transform: [{ translateY: Math.min(rest.value + drag.value, halfRest.value) }] }));
   const rows = useAnimatedStyle(() => ({ transform: [{ translateY: Math.min(rest.value + drag.value, halfRest.value) }] }));
   const bottom = useAnimatedStyle(() => ({ transform: [{ translateY: -Math.min(rest.value + drag.value, halfRest.value) }] }));

@@ -58,3 +58,9 @@ export function toastDragDismisses(translation: number, velocity: number): boole
   const predicted = translation + velocity * TOAST_MOTION.projectionSeconds;
   return predicted > TOAST_MOTION.flingDistance || translation > TOAST_MOTION.dragDistance;
 }
+
+export function toastCorner(displayCorner: number, side: number, floor: number, height: number): number {
+  return Math.min(height / 2, Math.max(floor, displayCorner - side));
+}
+
+export const toastInnerCorner = (corner: number, inset: number) => Math.max(0, corner - inset);

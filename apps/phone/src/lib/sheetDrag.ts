@@ -32,7 +32,12 @@ export function rowDeletes(translation: number, velocity: number): boolean {
   return -translation >= ROW_DELETE_DISTANCE;
 }
 
+export const ROW_STRETCH_LIMIT = 24;
+
+const RUBBER_BAND = 0.55;
+
 export function rowOffset(translation: number): number {
   "worklet";
-  return Math.min(0, translation);
+  if (translation <= 0) return translation;
+  return ROW_STRETCH_LIMIT * (1 - 1 / ((translation * RUBBER_BAND) / ROW_STRETCH_LIMIT + 1));
 }

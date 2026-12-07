@@ -1,11 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewInstance } from "react-native";
-import Animated, { Easing, FadeIn, FadeInLeft, FadeInRight, FadeOut, FadeOutLeft, FadeOutRight, useAnimatedStyle, useSharedValue, withDelay, withSpring } from "react-native-reanimated";
+import Animated, { Easing, FadeIn, FadeInLeft, FadeInRight, FadeOut, FadeOutLeft, FadeOutRight, ReduceMotion, useAnimatedStyle, useSharedValue, withDelay, withSpring } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { advanceOnboarding, finishOnboarding, useOnboarding } from "../../state/onboarding/hooks";
 import { refreshSettings, setBlockingCategory, useBlocking } from "../../state/settings/actions";
 import { ActionButton, AppIcon, appIconLayout, closingGate, focusForScreenReader, LookBackdrop, ModalOverlay, moveTo, onboardingArt, font, PrimaryButton, radius, settingsTint, shadowCss, smoothCorners, space, Symbol, tabsMotion, ToggleRow as SwitchRow, useTheme, type SymbolName, useReduceMotion } from "../ui";
-import type { Motion } from "../ui/motion";
+import { motionTokens, type Motion } from "../ui/motion";
 import { useDesign } from "../ui";
 import { useMaterialRipple } from "../ui/MaterialSurfaces";
 import { useMaterialTheme } from "../ui/materialTheme";
@@ -99,8 +99,8 @@ const MATERIAL_STEP = {
   outBack: FadeOutRight.duration(materialMotion.sharedAxisOut.durationMs).easing(axisOut),
 };
 
-const REDUCED_IN = FadeIn.duration(tabsMotion.fade);
-const REDUCED_OUT = FadeOut.duration(tabsMotion.fade);
+const REDUCED_IN = FadeIn.duration(tabsMotion.fade).reduceMotion(ReduceMotion.Never);
+const REDUCED_OUT = FadeOut.duration(motionTokens.quickFadeMs).reduceMotion(ReduceMotion.Never);
 
 const slideUp = (height: number) => () => {
   "worklet";
@@ -138,7 +138,7 @@ export function OnboardingView() {
   const ink = theme.dark ? onboardingInk.dark : onboardingInk.light;
   const scrolls = fontScale > onboardingLayout.scrollsAboveFontScale;
   return (
-    <Animated.View testID="onboarding" exiting={FadeOut.duration(tabsMotion.surfaceFade)} {...closingGate(!showing)} style={[StyleSheet.absoluteFill, { backgroundColor: material ? theme.canvas : ink.steps }]}>
+    <Animated.View testID="onboarding" exiting={FadeOut.duration(tabsMotion.surfaceFade).reduceMotion(ReduceMotion.Never)} {...closingGate(!showing)} style={[StyleSheet.absoluteFill, { backgroundColor: material ? theme.canvas : ink.steps }]}>
       <Animated.View key={welcome ? "welcomeBackdrop" : "stepsBackdrop"} entering={backdropIn(reduceMotion)} exiting={backdropOut(reduceMotion)} style={[StyleSheet.absoluteFill, { zIndex: welcome ? ONBOARDING_LAYERS.welcomeBackdrop : ONBOARDING_LAYERS.stepsBackdrop }, material ? null : { backgroundColor: welcome ? ink.welcome : ink.steps }]}>
         {material ? <LookBackdrop softened={!welcome} fadesOut={!welcome} /> : null}
       </Animated.View>
@@ -442,7 +442,7 @@ function AllSet() {
       sitsLow
       illustration={
         onboardingLayout.tipIcons ? (
-          <Animated.View entering={FadeIn.duration(tabsMotion.surfaceFade)} style={[styles.card, styles.tips, { backgroundColor: theme.groupFill, boxShadow: shadowCss("card", theme.dark) }]}>
+          <Animated.View entering={FadeIn.duration(tabsMotion.surfaceFade).reduceMotion(ReduceMotion.Never)} style={[styles.card, styles.tips, { backgroundColor: theme.groupFill, boxShadow: shadowCss("card", theme.dark) }]}>
             {TIPS.map((tip) => (
               <View key={tip.text} style={styles.tip}>
                 <View style={styles.tipIcon}>

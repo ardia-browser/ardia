@@ -1,7 +1,7 @@
 import { Easing, Platform } from "react-native";
 import { CARD_MOVE_RESPONSE, GLASS_FADE_MS, SETTLE_RESPONSE } from "../../lib/sharedMotion";
 import { TRAY_ARRIVAL, TRAY_LIFT } from "../../lib/trayMotion";
-import { Easing as WorkletEasing, withSpring, withTiming, type AnimationCallback, type WithTimingConfig } from "react-native-reanimated";
+import { Easing as WorkletEasing, ReduceMotion, withSpring, withTiming, type AnimationCallback, type WithTimingConfig } from "react-native-reanimated";
 
 const onIPhone = Platform.OS === "ios";
 
@@ -24,7 +24,7 @@ export const progressSpring = (response: number, dampingFraction: number) => ({ 
 
 type SpringConfig = ReturnType<typeof spring> & { energyThreshold?: number };
 
-export type Motion = { spring: SpringConfig } | { timing: { duration: number; easing: NonNullable<WithTimingConfig["easing"]> } };
+export type Motion = { spring: SpringConfig } | { timing: { duration: number; easing: NonNullable<WithTimingConfig["easing"]>; reduceMotion?: ReduceMotion } };
 
 export function moveTo(target: number, motion: Motion, done?: AnimationCallback): number {
   "worklet";
@@ -38,7 +38,31 @@ const pressEase = WorkletEasing.bezier(0.23, 1, 0.32, 1);
 export const pressMotion = {
   down: { duration: 90, easing: pressEase },
   up: { duration: 140, easing: pressEase },
+  downSpring: spring(0.1, 1),
+  upSpring: spring(0.25, 1),
+  shortestHoldMs: 90,
+  cancelDistance: 10,
 } as const;
+
+export const motionTokens = {
+  snap: spring(SETTLE_RESPONSE, 1),
+  move: spring(0.32, 1),
+  flick: spring(0.4, 0.85),
+  fadeMs: 150,
+  quickFadeMs: 100,
+} as const;
+
+export function reducedFade(durationMs?: number) {
+  "worklet";
+  return { duration: durationMs ?? motionTokens.fadeMs, easing: pressEase, reduceMotion: ReduceMotion.Never };
+}
+
+export const fadeMotion = (durationMs: number, easing: NonNullable<WithTimingConfig["easing"]> = pressEase): Motion => ({ timing: { duration: durationMs, easing, reduceMotion: ReduceMotion.Never } });
+
+export function travelOrFade(target: number, reduceMotion: boolean, travel: SpringConfig & { velocity?: number; overshootClamping?: boolean }, done?: AnimationCallback, fadeMs?: number): number {
+  "worklet";
+  return reduceMotion ? withTiming(target, reducedFade(fadeMs), done) : withSpring(target, travel, done);
+}
 
 export const glassFadeMs = GLASS_FADE_MS;
 
@@ -149,9 +173,9 @@ export const motionAliases = {
   readerTextSize: snapSpring,
   settingsTitleFade: snapSpring,
   onboardingStep: { timing: { duration: 300, easing: WorkletEasing.bezier(...stepBezier) } } as Motion,
-  onboardingStepReduced: { timing: { duration: 150, easing: WorkletEasing.bezier(...easeOutBezier) } } as Motion,
+  onboardingStepReduced: fadeMotion(150, WorkletEasing.bezier(...easeOutBezier)),
   toggleKnob: spring(0.12, 1),
-  toggleKnobReducedMs: 0,
+  toggleKnobReducedMs: 100,
 } as const;
 
-export const reducedMotionMs = (ms: number) => (Platform.OS === "android" ? 0 : ms);
+export const reducedMotionMs = (ms: number) => ms;

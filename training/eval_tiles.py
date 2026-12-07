@@ -11,6 +11,7 @@ from pathlib import Path
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "local-challenge"))
 
 from eval_grids import mask_prompt  # noqa: E402
 
@@ -70,43 +71,39 @@ def tile_accuracy(args, model, processor, config):
 
 
 def grid_accuracy(args, model, processor, config):
+    """Ask the shipped helper about whole grids, the way the app does."""
+    from sidecar import Sidecar
+
+    helper = Sidecar(args.model, args.adapter and "tiles" or "tiles", args.adapter)
     labels = Path(args.grids) / "labels.jsonl"
     image_dir = Path(args.grids) / "images"
     if not image_dir.exists():
         image_dir = Path(args.grids)
     exact = total = tp = fp = fn = 0
+    cells_right = cells_total = 0
     for line in labels.read_text().splitlines():
         record = json.loads(line)
-        image = Image.open(image_dir / record["image"]).convert("RGB")
+        image = image_dir / record["image"]
         cols, rows = record["cols"], record["rows"]
-        width, height = image.size
-        cells = []
-        for cell in range(cols * rows):
-            left = int(cell % cols * width / cols)
-            top = int(cell // cols * height / rows)
-            right = int((cell % cols + 1) * width / cols)
-            bottom = int((cell // cols + 1) * height / rows)
-            patch = image.crop((left, top, right, bottom))
-            path = Path("/tmp/tile-ask.jpg")
-            patch.save(path)
-            name = record.get("target") or record["instruction"].split("with", 1)[-1].strip()
-            target = PLURALS.get(name, name)
-            if ask(model, processor, config, path, TILE_PROMPT.format(target=target)):
-                cells.append(cell)
-        total += 1
+        name = record.get("target") or record["instruction"].split("with", 1)[-1].strip()
+        target = PLURALS.get(name, name)
+        answer = helper.answer({"image": str(image), "rows": rows, "cols": cols, "target": target})
+        got = set(answer.get("cells") or [])
         want = set(record["cells"])
-        got = set(cells)
+        total += 1
         exact += got == want
         tp += len(got & want)
         fp += len(got - want)
         fn += len(want - got)
+        cells_total += rows * cols
+        cells_right += len(got & want) + (rows * cols - len(got | want))
         if args.verbose and got != want:
             print("MISS", name, "want", sorted(want), "got", sorted(got), flush=True)
         if args.limit and total >= args.limit:
             break
     precision = tp / (tp + fp) if tp + fp else 0.0
     recall = tp / (tp + fn) if tp + fn else 0.0
-    print(json.dumps({"grid_exact": exact, "total": total, "accuracy": round(exact / max(1, total), 4), "precision": round(precision, 4), "recall": round(recall, 4)}))
+    print(json.dumps({"grid_exact": exact, "total": total, "accuracy": round(exact / max(1, total), 4), "cell_accuracy": round(cells_right / max(1, cells_total), 4), "precision": round(precision, 4), "recall": round(recall, 4)}))
 
 
 def main() -> int:

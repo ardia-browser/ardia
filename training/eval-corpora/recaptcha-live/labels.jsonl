@@ -1,0 +1,5 @@
+{"image": "recaptcha-002.jpg", "target": "motorcycles", "rows": 4, "cols": 4, "cells": [2, 3, 6, 7, 10, 11], "worker": "vision-teacher", "confidence": 1.0}
+{"image": "recaptcha-011.jpg", "target": "buses", "rows": 4, "cols": 4, "cells": [4, 5, 8, 9, 12], "worker": "vision-teacher", "confidence": 1.0}
+{"image": "recaptcha-016.jpg", "target": "bicycles", "rows": 4, "cols": 4, "cells": [5, 6, 9], "worker": "vision-teacher", "confidence": 1.0}
+{"image": "recaptcha-018.jpg", "target": "motorcycles", "rows": 4, "cols": 4, "cells": [1, 2, 5, 6, 9, 10], "worker": "vision-teacher", "confidence": 1.0}
+{"image": "recaptcha-021.jpg", "target": "cars", "rows": 3, "cols": 3, "cells": [1, 3, 6, 7], "worker": "vision-teacher", "confidence": 1.0}

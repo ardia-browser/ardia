@@ -11,7 +11,7 @@ pub const ID: &str = "ardia-challenge-0.8b";
 pub const NAME: &str = "Ardia challenge 0.8B, 4-bit";
 pub const PARAMS: &str = "0.8B";
 pub const LICENSE: &str = "Apache-2.0";
-pub const BYTES: u64 = 509_955_000;
+pub const BYTES: u64 = 509_241_600;
 pub const PASSING: bool = false;
 
 const BASE: &str = "https://github.com/mvanhorn/ardia/releases/download/challenge-model-0.8b-v1";

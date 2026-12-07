@@ -72,18 +72,13 @@ def text_of(refs, frame):
 
 
 def challenge_parts(snapshot):
-    refs = snapshot.get("refs", [])
-    image = next((r for r in refs if r.get("role") == "image" and r.get("box")), None)
-    if image is None:
+    dialog = next((r for r in snapshot.get("refs", []) if r.get("role") == "dialog" and r.get("box")), None)
+    if dialog is None:
         return None
-    frame = image.get("frame")
-    return {"box": image["box"], "frame": frame, "text": text_of(refs, frame)}
+    return {"box": dialog["box"], "frame": dialog.get("frame"), "text": text_of(snapshot.get("refs", []), dialog.get("frame"))}
 
 
 def grid_shape(text: str) -> tuple[int, int]:
-    lowered = text.lower()
-    if "4x4" in lowered or "16 tiles" in lowered:
-        return 4, 4
     return 3, 3
 
 
@@ -111,17 +106,20 @@ def press_button(client, tab, names):
 
 
 def crop(client, tab, box, viewport_width):
+    from grid_detect import detect_grid
+
     shot = client.send("tabs.screenshot", {"tab": tab})
     data = shot.get("data")
     if not data:
-        return None
+        return None, None
     image = Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB")
     scale = image.width / (viewport_width or image.width)
-    left = int(box[0] * scale)
-    top = int(box[1] * scale)
-    wide = int(box[2] * scale)
-    tall = int(box[3] * scale)
-    return image.crop((left, top, left + wide, top + tall))
+    found = detect_grid(image, box, scale)
+    if found is None:
+        return None, None
+    left, top, right, bottom = found["crop"]
+    crop_box = image.crop((int(left * scale), int(top * scale), int(right * scale), int(bottom * scale)))
+    return crop_box, found
 
 
 def run(client, tab, sidecar, provider, url, rounds, null_baseline):
@@ -158,12 +156,12 @@ def run(client, tab, sidecar, provider, url, rounds, null_baseline):
             results.append({"provider": provider, "round": index, "outcome": "no grid", "state": probe.get("state")})
             time.sleep(3)
             continue
-        rows, cols = grid_shape(parts["text"])
         target = target_of(parts["text"])
-        image = crop(client, tab, parts["box"], viewport)
-        if image is None:
+        image, found = crop(client, tab, parts["box"], viewport)
+        if image is None or found is None:
             results.append({"provider": provider, "round": index, "outcome": "no screenshot"})
             continue
+        rows, cols = found["rows"], found["cols"]
         path = Path(f"/tmp/live-{provider}-{index}.png")
         image.save(path)
         if null_baseline:
@@ -171,13 +169,14 @@ def run(client, tab, sidecar, provider, url, rounds, null_baseline):
             answer = {"cells": cells, "text": "null"}
         else:
             answer = sidecar.answer({"image": str(path), "rows": rows, "cols": cols, "target": target})
+        left, top, right, bottom = found["crop"]
         for cell in answer.get("cells") or []:
             row, col = divmod(int(cell), cols)
             click_point(
                 client,
                 tab,
-                parts["box"][0] + (col + 0.5) * parts["box"][2] / cols,
-                parts["box"][1] + (row + 0.5) * parts["box"][3] / rows,
+                left + (col + 0.5) * (right - left) / cols,
+                top + (row + 0.5) * (bottom - top) / rows,
             )
             time.sleep(0.35)
         button = press_button(client, tab, ("verify", "next", "submit"))

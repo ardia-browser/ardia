@@ -15,8 +15,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "local-challenge"))
 
-from eval_grids import PROMPT, cases, parse
+from eval_grids import cases
 
 
 def wilson(hits: int, total: int) -> tuple[float, float]:
@@ -43,12 +44,9 @@ def main() -> int:
     model = args.model or manifest["model_path"]
     bar = manifest.get("gate", {}).get("cell_accuracy", 0.9)
 
-    from mlx_vlm import generate, load
-    from mlx_vlm.prompt_utils import apply_chat_template
-    from mlx_vlm.utils import load_config
+    from sidecar import Sidecar
 
-    model_obj, processor = load(model, adapter_path=args.adapter or None)
-    config = load_config(model)
+    helper = Sidecar(model, "tiles", args.adapter)
 
     report = {"model": model, "manifest_id": manifest.get("id"), "corpora": []}
     passes = True
@@ -60,11 +58,8 @@ def main() -> int:
         for image, rows, cols, target, expected in cases(Path(corpus["labels"]), Path(corpus["images"])):
             if args.limit and total >= args.limit:
                 break
-            prompt = PROMPT.format(rows=rows, cols=cols, target=target)
-            formatted = apply_chat_template(processor, config, prompt, num_images=1)
-            output = generate(model_obj, processor, formatted, [str(image)], max_tokens=64, temperature=0, verbose=False)
-            text = output.text if hasattr(output, "text") else str(output)
-            got = parse(text)
+            answer = helper.answer({"image": str(image), "rows": rows, "cols": cols, "target": target})
+            got = answer.get("cells")
             total += 1
             hit = got is not None and sorted(set(got)) == expected
             exact += hit

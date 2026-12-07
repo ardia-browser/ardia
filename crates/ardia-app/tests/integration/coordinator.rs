@@ -1098,6 +1098,59 @@ fn the_desktop_quit_command_waits_for_confirmation_and_can_be_retried() {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_desktop_close_group_asks_in_its_window_and_closes_only_on_confirm() {
+    let h = Harness::new();
+    let window = h.window();
+    let a = h.open(&window, "https://a.example");
+    let b = h.open(&window, "https://b.example");
+    h.app
+        .dispatch_action(Action::GroupTabs {
+            tabs: vec![a.clone(), b.clone()],
+            name: "Trip".into(),
+            pinned: false,
+        })
+        .unwrap();
+    h.pump();
+    let group = h
+        .state()
+        .group_of(a.as_str())
+        .map(|g| g.id.clone())
+        .expect("the group");
+    h.effects();
+
+    for confirmed in [false, true] {
+        h.app
+            .dispatch_action(Action::CloseGroup {
+                group: group.clone(),
+            })
+            .unwrap();
+        h.app.poll_parked();
+        h.pump();
+        let confirmations: Vec<_> = h
+            .effects()
+            .into_iter()
+            .filter_map(|effect| match effect {
+                ShellEffect::Confirm(request) => Some(request),
+                _ => None,
+            })
+            .collect();
+        let [request] = confirmations.as_slice() else {
+            panic!("expected one close group confirmation, got {confirmations:?}");
+        };
+        assert_eq!(request.confirm, "Close Group");
+        assert_eq!(request.window.as_ref(), Some(&window));
+        assert!(h.state().groups.contains_key(&group));
+        h.app.answer_confirm(request.id, confirmed);
+        h.app.poll_parked();
+        h.pump();
+        assert_eq!(h.state().groups.contains_key(&group), !confirmed);
+        assert_eq!(h.state().tab(a.as_str()).is_none(), confirmed);
+        assert_eq!(h.state().tab(b.as_str()).is_none(), confirmed);
+    }
+}
+
 #[test]
 fn prompts_resync_refusals_and_generation_guards() {
     let h = Harness::new();

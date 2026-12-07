@@ -14,7 +14,7 @@ import { closeSettings, openSettings } from "../settings/nav";
 import { applyInbox } from "../sync/actions";
 import { syncData } from "../sync/store";
 import { canSearchByVoice, closeVoiceSearch, presentVoiceSearch } from "../voice/store";
-import { archivedTabById, currentTabs, setIncognito, useTabs } from "../tabs/store";
+import { addTabFromShare, archivedTabById, currentTabs, setIncognito, useTabs } from "../tabs/store";
 import { findTab } from "../tabs/tabsState";
 import { serialQueue } from "../../lib/serialQueue";
 import { countUsage } from "../telemetry/telemetry";
@@ -60,6 +60,9 @@ async function run(link: IncomingLink, expired: () => boolean = () => false) {
       setIncognito(false);
       if (action.fromAnotherApp) openPageFromAnotherApp(action.url, action.origin);
       else openPage(action.url, action.origin);
+      return;
+    case "addTab":
+      addTabFromShare({ key: action.key, url: action.url, title: action.title, profileSyncId: action.space });
       return;
     case "searchNow":
       searchFor(action.query);

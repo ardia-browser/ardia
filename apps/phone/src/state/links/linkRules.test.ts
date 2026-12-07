@@ -30,6 +30,7 @@ test("a link held through onboarding or kept across a failed start is no longer 
 test("every kind of link survives being kept across a failed start", () => {
   const everyKind: { [Kind in IncomingLink["kind"]]: Extract<IncomingLink, { kind: Kind }> } = {
     open: { kind: "open", url: "https://example.com/", source: "web" },
+    add: { kind: "add", url: "https://example.com/", title: "Example", key: "k1", space: "work", source: "share" },
     search: { kind: "search", query: "otters" },
     voiceSearch: { kind: "voiceSearch" },
     incognito: { kind: "incognito" },
@@ -151,4 +152,12 @@ test("links kept across launches come back as they were, at most ten, newest kep
   assert.deepEqual(restoredLinks("{"), []);
   const many = Array.from({ length: 14 }, (_, i) => ({ kind: "open", url: `https://example.com/${i}`, source: "web" }));
   assert.deepEqual(restoredLinks(keptLinks(many as never)).map((link) => (link as { url: string }).url), many.slice(4).map((link) => link.url));
+});
+
+test("a page added to a Space from the share sheet opens quietly in that Space, and survives a restart", () => {
+  const add: IncomingLink = { kind: "add", url: " https://lisbon.example/ ", title: "Lisbon", key: "A1", space: "work", source: "share" };
+  assert.deepEqual(linkAction(add, browsing), { kind: "addTab", url: "https://lisbon.example/", title: "Lisbon", key: "share-A1", space: "work" });
+  assert.deepEqual(coversToClose(linkAction(add, browsing)), []);
+  assert.deepEqual(linkAction({ ...add, url: "javascript:alert(1)" }, browsing), { kind: "none" });
+  assert.deepEqual(linkAction({ ...add, space: undefined }, browsing), { kind: "addTab", url: "https://lisbon.example/", title: "Lisbon", key: "share-A1", space: null });
 });

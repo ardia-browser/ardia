@@ -5,6 +5,7 @@ export type SystemLinkSource = "web" | "system" | "shortcut" | "share" | "handof
 
 export type SystemLink = (
   | { kind: "open"; url: string }
+  | { kind: "add"; url: string; title: string; key: string; space?: string }
   | { kind: "search"; query: string | null }
   | { kind: "voiceSearch" }
   | { kind: "incognito" }

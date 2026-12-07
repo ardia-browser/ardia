@@ -198,6 +198,7 @@ public struct SystemInboxItem: Codable, Equatable, Identifiable, Sendable {
   public enum Action: Codable, Equatable, Sendable {
     case open
     case send(to: SystemDevice)
+    case add
   }
 
   public var id: UUID
@@ -346,7 +347,7 @@ public struct SystemStore: Sendable {
       guard SystemText.identifier(spaceId, limit: SystemSpace.idLimit) != nil else { return nil }
     }
     switch item.action {
-    case .open:
+    case .open, .add:
       guard let url = SharedLink.sendable(item.url) else { return nil }
       clean.url = url.absoluteString
     case .send(let device):

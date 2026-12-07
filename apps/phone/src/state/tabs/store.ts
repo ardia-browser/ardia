@@ -22,7 +22,7 @@ import type { SqlDatabase } from "../../lib/sqlDatabase";
 import { forgetPictures, forTheDatabase } from "./pictures";
 import { forgetWarmPictures } from "./warmPictures";
 import { privatePagesRefused, refuseIncognito } from "./privatePages";
-import { receiveTabs, type IncomingTab } from "./received";
+import { addSharedTab, receiveTabs, type IncomingTab, type SharedTab } from "./received";
 import type { AutoArchiveInterval, BrowserTab, TabPatch } from "./tabModels";
 import { countUsage } from "../telemetry/telemetry";
 import { labTrace } from "../../platform/lab";
@@ -559,6 +559,15 @@ export function receiveSentTabs(incoming: readonly IncomingTab[]): BrowserTab[] 
   if (opened.length) apply(change);
   for (const tab of opened) labTrace(`PAGELAB tab opened #${++tabsOpenedThisRun} origin received-from-mac id ${tab.id} open ${useTabs.getState().open.length}`);
   return opened;
+}
+
+export function addTabFromShare(shared: SharedTab): BrowserTab | null {
+  const known = knownReceivedKeys(tabDatabase(), [shared.key]);
+  const made = addSharedTab(data(), shared, known, now(), newUuid());
+  if (!made) return null;
+  apply(made.change);
+  labTrace(`PAGELAB tab opened #${++tabsOpenedThisRun} origin share-to-space id ${made.tab.id} open ${useTabs.getState().open.length}`);
+  return made.tab;
 }
 
 export const currentTabs = data;

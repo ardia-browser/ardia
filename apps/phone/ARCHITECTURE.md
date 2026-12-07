@@ -7131,6 +7131,18 @@ active and resigns. Keys, the phrase's entropy and sealed bytes stay in Swift; o
   file goes only once the engine took it. A Space the Mac no longer receives falls back to that Mac's first Space.
   Sync off, a Mac that left sync, three failed sends, an item older than 7 days and a link that isn't a web page
   are each reported once: a toast when Ardia is in front, otherwise a notification when the person allowed them.
+- **The share sheet.** `ShareViewController` hosts `ShareSheetView` in the system's own share sheet (drag to dismiss;
+  no full-screen key, which hid the extension from Safari's share sheet). `ShareInput` reads the shared items off
+  the main actor with a 3 s deadline and size caps; Safari's `SharePage.js` preprocessing adds the page's title.
+  One web link shows the page and the Mac's Spaces (most recently used first, then the selected one, searchable past
+  8; the title is the Mac and a title menu when there are several); cards and the favicon keep concentric corners
+  with 16 pt insets and gaps; several links ask which one; `javascript:`, `file:` and `data:` are refused. A tap writes the outbox file,
+  shows a check with the success haptic in the same state change and closes 0.6 s later; the same page to the same
+  Space within 10 s is one send (`System/share-recents.json`). Add to iPhone writes an `.add` inbox item that the
+  app opens behind the front tab in the chosen Space. Open in Ardia writes an `.open` item first, then asks the
+  system to open `ardia://open` through the responder chain: share extensions have no supported way to open their
+  app (`NSExtensionContext.open` is for Today and iMessage extensions), so the item makes it open on the next
+  launch when that fails, and the app drops a second open of the same page within 10 s.
   Only the expired and unsupported items are removed; the rest keep trying.
 - **Test build.** `ARDIA_TEST_BUILD=YES` on the xcodebuild line sets `ArdiaTestBuild` in Info.plist and
   `EXPO_PUBLIC_ARDIA_LAB=true` in the JS bundle phase; it is `NO` in the project, so a store build has no lab, no

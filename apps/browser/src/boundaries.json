@@ -19,7 +19,8 @@
     "filter-list": "a filter list the phone downloaded from its publisher's address (uBlock Origin's own lists, the other catalog lists, or one the user added) or read back from its compiled cache, which a mistaken or compromised publisher could fill with any text",
     "plugin-extension": "a plugin's bundled Chrome extension or its synthesized page-script extension, connecting to the plugin over the loopback bridge; its content scripts run beside pages a site controls",
     "phone-app-group": "a file in the iPhone app group container (group.com.ardia.browser.ios) that Ardia's share extension, Open in Ardia action, widgets or app wrote, which any of those processes, an older build of them, or someone with the device's files could leave malformed",
-    "phone-darwin-notify": "a Darwin notification on iPhone, which any process on the device can post by name and which carries no payload"
+    "phone-darwin-notify": "a Darwin notification on iPhone, which any process on the device can post by name and which carries no payload",
+    "phone-share-input": "the items another iPhone app hands Ardia's share extension or Open in Ardia action: URLs, text and, from Safari, the page's own URL and title read by the extension's preprocessing script"
   },
   "customEvents": {
     "ardia:media-element": "Page-world shim names a media element for the isolated world to track; only an HTMLMediaElement is taken, and only its own playback state is read",
@@ -3334,6 +3335,18 @@
       "checks": [
         "packages/phone/ios/ShareOutbox.swift#func observeSignal",
         "packages/phone/ios/ShareOutbox.swift#func drain"
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-share:input",
+      "source": "phone-share-input",
+      "guard": "ShareInput reads at most 16 attachments off the main actor and stops waiting after 3 seconds, so a provider that never answers can't hold the sheet. Text over 1 MiB is dropped and only its first 64 KiB is searched for links; the preprocessing result is used only when its URL is a string of at most 32 KiB. Every link goes through SharedLink.check (http or https with a host, user and password stripped); javascript:, file: and data: links are refused by name and nothing is opened or sent for them. Several links ask the user to pick one of at most 10; titles are cut to 300 characters with control characters removed. The favicon shown is only Ardia's own cached file, at most 512 KiB, downsampled to 120 px without caching the full image.",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/ShareInput.swift#public static func resolve",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/ShareInput.swift#static func load",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#script, file and data links are refused by name",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#a provider that never answers can't hold the sheet past the deadline"
       ],
       "detected": false
     }

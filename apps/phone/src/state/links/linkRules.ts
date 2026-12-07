@@ -1,5 +1,6 @@
 export type IncomingLink = (
   | { kind: "open"; url: string; source?: string }
+  | { kind: "add"; url: string; title: string; key: string; space?: string; source?: string }
   | { kind: "search"; query: string | null }
   | { kind: "voiceSearch" }
   | { kind: "incognito" }
@@ -18,6 +19,7 @@ export type LinkState = { onboarding: boolean; syncEnabled: boolean; canSearchBy
 export type LinkAction =
   | { kind: "hold" }
   | { kind: "openUrl"; url: string; origin: "link" | "share"; fromAnotherApp: boolean }
+  | { kind: "addTab"; url: string; title: string; key: string; space: string | null }
   | { kind: "searchNow"; query: string }
   | { kind: "tray"; query: string; incognito: boolean }
   | { kind: "voice" }
@@ -30,6 +32,8 @@ export type LinkAction =
   | { kind: "none" };
 
 const WEB = /^https?:\/\//i;
+
+const SHARED_TITLE_LIMIT = 300;
 
 const FROM_ANOTHER_APP = new Set(["web", "share", "intent"]);
 
@@ -44,6 +48,9 @@ export function linkAction(link: IncomingLink, state: LinkState): LinkAction {
         origin: state.sharesAsShare && link.source === "share" ? "share" : "link",
         fromAnotherApp: !link.replayed && link.source !== undefined && FROM_ANOTHER_APP.has(link.source),
       };
+    case "add":
+      if (!WEB.test(link.url.trim())) return { kind: "none" };
+      return { kind: "addTab", url: link.url.trim(), title: link.title.slice(0, SHARED_TITLE_LIMIT), key: `share-${link.key}`, space: link.space ?? null };
     case "search": {
       const query = link.query?.trim() ?? "";
       return query ? { kind: "searchNow", query } : { kind: "tray", query: "", incognito: false };
@@ -79,6 +86,7 @@ export function coversToClose(action: LinkAction): readonly Cover[] {
     case "hold":
     case "none":
     case "inbox":
+    case "addTab":
       return [];
     case "tray":
       return ALL_COVERS.filter((cover) => cover !== "tray");
@@ -107,6 +115,10 @@ function keptLink(value: unknown): IncomingLink | null {
   switch (link.kind) {
     case "open":
       return isText(link.url) ? { kind: "open", url: link.url, ...source } : null;
+    case "add":
+      return isText(link.url) && isText(link.title) && isText(link.key)
+        ? { kind: "add", url: link.url, title: link.title, key: link.key, ...(isText(link.space) ? { space: link.space } : {}), ...source }
+        : null;
     case "search":
       return link.query === null || isText(link.query) ? ({ kind: "search", query: link.query, ...source } as IncomingLink) : null;
     case "tab":

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.Color
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -20,9 +21,21 @@ internal object FullscreenRotation {
 internal class HeldFrame(context: Context) : FrameLayout(context) {
     private val window = PageMediaWindow { super.dispatchWindowVisibilityChanged(it) }
 
+    var gestures: FullscreenGestures? = null
+    var player: FullscreenPlayerWatch? = null
+
     fun hold(on: Boolean) = window.hold(on)
 
     override fun dispatchWindowVisibilityChanged(visibility: Int) = window.changed(visibility)
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        gestures?.observe(event)
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean = gestures?.intercepts(event) == true || super.onInterceptTouchEvent(event)
+
+    override fun onTouchEvent(event: MotionEvent): Boolean = gestures?.handle(event) ?: super.onTouchEvent(event)
 }
 
 class FullscreenHost {
@@ -35,6 +48,7 @@ class FullscreenHost {
 
     var onLayout: (() -> Unit)? = null
     var onChanged: ((String, Boolean) -> Unit)? = null
+    var onFloat: ((String) -> Boolean)? = null
 
     val isShowing: Boolean get() = shown != null
 
@@ -51,6 +65,9 @@ class FullscreenHost {
         holder.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> onLayout?.invoke() }
         (video.view.parent as? ViewGroup)?.removeView(video.view)
         holder.addView(video.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        holder.gestures = FullscreenGestures(activity, holder, video.playback)
+        val float = pageId?.let { id -> { onFloat?.invoke(id) == true } }
+        holder.player = FullscreenPlayerWatch(activity, holder, video.view, video.playback, holder.gestures, float)
         decor.addView(holder, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         InsetHold.fullscreenStarts()
         bars(activity, holder).run {
@@ -83,6 +100,10 @@ class FullscreenHost {
         heldOrientation = null
         if (activity != null && held != null) activity.requestedOrientation = held
         holder ?: return
+        holder.player?.release()
+        holder.player = null
+        holder.gestures?.release()
+        holder.gestures = null
         if (PhoneLab.isOn) {
             val turned = activity?.resources?.configuration?.orientation?.let { if (it == android.content.res.Configuration.ORIENTATION_LANDSCAPE) "landscape" else "portrait" } ?: "unknown"
             android.util.Log.i("PAGELAB", "PAGELAB fullscreen ends: $reason, in $turned")

@@ -47,7 +47,8 @@
       if (run && run.element === element && run.playback === body.playback) body.systemPlay = run.request;
       body.canPictureInPicture = canPictureInPicture(element);
       body.inPictureInPicture = inPictureInPicture(element);
-      body.isFullscreen = element.webkitDisplayingFullscreen === true || fullscreenHolds(element); if (body.hasVideo) { try { body.aspect = Number(element.videoWidth) / Number(element.videoHeight) || 0; } catch (_) { body.aspect = 0; } }
+      body.isFullscreen = element.webkitDisplayingFullscreen === true || fullscreenHolds(element);
+      if (body.isFullscreen) { try { body.inPlayer = element[Symbol.for("ardia.videoPlayer")] === true; body.popOut = element[Symbol.for("ardia.videoPopOut")] === true; } catch (_) { body.inPlayer = false; body.popOut = false; } } if (body.hasVideo) { try { body.aspect = Number(element.videoWidth) / Number(element.videoHeight) || 0; } catch (_) { body.aspect = 0; } }
       body.ended = isEnded(element);
     }
     return body;
@@ -258,9 +259,23 @@
     changedReport();
     return true;
   };
+  const adjust = (element, name, seconds) => {
+    const value = Number(seconds);
+    if (!element || !isFinite(value)) return false;
+    if (name === "rate") {
+      if (value < 25 || value > 400) return false;
+      try { if (elementRate && elementRate.set) elementRate.set.call(element, value / 100); else element.playbackRate = value / 100; } catch (_) { return false; }
+      return true;
+    }
+    if (value < 0) return false;
+    reset();
+    const duration = Number(read(elementDuration, element, 0));
+    try { elementTime.set.call(element, Math.max(0, isFinite(duration) && duration > 0 ? Math.min(duration - 0.25, value) : value)); } catch (_) { return false; }
+    return true;
+  };
   const canTakeOver = (element, stamp) => {
     const pending = run && run.element === element ? run : cancelled.get(element);
     return !!pending && pending.target === generationOf(stamp) && pending.playback === playbackOf(element);
   };
-  return { documentGone: () => { reset(); if (rollback) command(null, "cancelSystem", rollback.target, rollback.request); floating = null; closingFloat = null; }, floatingCommand, intentionalPause, canTakeOver, snapshot, attached, resolve, reset, command, changed, interrupted, clearPause, cancel, valid, playbackOf, settleHold, emptied: (element) => playbackIds.delete(element), interacted: (element) => { if (cancelled.delete(element)) freshPlayback(element); }, otherPlayback: (element, stamp) => generationOf(stamp) > 0 && generationOf(stamp) !== playbackOf(element), get pause() { return pause; }, handles: (name) => ["confirmSystem", "cancelSystem", "systemPause", "systemPlay"].includes(name) };
+  return { adjust, documentGone: () => { reset(); if (rollback) command(null, "cancelSystem", rollback.target, rollback.request); floating = null; closingFloat = null; }, floatingCommand, intentionalPause, canTakeOver, snapshot, attached, resolve, reset, command, changed, interrupted, clearPause, cancel, valid, playbackOf, settleHold, emptied: (element) => playbackIds.delete(element), interacted: (element) => { if (cancelled.delete(element)) freshPlayback(element); }, otherPlayback: (element, stamp) => generationOf(stamp) > 0 && generationOf(stamp) !== playbackOf(element), get pause() { return pause; }, handles: (name) => ["confirmSystem", "cancelSystem", "systemPause", "systemPlay"].includes(name) };
 })()

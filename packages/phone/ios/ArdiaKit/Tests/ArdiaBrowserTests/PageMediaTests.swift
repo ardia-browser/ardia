@@ -121,6 +121,17 @@ struct PageMediaCommandTests {
     #expect(!play.contains("850"))
   }
 
+  @Test func aSeekSendsAWholeSecondAndRefusesANegativeOrUnreadableOne() throws {
+    #expect(PageMediaCommand.seekSecond(41.6) == 42)
+    #expect(PageMediaCommand.seekSecond(0) == 0)
+    for refused in [nil, -1, .nan, .infinity, 8.0 * 24 * 3600] as [Double?] {
+      #expect(PageMediaCommand.seekSecond(refused) == nil)
+    }
+    let seek = try #require(PageMediaCommand.seek.script(token: "abc123def0", seconds: 42, clock: 900))
+    #expect(seek.contains("\"seek\", 42, 0, 900)"))
+    #expect(PageMediaCommand.seek.script(token: "abc123def0", seconds: nil) == nil)
+  }
+
   @Test func skipsOnlyByTheOfferedLengths() {
     #expect(PageMediaCommand.skipSeconds(15) == 15)
     #expect(PageMediaCommand.skipSeconds(-30) == -30)

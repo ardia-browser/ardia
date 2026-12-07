@@ -258,7 +258,7 @@ internal class WebViewPageChromeClient(private val page: WebViewPage) : WebChrom
             callback.onCustomViewHidden()
             return
         }
-        page.mutableFullscreen.value = heldFullscreenVideo(page.webViewOrNull, view) {
+        page.mutableFullscreen.value = heldFullscreenVideo(page.webViewOrNull, view, PageMediaFullscreenPlayback(page.media) { page.state.value.title }) {
             if (page.mutableFullscreen.value?.view === view) {
                 page.mutableFullscreen.value = null
                 callback.onCustomViewHidden()

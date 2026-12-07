@@ -45,6 +45,23 @@ class PageMediaFramesTest {
     }
 
     @Test
+    fun aSeekSendsAWholeSecondAndRefusesANegativeOrUnreadableOne() {
+        val frames = PageMediaFrames<String>()
+        heard(frames, "top", """{"type":"media","token":"aaaaaaaa","state":"playing","duration":60,"plays":1}""", 1)
+        assertEquals(42, order(frames, "seek", 41.6)!!.second.getInt("seconds"))
+        assertEquals(0, order(frames, "seek", 0.0)!!.second.getInt("seconds"))
+        for (seconds in listOf(null, -1.0, Double.NaN, Double.POSITIVE_INFINITY, 8.0 * 24 * 3600)) assertNull("$seconds", order(frames, "seek", seconds))
+    }
+
+    @Test
+    fun aRateSendsHundredthsBetweenAQuarterAndFourTimes() {
+        val frames = PageMediaFrames<String>()
+        heard(frames, "top", """{"type":"media","token":"aaaaaaaa","state":"playing","duration":60,"plays":1}""", 1)
+        assertEquals(125, order(frames, "rate", 1.25)!!.second.getInt("seconds"))
+        for (rate in listOf(null, 0.1, 4.5, Double.NaN)) assertNull("$rate", order(frames, "rate", rate))
+    }
+
+    @Test
     fun theNewestPlayingSessionWinsAndAPausedOneKeepsWhenItPaused() {
         val frames = PageMediaFrames<String>()
         heard(frames, "a", """{"type":"media","token":"aaaaaaaa","state":"playing","plays":1}""", 10)

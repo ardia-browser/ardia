@@ -143,7 +143,10 @@ function page({ keepsPlaying = true, android = false, sound = false } = {}) {
       return this.length;
     }
     get playbackRate() {
-      return 1;
+      return this.rate ?? 1;
+    }
+    set playbackRate(value) {
+      this.rate = value;
     }
     webkitSupportsPresentationMode(mode) {
       return mode === "picture-in-picture";
@@ -1000,6 +1003,29 @@ test("a pause that names another playback does nothing", () => {
   one.deliver({ token: one.token, name: "pause", stamp: playback, answer: 7 });
   assert.equal(one.sent.filter((body) => body.type === "answer").at(-1).value, 1);
   assert.equal(one.video.paused, true);
+});
+
+test("a seek moves the playing video to the asked second, held inside its length, and refuses a negative or unreadable one", () => {
+  const one = androidPlaying(true);
+  one.video.length = 120;
+  one.deliver({ token: one.token, name: "seek", seconds: 42, answer: 8 });
+  assert.equal(one.video.currentTime, 42);
+  one.deliver({ token: one.token, name: "seek", seconds: 500, answer: 9 });
+  assert.equal(one.video.currentTime, 119.75);
+  one.deliver({ token: one.token, name: "seek", seconds: -3, answer: 10 });
+  assert.equal(one.sent.filter((body) => body.type === "answer").at(-1).value, 0);
+  one.deliver({ token: one.token, name: "seek", seconds: "soon", answer: 11 });
+  assert.equal(one.sent.filter((body) => body.type === "answer").at(-1).value, 0);
+  assert.equal(one.video.currentTime, 119.75);
+});
+
+test("a rate command sets the playing video's speed in hundredths and refuses one outside a quarter to four times", () => {
+  const one = androidPlaying(true);
+  one.deliver({ token: one.token, name: "rate", seconds: 150, answer: 12 });
+  assert.equal(one.video.playbackRate, 1.5);
+  one.deliver({ token: one.token, name: "rate", seconds: 500, answer: 13 });
+  assert.equal(one.sent.filter((body) => body.type === "answer").at(-1).value, 0);
+  assert.equal(one.video.playbackRate, 1.5);
 });
 
 const engineResumes = (one, ...elements) => elements.forEach((element) => browserResumes(one, element));

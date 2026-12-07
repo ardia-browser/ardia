@@ -438,7 +438,7 @@
     if (from !== token) return false;
     if (name === "floating") return controls.floatingCommand(elementId, scope, action, seconds);
     noteNativeClock(clock);
-    const element = ["play", "pause", "skip"].includes(name) && generationOf(stamp) > 0 ? controls.resolve(stamp, name === "play") : pick();
+    const element = ["play", "pause", "skip", "seek", "rate"].includes(name) && generationOf(stamp) > 0 ? controls.resolve(stamp, name === "play") : pick();
     if (controls.handles(name)) return controls.command(element, name, stamp, request, deadline);
     switch (name) {
       case "leave": {
@@ -555,6 +555,11 @@
         schedule();
         return true;
       }
+      case "seek":
+      case "rate":
+        if (otherPlayback(element, stamp) || !controls.adjust(element, name, seconds)) return false;
+        schedule();
+        return true;
       case "pictureInPicture": {
         controls.interrupted(element, true);
         const generation = generationOf(stamp);

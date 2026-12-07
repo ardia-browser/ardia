@@ -155,6 +155,17 @@ class PageMediaPublisher<R : Any>(
         return post(order.reply, order.message)
     }
 
+    fun videoClock(): VideoClock? {
+        val frame = intake.frames.best() ?: return null
+        val report = frame.report
+        if (report.state == PageMediaState.None) return null
+        val playing = report.state == PageMediaState.Playing
+        val moved = if (playing) (clock() - frame.updatedAt).coerceAtLeast(0) / 1000.0 * report.rate else 0.0
+        val duration = report.duration
+        val position = (report.position + moved).let { if (duration != null) it.coerceAtMost(duration) else it }
+        return VideoClock(position, duration, playing, report.rate, report.inPlayer, report.popOut, report.title, report.aspect)
+    }
+
     fun refresh(): Boolean {
         val order = intake.frames.refreshOrder() ?: return false
         return post(order.reply, order.message)

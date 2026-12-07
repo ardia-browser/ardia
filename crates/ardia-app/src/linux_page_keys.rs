@@ -202,7 +202,6 @@ pub const CHROMIUM_RUNS_ON_LINUX_PAGES: &[&str] = &[
     "print",
     "printWithSystemDialog",
     "savePage",
-    "installPageAsApp",
     "taskManager",
     "caretBrowsing",
 ];

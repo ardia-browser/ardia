@@ -507,6 +507,7 @@ impl PanelRow {
         let click = self.on_click.filter(|_| pressable);
         div()
             .id(ElementId::Name(self.id))
+            .when(pressable, |this| this.a11y_button(self.title.clone()))
             .debug_selector(move || selector)
             .min_h(px(panel::ROW_HEIGHT))
             .mx(px(panel::ROW_INSET))

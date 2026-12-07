@@ -132,12 +132,42 @@ impl AppCoordinator {
             PageCommand::Print | PageCommand::PrintWithSystemDialog => page_file::print(tab),
             PageCommand::SavePage => self.save_webkit_page(tab)?,
             PageCommand::InstallPageAsApp => {
-                return Err("A WebKit page can't be installed as an app".into());
+                self.show_page_command_toast(
+                    tab,
+                    "This page can't be installed as an app",
+                    ToastKind::Error,
+                );
+                return Ok(());
             }
         };
         opened
             .then_some(())
             .ok_or_else(|| "the page isn't open".into())
+    }
+
+    fn show_page_command_toast(&self, tab: &TabId, message: &str, kind: ToastKind) {
+        let state = self.store.snapshot();
+        let Some(window) = state
+            .tab(tab.as_str())
+            .map(|page| page.window_id.clone())
+            .or_else(|| {
+                state
+                    .focus_order
+                    .iter()
+                    .find(|w| state.window(w.as_str()).is_some_and(|w| w.kind.has_tabs()))
+                    .cloned()
+            })
+        else {
+            return;
+        };
+        let toast = ardia_ui::popovers::toast::toast(
+            message.to_owned(),
+            kind,
+            None,
+            ardia_state::store::now_ms(),
+        );
+        self.dispatch_quietly(Action::PushToast { window, toast });
+        self.mark_dirty();
     }
 
     pub(crate) fn report_webkit_save_page_failure(&self, tab: &TabId, failure: SavePageFailure) {

@@ -819,7 +819,13 @@ pub fn site_controls_panel(
             body.push(
                 PanelRow::new("site-install-app", "Install Page as App…")
                     .icon("square.and.arrow.down.on.square")
-                    .on_click(close_then(c, vec![Msg::command("installPageAsApp")]))
+                    .on_click(close_then(
+                        c,
+                        vec![Msg::Command(SharedString::from(format!(
+                            "installPageAsApp:{}",
+                            tab.id
+                        )))],
+                    ))
                     .render(c),
             );
         }

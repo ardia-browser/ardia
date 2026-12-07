@@ -97,6 +97,14 @@ impl AppCoordinator {
     pub fn run_page_command(&self, tab: &TabId, command: PageCommand) -> Result<(), String> {
         if command == PageCommand::InstallPageAsApp {
             ardia_telemetry::counts::count("install_page_as_app");
+            if self
+                .store
+                .snapshot()
+                .tab(tab.as_str())
+                .is_some_and(|t| t.profile_id.is_incognito())
+            {
+                return Err("incognito pages can't be installed as apps".into());
+            }
         }
         if self.internal_page_of(tab).is_some() {
             return Err("Ardia's own pages don't support this command".into());

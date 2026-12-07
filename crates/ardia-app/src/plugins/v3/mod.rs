@@ -12,16 +12,20 @@ pub mod extensions_round;
 pub mod grants;
 pub mod host;
 pub mod hot_reload;
-pub mod inflight;
 pub mod inspector;
 pub mod journal;
 pub mod lane;
 pub mod manager;
 pub mod manifest;
+pub mod migrate;
+pub mod official;
 pub mod pillars;
 pub mod pillars_shared;
+pub mod program_decls;
+pub mod programs;
 pub mod safe_mode;
 pub mod scripts;
+pub mod settings_route;
 pub mod staging;
 pub mod style_shim;
 pub mod suspension;
@@ -31,41 +35,37 @@ pub mod url_match;
 pub mod webkit_bridge;
 
 #[cfg(test)]
-mod attempt_tests;
-#[cfg(test)]
 mod bridge_tests;
 #[cfg(test)]
-mod cleanup_tests;
+mod bridge_wire_tests;
 #[cfg(test)]
 mod confine_tests;
 #[cfg(test)]
-mod defer_tests;
+mod extensions_tests;
 #[cfg(test)]
 mod fake_engine;
+#[cfg(all(test, unix))]
+mod official_guard_tests;
+#[cfg(all(test, unix))]
+mod official_repair_tests;
 #[cfg(test)]
-mod hardening_tests;
-#[cfg(test)]
-mod inflight_tests;
-#[cfg(test)]
-mod late_tests;
+mod ownership_tests;
 #[cfg(test)]
 mod page_assets_tests;
+#[cfg(test)]
+mod page_scripts_tests;
 #[cfg(test)]
 mod park_tests;
 #[cfg(test)]
 mod pillars_tests;
 #[cfg(test)]
-mod reply_tests;
+mod programs_tests;
 #[cfg(test)]
 mod review_live_tests;
 #[cfg(test)]
-mod review_tests;
-#[cfg(test)]
-mod rollback_tests;
-#[cfg(test)]
 mod safe_mode_tests;
 #[cfg(test)]
-mod settle_tests;
+mod staging_tests;
 #[cfg(test)]
 mod suspension_tests;
 #[cfg(test)]
@@ -211,6 +211,38 @@ pub fn start_in_background(manager: &Arc<Manager>, safe_mode: Option<safe_mode::
     if spawned.is_err() {
         log::warn!(target: "ardia_app::plugins::v3", "couldn't start programmable plugins");
     }
+}
+
+pub fn deliver_official_in_background(
+    manager: &Arc<Manager>,
+    name: &str,
+) -> futures::channel::oneshot::Receiver<Result<(), String>> {
+    let (answer, reply) = futures::channel::oneshot::channel();
+    let cancel = manager.begin_official_install(name);
+    let cancel_for_thread = Arc::clone(&cancel);
+    let worker = Arc::clone(manager);
+    let plugin = name.to_owned();
+    let spawned = crate::counted::thread_under(
+        "ardia-plugins-v3-official",
+        crate::counted::token(),
+        move || {
+            let delivered = worker
+                .deliver_official_with_cancel(
+                    &plugin,
+                    &crate::plugins::official::HttpDownload,
+                    Arc::clone(&cancel_for_thread),
+                )
+                .map(|_| ());
+            worker.end_official_install(&plugin, &cancel_for_thread);
+            worker.notify_changed();
+            let _ = answer.send(delivered);
+        },
+    );
+    if spawned.is_err() {
+        manager.end_official_install(name, &cancel);
+        log::warn!(target: "ardia_app::plugins::v3", "couldn't start the official plugin download");
+    }
+    reply
 }
 
 fn plugin_look(

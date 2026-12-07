@@ -8,7 +8,7 @@ Elysia routes, Better Auth sessions and PostgreSQL. It stores only ciphertext; t
 
 | Route | What it does |
 | --- | --- |
-| `GET /healthz` | `{ ok, db }`, `503` when Postgres doesn't answer |
+| `GET /healthz` | `{ ok: true }` liveness; never touches Postgres |
 | `/api/auth/*` | Better Auth, allow-listed to `POST sign-up/email`, `POST sign-in/email`, `POST sign-out`, `GET verify-email` and `POST send-verification-email` (3 per address per 10 minutes); every other path is `404` (bearer tokens in `set-auth-token`) |
 | `GET /api/v1/prelogin?email=` | The account's KDF settings, or a stable decoy for an unknown email |
 | `GET /api/v1/vault/session` | `{ userId, email, sessionId, expiresAt }` for the bearer session |

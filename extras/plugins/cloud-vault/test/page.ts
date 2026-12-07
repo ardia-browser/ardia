@@ -151,7 +151,6 @@ export class Page {
       document,
       chrome,
       location: { origin },
-      crypto: globalThis.crypto,
       Event: class {
         type: string;
         constructor(type: string) {
@@ -198,10 +197,6 @@ export class Page {
     const panel = host?.shadow?.children.find((node) => node.tagName === "DIV");
     if (!panel) throw new Error("the picker isn't showing");
     return panel;
-  }
-
-  token(): string {
-    return String(this.sent[0]?.document ?? "");
   }
 
   send(message: Message): unknown {

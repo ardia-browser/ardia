@@ -115,11 +115,9 @@ Every item row on the server is `(user_id, item_id, kind, version, revision, del
 - **Revision** is a per-user counter. Writes lock the user's `vault_cursors` row (`SELECT … FOR UPDATE`), so
   revisions are handed out in commit order and a reader with `since = n` never misses a later commit.
 - **Pull**: `GET /api/v1/vault/items?since=<cursor>&limit=<n>` returns envelopes and tombstones in revision
-  order with `nextRevision` and `hasMore`. The client checks every page (pull and sync replies alike): each
-  revision must be a safe integer above the cursor and above the one before it, `nextRevision` must equal the
-  last revision it sent (or `since` for an empty page), and `hasMore` must come with progress. The cursor only
-  ever moves to the last revision actually applied, and a sync stops after 100 pages. A page that breaks any of
-  these stops sync with an error, so a hostile server can neither skip updates nor keep the client looping.
+  order with `nextRevision` and `hasMore`. The client ignores the server's `nextRevision`: its cursor only ever
+  moves to the highest revision it actually applied, so a hostile server can't make it skip updates, and a page
+  that sets `hasMore` without advancing the cursor ends the pull instead of looping.
 - **Optimistic concurrency**: every write names `expectedVersion`. A mismatch returns `409` with
   `{conflicts, stale, conflictsTruncated, missing}`; nothing is written. `conflicts` carries full envelopes up to
   the same 2 MiB response budget pages use (always at least one), and the rest come back in `stale` as
@@ -166,15 +164,18 @@ Every item row on the server is `(user_id, item_id, kind, version, revision, del
   seen again on retry is rebased instead of skipped. Writes run one at a time.
 - **Storage budget**: Ardia caps each plugin's storage at 4 MiB (`MAX_STORE_BYTES` in
   `crates/ardia-app/src/plugins/v3/host/storage.rs`), settings included. Cloud Vault keeps the serialized vault
-  at most 4 MiB minus 64 KiB of headroom and refuses (before writing) a change that would pass it, asking the user
-  to delete items. That, not the server's 16 MiB quota, bounds how much one Mac can cache.
+  at most 4 MiB minus 64 KiB and refuses (before writing) a change that would grow it past that, asking the user
+  to delete items. A delete drops the item's ciphertext from the local copy, so it always shrinks the vault and
+  goes through even when the vault is full. A change that leaves the state as it was (such as recording a fill
+  within a day of the last one, checked against the decrypted copy before any crypto) skips the disk write. That, not the server's 16 MiB quota, bounds how much one Mac can cache.
 - **Lock races**: the vault counts locks. Unlock, item decrypts, saves and sync capture the count before every
   crypto call and drop the answer (wiping any returned key) when a lock landed in between, so a late reply
   can't reinstall the vault key or repopulate items. Fills, verification-code copies, sign-in and re-auth capture
   the controller's lock epoch before their first await and check it after every one, so a lock mid-way never
   releases a password, writes the clipboard (a code that raced a lock is cleared again) or installs a key.
 - **One at a time**: syncs are single-flight (a sync asked for while one runs gets one more pass afterwards), and
-  sign-up, sign-in, re-auth, unlock and sign-out run in order. Key setup is bound to the session token, user id
+  sign-up, sign-in, re-auth, unlock, sign-out and changing the server run in order, and each sign-in keeps the
+  server it started on, so changing servers mid-sign-in can never send one server's token to another. Key setup is bound to the session token, user id
   and epoch that started it, so two sign-ins started together can't store one account's key under another. The panel clears its editor, search, selection, typed
   secrets and error banners on every lock or account change, and a generated password that arrives after a
   lock or after the editor closed is discarded.
@@ -192,8 +193,12 @@ Every item row on the server is `(user_id, item_id, kind, version, revision, del
   `POST /api/auth/sign-out`, `GET /api/auth/verify-email` and `POST /api/auth/send-verification-email`. Every other
   `/api/auth/*` path answers `404` before Better Auth sees it, even with a valid bearer token, so
   `list-sessions` can't leak session tokens and `update-user` can't rewrite an account.
-- **The account's `kdf` is write-once**: a `databaseHooks.user.update.before` hook refuses any update that
-  carries `kdf`, and a Postgres trigger (`user_kdf_write_once`) refuses any `UPDATE` that changes it.
+- **The account's `kdf` is write-once**: `update-user` is unreachable, and a Postgres trigger
+  (`user_kdf_write_once`) refuses any `UPDATE` that changes it.
+- **Unverified sign-ups can't squat an address**: when verification is required, signing up with an email whose
+  account is still unverified and has no vault key deletes that placeholder first (its sessions cascade, and
+  Better Auth binds each emailed link to the old user id, so those links stop working). A verified account, or
+  one that holds a vault key, is never touched.
 - A `401` while signed in marks the session expired without touching local data. The panel shows "Session
   expired — Sign in again to resume sync"; the master password signs in again for the same account
   (`Controller.reauthenticate`, refused if the server answers with a different user id), stores the new token,
@@ -244,11 +249,14 @@ the focused window) and forwards it with `ardiaPluginBridge.request`. The plugin
 `src/autofill.ts`) refuses anything not sourced from the background, any frame but 0, any unfocused or
 inactive tab, any origin that differs from the `ardia/tabs` active URL, and any non-https page except
 loopback. Queries return titles and usernames only; a fill returns a login only when it matches the page.
-Plugin-started fills (the Fill command) send only an item id; the companion first asks the page for its
-per-document token, asks for the login with that token, and the plugin echoes the token back. Before typing,
-the page script checks that the token is its own (a navigation loads a new script with a new token), that its
-origin is unchanged, that it still has focus and that the field focused when the fill started still is. The
-companion also rechecks that the same tab is still active and focused. Every fill needs a document token. Submitted logins are captured in memory (at
+Each fill is bound to the form it was asked for: the page script captures the focused field, its form and the
+username, password and code fields with a generation that any new picker or hide bumps, and types only if those
+fields are still connected, visible and in the same form, and focus hasn't moved to another form. Plugin-started
+fills (the Fill command) send only an item id; the companion first asks the page to identify itself, and the
+page answers with a request number for its focused field; the fill must carry that document's newest number and
+the tab origin it was checked for, so a navigation or a later request drops it. Before typing, the page script
+also checks that its origin is unchanged and that it still has focus, and the companion rechecks that the same
+tab is still active and focused. Submitted logins are captured in memory (at
 most 3, wiped on lock) and offered in the panel as Save or Update.
 
 **Panel.** A right dock (`src/panel.tsx`) with sign-in, unlock (masked entry), search, per-site matches, item

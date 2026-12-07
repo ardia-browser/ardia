@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { VerificationMessage } from "../src/auth.ts";
 import { ConfigError, readConfig } from "../src/config.ts";
 import { webhookSender } from "../src/mail.ts";
-import { BASE, STORES, call, envelope, harness, signUp } from "./support.ts";
+import { BASE, KDF, STORES, call, envelope, harness, password, signUp } from "./support.ts";
 
 const WRAPPED = envelope();
 const ENV = { BETTER_AUTH_SECRET: "s".repeat(32), BETTER_AUTH_URL: "https://vault.example", DATABASE_URL: "postgres://x" };
@@ -25,6 +25,51 @@ for (const store of STORES) {
     const accepted = await call(h, "PUT", "/api/v1/vault/key", { expectedKeyVersion: 0, wrappedKey: WRAPPED }, token);
     assert.equal(accepted.status, 200);
     assert.equal(accepted.body.keyVersion, 1);
+    await h.close();
+  });
+
+  test(`${store}: signing up over an unverified placeholder replaces it, ending its sessions and its emailed link`, async () => {
+    const sent: VerificationMessage[] = [];
+    const h = await harness(store, { requireEmailVerification: true, sendVerificationEmail: async (message) => void sent.push(message) });
+    const squatter = await signUp(h, "owner@example.com");
+    const again = await call(h, "POST", "/api/auth/sign-up/email", { email: "Owner@Example.com", password: password("real owner"), name: "owner", kdf: KDF });
+    assert.equal(again.status, 200);
+    const owner = { token: again.headers.get("set-auth-token") ?? again.body.token, userId: again.body.user.id };
+    assert.notEqual(owner.userId, squatter.userId);
+    assert.equal((await call(h, "GET", "/api/v1/vault/session", undefined, squatter.token)).status, 401);
+    const stale = new URL(sent[0].url);
+    await call(h, "GET", stale.pathname + stale.search);
+    assert.equal((await call(h, "PUT", "/api/v1/vault/key", { expectedKeyVersion: 0, wrappedKey: WRAPPED }, owner.token)).status, 403);
+    const fresh = new URL(sent[1].url);
+    await call(h, "GET", fresh.pathname + fresh.search);
+    assert.equal((await call(h, "PUT", "/api/v1/vault/key", { expectedKeyVersion: 0, wrappedKey: WRAPPED }, owner.token)).status, 200);
+    await h.close();
+  });
+
+  test(`${store}: a verified account, or one that already holds a vault key, is never replaced by a new sign-up`, async () => {
+    const sent: VerificationMessage[] = [];
+    const h = await harness(store, { requireEmailVerification: true, sendVerificationEmail: async (message) => void sent.push(message) });
+    const verified = await signUp(h, "kept@example.com");
+    const link = new URL(sent[0].url);
+    await call(h, "GET", link.pathname + link.search);
+    const keyed = await signUp(h, "keyed@example.com");
+    assert.equal((await h.repo.createKey(keyed.userId, WRAPPED)).ok, true);
+    for (const [email, account] of [["kept@example.com", verified], ["keyed@example.com", keyed]] as const) {
+      const again = await call(h, "POST", "/api/auth/sign-up/email", { email, password: password("intruder"), name: email, kdf: KDF });
+      assert.notEqual(again.body?.user?.id, account.userId);
+      const session = await call(h, "GET", "/api/v1/vault/session", undefined, account.token);
+      assert.notEqual(session.status, 401, email);
+      assert.equal(await h.repo.reclaimUnverified(email), false);
+    }
+    await h.close();
+  });
+
+  test(`${store}: servers that don't require verification never reclaim an account on sign-up`, async () => {
+    const h = await harness(store, { requireEmailVerification: false });
+    const first = await signUp(h, "first@example.com");
+    const again = await call(h, "POST", "/api/auth/sign-up/email", { email: "first@example.com", password: password("second"), name: "x", kdf: KDF });
+    assert.notEqual(again.status, 200);
+    assert.equal((await call(h, "GET", "/api/v1/vault/session", undefined, first.token)).status, 200);
     await h.close();
   });
 

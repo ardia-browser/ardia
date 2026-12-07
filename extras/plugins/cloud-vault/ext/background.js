@@ -59,14 +59,14 @@ bridge.on("autofill.offer", async (payload) => {
   if (!itemId || !tab) return;
   const expectOrigin = new URL(tab.url).origin;
   const page = await chrome.tabs.sendMessage(tab.id, { type: "identify" }, { frameId: 0 }).catch(() => null);
-  if (!page || typeof page.document !== "string" || page.origin !== expectOrigin || !Number.isSafeInteger(page.request)) return;
-  const sender = { url: tab.url, frameId: 0, tabActive: await focused(tab), document: page.document };
+  if (!page || page.origin !== expectOrigin || !Number.isSafeInteger(page.request)) return;
+  const sender = { url: tab.url, frameId: 0, tabActive: await focused(tab) };
   const answer = await bridge.request("autofill.fill", { sender, itemId }).catch(() => null);
-  if (!answer || answer.ok !== true || answer.document !== page.document) return;
+  if (!answer || answer.ok !== true) return;
   const still = await activeTab();
   if (!still || still.id !== tab.id || new URL(still.url).origin !== expectOrigin || !(await focused(still))) return;
   chrome.tabs
-    .sendMessage(tab.id, { type: "fill", document: page.document, request: page.request, expectOrigin, username: answer.username, password: answer.password, totp: answer.totp }, { frameId: 0 })
+    .sendMessage(tab.id, { type: "fill", request: page.request, expectOrigin, username: answer.username, password: answer.password, totp: answer.totp }, { frameId: 0 })
     .catch(() => {});
 });
 

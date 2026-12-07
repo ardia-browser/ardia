@@ -103,7 +103,7 @@ export async function harness(store: Store, options: HarnessOptions = {}): Promi
   } else {
     const tables: Record<string, Record<string, unknown>[]> = { user: [], session: [], account: [], verification: [], rateLimit: [] };
     database = memoryAdapter(tables);
-    repo = new MemoryRepository(() => tables.user as { id: string; email: string; kdf?: string }[], now);
+    repo = new MemoryRepository(tables, now);
   }
   const allowedOrigins = options.allowedOrigins ?? ["https://allowed.example"];
   const auth = createAuth({ database, secret: SECRET, baseURL: BASE, trustedOrigins: allowedOrigins, rateLimit: options.authRateLimit ?? false, rateLimitStorage: "memory", sendVerificationEmail: options.sendVerificationEmail });

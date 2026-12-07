@@ -5,17 +5,12 @@ import { VaultCryptoError, deriveAccountKeys, isTombstone, newVaultKey, openItem
 import type { AccountKeys } from "./crypto.ts";
 import { isKind, normalizePayload, validId } from "./items.ts";
 import type { Kind, Login, Payload, VaultItem } from "./items.ts";
-import { MAX_VERSION } from "./pages.ts";
 
 export const STATE_KEY = "vault";
 export const HOST_STORAGE_BYTES = 4 * 1024 * 1024;
 export const STORAGE_HEADROOM_BYTES = 64 * 1024;
 export const VAULT_STORAGE_BUDGET = HOST_STORAGE_BYTES - STORAGE_HEADROOM_BYTES;
-export const DELETE_HEADROOM_BYTES = 128 * 1024;
-export const VAULT_WRITE_BUDGET = VAULT_STORAGE_BUDGET - DELETE_HEADROOM_BYTES;
 export const LAST_USED_EVERY_MS = 24 * 60 * 60 * 1000;
-
-export type WritePurpose = "write" | "delete";
 
 export type Pending = { id: string; kind: Kind; baseVersion: number; version: number; data: string; deleted: boolean; updatedAt: number };
 
@@ -81,9 +76,9 @@ function validState(value: unknown, server: string, userId: string): LocalState 
   return { ...state, pending };
 }
 
-function copyOf(state: LocalState): { copy: LocalState; size: number } {
+function copyOf(state: LocalState): { copy: LocalState; text: string } {
   const text = JSON.stringify(state);
-  return { copy: JSON.parse(text) as LocalState, size: text.length };
+  return { copy: JSON.parse(text) as LocalState, text };
 }
 
 export class Vault {
@@ -121,10 +116,10 @@ export class Vault {
     return next;
   }
 
-  async commit(next: LocalState, purpose: WritePurpose = "write"): Promise<void> {
-    const { copy, size } = copyOf(next);
-    const limit = purpose === "delete" ? VAULT_STORAGE_BUDGET : VAULT_WRITE_BUDGET;
-    if (size > VAULT_STORAGE_BUDGET || (size > limit && size > JSON.stringify(this.state).length)) {
+  async commit(next: LocalState, before = JSON.stringify(this.state)): Promise<void> {
+    const { copy, text } = copyOf(next);
+    if (text === before) return;
+    if (text.length > VAULT_STORAGE_BUDGET && text.length > before.length) {
       throw new StorageError(`Cloud Vault couldn't save that change: this Mac's copy of the vault would pass the ${HOST_STORAGE_BYTES / 1024 / 1024} MiB plugin storage limit. Delete some items and try again.`);
     }
     try {
@@ -136,11 +131,12 @@ export class Vault {
     this.state = copy;
   }
 
-  transact<T>(work: (txn: Txn) => Promise<T>, purpose: WritePurpose = "write"): Promise<T> {
+  transact<T>(work: (txn: Txn) => Promise<T>): Promise<T> {
     return this.exclusive(async () => {
-      const txn: Txn = { state: copyOf(this.state).copy, after: [] };
+      const { copy, text } = copyOf(this.state);
+      const txn: Txn = { state: copy, after: [] };
       const result = await work(txn);
-      await this.commit(txn.state, purpose);
+      await this.commit(txn.state, text);
       for (const effect of txn.after) effect();
       return result;
     });
@@ -311,7 +307,7 @@ export class Vault {
   }
 
   async seal(id: string, kind: Kind, payload: Payload | null, baseVersion: number, updatedAt: number): Promise<Pending> {
-    if (!Number.isSafeInteger(baseVersion) || baseVersion < 0 || baseVersion >= MAX_VERSION) throw new Error("this item has had more edits than the vault server allows; save it as a new item");
+    if (!Number.isSafeInteger(baseVersion) || baseVersion < 0) throw new Error("the item's version isn't valid");
     const version = baseVersion + 1;
     const key = this.key();
     const generation = this.lockGeneration;
@@ -355,10 +351,13 @@ export class Vault {
         if (current) txn.state.envelopes[id] = { ...current, deleted: true, data: "" };
       }
       txn.after.push(() => this.items.delete(id));
-    }, "delete");
+    });
   }
 
   touchLastUsed(id: string, at: number): Promise<boolean> {
+    const cached = this.items.get(id);
+    const lastUsedAt = cached?.kind === "login" ? (cached.data as Login).lastUsedAt : undefined;
+    if (!cached || cached.kind !== "login" || (lastUsedAt && at - lastUsedAt < LAST_USED_EVERY_MS)) return Promise.resolve(false);
     return this.transact(async (txn) => {
       const pending = txn.state.pending[id];
       const current = txn.state.envelopes[id];

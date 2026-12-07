@@ -1,7 +1,9 @@
 import { VaultApi } from "../src/api.ts";
 import { AuthClient } from "../src/auth.ts";
 import type { CryptoBackend } from "../src/backend.ts";
+import { fromBase64, toBase64Url } from "../src/bytes.ts";
 import { normalizePayload } from "../src/items.ts";
+import { syncNow } from "../src/sync.ts";
 import { Vault } from "../src/vault.ts";
 import { FakeServer } from "./fakeServer.ts";
 import { backend, clock, fromFetch, memorySecrets, memoryStorage } from "./helpers.ts";
@@ -93,4 +95,19 @@ export function holdReply(server: FakeServer, path: string) {
     await held;
   };
   return { arrived, release };
+}
+
+export function tamper(data: string): string {
+  const raw = fromBase64(data);
+  raw[raw.length - 1] ^= 1;
+  return toBase64Url(raw);
+}
+
+export async function synced(email: string) {
+  const server = new FakeServer();
+  const time = clock();
+  const a = await device(server, email, true, time);
+  const item = await a.vault.save("login", login("Bank", "trusted"));
+  await syncNow(a.vault, a.api);
+  return { server, time, a, item, user: server.user(email) };
 }

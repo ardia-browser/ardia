@@ -1,13 +1,14 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
+import { test } from "node:test";
 
-import { VaultApi } from "../src/api.ts";
+import { ConflictError, VaultApi } from "../src/api.ts";
 import { AuthClient, SESSION_SECRET } from "../src/auth.ts";
 import { fromBase64, toBase64Url } from "../src/bytes.ts";
 import type { Login } from "../src/items.ts";
-import { syncNow } from "../src/sync.ts";
+import { SyncProtocolError } from "../src/pages.ts";
+import { pull, syncNow } from "../src/sync.ts";
 import { RollbackError, STATE_KEY } from "../src/vault.ts";
-import { PASSWORD, SERVER, device, login } from "./devices.ts";
+import { PASSWORD, SERVER, device, holdReply, login, synced, tamper } from "./devices.ts";
 import { FakeServer, SERVER_MAX_RESPONSE } from "./fakeServer.ts";
 import { backend, clock, fromFetch } from "./helpers.ts";
 
@@ -198,4 +199,163 @@ test("the session token lives in secrets, sign-in errors are friendly, and sign-
   assert.ok(sent && !sent.body.includes(PASSWORD));
   assert.throws(() => new VaultApi("http://vault.example.com", fromFetch(server.fetch)), /https/);
   assert.equal(new VaultApi("http://localhost:3000/", fromFetch(server.fetch)).server, "http://localhost:3000");
+});
+
+async function seeded(email: string) {
+  const server = new FakeServer();
+  const a = await device(server, email, true);
+  for (let n = 0; n < 4; n++) await a.vault.save("login", login(`Site ${n}`, `pw-${n}`));
+  await syncNow(a.vault, a.api);
+  const b = await device(server, email, false);
+  const items = [...server.user(email).items.values()].sort((x, y) => x.revision - y.revision);
+  return { b, items };
+}
+
+test("the cursor only advances to the highest revision applied, whatever the server's cursor claims", async () => {
+  const { b, items } = await seeded("jump@example.com");
+  const honest = b.api.pull.bind(b.api);
+  b.api.pull = async () => ({ items: [items[0]], nextRevision: items[3].revision + 1000, hasMore: false });
+  await pull(b.vault, b.api);
+  assert.equal(b.vault.state.cursor, items[0].revision);
+  b.api.pull = honest;
+  await syncNow(b.vault, b.api);
+  assert.equal(b.vault.list().length, 4);
+  assert.equal(b.vault.state.cursor, items[3].revision);
+});
+
+test("hasMore without progress stops the pull, and an unreadable page changes nothing", async () => {
+  const { b } = await seeded("stuck@example.com");
+  let calls = 0;
+  b.api.pull = async (since) => {
+    calls++;
+    return { items: [], nextRevision: since, hasMore: true };
+  };
+  assert.equal(await pull(b.vault, b.api), 0);
+  assert.equal(calls, 1);
+  b.api.pull = async () => JSON.parse('{"items":"nope","hasMore":false}');
+  await assert.rejects(pull(b.vault, b.api), SyncProtocolError);
+  assert.equal(b.vault.state.cursor, 0);
+});
+
+test("an unauthenticated 409 with another kind never discards a queued delete", async () => {
+  const { a, item, user } = await synced("forged-409@example.com");
+  await a.vault.remove(item.id);
+  const queued = { ...a.vault.state.pending[item.id] };
+  const known = user.items.get(item.id)!;
+  const forged = { ...known, kind: "note", version: known.version + 1, revision: known.revision + 1, data: tamper(known.data) };
+  const honest = a.api.sync.bind(a.api);
+  a.api.sync = async () => {
+    throw new ConflictError({ conflicts: [forged] });
+  };
+  await assert.rejects(syncNow(a.vault, a.api), /kept changing/);
+  assert.deepEqual(a.vault.state.pending[item.id], queued);
+  assert.ok(a.vault.rejected.has(item.id));
+  a.api.sync = honest;
+  await syncNow(a.vault, a.api);
+  assert.deepEqual(a.vault.state.pending, {});
+  assert.equal(user.items.get(item.id)?.deleted, true);
+});
+
+function forge(user: ReturnType<FakeServer["user"]>, id: string, fields: { deleted: boolean; data: string; version?: number }) {
+  const current = user.items.get(id)!;
+  user.cursor += 1;
+  user.items.set(id, { ...current, ...fields, version: fields.version ?? current.version + 1, revision: user.cursor });
+}
+
+test("a server can't forge a deletion: unauthenticated tombstones never erase a trusted item", async () => {
+  const { a, item, user } = await synced("forge-tomb@example.com");
+  const random = toBase64Url(Uint8Array.of(1, ...(await backend.random(300))));
+  forge(user, item.id, { deleted: true, data: random });
+  const report = await syncNow(a.vault, a.api);
+  assert.equal(report.rejected, 1);
+  assert.equal((a.vault.items.get(item.id)?.data as Login).password, "trusted");
+  assert.equal(a.vault.state.envelopes[item.id].deleted, false);
+  assert.equal(a.vault.state.envelopes[item.id].version, 1);
+});
+
+test("flipping the deleted flag on real ciphertext is caught in both directions", async () => {
+  const { a, item, user } = await synced("flip@example.com");
+  const real = user.items.get(item.id)!;
+  await assert.rejects(a.vault.open(real.id, real.kind, real.version, real.data, true), /whether an item is deleted/);
+  await a.vault.remove(item.id);
+  const tombstone = a.vault.state.pending[item.id];
+  assert.equal(tombstone.deleted, true);
+  assert.equal(await a.vault.open(item.id, "login", tombstone.version, tombstone.data, true), null);
+  await assert.rejects(a.vault.open(item.id, "login", tombstone.version, tombstone.data, false), /whether an item is deleted/);
+});
+
+test("a genuine tombstone from another device is verified and removes the item", async () => {
+  const { server, time, a, item } = await synced("genuine@example.com");
+  const b = await device(server, "genuine@example.com", false, time);
+  await syncNow(b.vault, b.api);
+  await b.vault.remove(item.id);
+  await syncNow(b.vault, b.api);
+  const report = await syncNow(a.vault, a.api);
+  assert.equal(report.rejected, 0);
+  assert.equal(a.vault.items.has(item.id), false);
+  assert.equal(a.vault.state.envelopes[item.id].deleted, true);
+  const stored = server.user("genuine@example.com").items.get(item.id)!;
+  assert.ok(fromBase64(stored.data).length > 29);
+});
+
+test("409 entries for ids outside the submitted batch are ignored", async () => {
+  const { server, time, a, user } = await synced("scoped@example.com");
+  const other = await a.vault.save("login", login("Other", "v1"));
+  await syncNow(a.vault, a.api);
+  for (let n = 0; n < 100; n++) await a.vault.save("note", { title: `Note ${n}`, body: "x" });
+  time.advance(1000);
+  await a.vault.save("login", login("Other", "queued-edit"), other.id);
+  const original = server.apply.bind(server);
+  let forged = false;
+  server.apply = (owner, changes) => {
+    if (forged || changes.some((change) => change.id === other.id)) return original(owner, changes);
+    forged = true;
+    const victim = { ...user.items.get(other.id)!, version: 40, deleted: true, data: toBase64Url(Uint8Array.of(1, ...new Uint8Array(64))) };
+    return { ok: false as const, conflicts: [victim], missing: [other.id] };
+  };
+  const report = await syncNow(a.vault, a.api);
+  assert.ok(forged);
+  assert.deepEqual(report.resolutions, []);
+  assert.equal(report.rejected, 0);
+  assert.deepEqual(a.vault.state.pending, {});
+  assert.equal(a.vault.state.envelopes[other.id].version, 2);
+  assert.equal((a.vault.items.get(other.id)?.data as Login).password, "queued-edit");
+  assert.equal([...a.vault.items.values()].filter((entry) => entry.kind === "login" && (entry.data as Login).title === "Other").length, 1);
+});
+
+test("a delete the server reports missing stays deleted, keeps its version and is never counted as damaged", async () => {
+  const { a, item, user } = await synced("missing@example.com");
+  await a.vault.remove(item.id);
+  user.items.delete(item.id);
+  await syncNow(a.vault, a.api);
+  assert.deepEqual(a.vault.state.pending, {});
+  assert.equal(a.vault.state.envelopes[item.id].version, 1);
+  assert.equal(a.vault.state.envelopes[item.id].deleted, true);
+  assert.equal(a.vault.items.has(item.id), false);
+  a.vault.lock();
+  await a.vault.unlock(PASSWORD);
+  assert.equal(a.vault.items.has(item.id), false);
+  assert.equal(a.vault.damaged.size, 0);
+});
+
+test("deleting a login while its first upload is in flight deletes it on the server instead of resurrecting it", async () => {
+  const server = new FakeServer();
+  const time = clock();
+  const a = await device(server, "inflight@example.com", true, time);
+  const item = await a.vault.save("login", login("Fresh", "brand-new"));
+  const gate = holdReply(server, "/api/v1/vault/sync");
+  const syncing = syncNow(a.vault, a.api);
+  await gate.arrived;
+  await a.vault.remove(item.id);
+  gate.release();
+  await syncing;
+  await syncNow(a.vault, a.api);
+  assert.deepEqual(a.vault.state.pending, {});
+  assert.equal(a.vault.items.has(item.id), false);
+  const stored = server.user("inflight@example.com").items.get(item.id)!;
+  assert.equal(stored.deleted, true);
+  assert.equal(stored.version, 2);
+  const b = await device(server, "inflight@example.com", false, time);
+  await syncNow(b.vault, b.api);
+  assert.equal(b.vault.items.has(item.id), false);
 });

@@ -114,12 +114,6 @@ export function authConfig(options: AuthOptions) {
             return { data: { ...user, kdf: JSON.stringify(kdf), email: String(user.email).toLowerCase() } };
           },
         },
-        update: {
-          before: async (user: Record<string, unknown>) => {
-            if (user.kdf !== undefined) throw new APIError("FORBIDDEN", { message: "an account's key settings can't change after sign-up" });
-            return { data: user };
-          },
-        },
       },
     },
     plugins: [bearer({ requireSignature: false })],

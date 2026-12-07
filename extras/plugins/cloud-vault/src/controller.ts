@@ -197,13 +197,15 @@ export class Controller {
   }
 
   async configure(server: string, idleMinutes = this.settings.idleMinutes): Promise<boolean> {
-    const done = await this.run("Saving", async () => {
-      if (this.vault) throw new Error("sign out before changing the server");
-      this.useServer(server);
-      this.settings.idleMinutes = settingsOf({ idleMinutes }).idleMinutes;
-      await this.deps.storage.set(SETTINGS_KEY, this.settings);
-      return true;
-    });
+    const done = await this.run("Saving", () =>
+      this.transition(async () => {
+        if (this.vault) throw new Error("sign out before changing the server");
+        this.useServer(server);
+        this.settings.idleMinutes = settingsOf({ idleMinutes }).idleMinutes;
+        await this.deps.storage.set(SETTINGS_KEY, this.settings);
+        return true;
+      }),
+    );
     return done === true;
   }
 
@@ -214,7 +216,7 @@ export class Controller {
     while (this.syncing) await this.syncing.catch(() => {});
   }
 
-  private async open(signed: Signed, create: boolean, started: number): Promise<void> {
+  private async open(auth: AuthClient, signed: Signed, create: boolean, started: number): Promise<void> {
     let vault: Vault | null = null;
     let epoch = started;
     try {
@@ -224,18 +226,18 @@ export class Controller {
       this.still(epoch);
       vault = await Vault.load(this.deps.backend, this.deps.storage, signed.session.server, signed.session.userId, this.deps.now);
       this.still(epoch);
-      await this.establish(vault, signed, create, epoch);
+      await this.establish(auth.api, vault, signed, create, epoch);
       this.still(epoch);
       this.settings.email = signed.session.email;
       await this.deps.storage.set(SETTINGS_KEY, this.settings);
       this.still(epoch);
-      await this.auth.adopt(signed.session);
+      await auth.adopt(signed.session);
       this.still(epoch);
     } catch (error) {
       wipe(signed.keys.authKey, signed.keys.wrapKey);
       vault?.lock();
-      if (this.api.token === signed.session.token) await this.auth.signOut();
-      else await this.auth.discard(signed.session.token);
+      if (auth.api.token === signed.session.token) await auth.signOut();
+      else await auth.discard(signed.session.token);
       if (error instanceof ApiError && error.status === 403) throw new Error(VERIFY_EMAIL);
       throw error;
     }
@@ -244,8 +246,8 @@ export class Controller {
     await this.syncQuietly();
   }
 
-  private async establish(vault: Vault, signed: Signed, create: boolean, epoch: number): Promise<void> {
-    const api = this.api.as(signed.session.token);
+  private async establish(origin: VaultApi, vault: Vault, signed: Signed, create: boolean, epoch: number): Promise<void> {
+    const api = origin.as(signed.session.token);
     const spare = { authKey: signed.keys.authKey.slice(), wrapKey: signed.keys.wrapKey.slice() };
     const bound = <T>(value: T): T => {
       this.still(epoch);
@@ -272,7 +274,8 @@ export class Controller {
     return this.run("Creating your vault", () =>
       this.transition(async () => {
         const epoch = this.epoch;
-        await this.open(await this.auth.signUp(email, password, () => this.still(epoch)), true, epoch);
+        const auth = this.auth;
+        await this.open(auth, await auth.signUp(email, password, () => this.still(epoch)), true, epoch);
       }),
     );
   }
@@ -281,7 +284,8 @@ export class Controller {
     return this.run("Signing in", () =>
       this.transition(async () => {
         const epoch = this.epoch;
-        await this.open(await this.auth.signIn(email, password, { still: () => this.still(epoch) }), false, epoch);
+        const auth = this.auth;
+        await this.open(auth, await auth.signIn(email, password, { still: () => this.still(epoch) }), false, epoch);
       }),
     );
   }
@@ -315,21 +319,22 @@ export class Controller {
         const vault = this.vault;
         if (!vault) throw new Error("sign in first");
         const epoch = this.epoch;
+        const auth = this.auth;
         const current = () => {
           this.still(epoch);
           if (vault !== this.vault) throw new LockedError();
         };
-        const signed = await this.auth.signIn(this.settings.email, password, { expectedUserId: vault.state.userId, still: current });
+        const signed = await auth.signIn(this.settings.email, password, { expectedUserId: vault.state.userId, still: current });
         try {
           if (vault.unlocked) wipe(signed.keys.authKey, signed.keys.wrapKey);
           else await vault.unlockWith(signed.keys);
           current();
-          await this.auth.adopt(signed.session);
+          await auth.adopt(signed.session);
           current();
         } catch (error) {
           wipe(signed.keys.authKey, signed.keys.wrapKey);
           if (epoch !== this.epoch || vault !== this.vault) vault.lock();
-          await this.auth.discard(signed.session.token);
+          await auth.discard(signed.session.token);
           throw error;
         }
         this.sessionExpired = false;
@@ -351,11 +356,12 @@ export class Controller {
   private async endSession(): Promise<void> {
     this.epoch++;
     this.sessionExpired = false;
+    const auth = this.auth;
     this.vault?.lock();
     this.broker.clear();
     await this.deps.storage.set(STATE_KEY, null);
     this.vault = null;
-    await this.auth.signOut();
+    await auth.signOut();
   }
 
   signOut(): Promise<void | null> {

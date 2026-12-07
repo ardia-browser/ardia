@@ -3,7 +3,6 @@
   Object.defineProperty(globalThis, "__cloudVaultAutofill", { value: true });
 
   const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-  const DOCUMENT_TOKEN = crypto.randomUUID().replace(/-/g, "");
   const ORIGIN = location.origin;
   const USER_TYPES = new Set(["text", "email", "tel", ""]);
   const FIELD_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
@@ -15,9 +14,9 @@
   let offers = 0;
   let offer = null;
 
-  const ask = (message) => chrome.runtime.sendMessage({ ...message, document: DOCUMENT_TOKEN }).catch(() => ({ ok: false }));
+  const ask = (message) => chrome.runtime.sendMessage(message).catch(() => ({ ok: false }));
 
-  const samePage = (answer) => answer.document === DOCUMENT_TOKEN && location.origin === ORIGIN && document.visibilityState === "visible" && document.hasFocus();
+  const samePage = () => location.origin === ORIGIN && document.visibilityState === "visible" && document.hasFocus();
 
   const visible = (input) => {
     const box = input.getBoundingClientRect();
@@ -69,7 +68,7 @@
   };
 
   const fill = (answer, plan) => {
-    if (!answer || answer.ok !== true || !samePage(answer) || !intact(plan)) return;
+    if (!answer || answer.ok !== true || !samePage() || !intact(plan)) return;
     if (plan.password) {
       setValue(plan.username, answer.username);
       setValue(plan.password, answer.password);
@@ -183,7 +182,7 @@
     if (message.type === "identify") {
       const field = document.activeElement instanceof HTMLInputElement ? document.activeElement : null;
       offer = { request: ++offers, field, plan: planFor(field) };
-      sendResponse({ document: DOCUMENT_TOKEN, origin: location.origin, request: offer.request });
+      sendResponse({ origin: location.origin, request: offer.request });
       return;
     }
     if (message.type !== "fill" || message.expectOrigin !== location.origin) return;
@@ -191,6 +190,6 @@
     if (!pending || message.request !== pending.request) return;
     offer = null;
     if (pending.field && document.activeElement !== pending.field) return;
-    fill({ ok: true, document: message.document, username: message.username, password: message.password, totp: message.totp }, pending.plan);
+    fill({ ok: true, username: message.username, password: message.password, totp: message.totp }, pending.plan);
   });
 })();

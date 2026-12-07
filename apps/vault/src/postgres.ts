@@ -32,6 +32,9 @@ function keyOf(row: Row | undefined): KeyRecord | null {
   return row ? { keyVersion: Number(row.key_version), wrappedKey: String(row.wrapped_key) } : null;
 }
 
+const RECLAIM_UNVERIFIED = `DELETE FROM "user" WHERE "email" = $1 AND NOT "emailVerified"
+  AND NOT EXISTS (SELECT 1 FROM vault_keys WHERE vault_keys.user_id = "user"."id") RETURNING "id"`;
+
 const PRUNE_AUDIT = `DELETE FROM vault_audit_events WHERE user_id = $1 AND id <= (
   SELECT id FROM vault_audit_events WHERE user_id = $1 ORDER BY id DESC OFFSET $2 LIMIT 1
 )`;
@@ -48,18 +51,14 @@ export class PostgresRepository implements VaultRepository {
     this.pool = pool;
   }
 
-  async ping(): Promise<boolean> {
-    try {
-      const result = await this.pool.query<{ ok: number }>("SELECT 1 AS ok");
-      return Number(result.rows[0]?.ok) === 1;
-    } catch {
-      return false;
-    }
-  }
-
   async kdfForEmail(email: string): Promise<string | null> {
     const result = await this.pool.query<{ kdf: string }>('SELECT "kdf" FROM "user" WHERE "email" = $1', [email]);
     return result.rows[0]?.kdf ?? null;
+  }
+
+  async reclaimUnverified(email: string): Promise<boolean> {
+    const result = await this.pool.query(RECLAIM_UNVERIFIED, [email]);
+    return result.rows.length > 0;
   }
 
   async getKey(userId: string): Promise<KeyRecord | null> {

@@ -48,8 +48,8 @@ export type KeyWrite = { ok: true; keyVersion: 1 } | { ok: false; current: KeyRe
 export type AuditEvent = "key.created" | "key.rotated" | "items.synced" | "device.revoked";
 
 export interface VaultRepository {
-  ping(): Promise<boolean>;
   kdfForEmail(email: string): Promise<string | null>;
+  reclaimUnverified(email: string): Promise<boolean>;
   getKey(userId: string): Promise<KeyRecord | null>;
   createKey(userId: string, wrappedKey: string): Promise<KeyWrite>;
   listItems(userId: string, since: number, limit: number, budget?: number): Promise<Page>;

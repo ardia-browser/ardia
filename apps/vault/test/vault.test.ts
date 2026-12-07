@@ -194,7 +194,7 @@ for (const store of STORES) {
     await h.close();
   });
 
-  test(`${store}: every response carries no-store and nosniff, and healthz checks the database`, async () => {
+  test(`${store}: every response carries no-store and nosniff, and healthz is a liveness check that never touches the database`, async () => {
     const h = await harness(store);
     const { token } = await signUp(h, "h@example.com");
     for (const answer of [await call(h, "GET", "/healthz"), await call(h, "GET", "/api/v1/vault/items", undefined, token), await call(h, "GET", "/api/v1/vault/key"), await call(h, "GET", "/nope")]) {
@@ -202,15 +202,11 @@ for (const store of STORES) {
       assert.equal(answer.headers.get("x-content-type-options"), "nosniff");
       assert.equal(answer.headers.get("x-frame-options"), "DENY");
     }
-    assert.deepEqual((await call(h, "GET", "/healthz")).body, { ok: true, db: true });
     assert.equal((await call(h, "GET", "/nope")).status, 404);
-    if (h.pool) {
-      await h.pool.end();
-      h.clock.now += 2_000;
-      const down = await call(h, "GET", "/healthz");
-      assert.equal(down.status, 503);
-      assert.deepEqual(down.body, { ok: false, db: false });
-    }
+    const before = h.pool?.queries.length ?? 0;
+    assert.deepEqual((await call(h, "GET", "/healthz")).body, { ok: true });
+    assert.equal(h.pool?.queries.length ?? 0, before);
+    await h.close();
   });
 
   test(`${store}: bodies over 2 MB get 413 and CORS answers only allow-listed origins`, async () => {

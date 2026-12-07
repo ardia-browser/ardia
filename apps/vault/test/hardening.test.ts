@@ -36,17 +36,6 @@ for (const store of STORES) {
     await h.close();
   });
 
-  test(`${store}: Better Auth refuses to change an account's kdf even from a server-side update`, async () => {
-    const h = await harness(store);
-    const { token } = await signUp(h, "kdf@example.com");
-    const headers = new Headers({ authorization: `Bearer ${token}` });
-    await assert.rejects(h.auth.api.updateUser({ headers, body: { kdf: OTHER_KDF } }), /can't change after sign-up/);
-    await h.auth.api.updateUser({ headers, body: { name: "renamed" } });
-    const prelogin = await call(h, "GET", "/api/v1/prelogin?email=kdf%40example.com");
-    assert.deepEqual(prelogin.body.kdf, JSON.parse(KDF));
-    await h.close();
-  });
-
   test(`${store}: every vault data route refuses an unverified account with 403`, async () => {
     const h = await harness(store, { requireEmailVerification: true, sendVerificationEmail: async () => {} });
     const { token } = await signUp(h, "unverified@example.com");

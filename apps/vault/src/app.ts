@@ -6,14 +6,14 @@ import { vaultRoutes } from "./routes.ts";
 import { RateLimiter, bounded, clientIp, corsHeaders, forwardedHeaders, json, secured } from "./security.ts";
 
 const HEALTH_PATH = "/healthz";
-const HEALTH_CACHE_MS = 2_000;
 const AUTH_PREFIX = "/api/auth/";
 const RESEND_PATH = "/api/auth/send-verification-email";
+const SIGN_UP_PATH = "/api/auth/sign-up/email";
 export const RESENDS_PER_WINDOW = 3;
 export const RESEND_WINDOW_MS = 10 * 60_000;
 
 export const AUTH_ROUTES = new Set([
-  "POST /api/auth/sign-up/email",
+  `POST ${SIGN_UP_PATH}`,
   "POST /api/auth/sign-in/email",
   "POST /api/auth/sign-out",
   "GET /api/auth/verify-email",
@@ -22,6 +22,15 @@ export const AUTH_ROUTES = new Set([
 
 export function authRouteAllowed(method: string, pathname: string): boolean {
   return AUTH_ROUTES.has(`${method.toUpperCase()} ${pathname}`);
+}
+
+async function signUpEmail(request: Request): Promise<string | null> {
+  try {
+    const body = (await request.clone().json()) as { email?: unknown };
+    return typeof body.email === "string" ? body.email.trim().toLowerCase() : null;
+  } catch {
+    return null;
+  }
 }
 
 export type AppOptions = {
@@ -44,36 +53,14 @@ export function createApp(options: AppOptions) {
   const resends = new RateLimiter(RESENDS_PER_WINDOW, RESEND_WINDOW_MS, now);
   const allowed = new Set(options.allowedOrigins);
   const https = options.baseURL.startsWith("https://");
-  let healthCache: { ok: boolean; expiresAt: number } | null = null;
-  let healthPending: Promise<boolean> | null = null;
-
-  const checkHealth = (): Promise<boolean> => {
-    if (healthCache && now() < healthCache.expiresAt) return Promise.resolve(healthCache.ok);
-    if (!healthPending) {
-      healthPending = options.repo
-        .ping()
-        .catch(() => false)
-        .then((ok) => {
-          healthCache = { ok, expiresAt: now() + HEALTH_CACHE_MS };
-          return ok;
-        })
-        .finally(() => {
-          healthPending = null;
-        });
-    }
-    return healthPending;
-  };
-
+  const reclaim = options.requireEmailVerification ?? false;
   const app = new Elysia({ normalize: false })
     .onError(({ code }) => {
       if (code === "VALIDATION" || code === "PARSE") return json(400, { error: "the request isn't valid" });
       if (code === "NOT_FOUND") return json(404, { error: "not found" });
       return json(500, { error: "the vault server hit a problem" });
     })
-    .get(HEALTH_PATH, async () => {
-      const db = await checkHealth();
-      return db ? { ok: true, db: true } : json(503, { ok: false, db: false });
-    })
+    .get(HEALTH_PATH, () => ({ ok: true }))
     .use(vaultRoutes({ auth: options.auth, repo: options.repo, secret: options.secret, perUser, requireEmailVerification: options.requireEmailVerification ?? false }));
 
   const fetch = async (request: ServerRequest): Promise<Response> => {
@@ -91,6 +78,8 @@ export function createApp(options: AppOptions) {
     if (!checked) return secured(json(413, { error: "the request is too large" }), cors, https);
     let response: Response;
     try {
+      const email = reclaim && pathname === SIGN_UP_PATH ? await signUpEmail(checked) : null;
+      if (email) await options.repo.reclaimUnverified(email);
       response = isAuth ? await options.auth.handler(checked) : await app.handle(checked);
     } catch {
       response = json(500, { error: "the vault server hit a problem" });

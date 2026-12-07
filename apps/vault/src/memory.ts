@@ -1,10 +1,10 @@
 import { MAX_AUDIT_EVENTS, MAX_RESPONSE_BYTES, checkChanges, conflicted, judge, overQuota, storedKind, withinBudget } from "./repository.ts";
 import type { Applied, AuditEvent, Change, Envelope, KeyRecord, KeyWrite, Page, Usage, VaultRepository } from "./repository.ts";
 
-type UserRow = { id: string; email: string; kdf?: string };
+export type AuthTables = Record<string, Record<string, unknown>[]>;
 
 export class MemoryRepository implements VaultRepository {
-  users: () => UserRow[];
+  tables: AuthTables;
   keys = new Map<string, KeyRecord>();
   items = new Map<string, Map<string, Envelope>>();
   cursors = new Map<string, number>();
@@ -12,8 +12,8 @@ export class MemoryRepository implements VaultRepository {
   queue: Promise<unknown> = Promise.resolve();
   now: () => number;
 
-  constructor(users: () => UserRow[] = () => [], now: () => number = Date.now) {
-    this.users = users;
+  constructor(tables: AuthTables = {}, now: () => number = Date.now) {
+    this.tables = tables;
     this.now = now;
   }
 
@@ -31,12 +31,18 @@ export class MemoryRepository implements VaultRepository {
     this.events = this.events.filter((entry) => !drop.has(entry));
   }
 
-  async ping(): Promise<boolean> {
-    return true;
+  async kdfForEmail(email: string): Promise<string | null> {
+    const kdf = this.tables.user?.find((user) => user.email === email)?.kdf;
+    return typeof kdf === "string" ? kdf : null;
   }
 
-  async kdfForEmail(email: string): Promise<string | null> {
-    return this.users().find((user) => user.email === email)?.kdf ?? null;
+  async reclaimUnverified(email: string): Promise<boolean> {
+    const placeholder = this.tables.user?.find((user) => user.email === email && user.emailVerified !== true && !this.keys.has(String(user.id)));
+    if (!placeholder) return false;
+    for (const [model, rows] of Object.entries(this.tables)) {
+      this.tables[model] = rows.filter((row) => row !== placeholder && row.userId !== placeholder.id);
+    }
+    return true;
   }
 
   async getKey(userId: string): Promise<KeyRecord | null> {

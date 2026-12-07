@@ -348,7 +348,13 @@ minutes, and a flush after the app leaves the screen) runs it without React Nati
 - **Sync's writes to the phone's data.** Tabs a Mac sent and history a Mac removed go to an inbox file next to
   the sync state (`noBackupFilesDir/PhoneSync`), written whole and renamed into place, until the app applies
   them to its store (`sync.inbox()`, `sync.inboxApplied(ids)`, the `sync.inbox` event). Visits waiting to be
-  removed are left out of what sync reads, so they never go back to the Mac.
+  removed are left out of what sync reads, so they never go back to the Mac. On iPhone the inbox is read and
+  acknowledged on the module's queue, never the main thread, and remembers the last 1,000 applied keys as an ordered
+  set.
+- **Sync reads `browser.db` off the main thread.** Each iPhone cycle opens its own read-only connection inside one
+  `@concurrent` call (`PhoneBrowsingSource.read`), so the snapshot transaction never spans an `await`. The busy
+  timeout is 250 ms; a busy or locked database skips the pass without stalling sync, and the pass is tried again
+  after 2 s, up to three times.
 - **One SQLite engine for `browser.db`.** expo-sqlite bundles its own SQLite (`exsqlite3_*`) and the app's JS keeps
   `browser.db` open through it, so native code reads the file through that same engine: on iPhone
   `SQLiteEngine.expoSQLite` (sync's `PhoneBrowsingSource`, Spotlight and Shortcuts' `TabRecords`), on Android

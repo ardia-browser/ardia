@@ -32,11 +32,13 @@ final class FakeSource: LocalBrowsingSource {
   var removed: [(urls: Set<String>, profile: String?)] = []
   var visitFetches: [Date] = []
   var ready = true
+  var busy = false
   var failsRemovals = false
   var reads = 0
 
   func beginRead() throws {
     guard ready else { throw LocalBrowsingNotReady() }
+    guard !busy else { throw LocalBrowsingBusy() }
     reads += 1
   }
 

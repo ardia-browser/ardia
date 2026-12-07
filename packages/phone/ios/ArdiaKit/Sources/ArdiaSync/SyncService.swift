@@ -259,6 +259,7 @@ public final class SyncService {
   @ObservationIgnored private var transitionTail: Task<Void, Never>?
   @ObservationIgnored private var transitioning = false
   @ObservationIgnored private var cycleOwed = false
+  @ObservationIgnored private var busyRetries = 0
   @ObservationIgnored private var transitionsRun = 0
   @ObservationIgnored private(set) var transitionsAskedFor = 0
   @ObservationIgnored var transitionWillRun: (@MainActor () async -> Void)?
@@ -280,6 +281,8 @@ public final class SyncService {
   public static let defaultDirectory = URL.applicationSupportDirectory.appending(path: "Sync", directoryHint: .isDirectory)
   static let cycleInterval: Duration = .seconds(15)
   static let afterEdit: Duration = .seconds(3)
+  static let busyRetry: Duration = .seconds(2)
+  static let busyRetryLimit = 3
   static let historyWindow: TimeInterval = 90 * 86_400
   static let resetConfirmation: TimeInterval = 60
   static let transitionDeadline: Duration = .seconds(120)
@@ -1021,14 +1024,22 @@ public final class SyncService {
       let folderGeneration = loginsConnection.serial
       let local: LocalBrowsing
       do {
-        local = try gatherLocal(at: fetchedAt)
+        local = try await gatherLocal(at: fetchedAt)
       } catch is LocalBrowsingNotReady {
         set(\.phase, .stalled(Self.localNotReadyMessage))
+        break
+      } catch is LocalBrowsingBusy {
+        retryAfterBusyRead()
         break
       } catch {
         set(\.phase, .stalled(Self.localDataMessage))
         break
       }
+      guard self.engine === engine, isEnabled, folderGeneration == loginsConnection.serial else {
+        again = again || self.engine != nil
+        continue
+      }
+      busyRetries = 0
       let dirty = localDirty
       localDirty = false
       let slow = Task { [weak self] in
@@ -1266,19 +1277,29 @@ public final class SyncService {
     return landed ? nil : deviceId
   }
 
-  private func gatherLocal(at time: Date) throws -> LocalBrowsing {
-    guard let source else { return LocalBrowsing(deviceName: meta.deviceName, tabs: nil, visits: nil) }
-    try source.beginRead()
-    defer { source.endRead() }
-    var visits: [LocalVisitRecord]?
+  private func gatherLocal(at time: Date) async throws -> LocalBrowsing {
+    let deviceName = meta.deviceName
+    guard let source else { return LocalBrowsing(deviceName: deviceName, tabs: nil, visits: nil) }
+    var since: Date?
     if visitsDue {
       let window = time.addingTimeInterval(-Self.historyWindow)
-      let since = meta.visitsSyncedThrough.map { max(window, $0.addingTimeInterval(-Self.visitOverlap)) } ?? window
-      visits = try source.syncedVisits(since: since)
+      since = meta.visitsSyncedThrough.map { max(window, $0.addingTimeInterval(-Self.visitOverlap)) } ?? window
     }
     let due = dueVisits
-    if !due.isEmpty { visits = (visits ?? []) + (try source.syncedVisits(urls: due)) }
-    return LocalBrowsing(deviceName: meta.deviceName, tabs: try source.syncedTabs(), visits: visits, fetchedDue: due)
+    let read = try await source.read(LocalBrowsingRequest(visitsSince: since, dueUrls: due))
+    return LocalBrowsing(deviceName: deviceName, tabs: read.tabs, visits: read.visits, fetchedDue: due)
+  }
+
+  private func retryAfterBusyRead() {
+    busyRetries += 1
+    guard debounce == nil, busyRetries <= Self.busyRetryLimit else { return }
+    debounce = Task { [weak self] in
+      await SyncLease.$current.withValue(nil) {
+        try? await Task.sleep(for: Self.busyRetry)
+        guard !Task.isCancelled else { return }
+        await self?.runCycle()
+      }
+    }
   }
 
   private func saveMeta() {

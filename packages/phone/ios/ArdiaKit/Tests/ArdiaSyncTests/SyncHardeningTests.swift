@@ -581,6 +581,25 @@ import Testing
     await j.service.stopSyncing()
   }
 
+  @Test func aBusyDatabaseSkipsThePassWithoutStallingAndTheNextPassPublishes() async throws {
+    let j = try await joined()
+    defer { j.sandbox.remove() }
+    j.source.tabs = [LocalTabRecord(url: "https://busy.example/", title: "Busy", lastActive: j.clock.now, profileSyncId: nil)]
+    let seqs = j.mac.logs(Self.scope, device: j.device).map(\.seq)
+    j.source.busy = true
+    j.service.localDidChange()
+    await j.service.syncNow()
+    #expect(j.service.phase == .updated)
+    #expect(j.mac.logs(Self.scope, device: j.device).map(\.seq) == seqs)
+    j.source.busy = false
+    await j.service.syncNow()
+    #expect(j.service.phase == .updated)
+    try await j.mac.sync([Self.scope])
+    let published = try #require(try await j.mac.store(Self.scope)["tabs:\(j.device)"] as? [String: Any])
+    #expect((published["tabs"] as? [[String: String]])?.map { $0["u"] } == ["https://busy.example/"])
+    await j.service.stopSyncing()
+  }
+
   @Test func aSourceThatIsNotReadyPublishesNothingUntilItIs() async throws {
     let j = try await joined()
     defer { j.sandbox.remove() }

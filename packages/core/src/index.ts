@@ -1,4 +1,5 @@
 export * from "./anonymousIdentity.ts";
+export * from "./address.ts";
 export * from "./appUrls.ts";
 export * from "./bangs.ts";
 export * from "./calculator.ts";
@@ -15,6 +16,7 @@ export * from "./providerConfig.ts";
 export * from "./providerNetwork.ts";
 export * from "./providerRows.ts";
 export * from "./quickCreate.ts";
+export * from "./searchTerms.ts";
 export * from "./secret.ts";
 export * from "./siteSearch.ts";
 export * from "./suggest.ts";

@@ -5,9 +5,9 @@ import { Button, Form, HStack, LabeledContent, NavigationLink, RNHostView, Secti
 import { accessibilityAddTraits, accessibilityHidden, accessibilityLabel, accessibilityValue, buttonStyle, disabled, font, foregroundStyle, frame, monospacedDigit, navigationBarTitleDisplayMode, navigationTitle, padding, tint } from "@expo/ui/swift-ui/modifiers";
 import { actionWords } from "../../lib/sharedWords";
 import { rainbow } from "../../lib/themeEditor";
-import { BAR_MATCH_WORDS, barMatchOffered, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES } from "../../lib/appearance";
+import { BAR_MATCH_WORDS, FULL_URL_WORDS, barMatchOffered, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES } from "../../lib/appearance";
 import { useScreenLayout } from "../../state/app/screenLayout";
-import { beginGlassClarityDrag, setBarMatchesPage, setColorChoice, setGlassClarity, setPageBorder, setPageCornerRadius, setSchemeChoice, settleGlassClarity } from "../../state/settings/actions";
+import { beginGlassClarityDrag, setBarMatchesPage, setShowsFullUrl, setColorChoice, setGlassClarity, setPageBorder, setPageCornerRadius, setSchemeChoice, settleGlassClarity } from "../../state/settings/actions";
 import { usePreferences } from "../../state/settings/hooks";
 import { chooseCustomTheme, resetPresetTheme } from "../../state/settings/customTheme";
 import { selectedSwatch } from "../../state/settings/themeDraft";
@@ -90,6 +90,7 @@ export function ExpoAppearancePage() {
       </Section>
       {glass === "hidden" ? null : <GlassSection reduced={glass === "reduced"} />}
       {barMatch ? <BarMatchSection /> : null}
+      <FullUrlSection />
       <Section title="Light or dark" footer={<Text>{offersSync ? "Match My Mac follows your Mac. System follows this device." : "System follows this device."}</Text>}>
         {schemeChoices.map((choice) => (
           <ExpoChoiceRow key={choice} title={SCHEME_NAMES[choice]} checked={scheme === choice} onPress={() => setSchemeChoice(choice)} />
@@ -128,6 +129,17 @@ function BarMatchSection() {
     <Section footer={<Text>{BAR_MATCH_WORDS.footer}</Text>}>
       <Toggle isOn={matches} onIsOnChange={setBarMatchesPage} modifiers={modifierList(settingsSwitchStyle())}>
         <Text>{BAR_MATCH_WORDS.title}</Text>
+      </Toggle>
+    </Section>
+  );
+}
+
+function FullUrlSection() {
+  const shows = usePreferences((p) => p.showsFullUrl);
+  return (
+    <Section footer={<Text>{FULL_URL_WORDS.footer}</Text>}>
+      <Toggle isOn={shows} onIsOnChange={setShowsFullUrl} modifiers={modifierList(settingsSwitchStyle())}>
+        <Text>{FULL_URL_WORDS.title}</Text>
       </Toggle>
     </Section>
   );

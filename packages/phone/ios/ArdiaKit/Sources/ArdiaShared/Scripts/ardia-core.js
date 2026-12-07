@@ -25,8 +25,10 @@ __define("packages/core/src/mobile.ts", function (exports, __require) {
   __export(exports, "mobileParseRemote", () => mobileParseRemote);
   __export(exports, "mobileFindScope", () => mobileFindScope);
   __export(exports, "mobileClean", () => mobileClean);
+  __export(exports, "mobileAddress", () => mobileAddress);
   __export(exports, "mobileDisplay", () => mobileDisplay);
   __exportAll(exports, __require("packages/core/src/index.ts"));
+const { pageAddress } = __require("packages/core/src/address.ts");
 const { BANG_LIST, BANG_LIST_UNICODE } = __require("packages/core/src/bangList.ts");
 const { bangDocument, bangTable, findBang, joinBangTables, readBangDocument, slimBangs } = __require("packages/core/src/bangs.ts");
 const { cleanUrl } = __require("packages/core/src/cleanUrl.ts");
@@ -68,6 +70,7 @@ if (typeof scope.URL === "undefined") scope.URL = HostURL;
 
 let source                   = { tabs: [], history: [], bookmarks: [] };
 let engines                 = allEngines();
+let engineTemplates = engines.map((e) => e.url);
 let engine               = engines[0] ;
 let bangs                   = null;
 
@@ -96,6 +99,7 @@ function mobileSetSearch(search              )                                  
   const list = allEngines(search.customEngines ?? []);
   if (validSearchTemplate(search.customUrl)) list.push({ id: "custom", name: "Custom", keyword: "custom", url: search.customUrl, custom: true });
   engines = list;
+  engineTemplates = list.map((e) => e.url);
   engine = engineById(engines, search.engineId ?? undefined);
   return { id: engine.id, name: engine.name, url: engine.url, suggests: Boolean(engine.suggestUrl) };
 }
@@ -164,6 +168,10 @@ function mobileClean(url        )         {
   return cleanUrl(url);
 }
 
+function mobileAddress(url        )              {
+  return pageAddress(url, engineTemplates);
+}
+
 function mobileDisplay(url        , title = "")                                                     {
   return { display: urlForDisplay(url), ...breadcrumb(url, title) };
 }
@@ -171,6 +179,7 @@ function mobileDisplay(url        , title = "")                                 
 });
 __define("packages/core/src/index.ts", function (exports, __require) {
   __exportAll(exports, __require("packages/core/src/anonymousIdentity.ts"));
+  __exportAll(exports, __require("packages/core/src/address.ts"));
   __exportAll(exports, __require("packages/core/src/appUrls.ts"));
   __exportAll(exports, __require("packages/core/src/bangs.ts"));
   __exportAll(exports, __require("packages/core/src/calculator.ts"));
@@ -187,6 +196,7 @@ __define("packages/core/src/index.ts", function (exports, __require) {
   __exportAll(exports, __require("packages/core/src/providerNetwork.ts"));
   __exportAll(exports, __require("packages/core/src/providerRows.ts"));
   __exportAll(exports, __require("packages/core/src/quickCreate.ts"));
+  __exportAll(exports, __require("packages/core/src/searchTerms.ts"));
   __exportAll(exports, __require("packages/core/src/secret.ts"));
   __exportAll(exports, __require("packages/core/src/siteSearch.ts"));
   __exportAll(exports, __require("packages/core/src/suggest.ts"));
@@ -195,6 +205,8 @@ __define("packages/core/src/index.ts", function (exports, __require) {
   __exportAll(exports, __require("packages/core/src/textFragment.ts"));
   __exportAll(exports, __require("packages/core/src/theme.ts"));
   __exportAll(exports, __require("packages/core/src/webStore.ts"));
+
+
 
 
 
@@ -324,6 +336,74 @@ function anonymousIdentity(id        )                    {
 }
 
 });
+__define("packages/core/src/address.ts", function (exports, __require) {
+  __export(exports, "pageAddress", () => pageAddress);
+  __export(exports, "addressSite", () => addressSite);
+  __export(exports, "addressRuns", () => addressRuns);
+  __export(exports, "addressEditText", () => addressEditText);
+const { appUrlOrigin } = __require("packages/core/src/appUrls.ts");
+const { displayHost } = __require("packages/core/src/idn.ts");
+const { urlForDisplay } = __require("packages/core/src/omnibox.ts");
+const { searchTerms } = __require("packages/core/src/searchTerms.ts");
+
+                         
+                                                                                                                           
+                                                 
+                                    
+
+                                                    
+
+                                                           
+
+const AUTHORITY = /^([a-z][a-z0-9+.-]*):\/\/(?:[^/?#@]*@)?(\[[^\]]*\]|[^/?#:]*)(?::0*(\d*))?([\s\S]*)$/i;
+
+const DEFAULT_PORTS                         = { http: "80", https: "443", ws: "80", wss: "443", ftp: "21" };
+
+function pageAddress(url        , engineTemplates                    = [])              {
+  const origin = appUrlOrigin(url);
+  if (origin) return { kind: "app", origin, rest: urlForDisplay(url).slice(origin.length) };
+  const match = AUTHORITY.exec(url.trim());
+  if (!match || !match[2]) return { kind: "other", text: match ? "" : urlForDisplay(url) };
+  const scheme = match[1] .toLowerCase();
+  const port = match[3] && match[3] !== DEFAULT_PORTS[scheme] ? match[3] : "";
+  return {
+    kind: "site",
+    scheme,
+    secure: scheme === "https",
+    host: displayHost(match[2].toLowerCase()),
+    port,
+    rest: match[4] === "/" ? "" : match[4] ,
+    searchTerms: searchTerms(url, engineTemplates),
+  };
+}
+
+function addressSite(address             )         {
+  if (address.kind === "site") return address.host.replace(/^www\./, "");
+  return address.kind === "app" ? address.origin : address.text;
+}
+
+function siteRuns(address                                        , view             )               {
+  const after = `${address.port ? `:${address.port}` : ""}${address.rest}`;
+  if (view === "full") return [{ text: `${address.scheme}://`, strong: false }, { text: address.host, strong: true }, { text: after, strong: false }];
+  if (address.searchTerms) return [{ text: address.searchTerms, strong: true }];
+  return [{ text: addressSite(address), strong: true }, { text: view === "trail" ? after : "", strong: false }];
+}
+
+function addressRuns(address             , view             )               {
+  const runs =
+    address.kind === "site"
+      ? siteRuns(address, view)
+      : address.kind === "app"
+        ? [{ text: address.origin, strong: true }, { text: view === "site" ? "" : address.rest, strong: false }]
+        : [{ text: address.text, strong: true }];
+  return runs.filter((run) => run.text.length > 0);
+}
+
+function addressEditText(url        , address             )         {
+  return (address.kind === "site" && address.searchTerms) || url;
+}
+
+});
 __define("packages/core/src/appUrls.ts", function (exports, __require) {
   __export(exports, "toAppUrl", () => toAppUrl);
   __export(exports, "toEngineUrl", () => toEngineUrl);
@@ -390,6 +470,894 @@ function appUrlRoute(url        )                     {
     return { kind: "settings", section: section ?? null };
   }
   return { kind: "engine", url: toEngineUrl(url) };
+}
+
+});
+__define("packages/core/src/idn.ts", function (exports, __require) {
+  __export(exports, "punycodeEncode", () => punycodeEncode);
+  __export(exports, "displayHost", () => displayHost);
+  __export(exports, "hostSpoofReason", () => hostSpoofReason);
+
+const BASE = 36;
+const T_MIN = 1;
+const T_MAX = 26;
+const SKEW = 38;
+const DAMP = 700;
+const INITIAL_BIAS = 72;
+const INITIAL_N = 128;
+const MAX_CODE_POINT = 0x10ffff;
+
+function adapt(delta        , points        , first         )         {
+  delta = first ? Math.floor(delta / DAMP) : delta >> 1;
+  delta += Math.floor(delta / points);
+  let k = 0;
+  for (; delta > ((BASE - T_MIN) * T_MAX) >> 1; k += BASE) delta = Math.floor(delta / (BASE - T_MIN));
+  return k + Math.floor(((BASE - T_MIN + 1) * delta) / (delta + SKEW));
+}
+
+const digitValue = (c        ) => (c >= 0x30 && c <= 0x39 ? c - 22 : c >= 0x41 && c <= 0x5a ? c - 0x41 : c >= 0x61 && c <= 0x7a ? c - 0x61 : BASE);
+const digitChar = (d        ) => String.fromCharCode(d < 26 ? d + 0x61 : d + 22);
+
+function punycodeDecode(input        )                {
+  const output           = [];
+  const delimiter = input.lastIndexOf("-");
+  for (let j = 0; j < Math.max(delimiter, 0); j++) {
+    const c = input.charCodeAt(j);
+    if (c >= 0x80) return null;
+    output.push(c);
+  }
+  let n = INITIAL_N;
+  let bias = INITIAL_BIAS;
+  let i = 0;
+  for (let index = delimiter > 0 ? delimiter + 1 : 0; index < input.length; ) {
+    const oldI = i;
+    for (let w = 1, k = BASE; ; k += BASE) {
+      if (index >= input.length) return null;
+      const digit = digitValue(input.charCodeAt(index++));
+      if (digit >= BASE || digit > Math.floor((MAX_CODE_POINT - i) / w)) return null;
+      i += digit * w;
+      const t = k <= bias ? T_MIN : k >= bias + T_MAX ? T_MAX : k - bias;
+      if (digit < t) break;
+      w *= BASE - t;
+    }
+    const points = output.length + 1;
+    bias = adapt(i - oldI, points, oldI === 0);
+    n += Math.floor(i / points);
+    i %= points;
+    if (n > MAX_CODE_POINT || (n >= 0xd800 && n <= 0xdfff)) return null;
+    output.splice(i++, 0, n);
+  }
+  return String.fromCodePoint(...output);
+}
+
+function punycodeEncode(input        )         {
+  const points = Array.from(input, (c) => c.codePointAt(0) );
+  let output = points.filter((c) => c < 0x80).map((c) => String.fromCharCode(c)).join("");
+  const basic = output.length;
+  let handled = basic;
+  if (basic) output += "-";
+  let n = INITIAL_N;
+  let delta = 0;
+  let bias = INITIAL_BIAS;
+  while (handled < points.length) {
+    const m = Math.min(...points.filter((c) => c >= n));
+    delta += (m - n) * (handled + 1);
+    n = m;
+    for (const c of points) {
+      if (c < n) delta++;
+      if (c !== n) continue;
+      let q = delta;
+      for (let k = BASE; ; k += BASE) {
+        const t = k <= bias ? T_MIN : k >= bias + T_MAX ? T_MAX : k - bias;
+        if (q < t) break;
+        output += digitChar(t + ((q - t) % (BASE - t)));
+        q = Math.floor((q - t) / (BASE - t));
+      }
+      output += digitChar(q);
+      bias = adapt(delta, handled + 1, handled === basic);
+      delta = 0;
+      handled++;
+    }
+    delta++;
+    n++;
+  }
+  return output;
+}
+
+const SCRIPTS = [
+  "Latin", "Greek", "Cyrillic", "Armenian", "Hebrew", "Arabic", "Thaana", "Devanagari", "Bengali", "Gurmukhi",
+  "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam", "Sinhala", "Thai", "Lao", "Tibetan", "Myanmar",
+  "Georgian", "Hangul", "Ethiopic", "Khmer", "Hiragana", "Katakana", "Bopomofo", "Han",
+]         ;
+                                       
+function scx(name        )         {
+  try {
+    new RegExp(`\\p{Script_Extensions=${name}}`, "u");
+    return `\\p{Script_Extensions=${name}}`;
+  } catch {
+    return `\\p{Script=${name}}`;
+  }
+}
+const SCRIPT_TESTS = SCRIPTS.map((name) => [name, new RegExp(scx(name), "u")]         );
+const COMMON = /[\p{Script=Common}\p{Script=Inherited}]/u;
+
+const IDENTIFIER = /^[\p{Ll}\p{Lo}\p{Lm}\p{Mn}\p{Mc}\p{Nd}-]$/u;
+const EXCLUDED = new RegExp(
+  "[" +
+    "\\u0138\\u0149\\u017f\\u01c4-\\u01cc\\u01dd\\u0180-\\u019f\\u01a2-\\u01ae\\u01b1-\\u01cc\\u01f1-\\u01f3\\u01f6\\u01f7" +
+    "\\u021c\\u021d\\u0220-\\u0225\\u0234-\\u024f" +
+    "\\u0250-\\u0258\\u025a-\\u02ff" +
+    "\\u0305\\u030d\\u030e\\u0310\\u0312\\u0315-\\u031a\\u031c-\\u0322\\u0329-\\u032c\\u032f\\u0332-\\u0334\\u0336\\u0337\\u033a-\\u036f" +
+    "\\u0370-\\u038f\\u03cf-\\u03ff\\u1f00-\\u1fff" +
+    "\\u0482-\\u0489" +
+    "\\u1d00-\\u1dbf\\u1dc0-\\u1dff\\u2c60-\\u2c7f\\ua720-\\ua7ff\\uab30-\\uab6f" +
+    "\\u10a0-\\u10cf\\u1c90-\\u1cbf" +
+    "\\u0964\\u0965\\u0970\\u0e2f\\u0e46\\u0eaf\\u0ec6\\u0f01-\\u0f1f\\u0f2a-\\u0f3f\\u104a-\\u104f\\u17d4-\\u17d6\\u17d8-\\u17db" +
+    "\\u3031-\\u3035\\u303b\\u303c\\u3099\\u309a\\u309b\\u309c\\u309f\\u30a0\\u30ff\\u3131-\\u318e" +
+    "]",
+  "u",
+);
+const ALLOWED_COMMON = /^[-\u00b7\u30fb\u30fc\u3005-\u3007\u0300-\u0304\u0306-\u030c\u030f\u0311\u0313\u0314\u031b\u0323-\u0328\u032d\u032e\u0330\u0331\u0335\u0338\u0339]$/u;
+
+function isAllowed(c        )          {
+  if (ALLOWED_COMMON.test(c)) return true;
+  if (!IDENTIFIER.test(c) || EXCLUDED.test(c)) return false;
+  if (c.normalize("NFKC") !== c || c.toLowerCase() !== c) return false;
+  return scriptsOf(c) !== null;
+}
+
+function scriptsOf(c        )                  {
+  const scripts = SCRIPT_TESTS.filter(([, re]) => re.test(c)).map(([name]) => name);
+  if (scripts.length) return scripts;
+  return COMMON.test(c) ? [] : null;
+}
+
+function augmented(scripts          )              {
+  const set = new Set        (scripts);
+  if (set.has("Han")) ["Hanb", "Jpan", "Kore"].forEach((s) => set.add(s));
+  if (set.has("Hiragana") || set.has("Katakana")) set.add("Jpan");
+  if (set.has("Hangul")) set.add("Kore");
+  if (set.has("Bopomofo")) set.add("Hanb");
+  return set;
+}
+
+                                                                            
+
+function restrictionLevel(chars          )              {
+  if (chars.every((c) => c.charCodeAt(0) < 0x80)) return "ascii";
+  const sets = chars.map((c) => augmented(scriptsOf(c) ?? [])).filter((s) => s.size);
+  const intersect = (list               ) => list.reduce                    ((acc, s) => (acc ? new Set([...acc].filter((x) => s.has(x))) : new Set(s)), null);
+  const all = intersect(sets);
+  if (!all || all.size) return "single";
+  const nonLatin = intersect(sets.filter((s) => !s.has("Latin")));
+  if (!nonLatin || !nonLatin.size) return "minimal";
+  if (["Hanb", "Jpan", "Kore"].some((s) => nonLatin.has(s))) return "highly";
+  if (!nonLatin.has("Cyrillic") && !nonLatin.has("Greek")) return "moderately";
+  return "minimal";
+}
+
+function digitSystems(chars          )              {
+  const zeros = new Set        ();
+  for (const c of chars) {
+    if (!/\p{Nd}/u.test(c)) continue;
+    const cp = c.codePointAt(0) ;
+    let zero = cp;
+    while (zero > 0 && /\p{Nd}/u.test(String.fromCodePoint(zero - 1)) && cp - zero < 9) zero--;
+    zeros.add(zero);
+  }
+  return zeros;
+}
+
+const DEVIATIONS = /[\u00df\u03c2\u200c\u200d]/u;
+const DIGIT_LOOKALIKES = /[θ२২੨૨೩೭Շзҙӡउওਤ੩૩౩ဒვპ੫丩ㄐճ৪੪୫૭୨౨]/u;
+const KANA_EXCEPTIONS = /[\u3078-\u307a\u30d8-\u30da\u30fb-\u30fe]/u;
+const COMBINING_DIACRITICS = /[\u0300-\u0339]/u;
+const NON_ASCII_LATIN = /(?![a-z])\p{Script=Latin}/u;
+const LGC_OR_ASCII = /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}0-9._\u0300-\u0339-]*$/u;
+
+const WHOLE_SCRIPT_CONFUSABLES                                                           = [
+  { script: /\p{Script=Armenian}/u, lookalikes: /[ագզէլհյնոսւօՙ]/u, tlds: ["am"] },
+  { script: /\p{Script=Cyrillic}/u, lookalikes: /[асԁеһіјӏорԗԛѕԝхуъЬҽпгѵѡ]/u, tlds: ["bg", "by", "kz", "pyc", "ru", "su", "ua", "uz"] },
+  { script: /\p{Script=Ethiopic}/u, lookalikes: /[ሀሁሃሠሡሰሱሲቀቁበቡነኑኒከኮዐዑዕዖፀፁፐ]/u, tlds: ["er", "et"] },
+  { script: /\p{Script=Georgian}/u, lookalikes: /[იოყჽ]/u, tlds: ["ge"] },
+  { script: /\p{Script=Greek}/u, lookalikes: /[αικνρυωϲοτχ]/u, tlds: ["gr"] },
+  { script: /\p{Script=Hebrew}/u, lookalikes: /[דוחיןסם]/u, tlds: ["il"] },
+  { script: /\p{Script=Khmer}/u, lookalikes: /[ឧ]/u, tlds: ["kh"] },
+  { script: /\p{Script=Lao}/u, lookalikes: /[ບປຍຮຣຨຫອພຟຝ໐]/u, tlds: ["la"] },
+  { script: /\p{Script=Sinhala}/u, lookalikes: /[ථ]/u, tlds: ["lk"] },
+  { script: /\p{Script=Thai}/u, lookalikes: /[ทนบพรหเแ๐ดลปฟม]/u, tlds: ["th"] },
+];
+
+const DANGEROUS = new RegExp(
+  [
+    `[^${scx("Katakana")}${scx("Hiragana")}${scx("Han")}][\\u30ce\\u30f3\\u30bd\\u30be\\u4e36\\u4e40\\u4e41\\u4e3f]`,
+    `[\\u30ce\\u30f3\\u30bd\\u30be\\u4e36\\u4e40\\u4e41\\u4e3f][^${scx("Katakana")}${scx("Hiragana")}${scx("Han")}]`,
+    `^[${scx("Katakana")}]+[\\u3078-\\u307a][${scx("Katakana")}]+$`,
+    `^[${scx("Hiragana")}]+[\\u30d8-\\u30da][${scx("Hiragana")}]+$`,
+    `[^${scx("Katakana")}${scx("Hiragana")}]\\u30fc|^\\u30fc`,
+    `[^${scx("Katakana")}][\\u30fd\\u30fe]|^[\\u30fd\\u30fe]`,
+    "[a-z]\\u30fb|\\u30fb[a-z]",
+    `[^${scx("Han")}]\\u4e00|\\u4e00[^${scx("Han")}]`,
+    `[^${scx("Bopomofo")}]\\u3127|\\u3127[^${scx("Bopomofo")}]`,
+    `[^${scx("Latin")}${scx("Greek")}${scx("Cyrillic")}][\\u0300-\\u0339]`,
+    "\\u0131[\\u0300-\\u0339]",
+    "[ijl\\u0131]\\u0307",
+    "[a-z][\\u0585\\u0581]|[\\u0585\\u0581][a-z]",
+    `[${scx("Armenian")}][og]|[og][${scx("Armenian")}]`,
+    `[^${scx("Arabic")}][\\u064b-\\u0652\\u0670]`,
+    `[^${scx("Hebrew")}]\\u05b4`,
+  ].join("|"),
+  "u",
+);
+
+                  
+             
+                         
+               
+                  
+                  
+                        
+                          
+                     
+                     
+                           
+                        
+                      
+                         
+
+function labelSpoofReason(label        , tld        )                     {
+  const chars = Array.from(label);
+  if (!chars.length) return "invalid";
+  if (!chars.every(isAllowed)) return "disallowedCharacter";
+  for (let i = 1; i < chars.length; i++) if (chars[i] === chars[i - 1] && /\p{M}/u.test(chars[i] )) return "invisible";
+  if (digitSystems(chars).size > 1) return "mixedNumbers";
+  const level = restrictionLevel(chars);
+  if (level === "minimal") return "mixedScripts";
+  if (DEVIATIONS.test(label)) return "deviationCharacter";
+  if (chars.length > 1 && tld !== "is" && /[þð]/u.test(label)) return "tldSpecificCharacter";
+  if (chars.length > 1 && tld !== "az" && label.includes("ə")) return "tldSpecificCharacter";
+  if (label.includes("·") && (tld !== "cat" || /[^l]·|·[^l]|^·|·$/u.test(label))) return "unsafeMiddleDot";
+  if (level === "ascii") return null;
+  if (DIGIT_LOOKALIKES.test(label) && chars.every((c) => /[0-9]/.test(c) || DIGIT_LOOKALIKES.test(c))) return "digitLookalikes";
+  if (level === "single" && !KANA_EXCEPTIONS.test(label) && !COMBINING_DIACRITICS.test(label)) {
+    const unicodeTld = decodeLabel(tld) ?? tld;
+    for (const { script, lookalikes, tlds } of WHOLE_SCRIPT_CONFUSABLES) {
+      const letters = chars.filter((c) => script.test(c));
+      if (!letters.length || !letters.every((c) => lookalikes.test(c))) continue;
+      const tldUsesScript = unicodeTld.length > 0 && Array.from(unicodeTld).every((c) => script.test(c));
+      if (!tlds.includes(tld) && !tldUsesScript) return "wholeScriptConfusable";
+    }
+    return null;
+  }
+  if (NON_ASCII_LATIN.test(label) && !LGC_OR_ASCII.test(label)) return "nonAsciiLatinMixed";
+  if (DANGEROUS.test(label)) return "dangerousPattern";
+  return null;
+}
+
+function decodeLabel(label        )                {
+  if (!/^xn--/i.test(label)) return null;
+  const ascii = label.slice(4).toLowerCase();
+  const unicode = punycodeDecode(ascii);
+  if (!unicode || /^[\x00-\x7f]*$/.test(unicode)) return null;
+  if (unicode.normalize("NFC") !== unicode || unicode.toLowerCase() !== unicode || punycodeEncode(unicode) !== ascii) return null;
+  return unicode;
+}
+
+const TOP_DOMAINS = (
+  "google.com youtube.com facebook.com instagram.com twitter.com x.com whatsapp.com wikipedia.org amazon.com " +
+  "apple.com icloud.com microsoft.com live.com outlook.com office.com bing.com linkedin.com netflix.com yahoo.com " +
+  "reddit.com tiktok.com github.com gitlab.com paypal.com ebay.com dropbox.com adobe.com spotify.com twitch.tv " +
+  "discord.com slack.com zoom.us notion.so figma.com openai.com chatgpt.com anthropic.com claude.ai stripe.com " +
+  "shopify.com coinbase.com binance.com kraken.com blockchain.com metamask.io chase.com bankofamerica.com " +
+  "wellsfargo.com citi.com americanexpress.com capitalone.com hsbc.com barclays.co.uk santander.com revolut.com " +
+  "wise.com venmo.com cash.app booking.com airbnb.com expedia.com uber.com lyft.com doordash.com walmart.com " +
+  "target.com bestbuy.com costco.com etsy.com aliexpress.com alibaba.com temu.com shein.com baidu.com qq.com " +
+  "weibo.com yandex.ru vk.com mail.ru ok.ru naver.com kakao.com line.me rakuten.co.jp yahoo.co.jp amazon.co.jp " +
+  "amazon.co.uk amazon.de amazon.fr amazon.in bbc.co.uk bbc.com cnn.com nytimes.com theguardian.com " +
+  "washingtonpost.com wsj.com bloomberg.com reuters.com forbes.com medium.com substack.com wordpress.com " +
+  "blogger.com tumblr.com pinterest.com quora.com stackoverflow.com imdb.com steampowered.com steamcommunity.com " +
+  "epicgames.com roblox.com playstation.com xbox.com nintendo.com ea.com battle.net salesforce.com atlassian.com " +
+  "trello.com asana.com canva.com docusign.com okta.com cloudflare.com godaddy.com squarespace.com wix.com " +
+  "mozilla.org duckduckgo.com proton.me protonmail.com gmail.com googledrive.com fedex.com ups.com usps.com dhl.com " +
+  "fidelity.com schwab.com vanguard.com robinhood.com etrade.com morganstanley.com goldmansachs.com jpmorgan.com " +
+  "usbank.com pnc.com truist.com tdbank.com citibank.com discover.com ally.com sofi.com chime.com usaa.com " +
+  "navyfederal.org ameriprise.com edwardjones.com merrilledge.com interactivebrokers.com webull.com " +
+  "intuit.com turbotax.com creditkarma.com experian.com equifax.com transunion.com zellepay.com klarna.com " +
+  "affirm.com gemini.com crypto.com bitstamp.net okx.com bybit.com kucoin.com ledger.com trezor.io " +
+  "irs.gov ssa.gov gov.uk"
+).split(" ");
+
+const CONFUSABLES                         = {
+  ø: "o", đ: "d", ħ: "h", ı: "i", ł: "l", ŧ: "t", ð: "d", þ: "p", ə: "e", ß: "ss", œ: "oe", æ: "ae",
+  а: "a", в: "b", е: "e", з: "3", и: "u", к: "k", м: "m", н: "h", о: "o", п: "n", р: "p", с: "c", т: "t", у: "y",
+  х: "x", ь: "b", ѕ: "s", і: "i", ј: "j", ԁ: "d", һ: "h", ӏ: "l", ԛ: "q", ԝ: "w", ҽ: "e", ѵ: "v", ѡ: "w", г: "r",
+  α: "a", ι: "i", κ: "k", ν: "v", ο: "o", ρ: "p", τ: "t", υ: "u", χ: "x", ω: "w", ϲ: "c",
+  օ: "o", ս: "u", հ: "h", ց: "g", ք: "p", զ: "q", ո: "n",
+  "0": "o", "1": "l", m: "rn", w: "vv",
+};
+
+function skeleton(text        )         {
+  return Array.from(text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(), (c) => CONFUSABLES[c] ?? c).join("");
+}
+
+let topSkeletons                             = null;
+
+function similarTopDomain(host        )                {
+  topSkeletons ??= new Map(TOP_DOMAINS.map((d) => [skeleton(d), d]));
+  const bare = host.replace(/^www\./, "").replace(/\.$/, "");
+  const labels = bare.split(".");
+  for (const candidate of [bare, labels.slice(-2).join("."), labels.slice(-3).join(".")]) {
+    const match = topSkeletons.get(skeleton(candidate));
+    if (match && match !== candidate) return match;
+  }
+  return null;
+}
+
+const cache = new Map                ();
+
+const tldOf = (labels          ) =>
+  [labels.length - 1, labels.length - 2]
+    .filter((at) => at > 0)
+    .map((at) => labels[at])
+    .find((label) => !!label) ?? "";
+
+function displayHost(host        )         {
+  if (!/(^|\.)xn--/i.test(host)) return host;
+  const cached = cache.get(host);
+  if (cached !== undefined) return cached;
+  const labels = host.toLowerCase().split(".");
+  const tld = tldOf(labels);
+  let changed = false;
+  const shown = labels.map((label) => {
+    const unicode = decodeLabel(label);
+    if (!unicode || labelSpoofReason(unicode, tld)) return label;
+    changed = true;
+    return unicode;
+  });
+  let result = changed ? shown.join(".") : host;
+  if (changed && similarTopDomain(result)) result = host;
+  if (cache.size > 500) cache.clear();
+  cache.set(host, result);
+  return result;
+}
+
+function hostSpoofReason(host        )                     {
+  const labels = host.toLowerCase().split(".");
+  const tld = tldOf(labels);
+  for (const label of labels) {
+    if (!/^xn--/.test(label)) continue;
+    const unicode = decodeLabel(label);
+    if (!unicode) return "invalid";
+    const reason = labelSpoofReason(unicode, tld);
+    if (reason) return reason;
+  }
+  return displayHost(host) === host && /(^|\.)xn--/.test(host.toLowerCase()) ? "topDomainLookalike" : null;
+}
+
+});
+__define("packages/core/src/omnibox.ts", function (exports, __require) {
+  __export(exports, "hostOf", () => hostOf);
+  __export(exports, "hasKnownScheme", () => hasKnownScheme);
+  __export(exports, "isJavaScriptUrl", () => isJavaScriptUrl);
+  __export(exports, "isBookmarkletUrl", () => isBookmarkletUrl);
+  __export(exports, "pageSuggestionAction", () => pageSuggestionAction);
+  __export(exports, "withoutJavaScriptScheme", () => withoutJavaScriptScheme);
+  __export(exports, "fixupUrl", () => fixupUrl);
+  __export(exports, "sameAddress", () => sameAddress);
+  __export(exports, "asciiHostOf", () => asciiHostOf);
+  __export(exports, "spacedAddressGuess", () => spacedAddressGuess);
+  __export(exports, "searchUrlFor", () => searchUrlFor);
+  __export(exports, "resolveInput", () => resolveInput);
+  __export(exports, "classifyPaste", () => classifyPaste);
+  __export(exports, "sanitizePaste", () => sanitizePaste);
+  __export(exports, "breadcrumb", () => breadcrumb);
+  __export(exports, "urlForDisplay", () => urlForDisplay);
+const { appUrlOrigin, toAppUrl } = __require("packages/core/src/appUrls.ts");
+const { cleanUrl } = __require("packages/core/src/cleanUrl.ts");
+const { displayHost, punycodeEncode } = __require("packages/core/src/idn.ts");
+const { PSL_TLDS } = __require("packages/core/src/tlds.ts");
+
+                                                                                                           
+
+const URL_PARTS = /^([a-z][a-z0-9+.-]*):\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)(?::(\d+))?([^?#]*)(\?[^#]*)?(#.*)?$/i;
+
+function parseUrl(url        )                   {
+  const m = URL_PARTS.exec(url.trim());
+  if (!m) return null;
+  return { scheme: m[1] .toLowerCase(), host: m[2] .toLowerCase(), port: m[3] ?? "", path: m[4] ?? "", query: m[5] ?? "", hash: m[6] ?? "" };
+}
+
+function hostOf(url        )         {
+  return (parseUrl(url)?.host ?? "").replace(/^www\./, "");
+}
+
+const KNOWN_SCHEMES = new Set([
+  "http", "https", "file", "about", "data", "blob", "mailto", "tel", "sms", "facetime", "ftp", "view-source",
+  "ardia", "chrome", "chrome-extension", "devtools", "x-apple.systempreferences", "itms-apps", "slack", "zoommtg", "vscode",
+  "cursor", "notion", "figma", "spotify", "linear", "obsidian", "raycast",
+]);
+
+const NON_SEARCH_EXTRA_SCHEMES = new Set(["javascript", "vbscript", "edge"]);
+const SCHEME_HEAD = /^([a-z][a-z0-9+.-]*):/i;
+
+function hasKnownScheme(input        )          {
+  const m = SCHEME_HEAD.exec(input);
+  if (!m) return false;
+  const scheme = m[1] .toLowerCase();
+  return input.startsWith("://", scheme.length) || KNOWN_SCHEMES.has(scheme) || NON_SEARCH_EXTRA_SCHEMES.has(scheme);
+}
+
+const LOCAL_TLDS = new Set(["meta", "local", "localhost", "test", "internal", "lan"]);
+let registries                         ;
+const knownTld = (tld        ) => LOCAL_TLDS.has(tld) || (registries ??= new Set(PSL_TLDS.split(/\s+/))).has(tld);
+
+const isIPv4 = (host        ) => /^(\d{1,3}\.){3}\d{1,3}$/.test(host) && host.split(".").every((octet) => Number(octet) <= 255);
+
+function isLocalHost(host        )          {
+  return (
+    host === "localhost" ||
+    !host.includes(".") ||
+    host.startsWith("[") ||
+    isIPv4(host) ||
+    /\.(local|localhost|test|internal|lan|home\.arpa)$/.test(host)
+  );
+}
+
+const LABEL_CHARS = /^[a-z0-9\u00a1-\uffff-]+$/i;
+const isLabel = (part        ) => LABEL_CHARS.test(part) && part[0] !== "-" && !part.endsWith("-");
+const isTld = (part        ) => (isLabel(part) && !/^\d/.test(part)) || /^xn--[a-z0-9-]+$/i.test(part);
+
+function isHostName(name        )          {
+  if (name.toLowerCase() === "localhost" || /^\[[0-9a-f:.]+\]$/i.test(name) || isIPv4(name)) return true;
+  const labels = name.split(".");
+  return labels.length === 1 ? isLabel(name) : labels.slice(0, -1).every(isLabel) && isTld(labels.at(-1) );
+}
+
+                                                                   
+
+function matchHost(input        )                   {
+  const end = input.search(/[/?#]/);
+  const authority = end === -1 ? input : input.slice(0, end);
+  const colon = authority.lastIndexOf(":");
+  const port = colon !== -1 && /^:\d{1,5}$/.test(authority.slice(colon)) ? authority.slice(colon) : "";
+  const bare = port ? authority.slice(0, colon) : authority;
+  const name = bare.endsWith(".") ? bare.slice(0, -1) : bare;
+  return isHostName(name) ? { authority, name, port } : null;
+}
+
+const JAVASCRIPT_URL = /^(?:view-source:[\u0000-\u0020]*)*javascript:/i;
+const DIRECT_JAVASCRIPT_URL = /^javascript:/i;
+const JAVASCRIPT_PREFIX = /^[\u0000-\u0020\u007f]*javascript:/i;
+
+const cleanSchemePrefix = (url        ) => url.replace(/^[\u0000-\u0020]+/, "").replace(/[\t\n\r]/g, "");
+
+const isJavaScriptUrl = (url        ) => JAVASCRIPT_URL.test(cleanSchemePrefix(url));
+
+const isBookmarkletUrl = (url        ) => DIRECT_JAVASCRIPT_URL.test(cleanSchemePrefix(url));
+
+function pageSuggestionAction(url        , tabId                    , openInsteadOfSwitch         )                                              {
+  if (isJavaScriptUrl(url) && !isBookmarkletUrl(url)) return "block";
+  if (tabId && !openInsteadOfSwitch) return "switch";
+  if (isBookmarkletUrl(url)) return "bookmarklet";
+  return "open";
+}
+
+function withoutJavaScriptScheme(text        )         {
+  let out = text;
+  while (JAVASCRIPT_PREFIX.test(out)) out = out.replace(JAVASCRIPT_PREFIX, "");
+  return out;
+}
+
+function fixupUrl(raw        )                {
+  const url = fixup(raw);
+  return url && !isJavaScriptUrl(url) ? toAppUrl(url) : null;
+}
+
+                                                           
+
+const WIKI_HOST = /(^|\.)(wikipedia|wiktionary|wikimedia|wikiquote|wikibooks|wikisource|wikinews|wikiversity|wikivoyage|wikidata|mediawiki)\.org$/;
+
+function spacedAddress(input        )                       {
+  if (!input.includes(" ") || /[^\S ]/.test(input)) return null;
+  const end = input.search(/[/?#]/);
+  if (end <= 0 || input.slice(0, end).includes(" ") || input.startsWith("/ ", end)) return null;
+  const host = matchHost(input);
+  if (!host) return null;
+  const name = host.name.toLowerCase();
+  if (KNOWN_SCHEMES.has(name) || name === "javascript") return null;
+  const port = Number(host.port.slice(1));
+  if (host.port && (port < 1 || port > 65535)) return null;
+  const dotted = name.includes(".") && !/^[\d.]+$/.test(name);
+  const ip = name.startsWith("[") || isIPv4(name);
+  const local = name === "localhost" || ip || (!!host.port && !(dotted && !isLocalHost(name) && (port === 80 || port === 443)));
+  if (!dotted && !local) return null;
+  const rest = input.slice(host.authority.length);
+  const wiki = WIKI_HOST.test(name) && /^\/wiki\/[^\s/?#]/.test(rest);
+  const certain = local || wiki || /^[^\s?#]*\?(?:[^\s#]*&)?[^\s#&=]+=/.test(rest);
+  return { escaped: input.replace(/ /g, "%20"), certain };
+}
+
+const asciiLabel = (label        ) =>
+  /^[\x00-\x7f]*$/.test(label) ? label.replace(/[A-Z]+/g, (upper) => upper.toLowerCase()) : `xn--${punycodeEncode(Array.from(label.normalize("NFKC"), (c) => c.toLowerCase()).join(""))}`;
+
+function addressKey(url        )         {
+  const m = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)(.*)$/i.exec(url.trim());
+  if (!m) return url.trim();
+  const scheme = m[1] .toLowerCase();
+  const web = scheme === "http" || scheme === "https";
+  const defaultPort = scheme === "https" ? 443 : scheme === "http" ? 80 : -1;
+  const authority = m[2] .replace(/^[^:@[\]]+/, (host) => host.split(".").map(asciiLabel).join(".")).replace(/[A-Z]+/g, (upper) => upper.toLowerCase()).replace(/:(\d+)$/, (port, digits        ) => (!web ? port : Number(digits) === defaultPort ? "" : `:${Number(digits)}`));
+  const rest = web && !m[3] .startsWith("/") ? `/${m[3]}` : m[3] ;
+  return `${scheme}://${authority}${rest}`;
+}
+
+const sameAddress = (a        , b        ) => addressKey(a) === addressKey(b);
+
+const asciiHostOf = (url        ) => hostOf(url).replace(/\.$/, "").split(".").map(asciiLabel).join(".");
+
+function spacedAddressGuess(raw        )                {
+  const spaced = spacedAddress(raw.trim());
+  return spaced && !spaced.certain ? fixupUrl(spaced.escaped) : null;
+}
+
+function fixup(raw        )                {
+  const trimmed = raw.trim();
+  const spaced = spacedAddress(trimmed);
+  const input = spaced?.certain ? spaced.escaped : trimmed;
+  if (!input || (/\s/.test(input) && !/^([a-z][a-z0-9+.-]*:\/\/|\/[^\s/])/i.test(input))) return null;
+  if (/^(about|data|mailto|tel|sms|facetime|view-source):/i.test(input)) return input;
+
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(input)?.[1]?.toLowerCase();
+  if (scheme && KNOWN_SCHEMES.has(scheme) && (input.slice(scheme.length + 1).startsWith("//") || !/^\d/.test(input.slice(scheme.length + 1)))) {
+    return scheme + input.slice(scheme.length).replace(/\s/g, "%20");
+  }
+  if (scheme && !KNOWN_SCHEMES.has(scheme) && input.slice(scheme.length + 1).startsWith("//")) return input;
+  if (input.startsWith("/") && !input.startsWith("//")) return `file://${input.replace(/\s/g, "%20")}`;
+
+  if (!/[.:/?#[]/.test(input)) return input.toLowerCase() === "localhost" ? `http://${input}` : null;
+  const host = matchHost(input);
+  if (!host) return null;
+  const name = host.name.toLowerCase();
+  const numeric = /^[\d.]+$/.test(name);
+  if (numeric && !name.includes(".")) return null;
+  const dotted = name.includes(".") && !numeric && name.charCodeAt(0) !== 91;
+  const tld = dotted ? name.slice(name.lastIndexOf(".") + 1) : "";
+  const rest = input.slice(host.authority.length);
+  const special = name === "localhost" || name.charCodeAt(0) === 91 || numeric;
+  const proto = isLocalHost(name) ? "http" : "https";
+  if (special || (dotted && (knownTld(tld) || tld.startsWith("xn--")))) return `${proto}://${input}`;
+  if (!host.port && !rest.includes("/") && !rest.includes("?") && !rest.includes("#")) return null;
+  const path = /^[^?#]*/.exec(rest) [0];
+  const query = /\?[^#]*/.exec(rest)?.[0] ?? "";
+  const fragment = /#.*/.exec(rest)?.[0] ?? "";
+  const parts = (host.port ? 1 : 0) + (path ? 1 : 0) + (query.length > 1 ? 1 : 0) + (fragment.length > 1 ? 1 : 0);
+  return host.port || path.endsWith("/") || parts > 1 ? `${proto}://${input}` : null;
+}
+
+const SURROGATE_PAIR_OR_LONE = /[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g;
+
+const wellFormed = (text        ) => text.replace(SURROGATE_PAIR_OR_LONE, (unit) => (unit.length === 2 ? unit : "\uFFFD"));
+
+function searchUrlFor(template        , query        )         {
+  const q = encodeURIComponent(wellFormed(query.trim()));
+  return template.includes("%s") ? template.replace(/%s/g, q) : template + q;
+}
+
+function resolveInput(raw        , search        )         {
+  const input = raw.trim();
+  if (!input) return "";
+  if (input.startsWith("?")) return input.length > 1 ? searchUrlFor(search, input.slice(1)) : "";
+  return fixupUrl(input) ?? searchUrlFor(search, input);
+}
+
+                                                                                          
+
+function classifyPaste(text        )                     {
+  const trimmed = withoutJavaScriptScheme(text.trim()).trim();
+  if (!trimmed) return null;
+  const url = /\s/.test(trimmed) && !spacedAddress(trimmed)?.certain ? null : fixupUrl(trimmed);
+  if (url && !/^(about|data):/i.test(url)) return { kind: "go", url: cleanUrl(url) };
+  return { kind: "search", query: trimmed.replace(/\s+/g, " ").slice(0, 2000) };
+}
+
+function sanitizePaste(text        )         {
+  if (!text) return "";
+  const parts = text.trim().split(/(\s+)/);
+  if (parts.length === 1 && !parts[0]) return " ";
+  const spaced = parts.some((part, i) => i % 2 === 1 && !/[\r\n]/.test(part));
+  return withoutJavaScriptScheme(parts.map((part, i) => (i % 2 === 0 || !/[\r\n]/.test(part) ? part : spaced ? " " : "")).join("")).trimStart();
+}
+
+const DEFAULT_PORTS                         = { http: "80", https: "443", ws: "80", wss: "443", ftp: "21" };
+
+function breadcrumb(url        , title         )                                    {
+  const parsed = parseUrl(url);
+  const app = appUrlOrigin(url);
+  const port = parsed?.port && parsed.port !== DEFAULT_PORTS[parsed.scheme] ? `:${parsed.port}` : "";
+  const host = app ?? (parsed ? displayHost(parsed.host).replace(/^www\./, "") + port : url);
+  const seen = new Set([host.toLowerCase(), ...(app && parsed ? [parsed.host] : [])]);
+  const trail = (title ?? "")
+    .split(/\s[|/·–—-]\s/)
+    .map((s) => s.trim())
+    .filter((s) => {
+      const key = s.toLowerCase();
+      if (!s || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  return { host, trail };
+}
+
+function urlForDisplay(url        )         {
+  if (appUrlOrigin(url)) return toAppUrl(url).replace(/^([^/]*\/\/[^/?#]*)\/(?=[?#]|$)/, "$1");
+  const authority = /^[a-z][a-z0-9+.-]*:\/\//i.exec(url);
+  const rest = authority ? url.slice(authority[0].length).replace(/^[^/?#]*@/, "") : url;
+  const host = /^[^/?#:]*/.exec(rest) [0];
+  return (displayHost(host) + rest.slice(host.length)).replace(/^www\./i, "");
+}
+
+});
+__define("packages/core/src/cleanUrl.ts", function (exports, __require) {
+  __export(exports, "cleanUrlReport", () => cleanUrlReport);
+  __export(exports, "cleanUrl", () => cleanUrl);
+  __export(exports, "cleanLinkTitle", () => cleanLinkTitle);
+  __export(exports, "markdownLink", () => markdownLink);
+  __export(exports, "linkLines", () => linkLines);
+
+const GLOBAL_PARAMS = new Set([
+  "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "gad_source", "gad_campaignid", "_ga", "_gl", "srsltid",
+  "fbclid", "igshid", "msclkid", "twclid", "ttclid", "li_fat_id", "yclid", "ysclid", "rdt_cid", "epik",
+  "mc_cid", "mc_eid", "_hsenc", "_hsmi", "__hssc", "__hstc", "__hsfp", "hsctatracking", "mkt_tok", "elqtrackid",
+  "elqtrack", "vero_id", "vero_conv", "_kx", "__s",
+  "oly_anon_id", "oly_enc_id", "_openstat", "wickedid", "rb_clickid", "s_cid", "irclickid", "cjevent", "sscid",
+  "zanpid", "ranmid", "raneaid", "ransiteid", "trk_contact", "trk_msg", "trk_module", "trk_sid",
+]);
+
+const GLOBAL_PREFIXES = ["utm_", "pk_", "mtm_", "piwik_", "matomo_", "hsa_", "stm_"];
+
+const SITE_PARAMS                                                               = [
+  { hosts: ["youtube.com", "youtu.be", "music.youtube.com"], params: ["si", "pp", "feature"] },
+  { hosts: ["open.spotify.com"], params: ["si", "nd", "context"] },
+  { hosts: ["instagram.com"], params: ["igsh", "img_index"] },
+  { hosts: ["x.com", "twitter.com"], params: ["s", "t", "ref_src", "ref_url"] },
+  { hosts: ["threads.net", "threads.com"], params: ["xmt", "slof"] },
+  { hosts: ["tiktok.com"], params: ["is_from_webapp", "sender_device", "sender_web_id", "_r", "_t"] },
+  { hosts: ["linkedin.com"], params: ["trk", "trackingid", "lipi", "midtoken", "midsig", "trkemail", "eid"] },
+  { hosts: ["reddit.com"], params: ["share_id", "ref_source", "ref_campaign"] },
+  { hosts: ["medium.com"], params: ["source"] },
+  { hosts: ["facebook.com"], params: ["mibextid", "sfnsn", "rdid", "share_url"] },
+  {
+    hosts: ["amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.it", "amazon.es", "amazon.ca", "amazon.co.jp", "amazon.in", "amazon.com.au"],
+    params: ["_encoding", "psc", "ref", "ref_", "tag", "linkcode", "linkid", "camp", "creative", "creativeasin", "content-id", "crid", "sprefix", "qid", "sr", "dib", "dib_tag"],
+    prefixes: ["pd_rd_", "pf_rd_"],
+  },
+];
+
+function siteRules(hostname        ) {
+  const host = hostname.toLowerCase().replace(/^www\./, "");
+  return SITE_PARAMS.filter((r) => r.hosts.some((h) => host === h || host.endsWith(`.${h}`)));
+}
+
+function decodeName(raw        )         {
+  try {
+    return decodeURIComponent(raw.replace(/\+/g, " ")).toLowerCase();
+  } catch {
+    return raw.toLowerCase();
+  }
+}
+
+function isTrackingParam(name        , hostname = "")          {
+  const key = name.toLowerCase();
+  if (GLOBAL_PARAMS.has(key) || GLOBAL_PREFIXES.some((p) => key.startsWith(p))) return true;
+  return siteRules(hostname).some((r) => r.params.includes(key) || r.prefixes?.some((p) => key.startsWith(p)));
+}
+
+                                                                               
+                                                                                                 
+                                                                                     
+
+function cleanUrlReport(url        )                 {
+  const unchanged = Object.freeze({ url: url              , removedTracker: false });
+  const match = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(url);
+  if (!match?.[2]) return unchanged;
+  let hostname = "";
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return unchanged;
+    hostname = parsed.hostname;
+  } catch {
+    return unchanged;
+  }
+  const [, base = "", query = "", hash = ""] = match;
+  const pairs = query.slice(1).split("&");
+  const tracks = (pair        ) => isTrackingParam(decodeName(pair.split("=")[0] ), hostname);
+  const kept = pairs.filter((pair) => pair && !tracks(pair));
+  if (kept.length === pairs.length) return unchanged;
+  const cleaned = `${base}${kept.length ? `?${kept.join("&")}` : ""}${hash}`              ;
+  return Object.freeze({ url: cleaned, removedTracker: pairs.some((pair) => pair !== "" && tracks(pair)) });
+}
+
+function cleanUrl(url        )             {
+  return cleanUrlReport(url).url;
+}
+
+const LINE_BREAK_ESCAPES                         = { "\r": "%0D", "\n": "%0A" };
+
+const markdownLabel = (text        ) => text.replace(/[\\[\]*_\x60<>~]/g, "\\$&").replace(/&(?=#?[A-Za-z0-9]+;)/g, "&amp;");
+
+function markdownDestination(url        )         {
+  const oneLine = url.replace(/[\r\n]/g, (character) => LINE_BREAK_ESCAPES[character] ).replace(/&(?=#?[A-Za-z0-9]+;)/g, "&amp;");
+  return /[\s<>]/.test(oneLine) ? `<${oneLine.replace(/[<>\\]/g, "\\$&")}>` : oneLine.replace(/[()\\]/g, "\\$&");
+}
+
+                                                                                      
+
+function cleanLinkTitle(title                           , url        )               {
+  const oneLine = (title ?? "").replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ").trim();
+  if (!oneLine) return ""                ;
+  return (oneLine === url.trim() ? cleanUrl(url) : cleanUrl(oneLine))                          ;
+}
+
+function markdownLink(title        , url        )           {
+  const clean = cleanUrl(url);
+  return `[${markdownLabel(cleanLinkTitle(title, url) || clean)}](${markdownDestination(clean)})`            ;
+}
+
+function linkLines(lines                     , markdown         )           {
+  return (markdown && lines.length > 1 ? lines.map((line) => `- ${line}`).join("\n") : lines.join("\n"))            ;
+}
+
+});
+__define("packages/core/src/tlds.ts", function (exports, __require) {
+  __export(exports, "PSL_TLDS", () => PSL_TLDS);
+const PSL_TLDS =
+`aaa aarp abb abbott abbvie abc able abogado abudhabi ac academy accenture accountant accountants aco actor ad ads
+adult ae aeg aero aetna af afl africa ag agakhan agency ai aig airbus airforce airtel akdn al alibaba alipay allfinanz
+allstate ally alsace alstom am amazon americanexpress americanfamily amex amfam amica amsterdam analytics android
+anquan anz ao aol apartments app apple aq aquarelle ar arab aramco archi army arpa art arte as asda asia associates at
+athleta attorney au auction audi audible audio auspost author auto autos aw aws ax axa az azure ba baby baidu banamex
+band bank bar barcelona barclaycard barclays barefoot bargains baseball basketball bauhaus bayern bb bbc bbt bbva bcg
+bcn bd be beats beauty beer berlin best bestbuy bet bf bg bh bharti bi bible bid bike bing bingo bio biz bj black
+blackfriday blockbuster blog bloomberg blue bm bms bmw bn bnpparibas bo boats boehringer bofa bom bond boo book
+booking bosch bostik boston bot boutique box br bradesco bridgestone broadway broker brother brussels bs bt build
+builders business buy buzz bv bw by bz bzh ca cab cafe cal call calvinklein cam camera camp canon capetown capital
+capitalone car caravan cards care career careers cars casa case cash casino cat catering catholic cba cbn cbre cc cd
+center ceo cern cf cfa cfd cg ch chanel channel charity chase chat cheap chintai christmas chrome church ci cipriani
+circle cisco citadel citi citic city ck cl claims cleaning click clinic clinique clothing cloud club clubmed cm cn co
+coach codes coffee college cologne com commbank community company compare computer comsec condos construction
+consulting contact contractors cooking cool coop corsica country coupon coupons courses cpa cr credit creditcard
+creditunion cricket crown crs cruise cruises cu cuisinella cv cw cx cy cymru cyou cz dad dance data date dating datsun
+day dclk dds de deal dealer deals degree delivery dell deloitte delta democrat dental dentist desi design dev dhl
+diamonds diet digital direct directory discount discover dish diy dj dk dm dnp do docs doctor dog domains dot download
+drive dtv dubai dupont durban dvag dvr dz earth eat ec eco edeka edu education ee eg email emerck energy engineer
+engineering enterprises epson equipment er ericsson erni es esq estate et eu eurovision eus events exchange expert
+exposed express extraspace fage fail fairwinds faith family fan fans farm farmers fashion fast fedex feedback ferrari
+ferrero fi fidelity fido film final finance financial fire firestone firmdale fish fishing fit fitness fj fk flickr
+flights flir florist flowers fly fm fo foo food football ford forex forsale forum foundation fox fr free fresenius frl
+frogans frontier ftr fujitsu fun fund furniture futbol fyi ga gal gallery gallo gallup game games gap garden gay gb
+gbiz gd gdn ge gea gent genting george gf gg ggee gh gi gift gifts gives giving gl glass gle global globo gm gmail
+gmbh gmo gmx gn godaddy gold goldpoint golf goodyear goog google gop got gov gp gq gr grainger graphics gratis green
+gripe grocery group gs gt gu gucci guge guide guitars guru gw gy hair hamburg hangout haus hbo hdfc hdfcbank health
+healthcare help helsinki here hermes hiphop hisamitsu hitachi hiv hk hkt hm hn hockey holdings holiday homedepot
+homegoods homes homesense honda horse hospital host hosting hot hotel hotels hotmail house how hr hsbc ht hu hughes
+hyatt hyundai ibm icbc ice icu id ie ieee ifm ikano il im imamat imdb immo immobilien in inc industries infiniti info
+ing ink institute insurance insure int international intuit investments io ipiranga iq ir irish is ismaili ist
+istanbul it itau itv jaguar java jcb je jeep jetzt jewelry jio jll jm jmp jnj jo jobs joburg jot joy jp jpmorgan jprs
+juegos juniper kaufen kddi ke kerryhotels kerryproperties kfh kg kh ki kia kids kim kindle kitchen kiwi km kn koeln
+komatsu kosher kp kpmg kpn kr krd kred kuokgroup kw ky kyoto kz la lacaixa lamborghini lamer land landrover lanxess
+lasalle lat latino latrobe law lawyer lb lc lds lease leclerc lefrak legal lego lexus lgbt li lidl life lifeinsurance
+lifestyle lighting like lilly limited limo lincoln link live living lk llc llp loan loans locker locus lol london
+lotte lotto love lpl lplfinancial lr ls lt ltd ltda lu lundbeck luxe luxury lv ly ma madrid maif maison makeup man
+management mango map market marketing markets marriott marshalls mattel mba mc mckinsey md me med media meet melbourne
+meme memorial men menu merck merckmsd mg mh miami microsoft mil mini mint mit mitsubishi mk ml mlb mls mm mma mn mo
+mobi mobile moda moe moi mom monash money monster mormon mortgage moscow moto motorcycles mov movie mp mq mr ms msd mt
+mtn mtr mu museum music mv mw mx my mz na nab nagoya name navy nba nc ne nec net netbank netflix network neustar new
+news next nextdirect nexus nf nfl ng ngo nhk ni nico nike nikon ninja nissan nissay nl no nokia norton now nowruz
+nowtv np nr nra nrw ntt nu nyc nz obi observer office okinawa olayan olayangroup ollo om omega one ong onion onl
+online ooo open oracle orange org organic origins osaka otsuka ott ovh pa page panasonic paris pars partners parts
+party pay pccw pe pet pf pfizer pg ph pharmacy phd philips phone photo photography photos physio pics pictet pictures
+pid pin ping pink pioneer pizza pk pl place play playstation plumbing plus pm pn pnc pohl poker politie porn post pr
+praxi press prime pro prod productions prof progressive promo properties property protection pru prudential ps pt pub
+pw pwc py qa qpon quebec quest racing radio re read realestate realtor realty recipes red redumbrella rehab reise
+reisen reit reliance ren rent rentals repair report republican rest restaurant review reviews rexroth rich richardli
+ricoh ril rio rip ro rocks rodeo rogers room rs rsvp ru rugby ruhr run rw rwe ryukyu sa saarland safe safety sakura
+sale salon samsclub samsung sandvik sandvikcoromant sanofi sap sarl sas save saxo sb sbi sbs sc scb schaeffler schmidt
+scholarships school schule schwarz science scot sd se search seat secure security seek select sener services seven sew
+sex sexy sfr sg sh shangrila sharp shell shia shiksha shoes shop shopping shouji show si silk sina singles site sj sk
+ski skin sky skype sl sling sm smart smile sn sncf so soccer social softbank software sohu solar solutions song sony
+soy spa space sport spot sr srl ss st stada staples star statebank statefarm stc stcgroup stockholm storage store
+stream studio study style su sucks supplies supply support surf surgery suzuki sv swatch swiss sx sy sydney systems sz
+tab taipei talk taobao target tatamotors tatar tattoo tax taxi tc tci td tdk team tech technology tel temasek tennis
+teva tf tg th thd theater theatre tiaa tickets tienda tips tires tirol tj tjmaxx tjx tk tkmaxx tl tm tmall tn to today
+tokyo tools top toray toshiba total tours town toyota toys tr trade trading training travel travelers
+travelersinsurance trust trv tt tube tui tunes tushu tv tvs tw tz ua ubank ubs ug uk unicom university uno uol ups us
+uy uz va vacations vana vanguard vc ve vegas ventures verisign versicherung vet vg vi viajes video vig viking villas
+vin vip virgin visa vision viva vivo vlaanderen vn vodka volvo vote voting voto voyage vu wales walmart walter wang
+wanggou watch watches weather weatherchannel webcam weber website wed wedding weibo weir wf whoswho wien wiki
+williamhill win windows wine winners wme woodside work works world wow ws wtc wtf xbox xerox xihuan xin xxx xyz yachts
+yahoo yamaxun yandex ye yodobashi yoga yokohama you youtube yt yun za zappos zara zero zip zm zone zuerich zw
+vermögensberater vermögensberatung ελ ευ бг бел дети ею католик ком мкд мон москва онлайн орг рус рф сайт срб укр қаз
+հայ ישראל קום ابوظبي ارامكو الاردن البحرين الجزائر السعودية السعوديه السعودیة السعودیۃ العليان المغرب اليمن امارات
+ايران ایران بارت بازار بيتك بھارت تونس سودان سوريا سورية شبكة عراق عرب عمان فلسطين قطر كاثوليك كوم مصر مليسيا
+موريتانيا موقع همراه پاكستان پاکستان ڀارت कॉम नेट भारत भारतम् भारोत संगठन বাংলা ভারত ভাৰত ਭਾਰਤ ભારત ଭାରତ இந்தியா
+இலங்கை சிங்கப்பூர் భారత్ ಭಾರತ ഭാരതം ලංකා คอม ไทย ລາວ გე みんな アマゾン クラウド グーグル コム ストア セール ファッション ポイント 世界 中信 中国 中國 中文网 亚马逊
+企业 佛山 信息 健康 八卦 公司 公益 台湾 台灣 商城 商店 商标 嘉里 嘉里大酒店 在线 大拿 天主教 娱乐 家電 广东 微博 慈善 我爱你 手机 招聘 政务 政府 新加坡 新闻 时尚 書籍 机构 淡马锡 游戏 澳門 澳门 点看
+移动 组织机构 网址 网店 网站 网络 联通 臺灣 谷歌 购物 通販 集团 電訊盈科 飞利浦 食品 餐厅 香格里拉 香港 닷넷 닷컴 삼성 한국`;
+
+});
+__define("packages/core/src/searchTerms.ts", function (exports, __require) {
+  __export(exports, "searchTerms", () => searchTerms);
+                                                                  
+
+const KNOWN_ENGINES                = [
+  { host: "google.com", path: /^\/search$/, keys: ["q"] },
+  { host: "bing.com", path: /^\/search$/, keys: ["q"] },
+  { host: "duckduckgo.com", path: /^\/(?:html\/?)?$/, keys: ["q"] },
+  { host: "ecosia.org", path: /^\/search$/, keys: ["q"] },
+  { host: "brave.com", path: /^\/search$/, keys: ["q"] },
+  { host: "kagi.com", path: /^\/search$/, keys: ["q"] },
+  { host: "startpage.com", path: /^\/(?:sp|do)\/search$/, keys: ["query", "q"] },
+  { host: "yahoo.com", path: /^\/search$/, keys: ["p"] },
+  { host: "perplexity.ai", path: /^\/(?:search)?$/, keys: ["q"] },
+  { host: "baidu.com", path: /^\/s$/, keys: ["wd"] },
+  { host: "yandex.com", path: /^\/search\/?$/, keys: ["text"] },
+  { host: "yandex.ru", path: /^\/search\/?$/, keys: ["text"] },
+  { host: "chatgpt.com", path: /^\/$/, keys: ["q"] },
+];
+
+const QUERY_URL = /^https?:\/\/(?:[^@/?#]*@)?([^:/?#]+)(?::\d+)?([^?#]*)\?([^#]*)/i;
+
+                                                             
+
+const engineKeys = new Map                          ();
+
+function decode(text        )         {
+  try {
+    return decodeURIComponent(text.replace(/\+/g, " "));
+  } catch {
+    return text;
+  }
+}
+
+const bareHost = (host        ) => host.toLowerCase().replace(/^www\./, "");
+
+const barePath = (path        ) => path || "/";
+
+const isHost = (host        , known        ) => host === known || host.endsWith(`.${known}`);
+
+function engineKey(template        )                   {
+  const known = engineKeys.get(template);
+  if (known !== undefined) return known;
+  const match = QUERY_URL.exec(template);
+  const key = match?.[3] .split("&").find((part) => part.includes("%s"))?.split("=")[0];
+  const found = match && key ? { host: bareHost(match[1] ), path: barePath(match[2] ), key: decode(key) } : null;
+  if (engineKeys.size < 256) engineKeys.set(template, found);
+  return found;
+}
+
+function queryKeys(host        , path        , engineTemplates                   )           {
+  const keys = KNOWN_ENGINES.filter((engine) => isHost(host, engine.host) && engine.path.test(path)).flatMap((engine) => engine.keys);
+  for (const template of engineTemplates) {
+    const engine = engineKey(template);
+    if (engine && engine.host === host && engine.path === path && !keys.includes(engine.key)) keys.push(engine.key);
+  }
+  return keys;
+}
+
+function searchTerms(url        , engineTemplates                    = [])                {
+  const match = QUERY_URL.exec(url);
+  if (!match) return null;
+  const keys = queryKeys(bareHost(match[1] ), barePath(match[2] ), engineTemplates);
+  if (keys.length === 0) return null;
+  const items = match[3] .split("&").map((part) => {
+    const at = part.indexOf("=");
+    return at < 0 ? [decode(part), null] : [decode(part.slice(0, at)), decode(part.slice(at + 1))];
+  });
+  for (const key of keys) {
+    const value = items.find(([name]) => name === key)?.[1]?.trim();
+    if (value) return value;
+  }
+  return null;
 }
 
 });
@@ -970,117 +1938,6 @@ function calculate(raw        )                     {
 }
 
 });
-__define("packages/core/src/cleanUrl.ts", function (exports, __require) {
-  __export(exports, "cleanUrlReport", () => cleanUrlReport);
-  __export(exports, "cleanUrl", () => cleanUrl);
-  __export(exports, "cleanLinkTitle", () => cleanLinkTitle);
-  __export(exports, "markdownLink", () => markdownLink);
-  __export(exports, "linkLines", () => linkLines);
-
-const GLOBAL_PARAMS = new Set([
-  "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "gad_source", "gad_campaignid", "_ga", "_gl", "srsltid",
-  "fbclid", "igshid", "msclkid", "twclid", "ttclid", "li_fat_id", "yclid", "ysclid", "rdt_cid", "epik",
-  "mc_cid", "mc_eid", "_hsenc", "_hsmi", "__hssc", "__hstc", "__hsfp", "hsctatracking", "mkt_tok", "elqtrackid",
-  "elqtrack", "vero_id", "vero_conv", "_kx", "__s",
-  "oly_anon_id", "oly_enc_id", "_openstat", "wickedid", "rb_clickid", "s_cid", "irclickid", "cjevent", "sscid",
-  "zanpid", "ranmid", "raneaid", "ransiteid", "trk_contact", "trk_msg", "trk_module", "trk_sid",
-]);
-
-const GLOBAL_PREFIXES = ["utm_", "pk_", "mtm_", "piwik_", "matomo_", "hsa_", "stm_"];
-
-const SITE_PARAMS                                                               = [
-  { hosts: ["youtube.com", "youtu.be", "music.youtube.com"], params: ["si", "pp", "feature"] },
-  { hosts: ["open.spotify.com"], params: ["si", "nd", "context"] },
-  { hosts: ["instagram.com"], params: ["igsh", "img_index"] },
-  { hosts: ["x.com", "twitter.com"], params: ["s", "t", "ref_src", "ref_url"] },
-  { hosts: ["threads.net", "threads.com"], params: ["xmt", "slof"] },
-  { hosts: ["tiktok.com"], params: ["is_from_webapp", "sender_device", "sender_web_id", "_r", "_t"] },
-  { hosts: ["linkedin.com"], params: ["trk", "trackingid", "lipi", "midtoken", "midsig", "trkemail", "eid"] },
-  { hosts: ["reddit.com"], params: ["share_id", "ref_source", "ref_campaign"] },
-  { hosts: ["medium.com"], params: ["source"] },
-  { hosts: ["facebook.com"], params: ["mibextid", "sfnsn", "rdid", "share_url"] },
-  {
-    hosts: ["amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.it", "amazon.es", "amazon.ca", "amazon.co.jp", "amazon.in", "amazon.com.au"],
-    params: ["_encoding", "psc", "ref", "ref_", "tag", "linkcode", "linkid", "camp", "creative", "creativeasin", "content-id", "crid", "sprefix", "qid", "sr", "dib", "dib_tag"],
-    prefixes: ["pd_rd_", "pf_rd_"],
-  },
-];
-
-function siteRules(hostname        ) {
-  const host = hostname.toLowerCase().replace(/^www\./, "");
-  return SITE_PARAMS.filter((r) => r.hosts.some((h) => host === h || host.endsWith(`.${h}`)));
-}
-
-function decodeName(raw        )         {
-  try {
-    return decodeURIComponent(raw.replace(/\+/g, " ")).toLowerCase();
-  } catch {
-    return raw.toLowerCase();
-  }
-}
-
-function isTrackingParam(name        , hostname = "")          {
-  const key = name.toLowerCase();
-  if (GLOBAL_PARAMS.has(key) || GLOBAL_PREFIXES.some((p) => key.startsWith(p))) return true;
-  return siteRules(hostname).some((r) => r.params.includes(key) || r.prefixes?.some((p) => key.startsWith(p)));
-}
-
-                                                                               
-                                                                                                 
-                                                                                     
-
-function cleanUrlReport(url        )                 {
-  const unchanged = Object.freeze({ url: url              , removedTracker: false });
-  const match = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(url);
-  if (!match?.[2]) return unchanged;
-  let hostname = "";
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return unchanged;
-    hostname = parsed.hostname;
-  } catch {
-    return unchanged;
-  }
-  const [, base = "", query = "", hash = ""] = match;
-  const pairs = query.slice(1).split("&");
-  const tracks = (pair        ) => isTrackingParam(decodeName(pair.split("=")[0] ), hostname);
-  const kept = pairs.filter((pair) => pair && !tracks(pair));
-  if (kept.length === pairs.length) return unchanged;
-  const cleaned = `${base}${kept.length ? `?${kept.join("&")}` : ""}${hash}`              ;
-  return Object.freeze({ url: cleaned, removedTracker: pairs.some((pair) => pair !== "" && tracks(pair)) });
-}
-
-function cleanUrl(url        )             {
-  return cleanUrlReport(url).url;
-}
-
-const LINE_BREAK_ESCAPES                         = { "\r": "%0D", "\n": "%0A" };
-
-const markdownLabel = (text        ) => text.replace(/[\\[\]*_\x60<>~]/g, "\\$&").replace(/&(?=#?[A-Za-z0-9]+;)/g, "&amp;");
-
-function markdownDestination(url        )         {
-  const oneLine = url.replace(/[\r\n]/g, (character) => LINE_BREAK_ESCAPES[character] ).replace(/&(?=#?[A-Za-z0-9]+;)/g, "&amp;");
-  return /[\s<>]/.test(oneLine) ? `<${oneLine.replace(/[<>\\]/g, "\\$&")}>` : oneLine.replace(/[()\\]/g, "\\$&");
-}
-
-                                                                                      
-
-function cleanLinkTitle(title                           , url        )               {
-  const oneLine = (title ?? "").replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ").trim();
-  if (!oneLine) return ""                ;
-  return (oneLine === url.trim() ? cleanUrl(url) : cleanUrl(oneLine))                          ;
-}
-
-function markdownLink(title        , url        )           {
-  const clean = cleanUrl(url);
-  return `[${markdownLabel(cleanLinkTitle(title, url) || clean)}](${markdownDestination(clean)})`            ;
-}
-
-function linkLines(lines                     , markdown         )           {
-  return (markdown && lines.length > 1 ? lines.map((line) => `- ${line}`).join("\n") : lines.join("\n"))            ;
-}
-
-});
 __define("packages/core/src/engines.ts", function (exports, __require) {
   __export(exports, "BUILT_IN_ENGINES", () => BUILT_IN_ENGINES);
   __export(exports, "validSearchTemplate", () => validSearchTemplate);
@@ -1291,707 +2148,6 @@ function validateEngine(input             , engines                         , ig
 function makeCustomEngine(input             , id        )                     {
   return { id, name: input.name.trim(), keyword: input.keyword.trim().toLowerCase(), url: input.url.trim() };
 }
-
-});
-__define("packages/core/src/omnibox.ts", function (exports, __require) {
-  __export(exports, "hostOf", () => hostOf);
-  __export(exports, "hasKnownScheme", () => hasKnownScheme);
-  __export(exports, "isJavaScriptUrl", () => isJavaScriptUrl);
-  __export(exports, "isBookmarkletUrl", () => isBookmarkletUrl);
-  __export(exports, "pageSuggestionAction", () => pageSuggestionAction);
-  __export(exports, "withoutJavaScriptScheme", () => withoutJavaScriptScheme);
-  __export(exports, "fixupUrl", () => fixupUrl);
-  __export(exports, "sameAddress", () => sameAddress);
-  __export(exports, "asciiHostOf", () => asciiHostOf);
-  __export(exports, "spacedAddressGuess", () => spacedAddressGuess);
-  __export(exports, "searchUrlFor", () => searchUrlFor);
-  __export(exports, "resolveInput", () => resolveInput);
-  __export(exports, "classifyPaste", () => classifyPaste);
-  __export(exports, "sanitizePaste", () => sanitizePaste);
-  __export(exports, "breadcrumb", () => breadcrumb);
-  __export(exports, "urlForDisplay", () => urlForDisplay);
-const { appUrlOrigin, toAppUrl } = __require("packages/core/src/appUrls.ts");
-const { cleanUrl } = __require("packages/core/src/cleanUrl.ts");
-const { displayHost, punycodeEncode } = __require("packages/core/src/idn.ts");
-const { PSL_TLDS } = __require("packages/core/src/tlds.ts");
-
-                                                                                                           
-
-const URL_PARTS = /^([a-z][a-z0-9+.-]*):\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)(?::(\d+))?([^?#]*)(\?[^#]*)?(#.*)?$/i;
-
-function parseUrl(url        )                   {
-  const m = URL_PARTS.exec(url.trim());
-  if (!m) return null;
-  return { scheme: m[1] .toLowerCase(), host: m[2] .toLowerCase(), port: m[3] ?? "", path: m[4] ?? "", query: m[5] ?? "", hash: m[6] ?? "" };
-}
-
-function hostOf(url        )         {
-  return (parseUrl(url)?.host ?? "").replace(/^www\./, "");
-}
-
-const KNOWN_SCHEMES = new Set([
-  "http", "https", "file", "about", "data", "blob", "mailto", "tel", "sms", "facetime", "ftp", "view-source",
-  "ardia", "chrome", "chrome-extension", "devtools", "x-apple.systempreferences", "itms-apps", "slack", "zoommtg", "vscode",
-  "cursor", "notion", "figma", "spotify", "linear", "obsidian", "raycast",
-]);
-
-const NON_SEARCH_EXTRA_SCHEMES = new Set(["javascript", "vbscript", "edge"]);
-const SCHEME_HEAD = /^([a-z][a-z0-9+.-]*):/i;
-
-function hasKnownScheme(input        )          {
-  const m = SCHEME_HEAD.exec(input);
-  if (!m) return false;
-  const scheme = m[1] .toLowerCase();
-  return input.startsWith("://", scheme.length) || KNOWN_SCHEMES.has(scheme) || NON_SEARCH_EXTRA_SCHEMES.has(scheme);
-}
-
-const LOCAL_TLDS = new Set(["meta", "local", "localhost", "test", "internal", "lan"]);
-let registries                         ;
-const knownTld = (tld        ) => LOCAL_TLDS.has(tld) || (registries ??= new Set(PSL_TLDS.split(/\s+/))).has(tld);
-
-const isIPv4 = (host        ) => /^(\d{1,3}\.){3}\d{1,3}$/.test(host) && host.split(".").every((octet) => Number(octet) <= 255);
-
-function isLocalHost(host        )          {
-  return (
-    host === "localhost" ||
-    !host.includes(".") ||
-    host.startsWith("[") ||
-    isIPv4(host) ||
-    /\.(local|localhost|test|internal|lan|home\.arpa)$/.test(host)
-  );
-}
-
-const LABEL_CHARS = /^[a-z0-9\u00a1-\uffff-]+$/i;
-const isLabel = (part        ) => LABEL_CHARS.test(part) && part[0] !== "-" && !part.endsWith("-");
-const isTld = (part        ) => (isLabel(part) && !/^\d/.test(part)) || /^xn--[a-z0-9-]+$/i.test(part);
-
-function isHostName(name        )          {
-  if (name.toLowerCase() === "localhost" || /^\[[0-9a-f:.]+\]$/i.test(name) || isIPv4(name)) return true;
-  const labels = name.split(".");
-  return labels.length === 1 ? isLabel(name) : labels.slice(0, -1).every(isLabel) && isTld(labels.at(-1) );
-}
-
-                                                                   
-
-function matchHost(input        )                   {
-  const end = input.search(/[/?#]/);
-  const authority = end === -1 ? input : input.slice(0, end);
-  const colon = authority.lastIndexOf(":");
-  const port = colon !== -1 && /^:\d{1,5}$/.test(authority.slice(colon)) ? authority.slice(colon) : "";
-  const bare = port ? authority.slice(0, colon) : authority;
-  const name = bare.endsWith(".") ? bare.slice(0, -1) : bare;
-  return isHostName(name) ? { authority, name, port } : null;
-}
-
-const JAVASCRIPT_URL = /^(?:view-source:[\u0000-\u0020]*)*javascript:/i;
-const DIRECT_JAVASCRIPT_URL = /^javascript:/i;
-const JAVASCRIPT_PREFIX = /^[\u0000-\u0020\u007f]*javascript:/i;
-
-const cleanSchemePrefix = (url        ) => url.replace(/^[\u0000-\u0020]+/, "").replace(/[\t\n\r]/g, "");
-
-const isJavaScriptUrl = (url        ) => JAVASCRIPT_URL.test(cleanSchemePrefix(url));
-
-const isBookmarkletUrl = (url        ) => DIRECT_JAVASCRIPT_URL.test(cleanSchemePrefix(url));
-
-function pageSuggestionAction(url        , tabId                    , openInsteadOfSwitch         )                                              {
-  if (isJavaScriptUrl(url) && !isBookmarkletUrl(url)) return "block";
-  if (tabId && !openInsteadOfSwitch) return "switch";
-  if (isBookmarkletUrl(url)) return "bookmarklet";
-  return "open";
-}
-
-function withoutJavaScriptScheme(text        )         {
-  let out = text;
-  while (JAVASCRIPT_PREFIX.test(out)) out = out.replace(JAVASCRIPT_PREFIX, "");
-  return out;
-}
-
-function fixupUrl(raw        )                {
-  const url = fixup(raw);
-  return url && !isJavaScriptUrl(url) ? toAppUrl(url) : null;
-}
-
-                                                           
-
-const WIKI_HOST = /(^|\.)(wikipedia|wiktionary|wikimedia|wikiquote|wikibooks|wikisource|wikinews|wikiversity|wikivoyage|wikidata|mediawiki)\.org$/;
-
-function spacedAddress(input        )                       {
-  if (!input.includes(" ") || /[^\S ]/.test(input)) return null;
-  const end = input.search(/[/?#]/);
-  if (end <= 0 || input.slice(0, end).includes(" ") || input.startsWith("/ ", end)) return null;
-  const host = matchHost(input);
-  if (!host) return null;
-  const name = host.name.toLowerCase();
-  if (KNOWN_SCHEMES.has(name) || name === "javascript") return null;
-  const port = Number(host.port.slice(1));
-  if (host.port && (port < 1 || port > 65535)) return null;
-  const dotted = name.includes(".") && !/^[\d.]+$/.test(name);
-  const ip = name.startsWith("[") || isIPv4(name);
-  const local = name === "localhost" || ip || (!!host.port && !(dotted && !isLocalHost(name) && (port === 80 || port === 443)));
-  if (!dotted && !local) return null;
-  const rest = input.slice(host.authority.length);
-  const wiki = WIKI_HOST.test(name) && /^\/wiki\/[^\s/?#]/.test(rest);
-  const certain = local || wiki || /^[^\s?#]*\?(?:[^\s#]*&)?[^\s#&=]+=/.test(rest);
-  return { escaped: input.replace(/ /g, "%20"), certain };
-}
-
-const asciiLabel = (label        ) =>
-  /^[\x00-\x7f]*$/.test(label) ? label.replace(/[A-Z]+/g, (upper) => upper.toLowerCase()) : `xn--${punycodeEncode(Array.from(label.normalize("NFKC"), (c) => c.toLowerCase()).join(""))}`;
-
-function addressKey(url        )         {
-  const m = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)(.*)$/i.exec(url.trim());
-  if (!m) return url.trim();
-  const scheme = m[1] .toLowerCase();
-  const web = scheme === "http" || scheme === "https";
-  const defaultPort = scheme === "https" ? 443 : scheme === "http" ? 80 : -1;
-  const authority = m[2] .replace(/^[^:@[\]]+/, (host) => host.split(".").map(asciiLabel).join(".")).replace(/[A-Z]+/g, (upper) => upper.toLowerCase()).replace(/:(\d+)$/, (port, digits        ) => (!web ? port : Number(digits) === defaultPort ? "" : `:${Number(digits)}`));
-  const rest = web && !m[3] .startsWith("/") ? `/${m[3]}` : m[3] ;
-  return `${scheme}://${authority}${rest}`;
-}
-
-const sameAddress = (a        , b        ) => addressKey(a) === addressKey(b);
-
-const asciiHostOf = (url        ) => hostOf(url).replace(/\.$/, "").split(".").map(asciiLabel).join(".");
-
-function spacedAddressGuess(raw        )                {
-  const spaced = spacedAddress(raw.trim());
-  return spaced && !spaced.certain ? fixupUrl(spaced.escaped) : null;
-}
-
-function fixup(raw        )                {
-  const trimmed = raw.trim();
-  const spaced = spacedAddress(trimmed);
-  const input = spaced?.certain ? spaced.escaped : trimmed;
-  if (!input || (/\s/.test(input) && !/^([a-z][a-z0-9+.-]*:\/\/|\/[^\s/])/i.test(input))) return null;
-  if (/^(about|data|mailto|tel|sms|facetime|view-source):/i.test(input)) return input;
-
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(input)?.[1]?.toLowerCase();
-  if (scheme && KNOWN_SCHEMES.has(scheme) && (input.slice(scheme.length + 1).startsWith("//") || !/^\d/.test(input.slice(scheme.length + 1)))) {
-    return scheme + input.slice(scheme.length).replace(/\s/g, "%20");
-  }
-  if (scheme && !KNOWN_SCHEMES.has(scheme) && input.slice(scheme.length + 1).startsWith("//")) return input;
-  if (input.startsWith("/") && !input.startsWith("//")) return `file://${input.replace(/\s/g, "%20")}`;
-
-  if (!/[.:/?#[]/.test(input)) return input.toLowerCase() === "localhost" ? `http://${input}` : null;
-  const host = matchHost(input);
-  if (!host) return null;
-  const name = host.name.toLowerCase();
-  const numeric = /^[\d.]+$/.test(name);
-  if (numeric && !name.includes(".")) return null;
-  const dotted = name.includes(".") && !numeric && name.charCodeAt(0) !== 91;
-  const tld = dotted ? name.slice(name.lastIndexOf(".") + 1) : "";
-  const rest = input.slice(host.authority.length);
-  const special = name === "localhost" || name.charCodeAt(0) === 91 || numeric;
-  const proto = isLocalHost(name) ? "http" : "https";
-  if (special || (dotted && (knownTld(tld) || tld.startsWith("xn--")))) return `${proto}://${input}`;
-  if (!host.port && !rest.includes("/") && !rest.includes("?") && !rest.includes("#")) return null;
-  const path = /^[^?#]*/.exec(rest) [0];
-  const query = /\?[^#]*/.exec(rest)?.[0] ?? "";
-  const fragment = /#.*/.exec(rest)?.[0] ?? "";
-  const parts = (host.port ? 1 : 0) + (path ? 1 : 0) + (query.length > 1 ? 1 : 0) + (fragment.length > 1 ? 1 : 0);
-  return host.port || path.endsWith("/") || parts > 1 ? `${proto}://${input}` : null;
-}
-
-const SURROGATE_PAIR_OR_LONE = /[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g;
-
-const wellFormed = (text        ) => text.replace(SURROGATE_PAIR_OR_LONE, (unit) => (unit.length === 2 ? unit : "\uFFFD"));
-
-function searchUrlFor(template        , query        )         {
-  const q = encodeURIComponent(wellFormed(query.trim()));
-  return template.includes("%s") ? template.replace(/%s/g, q) : template + q;
-}
-
-function resolveInput(raw        , search        )         {
-  const input = raw.trim();
-  if (!input) return "";
-  if (input.startsWith("?")) return input.length > 1 ? searchUrlFor(search, input.slice(1)) : "";
-  return fixupUrl(input) ?? searchUrlFor(search, input);
-}
-
-                                                                                          
-
-function classifyPaste(text        )                     {
-  const trimmed = withoutJavaScriptScheme(text.trim()).trim();
-  if (!trimmed) return null;
-  const url = /\s/.test(trimmed) && !spacedAddress(trimmed)?.certain ? null : fixupUrl(trimmed);
-  if (url && !/^(about|data):/i.test(url)) return { kind: "go", url: cleanUrl(url) };
-  return { kind: "search", query: trimmed.replace(/\s+/g, " ").slice(0, 2000) };
-}
-
-function sanitizePaste(text        )         {
-  if (!text) return "";
-  const parts = text.trim().split(/(\s+)/);
-  if (parts.length === 1 && !parts[0]) return " ";
-  const spaced = parts.some((part, i) => i % 2 === 1 && !/[\r\n]/.test(part));
-  return withoutJavaScriptScheme(parts.map((part, i) => (i % 2 === 0 || !/[\r\n]/.test(part) ? part : spaced ? " " : "")).join("")).trimStart();
-}
-
-const DEFAULT_PORTS                         = { http: "80", https: "443", ws: "80", wss: "443", ftp: "21" };
-
-function breadcrumb(url        , title         )                                    {
-  const parsed = parseUrl(url);
-  const app = appUrlOrigin(url);
-  const port = parsed?.port && parsed.port !== DEFAULT_PORTS[parsed.scheme] ? `:${parsed.port}` : "";
-  const host = app ?? (parsed ? displayHost(parsed.host).replace(/^www\./, "") + port : url);
-  const seen = new Set([host.toLowerCase(), ...(app && parsed ? [parsed.host] : [])]);
-  const trail = (title ?? "")
-    .split(/\s[|/·–—-]\s/)
-    .map((s) => s.trim())
-    .filter((s) => {
-      const key = s.toLowerCase();
-      if (!s || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  return { host, trail };
-}
-
-function urlForDisplay(url        )         {
-  if (appUrlOrigin(url)) return toAppUrl(url).replace(/^([^/]*\/\/[^/?#]*)\/(?=[?#]|$)/, "$1");
-  const authority = /^[a-z][a-z0-9+.-]*:\/\//i.exec(url);
-  const rest = authority ? url.slice(authority[0].length).replace(/^[^/?#]*@/, "") : url;
-  const host = /^[^/?#:]*/.exec(rest) [0];
-  return (displayHost(host) + rest.slice(host.length)).replace(/^www\./i, "");
-}
-
-});
-__define("packages/core/src/idn.ts", function (exports, __require) {
-  __export(exports, "punycodeEncode", () => punycodeEncode);
-  __export(exports, "displayHost", () => displayHost);
-  __export(exports, "hostSpoofReason", () => hostSpoofReason);
-
-const BASE = 36;
-const T_MIN = 1;
-const T_MAX = 26;
-const SKEW = 38;
-const DAMP = 700;
-const INITIAL_BIAS = 72;
-const INITIAL_N = 128;
-const MAX_CODE_POINT = 0x10ffff;
-
-function adapt(delta        , points        , first         )         {
-  delta = first ? Math.floor(delta / DAMP) : delta >> 1;
-  delta += Math.floor(delta / points);
-  let k = 0;
-  for (; delta > ((BASE - T_MIN) * T_MAX) >> 1; k += BASE) delta = Math.floor(delta / (BASE - T_MIN));
-  return k + Math.floor(((BASE - T_MIN + 1) * delta) / (delta + SKEW));
-}
-
-const digitValue = (c        ) => (c >= 0x30 && c <= 0x39 ? c - 22 : c >= 0x41 && c <= 0x5a ? c - 0x41 : c >= 0x61 && c <= 0x7a ? c - 0x61 : BASE);
-const digitChar = (d        ) => String.fromCharCode(d < 26 ? d + 0x61 : d + 22);
-
-function punycodeDecode(input        )                {
-  const output           = [];
-  const delimiter = input.lastIndexOf("-");
-  for (let j = 0; j < Math.max(delimiter, 0); j++) {
-    const c = input.charCodeAt(j);
-    if (c >= 0x80) return null;
-    output.push(c);
-  }
-  let n = INITIAL_N;
-  let bias = INITIAL_BIAS;
-  let i = 0;
-  for (let index = delimiter > 0 ? delimiter + 1 : 0; index < input.length; ) {
-    const oldI = i;
-    for (let w = 1, k = BASE; ; k += BASE) {
-      if (index >= input.length) return null;
-      const digit = digitValue(input.charCodeAt(index++));
-      if (digit >= BASE || digit > Math.floor((MAX_CODE_POINT - i) / w)) return null;
-      i += digit * w;
-      const t = k <= bias ? T_MIN : k >= bias + T_MAX ? T_MAX : k - bias;
-      if (digit < t) break;
-      w *= BASE - t;
-    }
-    const points = output.length + 1;
-    bias = adapt(i - oldI, points, oldI === 0);
-    n += Math.floor(i / points);
-    i %= points;
-    if (n > MAX_CODE_POINT || (n >= 0xd800 && n <= 0xdfff)) return null;
-    output.splice(i++, 0, n);
-  }
-  return String.fromCodePoint(...output);
-}
-
-function punycodeEncode(input        )         {
-  const points = Array.from(input, (c) => c.codePointAt(0) );
-  let output = points.filter((c) => c < 0x80).map((c) => String.fromCharCode(c)).join("");
-  const basic = output.length;
-  let handled = basic;
-  if (basic) output += "-";
-  let n = INITIAL_N;
-  let delta = 0;
-  let bias = INITIAL_BIAS;
-  while (handled < points.length) {
-    const m = Math.min(...points.filter((c) => c >= n));
-    delta += (m - n) * (handled + 1);
-    n = m;
-    for (const c of points) {
-      if (c < n) delta++;
-      if (c !== n) continue;
-      let q = delta;
-      for (let k = BASE; ; k += BASE) {
-        const t = k <= bias ? T_MIN : k >= bias + T_MAX ? T_MAX : k - bias;
-        if (q < t) break;
-        output += digitChar(t + ((q - t) % (BASE - t)));
-        q = Math.floor((q - t) / (BASE - t));
-      }
-      output += digitChar(q);
-      bias = adapt(delta, handled + 1, handled === basic);
-      delta = 0;
-      handled++;
-    }
-    delta++;
-    n++;
-  }
-  return output;
-}
-
-const SCRIPTS = [
-  "Latin", "Greek", "Cyrillic", "Armenian", "Hebrew", "Arabic", "Thaana", "Devanagari", "Bengali", "Gurmukhi",
-  "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam", "Sinhala", "Thai", "Lao", "Tibetan", "Myanmar",
-  "Georgian", "Hangul", "Ethiopic", "Khmer", "Hiragana", "Katakana", "Bopomofo", "Han",
-]         ;
-                                       
-function scx(name        )         {
-  try {
-    new RegExp(`\\p{Script_Extensions=${name}}`, "u");
-    return `\\p{Script_Extensions=${name}}`;
-  } catch {
-    return `\\p{Script=${name}}`;
-  }
-}
-const SCRIPT_TESTS = SCRIPTS.map((name) => [name, new RegExp(scx(name), "u")]         );
-const COMMON = /[\p{Script=Common}\p{Script=Inherited}]/u;
-
-const IDENTIFIER = /^[\p{Ll}\p{Lo}\p{Lm}\p{Mn}\p{Mc}\p{Nd}-]$/u;
-const EXCLUDED = new RegExp(
-  "[" +
-    "\\u0138\\u0149\\u017f\\u01c4-\\u01cc\\u01dd\\u0180-\\u019f\\u01a2-\\u01ae\\u01b1-\\u01cc\\u01f1-\\u01f3\\u01f6\\u01f7" +
-    "\\u021c\\u021d\\u0220-\\u0225\\u0234-\\u024f" +
-    "\\u0250-\\u0258\\u025a-\\u02ff" +
-    "\\u0305\\u030d\\u030e\\u0310\\u0312\\u0315-\\u031a\\u031c-\\u0322\\u0329-\\u032c\\u032f\\u0332-\\u0334\\u0336\\u0337\\u033a-\\u036f" +
-    "\\u0370-\\u038f\\u03cf-\\u03ff\\u1f00-\\u1fff" +
-    "\\u0482-\\u0489" +
-    "\\u1d00-\\u1dbf\\u1dc0-\\u1dff\\u2c60-\\u2c7f\\ua720-\\ua7ff\\uab30-\\uab6f" +
-    "\\u10a0-\\u10cf\\u1c90-\\u1cbf" +
-    "\\u0964\\u0965\\u0970\\u0e2f\\u0e46\\u0eaf\\u0ec6\\u0f01-\\u0f1f\\u0f2a-\\u0f3f\\u104a-\\u104f\\u17d4-\\u17d6\\u17d8-\\u17db" +
-    "\\u3031-\\u3035\\u303b\\u303c\\u3099\\u309a\\u309b\\u309c\\u309f\\u30a0\\u30ff\\u3131-\\u318e" +
-    "]",
-  "u",
-);
-const ALLOWED_COMMON = /^[-\u00b7\u30fb\u30fc\u3005-\u3007\u0300-\u0304\u0306-\u030c\u030f\u0311\u0313\u0314\u031b\u0323-\u0328\u032d\u032e\u0330\u0331\u0335\u0338\u0339]$/u;
-
-function isAllowed(c        )          {
-  if (ALLOWED_COMMON.test(c)) return true;
-  if (!IDENTIFIER.test(c) || EXCLUDED.test(c)) return false;
-  if (c.normalize("NFKC") !== c || c.toLowerCase() !== c) return false;
-  return scriptsOf(c) !== null;
-}
-
-function scriptsOf(c        )                  {
-  const scripts = SCRIPT_TESTS.filter(([, re]) => re.test(c)).map(([name]) => name);
-  if (scripts.length) return scripts;
-  return COMMON.test(c) ? [] : null;
-}
-
-function augmented(scripts          )              {
-  const set = new Set        (scripts);
-  if (set.has("Han")) ["Hanb", "Jpan", "Kore"].forEach((s) => set.add(s));
-  if (set.has("Hiragana") || set.has("Katakana")) set.add("Jpan");
-  if (set.has("Hangul")) set.add("Kore");
-  if (set.has("Bopomofo")) set.add("Hanb");
-  return set;
-}
-
-                                                                            
-
-function restrictionLevel(chars          )              {
-  if (chars.every((c) => c.charCodeAt(0) < 0x80)) return "ascii";
-  const sets = chars.map((c) => augmented(scriptsOf(c) ?? [])).filter((s) => s.size);
-  const intersect = (list               ) => list.reduce                    ((acc, s) => (acc ? new Set([...acc].filter((x) => s.has(x))) : new Set(s)), null);
-  const all = intersect(sets);
-  if (!all || all.size) return "single";
-  const nonLatin = intersect(sets.filter((s) => !s.has("Latin")));
-  if (!nonLatin || !nonLatin.size) return "minimal";
-  if (["Hanb", "Jpan", "Kore"].some((s) => nonLatin.has(s))) return "highly";
-  if (!nonLatin.has("Cyrillic") && !nonLatin.has("Greek")) return "moderately";
-  return "minimal";
-}
-
-function digitSystems(chars          )              {
-  const zeros = new Set        ();
-  for (const c of chars) {
-    if (!/\p{Nd}/u.test(c)) continue;
-    const cp = c.codePointAt(0) ;
-    let zero = cp;
-    while (zero > 0 && /\p{Nd}/u.test(String.fromCodePoint(zero - 1)) && cp - zero < 9) zero--;
-    zeros.add(zero);
-  }
-  return zeros;
-}
-
-const DEVIATIONS = /[\u00df\u03c2\u200c\u200d]/u;
-const DIGIT_LOOKALIKES = /[θ२২੨૨೩೭Շзҙӡउওਤ੩૩౩ဒვპ੫丩ㄐճ৪੪୫૭୨౨]/u;
-const KANA_EXCEPTIONS = /[\u3078-\u307a\u30d8-\u30da\u30fb-\u30fe]/u;
-const COMBINING_DIACRITICS = /[\u0300-\u0339]/u;
-const NON_ASCII_LATIN = /(?![a-z])\p{Script=Latin}/u;
-const LGC_OR_ASCII = /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}0-9._\u0300-\u0339-]*$/u;
-
-const WHOLE_SCRIPT_CONFUSABLES                                                           = [
-  { script: /\p{Script=Armenian}/u, lookalikes: /[ագզէլհյնոսւօՙ]/u, tlds: ["am"] },
-  { script: /\p{Script=Cyrillic}/u, lookalikes: /[асԁеһіјӏорԗԛѕԝхуъЬҽпгѵѡ]/u, tlds: ["bg", "by", "kz", "pyc", "ru", "su", "ua", "uz"] },
-  { script: /\p{Script=Ethiopic}/u, lookalikes: /[ሀሁሃሠሡሰሱሲቀቁበቡነኑኒከኮዐዑዕዖፀፁፐ]/u, tlds: ["er", "et"] },
-  { script: /\p{Script=Georgian}/u, lookalikes: /[იოყჽ]/u, tlds: ["ge"] },
-  { script: /\p{Script=Greek}/u, lookalikes: /[αικνρυωϲοτχ]/u, tlds: ["gr"] },
-  { script: /\p{Script=Hebrew}/u, lookalikes: /[דוחיןסם]/u, tlds: ["il"] },
-  { script: /\p{Script=Khmer}/u, lookalikes: /[ឧ]/u, tlds: ["kh"] },
-  { script: /\p{Script=Lao}/u, lookalikes: /[ບປຍຮຣຨຫອພຟຝ໐]/u, tlds: ["la"] },
-  { script: /\p{Script=Sinhala}/u, lookalikes: /[ථ]/u, tlds: ["lk"] },
-  { script: /\p{Script=Thai}/u, lookalikes: /[ทนบพรหเแ๐ดลปฟม]/u, tlds: ["th"] },
-];
-
-const DANGEROUS = new RegExp(
-  [
-    `[^${scx("Katakana")}${scx("Hiragana")}${scx("Han")}][\\u30ce\\u30f3\\u30bd\\u30be\\u4e36\\u4e40\\u4e41\\u4e3f]`,
-    `[\\u30ce\\u30f3\\u30bd\\u30be\\u4e36\\u4e40\\u4e41\\u4e3f][^${scx("Katakana")}${scx("Hiragana")}${scx("Han")}]`,
-    `^[${scx("Katakana")}]+[\\u3078-\\u307a][${scx("Katakana")}]+$`,
-    `^[${scx("Hiragana")}]+[\\u30d8-\\u30da][${scx("Hiragana")}]+$`,
-    `[^${scx("Katakana")}${scx("Hiragana")}]\\u30fc|^\\u30fc`,
-    `[^${scx("Katakana")}][\\u30fd\\u30fe]|^[\\u30fd\\u30fe]`,
-    "[a-z]\\u30fb|\\u30fb[a-z]",
-    `[^${scx("Han")}]\\u4e00|\\u4e00[^${scx("Han")}]`,
-    `[^${scx("Bopomofo")}]\\u3127|\\u3127[^${scx("Bopomofo")}]`,
-    `[^${scx("Latin")}${scx("Greek")}${scx("Cyrillic")}][\\u0300-\\u0339]`,
-    "\\u0131[\\u0300-\\u0339]",
-    "[ijl\\u0131]\\u0307",
-    "[a-z][\\u0585\\u0581]|[\\u0585\\u0581][a-z]",
-    `[${scx("Armenian")}][og]|[og][${scx("Armenian")}]`,
-    `[^${scx("Arabic")}][\\u064b-\\u0652\\u0670]`,
-    `[^${scx("Hebrew")}]\\u05b4`,
-  ].join("|"),
-  "u",
-);
-
-                  
-             
-                         
-               
-                  
-                  
-                        
-                          
-                     
-                     
-                           
-                        
-                      
-                         
-
-function labelSpoofReason(label        , tld        )                     {
-  const chars = Array.from(label);
-  if (!chars.length) return "invalid";
-  if (!chars.every(isAllowed)) return "disallowedCharacter";
-  for (let i = 1; i < chars.length; i++) if (chars[i] === chars[i - 1] && /\p{M}/u.test(chars[i] )) return "invisible";
-  if (digitSystems(chars).size > 1) return "mixedNumbers";
-  const level = restrictionLevel(chars);
-  if (level === "minimal") return "mixedScripts";
-  if (DEVIATIONS.test(label)) return "deviationCharacter";
-  if (chars.length > 1 && tld !== "is" && /[þð]/u.test(label)) return "tldSpecificCharacter";
-  if (chars.length > 1 && tld !== "az" && label.includes("ə")) return "tldSpecificCharacter";
-  if (label.includes("·") && (tld !== "cat" || /[^l]·|·[^l]|^·|·$/u.test(label))) return "unsafeMiddleDot";
-  if (level === "ascii") return null;
-  if (DIGIT_LOOKALIKES.test(label) && chars.every((c) => /[0-9]/.test(c) || DIGIT_LOOKALIKES.test(c))) return "digitLookalikes";
-  if (level === "single" && !KANA_EXCEPTIONS.test(label) && !COMBINING_DIACRITICS.test(label)) {
-    const unicodeTld = decodeLabel(tld) ?? tld;
-    for (const { script, lookalikes, tlds } of WHOLE_SCRIPT_CONFUSABLES) {
-      const letters = chars.filter((c) => script.test(c));
-      if (!letters.length || !letters.every((c) => lookalikes.test(c))) continue;
-      const tldUsesScript = unicodeTld.length > 0 && Array.from(unicodeTld).every((c) => script.test(c));
-      if (!tlds.includes(tld) && !tldUsesScript) return "wholeScriptConfusable";
-    }
-    return null;
-  }
-  if (NON_ASCII_LATIN.test(label) && !LGC_OR_ASCII.test(label)) return "nonAsciiLatinMixed";
-  if (DANGEROUS.test(label)) return "dangerousPattern";
-  return null;
-}
-
-function decodeLabel(label        )                {
-  if (!/^xn--/i.test(label)) return null;
-  const ascii = label.slice(4).toLowerCase();
-  const unicode = punycodeDecode(ascii);
-  if (!unicode || /^[\x00-\x7f]*$/.test(unicode)) return null;
-  if (unicode.normalize("NFC") !== unicode || unicode.toLowerCase() !== unicode || punycodeEncode(unicode) !== ascii) return null;
-  return unicode;
-}
-
-const TOP_DOMAINS = (
-  "google.com youtube.com facebook.com instagram.com twitter.com x.com whatsapp.com wikipedia.org amazon.com " +
-  "apple.com icloud.com microsoft.com live.com outlook.com office.com bing.com linkedin.com netflix.com yahoo.com " +
-  "reddit.com tiktok.com github.com gitlab.com paypal.com ebay.com dropbox.com adobe.com spotify.com twitch.tv " +
-  "discord.com slack.com zoom.us notion.so figma.com openai.com chatgpt.com anthropic.com claude.ai stripe.com " +
-  "shopify.com coinbase.com binance.com kraken.com blockchain.com metamask.io chase.com bankofamerica.com " +
-  "wellsfargo.com citi.com americanexpress.com capitalone.com hsbc.com barclays.co.uk santander.com revolut.com " +
-  "wise.com venmo.com cash.app booking.com airbnb.com expedia.com uber.com lyft.com doordash.com walmart.com " +
-  "target.com bestbuy.com costco.com etsy.com aliexpress.com alibaba.com temu.com shein.com baidu.com qq.com " +
-  "weibo.com yandex.ru vk.com mail.ru ok.ru naver.com kakao.com line.me rakuten.co.jp yahoo.co.jp amazon.co.jp " +
-  "amazon.co.uk amazon.de amazon.fr amazon.in bbc.co.uk bbc.com cnn.com nytimes.com theguardian.com " +
-  "washingtonpost.com wsj.com bloomberg.com reuters.com forbes.com medium.com substack.com wordpress.com " +
-  "blogger.com tumblr.com pinterest.com quora.com stackoverflow.com imdb.com steampowered.com steamcommunity.com " +
-  "epicgames.com roblox.com playstation.com xbox.com nintendo.com ea.com battle.net salesforce.com atlassian.com " +
-  "trello.com asana.com canva.com docusign.com okta.com cloudflare.com godaddy.com squarespace.com wix.com " +
-  "mozilla.org duckduckgo.com proton.me protonmail.com gmail.com googledrive.com fedex.com ups.com usps.com dhl.com " +
-  "fidelity.com schwab.com vanguard.com robinhood.com etrade.com morganstanley.com goldmansachs.com jpmorgan.com " +
-  "usbank.com pnc.com truist.com tdbank.com citibank.com discover.com ally.com sofi.com chime.com usaa.com " +
-  "navyfederal.org ameriprise.com edwardjones.com merrilledge.com interactivebrokers.com webull.com " +
-  "intuit.com turbotax.com creditkarma.com experian.com equifax.com transunion.com zellepay.com klarna.com " +
-  "affirm.com gemini.com crypto.com bitstamp.net okx.com bybit.com kucoin.com ledger.com trezor.io " +
-  "irs.gov ssa.gov gov.uk"
-).split(" ");
-
-const CONFUSABLES                         = {
-  ø: "o", đ: "d", ħ: "h", ı: "i", ł: "l", ŧ: "t", ð: "d", þ: "p", ə: "e", ß: "ss", œ: "oe", æ: "ae",
-  а: "a", в: "b", е: "e", з: "3", и: "u", к: "k", м: "m", н: "h", о: "o", п: "n", р: "p", с: "c", т: "t", у: "y",
-  х: "x", ь: "b", ѕ: "s", і: "i", ј: "j", ԁ: "d", һ: "h", ӏ: "l", ԛ: "q", ԝ: "w", ҽ: "e", ѵ: "v", ѡ: "w", г: "r",
-  α: "a", ι: "i", κ: "k", ν: "v", ο: "o", ρ: "p", τ: "t", υ: "u", χ: "x", ω: "w", ϲ: "c",
-  օ: "o", ս: "u", հ: "h", ց: "g", ք: "p", զ: "q", ո: "n",
-  "0": "o", "1": "l", m: "rn", w: "vv",
-};
-
-function skeleton(text        )         {
-  return Array.from(text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(), (c) => CONFUSABLES[c] ?? c).join("");
-}
-
-let topSkeletons                             = null;
-
-function similarTopDomain(host        )                {
-  topSkeletons ??= new Map(TOP_DOMAINS.map((d) => [skeleton(d), d]));
-  const bare = host.replace(/^www\./, "").replace(/\.$/, "");
-  const labels = bare.split(".");
-  for (const candidate of [bare, labels.slice(-2).join("."), labels.slice(-3).join(".")]) {
-    const match = topSkeletons.get(skeleton(candidate));
-    if (match && match !== candidate) return match;
-  }
-  return null;
-}
-
-const cache = new Map                ();
-
-const tldOf = (labels          ) =>
-  [labels.length - 1, labels.length - 2]
-    .filter((at) => at > 0)
-    .map((at) => labels[at])
-    .find((label) => !!label) ?? "";
-
-function displayHost(host        )         {
-  if (!/(^|\.)xn--/i.test(host)) return host;
-  const cached = cache.get(host);
-  if (cached !== undefined) return cached;
-  const labels = host.toLowerCase().split(".");
-  const tld = tldOf(labels);
-  let changed = false;
-  const shown = labels.map((label) => {
-    const unicode = decodeLabel(label);
-    if (!unicode || labelSpoofReason(unicode, tld)) return label;
-    changed = true;
-    return unicode;
-  });
-  let result = changed ? shown.join(".") : host;
-  if (changed && similarTopDomain(result)) result = host;
-  if (cache.size > 500) cache.clear();
-  cache.set(host, result);
-  return result;
-}
-
-function hostSpoofReason(host        )                     {
-  const labels = host.toLowerCase().split(".");
-  const tld = tldOf(labels);
-  for (const label of labels) {
-    if (!/^xn--/.test(label)) continue;
-    const unicode = decodeLabel(label);
-    if (!unicode) return "invalid";
-    const reason = labelSpoofReason(unicode, tld);
-    if (reason) return reason;
-  }
-  return displayHost(host) === host && /(^|\.)xn--/.test(host.toLowerCase()) ? "topDomainLookalike" : null;
-}
-
-});
-__define("packages/core/src/tlds.ts", function (exports, __require) {
-  __export(exports, "PSL_TLDS", () => PSL_TLDS);
-const PSL_TLDS =
-`aaa aarp abb abbott abbvie abc able abogado abudhabi ac academy accenture accountant accountants aco actor ad ads
-adult ae aeg aero aetna af afl africa ag agakhan agency ai aig airbus airforce airtel akdn al alibaba alipay allfinanz
-allstate ally alsace alstom am amazon americanexpress americanfamily amex amfam amica amsterdam analytics android
-anquan anz ao aol apartments app apple aq aquarelle ar arab aramco archi army arpa art arte as asda asia associates at
-athleta attorney au auction audi audible audio auspost author auto autos aw aws ax axa az azure ba baby baidu banamex
-band bank bar barcelona barclaycard barclays barefoot bargains baseball basketball bauhaus bayern bb bbc bbt bbva bcg
-bcn bd be beats beauty beer berlin best bestbuy bet bf bg bh bharti bi bible bid bike bing bingo bio biz bj black
-blackfriday blockbuster blog bloomberg blue bm bms bmw bn bnpparibas bo boats boehringer bofa bom bond boo book
-booking bosch bostik boston bot boutique box br bradesco bridgestone broadway broker brother brussels bs bt build
-builders business buy buzz bv bw by bz bzh ca cab cafe cal call calvinklein cam camera camp canon capetown capital
-capitalone car caravan cards care career careers cars casa case cash casino cat catering catholic cba cbn cbre cc cd
-center ceo cern cf cfa cfd cg ch chanel channel charity chase chat cheap chintai christmas chrome church ci cipriani
-circle cisco citadel citi citic city ck cl claims cleaning click clinic clinique clothing cloud club clubmed cm cn co
-coach codes coffee college cologne com commbank community company compare computer comsec condos construction
-consulting contact contractors cooking cool coop corsica country coupon coupons courses cpa cr credit creditcard
-creditunion cricket crown crs cruise cruises cu cuisinella cv cw cx cy cymru cyou cz dad dance data date dating datsun
-day dclk dds de deal dealer deals degree delivery dell deloitte delta democrat dental dentist desi design dev dhl
-diamonds diet digital direct directory discount discover dish diy dj dk dm dnp do docs doctor dog domains dot download
-drive dtv dubai dupont durban dvag dvr dz earth eat ec eco edeka edu education ee eg email emerck energy engineer
-engineering enterprises epson equipment er ericsson erni es esq estate et eu eurovision eus events exchange expert
-exposed express extraspace fage fail fairwinds faith family fan fans farm farmers fashion fast fedex feedback ferrari
-ferrero fi fidelity fido film final finance financial fire firestone firmdale fish fishing fit fitness fj fk flickr
-flights flir florist flowers fly fm fo foo food football ford forex forsale forum foundation fox fr free fresenius frl
-frogans frontier ftr fujitsu fun fund furniture futbol fyi ga gal gallery gallo gallup game games gap garden gay gb
-gbiz gd gdn ge gea gent genting george gf gg ggee gh gi gift gifts gives giving gl glass gle global globo gm gmail
-gmbh gmo gmx gn godaddy gold goldpoint golf goodyear goog google gop got gov gp gq gr grainger graphics gratis green
-gripe grocery group gs gt gu gucci guge guide guitars guru gw gy hair hamburg hangout haus hbo hdfc hdfcbank health
-healthcare help helsinki here hermes hiphop hisamitsu hitachi hiv hk hkt hm hn hockey holdings holiday homedepot
-homegoods homes homesense honda horse hospital host hosting hot hotel hotels hotmail house how hr hsbc ht hu hughes
-hyatt hyundai ibm icbc ice icu id ie ieee ifm ikano il im imamat imdb immo immobilien in inc industries infiniti info
-ing ink institute insurance insure int international intuit investments io ipiranga iq ir irish is ismaili ist
-istanbul it itau itv jaguar java jcb je jeep jetzt jewelry jio jll jm jmp jnj jo jobs joburg jot joy jp jpmorgan jprs
-juegos juniper kaufen kddi ke kerryhotels kerryproperties kfh kg kh ki kia kids kim kindle kitchen kiwi km kn koeln
-komatsu kosher kp kpmg kpn kr krd kred kuokgroup kw ky kyoto kz la lacaixa lamborghini lamer land landrover lanxess
-lasalle lat latino latrobe law lawyer lb lc lds lease leclerc lefrak legal lego lexus lgbt li lidl life lifeinsurance
-lifestyle lighting like lilly limited limo lincoln link live living lk llc llp loan loans locker locus lol london
-lotte lotto love lpl lplfinancial lr ls lt ltd ltda lu lundbeck luxe luxury lv ly ma madrid maif maison makeup man
-management mango map market marketing markets marriott marshalls mattel mba mc mckinsey md me med media meet melbourne
-meme memorial men menu merck merckmsd mg mh miami microsoft mil mini mint mit mitsubishi mk ml mlb mls mm mma mn mo
-mobi mobile moda moe moi mom monash money monster mormon mortgage moscow moto motorcycles mov movie mp mq mr ms msd mt
-mtn mtr mu museum music mv mw mx my mz na nab nagoya name navy nba nc ne nec net netbank netflix network neustar new
-news next nextdirect nexus nf nfl ng ngo nhk ni nico nike nikon ninja nissan nissay nl no nokia norton now nowruz
-nowtv np nr nra nrw ntt nu nyc nz obi observer office okinawa olayan olayangroup ollo om omega one ong onion onl
-online ooo open oracle orange org organic origins osaka otsuka ott ovh pa page panasonic paris pars partners parts
-party pay pccw pe pet pf pfizer pg ph pharmacy phd philips phone photo photography photos physio pics pictet pictures
-pid pin ping pink pioneer pizza pk pl place play playstation plumbing plus pm pn pnc pohl poker politie porn post pr
-praxi press prime pro prod productions prof progressive promo properties property protection pru prudential ps pt pub
-pw pwc py qa qpon quebec quest racing radio re read realestate realtor realty recipes red redumbrella rehab reise
-reisen reit reliance ren rent rentals repair report republican rest restaurant review reviews rexroth rich richardli
-ricoh ril rio rip ro rocks rodeo rogers room rs rsvp ru rugby ruhr run rw rwe ryukyu sa saarland safe safety sakura
-sale salon samsclub samsung sandvik sandvikcoromant sanofi sap sarl sas save saxo sb sbi sbs sc scb schaeffler schmidt
-scholarships school schule schwarz science scot sd se search seat secure security seek select sener services seven sew
-sex sexy sfr sg sh shangrila sharp shell shia shiksha shoes shop shopping shouji show si silk sina singles site sj sk
-ski skin sky skype sl sling sm smart smile sn sncf so soccer social softbank software sohu solar solutions song sony
-soy spa space sport spot sr srl ss st stada staples star statebank statefarm stc stcgroup stockholm storage store
-stream studio study style su sucks supplies supply support surf surgery suzuki sv swatch swiss sx sy sydney systems sz
-tab taipei talk taobao target tatamotors tatar tattoo tax taxi tc tci td tdk team tech technology tel temasek tennis
-teva tf tg th thd theater theatre tiaa tickets tienda tips tires tirol tj tjmaxx tjx tk tkmaxx tl tm tmall tn to today
-tokyo tools top toray toshiba total tours town toyota toys tr trade trading training travel travelers
-travelersinsurance trust trv tt tube tui tunes tushu tv tvs tw tz ua ubank ubs ug uk unicom university uno uol ups us
-uy uz va vacations vana vanguard vc ve vegas ventures verisign versicherung vet vg vi viajes video vig viking villas
-vin vip virgin visa vision viva vivo vlaanderen vn vodka volvo vote voting voto voyage vu wales walmart walter wang
-wanggou watch watches weather weatherchannel webcam weber website wed wedding weibo weir wf whoswho wien wiki
-williamhill win windows wine winners wme woodside work works world wow ws wtc wtf xbox xerox xihuan xin xxx xyz yachts
-yahoo yamaxun yandex ye yodobashi yoga yokohama you youtube yt yun za zappos zara zero zip zm zone zuerich zw
-vermögensberater vermögensberatung ελ ευ бг бел дети ею католик ком мкд мон москва онлайн орг рус рф сайт срб укр қаз
-հայ ישראל קום ابوظبي ارامكو الاردن البحرين الجزائر السعودية السعوديه السعودیة السعودیۃ العليان المغرب اليمن امارات
-ايران ایران بارت بازار بيتك بھارت تونس سودان سوريا سورية شبكة عراق عرب عمان فلسطين قطر كاثوليك كوم مصر مليسيا
-موريتانيا موقع همراه پاكستان پاکستان ڀارت कॉम नेट भारत भारतम् भारोत संगठन বাংলা ভারত ভাৰত ਭਾਰਤ ભારત ଭାରତ இந்தியா
-இலங்கை சிங்கப்பூர் భారత్ ಭಾರತ ഭാരതം ලංකා คอม ไทย ລາວ გე みんな アマゾン クラウド グーグル コム ストア セール ファッション ポイント 世界 中信 中国 中國 中文网 亚马逊
-企业 佛山 信息 健康 八卦 公司 公益 台湾 台灣 商城 商店 商标 嘉里 嘉里大酒店 在线 大拿 天主教 娱乐 家電 广东 微博 慈善 我爱你 手机 招聘 政务 政府 新加坡 新闻 时尚 書籍 机构 淡马锡 游戏 澳門 澳门 点看
-移动 组织机构 网址 网店 网站 网络 联通 臺灣 谷歌 购物 通販 集团 電訊盈科 飞利浦 食品 餐厅 香格里拉 香港 닷넷 닷컴 삼성 한국`;
 
 });
 __define("packages/core/src/errors.ts", function (exports, __require) {

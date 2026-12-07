@@ -43,8 +43,8 @@ import { useMaterialRipple } from "../ui/MaterialSurfaces";
 import { useMaterialTheme } from "../ui/materialTheme";
 import { MATERIAL_SEGMENT_GAP, materialDuration, materialSegmentCorners, materialShape, materialSize, materialType } from "../ui/materialTokens";
 import { MenuTrigger } from "../ui/MenuTrigger";
-import { barAddress } from "./FloatingBar";
-import { AddressButton, useMenuAddress } from "./pageMenuAddress";
+import { barAddress } from "../../state/page/shownAddress";
+import { AddressButton, ScrollingAddress, useMenuAddress, useMenuAddressRuns } from "./pageMenuAddress";
 import { pageMenuCards } from "./pageMenuTokens";
 
 const TONAL_BUTTON_HEIGHT = 40;
@@ -153,8 +153,12 @@ function MenuHeader({ tabId, model }: { tabId: string; model: MenuModel }) {
   const feedback = useTitleFeedback();
   const shown = feedback ?? title;
   const address = tab ? barAddress(tab) : null;
+  const runs = useMenuAddressRuns(tabId);
   return (
     <View testID="materialPageMenuHeader">
+      {runs && !feedback && !address?.isPrivate ? (
+        <ScrollingAddress testID="pageMenuTitle" shown={runs} label={shown} hint="Edits the address" onPress={editPageQuery} ink={{ label: scheme.onSurface, faded: scheme.onSurfaceVariant, notSecure: scheme.error }} textStyle={materialType.bodyMedium} style={styles.titleRow} />
+      ) : (
       <AddressButton
         testID="pageMenuTitle"
         label={shown}
@@ -174,6 +178,7 @@ function MenuHeader({ tabId, model }: { tabId: string; model: MenuModel }) {
           {shown}
         </Animated.Text>
       </AddressButton>
+      )}
       <View testID="materialPageMenuNav" style={styles.nav}>
         <IconButton icon="chevronLeft" label="Back" enabled={model.back} onPress={menuBack} />
         <IconButton icon="chevronRight" label="Forward" enabled={model.forward} onPress={menuForward} />

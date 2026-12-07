@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use ardia_theme::layout::{PEEK_EDGE_STRIP, TAB_DRAG_EDGE_STRIP};
 use gpui::{
-    AnyElement, DispatchPhase, IntoElement, MouseExitEvent, MouseMoveEvent, Styled, canvas,
+    AnyElement, DispatchPhase, IntoElement, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Styled,
+    canvas,
 };
 
 use crate::msg::{Emit, Msg};
@@ -425,7 +426,13 @@ impl EdgePeek {
     }
 }
 
-pub fn edge_watch(emit: &Emit, watch: PointerWatch, reported: bool, rearm: bool) -> AnyElement {
+pub fn edge_watch(
+    emit: &Emit,
+    watch: PointerWatch,
+    reported: bool,
+    rearm: bool,
+    press_away: bool,
+) -> AnyElement {
     let emit = emit.clone();
     canvas(
         |_, _, _| {},
@@ -452,6 +459,16 @@ pub fn edge_watch(emit: &Emit, watch: PointerWatch, reported: bool, rearm: bool)
                     exited.0.send(Msg::EdgeHover(false), window, cx);
                 }
             });
+            if press_away {
+                let pressed = emit.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || event.first_mouse {
+                        return;
+                    }
+                    let (x, y) = crate::scale::logical_point(event.position);
+                    pressed.send(Msg::PeekPressAway([x, y]), window, cx);
+                });
+            }
         },
     )
     .absolute()

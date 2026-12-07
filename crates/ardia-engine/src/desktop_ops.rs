@@ -300,11 +300,13 @@ impl<T: DesktopTransport> DesktopEngine<T> {
     }
 
     pub(super) fn delete_profile_op(&self, profile: EngineProfileId) -> Reply<bool> {
-        self.later(
-            "profile.op",
-            self.profile_target(profile, op("delete")),
-            |answer| field("delete", &answer, "deleted"),
-        )
+        let target = self.profile_target(profile, op("delete"));
+        let decode = |answer| field("delete", &answer, "deleted");
+        if self.transport.backend() == EngineBackend::Windows {
+            self.later_on_any_engine("profile.op", target, decode)
+        } else {
+            self.later("profile.op", target, decode)
+        }
     }
 
     pub(super) fn profile_info_op(&self, profile: EngineProfileId) -> EngineResult<ProfileInfo> {
@@ -944,11 +946,11 @@ mod tests {
         }
     }
 
-    struct Fake(Arc<Host>);
+    struct Fake(Arc<Host>, EngineBackend);
 
     impl DesktopTransport for Fake {
         fn backend(&self) -> EngineBackend {
-            EngineBackend::Linux
+            self.1
         }
 
         fn has_host_calls(&self) -> bool {
@@ -1064,11 +1066,15 @@ mod tests {
     const WINDOW: u64 = 0x5000;
 
     fn setup(v2: bool) -> Setup {
+        setup_on(v2, EngineBackend::Linux)
+    }
+
+    fn setup_on(v2: bool, backend: EngineBackend) -> Setup {
         let host = Arc::new(Host {
             v2,
             ..Host::default()
         });
-        let engine = DesktopEngine::new(Fake(host.clone())).unwrap();
+        let engine = DesktopEngine::new(Fake(host.clone(), backend)).unwrap();
         engine.run_with_args(&[]).unwrap();
         let window = engine
             .attach_app_window(
@@ -1137,7 +1143,40 @@ mod tests {
         ));
         assert!(s.engine.ask_before_leaving(s.tab).block().unwrap());
         assert_eq!(s.engine.profile_info(s.profile).unwrap().name, "Work");
+        assert!(matches!(
+            s.engine.delete_profile(s.profile).block(),
+            Err(EngineError::Unsupported(_))
+        ));
         assert!(s.host.calls.lock().is_empty(), "nothing went to the host");
+    }
+
+    #[test]
+    fn a_v1_windows_engine_receives_delete_for_an_unopened_profile() {
+        let s = setup_on(false, EngineBackend::Windows);
+        let cold = s.engine.load_profile("Profile Cold").block().unwrap();
+        assert!(
+            s.host.calls.lock().is_empty(),
+            "interning a name opens no profile"
+        );
+        answer(&s.host, "profile.op delete", json!({ "deleted": true }));
+        assert!(s.engine.delete_profile(cold).block().unwrap());
+        assert_eq!(
+            last(&s.host),
+            (
+                "profile.op".into(),
+                json!({ "op": "delete", "profile": "Cold" }),
+                0
+            )
+        );
+
+        answer(&s.host, "profile.op delete", json!({ "deleted": false }));
+        assert!(!s.engine.delete_profile(cold).block().unwrap());
+        answer(
+            &s.host,
+            "profile.op delete",
+            json!({ "error": "unsupported" }),
+        );
+        assert!(s.engine.delete_profile(cold).block().is_err());
     }
 
     #[test]

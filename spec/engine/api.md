@@ -518,7 +518,7 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 | `holdTabsForCli` | `engine.op` | `holds` | `CliHoldsKept` | `hold_tabs_for_cli` |
 | every `ProfileCommand` (`release`, `setFlag`, `unloadComponentExtension`, `warmSpareRenderer`, `holdNavigationsUntilRulesetsOf`, `releaseNavigationHold`, `releaseNavigationHoldReady`, `watchCastRoutes`) | `profile.op` | the command's fields | `{ok}` | `profile_command` |
 | `offTheRecord` | `profile.op` | none | `{profile}`: the private profile's name, `@<original>` as `profiles.cc` names it; any other name is a bad reply | `off_the_record_profile` |
-| `delete` | `profile.op` | none | `{deleted}` | `delete_profile` |
+| `delete` | `profile.op` | none | `{deleted}` | `delete_profile`. Windows v1 also accepts this op for a named, regular Chromium profile. `deleted: true` means Chromium has marked the profile for deletion. On Windows it can remove locked files on the next launch. |
 | `info` | `profile.op` | none | `ProfileInfo` | `profile_info` |
 | `loadComponentExtension` | `profile.op` | `path` | `{id}` or null | `load_component_extension`; the one op also sent to a v1 engine, and the Windows host serves it ahead of v2 (`profile_ops.cc`), loading only a folder under the launcher's `Resources\Extensions`; the Linux host loads only a folder whose canonical path sits under the launcher's `Resources/Extensions` (`ac_linux_app_host.cc`, `ac_linux_component_extension_policy.h`), hands Chromium the manifest it checked, and answers `{id}` only once that id is enabled from that folder |
 | `sleepIdleProfile` | `profile.op` | `tabs` (keys) | reason or null | `sleep_idle_profile` |

@@ -1789,6 +1789,7 @@ impl AppCoordinator {
                 engine_profile,
                 shared_engine,
                 shared_containers,
+                shared,
             } => {
                 for container in shared_containers {
                     self.delete_container_data(container);
@@ -1796,15 +1797,19 @@ impl AppCoordinator {
                 self.advance_webkit_profile_binding_epoch(&profile);
                 self.forget_webkit_cookie_profile(&webkit_store);
                 self.forget_profile_binding(&profile);
-                if let Some(engine_profile) = engine_profile {
-                    self.bridge
-                        .lock()
-                        .lifecycle
-                        .profiles
-                        .orphaned
-                        .retain(|_, current| *current != engine_profile);
-                    self.delete_engine_profile(engine_profile);
-                    self.release_hidden_of_profile(engine_profile);
+                if !shared {
+                    if let Some(engine_profile) = engine_profile {
+                        self.bridge
+                            .lock()
+                            .lifecycle
+                            .profiles
+                            .orphaned
+                            .retain(|_, current| *current != engine_profile);
+                    }
+                    self.delete_engine_profile(engine_profile, &folder);
+                    if let Some(engine_profile) = engine_profile {
+                        self.release_hidden_of_profile(engine_profile);
+                    }
                 } else if let Some(shared_engine) = shared_engine {
                     self.leave_to_idle_sweep(folder, shared_engine);
                 }
@@ -4030,6 +4035,7 @@ enum Intent {
         engine_profile: Option<EngineProfileId>,
         shared_engine: Option<EngineProfileId>,
         shared_containers: Vec<ContainerData>,
+        shared: bool,
     },
     DeleteContainer(ContainerData),
     ShareProfileData {
@@ -4113,6 +4119,7 @@ impl Intent {
                     folder,
                     engine_profile: (!shared).then_some(current_engine).flatten(),
                     shared_engine: shared.then_some(current_engine).flatten(),
+                    shared,
                 }
             }
             Action::DeleteContainer { profile, container } => {

@@ -548,6 +548,9 @@ impl SettingsWindowView {
         if let Some(row) = destination.reveal {
             self.reveal(row, cx);
         }
+        if destination.pane == Pane::Automations && (place_changed || profile_changed) {
+            crate::settings::automations::live_folders::check_github_session(self);
+        }
         self.sync_theme_key_look(cx);
         cx.notify();
     }
@@ -695,6 +698,9 @@ impl SettingsWindowView {
                 self.host.sync_command(crate::host::SyncCommand::Refresh);
             }
             self.pane = pane;
+            if pane == Pane::Automations {
+                crate::settings::automations::live_folders::check_github_session(self);
+            }
             if let Some(profile) = profile.filter(|id| self.state.profile(id.as_str()).is_some()) {
                 self.profile = Some(profile);
             }

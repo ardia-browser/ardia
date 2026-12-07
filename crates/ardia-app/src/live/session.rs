@@ -218,20 +218,17 @@ pub fn fetch_github_session(
         Ok(raw) => raw,
         Err(error) => return (Err(error), None),
     };
+    let status = session_status(&raw);
     let page = match parse_pulls_page(&raw) {
         Ok(page) => page,
         Err(error) => {
             if error.kind == LiveErrorKind::SignedOut {
                 ardia_telemetry::counts::count("live_github_session_signed_out");
-                return (
-                    Err(error),
-                    Some(ardia_state::live::GithubSessionStatus::SignedOut),
-                );
+                return (Err(error), Some(GithubSessionStatus::SignedOut));
             }
-            return (Err(error), None);
+            return (Err(error), status);
         }
     };
-    let status = session_status(&raw);
     let items = map_pulls_page(&page, filters);
     ardia_telemetry::counts::count("live_github_session_fetches");
     ardia_telemetry::counts::add("live_github_session_pulls", items.len() as u64);

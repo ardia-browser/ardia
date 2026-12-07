@@ -1,5 +1,6 @@
 use ardia_state::ProfileId;
 use ardia_state::live::{LiveAccount, LiveCommand, LiveFolder, LiveFolderKind, LiveSourceId};
+use ardia_state::{Action, WindowId};
 use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
 use crate::primitives::controls::{ButtonKind, PushButton, Toggle};
@@ -125,17 +126,15 @@ pub fn sign_in_github(
         .state
         .main_window_for(Some(&profile))
         .or_else(|| view.state.main_window_for(None))
-        .map(ardia_state::WindowId::new)
+        .map(WindowId::new)
     else {
         return;
     };
     let live = view.host.live();
-    let session_off = live.as_ref().is_some_and(|l| l.github_session_off);
     let connected = live
         .as_ref()
         .is_some_and(|l| l.accounts.contains_key(&LiveSourceId::Github));
-    if session_off
-        || connected
+    if connected
         || matches!(
             live.and_then(|l| l.github_sessions.get(profile.as_str()).cloned()),
             Some(ardia_state::live::GithubSessionStatus::SignedIn { .. })
@@ -148,6 +147,12 @@ pub fn sign_in_github(
         window,
         cx,
     );
+    view.host.dispatch(Action::FocusWindow {
+        window: window_id.clone(),
+    });
+    if let Some(handle) = crate::window::WindowRegistry::get(&window_id, cx) {
+        let _ = handle.update(cx, |_, window, _| window.activate_window());
+    }
 }
 
 pub fn check_github_session(view: &SettingsWindowView) {

@@ -735,9 +735,11 @@ fn cancelled_device_code_start_does_not_overwrite_client_id_or_supersede_newer_c
     assert_eq!(hub.secrets.get("mock:github").as_deref(), Some("ghp_newer"));
 }
 
+type SessionReply = Box<dyn Fn(&str) -> Result<Value, LiveError> + Send + Sync>;
+
 struct MockSessionRunner {
     calls: Mutex<Vec<String>>,
-    reply: Box<dyn Fn(&str) -> Result<Value, LiveError> + Send + Sync>,
+    reply: SessionReply,
 }
 
 impl session::SessionPageRunner for MockSessionRunner {

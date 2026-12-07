@@ -13,6 +13,7 @@ use crate::content::find_bar::with_shortcut;
 use crate::content::nav_buttons::{HistoryButton, NavPlace, ReloadButton, back_msgs, history_of};
 use crate::keybindings::hint;
 use crate::msg::{MenuTarget, Msg};
+use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::{IconButton, progress_ring, tooltip};
 use crate::primitives::icons::{Icon, icon};
 use crate::window::chrome::Chrome;
@@ -26,6 +27,7 @@ pub const INDICATOR_HEIGHT: f32 = 34.0;
 pub const NAME_LIFT: f32 = 1.5;
 pub const INDICATOR_PAD: f32 = 9.0;
 pub const INDICATOR_ICON_WIDTH: f32 = 32.0;
+pub const INDICATOR_ICON_MIN_WIDTH: f32 = 26.0;
 pub const INDICATOR_RADIUS: f32 = 10.0;
 pub fn indicator_font() -> f32 {
     crate::primitives::tokens::type_size::body()
@@ -41,7 +43,8 @@ pub const TOOLS_PLATE: f32 = 32.0;
 pub const TOOLS_BUTTON: f32 = 30.0;
 pub const TOOLS_GLYPH: f32 = 15.0;
 pub const TOOLS_EDGE: f32 = sidebar::INSET + 1.0;
-pub const TOOLS_TOGGLE_X: f32 = 70.75 + 27.0;
+pub const TOOLS_TOGGLE_X: f32 = 70.75 + 32.0;
+pub const NAV_LEFT_WITHOUT_TOGGLE: f32 = 70.75 + 27.0 - TOOLS_PITCH;
 pub const FULL_SCREEN_TOGGLE_X: f32 = 29.0;
 
 pub fn toggle_x(window_full_screen: bool) -> f32 {
@@ -65,8 +68,11 @@ pub enum IndicatorShape {
 }
 
 pub fn indicator_shape(room: f32, text_width: f32, wanted: bool) -> IndicatorShape {
-    if !wanted || room < INDICATOR_ICON_WIDTH {
+    if !wanted || room < INDICATOR_ICON_MIN_WIDTH {
         return IndicatorShape::Hidden;
+    }
+    if room < INDICATOR_ICON_WIDTH {
+        return IndicatorShape::Icon;
     }
     let name_room = room - 2.0 * INDICATOR_PAD;
     if text_width <= name_room || name_room >= sidebar::PROFILE_NAME_MIN_TRUNCATED {
@@ -259,7 +265,9 @@ fn indicator_plate(c: &Chrome, id: &'static str, incognito: bool) -> gpui::State
         .items_center()
         .justify_center()
         .when(incognito, |this| {
-            this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            this.a11y(crate::primitives::a11y::Role::Group, "Incognito")
+                .tooltip(tooltip("Incognito".into(), c.p))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
         })
@@ -294,7 +302,11 @@ fn indicator_plate(c: &Chrome, id: &'static str, incognito: bool) -> gpui::State
 }
 
 pub fn indicator_wanted(c: &Chrome) -> bool {
-    c.window.kind == WindowKind::Incognito || c.state.profile_order.len() >= 2
+    matches!(
+        crate::content::toolbar::incognito_cue_placement(c),
+        crate::content::toolbar::IncognitoCuePlacement::SidebarHeader
+            | crate::content::toolbar::IncognitoCuePlacement::TabStrip
+    ) || (c.window.kind != WindowKind::Incognito && c.state.profile_order.len() >= 2)
 }
 
 pub fn profile_indicator(c: &Chrome, room: f32) -> AnyElement {
@@ -328,8 +340,16 @@ pub fn profile_indicator(c: &Chrome, room: f32) -> AnyElement {
         .into_any_element();
     let glyph = indicator_plate(c, "profile-indicator-icon", incognito)
         .debug_selector(|| "profile-indicator-icon".into())
-        .w(px(INDICATOR_ICON_WIDTH))
-        .child(icon(Icon::Person, 14., color))
+        .w(px(INDICATOR_ICON_WIDTH.min(room)))
+        .child(icon(
+            if incognito {
+                Icon::Incognito
+            } else {
+                Icon::Person
+            },
+            14.,
+            color,
+        ))
         .into_any_element();
     ByFit {
         text: name,
@@ -431,15 +451,20 @@ pub enum HeaderButton {
     Reload,
 }
 
-pub fn nav_buttons_fitting(width: f32, toggle: bool, toggle_x: f32) -> (Vec<HeaderButton>, f32) {
-    let span = width
-        - TOOLS_EDGE
-        - TOOLS_BUTTON / 2.0
-        - if toggle {
-            toggle_x
-        } else {
-            toggle_x - TOOLS_PITCH
-        };
+fn nav_left_bound(toggle: bool, window_full_screen: bool) -> f32 {
+    match (toggle, window_full_screen) {
+        (true, _) => toggle_x(window_full_screen),
+        (false, true) => FULL_SCREEN_TOGGLE_X - TOOLS_PITCH,
+        (false, false) => NAV_LEFT_WITHOUT_TOGGLE,
+    }
+}
+
+pub fn nav_buttons_fitting(
+    width: f32,
+    toggle: bool,
+    window_full_screen: bool,
+) -> (Vec<HeaderButton>, f32) {
+    let span = width - TOOLS_EDGE - TOOLS_BUTTON / 2.0 - nav_left_bound(toggle, window_full_screen);
     let count = (span / TOOLS_BUTTON).floor().clamp(0.0, 3.0) as usize;
     let all = [
         HeaderButton::Back,
@@ -454,23 +479,95 @@ pub fn nav_buttons_fitting(width: f32, toggle: bool, toggle_x: f32) -> (Vec<Head
     (all[..count].to_vec(), step)
 }
 
-fn header_tools(c: &Chrome) -> Vec<AnyElement> {
+fn shows_arc_toggle(c: &Chrome) -> bool {
+    c.state.settings.show_sidebar_button
+        && !minimal_parts_hidden(c)
+        && !ardia_theme::theme_look::hides("sidebarButton")
+}
+
+fn arc_lights_hidden(c: &Chrome) -> bool {
+    c.window.is_full_screen()
+        && !crate::sidebar::app_menu::shown_on(ardia_state::shortcuts::Platform::current())
+}
+
+pub fn nav_plate(step: f32, back_from_toggle: Option<f32>) -> f32 {
+    let plate = TOOLS_PLATE.min(step);
+    back_from_toggle.map_or(plate, |distance| plate.min(2.0 * distance - TOOLS_PLATE))
+}
+
+fn nav_last_center(width: f32) -> f32 {
+    width - TOOLS_EDGE - TOOLS_BUTTON / 2.0
+}
+
+struct ArcNav {
+    toggle: bool,
+    at: f32,
+    buttons: Vec<HeaderButton>,
+    step: f32,
+    plate: f32,
+}
+
+fn arc_incognito_left(toggle: bool, at: f32) -> f32 {
+    if toggle {
+        (at + TOOLS_PLATE / 2.0 + 6.0).max(INDICATOR_X)
+    } else {
+        INDICATOR_X
+    }
+}
+
+fn nav_buttons_fitting_from(width: f32, left_bound: f32) -> (Vec<HeaderButton>, f32) {
+    let span = (width - TOOLS_EDGE - left_bound).max(0.0);
+    let count = (span / TOOLS_PLATE).floor().clamp(0.0, 3.0) as usize;
+    let all = [
+        HeaderButton::Back,
+        HeaderButton::Forward,
+        HeaderButton::Reload,
+    ];
+    let step = if count > 1 {
+        TOOLS_PITCH.min((span - TOOLS_PLATE) / (count - 1) as f32)
+    } else {
+        TOOLS_PITCH
+    };
+    (all[..count].to_vec(), step)
+}
+
+fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
+    let width = c.layout.sidebar_width;
+    let toggle = shows_arc_toggle(c);
+    let full_screen = arc_lights_hidden(c);
+    let at = toggle_x(full_screen);
+    let (buttons, step) = if show_incognito {
+        let left = arc_incognito_left(toggle, at);
+        nav_buttons_fitting_from(width, left + INDICATOR_ICON_WIDTH + 6.0)
+    } else {
+        nav_buttons_fitting(width, toggle, full_screen)
+    };
+    let back_from_toggle = (toggle && !show_incognito && !buttons.is_empty())
+        .then(|| nav_last_center(width) - (buttons.len() - 1) as f32 * step - at);
+    ArcNav {
+        toggle,
+        at,
+        plate: nav_plate(step, back_from_toggle),
+        buttons,
+        step,
+    }
+}
+
+fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
     let p = c.p;
     let width = c.layout.sidebar_width;
     let minimal = minimal_parts_hidden(c);
-    let toggle = c.state.settings.show_sidebar_button
-        && !minimal
-        && !ardia_theme::theme_look::hides("sidebarButton");
+    let ArcNav {
+        toggle,
+        at,
+        buttons,
+        step,
+        plate,
+    } = arc_nav_layout(c, show_incognito);
     let right = c.layout.trailing;
-    let at = toggle_x(
-        c.window.is_full_screen()
-            && !crate::sidebar::app_menu::shown_on(ardia_state::shortcuts::Platform::current()),
-    );
-    let (buttons, step) = nav_buttons_fitting(width, toggle, at);
-    let last = width - TOOLS_EDGE - TOOLS_BUTTON / 2.0;
-    let plate = TOOLS_PLATE.min(step);
+    let last = nav_last_center(width);
     let y = lights::ARC_CENTER[1];
-    let place = |center| NavPlace {
+    let place = |center, plate| NavPlace {
         left: center - plate / 2.0,
         top: y - plate / 2.0,
         button: plate,
@@ -479,7 +576,7 @@ fn header_tools(c: &Chrome) -> Vec<AnyElement> {
     };
     let mut out = Vec::new();
     if toggle {
-        let toggle_place = place(at);
+        let toggle_place = place(at, TOOLS_PLATE);
         out.push(
             div()
                 .debug_selector(|| "arc-sidebar-toggle".into())
@@ -496,7 +593,7 @@ fn header_tools(c: &Chrome) -> Vec<AnyElement> {
                         },
                         p,
                     )
-                    .square(plate, TOOLS_RADIUS)
+                    .square(TOOLS_PLATE, TOOLS_RADIUS)
                     .glyph(TOOLS_GLYPH)
                     .tooltip(
                         with_shortcut("Hide Tabs", hint(c.state, "toggleSidebar")),
@@ -518,7 +615,7 @@ fn header_tools(c: &Chrome) -> Vec<AnyElement> {
     let ink = crate::content::toolbar::ink_for(c, None);
     let count = buttons.len();
     for (index, button) in buttons.into_iter().enumerate() {
-        let place = place(last - (count - 1 - index) as f32 * step);
+        let place = place(last - (count - 1 - index) as f32 * step, plate);
         let element = match button {
             HeaderButton::Back | HeaderButton::Forward => {
                 let (id, direction, command) = if button == HeaderButton::Back {
@@ -582,7 +679,41 @@ pub fn header(c: &Chrome) -> AnyElement {
             }
         });
     if arc {
-        return base.children(header_tools(c)).into_any_element();
+        let show_incognito = crate::content::toolbar::incognito_cue_placement(c)
+            == crate::content::toolbar::IncognitoCuePlacement::SidebarHeader;
+        let ArcNav {
+            toggle: has_toggle,
+            at,
+            buttons,
+            step,
+            plate,
+        } = arc_nav_layout(c, show_incognito);
+        let left = arc_incognito_left(has_toggle, at);
+        let has_nav = c.active.is_some()
+            && !minimal_parts_hidden(c)
+            && !ardia_theme::theme_look::hides("navButtons")
+            && !buttons.is_empty();
+        let right_bound = if has_nav {
+            nav_last_center(c.layout.sidebar_width)
+                - (buttons.len() - 1) as f32 * step
+                - plate / 2.0
+                - 6.0
+        } else {
+            c.layout.sidebar_width - HEADER_RIGHT
+        };
+        let room = (right_bound - left).max(0.0);
+        return base
+            .children(header_tools(c, show_incognito))
+            .when(show_incognito, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left(px(left))
+                        .top(px(lights::ARC_CENTER[1] - INDICATOR_HEIGHT / 2.0))
+                        .child(profile_indicator(c, room)),
+                )
+            })
+            .into_any_element();
     }
     let profile_shown = !ardia_theme::theme_look::hides("profile");
     let centred = c.window.is_full_screen();
@@ -660,8 +791,24 @@ mod tests {
 
     #[test]
     fn the_indicator_hides_without_room_or_a_second_profile() {
-        assert_eq!(indicator_shape(31.0, 10.0, true), IndicatorShape::Hidden);
+        assert_eq!(indicator_shape(25.0, 10.0, true), IndicatorShape::Hidden);
         assert_eq!(indicator_shape(300.0, 10.0, false), IndicatorShape::Hidden);
+    }
+
+    #[test]
+    fn the_icon_narrows_to_fit_before_the_indicator_hides() {
+        assert_eq!(indicator_shape(31.0, 10.0, true), IndicatorShape::Icon);
+        assert_eq!(indicator_shape(26.0, 60.0, true), IndicatorShape::Icon);
+    }
+
+    #[test]
+    fn the_incognito_icon_fits_beside_the_sidebar_button_in_the_narrowest_sidebar() {
+        let width = ardia_theme::layout::SIDEBAR_MIN_WIDTH;
+        let left = arc_incognito_left(true, TOOLS_TOGGLE_X);
+        let (buttons, _) = nav_buttons_fitting_from(width, left + INDICATOR_ICON_WIDTH + 6.0);
+        assert!(buttons.is_empty());
+        let room = width - HEADER_RIGHT - left;
+        assert_eq!(indicator_shape(room, 60.0, true), IndicatorShape::Icon);
     }
 
     #[test]
@@ -671,13 +818,48 @@ mod tests {
 
     #[test]
     fn header_tools_fit_three_buttons_in_a_wide_sidebar() {
-        let (buttons, step) = nav_buttons_fitting(240.0, true, TOOLS_TOGGLE_X);
+        let (buttons, step) = nav_buttons_fitting(240.0, true, false);
         assert_eq!(buttons.len(), 3);
         assert_eq!(step, 35.0);
-        let (narrow, _) = nav_buttons_fitting(160.0, true, TOOLS_TOGGLE_X);
+        let (narrow, _) = nav_buttons_fitting(160.0, true, false);
         assert_eq!(narrow, vec![HeaderButton::Back]);
-        let (without_toggle, _) = nav_buttons_fitting(160.0, false, TOOLS_TOGGLE_X);
+        let (without_toggle, _) = nav_buttons_fitting(160.0, false, false);
         assert_eq!(without_toggle.len(), 2);
+    }
+
+    #[test]
+    fn a_hidden_sidebar_button_leaves_reload_its_room() {
+        let (buttons, _) = nav_buttons_fitting(180.0, false, false);
+        assert_eq!(
+            buttons,
+            vec![
+                HeaderButton::Back,
+                HeaderButton::Forward,
+                HeaderButton::Reload
+            ]
+        );
+        let (full_screen, _) = nav_buttons_fitting(120.0, false, true);
+        assert_eq!(full_screen.len(), 3);
+    }
+
+    #[test]
+    fn the_sidebar_button_keeps_its_plate_and_back_stays_clear_of_it() {
+        for width in (150..=320).map(|w| w as f32) {
+            let (buttons, step) = nav_buttons_fitting(width, true, false);
+            if buttons.is_empty() {
+                continue;
+            }
+            let back = nav_last_center(width) - (buttons.len() - 1) as f32 * step;
+            let plate = nav_plate(step, Some(back - TOOLS_TOGGLE_X));
+            assert!(
+                back - plate / 2.0 >= TOOLS_TOGGLE_X + TOOLS_PLATE / 2.0 - 0.001,
+                "back plate overlaps the sidebar button at {width}pt"
+            );
+            assert!(plate <= step, "nav plates overlap at {width}pt");
+        }
+        let (_, step) = nav_buttons_fitting(190.0, true, false);
+        let back = nav_last_center(190.0) - step;
+        assert_eq!(nav_plate(step, Some(back - TOOLS_TOGGLE_X)), 30.25);
     }
 
     #[test]
@@ -690,9 +872,9 @@ mod tests {
 
     #[test]
     fn the_sidebar_toggle_moves_into_the_lights_gap_in_full_screen() {
-        assert_eq!(toggle_x(false), 97.75);
+        assert_eq!(toggle_x(false), 102.75);
         assert_eq!(toggle_x(true), 29.0);
-        let (full, _) = nav_buttons_fitting(160.0, true, toggle_x(true));
+        let (full, _) = nav_buttons_fitting(160.0, true, true);
         assert_eq!(full.len(), 3);
     }
 }

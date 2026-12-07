@@ -33,6 +33,155 @@ pub const SPLIT_GLYPH: f32 = 15.0;
 pub const FIELD_MIN_WIDTH: f32 = 160.0;
 pub const DIVIDER: f32 = 0.5;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IncognitoCuePlacement {
+    None,
+    SidebarHeader,
+    SidebarAddressField,
+    TabStrip,
+    ToolbarLeadingPane,
+    CustomBar,
+    FloatingOverlay,
+}
+
+const ON_SCREEN_EPS: f32 = 0.5;
+
+fn rect_on_screen(rect: Option<Rect>, width: f32) -> bool {
+    rect.is_some_and(|rect| rect.x >= -ON_SCREEN_EPS && rect.right() <= width + ON_SCREEN_EPS)
+}
+
+pub fn incognito_cue_placement(c: &Chrome) -> IncognitoCuePlacement {
+    if c.window.kind != ardia_state::windows::WindowKind::Incognito || c.layout.page_full_screen {
+        return IncognitoCuePlacement::None;
+    }
+    if c.layout.strip.is_some() {
+        return IncognitoCuePlacement::TabStrip;
+    }
+    let has_toolbar_row = c.layout.toolbar_row > 0.0;
+    let docked_sidebar = rect_on_screen(c.layout.sidebar, c.layout.width);
+    let peek_sidebar = rect_on_screen(c.layout.peek, c.layout.width);
+    let sidebar_shows_field = c.layout.sidebar_field || crate::sidebar::footer::bottom_field(c);
+    let sidebar_header_can_show =
+        c.layout.sidebar_shows_address() || !ardia_theme::theme_look::hides("profile");
+    let sidebar_can_show = sidebar_shows_field || sidebar_header_can_show;
+    let use_sidebar = sidebar_can_show
+        && (docked_sidebar
+            || (peek_sidebar && (!has_toolbar_row || c.layout.sidebar_shows_address())));
+    if use_sidebar && sidebar_shows_field {
+        return IncognitoCuePlacement::SidebarAddressField;
+    }
+    if use_sidebar {
+        return IncognitoCuePlacement::SidebarHeader;
+    }
+    if c.layout.custom_bar {
+        return IncognitoCuePlacement::CustomBar;
+    }
+    if has_toolbar_row {
+        return IncognitoCuePlacement::ToolbarLeadingPane;
+    }
+    IncognitoCuePlacement::FloatingOverlay
+}
+
+pub fn inline_incognito_pill(c: &Chrome, ink: ToolbarInk) -> AnyElement {
+    div()
+        .id("url-incognito")
+        .a11y(crate::primitives::a11y::Role::Group, "Incognito")
+        .debug_selector(|| "url-incognito".into())
+        .flex_none()
+        .h(px(20.))
+        .px(px(7.))
+        .mr(px(4.))
+        .rounded_full()
+        .bg(c.p.toolbar_hover)
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .text_size(px(crate::primitives::tokens::type_size::small()))
+        .text_color(ink.secondary)
+        .tooltip(crate::primitives::controls::tooltip(
+            "Incognito".into(),
+            c.p,
+        ))
+        .child(icon(Icon::Incognito, 12., ink.secondary))
+        .child(SharedString::new_static("Incognito"))
+        .into_any_element()
+}
+
+pub fn floating_incognito_overlay(c: &Chrome, card: Rect) -> Option<AnyElement> {
+    if incognito_cue_placement(c) != IncognitoCuePlacement::FloatingOverlay {
+        return None;
+    }
+    let trailing_edge = crate::window::caption_buttons::bar_trailing_edge(
+        c.layout,
+        crate::window::caption_buttons::platform(),
+        card.w,
+        10.0,
+    );
+    let right_inset = (c.layout.width - card.right()).max(0.0) + trailing_edge;
+    Some(
+        div()
+            .id("arc-hidden-incognito")
+            .a11y(crate::primitives::a11y::Role::Group, "Incognito")
+            .debug_selector(|| "arc-hidden-incognito".into())
+            .absolute()
+            .top(px(card.y + c.layout.toolbar + 8.0))
+            .right(px(right_inset))
+            .h(px(22.))
+            .px(px(8.))
+            .rounded_full()
+            .bg(c.p.toolbar_hover)
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .text_size(px(crate::primitives::tokens::type_size::small()))
+            .text_color(c.p.text_secondary)
+            .tooltip(crate::primitives::controls::tooltip(
+                "Incognito".into(),
+                c.p,
+            ))
+            .child(crate::content::web_slot::page_hole(11.))
+            .child(icon(Icon::Incognito, 12., c.p.text_secondary))
+            .child(SharedString::new_static("Incognito"))
+            .into_any_element(),
+    )
+}
+
+pub fn toolbar_incognito_owner(c: &Chrome) -> Option<TabId> {
+    let active = c.active?;
+    let Some(split) = c.state.split_of(active.id.as_str()) else {
+        return Some(active.id.clone());
+    };
+    let page = c.layout.page();
+    let mut panes =
+        crate::content::split_view::pane_rects(split, page.w, page.h, c.layout.frame.split_gap);
+    panes.sort_by(|(_, a), (_, b)| a.y.total_cmp(&b.y).then_with(|| a.x.total_cmp(&b.x)));
+    panes
+        .iter()
+        .find_map(|(id, _)| {
+            let tab = c.state.tab(id.as_str())?;
+            (!is_new_tab_page(Some(tab.as_ref()))).then(|| id.clone())
+        })
+        .or_else(|| panes.first().map(|(id, _)| id.clone()))
+}
+
+pub fn pane_owns_incognito(c: &Chrome, tab: Option<&Tab>, leading: bool) -> bool {
+    if incognito_cue_placement(c) != IncognitoCuePlacement::ToolbarLeadingPane {
+        return false;
+    }
+    match (tab, toolbar_incognito_owner(c)) {
+        (Some(tab), Some(owner)) => owner == tab.id,
+        _ => leading,
+    }
+}
+
+pub fn shows_incognito_badge(c: &Chrome, owns_incognito: bool) -> bool {
+    owns_incognito && incognito_cue_placement(c) == IncognitoCuePlacement::ToolbarLeadingPane
+}
+
+pub fn shows_incognito_badge_for_active(c: &Chrome) -> bool {
+    pane_owns_incognito(c, c.active.map(|t| t.as_ref()), true)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolbarAction {
     pub id: String,
@@ -140,6 +289,12 @@ pub fn ink_for(c: &Chrome, tab: Option<&Tab>) -> ToolbarInk {
 
 pub fn is_new_tab_page(tab: Option<&Tab>) -> bool {
     tab.is_none_or(|tab| ardia_state::tabs::is_new_tab_url(&tab.url))
+}
+
+pub fn shows_extension_new_tab_page(tab: Option<&Tab>, home: Option<&str>) -> bool {
+    tab.is_some_and(|tab| {
+        home.is_some_and(|home| ardia_state::new_tab_extensions::same_page_address(&tab.url, home))
+    })
 }
 
 pub fn split_url(url: &str) -> (String, String) {
@@ -626,6 +781,28 @@ pub fn capture_symbol(camera: bool, screen: bool) -> &'static str {
     }
 }
 
+fn empty_field_text(c: &Chrome) -> AnyElement {
+    let placeholder = crate::omnibox::placeholder(
+        None,
+        c.window.kind == ardia_state::windows::WindowKind::Incognito,
+    );
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .min_w_0()
+        .child(icon(Icon::Search, 13.0, c.p.placeholder))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(crate::primitives::tokens::type_size::body()))
+                .text_color(c.p.placeholder)
+                .child(SharedString::from(placeholder)),
+        )
+        .into_any_element()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn address(
     bar: &Bar,
@@ -634,7 +811,9 @@ fn address(
     left: f32,
     width: f32,
     in_split: bool,
+    leading: bool,
     focus: Option<Msg>,
+    blank: bool,
 ) -> AnyElement {
     let c = bar.c;
     let ink = &bar.ink;
@@ -674,7 +853,9 @@ fn address(
     let focus_first = |msg: Msg| -> Vec<Msg> { focus.clone().into_iter().chain([msg]).collect() };
     let menu_emit = c.emit.clone();
     let menu_tab = tab.id.clone();
-    let text = if developer {
+    let text = if blank {
+        empty_field_text(c)
+    } else if developer {
         div()
             .flex_1()
             .min_w_0()
@@ -693,7 +874,11 @@ fn address(
     div()
         .id("url-field")
         .a11y_button("Edit Address")
-        .aria_value(tab.url.clone())
+        .aria_value(if blank {
+            String::new()
+        } else {
+            tab.url.clone()
+        })
         .debug_selector(|| "url-field".into())
         .child(crate::window::hover_hold::toolbar_field_probe(
             c.window.id.as_str().to_owned(),
@@ -758,45 +943,68 @@ fn address(
             color: field_load_color(c),
             radius: row.field_radius,
         })
-        .when(shown.lock, |this| {
-            this.child(
+        .map(|this| {
+            let show_incognito = shows_incognito_badge(c, leading);
+            this.when(show_incognito, |this| {
+                this.child(
+                    div()
+                        .id("url-incognito")
+                        .a11y(crate::primitives::a11y::Role::Group, "Incognito")
+                        .debug_selector(|| "url-incognito".into())
+                        .flex_none()
+                        .ml(px(LOCK_LEFT))
+                        .w(px(LOCK_WIDTH))
+                        .h(px(row.field))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .tooltip(crate::primitives::controls::tooltip(
+                            "Incognito".into(),
+                            c.p,
+                        ))
+                        .child(icon(Icon::Incognito, 12., ink.secondary)),
+                )
+            })
+            .when(shown.lock, |this| {
+                this.child(
+                    div()
+                        .id("url-lock")
+                        .a11y_button("Connection is not secure")
+                        .debug_selector(|| "url-lock".into())
+                        .flex_none()
+                        .ml(px(if show_incognito { 0. } else { LOCK_LEFT }))
+                        .w(px(LOCK_WIDTH))
+                        .h(px(row.field))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(send_all(
+                            c.emit,
+                            focus_first(Msg::TogglePopover(Popover::SiteControls)),
+                        ))
+                        .tooltip(crate::primitives::controls::tooltip(
+                            "Connection is not secure".into(),
+                            c.p,
+                        ))
+                        .child(icon(Icon::LockWarning, 12., lock_color)),
+                )
+            })
+            .child(
                 div()
-                    .id("url-lock")
-                    .a11y_button("Connection is not secure")
-                    .debug_selector(|| "url-lock".into())
-                    .flex_none()
-                    .ml(px(LOCK_LEFT))
-                    .w(px(LOCK_WIDTH))
-                    .h(px(row.field))
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(send_all(
-                        c.emit,
-                        focus_first(Msg::TogglePopover(Popover::SiteControls)),
-                    ))
-                    .tooltip(crate::primitives::controls::tooltip(
-                        "Connection is not secure".into(),
-                        c.p,
-                    ))
-                    .child(icon(Icon::LockWarning, 12., lock_color)),
+                    .pl(px(if show_incognito || shown.lock {
+                        LOCK_GAP
+                    } else {
+                        FIELD_TEXT_LEFT
+                    }))
+                    .child(text),
             )
         })
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .items_center()
-                .pl(px(if shown.lock {
-                    LOCK_GAP
-                } else {
-                    FIELD_TEXT_LEFT
-                }))
-                .child(text),
-        )
         .child(
             div()
                 .id("url-field-buttons")
@@ -1463,6 +1671,7 @@ pub struct PaneBar<'a> {
     pub left: f32,
     pub width: f32,
     pub leading: bool,
+    pub owns_incognito: bool,
     pub in_split: bool,
     pub focused: bool,
 }
@@ -1521,7 +1730,7 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
     if let Some((_, width)) = &plugin_items {
         plan.field_width = (plan.field_width - width).max(0.0);
     }
-    let new_tab = is_new_tab_page(tab);
+    let extension_new_tab = c.shows_extension_new_tab_page(tab);
     let tabs_shown = c.layout.sidebar.is_some() || c.layout.strip.is_some();
     let update_fit = toolbar_update_fit(
         plan.field_width,
@@ -1619,7 +1828,7 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
         window: c.window.id.clone(),
         focus: focus.clone(),
     });
-    if let Some(shown) = tab.filter(|_| !new_tab) {
+    if let Some(shown) = tab.filter(|_| !is_new_tab_page(tab)) {
         controls = controls.child(address(
             &bar,
             shown,
@@ -1627,8 +1836,36 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
             plan.field_left,
             plan.field_width,
             pane.in_split,
+            pane.owns_incognito,
             focus,
+            extension_new_tab,
         ));
+    } else if shows_incognito_badge(c, pane.owns_incognito) {
+        controls = controls.child(
+            div()
+                .id("url-incognito")
+                .a11y(crate::primitives::a11y::Role::Group, "Incognito")
+                .debug_selector(|| "url-incognito".into())
+                .absolute()
+                .left(px(plan.field_left))
+                .top(px(toolbar::url_field_top(row)))
+                .max_w(px(plan.field_width.max(0.0)))
+                .overflow_hidden()
+                .h(px(row.field))
+                .px(px(8.))
+                .rounded(px(row.field_radius))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .text_size(px(crate::primitives::tokens::type_size::small()))
+                .text_color(bar.ink.secondary)
+                .tooltip(crate::primitives::controls::tooltip(
+                    "Incognito".into(),
+                    c.p,
+                ))
+                .child(icon(Icon::Incognito, 12., bar.ink.secondary))
+                .child(SharedString::new_static("Incognito")),
+        );
     }
     if let Some(shown) = tab.filter(|_| plan.items.count() > 0) {
         controls = controls.child(trailing(&bar, shown, actions, plan.items, plan.trailing));
@@ -1854,6 +2091,7 @@ pub fn lower_pane(c: &Chrome, tab: &TabId, rect: Rect, content: AnyElement) -> A
                 left: 0.0,
                 width: rect.w,
                 leading: false,
+                owns_incognito: pane_owns_incognito(c, Some(shown.as_ref()), false),
                 in_split: true,
                 focused: c.is_active(tab),
             },
@@ -1886,6 +2124,7 @@ pub fn toolbar(c: &Chrome, card: Rect, collapsed_height: Option<f32>) -> AnyElem
                         left: 0.0,
                         width: card.w,
                         leading: true,
+                        owns_incognito: pane_owns_incognito(c, Some(active.as_ref()), true),
                         in_split: false,
                         focused: true,
                     },
@@ -1903,6 +2142,7 @@ pub fn toolbar(c: &Chrome, card: Rect, collapsed_height: Option<f32>) -> AnyElem
                 left: 0.0,
                 width: card.w,
                 leading: true,
+                owns_incognito: pane_owns_incognito(c, None, true),
                 in_split: false,
                 focused: true,
             },
@@ -1917,6 +2157,7 @@ pub fn toolbar(c: &Chrome, card: Rect, collapsed_height: Option<f32>) -> AnyElem
                 left: 0.0,
                 width: card.w,
                 leading: true,
+                owns_incognito: pane_owns_incognito(c, Some(active.as_ref()), true),
                 in_split: false,
                 focused: true,
             },
@@ -1943,6 +2184,11 @@ pub fn toolbar(c: &Chrome, card: Rect, collapsed_height: Option<f32>) -> AnyElem
                             left: rect.x,
                             width: rect.w,
                             leading: rect.x <= 0.5,
+                            owns_incognito: pane_owns_incognito(
+                                c,
+                                Some(tab.as_ref()),
+                                rect.x <= 0.5,
+                            ),
                             in_split: true,
                             focused: c.is_active(&id),
                         },
@@ -2045,6 +2291,18 @@ mod tests {
         ] {
             assert!(!is_new_tab_page(Some(&at(url))), "{url}");
         }
+        let home = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/newtab.html";
+        assert!(shows_extension_new_tab_page(Some(&at(home)), Some(home)));
+        assert!(!shows_extension_new_tab_page(
+            Some(&at(home)),
+            Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/other.html")
+        ));
+        assert!(!shows_extension_new_tab_page(Some(&at(home)), None));
+        assert!(!shows_extension_new_tab_page(None, Some(home)));
+        assert!(!shows_extension_new_tab_page(
+            Some(&at("https://a.example/")),
+            Some("")
+        ));
     }
 
     #[test]

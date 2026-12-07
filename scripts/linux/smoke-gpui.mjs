@@ -13,7 +13,8 @@ import { deflateSync } from "node:zlib";
 const USAGE = `usage: node scripts/linux/smoke-gpui.mjs (--app DIR | --package FILE) --out DIR [options]
 
 Verifies a packaged Linux GPUI Ardia build end to end under Xvfb, or natively on a headless sway with --wayland:
-  1. Checks the layout (the ardia browser binary, chrome in a raw build, libardia_app.so, optional Resources/Extensions/ublock, no retired ardia-ui).
+  1. Checks the layout (the ardia browser binary, chrome in a raw build, libardia_app.so, optional Resources/Extensions/ublock, no retired ardia-ui,
+     and for an .rpm its dnf and zypper repository files).
   2. Launches Ardia with ARDIA_BACKGROUND=1 and a scratch ARDIA_DATA_DIR under xvfb-run.
   3. Connects to <data_dir>/ArdiaControl.sock and verifies:
      - hello (protocol 4, app Ardia, optional --expected-version)
@@ -46,6 +47,9 @@ Options:
   --allow-unpainted      report a page that loaded but never reached the screen as WARN instead of FAIL, for an
                          engine that isn't this commit's own (Linux CI's nearest engine); a screen that can't be
                          read still fails
+  --allow-chrome-input-gap
+                         with --wayland, report Ardia ignoring input while no web page is open as WARN instead of
+                         FAIL, for an engine that isn't this commit's own (Linux CI's nearest engine)
   --compositor           run on a compositing display (composited-start): reuse the compositing manager that owns
                          _NET_WM_CM_S<default screen> or start xcompmgr and wait for it, so Chromium sees a
                          compositing desktop as on GNOME, KDE and XWayland and hosted pages take the frame-hint path;
@@ -72,6 +76,7 @@ export function parseArgs(argv) {
     noSandbox: false,
     compositor: false,
     allowUnpainted: false,
+    allowChromeInputGap: false,
     help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -97,6 +102,7 @@ export function parseArgs(argv) {
     else if (flag === "--no-sandbox") options.noSandbox = true;
     else if (flag === "--compositor") options.compositor = true;
     else if (flag === "--allow-unpainted") options.allowUnpainted = true;
+    else if (flag === "--allow-chrome-input-gap") options.allowChromeInputGap = true;
     else if (flag === "-h" || flag === "--help") options.help = true;
     else throw new Error(`unknown argument ${flag}`);
   }
@@ -241,6 +247,8 @@ export function resolveAppLayout(appDir) {
   throw new Error(`'${appDir}' has no chrome, lib/ardia/ardia or usr/lib/ardia/ardia`);
 }
 
+export const RPM_REPOSITORY_FILES = ["etc/yum.repos.d/ardia.repo", "etc/zypp/repos.d/ardia.repo"];
+
 export function checkLayout(layout, { requireUbo = false } = {}) {
   const found = layout.format === "dir" ? browserIn(layout.runtime) : null;
   const browserName = found ? basename(found) : PACKAGED_BROWSER;
@@ -254,6 +262,12 @@ export function checkLayout(layout, { requireUbo = false } = {}) {
   if (existsSync(legacyUi)) throw new Error(`'${layout.runtime}' still contains retired ardia-ui`);
   if (layout.format === "tar.xz" && !existsSync(join(layout.root, "install.sh"))) {
     throw new Error(`'${layout.root}' has no install.sh`);
+  }
+  if (layout.format === "rpm") {
+    for (const repository of RPM_REPOSITORY_FILES) {
+      const path = join(layout.root, repository);
+      if (!existsSync(path) || !statSync(path).isFile()) throw new Error(`the rpm package has no /${repository}, which subscribes it to Ardia's repository`);
+    }
   }
   if (layout.format !== "dir") {
     if (!existsSync(layout.launcher) || !statSync(layout.launcher).isFile()) {
@@ -933,6 +947,29 @@ async function waitUntil(test, timeoutMs, what, exited) {
   }
 }
 
+export const NEW_TAB_KEYS = ["-s", "1000", "-M", "ctrl", "-k", "t", "-m", "ctrl"];
+
+export async function verifyWaylandChromeInput({ sway, listTabs, exited, results, allowGap = false, tools = {} }) {
+  const env = clientEnv(sway);
+  const before = (await listTabs()).length;
+  await runTool(tools.wtype ?? "wtype", NEW_TAB_KEYS, env, "wtype", 30_000);
+  let count = before;
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (exited()) throw new Error(`Ardia exited (code=${exited().code}) while waiting for Ctrl+T to open a tab`);
+    count = (await listTabs()).length;
+    if (count > before) break;
+    await waitTick(150);
+  }
+  if (count <= before) {
+    const gap = `chrome input: wtype typed Ctrl+T into Ardia while no web page was open, but it still has ${count} tab(s), so the app read none of its Wayland input`;
+    if (!allowGap) throw new Error(gap);
+    results.push(`WARN  ${gap} (allowed by --allow-chrome-input-gap)`);
+    return;
+  }
+  results.push(`PASS  chrome input: with no web page open, wtype typed Ctrl+T into Ardia and it opened a tab (${before} -> ${count})`);
+}
+
 export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, exited, results, tools = {} }) {
   const env = clientEnv(sway);
   const swaymsg = (...args) => runTool(tools.swaymsg ?? "swaymsg", ["-s", sway.ipc, ...args], env, "swaymsg");
@@ -1493,6 +1530,16 @@ export async function runSmoke(options) {
       throw new Error(`status did not report a started window: ${JSON.stringify(status)}`);
     }
     results.push(`PASS  status -> started=${status.started}, windows=${status.windows}, engine=${status.engine}`);
+
+    let chromeId = 1000;
+    if (sway) {
+      const listTabs = async () => {
+        chromeId += 1;
+        const listed = await client.request(chromeId, "list_tabs", {});
+        return Array.isArray(listed) ? listed : [];
+      };
+      await verifyWaylandChromeInput({ sway, listTabs, exited: () => exitInfo, results, allowGap: options.allowChromeInputGap, tools: { wtype: options.wtype } });
+    }
 
     const opened = await client.request(3, "new_tab", { url: server.url });
     if (!opened || !opened.tab) throw new Error("new_tab returned no tab id");

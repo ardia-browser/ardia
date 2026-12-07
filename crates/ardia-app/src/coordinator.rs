@@ -92,6 +92,7 @@ pub(crate) struct QuitAttempt {
     pub downloads_confirmed: bool,
     pub handed_to_engine: bool,
     pub update_hold_until: Option<std::time::Instant>,
+    pub relaunch: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -158,6 +159,7 @@ pub enum ShellEffect {
     InstallMenu,
     Copy(String),
     Quit,
+    WindowsRanOut,
     SyntheticInput {
         window: WindowId,
         steps: Vec<crate::synthetic_input::Step>,
@@ -183,6 +185,8 @@ pub enum ShellEffect {
     Confirm(crate::webkit::tabs::ConfirmRequest),
     SystemContrast(bool),
     SystemReduceMotion(bool),
+    #[cfg(not(target_os = "macos"))]
+    ApplyAppIcon,
     ScreenLocked,
     ToggleKeepOnTop {
         window: WindowId,
@@ -263,12 +267,16 @@ pub struct Bridge {
     pub(crate) app_link_tabs: crate::app_link_tabs::AppLinkTabs,
     pub(crate) link_clicks: HashMap<EngineTabId, bool>,
     pub(crate) link_waits: HashSet<EngineTabId>,
+    pub(crate) adopting_offers: HashSet<EngineTabId>,
     pub(crate) link_peeks: HashMap<TabId, std::time::Instant>,
+    pub(crate) link_keys_applied: Option<(&'static str, &'static str)>,
     pub(crate) unbound_commits: crate::control_events::UnboundCommits,
     pub(crate) page_notes: crate::page_notifications::Book,
     pub shown: HashMap<WindowId, Vec<TabId>>,
     pub(crate) page_slots: HashMap<WindowId, Vec<(TabId, Rect)>>,
     pub(crate) page_holes: HashMap<WindowId, Vec<(TabId, ardia_engine::PageHole)>>,
+    pub(crate) mounted_viewports: HashMap<WindowId, Vec<TabId>>,
+    pub(crate) chrome_recoverable: HashSet<WindowId>,
     pub(crate) page_presses: HashSet<WindowId>,
     #[cfg(windows)]
     pub(crate) page_inert_wanted: HashSet<WindowId>,
@@ -276,6 +284,7 @@ pub struct Bridge {
         HashMap<WindowId, HashMap<EngineTabId, crate::reconcile::SlotPlacement>>,
     pub(crate) page_slot_retries: HashMap<WindowId, std::time::Instant>,
     pub offscreen: crate::control_ops::offscreen::Offscreen,
+    pub(crate) gpu_access: crate::gpu_access::GpuAccess,
     pub hidden: crate::hidden_windows::HiddenWindows,
     pub confirm_hold: Option<Vec<futures::channel::oneshot::Sender<bool>>>,
     pub control_wait_cap: Option<std::time::Duration>,
@@ -348,6 +357,7 @@ pub struct Bridge {
     pub share: crate::screen_share::ShareState,
     pub unlocked: crate::import_run::UnlockedKeys,
     pub scrolled_down: HashSet<TabId>,
+    pub page_scroll_direction: Option<bool>,
     pub back_to_new_tab: HashSet<TabId>,
     pub new_tab_shown: HashMap<TabId, (String, String, Option<String>)>,
     pub engine_new_tabs: HashSet<TabId>,
@@ -1275,6 +1285,8 @@ impl AppCoordinator {
         if update.changes.topics.intersects(Topics::SETTINGS) {
             self.post(|coordinator| coordinator.sync_control_server());
             self.post(|coordinator| coordinator.note_lifecycle_settings());
+            let hides = update.state.settings.hide_toolbar_while_scrolling;
+            self.post(move |coordinator| coordinator.sync_page_scroll_direction(hides));
         }
         if update
             .changes
@@ -1337,6 +1349,18 @@ impl AppCoordinator {
         self.recover_download_moves_at_launch();
         self.reclaim_dropped_crx_at_launch();
         crate::app_icon_choice::note_instance(self.config.scratch);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let me = self.weak();
+            crate::app_icon_choice::load(self.config.data_dir.clone(), move |changed| {
+                if changed && let Some(coordinator) = me.upgrade() {
+                    coordinator.effect(ShellEffect::ApplyAppIcon);
+                    coordinator
+                        .signal
+                        .emit(ardia_ui::host_data::HostTopics::SYNC);
+                }
+            });
+        }
         self.after_first_windows(|_| crate::app_icon_choice::restore());
         crate::system_probe::prewarm_login_item();
         let launch_consent = crate::counted::token();
@@ -1534,6 +1558,7 @@ impl AppCoordinator {
         {
             return Ok(Outcome::default());
         }
+        let navigated_directly = matches!(action, Action::Navigate { .. });
         let action = match action {
             Action::ReturnToPinnedUrl { tab } => self.return_to_pinned(tab)?,
             other => other,
@@ -1549,8 +1574,11 @@ impl AppCoordinator {
         if self.side.is_owner() && self.warn_before(&action) {
             return Ok(Outcome::default());
         }
-        if let Action::Navigate { tab, .. } = &action {
+        if let Action::Navigate { tab, input } = &action {
             self.note_leaving_new_tab(tab);
+            if navigated_directly {
+                self.note_typed_new_tab_page(tab, input);
+            }
         }
         match &action {
             Action::RemoveHistory { profile, url } => {
@@ -2998,6 +3026,7 @@ impl AppCoordinator {
                     downloads_confirmed: false,
                     handed_to_engine: false,
                     update_hold_until: None,
+                    relaunch: false,
                 });
                 (id, true)
             }
@@ -3007,6 +3036,20 @@ impl AppCoordinator {
             self.system_quit.lock().bind_app(id);
         }
         fresh.then_some(id)
+    }
+
+    pub(crate) fn mark_quit_relaunches(&self) {
+        if let Some(attempt) = self.quit_attempt.lock().as_mut()
+            && !attempt.handed_to_engine
+        {
+            attempt.relaunch = true;
+        }
+    }
+
+    pub(crate) fn quit_relaunches(&self) -> bool {
+        self.quit_attempt
+            .lock()
+            .is_some_and(|attempt| attempt.relaunch && attempt.handed_to_engine)
     }
 
     fn take_quit_attempt(&self, ends: impl FnOnce(&QuitAttempt) -> bool) -> Option<QuitAttempt> {
@@ -4472,6 +4515,10 @@ impl UiHost for AppCoordinator {
             .is_some_and(|engine| engine.app_owns_windows())
     }
 
+    fn pages_cover_overlays(&self) -> bool {
+        crate::boot::linux_pages_are_wayland_subsurfaces() && self.tracks_page_slots()
+    }
+
     fn page_slots(
         &self,
         window: WindowId,
@@ -4507,6 +4554,36 @@ impl UiHost for AppCoordinator {
         }
         drop(bridge);
         self.mark_dirty();
+    }
+
+    fn set_mounted_viewports(&self, window: WindowId, tabs: Vec<TabId>) {
+        if self.is_shutting_down() {
+            return;
+        }
+        let mut bridge = self.bridge.lock();
+        let known = bridge.mounted_viewports.get(&window);
+        if known.map_or(tabs.is_empty(), |known| *known == tabs) {
+            return;
+        }
+        if tabs.is_empty() {
+            bridge.mounted_viewports.remove(&window);
+        } else {
+            bridge.mounted_viewports.insert(window, tabs);
+        }
+        drop(bridge);
+        self.mark_dirty();
+    }
+
+    fn set_chrome_recoverable(&self, window: WindowId, recoverable: bool) {
+        if self.is_shutting_down() {
+            return;
+        }
+        let mut bridge = self.bridge.lock();
+        if recoverable {
+            bridge.chrome_recoverable.insert(window);
+        } else {
+            bridge.chrome_recoverable.remove(&window);
+        }
     }
 
     fn devtools_layout(
@@ -4574,6 +4651,7 @@ impl UiHost for AppCoordinator {
             return true;
         }
         crate::config_problems::toast_command(command)
+            || crate::gpu_access::toast_command(self, command)
             || self.password_app_toast_command(command)
             || self.busy_toast_command(command)
             || self.quote_link_command(command)
@@ -4919,7 +4997,13 @@ impl UiHost for AppCoordinator {
 
     fn set_app_icon(&self, id: String) {
         crate::app_icon_choice::set(&id, true);
+        #[cfg(not(target_os = "macos"))]
+        self.effect(ShellEffect::ApplyAppIcon);
         self.signal.emit(ardia_ui::host_data::HostTopics::SYNC);
+    }
+
+    fn app_icon_note(&self) -> Option<&'static str> {
+        crate::app_icon_choice::note()
     }
 
     fn about(&self) -> Option<ardia_ui::AboutInfo> {
@@ -5101,7 +5185,7 @@ impl UiHost for AppCoordinator {
 
     fn arc_themes(&self) -> futures::channel::oneshot::Receiver<Vec<ardia_ui::ArcThemeChoice>> {
         let (answer, reply) = futures::channel::oneshot::channel();
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let home = crate::import::user_home();
         let spawned = std::thread::Builder::new()
             .name("arc-themes".into())
             .spawn(move || {
@@ -5533,6 +5617,14 @@ impl UiHost for AppCoordinator {
         self.frozen_picture_in(window_id)
     }
 
+    fn frozen_picture_for_tab(
+        &self,
+        _window_id: &WindowId,
+        tab_id: &TabId,
+    ) -> Option<Arc<gpui::Image>> {
+        self.frozen_picture_of_tab(tab_id)
+    }
+
     fn tab_picture(&self, tab_id: &TabId) -> Option<Arc<gpui::RenderImage>> {
         self.picture_of(tab_id)
     }
@@ -5816,6 +5908,18 @@ impl UiHost for AppCoordinator {
 
     fn new_tab_home(&self, window_id: &WindowId) -> ardia_state::new_tab_extensions::NewTabChoice {
         self.new_tab_page_choice(window_id)
+    }
+
+    fn extension_new_tab_page(&self, window_id: &WindowId, tab_id: &TabId) -> Option<String> {
+        self.extension_new_tab_page_in(window_id, tab_id)
+    }
+
+    fn opened_new_tab_home(
+        &self,
+        tab_id: &TabId,
+        home: &ardia_state::new_tab_extensions::NewTabChoice,
+    ) {
+        self.note_new_tab_page_opened(tab_id, home);
     }
 
     fn settle_new_tab_home(&self, window_id: &WindowId, tab_id: &TabId) {
@@ -6135,6 +6239,13 @@ mod tests {
     use ardia_state::windows::WindowKind;
 
     fn unstarted_app(launch: &str) -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>) {
+        unstarted_app_with(launch, CoordinatorConfig::default())
+    }
+
+    fn unstarted_app_with(
+        launch: &str,
+        config: CoordinatorConfig,
+    ) -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>) {
         let store = Arc::new(BrowserStore::in_memory(
             ardia_state::BrowserState::from_session(
                 ardia_state::persistence::session::SessionData::fresh(
@@ -6146,8 +6257,43 @@ mod tests {
         ));
         let mock = Arc::new(MockBrowserEngine::started());
         let engine: Arc<dyn BrowserEngine> = mock.clone();
-        let app = AppCoordinator::new(store, engine, CoordinatorConfig::default());
+        let app = AppCoordinator::new(store, engine, config);
         (app, mock)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn boot_applies_app_icon(saved: Option<&str>) -> bool {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = tempfile::tempdir().expect("dir");
+        if let Some(icon) = saved {
+            std::fs::write(
+                dir.path().join("app-icon.json"),
+                serde_json::json!({ "icon": icon }).to_string(),
+            )
+            .expect("saved icon");
+        }
+        let (app, _mock) = unstarted_app_with(
+            "app-icon-boot",
+            CoordinatorConfig {
+                data_dir: Some(dir.path().to_path_buf()),
+                ..CoordinatorConfig::default()
+            },
+        );
+        app.start();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        assert!(crate::app_icon_choice::loaded_by(deadline));
+        app.take_effects()
+            .iter()
+            .any(|effect| matches!(effect, ShellEffect::ApplyAppIcon))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn booting_applies_the_app_icon_only_when_a_saved_pick_changes_it() {
+        assert!(!boot_applies_app_icon(None));
+        assert!(!boot_applies_app_icon(Some("default")));
+        assert!(!boot_applies_app_icon(Some("not-an-icon")));
+        assert!(boot_applies_app_icon(Some("plum-flat")));
     }
 
     fn plain_app() -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>) {
@@ -6696,6 +6842,55 @@ mod tests {
         assert!(!app.is_shutting_down() && app.plugin_service().is_some());
         app.begin_shutdown();
         assert!(app.plugin_service().is_none());
+    }
+
+    #[test]
+    fn a_relaunch_belongs_to_the_quit_that_asked_for_it() {
+        let (app, _) = plain_app();
+        app.request_quit_to_relaunch();
+        assert!(quits(&app));
+        assert!(app.quit_relaunches(), "a quit nothing held up relaunches");
+
+        let (app, _) = quitting_app();
+        app.request_quit_to_relaunch();
+        assert_eq!(download_questions(&app), [(1, true)]);
+        assert!(
+            !app.quit_relaunches(),
+            "nothing relaunches while it still asks"
+        );
+        app.quit_with_downloads_declined(current_attempt(&app));
+        assert!(!app.quit_relaunches());
+        app.request_quit_from_user();
+        assert_eq!(download_questions(&app), [(1, true)]);
+        app.quit_with_downloads_confirmed(current_attempt(&app));
+        assert!(app.is_shutting_down());
+        assert!(
+            !app.quit_relaunches(),
+            "a later ordinary quit doesn't relaunch after the relaunch was declined"
+        );
+
+        let (app, _) = quitting_app();
+        app.request_quit_to_relaunch();
+        assert_eq!(download_questions(&app), [(1, true)]);
+        app.quit_with_downloads_confirmed(current_attempt(&app));
+        assert!(
+            app.quit_relaunches(),
+            "confirming however late still relaunches"
+        );
+
+        let (app, mock) = plain_app();
+        app.request_quit_to_relaunch();
+        assert!(app.quit_relaunches());
+        mock.emit(EngineEvent::QuitCancelled);
+        app.pump();
+        assert!(!app.is_shutting_down());
+        assert!(
+            !app.quit_relaunches(),
+            "a quit the engine cancelled doesn't relaunch"
+        );
+        app.request_quit_from_user();
+        assert!(quits(&app));
+        assert!(!app.quit_relaunches());
     }
 
     #[test]

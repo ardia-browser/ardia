@@ -1490,6 +1490,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_traffic_light_origin(&self, _origin: Point<Pixels>) {}
     fn set_native_view_corner_radius(&self, _id: crate::NativeViewId, _radii: Corners<Pixels>) {}
     #[allow(missing_docs)]
+    fn native_view_placements_shown(&self) -> bool {
+        true
+    }
+    #[allow(missing_docs)]
     fn wake_native_view_behind(
         &self,
         _id: crate::NativeViewId,
@@ -1505,6 +1509,26 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// when it wasn't, the first frame request draws it as usual.
     fn draw_first_frame(&self, _scene: &Scene) -> bool {
         false
+    }
+    fn draw_composed(&self, scene: crate::fast::composition::ComposedScene<'_>) {
+        crate::fast::composition::draw_uncomposed(self, scene)
+    }
+    fn enable_window_composition(&self) -> Result<()> {
+        crate::fast::composition::unsupported("window composition")
+    }
+    fn create_native_surface(
+        &self,
+    ) -> Result<Rc<dyn crate::fast::composition::PlatformSurfaceAttachment>> {
+        crate::fast::composition::unsupported("native surface portals")
+    }
+    fn set_composition_order(
+        &self,
+        _fast_surfaces: &[crate::fast::composition::PlatformCompositionSurface],
+    ) -> Result<()> {
+        crate::fast::composition::unsupported("surface ordering")
+    }
+    fn popup_host(&self) -> Option<&dyn crate::fast::beyond_window::PlatformPopupHost> {
+        None
     }
     fn schedule_frame(&self) {}
     #[allow(missing_docs)]
@@ -1587,6 +1611,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         Decorations::Server
     }
     fn set_app_id(&mut self, _app_id: &str) {}
+    fn set_icon(&mut self, _icon: Option<Arc<image::RgbaImage>>) -> bool {
+        false
+    }
     fn map_window(&mut self) -> anyhow::Result<()> {
         Ok(())
     }

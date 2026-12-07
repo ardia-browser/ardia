@@ -126,9 +126,7 @@ mod tab_layout_toggle;
 mod tab_number_keys;
 mod tab_speaker;
 mod tab_strip_close;
-#[cfg(target_os = "macos")]
 mod tab_switcher_keys;
-#[cfg(target_os = "macos")]
 mod tab_switcher_page_focus;
 mod theme_hex;
 mod theme_layout;
@@ -139,6 +137,7 @@ mod tile_over_folder;
 mod tool_tour;
 mod toolbar_peek;
 mod top_app_split_drop;
+mod top_app_split_tile;
 mod top_app_unload_menu;
 mod top_apps_scale;
 mod typed_redirects;

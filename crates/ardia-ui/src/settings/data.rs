@@ -139,7 +139,16 @@ pub enum SettingsCall {
         profile: ProfileId,
         filters: Vec<String>,
     },
+    ReadUserFilters(ProfileId),
+    SaveUserFilters {
+        profile: ProfileId,
+        expected: String,
+        text: String,
+    },
 }
+
+pub const USER_FILTERS_CHANGED: &str = "user filters changed since they were read";
+pub const USER_FILTERS_LIMIT: usize = 1 << 18;
 
 impl SettingsCall {
     pub fn profile(&self) -> Option<&ProfileId> {
@@ -149,7 +158,8 @@ impl SettingsCall {
             | SettingsCall::ExportPasswords(p)
             | SettingsCall::ExportBookmarks(p)
             | SettingsCall::AddExtensionFromLink(p)
-            | SettingsCall::ChooseUnpackedExtension(p) => p,
+            | SettingsCall::ChooseUnpackedExtension(p)
+            | SettingsCall::ReadUserFilters(p) => p,
             SettingsCall::RevealPassword { profile, .. }
             | SettingsCall::UpdatePassword { profile, .. }
             | SettingsCall::RemovePassword { profile, .. }
@@ -167,7 +177,8 @@ impl SettingsCall {
             | SettingsCall::ReloadExtension { profile, .. }
             | SettingsCall::UninstallExtension { profile, .. }
             | SettingsCall::InstallUnpackedExtension { profile, .. }
-            | SettingsCall::RestoreHiddenElements { profile, .. } => profile,
+            | SettingsCall::RestoreHiddenElements { profile, .. }
+            | SettingsCall::SaveUserFilters { profile, .. } => profile,
             SettingsCall::ResetAnonymousId
             | SettingsCall::StopWatch
             | SettingsCall::ViewMyData
@@ -213,7 +224,9 @@ impl SettingsCall {
             | SettingsCall::ReloadExtension { .. }
             | SettingsCall::UninstallExtension { .. }
             | SettingsCall::InstallUnpackedExtension { .. } => vec![SettingsQuery::Extensions(p)],
-            SettingsCall::RestoreHiddenElements { .. } => vec![SettingsQuery::HiddenElements(p)],
+            SettingsCall::RestoreHiddenElements { .. } | SettingsCall::SaveUserFilters { .. } => {
+                vec![SettingsQuery::HiddenElements(p)]
+            }
             SettingsCall::RevealPassword { .. }
             | SettingsCall::ExportPasswords(_)
             | SettingsCall::CardNumber { .. }
@@ -221,6 +234,7 @@ impl SettingsCall {
             | SettingsCall::ExportBookmarks(_)
             | SettingsCall::AddExtensionFromLink(_)
             | SettingsCall::ChooseUnpackedExtension(_)
+            | SettingsCall::ReadUserFilters(_)
             | SettingsCall::ResetAnonymousId
             | SettingsCall::StopWatch
             | SettingsCall::ViewMyData
@@ -532,7 +546,7 @@ pub fn card_input(id: Option<&str>, name: &str, month: Option<u32>, year: Option
     input
 }
 
-pub const SITE_SETTINGS: [(&str, &str); 17] = [
+pub const SITE_SETTINGS: [(&str, &str); 18] = [
     ("popups", "Pop-ups and redirects"),
     ("camera", "Camera"),
     ("microphone", "Microphone"),
@@ -540,6 +554,7 @@ pub const SITE_SETTINGS: [(&str, &str); 17] = [
     ("notifications", "Notifications"),
     ("sound", "Sound"),
     ("autoplay", "Autoplay"),
+    ("autoPictureInPicture", "Automatic Picture in Picture"),
     ("javascript", "JavaScript"),
     ("images", "Images"),
     ("clipboard", "Clipboard"),
@@ -1098,11 +1113,16 @@ mod tests {
         let shown = site_settings_of(&json!({
             "camera": {"value": "allow", "isDefault": false},
             "popups": {"value": "block", "isDefault": true},
-            "sensors": {"value": "allow", "isDefault": true}
+            "sensors": {"value": "allow", "isDefault": true},
+            "autoPictureInPicture": {"value": "block", "isDefault": false}
         }));
         assert_eq!(
             shown.iter().map(|s| s.label).collect::<Vec<_>>(),
-            vec!["Pop-ups and redirects", "Camera"]
+            vec![
+                "Pop-ups and redirects",
+                "Camera",
+                "Automatic Picture in Picture"
+            ]
         );
         assert_eq!(site_label("https://a.com"), "a.com");
         assert_eq!(effective_site_value("autoplay", "allow", true), "block");

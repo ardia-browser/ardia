@@ -165,6 +165,7 @@ using linux_app::AppPhase;
 using linux_app::AsksAppForPageShortcut;
 using linux_app::AttachedWindows;
 using linux_app::CheckedInt;
+using linux_app::ClearX11WindowShape;
 using linux_app::CreateLinuxHostedFrameView;
 using linux_app::DeviceScaleForBrowser;
 using linux_app::FocusedX11Window;
@@ -1424,6 +1425,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
       default:
         return false;
     }
+    if (event.GetModifiers() & blink::WebInputEvent::kAltGrKey) {
+      return false;
+    }
     Browser* browser = BrowserOf(contents);
     auto hosted = browser ? hosted_.find(browser) : hosted_.end();
     if (hosted == hosted_.end()) {
@@ -1522,17 +1526,20 @@ class LinuxAppHost : public BrowserCollectionObserver,
         !event_sink_ || !ardia::LinuxOpenUrlsPending()) {
       return;
     }
+    const bool window_requested = ardia::TakeLinuxWindowRequest();
     base::ListValue urls;
     for (std::string& url : ardia::TakeLinuxOpenUrls()) {
       urls.Append(std::move(url));
     }
-    if (urls.empty()) {
-      return;
+    if (!urls.empty()) {
+      base::DictValue payload;
+      payload.Set("event", "openUrls");
+      payload.Set("urls", std::move(urls));
+      Emit("bridge", std::move(payload));
     }
-    base::DictValue payload;
-    payload.Set("event", "openUrls");
-    payload.Set("urls", std::move(urls));
-    Emit("bridge", std::move(payload));
+    if (window_requested) {
+      Emit("bridge", base::DictValue().Set("event", "openWindow"));
+    }
   }
 
   void TabDestroyed(AppTabObserver* observer) {
@@ -1785,13 +1792,19 @@ class LinuxAppHost : public BrowserCollectionObserver,
     base::DictValue will_shut_down;
     will_shut_down.Set("event", "willShutDown");
     Emit("bridge", std::move(will_shut_down));
-    keep_alive_.reset();
     ChromeDevToolsManagerDelegate::AllowBrowserToClose();
-    if (ui_task_runner_) {
-      ui_task_runner_->PostTask(
-          FROM_HERE, base::BindOnce(&chrome::CloseAllBrowsersAndQuit));
+    if (!ui_task_runner_) {
+      keep_alive_.reset();
+      return;
     }
+    ui_task_runner_->PostTask(
+        FROM_HERE, base::BindOnce(&LinuxAppHost::ReleaseKeepAliveForQuit,
+                                  weak_factory_.GetWeakPtr()));
+    ui_task_runner_->PostTask(
+        FROM_HERE, base::BindOnce(&chrome::CloseAllBrowsersAndQuit));
   }
+
+  void ReleaseKeepAliveForQuit() { keep_alive_.reset(); }
 
   void RunEngineServiceCall(std::string name,
                             bool off_the_record,
@@ -2020,6 +2033,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     if (!shape) {
       widget->SetShape(nullptr);
+      ClearX11WindowShape(X11WindowOf(browser));
       hosted.shaped = false;
       return;
     }

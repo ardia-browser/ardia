@@ -250,6 +250,7 @@ pub struct CommandPanel {
     remote: Vec<String>,
     remote_sites: Vec<(String, String)>,
     remote_for: String,
+    remote_round: u64,
     typed: String,
     edited: bool,
     completion: String,
@@ -464,6 +465,7 @@ impl CommandPanel {
             remote: Vec::new(),
             remote_sites: Vec::new(),
             remote_for: String::new(),
+            remote_round: 0,
             typed: String::new(),
             edited: false,
             completion: String::new(),
@@ -549,6 +551,7 @@ impl CommandPanel {
         self.provider_enter = None;
         self.remote_sites.clear();
         self.remote_for.clear();
+        self.remote_round = self.remote_round.wrapping_add(1);
         self.shown_rows_key = None;
         self.waiting_rows = None;
         self.hosts = None;
@@ -790,6 +793,7 @@ impl CommandPanel {
             let keywords = keyword_providers(&self.providers);
             let sources = ScopeSources {
                 engines: &engines,
+                custom_sites: &state.settings.custom_site_searches,
                 hosts: &hosts,
                 providers: &keywords,
                 hosts_sorted: true,
@@ -798,6 +802,7 @@ impl CommandPanel {
                 self.scope = Some(scope);
                 self.scope_from = by_space.from;
                 self.typed.clear();
+                self.forget_remote();
                 self.edited = true;
                 self.input
                     .update(cx, |input, cx| input.set_text("", false, cx));
@@ -810,6 +815,9 @@ impl CommandPanel {
         self.split_from = state
             .active_tab(window.as_str())
             .is_some_and(|t| !t.url.is_empty());
+        if !self.remote_fits_typed() || self.remote_request(state, window).is_none() {
+            self.forget_remote();
+        }
         let prevent = deleting || inserted_many(&before, &self.typed);
         self.rebuild(state, window, prevent, now, &indexed, cx);
     }
@@ -839,6 +847,7 @@ impl CommandPanel {
             let keywords = keyword_providers(&self.providers);
             let sources = ScopeSources {
                 engines: &engines,
+                custom_sites: &state.settings.custom_site_searches,
                 hosts: &hosts,
                 providers: &keywords,
                 hosts_sorted: true,
@@ -996,8 +1005,7 @@ impl CommandPanel {
         let sections = self.provider_sections();
         options.providers = &sections;
         options.extensions = &self.extensions;
-        let remote_fresh = self.remote_for == self.remote_key();
-        if remote_fresh {
+        if self.remote_fits_typed() && !self.in_custom_site_scope() {
             options.remote = &self.remote;
             if self.scope.is_none() {
                 options.remote_sites = &self.remote_sites;
@@ -1117,6 +1125,7 @@ impl CommandPanel {
         self.scope_from = from;
         self.typed.clear();
         self.completion.clear();
+        self.forget_remote();
         self.edited = true;
         self.input
             .update(cx, |input, cx| input.set_text("", false, cx));
@@ -1133,6 +1142,7 @@ impl CommandPanel {
         cx: &mut gpui::App,
     ) {
         self.scope = None;
+        self.forget_remote();
         if let Some(text) = restore {
             self.typed = text;
             self.edited = true;
@@ -1532,12 +1542,31 @@ impl CommandPanel {
         Some(self.choose(Some(0), wait.disposition, &engine, cx))
     }
 
+    fn in_custom_site_scope(&self) -> bool {
+        self.scope
+            .as_ref()
+            .is_some_and(|s| s.custom_site_id.is_some())
+    }
+
     fn remote_key(&self) -> String {
         let scope = self
             .scope
             .as_ref()
             .map_or(String::new(), |s| format!("{}:{}", s.name, s.host));
         format!("{scope}\n{}", self.typed.trim())
+    }
+
+    fn remote_fits_typed(&self) -> bool {
+        let key = self.remote_key();
+        let Some((asked_scope, asked)) = self.remote_for.split_once('\n') else {
+            return false;
+        };
+        let Some((scope, typed)) = key.split_once('\n') else {
+            return false;
+        };
+        asked_scope == scope
+            && !typed.is_empty()
+            && (typed.starts_with(asked) || asked.starts_with(typed))
     }
 
     pub fn remote_request(
@@ -1553,7 +1582,7 @@ impl CommandPanel {
                 ardia_state::omnibox::site_search::ScopeKind::History
                     | ardia_state::omnibox::site_search::ScopeKind::Provider
             )
-        );
+        ) || self.in_custom_site_scope();
         if !state.settings.search_suggestions
             || profile.is_incognito()
             || query.is_empty()
@@ -1577,22 +1606,75 @@ impl CommandPanel {
         Some((profile, url, self.remote_key()))
     }
 
+    pub fn begin_remote(&mut self, state: &BrowserState, window: &WindowId) -> Option<RemoteAsk> {
+        self.remote_round = self.remote_round.wrapping_add(1);
+        let (profile, url, key) = self.remote_request(state, window)?;
+        Some(RemoteAsk {
+            profile,
+            url,
+            key,
+            round: self.remote_round,
+        })
+    }
+
     pub fn take_remote(
         &mut self,
-        key: &str,
-        body: &str,
+        ask: &RemoteAsk,
+        body: Option<&str>,
         state: &BrowserState,
         window: &WindowId,
         now: i64,
         cx: &mut gpui::App,
     ) {
-        if !self.open || key != self.remote_key() {
+        if !self.open || ask.round != self.remote_round || ask.key != self.remote_key() {
             return;
         }
+        let Some(body) = body else {
+            self.drop_remote(state, window, now, cx);
+            return;
+        };
         let parsed = ardia_state::omnibox::engines::parse_remote_suggestions(body);
+        if parsed.queries.is_empty() && parsed.sites.is_empty() {
+            self.drop_remote(state, window, now, cx);
+            return;
+        }
         self.remote = parsed.queries;
         self.remote_sites = parsed.sites;
-        self.remote_for = key.to_owned();
+        self.remote_for = ask.key.clone();
+        self.rebuild_for_remote(state, window, now, cx);
+    }
+
+    fn forget_remote(&mut self) {
+        self.remote.clear();
+        self.remote_sites.clear();
+        self.remote_for.clear();
+    }
+
+    fn drop_remote(
+        &mut self,
+        state: &BrowserState,
+        window: &WindowId,
+        now: i64,
+        cx: &mut gpui::App,
+    ) {
+        if self.remote_for.is_empty() {
+            return;
+        }
+        let shown = self.remote_fits_typed();
+        self.forget_remote();
+        if shown {
+            self.rebuild_for_remote(state, window, now, cx);
+            self.show_waiting_rows(cx);
+        }
+    }
+
+    fn rebuild_for_remote(
+        &mut self,
+        state: &BrowserState,
+        window: &WindowId,
+        now: i64,
+        cx: &mut gpui::App,
+    ) {
         let held = held_key(&self.result.items, self.selected_index(), &self.typed);
         let indexed = self.index(state, window);
         let prevent = self.completion.is_empty();
@@ -1608,6 +1690,13 @@ impl CommandPanel {
             .as_ref()
             .map(|scope| format!("Search {}  ⇥", scope.name))
     }
+}
+
+pub struct RemoteAsk {
+    pub profile: ardia_state::ProfileId,
+    pub url: String,
+    pub key: String,
+    pub round: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]

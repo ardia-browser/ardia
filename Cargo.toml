@@ -47,6 +47,7 @@ ardia-engine = { path = "crates/ardia-engine" }
 ardia-ui = { path = "crates/ardia-ui" }
 ardia-telemetry = { path = "crates/ardia-telemetry" }
 ardia-profile = { path = "crates/ardia-profile" }
+ardia-shell = { path = "crates/ardia-shell" }
 ardia-sync-core = { path = "packages/core-rs/crates/ardia-sync-core", default-features = false }
 ardia-import-core = { path = "packages/core-rs/crates/ardia-import-core" }
 ardia-update-core = { path = "packages/core-rs/crates/ardia-update-core", default-features = false }
@@ -72,7 +73,7 @@ futures = "0.3"
 objc2 = "0.6"
 cc = "1"
 
-[patch."https://github.com/zed-industries/zed"]
+[patch."https://github.com/longbridge/gpui-fast"]
 gpui = { path = "third_party/gpui/gpui" }
 gpui_macos = { path = "third_party/gpui/gpui_macos" }
 gpui_platform = { path = "third_party/gpui/gpui_platform" }

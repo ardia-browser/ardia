@@ -1002,6 +1002,16 @@ impl RenderOnce for BarView {
         if !cx.has_active_drag() && ctx.ui.read(cx).dragging.is_some() {
             finish_stray_drag(&ctx, &tree, cx);
         }
+        if self.width <= 0.0 {
+            ctx.ui.update(cx, |ui, _| {
+                ui.bounds
+                    .retain(|key, _| key != "bar" && key != "other" && !key.starts_with("bar:"));
+                ui.slides.clear();
+                ui.spring = None;
+                ui.spring_generation += 1;
+            });
+            return div().into_any_element();
+        }
         let ui = ctx.ui.read(cx);
         let open_root = ui
             .panels
@@ -1123,6 +1133,9 @@ impl RenderOnce for BarView {
                 .collect();
             ui.slides.retain(|key, slide| {
                 shown_ids.iter().any(|id| key == &format!("bar:{id}")) || slide.running(now)
+            });
+            ui.bounds.retain(|key, _| {
+                !key.starts_with("bar:") || shown_ids.iter().any(|id| key == &format!("bar:{id}"))
             });
             let shown = target_line.is_some();
             let fade_to = if shown { 1.0 } else { 0.0 };
@@ -1291,7 +1304,6 @@ impl RenderOnce for BarView {
             .debug_selector(|| "bookmarks-bar".into())
             .relative()
             .size_full()
-            .when_some(ink.fill, |this, fill| this.bg(fill))
             .flex()
             .items_center()
             .px(px(fit::PADDING))

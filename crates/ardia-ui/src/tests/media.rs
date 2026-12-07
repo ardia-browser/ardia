@@ -3,6 +3,7 @@ use ardia_state::{Action, TabId};
 use gpui::AppContext as _;
 use gpui::TestAppContext;
 
+use super::sidebar_peek_holds::{hide_sidebar, peek_out, put_sidebar_on};
 use super::support::MacGlass;
 use crate::UiHost;
 use crate::media::session::{MediaAction, NowPlaying};
@@ -402,6 +403,94 @@ fn a_pinned_tile_being_shared_carries_the_screen_share_badge(cx: &mut TestAppCon
     let capturer = browser.new_tab(cx, "https://meet.example/room");
     share_into(&browser, cx, &shared, &capturer);
     assert!(badge_on(&browser, cx, &shared));
+}
+
+fn share_bar_clears_a_floating_sidebar(cx: &mut TestAppContext, side: &str) {
+    let browser = Browser::open(cx);
+    let tab = browser.active();
+    let capturer = browser.new_tab(cx, "https://meet.example/room");
+    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    share_into(&browser, cx, &tab, &capturer);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    put_sidebar_on(&browser, cx, side);
+    hide_sidebar(&browser, cx);
+    let hidden = browser.bounds(cx, "share-bar-label").expect("its label");
+    peek_out(&browser, cx);
+    let peek = browser
+        .bounds(cx, "peek-sidebar")
+        .expect("the floating sidebar");
+    let card = browser.bounds(cx, "content-card").expect("the card");
+    let bar = browser.bounds(cx, "share-bar").expect("the share bar");
+    let label = browser.bounds(cx, "share-bar-label").expect("its label");
+    assert_eq!(
+        (bar.left(), bar.right()),
+        (card.left(), card.right()),
+        "the bar's bottom line still crosses the whole card"
+    );
+    let covered_left = (peek.right() - card.left()).max(gpui::px(0.));
+    let covered_right = (card.right() - peek.left()).max(gpui::px(0.));
+    if side == "right" {
+        assert!(covered_right > gpui::px(0.));
+        assert_eq!(label.left(), hidden.left());
+        assert_eq!(
+            label.right(),
+            hidden.right() - covered_right,
+            "the buttons after the label move out from under {peek:?}"
+        );
+    } else {
+        assert!(covered_left > gpui::px(0.));
+        assert_eq!(label.right(), hidden.right());
+        assert_eq!(
+            label.left(),
+            hidden.left() + covered_left,
+            "the icon and label move out from under {peek:?}"
+        );
+        assert!(label.left() >= peek.right());
+    }
+}
+
+#[gpui::test]
+fn a_narrow_share_bar_draws_nothing_under_a_trailing_floating_sidebar(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tab = browser.active();
+    let capturer = browser.new_tab(cx, "https://meet.example/room");
+    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    share_into(&browser, cx, &tab, &capturer);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    put_sidebar_on(&browser, cx, "right");
+    hide_sidebar(&browser, cx);
+    peek_out(&browser, cx);
+    let peek = browser
+        .bounds(cx, "peek-sidebar")
+        .expect("the floating sidebar");
+    let card = browser.bounds(cx, "content-card").expect("the card");
+    gpui::VisualTestContext::from_window(browser.handle.into(), cx).simulate_resize(gpui::size(
+        card.left() * 2.0 + peek.size.width + gpui::px(120.),
+        gpui::px(600.),
+    ));
+    browser.redraw(cx);
+    let peek = browser
+        .bounds(cx, "peek-sidebar")
+        .expect("the floating sidebar");
+    let card = browser.bounds(cx, "content-card").expect("the card");
+    let bar = browser.bounds(cx, "share-bar").expect("the share bar");
+    assert_eq!((bar.left(), bar.right()), (card.left(), card.right()));
+    assert!(peek.left() < card.right());
+    let spills = super::bookmarks_bar::unclipped_past(&browser, cx, bar, peek.left());
+    assert!(
+        spills.is_empty(),
+        "the share bar can draw under the floating sidebar {peek:?}: {spills:?}"
+    );
+}
+
+#[gpui::test]
+fn the_share_bar_keeps_clear_of_a_leading_floating_sidebar(cx: &mut TestAppContext) {
+    share_bar_clears_a_floating_sidebar(cx, "left");
+}
+
+#[gpui::test]
+fn the_share_bar_keeps_clear_of_a_trailing_floating_sidebar(cx: &mut TestAppContext) {
+    share_bar_clears_a_floating_sidebar(cx, "right");
 }
 
 #[gpui::test]

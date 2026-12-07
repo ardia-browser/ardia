@@ -470,6 +470,21 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
     let toolbar_row = spec.toolbar_row;
     let bookmarks_bar = spec.bookmarks_bar;
     let share_bar = spec.share_bar;
+    let floating = c
+        .layout
+        .sidebar
+        .is_none()
+        .then(|| c.layout.floating_band())
+        .flatten();
+    let clear =
+        crate::ntp::extras::peek_overlaps(floating.map(|r| (r.x, r.right())), card.x, card.w);
+    let bar_w = (card.w - clear.left - clear.right).max(0.0);
+    let bar_fill = c
+        .state
+        .bookmarks_of(&crate::bookmarks_bar::bookmark_profile(
+            &c.window.profile_id,
+        ))
+        .and(crate::content::toolbar::ink(c).fill);
     div()
         .id("content-card")
         .debug_selector(|| "content-card".into())
@@ -497,7 +512,17 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
                     .top(px(toolbar_row))
                     .w(px(card.w))
                     .h(px(bookmarks_bar))
-                    .child(crate::bookmarks_bar::bookmarks_bar(c, card.w, window, cx)),
+                    .when_some(bar_fill, |this, fill| this.bg(fill))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(clear.left))
+                            .top_0()
+                            .w(px(bar_w))
+                            .h(px(bookmarks_bar))
+                            .overflow_hidden()
+                            .child(crate::bookmarks_bar::bookmarks_bar(c, bar_w, window, cx)),
+                    ),
             )
         })
         .when(share_bar > 0.0, |this| {
@@ -512,7 +537,7 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
                     .children(
                         spec.share_tab
                             .as_ref()
-                            .and_then(|tab| crate::media::share::share_bar(c, tab)),
+                            .and_then(|tab| crate::media::share::share_bar(c, tab, clear)),
                     ),
             )
         })

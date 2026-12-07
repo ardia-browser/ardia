@@ -836,7 +836,11 @@ fn share_bar_label(is_shared: bool, host: &str, strong: Hsla) -> gpui::StyledTex
     gpui::StyledText::new(text).with_highlights([(lead.len()..lead.len() + what.len(), bold)])
 }
 
-pub fn share_bar(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
+pub fn share_bar(
+    c: &Chrome,
+    tab: &TabId,
+    clear: crate::ntp::extras::PeekOverlaps,
+) -> Option<AnyElement> {
     let window = c.window.id.as_str().to_owned();
     let (capturer, share) = match c.host.share_bar(tab) {
         Some(found) => {
@@ -893,47 +897,59 @@ pub fn share_bar(c: &Chrome, tab: &TabId) -> Option<AnyElement> {
             .debug_selector(|| "share-bar".into())
             .h(px(SHARE_BAR_HEIGHT))
             .flex()
-            .items_center()
-            .gap(px(space::ML))
-            .pl(px(space::L))
-            .pr(px(space::M))
+            .pl(px(clear.left))
+            .pr(px(clear.right))
             .border_b(px(0.5))
             .border_color(border)
             .child(
                 div()
-                    .flex_none()
-                    .size(px(20.))
-                    .rounded_full()
-                    .bg(p.destructive)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(symbol(
-                        c.host.as_ref(),
-                        "rectangle.inset.filled",
-                        9.0,
-                        14.0,
-                        SymbolWeight::Bold,
-                        gpui::white(),
-                    )),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "share-bar-label".into())
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(TypeSize::Body.points()))
-                    .text_color(p.text_secondary)
-                    .child(share_bar_label(is_shared, &host, p.text)),
+                    .h_full()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::ML))
+                    .pl(px(space::L))
+                    .pr(px(space::M))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(20.))
+                            .rounded_full()
+                            .bg(p.destructive)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(symbol(
+                                c.host.as_ref(),
+                                "rectangle.inset.filled",
+                                9.0,
+                                14.0,
+                                SymbolWeight::Bold,
+                                gpui::white(),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "share-bar-label".into())
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(TypeSize::Body.points()))
+                            .text_color(p.text_secondary)
+                            .child(share_bar_label(is_shared, &host, p.text)),
+                    )
+                    .child(action)
+                    .child(pill("share-dismiss", "Dismiss", p, move |_, _, _| {
+                        dismiss_host.screen_share_command(
+                            crate::host::ScreenShareCommand::DismissBar {
+                                capturer: capturer.clone(),
+                                tab: dismiss_tab.clone(),
+                            },
+                        )
+                    })),
             )
-            .child(action)
-            .child(pill("share-dismiss", "Dismiss", p, move |_, _, _| {
-                dismiss_host.screen_share_command(crate::host::ScreenShareCommand::DismissBar {
-                    capturer: capturer.clone(),
-                    tab: dismiss_tab.clone(),
-                })
-            }))
             .into_any_element(),
     )
 }

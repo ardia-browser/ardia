@@ -13,9 +13,15 @@ import random
 import shutil
 from pathlib import Path
 
-PROMPT = """You are looking at a CAPTCHA grid with {rows} rows and {cols} columns, numbered left to right, top to bottom, starting at 0.
-Select every tile that shows: {target}
-Answer with JSON only, no prose: {{"cells": [0, 4]}}"""
+PROMPT = """This is a {rows}x{cols} CAPTCHA grid, tiles numbered left to right, top to bottom:
+{map}
+Pick the tiles that show: {target}
+Answer with one digit per tile in that order, 1 for a match and 0 for not, as JSON only: {{"mask": "{zeros}"}}"""
+
+def mask_prompt(rows, cols, target):
+    grid = "\n".join(" ".join(str(row * cols + col) for col in range(cols)) for row in range(rows))
+    return PROMPT.format(rows=rows, cols=cols, map=grid, target=target, zeros="0" * (rows * cols))
+
 
 PLURALS = {
     "bus": "buses",
@@ -57,7 +63,10 @@ def build(args) -> None:
         name = f"{len(rows):05d}{image.suffix}"
         dst = out / "images" / name
         shutil.copy(image, dst)
-        prompt = PROMPT.format(rows=record["rows"], cols=record["cols"], target=target)
+        count = record["rows"] * record["cols"]
+        prompt = mask_prompt(record["rows"], record["cols"], target)
+        mask = "".join("1" if index in record["cells"] else "0" for index in range(count))
+        answer = json.dumps({"mask": mask})
         rows.append(
             {
                 "messages": [
@@ -68,7 +77,7 @@ def build(args) -> None:
                             {"type": "text", "text": prompt},
                         ],
                     },
-                    {"role": "assistant", "content": json.dumps({"cells": record["cells"]})},
+                    {"role": "assistant", "content": answer},
                 ],
                 "images": [str(dst.resolve())],
             }

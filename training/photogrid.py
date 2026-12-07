@@ -98,7 +98,7 @@ def fetch(name: str, term: str, count: int, root: Path) -> int:
 
 def tile(image: Image.Image, size: int, rng: random.Random) -> Image.Image:
     side = min(image.width, image.height)
-    scale = rng.uniform(0.55, 1.0)
+    scale = rng.uniform(0.40, 0.85)
     side = max(96, int(side * scale))
     left = rng.randint(0, image.width - side)
     top = rng.randint(0, image.height - side)
@@ -129,16 +129,24 @@ def compose(root: Path, out: Path, count: int, seed: int) -> int:
     (out / "images").mkdir(exist_ok=True)
     targets = {name: load_pool(root, [name]) for name in TERMS}
     targets = {name: pool for name, pool in targets.items() if len(pool) >= 8}
-    distractor = load_pool(root, list(DISTRACTORS))
-    if len(distractor) < 50:
+    textures = load_pool(root, list(DISTRACTORS))
+    if len(textures) < 50:
         raise SystemExit("not enough distractor images")
     records = []
     for index in range(count):
         name = rng.choice(sorted(targets))
         pool = targets[name]
+        others = [image for other, images in targets.items() if other != name for image in images]
+        distractor = textures + others
         rows, cols = rng.choice([(3, 3), (4, 4), (4, 4), (3, 3)])
         cells = rows * cols
-        hits = sorted(rng.sample(range(cells), rng.choice([1, 1, 2, 2, 2, 3, 3, 4, 5])))
+        if rows == 3:
+            count = rng.choice([2, 2, 3, 3, 3, 4, 4, 5])
+        else:
+            count = rng.choice([2, 3, 3, 4, 4, 5, 5, 6])
+        if rng.random() < 0.05:
+            count = 0
+        hits = sorted(rng.sample(range(cells), count))
         size = 128
         grid = canvas(rows, cols, size)
         for cell in range(cells):

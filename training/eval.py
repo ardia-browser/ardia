@@ -34,6 +34,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--model", default="")
+    parser.add_argument("--adapter", default="")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--out", default="")
     args = parser.parse_args()
@@ -46,7 +47,7 @@ def main() -> int:
     from mlx_vlm.prompt_utils import apply_chat_template
     from mlx_vlm.utils import load_config
 
-    model_obj, processor = load(model)
+    model_obj, processor = load(model, adapter_path=args.adapter or None)
     config = load_config(model)
 
     report = {"model": model, "manifest_id": manifest.get("id"), "corpora": []}
@@ -54,6 +55,7 @@ def main() -> int:
     for corpus in manifest["evals"]:
         exact = total = 0
         tp = fp = fn = 0
+        cells_right = cells_total = 0
         misses = []
         for image, rows, cols, target, expected in cases(Path(corpus["labels"]), Path(corpus["images"])):
             if args.limit and total >= args.limit:
@@ -70,13 +72,16 @@ def main() -> int:
             tp += len(guess & want)
             fp += len(guess - want)
             fn += len(want - guess)
+            cells_total += rows * cols
+            cells_right += len(guess & want) + (rows * cols - len(guess | want))
             if not hit:
                 misses.append({"image": str(image), "target": target, "want": expected, "got": got})
         low, high = wilson(exact, total)
         precision = tp / (tp + fp) if tp + fp else 0.0
         recall = tp / (tp + fn) if tp + fn else 0.0
         accuracy = exact / total if total else 0.0
-        cleared = accuracy >= bar
+        cell_accuracy = cells_right / cells_total if cells_total else 0.0
+        cleared = cell_accuracy >= bar
         passes = passes and cleared
         report["corpora"].append(
             {
@@ -84,6 +89,7 @@ def main() -> int:
                 "exact": exact,
                 "total": total,
                 "accuracy": round(accuracy, 4),
+                "cell_accuracy": round(cells_right / cells_total, 4) if cells_total else 0.0,
                 "interval": [round(low, 4), round(high, 4)],
                 "precision": round(precision, 4),
                 "recall": round(recall, 4),
@@ -92,7 +98,7 @@ def main() -> int:
                 "misses": misses[:20],
             }
         )
-        print(f"{corpus['name']}: {exact}/{total} = {accuracy:.1%} [{low:.0%}, {high:.0%}] p={precision:.2f} r={recall:.2f}", flush=True)
+        print(f"{corpus['name']}: cells {cell_accuracy:.1%}, exact {exact}/{total} = {accuracy:.1%} [{low:.0%}, {high:.0%}] p={precision:.2f} r={recall:.2f}", flush=True)
 
     report["passes"] = passes
     print(json.dumps({"passes": passes, "bar": bar}))

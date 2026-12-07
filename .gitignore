@@ -67,3 +67,4 @@ apps/browser/sim-out/
 *.db
 training/gpu/sft*/
 training/gpu/student-lora*/
+training/gpu/

@@ -1,12 +1,13 @@
+import { addressSite, pageAddress } from "@ardia/core/src/address.ts";
+
 export function displayHost(host: string, url: string): string {
   const bare = host.replace(/^www\./i, "").replace(/:\d+$/, "");
   return bare || url;
 }
 
 export function webHost(url: string): string | null {
-  const match = /^https?:\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]+)/i.exec(url.trim());
-  const host = match?.[1]?.toLowerCase().replace(/^www\./, "") ?? "";
-  return host.length > 0 ? host : null;
+  const page = pageAddress(url);
+  return page.kind === "site" && /^https?$/.test(page.scheme) ? addressSite(page) || null : null;
 }
 
 export function landingKey(url: string): string {

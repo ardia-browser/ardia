@@ -91,6 +91,11 @@ export function setBarMatchesPage(on: boolean) {
   setPreference("barMatchesPage", on);
   countUsage(on ? "bar_matches_page_turned_on" : "bar_matches_page_turned_off");
 }
+export function setShowsFullUrl(on: boolean) {
+  if (currentPreferences().showsFullUrl === on) return;
+  setPreference("showsFullUrl", on);
+  countUsage(on ? "full_url_turned_on" : "full_url_turned_off");
+}
 export const setInterfaceStyle = (choice: InterfaceStyleChoice) => setPreference("interfaceStyle", choice);
 export const setSchemeChoice = (choice: SchemeChoice) => setPreference("schemeChoice", choice);
 export const setPageBorder = (on: boolean) => setPreference("pageBorder", on);

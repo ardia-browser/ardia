@@ -91,6 +91,8 @@ test("AddressFace only announces link options when hasMenu is true, even without
     "../../state/browse/destination": { destination: { id: { value: "" } }, destinationAddresses: { value: {} }, destinationStandsIn: () => false },
     "../../state/browse/deckPull": { pageBarPreviewShown: { value: 0 } },
     "../../state/page/hooks": { usePageBusy: () => false },
+    "../../state/settings/hooks": { usePreferences: (pick: (p: { showsFullUrl: boolean }) => unknown) => pick({ showsFullUrl: false }) },
+    "./AddressRunsText": { AddressRunsText: Symbol("AddressRunsText") },
     "../ui": {
       Favicon: Symbol("Favicon"),
       floatingBarLayout: { privateSymbol: 14, siteIcon: 16, maxTextScale: 1.3, hostText: 15 },
@@ -100,11 +102,11 @@ test("AddressFace only announces link options when hasMenu is true, even without
       useSurfaceInk: () => ({ chrome: { secondary: "#666", notSecure: "#c00", foreground: "#000" } }),
     },
     "../ui/IncognitoSpecs": { privateMark: "eyes" },
-    "./FloatingBar": { spokenAddress: () => "example.com" },
+    "../../state/page/shownAddress": { spokenAddress: () => "example.com" },
     "./NotSecureLock": { NotSecureLock: Symbol("NotSecureLock") },
   });
   const AddressFace = mod.AddressFace as (props: Record<string, unknown>) => unknown;
-  const address = { tabId: "t1", host: "example.com", pageUrl: "https://example.com", iconUrl: null, isPrivate: false, insecure: false };
+  const address = { tabId: "t1", label: "example.com", trail: "", pageUrl: "https://example.com", iconUrl: null, isPrivate: false, insecure: false };
 
   const withoutMenu = AddressFace({ address, testIDPrefix: "duo", style: {}, onPress: () => undefined });
   const withoutPressable = findElements(withoutMenu, (el) => el.type === Pressable)[0]!;
@@ -145,6 +147,7 @@ test("MaterialBarPill exposes the address long-press menu and screen-reader acti
     "../../state/browse/hooks": { useSurface: () => "browsing" },
     "../../state/search/hooks": { useSearchOpen: () => false },
     "../../state/tabs/hooks": { useSelectedTab: () => null },
+    "./AddressFace": { AddressText: Symbol("AddressText") },
     "../../state/toasts/store": { noteDeckBarTop: () => undefined, watchDeckBar: () => undefined },
     "../ui": {
       Favicon: Symbol("Favicon"),
@@ -156,7 +159,7 @@ test("MaterialBarPill exposes the address long-press menu and screen-reader acti
     },
     "../ui/MaterialBottomBar": { MaterialBottomBar: Symbol("MaterialBottomBar") },
     "./addressMenu": { AddressMenuTrigger },
-    "./FloatingBar": { barAddress: (tab: { id: string; url: string; isPrivate: boolean }) => ({ tabId: tab.id, host: "example.com", pageUrl: tab.url, iconUrl: null, isPrivate: tab.isPrivate, insecure: false }), spokenAddress: () => "example.com" },
+    "../../state/page/shownAddress": { barAddress: (tab: { id: string; url: string; isPrivate: boolean }) => ({ tabId: tab.id, label: "example.com", trail: "", pageUrl: tab.url, iconUrl: null, isPrivate: tab.isPrivate, insecure: false }), spokenAddress: () => "example.com" },
     "./NotSecureLock": { NotSecureLock: Symbol("NotSecureLock") },
     "./DownloadIndicator": { DownloadIndicator: Symbol("DownloadIndicator") },
     "../ui/materialTheme": { useMaterialTheme: () => ({ scheme: {} }) },

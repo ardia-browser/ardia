@@ -12,7 +12,7 @@ import { shownTone, toolbarIsDark } from "../../lib/pageTone";
 import { usePreferences } from "../../state/settings/hooks";
 import { capsule, controlRadius, ChromeSurface, floatingBarLayout, iconRoles, isDarkColor, PlateSymbol, PressInPlace, smoothCorners, Symbol, Tappable, useDesign, useSurfaceInk, useTheme, type SymbolName } from "../ui";
 import { AddressFace } from "../browsing/AddressFace";
-import { barAddress } from "../browsing/FloatingBar";
+import { barAddress } from "../../state/page/shownAddress";
 import { openPageMenuFrom } from "../browsing/pageMenuOpener";
 import { DUO } from "./duoLayout";
 

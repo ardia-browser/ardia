@@ -60,7 +60,8 @@ import {
 } from "../ui";
 import { useDrawnOverlay } from "../ui/Overlay";
 import { BottomBar } from "./BottomBar";
-import { barAddress, FloatingBar, spokenAddress, type HandOverFocus } from "./FloatingBar";
+import { barAddress, spokenAddress } from "../../state/page/shownAddress";
+import { FloatingBar, type HandOverFocus } from "./FloatingBar";
 import { MaterialBarBand } from "./MaterialPageBar";
 import { materialBarPill, materialBottomBar } from "../ui/materialTokens";
 import { MaterialBarPill, useMaterialBarFold, useMaterialBarRegistration, useMaterialPillFold } from "./PersistentMaterialBar";
@@ -136,7 +137,7 @@ function DeckAddresses() {
     for (const tab of [...open, ...privates]) {
       const address = barAddress(tab);
       const fill = shownTone(shownPageTone(pages, tab.id), tab.themeColorHex)?.bottom ?? blank;
-      table[tab.id] = { host: address.host, spoken: spokenAddress(address), isPrivate: address.isPrivate, insecure: address.insecure, fill };
+      table[tab.id] = { host: address.label, spoken: spokenAddress(address), isPrivate: address.isPrivate, insecure: address.insecure, fill };
     }
     publishDestinationAddresses(table);
   }, [open, privates, blank]);

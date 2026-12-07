@@ -8,7 +8,8 @@ import { haptics } from "../../state/app/haptics";
 import { newTab, switchDeckIncognito } from "../../state/browse/store";
 import { menuOpenedHaptic } from "../../state/browse/tabMenus";
 import type { BrowserTab } from "../../state/tabs/tabModels";
-import { barAddress, spokenAddress } from "../browsing/FloatingBar";
+import { barAddress, spokenAddress } from "../../state/page/shownAddress";
+import { AddressText } from "../browsing/AddressFace";
 import { NotSecureLock } from "../browsing/NotSecureLock";
 import { DownloadIndicator } from "../browsing/DownloadIndicator";
 import { openPageMenuFrom } from "../browsing/pageMenuOpener";
@@ -183,9 +184,7 @@ export function MaterialAddressContent({ address, scheme, testID }: { address: R
       ) : (
         <Symbol name="magnifyingglass" size={materialSize.icon} color={scheme.onSurfaceVariant} />
       )}
-      <Text testID={testID} numberOfLines={1} ellipsizeMode="tail" style={[materialType.bodyLarge, styles.host, { color: scheme.onSurface }]}>
-        {address.host}
-      </Text>
+      <AddressText testID={testID} address={address} color={scheme.onSurface} faded={scheme.onSurfaceVariant} style={[materialType.bodyLarge, styles.host]} collapsedEllipsis="tail" />
     </>
   );
 }

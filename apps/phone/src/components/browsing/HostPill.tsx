@@ -9,7 +9,7 @@ import type { BrowserTab } from "../../state/tabs/tabModels";
 import { capsule, chromeLayout, ChromeSurface, controlSize, Favicon, floatingBarLayout, LoadWash, motionAliases, PlateInk, pressedLook, screenReaderActions, slopToReach, Symbol, tabsMotion, useReduceMotion, useTheme, useWashTint, type LoadWashValues } from "../ui";
 import { privateMark } from "../ui/IncognitoSpecs";
 import { AddressMenuTrigger } from "./addressMenu";
-import { barAddress, spokenAddress } from "./FloatingBar";
+import { barAddress, spokenAddress } from "../../state/page/shownAddress";
 import { hostPillLayout } from "./hostPillTokens";
 import { NotSecureLock } from "./NotSecureLock";
 import { DownloadIndicator } from "./DownloadIndicator";
@@ -63,7 +63,7 @@ export function HostPill({ tab, dark, wash = null, shown, anchors = false, sampl
                     <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={hostPillLayout.siteIcon} />
                   ) : null}
                   <Text testID="hostPillHost" maxFontSizeMultiplier={hostPillLayout.maxTextScale} numberOfLines={1} ellipsizeMode="middle" style={[styles.host, { color: ink.foreground }]}>
-                    {address.host}
+                    {address.label}
                   </Text>
                 </>
               )}

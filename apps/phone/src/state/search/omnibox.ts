@@ -1,4 +1,5 @@
 import {
+  mobileAddress,
   mobileDisplay,
   mobileEngines,
   mobileParseRemote,
@@ -10,6 +11,7 @@ import {
   sameAddress,
   spacedAddressGuess,
 } from "@ardia/core/src/mobile.ts";
+import { addressEditText } from "@ardia/core/src/address.ts";
 import { dedupeByLanding, displayHost, landingKey } from "../../lib/url.ts";
 import type { PasteOffer } from "./pasteRow.ts";
 
@@ -144,6 +146,10 @@ export const searchEngines = () => mobileEngines().map((engine) => ({ id: engine
 export const resolve = (text: string) => mobileResolve(text);
 
 export const display = (url: string) => mobileDisplay(url);
+
+export const address = (url: string) => mobileAddress(url);
+
+export const editTextFor = (url: string) => addressEditText(url, address(url));
 
 export const setSources = (sources: OmniboxSources) => mobileSetSources(sources);
 

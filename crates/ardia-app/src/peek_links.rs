@@ -1023,6 +1023,104 @@ mod tests {
         );
     }
 
+    fn page_says_hello(live: &Live) {
+        let engine_tab = live.app.engine_tab(&live.tab).expect("the tab is live");
+        live.engine.emit(ardia_engine::EngineEvent::PageMessage {
+            tab: engine_tab,
+            message: ardia_engine::PageMessage {
+                kind: "hello".into(),
+                json: "{}".into(),
+                frame_id: String::new(),
+                main_frame: true,
+                origin: None,
+            },
+        });
+        live.pump();
+    }
+
+    fn other_sites_told_to_page(live: &Live) -> Vec<Value> {
+        let engine_tab = live.app.engine_tab(&live.tab).expect("the tab is live");
+        live.engine
+            .page_calls(engine_tab)
+            .into_iter()
+            .filter(|(kind, frame, _)| kind == "peekConfig" && frame.is_empty())
+            .map(|(_, _, config)| {
+                serde_json::from_str::<Value>(&config).expect("json")["otherSites"].clone()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_open_page_learns_its_tab_was_pinned_or_unpinned_without_reloading() {
+        let live = Live::new("pin-other-sites");
+        page_says_hello(&live);
+        assert_eq!(other_sites_told_to_page(&live), vec![json!(false)]);
+
+        live.open(Action::SetPin {
+            tab: live.tab.clone(),
+            pin: Some(ardia_state::model::TabPin::Row),
+        });
+        assert_eq!(
+            other_sites_told_to_page(&live),
+            vec![json!(false), json!(true)],
+            "a link to another site in the page just pinned opens in Peek"
+        );
+
+        live.open(Action::SetPin {
+            tab: live.tab.clone(),
+            pin: None,
+        });
+        assert_eq!(
+            other_sites_told_to_page(&live),
+            vec![json!(false), json!(true), json!(false)],
+            "once unpinned the page follows its links again instead of asking for a Peek the app refuses"
+        );
+        live.open(Action::SetPin {
+            tab: live.tab.clone(),
+            pin: None,
+        });
+        assert_eq!(other_sites_told_to_page(&live).len(), 3);
+    }
+
+    #[test]
+    fn a_tab_in_a_pinned_folder_peeks_links_to_other_sites() {
+        let live = Live::new("pinned-folder-other-sites");
+        live.open(Action::GroupTabs {
+            tabs: vec![live.tab.clone()],
+            name: "Work".into(),
+            pinned: true,
+        });
+        let state = live.app.store().snapshot();
+        assert!(state.in_pinned_container(live.tab.as_str()));
+        assert!(peeks_other_sites(&state, &live.tab));
+        page_says_hello(&live);
+        assert_eq!(other_sites_told_to_page(&live), vec![json!(true)]);
+    }
+
+    #[test]
+    fn an_open_pinned_page_learns_the_other_sites_setting_changed() {
+        let live = Live::new("setting-other-sites");
+        live.open(Action::SetPin {
+            tab: live.tab.clone(),
+            pin: Some(ardia_state::model::TabPin::TILE),
+        });
+        page_says_hello(&live);
+        assert_eq!(other_sites_told_to_page(&live), vec![json!(true)]);
+
+        live.app
+            .dispatch_action(Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new()
+                    .set("peekLinksToOtherSites", false),
+                from_sync: false,
+            })
+            .expect("settings");
+        live.pump();
+        assert_eq!(
+            other_sites_told_to_page(&live),
+            vec![json!(true), json!(false)]
+        );
+    }
+
     #[test]
     fn the_engine_learns_the_peek_and_split_keys_once_per_change() {
         let live = Live::new("engine-keys");

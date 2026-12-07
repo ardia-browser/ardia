@@ -30,6 +30,7 @@ import {
   CONNECTED_TOAST,
   couldNotSendDetail,
   couldNotSendToast,
+  shareFailureDetail,
   createSendDedupe,
   createSendKey,
   pinAnnouncement,
@@ -104,7 +105,10 @@ export async function applyInbox(): Promise<number> {
 }
 
 export function startSync() {
-  startSyncSources(() => void applyInbox());
+  startSyncSources(
+    () => void applyInbox(),
+    (device, reason) => showToast({ title: couldNotSendToast(device), detail: shareFailureDetail(reason), icon: "warning" }),
+  );
   let listing = useTabs.getState().listing;
   useTabs.subscribe((tabs) => {
     if (tabs.listing === listing) return;

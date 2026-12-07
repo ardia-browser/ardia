@@ -55,14 +55,40 @@ public final class WidgetExporter {
     let targets = sync.devicesThatReceiveTabs(in: profile.syncId).map {
       SystemDevice(id: $0.id, name: $0.name, kind: $0.kind)
     }
+    let shareTargets = Self.shareTargets(sync: sync, selected: profile.syncId)
     return SystemSnapshot(
       isSyncEnabled: true,
       macTabs: macs,
       sendTargets: targets,
       gradient: choice == nil ? profile.theme?.colors ?? [] : [],
       darkGradient: choice == nil ? profile.theme?.darkColors : nil,
-      color: choice ?? profile.color
+      color: choice ?? profile.color,
+      spaces: shareTargets.spaces,
+      macs: shareTargets.macs
     )
+  }
+
+  static func shareTargets(sync: SyncService, selected: String) -> (spaces: [SystemSpace], macs: [SystemMac]) {
+    var receivers: [String: SyncedDevice] = [:]
+    let spaces = sync.snapshot.profiles.prefix(SystemSnapshot.spaceLimit).map { profile in
+      let devices = sync.devicesThatReceiveTabs(in: profile.syncId)
+      for device in devices { receivers[device.id] = device }
+      return SystemSpace(
+        id: profile.syncId,
+        name: profile.name,
+        color: profile.color,
+        gradient: profile.theme?.colors,
+        icon: profile.icon,
+        isDefault: profile.isDefault,
+        isSelected: profile.syncId == selected,
+        receivers: devices.map(\.id)
+      )
+    }
+    let macs = receivers.values
+      .sorted { ($0.lastSeen ?? .distantPast, $1.name) > ($1.lastSeen ?? .distantPast, $0.name) }
+      .prefix(SystemSnapshot.macLimit)
+      .map { SystemMac(id: $0.id, name: $0.name, kind: $0.kind, lastSeen: $0.lastSeen) }
+    return (Array(spaces), Array(macs))
   }
 
   private func fetchFavicons(for snapshot: SystemSnapshot, into store: SystemStore) {

@@ -19,6 +19,7 @@ public final class PhoneSyncHost {
     case view
     case incoming
     case inbox(Int)
+    case shareFailed(device: String, failure: ShareSendFailure)
   }
 
   nonisolated static let inboxStore = PhoneInbox(file: folder.appending(path: "inbox.json"))
@@ -32,8 +33,7 @@ public final class PhoneSyncHost {
   private var announced = Set<String>()
   private(set) var incoming: [ReceivedTab] = []
   private let exporter = WidgetExporter()
-  private var sharesInFlight = Set<UUID>()
-  static let shareSyncWait: Duration = .seconds(20)
+  private(set) lazy var outbox = ShareOutbox { PhoneSyncHost.shared }
 
   var widgetColorChoice: String? {
     didSet { if widgetColorChoice != oldValue { exportWidget() } }
@@ -62,6 +62,7 @@ public final class PhoneSyncHost {
     source = PhoneBrowsingSource(database: Self.database, inbox: Self.inboxStore, engine: .expoSQLite, isReady: { !PhoneSyncHost.legacyGate.holdsSync })
     service = SyncService()
     service.source = source
+    service.backgroundWork = { await PhoneSyncHost.shared.drainOutbox() }
     source.onReceived = { [weak self] tabs in self?.announce(tabs) }
     inbox.onChange = { [weak self] count in
       Task { @MainActor in self?.listener?(.inbox(count)) }
@@ -76,6 +77,8 @@ public final class PhoneSyncHost {
     launched = true
     LegacySettings.applyAtLaunch()
     SyncService.registerBackgroundRefresh()
+    ShareOutbox.registerProcessingTask()
+    outbox.observeSignal()
     inbox.load()
     service.start()
     track()
@@ -89,6 +92,24 @@ public final class PhoneSyncHost {
 
   public func sceneWillResignActive() {
     service.appWillResignActive()
+    ShareOutbox.scheduleProcessingIfNeeded()
+  }
+
+  @discardableResult
+  func drainOutbox() async -> Bool {
+    await outbox.drain()
+  }
+
+  func drainOutboxInBackground() async -> Bool {
+    _ = await service.backgroundPass()
+    if !service.isEnabled || isDemo { await outbox.drain() }
+    return !(SystemStore.shared?.hasPendingSends ?? false)
+  }
+
+  func showsShareFailure(device: String, failure: ShareSendFailure) -> Bool {
+    guard let listener else { return false }
+    listener(.shareFailed(device: device, failure: failure))
+    return true
   }
 
   func ready() async -> SyncService {
@@ -233,34 +254,11 @@ public final class PhoneSyncHost {
         self.trackView(current)
       }
     }
-    if !isDemo, let store = SystemStore.shared { exporter.export(widget, into: store) }
+    if let store = SystemStore.shared { exporter.export(widget, into: store) }
   }
 
   private func exportWidget() {
-    guard !isDemo, let store = SystemStore.shared else { return }
+    guard let store = SystemStore.shared else { return }
     exporter.export(WidgetExporter.snapshot(sync: service, colorChoice: widgetColorChoice), into: store)
   }
-
-  func sendFromShareSheet(_ item: SystemInboxItem, to target: SystemDevice, store: SystemStore) {
-    guard !isDemo, !sharesInFlight.contains(item.id) else { return }
-    guard let url = item.url.flatMap(URL.init(string:)) else { return store.removeFromInbox(item.id) }
-    sharesInFlight.insert(item.id)
-    Task { @MainActor in
-      defer { sharesInFlight.remove(item.id) }
-      let deadline = ContinuousClock.now + Self.shareSyncWait
-      while !canAnswerShare(for: target), ContinuousClock.now < deadline {
-        try? await Task.sleep(for: .milliseconds(250))
-      }
-      guard canAnswerShare(for: target) else { return }
-      guard service.isEnabled, let device = service.snapshot.devices.first(where: { $0.id == target.id }) else {
-        return store.removeFromInbox(item.id)
-      }
-      if await service.send(url: url, title: item.title, to: device, key: item.id) { store.removeFromInbox(item.id) }
-    }
-  }
-
-  private func canAnswerShare(for target: SystemDevice) -> Bool {
-    !service.isEnabled || service.phase == .updated || service.snapshot.devices.contains { $0.id == target.id }
-  }
 }
-

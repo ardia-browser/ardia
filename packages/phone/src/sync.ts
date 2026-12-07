@@ -101,7 +101,10 @@ export type SyncEvent =
   | { name: "sync.status"; status: SyncStatus }
   | { name: "sync.view"; view: SyncedView }
   | { name: "sync.incoming"; tabs: ReceivedTab[] }
-  | { name: "sync.inbox"; count: number };
+  | { name: "sync.inbox"; count: number }
+  | { name: "sync.shareFailed"; device: string; reason: ShareSendFailure };
+
+export type ShareSendFailure = "syncOff" | "macGone" | "notSent" | "expired" | "unsupported";
 
 export type SendState = "published" | "queued" | "missingSpace" | "oversized";
 

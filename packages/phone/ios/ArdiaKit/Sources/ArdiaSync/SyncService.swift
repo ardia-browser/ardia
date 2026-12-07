@@ -99,6 +99,7 @@ public final class SyncService {
 
   public var selectedProfile: SyncedProfile? { snapshot.profile(selectedProfileId) }
 
+  @ObservationIgnored public var backgroundWork: (@MainActor () async -> Bool)?
   @ObservationIgnored public var loginsRevoker: (@MainActor (Int) async -> Bool)?
   @ObservationIgnored var afterLoginsRevoked: (@MainActor () async -> Void)?
   @ObservationIgnored var cycleReturned: (@MainActor () async -> Void)?
@@ -966,7 +967,12 @@ public final class SyncService {
     await transitionsSettled()
     guard isEnabled, engine != nil, !Task.isCancelled else { return true }
     await runCycle()
+    if let backgroundWork, await backgroundWork(), !Task.isCancelled { await runCycle() }
     return phase == .updated
+  }
+
+  public func backgroundPass() async -> Bool {
+    await backgroundCycle()
   }
 
   private func makeEngine(deviceId: String, entropy: Data, grant: SyncFolderGrant) -> SyncEngine? {

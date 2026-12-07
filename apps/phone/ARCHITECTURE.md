@@ -7108,7 +7108,8 @@ active and resigns. Keys, the phrase's entropy and sealed bytes stay in Swift; o
   `Documents/SQLite/browser.db` read-only, one connection and one read transaction per cycle, with a busy timeout;
   the same rules as Android (open web tabs, 30 newest per profile, visits by page and profile, a missing file is an
   empty phone, a newer `user_version` fails the cycle). When the `-wal` and `-shm` files are gone it opens
-  read-write with `query_only` on, since a read-only open can't start then. SyncService calls it on the main actor.
+  read-write with `query_only` on, since a read-only open can't start then. SyncService awaits it; the read runs
+  off the main actor.
 - **Sync's writes.** The inbox is `Application Support/PhoneSync/inbox.json` (excluded from backup), in Android's
   format and with its rules: replays add nothing, removals are merged and never dropped, an unreadable file is set
   aside, the next write refused and `inboxProblem` set.
@@ -7116,7 +7117,21 @@ active and resigns. Keys, the phrase's entropy and sealed bytes stay in Swift; o
   written `Application Support/PhoneSync/legacy-imported.json`, the source refuses to read and no cycle runs, in
   the foreground or in the background task; status says it is waiting. `legacy.imported()` reads the marker.
 - **Widgets.** The host writes the Mac tabs widget's app-group snapshot with ArdiaDesign's `WidgetExporter`, the
-  SwiftUI app's code, whenever the synced view changes.
+  SwiftUI app's code, whenever the synced view changes. The snapshot also lists every Space (id, name, color,
+  icon, default, the phone's selected one) with the Macs that receive tabs in it, and those Macs with when they were
+  last seen, for the share sheet. Every field is optional, so an older extension still reads it; readers drop a file
+  over 512 KiB and clean names, ids and colors (`SystemSnapshot.sanitized`). A test build in demo mode exports the
+  demo's snapshot too, so the share sheet can be seen without a Mac.
+- **Pages shared to a Mac.** The share extension can't send: the sync key and folder belong to the app. It writes one
+  file per send, `System/Inbox/<id>.json` in the app group (url, title, Mac, Space), and posts the Darwin
+  notification `com.ardia.browser.ios.share-outbox`. The app sends the outbox (`ShareOutbox`) when it becomes active,
+  when that notification arrives while it runs, after the background refresh's cycle, and from a background
+  processing task that waits for the network (`com.ardia.browser.ios.share-outbox`, submitted on resign while sends
+  wait). The file's id is the engine's send key, so a retry after a crash or a kill never adds a second tab, and the
+  file goes only once the engine took it. A Space the Mac no longer receives falls back to that Mac's first Space.
+  Sync off, a Mac that left sync, three failed sends, an item older than 7 days and a link that isn't a web page
+  are each reported once: a toast when Ardia is in front, otherwise a notification when the person allowed them.
+  Only the expired and unsupported items are removed; the rest keep trying.
 - **Test build.** `ARDIA_TEST_BUILD=YES` on the xcodebuild line sets `ArdiaTestBuild` in Info.plist and
   `EXPO_PUBLIC_ARDIA_LAB=true` in the JS bundle phase; it is `NO` in the project, so a store build has no lab, no
   demo and no logging hooks. In a test build, `-ArdiaSyncDemo YES` swaps in `SyncService.demo` unless sync is set up,

@@ -89,15 +89,17 @@ public final class PhoneSystemLinks {
 
   private func drainInbox() {
     guard let store = SystemStore.shared else { return }
+    var hasSends = false
     for item in store.pendingInbox() {
       switch item.action {
       case .open:
         store.removeFromInbox(item.id)
-        if let url = item.url { deliver(["kind": "open", "url": url, "source": "share"]) }
-      case .send(let target):
-        PhoneSyncHost.shared.sendFromShareSheet(item, to: target, store: store)
+        if let url = SharedLink.sendable(item.url) { deliver(["kind": "open", "url": url.absoluteString, "source": "share"]) }
+      case .send:
+        hasSends = true
       }
     }
+    if hasSends { Task { await PhoneSyncHost.shared.drainOutbox() } }
   }
 
   private func deliver(_ payload: [String: Any]) {

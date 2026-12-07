@@ -134,6 +134,12 @@ public struct SystemSnapshot: Codable, Equatable, Sendable {
   public var gradient: [String]
   public var darkGradient: [String]?
   public var color: String?
+  public var spaces: [SystemSpace]?
+  public var macs: [SystemMac]?
+  public var exportedAt: Date?
+
+  public static let spaceLimit = 64
+  public static let macLimit = 8
 
   public init(
     isSyncEnabled: Bool = false,
@@ -141,7 +147,10 @@ public struct SystemSnapshot: Codable, Equatable, Sendable {
     sendTargets: [SystemDevice] = [],
     gradient: [String] = [],
     darkGradient: [String]? = nil,
-    color: String? = nil
+    color: String? = nil,
+    spaces: [SystemSpace]? = nil,
+    macs: [SystemMac]? = nil,
+    exportedAt: Date? = nil
   ) {
     version = Self.currentVersion
     self.isSyncEnabled = isSyncEnabled
@@ -150,6 +159,28 @@ public struct SystemSnapshot: Codable, Equatable, Sendable {
     self.gradient = gradient
     self.darkGradient = darkGradient
     self.color = color
+    self.spaces = spaces
+    self.macs = macs
+    self.exportedAt = exportedAt
+  }
+
+  public func sanitized() -> SystemSnapshot {
+    var copy = self
+    if let macs {
+      let kept = macs.compactMap { $0.sanitized() }
+      var seen = Set<String>()
+      copy.macs = Array(kept.filter { seen.insert($0.id).inserted }.prefix(Self.macLimit))
+    }
+    if let spaces {
+      let known = Set(copy.macs?.map(\.id) ?? [])
+      var seen = Set<String>()
+      copy.spaces = Array(spaces.compactMap { $0.sanitized(knownMacs: known) }.filter { seen.insert($0.id).inserted }.prefix(Self.spaceLimit))
+    }
+    return copy
+  }
+
+  public func spaces(receivedBy macId: String) -> [SystemSpace] {
+    (spaces ?? []).filter { $0.receivers.contains(macId) }
   }
 
   public var look: ProfileLook {
@@ -174,18 +205,33 @@ public struct SystemInboxItem: Codable, Equatable, Identifiable, Sendable {
   public var url: String?
   public var title: String
   public var created: Date
+  public var spaceId: String?
+  public var attempts: Int?
+  public var failure: ShareSendFailure?
+  public var surfaced: Bool?
 
-  public init(id: UUID = UUID(), action: Action, url: String?, title: String, created: Date = .now) {
+  public init(id: UUID = UUID(), action: Action, url: String?, title: String, created: Date = .now, spaceId: String? = nil) {
     self.id = id
     self.action = action
     self.url = url
     self.title = title
     self.created = created
+    self.spaceId = spaceId
+  }
+
+  public var device: SystemDevice? {
+    if case .send(let device) = action { return device }
+    return nil
   }
 }
 
 public struct SystemStore: Sendable {
   public static let inboxLifetime: TimeInterval = 7 * 24 * 3600
+  public static let snapshotSizeLimit = 512 * 1024
+  public static let inboxItemSizeLimit = 64 * 1024
+  public static let inboxCapacity = 100
+  public static let outboxSignal = "com.ardia.browser.ios.share-outbox"
+  static let fileProtection = Data.WritingOptions.completeFileProtectionUntilFirstUserAuthentication
 
   public let directory: URL
 
@@ -203,11 +249,16 @@ public struct SystemStore: Sendable {
   var inboxDirectory: URL { directory.appending(path: "Inbox", directoryHint: .isDirectory) }
 
   public func loadSnapshot() -> SystemSnapshot {
-    guard let data = try? Data(contentsOf: snapshotURL),
+    guard Self.size(of: snapshotURL).map({ $0 <= Self.snapshotSizeLimit }) == true,
+      let data = try? Data(contentsOf: snapshotURL),
       let snapshot = try? JSONDecoder().decode(SystemSnapshot.self, from: data),
       snapshot.version == SystemSnapshot.currentVersion
     else { return .empty }
-    return snapshot
+    return snapshot.sanitized()
+  }
+
+  static func size(of file: URL) -> Int? {
+    (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
   }
 
   @discardableResult
@@ -215,7 +266,7 @@ public struct SystemStore: Sendable {
     guard let data = try? JSONEncoder().encode(snapshot) else { return false }
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      try data.write(to: snapshotURL, options: .atomic)
+      try data.write(to: snapshotURL, options: [.atomic, Self.fileProtection])
     } catch {
       return false
     }
@@ -260,40 +311,94 @@ public struct SystemStore: Sendable {
 
   @discardableResult
   public func enqueue(_ item: SystemInboxItem) -> Bool {
-    guard let data = try? JSONEncoder().encode(item) else { return false }
+    guard let item = Self.validated(item) else { return false }
+    let file = inboxFile(item.id)
+    if !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)), inboxCount() >= Self.inboxCapacity { return false }
+    return write(item, to: file)
+  }
+
+  @discardableResult
+  public func update(_ item: SystemInboxItem) -> Bool {
+    let file = inboxFile(item.id)
+    guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return false }
+    return write(item, to: file)
+  }
+
+  public func contains(_ id: UUID) -> Bool {
+    FileManager.default.fileExists(atPath: inboxFile(id).path(percentEncoded: false))
+  }
+
+  private func write(_ item: SystemInboxItem, to file: URL) -> Bool {
+    guard let data = try? JSONEncoder().encode(item), data.count <= Self.inboxItemSizeLimit else { return false }
     do {
       try FileManager.default.createDirectory(at: inboxDirectory, withIntermediateDirectories: true)
-      try data.write(to: inboxDirectory.appending(path: item.id.uuidString + ".json"), options: .atomic)
+      try data.write(to: file, options: [.atomic, Self.fileProtection])
       return true
     } catch {
       return false
     }
   }
 
-  public func drainInbox(now: Date = .now) -> [SystemInboxItem] {
-    let items = pendingInbox(now: now)
-    for item in items { removeFromInbox(item.id) }
-    return items
+  static func validated(_ item: SystemInboxItem) -> SystemInboxItem? {
+    var clean = item
+    clean.title = SharedLink.title(item.title)
+    if let spaceId = item.spaceId {
+      guard SystemText.identifier(spaceId, limit: SystemSpace.idLimit) != nil else { return nil }
+    }
+    switch item.action {
+    case .open:
+      guard let url = SharedLink.sendable(item.url) else { return nil }
+      clean.url = url.absoluteString
+    case .send(let device):
+      guard let url = SharedLink.sendable(item.url), SystemText.identifier(device.id, limit: SystemSpace.idLimit) != nil else { return nil }
+      clean.url = url.absoluteString
+      clean.action = .send(to: SystemDevice(id: device.id, name: SystemText.label(device.name, limit: SystemMac.nameLimit), kind: device.kind))
+    }
+    return clean
   }
 
-  public func pendingInbox(now: Date = .now) -> [SystemInboxItem] {
+  private func inboxFile(_ id: UUID) -> URL {
+    inboxDirectory.appending(path: id.uuidString + ".json")
+  }
+
+  private func inboxCount() -> Int {
+    ((try? FileManager.default.contentsOfDirectory(atPath: inboxDirectory.path(percentEncoded: false))) ?? []).count { $0.hasSuffix(".json") }
+  }
+
+  public static func isExpired(_ item: SystemInboxItem, now: Date) -> Bool {
+    now.timeIntervalSince(item.created) >= inboxLifetime
+  }
+
+  public func pendingInbox() -> [SystemInboxItem] {
     let manager = FileManager.default
-    guard let files = try? manager.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: nil) else { return [] }
+    guard let files = try? manager.contentsOfDirectory(at: inboxDirectory, includingPropertiesForKeys: [.fileSizeKey]) else { return [] }
     var items: [SystemInboxItem] = []
     for file in files where file.pathExtension == "json" {
-      guard let data = try? Data(contentsOf: file),
-        let item = try? JSONDecoder().decode(SystemInboxItem.self, from: data),
-        now.timeIntervalSince(item.created) < Self.inboxLifetime
+      guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
+        Self.size(of: file).map({ $0 <= Self.inboxItemSizeLimit }) == true,
+        let data = try? Data(contentsOf: file),
+        let decoded = try? JSONDecoder().decode(SystemInboxItem.self, from: data),
+        decoded.id == id
       else {
         try? manager.removeItem(at: file)
         continue
       }
-      items.append(item)
+      items.append(decoded)
     }
     return items.sorted { $0.created < $1.created }
   }
 
+  public var hasPendingSends: Bool {
+    pendingInbox().contains { $0.device != nil }
+  }
+
   public func removeFromInbox(_ id: UUID) {
     try? FileManager.default.removeItem(at: inboxDirectory.appending(path: id.uuidString + ".json"))
+  }
+}
+
+public enum OutboxSignal {
+  public static func post() {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(SystemStore.outboxSignal as CFString), nil, nil, true)
   }
 }

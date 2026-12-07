@@ -33,7 +33,7 @@ object ShareSends {
     private const val KEY = "pending"
     private const val WORK = "ardia-share-resume"
 
-    data class Pending(val key: String, val url: String, val title: String, val deviceId: String, val at: Long, val window: Long?)
+    data class Pending(val key: String, val url: String, val title: String, val deviceId: String, val at: Long, val window: Long?, val spaceId: String? = null)
 
     private fun preferences(context: Context) = (context.applicationContext ?: context).getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
@@ -48,6 +48,7 @@ object ShareSends {
                 deviceId = item.optString("deviceId").takeIf { it.isNotEmpty() } ?: return@mapNotNull null,
                 at = item.optLong("at"),
                 window = if (item.has("window")) item.optLong("window") else null,
+                spaceId = item.optString("spaceId").takeIf { it.isNotEmpty() },
             )
         }
     }
@@ -62,6 +63,7 @@ object ShareSends {
                 put("deviceId", item.deviceId)
                 put("at", item.at)
                 item.window?.let { put("window", it) }
+                item.spaceId?.let { put("spaceId", it) }
             })
         }
         preferences(context).edit().putString(KEY, array.toString()).commit()
@@ -101,7 +103,8 @@ object ShareSends {
             @Suppress("UNREACHABLE_CODE")
             null
         } ?: return false
-        val sent = runCatching { sync.send(item.url, item.title, target, key = item.key) }.getOrDefault(false)
+        val space = item.spaceId?.takeIf { id -> sync.snapshot.value.profiles.any { it.syncId == id } }
+        val sent = runCatching { sync.send(item.url, item.title, target, profileSyncId = space, key = item.key) }.getOrDefault(false)
         if (sent) {
             remove(app, item.key)
             PendingCounts.add(app, PendingCounts.TABS_SENT, item.window)

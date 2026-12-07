@@ -38,33 +38,95 @@ struct SystemLinkTests {
 struct SystemStoreTests {
   let directory = URL.temporaryDirectory.appending(path: "SystemStoreTests-\(UUID().uuidString)", directoryHint: .isDirectory)
 
-  @Test func `the inbox hands each item over once, oldest first, and drops stale ones`() throws {
+  @Test func `the inbox keeps every item until it is removed, oldest first, even past a week`() throws {
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = SystemStore(directory: directory)
     let now = Date.now
     let mac = SystemDevice(id: "mac", name: "MacBook Pro", kind: .mac)
-    #expect(store.enqueue(SystemInboxItem(action: .send(to: mac), url: "https://b.example", title: "B", created: now.addingTimeInterval(-10))))
-    #expect(store.enqueue(SystemInboxItem(action: .open, url: "https://a.example", title: "A", created: now.addingTimeInterval(-20))))
-    #expect(store.enqueue(SystemInboxItem(action: .open, url: "https://old.example", title: "Old", created: now.addingTimeInterval(-SystemStore.inboxLifetime - 1))))
-
-    let drained = store.drainInbox(now: now)
-    #expect(drained.map(\.title) == ["A", "B"])
-    #expect(drained.last?.action == .send(to: mac))
-    #expect(store.drainInbox(now: now).isEmpty)
+    let send = SystemInboxItem(action: .send(to: mac), url: "https://b.example", title: "B", created: now.addingTimeInterval(-10), spaceId: "work")
+    let open = SystemInboxItem(action: .open, url: "https://a.example", title: "A", created: now.addingTimeInterval(-20))
+    let old = SystemInboxItem(action: .send(to: mac), url: "https://old.example", title: "Old", created: now.addingTimeInterval(-SystemStore.inboxLifetime - 1))
+    #expect(store.enqueue(send))
+    #expect(store.enqueue(open))
+    #expect(store.enqueue(old))
+    #expect(store.pendingInbox().map(\.title) == ["Old", "A", "B"])
+    #expect(store.pendingInbox().last?.spaceId == "work")
+    #expect(store.hasPendingSends)
+    store.removeFromInbox(send.id)
+    store.removeFromInbox(old.id)
+    #expect(store.pendingInbox() == [open])
+    #expect(!store.hasPendingSends)
   }
 
-  @Test func `a pending item stays in the inbox until it is removed`() throws {
+  @Test func `a retry rewrites the same file under the same id instead of adding one`() throws {
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = SystemStore(directory: directory)
-    let now = Date.now
     let mac = SystemDevice(id: "mac", name: "MacBook Pro", kind: .mac)
-    let send = SystemInboxItem(action: .send(to: mac), url: "https://b.example", title: "B", created: now)
+    var send = SystemInboxItem(action: .send(to: mac), url: "https://b.example", title: "B")
     #expect(store.enqueue(send))
-    #expect(store.enqueue(SystemInboxItem(action: .open, url: "https://old.example", title: "Old", created: now.addingTimeInterval(-SystemStore.inboxLifetime - 1))))
-    #expect(store.pendingInbox(now: now) == [send])
-    #expect(store.pendingInbox(now: now) == [send])
+    #expect(store.enqueue(send))
+    send = ShareDelivery.afterFailedSend(send)
+    #expect(store.update(send))
+    #expect(store.pendingInbox() == [send])
     store.removeFromInbox(send.id)
-    #expect(store.pendingInbox(now: now).isEmpty)
+    #expect(!store.update(send))
+    #expect(store.pendingInbox().isEmpty)
+  }
+
+  @Test(arguments: [
+    "javascript:alert(1)",
+    "file:///etc/passwd",
+    "data:text/html,hi",
+    "ardia://voice",
+    "https://",
+    "not a url",
+  ])
+  func `the inbox refuses anything that is not a web page`(url: String) throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let mac = SystemDevice(id: "mac", name: "MacBook Pro", kind: .mac)
+    #expect(!store.enqueue(SystemInboxItem(action: .send(to: mac), url: url, title: "X")))
+    #expect(!store.enqueue(SystemInboxItem(action: .open, url: url, title: "X")))
+    #expect(store.pendingInbox().isEmpty)
+  }
+
+  @Test func `the inbox caps lengths, strips credentials and refuses hostile ids`() throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let mac = SystemDevice(id: "mac", name: "MacBook\u{0}Pro", kind: .mac)
+    let long = "https://a.example/" + String(repeating: "a", count: SharedLink.urlLimit)
+    #expect(!store.enqueue(SystemInboxItem(action: .send(to: mac), url: long, title: "Long")))
+    #expect(!store.enqueue(SystemInboxItem(action: .send(to: SystemDevice(id: "../x", name: "M", kind: .mac)), url: "https://a.example", title: "A")))
+    #expect(!store.enqueue(SystemInboxItem(action: .send(to: mac), url: "https://a.example", title: "A", spaceId: "a/b")))
+    #expect(store.enqueue(SystemInboxItem(action: .send(to: mac), url: "https://user:pass@A.example/p", title: String(repeating: "t", count: 1_000))))
+    let kept = try #require(store.pendingInbox().first)
+    #expect(kept.url == "https://A.example/p")
+    #expect(kept.title.count == SharedLink.titleLimit)
+    #expect(kept.device?.name == "MacBookPro")
+  }
+
+  @Test func `a full inbox refuses new items and garbage files are cleared`() throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let mac = SystemDevice(id: "mac", name: "Mac", kind: .mac)
+    for index in 0..<SystemStore.inboxCapacity {
+      #expect(store.enqueue(SystemInboxItem(action: .send(to: mac), url: "https://a.example/\(index)", title: "\(index)")))
+    }
+    #expect(!store.enqueue(SystemInboxItem(action: .send(to: mac), url: "https://a.example/over", title: "Over")))
+    let inbox = directory.appending(path: "Inbox")
+    try Data("{".utf8).write(to: inbox.appending(path: "\(UUID().uuidString).json"))
+    try Data(count: SystemStore.inboxItemSizeLimit + 1).write(to: inbox.appending(path: "\(UUID().uuidString).json"))
+    #expect(store.pendingInbox().count == SystemStore.inboxCapacity)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path(percentEncoded: false)).count == SystemStore.inboxCapacity)
+  }
+
+  @Test func `an item written by the older share sheet still decodes`() throws {
+    let id = UUID()
+    let json = #"{"id":"\#(id.uuidString)","action":{"send":{"to":{"id":"mac","name":"Mac","kind":"mac"}}},"url":"https://a.example","title":"A","created":0}"#
+    let item = try JSONDecoder().decode(SystemInboxItem.self, from: Data(json.utf8))
+    #expect(item.spaceId == nil)
+    #expect(item.attempts == nil)
+    #expect(item.device?.id == "mac")
   }
 
   @Test func `saving a snapshot keeps only the favicons it still uses`() throws {
@@ -85,6 +147,44 @@ struct SystemStoreTests {
     #expect(!store.hasFavicon(named: dropped))
   }
 
+  @Test func `a snapshot with Spaces round-trips and hostile fields are cleaned on read`() throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    let snapshot = SystemSnapshot(
+      isSyncEnabled: true,
+      spaces: [
+        SystemSpace(id: "work", name: "Work\u{7}\n", color: "#00ff00", gradient: ["#123456", "red", "#zzzzzz"], icon: "briefcase", isDefault: true, receivers: ["mac", "ghost"]),
+        SystemSpace(id: "work", name: "Duplicate", receivers: ["mac"]),
+        SystemSpace(id: "bad/id", name: "Bad", receivers: ["mac"]),
+        SystemSpace(id: "home", name: String(repeating: "h", count: 200), color: "url(evil)", receivers: ["mac"]),
+      ],
+      macs: [SystemMac(id: "mac", name: "MacBook Pro", lastSeen: Date(timeIntervalSince1970: 1_700_000_000))]
+    )
+    #expect(store.save(snapshot))
+    let read = store.loadSnapshot()
+    #expect(read.spaces?.map(\.id) == ["work", "home"])
+    #expect(read.spaces?.first?.name == "Work")
+    #expect(read.spaces?.first?.color == "#00FF00")
+    #expect(read.spaces?.first?.gradient == ["#123456"])
+    #expect(read.spaces?.first?.receivers == ["mac"])
+    #expect(read.spaces?.last?.name.count == SystemSpace.nameLimit)
+    #expect(read.spaces?.last?.color == nil)
+    #expect(read.spaces(receivedBy: "mac").count == 2)
+    #expect(read.macs?.first?.lastSeen == Date(timeIntervalSince1970: 1_700_000_000))
+  }
+
+  @Test func `a snapshot from before Spaces still reads, and an oversized one reads as empty`() throws {
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = SystemStore(directory: directory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let earlier = #"{"version":1,"isSyncEnabled":true,"macTabs":[],"sendTargets":[{"id":"mac","name":"Mac","kind":"mac"}],"gradient":[]}"#
+    try Data(earlier.utf8).write(to: directory.appending(path: "snapshot.json"))
+    #expect(store.loadSnapshot().sendTargets.map(\.id) == ["mac"])
+    #expect(store.loadSnapshot().spaces == nil)
+    try Data(count: SystemStore.snapshotSizeLimit + 1).write(to: directory.appending(path: "snapshot.json"))
+    #expect(store.loadSnapshot() == .empty)
+  }
+
   @Test func `a missing or unreadable snapshot reads as empty`() throws {
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = SystemStore(directory: directory)
@@ -92,5 +192,60 @@ struct SystemStoreTests {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try Data("{\"version\":99}".utf8).write(to: directory.appending(path: "snapshot.json"))
     #expect(store.loadSnapshot() == .empty)
+  }
+}
+
+struct ShareDeliveryTests {
+  let mac = SystemDevice(id: "mac", name: "MacBook Pro", kind: .mac)
+  let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+  func item(url: String = "https://a.example/", space: String? = "work", age: TimeInterval = 0) -> SystemInboxItem {
+    SystemInboxItem(action: .send(to: mac), url: url, title: "A", created: now.addingTimeInterval(-age), spaceId: space)
+  }
+
+  func facts(enabled: Bool = true, settled: Bool = true, spaces: [String: [String]] = ["mac": ["home", "work"]]) -> ShareDeliveryFacts {
+    ShareDeliveryFacts(syncEnabled: enabled, settled: settled, spacesByMac: spaces)
+  }
+
+  @Test func `a send goes to the chosen Space on the chosen Mac`() {
+    #expect(ShareDelivery.decide(item(), facts: facts(), now: now) == .send(url: URL(string: "https://a.example/")!, deviceId: "mac", spaceId: "work"))
+  }
+
+  @Test func `a Space the Mac no longer receives falls back to its first Space instead of being lost`() {
+    #expect(ShareDelivery.decide(item(space: "gone"), facts: facts(), now: now) == .send(url: URL(string: "https://a.example/")!, deviceId: "mac", spaceId: "home"))
+    #expect(ShareDelivery.decide(item(space: nil), facts: facts(), now: now) == .send(url: URL(string: "https://a.example/")!, deviceId: "mac", spaceId: "home"))
+  }
+
+  @Test func `nothing is decided before sync has caught up`() {
+    #expect(ShareDelivery.decide(item(), facts: facts(spaces: [:]).with(settled: false), now: now) == .wait)
+  }
+
+  @Test func `sync off, a missing Mac, an old item and a non-web link each fail with their reason`() {
+    #expect(ShareDelivery.decide(item(), facts: facts(enabled: false), now: now) == .fail(.syncOff))
+    #expect(ShareDelivery.decide(item(), facts: facts(spaces: [:]), now: now) == .fail(.macGone))
+    #expect(ShareDelivery.decide(item(age: SystemStore.inboxLifetime), facts: facts(), now: now) == .fail(.expired))
+    #expect(ShareDelivery.decide(item(url: "javascript:alert(1)"), facts: facts(), now: now) == .fail(.unsupported))
+    #expect(ShareSendFailure.expired.removesItem)
+    #expect(!ShareSendFailure.syncOff.removesItem)
+    #expect(!ShareSendFailure.macGone.removesItem)
+  }
+
+  @Test func `a failed send is surfaced once, after three tries`() {
+    var next = item()
+    for _ in 1..<ShareDelivery.attemptsBeforeSurfacing {
+      next = ShareDelivery.afterFailedSend(next)
+      #expect(next.failure == nil)
+    }
+    next = ShareDelivery.afterFailedSend(next)
+    #expect(next.failure == .notSent)
+    #expect(ShareDelivery.needsSurfacing(next))
+    next.surfaced = true
+    #expect(!ShareDelivery.needsSurfacing(next))
+  }
+}
+
+extension ShareDeliveryFacts {
+  func with(settled: Bool) -> ShareDeliveryFacts {
+    ShareDeliveryFacts(syncEnabled: syncEnabled, settled: settled, spacesByMac: spacesByMac)
   }
 }

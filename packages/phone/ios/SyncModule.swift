@@ -186,6 +186,8 @@ public final class SyncModule: Module {
       sendEvent("onSyncEvent", ["name": "sync.incoming", "tabs": host.incoming.map(SyncPayloads.received)])
     case .inbox(let count):
       sendEvent("onSyncEvent", ["name": "sync.inbox", "count": count])
+    case .shareFailed(let device, let failure):
+      sendEvent("onSyncEvent", ["name": "sync.shareFailed", "device": device, "reason": failure.rawValue])
     }
   }
 }

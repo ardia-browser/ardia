@@ -17,7 +17,9 @@
     "voice-files": "the Talk to Me voice files a lab build names with ArdiaTalkToMeModels (the checked download later), copied into the app's private store before Phonon's Rust parsers read them",
     "voice-download": "the Talk to Me voice pack Android downloads from the pinned GitHub release address (or a lab build's ArdiaTalkToMeVoiceUrl), with every server it is redirected to, and the ZIP's entries",
     "filter-list": "a filter list the phone downloaded from its publisher's address (uBlock Origin's own lists, the other catalog lists, or one the user added) or read back from its compiled cache, which a mistaken or compromised publisher could fill with any text",
-    "plugin-extension": "a plugin's bundled Chrome extension or its synthesized page-script extension, connecting to the plugin over the loopback bridge; its content scripts run beside pages a site controls"
+    "plugin-extension": "a plugin's bundled Chrome extension or its synthesized page-script extension, connecting to the plugin over the loopback bridge; its content scripts run beside pages a site controls",
+    "phone-app-group": "a file in the iPhone app group container (group.com.ardia.browser.ios) that Ardia's share extension, Open in Ardia action, widgets or app wrote, which any of those processes, an older build of them, or someone with the device's files could leave malformed",
+    "phone-darwin-notify": "a Darwin notification on iPhone, which any process on the device can post by name and which carries no payload"
   },
   "customEvents": {
     "ardia:media-element": "Page-world shim names a media element for the isolated world to track; only an HTMLMediaElement is taken, and only its own playback state is read",
@@ -3296,6 +3298,42 @@
         "crates/ardia-ui/src/chrome_slots.rs#pub fn enter_safe_mode(",
         "crates/ardia-app/src/plugins/v3/manager_safe.rs#pub fn enter_safe_mode(",
         "crates/ardia-app/src/plugins/v3/suspension.rs#pub fn suspend("
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-share:outbox",
+      "source": "phone-app-group",
+      "guard": "The app reads System/Inbox/<uuid>.json only when the file name is a UUID that matches the decoded id, the file is at most 64 KiB and decodes as SystemInboxItem; anything else is deleted unread (SystemStore.pendingInbox). Writers go through SystemStore.enqueue, which keeps only http and https links with a host, at most 32 KiB, with user and password stripped (SharedLink.check), titles cut to 300 characters with control characters removed, device and Space ids of at most 128 ASCII characters without slashes, and at most 100 items; files are written atomically with completeUntilFirstUserAuthentication protection. Before sending, the app checks the link again (ShareDelivery.decide), sends only to a Mac and Space the current sync view says receives tabs (falling back to that Mac's first Space), and uses the item id as the engine's idempotency key so a retry never adds a second tab. An item is removed only after the engine accepted it, or after one notice when it expired (7 days) or its link is unsupported.",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func pendingInbox",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#static func validated",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SharedLink.swift#public static func check",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/ShareDelivery.swift#public static func decide",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemSharedTests.swift#the inbox refuses anything that is not a web page",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemSharedTests.swift#a full inbox refuses new items and garbage files are cleared"
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-share:snapshot",
+      "source": "phone-app-group",
+      "guard": "The share extension and widgets read System/snapshot.json only when it is at most 512 KiB, decodes with version 1 and every newer field optional; SystemSnapshot.sanitized keeps at most 8 Macs and 64 Spaces with unique ids of at most 128 ASCII characters without slashes, names cut to 64 characters with control characters removed, colors only as #RRGGBB or a short letter name, gradients only as #RRGGBB, and a Space's receivers only among the listed Macs. Anything else reads as an empty snapshot.",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func loadSnapshot",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func sanitized",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemSpaces.swift#func sanitized(knownMacs",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemSharedTests.swift#a snapshot with Spaces round-trips and hostile fields are cleaned on read"
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-share:outboxSignal",
+      "source": "phone-darwin-notify",
+      "guard": "The app observes com.ardia.browser.ios.share-outbox only to start a drain of its own app group outbox on the main actor; the notification carries nothing, a drain already running absorbs repeats, and every item is checked as in phone-share:outbox, so a stray or repeated post can at most make the app look at its own files again.",
+      "checks": [
+        "packages/phone/ios/ShareOutbox.swift#func observeSignal",
+        "packages/phone/ios/ShareOutbox.swift#func drain"
       ],
       "detected": false
     }

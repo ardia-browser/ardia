@@ -61,11 +61,13 @@
 
     public func send(to device: SystemDevice) {
       guard let url = page.url else { return }
-      let item = SystemInboxItem(action: .send(to: device), url: url.absoluteString, title: page.displayTitle)
+      let space = snapshot.spaces?.first(where: \.isSelected)?.id
+      let item = SystemInboxItem(action: .send(to: device), url: url.absoluteString, title: page.displayTitle, spaceId: space)
       guard store?.enqueue(item) == true else {
         confirm(String(localized: "Couldn’t send this page. Open Ardia and try again."), succeeded: false)
         return
       }
+      OutboxSignal.post()
       confirm(String(localized: "Sends to \(device.name) the next time Ardia syncs."))
     }
 

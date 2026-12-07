@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { sync, type SyncedView, type SyncEvent, type SyncStatus } from "../../platform/sync";
+import { sync, type ShareSendFailure, type SyncedView, type SyncEvent, type SyncStatus } from "../../platform/sync";
 
 export type { PinnedTile, SyncedProfile } from "../../platform/sync";
 import { settled } from "../pages/store";
@@ -60,6 +60,7 @@ let fetched = false;
 const seen = { status: false, view: false };
 let localTimer: ReturnType<typeof setTimeout> | null = null;
 const inboxListeners = new Set<() => void>();
+const shareFailureListeners = new Set<(device: string, reason: ShareSendFailure) => void>();
 
 export function selectedProfileId(): string | null {
   const { status, view } = syncData();
@@ -111,10 +112,12 @@ function onEvent(event: SyncEvent) {
     });
   }
   else if (event.name === "sync.inbox" && event.count > 0) for (const listener of inboxListeners) listener();
+  else if (event.name === "sync.shareFailed") for (const listener of shareFailureListeners) listener(event.device, event.reason);
 }
 
-export function startSyncSources(onInbox: () => void) {
+export function startSyncSources(onInbox: () => void, onShareFailed?: (device: string, reason: ShareSendFailure) => void) {
   inboxListeners.add(onInbox);
+  if (onShareFailed) shareFailureListeners.add(onShareFailed);
   if (started) return;
   started = true;
   try {

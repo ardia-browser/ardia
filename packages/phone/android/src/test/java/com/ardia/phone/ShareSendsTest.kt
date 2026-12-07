@@ -30,4 +30,12 @@ class ShareSendsTest {
         ShareSends.remove(app, "k-1")
         assertEquals(emptyList<ShareSends.Pending>(), ShareSends.pending(app))
     }
+
+    @Test
+    fun aSendKeepsItsSpaceThroughTheStore() {
+        val item = ShareSends.Pending("k-2", "https://example.com/b", "B", "mac-1", 2_000L, null, spaceId = "work")
+        ShareSends.record(app, item)
+        assertEquals(listOf(item), ShareSends.pending(app))
+        ShareSends.remove(app, "k-2")
+    }
 }

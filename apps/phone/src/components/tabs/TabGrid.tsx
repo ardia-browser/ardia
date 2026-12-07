@@ -12,18 +12,18 @@ import { menuOpenedHaptic } from "../../state/browse/tabMenus";
 import { display } from "../../state/search/omnibox";
 import type { BrowserTab } from "../../state/tabs/tabModels";
 import { isUnseenReceived } from "../../lib/tabFace";
-import { capsule, ChromeSurface, controlSize, deckChromeLayout, FadeView, font, shadowCss, smoothCorners, stroke, PlateSymbol, TabFace, Tappable, tabsLayout, tabsMotion, usePressStyle, useBackdropDark, useTheme } from "../ui";
+import { capsule, ChromeSurface, controlSize, FadeView, font, shadowCss, smoothCorners, stroke, PlateSymbol, TabFace, Tappable, tabsMotion, usePressStyle, useBackdropDark, useTheme } from "../ui";
 import { CardIcon, CardMenu, deckHeaderTitle, ReceivedBadge, type CardDrag, type Reads } from "./DeckCard";
 import { CLOSE_TAB, tabCardAccess, tabCardTitle, tabCardTitleText } from "./tabCard";
 import { nativeMenus } from "../ui/MenuTrigger";
 import { spring } from "../ui/motion";
 import { deckHeaderBottom } from "./DeckHeader";
-import { centredGridOffset, tabGridCloseSlot, tabGridColumns, tabGridInsets, tabGridLayout, tabGridMotion, tabGridStartOffset } from "./tabGridLayout";
+import { centredGridOffset, tabGridCloseCenter, tabGridCloseSlot, tabGridColumns, tabGridCorner, tabGridInsets, tabGridLayout, tabGridMotion, tabGridStartOffset } from "./tabGridLayout";
 import { movedOrder, TAB_GRID_SWIPE, tabGridContentHeight, tabGridFaceCenter, tabGridIndexAt, tabGridRowsShown, tabGridSpot, tabGridSwipeCloses, tabGridSwipeFade, type TabGridMetrics, type TabGridRows } from "./tabGridPlace";
 import { deckPull, PULL_STAGE, releaseLiveDeckPreview } from "../../state/browse/deckPull";
 import { deckTurn } from "../../state/browse/deckTurn";
 
-export type GridFrame = { centerX: number; centerY: number; width: number; height: number };
+export type GridFrame = { centerX: number; centerY: number; width: number; height: number; corner: number };
 
 export type GridPlaces = { frameOf: (id: string) => GridFrame | null };
 
@@ -48,12 +48,13 @@ type Drag = { id: string; to: number };
 const NO_LEAVING: Leaving[] = [];
 
 export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = true, covering, places, onFocusFrame, onOpen, onClose, onMove }: Props) {
-  const insets = tabGridInsets(g.safeTop, deckHeaderBottom(), g.height, g.barCenterY, controlSize.bar, g.safeSide + deckChromeLayout.headerSide);
-  const columns = tabGridColumns(g.width - insets.side * 2);
+  const insets = tabGridInsets(g.safeTop, deckHeaderBottom(), g.height, g.barCenterY, controlSize.bar, g.safeSide);
+  const columns = tabGridColumns(g.width - insets.side * 2, tabGridLayout.edge);
+  const corner = tabGridCorner(g.screenCorner, tabGridLayout.edge);
   const aspect = g.width / Math.max(g.height, 1);
   const viewportTop = insets.top - tabGridLayout.topFade;
   const metrics = useMemo<TabGridMetrics>(
-    () => ({ columns: columns.count, columnWidth: columns.width, columnSpacing: tabGridLayout.columnSpacing, side: insets.side, topPadding: tabGridCloseSlot.topPadding, bottomInset: insets.bottom, headerHeight: tabGridCloseSlot.side, headerGap: tabGridCloseSlot.cellSpacing, faceHeight: columns.width / Math.max(aspect, 0.01), rowSpacing: tabGridCloseSlot.rowSpacing }),
+    () => ({ columns: columns.count, columnWidth: columns.width, columnSpacing: tabGridLayout.edge, side: insets.side, topPadding: tabGridCloseSlot.topPadding, bottomInset: insets.bottom, headerHeight: tabGridCloseSlot.side, headerGap: tabGridCloseSlot.cellSpacing, faceHeight: columns.width / Math.max(aspect, 0.01), rowSpacing: tabGridCloseSlot.rowSpacing }),
     [columns.count, columns.width, insets.side, insets.bottom, aspect],
   );
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -103,9 +104,9 @@ export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = t
   const frameAt = useCallback(
     (index: number, at: number): GridFrame => {
       const face = tabGridFaceCenter(index, metrics);
-      return { centerX: face.x, centerY: viewportTop + face.y - at, width: metrics.columnWidth, height: metrics.faceHeight };
+      return { centerX: face.x, centerY: viewportTop + face.y - at, width: metrics.columnWidth, height: metrics.faceHeight, corner };
     },
-    [metrics, viewportTop],
+    [metrics, viewportTop, corner],
   );
   const latest = useRef({ shownTabs, frameAt });
   latest.current = { shownTabs, frameAt };
@@ -235,6 +236,7 @@ export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = t
       selected={tab.id === selectedId}
       index={index}
       metrics={metrics}
+      corner={corner}
       aspect={aspect}
       reduceMotion={reduceMotion}
       lifted={tab.id === drag?.id}
@@ -285,6 +287,7 @@ type TileProps = {
   selected: boolean;
   index: number;
   metrics: TabGridMetrics;
+  corner: number;
   aspect: number;
   reduceMotion: boolean;
   lifted: boolean;
@@ -296,7 +299,7 @@ type TileProps = {
   onGone: (id: string) => void;
 };
 
-const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, aspect, reduceMotion, lifted, leaving, covering, drag, onOpen, onLeave, onGone }: TileProps) {
+const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, corner, aspect, reduceMotion, lifted, leaving, covering, drag, onOpen, onLeave, onGone }: TileProps) {
   const theme = useTheme();
   const tone = shownTone(useHeldPageTone(tab.id), tab.themeColorHex);
   const picture = useHeldDeckPicture(tab, selected);
@@ -382,6 +385,7 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, a
   const fill = tone.top ?? theme.canvas;
   const deckDark = useBackdropDark("deck", false);
   const open = () => onOpen(id);
+  const closeAt = tabGridCloseCenter(corner, tabGridLayout.closePlate) - tabGridCloseSlot.side / 2;
   return (
     <GestureDetector gesture={pan}>
       <Animated.View
@@ -397,13 +401,9 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, a
           <Text testID="tabGridTitle" {...tabCardTitleText} style={[font.footnote, styles.title, { color: theme.headerText }]}>
             {deckHeaderTitle(tab, title)}
           </Text>
-          <Tappable testID="tabGridClose" kind="icon" label={CLOSE_TAB} onPress={leaveNow} style={styles.closeSlot}>
-            <ChromeSurface testID="tabGridClosePlate" shape="circle" cornerRadius={CLOSE_CORNER} dark={deckDark} style={styles.closePlate}>
-              <PlateSymbol name="xmark" size={tabGridLayout.closeGlyph} role="secondaryLabel" />
-            </ChromeSurface>
-          </Tappable>
         </View>
-        <CardMenu testID="tabGridCardMenu" tab={tab} close={leaveNow} haptic={menuOpenedHaptic} drag={drag} style={styles.menu}>
+        <View testID="tabGridCardArea">
+        <CardMenu testID="tabGridCardMenu" tab={tab} close={leaveNow} haptic={menuOpenedHaptic} drag={drag} style={{ borderRadius: corner }}>
           {({ onLongPress, openFor }) => (
             <Pressable
               ref={card}
@@ -413,18 +413,24 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, a
               onLongPress={onLongPress}
               style={cardPress}
             >
-              <Animated.View testID="tabGridFace" style={[styles.card, { width, height: width / aspect, backgroundColor: fill, boxShadow: shadowCss("card", theme.dark) }, coverStyle]}>
+              <Animated.View testID="tabGridFace" style={[styles.card, { width, height: width / aspect, borderRadius: corner, backgroundColor: fill, boxShadow: shadowCss("card", theme.dark) }, coverStyle]}>
                 <TabFace tab={tab} title={title} host={host} tone={tone.top} roles={theme} paintedAs={`deck:${tab.id}`} picture={picture} />
-                {isUnseenReceived(tab) ? <ReceivedBadge cardCorner={tabsLayout.cardRadius} /> : null}
+                {isUnseenReceived(tab) ? <ReceivedBadge cardCorner={corner} /> : null}
                 <View
                   testID="tabGridEdge"
                   pointerEvents="none"
-                  style={[styles.edge, selected ? { borderWidth: tabGridLayout.selectedEdge, borderColor: theme.spaceAccentGlyph } : { borderWidth: stroke.chrome, borderColor: theme.cardEdge }]}
+                  style={[styles.edge, { borderRadius: corner }, selected ? { borderWidth: tabGridLayout.selectedEdge, borderColor: theme.spaceAccentGlyph } : { borderWidth: stroke.chrome, borderColor: theme.cardEdge }]}
                 />
               </Animated.View>
             </Pressable>
           )}
         </CardMenu>
+        <Tappable testID="tabGridClose" kind="icon" label={CLOSE_TAB} onPress={leaveNow} style={[styles.closeSlot, { top: closeAt, right: closeAt }]}>
+          <ChromeSurface testID="tabGridClosePlate" shape="circle" cornerRadius={CLOSE_CORNER} dark={deckDark} style={styles.closePlate}>
+            <PlateSymbol name="xmark" size={tabGridLayout.closeGlyph} role="secondaryLabel" />
+          </ChromeSurface>
+        </Tappable>
+        </View>
       </Animated.View>
     </GestureDetector>
   );
@@ -470,10 +476,9 @@ const styles = StyleSheet.create({
   cell: { position: "absolute", left: 0, top: 0, gap: tabGridCloseSlot.cellSpacing },
   header: { flexDirection: "row", alignItems: "center", gap: tabGridLayout.headerSpacing, height: tabGridCloseSlot.side },
   title: { flex: 1, fontWeight: "500" },
-  closeSlot: { width: tabGridCloseSlot.side, height: tabGridCloseSlot.side, marginLeft: tabGridCloseSlot.lead, alignItems: "center", justifyContent: "center" },
+  closeSlot: { position: "absolute", width: tabGridCloseSlot.side, height: tabGridCloseSlot.side, alignItems: "center", justifyContent: "center" },
   closePlate: { width: tabGridLayout.closePlate, height: tabGridLayout.closePlate, alignItems: "center", justifyContent: "center", borderRadius: CLOSE_CORNER },
-  menu: { borderRadius: tabsLayout.cardRadius },
-  card: { borderRadius: tabsLayout.cardRadius, ...smoothCorners, overflow: "hidden" },
-  edge: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, borderRadius: tabsLayout.cardRadius, ...smoothCorners },
+  card: { ...smoothCorners, overflow: "hidden" },
+  edge: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, ...smoothCorners },
   growing: { position: "absolute", left: 0, top: 0, overflow: "hidden", ...smoothCorners },
 });

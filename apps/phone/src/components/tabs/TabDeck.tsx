@@ -474,14 +474,14 @@ export const TabDeck = memo(function TabDeck() {
     const standbyIndex = heldSelected ? order.indexOf(heldSelected) : -1;
     const tile = gridFocus.current;
     if (!pulls || !heldSelected || standbyIndex < 0) publishDeckStandby(null);
-    else if (grid) publishDeckStandby(tile?.id === heldSelected ? pullTarget(heldSelected, g.width, g.height, tile.frame, tabsLayout.cardRadius, g.screenCorner) : null);
+    else if (grid) publishDeckStandby(tile?.id === heldSelected ? pullTarget(heldSelected, g.width, g.height, tile.frame, tile.frame.corner, g.screenCorner) : null);
     else publishDeckStandby(stackPullTarget(g, heldSelected, standbyIndex, standbyScroll, 0), { ids: order, scroll: standbyScroll, g });
   }, [shown, order, heldSelected, pulls, grid, g, restsPosed, phoneTurn]);
 
   const gridFocus = useRef<{ id: string; frame: GridFrame } | null>(null);
   const gridFocused = (id: string, frame: GridFrame) => {
     gridFocus.current = { id, frame };
-    if (!shown && pulls && grid) publishDeckStandby(id === heldSelected ? pullTarget(id, g.width, g.height, frame, tabsLayout.cardRadius, g.screenCorner) : null);
+    if (!shown && pulls && grid) publishDeckStandby(id === heldSelected ? pullTarget(id, g.width, g.height, frame, frame.corner, g.screenCorner) : null);
   };
   const gridPullStyle = useAnimatedStyle(() => ({ opacity: pulling.value ? Math.min(1, Math.max(0, pulledSlide.value)) : 1 }));
 
@@ -958,7 +958,7 @@ export const TabDeck = memo(function TabDeck() {
     setMenu(null);
     const chosen = cardOpen();
     const path = pulls && chosen !== "coveringCard" ? "pulledCard" : chosen;
-    const pullFrom = tileFrame ? pullTarget(id, g.width, g.height, tileFrame, tabsLayout.cardRadius, g.screenCorner) : stackPullTarget(g, id, index, scroll.value, 0);
+    const pullFrom = tileFrame ? pullTarget(id, g.width, g.height, tileFrame, tileFrame.corner, g.screenCorner) : stackPullTarget(g, id, index, scroll.value, 0);
     if (path === "pulledCard" && !growDeckPull(pullFrom, barBackWithPage, handOver, reduceMotion)) return;
     if (tileFrame) setGrowingTile(tabs.get(id) ?? null);
     openPath.current = path;

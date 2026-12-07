@@ -129,6 +129,7 @@
 #include "content/public/browser/web_contents_user_data.h"
 #include "content/public/common/page_zoom.h"
 #include "extensions/browser/extension_registry.h"
+#include "extensions/browser/extension_system.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/mojom/manifest.mojom-shared.h"
 #include "net/base/net_errors.h"
@@ -1274,12 +1275,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   uint64_t WatchFd(int32_t fd,
                    uint32_t interest,
-                   ArdiaEngineFdReady ready,
+                   ArdiaEngineFdReady on_ready,
                    void* context) {
     if (!TheLifecycle().OnUiThread() || !TheLifecycle().CanDeliverCallback()) {
       return 0;
     }
-    return fd_watches_.Watch(fd, interest, ready, context);
+    return fd_watches_.Watch(fd, interest, on_ready, context);
   }
 
   void UnwatchFd(uint64_t watch) {
@@ -1767,9 +1768,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
   static uint64_t ARDIA_CALL ApiWatchFd(int32_t fd,
                                         uint32_t interest,
-                                        ArdiaEngineFdReady ready,
+                                        ArdiaEngineFdReady on_ready,
                                         void* ctx) {
-    return TheHost().WatchFd(fd, interest, ready, ctx);
+    return TheHost().WatchFd(fd, interest, on_ready, ctx);
   }
   static void ARDIA_CALL ApiUnwatchFd(uint64_t watch) {
     TheHost().UnwatchFd(watch);
@@ -3245,26 +3246,67 @@ class LinuxAppHost : public BrowserCollectionObserver,
       reply.SendError("the profile did not load");
       return;
     }
+    extensions::ExtensionSystem* extension_system =
+        extensions::ExtensionSystem::Get(profile);
+    if (!extension_system) {
+      reply.SendError("the profile has no extensions");
+      return;
+    }
+    const base::OneShotEvent& extensions_ready = extension_system->ready();
+    extensions_ready.Post(
+        FROM_HERE,
+        base::BindOnce(&LinuxAppHost::AddCheckedComponent,
+                       weak_factory_.GetWeakPtr(), std::move(checked),
+                       std::move(reply), profile->GetWeakPtr()));
+  }
+
+  void AddCheckedComponent(CheckedComponentExtension checked,
+                           AppReply reply,
+                           base::WeakPtr<Profile> weak_profile) {
+    Profile* profile = weak_profile.get();
+    if (library_stopped_ || quit_committed_) {
+      reply.SendError("Ardia is quitting");
+      return;
+    }
+    if (!profile || profile->ShutdownStarted()) {
+      reply.SendError("the profile did not load");
+      return;
+    }
     extensions::ExtensionRegistry* registry =
         extensions::ExtensionRegistry::Get(profile);
-    if (registry) {
-      for (const auto& extension : registry->enabled_extensions()) {
-        if (extension->location() ==
-                extensions::mojom::ManifestLocation::kComponent &&
-            extension->path() == checked.root) {
-          base::DictValue result;
-          result.Set("id", extension->id());
-          reply.SendDict(std::move(result));
-          return;
-        }
-      }
-    }
     extensions::ComponentLoader* loader =
         extensions::ComponentLoader::Get(profile);
+    if (!registry || !loader) {
+      reply.SendError("the profile has no extensions");
+      return;
+    }
+    for (const auto& extension : registry->enabled_extensions()) {
+      if (extension->location() ==
+              extensions::mojom::ManifestLocation::kComponent &&
+          extension->path() == checked.root) {
+        base::DictValue result;
+        result.Set("id", extension->id());
+        reply.SendDict(std::move(result));
+        return;
+      }
+    }
+    std::u16string invalid;
+    scoped_refptr<const extensions::Extension> candidate =
+        extensions::Extension::Create(
+            checked.root, extensions::mojom::ManifestLocation::kComponent,
+            checked.manifest, extensions::Extension::REQUIRE_KEY, &invalid);
+    if (!candidate) {
+      reply.SendError("the extension's manifest is not valid");
+      return;
+    }
     const std::string id =
-        loader ? loader->AddOrReplace(std::move(checked.manifest), checked.root)
-               : std::string();
-    if (id.empty()) {
+        loader->AddOrReplace(std::move(checked.manifest), checked.root);
+    const extensions::Extension* enabled =
+        id.empty() ? nullptr : registry->enabled_extensions().GetByID(id);
+    if (id != candidate->id() || !enabled || enabled->path() != checked.root) {
+      if (!id.empty()) {
+        loader->Remove(id);
+      }
       reply.SendError("the extension did not load");
       return;
     }

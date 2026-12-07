@@ -48,31 +48,36 @@ open or claim its issue, and update its row in the same PR.
 
 ## Getting it running
 
-You need an Apple Silicon Mac on macOS 14 or later, Xcode, CocoaPods, Node and pnpm 12.
+You need a Mac with Xcode, Rust through rustup (it installs the version `rust-toolchain.toml` pins), Node 24 and
+pnpm 12. CocoaPods is only for the phone app.
 
 ```sh
+xcodebuild -downloadComponent MetalToolchain
 pnpm install
-pnpm pods
-pnpm dev      # Metro, leave it running
-pnpm macos    # builds the Debug app and opens it
+scripts/build-gpui-macos.sh
 ```
 
-You don't need to build Chromium. When there's no Chromium tree at `~/chromium-build`, the app's build downloads the
-prebuilt engine that matches your checkout's `engine/` folder
-(`packages/ardiacore/scripts/fetch-engine.sh`). That only works while `engine/` is unchanged from a commit on `main`.
-If you change the engine you need your own Chromium build: `spec/engine/build.md` has the whole thing, and a first
-build takes about five hours.
+The first line is once per Mac: GPUI compiles Metal shaders, and Xcode doesn't ship the Metal compiler until you
+download it. Without it the build stops with `cannot execute tool 'metal'`. The script builds `crates/ardia-app` and
+packages it as `target/gpui-app/Ardia.app`; `--help` lists its options. It builds for Apple Silicon unless you pass
+`--arch x86_64`, which an Intel Mac needs.
 
-`pnpm macos` runs the app on its own data folder, `~/Library/Application Support/Ardia Dev`, so it never touches the
-Ardia you browse with. Keep it that way. A Debug build refuses to start without `ARDIA_DATA_DIR`, and every test
-instance should get a throwaway one. To run a build without it popping up over your work:
+You don't need to build Chromium. Unless you pass `--local-engine` or `--framework`, the build downloads the
+prebuilt engine published for your checkout's engine key (`engine/engine-key.sh`, looked up in
+`packages/ardiacore/prebuilt-engines.tsv`, or `prebuilt-engines-mac-x64.tsv` on Intel). A new engine is published
+some time after an engine change lands, so the newest commits on `main` may not have one yet and the build stops
+with "no prebuilt engine is published". Build from an earlier commit whose engine is in that table, or wait for the
+next one. If you change the engine you need your own Chromium build: `spec/engine/build.md` has the whole thing, and
+a first build takes about five hours.
+
+A local build is "Ardia Dev" and keeps its data in `~/Library/Application Support/Ardia GPUI`, so it never touches
+the Ardia you browse with. Keep it that way, and give every test instance a throwaway data folder. To run a build
+without it popping up over your work:
 
 ```sh
 open -g -n --env ARDIA_BACKGROUND=1 --env ARDIA_DATA_DIR=/tmp/ardia-test \
-  --env ARDIA_REMOTE_DEBUGGING_PORT=9333 apps/browser/build/Build/Products/Debug/Ardia.app
+  --env ARDIA_REMOTE_DEBUGGING_PORT=9333 target/gpui-app/Ardia.app
 ```
-
-A JS-only change doesn't need a rebuild. Metro reloads it, though relaunch the instance before you judge the result.
 
 Where things live:
 

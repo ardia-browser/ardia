@@ -1754,6 +1754,16 @@
       "count": 2
     },
     {
+      "id": "rust-socket-area:challenges",
+      "source": "socket",
+      "guard": "challenges.read takes an image path saved from tabs.screenshot plus rows, cols and target; the helper is the only reader of the image, its JSON comes back untouched, and without a helper the method refuses so the agent keeps the handoff",
+      "checks": [
+        "crates/ardia-app/src/control_ops/challenge.rs#fn read",
+        "crates/ardia-app/src/challenge_helper.rs#pub fn ask"
+      ],
+      "count": 1
+    },
+    {
       "id": "rust-socket-area:commands",
       "source": "socket",
       "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and each method's schema check (control_methods::params_problem, control_tabs::schema_problem, control_ops::parse_ops) refuses wrong types and unknown fields before dispatch; URLs pass openable_url (http, https, file, about:blank and listed ardia pages)",

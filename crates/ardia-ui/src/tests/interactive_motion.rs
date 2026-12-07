@@ -276,7 +276,7 @@ fn dock_slide_resizes_split_viewports_with_the_card_and_follows_live_window_resi
     visual.simulate_scale_factor_change(1.5);
     let widths = |cx: &mut TestAppContext| {
         browser.redraw(cx);
-        browser
+        let pages = browser
             .handle
             .update(cx, |_, window, _| {
                 let scene = window.rendered_scene().flatten_groups();
@@ -285,7 +285,9 @@ fn dock_slide_resizes_split_viewports_with_the_card_and_follows_live_window_resi
                     .map(|page| page.layout_size.width.0)
                     .collect::<Vec<_>>()
             })
-            .expect("open")
+            .expect("open");
+        assert_eq!(pages.len(), 2, "a split pane went missing");
+        pages
     };
     let toggle = |cx: &mut TestAppContext| {
         browser.act(
@@ -296,10 +298,8 @@ fn dock_slide_resizes_split_viewports_with_the_card_and_follows_live_window_resi
         );
     };
     let docked = widths(cx);
-    assert_eq!(docked.len(), 2);
-    let all = |a: &[f32], b: &[f32], f: fn(f32, f32) -> bool| {
-        a.len() == b.len() && !a.is_empty() && a.iter().zip(b).all(|(x, y)| f(*x, *y))
-    };
+    let all =
+        |a: &[f32], b: &[f32], f: fn(f32, f32) -> bool| a.iter().zip(b).all(|(x, y)| f(*x, *y));
     toggle(cx);
     motion_clock::advance(Duration::from_millis(55));
     let growing = widths(cx);

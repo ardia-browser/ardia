@@ -665,8 +665,28 @@ fn inline_target(q: &str, c: &Candidate) -> (String, String) {
         .to_owned();
     match &c.origin {
         Some(origin) if host.to_lowercase().starts_with(q) => (host, format!("{origin}/")),
-        _ => (c.shown.clone(), c.url.clone()),
+        Some(origin) => next_segment(q, c, host.len(), origin)
+            .unwrap_or_else(|| (c.shown.clone(), c.url.clone())),
+        None => (c.shown.clone(), c.url.clone()),
     }
+}
+
+fn next_segment(q: &str, c: &Candidate, host_len: usize, origin: &str) -> Option<(String, String)> {
+    let typed = c
+        .shown
+        .char_indices()
+        .nth(q.chars().count())
+        .map(|(at, _)| at)?;
+    let from = typed + usize::from(c.shown[typed..].starts_with('/'));
+    let slash = from + c.shown.get(from..)?.find('/')?;
+    if slash + 1 >= c.shown.len() {
+        return None;
+    }
+    let text = &c.shown[..=slash];
+    let depth = text.get(host_len..)?.matches('/').count();
+    let path = c.url.strip_prefix(origin)?;
+    let cut = path.match_indices('/').nth(depth.checked_sub(1)?)?.0;
+    Some((text.to_owned(), format!("{origin}{}", &path[..=cut])))
 }
 
 fn typed_is_page(c: &Candidate, q: &str) -> bool {
@@ -905,6 +925,8 @@ pub fn build_suggestions(
     let mut ranked_all: Vec<TopRanked<'_>> = Vec::new();
     let mut tab_rows: Vec<Ranked<'_>> = Vec::new();
     let mut inline: Option<Ranked<'_>> = None;
+    let by_segment = q.contains('/');
+    let mut segments: HashMap<String, (u64, Ranked<'_>)> = HashMap::new();
     let mut order = 0usize;
     let has_renamed = !renamed_keys.is_empty();
     let mut page_tab_cursor = 0usize;
@@ -954,17 +976,23 @@ pub fn build_suggestions(
                 0.0
             }
             - derank;
-        if completes
-            && c.visits > 0
-            && inline.as_ref().is_none_or(|i| s > i.s)
-            && inline_match(c, &q)
-        {
-            inline = Some(Ranked {
+        if completes && c.visits > 0 && inline_match(c, &q) {
+            let ranked = Ranked {
                 c,
                 tab: tab_ref.cloned(),
                 m,
                 s,
-            });
+            };
+            if by_segment {
+                let target = inline_target(&q, c).0.to_lowercase();
+                let (visits, best) = segments.entry(target).or_insert((0, ranked.clone()));
+                *visits += u64::from(c.visits);
+                if s > best.s {
+                    *best = ranked;
+                }
+            } else if inline.as_ref().is_none_or(|i| s > i.s) {
+                inline = Some(ranked);
+            }
         }
         if let Some(tab) = tab_ref {
             tab_rows.push(Ranked {
@@ -1012,6 +1040,13 @@ pub fn build_suggestions(
             });
         }
         order += 1;
+    }
+    if let Some((_, (_, best))) = segments.into_iter().max_by(|(a, (va, ra)), (b, (vb, rb))| {
+        va.cmp(vb)
+            .then(ra.s.total_cmp(&rb.s))
+            .then_with(|| b.cmp(a))
+    }) {
+        inline = Some(best);
     }
     let ranked: Vec<Ranked<'_>> = if use_heap {
         ranked_heap
@@ -1566,6 +1601,86 @@ mod tests {
     fn a_trailing_space_stops_inline_completion() {
         let result = suggest("git ", &[]);
         assert_eq!(result.completion, "");
+    }
+
+    fn suggest_in(text: &str, pages: &[(&'static str, u32)]) -> SuggestionResult {
+        let rows: Vec<PageRow<'static>> = pages
+            .iter()
+            .map(|&(url, visits)| PageRow {
+                url,
+                title: "",
+                favicon: None,
+                visits,
+                last_visit: NOW - 1000,
+            })
+            .collect();
+        let index = SuggestionIndex::build(rows, Vec::new());
+        let engines = built_in_engines();
+        build_suggestions(text, &index, &[], &SuggestOptions::new(&engines[0], NOW))
+    }
+
+    fn first_url(result: &SuggestionResult) -> Option<&str> {
+        match result.items.first() {
+            Some(Suggestion::Page { url, .. }) => Some(url),
+            _ => None,
+        }
+    }
+
+    const REPO_PAGES: &[(&str, u32)] = &[
+        ("https://github.com/rust-lang/rust/issues", 9),
+        ("https://github.com/rust-lang/rust", 3),
+    ];
+
+    #[test]
+    fn a_typed_path_completes_one_segment_at_a_time() {
+        let org = suggest_in("github.com/ru", REPO_PAGES);
+        assert_eq!(org.completion, "st-lang/");
+        assert_eq!(first_url(&org), Some("https://github.com/rust-lang/"));
+
+        let repo = suggest_in("github.com/rust-lang/", REPO_PAGES);
+        assert_eq!(repo.completion, "rust/");
+        assert_eq!(first_url(&repo), Some("https://github.com/rust-lang/rust/"));
+
+        let leaf = suggest_in("github.com/rust-lang/rust/i", REPO_PAGES);
+        assert_eq!(leaf.completion, "ssues");
+        assert_eq!(
+            first_url(&leaf),
+            Some("https://github.com/rust-lang/rust/issues")
+        );
+    }
+
+    #[test]
+    fn a_path_typed_up_to_a_slash_completes_the_segment_after_it() {
+        let result = suggest_in("github.com/rust-lang", REPO_PAGES);
+        assert_eq!(result.completion, "/rust/");
+    }
+
+    #[test]
+    fn the_segment_with_the_most_visits_under_it_wins_over_one_busy_page() {
+        let result = suggest_in(
+            "example.com/",
+            &[
+                ("https://example.com/alpha/one", 30),
+                ("https://example.com/beta/one", 15),
+                ("https://example.com/beta/two", 15),
+                ("https://example.com/beta/three", 15),
+            ],
+        );
+        assert_eq!(result.completion, "beta/");
+        assert_eq!(first_url(&result), Some("https://example.com/beta/"));
+    }
+
+    #[test]
+    fn the_full_page_stays_listed_below_a_segment_completion() {
+        let result = suggest_in("github.com/ru", REPO_PAGES);
+        assert!(
+            result.items.iter().any(|s| matches!(
+                s,
+                Suggestion::Page { url, .. } if url == "https://github.com/rust-lang/rust/issues"
+            )),
+            "{:?}",
+            result.items
+        );
     }
 
     #[test]

@@ -232,31 +232,32 @@ test("batches respect both the change count and the body size", () => {
   for (const batch of heavy) assert.ok(JSON.stringify({ since: 0, changes: batch }).length < Math.min(MAX_BATCH_BYTES + 1024, SERVER_MAX_BODY));
 });
 
-test("a forged newer copy with bad ciphertext and a future time can't erase a local edit or the saved item", async () => {
+test("a forged newer copy with bad ciphertext and an extreme version can't erase or strand a local edit", async () => {
   const server = new FakeServer();
   const time = clock();
   const a = await device(server, "forged@example.com", true, time);
   const item = await a.vault.save("login", login("Bank", "v1"));
   await syncNow(a.vault, a.api);
+  const good = { ...server.user("forged@example.com").items.get(item.id)! };
   time.advance(1000);
   await a.vault.save("login", login("Bank", "local-edit"), item.id);
   const user = server.user("forged@example.com");
-  const good = user.items.get(item.id)!;
   user.cursor += 1;
-  user.items.set(item.id, { ...good, version: 7, revision: user.cursor, data: tamper(good.data!), updatedAt: FUTURE });
-  const report = await syncNow(a.vault, a.api);
-  assert.deepEqual(report.resolutions, [{ id: item.id, kept: "local" }]);
-  assert.equal(report.rejected, 1);
+  user.items.set(item.id, { ...good, version: 2_147_483_647, revision: user.cursor, data: tamper(good.data!), updatedAt: FUTURE });
+  await assert.rejects(syncNow(a.vault, a.api), /kept changing/);
   assert.equal((a.vault.items.get(item.id)?.data as Login).password, "local-edit");
+  assert.equal(a.vault.state.pending[item.id].baseVersion, 1);
   assert.equal(a.vault.damaged.size, 0);
-  assert.equal(user.items.get(item.id)?.version, 8);
+  user.items.set(item.id, good);
+  await syncNow(a.vault, a.api);
+  assert.equal(user.items.get(item.id)?.version, 2);
   assert.deepEqual(a.vault.state.pending, {});
   const b = await device(server, "forged@example.com", false, time);
   await syncNow(b.vault, b.api);
   assert.equal((b.vault.items.get(item.id)?.data as Login).password, "local-edit");
 });
 
-test("a forged reply keeps an unsynced edit queued and the trusted copy untouched", async () => {
+test("a forged reply keeps an unsynced edit queued at its original version and the trusted copy untouched", async () => {
   const server = new FakeServer();
   const time = clock();
   const a = await device(server, "queued@example.com", true, time);
@@ -271,9 +272,9 @@ test("a forged reply keeps an unsynced edit queued and the trusted copy untouche
   const page = await a.api.pull(a.vault.state.cursor, 200);
   const resolutions: Resolution[] = [];
   await a.vault.transact((txn) => apply(a.vault, txn, page.items, resolutions));
-  assert.deepEqual(resolutions, [{ id: item.id, kept: "local" }]);
+  assert.deepEqual(resolutions, []);
   assert.deepEqual(a.vault.state.envelopes[item.id], trusted);
-  assert.equal(a.vault.state.pending[item.id].baseVersion, 9);
+  assert.equal(a.vault.state.pending[item.id].baseVersion, 1);
   assert.equal((a.vault.items.get(item.id)?.data as Login).password, "unsynced");
 });
 
@@ -281,13 +282,16 @@ test("a remote tombstone dated in the future never deletes a newer local edit", 
   const server = new FakeServer();
   const time = clock();
   const a = await device(server, "tomb@example.com", true, time);
+  const b = await device(server, "tomb@example.com", false, time);
   const item = await a.vault.save("login", login("Keep", "v1"));
   await syncNow(a.vault, a.api);
+  await syncNow(b.vault, b.api);
   time.advance(1000);
   await a.vault.save("login", login("Keep", "still-here"), item.id);
+  await b.vault.remove(item.id);
+  await syncNow(b.vault, b.api);
   const user = server.user("tomb@example.com");
-  user.cursor += 1;
-  user.items.set(item.id, { ...user.items.get(item.id)!, version: 2, revision: user.cursor, deleted: true, data: "", updatedAt: FUTURE });
+  user.items.set(item.id, { ...user.items.get(item.id)!, updatedAt: FUTURE });
   await syncNow(a.vault, a.api);
   assert.equal((a.vault.items.get(item.id)?.data as Login).password, "still-here");
   assert.equal(user.items.get(item.id)?.deleted, false);

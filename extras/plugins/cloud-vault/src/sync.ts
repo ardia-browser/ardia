@@ -75,11 +75,9 @@ function flag(vault: Vault, txn: Txn, id: string): void {
   });
 }
 
-async function reject(vault: Vault, txn: Txn, envelope: Partial<Envelope>, resolutions: Resolution[]): Promise<void> {
+function reject(vault: Vault, txn: Txn, envelope: Partial<Envelope>): void {
   const id = envelope.id;
   if (!validId(id)) return;
-  const pending = txn.state.pending[id];
-  if (pending && wellFormed(envelope) && envelope.version > pending.baseVersion) resolutions.push(await reseal(vault, txn, pending, envelope.version));
   flag(vault, txn, id);
 }
 
@@ -95,7 +93,7 @@ export async function apply(vault: Vault, txn: Txn, envelopes: unknown[], resolu
     if (wellFormed(raw) && checkRollback(txn.state, raw) === "same" && !behind(pending, raw)) continue;
     const checked = await check(vault, raw);
     if (!checked.ok || !wellFormed(raw)) {
-      await reject(vault, txn, raw, resolutions);
+      reject(vault, txn, raw);
       continue;
     }
     const envelope = raw;

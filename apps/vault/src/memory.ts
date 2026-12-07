@@ -36,11 +36,16 @@ export class MemoryRepository implements VaultRepository {
     return typeof kdf === "string" ? kdf : null;
   }
 
-  async reclaimUnverified(email: string): Promise<boolean> {
-    const placeholder = this.tables.user?.find((user) => user.email === email && user.emailVerified !== true && !this.keys.has(String(user.id)));
+  async reclaimUnverified(email: string, olderThan: Date): Promise<boolean> {
+    const cutoff = olderThan.getTime();
+    const placeholder = this.tables.user?.find((user) => {
+      if (user.email !== email || user.emailVerified === true || this.keys.has(String(user.id))) return false;
+      const created = user.createdAt instanceof Date ? user.createdAt.getTime() : Date.parse(String(user.createdAt ?? ""));
+      return Number.isFinite(created) && created <= cutoff;
+    });
     if (!placeholder) return false;
     for (const [model, rows] of Object.entries(this.tables)) {
-      this.tables[model] = rows.filter((row) => row !== placeholder && row.userId !== placeholder.id);
+      this.tables[model] = rows.filter((row) => row !== placeholder && row.userId !== placeholder.id && (model !== "verification" || row.identifier !== email));
     }
     return true;
   }

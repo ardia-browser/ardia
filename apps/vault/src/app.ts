@@ -1,5 +1,6 @@
 import { Elysia } from "elysia";
 import type { ServerRequest } from "srvx";
+import { VERIFICATION_HOURS, parseKdf } from "./auth.ts";
 import type { Auth } from "./auth.ts";
 import type { VaultRepository } from "./repository.ts";
 import { vaultRoutes } from "./routes.ts";
@@ -11,6 +12,9 @@ const RESEND_PATH = "/api/auth/send-verification-email";
 const SIGN_UP_PATH = "/api/auth/sign-up/email";
 export const RESENDS_PER_WINDOW = 3;
 export const RESEND_WINDOW_MS = 10 * 60_000;
+export const SIGN_UPS_PER_WINDOW = 5;
+export const SIGN_UP_WINDOW_MS = 60 * 60_000;
+export const UNVERIFIED_RECLAIM_MS = VERIFICATION_HOURS * 60 * 60 * 1000;
 
 export const AUTH_ROUTES = new Set([
   `POST ${SIGN_UP_PATH}`,
@@ -24,10 +28,16 @@ export function authRouteAllowed(method: string, pathname: string): boolean {
   return AUTH_ROUTES.has(`${method.toUpperCase()} ${pathname}`);
 }
 
-async function signUpEmail(request: Request): Promise<string | null> {
+async function validSignUpEmail(request: Request): Promise<string | null> {
   try {
-    const body = (await request.clone().json()) as { email?: unknown };
-    return typeof body.email === "string" ? body.email.trim().toLowerCase() : null;
+    const body = (await request.clone().json()) as Record<string, unknown>;
+    if (typeof body.email !== "string") return null;
+    const email = body.email.trim().toLowerCase();
+    if (email.length < 3 || email.length > 320 || !email.includes("@")) return null;
+    if (typeof body.name !== "string" || !body.name.trim()) return null;
+    if (typeof body.password !== "string" || body.password.length !== 43) return null;
+    if (!parseKdf(body.kdf)) return null;
+    return email;
   } catch {
     return null;
   }
@@ -51,6 +61,7 @@ export function createApp(options: AppOptions) {
   const perUser = new RateLimiter(options.perUserPerMinute ?? 300, 60_000, now);
   const perIp = new RateLimiter(options.perIpPerMinute ?? 600, 60_000, now);
   const resends = new RateLimiter(RESENDS_PER_WINDOW, RESEND_WINDOW_MS, now);
+  const signUps = new RateLimiter(SIGN_UPS_PER_WINDOW, SIGN_UP_WINDOW_MS, now);
   const allowed = new Set(options.allowedOrigins);
   const https = options.baseURL.startsWith("https://");
   const reclaim = options.requireEmailVerification ?? false;
@@ -78,8 +89,12 @@ export function createApp(options: AppOptions) {
     if (!checked) return secured(json(413, { error: "the request is too large" }), cors, https);
     let response: Response;
     try {
-      const email = reclaim && pathname === SIGN_UP_PATH ? await signUpEmail(checked) : null;
-      if (email) await options.repo.reclaimUnverified(email);
+      const email = reclaim && pathname === SIGN_UP_PATH ? await validSignUpEmail(checked) : null;
+      if (email) {
+        const signUpLimit = signUps.take(ip ?? "unknown");
+        if (!signUpLimit.ok) return secured(json(429, { error: "too many requests" }, { "retry-after": String(signUpLimit.retryAfter) }), cors, https);
+        await options.repo.reclaimUnverified(email, new Date(now() - UNVERIFIED_RECLAIM_MS));
+      }
       response = isAuth ? await options.auth.handler(checked) : await app.handle(checked);
     } catch {
       response = json(500, { error: "the vault server hit a problem" });

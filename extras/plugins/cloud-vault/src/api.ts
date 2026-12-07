@@ -1,25 +1,15 @@
+import type { Envelope, Page, Stale } from "../../../../apps/vault/src/repository.ts";
 import type { KdfParams } from "./crypto.ts";
 import { isLoopback, parseOrigin } from "./matching.ts";
+
+export type { Envelope, Page, Stale };
 
 export type HttpRequest = { method: string; headers: Record<string, string>; body?: string; timeoutMs?: number };
 export type HttpResponse = { status: number; headers: Record<string, string>; body: string };
 export type Http = (url: string, init: HttpRequest) => Promise<HttpResponse>;
 
-export type Envelope = {
-  id: string;
-  kind: string;
-  version: number;
-  revision: number;
-  deleted: boolean;
-  data: string;
-  updatedAt: string;
-};
-
-export type Stale = { id: string; kind: string; version: number; revision: number; deleted: boolean };
-
 export type KeyRecord = { keyVersion: number; wrappedKey: string; kdf: KdfParams };
 export type Change = { id: string; kind: string; expectedVersion: number; data: string; deleted: boolean };
-export type Page = { items: Envelope[]; nextRevision: number; hasMore: boolean };
 export type SyncResult = Page & { applied: Envelope[] };
 export type SessionInfo = { userId: string; email: string; sessionId: string; expiresAt: string };
 export type Device = { id: string; createdAt: string; expiresAt: string; userAgent: string | null; current: boolean };

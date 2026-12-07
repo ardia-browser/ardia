@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { UNVERIFIED_RECLAIM_MS } from "../src/app.ts";
 import type { VerificationMessage } from "../src/auth.ts";
 import { ConfigError, readConfig } from "../src/config.ts";
 import { webhookSender } from "../src/mail.ts";
@@ -28,10 +29,25 @@ for (const store of STORES) {
     await h.close();
   });
 
-  test(`${store}: signing up over an unverified placeholder replaces it, ending its sessions and its emailed link`, async () => {
+  test(`${store}: an active or invalid sign-up never deletes a pending account; expired unverified placeholders are reclaimed cleanly`, async () => {
     const sent: VerificationMessage[] = [];
     const h = await harness(store, { requireEmailVerification: true, sendVerificationEmail: async (message) => void sent.push(message) });
+    h.clock.now = Date.now();
     const squatter = await signUp(h, "owner@example.com");
+
+    const invalid = await call(h, "POST", "/api/auth/sign-up/email", { email: "owner@example.com" });
+    assert.notEqual(invalid.status, 200);
+    assert.equal((await call(h, "GET", "/api/v1/vault/session", undefined, squatter.token)).status, 403);
+
+    const early = await call(h, "POST", "/api/auth/sign-up/email", { email: "Owner@Example.com", password: password("real owner"), name: "owner", kdf: KDF });
+    assert.notEqual(early.status, 200);
+    assert.equal((await call(h, "GET", "/api/v1/vault/session", undefined, squatter.token)).status, 403);
+
+    h.clock.now = Date.now() + UNVERIFIED_RECLAIM_MS + 60_000;
+    const stillInvalid = await call(h, "POST", "/api/auth/sign-up/email", { email: "owner@example.com" });
+    assert.notEqual(stillInvalid.status, 200);
+    assert.equal((await call(h, "GET", "/api/v1/vault/session", undefined, squatter.token)).status, 403);
+
     const again = await call(h, "POST", "/api/auth/sign-up/email", { email: "Owner@Example.com", password: password("real owner"), name: "owner", kdf: KDF });
     assert.equal(again.status, 200);
     const owner = { token: again.headers.get("set-auth-token") ?? again.body.token, userId: again.body.user.id };
@@ -54,12 +70,14 @@ for (const store of STORES) {
     await call(h, "GET", link.pathname + link.search);
     const keyed = await signUp(h, "keyed@example.com");
     assert.equal((await h.repo.createKey(keyed.userId, WRAPPED)).ok, true);
+    const future = new Date(Date.now() + UNVERIFIED_RECLAIM_MS + 60_000);
+    h.clock.now = future.getTime();
     for (const [email, account] of [["kept@example.com", verified], ["keyed@example.com", keyed]] as const) {
       const again = await call(h, "POST", "/api/auth/sign-up/email", { email, password: password("intruder"), name: email, kdf: KDF });
       assert.notEqual(again.body?.user?.id, account.userId);
       const session = await call(h, "GET", "/api/v1/vault/session", undefined, account.token);
       assert.notEqual(session.status, 401, email);
-      assert.equal(await h.repo.reclaimUnverified(email), false);
+      assert.equal(await h.repo.reclaimUnverified(email, future), false);
     }
     await h.close();
   });

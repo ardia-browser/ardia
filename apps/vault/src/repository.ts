@@ -49,7 +49,7 @@ export type AuditEvent = "key.created" | "key.rotated" | "items.synced" | "devic
 
 export interface VaultRepository {
   kdfForEmail(email: string): Promise<string | null>;
-  reclaimUnverified(email: string): Promise<boolean>;
+  reclaimUnverified(email: string, olderThan: Date): Promise<boolean>;
   getKey(userId: string): Promise<KeyRecord | null>;
   createKey(userId: string, wrappedKey: string): Promise<KeyWrite>;
   listItems(userId: string, since: number, limit: number, budget?: number): Promise<Page>;

@@ -158,7 +158,12 @@ pub fn candidates(state: &BrowserState, window: &str) -> (Vec<Row>, Vec<Row>) {
             )
         })
         .collect();
-    closed.extend(state.closed.groups.iter().map(|g| {
+    let own_profile_groups = state
+        .closed
+        .groups
+        .iter()
+        .filter(|g| state.lists_closed_group_in(w, g));
+    closed.extend(own_profile_groups.map(|g| {
         let first = g.tabs.first();
         (
             g.closed_at,

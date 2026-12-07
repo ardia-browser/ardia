@@ -116,6 +116,7 @@ struct MockState {
     tracing: bool,
     extension_popups: BTreeMap<String, String>,
     side_panels_on_action_click: HashSet<String>,
+    no_extension_views: bool,
     tabs_without_side_panels: HashSet<EngineTabId>,
     leave_prompts: BTreeMap<EngineTabId, LeaveAsker>,
     chosen_files: Vec<PathBuf>,
@@ -399,6 +400,7 @@ pub struct MockBrowserEngine {
     evaluator: RwLock<Option<Evaluator>>,
     gate: crate::mock_gate::ReplyGate,
     reported_backend: RwLock<EngineBackend>,
+    reports_quit_cancelled: std::sync::atomic::AtomicBool,
 }
 
 impl Default for MockBrowserEngine {
@@ -433,6 +435,7 @@ impl MockBrowserEngine {
             evaluator: RwLock::new(None),
             gate: crate::mock_gate::ReplyGate::default(),
             reported_backend: RwLock::new(EngineBackend::Mock),
+            reports_quit_cancelled: std::sync::atomic::AtomicBool::new(false),
         };
         engine.install_builtin_services();
         engine
@@ -446,6 +449,12 @@ impl MockBrowserEngine {
 
     pub fn reporting(self, backend: EngineBackend) -> Self {
         *self.reported_backend.write() = backend;
+        self
+    }
+
+    pub fn reporting_quit_cancellations(self, reports: bool) -> Self {
+        self.reports_quit_cancelled
+            .store(reports, std::sync::atomic::Ordering::Release);
         self
     }
 
@@ -601,6 +610,10 @@ impl MockBrowserEngine {
                 .insert(extension_id.to_owned(), url.to_owned()),
             None => state.extension_popups.remove(extension_id),
         };
+    }
+
+    pub fn set_extension_views_unsupported(&self, unsupported: bool) {
+        self.state.lock().no_extension_views = unsupported;
     }
 
     pub fn set_side_panel_on_action_click(&self, extension_id: &str, opens: bool) {
@@ -1128,6 +1141,11 @@ impl BrowserEngine for MockBrowserEngine {
         *self.reported_backend.read()
     }
 
+    fn reports_quit_cancelled(&self) -> bool {
+        self.reports_quit_cancelled
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     fn events(&self) -> &EventBus {
         &self.bus
     }
@@ -1626,6 +1644,11 @@ impl BrowserEngine for MockBrowserEngine {
         profile: EngineProfileId,
         kind: ExtensionViewKind,
     ) -> EngineResult<Option<EngineTabId>> {
+        if self.state.lock().no_extension_views {
+            return Err(EngineError::Unsupported(
+                "host extension views: this engine has no popup surface",
+            ));
+        }
         if !url.starts_with("chrome-extension://") {
             return Ok(None);
         }

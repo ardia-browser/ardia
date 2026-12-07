@@ -1002,6 +1002,11 @@ impl VisualTestContext {
         self.cx.test_window(self.window).0.lock().deep_color
     }
 
+    #[allow(missing_docs)]
+    pub fn window_kind(&mut self) -> crate::WindowKind {
+        self.cx.test_window(self.window).0.lock().kind.clone()
+    }
+
     /// Read the document path off the window (set by `Window#set_document_path`)
     pub fn document_path(&mut self) -> Option<std::path::PathBuf> {
         self.cx
@@ -1128,6 +1133,17 @@ impl VisualTestContext {
     #[allow(missing_docs)]
     pub fn titlebar_double_clicks(&self) -> usize {
         self.cx.test_window(self.window).titlebar_double_clicks()
+    }
+
+    #[allow(missing_docs)]
+    pub fn window_minimizes(&self) -> usize {
+        self.cx.test_window(self.window).minimizes()
+    }
+
+    #[allow(missing_docs)]
+    pub fn titlebar_double_click_counter(&self) -> impl Fn() -> usize + 'static {
+        let window = self.cx.test_window(self.window);
+        move || window.titlebar_double_clicks()
     }
 
     /// Returns the bounds of the element with the given debug selector.

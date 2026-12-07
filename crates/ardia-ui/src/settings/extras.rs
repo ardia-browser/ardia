@@ -284,6 +284,12 @@ pub fn official_in_settings(plugins: &[OfficialPlugin]) -> bool {
         .any(|p| p.state != OfficialPluginState::Unsupported)
 }
 
+pub fn official_offered(plugins: &[OfficialPlugin], name: &str) -> bool {
+    plugins
+        .iter()
+        .any(|p| p.name == name && p.state != OfficialPluginState::Unsupported)
+}
+
 pub fn official_plugins(view: &SettingsWindowView) -> Vec<OfficialPlugin> {
     view.host
         .official_plugins()
@@ -812,6 +818,42 @@ pub fn plugin_list_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
         );
     }
     vec![tagged("plugins-none".into(), none)]
+}
+
+pub fn access_cards(view: &SettingsWindowView) -> Option<AnyElement> {
+    let disclosures = view.host.access_disclosures();
+    if disclosures.is_empty() {
+        return None;
+    }
+    let p = view.look.p;
+    let emit = view.emit.clone();
+    let on_toggle: crate::plugins::disclosure::OnToggle =
+        std::rc::Rc::new(move |change, window, cx| {
+            emit.send(
+                cmd(format!(
+                    "access:{}",
+                    crate::plugins::disclosure::toggle_command(&change)
+                )),
+                window,
+                cx,
+            )
+        });
+    Some(
+        div()
+            .debug_selector(|| "plugins-access".to_owned())
+            .child(section(&p, "Plugin Access"))
+            .child(
+                TextButton::new("plugins-open-inspector", "Open Plugin Inspector", &p)
+                    .look(TextLook::Link)
+                    .on_click(view.emit.click(cmd("inspector"))),
+            )
+            .children(
+                disclosures
+                    .iter()
+                    .map(|found| crate::plugins::disclosure::card(found, &p, on_toggle.clone())),
+            )
+            .into_any_element(),
+    )
 }
 
 pub fn plugin_title(view: &SettingsWindowView) -> Option<SharedString> {
@@ -1358,36 +1400,39 @@ pub fn password_manager_popup(view: &SettingsWindowView, profile: &ProfileId) ->
         .when(open, |this| {
             this.child(
                 gpui::deferred(
-                    popover("popup-menu:passwordManager", false, MANAGER_POPUP_WIDTH, &p)
-                        .debug_selector(|| "popup-menu:passwordManager".into())
-                        .absolute()
-                        .top(px(POPUP_HEIGHT + 2.))
-                        .right_0()
-                        .children(options.into_iter().enumerate().flat_map(
-                            |(index, (choice, title, split))| {
-                                let emit = view.emit.clone();
-                                let msg = cmd(format!("manager:{}:{choice}", id.as_str()));
-                                let item = MenuRow::new(
-                                    SharedString::from(format!(
-                                        "popup-item:passwordManager:{index}"
-                                    )),
-                                    title,
-                                    &p,
-                                )
-                                .checked(choice == value)
-                                .on_click(move |_, window, cx| {
-                                    emit.send(Msg::CloseOverlays, window, cx);
-                                    emit.send(msg.clone(), window, cx);
-                                })
-                                .into_any_element();
-                                let mut out: Vec<AnyElement> = Vec::new();
-                                if split {
-                                    out.push(separator(&p).into_any_element());
-                                }
-                                out.push(item);
-                                out
-                            },
-                        )),
+                    popover(
+                        "popup-menu:passwordManager",
+                        p.glass,
+                        MANAGER_POPUP_WIDTH,
+                        &p,
+                    )
+                    .debug_selector(|| "popup-menu:passwordManager".into())
+                    .absolute()
+                    .top(px(POPUP_HEIGHT + 2.))
+                    .right_0()
+                    .children(options.into_iter().enumerate().flat_map(
+                        |(index, (choice, title, split))| {
+                            let emit = view.emit.clone();
+                            let msg = cmd(format!("manager:{}:{choice}", id.as_str()));
+                            let item = MenuRow::new(
+                                SharedString::from(format!("popup-item:passwordManager:{index}")),
+                                title,
+                                &p,
+                            )
+                            .checked(choice == value)
+                            .on_click(move |_, window, cx| {
+                                emit.send(Msg::CloseOverlays, window, cx);
+                                emit.send(msg.clone(), window, cx);
+                            })
+                            .into_any_element();
+                            let mut out: Vec<AnyElement> = Vec::new();
+                            if split {
+                                out.push(separator(&p).into_any_element());
+                            }
+                            out.push(item);
+                            out
+                        },
+                    )),
                 )
                 .with_priority(2),
             )
@@ -1464,6 +1509,9 @@ pub fn run(
         "howToAdd" => {
             view.extras.how_to_add = true;
         }
+        "inspector" => view
+            .host
+            .open_utility_window(crate::host::UtilityWindowKind::PluginInspector),
         "open" => {
             if !argument.is_empty() {
                 subpages::open_detail(view, Some(Detail::Plugin(argument.to_owned())), window, cx);
@@ -1477,6 +1525,12 @@ pub fn run(
             }
         }
         "off" => view.host.turn_plugin_off(argument.to_owned()),
+        "access" => {
+            if let Some(change) = crate::plugins::disclosure::parse_toggle_command(argument) {
+                ardia_telemetry::counts::count("plugin_access_toggled");
+                view.host.set_access_toggle(change);
+            }
+        }
         "log" => view.host.plugin_command(argument, PluginCommand::ShowLog),
         "restart" => view.host.plugin_command(argument, PluginCommand::Restart),
         "remove" => remove_plugin(view, argument.to_owned(), window, cx),
@@ -1597,7 +1651,7 @@ fn remove_plugin(
         .and_then(|plugins| plugins.removal_identity(&name));
     let answer = view
         .host
-        .confirm_attached(window, removal_question(&detail));
+        .confirm_attached(window, cx, removal_question(&detail));
     cx.spawn(async move |this, cx| {
         if !answer.await.unwrap_or(false) {
             ardia_telemetry::counts::add_for(consent.as_ref(), "plugin_removals_cancelled", 1);
@@ -1678,6 +1732,19 @@ mod tests {
             update: None,
             example: Some("ardia tabs".into()),
         }
+    }
+
+    #[test]
+    fn each_official_plugin_is_offered_by_its_own_entry() {
+        let mut ai = official(OfficialPluginState::ComingSoon);
+        ai.name = "ai".into();
+        let windows = [official(OfficialPluginState::Unsupported), ai];
+        assert!(official_in_settings(&windows));
+        assert!(!official_offered(&windows, "cli"));
+        assert!(official_offered(&windows, "ai"));
+        let linux = [official(OfficialPluginState::Available)];
+        assert!(official_offered(&linux, "cli"));
+        assert!(!official_offered(&linux, "ai"));
     }
 
     #[test]

@@ -831,7 +831,14 @@ impl AppCoordinator {
         let confirmed = {
             let mut bridge = self.bridge.lock();
             bridge.closing_tabs.insert(engine_tab);
-            bridge.leave_confirmed.remove(&engine_tab)
+            if bridge.leave_states.get(&engine_tab)
+                == Some(&crate::coordinator::LeaveState::Confirmed)
+            {
+                bridge.leave_states.remove(&engine_tab);
+                true
+            } else {
+                false
+            }
         };
         let closed = if confirmed {
             engine.close_now(engine_tab)
@@ -4167,22 +4174,15 @@ mod tests {
             };
             assert_eq!((window, command.as_str()), (&h.window, id));
         }
-        let safe_mode_key = press(0x53, "S", ctrl | Modifiers::OPTION | Modifiers::SHIFT);
+        let safe_mode_key = press(0x52, "R", ctrl | Modifiers::OPTION | Modifiers::SHIFT);
         assert!(
-            !h.app
-                .take_linux_page_shortcut(engine_window, &safe_mode_key),
-            "stock window leaves safe mode shortcut to the page"
+            !h.app.bridge.lock().chrome_recoverable.contains(&h.window),
+            "no plugin chrome is showing"
         );
-        assert!(h.app.take_effects().is_empty());
-        h.app
-            .bridge
-            .lock()
-            .chrome_recoverable
-            .insert(h.window.clone());
         assert!(
             h.app
                 .take_linux_page_shortcut(engine_window, &safe_mode_key),
-            "recoverable window claims safe mode shortcut from the page"
+            "a focused page always hands the Safe Mode chord to Ardia"
         );
         let safe_effects = h.app.take_effects();
         assert!(matches!(
@@ -4268,6 +4268,60 @@ mod tests {
     }
 
     #[test]
+    fn the_safe_mode_chord_is_taken_from_a_focused_mac_page_before_it_can_swallow_it() {
+        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
+        let key = |characters: &str, modifiers: Modifiers, kind: KeyEventKind| KeyEvent {
+            kind,
+            key_code: 15,
+            characters: String::new(),
+            characters_ignoring_modifiers: characters.to_owned(),
+            modifiers,
+            is_repeat: false,
+        };
+        let safe = Modifiers::COMMAND | Modifiers::OPTION | Modifiers::SHIFT;
+        let h = SlotApp::build(EngineBackend::Mac, false);
+        let engine_window = h.app.engine_window(&h.window).expect("attached");
+        h.app.take_effects();
+        let policy = crate::policy::AppPolicy::new(Arc::downgrade(&h.app), Vec::new());
+        assert!(ardia_engine::HostPolicy::pre_handle_key(
+            &policy,
+            engine_window,
+            &key("R", safe, KeyEventKind::Down)
+        ));
+        let effects = h.app.take_effects();
+        assert!(
+            matches!(
+                effects.as_slice(),
+                [ShellEffect::RunCommand { window, command, .. }]
+                    if window == &h.window && command == ardia_ui::keybindings::SAFE_MODE_COMMAND
+            ),
+            "{effects:?}"
+        );
+        for (characters, modifiers, kind) in [
+            ("R", safe, KeyEventKind::Up),
+            (
+                "R",
+                Modifiers::COMMAND | Modifiers::SHIFT,
+                KeyEventKind::Down,
+            ),
+            ("S", safe, KeyEventKind::Down),
+        ] {
+            assert!(
+                !h.app
+                    .take_mac_safe_mode_key(engine_window, &key(characters, modifiers, kind))
+            );
+        }
+        assert!(h.app.take_effects().is_empty());
+        let linux = SlotApp::build(EngineBackend::Linux, false);
+        let linux_window = linux.app.engine_window(&linux.window).expect("attached");
+        assert!(
+            !linux
+                .app
+                .take_mac_safe_mode_key(linux_window, &key("R", safe, KeyEventKind::Down))
+        );
+    }
+
+    #[test]
     fn a_shortcut_a_linux_page_leaves_alone_runs_ardias_command_not_chromiums() {
         let _scope = crate::control_scope::ControlScope::isolated();
         use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
@@ -4337,6 +4391,72 @@ mod tests {
                 .app
                 .take_linux_unhandled_page_key(engine_window, &press(0x4A, "j", ctrl)),
             "only the Linux engine hands Ardia the keys a page left alone"
+        );
+    }
+
+    #[test]
+    fn chrome_extensions_opened_from_chrome_settings_joins_ardias_tabs_on_windows() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let _telemetry = crate::telemetry::test_client::start_isolated(true);
+        let h = SlotApp::build(EngineBackend::Windows, false);
+        h.slots(Vec::new());
+        let settings = h.calls_of("tab.create")[0]["key"]
+            .as_str()
+            .expect("the first tab has a key")
+            .to_owned();
+        let tabs_in_window = |h: &SlotApp| {
+            h.app
+                .store()
+                .snapshot()
+                .window(h.window.as_str())
+                .map_or(0, |w| w.tab_ids.len())
+        };
+        let before = tabs_in_window(&h);
+        let _ = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
+        h.engine_sends(
+            "tab.opened",
+            json!({
+                "adopt": "ardiacore:71", "url": "chrome://extensions/", "foreground": true,
+                "window": false, "profile": "", "opener": settings, "parent": "0", "fromClick": false
+            }),
+        );
+        h.wait_until(|h| tabs_in_window(h) == before + 1);
+        assert_eq!(
+            tabs_in_window(&h),
+            before + 1,
+            "chrome://extensions, opened from chrome://settings, is listed in the window"
+        );
+        assert!(
+            h.calls_of("tab.create")
+                .iter()
+                .any(|args| args["adopt"] == "ardiacore:71"),
+            "the Windows engine moves Chromium's tab into Ardia's tab instead of closing it"
+        );
+        assert!(h.calls_of("tab.discard").is_empty());
+        let state = h.app.store().snapshot();
+        let settings_tab = state
+            .tab(h.tab.as_str())
+            .expect("the chrome://settings tab");
+        let adopted = state
+            .active_tab(h.window.as_str())
+            .expect("the window shows a tab");
+        assert_ne!(adopted.id, h.tab, "the adopted tab comes to the front");
+        assert_eq!(
+            crate::webui_pages::webui_page(&adopted.url).as_deref(),
+            Some("extensions"),
+            "the front tab is chrome://extensions, not {}",
+            adopted.url
+        );
+        assert_eq!(adopted.window_id, h.window);
+        assert_eq!(
+            adopted.profile_id, settings_tab.profile_id,
+            "it stays in the space chrome://settings was open in"
+        );
+        assert_eq!(adopted.opener_id.as_ref(), Some(&h.tab));
+        let counts = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
+        assert!(
+            counts.get("linux_engine_tabs_adopted").is_none(),
+            "a Windows adoption never counts as a Linux one: {counts:?}"
         );
     }
 

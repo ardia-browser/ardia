@@ -82,7 +82,7 @@ mod visual_effect;
 pub use a11y::A11ySubtreeBuilder;
 pub use liquid_glass::PaintLiquidGlass;
 use native_view::NativeViewState;
-pub use native_view::{NativeView, NativeViewId};
+pub use native_view::{NativeView, NativeViewId, NativeViewInputStep};
 pub use visual_effect::PaintVisualEffect;
 
 use self::a11y::A11y;
@@ -355,6 +355,18 @@ pub struct FocusOutEvent {
 slotmap::new_key_type! {
     /// A globally unique identifier for a focusable element.
     pub struct FocusId;
+}
+
+thread_local! {
+    static MOUSE_DOWN_SERIAL: Cell<u64> = const { Cell::new(0) };
+}
+
+#[allow(missing_docs)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PressMark {
+    pub serial: u64,
+    pub clicks: usize,
+    pub target: &'static str,
 }
 
 thread_local! {
@@ -1652,6 +1664,7 @@ pub struct Window {
     pub(crate) mouse_position: Point<Pixels>,
     pub(crate) mouse_hit_test: HitTest,
     pointer_exited: bool,
+    press_mark: Option<PressMark>,
     pointer_exits: u64,
     last_drag_move: Option<(Point<Pixels>, MouseButton, Modifiers)>,
     modifiers: Modifiers,
@@ -2983,6 +2996,7 @@ impl Window {
             mouse_position,
             mouse_hit_test: HitTest::default(),
             pointer_exited: false,
+            press_mark: None,
             pointer_exits: 0,
             last_drag_move: None,
             modifiers,
@@ -3735,6 +3749,11 @@ impl Window {
     #[allow(missing_docs)]
     pub fn native_view_placements_shown(&self) -> bool {
         self.platform_window.native_view_placements_shown()
+    }
+
+    #[allow(missing_docs)]
+    pub fn take_native_view_waits_gave_up(&self) -> u32 {
+        self.platform_window.take_native_view_waits_gave_up()
     }
 
     #[allow(missing_docs)]
@@ -4646,6 +4665,21 @@ impl Window {
         self.modifiers
     }
 
+    #[allow(missing_docs)]
+    pub fn mouse_down_serial(&self) -> u64 {
+        MOUSE_DOWN_SERIAL.with(Cell::get)
+    }
+
+    #[allow(missing_docs)]
+    pub fn mark_press(&mut self, target: &'static str, clicks: usize) -> Option<PressMark> {
+        let mark = PressMark {
+            serial: self.mouse_down_serial(),
+            clicks,
+            target,
+        };
+        self.press_mark.replace(mark)
+    }
+
     /// Returns true if the last input event was keyboard-based (key press, tab navigation, etc.)
     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
     pub fn last_input_was_keyboard(&self) -> bool {
@@ -4880,6 +4914,10 @@ impl Window {
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
+        if self.platform_window.routes_native_view_input() {
+            self.platform_window
+                .set_native_view_input(&self.native_view_input_steps());
+        }
         let submitted = crate::fast::composition::present(self);
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
@@ -8450,6 +8488,9 @@ impl Window {
     /// Dispatch a mouse, keyboard, or touch event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+        if matches!(event, PlatformInput::MouseDown(_)) {
+            MOUSE_DOWN_SERIAL.with(|serial| serial.set(serial.get().wrapping_add(1)));
+        }
         if let Some(result) = crate::fast::beyond_window::outside_press::dispatch(self, &event, cx)
         {
             return result;
@@ -8539,6 +8580,7 @@ impl Window {
                             cursor_offset: position,
                             cursor_style: None,
                             external_payload_source: None,
+                            external_payload_over_native_views: false,
                         });
                     }
                     PlatformInput::MouseMove(MouseMoveEvent {
@@ -8680,13 +8722,37 @@ impl Window {
         if mouse_move.pressed_button != Some(MouseButton::Left) {
             return;
         }
-        if Bounds::new(Point::default(), self.viewport_size).contains(&mouse_move.position) {
+        self.offer_drag_to_platform_at(mouse_move.position, cx);
+    }
+
+    /// Offers the active drag to the platform again where the pointer is now, as a mouse move
+    /// there would. A drag registered with
+    /// [`crate::Interactivity::external_file_drag_payload`] whose files weren't ready when the
+    /// pointer left the window or reached a native view calls this once they are, so it is handed
+    /// over without waiting for the pointer to move.
+    pub fn offer_active_drag_to_platform(&mut self, cx: &mut App) {
+        let position = self.mouse_position();
+        self.offer_drag_to_platform_at(position, cx);
+    }
+
+    fn offer_drag_to_platform_at(&mut self, position: Point<Pixels>, cx: &mut App) {
+        let Some(drag) = cx
+            .active_drag
+            .as_ref()
+            .filter(|drag| drag.external_payload_source.is_some())
+        else {
             return;
-        }
+        };
+        let leaves_over_native_views = drag.external_payload_over_native_views;
         if !self.platform_window.can_start_external_drag() {
             return;
         }
-        let Some(payload_source) = cx
+        if Bounds::new(Point::default(), self.viewport_size).contains(&position)
+            && !(leaves_over_native_views && self.hit_test_native_view(position).is_some())
+        {
+            return;
+        }
+        let Some(mut payload_source) = cx
             .active_drag
             .as_mut()
             .and_then(|drag| drag.external_payload_source.take())
@@ -8694,6 +8760,9 @@ impl Window {
             return;
         };
         let Some(payload) = payload_source(self, cx) else {
+            if leaves_over_native_views && let Some(drag) = cx.active_drag.as_mut() {
+                drag.external_payload_source = Some(payload_source);
+            }
             return;
         };
         if self.platform_window.start_external_drag(&payload)

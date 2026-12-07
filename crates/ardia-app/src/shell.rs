@@ -163,6 +163,7 @@ fn utility_title(kind: UtilityWindowKind) -> &'static str {
         UtilityWindowKind::Import => "Import",
         UtilityWindowKind::Onboarding => "Welcome to Ardia",
         UtilityWindowKind::Intro => "Ardia",
+        UtilityWindowKind::PluginInspector => ardia_ui::plugins::inspector::TITLE,
     }
 }
 
@@ -755,6 +756,7 @@ impl Shell {
         {
             return;
         }
+        self.coordinator.theme_stale();
         if let Some(host) = host
             && !self.coordinator.host_alive(&window, host)
         {
@@ -894,7 +896,9 @@ impl Shell {
         let opening = match kind {
             UtilityWindowKind::Settings => Some(ardia_profile::FrameSlot::Settings),
             UtilityWindowKind::Onboarding => Some(ardia_profile::FrameSlot::Onboarding),
-            UtilityWindowKind::Import | UtilityWindowKind::Intro => None,
+            UtilityWindowKind::Import
+            | UtilityWindowKind::Intro
+            | UtilityWindowKind::PluginInspector => None,
         }
         .map(ardia_profile::window_opening);
         let opened = match kind {
@@ -908,6 +912,7 @@ impl Shell {
             UtilityWindowKind::Import => ardia_ui::open_import_window(ui, cx),
             UtilityWindowKind::Onboarding => ardia_ui::open_onboarding_window(ui, cx),
             UtilityWindowKind::Intro => ardia_ui::open_intro_window(ui, cx),
+            UtilityWindowKind::PluginInspector => ardia_ui::open_plugin_inspector_window(cx),
         };
         if let Some(opening) = opening {
             opening.opened(opened.as_ref().map_or(0, |h| h.window_id().as_u64()));
@@ -1270,6 +1275,7 @@ pub fn install(
     if crate::hidden_frames::nudges_hidden_windows(coordinator.config().background) {
         crate::hidden_frames::keep_drawing(cx);
     }
+    crate::plugins::v3::install_ui(cx, &coordinator);
     let mut shell = Shell::new(coordinator.clone(), mode);
     coordinator.show_windows_before_tabs();
     coordinator.start();

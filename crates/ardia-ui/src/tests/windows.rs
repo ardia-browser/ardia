@@ -499,6 +499,65 @@ fn settings_popups_pick_values_and_use_native_menus_when_available(cx: &mut Test
     }
 }
 
+struct DrawnAs;
+
+impl DrawnAs {
+    fn on(platform: Platform) -> DrawnAs {
+        crate::window::caption_buttons::draw_as(Some(platform));
+        DrawnAs
+    }
+}
+
+impl Drop for DrawnAs {
+    fn drop(&mut self) {
+        crate::window::caption_buttons::draw_as(None);
+    }
+}
+
+#[gpui::test]
+fn linux_settings_choose_native_buttons_traffic_lights_or_none(cx: &mut TestAppContext) {
+    use ardia_state::settings::WindowButtons;
+    let _linux = DrawnAs::on(Platform::Linux);
+    let mut s = Win::settings(cx);
+    s.reveal("appearance.windowButtons");
+    assert!(s.has("popup:appearance.windowButtons"));
+    for (pick, expected) in [
+        ("trafficLights", WindowButtons::TrafficLights),
+        ("hidden", WindowButtons::Hidden),
+        ("native", WindowButtons::Native),
+    ] {
+        s.host.take_calls();
+        s.host.set_menu_pick(Some(Some(pick.into())));
+        s.click("popup:appearance.windowButtons");
+        let menus = s.map_calls(|c| match c {
+            HostCall::ShowMenu(it) => Some(it),
+            _ => None,
+        });
+        let offered: Vec<_> = menus[0]
+            .iter()
+            .map(|i| (i.id.as_str(), i.title.as_str()))
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                ("native", "Native"),
+                ("trafficLights", "Traffic lights"),
+                ("hidden", "Hidden"),
+            ]
+        );
+        assert_eq!(s.cfg().window_buttons, expected, "{pick}");
+    }
+    let row = rows::find("appearance.windowButtons").expect("the row");
+    let settings = Settings::default();
+    for platform in [Platform::Mac, Platform::Windows] {
+        let _drawn = DrawnAs::on(platform);
+        assert!(
+            !row.shown_in(&settings, &rows::System::default()),
+            "{platform:?} has no window buttons choice"
+        );
+    }
+}
+
 #[gpui::test]
 #[cfg(target_os = "macos")]
 fn the_custom_clean_up_sheet_checks_and_saves_its_time(cx: &mut TestAppContext) {
@@ -961,4 +1020,43 @@ fn onboarding_imports_watch_only_their_own_run_and_keep_completed_results(cx: &m
             .map(|p| (p.run, p.source.clone(), p.succeeded()))
     });
     assert_eq!(shown, Some((8, "Safari".to_owned(), true)));
+}
+
+fn opened_kind<V: 'static>(w: &mut Win<'_, V>) -> gpui::WindowKind {
+    VisualTestContext::from_window(w.handle.into(), w.cx).window_kind()
+}
+
+#[gpui::test]
+fn settings_import_and_little_ardia_float_over_the_browser_on_linux(cx: &mut TestAppContext) {
+    let floating = if cfg!(target_os = "linux") {
+        gpui::WindowKind::Floating
+    } else {
+        gpui::WindowKind::Normal
+    };
+    {
+        let mut settings = Win::settings(cx);
+        assert_eq!(opened_kind(&mut settings), floating, "Settings");
+    }
+    {
+        let mut import = Win::<ImportWindowView>::open_with(
+            cx,
+            |h| h.set_import_browsers(None),
+            open_import_window,
+        );
+        assert_eq!(opened_kind(&mut import), floating, "Import");
+    }
+    {
+        let (mut little, _) = open_little(cx, |_| {});
+        assert_eq!(opened_kind(&mut little), floating, "Little Ardia");
+    }
+    {
+        let mut onboarding = Win::onboarding(cx, |_| {});
+        assert_eq!(
+            opened_kind(&mut onboarding),
+            gpui::WindowKind::Normal,
+            "Onboarding opens before any browser window, so it stays an ordinary window"
+        );
+    }
+    let alert = crate::alert::window_options(gpui::Bounds::default());
+    assert_eq!(alert.kind, floating, "an alert");
 }

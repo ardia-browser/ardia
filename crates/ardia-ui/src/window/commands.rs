@@ -1265,6 +1265,12 @@ impl BrowserWindowView {
                 self.open_internal(PageKind::History, window, cx);
                 cx.notify();
             }
+            Command::PluginInspector => send(
+                self,
+                Msg::Utility(UtilityWindowKind::PluginInspector),
+                window,
+                cx,
+            ),
             Command::PinExtensions => send(self, Msg::PinDialog(true), window, cx),
             Command::AddExtension => send(
                 self,
@@ -1480,7 +1486,12 @@ impl BrowserWindowView {
             }
             Command::Cast => {
                 if let Some(tab) = tab {
-                    send(self, Msg::Cast(tab), window, cx);
+                    send(
+                        self,
+                        Msg::Cast(crate::host::CastCommand::Show(tab)),
+                        window,
+                        cx,
+                    );
                 }
             }
             Command::Share => {
@@ -1548,7 +1559,8 @@ impl BrowserWindowView {
                     .filter(|tab| self.state.tab(tab.as_str()).is_some())
                     .or(tab)
                 {
-                    self.host.toggle_page_engine(tab);
+                    self.host
+                        .page_engine_command(crate::host::PageEngineCommand::Toggle(tab));
                 }
             }
             Command::ReportProblem => {

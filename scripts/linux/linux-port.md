@@ -785,7 +785,8 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   platform.
 - **Modes.** package.py sets every directory and executable to 0755 and every other file to 0644 before archiving,
   so a package built under a umask of 002, Ubuntu's default, matches one built under 022.
-- **Compression.** package.py streams the tar through `xz -T0 -6`, every core at once.
+- **Compression.** package.py streams the tar through `xz -T0 -6`, every core at once (`xz -T0 -0` with `--fast`, which
+  only CI's throwaway packages use).
 - **Archive contents.**
   - `bin/ardia`;
   - `lib/ardia/ardia`, the engine's `chrome` renamed so the browser's processes are named `ardia`, and the Chromium
@@ -1761,9 +1762,9 @@ API and the web shell that used it.
 
 - **What reaches Ardia's UI.** Permission requests, password save and update offers, save-address,
   update-address and local save-card offers, and external-app ("open in app") requests from a tab the window
-  shows. A WebContents no window shows keeps Chromium's own UI. `chromium-linux-page-prompts.patch` adds the
-  hooks the Mac layer writes in with `engine/ardiacore/apply.sh` (the permission prompt factory, the File System
-  Access restore dialog, the external-protocol dialog, PermissionRequestManager's tab activation), forwards each
+  shows. A WebContents no window shows keeps Chromium's own UI. `chromium-page-prompt-hooks.patch`, which every
+  platform takes, adds the hooks (the permission prompt factory, the File System Access restore dialog, the
+  external-protocol dialog, PermissionRequestManager's tab activation); `chromium-linux-page-prompts.patch` forwards each
   `AutofillBubbleHandlerImpl::Show*Bubble` for those tabs, and tells Ardia when Chromium hides its password
   bubble. The engine side is `ac_linux_page_prompts*.cc`, a port of the Mac's `ac_permissions.mm`,
   `ac_password_prompt.mm`, `ac_autofill_prompt.mm` and `ac_external_apps.mm`.

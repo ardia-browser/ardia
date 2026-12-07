@@ -53,6 +53,7 @@ use wayland_protocols::wp::primary_selection::zv1::client::{
     zwp_primary_selection_device_manager_v1, zwp_primary_selection_device_v1,
     zwp_primary_selection_source_v1,
 };
+use wayland_protocols::wp::single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1;
 use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::{
     ContentHint, ContentPurpose,
 };
@@ -252,6 +253,8 @@ pub struct Globals {
     pub shm: wl_shm::WlShm,
     pub seat: wl_seat::WlSeat,
     pub viewporter: Option<wp_viewporter::WpViewporter>,
+    pub single_pixel_buffer:
+        Option<wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1>,
     pub subcompositor: Option<wl_subcompositor::WlSubcompositor>,
     pub fractional_scale_manager:
         Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
@@ -306,6 +309,7 @@ impl Globals {
                 .bind(&qh, 1..=6, ())
                 .context("Wayland compositor does not provide xdg_wm_base")?,
             viewporter: globals.bind(&qh, 1..=1, ()).ok(),
+            single_pixel_buffer: globals.bind(&qh, 1..=1, ()).ok(),
             subcompositor: globals.bind(&qh, 1..=1, ()).ok(),
             fast_subcompositor: globals.bind(&qh, 1..=1, ()).ok(),
             fractional_scale_manager: globals.bind(&qh, 1..=1, ()).ok(),
@@ -409,6 +413,7 @@ pub(crate) struct WaylandClientState {
     button_pressed: Option<MouseButton>,
     mouse_focused_window: Option<WaylandWindowStatePtr>,
     keyboard_focused_window: Option<WaylandWindowStatePtr>,
+    last_active_window: Option<WaylandWindowStatePtr>,
     loop_handle: LoopHandle<'static, ()>,
     cursor_style: Option<CursorStyle>,
     cursor_hidden_window: Option<WaylandWindowStatePtr>,
@@ -427,6 +432,7 @@ pub(crate) struct WaylandClientState {
     keyboard_moved_in_batch: bool,
     host: Option<HostDisplay>,
     pointer_native_view: Option<(Rc<super::WaylandNativeViews>, gpui::NativeViewId)>,
+    pointer_native_location: Option<Point<Pixels>>,
 }
 
 type HostQueue = Rc<RefCell<wayland_client::EventQueue<WaylandClientStatePtr>>>;
@@ -742,6 +748,30 @@ pub struct ClickState {
     current_count: usize,
 }
 
+impl ClickState {
+    fn press(&mut self, button: MouseButton, location: Point<Pixels>, now: Instant) -> usize {
+        let continues = now.saturating_duration_since(self.last_click) < DOUBLE_CLICK_INTERVAL
+            && self.last_mouse_button == Some(button)
+            && is_within_click_distance(self.last_location, location);
+        self.current_count = if continues { self.current_count + 1 } else { 1 };
+        self.last_click = now;
+        self.last_mouse_button = Some(button);
+        self.last_location = location;
+        self.current_count
+    }
+
+    fn interrupt(&mut self) {
+        self.last_mouse_button = None;
+        self.current_count = 0;
+    }
+
+    fn note_raw_press(&mut self, over_gpui: bool, button_state: wl_pointer::ButtonState) {
+        if !over_gpui && button_state == wl_pointer::ButtonState::Pressed {
+            self.interrupt();
+        }
+    }
+}
+
 pub(crate) struct KeyRepeat {
     characters_per_second: u32,
     delay: Duration,
@@ -927,6 +957,14 @@ pub(crate) enum PendingActivation {
 }
 
 impl WaylandClientState {
+    fn floating_parent(&self) -> Option<WaylandWindowStatePtr> {
+        crate::linux::toplevel_role::floating_parent(
+            self.keyboard_focused_window.clone(),
+            self.last_active_window.clone(),
+            |window| window.is_floating() || window.toplevel().is_none(),
+        )
+    }
+
     fn consume_startup_activation_token(&mut self, surface: &wl_surface::WlSurface) {
         let Some(startup_activation_token) = self.startup_activation_token.take() else {
             return;
@@ -944,6 +982,17 @@ impl WaylandClientState {
 pub struct WaylandClientStatePtr(Weak<RefCell<WaylandClientState>>);
 
 impl WaylandClientStatePtr {
+    pub(crate) fn floating_parent_for(
+        &self,
+        floating: &WaylandWindowStatePtr,
+    ) -> Option<WaylandWindowStatePtr> {
+        let client = self.0.upgrade()?;
+        let state = client.borrow();
+        state
+            .floating_parent()
+            .filter(|parent| !parent.ptr_eq(floating))
+    }
+
     pub fn get_client(&self) -> Rc<RefCell<WaylandClientState>> {
         self.0
             .upgrade()
@@ -1350,6 +1399,11 @@ impl WaylandClientStatePtr {
         {
             state.cursor_hidden_window = Some(window);
         }
+        if let Some(window) = state.last_active_window.take()
+            && !window.ptr_eq(&closed_window)
+        {
+            state.last_active_window = Some(window);
+        }
         drop(state);
         crate::fast::popup_host::wayland::window_closed(&closed_window);
     }
@@ -1706,6 +1760,7 @@ impl WaylandConnection {
             button_pressed: None,
             mouse_focused_window: None,
             keyboard_focused_window: None,
+            last_active_window: None,
             loop_handle: handle.clone(),
             enter_token: None,
             cursor_style: None,
@@ -1725,6 +1780,7 @@ impl WaylandConnection {
             keyboard_moved_in_batch: false,
             host: None,
             pointer_native_view: None,
+            pointer_native_location: None,
         }));
 
         // From here on, `Drop` removes whatever was registered if a later step fails.
@@ -1962,7 +2018,15 @@ impl WaylandConnection {
                 });
                 (Some(parent), popup_grab.flatten())
             }
-            _ => (state.keyboard_focused_window.clone(), None),
+            kind => (
+                crate::linux::toplevel_role::opening_parent(
+                    crate::linux::toplevel_role::ToplevelRole::of(kind),
+                    state.keyboard_focused_window.clone(),
+                    state.last_active_window.clone(),
+                    |window| window.is_floating() || window.toplevel().is_none(),
+                ),
+                None,
+            ),
         };
 
         let target_output = params.display_id.and_then(|display_id| {
@@ -2328,6 +2392,7 @@ delegate_noop!(WaylandClientStatePtr: ignore zwp_text_input_manager_v3::ZwpTextI
 delegate_noop!(WaylandClientStatePtr: ignore org_kde_kwin_blur::OrgKdeKwinBlur);
 delegate_noop!(WaylandClientStatePtr: ignore wp_viewporter::WpViewporter);
 delegate_noop!(WaylandClientStatePtr: ignore wp_viewport::WpViewport);
+delegate_noop!(WaylandClientStatePtr: ignore wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1);
 
 impl Dispatch<WlCallback, ObjectId> for WaylandClientStatePtr {
     fn event(
@@ -2730,6 +2795,12 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
             wl_keyboard::Event::Enter { surface, .. } => {
                 state.keyboard_focused_window = get_window(&mut state, &surface.id());
                 state.enter_token = Some(());
+                if let Some(window) = state.keyboard_focused_window.clone()
+                    && window.toplevel().is_some()
+                    && !window.is_floating()
+                {
+                    state.last_active_window = Some(window);
+                }
 
                 if let Some(window) = state.keyboard_focused_window.clone() {
                     drop(state);
@@ -3103,6 +3174,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 state.button_pressed = None;
 
                 state.pointer_native_view = super::native_view_of_surface(&surface.id());
+                state.pointer_native_location = state
+                    .pointer_native_view
+                    .is_some()
+                    .then(|| point(px(surface_x as f32), px(surface_y as f32)));
                 if let Some(window) =
                     crate::fast::composition::wayland::get_pointer_window(&mut state, &surface.id())
                 {
@@ -3137,6 +3212,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
             }
             wl_pointer::Event::Leave { .. } => {
                 state.pointer_native_view = None;
+                state.pointer_native_location = None;
                 if let Some(focused_window) = state.mouse_focused_window.clone() {
                     let input = PlatformInput::MouseExited(MouseExitEvent {
                         position: state.mouse_location.unwrap(),
@@ -3159,6 +3235,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 ..
             } => {
                 if state.mouse_focused_window.is_none() {
+                    if state.pointer_native_view.is_some() {
+                        state.pointer_native_location =
+                            Some(point(px(surface_x as f32), px(surface_y as f32)));
+                    }
                     return;
                 }
                 state.mouse_location = Some(crate::fast::composition::wayland::pointer_position(
@@ -3229,14 +3309,41 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         focused_surface,
                     );
                 }
+                let over_gpui = state.mouse_focused_window.is_some();
+                state.click.note_raw_press(over_gpui, button_state);
                 let button = linux_button_to_gpui(button);
                 let Some(button) = button else { return };
                 if state.mouse_focused_window.is_none() {
                     if button_state == wl_pointer::ButtonState::Pressed
                         && let Some((views, id)) = state.pointer_native_view.clone()
                     {
+                        let caught = state
+                            .pointer_native_location
+                            .and_then(|local| views.window_position(id, local))
+                            .and_then(|position| {
+                                let window = get_window(&mut state, &views.parent_surface())?;
+                                window
+                                    .catches_page_click(position)
+                                    .then_some((window, position))
+                            });
+                        let modifiers = state.modifiers;
                         drop(state);
                         views.notify_focused(id);
+                        if let Some((window, position)) = caught {
+                            window.handle_input(PlatformInput::MouseDown(MouseDownEvent {
+                                button,
+                                position,
+                                modifiers,
+                                click_count: 1,
+                                first_mouse: false,
+                            }));
+                            window.handle_input(PlatformInput::MouseUp(MouseUpEvent {
+                                button,
+                                position,
+                                modifiers,
+                                click_count: 1,
+                            }));
+                        }
                     }
                     return;
                 }
@@ -3266,26 +3373,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                                 state = client.borrow_mut();
                             }
                         }
-                        let click_elapsed = state.click.last_click.elapsed();
-
-                        if click_elapsed < DOUBLE_CLICK_INTERVAL
-                            && state
-                                .click
-                                .last_mouse_button
-                                .is_some_and(|prev_button| prev_button == button)
-                            && is_within_click_distance(
-                                state.click.last_location,
-                                state.mouse_location.unwrap(),
-                            )
-                        {
-                            state.click.current_count += 1;
-                        } else {
-                            state.click.current_count = 1;
-                        }
-
-                        state.click.last_click = Instant::now();
-                        state.click.last_mouse_button = Some(button);
-                        state.click.last_location = state.mouse_location.unwrap();
+                        let location = state.mouse_location.unwrap();
+                        state.click.press(button, location, Instant::now());
 
                         state.button_pressed = Some(button);
 
@@ -3930,6 +4019,47 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+
+    fn fresh_clicks(now: Instant) -> ClickState {
+        ClickState {
+            last_click: now,
+            last_mouse_button: None,
+            last_location: Point::default(),
+            current_count: 0,
+        }
+    }
+
+    #[test]
+    fn a_press_on_a_native_page_breaks_the_click_sequence() {
+        let start = Instant::now();
+        let at = point(px(40.0), px(10.0));
+        let soon = start + Duration::from_millis(100);
+        let mut clicks = fresh_clicks(start);
+        assert_eq!(clicks.press(MouseButton::Left, at, start), 1);
+        assert_eq!(clicks.press(MouseButton::Left, at, soon), 2);
+        let mut clicks = fresh_clicks(start);
+        assert_eq!(clicks.press(MouseButton::Left, at, start), 1);
+        clicks.interrupt();
+        assert_eq!(clicks.press(MouseButton::Left, at, soon), 1);
+    }
+
+    #[test]
+    fn any_raw_press_outside_gpui_breaks_the_click_sequence_even_with_an_unmapped_button() {
+        const BTN_TASK: u32 = 0x117;
+        assert_eq!(linux_button_to_gpui(BTN_TASK), None);
+        let start = Instant::now();
+        let at = point(px(40.0), px(10.0));
+        let soon = start + Duration::from_millis(100);
+        let mut clicks = fresh_clicks(start);
+        assert_eq!(clicks.press(MouseButton::Left, at, start), 1);
+        clicks.note_raw_press(false, wl_pointer::ButtonState::Released);
+        clicks.note_raw_press(true, wl_pointer::ButtonState::Pressed);
+        assert_eq!(clicks.press(MouseButton::Left, at, soon), 2);
+        let mut clicks = fresh_clicks(start);
+        assert_eq!(clicks.press(MouseButton::Left, at, start), 1);
+        clicks.note_raw_press(false, wl_pointer::ButtonState::Pressed);
+        assert_eq!(clicks.press(MouseButton::Left, at, soon), 1);
+    }
 
     fn repeat_of(keycode: u32, target: RepeatTarget) -> (KeyRepeat, u64, xkb::Keycode) {
         let keycode = xkb::Keycode::from(keycode);

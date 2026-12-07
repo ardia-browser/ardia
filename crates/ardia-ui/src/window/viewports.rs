@@ -11,8 +11,6 @@ use gpui::{
 
 use crate::content::web_slot::PageSlots;
 
-pub const MAX_MOUNTED_VIEWPORTS: usize = 16;
-
 #[derive(Default)]
 struct Mounts {
     declared: Vec<(TabId, f32)>,
@@ -24,11 +22,25 @@ struct Mounts {
     taken: Vec<TabId>,
     background: Option<Hsla>,
     private: bool,
-    bounds: HashMap<TabId, Bounds<Pixels>>,
-    measured: HashMap<TabId, Bounds<Pixels>>,
+    bounds: HashMap<TabId, Measure>,
+    measured: HashMap<TabId, Measure>,
     duplicates: u64,
     foreign: u64,
+    capped: u64,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Measure {
+    laid_out: Bounds<Pixels>,
+    shown: Bounds<Pixels>,
+}
+
+pub fn shown_part(bounds: Bounds<Pixels>, mask: Bounds<Pixels>) -> Bounds<Pixels> {
+    bounds.intersect(&mask)
+}
+
+pub const MAX_VIEWPORTS_PER_WINDOW: usize = 16;
+pub const MIN_AWAKE_EDGE: f32 = 1.0;
 
 thread_local! {
     static MOUNTS: RefCell<HashMap<gpui::WindowId, Mounts>> = RefCell::new(HashMap::new());
@@ -40,6 +52,40 @@ pub struct ViewportReport {
     pub live: Vec<TabId>,
     pub duplicates: u64,
     pub foreign: u64,
+    pub capped: u64,
+}
+
+pub fn on_screen(bounds: Option<Bounds<Pixels>>, viewport: gpui::Size<Pixels>) -> bool {
+    let Some(bounds) = bounds else {
+        return false;
+    };
+    let width = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    if !(width.is_finite() && height.is_finite())
+        || width < MIN_AWAKE_EDGE
+        || height < MIN_AWAKE_EDGE
+    {
+        return false;
+    }
+    let left = f32::from(bounds.origin.x);
+    let top = f32::from(bounds.origin.y);
+    left < f32::from(viewport.width)
+        && top < f32::from(viewport.height)
+        && left + width > 0.0
+        && top + height > 0.0
+}
+
+pub(crate) fn awake(
+    window: gpui::WindowId,
+    mounted: &[TabId],
+    viewport: gpui::Size<Pixels>,
+) -> Vec<TabId> {
+    mounted
+        .iter()
+        .filter(|tab| on_screen(shown(window, tab), viewport))
+        .take(MAX_VIEWPORTS_PER_WINDOW)
+        .cloned()
+        .collect()
 }
 
 pub(crate) struct Frame {
@@ -120,7 +166,7 @@ pub(crate) fn publish_drawn(window: gpui::WindowId, drawn: HashMap<TabId, AnyEle
     });
 }
 
-pub(crate) fn measured(window: gpui::WindowId, tab: &TabId) -> Option<Bounds<Pixels>> {
+fn measure(window: gpui::WindowId, tab: &TabId) -> Option<Measure> {
     MOUNTS.with_borrow(|all| {
         let mounts = all.get(&window)?;
         mounts
@@ -131,16 +177,33 @@ pub(crate) fn measured(window: gpui::WindowId, tab: &TabId) -> Option<Bounds<Pix
     })
 }
 
-fn record_bounds(window: gpui::WindowId, tab: &TabId, bounds: Bounds<Pixels>) -> bool {
+pub(crate) fn measured(window: gpui::WindowId, tab: &TabId) -> Option<Bounds<Pixels>> {
+    measure(window, tab).map(|measure| measure.laid_out)
+}
+
+fn shown(window: gpui::WindowId, tab: &TabId) -> Option<Bounds<Pixels>> {
+    measure(window, tab).map(|measure| measure.shown)
+}
+
+fn record_bounds(
+    window: gpui::WindowId,
+    tab: &TabId,
+    laid_out: Bounds<Pixels>,
+    mask: Bounds<Pixels>,
+) -> bool {
     MOUNTS.with_borrow_mut(|all| {
         let Some(mounts) = all.get_mut(&window) else {
             return false;
         };
+        let measure = Measure {
+            laid_out,
+            shown: shown_part(laid_out, mask),
+        };
         let moved = mounts
             .measured
             .get(tab)
-            .is_none_or(|known| *known != bounds);
-        mounts.bounds.insert(tab.clone(), bounds);
+            .is_none_or(|known| *known != measure);
+        mounts.bounds.insert(tab.clone(), measure);
         moved
     })
 }
@@ -149,7 +212,7 @@ fn redeclare(window: gpui::WindowId, tab: &TabId, radius: f32) {
     MOUNTS.with_borrow_mut(|all| {
         if let Some(mounts) = all.get_mut(&window)
             && mounts.allowed.contains(tab)
-            && mounts.declared.len() < MAX_MOUNTED_VIEWPORTS
+            && mounts.declared.len() < MAX_VIEWPORTS_PER_WINDOW
             && !mounts.declared.iter().any(|(kept, _)| kept == tab)
         {
             mounts.declared.push((tab.clone(), radius));
@@ -184,6 +247,7 @@ pub(crate) fn sweep() -> impl IntoElement {
 }
 
 pub(crate) fn forget(window: gpui::WindowId) {
+    crate::window::viewport_devtools::forget(window);
     MOUNTS.with_borrow_mut(|all| all.remove(&window));
 }
 
@@ -202,6 +266,7 @@ pub fn report(window: gpui::WindowId) -> ViewportReport {
                     .collect(),
                 duplicates: mounts.duplicates,
                 foreign: mounts.foreign,
+                capped: mounts.capped,
             })
             .unwrap_or_default()
     })
@@ -216,6 +281,7 @@ enum Placement {
     },
     Duplicate,
     Foreign,
+    Capped,
 }
 
 fn place(window: gpui::WindowId, tab: &TabId, radius: f32) -> Placement {
@@ -231,9 +297,12 @@ fn place(window: gpui::WindowId, tab: &TabId, radius: f32) -> Placement {
             mounts.duplicates += 1;
             return Placement::Duplicate;
         }
-        if mounts.declared.len() >= MAX_MOUNTED_VIEWPORTS {
-            mounts.foreign += 1;
-            return Placement::Foreign;
+        if mounts.declared.len() >= MAX_VIEWPORTS_PER_WINDOW {
+            if mounts.capped == 0 {
+                ardia_telemetry::counts::count("tab_viewports_capped");
+            }
+            mounts.capped += 1;
+            return Placement::Capped;
         }
         mounts.declared.push((tab.clone(), radius));
         Placement::Live {
@@ -296,6 +365,7 @@ impl TabViewport {
             Placement::Live { .. } => "tab-viewport",
             Placement::Duplicate => "tab-viewport-duplicate",
             Placement::Foreign => "tab-viewport-unavailable",
+            Placement::Capped => "tab-viewport-capped",
         };
         let selector = format!("{kind}:{}", self.tab);
         let shell = div()
@@ -316,9 +386,27 @@ impl TabViewport {
                     window.request_animation_frame();
                 }
                 let shell = shell.when_some(background, |shell, fill| shell.bg(fill));
-                match drawn {
-                    Some(drawn) => shell.child(drawn).into_any_element(),
-                    None => shell
+                let docked = crate::window::viewport_devtools::docked_split(
+                    id,
+                    &self.tab,
+                    measured(id, &self.tab),
+                );
+                match (drawn, docked) {
+                    (Some(drawn), _) => {
+                        crate::window::viewport_focus::activates_on_press(shell, &self.tab)
+                            .child(drawn)
+                            .into_any_element()
+                    }
+                    (None, Some((docked, split))) => shell
+                        .child(crate::window::viewport_devtools::panes(
+                            &self.tab,
+                            view,
+                            docked,
+                            split,
+                            PageSlots::current(window),
+                        ))
+                        .into_any_element(),
+                    (None, None) => shell
                         .when_some(PageSlots::current(window), |shell, slots| {
                             shell.child(slots.measure(&self.tab))
                         })
@@ -328,7 +416,9 @@ impl TabViewport {
                         .into_any_element(),
                 }
             }
-            Placement::Duplicate | Placement::Foreign => shell.into_any_element(),
+            Placement::Duplicate | Placement::Foreign | Placement::Capped => {
+                shell.into_any_element()
+            }
         }
     }
 }
@@ -367,7 +457,14 @@ impl Element for TabViewport {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        if self.live && record_bounds(window.window_handle().window_id(), &self.tab, bounds) {
+        if self.live
+            && record_bounds(
+                window.window_handle().window_id(),
+                &self.tab,
+                bounds,
+                window.content_mask().bounds,
+            )
+        {
             window.defer(cx, |window, _| window.refresh());
         }
         if let Some(child) = self.child.as_mut() {
@@ -392,47 +489,5 @@ impl Element for TabViewport {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn place_caps_live_mounts_per_window() {
-        let window = gpui::WindowId::from(9101u64);
-        let tabs: Vec<TabId> = (0..(MAX_MOUNTED_VIEWPORTS + 4))
-            .map(|ix| TabId::new(format!("tab-{ix}")))
-            .collect();
-        MOUNTS.with_borrow_mut(|all| {
-            all.insert(window, Mounts::default());
-        });
-        let _ = begin_frame(
-            window,
-            tabs.iter().cloned(),
-            Vec::new(),
-            gpui::hsla(0.0, 0.0, 0.0, 1.0),
-            false,
-        );
-        let mut live = 0;
-        let mut refused = 0;
-        for tab in &tabs {
-            match place(window, tab, 0.0) {
-                Placement::Live { .. } => live += 1,
-                Placement::Foreign => refused += 1,
-                Placement::Duplicate => panic!("distinct tabs should not be duplicates"),
-            }
-        }
-        assert_eq!(live, MAX_MOUNTED_VIEWPORTS);
-        assert_eq!(refused, 4);
-        let extra = TabId::new(format!("tab-{}", MAX_MOUNTED_VIEWPORTS + 1));
-        redeclare(window, &extra, 0.0);
-        let frame = begin_frame(
-            window,
-            tabs.iter().cloned(),
-            Vec::new(),
-            gpui::hsla(0.0, 0.0, 0.0, 1.0),
-            false,
-        );
-        assert_eq!(frame.mounted.len(), MAX_MOUNTED_VIEWPORTS);
-        assert_eq!(report(window).foreign, 4);
-        forget(window);
-    }
-}
+#[path = "viewports_tests.rs"]
+mod tests;

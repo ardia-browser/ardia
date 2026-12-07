@@ -22,6 +22,7 @@ use std::{
 pub(crate) struct TestWindowState {
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) deep_color: bool,
+    pub(crate) kind: crate::WindowKind,
     pub(crate) handle: AnyWindowHandle,
     display: Rc<dyn PlatformDisplay>,
     pub(crate) title: Option<String>,
@@ -55,6 +56,8 @@ pub(crate) struct TestWindowState {
     insets_callback: Option<Box<dyn FnMut(WindowInsets)>>,
     virtual_keyboard_requests: usize,
     titlebar_double_clicks: usize,
+    minimizes: usize,
+    maximized: bool,
     virtual_keyboard_dismissals: usize,
     moved_callback: Option<Box<dyn FnMut()>>,
     display_changed_callback: Option<Box<dyn FnMut()>>,
@@ -131,6 +134,7 @@ impl TestWindow {
         Self(Rc::new(Mutex::new(TestWindowState {
             bounds: params.bounds,
             deep_color,
+            kind: params.kind.clone(),
             display,
             platform,
             handle,
@@ -155,6 +159,8 @@ impl TestWindow {
             insets_callback: None,
             virtual_keyboard_requests: 0,
             titlebar_double_clicks: 0,
+            minimizes: 0,
+            maximized: false,
             virtual_keyboard_dismissals: 0,
             moved_callback: None,
             display_changed_callback: None,
@@ -313,6 +319,10 @@ impl TestWindow {
 
     pub fn titlebar_double_clicks(&self) -> usize {
         self.0.lock().titlebar_double_clicks
+    }
+
+    pub fn minimizes(&self) -> usize {
+        self.0.lock().minimizes
     }
 
     pub fn virtual_keyboard_dismissals(&self) -> usize {
@@ -576,7 +586,7 @@ impl PlatformWindow for TestWindow {
     }
 
     fn is_maximized(&self) -> bool {
-        false
+        self.0.lock().maximized
     }
 
     fn content_size(&self) -> Size<Pixels> {
@@ -739,11 +749,12 @@ impl PlatformWindow for TestWindow {
     }
 
     fn minimize(&self) {
-        unimplemented!()
+        self.0.lock().minimizes += 1;
     }
 
     fn zoom(&self) {
-        unimplemented!()
+        let mut lock = self.0.lock();
+        lock.maximized = !lock.maximized;
     }
 
     fn toggle_fullscreen(&self) {

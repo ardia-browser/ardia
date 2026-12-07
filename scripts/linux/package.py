@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -42,6 +43,8 @@ PT_INTERP = 3
 CLI_PLATFORM = 'linux-x64'
 VERSION_PATTERN = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$')
 REQUIRED = runtime_files.REQUIRED
+XZ_LEVEL = 6
+FAST_XZ_LEVEL = 0
 
 
 def check_content_blocker(source):
@@ -205,7 +208,7 @@ def carries_hand_off(engine):
     return False
 
 
-def package(output, app_lib, destination, content_blocker=None, version=None, cli=None, deb=None, appimage=None, update_verify=None, rpm=None, flatpak=None, plugin_host=None, plugin_launcher=None, xz_level=6):
+def package(output, app_lib, destination, content_blocker=None, version=None, cli=None, deb=None, appimage=None, update_verify=None, rpm=None, flatpak=None, plugin_host=None, plugin_launcher=None, xz_level=None, fast=False, flatpak_repo=None):
     if version is not None:
         check_version(version)
     if deb is not None:
@@ -220,7 +223,7 @@ def package(output, app_lib, destination, content_blocker=None, version=None, cl
         if version is None:
             raise ValueError('a package with an .rpm needs --version')
         linux_formats.rpm_version(version)
-    if flatpak is not None:
+    if flatpak is not None or flatpak_repo is not None:
         if version is None:
             raise ValueError('a package with a Flatpak needs --version')
         linux_formats.rpm_version(version)
@@ -247,7 +250,7 @@ def package(output, app_lib, destination, content_blocker=None, version=None, cl
         raise ValueError(f'{ENGINE_BROWSER_NAME} has no second-launch hand-off, which a browser named {BROWSER_NAME} needs: '
                          "Chromium's singleton only recognises a running browser named chrome")
     runtime_files.check_shared_wayland(output)
-    for path in (destination, deb, appimage, rpm, flatpak):
+    for path in (destination, deb, appimage, rpm, flatpak, flatpak_repo):
         if path is not None and path.exists():
             raise ValueError(f'refusing to overwrite {path}')
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -316,26 +319,37 @@ def package(output, app_lib, destination, content_blocker=None, version=None, cl
         if plugin_launcher is not None:
             check_plugin_launcher(runtime / 'ardia-plugin-launcher')
         normalize_modes(root)
-        tasks = [(write_archive, (root, destination, xz_level))]
+        if xz_level is None:
+            xz_level = FAST_XZ_LEVEL if fast else XZ_LEVEL
+        tasks = [('tar.xz', write_archive, (root, destination, xz_level))]
         if deb is not None:
-            tasks.append((linux_formats.build_deb, (root, deb, version)))
+            tasks.append(('deb', linux_formats.build_deb, (root, deb, version, fast)))
         if appimage is not None:
-            tasks.append((linux_formats.build_appimage, (root, appimage)))
+            tasks.append(('AppImage', linux_formats.build_appimage, (root, appimage, None, fast)))
         if rpm is not None:
-            tasks.append((linux_formats.build_rpm, (root, rpm, version)))
+            tasks.append(('rpm', linux_formats.build_rpm, (root, rpm, version, linux_formats.RPM_FAST_PAYLOAD if fast else linux_formats.RPM_PAYLOAD)))
         if flatpak is not None:
-            tasks.append((linux_formats.build_flatpak_from_dir, (root, flatpak, version)))
+            tasks.append(('Flatpak', linux_formats.build_flatpak_from_dir, (root, flatpak, version)))
+        if flatpak_repo is not None:
+            tasks.append(('Flatpak repo', linux_formats.export_flatpak_repo_from_dir, (root, flatpak_repo, version)))
         if len(tasks) == 1:
-            tasks[0][0](*tasks[0][1])
+            timed(*tasks[0])
         else:
             with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
-                futures = [pool.submit(fn, *fn_args) for fn, fn_args in tasks]
+                futures = [pool.submit(timed, *task) for task in tasks]
                 for future in futures:
                     future.result()
     return destination
 
 
-def write_archive(root, destination, xz_level=6):
+def timed(label, build, build_args):
+    started = time.monotonic()
+    result = build(*build_args)
+    print(f'package.py: {label} built in {time.monotonic() - started:.1f}s', file=sys.stderr, flush=True)
+    return result
+
+
+def write_archive(root, destination, xz_level=XZ_LEVEL):
     with destination.open('xb') as handle:
         try:
             xz = subprocess.Popen(['xz', '-T0', f'-{xz_level}', '-c'], stdin=subprocess.PIPE, stdout=handle)
@@ -363,7 +377,9 @@ def main():
     parser.add_argument('--app-lib', type=pathlib.Path, required=True, help='the libardia_app_host.so library built from crates/ardia-app-host, bundled as lib/ardia/libardia_app.so')
     parser.add_argument('--plugin-host', type=pathlib.Path, help='optional ardia-plugin-host executable to bundle in lib/ardia/ardia-plugin-host')
     parser.add_argument('--destination', type=pathlib.Path, required=True)
-    parser.add_argument('--xz-level', type=int, choices=range(10), default=6)
+    parser.add_argument('--xz-level', type=int, choices=range(10), help=f'the tarball\'s xz level (default {XZ_LEVEL}, or {FAST_XZ_LEVEL} with --fast)')
+    parser.add_argument('--fast', action='store_true', help='compress every format quickly (xz -0, dpkg-deb zstd -1, AppImage zstd -1, rpm zstd -1), for CI '
+                                                            'packages that are tested and thrown away; release.sh never passes it')
     parser.add_argument('--content-blocker', type=pathlib.Path, help='prepared uBlock Origin directory from crates/ardia-app/resources/ubo.sh, bundled in lib/ardia/Resources/Extensions/ublock')
     parser.add_argument('--version', help='the Ardia version, written to lib/ardia/VERSION')
     parser.add_argument('--cli', type=pathlib.Path, help=f'the ardia-cli-<version>-{CLI_PLATFORM}.tar.gz to bundle in lib/ardia/cli (needs --version)')
@@ -374,6 +390,8 @@ def main():
     parser.add_argument('--without-plugin-launcher', action='store_true', help='build a package with no lib/ardia/ardia-plugin-launcher, where desktop plugins cannot run')
     parser.add_argument('--rpm', type=pathlib.Path, help='also build an .rpm at this path (rpmbuild; needs --version)')
     parser.add_argument('--flatpak', type=pathlib.Path, help='also build a Flatpak bundle at this path (flatpak-builder; needs --version)')
+    parser.add_argument('--flatpak-repo', type=pathlib.Path, help='also build the Flatpak into an OSTree repository at this path, without the single-file bundle\'s '
+                                                                   'slow LZMA compression, for CI install tests (flatpak-builder; needs --version); release.sh never passes it')
     args = parser.parse_args()
     if args.plugin_launcher is None and not args.without_plugin_launcher:
         parser.error('a package needs --plugin-launcher (packages/plugin-broker/plugins.md says how to build it), or --without-plugin-launcher for one that runs no desktop plugins')
@@ -381,9 +399,9 @@ def main():
         parser.error('--plugin-launcher and --without-plugin-launcher contradict each other')
     if args.cli is not None and args.version is None:
         parser.error('--cli needs --version')
-    for flag in ('deb', 'rpm', 'flatpak'):
+    for flag in ('deb', 'rpm', 'flatpak', 'flatpak_repo'):
         if getattr(args, flag) is not None and args.version is None:
-            parser.error(f'--{flag} needs --version')
+            parser.error(f'--{flag.replace("_", "-")} needs --version')
     try:
         blocker = args.content_blocker.resolve() if args.content_blocker else None
         cli = args.cli.resolve() if args.cli else None
@@ -398,8 +416,10 @@ def main():
             print('package.py: no --plugin-launcher, so this package has no lib/ardia/ardia-plugin-launcher and desktop plugins cannot run', file=sys.stderr)
         rpm = args.rpm.resolve() if args.rpm else None
         flatpak = args.flatpak.resolve() if args.flatpak else None
+        flatpak_repo = args.flatpak_repo.resolve() if args.flatpak_repo else None
         print(package(args.out.resolve(), args.app_lib.resolve(), args.destination.resolve(), blocker, args.version, cli, deb, appimage,
-                      update_verify=update_verify, rpm=rpm, flatpak=flatpak, plugin_host=plugin_host, plugin_launcher=plugin_launcher, xz_level=args.xz_level))
+                      update_verify=update_verify, rpm=rpm, flatpak=flatpak, plugin_host=plugin_host, plugin_launcher=plugin_launcher, xz_level=args.xz_level, fast=args.fast,
+                      flatpak_repo=flatpak_repo))
     except (ValueError, OSError, json.JSONDecodeError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 

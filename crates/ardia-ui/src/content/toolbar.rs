@@ -575,11 +575,19 @@ fn popover_is(c: &Chrome, popover: &Popover) -> bool {
 
 fn page_button(bar: &Bar, tab: &Tab) -> AnyElement {
     let c = bar.c;
+    let on_this_tab = |command: &'static str| {
+        let activate = (!c.is_active(&tab.id)).then(|| {
+            Msg::Store(ardia_state::Action::ActivateTab {
+                tab: tab.id.clone(),
+            })
+        });
+        activate
+            .into_iter()
+            .chain([Msg::command(command)])
+            .collect::<Vec<_>>()
+    };
     if c.state.settings.show_bookmarks {
-        let bookmarked = c
-            .state
-            .bookmarks_of(&tab.profile_id)
-            .is_some_and(|tree| tree.find_url(&tab.url).is_some());
+        let bookmarked = crate::bookmarks_bar::tab_is_bookmarked(c.state, tab);
         bar.field(
             "url-bookmark",
             if bookmarked {
@@ -587,16 +595,16 @@ fn page_button(bar: &Bar, tab: &Tab) -> AnyElement {
             } else {
                 Icon::Bookmark
             },
-            if bookmarked {
-                SharedString::new_static("Remove Bookmark")
-            } else {
-                crate::content::find_bar::with_shortcut(
-                    "Bookmark This Page",
-                    crate::keybindings::hint(c.state, "bookmarkPage"),
-                )
-            },
+            crate::content::find_bar::with_shortcut(
+                if bookmarked {
+                    "Edit Bookmark"
+                } else {
+                    "Bookmark This Page"
+                },
+                crate::keybindings::hint(c.state, "bookmarkPage"),
+            ),
             false,
-            vec![crate::bookmarks_bar::toggle_message(c, tab)],
+            on_this_tab("bookmarkPage"),
         )
     } else {
         bar.field(
@@ -607,7 +615,7 @@ fn page_button(bar: &Bar, tab: &Tab) -> AnyElement {
                 crate::keybindings::hint(c.state, "copyUrl"),
             ),
             false,
-            vec![Msg::command("copyUrl")],
+            on_this_tab("copyUrl"),
         )
     }
 }
@@ -1383,7 +1391,10 @@ fn trailing_row(
                                 ),
                                 c.p,
                             )
-                            .on_click(c.emit.click(Msg::Cast(tab.id.clone()))),
+                            .on_click(
+                                c.emit
+                                    .click(Msg::Cast(crate::host::CastCommand::Show(tab.id.clone()))),
+                            ),
                     ),
             )
         })
@@ -1899,11 +1910,7 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
         .w(px(pane.width))
         .h(px(row.height))
         .on_mouse_down(MouseButton::Left, |event, window, _| {
-            if event.click_count >= 2 {
-                window.titlebar_double_click();
-            } else {
-                crate::sidebar::header::move_window_natively(window);
-            }
+            crate::sidebar::header::titlebar_press(event, window)
         })
         .child({
             let (top_left, top_right) = band_corners(c.layout.frame.radius);

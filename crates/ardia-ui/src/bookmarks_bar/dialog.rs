@@ -86,6 +86,7 @@ pub struct Fields {
 pub enum Dialog {
     Added {
         bookmark: BookmarkId,
+        editing: bool,
         fields: Fields,
     },
     AllTabs {
@@ -241,7 +242,13 @@ pub fn open_editor(
     set_dialog(ctx, dialog, &name, window, cx);
 }
 
-pub fn open_added(ctx: &BarCtx, bookmark: BookmarkId, window: &mut Window, cx: &mut App) {
+pub fn open_added(
+    ctx: &BarCtx,
+    bookmark: BookmarkId,
+    editing: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let tree = ctx.tree();
     let node = tree
         .as_deref()
@@ -253,6 +260,7 @@ pub fn open_added(ctx: &BarCtx, bookmark: BookmarkId, window: &mut Window, cx: &
     let subscriptions = vec![listen(ctx, &name, done, done, cx)];
     let dialog = Dialog::Added {
         bookmark,
+        editing,
         fields: Fields {
             expanded: expanded_for(tree.as_deref(), folder.as_ref()),
             name: name.clone(),
@@ -364,7 +372,9 @@ pub fn done(ctx: &BarCtx, cx: &mut App) {
         ui.dialog.take()
     });
     match taken {
-        Some(Dialog::Added { bookmark, fields }) => {
+        Some(Dialog::Added {
+            bookmark, fields, ..
+        }) => {
             let name = fields.name.read(cx).text().trim().to_owned();
             let folder = fields.folder;
             let node = ctx
@@ -608,81 +618,94 @@ pub fn render_prompt(
     let p = ctx.p;
     let ink = sheet_ink(&p);
     let (cancel, create) = (ctx.clone(), ctx.clone());
-    let panel = gpui::visual_effect(gpui::VisualEffectMaterial::Sheet)
-        .blending(gpui::VisualEffectBlending::WithinWindow)
-        .appearance(crate::primitives::theme_bridge::backdrop_appearance(
-            p.surface_dark,
-        ))
-        .id("bookmark-prompt")
-        .debug_selector(|| "bookmark-prompt".into())
-        .occlude()
-        .relative()
-        .w(px(PROMPT_WIDTH))
-        .h(px(PROMPT_HEIGHT))
-        .rounded(px(PROMPT_RADIUS))
-        .bg(ink.panel)
-        .border(px(0.5))
-        .border_color(p.panel_border)
-        .shadow(crate::primitives::tokens::shadows(
-            &crate::primitives::tokens::shadow::DIALOG,
-            p.dark,
-        ))
-        .on_click(|_, _, cx| cx.stop_propagation())
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(PROMPT_RADIUS))
-                .bg(ink.panel.opacity(PROMPT_TINT)),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(px(PROMPT_TITLE_LEFT))
-                .top(px(PROMPT_TITLE_TOP))
-                .text_size(px(crate::primitives::tokens::type_size::body()))
-                .line_height(px(crate::primitives::tokens::line_height::body()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(ink.text)
-                .child("New Folder"),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(px(PROMPT_FIELD_LEFT - PROMPT_RING))
-                .top(px(PROMPT_FIELD_TOP - PROMPT_RING))
-                .w(px(PROMPT_FIELD_WIDTH + PROMPT_RING * 2.))
-                .h(px(PROMPT_FIELD_HEIGHT + PROMPT_RING * 2.))
-                .rounded(px(radius::control() + PROMPT_RING))
-                .border(px(PROMPT_RING))
-                .border_color(ink.ring)
-                .child(
-                    div()
-                        .size_full()
-                        .rounded(px(radius::control()))
-                        .bg(ink.field)
-                        .px(px(PROMPT_FIELD_INSET))
-                        .flex()
-                        .items_center()
-                        .child(div().flex_1().min_w_0().child(field)),
-                ),
-        )
-        .child(prompt_button(
+    let contents: [AnyElement; 4] = [
+        div()
+            .absolute()
+            .left(px(PROMPT_TITLE_LEFT))
+            .top(px(PROMPT_TITLE_TOP))
+            .text_size(px(crate::primitives::tokens::type_size::body()))
+            .line_height(px(crate::primitives::tokens::line_height::body()))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(ink.text)
+            .child("New Folder")
+            .into_any_element(),
+        div()
+            .absolute()
+            .left(px(PROMPT_FIELD_LEFT - PROMPT_RING))
+            .top(px(PROMPT_FIELD_TOP - PROMPT_RING))
+            .w(px(PROMPT_FIELD_WIDTH + PROMPT_RING * 2.))
+            .h(px(PROMPT_FIELD_HEIGHT + PROMPT_RING * 2.))
+            .rounded(px(radius::control() + PROMPT_RING))
+            .border(px(PROMPT_RING))
+            .border_color(ink.ring)
+            .child(
+                div()
+                    .size_full()
+                    .rounded(px(radius::control()))
+                    .bg(ink.field)
+                    .px(px(PROMPT_FIELD_INSET))
+                    .flex()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(field)),
+            )
+            .into_any_element(),
+        prompt_button(
             "bookmark-prompt-cancel",
             "Cancel",
             PROMPT_BUTTON_LEFT,
             ink.button,
             ink.text,
             move |cx| cancel_prompt(&cancel, cx),
-        ))
-        .child(prompt_button(
+        ),
+        prompt_button(
             "bookmark-prompt-create",
             "Create",
             PROMPT_BUTTON_LEFT + PROMPT_BUTTON_WIDTH + PROMPT_BUTTON_GAP,
             ink.default_button,
             gpui::white(),
             move |cx| submit_prompt(&create, cx),
-        ));
+        ),
+    ];
+    let panel = if p.glass {
+        crate::primitives::controls::glass_panel("bookmark-prompt", true, PROMPT_RADIUS, &p)
+            .debug_selector(|| "bookmark-prompt".into())
+            .occlude()
+            .w(px(PROMPT_WIDTH))
+            .h(px(PROMPT_HEIGHT))
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .children(contents)
+            .into_any_element()
+    } else {
+        gpui::visual_effect(gpui::VisualEffectMaterial::Sheet)
+            .blending(gpui::VisualEffectBlending::WithinWindow)
+            .appearance(crate::primitives::theme_bridge::backdrop_appearance(
+                p.surface_dark,
+            ))
+            .id("bookmark-prompt")
+            .debug_selector(|| "bookmark-prompt".into())
+            .occlude()
+            .relative()
+            .w(px(PROMPT_WIDTH))
+            .h(px(PROMPT_HEIGHT))
+            .rounded(px(PROMPT_RADIUS))
+            .bg(ink.panel)
+            .border(px(0.5))
+            .border_color(p.panel_border)
+            .shadow(crate::primitives::tokens::shadows(
+                &crate::primitives::tokens::shadow::DIALOG,
+                p.dark,
+            ))
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(PROMPT_RADIUS))
+                    .bg(ink.panel.opacity(PROMPT_TINT)),
+            )
+            .children(contents)
+            .into_any_element()
+    };
     Some(
         deferred(
             anchored().position(point(px(0.), px(0.))).child(
@@ -820,7 +843,16 @@ pub fn render(
     let template = template(ctx);
     let mut body: Vec<AnyElement> = Vec::new();
     let (title, width, placed): (SharedString, f32, bool) = match dialog {
-        Dialog::Added { .. } => ("Bookmark Added".into(), ADDED_WIDTH, true),
+        Dialog::Added { editing, .. } => (
+            if *editing {
+                "Edit Bookmark"
+            } else {
+                "Bookmark Added"
+            }
+            .into(),
+            ADDED_WIDTH,
+            true,
+        ),
         Dialog::AllTabs { tabs, .. } => (
             format!("Bookmark {} Tabs", tabs.len()).into(),
             ADDED_WIDTH,
@@ -987,14 +1019,16 @@ pub fn render(
     .w(px(width))
     .p(px(space::XL))
     .on_click(|_, _, cx| cx.stop_propagation())
-    .child(
+    .child({
+        let named = title.clone();
         div()
+            .debug_selector(move || format!("bookmark-dialog-title:{named}"))
             .text_size(px(title_size))
             .line_height(px(if title_size > 13. { 20. } else { 16. }))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.text)
-            .child(title),
-    )
+            .child(title)
+    })
     .children(body);
     let escape = ctx.clone();
     let panel = crate::primitives::sheets::SheetFocus::new("bookmark-dialog", panel).on_dismiss(

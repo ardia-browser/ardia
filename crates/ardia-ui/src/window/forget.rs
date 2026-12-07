@@ -48,6 +48,8 @@ pub fn forget_window(window: &WindowId, cx: &mut App) {
     crate::sidebar::tab_row::forget_window(key);
     crate::sidebar::strip_hover::forget_window(key);
     crate::sidebar::list_motion::forget_window(key);
+    crate::sidebar::active_indicator::forget_window(key);
+    crate::sidebar::tab_badge_motion::forget_window(key);
     crate::sidebar::group_list::forget_window(key);
     crate::sidebar::forget_window(key);
     crate::sidebar::tab_switcher::forget_window(key);
@@ -86,6 +88,7 @@ pub fn forget_window(window: &WindowId, cx: &mut App) {
     crate::media::mini_player::forget_window(key);
     crate::bookmarks_bar::forget_window(window, cx);
     crate::plugins::side_panel::forget_window(window, cx);
+    crate::chrome_slots::forget_window_views(key);
     if cx.has_global::<crate::omnibox::key_loss::BarKeyLoss>() {
         cx.global_mut::<crate::omnibox::key_loss::BarKeyLoss>()
             .forget(window);
@@ -103,6 +106,8 @@ pub(crate) fn kept_for(window: &WindowId, cx: &App) -> Vec<(&'static str, usize)
         crate::sidebar::tab_row::kept_for(key),
         crate::sidebar::strip_hover::kept_for(key),
         crate::sidebar::list_motion::kept_for(key),
+        crate::sidebar::active_indicator::kept_for(key),
+        crate::sidebar::tab_badge_motion::kept_for(key),
         crate::sidebar::group_list::kept_for(key),
         crate::sidebar::kept_for(key),
         crate::sidebar::tab_switcher::kept_for(key),
@@ -144,6 +149,7 @@ pub(crate) fn kept_for(window: &WindowId, cx: &App) -> Vec<(&'static str, usize)
         crate::media::mini_player::kept_for(key),
         crate::bookmarks_bar::kept_for(window, cx),
         crate::plugins::side_panel::kept_for(window, cx),
+        crate::chrome_slots::kept_window_views(key),
     ]
     .into_iter()
     .flatten()

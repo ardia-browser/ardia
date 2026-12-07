@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +55,8 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
@@ -314,13 +317,12 @@ private fun MaterialExpressiveMenuContent(
     onDismiss: () -> Unit,
 ) {
     var pageKeys by remember { mutableStateOf<List<SubmenuKey>>(emptyList()) }
-    val scrollStates = remember { mutableMapOf<List<SubmenuKey>, ScrollState>() }
+    val scrollStates = remember(expanded) { mutableMapOf<List<SubmenuKey>, ScrollState>() }
     val resolvedPages = remember(nodes, pageKeys) { resolveSubmenuPath(nodes, pageKeys) }
     val activeKeys = remember(resolvedPages) { resolvedPages.map { SubmenuKey(it.id, it.label) } }
-    LaunchedEffect(expanded, activeKeys) {
+    LaunchedEffect(expanded, activeKeys, pageKeys) {
         if (!expanded) {
             pageKeys = emptyList()
-            scrollStates.clear()
         } else if (activeKeys != pageKeys) {
             pageKeys = activeKeys
         }
@@ -329,7 +331,7 @@ private fun MaterialExpressiveMenuContent(
     val currentNodes = page?.children ?: nodes
     val rawGroups = remember(currentNodes) { MaterialMenuParser.groups(currentNodes) }
     val groups = if (page != null && rawGroups.isEmpty()) listOf(emptyList()) else rawGroups
-    val scrollState = remember(activeKeys) { scrollStates.getOrPut(activeKeys) { ScrollState(0) } }
+    val scrollState = remember(expanded, activeKeys) { scrollStates.getOrPut(activeKeys) { ScrollState(0) } }
     val maxMenuHeight = (LocalConfiguration.current.screenHeightDp.dp - 96.dp).coerceAtLeast(160.dp)
 
     MaterialExpressiveTheme(colorScheme = scheme) {
@@ -341,7 +343,6 @@ private fun MaterialExpressiveMenuContent(
                 expanded = expanded,
                 onDismissRequest = {
                     pageKeys = emptyList()
-                    scrollStates.clear()
                     onDismiss()
                 },
                 popupPositionProvider = positionProvider,
@@ -372,7 +373,8 @@ private fun MaterialExpressiveMenuContent(
                 Column(
                     modifier = Modifier
                         .heightIn(max = maxMenuHeight)
-                        .verticalScroll(scrollState),
+                        .verticalScroll(scrollState)
+                        .padding(vertical = 8.dp),
                 ) {
                     groups.forEachIndexed { groupIndex, group ->
                         if (groupIndex > 0) {
@@ -386,6 +388,7 @@ private fun MaterialExpressiveMenuContent(
                             var rowIndex = 0
                             if (backPage != null) {
                                 DropdownMenuItem(
+                                    modifier = Modifier.semantics { contentDescription = "Back, ${backPage.label}" },
                                     onClick = {
                                         scrollStates.remove(activeKeys)
                                         pageKeys = activeKeys.dropLast(1)

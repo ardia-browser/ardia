@@ -18,7 +18,7 @@ use crate::msg::Msg;
 use crate::primitives::controls::{
     ButtonKind, IconButton, PushButton, SWITCH_HIT_SLOP, Toggle, shadow,
 };
-use crate::primitives::icons::Icon;
+use crate::primitives::icons::{Icon, symbol_icon};
 use crate::primitives::pop_up_menu::PopUpChoice;
 use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title};
 use crate::primitives::text_input::focus_input;
@@ -482,6 +482,7 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
             move || format!("rule-more:{id}")
         })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .cursor_default()
         .child(
             IconButton::new(
                 SharedString::from(format!("rule-more:{id}")),
@@ -519,6 +520,12 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
     let drag_title = SharedString::from(title.clone());
     let drop_emit = view.emit.clone();
     let row = RowSpec::new(SharedString::from(format!("rule:{id}")))
+        .icon(symbol_icon(
+            "line.3.horizontal",
+            Icon::LineThree,
+            13.,
+            p.text_tertiary,
+        ))
         .title_verbatim(title)
         .description(rule_problem(&view.state, &rule.target))
         .control(
@@ -530,6 +537,7 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
                 .p(px(SWITCH_HIT_SLOP))
                 .m(px(-SWITCH_HIT_SLOP))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .cursor_default()
                 .child(
                     Toggle::new(
                         SharedString::from(format!("rule-enabled:{id}")),
@@ -552,6 +560,8 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
     div()
         .id(SharedString::from(format!("rule-drag:{id}")))
         .relative()
+        .cursor_grabbing()
+        .hover(|style| style.cursor_grab())
         .child(row)
         .child(
             div()

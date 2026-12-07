@@ -65,4 +65,29 @@ class MaterialMenuParserTest {
         assertEquals(1, groups[0].size)
         assertEquals(1, groups[1].size)
     }
+
+    @Test
+    fun reconcilesOpenSubmenuWithUpdatedChildrenAndDropsRemovedSubmenus() {
+        val updated = listOf(
+            MaterialMenuNode.Submenu(
+                id = "0",
+                label = "Move to Space",
+                icon = null,
+                systemImage = null,
+                disabled = false,
+                children = listOf(
+                    MaterialMenuNode.Action("0.0", "Work", null, null, false, false, false, false),
+                    MaterialMenuNode.Action("0.1", "Personal", null, null, false, true, false, false),
+                ),
+            ),
+        )
+
+        val resolved = resolveSubmenuPath(updated, listOf(SubmenuKey("0", "Move to Space")))
+        assertEquals(1, resolved.size)
+        assertEquals(listOf("0.0", "0.1"), resolved.first().children.map { (it as MaterialMenuNode.Action).id })
+        assertEquals(listOf("Work", "Personal"), resolved.first().children.map { (it as MaterialMenuNode.Action).label })
+
+        val replaced = resolveSubmenuPath(updated, listOf(SubmenuKey("0", "Other Submenu")))
+        assertTrue(replaced.isEmpty())
+    }
 }

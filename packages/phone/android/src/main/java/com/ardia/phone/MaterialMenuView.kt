@@ -8,14 +8,20 @@ import android.view.KeyEvent
 import android.view.View
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
@@ -37,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -44,6 +51,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.group
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.text.style.TextOverflow
@@ -282,6 +290,19 @@ private fun PopupSubmenuBackHandler(enabled: Boolean, onBack: () -> Unit) {
     }
 }
 
+internal data class SubmenuKey(val id: String, val label: String)
+
+internal fun resolveSubmenuPath(nodes: List<MaterialMenuNode>, keys: List<SubmenuKey>): List<MaterialMenuNode.Submenu> {
+    val resolved = mutableListOf<MaterialMenuNode.Submenu>()
+    var current = nodes
+    for (key in keys) {
+        val match = current.firstOrNull { it is MaterialMenuNode.Submenu && it.id == key.id && it.label == key.label } as? MaterialMenuNode.Submenu ?: break
+        resolved += match
+        current = match.children
+    }
+    return resolved
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MaterialExpressiveMenuContent(
@@ -292,14 +313,24 @@ private fun MaterialExpressiveMenuContent(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var pages by remember { mutableStateOf<List<MaterialMenuNode.Submenu>>(emptyList()) }
-    LaunchedEffect(expanded, nodes) {
-        if (!expanded) pages = emptyList()
+    var pageKeys by remember { mutableStateOf<List<SubmenuKey>>(emptyList()) }
+    val scrollStates = remember { mutableMapOf<List<SubmenuKey>, ScrollState>() }
+    val resolvedPages = remember(nodes, pageKeys) { resolveSubmenuPath(nodes, pageKeys) }
+    val activeKeys = remember(resolvedPages) { resolvedPages.map { SubmenuKey(it.id, it.label) } }
+    LaunchedEffect(expanded, activeKeys) {
+        if (!expanded) {
+            pageKeys = emptyList()
+            scrollStates.clear()
+        } else if (activeKeys != pageKeys) {
+            pageKeys = activeKeys
+        }
     }
-    val page = pages.lastOrNull()
+    val page = resolvedPages.lastOrNull()
     val currentNodes = page?.children ?: nodes
     val rawGroups = remember(currentNodes) { MaterialMenuParser.groups(currentNodes) }
     val groups = if (page != null && rawGroups.isEmpty()) listOf(emptyList()) else rawGroups
+    val scrollState = remember(activeKeys) { scrollStates.getOrPut(activeKeys) { ScrollState(0) } }
+    val maxMenuHeight = (LocalConfiguration.current.screenHeightDp.dp - 96.dp).coerceAtLeast(160.dp)
 
     MaterialExpressiveTheme(colorScheme = scheme) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -309,7 +340,8 @@ private fun MaterialExpressiveMenuContent(
             DropdownMenuPopup(
                 expanded = expanded,
                 onDismissRequest = {
-                    pages = emptyList()
+                    pageKeys = emptyList()
+                    scrollStates.clear()
                     onDismiss()
                 },
                 popupPositionProvider = positionProvider,
@@ -320,7 +352,8 @@ private fun MaterialExpressiveMenuContent(
                 ),
             ) {
                 PopupSubmenuBackHandler(enabled = page != null) {
-                    pages = pages.dropLast(1)
+                    scrollStates.remove(activeKeys)
+                    pageKeys = activeKeys.dropLast(1)
                 }
                 val colorScheme = MaterialTheme.colorScheme
                 val destructiveColors = MenuDefaults.itemColors(
@@ -328,47 +361,85 @@ private fun MaterialExpressiveMenuContent(
                     leadingIconColor = colorScheme.error,
                     trailingIconColor = colorScheme.error,
                 )
-                groups.forEachIndexed { groupIndex, group ->
-                    if (groupIndex > 0) {
-                        Spacer(modifier = Modifier.height(MenuDefaults.GroupSpacing))
-                    }
-                    val backPage = if (groupIndex == 0) page else null
-                    val actionableCount = ((if (backPage != null) 1 else 0) + group.count { it !is MaterialMenuNode.Heading }).coerceAtLeast(1)
-                    DropdownMenuGroup(
-                        shapes = MenuDefaults.groupShape(groupIndex, groups.size),
-                    ) {
-                        var rowIndex = 0
-                        if (backPage != null) {
-                            DropdownMenuItem(
-                                onClick = { pages = pages.dropLast(1) },
-                                text = { Text(text = backPage.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                shape = menuItemShapes(groupIndex, groups.size, rowIndex, actionableCount).shape,
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = ArdiaSymbols.chevronLeft,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(MenuDefaults.LeadingIconSize),
-                                    )
-                                },
-                            )
-                            rowIndex += 1
+                val destructiveSelectableColors = MenuDefaults.selectableItemColors(
+                    textColor = colorScheme.error,
+                    leadingIconColor = colorScheme.error,
+                    trailingContentColor = colorScheme.error,
+                    selectedTextColor = colorScheme.error,
+                    selectedLeadingIconColor = colorScheme.error,
+                    selectedTrailingContentColor = colorScheme.error,
+                )
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = maxMenuHeight)
+                        .verticalScroll(scrollState),
+                ) {
+                    groups.forEachIndexed { groupIndex, group ->
+                        if (groupIndex > 0) {
+                            Spacer(modifier = Modifier.height(MenuDefaults.GroupSpacing))
                         }
-                        for (node in group) {
-                            when (node) {
-                                is MaterialMenuNode.Heading -> {
-                                    MenuDefaults.DropdownMenuGroupLabel {
-                                        Text(text = node.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val backPage = if (groupIndex == 0) page else null
+                        val actionableCount = ((if (backPage != null) 1 else 0) + group.count { it !is MaterialMenuNode.Heading }).coerceAtLeast(1)
+                        DropdownMenuGroup(
+                            shapes = MenuDefaults.groupShape(groupIndex, groups.size),
+                        ) {
+                            var rowIndex = 0
+                            if (backPage != null) {
+                                DropdownMenuItem(
+                                    onClick = {
+                                        scrollStates.remove(activeKeys)
+                                        pageKeys = activeKeys.dropLast(1)
+                                    },
+                                    text = { Text(text = backPage.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    shape = menuItemShapes(groupIndex, groups.size, rowIndex, actionableCount).shape,
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = ArdiaSymbols.chevronLeft,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(MenuDefaults.LeadingIconSize),
+                                        )
+                                    },
+                                )
+                                rowIndex += 1
+                            }
+                            for (node in group) {
+                                when (node) {
+                                    is MaterialMenuNode.Heading -> {
+                                        MenuDefaults.DropdownMenuGroupLabel {
+                                            Text(text = node.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
-                                }
-                                is MaterialMenuNode.Submenu -> {
-                                    val shapes = menuItemShapes(groupIndex, groups.size, rowIndex, actionableCount)
-                                    val leading = MaterialMenuVectorCache.vectorFor(node.icon, node.systemImage)
-                                    DropdownMenuItem(
-                                        onClick = { pages = pages + node },
-                                        text = { Text(text = node.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                        shape = shapes.shape,
-                                        enabled = !node.disabled,
-                                        leadingIcon = leading?.let { vector ->
+                                    is MaterialMenuNode.Submenu -> {
+                                        val shapes = menuItemShapes(groupIndex, groups.size, rowIndex, actionableCount)
+                                        val leading = MaterialMenuVectorCache.vectorFor(node.icon, node.systemImage)
+                                        DropdownMenuItem(
+                                            onClick = { pageKeys = activeKeys + SubmenuKey(node.id, node.label) },
+                                            text = { Text(text = node.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            shape = shapes.shape,
+                                            enabled = !node.disabled,
+                                            leadingIcon = leading?.let { vector ->
+                                                {
+                                                    Icon(
+                                                        imageVector = vector,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(MenuDefaults.LeadingIconSize),
+                                                    )
+                                                }
+                                            },
+                                            trailingContent = {
+                                                Icon(
+                                                    imageVector = ArdiaSymbols.chevronRight,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(MenuDefaults.TrailingIconSize),
+                                                )
+                                            },
+                                        )
+                                        rowIndex += 1
+                                    }
+                                    is MaterialMenuNode.Action -> {
+                                        val shapes = menuItemShapes(groupIndex, groups.size, rowIndex, actionableCount)
+                                        val leading = MaterialMenuVectorCache.vectorFor(node.icon, node.systemImage)
+                                        val leadingSlot: (@Composable () -> Unit)? = leading?.let { vector ->
                                             {
                                                 Icon(
                                                     imageVector = vector,
@@ -376,71 +447,65 @@ private fun MaterialExpressiveMenuContent(
                                                     modifier = Modifier.size(MenuDefaults.LeadingIconSize),
                                                 )
                                             }
-                                        },
-                                        trailingContent = {
-                                            Icon(
-                                                imageVector = ArdiaSymbols.chevronRight,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(MenuDefaults.TrailingIconSize),
-                                            )
-                                        },
-                                    )
-                                    rowIndex += 1
-                                }
-                                is MaterialMenuNode.Action -> {
-                                    val shapes = menuItemShapes(groupIndex, groups.size, rowIndex, actionableCount)
-                                    val leading = MaterialMenuVectorCache.vectorFor(node.icon, node.systemImage)
-                                    val leadingSlot: (@Composable () -> Unit)? = leading?.let { vector ->
-                                        {
-                                            Icon(
-                                                imageVector = vector,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(MenuDefaults.LeadingIconSize),
-                                            )
                                         }
-                                    }
-                                    val dotSlot: (@Composable () -> Unit)? = if (node.dot) {
-                                        {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(6.dp)
-                                                    .background(colorScheme.primary, CircleShape),
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    }
-                                    if (node.checked) {
-                                        SelectableDropdownMenuItem(
-                                            selected = true,
-                                            onClick = { onSelect(node.id) },
-                                            text = { Text(text = node.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                            shapes = shapes,
-                                            enabled = !node.disabled,
-                                            leadingIcon = leadingSlot,
-                                            selectedLeadingIcon = leadingSlot,
-                                            trailingContent = {
-                                                Icon(
-                                                    imageVector = ArdiaSymbols.checkmark,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(MenuDefaults.TrailingIconSize),
+                                        val dotSlot: (@Composable () -> Unit)? = if (node.dot) {
+                                            {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .background(colorScheme.primary, CircleShape),
                                                 )
-                                            },
-                                        )
-                                    } else {
-                                        DropdownMenuItem(
-                                            onClick = { onSelect(node.id) },
-                                            text = { Text(text = node.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                            shape = shapes.shape,
-                                            enabled = !node.disabled,
-                                            colors = if (node.destructive) destructiveColors else MenuDefaults.itemColors(),
-                                            leadingIcon = leadingSlot,
-                                            trailingContent = dotSlot,
-                                        )
+                                            }
+                                        } else {
+                                            null
+                                        }
+                                        if (node.checked) {
+                                            SelectableDropdownMenuItem(
+                                                selected = true,
+                                                onClick = { onSelect(node.id) },
+                                                text = { Text(text = node.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                shapes = shapes,
+                                                enabled = !node.disabled,
+                                                colors = if (node.destructive) destructiveSelectableColors else MenuDefaults.selectableItemColors(),
+                                                leadingIcon = leadingSlot,
+                                                selectedLeadingIcon = leadingSlot,
+                                                trailingContent = {
+                                                    if (dotSlot != null) {
+                                                        Row(
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            dotSlot()
+                                                            Icon(
+                                                                imageVector = ArdiaSymbols.checkmark,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(MenuDefaults.TrailingIconSize),
+                                                            )
+                                                        }
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = ArdiaSymbols.checkmark,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(MenuDefaults.TrailingIconSize),
+                                                        )
+                                                    }
+                                                },
+                                            )
+                                        } else {
+                                            DropdownMenuItem(
+                                                onClick = { onSelect(node.id) },
+                                                text = { Text(text = node.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                shape = shapes.shape,
+                                                enabled = !node.disabled,
+                                                colors = if (node.destructive) destructiveColors else MenuDefaults.itemColors(),
+                                                leadingIcon = leadingSlot,
+                                                trailingContent = dotSlot,
+                                            )
+                                        }
+                                        rowIndex += 1
                                     }
-                                    rowIndex += 1
+                                    MaterialMenuNode.Divider -> Unit
                                 }
-                                MaterialMenuNode.Divider -> Unit
                             }
                         }
                     }

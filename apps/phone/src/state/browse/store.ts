@@ -38,6 +38,7 @@ import { isSplit, spaceToPick, tabsInSpace } from "../tabs/spaces";
 import { currentPreferences, loadPreferences, setPreference } from "../settings/store";
 import type { VisitTransition, Visit } from "../store/browserDatabase";
 import { enterTarget, rowTarget, resolve, type TrayRow } from "../search/omnibox";
+import { editLands, loadInEditedTab } from "./editedTabLoad";
 import { applySearchEngine, dismissSearch, presentSearch, refreshSearchRows, searchState, useSearch, beginPasteRead, endPasteRead } from "../search/store";
 import {
   archiveDueTabs,
@@ -198,12 +199,13 @@ const show = (surface: Surface) => {
   useBrowse.setState({ surface });
 };
 
-export function openPage(url: string, origin: TabOrigin, beforeOpen?: () => void) {
+export function openPage(url: string, origin: TabOrigin, beforeOpen?: () => void, fromField = false) {
+  const lands = editLands(fromField);
   showPulledPage();
-  takeLeavingPicture(null);
+  if (lands.kind === "newTab") takeLeavingPicture(null);
   beforeOpen?.();
   dismissSearch("submitted");
-  const tab = openNewTab({ url, origin });
+  const tab = loadInEditedTab(lands, url) ?? openNewTab({ url, origin });
   if (origin === "search" && !tab.isPrivate) countUsage("searches");
   useBrowse.setState({ surface: "browsing", sheet: null, frozenOrder: null });
   return tab;
@@ -234,9 +236,8 @@ export function closeTabBackToOpeningApp(id: string): boolean {
 
 export function submitSearch(text: string, beforeOpen?: () => void): boolean {
   const target = enterTarget(text);
-  if (!target) return false;
-  openPage(target.url, target.origin, beforeOpen);
-  return true;
+  if (target) openPage(target.url, target.origin, beforeOpen, true);
+  return target !== null;
 }
 
 export function searchFor(query: string) {
@@ -292,7 +293,7 @@ export function activateRow(row: TrayRow, beforeOpen?: () => void) {
     return;
   }
   const target = rowTarget(row);
-  if (target) openPage(target.url, target.origin, beforeOpen);
+  if (target) openPage(target.url, target.origin, beforeOpen, true);
 }
 
 function copyCalculation(value: string) {

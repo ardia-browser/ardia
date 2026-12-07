@@ -39,6 +39,7 @@ public final class SearchStageModule: Module {
       Prop("fieldCenter") { (view: SearchStageView, value: Double?) in
         view.fieldCenter = value.map { CGFloat($0) } ?? BrowseLayout.stageFieldCenter(fieldHeight: BrowseLayout.searchFieldHeight)
       }
+      Prop("handOffNativeId") { (view: SearchStageView, value: String?) in view.handOff(fromNativeId: value) }
       Prop("commandTop") { (view: SearchStageView, value: Double?) in view.commandTop = value.map { CGFloat($0) } }
       Prop("anchorRadius") { (view: SearchStageView, value: Double?) in view.corners.anchor = value.map { CGFloat($0) } }
       Prop("panelRadius") { (view: SearchStageView, value: Double?) in view.corners.panel = value.map { CGFloat($0) } ?? BrowseLayout.panelRadius }

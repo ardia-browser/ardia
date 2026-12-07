@@ -14,7 +14,7 @@ export const menuAddress = (url: string | null | undefined, title: string): stri
 
 type AddressInk = { label: string; faded: string; notSecure: string };
 
-export function ScrollingAddress({ testID, shown, label, hint, onPress, ink, textStyle, style }: { testID: string; shown: MenuAddress; label: string; hint: string; onPress: () => void; ink: AddressInk; textStyle: StyleProp<TextStyle>; style?: StyleProp<ViewStyle> }) {
+export function ScrollingAddress({ testID, shown, label, hint, onPress, ink, textStyle, style, nativeID }: { testID: string; shown: MenuAddress; label: string; hint: string; onPress: () => void; ink: AddressInk; nativeID?: string; textStyle: StyleProp<TextStyle>; style?: StyleProp<ViewStyle> }) {
   const [overflows, setOverflows] = useState(false);
   const measured = useRef({ content: 0, viewport: 0 });
   const measureOverflow = () => setOverflows(measured.current.content > measured.current.viewport + 1);
@@ -23,7 +23,7 @@ export function ScrollingAddress({ testID, shown, label, hint, onPress, ink, tex
   const searchPressStyle = usePressStyle("text", { style: styles.searchPress });
   if (shown.searched) {
     return (
-      <View style={[styles.addressFrame, style]}>
+      <View nativeID={nativeID} collapsable={false} style={[styles.addressFrame, style]}>
         <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={`${shown.searched.terms}, ${shown.searched.site}`} accessibilityHint={hint} onPress={onPress} style={searchPressStyle}>
           <SearchedAddress testID={testID} searched={shown.searched} ink={ink} textStyle={textStyle} />
         </Pressable>
@@ -31,7 +31,7 @@ export function ScrollingAddress({ testID, shown, label, hint, onPress, ink, tex
     );
   }
   return (
-    <View style={[styles.addressFrame, style]}>
+    <View nativeID={nativeID} collapsable={false} style={[styles.addressFrame, style]}>
       <GestureDetector gesture={scrollsAddress}>
         <ScrollView
           horizontal

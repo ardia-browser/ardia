@@ -56,6 +56,8 @@ These are decided and are not gaps:
   ChatGPT plan on Android.
 - Material You is Android's own.
 - Liquid Glass is drawn differently on each phone; the look is the same.
+- Tapping the address in the iPhone page menu (a system sheet) hands the edit to the search panel, which starts where
+  the address sat; Android's drawn menu opens the same search panel with its usual rise.
 - Control Center controls on iPhone are Quick Settings tiles on Android.
 - Full Page screenshots on iPhone is Capture more on Android.
 - Page Zoom scales the whole page on iPhone and only the text on Android (`pageZoomScalesTextOnly`, #5711).

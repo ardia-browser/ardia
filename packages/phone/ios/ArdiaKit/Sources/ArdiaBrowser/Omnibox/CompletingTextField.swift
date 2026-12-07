@@ -310,6 +310,7 @@ public final class CompletingFieldEditing: NSObject, UITextFieldDelegate {
     onFocusChange(true)
     if selectsAllOnFocus, !didSelectAllOnFocus, !(textField.text ?? "").isEmpty {
       didSelectAllOnFocus = true
+      (textField as? CompletingTextField)?.selectAllShowingStart()
       DispatchQueue.main.async { (textField as? CompletingTextField)?.selectAllShowingStart() ?? textField.selectAll(nil) }
     }
   }

@@ -40,7 +40,7 @@ export function pinEntry(tiles: readonly PinnedTile[], key: string | null): PinE
 
 function offeredPin(session: number, profileId: string, key: string | null): PinEntry | null {
   const search = searchState();
-  if (!search.open || search.session !== session || search.editsPage || searchFieldText().trim() !== "" || useTabs.getState().incognito) return null;
+  if (!search.open || search.session !== session || search.editing !== null || searchFieldText().trim() !== "" || useTabs.getState().incognito) return null;
   const { view, status } = useSync.getState();
   const profile = shownProfile(view, status);
   return profile?.syncId === profileId ? pinEntry(profile.pinned.tiles, key) : null;

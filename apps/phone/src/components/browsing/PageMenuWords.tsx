@@ -111,7 +111,7 @@ export function PageMenuWords({ tabId, model, onTranslate, systemSheet = false, 
   const lastBottom = (group: typeof lastGroup) => (group === lastGroup ? edges?.bottom : undefined);
   return (
     <MenuScroll scrollRef={scrollRef} showing={showing} testID="pageMenuWords" style={styles.scroll} contentContainerStyle={[styles.column, large ? styles.largeBottom : null]} bounces={false} onContentSizeChange={onContentHeight ? (width, height) => (width > pageMenuCards.padding * 2 + 1 ? onContentHeight(height) : undefined) : undefined}>
-      <NavigationBar tabId={tabId} model={model} large={large} topRadius={edges?.top} />
+      <NavigationBar tabId={tabId} model={model} large={large} topRadius={edges?.top} handsOff={systemSheet} />
       <View testID="pageMenuActions" style={styles.actionRows} onLayout={(event) => measure(event.nativeEvent.layout.width)}>
         {inRows(actions, columns).map((row, index) => (
           <View key={index} testID="pageMenuActionRow" style={styles.actions}>
@@ -319,14 +319,14 @@ function ZoomRow({ model, large }: { model: MenuModel; large: boolean }) {
   );
 }
 
-function NavigationBar({ tabId, model, large, topRadius }: { tabId: string; model: MenuModel; large: boolean; topRadius?: number }) {
+function NavigationBar({ tabId, model, large, topRadius, handsOff }: { tabId: string; model: MenuModel; large: boolean; topRadius?: number; handsOff: boolean }) {
   const theme = useTheme();
   const ink = usePageMenuInk();
   const address = useMenuAddress(tabId);
   const feedback = useTitleFeedback();
   const shown = feedback ?? address;
   const titleButton = (
-    <MenuAddressTitle tabId={tabId} style={large ? styles.titleBelow : styles.title}>
+    <MenuAddressTitle tabId={tabId} handsOff={handsOff} style={large ? styles.titleBelow : styles.title}>
       <AddressButton testID="pageMenuTitle" label={shown} hint="Edits the search" onPress={editPageQuery} pressKind="text" style={large ? styles.titleBelow : styles.title} lineHeight={font.subheadline.lineHeight} lines={large ? pageMenuCards.addressLinesBelow : pageMenuCards.addressLines}>
         <LayoutAnimationConfig skipEntering>
           <Animated.Text

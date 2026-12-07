@@ -14,6 +14,7 @@ export type MenuPage = "main" | "siteSettings";
 
 type PageUi = {
   menuOpen: boolean;
+  menuHandsOver: boolean;
   menuOpening: number;
   menuPage: MenuPage;
   menuDocked: boolean;
@@ -31,6 +32,7 @@ type PageUi = {
 
 export const usePageUi = create<PageUi>()(() => ({
   menuOpen: false,
+  menuHandsOver: false,
   menuOpening: 0,
   menuPage: "main",
   menuDocked: false,

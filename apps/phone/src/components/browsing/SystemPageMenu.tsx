@@ -6,7 +6,7 @@ import { BottomSheet, Button, ConfirmationDialog, Group, Host, RNHostView, Text,
 import { ignoreSafeArea, presentationDetents, presentationDragIndicator, type PresentationDetent } from "@expo/ui/swift-ui/modifiers";
 import { askTranslation, closeMenuSubpage, confirmTranslation, isCurrentShowing, pageMenuHostGone, pageMenuPresentation, releaseTranslationAsk, type MenuPresentation } from "../../state/page/actions";
 import { usePageUi } from "../../state/page/store";
-import { useMenuModel, useMenuOpen, useMenuOpening, useMenuPage, usePageQuiet, useTranslationAsk } from "../../state/page/hooks";
+import { useMenuHandsOver, useMenuModel, useMenuOpen, useMenuOpening, useMenuPage, usePageQuiet, useTranslationAsk } from "../../state/page/hooks";
 import { markMenuPhase } from "../../state/page/menuTiming";
 import { concentricRadius, menuLayout, moveTo, smoothCorners, spring, settingsUIAvailable, tabsLayout, useTheme } from "../ui";
 import { screenCornerRadius } from "../../state/app/displayCorner";
@@ -41,6 +41,7 @@ type SystemPageMenuProps = { tabId: string; open: boolean; shownToken?: RefObjec
 export function SystemPageMenu({ tabId, open, shownToken, onPresentation }: SystemPageMenuProps) {
   const scroll = useRef<ScrollViewInstance | null>(null);
   const token = useMenuOpening();
+  const handsOver = useMenuHandsOver();
   useLayoutEffect(() => {
     if (open) markMenuPhase("rendered");
   }, [open]);
@@ -51,7 +52,7 @@ export function SystemPageMenu({ tabId, open, shownToken, onPresentation }: Syst
   };
   return (
     <Host testID="systemPageMenuSheet" style={styles.anchor} pointerEvents="none">
-      <BottomSheet isPresented={open} keepsContentMounted presentationToken={token} onIsPresentedChange={presentationIgnored} onPresentation={presentation}>
+      <BottomSheet isPresented={open} dismissesInstantly={handsOver} keepsContentMounted presentationToken={token} onIsPresentedChange={presentationIgnored} onPresentation={presentation}>
         <SystemPageMenuContent tabId={tabId} scroll={scroll} />
       </BottomSheet>
     </Host>

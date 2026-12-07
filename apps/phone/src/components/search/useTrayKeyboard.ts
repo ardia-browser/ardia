@@ -124,7 +124,7 @@ export function usePrepareTabPage(enabled: boolean, state: SharedValue<KeyboardS
       const tray = searchState();
       const ime = state.value;
       const settled = ime === KeyboardState.OPEN || ((ime === KeyboardState.CLOSED || ime === KeyboardState.UNKNOWN) && hardwareKeyboardShown());
-      if (settled && tray.open && tray.session === session && !tray.editsPage && !useTabs.getState().incognito) {
+      if (settled && tray.open && tray.session === session && tray.editing === null && !useTabs.getState().incognito) {
         void pages.prepareNewPage()?.catch(() => undefined);
       }
     }, WEB_VIEW_IDLE_DELAY_MS, WEB_VIEW_IDLE_TIMEOUT_MS);

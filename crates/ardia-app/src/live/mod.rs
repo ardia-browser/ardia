@@ -318,13 +318,16 @@ impl LiveHub {
         }
     }
 
-    fn check_github_session(&self, profile: &str) {
+    fn check_github_session(&self, profile: &str, asked: u64) {
         let _counting = crate::counted::carried().enter();
         let Some(runner) = self.session.lock().clone() else {
             return;
         };
         let live = self.snapshot();
-        if live.github_session_off || live.accounts.contains_key(&LiveSourceId::Github) {
+        if live.accounts.contains_key(&LiveSourceId::Github) {
+            return;
+        }
+        if self.fetch_clock.load(Ordering::Acquire) > asked {
             return;
         }
         let (_, status) =
@@ -1753,9 +1756,12 @@ fn worker(hub: std::sync::Weak<LiveHub>, jobs: Receiver<crate::counted::Counted<
                         live.refresh_folder_asked(&folder, interactive, asked);
                     }
                 }
-                Job::CheckSession { profile, .. } => {
+                Job::CheckSession {
+                    profile,
+                    checked_at,
+                } => {
                     if let Some(live) = hub.upgrade() {
-                        live.check_github_session(&profile);
+                        live.check_github_session(&profile, checked_at);
                     }
                 }
                 Job::Focus => {

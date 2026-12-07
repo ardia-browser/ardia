@@ -218,18 +218,16 @@ pub fn folder_data(live: &LiveState, f: &LiveFolder, paused_minutes: Option<i64>
 pub fn command(
     window: &WindowId,
     live: Option<&ardia_state::live::LiveState>,
-    folder_profile: Option<&str>,
     command: LiveCommand,
 ) -> Option<Msg> {
-    if let LiveCommand::FixError { .. } = command {
-        if let Some(msg) =
-            crate::live::github_sign_in_msg(window, live, folder_profile.unwrap_or(""))
-        {
-            return Some(msg);
-        }
-        return Some(Msg::SettingsAt(Pane::Automations));
-    }
     Some(match command {
+        LiveCommand::FixError { folder } => {
+            if let Some(live) = live {
+                crate::live::github_fix_error_msg(window, live, &folder)
+            } else {
+                Msg::SettingsAt(Pane::Automations)
+            }
+        }
         LiveCommand::ToggleFolder { folder, collapsed } => {
             Msg::Live(StateCommand::SetCollapsed { folder, collapsed })
         }
@@ -272,7 +270,6 @@ pub fn command(
             crate::msg::MenuTarget::LiveItem { folder, item, tab },
             at,
         ))),
-        LiveCommand::FixError { .. } => unreachable!(),
     })
 }
 
@@ -308,15 +305,7 @@ pub fn sink_for(window: &WindowId, emit: &crate::msg::Emit) -> LiveSink {
     let emit = emit.clone();
     Rc::new(move |cmd, w, cx| {
         let live = PUBLISHED.with(|cell| cell.borrow().clone());
-        let profile = live.as_deref().and_then(|live| match &cmd {
-            LiveCommand::FixError { folder } => live
-                .folders
-                .get(folder)
-                .map(|f| f.profile_id.clone())
-                .map(|p| p.as_str().to_owned()),
-            _ => None,
-        });
-        if let Some(msg) = command(&window, live.as_deref(), profile.as_deref(), cmd) {
+        if let Some(msg) = command(&window, live.as_deref(), cmd) {
             emit.send(msg, w, cx);
         }
     })
@@ -371,13 +360,12 @@ mod tests {
         assert_eq!(folder(&f).name, "Pull Requests");
         let w = WindowId::new("w");
         assert!(matches!(
-            command(&w, None, None, LiveCommand::Refresh { folder: id.clone() }),
+            command(&w, None, LiveCommand::Refresh { folder: id.clone() }),
             Some(Msg::Live(StateCommand::Refresh { manual: true, .. }))
         ));
         assert!(
             command(
                 &w,
-                None,
                 None,
                 LiveCommand::FolderMenu {
                     folder: id,

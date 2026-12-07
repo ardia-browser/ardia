@@ -102,43 +102,56 @@ pub fn set_github_session(view: &SettingsWindowView, argument: &str) {
     });
 }
 
+pub fn settings_profile(view: &SettingsWindowView) -> ProfileId {
+    let state = &view.state;
+    let fallback = || {
+        state
+            .main_window_for(None)
+            .and_then(|w| state.window(w.as_str()))
+            .map(|w| w.profile_id.clone())
+    };
+    crate::settings::panes::selected_profile(view)
+        .or_else(fallback)
+        .unwrap_or_else(|| state.last_active_profile())
+}
+
 pub fn sign_in_github(
     view: &SettingsWindowView,
     window: &mut gpui::Window,
     cx: &mut gpui::Context<SettingsWindowView>,
 ) {
-    let profile = crate::settings::panes::selected_profile(view);
-    let target = profile
-        .clone()
-        .or_else(|| {
-            let state = &view.state;
-            state
-                .main_window_for(None)
-                .and_then(|w| state.window(w.as_str()))
-                .map(|w| w.profile_id.clone())
-        })
-        .unwrap_or_else(|| view.state.last_active_profile());
-    let window_id = view
+    let profile = settings_profile(view);
+    let Some(window_id) = view
         .state
-        .main_window_for(profile.as_ref())
+        .main_window_for(Some(&profile))
+        .or_else(|| view.state.main_window_for(None))
         .map(ardia_state::WindowId::new)
-        .unwrap_or_else(|| {
-            view.state
-                .main_window_for(None)
-                .map(ardia_state::WindowId::new)
-                .unwrap_or_else(|| ardia_state::WindowId::new(String::new()))
-        });
-    if let Some(msg) =
-        crate::live::github_sign_in_msg(&window_id, view.host.live().as_deref(), target.as_str())
+    else {
+        return;
+    };
+    let live = view.host.live();
+    let session_off = live.as_ref().is_some_and(|l| l.github_session_off);
+    let connected = live
+        .as_ref()
+        .is_some_and(|l| l.accounts.contains_key(&LiveSourceId::Github));
+    if session_off
+        || connected
+        || matches!(
+            live.and_then(|l| l.github_sessions.get(profile.as_str()).cloned()),
+            Some(ardia_state::live::GithubSessionStatus::SignedIn { .. })
+        )
     {
-        view.emit.send(msg, window, cx);
+        return;
     }
+    view.emit.send(
+        crate::live::github_login_tab(&window_id, profile.as_str()),
+        window,
+        cx,
+    );
 }
 
 pub fn check_github_session(view: &SettingsWindowView) {
-    let Some(profile) = crate::settings::panes::selected_profile(view) else {
-        return;
-    };
+    let profile = settings_profile(view);
     view.host.live_command(LiveCommand::CheckGithubSession {
         profile: profile.as_str().to_owned(),
     });
@@ -262,14 +275,14 @@ fn github_session_row(view: &SettingsWindowView) -> AnyElement {
     let p = view.look.p;
     let live = view.host.live();
     let status = live.as_ref().and_then(|l| {
-        let profile = crate::settings::panes::selected_profile(view)?;
+        let profile = settings_profile(view);
         l.github_sessions.get(profile.as_str()).cloned()
     });
     let session_off = live.as_ref().is_some_and(|l| l.github_session_off);
     match status {
         Some(ardia_state::live::GithubSessionStatus::SignedIn { login }) => {
             let emit = view.emit.clone();
-            let row = RowSpec::new(SharedString::from("setting:automations.github"))
+            RowSpec::new(SharedString::from("setting:automations.github"))
                 .anchor("automations.github")
                 .icon(source_icon(view, LiveSourceId::Github, 18.))
                 .title(LiveSourceId::Github.name())
@@ -290,8 +303,7 @@ fn github_session_row(view: &SettingsWindowView) -> AnyElement {
                                 }),
                         ),
                 )
-                .render(view);
-            row
+                .render(view)
         }
         Some(ardia_state::live::GithubSessionStatus::SignedOut) => {
             RowSpec::new(SharedString::from("setting:automations.github"))

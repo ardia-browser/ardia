@@ -259,10 +259,7 @@ pub fn live_folder_menu(
     let source_items: Vec<MenuEntry> = source_groups(folder.kind)
         .iter()
         .map(|source| {
-            let connected = state.accounts.contains_key(source)
-                || (*source == LiveSourceId::Github
-                    && !state.github_session_off
-                    && !state.accounts.contains_key(&LiveSourceId::Github));
+            let connected = state.connected_sources(folder.kind).contains(source);
             let on = folder.sources.contains(source);
             let mut next: Vec<LiveSourceId> = if on {
                 folder
@@ -347,19 +344,12 @@ pub fn live_folder_menu(
     sections(vec![
         status
             .and_then(|s| s.error.as_ref())
-            .map(|error| {
-                let mut item = MenuItem::new("fixError", "Resolve Warning…")
+            .map(|_| {
+                MenuItem::new("fixError", "Resolve Warning…")
                     .icon(Icon::Warning)
-                    .msg(Msg::Count("live_folder_warning_resolves"));
-                let github_signed_out = error.source == LiveSourceId::Github
-                    && error.kind == ardia_state::live::LiveErrorKind::SignedOut;
-                let msg = if github_signed_out {
-                    crate::live::github_sign_in_msg(window, Some(state), &folder.profile_id)
-                        .unwrap_or_else(|| Msg::SettingsAt(Pane::Automations))
-                } else {
-                    Msg::SettingsAt(Pane::Automations)
-                };
-                item.msg(msg).entry()
+                    .msg(Msg::Count("live_folder_warning_resolves"))
+                    .msg(crate::live::github_fix_error_msg(window, state, folder_id))
+                    .entry()
             })
             .into_iter()
             .collect(),

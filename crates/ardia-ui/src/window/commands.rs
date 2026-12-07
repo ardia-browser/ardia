@@ -1548,6 +1548,11 @@ impl BrowserWindowView {
                     self.host.page_command(tab, page_command);
                 }
             }
+            Command::InstallPageAsApp => {
+                if let Some(tab) = tab {
+                    self.host.page_command(tab, PageCommand::InstallPageAsApp);
+                }
+            }
             Command::ToggleReader => {
                 if let Some(tab) = tab {
                     self.host.toggle_reader(tab);

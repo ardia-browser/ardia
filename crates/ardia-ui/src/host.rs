@@ -1645,6 +1645,7 @@ pub enum PageCommand {
     Print,
     PrintWithSystemDialog,
     SavePage,
+    InstallPageAsApp,
     ViewSource,
 }
 

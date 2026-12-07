@@ -297,6 +297,7 @@ pub fn leaves_webkit_full_screen(command: Command) -> bool {
             | Print
             | PrintWithSystemDialog
             | SavePage
+            | InstallPageAsApp
             | OpenFile
     )
 }
@@ -320,6 +321,7 @@ pub fn defers_until_webkit_full_screen_exits(command: Command) -> bool {
             | Print
             | PrintWithSystemDialog
             | SavePage
+            | InstallPageAsApp
             | OpenFile
     )
 }

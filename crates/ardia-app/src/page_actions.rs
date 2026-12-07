@@ -10,7 +10,7 @@ use ardia_ui::PageCommand;
 
 use crate::coordinator::AppCoordinator;
 use crate::menu_bridge::{
-    IDC_BASIC_PRINT, IDC_PRINT, IDC_SAVE_PAGE, IDC_VIEW_SOURCE, focused_window,
+    IDC_BASIC_PRINT, IDC_INSTALL_PWA, IDC_PRINT, IDC_SAVE_PAGE, IDC_VIEW_SOURCE, focused_window,
 };
 use crate::webkit::page_file;
 
@@ -81,6 +81,7 @@ pub fn chrome_command_for(command: PageCommand) -> i32 {
         PageCommand::Print => IDC_PRINT,
         PageCommand::PrintWithSystemDialog => IDC_BASIC_PRINT,
         PageCommand::SavePage => IDC_SAVE_PAGE,
+        PageCommand::InstallPageAsApp => IDC_INSTALL_PWA,
         PageCommand::ViewSource => IDC_VIEW_SOURCE,
     }
 }
@@ -94,6 +95,9 @@ pub fn file_url(path: &Path) -> Option<String> {
 
 impl AppCoordinator {
     pub fn run_page_command(&self, tab: &TabId, command: PageCommand) -> Result<(), String> {
+        if command == PageCommand::InstallPageAsApp {
+            ardia_telemetry::counts::count("install_page_as_app");
+        }
         if self.internal_page_of(tab).is_some() {
             return Err("Ardia's own pages don't support this command".into());
         }
@@ -127,6 +131,9 @@ impl AppCoordinator {
             PageCommand::ViewSource => return self.open_source_url(tab),
             PageCommand::Print | PageCommand::PrintWithSystemDialog => page_file::print(tab),
             PageCommand::SavePage => self.save_webkit_page(tab)?,
+            PageCommand::InstallPageAsApp => {
+                return Err("A WebKit page can't be installed as an app".into());
+            }
         };
         opened
             .then_some(())
@@ -415,6 +422,10 @@ mod tests {
         );
         assert_eq!(file_url(Path::new("relative.html")), None);
         assert_eq!(chrome_command_for(PageCommand::SavePage), IDC_SAVE_PAGE);
+        assert_eq!(
+            chrome_command_for(PageCommand::InstallPageAsApp),
+            IDC_INSTALL_PWA
+        );
     }
 
     struct WebkitTelemetryGuard;

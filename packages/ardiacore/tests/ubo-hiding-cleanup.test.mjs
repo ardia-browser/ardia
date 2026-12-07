@@ -303,20 +303,29 @@ function startupFlow() {
     .join("");
 }
 
-function runStartup({ content = null, backupDelayMs = 0 }) {
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+function runStartup({ content = null, holdBackup = false }) {
   const writes = [];
   const storage = {};
+  const deadlines = [];
+  let releaseBackup = () => {};
+  let backupStarted = () => {};
+  const backupPending = new Promise((resolve) => (backupStarted = resolve));
   const context = {
     console,
     Promise,
-    setTimeout: (fn, ms) => setTimeout(fn, ms / 1000),
+    setTimeout: (fn, ms) => void deadlines.push({ fn, ms }),
     ubolog: () => {},
     recordWrite: (text) => void writes.push(text),
     vAPI: {
       storage: {
         get: async (key) => ({ [key]: storage[key] }),
         set: async (bin) => {
-          await new Promise((r) => setTimeout(r, backupDelayMs));
+          if (holdBackup) {
+            backupStarted();
+            await new Promise((resolve) => (releaseBackup = resolve));
+          }
           Object.assign(storage, bin);
         },
       },
@@ -330,19 +339,34 @@ function runStartup({ content = null, backupDelayMs = 0 }) {
   };
   const io = `const io = { get: ${JSON.stringify(content)} === null ? () => new Promise(() => {}) : async () => ({ content: ${JSON.stringify(content)} }), put: async (key, text) => recordWrite(text) };`;
   vm.runInNewContext(`${io}\n${startupFlow()}\nthis.start = () => µb.ardiaRemoveSplitHidingRules();`, context);
-  return { start: context.start, writes };
+  return {
+    start: context.start,
+    writes,
+    backupPending,
+    releaseBackup: () => releaseBackup(),
+    deadlineDelays: () => deadlines.map(({ ms }) => ms),
+    passDeadline: () => deadlines.splice(0).forEach(({ fn }) => fn()),
+  };
 }
 
 test("a storage call that never settles holds startup for the deadline only, and nothing is written after it", { timeout: 5000 }, async () => {
   const stuck = runStartup({});
-  const started = Date.now();
-  await stuck.start();
-  assert.ok(Date.now() - started < 1000, "the gate opens at the deadline");
+  let opened = false;
+  const gate = stuck.start().then(() => (opened = true));
+  assert.deepEqual(stuck.deadlineDelays(), [15000], "startup waits 15 s at most");
+  await settle();
+  assert.equal(opened, false, "the gate stays shut before the deadline");
+  stuck.passDeadline();
+  await gate;
   assert.deepEqual(stuck.writes, []);
 
-  const late = runStartup({ content: "example.test##x/*", backupDelayMs: 40 });
-  await late.start();
-  await new Promise((r) => setTimeout(r, 120));
+  const late = runStartup({ content: "example.test##x/*", holdBackup: true });
+  const lateGate = late.start();
+  await late.backupPending;
+  late.passDeadline();
+  await lateGate;
+  late.releaseBackup();
+  await settle();
   assert.deepEqual(late.writes, [], "a cleanup that finishes its backup after the deadline leaves My filters alone");
 
   const quick = runStartup({ content: "example.test##x/*" });

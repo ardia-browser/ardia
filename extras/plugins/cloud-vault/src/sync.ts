@@ -117,9 +117,11 @@ export async function apply(vault: Vault, txn: Txn, envelopes: unknown[], resolu
   return changed;
 }
 
+export const MAX_PULL_PAGES = 100;
+
 export async function pull(vault: Vault, api: VaultApi, resolutions: Resolution[] = []): Promise<number> {
   let pulled = 0;
-  for (;;) {
+  for (let pages = 0; pages < MAX_PULL_PAGES; pages++) {
     const since = vault.state.cursor;
     const page = checkedPage(await api.pull(since, PULL_PAGE), since);
     pulled += await vault.transact(async (txn) => {
@@ -129,6 +131,7 @@ export async function pull(vault: Vault, api: VaultApi, resolutions: Resolution[
     });
     if (!page.hasMore || page.cursor <= since) return pulled;
   }
+  return pulled;
 }
 
 export function changesOf(state: LocalState): Change[] {

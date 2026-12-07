@@ -6,7 +6,7 @@ import { AuthClient, SESSION_SECRET } from "../src/auth.ts";
 import { fromBase64, toBase64Url } from "../src/bytes.ts";
 import type { Login } from "../src/items.ts";
 import { SyncProtocolError } from "../src/pages.ts";
-import { pull, syncNow } from "../src/sync.ts";
+import { MAX_PULL_PAGES, pull, syncNow } from "../src/sync.ts";
 import { RollbackError, STATE_KEY } from "../src/vault.ts";
 import { PASSWORD, SERVER, device, holdReply, login, synced, tamper } from "./devices.ts";
 import { FakeServer, SERVER_MAX_RESPONSE } from "./fakeServer.ts";
@@ -358,4 +358,20 @@ test("deleting a login while its first upload is in flight deletes it on the ser
   const b = await device(server, "inflight@example.com", false, time);
   await syncNow(b.vault, b.api);
   assert.equal(b.vault.items.has(item.id), false);
+});
+
+test("pull stops after MAX_PULL_PAGES even when a hostile server streams endless damaged revisions", async () => {
+  const { a, item, user } = await synced("endless@example.com");
+  const base = user.items.get(item.id)!;
+  let calls = 0;
+  a.api.pull = async (since) => {
+    calls++;
+    return {
+      items: [{ ...base, id: `forged-${String(calls).padStart(12, "0")}`, version: 1, revision: since + 1, data: tamper(base.data) }],
+      nextRevision: since + 1,
+      hasMore: true,
+    };
+  };
+  await pull(a.vault, a.api);
+  assert.equal(calls, MAX_PULL_PAGES);
 });

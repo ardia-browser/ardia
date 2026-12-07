@@ -1,9 +1,10 @@
+import type { Kind } from "../../../../apps/vault/src/repository.ts";
 import { parseOrigin } from "./matching.ts";
 import type { MatchMode } from "./matching.ts";
 import { parseTotp } from "./totp.ts";
 
-export const KINDS = ["login", "card", "address", "note", "passkey"] as const;
-export type Kind = (typeof KINDS)[number];
+export type { Kind };
+export const KINDS: readonly Kind[] = ["login", "card", "address", "note", "passkey"];
 
 export type Login = {
   title: string;

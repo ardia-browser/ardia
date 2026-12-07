@@ -151,6 +151,8 @@
 #include "ui/aura/env.h"
 #include "ui/aura/window.h"
 #include "ui/base/base_window.h"
+#include "ui/base/clipboard/clipboard.h"
+#include "ui/base/data_transfer_policy/data_transfer_endpoint.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
@@ -3216,6 +3218,27 @@ class LinuxAppHost : public BrowserCollectionObserver,
     reply.SendError("unsupported");
   }
 
+  static void ReadClipboardText(AppReply reply) {
+    ui::Clipboard* clipboard = ui::Clipboard::GetForCurrentThread();
+    if (!clipboard) {
+      base::DictValue result;
+      result.Set("text", "");
+      reply.SendDict(std::move(result));
+      return;
+    }
+    ui::DataTransferEndpoint reader(ui::EndpointType::kDefault,
+                                    {.notify_if_restricted = false});
+    clipboard->ReadText(
+        ui::ClipboardBuffer::kCopyPaste, reader,
+        base::BindOnce(
+            [](AppReply done, std::u16string text) {
+              base::DictValue result;
+              result.Set("text", base::UTF16ToUTF8(text));
+              done.SendDict(std::move(result));
+            },
+            std::move(reply)));
+  }
+
   void DispatchEngineOp(const base::DictValue& args, AppReply reply) {
     const std::string op = StringArg(args, "op");
     if (op == "chromiumVersion") {
@@ -3226,6 +3249,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
       base::DictValue state;
       state.Set("active", keep_alive_ != nullptr);
       reply.SendDict(std::move(state));
+      return;
+    }
+    if (op == "readClipboardText") {
+      ReadClipboardText(std::move(reply));
       return;
     }
     if (op == "askBeforeTerminating") {

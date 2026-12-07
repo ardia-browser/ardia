@@ -89,6 +89,10 @@ pub trait BrowserEngine {
         Reply::err(EngineError::Unsupported("pick in macOS's share picker"))
     }
 
+    fn read_clipboard_text(&self) -> Reply<String> {
+        Reply::err(EngineError::Unsupported("read the clipboard"))
+    }
+
     fn default_profile(&self) -> EngineResult<EngineProfileId>;
     fn load_profile(&self, directory_name: &str) -> Reply<EngineProfileId>;
     fn off_the_record_profile(&self, profile: EngineProfileId) -> Reply<EngineProfileId>;

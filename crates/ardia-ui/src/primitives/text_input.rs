@@ -760,6 +760,13 @@ fn clipboard_text(cx: &mut App) -> Option<String> {
         .or_else(|| cx.read_from_clipboard().as_ref().and_then(pasteboard_text))
 }
 
+#[derive(Clone)]
+pub struct EngineClipboard(
+    pub std::rc::Rc<dyn Fn() -> futures::future::LocalBoxFuture<'static, Option<String>>>,
+);
+
+impl gpui::Global for EngineClipboard {}
+
 fn normalize_newlines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
@@ -2546,9 +2553,7 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = clipboard_text(cx) {
-            self.insert_pasted(&text, cx);
-        }
+        self.paste_clipboard(cx);
     }
 
     fn paste_and_match_style(
@@ -2557,9 +2562,28 @@ impl TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(text) = clipboard_text(cx) {
-            self.insert_pasted(&text, cx);
-        }
+        self.paste_clipboard(cx);
+    }
+
+    fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        let Some(engine) = cx.try_global::<EngineClipboard>().cloned() else {
+            if let Some(text) = clipboard_text(cx) {
+                self.insert_pasted(&text, cx);
+            }
+            return;
+        };
+        let reading = (engine.0)();
+        cx.spawn(async move |input, cx| {
+            let text = reading.await.filter(|text| !text.is_empty());
+            input
+                .update(cx, |input, cx| {
+                    if let Some(text) = text.or_else(|| clipboard_text(cx)) {
+                        input.insert_pasted(&text, cx);
+                    }
+                })
+                .ok();
+        })
+        .detach();
     }
 
     fn insert_newline(&mut self, cx: &mut Context<Self>) {
@@ -4719,6 +4743,31 @@ mod tests {
         cx.write_to_clipboard(ClipboardItem::new_string("a b\nc".to_owned()));
         cx.simulate_keystrokes("cmd-a cmd-v");
         assert_eq!(text_of(&input, cx), "a b c");
+    }
+
+    #[gpui::test]
+    fn paste_reads_the_engine_clipboard_when_one_is_installed(cx: &mut TestAppContext) {
+        let engine_text = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
+        let answer = engine_text.clone();
+        cx.update(|cx| {
+            cx.set_global(EngineClipboard(std::rc::Rc::new(move || {
+                let text = answer.borrow().clone();
+                futures::FutureExt::boxed_local(async move { text })
+            })))
+        });
+        let (input, cx) = field(cx, false);
+        input.update(cx, |i, _| i.set_folds_pasted_lines(true));
+        cx.write_to_clipboard(ClipboardItem::new_string("from gpui".to_owned()));
+        *engine_text.borrow_mut() = Some("  https://exa\nmple.com/a\n".to_owned());
+        input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "https://example.com/a");
+        *engine_text.borrow_mut() = Some(String::new());
+        input.update_in(cx, |i, window, cx| {
+            i.paste_and_match_style(&PasteAndMatchStyle, window, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(text_of(&input, cx), "https://example.com/afrom gpui");
     }
 
     #[gpui::test]

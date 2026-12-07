@@ -1,6 +1,3 @@
-#!/usr/bin/env python3
-"""Score the tile classifier, alone and assembled back into grids."""
-
 from __future__ import annotations
 
 import argparse
@@ -13,7 +10,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "local-challenge"))
 
-from eval_grids import mask_prompt  # noqa: E402
+from eval_grids import mask_prompt
 
 TILE_PROMPT = """Does this single CAPTCHA tile show {target}?
 Answer yes or no only."""
@@ -71,7 +68,6 @@ def tile_accuracy(args, model, processor, config):
 
 
 def grid_accuracy(args, model, processor, config):
-    """Ask the shipped helper about whole grids, the way the app does."""
     from sidecar import Sidecar
 
     helper = Sidecar(args.model, args.adapter and "tiles" or "tiles", args.adapter)

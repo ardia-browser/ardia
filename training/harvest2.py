@@ -1,10 +1,3 @@
-#!/usr/bin/env python3
-"""Collect real challenge grids, cropped, without solving them.
-
-Each refresh gives a new grid, so one page visit yields many examples for a
-vision model to label.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -59,6 +52,12 @@ class Client:
             self.buffer += chunk
         line, self.buffer = self.buffer.split(b"\n", 1)
         return json.loads(line) if line.strip() else self.read_line(deadline)
+
+
+def settle(seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        time.sleep(0.2)
 
 
 def find(snapshot, role, word):
@@ -119,7 +118,7 @@ def main() -> None:
 
     def arm(provider):
         client.send("tabs.navigate", {"tab": tab, "url": DEMOS[provider]})
-        time.sleep(8)
+        settle(8)
         snapshot = client.send("tabs.snapshot", {"tab": tab})
         box = find(snapshot, "checkbox", "robot") or find(snapshot, "checkbox", "human")
         if box is None:
@@ -128,7 +127,7 @@ def main() -> None:
             "tabs.input",
             {"tab": tab, "action": "click", "x": box["box"][0] + box["box"][2] / 2, "y": box["box"][1] + box["box"][3] / 2},
         )
-        time.sleep(5)
+        settle(5)
         return {"viewport": (clicked.get("viewport") or {}).get("width")}
 
     for provider in args.providers.split(","):

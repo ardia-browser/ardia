@@ -1,10 +1,3 @@
-#!/usr/bin/env python3
-"""Score a helper-side model on labelled grids with the shipped prompt.
-
-Reports exact-set accuracy and per-cell precision/recall, so an over-selecting
-model shows up as low precision rather than a bare miss.
-"""
-
 from __future__ import annotations
 
 import argparse

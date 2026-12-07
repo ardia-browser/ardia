@@ -1,6 +1,3 @@
-#!/usr/bin/env python3
-"""Write the model manifest the app and the eval both read."""
-
 from __future__ import annotations
 
 import argparse

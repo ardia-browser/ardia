@@ -52,11 +52,6 @@ class Sidecar:
         self.config = load_config(model_path)
 
     def answer_tiles(self, request, rows, cols):
-        """Ask about one tile at a time; the index comes from the crop we took.
-
-        A tile counts only when the model's own first token leans yes. The
-        margin is a setting because a photo-heavy tile makes the model greedy.
-        """
         import os
 
         from mlx_vlm import generate

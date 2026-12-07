@@ -1,10 +1,3 @@
-#!/usr/bin/env python3
-"""Turn labelled grids into the exact rows the shipped helper asks for.
-
-The prompt here is copied from scripts/local-challenge/sidecar.py so that a
-student trained on these rows is trained on the prompt it will actually see.
-"""
-
 from __future__ import annotations
 
 import argparse

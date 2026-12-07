@@ -1,11 +1,3 @@
-#!/usr/bin/env python3
-"""Cut photo grids into single tiles with a yes/no label each.
-
-A whole-grid answer makes one 0.8B model do indexing and recognition at once.
-A tile crop asks only the recognition question, and the index comes from the
-crop we took, so the two never get confused.
-"""
-
 from __future__ import annotations
 
 import argparse

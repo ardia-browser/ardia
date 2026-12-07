@@ -1,6 +1,3 @@
-#!/usr/bin/env python3
-"""Merge a LoRA into the base weights and quantize the result for shipping."""
-
 from __future__ import annotations
 
 import argparse
@@ -23,7 +20,6 @@ COPY = (
 
 
 def fuse(value, LoRALinear, nn):
-    """Replace every LoRA wrapper with the plain linear it fuses into."""
     if isinstance(value, LoRALinear):
         return value.fuse()
     if isinstance(value, nn.Module):

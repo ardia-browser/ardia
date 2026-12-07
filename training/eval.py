@@ -1,11 +1,3 @@
-#!/usr/bin/env python3
-"""Score the shipped model against the held-out corpus in the manifest.
-
-`python3 training/eval.py --manifest training/manifest.json` is the gate the
-plan names. It prints one row per corpus and exits 1 when the cell accuracy bar
-is missed.
-"""
-
 from __future__ import annotations
 
 import argparse

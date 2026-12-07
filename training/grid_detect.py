@@ -1,11 +1,3 @@
-#!/usr/bin/env python3
-"""Find the challenge grid inside a screenshot, without the page telling us.
-
-The dialog is a coloured header over a square of photo tiles separated by thin
-light gaps. Counting the gaps gives the row and column count, and the square
-gives the exact crop the model should see.
-"""
-
 from __future__ import annotations
 
 import numpy as np

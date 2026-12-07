@@ -1,6 +1,3 @@
-#!/usr/bin/env python3
-"""Tiles whose labels cannot be argued with: an object, or a plain texture."""
-
 from __future__ import annotations
 
 import argparse

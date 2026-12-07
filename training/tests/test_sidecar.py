@@ -1,5 +1,3 @@
-"""The helper's answer parser, checked against the shapes models really send."""
-
 from __future__ import annotations
 
 import sys

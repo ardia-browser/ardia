@@ -1,6 +1,3 @@
-#!/usr/bin/env python3
-"""Rows for the yes/no tile classifier."""
-
 from __future__ import annotations
 
 import argparse

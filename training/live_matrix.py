@@ -1,10 +1,3 @@
-#!/usr/bin/env python3
-"""Run the shipped helper against live providers, five times each.
-
-Answers come from scripts/local-challenge/sidecar.py itself, so a run here is
-the same code the app spawns. Clicks go through the app socket as real input.
-"""
-
 from __future__ import annotations
 
 import argparse

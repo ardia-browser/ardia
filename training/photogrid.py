@@ -1,11 +1,3 @@
-#!/usr/bin/env python3
-"""Build photo-realistic challenge grids from Wikimedia Commons.
-
-Every grid is composed from real photographs, so its labels are exact and
-free. The point is to teach the small student what a photo tile looks like,
-which the shape-only synthetic set never did.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -36,7 +28,6 @@ TERMS = {
     "boat2": "ferry boat",
 }
 
-# distractors are street scenes that rarely hold the target
 DISTRACTORS = {
     "street": "empty street pavement",
     "building": "building facade",

@@ -96,6 +96,19 @@ class AttachedWindows {
   std::set<uint64_t> handles_;
 };
 
+inline constexpr uint64_t kFirstHiddenParent = uint64_t{1} << 62;
+inline constexpr uint64_t kHiddenParentEnd = uint64_t{1} << 63;
+
+bool IsHiddenParent(uint64_t handle);
+
+class HiddenParents {
+ public:
+  std::optional<uint64_t> Mint();
+
+ private:
+  uint64_t minted_ = 0;
+};
+
 using FrameRect = ardia::desktop_layout_sync::PixelRect;
 
 std::optional<int> CheckedInt(double value);

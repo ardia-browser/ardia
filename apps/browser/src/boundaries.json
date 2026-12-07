@@ -2938,6 +2938,23 @@
       "detected": false
     },
     {
+      "id": "extension:linux-bundled-component",
+      "source": "extension",
+      "guard": "Linux GPUI host: profile.op loadComponentExtension (ac_linux_app_host.cc) checks the requested folder on the thread pool and loads a component extension only from a folder whose canonical path, with symlinks resolved by base::MakeAbsoluteFilePath (CanonicalPath), sits inside the canonical path of the launcher's Resources/Extensions folder (InsideFolder, which also refuses any path with empty, . or .. parts); its manifest.json must resolve to a file directly in that folder (IsManifestOf), be at most 1 MiB, parse, and carry a \"key\" that ParsePEMKeyBytes reads and GenerateId turns into a valid extension id (HasUsableKey), so ComponentLoader::AddOrReplace never reaches its CHECK on a missing or broken key. It never loads into a private profile. Hidden page parents from window.hidden are host handles in [2^62, 2^63), a range no X11 window id or Wayland surface pointer reaches and that ValidateWindowSurface refuses for attached surfaces; the app refuses any answer outside it (hidden_parent_of). component_extension_policy_test.cc unit-tests the containment and manifest rules",
+      "checks": [
+        "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc#BundledComponentExtension",
+        "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc#CanonicalPath",
+        "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc#HasUsableKey",
+        "engine/ardiacore-linux/src/ardia/linux/ac_linux_component_extension_policy.h#InsideFolder",
+        "engine/ardiacore-linux/src/ardia/linux/ac_linux_component_extension_policy.h#IsManifestOf",
+        "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_core.cc#IsHiddenParent",
+        "engine/ardiacore-linux/tests/component_extension_policy_test.cc#TestContainment",
+        "engine/ardiacore-linux/tests/component_extension_policy_test.cc#TestManifestPlacement",
+        "crates/ardia-engine/src/desktop.rs#hidden_parent_of"
+      ],
+      "detected": false
+    },
+    {
       "id": "native:child-process-arguments",
       "source": "native",
       "guard": "The macOS app reads the arguments of its own direct children (proc_listpids by parent, rechecked by parent pid and start time) through sysctl KERN_PROCARGS2: argv_of keeps only argv[0..argc] from the NUL-separated buffer and drops the executable path and the environment, so a path or an environment value can never read as a switch; a short, truncated or malformed buffer, a zero or negative argc, or a failed read gives nothing and isn't cached, so the next tick reads that child again. gpu_access::reading_of matches whole switches after argv[0] and takes a GPU helper only with --type=gpu-process and a numeric --gpu-recent-crash-count; the result only shows a notice and counts numbers",

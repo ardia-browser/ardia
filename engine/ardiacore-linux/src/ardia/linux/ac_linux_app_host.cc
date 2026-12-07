@@ -25,6 +25,7 @@
 #include "ardia/linux/ac_linux_app_core.h"
 #include "ardia/linux/ac_linux_app_call.h"
 #include "ardia/linux/ac_linux_app_launch_policy.h"
+#include "ardia/linux/ac_linux_component_extension_policy.h"
 #include "ardia/linux/ac_linux_fd_watch.h"
 #include "ardia/linux/ac_linux_hosted_frame_view.h"
 #include "ardia/linux/ac_linux_launch_config.h"
@@ -36,6 +37,7 @@
 #include "ardia/linux/ac_linux_x11_host.h"
 #include "ardia/linux/public/ardia_engine_api.h"
 #include "base/auto_reset.h"
+#include "base/base_paths.h"
 #include "base/callback_list.h"
 #include "base/command_line.h"
 #include "base/environment.h"
@@ -52,6 +54,7 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/path_service.h"
 #include "base/process/kill.h"
 #include "base/scoped_observation.h"
 #include "base/strings/string_number_conversions.h"
@@ -59,6 +62,7 @@
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
@@ -69,6 +73,7 @@
 #include "chrome/browser/devtools/chrome_devtools_manager_delegate.h"
 #include "chrome/browser/devtools/devtools_toggle_action.h"
 #include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/extensions/component_loader.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
@@ -94,6 +99,7 @@
 #include "chrome/browser/ui/unload_controller.h"
 #include "components/blocked_content/popup_blocker_tab_helper.h"
 #include "components/blocked_content/url_list_manager.h"
+#include "components/crx_file/id_util.h"
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/favicon/core/favicon_driver_observer.h"
 #include "components/find_in_page/find_notification_details.h"
@@ -122,6 +128,9 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "content/public/common/page_zoom.h"
+#include "extensions/browser/extension_registry.h"
+#include "extensions/common/extension.h"
+#include "extensions/common/mojom/manifest.mojom-shared.h"
 #include "net/base/net_errors.h"
 #include "net/cert/cert_status_flags.h"
 #include "net/cert/x509_certificate.h"
@@ -610,6 +619,69 @@ void ResolveDesktopProfile(std::string_view name,
     return;
   }
   manager->CreateProfileAsync(path, std::move(finish));
+}
+
+std::optional<base::FilePath> CanonicalPath(const base::FilePath& path) {
+  const base::FilePath canonical = base::MakeAbsoluteFilePath(path);
+  if (canonical.empty() ||
+      !linux_app::component_extension::IsCanonical(canonical.value())) {
+    return std::nullopt;
+  }
+  return canonical;
+}
+
+std::optional<base::FilePath> BundledExtensionsFolder() {
+  base::FilePath launcher_folder;
+  if (!base::PathService::Get(base::DIR_EXE, &launcher_folder)) {
+    return std::nullopt;
+  }
+  return CanonicalPath(
+      launcher_folder
+          .Append(linux_app::component_extension::kResourcesFolder)
+          .Append(linux_app::component_extension::kExtensionsFolder));
+}
+
+bool HasUsableKey(const base::FilePath& manifest) {
+  std::string text;
+  if (!base::ReadFileToStringWithMaxSize(
+          manifest, &text, linux_app::component_extension::kManifestLimit)) {
+    return false;
+  }
+  std::optional<base::DictValue> parsed =
+      base::JSONReader::ReadDict(text, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
+  if (!parsed) {
+    return false;
+  }
+  const std::string* key = parsed->FindString("key");
+  std::string raw_key;
+  if (!key || key->empty() ||
+      !extensions::Extension::ParsePEMKeyBytes(*key, &raw_key) ||
+      raw_key.empty()) {
+    return false;
+  }
+  return crx_file::id_util::IdIsValid(crx_file::id_util::GenerateId(raw_key));
+}
+
+std::optional<base::FilePath> BundledComponentExtension(std::string requested) {
+  namespace policy = linux_app::component_extension;
+  const base::FilePath path(requested);
+  if (!path.IsAbsolute() || path.ReferencesParent()) {
+    return std::nullopt;
+  }
+  const std::optional<base::FilePath> folder = BundledExtensionsFolder();
+  const std::optional<base::FilePath> root = CanonicalPath(path);
+  if (!folder || !root ||
+      !policy::InsideFolder(folder->value(), root->value()) ||
+      !base::DirectoryExists(*root)) {
+    return std::nullopt;
+  }
+  const std::optional<base::FilePath> manifest =
+      CanonicalPath(root->Append(policy::kManifestName));
+  if (!manifest || !policy::IsManifestOf(root->value(), manifest->value()) ||
+      base::DirectoryExists(*manifest) || !HasUsableKey(*manifest)) {
+    return std::nullopt;
+  }
+  return root;
 }
 
 class LinuxAppHost;
@@ -3106,7 +3178,80 @@ class LinuxAppHost : public BrowserCollectionObserver,
       reply.SendDict(std::move(result));
       return;
     }
+    if (op == "loadComponentExtension") {
+      base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+           base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+          base::BindOnce(&BundledComponentExtension, StringArg(args, "path")),
+          base::BindOnce(&LinuxAppHost::LoadIntoProfile,
+                         weak_factory_.GetWeakPtr(), profile,
+                         std::move(reply)));
+      return;
+    }
     reply.SendError("unsupported");
+  }
+
+  void LoadIntoProfile(std::string profile,
+                       AppReply reply,
+                       std::optional<base::FilePath> root) {
+    if (!root) {
+      reply.SendError("not a bundled extension");
+      return;
+    }
+    ResolveDesktopProfile(
+        profile, false,
+        base::BindOnce(&LinuxAppHost::LoadComponentExtension,
+                       weak_factory_.GetWeakPtr(), std::move(*root),
+                       std::move(reply)));
+  }
+
+  void LoadComponentExtension(base::FilePath root,
+                              AppReply reply,
+                              Profile* profile) {
+    if (library_stopped_ || quit_committed_) {
+      reply.SendError("Ardia is quitting");
+      return;
+    }
+    if (!profile || profile->IsOffTheRecord()) {
+      reply.SendError("the profile did not load");
+      return;
+    }
+    extensions::ExtensionRegistry* registry =
+        extensions::ExtensionRegistry::Get(profile);
+    if (registry) {
+      for (const auto& extension : registry->enabled_extensions()) {
+        if (extension->location() ==
+                extensions::mojom::ManifestLocation::kComponent &&
+            extension->path() == root) {
+          base::DictValue result;
+          result.Set("id", extension->id());
+          reply.SendDict(std::move(result));
+          return;
+        }
+      }
+    }
+    extensions::ComponentLoader* loader =
+        extensions::ComponentLoader::Get(profile);
+    const std::string id = loader ? loader->AddOrReplace(root) : std::string();
+    if (id.empty()) {
+      reply.SendError("the extension did not load");
+      return;
+    }
+    base::DictValue result;
+    result.Set("id", id);
+    reply.SendDict(std::move(result));
+  }
+
+  void CreateHiddenParent(AppReply reply) {
+    const std::optional<uint64_t> parent = hidden_parents_.Mint();
+    if (!parent || !attached_windows_.Attach(*parent)) {
+      reply.SendError("no hidden parent left");
+      return;
+    }
+    base::DictValue result;
+    result.Set("window", FormatDecimalUint64(*parent));
+    reply.SendDict(std::move(result));
   }
 
   void DispatchWindowOp(const base::DictValue& args,
@@ -3115,6 +3260,11 @@ class LinuxAppHost : public BrowserCollectionObserver,
     const std::string op = StringArg(args, "op");
     if (op == "close") {
       DetachWindow(window_handle);
+      reply.SendDict(OkDict());
+      return;
+    }
+    if (op == "setInternal" && linux_app::IsHiddenParent(window_handle) &&
+        attached_windows_.Contains(window_handle)) {
       reply.SendDict(OkDict());
       return;
     }
@@ -3229,6 +3379,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     if (verb == "window.op") {
       DispatchWindowOp(args, window_handle, std::move(reply));
+      return;
+    }
+    if (verb == "window.hidden") {
+      CreateHiddenParent(std::move(reply));
       return;
     }
     reply.SendError("unsupported");
@@ -3437,6 +3591,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   LinuxDisplayInfo display_info_;
   LinuxFdWatchRegistry fd_watches_;
   AttachedWindows attached_windows_;
+  linux_app::HiddenParents hidden_parents_;
   std::map<Browser*, HostedBrowser> hosted_;
   std::set<Browser*> foreign_;
   std::set<Browser*> popup_browsers_;

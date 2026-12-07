@@ -358,7 +358,9 @@ fn controls(children: Vec<AnyElement>) -> AnyElement {
 pub fn challenge_solver_control(view: &SettingsWindowView) -> AnyElement {
     let p = view.look.p;
     let current = view.state.settings.challenge_solver;
-    let passing = view.host.challenge_model()["card"]["passing"].as_bool().unwrap_or(false);
+    let passing = view.host.challenge_model()["card"]["passing"]
+        .as_bool()
+        .unwrap_or(false);
     let mut options = vec![
         (ardia_state::model::ChallengeSolver::Off, "Off"),
         (ardia_state::model::ChallengeSolver::Helper, "Helper"),
@@ -436,7 +438,9 @@ pub fn challenge_model_control(view: &SettingsWindowView) -> AnyElement {
             .gap(px(space::XS))
             .min_w(px(0.0))
             .child(SharedString::from(detail))
-            .child(SharedString::from(format!("{tag} · {license} · image stays on this Mac")))
+            .child(SharedString::from(format!(
+                "{tag} · {license} · image stays on this Mac"
+            )))
             .child(SharedString::from(line))
             .child(div().flex().flex_row().child(action)),
     )])

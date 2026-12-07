@@ -174,20 +174,20 @@ pub fn ask(c: &AppCoordinator, request: Value) -> Result<Value, String> {
     match once(&socket, &request) {
         Ok(answer) => {
             BOOK.with(|book| {
-                if let Some(running) = book.as_mut() {
-                    if running.socket == socket {
-                        running.last = Instant::now();
-                    }
+                if let Some(running) = book.as_mut()
+                    && running.socket == socket
+                {
+                    running.last = Instant::now();
                 }
             });
             Ok(answer)
         }
         Err(first) => {
             BOOK.with(|book| {
-                if let Some(running) = book.as_mut() {
-                    if running.socket == socket {
-                        stop(running);
-                    }
+                if let Some(running) = book.as_mut()
+                    && running.socket == socket
+                {
+                    stop(running);
                 }
             });
             let socket = ensure(c)?;

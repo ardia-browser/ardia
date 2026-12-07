@@ -39,6 +39,8 @@ export type MenuModel = {
   zoomPercent: string;
   zoomOut: boolean;
   zoomIn: boolean;
+  zoomStep: number;
+  zoomSteps: number;
   desktopSite: boolean;
   blockersEnabled: boolean;
   siteSwitches: boolean;
@@ -47,6 +49,8 @@ export type MenuModel = {
 };
 
 export const zoomPercent = (zoom: number) => `${Math.round(zoom * 100)}%`;
+
+export const zoomStepOf = (zoom: number, levels: readonly number[]) => levels.reduce((step, level, at) => (level <= zoom + 0.001 ? at : step), 0);
 
 export function nightShadeIsOn(mode: NightShadeMode, systemDark: boolean): boolean {
   if (mode === "always") return true;
@@ -78,6 +82,8 @@ export function menuModel(input: MenuInput): MenuModel {
     zoomPercent: zoomPercent(input.pageZoom),
     zoomOut: web && input.pageZoom > levels[0]! + 0.001,
     zoomIn: web && input.pageZoom < levels[levels.length - 1]! - 0.001,
+    zoomStep: zoomStepOf(input.pageZoom, levels),
+    zoomSteps: levels.length,
     desktopSite: input.isDesktopSite,
     blockersEnabled: input.blockersEnabled,
     siteSwitches: isWebPage && (input.siteKnown ?? true),

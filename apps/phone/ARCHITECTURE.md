@@ -6078,40 +6078,44 @@ trace glass visibility and the search stage during a close.
 Both phones, every look (the iPhone's system sheet and its drawn fallback, Android's default and Material You, the
 docked Material menu, Duo):
 - The header shows the exact HTTP or HTTPS address, falling back to the page title for other URLs (#6248).
-  Addresses wrap without ellipsis and scroll inside the header when they exceed its line limit. Tapping still
+  In `PageMenuWords` it is one line: the host in semibold, then the path in the secondary colour, cut at the end so
+  the host always shows (`addressParts`; owner, 2026-12-07; VoiceOver still reads the whole address); at accessibility text sizes it moves below the buttons and
+  wraps whole. Elsewhere addresses wrap without ellipsis and scroll inside the header when they exceed its line limit. Tapping still
   opens address editing; temporary feedback such as Copied takes priority. Switching from Glass to Material
   resets the search tray's prefill policy so editing keeps the address without restarting the app.
 - Site Settings in the page menu (owner, 2026-11-28) starts with the site: its host, Night Shade, Page Zoom, Desktop
   Site and, outside private tabs, a switch for each of camera, microphone and location the site holds (off revokes it). A grant belongs to the
   page when their origins match (`siteOrigin` in `lib/siteOrigin.ts`: scheme, host and non-default port, so
   `www.` and ports count, two ports on one host stay apart, and Android's `https://host/` form matches).
-  Below it is the whole Site settings list: Content blocking (Block Ads, Block Trackers, Block Cookie Banners, Filter
-  Lists, Trusted Sites) and Browsing (the Night Shade default, Swipe to Navigate, Collapse Bottom Bar), the same
-  settings as Settings › Site settings. Filter Lists and Trusted Sites close the menu for Settings on that page over Site
-  Settings (`openSiteSettingsRoute`). It is offered only on a web page (`menuPage: "siteSettings"`, `openSiteSettings`).
-  On iPhone it is a card that rises inside the menu's own sheet over the menu's rows, which stay behind it dimmed
-  (`SiteCardOverMenu` in `SystemPageMenu.tsx`, the menu's own rows from `MenuSiteWords`, spring 0.32 s, no
-  overshoot). Opening it also moves the menu's sheet to the large detent (`SITE_SHEET`: selection "large", and a drag
-  down to the menu's own detent goes back), so the sheet and the card rise together and the card fills most of the
-  screen; going back returns the sheet to the menu's height. The card fills the sheet to its top, inset like its sides, under a pinned header (‹ Back and the site's
-  host, `MenuSiteHeader`); the rows scroll below it. Its corners are concentric with what holds it (owner, 2026-11-28:
-  the same roundness inside as outside): the top is the sheet's 38 pt less the 12 pt inset, the bottom the screen's
-  corner radius (`screenCornerRadius`) less the inset, and the last group's bottom that less the inset again
-  (`concentricRadius` in `ui/tokens.ts`; use it for any rounded shape inside another). The pickers' choices are short so
-  each row stays on one line: Night Shade Off, Auto, Always; Swipe to Navigate Anywhere, Edges, Off (the same words in
-  Settings). Back, or a tap on the dimmed menu around the card, goes back. The card's rows are built 450 ms after the menu opens (`SITE_CARD_WARM_MS`, after the sheet
-  has landed, so the menu's own opening pays nothing) and kept, so opening it only animates: it moves on the frame
-  after the tap. A tap before then builds them at once. Two earlier versions were dropped: swapping the menu sheet's content to Settings at the large stop (about 0.5 s
-  before anything moved, the menu gone), and a second SwiftUI sheet presented from the menu's (iOS slides the
-  presenting sheet away under a shorter one, so the menu never stayed behind, and mounting the Settings stack still
-  cost about 0.5 s). Android's drawn sheet cross-fades to the same page, and its back returns to the menu.
-- The menu's own rows follow the same rule on iPhone (owner, 2026-11-30: the address capsule, the tiles and the last
-  group should round like the Site Settings card). The capsule's top corners are the sheet's 38 pt less the 12 pt
+  Below them is one row, All Site Settings, which closes the menu for Settings › Site settings (`openAllSiteSettings`):
+  the every-site settings (Content blocking, the Night Shade default, Swipe to Navigate, Collapse Bottom Bar) live only
+  there (owner, 2026-12-07: the page is per site, and the menu showed Night Shade twice, once per site and once as the
+  default). It is offered only on a web page (`menuPage: "siteSettings"`, `openSiteSettings`). Android's drawn menu
+  still lists the every-site groups under the site's rows.
+  On iPhone it is a page pushed inside the menu sheet's own SwiftUI `NavigationStack` (owner, 2026-12-07: never a
+  card or a sheet over the sheet, push inside it), with the system back button, the site's host as an inline title,
+  and the system edge swipe back. The menu's rows are the stack's root with its navigation bar hidden
+  (`navigationBarHidden`, an `ardia.` modifier in `SettingsUIModule.swift`); the page is a SwiftUI `Form`
+  (`SystemSitePage.tsx`) with system `Toggle`s, a system `Stepper` for Page Zoom (one adjustable element whose value
+  reads the percentage; the percentage beside it resets to 100%). The stack's path follows
+  `menuPage` (`openSiteSettings` pushes, a pop by the back button or the swipe calls `closeMenuSubpage`). The sheet
+  keeps the menu's height for the push, so nothing but the page moves; the site page adds the large detent for a
+  drag up when its rows need more room (a site with permissions), and going back returns to the menu's height. The
+  Form's corners and insets are the system's own.
+  Earlier versions were dropped: a drawn card that rose over the dimmed menu with a drawn Back (2026-11-28 to
+  2026-12-07), swapping the menu sheet's content to Settings at the large stop, and a second SwiftUI sheet presented
+  from the menu's (a sheet on a sheet). Android's drawn sheet cross-fades to the same page, and its back returns to the menu.
+- The menu's own rows follow the concentric rule on iPhone (owner, 2026-11-30 and 2026-12-07: every corner concentric
+  with the sheet's, every gap equal to the 12 pt inset). The capsule's top corners are the sheet's 38 pt less the 12 pt
   inset, and the last group's bottom corners are the floating sheet's (the screen's corner radius less the sheet's 8 pt
   float) less the inset (`SYSTEM_MENU_EDGES` in `SystemPageMenu.tsx`, passed to `PageMenuWords` as `edges`). The
   sheet's height detent is the rows' height less the bottom safe-area inset (`menuDetents`), because the system sheet
   adds that inset below a height detent; the rows now end one 12 pt inset above the sheet's bottom, as the card does,
-  instead of about 45 pt above it.
+  instead of about 45 pt above it. The gap between groups and between tiles is the same 12 pt as the inset
+  (`pageMenuCards.sectionGap`, `tileGap`). Content Blockers (the site's ads, trackers and cookie banners together) is a system SwiftUI `Toggle` hosted in the row
+  (`Host` with `labelsHidden`, the row's words hidden from VoiceOver so the switch reads as one element). It and
+  Desktop Site close the menu because they reload the page, as Safari's Request Desktop Website does; Night Shade,
+  Page Zoom and every other Site Settings row keep it open.
 - Page Zoom, Night Shade and Desktop Site left the page menu for a section of Site Settings titled with the site's host
   (`ThisSite.tsx`, `ExpoThisSite`), shown only when Site Settings comes from the page menu on a web page.
 - History, Bookmarks and Downloads left the page menu. The deck's ⋯ menu reads Spaces, History, Bookmarks, Downloads,

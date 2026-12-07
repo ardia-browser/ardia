@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { blockersToast, menuModel, menuTitle, nightShadeIsOn, searchQuery, translationAsks, translationUrl, zoomPercent, type MenuInput } from "./pageMenu.ts";
+import { blockersToast, menuModel, menuTitle, nightShadeIsOn, searchQuery, translationAsks, translationUrl, zoomPercent, zoomStepOf, type MenuInput } from "./pageMenu.ts";
 import {
   backLayer,
   clampReaderStep,
@@ -49,6 +49,17 @@ test("the menu follows the page: navigation, reload or stop, zoom limits, blocke
   assert.equal(menuModel(input({ isLoading: true })).reload, "stop");
   assert.equal(menuModel(input({ blockersEnabled: false, blockedRequests: 9 })).blockedCount, null);
   assert.equal(menuModel(input({ blockedRequests: 0 })).blockedCount, null);
+});
+
+test("the zoom stepper sits on the page's level, or the level below a zoom between levels", () => {
+  const levels = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  assert.equal(menuModel(input({ pageZoom: 1 })).zoomStep, 2);
+  assert.equal(menuModel(input({ pageZoom: 1 })).zoomSteps, 6);
+  assert.equal(zoomStepOf(1.1, levels), 2);
+  assert.equal(zoomStepOf(0.3, levels), 0);
+  assert.equal(zoomStepOf(3, levels), 5);
+  assert.equal(zoomStepOf(1.2999, [1, 1.3]), 1);
+  assert.equal(menuModel(input({ zoomLevels: [] })).zoomSteps, 1);
 });
 
 test("a non-web page disables what needs a web page", () => {

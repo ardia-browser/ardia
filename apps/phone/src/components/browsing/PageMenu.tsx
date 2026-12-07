@@ -337,7 +337,7 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
             <ToggleRow
               which="blockers"
               icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"}
-              title={blockingWords.blockAdsAndTrackers}
+              title={blockingWords.contentBlockers}
               value={model.blockersEnabled}
               enabled={model.siteSwitches}
               detail={model.blockedCount}

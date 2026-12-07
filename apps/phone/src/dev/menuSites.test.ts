@@ -22,7 +22,7 @@ const SITES: Record<string, Over[]> = {
   "browsing/HostPill.tsx": ["page"],
   "browsing/MaterialPageMenu.tsx": ["sheet"],
   "browsing/PageMenu.tsx": ["sheet"],
-  "browsing/PageMenuWords.tsx": ["sheet", "sheet"],
+  "browsing/PageMenuWords.tsx": ["sheet"],
   "browsing/PageRequests.tsx": ["card", "page"],
   "browsing/PersistentMaterialBar.tsx": ["page"],
   "browsing/ReaderView.tsx": ["page", "page"],

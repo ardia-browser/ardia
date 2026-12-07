@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { addressParts } from "./addressParts.ts";
+
+test("the menu header splits a web address so the host can stand out and the rest can give way", () => {
+  assert.deepEqual(addressParts("https://en.wikipedia.org/wiki/Sintra"), { lead: "https://", host: "en.wikipedia.org", tail: "/wiki/Sintra" });
+  assert.deepEqual(addressParts("http://example.com:8080?q=1#x"), { lead: "http://", host: "example.com:8080", tail: "?q=1#x" });
+  assert.deepEqual(addressParts("https://user@example.com/a"), { lead: "https://user@", host: "example.com", tail: "/a" });
+  assert.deepEqual(addressParts("HTTPS://EXAMPLE.COM"), { lead: "HTTPS://", host: "EXAMPLE.COM", tail: "" });
+});
+
+test("anything that isn't a web address is shown whole, as the host", () => {
+  assert.deepEqual(addressParts("Sintra - Wikipedia"), { lead: "", host: "Sintra - Wikipedia", tail: "" });
+  assert.deepEqual(addressParts("https://"), { lead: "", host: "https://", tail: "" });
+});

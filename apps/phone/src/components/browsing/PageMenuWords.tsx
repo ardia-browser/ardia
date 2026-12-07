@@ -1,9 +1,8 @@
 import { Children, useState, type ReactNode, type RefObject } from "react";
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance, type ScrollViewProps } from "react-native";
 import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, ReduceMotion } from "react-native-reanimated";
+import { addressParts } from "../../lib/addressParts";
 import { copy } from "../../lib/platformCopy";
-import { PERMISSION_NAMES, sortedPermissions, type PermissionKind } from "../../lib/sitePermissionNames";
-import { siteOrigin } from "../../lib/siteOrigin";
 import { actionWords, blockingWords } from "../../lib/sharedWords";
 import {
   addCurrentToHomeScreen,
@@ -28,26 +27,16 @@ import {
   shareOverPageMenu,
   showFind,
   showReader,
-  resetZoom,
-  setDesktopSite,
-  setNightShadeOn,
-  zoomIn,
-  zoomOut,
-  openSiteSettingsRoute,
 } from "../../state/page/actions";
-import { revokeSiteAccess, useSitePermissions } from "../../state/settings/sitePermissions";
-import { setBlockingCategory, setCollapsesBottomBar, setDefaultNightShade, setSwipeNavigation, useBlocking, useEngines } from "../../state/settings/actions";
-import { usePreferences } from "../../state/settings/hooks";
-import { formatNumber } from "../../state/settings/settingsRules";
-import { bottomBarCollapses } from "../../lib/barCollapse";
-import { NIGHT_SHADE, SWIPE_NAVIGATION } from "../settings/SitePages";
-import { useThisSite } from "../settings/ThisSite";
 import { actionColumns } from "../../state/page/menuActionColumns";
 import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/page/pageMenu";
 import { useTitleFeedback } from "../../state/page/hooks";
 import { useIsPinned, useSendTargets } from "../../state/sync/hooks";
 import { useTab } from "../../state/tabs/hooks";
-import { font, iconRoles, pageMenuLayout, pageMenuMotion, Press, PressInPlace, SheetScrollView, smoothCorners, space, Symbol, ToggleRow as SharedToggleRow, useDesign, useTheme, type MenuItem, type PressKind, type SymbolName } from "../ui";
+import { Host, Toggle } from "@expo/ui/swift-ui";
+import { accessibilityHint, accessibilityValue, disabled, labelsHidden } from "@expo/ui/swift-ui/modifiers";
+import { font, iconRoles, modifierList, pageMenuLayout, pageMenuMotion, Press, PressInPlace, settingsSwitchStyle, SheetScrollView, smoothCorners, space, Symbol, ToggleRow as SharedToggleRow, useTheme, type MenuItem, type SymbolName } from "../ui";
+import { useHeldSwitch } from "./heldSwitch";
 import { MenuTrigger } from "../ui/MenuTrigger";
 import { syncOffered } from "../../state/sync/offer";
 import { usePageSummariesEnabled } from "../../state/pageSummary/enabled";
@@ -124,7 +113,7 @@ export function PageMenuWords({ tabId, model, onTranslate, systemSheet = false, 
         {summarizes ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} onPress={summarizeCurrentPage} /> : null}
         {sends ? <SendRow devices={devices} /> : null}
         {blocks ? (
-          <ToggleRow which="blockers" icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"} title={blockingWords.blockAdsAndTrackers} value={model.blockersEnabled} enabled={model.siteSwitches} detail={model.blockedCount} onChange={setBlockersOn} />
+          <ToggleRow which="blockers" icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"} title={blockingWords.contentBlockers} value={model.blockersEnabled} enabled={model.siteSwitches} detail={model.blockedCount} systemSwitch={systemSheet} onChange={setBlockersOn} />
         ) : null}
       </Group>
       <Group bottomRadius={lastBottom("page")}>
@@ -132,7 +121,7 @@ export function PageMenuWords({ tabId, model, onTranslate, systemSheet = false, 
         {translates ? <Row icon="translate" title={model.translateTitle} enabled={model.translate} onPress={onTranslate} /> : null}
         {prints ? <Row icon="printer" title="Print" enabled={model.print} onPress={printCurrentPage} /> : null}
         {addsToHomeScreen ? <Row icon="addToHomeScreen" title="Add to Home screen" enabled={model.addToHomeScreen} onPress={addCurrentToHomeScreen} /> : null}
-        {siteSettings ? <Row icon="gearshape" title="Site Settings" enabled onPress={openSiteSettings} /> : null}
+        {siteSettings ? <Row icon="gearshape" title="Site Settings" enabled pushes={systemSheet} onPress={openSiteSettings} /> : null}
       </Group>
       {defaultBrowser ? (
         <Group bottomRadius={lastBottom("defaultBrowser")}>
@@ -140,178 +129,6 @@ export function PageMenuWords({ tabId, model, onTranslate, systemSheet = false, 
         </Group>
       ) : null}
     </MenuScroll>
-  );
-}
-
-const PERMISSION_ICONS: Record<PermissionKind, SymbolName> = { camera: "camera", microphone: "mic", location: "globe" };
-
-export function MenuSiteHeader({ onBack, preMounted = false }: { onBack?: () => void; preMounted?: boolean }) {
-  const theme = useTheme();
-  const site = useThisSite({ whileClosed: preMounted });
-  if (!site) return null;
-  return (
-    <View style={[styles.siteHeader, styles.siteHeaderPinned]}>
-      {onBack ? <BarButton icon="chevronLeft" label="Back" enabled onPress={onBack} /> : <View style={styles.siteHeaderSide} />}
-      <Text accessibilityRole="header" style={[font.body, styles.semibold, styles.centered, styles.siteHost, { color: theme.label }]} numberOfLines={1}>
-        {site.host}
-      </Text>
-      <View style={styles.siteHeaderSide} />
-    </View>
-  );
-}
-
-export function MenuSiteWords({ onContentHeight, preMounted = false, headed = true, lastBottomRadius }: { onContentHeight?: (height: number) => void; preMounted?: boolean; headed?: boolean; lastBottomRadius?: number }) {
-  const theme = useTheme();
-  const site = useThisSite({ whileClosed: preMounted });
-  const large = useAccessibilityText();
-  const isPrivate = useTab(site?.tabId ?? "")?.isPrivate ?? false;
-  const grant = useSitePermissions((s) => (site?.origin && !isPrivate ? s.grants.find((one) => siteOrigin(one.origin) === site.origin) : undefined));
-  if (!site) return null;
-  const { host, model } = site;
-  const kinds = grant ? sortedPermissions(grant.permissions) : [];
-  return (
-    <View testID="menuSiteWords" style={[styles.column, large ? styles.largeBottom : null]} onLayout={(event) => onContentHeight?.(event.nativeEvent.layout.height)}>
-      {headed ? (
-        <Text accessibilityRole="header" style={[font.body, styles.semibold, styles.centered, styles.siteHost, { color: theme.label }]} numberOfLines={1}>
-          {host}
-        </Text>
-      ) : null}
-      <Group>
-        <ToggleRow which="nightShade" icon={model.nightShadeOn ? "moonFill" : "moon"} title="Night Shade" value={model.nightShadeOn} enabled={model.siteSwitches} onChange={setNightShadeOn} />
-        <ZoomRow model={model} large={large} />
-        <ToggleRow which="desktopSite" icon="desktop" title="Desktop Site" value={model.desktopSite} enabled={model.isWebPage} onChange={setDesktopSite} />
-      </Group>
-      {grant && kinds.length ? (
-        <Group>
-          {kinds.map((kind) => (
-            <PlainToggleRow key={kind} testID={`menuPermission:${kind}`} icon={PERMISSION_ICONS[kind]} title={PERMISSION_NAMES[kind]} hint="Turning it off revokes this site's access" value onChange={(on) => (on ? undefined : void revokeSiteAccess(grant.origin, kind))} />
-          ))}
-        </Group>
-      ) : null}
-      <EverySiteGroups lastBottomRadius={lastBottomRadius} />
-    </View>
-  );
-}
-
-function EverySiteGroups({ lastBottomRadius }: { lastBottomRadius?: number }) {
-  const design = useDesign();
-  const state = useBlocking((s) => s.state);
-  const nightShade = useEngines((s) => s.nightShade);
-  const swipe = usePreferences((p) => p.swipeNavigation);
-  const collapses = bottomBarCollapses(design, usePreferences((p) => p.collapsesBottomBar));
-  const enabledLists = state?.lists.filter((list) => list.isEnabled).length ?? 0;
-  const trusted = state?.exemptHosts.length ?? 0;
-  return (
-    <>
-      <SectionHeader title="Content blocking" />
-      <Group>
-        <PlainToggleRow icon="handRaised" title="Block Ads" value={state?.blocksAds ?? true} onChange={(on) => setBlockingCategory("ads", on)} />
-        <PlainToggleRow icon="eyeglasses" title="Block Trackers" value={state?.blocksTrackers ?? true} onChange={(on) => setBlockingCategory("trackers", on)} />
-        <PlainToggleRow icon="listBulletFill" title="Block Cookie Banners" value={state?.hidesCookieBanners ?? true} onChange={(on) => setBlockingCategory("cookieBanners", on)} />
-        <ValueRow icon="line3HorizontalDecrease" title="Filter Lists" value={formatNumber(enabledLists)} onPress={() => openSiteSettingsRoute({ page: "filterLists" })} />
-        <ValueRow icon="checkmarkShield" title="Trusted Sites" value={trusted ? formatNumber(trusted) : "None"} onPress={() => openSiteSettingsRoute({ page: "trustedSites" })} />
-      </Group>
-      <SectionHeader title="Browsing" />
-      <Group bottomRadius={lastBottomRadius}>
-        <ChoiceRow icon="moon" title="Night Shade" options={NIGHT_SHADE} selected={nightShade} onSelect={setDefaultNightShade} />
-        <ChoiceRow icon="handDrawFill" title="Swipe to Navigate" options={SWIPE_NAVIGATION} selected={swipe} onSelect={setSwipeNavigation} />
-        <PlainToggleRow icon="platterBottomArrowDown" title="Collapse Bottom Bar" value={collapses} onChange={setCollapsesBottomBar} />
-      </Group>
-    </>
-  );
-}
-
-function SectionHeader({ title }: { title: string }) {
-  const theme = useTheme();
-  return (
-    <Text accessibilityRole="header" style={[font.footnote, styles.sectionHeader, { color: theme.secondaryLabel }]}>
-      {title}
-    </Text>
-  );
-}
-
-function PlainToggleRow({ testID, icon, title, hint, value, onChange }: { testID?: string; icon: SymbolName; title: string; hint?: string; value: boolean; onChange: (value: boolean) => void }) {
-  const theme = useTheme();
-  return (
-    <SharedToggleRow testID={testID ?? `menuToggle:${title}`} press={copy().menuRowTogglesSwitch ? "row" : "knob"} label={title} hint={hint} value={value} onChange={onChange} style={styles.toggleRow}>
-      <View style={styles.toggleWords}>
-        <RowIcon name={icon} enabled />
-        <Text style={[font.body, styles.rowTitle, { color: theme.label }]}>{title}</Text>
-      </View>
-    </SharedToggleRow>
-  );
-}
-
-function ValueRow({ icon, title, value, onPress }: { icon: SymbolName; title: string; value: string; onPress: () => void }) {
-  const theme = useTheme();
-  return (
-    <Press kind="row" testID={`pageMenuRow:${title}`} accessibilityRole="button" accessibilityLabel={title} accessibilityValue={{ text: value }} onPress={onPress} style={styles.row}>
-      <RowIcon name={icon} enabled />
-      <Text style={[font.body, styles.rowTitle, { color: theme.label }]}>{title}</Text>
-      <Text style={[font.body, { color: theme.secondaryLabel }]}>{value}</Text>
-      <Symbol name="chevronRight" size={pageMenuCards.sendChevron} color={theme.tertiaryLabel} />
-    </Press>
-  );
-}
-
-function ChoiceRow<T extends string>({ icon, title, options, selected, onSelect }: { icon: SymbolName; title: string; options: readonly { id: T; title: string }[]; selected: T; onSelect: (id: T) => void }) {
-  const theme = useTheme();
-  const current = options.find((option) => option.id === selected)?.title ?? "";
-  const items: MenuItem[] = options.map((option) => ({ label: option.title, checked: option.id === selected, onPress: () => onSelect(option.id) }));
-  return (
-    <MenuTrigger items={items} trigger="tap" place={{ right: space.xxl, width: pageMenuCards.sendMenuWidth }}>
-      {({ onPress }) => (
-        <Press kind="row" testID={`pageMenuRow:${title}`} accessibilityRole="button" accessibilityLabel={title} accessibilityValue={{ text: current }} onPress={onPress} style={styles.row}>
-          <RowIcon name={icon} enabled />
-          <Text style={[font.body, styles.rowTitle, { color: theme.label }]} numberOfLines={1}>
-            {title}
-          </Text>
-          <Text style={[font.body, { color: theme.secondaryLabel }]} numberOfLines={1}>
-            {current}
-          </Text>
-          <Symbol name="chevronUpChevronDown" size={pageMenuCards.sendChevron} color={theme.tertiaryLabel} />
-        </Press>
-      )}
-    </MenuTrigger>
-  );
-}
-
-function ZoomSegment({ kind, label, value, enabled, onPress, style, children }: { kind: PressKind; label: string; value?: string; enabled: boolean; onPress: () => void; style: object; children: ReactNode }) {
-  return (
-    <Press kind={kind} label={label} value={value} disabled={!enabled} onPress={onPress} style={style}>
-      {children}
-    </Press>
-  );
-}
-
-function ZoomRow({ model, large }: { model: MenuModel; large: boolean }) {
-  const theme = useTheme();
-  const ink = usePageMenuInk();
-  const enabledInk = (on: boolean) => (on ? theme.label : theme.tertiaryLabel);
-  const heading = (
-    <>
-      <RowIcon name="textformatSize" enabled={model.isWebPage} />
-      <Text style={[font.body, styles.rowTitle, { color: enabledInk(model.isWebPage) }]}>Page Zoom</Text>
-    </>
-  );
-  return (
-    <View testID="menuZoom" style={large ? styles.zoomStacked : styles.row}>
-      {large ? <View style={styles.zoomHeading}>{heading}</View> : heading}
-      <View style={[styles.zoom, large ? styles.zoomIndented : null]}>
-        <View pointerEvents="none" style={[styles.zoomFill, { backgroundColor: ink.stepper }]} />
-        <ZoomSegment kind="icon" label="Zoom Out" enabled={model.zoomOut} onPress={zoomOut} style={styles.zoomButton}>
-          <Symbol name="minus" size={pageMenuCards.stepperGlyph} color={enabledInk(model.zoomOut)} />
-        </ZoomSegment>
-        <ZoomSegment kind="text" label="Reset Zoom" value={model.zoomPercent} enabled={model.isWebPage} onPress={resetZoom} style={styles.zoomReset}>
-          <Text testID="menuZoomPercent" style={[font.subheadline, styles.digits, styles.semibold, { color: enabledInk(model.isWebPage) }]}>
-            {model.zoomPercent}
-          </Text>
-        </ZoomSegment>
-        <ZoomSegment kind="icon" label="Zoom In" enabled={model.zoomIn} onPress={zoomIn} style={styles.zoomButton}>
-          <Symbol name="plus" size={pageMenuCards.stepperGlyph} color={enabledInk(model.zoomIn)} />
-        </ZoomSegment>
-      </View>
-    </View>
   );
 }
 
@@ -329,9 +146,10 @@ function NavigationBar({ tabId, model, large, topRadius }: { tabId: string; mode
           entering={TITLE_IN}
           exiting={TITLE_OUT}
           style={[feedback ? font.body : font.subheadline, large && !feedback ? styles.leading : styles.centered, feedback ? styles.feedback : null, { color: feedback ? theme.spaceAccentInk : theme.label }]}
-          numberOfLines={feedback ? pageMenuCards.feedbackLines : undefined}
+          numberOfLines={feedback ? pageMenuCards.feedbackLines : large ? undefined : 1}
+          ellipsizeMode={feedback || large ? undefined : "tail"}
         >
-          {shown}
+          {feedback || large ? shown : <AddressWords address={shown} />}
         </Animated.Text>
       </LayoutAnimationConfig>
     </AddressButton>
@@ -348,6 +166,17 @@ function NavigationBar({ tabId, model, large, topRadius }: { tabId: string; mode
       {large ? <View style={[styles.navigationDivider, { backgroundColor: ink.separator }]} /> : null}
       {large ? titleButton : null}
     </View>
+  );
+}
+
+function AddressWords({ address }: { address: string }) {
+  const theme = useTheme();
+  const { host, tail } = addressParts(address);
+  return (
+    <>
+      <Text style={styles.host}>{host}</Text>
+      {tail ? <Text style={{ color: theme.secondaryLabel }}>{tail}</Text> : null}
+    </>
   );
 }
 
@@ -414,12 +243,13 @@ function RowIcon({ name, enabled }: { name: SymbolName; enabled: boolean }) {
   );
 }
 
-function Row({ icon, title, enabled, onPress }: { icon: SymbolName; title: string; enabled: boolean; onPress: () => void }) {
+function Row({ icon, title, enabled, pushes = false, onPress }: { icon: SymbolName; title: string; enabled: boolean; pushes?: boolean; onPress: () => void }) {
   const theme = useTheme();
   return (
     <Press kind="row" testID={`pageMenuRow:${title}`} accessibilityRole="button" accessibilityState={{ disabled: !enabled }} disabled={!enabled} onPress={onPress} style={styles.row}>
       <RowIcon name={icon} enabled={enabled} />
       <Text style={[font.body, styles.rowTitle, { color: enabled ? theme.label : theme.tertiaryLabel }]}>{title}</Text>
+      {pushes ? <Symbol name="chevronRight" size={pageMenuCards.sendChevron} color={theme.tertiaryLabel} /> : null}
     </Press>
   );
 }
@@ -441,10 +271,25 @@ export function SendRow({ devices }: { devices: ReturnType<typeof useSendTargets
   );
 }
 
-type ToggleRowProps = { which: MenuSwitch; icon: SymbolName; title: string; value: boolean; enabled: boolean; detail?: string | null; onChange: (value: boolean) => void };
+type ToggleRowProps = { which: MenuSwitch; icon: SymbolName; title: string; value: boolean; enabled: boolean; detail?: string | null; systemSwitch?: boolean; onChange: (value: boolean) => void };
 
-function ToggleRow({ which, icon, title, value, enabled, detail, onChange }: ToggleRowProps) {
+function ToggleRow({ which, icon, title, value, enabled, detail, systemSwitch = false, onChange }: ToggleRowProps) {
   const theme = useTheme();
+  const words = (
+    <View style={styles.toggleWords} accessibilityElementsHidden={systemSwitch} importantForAccessibility={systemSwitch ? "no-hide-descendants" : "auto"}>
+      <RowIcon name={icon} enabled={enabled} />
+      <Text style={[font.body, styles.rowTitle, { color: enabled ? theme.label : theme.tertiaryLabel }]}>{title}</Text>
+      {detail ? <Text style={[font.subheadline, styles.digits, { color: theme.secondaryLabel }]}>{detail}</Text> : null}
+    </View>
+  );
+  if (systemSwitch) {
+    return (
+      <View testID={`menuToggle:${title}`} style={[styles.row, styles.systemSwitchRow]}>
+        <View style={styles.fill}>{words}</View>
+        <SystemSwitch title={title} detail={detail} hint={menuSwitchHint(which)} value={value} enabled={enabled} onChange={onChange} />
+      </View>
+    );
+  }
   return (
     <SharedToggleRow
       testID={`menuToggle:${title}`}
@@ -456,12 +301,17 @@ function ToggleRow({ which, icon, title, value, enabled, detail, onChange }: Tog
       onChange={onChange}
       style={styles.toggleRow}
     >
-      <View style={styles.toggleWords}>
-        <RowIcon name={icon} enabled={enabled} />
-        <Text style={[font.body, styles.rowTitle, { color: enabled ? theme.label : theme.tertiaryLabel }]}>{title}</Text>
-        {detail ? <Text style={[font.subheadline, styles.digits, { color: theme.secondaryLabel }]}>{detail}</Text> : null}
-      </View>
+      {words}
     </SharedToggleRow>
+  );
+}
+
+function SystemSwitch({ title, detail, hint, value, enabled, onChange }: { title: string; detail?: string | null; hint?: string; value: boolean; enabled: boolean; onChange: (value: boolean) => void }) {
+  const [shown, change] = useHeldSwitch(value, onChange);
+  return (
+    <Host matchContents>
+      <Toggle isOn={shown} label={title} onIsOnChange={change} modifiers={modifierList(labelsHidden(), settingsSwitchStyle(), disabled(!enabled), hint ? accessibilityHint(hint) : null, detail ? accessibilityValue(`Blocked ${detail}`) : null)} />
+    </Host>
   );
 }
 
@@ -483,6 +333,7 @@ const styles = StyleSheet.create({
   centered: { textAlign: "center" },
   leading: { textAlign: "left" },
   feedback: { fontWeight: "600" },
+  host: { fontWeight: "600" },
   actionRows: { gap: pageMenuCards.tileGap },
   actions: { flexDirection: "row", gap: pageMenuCards.tileGap },
   action: { flex: 1 },
@@ -496,20 +347,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", minHeight: pageMenuCards.rowHeight, paddingHorizontal: pageMenuCards.rowInset, gap: pageMenuCards.iconGap },
   toggleRow: { minHeight: pageMenuCards.rowHeight, paddingHorizontal: pageMenuCards.rowInset, paddingVertical: space.none, gap: pageMenuCards.iconGap },
   toggleWords: { flexDirection: "row", alignItems: "center", gap: pageMenuCards.iconGap },
+  systemSwitchRow: { paddingVertical: space.none },
   icon: { width: pageMenuCards.iconSlot, alignItems: "center" },
   rowTitle: { flex: 1, paddingVertical: space.s },
   digits: { fontVariant: ["tabular-nums"] },
-  semibold: { fontWeight: "600" },
-  sectionHeader: { paddingHorizontal: pageMenuCards.rowInset, marginBottom: -space.s },
-  siteHeader: { flexDirection: "row", alignItems: "center", minHeight: pageMenuCards.barHeight },
-  siteHeaderSide: { width: pageMenuCards.barButton },
-  siteHeaderPinned: { paddingHorizontal: space.xs, paddingTop: pageMenuCards.padding },
-  siteHost: { flex: 1, paddingHorizontal: space.xs },
-  zoom: { flexDirection: "row", alignItems: "center", height: pageMenuCards.rowHeight },
-  zoomFill: { position: "absolute", left: 0, right: 0, top: (pageMenuCards.rowHeight - pageMenuCards.stepperHeight) / 2, height: pageMenuCards.stepperHeight, borderRadius: pageMenuCards.stepperRadius, ...smoothCorners },
-  zoomStacked: { paddingHorizontal: pageMenuCards.rowInset, paddingVertical: space.m, gap: space.s, alignItems: "flex-start", minHeight: pageMenuCards.rowHeight },
-  zoomHeading: { flexDirection: "row", alignItems: "center", gap: pageMenuCards.iconGap, alignSelf: "stretch" },
-  zoomIndented: { marginLeft: pageMenuCards.iconSlot + pageMenuCards.iconGap },
-  zoomButton: { width: pageMenuCards.stepperButton, height: pageMenuCards.rowHeight, alignItems: "center", justifyContent: "center" },
-  zoomReset: { minWidth: pageMenuCards.stepperReset, height: pageMenuCards.rowHeight, alignItems: "center", justifyContent: "center" },
 });

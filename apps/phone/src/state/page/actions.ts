@@ -413,6 +413,11 @@ export const closeMenuSubpage = () => usePageUi.setState({ menuPage: "main" });
 
 export const siteSettingsInMenu = (ui: { menuOpen: boolean; menuPage: string } = pageUi()) => ui.menuOpen && ui.menuPage === "siteSettings";
 
+export function openAllSiteSettings() {
+  closePageMenu();
+  openSettingsPage({ page: "siteSettings" });
+}
+
 export function openSiteSettingsRoute(route: SettingsRoute) {
   closePageMenu();
   openSettingsPage({ page: "siteSettings" });
@@ -666,6 +671,12 @@ function zoomed(run: (id: string) => Promise<number>) {
 export const zoomOut = () => zoomed((id) => pages.zoomOut(id));
 export const zoomIn = () => zoomed((id) => pages.zoomIn(id));
 export const resetZoom = () => zoomed((id) => pages.setPageZoom(id, 1));
+
+export function zoomToStep(step: number) {
+  const levels = pageUi().zoomLevels;
+  const level = levels[Math.min(levels.length - 1, Math.max(0, Math.round(step)))];
+  if (level !== undefined) zoomed((id) => pages.setPageZoom(id, level));
+}
 
 export function setDesktopSite(on: boolean) {
   const counted = siteChangeCounter("site_settings_desktop_site_changed");

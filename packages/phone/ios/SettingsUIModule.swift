@@ -473,6 +473,14 @@ struct BackButtonHiddenModifier: ViewModifier, Record {
   }
 }
 
+struct NavigationBarHiddenModifier: ViewModifier, Record {
+  @Field var hidden: Bool = false
+
+  func body(content: Content) -> some View {
+    content.toolbar(hidden ? .hidden : .automatic, for: .navigationBar)
+  }
+}
+
 struct ContentMarginsModifier: ViewModifier, Record {
   @Field var edges: String = "top"
   @Field var length: Double = 0
@@ -504,10 +512,11 @@ struct ProfileLookModifier: ViewModifier, Record {
 }
 
 enum SettingsUIModifiers {
-  static let names = ["ardia.navigationBarBackButtonHidden", "ardia.minListRowHeight", "ardia.spaceBackdrop", "ardia.settingsChrome", "ardia.settingsPage", "ardia.chromeSurface", "ardia.settingsSwitchStyle", "ardia.pressableStyle", "ardia.legibleInk", "ardia.profileLook", "ardia.contentMargins", "ardia.neverBounces", "ardia.bouncesWhenLong", "ardia.accessibilityFocusRequest", "ardia.widthChange"]
+  static let names = ["ardia.navigationBarBackButtonHidden", "ardia.navigationBarHidden", "ardia.minListRowHeight", "ardia.spaceBackdrop", "ardia.settingsChrome", "ardia.settingsPage", "ardia.chromeSurface", "ardia.settingsSwitchStyle", "ardia.pressableStyle", "ardia.legibleInk", "ardia.profileLook", "ardia.contentMargins", "ardia.neverBounces", "ardia.bouncesWhenLong", "ardia.accessibilityFocusRequest", "ardia.widthChange"]
 
   static func register() {
     ViewModifierRegistry.register("ardia.navigationBarBackButtonHidden") { params, context, _ in try BackButtonHiddenModifier(from: params, appContext: context) }
+    ViewModifierRegistry.register("ardia.navigationBarHidden") { params, context, _ in try NavigationBarHiddenModifier(from: params, appContext: context) }
     ViewModifierRegistry.register("ardia.minListRowHeight") { params, context, _ in try MinListRowHeightModifier(from: params, appContext: context) }
     ViewModifierRegistry.register("ardia.spaceBackdrop") { params, context, _ in try SpaceBackdropModifier(from: params, appContext: context) }
     ViewModifierRegistry.register("ardia.settingsChrome") { params, context, _ in try SettingsChromeModifier(from: params, appContext: context) }

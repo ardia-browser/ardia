@@ -136,6 +136,8 @@ export const profileLook = (look: LookColors & { usesGlass?: boolean }) =>
 
 export const navigationBarBackButtonHidden = (hidden: boolean) => ardia("navigationBarBackButtonHidden", { hidden });
 
+export const navigationBarHidden = (hidden: boolean) => ardia("navigationBarHidden", { hidden });
+
 export const minListRowHeight = (height: number) => ardia("minListRowHeight", { height });
 
 export const contentMargins = (params: { edges: "top" | "bottom" | "all"; length: number }) => ardia("contentMargins", params);

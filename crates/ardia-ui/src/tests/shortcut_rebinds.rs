@@ -229,7 +229,7 @@ fn little_ardia_labels(keys: &[(&str, Option<&str>)], cx: &mut TestAppContext) -
             },
         );
     }
-    let shared: std::sync::Arc<dyn crate::UiHost> = host.clone();
+    let shared: std::sync::Arc<dyn crate::UiHost> = host;
     let target = crate::OpenWindowTarget {
         window_id: little,
         ..crate::OpenWindowTarget::default()

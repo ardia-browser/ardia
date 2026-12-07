@@ -187,3 +187,88 @@ fn copy_url_copies_the_peek_while_its_page_has_the_keyboard(cx: &mut TestAppCont
     browser.keys(cx, "cmd-shift-c");
     assert_eq!(copied(cx).as_deref(), Some(PEEK_URL));
 }
+
+fn labels_starting(
+    cx: &mut TestAppContext,
+    window: gpui::AnyWindowHandle,
+    titles: &[&str],
+) -> Vec<String> {
+    super::a11y_scenes::tree(cx, window)
+        .into_iter()
+        .filter(|node| node.role == gpui::accesskit::Role::Button)
+        .map(|node| node.label)
+        .filter(|label| titles.iter().any(|title| label.starts_with(title)))
+        .collect()
+}
+
+fn peek_open_labels(keys: &[(&str, Option<&str>)], cx: &mut TestAppContext) -> Vec<String> {
+    let browser = Browser::open(cx);
+    rebound(&browser, cx, keys);
+    peeked(&browser, cx);
+    browser.open_peek_fully(cx);
+    let mut labels = labels_starting(cx, browser.handle.into(), &["Open as Tab"]);
+    labels.dedup();
+    labels
+}
+
+fn little_ardia_labels(keys: &[(&str, Option<&str>)], cx: &mut TestAppContext) -> Vec<String> {
+    cx.update(crate::bind_global_keybindings);
+    let host = crate::mock::MockUiHost::fresh();
+    let little = host
+        .open_window(
+            ardia_state::windows::WindowKind::LittleArdia,
+            Some("https://news.example/story"),
+        )
+        .expect("little");
+    for (id, glyphs) in keys {
+        crate::UiHost::dispatch(
+            &*host,
+            Action::SetShortcut {
+                id: (*id).to_owned(),
+                shortcut: glyphs.map(|glyphs| Shortcut::parse_glyphs(glyphs).expect("keys")),
+            },
+        );
+    }
+    let shared: std::sync::Arc<dyn crate::UiHost> = host.clone();
+    let target = crate::OpenWindowTarget {
+        window_id: little,
+        ..crate::OpenWindowTarget::default()
+    };
+    let handle = cx
+        .update(|cx| crate::open_little_ardia_window(shared, target, cx))
+        .expect("little ardia");
+    cx.run_until_parked();
+    labels_starting(cx, handle, &["Copy Link", "Open in Ardia"])
+}
+
+#[gpui::test]
+fn peek_open_as_tab_names_the_rebound_open_file_key(cx: &mut TestAppContext) {
+    assert_eq!(
+        peek_open_labels(&[("openFile", Some("F8"))], cx),
+        vec!["Open as Tab (F8)".to_owned()]
+    );
+}
+
+#[gpui::test]
+fn peek_open_as_tab_names_no_key_once_open_file_is_cleared(cx: &mut TestAppContext) {
+    assert_eq!(
+        peek_open_labels(&[("openFile", None)], cx),
+        vec!["Open as Tab".to_owned()]
+    );
+}
+
+#[gpui::test]
+fn little_ardia_buttons_name_the_rebound_keys(cx: &mut TestAppContext) {
+    assert_eq!(
+        little_ardia_labels(&[("copyUrl", Some("F8")), ("openFile", Some("F9"))], cx),
+        vec!["Copy Link (F8)".to_owned(), "Open in Ardia (F9)".to_owned()]
+    );
+}
+
+#[gpui::test]
+fn little_ardia_buttons_name_no_key_once_cleared(cx: &mut TestAppContext) {
+    assert_eq!(
+        little_ardia_labels(&[("copyUrl", None), ("openFile", None)], cx),
+        vec!["Copy Link".to_owned(), "Open in Ardia".to_owned()]
+    );
+}

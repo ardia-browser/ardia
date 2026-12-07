@@ -18,7 +18,7 @@ import { pageReportsDrawn } from "@ardia/phone-native";
 import { PageLoadingPlaceholder } from "./PageLoadingPlaceholder";
 import { pageWords } from "../../lib/sharedWords";
 import { destination, destinationCovers, destinationFaceShows } from "../../state/browse/destination";
-import { pageBarShown } from "../../state/browse/deckPull";
+import { deckPullGrowing, pageBarShown } from "../../state/browse/deckPull";
 import { UiFrameMark, uiFrameMarkStyle } from "../ui/UiFrameMark";
 
 export type CoverFace = { kind: "card"; picture: string | null; title: string; host: string; cardWidth: number | null } | { kind: "placeholder" };
@@ -47,6 +47,12 @@ function AtCardScale({ cardWidth, box, children }: { cardWidth: number | null; b
   if (!cardWidth || box.width <= 0 || box.height <= 0) return children;
   const scale = box.width / cardWidth;
   return <View testID="pageCoverCardFace" style={[styles.cardFace, { width: cardWidth, height: box.height / scale, transform: [{ scale }] }]}>{children}</View>;
+}
+
+const touchedPages = new Map<string, () => void>();
+
+export function notePageTouched(id: string) {
+  touchedPages.get(id)?.();
 }
 
 export const PageCover = memo(function PageCover({ tab }: { tab: BrowserTab }) {
@@ -157,11 +163,16 @@ export const PageCover = memo(function PageCover({ tab }: { tab: BrowserTab }) {
           fadeIfShownAlone();
         }, PAGE_COVER.settleMs);
     };
+    const touched = () => {
+      if ((useBrowse.getState().surface === "browsing" || deckPullGrowing() === tab.id) && documentWasDrawn(tab.id)) cut();
+    };
+    touchedPages.set(tab.id, touched);
     const stopDrawn = waitsForPaint ? listenForPageDrawn(tab.id, check) : null;
     check();
     const pages = usePages.subscribe(check);
     const browse = useBrowse.subscribe(check);
     return () => {
+      if (touchedPages.get(tab.id) === touched) touchedPages.delete(tab.id);
       pages();
       browse();
       stopDrawn?.();
@@ -181,7 +192,7 @@ export const PageCover = memo(function PageCover({ tab }: { tab: BrowserTab }) {
     <Animated.View
       testID="pageCover"
       needsOffscreenAlphaCompositing
-      pointerEvents={WAITS_FOR_PAINT && !warm ? "auto" : "none"}
+      pointerEvents="none"
       collapsable={false}
       importantForAccessibility={"no-hide-descendants"}
       accessibilityElementsHidden={!spoken}

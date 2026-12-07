@@ -116,7 +116,7 @@ import { tabGridMotion } from "./tabGridLayout";
 import { useDeckGrid } from "../../state/browse/deckGrid";
 import { arriveFromDeck, destination, dropPreparedDestination, liftDestination, prepareDestination, pressDestination, takeDestinationAction, useDestination } from "../../state/browse/destination";
 import { pressDeckPlus } from "../../state/search/standbyReveal";
-import { deckLivePreview, deckLivePreviewShrink, deckPull, expandLiveDeckPreview, liveDeckPreview, releaseLiveDeckPreview, deckPullGrowing, endDeckPull, growDeckPull, pageBarPreviewShown, pageBarShown, pageBodyShown, peekDeckPullEntrance, previewPageBar, publishDeckStandby, releaseDeckOnHideOnUI, showGrowingPage, takeDeckPullEntrance } from "../../state/browse/deckPull";
+import { deckLivePreview, deckLivePreviewShrink, deckPull, expandLiveDeckPreview, liveDeckPreview, releaseLiveDeckPreview, deckPullGrowing, endDeckPull, growDeckPull, pageBarPreviewShown, showGrowingPageLive, pageBarShown, pageBodyShown, peekDeckPullEntrance, previewPageBar, publishDeckStandby, releaseDeckOnHideOnUI, showGrowingPage, takeDeckPullEntrance } from "../../state/browse/deckPull";
 import { cardHitSeq, currentPhoneGeneration, DECK_HIT_LABELS, deckAwaitsEntrance, deckTurn, deckCardLift, deckChromeOwned, deckChromeTurn, deckCommandPending, deckLiftCurrent, settleDeckCommand, deckGeometryChanged, deckHitMark, deckLive, deckOwnsInput, deckRevisionOf, dropDeckHits, followDeckChromeOnUI, forgetPreparedDeck, markDeckEntranceCommitted, peekDeckHit, prepareDeck, takeDeckCardHit, takeDeckHit, useDeckHits, usePhoneTurn, type DeckCardLift, type DeckHitCommand } from "../../state/browse/deckTurn";
 import { UiFrameMark, uiFrameMarkStyle } from "../ui/UiFrameMark";
 import { DECK_PULL, DECK_PULL_SPRING, pullTarget, stackPullTarget } from "../../lib/deckPull";
@@ -969,6 +969,7 @@ export const TabDeck = memo(function TabDeck() {
     if (path === "pulledCard") {
       grown.current = { id, opened: false, steady: reduceMotion };
       handOverOnLoss(id);
+      prepareHandOver(id);
       return;
     }
     if (path !== "deckCard") setOpeningCard({ id, x: deckLeading(g, index - scroll.value) + g.cardWidth / 2, y: g.cardCenterY, path });
@@ -1050,6 +1051,10 @@ export const TabDeck = memo(function TabDeck() {
       state.ready = true;
       labTrace(`PAGELAB card open page ${inPlace ? "in place" : "waited out the cap"}`);
       if (!inPlace && openPath.current !== "coveringCard" && !tabs.get(id)?.isPrivate) countUsage("card_opens_waited");
+      if (openPath.current === "pulledCard" && !state.landed && !reduceMotion) {
+        showGrowingPageLive(id);
+        markTiming("page touchable");
+      }
       if (state.landed) finishOpen(id);
     };
     whenPageLaidOut(id, HANDOVER_CAP_MS, ready);

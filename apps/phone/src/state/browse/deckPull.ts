@@ -61,6 +61,8 @@ export const deckPull = {
   fade: makeMutable(0),
   worstFrame: makeMutable(0),
   pageLive: makeMutable(false),
+  landsNow: makeMutable(false),
+  touchPending: makeMutable(false),
   awayId: makeMutable(""),
   barBack: makeMutable(0),
   barCleared: makeMutable(false),
@@ -444,6 +446,8 @@ function growDeckPullOnUI(target: PullTarget, steady: boolean, seq: number, grow
   deckPull.barCleared.value = true;
   deckPull.barOwned.value = true;
   deckPull.steady.value = steady;
+  deckPull.landsNow.value = false;
+  deckPull.touchPending.value = true;
   deckPull.stage.value = PULL_STAGE.growing;
   if (steady) {
     runOnJS(grown)(target.id, seq);
@@ -452,9 +456,26 @@ function growDeckPullOnUI(target: PullTarget, steady: boolean, seq: number, grow
   deckPull.reveal.value = withSpring(0, { ...DECK_PULL_SPRING.grow, ...MOVES });
   deckPull.shrink.value = withSpring(0, { ...DECK_PULL_SPRING.grow, ...MOVES }, (finished) => {
     "worklet";
-    if (finished && deckPull.stage.value === PULL_STAGE.growing && deckPull.id.value === target.id) runOnJS(grown)(target.id, seq);
+    if ((finished || deckPull.landsNow.value) && deckPull.stage.value === PULL_STAGE.growing && deckPull.id.value === target.id) runOnJS(grown)(target.id, seq);
     else runOnJS(traceGrow)(`ended without landing: finished ${finished}, stage ${deckPull.stage.value}`);
   });
+}
+
+export function landGrowingPage(tabId: string): boolean {
+  "worklet";
+  if (deckPull.stage.value !== PULL_STAGE.growing || deckPull.id.value !== tabId || !deckPull.pageLive.value || deckPull.landsNow.value) return false;
+  deckPull.landsNow.value = true;
+  deckPull.reveal.value = 0;
+  deckPull.shrink.value = 0;
+  return true;
+}
+
+export function showGrowingPageLive(id: string) {
+  runOnUI((opened: string) => {
+    "worklet";
+    if (deckPull.stage.value !== PULL_STAGE.growing || deckPull.id.value !== opened || deckPull.steady.value) return;
+    deckPull.pageLive.value = true;
+  })(id);
 }
 
 let grownEnded: ((id: string) => void) | null = null;

@@ -4,10 +4,12 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { runOnJS, useAnimatedReaction, useAnimatedStyle, useDerivedValue } from "react-native-reanimated";
 import { DECK, DECK_REDESIGN } from "../../lib/deckGeometry";
 import { pullBarGhosts, pullBarGlyphs, pullBarShift, pullClearsBar, pullPagePose, pullRise } from "../../lib/deckPull";
-import { deckLivePreview, deckLivePreviewShrink, deckPull, hurryDeckPull, liveDeckPreview, PULL_STAGE, pullFades, reportDeckOwnsBar } from "../../state/browse/deckPull";
+import { deckLivePreview, deckLivePreviewShrink, deckPull, hurryDeckPull, landGrowingPage, liveDeckPreview, PULL_STAGE, pullFades, reportDeckOwnsBar } from "../../state/browse/deckPull";
 import { deckLive } from "../../state/browse/deckTurn";
 import { deckPullSettled, noteDeckTapWhileLanding } from "../../state/browse/store";
 import { tabsInk, usesGlass, useTheme } from "../ui";
+import { markTiming } from "../../state/app/interactionPerf";
+import { notePageTouched } from "./PageCover";
 
 const PULL_OFFSTAGE = 100_000;
 const OTHER_PAGE_POSE = { dx: 0, dy: 0, scale: 1, corner: 0, shadow: 0, seen: 0 };
@@ -75,6 +77,24 @@ export function PagePull({ tabId, barTop, children }: { tabId: string; barTop: n
   );
 }
 
+export function usePageTouch(tabId: string) {
+  return useMemo(
+    () =>
+      Gesture.Manual()
+        .withTestId("pageTouch")
+        .onTouchesDown((_event, manager) => {
+          if (deckPull.touchPending.value && deckPull.id.value === tabId) {
+            deckPull.touchPending.value = false;
+            runOnJS(markTiming)("page touch", Date.now());
+          }
+          landGrowingPage(tabId);
+          runOnJS(notePageTouched)(tabId);
+          manager.fail();
+        }),
+    [tabId],
+  );
+}
+
 const LANDING_TAP_MS = 500;
 
 export function PullBlocker() {
@@ -92,7 +112,7 @@ export function PullBlocker() {
   const style = useAnimatedStyle(() => {
     const stage = deckPull.stage.value;
     const deckOwns = deckPull.cut.value && deckLive.value !== 0;
-    const open = deckOwns || stage === PULL_STAGE.idle || (stage === PULL_STAGE.growing && deckPull.pageLive.value);
+    const open = deckOwns || stage === PULL_STAGE.idle || stage === PULL_STAGE.growing;
     return { transform: [{ translateX: open ? PULL_OFFSTAGE : 0 }] };
   });
   return (

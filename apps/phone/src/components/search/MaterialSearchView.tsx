@@ -22,7 +22,7 @@ import { presentVoiceSearchFrom } from "./VoiceSearchView";
 import { FloatingMenu, space, Symbol, tabsLayout, usePresence, useTheme } from "../ui";
 import type { Point } from "../../lib/menuPlace";
 import { useMaterialSearchBarVisible } from "../browsing/PersistentMaterialBar";
-import { barAddress } from "../browsing/FloatingBar";
+import { barAddress } from "../../state/page/shownAddress";
 import { MaterialAddressContent } from "../ui/MaterialBottomBar";
 import { useReduceMotion } from "../ui/contrast";
 import { rolesFromScheme } from "../ui/materialRoles";

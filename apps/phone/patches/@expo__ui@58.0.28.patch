@@ -1,13 +1,14 @@
 diff --git a/build/swift-ui/BottomSheet/index.d.ts b/build/swift-ui/BottomSheet/index.d.ts
-index c39af1a4010e20bcf702b52582f6de25c1eb73ba..aa3075e08a18b569522141b02ff2b733bf3f05fa 100644
+index c39af1a4010e20bcf702b52582f6de25c1eb73ba..aa3ace9f923947d2d9e3900f0e94b24270793f57 100644
 --- a/build/swift-ui/BottomSheet/index.d.ts
 +++ b/build/swift-ui/BottomSheet/index.d.ts
-@@ -29,6 +29,12 @@ export interface BottomSheetProps extends CommonViewModifierProps {
+@@ -29,6 +29,13 @@ export interface BottomSheetProps extends CommonViewModifierProps {
       * Callback function that is called after the `BottomSheet` has been fully dismissed.
       */
      onDismiss?: () => void;
 +    keepsContentMounted?: boolean;
 +    presentationToken?: number;
++    dismissesInstantly?: boolean;
 +    onPresentation?: (presentation: {
 +        phase: 'appear' | 'disappear' | 'release' | 'dismiss';
 +        token: number;
@@ -57,14 +58,15 @@ index 74ef9a48ef6d8208dadb445b27283e559adca96f..b3ddc3933227005192cf552382cafa60
                      presentationBackground != null ? /*#__PURE__*/ _jsx(Slot, {
                          name: "presentationBackground",
 diff --git a/ios/BottomSheetView.swift b/ios/BottomSheetView.swift
-index b331018ac492033c951ab5d51add0a98292e0989..56501bcb58d8869a4adc09e332c06f09756f6b39 100644
+index b331018ac492033c951ab5d51add0a98292e0989..71ef1f92943617e930a19e44d50ff2b99168ef55 100644
 --- a/ios/BottomSheetView.swift
 +++ b/ios/BottomSheetView.swift
-@@ -6,6 +6,17 @@ import ExpoModulesCore
+@@ -6,6 +6,18 @@ import ExpoModulesCore
  final class BottomSheetProps: UIBaseViewProps {
    @Field var isPresented: Bool = false
    @Field var fitToContents: Bool = false
 +  @Field var presentationToken: Double = 0
++  @Field var dismissesInstantly: Bool = false
 +  var showing: BottomSheetShowing?
 +  var shownTokens: [Double] = []
 +  var wantedShowing: BottomSheetShowing? { isPresented ? BottomSheetShowing(id: presentationToken) : nil }
@@ -78,7 +80,7 @@ index b331018ac492033c951ab5d51add0a98292e0989..56501bcb58d8869a4adc09e332c06f09
    var onIsPresentedChange = EventDispatcher()
    var onDismiss = EventDispatcher()
  }
-@@ -110,27 +121,38 @@ struct BottomSheetView: ExpoSwiftUI.View {
+@@ -110,27 +122,41 @@ struct BottomSheetView: ExpoSwiftUI.View {
        Color.clear.frame(width: 0, height: 0)
      }
    }
@@ -117,7 +119,10 @@ index b331018ac492033c951ab5d51add0a98292e0989..56501bcb58d8869a4adc09e332c06f09
 -      .onChange(of: props.isPresented) { newValue in
 -        isPresented = newValue
 +      .onChange(of: props.isPresented) { _ in
-+        props.show(props.wantedShowing)
++        guard !props.isPresented, props.dismissesInstantly else { return props.show(props.wantedShowing) }
++        var instant = Transaction()
++        instant.disablesAnimations = true
++        withTransaction(instant) { props.show(nil) }
 +      }
 +      .onChange(of: props.presentationToken) { _ in
 +        props.show(props.wantedShowing)
@@ -133,20 +138,21 @@ index b331018ac492033c951ab5d51add0a98292e0989..56501bcb58d8869a4adc09e332c06f09
 +  let id: Double
 +}
 diff --git a/src/swift-ui/BottomSheet/index.tsx b/src/swift-ui/BottomSheet/index.tsx
-index 3f111f57a556deae32d7a45ff2901dcf013d1eac..aa9c443bbb820f984b5c4a30973f709537a81da7 100644
+index 3f111f57a556deae32d7a45ff2901dcf013d1eac..b7aaa32a369f03a43148bb9b0e89af5d46904e0c 100644
 --- a/src/swift-ui/BottomSheet/index.tsx
 +++ b/src/swift-ui/BottomSheet/index.tsx
-@@ -36,6 +36,9 @@ export interface BottomSheetProps extends CommonViewModifierProps {
+@@ -36,6 +36,10 @@ export interface BottomSheetProps extends CommonViewModifierProps {
     * Callback function that is called after the `BottomSheet` has been fully dismissed.
     */
    onDismiss?: () => void;
 +  keepsContentMounted?: boolean;
 +  presentationToken?: number;
++  dismissesInstantly?: boolean;
 +  onPresentation?: (presentation: { phase: 'appear' | 'disappear' | 'release' | 'dismiss'; token: number }) => void;
    /**
     * When `true`, the sheet will automatically size itself to fit its content.
     * This sets the presentation detent to match the height of the children.
-@@ -48,6 +51,8 @@ type NativeBottomSheetProps = Omit<
+@@ -48,6 +52,8 @@ type NativeBottomSheetProps = Omit<
    BottomSheetProps,
    'onIsPresentedChange' | 'onDismiss' | 'anchor' | 'presentationBackground'
  > & {
@@ -155,7 +161,7 @@ index 3f111f57a556deae32d7a45ff2901dcf013d1eac..aa9c443bbb820f984b5c4a30973f7095
    onIsPresentedChange: (event: NativeSyntheticEvent<{ isPresented: boolean }>) => void;
    onDismiss: (event: NativeSyntheticEvent<object>) => void;
  };
-@@ -67,6 +72,8 @@ function BottomSheet(props: BottomSheetProps) {
+@@ -67,6 +73,8 @@ function BottomSheet(props: BottomSheetProps) {
      onDismiss,
      anchor,
      presentationBackground,
@@ -164,7 +170,7 @@ index 3f111f57a556deae32d7a45ff2901dcf013d1eac..aa9c443bbb820f984b5c4a30973f7095
      children,
      ...restProps
    } = props;
-@@ -83,17 +90,21 @@ function BottomSheet(props: BottomSheetProps) {
+@@ -83,17 +91,21 @@ function BottomSheet(props: BottomSheetProps) {
        modifiers={modifiers}
        {...(modifiers ? createViewModifierEventListener(modifiers) : undefined)}
        {...restProps}

@@ -1,3 +1,4 @@
+import { pageAddress, type PageAddress } from "./address.ts";
 import { BANG_LIST, BANG_LIST_UNICODE } from "./bangList.ts";
 import { bangDocument, bangTable, findBang, joinBangTables, readBangDocument, slimBangs, type BangTable } from "./bangs.ts";
 import { cleanUrl } from "./cleanUrl.ts";
@@ -39,6 +40,7 @@ type MobileResolution = { kind: "url" | "search" | "bang"; url: string; query: s
 
 let source: SuggestionSource = { tabs: [], history: [], bookmarks: [] };
 let engines: SearchEngine[] = allEngines();
+let engineTemplates = engines.map((e) => e.url);
 let engine: SearchEngine = engines[0]!;
 let bangs: BangTable | null = null;
 
@@ -67,6 +69,7 @@ export function mobileSetSearch(search: MobileSearch): { id: string; name: strin
   const list = allEngines(search.customEngines ?? []);
   if (validSearchTemplate(search.customUrl)) list.push({ id: "custom", name: "Custom", keyword: "custom", url: search.customUrl, custom: true });
   engines = list;
+  engineTemplates = list.map((e) => e.url);
   engine = engineById(engines, search.engineId ?? undefined);
   return { id: engine.id, name: engine.name, url: engine.url, suggests: Boolean(engine.suggestUrl) };
 }
@@ -133,6 +136,10 @@ export function mobileFindScope(text: string): SearchScope | null {
 
 export function mobileClean(url: string): string {
   return cleanUrl(url);
+}
+
+export function mobileAddress(url: string): PageAddress {
+  return pageAddress(url, engineTemplates);
 }
 
 export function mobileDisplay(url: string, title = ""): { display: string; host: string; trail: string[] } {

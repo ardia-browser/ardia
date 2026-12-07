@@ -6,7 +6,9 @@ export const useSearchOpen = () => useSearch((s) => s.open);
 export const useSearchFromDockedMenu = () => useSearch((s) => s.arrival === "dockedMenu");
 export const useSearchEnding = () => useSearch((s) => s.ending);
 export const useSearchOrigin = () => useSearch((s) => s.origin);
-export const useSearchEditsPage = () => useSearch((s) => s.editsPage);
+export const useSearchEditsPage = () => useSearch((s) => s.editing !== null);
+
+export const useSearchHandOffFrom = () => useSearch((s) => (s.open ? s.handOffFrom : null));
 export const useSearchSession = () => useSearch((s) => s.session);
 export const useSearchInitialText = () => useSearch((s) => s.initialText);
 export const useSearchText = () => useSearch((s) => s.text);

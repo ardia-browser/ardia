@@ -20,7 +20,7 @@ import { NotSecureLock } from "./NotSecureLock";
 import { haptics } from "../../state/app/haptics";
 import { TabsMenuTrigger } from "./tabsMenu";
 import { AddressMenuTrigger, BrowsingPlusMenuTrigger } from "./addressMenu";
-import { display } from "../../state/search/omnibox";
+import { barAddress, spokenAddress } from "../../state/page/shownAddress";
 import type { BrowserTab } from "../../state/tabs/tabModels";
 import { BarPlusGlyph, capsule, chromeLayout, ChromeSurface, floatingBarLayout, LoadWash, PlateInk, PressInPlace, Symbol, useWashTint, type ColorRoles, type LoadWashValues } from "../ui";
 import { newTabLabel } from "./barWords";
@@ -38,7 +38,6 @@ import { usePageBusy } from "../../state/page/hooks";
 import { PullGhost, PullGlyphs } from "./PagePull";
 import { DeckLeadingGlyph, PlusGlyph, SearchTabsGlyph, SearchTabsGlyphs } from "../tabs/DeckBarGlyphs";
 import { DUO_PLUS_ABOVE, type DuoSqueeze } from "../../lib/bottomBarSpan";
-import { pageWords } from "../../lib/sharedWords";
 
 type Props = {
   tab: BrowserTab;
@@ -188,34 +187,6 @@ const SPEAKS_LANDED_ADDRESS = Platform.OS === "android";
 
 export type DuoBar = { stripLeft: number; stripTop: number; squeeze: DuoSqueeze | null; progress: SharedValue<number>; collapsed: boolean };
 
-export type BarAddress = { tabId: string; host: string; insecure: boolean; isPrivate: boolean; iconUrl: string | null; pageUrl: string | null };
-
-const AUTHORITY_PORT = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/?#@]*@)?(?:\[[^\]]*\]|[^/?#:]*):0*(\d+)(?=[/?#]|$)/i;
-
-export function withoutPort(host: string, url: string): string {
-  const port = AUTHORITY_PORT.exec(url)?.[1];
-  return port && host.endsWith(`:${port}`) ? host.slice(0, -port.length - 1) : host;
-}
-
-export function siteHost(url: string): string | null {
-  if (!/^[a-z][a-z0-9+.-]*:\/\/[^/?#]/i.test(url)) return null;
-  return withoutPort(display(url).host, url) || null;
-}
-
-export const spokenAddress = (address: BarAddress | null): string => (address ? [address.isPrivate ? "Incognito" : null, address.insecure ? "Not Secure" : null, address.host].filter(Boolean).join(", ") : "");
-
-export function barAddress(tab: BrowserTab): BarAddress {
-  const shown = display(tab.url);
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(tab.url)?.[1]?.toLowerCase() ?? null;
-  return {
-    tabId: tab.id,
-    host: withoutPort(shown.host, tab.url) || tab.title || pageWords.untitledTab,
-    insecure: scheme === "http",
-    isPrivate: tab.isPrivate,
-    iconUrl: tab.faviconUrl,
-    pageUrl: tab.url || null,
-  };
-}
 
 export function FloatingBar({ tab, preview = null, standsIn = false, privateLook, order, roles, dark, showsPlus, anchors = true, duo = null, deckLeadsWithSpaces = false, fold = null, wash = null, swipe = null, handover, onTabs, onTabsMenu, onStep, onAddress, onPlus, onMore }: Props) {
   const previewId = preview?.id ?? null;
@@ -319,7 +290,7 @@ export function FloatingBar({ tab, preview = null, standsIn = false, privateLook
         <Animated.View testID="floatingBarAddressStack" collapsable={false} style={[styles.addressStack, landedHere, previewHides]} pointerEvents="box-none">
           <AddressMenuTrigger tab={tab} onMore={() => openPageMenuFrom(() => menuButton.current, onMore)} style={styles.addressStack}>
             {({ onLongPress, screenReaderActions }) => (
-              <AddressFace address={address} testIDPrefix="floatingBar" style={styles.addressHit} onPress={onAddress} onLongPress={onLongPress} onPressIn={haptics.barPress} actions={screenReaderActions} hasMenu pressRef={addressButton} spoken={SPEAKS_LANDED_ADDRESS && tabSwitchCuts() ? spoken : undefined} />
+              <AddressFace address={address} testIDPrefix="floatingBar" style={styles.addressHit} onPress={onAddress} onLongPress={onLongPress} onPressIn={haptics.barPress} actions={screenReaderActions} hasMenu opens="pageMenu" pressRef={addressButton} spoken={SPEAKS_LANDED_ADDRESS && tabSwitchCuts() ? spoken : undefined} />
             )}
           </AddressMenuTrigger>
         </Animated.View>

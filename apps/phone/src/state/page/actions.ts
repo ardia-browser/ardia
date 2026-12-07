@@ -8,7 +8,7 @@ export type { ReadableContent } from "../../platform/pages";
 import { cleanLinkTitle, cleanUrl } from "@ardia/core/src/cleanUrl.ts";
 import { copyLink, openExternal, preferredLanguage, pressHaptic, shareLink, sharePageWithPrint, successHaptic } from "../../platform/system";
 import { cancelSearch, closeArchive, closeTabBackToOpeningApp, deckPullCommitted, openTab, showDeck, takeSheetFromSettings, useBrowse } from "../browse/store";
-import { display } from "../search/omnibox";
+import { display, editTextFor } from "../search/omnibox";
 import { prepareSearch, presentSearch, searchState } from "../search/store";
 import { setPreference } from "../settings/store";
 import { Platform } from "react-native";
@@ -16,7 +16,7 @@ import { listenToPages, openPageInBackground, pageHandle, pageIsFullscreen, page
 import { closeTabById, currentTabs, openNewTab, useTabs } from "../tabs/store";
 import { isSyncableUrl, type BrowserTab } from "../tabs/tabModels";
 import { findTab } from "../tabs/tabsState";
-import { blockersToast, searchQuery, translationAsks, translationUrl, type NightShadeMode } from "./pageMenu";
+import { blockersToast, translationAsks, translationUrl, type NightShadeMode } from "./pageMenu";
 import { backLayer, pressPlan, type PressAction, type Request } from "./pagePrompts";
 import { downloadCancelledElsewhere, downloadDropped, downloadFinished, downloadRetryRequested, downloadsProgressed, downloadStarted, watchDownloadSlot } from "./pageDownloads";
 import { onboardingBack } from "../onboarding/store";
@@ -184,7 +184,7 @@ async function showPageMenu(menuDocked: boolean) {
   const shown = pageUi().menuSite;
   const known = tab.isPrivate || !host ? null : (knownSites.get(host) ?? null);
   const startSite = known && sameSite(shown, known) ? shown : known;
-  usePageUi.setState({ menuOpen: true, menuOpening: thisOpening.id, menuPage: "main", menuDocked, titleFeedback: null, menuSite: startSite, translationAsk: null });
+  usePageUi.setState({ menuOpen: true, menuHandsOver: false, menuOpening: thisOpening.id, menuPage: "main", menuDocked, titleFeedback: null, menuSite: startSite, translationAsk: null });
   markMenuPhase("open");
   if (menuDocked && !tab.isPrivate) countUsage("site_settings_sheet_opened");
   const [, capabilities, translation] = await Promise.all([
@@ -466,7 +466,7 @@ function beginPageSearch(arrival: "rises" | "dockedMenu") {
   const tab = selectedTab();
   if (!tab) return;
   if (arrival === "rises") closePageMenu();
-  presentSearch("page", searchQuery(tab.url) ?? tab.url, null, { currentUrl: tab.url, currentTabId: tab.id }, arrival);
+  presentSearch("page", editTextFor(tab.url), null, { currentUrl: tab.url, currentTabId: tab.id }, arrival);
   if (arrival === "dockedMenu") closePageMenu();
 }
 

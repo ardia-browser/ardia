@@ -22,7 +22,7 @@ import { backdropShade, capsule, ChromeSurface, ConfirmSheet, Favicon, font, ico
 import { legibleInk } from "../../lib/color";
 import { plateIsDark } from "../../lib/readableInk";
 import { confirmInSheet, MenuTrigger, spaceSystemImage } from "../ui/MenuTrigger";
-import { barAddress } from "../browsing/FloatingBar";
+import { barAddress } from "../../state/page/shownAddress";
 import { spaceMenuSymbol, SpaceTitle } from "../search/StartSpaces";
 import { DUO } from "./duoLayout";
 import { DuoAddressField, useTabPrivate } from "./DuoToolbar";
@@ -278,7 +278,7 @@ function TabRow({ tab, dark: listDark, selected, onOpen, onCloseTab }: { tab: Br
   const dark = selected ? plateIsDark({ requested: listDark, incognitoLook: tab.isPrivate, themeDark: listDark, os: Platform.OS }) : listDark;
   const roles = surfaceInkFor(dark).roles;
   const title = tabTitle(tab);
-  const host = barAddress(tab).host;
+  const host = barAddress(tab).label;
   const rowHitStyle = usePressStyle("text", { style: styles.rowHit });
   return (
     <MenuTrigger frost={null} items={[{ label: CLOSE_TAB, icon: "xmark", destructive: true, onPress: onCloseTab }]} haptic={menuOpenedHaptic} dark={dark} place={{ width: tabsLayout.menuWidth }} style={styles.rowPitch}>

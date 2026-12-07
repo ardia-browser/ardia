@@ -32,6 +32,7 @@ export type SearchStageProps = ViewProps & {
   rowsRevealNativeId?: string | null;
   fieldCenter?: number;
   commandTop?: number | null;
+  handOffNativeId?: string | null;
   landsDirectly?: boolean;
   morphLook?: SearchStageMorphLook;
   morphCorners?: SearchStageCorners;
@@ -49,7 +50,7 @@ export type SearchStageProps = ViewProps & {
 
 type NativeHandle = { present(): Promise<void>; holdLift(): Promise<void>; releaseLift(): Promise<void>; close(exit: string, velocity: number): Promise<void>; finish(): Promise<void> };
 
-type NativeProps = Omit<SearchStageProps, "onLift" | "onReveal" | "onSettled" | "onLanding" | "morphLook" | "morphCorners" | "anchorNativeId" | "faceNativeId" | "focusNativeId" | "revealNativeId" | "rowsRevealNativeId" | "commandTop"> & {
+type NativeProps = Omit<SearchStageProps, "onLift" | "onReveal" | "onSettled" | "onLanding" | "morphLook" | "morphCorners" | "anchorNativeId" | "faceNativeId" | "focusNativeId" | "revealNativeId" | "rowsRevealNativeId" | "commandTop" | "handOffNativeId"> & {
   ref?: Ref<NativeHandle>;
   anchorNativeId?: string;
   faceNativeId?: string;
@@ -57,6 +58,7 @@ type NativeProps = Omit<SearchStageProps, "onLift" | "onReveal" | "onSettled" | 
   revealNativeId?: string;
   rowsRevealNativeId?: string;
   commandTop?: number;
+  handOffNativeId?: string;
   morphUsesGlass?: boolean;
   morphPanelTint?: ColorValue;
   morphFrosted?: boolean;
@@ -96,7 +98,7 @@ export const SearchStage = forwardRef<SearchStageHandle, SearchStageProps>(funct
     }),
     [],
   );
-  const { onLift, onReveal, onSettled, onLanding, morphLook, morphCorners, anchorNativeId, faceNativeId, focusNativeId, revealNativeId, rowsRevealNativeId, commandTop, morphClarity, ...rest } = props;
+  const { onLift, onReveal, onSettled, onLanding, morphLook, morphCorners, anchorNativeId, faceNativeId, focusNativeId, revealNativeId, rowsRevealNativeId, commandTop, handOffNativeId, morphClarity, ...rest } = props;
   if (!hasNative) return createElement(View, { ...rest, pointerEvents: props.shown ? "box-none" : "none" });
   return createElement(stage(), {
     ...rest,
@@ -107,6 +109,7 @@ export const SearchStage = forwardRef<SearchStageHandle, SearchStageProps>(funct
     revealNativeId: revealNativeId ?? undefined,
     rowsRevealNativeId: rowsRevealNativeId ?? undefined,
     commandTop: commandTop ?? undefined,
+    handOffNativeId: handOffNativeId ?? undefined,
     morphUsesGlass: morphLook?.usesGlass,
     morphPanelTint: morphLook?.panelTint,
     morphFrosted: morphLook?.frosted,

@@ -15,8 +15,9 @@ import type { BrowserTab } from "../../state/tabs/tabModels";
 import { Favicon, LoadWash, materialWashTint, screenReaderActions, Symbol, useReduceMotion, type LoadWashValues } from "../ui";
 import { MaterialBottomBar, type MaterialBottomBarProps } from "../ui/MaterialBottomBar";
 import { AddressMenuTrigger } from "./addressMenu";
-import { barAddress, spokenAddress } from "./FloatingBar";
+import { barAddress, spokenAddress } from "../../state/page/shownAddress";
 import { NotSecureLock } from "./NotSecureLock";
+import { AddressText } from "./AddressFace";
 import { DownloadIndicator } from "./DownloadIndicator";
 import { useMaterialTheme } from "../ui/materialTheme";
 import { materialBarPill, materialBottomBar, materialShape, materialType } from "../ui/materialTokens";
@@ -253,9 +254,7 @@ export function MaterialBarPill({ tab, scheme, wash = null, onExpand, onMore }: 
           ) : address.pageUrl ? (
             <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={materialBarPill.siteIcon} />
           ) : null}
-          <Text testID="materialBarPillHost" numberOfLines={1} ellipsizeMode="middle" style={[materialType.labelLarge, styles.pillHost, { color: scheme.onSurface }]}>
-            {address.host}
-          </Text>
+          <AddressText testID="materialBarPillHost" address={address} color={scheme.onSurface} faded={scheme.onSurfaceVariant} style={[materialType.labelLarge, styles.pillHost]} />
           <DownloadIndicator place="pill" testID="materialBarPillDownloads" ink={scheme.onSurfaceVariant} scheme={scheme} />
         </Pressable>
       )}

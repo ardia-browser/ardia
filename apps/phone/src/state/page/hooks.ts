@@ -14,6 +14,8 @@ import type { Request } from "./pagePrompts";
 
 export const useMenuOpen = () => usePageUi((s) => s.menuOpen);
 
+export const useMenuHandsOver = () => usePageUi((s) => s.menuHandsOver);
+
 export const useMenuOpening = () => usePageUi((s) => s.menuOpening);
 
 export const useDrawnMenuOpen = (systemSheet: boolean) => usePageUi((s) => !systemSheet && s.menuOpen);

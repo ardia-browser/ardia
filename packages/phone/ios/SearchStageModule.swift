@@ -45,7 +45,8 @@ final class SearchStageView: ExpoView {
   private(set) var isShown = false
   var isClosing = false
   private var isDeparting = false
-  private var hasLanded = false
+  var hasLanded = false
+  var handOff = StageHandOff()
   private var isHoldingLift = false
   private var heldLift: CGFloat?
   private var dragOffset: CGFloat = 0
@@ -181,7 +182,7 @@ final class SearchStageView: ExpoView {
 
   var keyboardUp: Bool { keyboardHeight > 0 }
   private var trayHeight: CGFloat { panel?.bounds.height ?? 0 }
-  private var isCommandBar: Bool { commandTop != nil }
+  var isCommandBar: Bool { commandTop != nil }
   private var isUp: Bool { keyboardUp || (!isClosing && hasLanded) }
   private var offscreenDrop: CGFloat { trayHeight + BrowseLayout.sheetTopRadius }
   private var safeBottom: CGFloat { window?.safeAreaInsets.bottom ?? 0 }
@@ -216,7 +217,7 @@ final class SearchStageView: ExpoView {
     } else {
       restingDrop = Self.panelTuckedDrop
     }
-    return -(heldLift ?? liveLift) + dragOffset + restingDrop + departure
+    return -(heldLift ?? liveLift) + dragOffset + restingDrop + departure + (handOff.drop ?? 0)
   }
 
   private var trayAlpha: CGFloat {
@@ -261,6 +262,8 @@ final class SearchStageView: ExpoView {
       isClosing = false
       isDeparting = false
       hasLanded = keyboardUp
+      handOff.drop = nil
+      handOff.waiting?.cancel()
       dragOffset = 0
       heldLift = nil
       isHoldingLift = false
@@ -285,7 +288,7 @@ final class SearchStageView: ExpoView {
     guard isShown, !isStarted, !isClosing, contentIsLaidOut || contentGaveUp, let panel else { return }
     isStarted = true
     holdReveals()
-    if let anchor = pendingAnchor, !keyboardUp, !isCommandBar, !reduceMotion {
+    if handOff.center == nil, let anchor = pendingAnchor, !keyboardUp, !isCommandBar, !reduceMotion {
       revealsContents = false
       emergence = StageEmergence(pill: convert(anchor.frame, from: nil), fieldCenter: fieldCenter, corners: corners, place: cardPlace, face: face?.makeView(), on: panel)
     }
@@ -301,7 +304,7 @@ final class SearchStageView: ExpoView {
     place()
     focusField()
     releaseStartWaiters()
-    guard !hasLanded else { return }
+    guard !hasLanded, !beginHandOff() else { return }
     rise = move(reduceMotion ? .timing(Motion.stageReduced) : .spring(Motion.stageOpenSpring, velocity: 0)) { [self] in self.hasLanded = true }
   }
 
@@ -402,6 +405,7 @@ final class SearchStageView: ExpoView {
     arrivalTask?.cancel()
     stopWaitingForContent()
     handOffMorph()
+    handOff.waiting?.cancel()
     endEmergence()
     pendingAnchor = nil
     move(.immediate) { [self] in
@@ -434,6 +438,7 @@ final class SearchStageView: ExpoView {
     if height > 0, isShown, !isClosing, searchFieldFocused, let geometry = keyboardGeometry { Self.keyboardMemory = StageKeyboardMemory(height: height, geometry: geometry) }
     if !liftState.keepsAnticipation(whenKeyboardMovesTo: height) { stopAnticipating() }
     keyboardHeight = height
+    if keyboardUp { handOff.drop = nil }
     if isShown, keyboardUp, !isClosing, !hasLanded {
       landingTask?.cancel()
       hasLanded = true

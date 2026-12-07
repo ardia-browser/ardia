@@ -12,6 +12,7 @@ export const SCHEME_CHOICES: readonly SchemeChoice[] = ["matchMac", "system", "l
 export const INTERFACE_STYLE_NAMES: Record<InterfaceStyleChoice, string> = { glass: "Glass", classic: "Classic" };
 export const SCHEME_NAMES: Record<SchemeChoice, string> = { matchMac: "Match My Mac", system: "System", light: "Light", dark: "Dark" };
 export const BAR_MATCH_WORDS = { title: "Match Bar to Page", footer: "When off, the bar stays light or dark with the app." } as const;
+export const FULL_URL_WORDS = { title: "Show Full URL", footer: "The address bar shows the whole web address, with everything after the site faded." } as const;
 
 export const barMatchOffered = (design: Design) => design === "redesigned";
 

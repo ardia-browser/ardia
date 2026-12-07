@@ -1,3 +1,4 @@
+import { address } from "../search/omnibox.ts";
 import { isSyncableUrl } from "../tabs/tabModels.ts";
 
 export type NightShadeMode = "disabled" | "automatic" | "always";
@@ -100,45 +101,9 @@ export function translationUrl(url: string, language: string): string {
 
 export const blockersToast = (enabled: boolean, host: string) => (enabled ? `Blockers enabled for ${host}` : `Blockers disabled for ${host}`);
 
-const SEARCH_HOSTS = [
-  "google.com",
-  "bing.com",
-  "duckduckgo.com",
-  "ecosia.org",
-  "brave.com",
-  "kagi.com",
-  "startpage.com",
-  "yahoo.com",
-  "perplexity.ai",
-  "baidu.com",
-  "yandex.com",
-  "chatgpt.com",
-];
-
-const QUERY_KEYS = ["q", "query", "p", "text", "wd", "search_query"];
-
-function decode(text: string): string {
-  try {
-    return decodeURIComponent(text.replace(/\+/g, " "));
-  } catch {
-    return text;
-  }
-}
-
 export function searchQuery(url: string): string | null {
-  const match = /^https?:\/\/(?:[^@/?#]*@)?([^:/?#]+)[^?#]*\?([^#]*)/i.exec(url);
-  if (!match) return null;
-  const host = match[1]!.toLowerCase();
-  if (!SEARCH_HOSTS.some((known) => host === known || host.endsWith(`.${known}`))) return null;
-  const items = match[2]!.split("&").map((part) => {
-    const at = part.indexOf("=");
-    return at < 0 ? [decode(part), null] : [decode(part.slice(0, at)), decode(part.slice(at + 1))];
-  });
-  for (const key of QUERY_KEYS) {
-    const value = items.find(([name]) => name === key)?.[1]?.trim();
-    if (value) return value;
-  }
-  return null;
+  const page = address(url);
+  return page.kind === "site" ? page.searchTerms : null;
 }
 
 export type MenuSwitch = "blockers" | "nightShade" | "desktopSite";

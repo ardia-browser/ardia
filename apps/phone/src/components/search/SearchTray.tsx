@@ -17,7 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { activateRow, cancelSearch, pageCovered, submitSearch, toggleTrayIncognito } from "../../state/browse/store";
 import { copyLink, menuOpenedHaptic, trayRowActions, trayRowHoldAction, type RowAction } from "../../state/browse/tabMenus";
 import { rowMenuItems, useRowConfirm } from "./rowConfirm";
-import { useSearchEditsPage, useSearchFieldVersion, useSearchInitialText, useSearchOpen, useSearchOrigin, useSearchRows, useSearchSession, useSearchText, useSearchToneCoverage } from "../../state/search/hooks";
+import { useSearchEditsPage, useSearchFieldVersion, useSearchHandOffFrom, useSearchInitialText, useSearchOpen, useSearchOrigin, useSearchRows, useSearchSession, useSearchText, useSearchToneCoverage } from "../../state/search/hooks";
 import { SEARCH_ANCHOR_ID, SEARCH_FACE_ID, SEARCH_FIELD_ID, SEARCH_REVEAL_ID, SEARCH_ROWS_REVEAL_ID, setStageMorphs, stageExit, stageOpened, stagePresented, stageSettled, useStageBar } from "../../state/search/stageBar";
 import { SearchStage, SearchStagePanel, searchStageIsNative, type SearchStageHandle, type SearchStageLift } from "../../platform/searchStage";
 import { useScreenLayout } from "../../state/app/screenLayout";
@@ -35,7 +35,7 @@ import { deckTurn, usePhoneTurn } from "../../state/browse/deckTurn";
 import { completingFieldIsNative } from "../../platform/completingField";
 import { UiFrameMark, uiFrameMarkStyle } from "../ui/UiFrameMark";
 import { FaviconLoading } from "../ui/Favicon";
-import { preparedIdleKey, preparedIdleRows, searchPresented, subscribeIdleRows, searchState, setSearchClearsPagePrefill, setSearchText, typeSearch, warmSearchWhenIdle, whenSearchPresents, type SearchOrigin, type SearchPresenting } from "../../state/search/store";
+import { preparedIdleKey, preparedIdleRows, searchPresented, subscribeIdleRows, searchState, setSearchText, typeSearch, warmSearchWhenIdle, whenSearchPresents, type SearchOrigin, type SearchPresenting } from "../../state/search/store";
 import { useBrowse } from "../../state/browse/store";
 import { pageUi } from "../../state/page/store";
 import { useGlassClarity } from "../../state/settings/appearance";
@@ -115,11 +115,6 @@ function SearchPanelFace({ incognito, dark, panelRadius, corners, waiting = fals
 
 const stagedContentLaidOut = () => markSearchPhase("laidOut");
 
-const clearPagePrefill = () => {
-  const now = searchState();
-  if (now.open && now.editsPage && now.initialText && now.text === now.initialText && now.fieldVersion === 0) setSearchText("");
-};
-
 const TrayContentContext = createContext<(height: number) => void>(() => undefined);
 
 const reportRowsHeight = (report: (height: number) => void, height: number) => report(Math.ceil(height));
@@ -134,9 +129,6 @@ function useTrayTheme() {
 
 export function SearchTray() {
   const design = useDesign();
-  useLayoutEffect(() => {
-    if (design === "material") setSearchClearsPagePrefill(false);
-  }, [design]);
   if (design === "material") return <MaterialSearchTray />;
   if (!searchStageIsNative()) return <SheetTray />;
   return (
@@ -429,12 +421,6 @@ function TrayLayer({ session, closing, standby = false, onClosed }: LayerProps) 
   const corners = place.corners;
   const [rowsHeight, setRowsHeight] = useState(ROWS_FALLBACK * browseLayout.suggestionPitch * window.fontScale);
   const measuredRows = useCallback((height: number) => setRowsHeight((was) => (Math.abs(was - height) < 1 ? was : height)), []);
-  useLayoutEffect(() => {
-    if (arcPanel && !closing && !standby) clearPagePrefill();
-  }, [standby]);
-  useLayoutEffect(() => {
-    if (!standby) setSearchClearsPagePrefill(arcPanel);
-  }, [arcPanel, standby]);
   const baseTrayHeight = searchTrayHeight({ commandBarMaxHeight: command?.maxHeight ?? null, placement, place, fieldHeight, fontScale: window.fontScale, rowsHeight, windowHeight: window.height, safeTop: insets.top, resting });
   const pinsBlock = usePanelPins({ closing, standby, room: arcPanel && furnished ? pinsRoom(window.height, insets.top, place, resting, baseTrayHeight) : 0 });
   const liveTrayHeight = baseTrayHeight + pinsBlock.height;
@@ -846,6 +832,7 @@ function StagedTray() {
   const phoneLayout = useScreenLayout((s) => s.layout.name === "phone");
   const landsDirectly = useScreenLayout((s) => isOpenDuo(window.width, s.hinge));
   const pills = useStageBar((state) => state.pills);
+  const handOffFrom = useSearchHandOffFrom();
   const stage = useRef<SearchStageHandle>(null);
   const [mounted, setMounted] = useState<number | null>(open ? session : null);
   useSearchToneCoverage(open || mounted !== null);
@@ -911,8 +898,6 @@ function StagedTray() {
       searchPresented(searchState().session);
     });
   };
-  const clearsPrefill = searchPanelShown(phoneLayout, command !== null);
-  useLayoutEffect(() => setSearchClearsPagePrefill(clearsPrefill), [clearsPrefill]);
   useEffect(() => {
     const keyboardRises = Keyboard.addListener("keyboardWillShow", () => markSearchPhase("keyboard"));
     return () => keyboardRises.remove();
@@ -929,7 +914,6 @@ function StagedTray() {
       now.revealed = false;
       now.velocity = 0;
       liftHeld.current = false;
-      if (searchPanelShown(phoneLayout, command !== null)) clearPagePrefill();
       setMounted(session);
       setClosing(false);
       setHoldsScroll(true);
@@ -1176,6 +1160,7 @@ function StagedTray() {
       fieldInset={place.fieldInset}
       fieldTop={place.fieldTop + pinsBlock.height}
       commandTop={command ? command.top : null}
+      handOffNativeId={handOffFrom}
       landsDirectly={landsDirectly}
       morphLook={morphLook}
       morphCorners={morphCorners}
@@ -1198,7 +1183,6 @@ function StagedTray() {
         onPress={closeOnPress}
         style={[StyleSheet.absoluteFill, { backgroundColor: overPage ? theme.trayDim : ink.clear }, dimStyle]}
       >
-        {overPage && !solid ? <LookFrost source={SURFACES_FROST} variant="thin" cornerRadius={0} fill={theme.trayDim} dark={incognito || theme.dark} style={StyleSheet.absoluteFill} /> : null}
         {arcPanel && !overPage && !incognito ? <DeckLookBackdrop /> : null}
       </AnimatedPressable>
       <SearchStagePanel testID="trayPanel" pointerEvents="box-none" style={command ? [styles.stagePanel, { top: command.top }] : [styles.stagePanel, { bottom: -underKeyboard }]}>

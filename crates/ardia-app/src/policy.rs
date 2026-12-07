@@ -1108,7 +1108,7 @@ mod tests {
             None,
         ));
         app.dispatch_action(ardia_state::Action::Navigate {
-            tab: web.clone(),
+            tab: web,
             input: "ardia://history".into(),
         })
         .unwrap();

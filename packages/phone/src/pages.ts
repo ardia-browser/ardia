@@ -1,6 +1,7 @@
 import type { CleanedTitle, CleanedUrl } from "@ardia/core/src/cleanUrl.ts";
 import { requireNativeModule } from "expo-modules-core";
-import { normalizeState } from "./normalize";
+import { normalizeState, type NativeState } from "./normalize";
+import { mergeNativeState, type NativeStatePayload } from "./statePatch";
 import type {
   NightShade,
   NightShadeMode,
@@ -126,6 +127,8 @@ type PagesNative = {
 };
 
 let loaded: PagesNative | undefined;
+const engineStates = new Map<string, NativeStatePayload>();
+
 const native = () => (loaded ??= requireNativeModule<PagesNative>("ArdiaPhonePageView"));
 
 export const pages = {
@@ -157,7 +160,10 @@ export const pages = {
   },
   prepareNewPage: () => native().prepareNewPage?.(),
   open: (pageId: string, setup: PageSetup = {}) => native().openPage(pageId, setup),
-  close: (pageId: string) => native().closePage(pageId),
+  close: (pageId: string) => {
+    engineStates.delete(pageId);
+    return native().closePage(pageId);
+  },
   ids: () => native().pageIds(),
   state: async (pageId: string) => {
     const state = await native().pageState(pageId);
@@ -280,7 +286,16 @@ export const pages = {
     await native().setMediaSettings?.(settings);
   },
   addListener: (listener: (event: PageEngineEvent) => void): Subscription =>
-    native().addListener("onPageEngineEvent", (event) =>
-      listener(event.name === "page.state" ? { ...event, state: normalizeState(event.state, false) } : event),
-    ),
+    native().addListener("onPageEngineEvent", (event) => {
+      if (event.name !== "page.state") return listener(event);
+      const emit = (state: NativeStatePayload) => {
+        engineStates.set(event.pageId, state);
+        listener({ ...event, state: normalizeState(state as NativeState, false) });
+      };
+      const merged = mergeNativeState(engineStates.get(event.pageId), event.state as unknown as NativeStatePayload);
+      if (merged) return emit(merged);
+      void native()
+        .pageState(event.pageId)
+        .then((full) => full && emit(full as unknown as NativeStatePayload), () => undefined);
+    }),
 };

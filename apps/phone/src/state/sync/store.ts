@@ -7,6 +7,7 @@ import { applyTabSpaces, setTabProfile } from "../tabs/store";
 import { tabSpacesFor } from "../tabs/spaces";
 import type { Design } from "../../lib/design";
 import { pinKey, pinsStillOnTheirWay } from "./spaces";
+import { keepUnchanged } from "../../lib/keepUnchanged";
 import { pickAfterView, shownProfile, startupPatch, syncViewLoaded } from "./syncRules";
 
 export const notePinSent = (profileSyncId: string | null, url: string) =>
@@ -73,10 +74,15 @@ export const selectedProfile = () => {
 
 let spacesDesign: Design = "original";
 
+let followed: { design: Design; enabled: boolean; profiles: SyncedView["profiles"]; shown: string | null } | null = null;
+
 function followSpaces() {
   const { status, view } = syncData();
-  setTabProfile(selectedProfileId());
-  applyTabSpaces(tabSpacesFor(spacesDesign, status.isEnabled, view.profiles, shownProfile(view, status)?.syncId ?? null));
+  const shown = shownProfile(view, status)?.syncId ?? null;
+  if (followed && followed.design === spacesDesign && followed.enabled === status.isEnabled && followed.profiles === view.profiles && followed.shown === shown) return;
+  followed = { design: spacesDesign, enabled: status.isEnabled, profiles: view.profiles, shown };
+  setTabProfile(shown);
+  applyTabSpaces(tabSpacesFor(spacesDesign, status.isEnabled, view.profiles, shown));
 }
 
 useSync.subscribe(followSpaces);
@@ -94,7 +100,10 @@ export function pickSpace(profileSyncId: string) {
 }
 
 function publish(patch: Partial<SyncData>) {
-  useSync.setState((state) => ({ ...patch, revision: state.revision + 1 }));
+  const state = syncData();
+  const kept = keepUnchanged(state, { ...state, ...patch });
+  if (kept === state) return;
+  useSync.setState({ ...kept, revision: state.revision + 1 });
 }
 
 function onEvent(event: SyncEvent) {

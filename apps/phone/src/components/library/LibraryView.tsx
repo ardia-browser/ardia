@@ -7,8 +7,9 @@ import type { Point } from "../../lib/menuPlace";
 import { haptics } from "../../state/app/haptics";
 import { copyLink, menuOpenedHaptic, shareUrl } from "../../state/browse/tabMenus";
 import { bookmarkMatches, bookmarkSections } from "../../state/library/bookmarkSearch";
-import { filterHistory, historyDays, historyDayTitle, historyHost, type HistoryEntry } from "../../state/library/historyTimeline";
+import { historyDays, historyDayTitle, historyHost, type HistoryEntry } from "../../state/library/historyTimeline";
 import { clockTime, downloadSubtitle } from "../../state/library/libraryText";
+import { useHistoryList } from "../../state/library/hooks";
 import {
   closeLibrary,
   deleteAllDownloads,
@@ -19,7 +20,7 @@ import {
   LIBRARY_SEARCH_PROMPTS,
   LIBRARY_SECTIONS,
   loadDownloads,
-  loadHistory,
+  loadMoreHistory,
   openFromLibrary,
   popLibraryPage,
   previewDownload,
@@ -37,8 +38,6 @@ import { useDownloadOutcomes } from "../../state/downloads/outcomes";
 import { cancelDownload, refreshRunningDownloads, removeFailedDownload, retryDownload, useFailedCanRetry } from "../../state/page/pageDownloads";
 import { downloadFailedTitle } from "../../state/page/pagePrompts";
 import { DownloadWarningGlyph } from "../browsing/DownloadIndicator";
-import { useSync } from "../../state/sync/store";
-import { useTabs } from "../../state/tabs/store";
 import { ClearDataPage } from "../settings/DataPages";
 import { EmptyState } from "../settings/SettingsKit";
 import { MenuTrigger, confirmInSheet } from "../ui/MenuTrigger";
@@ -257,21 +256,12 @@ function SectionHeader({ title }: { title: string }) {
 
 function HistoryList({ query, bottom, onMenu }: { query: string; bottom: number; onMenu: MenuOpener }) {
   const frame = useSheetFrame();
-  const open = useLibrary((s) => s.open);
-  const entries = useLibrary((s) => s.history);
-  const loaded = useLibrary((s) => s.historyLoaded);
-  const syncRevision = useSync((s) => s.revision);
-  const space = useTabs((s) => s.spaces.current);
-  useEffect(() => {
-    if (open) loadHistory();
-  }, [open, syncRevision, space]);
-  const shown = useMemo(() => filterHistory(entries, query), [entries, query]);
+  const { entries, loaded, query: searched } = useHistoryList(query);
   const now = Date.now();
-  const sections = useMemo(() => historyDays(shown).map((day) => ({ key: String(day.day), title: historyDayTitle(day.day, now), data: day.entries })), [shown]);
+  const sections = useMemo(() => historyDays(entries).map((day) => ({ key: String(day.day), title: historyDayTitle(day.day, now), data: day.entries })), [entries]);
   const iconSize = useRowIcon();
   if (!loaded) return <LoadingState testID="libraryLoading" />;
-  if (!entries.length) return <EmptyState title="No History" message="Pages you visit here and on your Mac show up here." icon="clockArrow" />;
-  if (!shown.length) return noResults(query);
+  if (!entries.length) return searched ? noResults(searched) : <EmptyState title="No History" message="Pages you visit here and on your Mac show up here." icon="clockArrow" />;
   return (
     <AnimatedSectionList bounces={false} overScrollMode="never"
       testID="libraryHistory"
@@ -284,6 +274,8 @@ function HistoryList({ query, bottom, onMenu }: { query: string; bottom: number;
       contentContainerStyle={{ paddingBottom: bottom }}
       renderSectionHeader={({ section }) => <SectionHeader title={section.title} />}
       renderItem={({ item }) => <HistoryRow entry={item} iconSize={iconSize} onMenu={onMenu} />}
+      onEndReached={loadMoreHistory}
+      onEndReachedThreshold={2}
     />
   );
 }

@@ -168,7 +168,28 @@ export const searchVisits = (db: SqlDatabase, text: string, limit: number) => {
   );
 };
 
-export const deleteVisitsBefore = (db: SqlDatabase, cutoff: number) => db.run("DELETE FROM visits WHERE visitedAt < ?", [cutoff]);
+export type VisitCursor = Pick<Visit, "visitedAt" | "id">;
+
+export function readVisitsBefore(db: SqlDatabase, before: VisitCursor | null, limit: number, words: readonly string[] = []): Promise<Visit[]> {
+  const where: string[] = [];
+  const values: SqlValue[] = [];
+  if (before) {
+    where.push("visitedAt <= ? AND (visitedAt < ? OR id < ?)");
+    values.push(before.visitedAt, before.visitedAt, before.id);
+  }
+  for (const word of words) {
+    const pattern = escapeLike(word);
+    where.push("(title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\')");
+    values.push(pattern, pattern);
+  }
+  const filter = where.length ? ` WHERE ${where.join(" AND ")}` : "";
+  return db.read<Visit>(`SELECT ${VISIT_COLUMNS} FROM visits${filter} ORDER BY visitedAt DESC, id DESC LIMIT ?`, [...values, limit]);
+}
+
+export function deleteVisitsBefore(db: SqlDatabase, cutoff: number): number {
+  db.run("DELETE FROM visits WHERE visitedAt < ?", [cutoff]);
+  return db.first<{ deleted: number }>("SELECT changes() AS deleted")?.deleted ?? 0;
+}
 
 export const deleteVisitsSince = (db: SqlDatabase, since: number | null) =>
   since === null ? db.run("DELETE FROM visits") : db.run("DELETE FROM visits WHERE visitedAt >= ?", [since]);

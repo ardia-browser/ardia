@@ -36,10 +36,11 @@ import type { BookmarkItem } from "../../platform/sync";
 import { haptics } from "../../state/app/haptics";
 import { copyLink } from "../../state/browse/tabMenus";
 import { bookmarkMatches, bookmarkSections } from "../../state/library/bookmarkSearch";
-import { filterHistory, historyDays, historyDayTitle, historyHost, type HistoryEntry } from "../../state/library/historyTimeline";
+import { historyDays, historyDayTitle, historyHost, type HistoryEntry } from "../../state/library/historyTimeline";
 import { clockTime, downloadSubtitle, FILE_SYMBOLS } from "../../state/library/libraryText";
 import { eagerSections, LIST_PAGE_ROWS, sectionOverscan, sectionsWithin, sheetWasSlow } from "../../lib/sectionWindow";
 import { countUsage } from "../../state/telemetry/telemetry";
+import { useHistoryList } from "../../state/library/hooks";
 import {
   closeLibrary,
   deleteAllDownloads,
@@ -52,7 +53,7 @@ import {
   LIBRARY_SECTIONS,
   LIBRARY_SYMBOLS,
   loadDownloads,
-  loadHistory,
+  loadMoreHistory,
   openFromLibrary,
   popLibraryPage,
   previewDownload,
@@ -63,7 +64,6 @@ import {
   type DownloadedFile,
   type LibrarySection,
 } from "../../state/library/store";
-import { useSync } from "../../state/sync/store";
 import { useRunningDownloads } from "../../state/downloads/running";
 import { cancelDownloadLabel, downloadHeaders, DOWNLOADED_FILES, DOWNLOADS_IN_PROGRESS, FAILED_DETAIL_FALLBACK, FAILED_DOWNLOADS, removeFailedLabel, retryDownloadLabel, rowFraction, runningDetail, type FailedDownload, type RunningDownload } from "../../state/downloads/runningRules";
 import { useDownloadOutcomes } from "../../state/downloads/outcomes";
@@ -71,7 +71,6 @@ import { cancelDownload, refreshRunningDownloads, removeFailedDownload, retryDow
 import { downloadFailedTitle } from "../../state/page/pagePrompts";
 import { DownloadWarningGlyph } from "../browsing/DownloadIndicator";
 import { useSelectedProfile, useSyncEnabled } from "../../state/sync/hooks";
-import { useTabs } from "../../state/tabs/store";
 import { ExpoClearDataPage } from "../settings/ExpoClearDataPage";
 import { actionWords } from "../../lib/sharedWords";
 import { DoneToolbarItem } from "../settings/ExpoSettingsDone";
@@ -188,23 +187,18 @@ const noResults = (query: string, page: PageModifiers) => <ListNoResults query={
 
 function HistoryContent({ query, page }: { query: string; page: PageModifiers }) {
   const open = useLibrary((s) => s.open);
-  const entries = useLibrary((s) => s.history);
-  const loaded = useLibrary((s) => s.historyLoaded);
-  const syncRevision = useSync((s) => s.revision);
-  const space = useTabs((s) => s.spaces.current);
-  useEffect(() => {
-    if (open) loadHistory();
-  }, [open, syncRevision, space]);
-  const shown = useMemo(() => filterHistory(entries, query), [entries, query]);
-  const days = useMemo(() => historyDays(shown), [shown]);
+  const { entries, loaded, complete, query: searched } = useHistoryList(query);
+  const days = useMemo(() => historyDays(entries), [entries]);
   const sizes = useMemo(() => days.map((day) => day.entries.length), [days]);
   const eager = useMemo(() => eagerSections(sizes), [sizes]);
   const [pageRows, setPageRows] = useState(LIST_PAGE_ROWS);
   const listed = sectionsWithin(sizes, pageRows);
+  const loadedRows = entries.length;
   const more = useCallback(() => {
     countUsage("list_pages_added");
     setPageRows((rows) => rows + LIST_PAGE_ROWS);
-  }, []);
+    if (!complete && loadedRows < pageRows + LIST_PAGE_ROWS * 2) void loadMoreHistory();
+  }, [complete, loadedRows, pageRows]);
   const requestedAt = useRef<number | null>(null);
   if (!open) requestedAt.current = null;
   else requestedAt.current ??= Date.now();
@@ -218,12 +212,11 @@ function HistoryContent({ query, page }: { query: string; page: PageModifiers })
   }, [loaded]);
   const now = Date.now();
   if (!loaded) return <ListLoading modifiers={page} />;
-  if (!entries.length) return <ContentUnavailableView title="No History" systemImage="clock" description="Pages you visit here and on your Mac show up here." modifiers={page} />;
-  if (!shown.length) return noResults(query, page);
+  if (!entries.length) return searched ? noResults(searched, page) : <ContentUnavailableView title="No History" systemImage="clock" description="Pages you visit here and on your Mac show up here." modifiers={page} />;
   return (
     <List modifiers={listModifiers(page)}>
       {days.slice(0, listed).map((day, index) => (
-        <HistoryDaySection key={day.day} title={historyDayTitle(day.day, now)} entries={day.entries} eager={eager[index] ?? false} onLast={index === listed - 1 && listed < days.length ? more : undefined} />
+        <HistoryDaySection key={day.day} title={historyDayTitle(day.day, now)} entries={day.entries} eager={eager[index] ?? false} onLast={index === listed - 1 && (listed < days.length || !complete) ? more : undefined} />
       ))}
     </List>
   );

@@ -15,7 +15,7 @@ enum PagePayloads {
   static func state(_ page: WebTab, faviconURL: String?, isDesktopSite: Bool) -> [String: Any] {
     var state: [String: Any] = [
       "title": page.title,
-      "progress": page.progress,
+      "progress": shownProgress(page.progress),
       "isLoading": page.isLoading,
       "canGoBack": page.canGoBack,
       "canGoForward": page.canGoForward,
@@ -35,6 +35,24 @@ enum PagePayloads {
     if let background = ToneColor(page.underPageBackgroundColor) { state["backgroundColor"] = background.hex }
     if let failure = page.failure { state["failure"] = Self.failure(failure, reason: page.failureReason) }
     return state
+  }
+
+  static let progressSteps = 20.0
+
+  static func shownProgress(_ progress: Double) -> Double {
+    progress >= 1 ? 1 : max(0, (progress * progressSteps).rounded(.down) / progressSteps)
+  }
+
+  static func changes(since sent: NSDictionary?, in state: [String: Any]) -> [String: Any] {
+    guard let sent else { return state }
+    var patch: [String: Any] = ["patch": true]
+    for (key, value) in state {
+      if let before = sent[key], (before as AnyObject).isEqual(value) { continue }
+      patch[key] = value
+    }
+    let cleared = sent.allKeys.compactMap { $0 as? String }.filter { state[$0] == nil }
+    if !cleared.isEmpty { patch["cleared"] = cleared }
+    return patch
   }
 
   static func security(_ security: PageSecurity) -> String {

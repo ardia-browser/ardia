@@ -376,8 +376,8 @@ final class PageView: ExpoView {
     let state = PhonePages.shared.state(page)
     let comparable = state as NSDictionary
     if comparable != sentState {
+      var payload = PagePayloads.changes(since: sentState, in: state)
       sentState = comparable
-      var payload = state
       payload["name"] = "state"
       onPageEvent(payload)
     }

@@ -11,6 +11,7 @@ function bind(native: SQLiteDatabase): SqlDatabase {
     exec: (sql) => native.execSync(sql),
     run: (sql, values) => void native.runSync(sql, params(values)),
     all: <T>(sql: string, values?: readonly SqlValue[]) => native.getAllSync<T>(sql, params(values)),
+    read: <T>(sql: string, values?: readonly SqlValue[]) => native.getAllAsync<T>(sql, params(values)),
     first: <T>(sql: string, values?: readonly SqlValue[]) => native.getFirstSync<T>(sql, params(values)),
     transaction: (work) => native.withTransactionSync(work),
     inTransaction: () => native.isInTransactionSync(),

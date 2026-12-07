@@ -9,9 +9,11 @@ import {
   insertVisit,
   maxVisitId,
   newestVisits,
+  readVisitsBefore,
   searchVisits,
   updateVisit,
   type Visit,
+  type VisitCursor,
   type VisitTransition,
 } from "../store/browserDatabase.ts";
 import { summarizeVisits, SUMMARY_LIMIT, SUMMARY_SCAN, type HistoryRow } from "./historySummary.ts";
@@ -24,6 +26,7 @@ export type HistoryLog = {
   amend(visit: Visit, patch: { url?: string; title?: string }): Visit;
   summary(limit?: number, scan?: number): HistoryRow[];
   search(text: string, limit?: number): Visit[];
+  readBefore(before: VisitCursor | null, limit: number, words?: readonly string[]): Promise<Visit[]>;
   pruneBefore(cutoff: number): void;
   clear(since: number | null): void;
   removeVisits(urls: readonly string[], profileSyncId: string | null): void;
@@ -109,9 +112,9 @@ export function createHistoryLog(db: SqlDatabase, limits: HistoryLogLimits = {})
       const query = text.trim();
       return query ? searchVisits(db, query, limit) : newestVisits(db, limit);
     },
+    readBefore: (before, limit, words) => readVisitsBefore(db, before, limit, words),
     pruneBefore(cutoff) {
-      deleteVisitsBefore(db, cutoff);
-      resetAfterDelete();
+      if (deleteVisitsBefore(db, cutoff) > 0) resetAfterDelete();
     },
     clear(since) {
       deleteVisitsSince(db, since);

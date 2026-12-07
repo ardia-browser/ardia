@@ -9,7 +9,7 @@ import type { BookmarkItem } from "../../platform/sync";
 import { haptics } from "../../state/app/haptics";
 import { copyLink, menuOpenedHaptic } from "../../state/browse/tabMenus";
 import { bookmarkMatches, bookmarkSections } from "../../state/library/bookmarkSearch";
-import { filterHistory, historyDays, historyDayTitle, historyHost, type HistoryEntry } from "../../state/library/historyTimeline";
+import { historyDays, historyDayTitle, historyHost, type HistoryEntry } from "../../state/library/historyTimeline";
 import { clockTime, downloadSubtitle, type FileKind } from "../../state/library/libraryText";
 import { useRunningDownloads } from "../../state/downloads/running";
 import { cancelDownloadLabel, downloadHeaders, DOWNLOADED_FILES, DOWNLOADS_IN_PROGRESS, FAILED_DETAIL_FALLBACK, FAILED_DOWNLOADS, removeFailedLabel, retryDownloadLabel, rowFraction, runningDetail, type FailedDownload, type RunningDownload } from "../../state/downloads/runningRules";
@@ -17,6 +17,7 @@ import { useDownloadOutcomes } from "../../state/downloads/outcomes";
 import { cancelDownload, refreshRunningDownloads, removeFailedDownload, retryDownload, useFailedCanRetry } from "../../state/page/pageDownloads";
 import { downloadFailedTitle } from "../../state/page/pagePrompts";
 import { DownloadWarningGlyph } from "../browsing/DownloadIndicator";
+import { useHistoryList } from "../../state/library/hooks";
 import {
   closeLibrary,
   deleteAllDownloads,
@@ -26,7 +27,7 @@ import {
   LIBRARY_SEARCH_PROMPTS,
   LIBRARY_SECTIONS,
   loadDownloads,
-  loadHistory,
+  loadMoreHistory,
   openFromLibrary,
   popLibraryPage,
   previewDownload,
@@ -37,7 +38,6 @@ import {
   type DownloadedFile,
   type LibrarySection,
 } from "../../state/library/store";
-import { useSync } from "../../state/sync/store";
 import { useSelectedProfile, useSyncEnabled } from "../../state/sync/hooks";
 import { useTabs } from "../../state/tabs/store";
 import { ConfirmDialog, Favicon, FloatingMenu, MaterialIconButton, Symbol, type Confirmation, type MenuItem, type SymbolName } from "../ui";
@@ -373,27 +373,21 @@ const pageFavicon = (url: string) => <Favicon iconUrl={null} pageUrl={url} size=
 type DaySection = { key: string; title: string; data: HistoryEntry[] };
 
 function HistoryList({ open, query, showMenu }: { open: boolean; query: string; showMenu: ShowMenu }) {
-  const entries = useLibrary((s) => s.history);
-  const loaded = useLibrary((s) => s.historyLoaded);
-  const syncRevision = useSync((s) => s.revision);
-  const space = useTabs((s) => s.spaces.current);
-  useEffect(() => {
-    if (open) loadHistory();
-  }, [open, syncRevision, space]);
-  const shown = useMemo(() => filterHistory(entries, query), [entries, query]);
+  const { entries, loaded, query: searched } = useHistoryList(query);
   const sections = useMemo<DaySection[]>(() => {
     const now = Date.now();
-    return historyDays(shown).map((day) => ({ key: String(day.day), title: historyDayTitle(day.day, now), data: day.entries }));
-  }, [shown]);
+    return historyDays(entries).map((day) => ({ key: String(day.day), title: historyDayTitle(day.day, now), data: day.entries }));
+  }, [entries]);
   const renderItem = useCallback(({ item }: { item: HistoryEntry }) => <HistoryRow entry={item} showMenu={showMenu} />, [showMenu]);
   const renderHeader = useCallback(({ section }: { section: DaySection }) => <SectionHeader title={section.title} />, []);
   if (!loaded) return null;
-  if (!entries.length) return <EmptyState icon="clockArrow" title="No History" message="Pages you visit here and on your Mac show up here." />;
-  if (!shown.length) return noResults(query);
+  if (!entries.length) return searched ? noResults(searched) : <EmptyState icon="clockArrow" title="No History" message="Pages you visit here and on your Mac show up here." />;
   return (
     <SectionList bounces={false} overScrollMode="never"
       testID="materialLibraryHistory"
       sections={sections}
+      onEndReached={loadMoreHistory}
+      onEndReachedThreshold={2}
       keyExtractor={(entry) => entry.url}
       renderItem={renderItem}
       renderSectionHeader={renderHeader}

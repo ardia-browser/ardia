@@ -8,6 +8,7 @@ export function nodeDatabase(path = ":memory:"): SqlDatabase & { close(): void }
     exec: (sql) => db.exec(sql),
     run: (sql, values) => void db.prepare(sql).run(...args(values)),
     all: <T>(sql: string, values?: readonly SqlValue[]) => db.prepare(sql).all(...args(values)) as T[],
+    read: async <T>(sql: string, values?: readonly SqlValue[]) => db.prepare(sql).all(...args(values)) as T[],
     first: <T>(sql: string, values?: readonly SqlValue[]) => (db.prepare(sql).get(...args(values)) as T | undefined) ?? null,
     transaction: (work) => {
       db.exec("BEGIN");

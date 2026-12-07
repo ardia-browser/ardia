@@ -1,4 +1,5 @@
 import { startTransition, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { liveTab } from "./state/tabs/tabIndex";
 import { labTrace } from "./platform/lab";
 import { MiniPlayer } from "./components/media/MiniPlayer";
 import { FrameProbe, touchProbe } from "./components/perf/FrameProbe";
@@ -191,7 +192,7 @@ onMaterialBackSwiped(() => {
 
 function useUnderStatusBar(surface: "start" | "deck" | "browsing", tabId: string | null, deck: string, incognito: boolean): string {
   const theme = useTheme();
-  const stored = useTabs((s) => (tabId ? ((s.open.find((t) => t.id === tabId) ?? s.privates.find((t) => t.id === tabId))?.themeColorHex ?? null) : null));
+  const stored = useTabs((s) => liveTab(s, tabId)?.themeColorHex ?? null);
   const pageTop = usePageTopTone(tabId, stored);
   const blankPage = usePageUnderBars() ? theme.pageSurface : theme.canvas;
   const start = incognito ? tabsInk.incognitoBackdrop[0] : (theme.start.colors[0] ?? theme.canvas);

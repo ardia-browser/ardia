@@ -21,7 +21,7 @@ import { canShareTab, copyTabLink, shareTab } from "../../state/browse/tabMenus"
 import { actionWords } from "../../lib/sharedWords";
 import { CARD_MENU_ACTION, CLOSE_TAB, tabCardAccess, tabCardTitle, tabCardTitleText, useIsActiveTab } from "./tabCard";
 import { openSettings } from "../../state/settings/nav";
-import { useIsPinned, useSendTargets, useSyncEnabled, useSyncView } from "../../state/sync/hooks";
+import { useIsPinned, useSendTargets, useSyncEnabled, useMoveSpaces } from "../../state/sync/hooks";
 import { pinToMac, sendTab, type sendTargetsFor } from "../../state/sync/actions";
 import { useTabSpaces } from "../../state/tabs/hooks";
 import { moveTargets } from "../../state/tabs/spaces";
@@ -453,7 +453,7 @@ export function CardMenu({ tab, close, testID, haptic, style, children }: CardMe
   const pinned = useIsPinned(tab.id);
   const syncEnabled = useSyncEnabled();
   const tabSpaces = useTabSpaces();
-  const profiles = useSyncView().profiles;
+  const profiles = useMoveSpaces();
   const spaces = moveTargets(tabSpaces, profiles, tab);
   return (
     <MenuTrigger testID={testID} items={cardMenuItems(tab, { devices, pinned, syncEnabled, spaces, icons: true }, close)} trigger="longPress" haptic={haptic} privately={tab.isPrivate} onOpen={hideArchiveCard} style={style}>

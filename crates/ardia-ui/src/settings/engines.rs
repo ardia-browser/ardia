@@ -407,9 +407,8 @@ pub fn challenge_model_control(view: &SettingsWindowView) -> AnyElement {
     let license = card["license"].as_str().unwrap_or("");
     let passing = card["passing"].as_bool().unwrap_or(false);
     let gigabytes = card["bytes"].as_u64().unwrap_or(0) as f64 / 1_000_000_000.0;
-    let detail = format!("{name} · {params} · {gigabytes:.2} GB · {license}");
+    let detail = format!("{name} · {params} · {gigabytes:.2} GB");
     let tag = if passing { "Passing" } else { "Experimental" };
-    let note = card["note"].as_str().unwrap_or("");
     let line = match status {
         "ready" => "Ready".to_owned(),
         "downloading" => "Downloading…".to_owned(),
@@ -435,10 +434,11 @@ pub fn challenge_model_control(view: &SettingsWindowView) -> AnyElement {
             .flex()
             .flex_col()
             .gap(px(space::XS))
+            .min_w(px(0.0))
             .child(SharedString::from(detail))
-            .child(SharedString::from(format!("{tag} · {note}")))
+            .child(SharedString::from(format!("{tag} · {license} · image stays on this Mac")))
             .child(SharedString::from(line))
-            .child(action),
+            .child(div().flex().flex_row().child(action)),
     )])
 }
 

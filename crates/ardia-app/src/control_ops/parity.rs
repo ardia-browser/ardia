@@ -37,6 +37,10 @@ pub const NEW_ON_MAC: &[(&str, &str)] = &[
         "tabs.challenge",
         "new on the Mac: names a bot challenge on a tab so an agent hands it to the person at once",
     ),
+    (
+        "challenges.read",
+        "new on the Mac: asks the local challenge helper what to click, with the crop never leaving the Mac",
+    ),
 ];
 
 const OLD_SOCKET_METHODS: &str = include_str!("old_socket_methods.txt");

@@ -29,7 +29,8 @@ export { announceNatively, focusViewNatively, handOverFocusNatively, screenReade
 export { FadeView, fadeIsNative, type FadeEdge, type FadeViewProps } from "./fade";
 export { PasteButton, pasteButtonIsNative, type PasteButtonProps } from "./pasteButton";
 export { NativeSymbol, nativeSymbolExists, nativeSymbolsAvailable, type NativeSymbolProps, type NativeSymbolWeight } from "./symbol";
-export { actionSheet, ContextMenuView, nativeMenusAvailable, type ActionSheetAction, type ActionSheetOptions, type ContextMenuHandle, type ContextMenuProps, type MenuAppearance, type MenuItem } from "./menus";
+export { actionSheet, ContextMenuView, nativeMenusAvailable, type ActionSheetAction, type ActionSheetOptions, type ContextMenuHandle, type ContextMenuProps, type MenuAppearance, type MenuItem, type TabDragItem } from "./menus";
+export { TabDropView, tabDragAvailable, type TabDropPoint, type TabDropViewProps } from "./tabDrag";
 export { SearchStage, SearchStagePanel, searchStageIsNative, type SearchStageExit, type SearchStageHandle, type SearchStageCorners, type SearchStageLift, type SearchStageMorphLook, type SearchStageProps } from "./searchStage";
 export { MotionView, motionReportsNearEnd, motionRunsInRenderServer, type MotionCurve, type MotionTarget, type MotionViewProps } from "./motion";
 export { forcedDuoCanvas, ScreenLayoutProbe, screenLayoutIsNative, type DuoCanvasMode, type ScreenLayoutName, type ScreenLayoutReport, type ScreenSpaceReport } from "./screenLayout";

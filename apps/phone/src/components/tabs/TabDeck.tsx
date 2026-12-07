@@ -85,9 +85,9 @@ import { openSettings } from "../../state/settings/hooks";
 import { confirmInSheet, nativeMenus } from "../ui/MenuTrigger";
 import { useSyncEnabled } from "../../state/sync/hooks";
 import { isTabPinned, sendTargetsFor, spaceMoveTargets } from "../../state/sync/actions";
-import { currentTabs } from "../../state/tabs/store";
+import { currentTabs, moveTabBefore } from "../../state/tabs/store";
 import { plusMenuCloses, tabMatchesQuery, type BrowserTab } from "../../state/tabs/tabModels";
-import { findTab } from "../../state/tabs/tabsState";
+import { findTab, gridOrder } from "../../state/tabs/tabsState";
 import { DeckBar } from "./DeckBar";
 import { cardMenuItems as deckCardMenu, cardOpen, coverFrame, DECK_PHASE, DeckCard, leavingZ, OPENING_CARD_MOTION, OPENING_CARD_RESPONSE, OpeningCard, type CardOpen, type DeckMotion, type Reads } from "./DeckCard";
 import { ContainedDeckCard, containedCards, containedDeckScroll } from "./ContainedDeck";
@@ -111,7 +111,7 @@ import { PageBarGhost } from "../browsing/PageBarGhost";
 import { materialMenuWidth } from "../ui/MaterialSurfaces";
 import { useMaterialBarHosted } from "../browsing/PersistentMaterialBar";
 import { screenCornerRadius } from "../../state/app/displayCorner";
-import { TabGrid, type GridFrame } from "./TabGrid";
+import { GridGrowingTile, TabGrid, type GridFrame, type GridPlaces } from "./TabGrid";
 import { tabGridMotion } from "./tabGridLayout";
 import { useDeckGrid } from "../../state/browse/deckGrid";
 import { arriveFromDeck, destination, dropPreparedDestination, liftDestination, prepareDestination, pressDestination, takeDestinationAction, useDestination } from "../../state/browse/destination";
@@ -317,6 +317,8 @@ export const TabDeck = memo(function TabDeck() {
   const flyClock = useSharedValue(0);
   const covering = useSharedValue("");
   const [openingCard, setOpeningCard] = useState<{ id: string; x: number; y: number; path: CardOpen } | null>(null);
+  const [growingTile, setGrowingTile] = useState<BrowserTab | null>(null);
+  const gridPlaces = useRef<GridPlaces | null>(null);
   const orderIds = useSharedValue<readonly string[]>(first.ids);
   const shiftBy = useSharedValue(0);
   const fromSlots = useSharedValue<DeckSlots>({});
@@ -455,6 +457,7 @@ export const TabDeck = memo(function TabDeck() {
     clearTimeout(landingCap.current);
     stopDrawnWait.current();
     if (openingCard) setOpeningCard(null);
+    if (growingTile) setGrowingTile(null);
     const standbyScroll = deckScrollFor(order, heldSelected, material);
     placeCards(order, standbyScroll);
     growth.value = null;
@@ -933,7 +936,8 @@ export const TabDeck = memo(function TabDeck() {
       runOnUI(markNextUiFrame)("card motion");
     }
     if (searchChrome) Keyboard.dismiss();
-    if (grid || tabSwitchCuts() || (reduceMotion && !pulls)) {
+    const tileFrame = grid && pulls && !tabSwitchCuts() ? gridPlaces.current?.frameOf(id) ?? null : null;
+    if ((grid && !tileFrame) || tabSwitchCuts() || (reduceMotion && !pulls)) {
       const cuts = tabSwitchCuts() && !grid;
       if (cuts && posedTurn === undefined) {
         runOnUI(growPosedCardFromJS)(index, id, expectedTurn);
@@ -954,7 +958,9 @@ export const TabDeck = memo(function TabDeck() {
     setMenu(null);
     const chosen = cardOpen();
     const path = pulls && chosen !== "coveringCard" ? "pulledCard" : chosen;
-    if (path === "pulledCard" && !growDeckPull(stackPullTarget(g, id, index, scroll.value, 0), barBackWithPage, handOver, reduceMotion)) return;
+    const pullFrom = tileFrame ? pullTarget(id, g.width, g.height, tileFrame, tabsLayout.cardRadius, g.screenCorner) : stackPullTarget(g, id, index, scroll.value, 0);
+    if (path === "pulledCard" && !growDeckPull(pullFrom, barBackWithPage, handOver, reduceMotion)) return;
+    if (tileFrame) setGrowingTile(tabs.get(id) ?? null);
     openPath.current = path;
     if (path === "coveringCard") {
       coverPending.current = id;
@@ -1181,7 +1187,7 @@ export const TabDeck = memo(function TabDeck() {
 
   const count = order.length;
   useAnimatedReaction(
-    () => (touching.value ? focusedIndex(scroll.value, count) : -1),
+    () => (panActive.value ? focusedIndex(scroll.value, count) : -1),
     (focused, previous) => {
       if (focused >= 0 && previous !== null && previous >= 0 && focused !== previous) runOnJS(focusTick)();
     },
@@ -1567,10 +1573,10 @@ export const TabDeck = memo(function TabDeck() {
   if (privateLook && privateBackdrop === null) setPrivateBackdrop(shown ? "fade" : "instant");
   if (!privateLook && privateBackdrop !== null && !shown) setPrivateBackdrop(null);
   const glassPrivately = deckGlassPrivately(incognito, side, privateBackdrop);
-  const gridTabs = gridAvailable && (grid || gridLayer) ? order.flatMap((id) => {
+  const gridTabs = gridAvailable && (grid || gridLayer) ? gridOrder(order.flatMap((id) => {
     const tab = tabs.get(id);
     return tab && !hidden.current.has(id) ? [tab] : [];
-  }) : [];
+  })) : [];
   const plusItems: MenuItem[] = incognito
     ? [
         { label: actionWords.newTab, icon: iconRoles.newTab, onPress: newRegularTab },
@@ -1702,11 +1708,12 @@ export const TabDeck = memo(function TabDeck() {
           >
             <Animated.View testID="tabGridPull" style={[StyleSheet.absoluteFill, gridPullStyle]} pointerEvents="box-none">
               <Animated.View testID="tabGridSide" style={[StyleSheet.absoluteFill, sideFadeStyle]} pointerEvents="box-none" collapsable={false}>
-                <TabGrid tabs={gridTabs} selectedId={heldSelected} geometry={g} reduceMotion={reduceMotion} shown={shown} covering={pulled.covering} onFocusFrame={gridFocused} onOpen={cardActions.openTab} onClose={cardActions.closeTab} />
+                <TabGrid tabs={gridTabs} selectedId={heldSelected} geometry={g} reduceMotion={reduceMotion} shown={shown} covering={pulled.covering} places={gridPlaces} onFocusFrame={gridFocused} onOpen={cardActions.openTab} onClose={cardActions.closeTab} onMove={needle ? undefined : moveTabBefore} />
               </Animated.View>
             </Animated.View>
           </MotionView>
         ) : null}
+        {grid ? <GridGrowingTile tab={growingTile} geometry={g} /> : null}
         {!count && !leavingCards.length && phase.kind === "settled" ? (
           material ? <MaterialDeckEmpty centerY={g.cardCenterY} showsArchive={hasArchive} onArchive={openArchive} searching={needle !== ""} incognito={incognito} /> : <DeckEmpty centerY={g.cardCenterY} showsArchive={hasArchive && !redesigned} onArchive={openArchive} query={needle} incognito={side} />
         ) : null}

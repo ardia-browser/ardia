@@ -33,6 +33,8 @@ On iPhone, missing on Android:
 | Sync with the Mac: synced tabs, Spaces, Send to Your Mac, the Mac's tabs widget (#5710) | built, but off in release builds (`SyncOffer.kt`, lab builds only) |
 | Search opening from the address bar morphs the bar's pill into the panel (#7240) | the panel springs up from 36pt below at 94% scale, like the unanchored open, without growing out of the pill |
 | Username-only password suggestion pill on 2-step login forms (#7373) | `PageLoginScript.kt` only reports a username field when paired with a password input on the same form |
+| Grid tiles zoom open into the page and the page zooms back into its tile | the grid cuts to the page and back (`tabSwitchCuts()`), like the Android stack |
+| Grid tiles reorder by dragging, and drag out to other apps as links | grid order follows tab position, with no drag; long press opens the menu |
 
 On Android, missing on iPhone:
 

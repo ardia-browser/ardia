@@ -37,6 +37,7 @@ import {
   emptyTabs,
   findTab,
   launchTabs,
+  moveTab as movedTab,
   moveToSpace,
   openTab,
   reopenLastClosed,
@@ -418,6 +419,8 @@ export function moveTabToSpace(id: string, space: string) {
   apply(change);
   countUsage("tabs_moved_to_space");
 }
+
+export const moveTabBefore = (id: string, before: string | null) => apply(movedTab(data(), id, before));
 
 export const selectTabById = (id: string | null) => apply(selectTab(data(), id, now()), "afterFrame");
 

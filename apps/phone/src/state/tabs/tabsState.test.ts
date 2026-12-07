@@ -12,7 +12,9 @@ import {
   deckOrder,
   emptyTabs,
   forgetAllTabs,
+  gridOrder,
   launchTabs,
+  moveTab,
   openTab,
   reopenLastClosed,
   restoreArchived,
@@ -347,4 +349,39 @@ test("forgetting every tab leaves an unloaded archive unloaded", () => {
   assert.equal(change.data.archive, null);
   assert.equal(change.data.archivedCount, 0);
   assert.equal(change.clearArchived, true);
+});
+
+test("moving a tab before another puts it there in the grid and writes only that tab", () => {
+  const { data, a, b, c } = threeTabs();
+  const change = moveTab(data, c.id, a.id);
+  assert.deepEqual(gridOrder(change.data.open).map((t) => t.id), [c.id, a.id, b.id]);
+  assert.deepEqual(change.put.map((t) => t.id), [c.id]);
+  assert.equal(change.data.selectedId, data.selectedId);
+});
+
+test("moving a tab to the end and to where it already is", () => {
+  const { data, a, b, c } = threeTabs();
+  assert.deepEqual(gridOrder(moveTab(data, a.id, null).data.open).map((t) => t.id), [b.id, c.id, a.id]);
+  assert.equal(moveTab(data, a.id, b.id).data, data);
+  assert.equal(moveTab(data, c.id, null).data, data);
+  assert.equal(moveTab(data, "missing", a.id).data, data);
+});
+
+test("moving between tabs with no room left renumbers the list and keeps the order", () => {
+  let { data, a, b, c } = threeTabs();
+  data = { ...data, open: data.open.map((t) => (t.id === b.id ? { ...t, position: a.position + 1e-7 } : t)) };
+  const change = moveTab(data, c.id, b.id);
+  assert.deepEqual(gridOrder(change.data.open).map((t) => t.id), [a.id, c.id, b.id]);
+  assert.equal(new Set(change.data.open.map((t) => t.position)).size, 3);
+  assert.equal(change.put.length, 3);
+});
+
+test("incognito tabs move among themselves and are never written", () => {
+  let data = threeTabs().data;
+  const p1 = opened(data, "https://p1.example/", 10, { isPrivate: true });
+  data = p1.change.data;
+  const p2 = opened(data, "https://p2.example/", 11, { isPrivate: true });
+  const change = moveTab(p2.change.data, p2.tab.id, p1.tab.id);
+  assert.deepEqual(gridOrder(change.data.privates).map((t) => t.id), [p2.tab.id, p1.tab.id]);
+  assert.deepEqual(change.put, []);
 });

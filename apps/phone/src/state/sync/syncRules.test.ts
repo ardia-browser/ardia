@@ -272,6 +272,8 @@ test("a picked space is let go once sync's view shows it", () => {
   assert.equal(pickAfterView("personal", view({ selectedProfileId: "work" })), "personal");
   assert.equal(pickAfterView("personal", view({ selectedProfileId: "personal" })), null);
   assert.equal(pickAfterView(null, view()), null);
+  assert.equal(pickAfterView("personal", view({ selectedProfileId: "personal", shownProfileId: "work" })), "personal");
+  assert.equal(pickAfterView("personal", view({ selectedProfileId: "work", shownProfileId: "personal" })), null);
 });
 
 test("sync's view counts as loaded only once a real view has come and native has read its cached spaces", () => {

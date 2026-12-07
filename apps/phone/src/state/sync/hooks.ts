@@ -5,8 +5,8 @@ import { useCustomTheme } from "../settings/themeDraft";
 import { useTab } from "../tabs/hooks";
 import { isSyncableUrl } from "../tabs/tabModels";
 import { isPinnedOnMac, pinsOnTheirWay } from "./spaces";
-import { useSync } from "./store";
-import { isSyncConnected, sendReceivers, shownProfile } from "./syncRules";
+import { useSync, type SyncedProfile } from "./store";
+import { isSyncConnected, launchSpace, sendReceivers } from "./syncRules";
 
 export const useSyncStatus = () => useSync((s) => s.status);
 
@@ -19,7 +19,14 @@ export const useSyncEnabled = () => useSync((s) => s.status.isEnabled);
 export const useSyncConnected = () => useSync((s) => isSyncConnected(s.status));
 
 export function useSelectedProfile() {
-  return useSync((s) => shownProfile(s.view, s.status));
+  return useSync((s) => launchSpace(s.view, s.status, s.pickedProfileId));
+}
+
+export function useLookOf(profile: SyncedProfile | null, presets: readonly PresetSpec[], fallback: string): ProfileLook {
+  const choice = usePreferences((p) => p.colorChoice);
+  const custom = useCustomTheme();
+  const enabled = useSyncEnabled();
+  return useMemo(() => lookForApp(choice, enabled, profile, presets, fallback, custom), [choice, enabled, profile, presets, fallback, custom]);
 }
 
 export function useLook(presets: readonly PresetSpec[], fallback: string): ProfileLook {

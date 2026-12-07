@@ -97,7 +97,7 @@ import { ArchiveIntervalCard } from "./ArchiveIntervalCard";
 import { DeckBottomBar } from "./DeckBottomBar";
 import { useBottomBarLayout } from "../ui/useBottomBarLayout";
 import { DeckHeader, deckHeaderBottom, useDeckSpaces } from "./DeckHeader";
-import { SpaceDots, useSpacePager } from "./SpacePager";
+import { SpaceBackdropBlend, SpaceDots, SpacePeek, spaceNeighbours, useSpacePager } from "./SpacePager";
 import { DeckStripCurtain } from "./DeckStripCurtain";
 import { deckLook } from "./deckLook";
 import { tabSwitchCuts } from "../../state/browse/tabSwitch";
@@ -347,6 +347,8 @@ export const TabDeck = memo(function TabDeck() {
   const { spaces: deckSpaces } = useDeckSpaces();
   const pager = useSpacePager(deckSpaces, shownSpace, g.width, redesigned && !side && needle === "" && phase.kind === "settled", reduceMotion);
   const spaceShiftStyle = useAnimatedStyle(() => ({ transform: [{ translateX: pager.shift.value }] }));
+  const pages = redesigned && !side && needle === "" && deckSpaces.length > 1;
+  const neighbours = useMemo(() => spaceNeighbours(deckSpaces, shownSpace), [deckSpaces, shownSpace]);
   const handedOverAway = useSharedValue(0);
   const parked = pulls && !shown;
   const handOverStyle = useAnimatedStyle(() => ({ transform: [{ translateX: handedOverAway.value * HANDED_OVER_AWAY + (parked && !waking.value ? HANDED_OVER_AWAY : 0) }] }), [parked]);
@@ -746,6 +748,15 @@ export const TabDeck = memo(function TabDeck() {
 
   const command = useDeckCommand((s) => s.command);
   useEffect(() => {
+    if (command?.kind === "focus" && shown && phase.kind !== "closing") {
+      const at = order.indexOf(command.tabId);
+      if (at < 0) return;
+      takeDeckCommand(command.id);
+      setAnchor(at);
+      if (command.animated && !reduceMotion) scroll.value = withSpring(at, tabsMotion.settle);
+      else scroll.value = at;
+      return;
+    }
     if (!command || !shown || phase.kind !== "settled") return;
     takeDeckCommand(command.id);
     const focused = focusedIndex(scroll.value, order.length);
@@ -769,7 +780,7 @@ export const TabDeck = memo(function TabDeck() {
       dragIndex.value = focused;
       dragLift.value = command.offset;
     } else if (!redesigned) showArchiveCardNow();
-  }, [command, phase.kind, shown]);
+  }, [command, phase.kind, shown, order]);
 
   const mountUnderDeck = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearMountUnderDeck = () => {
@@ -1511,9 +1522,10 @@ export const TabDeck = memo(function TabDeck() {
           title: allTabs.length === 1 ? "Close 1 Tab?" : `Close ${allTabs.length} Tabs?`,
           message: "Incognito tabs aren’t saved. Other tabs stay in your Archive.",
           action: allTabs.length === 1 ? "Close Tab" : "Close All Tabs",
-          run: closeAllWithUndo,
+          run: () => closeAllWithUndo(focusedId()),
         })
-      : closeAllWithUndo();
+      : closeAllWithUndo(focusedId());
+  const focusedId = () => order[focusedIndex(scroll.value, order.length)] ?? null;
   const confirmLeaveIncognito = () =>
     ask({
       title: `${incognitoWords.closeIncognitoTabs}?`,
@@ -1628,6 +1640,16 @@ export const TabDeck = memo(function TabDeck() {
             <DeckLookBackdropBase />
             <FrostSource name={DECK_FROST} style={StyleSheet.absoluteFill} pointerEvents="none">
               <DeckLookBackdrop baseOutside />
+              {pages ? (
+                <>
+                  <SpaceBackdropBlend space={neighbours.before} side={-1} shift={pager.shift} width={g.width}>
+                    <DeckLookBackdrop />
+                  </SpaceBackdropBlend>
+                  <SpaceBackdropBlend space={neighbours.after} side={1} shift={pager.shift} width={g.width}>
+                    <DeckLookBackdrop />
+                  </SpaceBackdropBlend>
+                </>
+              ) : null}
               {redesigned && darkLook ? <View testID="deckDarkDepth" pointerEvents="none" style={[StyleSheet.absoluteFill, { experimental_backgroundImage: linearGradientCss(deckLook.darkDepth, false, 0, 0) }]} /> : null}
               {privateBackdrop ? (
                 <MotionView
@@ -1693,6 +1715,12 @@ export const TabDeck = memo(function TabDeck() {
               }))}
             </Animated.View>
           </GestureDetector>
+          {pages && !grid ? (
+            <>
+              <SpacePeek space={neighbours.before} side={-1} shift={pager.shift} geometry={g} motion={motion} Card={DeckCardView} empty={<DeckEmpty centerY={g.cardCenterY} showsArchive={false} onArchive={openArchive} />} />
+              <SpacePeek space={neighbours.after} side={1} shift={pager.shift} geometry={g} motion={motion} Card={DeckCardView} empty={<DeckEmpty centerY={g.cardCenterY} showsArchive={false} onArchive={openArchive} />} />
+            </>
+          ) : null}
         </ScrollActions>
         </StackLayer>
         {curtain && !grid ? <DeckStripCurtain curtain={curtain} width={g.width} height={g.height} expandedIndex={motion.expandedIndex} scaleProgress={motion.scaleProgress} reduceMotion={reduceMotion} darkDepth={redesigned && darkLook} incognito={privateLook} /> : null}
@@ -1720,7 +1748,13 @@ export const TabDeck = memo(function TabDeck() {
         ) : null}
         {grid ? <GridGrowingTile tab={growingTile} geometry={g} /> : null}
         {!count && !leavingCards.length && phase.kind === "settled" ? (
-          material ? <MaterialDeckEmpty centerY={g.cardCenterY} showsArchive={hasArchive} onArchive={openArchive} searching={needle !== ""} incognito={incognito} /> : <DeckEmpty centerY={g.cardCenterY} showsArchive={hasArchive && !redesigned} onArchive={openArchive} query={needle} incognito={side} />
+          material ? (
+            <MaterialDeckEmpty centerY={g.cardCenterY} showsArchive={hasArchive} onArchive={openArchive} searching={needle !== ""} incognito={incognito} />
+          ) : (
+            <Animated.View testID="deckEmptyPage" style={[StyleSheet.absoluteFill, spaceShiftStyle]} pointerEvents="box-none">
+              <DeckEmpty centerY={g.cardCenterY} showsArchive={hasArchive && !redesigned} onArchive={openArchive} query={needle} incognito={side} />
+            </Animated.View>
+          )
         ) : null}
         {archiveCard && phase.kind === "settled" && !grid ? <ArchiveIntervalCard edgeY={archiveCardEdgeY(material ? { ...g, barCenterY: g.height - materialBottomRowCenter(insets.bottom) } : g, archiveCardLayout.aboveBarCenter)} /> : null}
         {openingCard && tabs.get(openingCard.id) ? <OpeningCard key={openingCard.id} tab={tabs.get(openingCard.id)!} geometry={g} centerX={openingCard.x} centerY={openingCard.y} growsAtMount={openingCard.path === "coveringCard"} endsSquare={openingCard.path === "coveringCard"} onGrowing={() => openingCardGrowing(openingCard.id)} onLanded={openingCard.path === "coveringCard" ? () => landCoveringCard(openingCard.id) : undefined} /> : null}

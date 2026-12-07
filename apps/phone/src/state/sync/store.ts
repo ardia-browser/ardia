@@ -7,7 +7,7 @@ import { applyTabSpaces, setTabProfile } from "../tabs/store";
 import { tabSpacesFor } from "../tabs/spaces";
 import type { Design } from "../../lib/design";
 import { pinKey, pinsStillOnTheirWay } from "./spaces";
-import { pickAfterView, shownProfile, startupPatch, syncViewLoaded } from "./syncRules";
+import { launchSpace, pickAfterView, startupPatch, syncViewLoaded } from "./syncRules";
 
 export const notePinSent = (profileSyncId: string | null, url: string) =>
   useSync.setState((state) => ({ pinsOnTheirWay: [...state.pinsOnTheirWay, pinKey(profileSyncId, url)] }));
@@ -62,13 +62,12 @@ let localTimer: ReturnType<typeof setTimeout> | null = null;
 const inboxListeners = new Set<() => void>();
 
 export function selectedProfileId(): string | null {
-  const { status, view } = syncData();
-  return shownProfile(view, status)?.syncId ?? null;
+  return selectedProfile()?.syncId ?? null;
 }
 
 export const selectedProfile = () => {
-  const { status, view } = syncData();
-  return shownProfile(view, status);
+  const { status, view, pickedProfileId } = syncData();
+  return launchSpace(view, status, pickedProfileId);
 };
 
 let spacesDesign: Design = "original";
@@ -76,7 +75,7 @@ let spacesDesign: Design = "original";
 function followSpaces() {
   const { status, view } = syncData();
   setTabProfile(selectedProfileId());
-  applyTabSpaces(tabSpacesFor(spacesDesign, status.isEnabled, view.profiles, shownProfile(view, status)?.syncId ?? null));
+  applyTabSpaces(tabSpacesFor(spacesDesign, status.isEnabled, view.profiles, selectedProfileId()));
 }
 
 useSync.subscribe(followSpaces);

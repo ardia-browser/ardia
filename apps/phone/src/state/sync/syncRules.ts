@@ -164,7 +164,7 @@ export function launchSpace(view: SyncedView, status: Pick<SyncStatus, "isEnable
   return (picked !== null ? view.profiles.find((p) => p.syncId === picked) : undefined) ?? shownProfile(view, status);
 }
 
-export const pickAfterView = (picked: string | null, view: SyncedView) => (picked !== null && view.selectedProfileId === picked ? null : picked);
+export const pickAfterView = (picked: string | null, view: SyncedView) => (picked !== null && (view.shownProfileId ?? view.selectedProfileId) === picked ? null : picked);
 
 export const syncViewLoaded = (view: SyncedView, received: boolean) => received && view.cacheRead !== false;
 

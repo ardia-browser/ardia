@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { spaceAimedAt, spacePageOffset, spacePageTarget } from "./spacePaging.ts";
+import { spaceAimedAt, spaceNeighbourShown, spacePageOffset, spacePageTarget, spaceShiftAfterEntering } from "./spacePaging.ts";
 
 describe("paging between Spaces", () => {
   it("follows the finger one to one while there is a Space to go to", () => {
@@ -30,5 +30,19 @@ describe("paging between Spaces", () => {
     assert.equal(spaceAimedAt(-150, 1, 3, 400), 1);
     assert.equal(spaceAimedAt(-250, 1, 3, 400), 2);
     assert.equal(spaceAimedAt(250, 1, 3, 400), 0);
+  });
+
+  it("blends in the neighbouring Space's background in step with the drag", () => {
+    assert.equal(spaceNeighbourShown(-100, 400, 1), 0.25);
+    assert.equal(spaceNeighbourShown(-100, 400, -1), 0);
+    assert.equal(spaceNeighbourShown(200, 400, -1), 0.5);
+    assert.equal(spaceNeighbourShown(-900, 400, 1), 1);
+  });
+
+  it("keeps the arriving Space's cards where the finger left them when the Space switches mid-flight", () => {
+    assert.equal(spaceShiftAfterEntering(-240, 400, 0, 1), 160);
+    assert.equal(spaceShiftAfterEntering(240, 400, 1, 0), -160);
+    assert.equal(spaceShiftAfterEntering(0, 400, 0, 2), 400);
+    assert.equal(spaceShiftAfterEntering(-240, 400, -1, 1), 0);
   });
 });

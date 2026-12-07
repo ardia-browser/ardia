@@ -24,3 +24,15 @@ export function spaceAimedAt(dx: number, index: number, count: number, width: nu
   "worklet";
   return spacePageTarget(dx, 0, index, count, width);
 }
+
+export function spaceNeighbourShown(shift: number, width: number, side: -1 | 1): number {
+  "worklet";
+  const seen = (-side * shift) / Math.max(width, 1);
+  return Math.min(Math.max(seen, 0), 1);
+}
+
+export function spaceShiftAfterEntering(shift: number, width: number, from: number, to: number): number {
+  "worklet";
+  if (from === to || from < 0 || to < 0) return 0;
+  return shift + (to > from ? width : -width);
+}

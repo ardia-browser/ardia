@@ -398,6 +398,7 @@
     "usage_counts.sheet_button_key_presses": "Times Space or Return pressed the button that had the keyboard focus",
     "usage_counts.sheet_tab_moves": "Times Tab or Shift-Tab moved the keyboard between a sheet's fields and buttons",
     "usage_counts.sidebar_bulk_closes_without_ghosts": "Sidebar closes of multiple tabs whose rows disappear together.",
+    "usage_counts.sidebar_empty_window_peek_press_closes": "Times a press outside the sidebar an empty window was holding out on its own put that sidebar away",
     "usage_counts.sidebar_ink_flips": "Times a window's look was built with the sidebar text flipped to the other light or dark palette over a bright or dark profile colour, while the card, bars and Settings kept the window's own appearance",
     "usage_counts.sidebar_peeks_inactive_window": "Times the hidden sidebar started sliding out in a window that was not the key window, such as when the pointer reaches it while another app is in front",
     "usage_counts.sidebar_peeks_low_power": "Times the hidden sidebar started sliding out while the Mac was in Low Power Mode",

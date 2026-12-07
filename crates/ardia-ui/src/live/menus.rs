@@ -98,7 +98,12 @@ pub fn folder_color(live_state: &LiveState, folder: &str) -> Option<GroupColor> 
         .and_then(|c| serde_json::from_value(c).ok())
 }
 
-pub fn live_folder_menu(state: &LiveState, folder_id: &str, dark: bool) -> Vec<MenuEntry> {
+pub fn live_folder_menu(
+    state: &LiveState,
+    folder_id: &str,
+    window: &WindowId,
+    dark: bool,
+) -> Vec<MenuEntry> {
     let Some(folder) = state.folders.get(folder_id) else {
         return Vec::new();
     };
@@ -254,7 +259,10 @@ pub fn live_folder_menu(state: &LiveState, folder_id: &str, dark: bool) -> Vec<M
     let source_items: Vec<MenuEntry> = source_groups(folder.kind)
         .iter()
         .map(|source| {
-            let connected = state.accounts.contains_key(source);
+            let connected = state.accounts.contains_key(source)
+                || (*source == LiveSourceId::Github
+                    && !state.github_session_off
+                    && !state.accounts.contains_key(&LiveSourceId::Github));
             let on = folder.sources.contains(source);
             let mut next: Vec<LiveSourceId> = if on {
                 folder
@@ -339,12 +347,19 @@ pub fn live_folder_menu(state: &LiveState, folder_id: &str, dark: bool) -> Vec<M
     sections(vec![
         status
             .and_then(|s| s.error.as_ref())
-            .map(|_| {
-                MenuItem::new("fixError", "Resolve Warning…")
+            .map(|error| {
+                let mut item = MenuItem::new("fixError", "Resolve Warning…")
                     .icon(Icon::Warning)
-                    .msg(Msg::Count("live_folder_warning_resolves"))
-                    .msg(Msg::SettingsAt(Pane::Automations))
-                    .entry()
+                    .msg(Msg::Count("live_folder_warning_resolves"));
+                let github_signed_out = error.source == LiveSourceId::Github
+                    && error.kind == ardia_state::live::LiveErrorKind::SignedOut;
+                let msg = if github_signed_out {
+                    crate::live::github_sign_in_msg(window, Some(state), &folder.profile_id)
+                        .unwrap_or_else(|| Msg::SettingsAt(Pane::Automations))
+                } else {
+                    Msg::SettingsAt(Pane::Automations)
+                };
+                item.msg(msg).entry()
             })
             .into_iter()
             .collect(),
@@ -485,7 +500,12 @@ mod tests {
         let mut s = LiveState::default();
         let f = s.create_folder("lf".into(), "p", LiveFolderKind::PullRequests, None, 0);
         assert_eq!(
-            titles(&live_folder_menu(&s, &f, true)),
+            titles(&live_folder_menu(
+                &s,
+                &f,
+                &ardia_state::WindowId::new("w"),
+                true
+            )),
             vec![
                 "Refresh",
                 "Mark All as Read",
@@ -532,7 +552,15 @@ mod tests {
         );
         assert_eq!(markdown_link("A [b]", "u"), "[A \\[b\\]](u)");
         let docs = s.create_folder("ld".into(), "p", LiveFolderKind::Documents, None, 0);
-        assert!(!titles(&live_folder_menu(&s, &docs, false)).contains(&"Filters".to_owned()));
+        assert!(
+            !titles(&live_folder_menu(
+                &s,
+                &docs,
+                &ardia_state::WindowId::new("w"),
+                false
+            ))
+            .contains(&"Filters".to_owned())
+        );
     }
 
     #[test]
@@ -586,5 +614,45 @@ mod tests {
         std::sync::Arc::make_mut(&mut browser.tabs)
             .insert(tab_id.clone(), std::sync::Arc::new(tab));
         assert!(back_enabled(&browser));
+    }
+
+    #[test]
+    fn github_counts_as_connected_without_a_token_when_the_session_is_on() {
+        let mut s = LiveState::default();
+        let f = s.create_folder("lf".into(), "p", LiveFolderKind::PullRequests, None, 0);
+        let window = WindowId::new("w");
+        let github_item = |s: &LiveState| {
+            live_folder_menu(s, &f, &window, false)
+                .into_iter()
+                .find_map(|entry| match entry {
+                    MenuEntry::Submenu(submenu) if submenu.key.as_ref() == "sources" => {
+                        submenu.children.into_iter().find_map(|entry| match entry {
+                            MenuEntry::Item(item) if item.key.as_ref() == "source:github" => {
+                                Some(item)
+                            }
+                            _ => None,
+                        })
+                    }
+                    _ => None,
+                })
+                .expect("source:github entry")
+        };
+        let untitled = github_item(&s);
+        assert_eq!(untitled.title.as_ref(), "GitHub");
+        assert!(
+            untitled
+                .msgs
+                .iter()
+                .any(|m| matches!(m, Msg::Live(LiveCommand::SetOptions { .. })))
+        );
+        s.github_session_off = true;
+        let titled = github_item(&s);
+        assert_eq!(titled.title.as_ref(), "GitHub (Not Connected)");
+        assert!(
+            titled
+                .msgs
+                .iter()
+                .any(|m| matches!(m, Msg::SettingsAt(crate::settings::rows::Pane::Automations)))
+        );
     }
 }

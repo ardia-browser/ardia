@@ -3,6 +3,37 @@ pub mod feed;
 pub mod menus;
 pub mod views;
 
+use crate::msg::Msg;
+use ardia_state::live::{GithubSessionStatus, LiveSourceId};
+use ardia_state::{Action, NewTab, WindowId};
+
+pub const GITHUB_LOGIN_URL: &str = "https://github.com/login";
+
+pub fn github_sign_in_msg(
+    window: &WindowId,
+    live: Option<&ardia_state::live::LiveState>,
+    profile: &str,
+) -> Option<Msg> {
+    let live = live?;
+    if live.github_session_off || live.accounts.contains_key(&LiveSourceId::Github) {
+        return None;
+    }
+    if matches!(
+        live.github_sessions.get(profile),
+        Some(GithubSessionStatus::SignedIn { .. })
+    ) {
+        return None;
+    }
+    Some(Msg::Store(Action::NewTab {
+        window: window.clone(),
+        tab: NewTab {
+            url: Some(GITHUB_LOGIN_URL.to_owned()),
+            profile: Some(ardia_state::ProfileId::from(profile.to_owned())),
+            ..NewTab::default()
+        },
+    }))
+}
+
 use std::collections::{BTreeSet, HashMap};
 
 pub mod tokens {

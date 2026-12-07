@@ -860,18 +860,88 @@ fn live_folder_settings_and_warnings_open_automations() {
         None,
         0,
     );
-    let entries = live_folder_menu(&state, &folder, false);
+    let entries = live_folder_menu(&state, &folder, &ardia_state::WindowId::new("w1"), false);
     let item = find_menu_item(&entries, "live-settings");
     assert_eq!(item.msgs, vec![Msg::SettingsAt(Pane::Automations)]);
-    assert_eq!(
+    assert!(matches!(
         feed::command(
             &ardia_state::WindowId::new("w1"),
+            Some(&state),
+            Some("p"),
             LiveCommand::FixError { folder },
         ),
-        Some(Msg::SettingsAt(Pane::Automations))
-    );
+        Some(Msg::Store(ardia_state::Action::NewTab { .. }))
+    ));
     assert_eq!(
         SettingsDestination::from_section("livefolders", None),
         Some(SettingsDestination::pane(Pane::Automations))
     );
+}
+
+#[test]
+fn github_signed_out_warnings_open_the_login_page() {
+    let mut state = ardia_state::live::LiveState::default();
+    let folder = state.create_folder(
+        "pr-1".into(),
+        "p",
+        ardia_state::live::LiveFolderKind::PullRequests,
+        None,
+        0,
+    );
+    state.set_status(&folder, |st| {
+        st.state = ardia_state::live::FolderState::Error;
+        st.error = Some(ardia_state::live::FolderError {
+            kind: ardia_state::live::LiveErrorKind::SignedOut,
+            message: "Sign in to github.com in this profile".into(),
+            source: ardia_state::live::LiveSourceId::Github,
+        });
+    });
+    let window = ardia_state::WindowId::new("w1");
+    let msg = feed::command(
+        &window,
+        Some(&state),
+        Some("p"),
+        LiveCommand::FixError {
+            folder: folder.clone(),
+        },
+    );
+    assert!(matches!(
+        msg,
+        Some(Msg::Store(ardia_state::Action::NewTab { .. }))
+    ));
+    let entries = live_folder_menu(&state, &folder, &window, false);
+    let item = find_menu_item(&entries, "fixError");
+    assert!(
+        item.msgs
+            .iter()
+            .any(|m| matches!(m, Msg::Store(ardia_state::Action::NewTab { .. })))
+    );
+}
+
+#[test]
+fn github_session_off_warnings_keep_opening_settings() {
+    let mut state = ardia_state::live::LiveState::default();
+    let folder = state.create_folder(
+        "pr-1".into(),
+        "p",
+        ardia_state::live::LiveFolderKind::PullRequests,
+        None,
+        0,
+    );
+    state.set_status(&folder, |st| {
+        st.state = ardia_state::live::FolderState::Error;
+        st.error = Some(ardia_state::live::FolderError {
+            kind: ardia_state::live::LiveErrorKind::SignedOut,
+            message: "Sign in to github.com in this profile".into(),
+            source: ardia_state::live::LiveSourceId::Github,
+        });
+    });
+    state.github_session_off = true;
+    let msg = feed::command(
+        &ardia_state::WindowId::new("w1"),
+        Some(&state),
+        Some("p"),
+        LiveCommand::FixError { folder },
+    );
+    assert_eq!(msg, Some(Msg::SettingsAt(Pane::Automations)));
 }

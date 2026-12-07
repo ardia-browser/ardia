@@ -1101,6 +1101,7 @@ fn the_desktop_quit_command_waits_for_confirmation_and_can_be_retried() {
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_desktop_close_group_asks_in_its_window_and_closes_only_on_confirm() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
     let h = Harness::new();
     let window = h.window();
     let a = h.open(&window, "https://a.example");

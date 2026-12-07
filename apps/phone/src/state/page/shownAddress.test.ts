@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pageWords } from "../../lib/sharedWords.ts";
-import { barAddress, siteHost, spokenAddress } from "./shownAddress.ts";
+import { barAddress, menuAddressRuns, siteHost, spokenAddress } from "./shownAddress.ts";
 
 const tab = (url: string, title = "", isPrivate = false) => ({ id: "t1", url, title, isPrivate, faviconUrl: null });
 
@@ -38,4 +38,20 @@ test("siteHost names only addresses that have a site or an app page", () => {
   assert.equal(siteHost("ardia://history"), "ardia://history");
   assert.equal(siteHost("about:blank"), null);
   assert.equal(siteHost("file:///x"), null);
+});
+
+test("the page menu shows the whole web address, search pages included, with its security", () => {
+  const text = (url: string) => menuAddressRuns(url)?.runs.map((run) => (run.strong ? `[${run.text}]` : run.text)).join("");
+  assert.equal(text("https://www.macrumors.com/2026/story"), "https://[www.macrumors.com]/2026/story");
+  assert.equal(text("https://www.google.com/search?q=rice"), "https://[www.google.com]/search?q=rice");
+  assert.equal(menuAddressRuns("http://example.com/")?.secure, false);
+  assert.equal(menuAddressRuns("ftp://example.com/"), null);
+  assert.equal(menuAddressRuns("ardia://settings"), null);
+  assert.equal(menuAddressRuns(null), null);
+});
+
+test("on a search page the menu leads with what was searched and names the engine's site beneath", () => {
+  assert.deepEqual(menuAddressRuns("https://www.google.com/search?q=rice+cooker&hl=en")?.searched, { terms: "rice cooker", site: "google.com", pageUrl: "https://www.google.com/search?q=rice+cooker&hl=en" });
+  assert.equal(menuAddressRuns("https://www.macrumors.com/2026/story")?.searched, null);
+  assert.equal(menuAddressRuns("https://www.google.com/search?q=rice", true)?.searched?.pageUrl, null);
 });

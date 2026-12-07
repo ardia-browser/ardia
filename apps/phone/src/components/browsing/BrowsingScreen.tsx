@@ -14,7 +14,7 @@ import { useNavigation, usePageTone } from "../../state/browse/hooks";
 import { armDeckPull, beginDeckPull, deckCutOwns, deckLivePreview, deckPull, disarmDeckPull, liveDeckPreview, pageBarPreviewShown, pageBarShown, pageBodyShown, previewPageBar, releaseDeckPull, trackDeckPull, usePageBarPreview, type PullSettled } from "../../state/browse/deckPull";
 import { deckLive } from "../../state/browse/deckTurn";
 import { refreshHiddenDeck } from "../../state/browse/deckHold";
-import { closePageMenu, editPageQuery, openDockedSiteSettings, openPageMenu } from "../../state/page/actions";
+import { closePageMenu, openDockedSiteSettings, openPageMenu } from "../../state/page/actions";
 import { useDrawnMenuOpen, useFindOpen, useMenuDocked, usePressOpen, useReaderTabId } from "../../state/page/hooks";
 import { ARRIVAL_COVER_ID, arriveAtNeighbour, holdBarAction, type BarAction, takeCommittedBarAction, captureCurrentCover, deckPullBegan, deckPullReleased, deckPullSettled, newTab, pageLaidOut, pageLayoutLeft, showDeck, swipeOrder, swipeToNeighbour, switchToNeighbour, useBrowse } from "../../state/browse/store";
 import { useSearchCoversTone, useSearchFromDockedMenu, useSearchOpen } from "../../state/search/hooks";
@@ -366,14 +366,14 @@ const BrowsingPage = memo(function BrowsingPage({ tab }: { tab: BrowserTab }) {
   const heldFor = useCallback(() => {
     return tabSwitchCuts() ? landedTarget.current() : null;
   }, []);
-  const editAddress = useCallback(() => {
+  const addressOrHeld = useCallback(() => {
     if (barKept && routeBarToDestination(shownTab.current, "address")) return;
     const landed = heldFor();
     if (landed) {
       holdBarAction(landed, "address", landedScope.current());
       return;
     }
-    editPageQuery();
+    openPageMenu();
   }, [barKept]);
   const arrivedCover = useDestination((s) => (s.arriving === tab.id ? s.cover : null));
   useEffect(() => {
@@ -442,7 +442,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab }: { tab: BrowserTab }) {
   const materialBarFold = useMaterialBarFold(design === "material" ? collapse.fold.progress : null);
   const materialPillFold = useMaterialPillFold(design === "material" ? collapse.fold.progress : null);
   const materialBarHosted = useMaterialBarRegistration("page", design === "material" ? {
-    bar: { isTabOverview: false, scheme: materialScheme, tab, order: barOrder, showsPlus: !searching, addressDocked: siteSettingsSheet !== null, wash, onTabs: showDeck, onTabsMenu: openTabsMenu, onStep: stepTab, onAddress: editAddress, onPlus: newTab, onMore: openPageMenu, onSiteSettings: openDockedSiteSettings },
+    bar: { isTabOverview: false, scheme: materialScheme, tab, order: barOrder, showsPlus: !searching, addressDocked: siteSettingsSheet !== null, wash, onTabs: showDeck, onTabsMenu: openTabsMenu, onStep: stepTab, onAddress: addressOrHeld, onPlus: newTab, onMore: openPageMenu, onSiteSettings: openDockedSiteSettings },
     gesture: barGesture,
     tabId: tab.id,
     hidden: finding || fullscreen || (menu.mounted && !siteSettingsSheet) || readerId === tab.id || pressing || tabsMenu,
@@ -524,7 +524,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab }: { tab: BrowserTab }) {
                     onTabs={tabsOrHeld}
                     onTabsMenu={openTabsMenu}
                     onStep={stepTab}
-                    onAddress={editAddress}
+                    onAddress={addressOrHeld}
                     onPlus={plusOrHeld}
                     onMore={pageMenuOrHeld}
                   />
@@ -554,7 +554,7 @@ const BrowsingPage = memo(function BrowsingPage({ tab }: { tab: BrowserTab }) {
             ) : design === "material" ? (
               <>
                 <Animated.View testID="materialBarFold" collapsable={false} style={[StyleSheet.absoluteFill, materialBarFold]} pointerEvents={collapse.collapsed ? "none" : "box-none"} importantForAccessibility={collapse.collapsed ? "no-hide-descendants" : "auto"} accessibilityElementsHidden={collapse.collapsed}>
-                  <MaterialBarBand tab={tab} order={barOrder} showsPlus={!searching} addressDocked={siteSettingsSheet !== null} wash={wash} safeSide={safeSide} onTabs={showDeck} onTabsMenu={openTabsMenu} onStep={stepTab} onAddress={editAddress} onPlus={newTab} onMore={openPageMenu} onSiteSettings={openDockedSiteSettings} />
+                  <MaterialBarBand tab={tab} order={barOrder} showsPlus={!searching} addressDocked={siteSettingsSheet !== null} wash={wash} safeSide={safeSide} onTabs={showDeck} onTabsMenu={openTabsMenu} onStep={stepTab} onAddress={addressOrHeld} onPlus={newTab} onMore={openPageMenu} onSiteSettings={openDockedSiteSettings} />
                 </Animated.View>
                 <Animated.View testID="materialBarPillPlace" collapsable={false} style={[styles.materialPillPlace, { bottom: insets.bottom + materialBottomBar.inset - materialBarPill.shadowRoom, left: safeSide + materialBottomBar.edge, right: safeSide + materialBottomBar.edge }, materialPillFold]} pointerEvents={collapse.collapsed ? "box-none" : "none"} importantForAccessibility={collapse.collapsed ? "auto" : "no-hide-descendants"} accessibilityElementsHidden={!collapse.collapsed}>
                   <MaterialBarPill tab={tab} scheme={materialScheme} wash={wash} onExpand={collapse.expand} onMore={openPageMenu} />
@@ -607,7 +607,7 @@ const AHEAD_SLOTS = [2, 3, 4];
 const NO_AHEAD: { card: BrowserTab; side: -1 | 1; inner: string }[] = [];
 
 function runBarAction(action: BarAction) {
-  if (action === "address") editPageQuery();
+  if (action === "address") openPageMenu();
   else if (action === "more") openPageMenu();
   else if (action === "plus") newTab();
   else if (action === "tabs") void showDeck();

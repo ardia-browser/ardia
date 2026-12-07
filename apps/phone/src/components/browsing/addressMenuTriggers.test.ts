@@ -115,6 +115,10 @@ test("AddressFace only announces link options when hasMenu is true, even without
   const withNativeMenu = AddressFace({ address, testIDPrefix: "floatingBar", style: {}, onPress: () => undefined, hasMenu: true });
   const withPressable = findElements(withNativeMenu, (el) => el.type === Pressable)[0]!;
   assert.equal(withPressable.props.accessibilityHint, "Opens search with this page’s address. Touch and hold for link options.");
+
+  const opensPageMenu = AddressFace({ address, testIDPrefix: "floatingBar", style: {}, onPress: () => undefined, hasMenu: true, opens: "pageMenu" });
+  const pageMenuPressable = findElements(opensPageMenu, (el) => el.type === Pressable)[0]!;
+  assert.equal(pageMenuPressable.props.accessibilityHint, "Opens the page menu with this page’s address. Touch and hold for link options.");
 });
 
 test("MaterialBarPill exposes the address long-press menu and screen-reader actions while preserving tap-to-expand", () => {

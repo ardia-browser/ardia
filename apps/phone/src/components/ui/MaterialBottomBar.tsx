@@ -127,7 +127,7 @@ function PageControls({ scheme, tab, order, showsPlus, addressDocked, wash, onTa
               accessibilityRole="button"
               accessibilityLabel="Address"
               accessibilityValue={{ text: spokenAddress(address) }}
-              accessibilityHint="Opens search with this page’s address. Touch and hold for link options."
+              accessibilityHint="Opens the page menu with this page’s address. Touch and hold for link options."
               ref={addressField}
               {...screenReaderActions([{ name: "activate", run: onAddress }, ...addressActions])}
               android_ripple={field}

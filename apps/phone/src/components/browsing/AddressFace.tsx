@@ -20,8 +20,13 @@ type Props = {
   onPressIn?: () => void;
   actions?: { name: string; label: string; run: () => void }[];
   hasMenu?: boolean;
+  opens?: AddressTapOpens;
   pressRef?: Ref<ViewInstance>;
 };
+
+export type AddressTapOpens = "search" | "pageMenu";
+
+const ADDRESS_TAP_HINT: Record<AddressTapOpens, string> = { search: "Opens search with this page’s address.", pageMenu: "Opens the page menu with this page’s address." };
 
 export type SpokenValue = Partial<{ accessibilityValue: { text: string } }>;
 
@@ -33,12 +38,12 @@ function PressableWithPressStyle({ pressStyle, style: _animatedStyle, ...rest }:
 
 const AnimatedPressable = Animated.createAnimatedComponent(PressableWithPressStyle);
 
-export function AddressFace({ address, testIDPrefix, style, onPress, onLongPress, onPressIn, actions, hasMenu = false, pressRef, spoken }: Props & { spoken?: SpokenValue }) {
+export function AddressFace({ address, testIDPrefix, style, onPress, onLongPress, onPressIn, actions, hasMenu = false, opens = "search", pressRef, spoken }: Props & { spoken?: SpokenValue }) {
   const ink = useSurfaceInk().chrome;
   const pressStyle = usePressStyle("text", { style });
   const busy = usePageBusy(address?.tabId ?? null);
   const exposed = actions && actions.length > 0 ? screenReaderActions([{ name: "activate", run: onPress }, ...actions]) : {};
-  const hint = hasMenu ? "Opens search with this page’s address. Touch and hold for link options." : "Opens search with this page’s address.";
+  const hint = `${ADDRESS_TAP_HINT[opens]}${hasMenu ? " Touch and hold for link options." : ""}`;
   const glyphs = <AddressGlyphs address={address} ink={ink} testIDPrefix={testIDPrefix} />;
   if (spoken)
     return (

@@ -287,6 +287,10 @@ fn dock_slide_resizes_split_viewports_with_the_card_and_follows_live_window_resi
             })
             .expect("open");
         assert_eq!(pages.len(), 2, "a split pane went missing");
+        assert!(
+            pages.iter().all(|width| width.is_finite() && *width > 0.0),
+            "a split pane lost its width: {pages:?}"
+        );
         pages
     };
     let toggle = |cx: &mut TestAppContext| {

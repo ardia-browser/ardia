@@ -1063,12 +1063,26 @@ mod tests {
 
     #[test]
     fn dock_viewport_keeps_trailing_panel_reservations_as_the_window_changes() {
+        let split = ardia_state::splits::SplitView::new(
+            ardia_state::SplitId::new("s"),
+            ardia_state::WindowId::new("w"),
+            ardia_state::model::Orientation::Horizontal,
+            ["a", "b", "c"]
+                .into_iter()
+                .zip([0.2, 0.3, 0.5])
+                .map(|(tab, size)| ardia_state::splits::SplitSlot::Pane {
+                    size,
+                    tab_id: ardia_state::TabId::new(tab),
+                })
+                .collect(),
+        );
         for trailing in [false, true] {
             for (width, extension_room, plugin_room) in [
                 (1512.0, 372.0, 0.0),
                 (1512.0, 0.0, 284.0),
                 (1240.0, 422.0, 324.0),
                 (600.0, 422.0, 324.0),
+                (550.0, 360.0, 0.0),
             ] {
                 let mut parameters = input(EffectiveLayout::Sidebar, 9.0);
                 parameters.width = width;
@@ -1079,12 +1093,28 @@ mod tests {
                     layout
                 };
                 let undocked = frame(0.0).page();
-                for dock in [0.0, 0.25, 0.75, 1.0, 0.75, 0.25, 0.0] {
-                    let page = frame(dock).page();
+                for step in (0..=100).chain((0..100).rev()) {
+                    let dock = step as f32 / 100.0;
+                    let laid = frame(dock);
+                    let page = laid.page();
                     assert!(
                         page.w <= undocked.w,
                         "dock {dock}, right {trailing}, window {width}"
                     );
+                    let panes = crate::content::split_view::pane_rects(
+                        &split,
+                        page.w,
+                        page.h,
+                        laid.frame.split_gap,
+                    );
+                    assert_eq!(panes.len(), 3);
+                    for (tab, pane) in panes {
+                        assert!(
+                            pane.w.is_finite() && pane.w >= 0.0,
+                            "{tab:?} is {} wide at dock {dock}, right {trailing}, window {width}",
+                            pane.w
+                        );
+                    }
                 }
             }
         }

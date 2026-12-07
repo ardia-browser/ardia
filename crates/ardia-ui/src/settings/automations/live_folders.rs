@@ -142,7 +142,7 @@ pub fn sign_in_github(
     {
         return;
     }
-    view.emit.send(
+    view.emit.defer(
         crate::live::github_login_tab(&window_id, profile.as_str()),
         window,
         cx,

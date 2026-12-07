@@ -308,8 +308,10 @@ fn github_session_off_opens_token_sheet_and_failed_check_retries(cx: &mut TestAp
         .expect("the main window")
         .profile_id
         .clone();
-    let mut live = LiveState::default();
-    live.github_session_off = true;
+    let mut live = LiveState {
+        github_session_off: true,
+        ..Default::default()
+    };
     live.github_sessions.insert(
         profile.as_str().to_owned(),
         GithubSessionStatus::SignedIn {

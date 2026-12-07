@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { useShallow } from "zustand/react/shallow";
-import { haptics } from "../../state/app/haptics";
+import { haptic } from "../../state/app/haptics";
 import { hideArchiveCard } from "../../state/browse/archiveCard";
 import { closeAllFromDeck, closeTabFromDeck, leaveIncognito, newTab, openTab } from "../../state/browse/store";
 import { deckMoreMenuItems } from "../tabs/DeckHeader";
@@ -54,7 +54,6 @@ export function DuoSidebar({ variant, onClose }: Props) {
       action: count === 1 ? "Close Tab" : "Close All Tabs",
       run: () => {
         hideArchiveCard();
-        haptics.press();
         closeAllFromDeck();
       },
     };
@@ -66,7 +65,6 @@ export function DuoSidebar({ variant, onClose }: Props) {
       message: incognitoWords.closingClears,
       action: incognitoWords.closeIncognitoTabs,
       run: () => {
-        haptics.press();
         leaveIncognito();
       },
     };
@@ -76,7 +74,7 @@ export function DuoSidebar({ variant, onClose }: Props) {
   const closeFromPlus = closes === "incognito" ? confirmLeaveIncognito : closes === "all" ? confirmCloseAll : undefined;
   const choose = (id: string) => {
     if (id === current?.syncId) return;
-    haptics.selection();
+    haptic("detent");
     if (!incognito) countUsage("spaces_picked");
     selectProfile(id);
   };

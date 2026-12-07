@@ -2,8 +2,8 @@ import { create } from "zustand";
 import { nightShadeDefaultChanged } from "../page/actions";
 import type { InterfaceStyleChoice, SchemeChoice } from "../../lib/appearance";
 import { appVersion } from "../../platform/appInfo";
-import { haptics } from "../app/haptics";
-import { blocking, type BlockingCategory, type BlockingState } from "../../platform/blocking";
+import { haptic } from "../app/haptics";
+import { blocking, type BlockingCategory, type BlockingState, type MyFiltersResult } from "../../platform/blocking";
 import { pages } from "../../platform/pages";
 import { cleanUrl, linkLines } from "@ardia/core/src/cleanUrl.ts";
 import { openExternal, shareLinkList } from "../../platform/system";
@@ -157,8 +157,7 @@ export async function updateLists(): Promise<boolean> {
 }
 
 export async function updateListsFromButton() {
-  if (await updateLists()) haptics.error();
-  else haptics.success();
+  haptic((await updateLists()) ? "error" : "success");
 }
 
 const listRefusal = (error: unknown): string =>
@@ -173,16 +172,17 @@ export async function addList(url: string): Promise<string | null> {
   }
   const state = await settled(() => blocking.state(), null);
   if (state) useBlocking.setState({ state });
-  if (refusal) haptics.error();
-  else haptics.success();
+  haptic(refusal ? "error" : "success");
   return refusal;
 }
+
+const myFiltersOutcome = (result: MyFiltersResult | null) => (result === null || result.isTooLarge ? "error" : result.skippedCount > 0 ? "warning" : "success");
 
 export async function applyMyFilters(text: string) {
   const result = await settled(() => blocking.setMyFilters(text), null);
   const state = await settled(() => blocking.state(), null);
   if (state) useBlocking.setState({ state });
-  haptics.success();
+  haptic(myFiltersOutcome(result));
   return result;
 }
 
@@ -204,6 +204,7 @@ export async function clearBrowsingData(choice: ClearChoice, range: ClearRange) 
   const kinds = websiteDataKinds(choice);
   if (kinds.length) await settled(() => pages.clearWebsiteData(kinds, clearSince(range, Date.now())), undefined);
   if (choice.archive && range === "allTime") clearArchivedTabs();
+  haptic("success");
   showToast({ title: CLEARED_TOAST, detail: clearedDetail(choice, range, clearsByTime()), icon: "checkmark" });
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, BackHandler, StyleSheet, Text, View, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cameraErrorAccess, makeScanJudge, openCameraSettings, prepareCamera, type CameraAccess } from "../../state/sync/scan";
-import { haptics } from "../../state/app/haptics";
+import { haptic } from "../../state/app/haptics";
 import { MAC_HINT, SCAN_REJECTED } from "../../state/sync/syncRules";
 import { copy } from "../../lib/platformCopy";
 import { actionWords, dismissWords, syncWords } from "../../lib/sharedWords";
@@ -42,10 +42,11 @@ export function SyncScan({ onScan, onEnterWords, onCancel, inline = false, retur
     const verdict = judge(text);
     if (verdict.kind === "accept") {
       done.current = true;
+      haptic("detent");
       const phrase = verdict.phrase;
       leave(() => onScan(phrase));
     } else if (verdict.kind === "reject") {
-      haptics.error();
+      haptic("error");
       setRejected(true);
     }
   };

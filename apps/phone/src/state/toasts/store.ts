@@ -9,6 +9,8 @@ export type ToastAction = { label: string; run: () => void };
 
 export type ToastTile = { kind: "icon"; icon: ToastIcon };
 
+export type ToastOutcome = "warning" | "error";
+
 export type ToastCard = {
   key?: string;
   title: string;
@@ -20,6 +22,7 @@ export type ToastCard = {
   titleLines?: number;
   stage?: string;
   spoken?: string;
+  outcome?: ToastOutcome | null;
 };
 
 export type Toast = {
@@ -35,6 +38,7 @@ export type Toast = {
   titleLines: number;
   stage: string;
   spoken: string;
+  outcome: ToastOutcome | null;
 };
 
 export const useToastRoom = create<{ room: number }>()(() => ({ room: 0 }));
@@ -115,6 +119,7 @@ export function toastFromCard(card: ToastCard, id: number): Toast {
     titleLines,
     stage: card.stage ?? "",
     spoken: card.spoken ?? spokenText(card.title, detail),
+    outcome: card.outcome ?? null,
   };
 }
 

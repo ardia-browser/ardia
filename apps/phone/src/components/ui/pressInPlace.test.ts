@@ -261,6 +261,7 @@ function createPressInPlaceHarness(os: "android" | "ios", initialRowPressed = "r
     "react-native-gesture-handler": gestureHandler,
     "react-native-reanimated": reanimated,
     "./contrast": { useReduceMotion: () => false },
+    "../../state/app/haptics": { prepareHaptic: () => undefined },
     "./motion": { pressMotion: { down: { duration: 80 }, up: { duration: 150 } } },
     "./pressFeedback": {},
     "./screenReaderActions": screenReader,

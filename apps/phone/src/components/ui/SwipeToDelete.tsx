@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { rowDeletes, rowOffset } from "../../lib/sheetDrag";
+import { haptic, prepareHaptic } from "../../state/app/haptics";
 import { useReduceMotion } from "./contrast";
 import { tabsMotion } from "./motion";
 import { Symbol } from "./Symbol";
@@ -19,11 +20,15 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
   const width = useSharedValue(0);
   const active = useSharedValue(false);
   const flying = useSharedValue(false);
+  const armed = useSharedValue(false);
   const swipe = useMemo(
     () =>
       Gesture.Pan()
         .activeOffsetX([-swipeDeleteLayout.slop, swipeDeleteLayout.slop])
         .failOffsetY([-swipeDeleteLayout.slop, swipeDeleteLayout.slop])
+        .onBegin(() => {
+          if (!revealsOnly) prepareHaptic("thresholdArm");
+        })
         .onStart(() => {
           if (flying.value) return;
           active.value = true;
@@ -33,10 +38,16 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
         .onUpdate((event) => {
           if (!active.value || flying.value) return;
           x.value = rowOffset(startX.value + event.translationX);
+          if (revealsOnly) return;
+          const arms = rowDeletes(x.value, 0);
+          if (arms === armed.value) return;
+          armed.value = arms;
+          haptic(arms ? "thresholdArm" : "thresholdDisarm");
         })
         .onEnd((event, success) => {
           if (!success || !active.value || flying.value) return;
           active.value = false;
+          armed.value = false;
           const offset = startX.value + event.translationX;
           if (revealsOnly) {
             const target = offset < -swipeDeleteLayout.revealWidth / 2 ? -swipeDeleteLayout.revealWidth : 0;
@@ -65,6 +76,7 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
         .onFinalize((_event, success) => {
           if (success || !active.value || flying.value) return;
           active.value = false;
+          armed.value = false;
           const rest = revealsOnly ? committedX.value : 0;
           if (x.value === rest) return;
           x.value = reduceMotion ? rest : withSpring(rest, tabsMotion.settle);
@@ -73,6 +85,7 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
   );
   const row = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
   const under = useAnimatedStyle(() => ({ opacity: x.value < 0 ? 1 : 0 }));
+  const trash = useAnimatedStyle(() => ({ transform: [{ scale: reduceMotion ? 1 : withSpring(armed.value ? 1 : TRASH_RESTING_SCALE, tabsMotion.settle) }] }), [reduceMotion]);
   const revealStyle = usePressStyle("text", { style: styles.reveal });
   return (
     <GestureDetector gesture={swipe}>
@@ -103,7 +116,9 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
               <Text style={styles.revealText}>Delete</Text>
             </Pressable>
           ) : (
-            <Symbol name="trash" size={swipeDeleteLayout.glyph} color={ink.white} />
+            <Animated.View style={trash}>
+              <Symbol name="trash" size={swipeDeleteLayout.glyph} color={ink.white} />
+            </Animated.View>
           )}
         </Animated.View>
         <Animated.View style={row}>{children}</Animated.View>
@@ -111,6 +126,8 @@ export function SwipeToDelete({ onDelete, revealsOnly = false, children }: { onD
     </GestureDetector>
   );
 }
+
+const TRASH_RESTING_SCALE = 0.85;
 
 const styles = StyleSheet.create({
   under: { alignItems: "flex-end", justifyContent: "center", paddingHorizontal: space.xl },

@@ -5,6 +5,7 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { runOnJS, useAnimatedKeyboard, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { keyboardIsUp } from "../../lib/trayMotion";
+import { haptic } from "../../state/app/haptics";
 import { backdropIsDark, compositeOver } from "../../lib/readableInk";
 import { useBottomLift } from "../search/useKeyboardHeight";
 import { useSurface } from "../../state/browse/hooks";
@@ -137,6 +138,7 @@ function useShownToast(reduceMotion: boolean) {
   }, [toast]);
   useLayoutEffect(() => {
     if (toast) {
+      if (toast.outcome) haptic(toast.outcome);
       last.current = toast;
       setLeaving(null);
       departing.value = 0;

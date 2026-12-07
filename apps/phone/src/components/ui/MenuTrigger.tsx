@@ -128,13 +128,16 @@ function DrawnTrigger({ opener: openerHandle, items, trigger = "longPress", onOp
     (event?: GestureResponderEvent, explicitOpener?: unknown) => {
       if (disabled) return;
       cancelRestore.current();
-      haptic?.();
       opener.current = explicitOpener ?? event?.currentTarget ?? null;
       setOpened({ at: trigger === "longPress" ? pressPoint(event) : null });
       onOpen?.();
     },
-    [disabled, haptic, onOpen, trigger],
+    [disabled, onOpen, trigger],
   );
+  const shown = opened !== null;
+  useLayoutEffect(() => {
+    if (shown) haptic?.();
+  }, [shown]);
   const dismiss = useCallback(
     (chosen?: boolean) => {
       setOpened(null);

@@ -2,6 +2,7 @@ import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { runOnJS } from "react-native-reanimated";
+import { haptic } from "../../state/app/haptics";
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from "react-native-svg";
 import { colorHex, stopLightness, withStopAt, withStopLightness, type ProfileTheme } from "@ardia/core/src/theme.ts";
 import { dialAngle, lightnessSteps, padCentre, padPoint, padWedges, stepped, stopAt, turnedStop } from "../../lib/themeEditor";
@@ -241,8 +242,15 @@ export function DirectionDial({ angle, onChange, onCancel, blocks }: { angle: nu
   const theme = useTheme();
   const latest = useRef({ angle, onChange, onCancel });
   latest.current = { angle, onChange, onCancel };
+  const caughtNotch = useRef<number | null>(null);
   const pan = useMemo(() => {
-    const report = (x: number, y: number, settle: boolean) => latest.current.onChange(dialAngle(x - L.dial / 2, y - L.dial / 2, L.dialSnap, L.dialNotch), settle);
+    const report = (x: number, y: number, settle: boolean) => {
+      const next = dialAngle(x - L.dial / 2, y - L.dial / 2, L.dialSnap, L.dialNotch);
+      const notch = next % L.dialNotch === 0 ? next : null;
+      if (notch !== null && notch !== caughtNotch.current) haptic("detent");
+      caughtNotch.current = notch;
+      latest.current.onChange(next, settle);
+    };
     const cancel = (success: boolean) => {
       if (!success) latest.current.onCancel();
     };

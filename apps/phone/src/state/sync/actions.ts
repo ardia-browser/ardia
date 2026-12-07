@@ -1,5 +1,5 @@
 import { createConnectSession } from "./connectSession";
-import { haptics } from "../app/haptics";
+import { haptic } from "../app/haptics";
 import { isDemoSession } from "../app/launchFlags";
 import { sync, type ConnectResult, type PhraseCheck, type SyncedDevice } from "../../platform/sync";
 import { choiceAfterMatchToggle, type ProfileLook } from "../../lib/profileLook";
@@ -220,10 +220,7 @@ export async function sendTab(tab: BrowserTab, device: SyncedDevice) {
   if (!isSyncableUrl(tab.url)) return;
   const profileSyncId = tab.profileSyncId ?? selectedProfileId();
   const key = sendDedupeKey(tab.id, device.id, profileSyncId, tab.url);
-  if (!sendDedupe.tryStart(key, Date.now())) {
-    haptics.selection();
-    return;
-  }
+  if (!sendDedupe.tryStart(key, Date.now())) return;
   let sent = false;
   try {
     const countUsage = usageCountingWindow();
@@ -257,7 +254,7 @@ export async function sendTab(tab: BrowserTab, device: SyncedDevice) {
           }
         });
       }
-    } else showToast({ title: couldNotSendToast(device.name), detail: couldNotSendDetail(afterEnqueue.phase), icon: "warning" });
+    } else showToast({ title: couldNotSendToast(device.name), detail: couldNotSendDetail(afterEnqueue.phase), icon: "warning", outcome: "error" });
   } finally {
     sendDedupe.finish(key, sent, Date.now());
   }
@@ -273,10 +270,8 @@ export async function pinToMac(tab: BrowserTab, onSetup: () => void, showInTitle
   }
   const announce = (outcome: PinOutcome) => {
     const said = pinAnnouncement(outcome, showInTitle !== null, copy());
-    if (said.where === "title") {
-      showInTitle?.(said.text);
-      if (outcome === "pinned") haptics.success();
-    }
+    if (outcome === "pinned") haptic("land");
+    if (said.where === "title") showInTitle?.(said.text);
     else showToast(said.text, said.icon);
   };
   if (isTabPinned(tab)) {

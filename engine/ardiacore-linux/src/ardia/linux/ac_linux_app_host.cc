@@ -641,47 +641,61 @@ std::optional<base::FilePath> BundledExtensionsFolder() {
           .Append(linux_app::component_extension::kExtensionsFolder));
 }
 
-bool HasUsableKey(const base::FilePath& manifest) {
+std::optional<base::DictValue> ManifestWithUsableKey(
+    const base::FilePath& manifest) {
   std::string text;
   if (!base::ReadFileToStringWithMaxSize(
           manifest, &text, linux_app::component_extension::kManifestLimit)) {
-    return false;
+    return std::nullopt;
   }
   std::optional<base::DictValue> parsed =
       base::JSONReader::ReadDict(text, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
   if (!parsed) {
-    return false;
+    return std::nullopt;
   }
   const std::string* key = parsed->FindString("key");
   std::string raw_key;
   if (!key || key->empty() ||
       !extensions::Extension::ParsePEMKeyBytes(*key, &raw_key) ||
-      raw_key.empty()) {
-    return false;
+      raw_key.empty() ||
+      !crx_file::id_util::IdIsValid(crx_file::id_util::GenerateId(raw_key))) {
+    return std::nullopt;
   }
-  return crx_file::id_util::IdIsValid(crx_file::id_util::GenerateId(raw_key));
+  return parsed;
 }
 
-std::optional<base::FilePath> BundledComponentExtension(std::string requested) {
+struct CheckedComponentExtension {
+  base::FilePath root;
+  base::DictValue manifest;
+};
+
+std::optional<CheckedComponentExtension> BundledComponentExtension(
+    std::string requested) {
   namespace policy = linux_app::component_extension;
   const base::FilePath path(requested);
   if (!path.IsAbsolute() || path.ReferencesParent()) {
     return std::nullopt;
   }
   const std::optional<base::FilePath> folder = BundledExtensionsFolder();
-  const std::optional<base::FilePath> root = CanonicalPath(path);
+  std::optional<base::FilePath> root = CanonicalPath(path);
   if (!folder || !root ||
       !policy::InsideFolder(folder->value(), root->value()) ||
       !base::DirectoryExists(*root)) {
     return std::nullopt;
   }
-  const std::optional<base::FilePath> manifest =
+  const std::optional<base::FilePath> manifest_path =
       CanonicalPath(root->Append(policy::kManifestName));
-  if (!manifest || !policy::IsManifestOf(root->value(), manifest->value()) ||
-      base::DirectoryExists(*manifest) || !HasUsableKey(*manifest)) {
+  if (!manifest_path ||
+      !policy::IsManifestOf(root->value(), manifest_path->value()) ||
+      base::DirectoryExists(*manifest_path)) {
     return std::nullopt;
   }
-  return root;
+  std::optional<base::DictValue> manifest =
+      ManifestWithUsableKey(*manifest_path);
+  if (!manifest) {
+    return std::nullopt;
+  }
+  return CheckedComponentExtension{std::move(*root), std::move(*manifest)};
 }
 
 class LinuxAppHost;
@@ -3099,40 +3113,54 @@ class LinuxAppHost : public BrowserCollectionObserver,
           return true;
         });
     for (const base::WeakPtr<BrowserWindowInterface>& weak : matching) {
-      if (!weak) {
+      if (weak) {
+        ForceCloseBrowser(static_cast<Browser*>(weak.get()));
+      }
+    }
+  }
+
+  void ForceCloseBrowser(Browser* browser) {
+    if (auto hosted = hosted_.find(browser); hosted != hosted_.end()) {
+      if (!hosted->second.shown.empty()) {
+        HidePage(browser, hosted->second, true);
+      } else if (const uint32_t xid = X11WindowOf(browser); xid != 0) {
+        ReparentX11WindowToRoot(xid);
+      }
+      hosted_.erase(hosted);
+    }
+    foreign_.erase(browser);
+    popup_browsers_.erase(browser);
+    TabStripModel* model = browser->GetTabStripModel();
+    for (int index = 0; model && index < model->count(); ++index) {
+      content::WebContents* contents = model->GetWebContentsAt(index);
+      offers_.erase(AppTabObserver::TabIdOf(contents));
+      AppTabObserver* observer = AppTabObserver::FromWebContents(contents);
+      if (!observer) {
         continue;
       }
-      Browser* browser = static_cast<Browser*>(weak.get());
-      if (auto hosted = hosted_.find(browser); hosted != hosted_.end()) {
-        if (!hosted->second.shown.empty()) {
-          HidePage(browser, hosted->second, true);
-        } else if (const uint32_t xid = X11WindowOf(browser); xid != 0) {
-          ReparentX11WindowToRoot(xid);
+      observer->set_closed_by_host();
+      if (!observer->key().empty()) {
+        auto tab = tabs_.find(observer->key());
+        if (tab != tabs_.end() && tab->second == contents) {
+          tabs_.erase(tab);
         }
-        hosted_.erase(hosted);
+        observer->ReleaseKey();
       }
-      foreign_.erase(browser);
-      popup_browsers_.erase(browser);
-      TabStripModel* model = browser->GetTabStripModel();
-      for (int index = 0; model && index < model->count(); ++index) {
-        content::WebContents* contents = model->GetWebContentsAt(index);
-        offers_.erase(AppTabObserver::TabIdOf(contents));
-        AppTabObserver* observer = AppTabObserver::FromWebContents(contents);
-        if (!observer) {
-          continue;
-        }
-        observer->set_closed_by_host();
-        if (!observer->key().empty()) {
-          auto tab = tabs_.find(observer->key());
-          if (tab != tabs_.end() && tab->second == contents) {
-            tabs_.erase(tab);
-          }
-          observer->ReleaseKey();
-        }
+    }
+    UnloadController::From(browser)->set_force_skip_warning_user_on_close(
+        true);
+    browser->GetWindow()->Close();
+  }
+
+  void CloseHiddenParentPages(uint64_t parent) {
+    std::vector<base::WeakPtr<BrowserWindowInterface>> owned;
+    for (Browser* browser : linux_app::PagesOfHiddenParent(hosted_, parent)) {
+      owned.push_back(browser->GetWeakPtr());
+    }
+    for (const base::WeakPtr<BrowserWindowInterface>& weak : owned) {
+      if (weak) {
+        ForceCloseBrowser(static_cast<Browser*>(weak.get()));
       }
-      UnloadController::From(browser)->set_force_skip_warning_user_on_close(
-          true);
-      browser->GetWindow()->Close();
     }
   }
 
@@ -3194,26 +3222,26 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   void LoadIntoProfile(std::string profile,
                        AppReply reply,
-                       std::optional<base::FilePath> root) {
-    if (!root) {
+                       std::optional<CheckedComponentExtension> checked) {
+    if (!checked) {
       reply.SendError("not a bundled extension");
       return;
     }
     ResolveDesktopProfile(
         profile, false,
         base::BindOnce(&LinuxAppHost::LoadComponentExtension,
-                       weak_factory_.GetWeakPtr(), std::move(*root),
+                       weak_factory_.GetWeakPtr(), std::move(*checked),
                        std::move(reply)));
   }
 
-  void LoadComponentExtension(base::FilePath root,
+  void LoadComponentExtension(CheckedComponentExtension checked,
                               AppReply reply,
                               Profile* profile) {
     if (library_stopped_ || quit_committed_) {
       reply.SendError("Ardia is quitting");
       return;
     }
-    if (!profile || profile->IsOffTheRecord()) {
+    if (!profile || profile->IsOffTheRecord() || profile->ShutdownStarted()) {
       reply.SendError("the profile did not load");
       return;
     }
@@ -3223,7 +3251,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       for (const auto& extension : registry->enabled_extensions()) {
         if (extension->location() ==
                 extensions::mojom::ManifestLocation::kComponent &&
-            extension->path() == root) {
+            extension->path() == checked.root) {
           base::DictValue result;
           result.Set("id", extension->id());
           reply.SendDict(std::move(result));
@@ -3233,7 +3261,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     extensions::ComponentLoader* loader =
         extensions::ComponentLoader::Get(profile);
-    const std::string id = loader ? loader->AddOrReplace(root) : std::string();
+    const std::string id =
+        loader ? loader->AddOrReplace(std::move(checked.manifest), checked.root)
+               : std::string();
     if (id.empty()) {
       reply.SendError("the extension did not load");
       return;
@@ -3259,6 +3289,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
                         AppReply reply) {
     const std::string op = StringArg(args, "op");
     if (op == "close") {
+      CloseHiddenParentPages(window_handle);
       DetachWindow(window_handle);
       reply.SendDict(OkDict());
       return;

@@ -345,6 +345,14 @@ pub fn staged_answer(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UserCheck {
+    Waiting { since: i64 },
+    Due,
+}
+
+pub const USER_CHECK_PATIENCE: i64 = 15;
+
 type PendingListener = Box<dyn Fn()>;
 
 thread_local! {
@@ -368,6 +376,7 @@ thread_local! {
     static DROP_FAILURES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static HURRY_UNTIL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
     static SKIP_PROBE: RefCell<Option<SkipProbe>> = const { RefCell::new(None) };
+    static USER_CHECK: std::cell::Cell<Option<UserCheck>> = const { std::cell::Cell::new(None) };
 }
 
 pub const REJECTED_UPDATE_HOLD: Duration = Duration::from_secs(8);
@@ -950,6 +959,7 @@ pub fn staged_checked(
         platform::set_default_string(FAILURES_DEFAULTS_KEY, &failures.to_string());
     }
     let Some(staged) = staged().filter(|staged| staged.build == build) else {
+        user_check_ready();
         return;
     };
     if dropping(&build) {
@@ -971,12 +981,68 @@ pub fn staged_checked(
             .map(|(_, latest, _)| latest.clone())
     });
     match update_cadence::staged_verdict(&build, latest.as_deref(), dropped_for.as_deref()) {
-        StagedVerdict::Fresh | StagedVerdict::Unknown => set_pending(Some(PendingUpdate {
-            version: staged.shown,
-            downloaded: true,
-        })),
+        StagedVerdict::Fresh | StagedVerdict::Unknown => {
+            set_pending(Some(PendingUpdate {
+                version: staged.shown,
+                downloaded: true,
+            }));
+            user_check_ready();
+        }
         StagedVerdict::Stale { latest } => drop_staged(&staged, Some(latest)),
     }
+}
+
+fn begin_user_check() -> bool {
+    let now = platform::now_secs();
+    match USER_CHECK.with(std::cell::Cell::get) {
+        Some(UserCheck::Waiting { since })
+            if (0..USER_CHECK_PATIENCE).contains(&now.saturating_sub(since)) =>
+        {
+            return false;
+        }
+        Some(UserCheck::Waiting { .. }) => {
+            log::warn!("[updater] the downloaded update didn't settle in time; checking now");
+            return true;
+        }
+        Some(UserCheck::Due) => return true,
+        None => {}
+    }
+    let installing = INSTALLING.with(|installing| installing.borrow().is_some())
+        || STAGED_ACTION
+            .with(|action| matches!(action.borrow().as_ref(), Some((_, StagedAction::Install))));
+    let Some(staged) = staged().filter(|_| !installing) else {
+        return true;
+    };
+    USER_CHECK.with(|check| check.set(Some(UserCheck::Waiting { since: now })));
+    if dropping(&staged.build) {
+        log::info!(
+            "[updater] checking for updates once the downloaded {} is dropped",
+            staged.shown
+        );
+    } else if on_channel(staged.channel.as_deref(), current_channel()) {
+        read_feed_for(staged);
+    } else {
+        drop_staged(&staged, None);
+    }
+    USER_CHECK.with(std::cell::Cell::get) == Some(UserCheck::Due)
+}
+
+fn user_check_ready() -> bool {
+    if !matches!(
+        USER_CHECK.with(std::cell::Cell::get),
+        Some(UserCheck::Waiting { .. })
+    ) {
+        return false;
+    }
+    USER_CHECK.with(|check| check.set(Some(UserCheck::Due)));
+    let ran = UPDATER.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut cell) => cell.as_mut().is_some_and(Updater::user_check_now),
+        Err(_) => false,
+    });
+    if !ran {
+        arm_tick(Duration::from_secs(1));
+    }
+    true
 }
 
 fn drop_staged(staged: &Staged, latest: Option<String>) {
@@ -1358,6 +1424,9 @@ impl Updater {
             }
             return;
         }
+        if USER_CHECK.with(std::cell::Cell::get) == Some(UserCheck::Due) && !self.user_check_now() {
+            return arm_tick(Duration::from_secs(1));
+        }
         let Some(sparkle) = &self.sparkle else {
             return;
         };
@@ -1407,6 +1476,18 @@ impl Updater {
         }
         let after = self.plan(now);
         arm_tick(Duration::from_secs(after.wait_from(now).max(1) as u64));
+    }
+
+    fn user_check_now(&mut self) -> bool {
+        let Some(sparkle) = &self.sparkle else {
+            return false;
+        };
+        if sparkle.session_in_progress() || !sparkle.can_check() {
+            return false;
+        }
+        USER_CHECK.with(|check| check.set(None));
+        sparkle.check();
+        true
     }
 
     fn answer_now(&mut self) -> bool {
@@ -1469,7 +1550,9 @@ impl Updater {
                 if action == StagedAction::Drop {
                     mark_skip_sent(build);
                 }
-                self.force_next = true;
+                if !user_check_ready() {
+                    self.force_next = true;
+                }
                 arm_tick(Duration::from_secs(1));
             }
         }
@@ -1482,7 +1565,9 @@ impl Updater {
             arm_tick(Duration::from_secs(1));
         }
         if FOLLOW_UP.with(|follow| follow.replace(false)) {
-            self.force_next = true;
+            if !user_check_ready() {
+                self.force_next = true;
+            }
             arm_tick(Duration::from_secs(1));
         }
         if self.scheduled_check.take().is_none() {
@@ -1631,6 +1716,7 @@ impl Updater {
             return;
         };
         self.switch.handle(SwitchEvent::Started);
+        USER_CHECK.with(|check| check.set(None));
         if sparkle.can_check() {
             sparkle.check();
         } else {
@@ -1683,7 +1769,14 @@ impl Updater {
         if pending {
             return;
         }
-        if let Some(sparkle) = &self.sparkle {
+        let Some(sparkle) = &self.sparkle else {
+            return;
+        };
+        if let Some(feed) = sparkle.feed_url() {
+            FEED.with(|slot| *slot.borrow_mut() = Some(feed));
+        }
+        if begin_user_check() {
+            USER_CHECK.with(|check| check.set(None));
             sparkle.check();
         }
     }
@@ -2934,6 +3027,7 @@ mod tests {
         ANSWERING.with(|s| *s.borrow_mut() = None);
         DROP_FAILURES.with(|f| f.set(0));
         HURRY_UNTIL.with(|u| u.set(None));
+        USER_CHECK.with(|c| c.set(None));
         clear_skip_sent(None);
         CHANNEL.with(|s| s.set(NIGHTLY));
         set_pending(None);
@@ -3232,6 +3326,110 @@ mod tests {
         std::fs::remove_dir_all(caches.path().join("abc")).unwrap();
         recheck_skip_probe_for_test();
         assert!(!rejected_update_outstanding());
+    }
+
+    #[test]
+    fn a_manual_check_verifies_a_downloaded_update_before_offering_it() {
+        reset();
+        let _g = CleanState;
+        let user_check = || USER_CHECK.with(std::cell::Cell::get);
+        let waiting = || matches!(user_check(), Some(UserCheck::Waiting { .. }));
+        let staged_142 = || {
+            reset();
+            stage("142", N1, Some("nightly"));
+        };
+        let feed_read = || begin_read("142", NIGHTLY).expect("no feed read in flight");
+        let background_answer = || answer_for_staged("142", N1, Some("nightly"), false);
+
+        staged_142();
+        let seq = feed_read();
+        assert!(!begin_user_check() && waiting());
+        assert!(!begin_user_check() && waiting());
+        staged_checked("142".into(), NIGHTLY, seq, ok("143"));
+        assert!(staged_action_waiting() && pending_update().is_none() && waiting());
+        let mut up = Updater::new(true, true);
+        ANSWERING.with(|s| *s.borrow_mut() = Some(("142".into(), Act::Drop)));
+        assert_eq!(background_answer(), Ans::Skip);
+        up.cycle_finished(false);
+        assert!(staged().is_none() && user_check() == Some(UserCheck::Due) && !up.force_next);
+        assert!(begin_user_check());
+
+        staged_142();
+        let seq = feed_read();
+        assert!(!begin_user_check());
+        staged_checked("142".into(), NIGHTLY, seq, ok("142"));
+        assert!(user_check() == Some(UserCheck::Due) && !staged_action_waiting());
+        assert_eq!(pending_update(), Some(ready(N1)));
+        assert_eq!(
+            answer_for_staged("142", N1, Some("nightly"), true),
+            Ans::Ask
+        );
+
+        staged_142();
+        let seq = feed_read();
+        assert!(!begin_user_check());
+        staged_checked("142".into(), NIGHTLY, seq, Err(()));
+        assert!(user_check() == Some(UserCheck::Due) && !staged_action_waiting());
+
+        staged_142();
+        assert!(begin_user_check() && user_check() == Some(UserCheck::Due));
+        assert!(READING.with(|r| r.borrow().is_none()) && pending_update().is_some());
+
+        staged_142();
+        let seq = feed_read();
+        assert!(!begin_user_check());
+        STAGED.with(|s| *s.borrow_mut() = None);
+        staged_checked("142".into(), NIGHTLY, seq, ok("143"));
+        assert_eq!(user_check(), Some(UserCheck::Due));
+
+        staged_142();
+        CHANNEL.with(|s| s.set(STABLE));
+        assert!(!begin_user_check() && staged_action_waiting());
+        assert!(READING.with(|r| r.borrow().is_none()));
+        let mut up = Updater::new(true, true);
+        ANSWERING.with(|s| *s.borrow_mut() = Some(("142".into(), Act::Drop)));
+        assert_eq!(background_answer(), Ans::Skip);
+        up.cycle_finished(false);
+        assert!(user_check() == Some(UserCheck::Due) && !up.force_next);
+
+        staged_142();
+        STAGED_ACTION.with(|s| *s.borrow_mut() = Some(("142".into(), Act::Drop)));
+        assert!(!begin_user_check() && !begin_user_check());
+        assert!(READING.with(|r| r.borrow().is_none()));
+        let mut up = Updater::new(true, true);
+        ANSWERING.with(|s| *s.borrow_mut() = Some(("142".into(), Act::Drop)));
+        up.cycle_finished(true);
+        assert!(waiting() && staged_action_waiting());
+        ANSWERING.with(|s| *s.borrow_mut() = Some(("142".into(), Act::Drop)));
+        up.cycle_finished(false);
+        assert!(staged().is_none() && user_check() == Some(UserCheck::Due) && !up.force_next);
+
+        reset();
+        assert!(begin_user_check() && user_check().is_none());
+        staged_142();
+        INSTALLING.with(|s| *s.borrow_mut() = Some("142".into()));
+        assert!(begin_user_check() && user_check().is_none());
+        staged_142();
+        STAGED_ACTION.with(|s| *s.borrow_mut() = Some(("142".into(), Act::Install)));
+        assert!(begin_user_check() && user_check().is_none());
+
+        staged_142();
+        let seq = feed_read();
+        let mut up = Updater::new(true, true);
+        staged_checked("142".into(), NIGHTLY, seq, ok("143"));
+        ANSWERING.with(|s| *s.borrow_mut() = Some(("142".into(), Act::Drop)));
+        assert_eq!(background_answer(), Ans::Skip);
+        up.cycle_finished(false);
+        assert!(user_check().is_none() && up.force_next);
+
+        staged_142();
+        STAGED_ACTION.with(|s| *s.borrow_mut() = Some(("142".into(), Act::Drop)));
+        assert!(!begin_user_check());
+        let stuck_since = platform::now_secs() - USER_CHECK_PATIENCE;
+        USER_CHECK.with(|c| c.set(Some(UserCheck::Waiting { since: stuck_since })));
+        assert!(begin_user_check());
+        USER_CHECK.with(|c| c.set(Some(UserCheck::Waiting { since: i64::MAX })));
+        assert!(begin_user_check());
     }
 
     #[test]

@@ -863,7 +863,14 @@ impl Tx<'_> {
                         before.clone()
                     };
                     if !turned_on {
-                        ordered.extend((0..sections.len()).filter(|i| !before.contains(i)));
+                        let joined: Vec<usize> = (0..sections.len())
+                            .filter(|i| !before.contains(i))
+                            .collect();
+                        if self.s.settings.new_tab_position == NewTabPosition::Top {
+                            ordered = joined.into_iter().chain(ordered).collect();
+                        } else {
+                            ordered.extend(joined);
+                        }
                     }
                     let parts: Vec<Section> =
                         ordered.iter().map(|i| sections[*i].1.clone()).collect();

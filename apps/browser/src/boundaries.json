@@ -17,7 +17,9 @@
     "voice-files": "the Talk to Me voice files a lab build names with ArdiaTalkToMeModels (the checked download later), copied into the app's private store before Phonon's Rust parsers read them",
     "voice-download": "the Talk to Me voice pack Android downloads from the pinned GitHub release address (or a lab build's ArdiaTalkToMeVoiceUrl), with every server it is redirected to, and the ZIP's entries",
     "filter-list": "a filter list the phone downloaded from its publisher's address (uBlock Origin's own lists, the other catalog lists, or one the user added) or read back from its compiled cache, which a mistaken or compromised publisher could fill with any text",
-    "plugin-extension": "a plugin's bundled Chrome extension or its synthesized page-script extension, connecting to the plugin over the loopback bridge; its content scripts run beside pages a site controls"
+    "plugin-extension": "a plugin's bundled Chrome extension or its synthesized page-script extension, connecting to the plugin over the loopback bridge; its content scripts run beside pages a site controls",
+    "phone-other-app": "another app or a web page on the phone, through an opened link (ardia:// or http(s)), the share sheet, a Siri or Shortcuts intent, Handoff or a Spotlight result",
+    "phone-app-group": "files in Ardia's app group container on iPhone, written by the app and its extensions (widgets, Share, Open in Ardia) and read by the others"
   },
   "customEvents": {
     "ardia:media-element": "Page-world shim names a media element for the isolated world to track; only an HTMLMediaElement is taken, and only its own playback state is read",
@@ -3281,7 +3283,123 @@
         "crates/ardia-app/src/plugins/v3/manager_safe.rs#pub fn enter_safe_mode(",
         "crates/ardia-app/src/plugins/v3/suspension.rs#pub fn suspend("
       ],
-      "detected": false
+      "detected": false,
+      "id": "phone-links:ardiaScheme",
+      "source": "phone-other-app",
+      "detected": false,
+      "guard": "an ardia:// link is dropped over 32 KiB (PhoneSystemLinks.longestLink, LONGEST_LINK on Android), parsed by SystemLink (Swift and Kotlin) into a fixed set of kinds, and open takes only an http(s) url. Voice search, a search that runs at once and incognito act only for a link signed with this install's 32-byte random key (iOS: the app group's System/link-key, made once with link(2) so every process agrees; Android: noBackupFilesDir/link-key, attached by SystemIntents and the unexported ShortcutActivity), compared in constant time; any other ardia:// link arrives as source system and linkRules only fills the search field: no microphone, no search sent, no incognito switch. Queries are cut to 2,048 characters with control characters flattened, tab and download ids to 128 printable characters",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemLinkKey.swift#isSigned",
+        "packages/phone/ios/PhoneSystem.swift#longestLink",
+        "packages/phone/android/src/main/java/com/ardia/phone/LinkKey.kt#matches",
+        "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#LONGEST_LINK",
+        "apps/phone/src/state/links/linkRules.ts#actsForThePerson",
+        "apps/phone/src/state/links/linkRules.test.ts#an ardia link from a web page or another app never starts the microphone",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemLinkKeyTests.swift#a link without the exact key once is not Ardia's own",
+        "packages/phone/android/src/test/java/com/ardia/phone/PhoneSystemLinksTest.kt#onlyLinksCarryingThisInstallsKeyCountAsArdiasOwnWidgetsAndShortcuts"
+      ]
+    },
+    {
+      "id": "phone-links:webLinks",
+      "source": "phone-other-app",
+      "detected": false,
+      "guard": "an http(s) link handed to Ardia as the default browser (openURLContexts, ACTION_VIEW) is taken only with an http or https scheme, dropped over 32 KiB natively, and linkRules refuses one with control characters or over 32 KiB; it opens as a new tab marked fromAnotherApp and never runs script",
+      "checks": [
+        "packages/phone/ios/PhoneSystem.swift#receive(url: URL)",
+        "apps/phone/src/lib/inputLimits.ts#isCleanUrl",
+        "apps/phone/src/state/links/linkRules.test.ts#an over-long or malformed address, tab or download id is ignored"
+      ]
+    },
+    {
+      "id": "phone-links:handoff",
+      "source": "phone-other-app",
+      "detected": false,
+      "guard": "a Handoff activity is taken only as NSUserActivityTypeBrowsingWeb with an http(s) webpageURL of at most 32 KiB, then passes linkRules like any web link",
+      "checks": [
+        "packages/phone/ios/PhoneSystem.swift#NSUserActivityTypeBrowsingWeb"
+      ]
+    },
+    {
+      "id": "phone-links:spotlight",
+      "source": "phone-other-app",
+      "detected": false,
+      "guard": "a Spotlight result's identifier is reduced to the first UUID it contains (tabID(fromItemIdentifier:)) and switches only to an open or archived tab with that id; private tabs are never indexed or opened",
+      "checks": [
+        "packages/phone/ios/PhoneSystem.swift#tabID(fromItemIdentifier"
+      ]
+    },
+    {
+      "id": "phone-links:quickActions",
+      "source": "native",
+      "detected": false,
+      "guard": "a Home Screen quick action maps only through the fixed PhoneSystemLinks.quickActions table; on Android the static shortcuts start the unexported ShortcutActivity, which only the launcher acting for Ardia can start, and it adds the link key",
+      "checks": [
+        "packages/phone/ios/PhoneSystem.swift#quickActions",
+        "apps/phone/android/app/src/main/java/com/ardia/browser/android/system/ShortcutActivity.kt#LinkKey.EXTRA"
+      ]
+    },
+    {
+      "id": "phone-intents:parameters",
+      "source": "phone-other-app",
+      "detected": false,
+      "guard": "App Intent parameters from Siri and Shortcuts: OpenURLInArdiaIntent refuses a non http(s) URL, SearchWithArdiaIntent's query is trimmed and then cut to 2,048 characters with control characters flattened by linkRules; Android's ACTION_WEB_SEARCH, ACTION_SEARCH and ACTION_PROCESS_TEXT text is cut to 64 KiB before it is read",
+      "checks": [
+        "apps/phone/ios/Ardia/Intents.swift#notWebPage",
+        "apps/phone/src/lib/inputLimits.ts#flatText",
+        "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#LONGEST_TEXT"
+      ]
+    },
+    {
+      "id": "phone-share:extensionInput",
+      "source": "phone-other-app",
+      "detected": false,
+      "guard": "the Share and Open in Ardia extensions take only an http(s) URL, or the first http(s) link found in shared text; Android's share target takes the first http(s) link in at most 64 KiB of EXTRA_TEXT. What they hand the app goes through the app group inbox or a link and the guards below",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemExtensionSupport.swift#firstLink",
+        "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#sharedLink"
+      ]
+    },
+    {
+      "id": "phone-share:appGroupInbox",
+      "source": "phone-app-group",
+      "detected": false,
+      "guard": "System/Inbox/<uuid>.json items are decoded as SystemInboxItem, removed when unreadable or older than 7 days, and an opened item becomes an open link that linkRules checks for http(s), control characters and 32 KiB",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#inboxLifetime",
+        "apps/phone/src/state/links/linkRules.ts#isCleanUrl"
+      ]
+    },
+    {
+      "id": "phone-share:appGroupSnapshot",
+      "source": "phone-app-group",
+      "detected": false,
+      "guard": "System/snapshot.json, which widgets and the Share sheet read, is decoded as SystemSnapshot and dropped for the empty snapshot when it fails to decode or carries another version",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#currentVersion"
+      ]
+    },
+    {
+      "id": "phone-page:title",
+      "source": "page",
+      "detected": false,
+      "guard": "a page's document.title crosses the bridge cut to 1,024 UTF-16 units (PagePayloads.pageTitle on both phones), and tab and history titles are cut again to 1,024 before SQLite stores or sync sends them; a history visit whose address is over 32 KiB is not kept",
+      "checks": [
+        "packages/phone/ios/PagePayloads.swift#pageTitle",
+        "packages/phone/android/src/main/java/com/ardia/phone/PagePayloads.kt#pageTitle",
+        "apps/phone/src/state/history/historyLog.ts#storedTitle",
+        "apps/phone/src/state/store/browserDatabase.ts#clampText",
+        "apps/phone/src/state/history/historyLog.test.ts#a page can't store a megabyte title"
+      ]
+    },
+    {
+      "id": "phone-sync:receivedTabs",
+      "source": "sync",
+      "detected": false,
+      "guard": "tabs and history a Mac sends through the sync folder reach the phone's database only with an http(s) address (PhoneBrowsingSource.isSyncable) and their titles are cut to 1,024 characters when the tab is written",
+      "checks": [
+        "packages/phone/ios/PhoneSync/Sources/PhoneSync/PhoneBrowsingSource.swift#isSyncable",
+        "apps/phone/src/state/store/browserDatabase.ts#LONGEST_TITLE"
+      ]
     }
   ]
 }

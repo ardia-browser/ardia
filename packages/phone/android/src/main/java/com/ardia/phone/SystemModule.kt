@@ -41,6 +41,11 @@ class SystemModule : Module() {
 
         Function("syncOffered") { SyncOffer.isOffered }
 
+        Function("setAsideDatabase") { name: String, stamp: String ->
+            val context = appContext.reactContext ?: return@Function false
+            BrowserDatabaseFiles.setAside(java.io.File(context.filesDir.canonicalPath, "SQLite"), name, stamp)
+        }
+
         Function("hardwareKeyboardShown") {
             HardwareKeyboardWatch.isShown(appContext.reactContext?.resources?.configuration)
         }

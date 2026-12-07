@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { nodeDatabase } from "../../../test/nodeDatabase.ts";
+import { readOpenTabs, readPreferences, writePreference, writeTabs } from "./browserDatabase.ts";
+import { isCorruption, openStore, type StoreFiles } from "./opening.ts";
+import { migrate, SCHEMA_VERSION } from "./schema.ts";
+import type { BrowserTab } from "../tabs/tabModels.ts";
+
+const tab = (id: string): BrowserTab => ({
+  id,
+  url: `https://${id}.example/`,
+  title: `Page ${id}`,
+  created: 1,
+  lastActive: 1,
+  archivedAt: null,
+  position: 0,
+  profileSyncId: null,
+  faviconUrl: null,
+  themeColorHex: null,
+  snapshotFileName: null,
+  origin: "typed",
+  receivedKey: null,
+  receivedFromDevice: null,
+  pinnedKey: null,
+  isPrivate: false,
+});
+
+function folder(t: { after(run: () => void): void }) {
+  const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "ardia-store-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "browser.db");
+  const files: StoreFiles & { setAsides: number } = {
+    setAsides: 0,
+    open: () => nodeDatabase(file),
+    openMemory: () => nodeDatabase(),
+    setAside: (stamp) => {
+      files.setAsides += 1;
+      for (const suffix of ["-wal", "-shm", "-journal"]) if (existsSync(file + suffix)) renameSync(file + suffix, `${file}.corrupt-${stamp}${suffix}`);
+      renameSync(file, `${file}.corrupt-${stamp}`);
+      return true;
+    },
+  };
+  return { dir, file, files };
+}
+
+test("a healthy database opens on disk and keeps its tabs", (t) => {
+  const { file, files } = folder(t);
+  const seeded = nodeDatabase(file);
+  migrate(seeded);
+  writeTabs(seeded, [tab("a")], []);
+  seeded.close();
+
+  const store = openStore(files);
+  assert.equal(store.health, "durable");
+  assert.deepEqual(readOpenTabs(store.db).map((saved) => saved.id), ["a"]);
+  assert.equal(files.setAsides, 0);
+});
+
+test("a database that isn't one is set aside, kept for recovery, and the app starts fresh on disk instead of failing every launch", (t) => {
+  const { dir, file, files } = folder(t);
+  writeFileSync(file, "this is not a database, it was cut off mid write ".repeat(200));
+
+  const store = openStore(files, () => 1700);
+  assert.equal(store.health, "recovered");
+  writeTabs(store.db, [tab("fresh")], []);
+  assert.deepEqual(readOpenTabs(store.db).map((saved) => saved.id), ["fresh"]);
+  assert.ok(readdirSync(dir).includes("browser.db.corrupt-1700"));
+
+  const again = openStore(files);
+  assert.equal(again.health, "durable");
+  assert.deepEqual(readOpenTabs(again.db).map((saved) => saved.id), ["fresh"]);
+  assert.equal(files.setAsides, 1);
+});
+
+test("a database with a damaged page is set aside too", (t) => {
+  const { file, files } = folder(t);
+  const seeded = nodeDatabase(file);
+  migrate(seeded);
+  seeded.exec("PRAGMA journal_mode = DELETE");
+  seeded.close();
+  const bytes = Buffer.alloc(4096, 0xff);
+  writeFileSync(file, Buffer.concat([Buffer.from("SQLite format 3\0"), bytes]));
+
+  const store = openStore(files);
+  assert.equal(store.health, "recovered");
+});
+
+test("a database from a newer Ardia is left untouched on disk, and this session still shows its tabs and settings in memory", (t) => {
+  const { file, files } = folder(t);
+  const newer = nodeDatabase(file);
+  migrate(newer);
+  writeTabs(newer, [tab("kept")], []);
+  writePreference(newer, "hasFinishedOnboarding", "true");
+  newer.exec("ALTER TABLE tabs ADD COLUMN fromTheFuture TEXT");
+  newer.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
+  newer.close();
+
+  const store = openStore(files);
+  assert.equal(store.health, "newer");
+  assert.deepEqual(readOpenTabs(store.db).map((saved) => saved.id), ["kept"]);
+  assert.equal(readPreferences(store.db).hasFinishedOnboarding, "true");
+  writeTabs(store.db, [tab("session")], []);
+
+  const onDisk = nodeDatabase(file);
+  t.after(() => onDisk.close());
+  assert.equal(onDisk.first<{ user_version: number }>("PRAGMA user_version")?.user_version, SCHEMA_VERSION + 1);
+  assert.deepEqual(onDisk.all<{ id: string }>("SELECT id FROM tabs").map((row) => row.id), ["kept"]);
+  assert.equal(files.setAsides, 0);
+});
+
+test("a failure that isn't corruption, like a full disk, never moves the file and runs this session in memory", (t) => {
+  const { file, files } = folder(t);
+  writeFileSync(file, "");
+  const store = openStore({ ...files, open: () => { throw new Error("Error code 13: database or disk is full"); } });
+  assert.equal(store.health, "unreadable");
+  assert.equal(files.setAsides, 0);
+  assert.ok(existsSync(file));
+  writeTabs(store.db, [tab("memory")], []);
+  assert.deepEqual(readOpenTabs(store.db).map((saved) => saved.id), ["memory"]);
+});
+
+test("if the bad copy can't be set aside the file is left as it is and the session runs in memory", (t) => {
+  const { file, files } = folder(t);
+  writeFileSync(file, "not a database ".repeat(400));
+  const store = openStore({ ...files, setAside: () => false });
+  assert.equal(store.health, "unreadable");
+  assert.ok(existsSync(file));
+});
+
+test("corruption is told apart from other failures by SQLite's own words on both phones", () => {
+  assert.ok(isCorruption(new Error("file is not a database")));
+  assert.ok(isCorruption(new Error("Calling the 'execSync' function has failed\n→ Caused by: Error code 11: database disk image is malformed")));
+  assert.ok(!isCorruption(new Error("Error code 13: database or disk is full")));
+  assert.ok(!isCorruption(new Error("unable to open database file")));
+});

@@ -40,10 +40,26 @@ class PhoneSystemLinksTest {
         assertEquals(mapOf("kind" to "inbox", "source" to "system"), PhoneSystemLinks.link(view("ardia://inbox")))
         assertNull(PhoneSystemLinks.link(view("ardia://open?url=javascript%3Aalert(1)")))
         assertNull(PhoneSystemLinks.link(view("ardia://nothing")))
-        val shortcut = view("ardia://incognito").putExtra(PhoneSystemLinks.SOURCE_EXTRA, "shortcut")
-        assertEquals(mapOf("kind" to "incognito", "source" to "shortcut"), PhoneSystemLinks.link(shortcut))
         val spoofed = view("ardia://incognito").putExtra(PhoneSystemLinks.SOURCE_EXTRA, "web")
         assertEquals("system", PhoneSystemLinks.link(spoofed)?.get("source"))
+    }
+
+    @Test
+    fun onlyLinksCarryingThisInstallsKeyCountAsArdiasOwnWidgetsAndShortcuts() {
+        val key = "ab".repeat(32)
+        PhoneSystemLinks.trustLinksSignedWith(key)
+        val shortcut = view("ardia://voice").putExtra(PhoneSystemLinks.SOURCE_EXTRA, "shortcut").putExtra(LinkKey.EXTRA, key)
+        assertEquals(mapOf("kind" to "voiceSearch", "source" to "shortcut"), PhoneSystemLinks.link(shortcut))
+        assertEquals(mapOf("kind" to "voiceSearch", "source" to "extension"), PhoneSystemLinks.link(view("ardia://voice").putExtra(LinkKey.EXTRA, key)))
+        val forged = view("ardia://voice").putExtra(PhoneSystemLinks.SOURCE_EXTRA, "shortcut")
+        assertEquals("system", PhoneSystemLinks.link(forged)?.get("source"))
+        val guessed = view("ardia://voice").putExtra(PhoneSystemLinks.SOURCE_EXTRA, "shortcut").putExtra(LinkKey.EXTRA, "ab".repeat(31) + "ac")
+        assertEquals("system", PhoneSystemLinks.link(guessed)?.get("source"))
+    }
+
+    @Test
+    fun anEndlessLinkFromAnotherAppIsDropped() {
+        assertNull(PhoneSystemLinks.link(view("https://example.com/" + "a".repeat(PhoneSystemLinks.LONGEST_LINK))))
     }
 
     @Test

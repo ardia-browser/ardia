@@ -8,3 +8,5 @@ export type SqlDatabase = {
   transaction(work: () => void): void;
   inTransaction(): boolean;
 };
+
+export type ClosableDatabase = SqlDatabase & { close(): void };

@@ -3,6 +3,12 @@ import ExpoModulesCore
 import UIKit
 
 enum PagePayloads {
+  static let longestTitle = 1024
+
+  static func pageTitle(_ title: String) -> String {
+    title.utf16.count <= longestTitle ? title : String(String.UnicodeScalarView(title.unicodeScalars.prefix(longestTitle / 2)))
+  }
+
   static func error(_ code: String, _ message: String) -> Exception {
     Exception(name: code, description: message, code: code)
   }
@@ -14,7 +20,7 @@ enum PagePayloads {
   @MainActor
   static func state(_ page: WebTab, faviconURL: String?, isDesktopSite: Bool) -> [String: Any] {
     var state: [String: Any] = [
-      "title": page.title,
+      "title": pageTitle(page.title),
       "progress": page.progress,
       "isLoading": page.isLoading,
       "canGoBack": page.canGoBack,

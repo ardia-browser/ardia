@@ -1,3 +1,4 @@
+import { clampText, LONGEST_TITLE } from "../../lib/inputLimits.ts";
 import { TAB_ORIGINS, type BrowserTab, type TabOrigin } from "../tabs/tabModels.ts";
 import type { SqlDatabase, SqlValue } from "../../lib/sqlDatabase.ts";
 import { PENDING_CRASH_KEY } from "../../lib/crashReports.ts";
@@ -20,7 +21,7 @@ const tabOf = (row: TabRow): BrowserTab => ({ ...row, origin: originOf(row.origi
 const tabValues = (tab: BrowserTab): SqlValue[] => [
   tab.id,
   tab.url,
-  tab.title,
+  clampText(tab.title, LONGEST_TITLE),
   tab.created,
   tab.lastActive,
   tab.archivedAt,

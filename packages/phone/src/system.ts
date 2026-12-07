@@ -47,6 +47,8 @@ type SystemNative = {
   setSystemBarIcons?(lightStatus: boolean, lightNavigation: boolean): Promise<void>;
   usageConsent?(): { sharing: boolean; generation: number } | null;
   setUsageConsent?(sharing: boolean): void;
+  databaseDirectory?(): string | null;
+  setAsideDatabase?(name: string, stamp: string): boolean;
 };
 
 const native = requireOptionalNativeModule<SystemNative>("ArdiaPhoneSystem");
@@ -95,6 +97,8 @@ export const system = {
   setSystemBarIcons: (lightStatus: boolean, lightNavigation: boolean): void => void native?.setSystemBarIcons?.(lightStatus, lightNavigation)?.catch(() => undefined),
   usageConsent: (): { sharing: boolean; generation: number } | null => native?.usageConsent?.() ?? null,
   setUsageConsent: (sharing: boolean): void => native?.setUsageConsent?.(sharing),
+  databaseDirectory: (): string | null => native?.databaseDirectory?.() ?? null,
+  setAsideDatabase: (name: string, stamp: string): boolean => native?.setAsideDatabase?.(name, stamp) ?? false,
   setHidesFromRecents: async (hidden: boolean): Promise<boolean> => (native?.setHidesFromRecents ? native.setHidesFromRecents(hidden) : false),
   addLinkListener: (listener: (link: SystemLink) => void): Subscription =>
     native ? native.addListener("onSystemLink", (link) => listener(normalize(link))) : { remove() {} },

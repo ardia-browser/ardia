@@ -69,7 +69,7 @@ final class PhonePages {
     engine.openUniversalLink = { url in await UIApplication.shared.open(url, options: [.universalLinksOnly: true]) }
     engine.onVisit = { [weak self] tabID, visit in
       guard let self, let pageID = self.pageIDs[tabID] else { return }
-      self.send(pageID, "page.visited", ["url": visit.url, "title": visit.title, "kind": PagePayloads.visitKind(visit.kind)])
+      self.send(pageID, "page.visited", ["url": visit.url, "title": PagePayloads.pageTitle(visit.title), "kind": PagePayloads.visitKind(visit.kind)])
     }
     engine.onCloseRequested = { [weak self] tabID in
       guard let self, let pageID = self.pageIDs[tabID] else { return }

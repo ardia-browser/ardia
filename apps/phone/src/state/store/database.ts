@@ -1,9 +1,10 @@
 import type { SqlDatabase } from "../../lib/sqlDatabase";
-import { openMemoryDatabase, openSqlDatabase, WAL_SAFE_COMMITS } from "../../platform/database";
+import { openMemoryDatabase, openSqlDatabase, setAsideDatabase, WAL_SAFE_COMMITS } from "../../platform/database";
 import { newUuid } from "../../lib/ids";
 import { demoSeed } from "../app/demoSeed";
 import { isDemoSession, launchArguments } from "../app/launchFlags";
 import { writeImport } from "./browserDatabase";
+import { openStore, type StoreHealth } from "./opening";
 import { DATABASE_FILE, migrate } from "./schema";
 
 const DEMO_MARKER = "demo.seeded";
@@ -11,11 +12,17 @@ const DEMO_MARKER = "demo.seeded";
 let opened: SqlDatabase | null = null;
 let demo: SqlDatabase | null = null;
 let tabs: SqlDatabase | null = null;
+let health: StoreHealth = "durable";
 let durable = false;
 
 export const browserDatabaseIsDurable = () => {
   browserDatabase();
   return durable;
+};
+
+export const browserDatabaseHealth = (): StoreHealth => {
+  browserDatabase();
+  return health;
 };
 
 function demoDatabase(): SqlDatabase {
@@ -33,15 +40,14 @@ export function browserDatabase(): SqlDatabase {
     opened = demoDatabase();
     return opened;
   }
-  const file = openSqlDatabase(DATABASE_FILE);
-  if ("refused" in migrate(file)) {
-    const memory = openMemoryDatabase();
-    migrate(memory);
-    opened = memory;
-  } else {
-    opened = file;
-    durable = true;
-  }
+  const store = openStore({
+    open: () => openSqlDatabase(DATABASE_FILE),
+    openMemory: openMemoryDatabase,
+    setAside: (stamp) => setAsideDatabase(DATABASE_FILE, stamp),
+  });
+  opened = store.db;
+  health = store.health;
+  durable = store.health === "durable" || store.health === "recovered";
   return opened;
 }
 

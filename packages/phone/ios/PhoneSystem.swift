@@ -3,6 +3,7 @@ import Darwin
 import ArdiaDesign
 import CoreSpotlight
 import ExpoModulesCore
+import PhoneSync
 import UIKit
 
 @MainActor
@@ -23,10 +24,13 @@ public final class PhoneSystemLinks {
 
   private var queued: [[String: Any]] = []
 
+  public static let longestLink = 32 * 1024
+
   @discardableResult
-  public func receive(url: URL, source: String = "system") -> Bool {
+  public func receive(url: URL) -> Bool {
+    guard url.absoluteString.utf8.count <= Self.longestLink else { return false }
     if let link = SystemLink(url) {
-      deliver(Self.payload(link, source: source))
+      deliver(Self.payload(link, source: SystemLinkKey.isSigned(url, by: SystemLinkKey.shared) ? "extension" : "system"))
       return true
     }
     guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
@@ -51,7 +55,7 @@ public final class PhoneSystemLinks {
       return true
     }
     guard userActivity.activityType == NSUserActivityTypeBrowsingWeb, let url = userActivity.webpageURL,
-          let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
+          url.absoluteString.utf8.count <= Self.longestLink, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
     deliver(["kind": "open", "url": url.absoluteString, "source": "handoff"])
     return true
   }
@@ -151,6 +155,16 @@ public final class SystemModule: Module {
       onMain { PhoneSystemLinks.shared.sink = nil }
     }
 
+    Function("databaseDirectory") { () throws -> String in
+      guard let folder = BrowserDatabaseLocation.settledFolder else { throw BrowserDatabaseUnsettled() }
+      return folder.path(percentEncoded: false)
+    }
+
+    Function("setAsideDatabase") { (name: String, stamp: String) throws -> Bool in
+      guard let folder = BrowserDatabaseLocation.settledFolder else { return false }
+      return try BrowserDatabaseLocation.setAside(name, in: folder, stamp: stamp)
+    }
+
     Function("labLog") { (line: String) in
       if PhoneTestBuild.isOn { NSLog("%@", line) }
     }
@@ -210,6 +224,8 @@ public final class SystemModule: Module {
     }.runOnQueue(.main)
   }
 }
+
+struct BrowserDatabaseUnsettled: Error {}
 
 public final class DefaultBrowserModule: Module {
   public func definition() -> ModuleDefinition {

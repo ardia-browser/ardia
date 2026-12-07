@@ -47,7 +47,6 @@ enum Job {
     },
     CheckSession {
         profile: String,
-        checked_at: u64,
     },
     Focus,
     Wake,
@@ -318,16 +317,13 @@ impl LiveHub {
         }
     }
 
-    fn check_github_session(&self, profile: &str, asked: u64) {
+    fn check_github_session(&self, profile: &str) {
         let _counting = crate::counted::carried().enter();
         let Some(runner) = self.session.lock().clone() else {
             return;
         };
         let live = self.snapshot();
         if live.accounts.contains_key(&LiveSourceId::Github) {
-            return;
-        }
-        if self.fetch_clock.load(Ordering::Acquire) > asked {
             return;
         }
         let (_, status) =
@@ -510,10 +506,7 @@ impl LiveHub {
                 self.ask_refresh_github_folders();
             }
             LiveCommand::CheckGithubSession { profile } => {
-                self.send(Job::CheckSession {
-                    profile,
-                    checked_at: self.fetch_clock.fetch_add(1, Ordering::AcqRel) + 1,
-                });
+                self.send(Job::CheckSession { profile });
             }
             other => {
                 let options_changed = matches!(other, LiveCommand::SetOptions { .. });
@@ -1756,12 +1749,9 @@ fn worker(hub: std::sync::Weak<LiveHub>, jobs: Receiver<crate::counted::Counted<
                         live.refresh_folder_asked(&folder, interactive, asked);
                     }
                 }
-                Job::CheckSession {
-                    profile,
-                    checked_at,
-                } => {
+                Job::CheckSession { profile } => {
                     if let Some(live) = hub.upgrade() {
-                        live.check_github_session(&profile, checked_at);
+                        live.check_github_session(&profile);
                     }
                 }
                 Job::Focus => {

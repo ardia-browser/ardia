@@ -987,6 +987,7 @@ impl AppCoordinator {
                 | Command::PrintWithSystemDialog
                 | Command::SavePage
                 | Command::InstallPageAsApp
+                | Command::OpenInApp
                 | Command::ViewSource),
             ) => {
                 let page_command = match cmd {
@@ -994,6 +995,7 @@ impl AppCoordinator {
                     Command::PrintWithSystemDialog => PageCommand::PrintWithSystemDialog,
                     Command::SavePage => PageCommand::SavePage,
                     Command::InstallPageAsApp => PageCommand::InstallPageAsApp,
+                    Command::OpenInApp => PageCommand::OpenInApp,
                     _ => PageCommand::ViewSource,
                 };
                 self.run_page_command(&need_tab()?, page_command)

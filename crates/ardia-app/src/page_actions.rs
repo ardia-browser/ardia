@@ -111,6 +111,14 @@ impl AppCoordinator {
         }
         if command == PageCommand::OpenInApp {
             ardia_telemetry::counts::count("open_in_app");
+            if self
+                .store
+                .snapshot()
+                .tab(tab.as_str())
+                .is_none_or(|t| t.profile_id.is_incognito())
+            {
+                return Err("only an open, non-incognito page can open in its app".into());
+            }
             if self.internal_page_of(tab).is_some() {
                 return Err("Ardia's own pages don't support this command".into());
             }

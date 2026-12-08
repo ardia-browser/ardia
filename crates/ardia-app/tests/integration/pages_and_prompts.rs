@@ -803,36 +803,22 @@ fn open_in_app_sends_the_pwa_window_command() {
     let window = h.window();
     let tab = h.open(&window, "https://www.youtube.com/watch?v=1");
     let live = h.live(&tab);
-    h.app
-        .run_page_command(&tab, ardia_ui::PageCommand::OpenInApp)
-        .ok();
     h.pump();
-    let sent = h
+    h.app.run_command("openInApp", None).unwrap();
+    h.pump();
+    let reparented = h
         .engine
         .calls()
         .into_iter()
         .filter(|call| {
             matches!(
                 call,
-                MockCall::TabAction(at, TabAction::ExecuteChromeCommand { .. }) if *at == live
+                MockCall::TabAction(at, TabAction::ExecuteChromeCommand { command })
+                    if *at == live && *command == IDC_OPEN_IN_PWA_WINDOW
             )
         })
         .count();
-    let reparented = h
-        .engine
-        .calls()
-        .into_iter()
-        .filter_map(|call| match call {
-            MockCall::TabAction(at, TabAction::ExecuteChromeCommand { command })
-                if at == live && command == IDC_OPEN_IN_PWA_WINDOW =>
-            {
-                Some(command)
-            }
-            _ => None,
-        })
-        .count();
     assert_eq!(reparented, 1, "the tab is reparented into its app window");
-    assert!(sent >= reparented);
 }
 
 #[test]

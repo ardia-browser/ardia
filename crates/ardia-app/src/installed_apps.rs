@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use ardia_state::ids::TabId;
 
@@ -7,6 +7,7 @@ use crate::control_scope::PerScope;
 use crate::coordinator::AppCoordinator;
 
 pub const SHIMS_SUBPATH: &str = "Applications/Chromium Apps.localized";
+pub(crate) const SHIMS_RECHECK_AFTER: Duration = Duration::from_secs(2);
 
 pub struct InstalledApp {
     pub name: String,
@@ -21,7 +22,8 @@ pub(crate) struct ShimsFolder {
 
 #[derive(Default)]
 struct ShimsCache {
-    scanned: Option<(PathBuf, SystemTime)>,
+    checked: Option<(PathBuf, Instant)>,
+    modified: Option<SystemTime>,
     apps: Vec<ShimApp>,
 }
 
@@ -51,7 +53,7 @@ impl AppCoordinator {
             dir: PathBuf::from(home).join(SHIMS_SUBPATH),
             profile_dir: data_dir.join(crate::adopt::ENGINE_DIR).join(profile_folder),
         };
-        installed_app_matching(&folder, &page.url)
+        installed_app_matching(&folder, &page.url, Instant::now())
     }
 
     pub(crate) fn open_installed_app(&self, app: &InstalledApp) -> bool {
@@ -60,21 +62,31 @@ impl AppCoordinator {
     }
 }
 
-pub(crate) fn installed_app_matching(folder: &ShimsFolder, url: &str) -> Option<InstalledApp> {
+pub(crate) fn installed_app_matching(
+    folder: &ShimsFolder,
+    url: &str,
+    now: Instant,
+) -> Option<InstalledApp> {
     let origin = origin_of(url)?;
-    let changed = std::fs::metadata(&folder.dir)
-        .and_then(|meta| meta.modified())
-        .ok();
     CACHE.with(|cache| {
-        let fresh = changed.is_some_and(|changed| {
-            cache
-                .scanned
+        let same_dir = cache
+            .checked
+            .as_ref()
+            .is_some_and(|(dir, _)| *dir == folder.dir);
+        let checked_lately = same_dir
+            && cache
+                .checked
                 .as_ref()
-                .is_some_and(|(dir, at)| *dir == folder.dir && *at == changed)
-        });
-        if !fresh {
-            cache.apps = scan(&folder.dir);
-            cache.scanned = changed.map(|changed| (folder.dir.clone(), changed));
+                .is_some_and(|(_, at)| now.saturating_duration_since(*at) < SHIMS_RECHECK_AFTER);
+        if !checked_lately {
+            let modified = std::fs::metadata(&folder.dir)
+                .and_then(|meta| meta.modified())
+                .ok();
+            if !same_dir || modified.is_none() || modified != cache.modified {
+                cache.apps = scan(&folder.dir);
+                cache.modified = modified;
+            }
+            cache.checked = Some((folder.dir.clone(), now));
         }
         cache
             .apps
@@ -172,6 +184,10 @@ mod tests {
             data_dir.to_string_lossy()
         );
         std::fs::write(app.join("Info.plist"), plist).unwrap();
+    }
+
+    fn matching(folder: &ShimsFolder, url: &str) -> Option<InstalledApp> {
+        installed_app_matching(folder, url, Instant::now())
     }
 
     fn chromium_dir() -> PathBuf {
@@ -287,15 +303,15 @@ mod tests {
         );
         let f = folder(scratch.path(), "Default");
         clear_injected_shims();
-        let matched = installed_app_matching(&f, "https://www.youtube.com/watch?v=1").unwrap();
+        let matched = matching(&f, "https://www.youtube.com/watch?v=1").unwrap();
         assert_eq!(
             matched.name, "YouTube",
             "the Chrome-data-dir shim is skipped"
         );
-        let notes = installed_app_matching(&f, "https://notes.test/other/path").unwrap();
+        let notes = matching(&f, "https://notes.test/other/path").unwrap();
         assert_eq!(notes.name, "Notes");
-        assert!(installed_app_matching(&f, "https://elsewhere.test/").is_none());
-        assert!(installed_app_matching(&f, "about:blank").is_none());
+        assert!(matching(&f, "https://elsewhere.test/").is_none());
+        assert!(matching(&f, "about:blank").is_none());
         clear_injected_shims();
     }
 
@@ -316,12 +332,9 @@ mod tests {
             &web_app_dir("Profile 10", "_crx_2"),
         );
         clear_injected_shims();
-        assert!(
-            installed_app_matching(&folder(scratch.path(), "Default"), "https://mail.test/")
-                .is_none()
-        );
+        assert!(matching(&folder(scratch.path(), "Default"), "https://mail.test/").is_none());
         assert_eq!(
-            installed_app_matching(
+            matching(
                 &folder(scratch.path(), "Profile work"),
                 "https://mail.test/"
             )
@@ -329,10 +342,7 @@ mod tests {
             .as_deref(),
             Some("Work Mail")
         );
-        assert!(
-            installed_app_matching(&folder(scratch.path(), "Profile 1"), "https://ten.test/")
-                .is_none()
-        );
+        assert!(matching(&folder(scratch.path(), "Profile 1"), "https://ten.test/").is_none());
         clear_injected_shims();
     }
 
@@ -350,7 +360,7 @@ mod tests {
         );
         clear_injected_shims();
         assert!(
-            installed_app_matching(
+            matching(
                 &folder(scratch.path(), "Default"),
                 "https://www.youtube.com/"
             )
@@ -383,15 +393,48 @@ mod tests {
             .set_modified(stamp)
             .unwrap();
         clear_injected_shims();
-        assert!(
-            installed_app_matching(&folder(first.path(), "Default"), "https://first.test/")
-                .is_some()
-        );
+        assert!(matching(&folder(first.path(), "Default"), "https://first.test/").is_some());
         assert_eq!(
-            installed_app_matching(&folder(second.path(), "Default"), "https://second.test/")
+            matching(&folder(second.path(), "Default"), "https://second.test/")
                 .map(|app| app.name)
                 .as_deref(),
             Some("Second")
+        );
+        clear_injected_shims();
+    }
+
+    #[test]
+    fn a_new_shim_shows_once_the_recheck_interval_passes() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let scratch = tempfile::tempdir().unwrap();
+        let f = folder(scratch.path(), "Default");
+        let start = Instant::now();
+        clear_injected_shims();
+        assert!(installed_app_matching(&f, "https://late.test/", start).is_none());
+        write_shim(
+            scratch.path(),
+            "Late",
+            "https://late.test/",
+            &web_app_dir("Default", "_crx_1"),
+        );
+        let stamp = std::time::SystemTime::now() + Duration::from_secs(5);
+        std::fs::File::open(scratch.path())
+            .and_then(|dir| dir.set_modified(stamp))
+            .ok();
+        assert!(
+            installed_app_matching(&f, "https://late.test/", start + Duration::from_millis(500))
+                .is_none(),
+            "the folder isn't checked again within the interval"
+        );
+        assert_eq!(
+            installed_app_matching(
+                &f,
+                "https://late.test/",
+                start + SHIMS_RECHECK_AFTER + Duration::from_millis(1)
+            )
+            .map(|app| app.name)
+            .as_deref(),
+            Some("Late")
         );
         clear_injected_shims();
     }

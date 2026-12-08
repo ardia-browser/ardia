@@ -1055,5 +1055,17 @@ mod tests {
             app.run_page_command(&incognito_tab, ardia_ui::PageCommand::InstallPageAsApp)
                 .is_err()
         );
+        assert!(!app.command_enabled_in(
+            &app.store().snapshot(),
+            Some(&incognito),
+            &marks,
+            "openInApp",
+            None,
+        ));
+        assert!(
+            app.run_page_command(&incognito_tab, ardia_ui::PageCommand::OpenInApp)
+                .is_err(),
+            "an incognito page never reaches the engine's reparent command"
+        );
     }
 }

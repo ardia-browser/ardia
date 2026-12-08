@@ -128,6 +128,8 @@ def solve(data: Path, tab: str, out: Path, wait: int):
             if url:
                 client.send("tabs.navigate", {"tab": tab, "url": url})
                 reloads = 1
+                time.sleep(3)
+                continue
         shot = client.send("tabs.screenshot", {"tab": tab})
         if shot.get("data"):
             image = base64.b64decode(shot["data"])

@@ -438,7 +438,7 @@ diff --git a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc b/ui/ozone/
 new file mode 100644
 --- /dev/null
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
-@@ -0,0 +1,583 @@
+@@ -0,0 +1,585 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -729,8 +729,9 @@ new file mode 100644
 +  WaylandWindow::Deactivate();
 +}
 +
-+void WaylandHostedWindow::SetClip(const gfx::Rect& clip_dip) {
-+  gfx::Rect clip = clip_dip;
++void WaylandHostedWindow::SetClip(const gfx::Rect& clip_in_host) {
++  gfx::Rect clip =
++      gfx::ScaleToEnclosingRect(clip_in_host, 1.f / applied_state().ui_scale);
 +  const gfx::Rect whole(GetBoundsInDIP().size());
 +  if (clip.Contains(whole)) {
 +    clip = gfx::Rect();
@@ -900,8 +901,9 @@ new file mode 100644
 +  const gfx::Size visible_px =
 +      clip_dip_.IsEmpty()
 +          ? latched_state().size_px
-+          : gfx::ScaleToCeiledSize(clip_dip_.size(),
-+                                   latched_state().window_scale);
++          : gfx::ScaleToCeiledSize(
++                clip_dip_.size(),
++                latched_state().window_scale * latched_state().ui_scale);
 +  auto region = IsOpaqueWindow() ? std::optional<std::vector<gfx::Rect>>(
 +                                       {gfx::Rect(visible_px)})
 +                                 : std::nullopt;
@@ -1078,7 +1080,7 @@ new file mode 100644
 +  void SetHostedKeyboardFocus(bool wanted);
 +  bool wants_keyboard() const { return wants_keyboard_; }
 +  void UpdateHostedActivation();
-+  void SetClip(const gfx::Rect& clip_dip);
++  void SetClip(const gfx::Rect& clip_in_host);
 +  void DismissPopups();
 +  static void SetHeldEventReplay(void (*replay)());
 +  static void RunAfterAppDispatch();

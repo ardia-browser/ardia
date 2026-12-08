@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { DeckLookProbe } from "./DeckLookProbe";
-import { deckHitAccepted, newTab as openNewTab, openSpacesFromDeck, switchDeckIncognito } from "../../state/browse/store";
+import { deckHitAccepted, newTabFromDeckPlus, openSpacesFromDeck, switchDeckIncognito } from "../../state/browse/store";
 import { actionWords, destinationWords, incognitoWords } from "../../lib/sharedWords";
 import { IncognitoLook } from "../ui/theme";
 import { GlassPrivacy } from "../ui/LookViews";
@@ -1233,7 +1233,7 @@ export const TabDeck = memo(function TabDeck() {
     } else if (hit.control === "more") moreOpener.current?.();
     else if (hit.control === "spaces") spacesOpener.current?.();
     else if (hit.control === "search") searchOpener.current?.();
-    else if (hit.control === "plus") pressDeckPlus(hit.turn, openNewTab);
+    else if (hit.control === "plus") pressDeckPlus(hit.turn, newTabFromDeckPlus);
     else if (hit.control === "privacy") switchDeckIncognito();
     else if (hit.control === "sheet") openSpacesFromDeck();
   };

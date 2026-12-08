@@ -647,6 +647,10 @@ export function newTabFromStartPlus() {
   presentSearch(trayOrigin(), "", useTabs.getState().incognito, null, "rises", "startPlus");
 }
 
+export function newTabFromDeckPlus() {
+  presentSearch(trayOrigin(), "", useTabs.getState().incognito, null, "rises", "deckPlus");
+}
+
 export function newIncognitoTab() {
   const was = useTabs.getState().incognito;
   if (!setIncognito(true)) return;

@@ -733,6 +733,10 @@ impl BrowserWindowView {
             .update(cx, |input, cx| input.set_style(find_style, cx));
         self.replace_input
             .update(cx, |input, cx| input.set_style(find_style, cx));
+        self.sync_rename_style(cx);
+    }
+
+    fn sync_rename_style(&mut self, cx: &mut Context<Self>) {
         if let Some(target) = &self.ui.rename {
             let style = self.rename_style(target);
             self.rename_input
@@ -758,7 +762,18 @@ impl BrowserWindowView {
             self.look.ink()
         };
         let mut style = input_style(look, FieldSurface::Field, look.points(13.));
-        style.text = look.p.text;
+        let on_selected_row = !on_window_surface
+            && matches!(target, RenameTarget::Tab(tab)
+                if self.state.active_tab(self.window_id.as_str()).is_some_and(|active| &active.id == tab))
+            && !self.state.minimalism_in(self.window_id.as_str());
+        style.text = if on_selected_row {
+            look.p.text_selected
+        } else {
+            look.p.text
+        };
+        if on_selected_row {
+            style.caret = look.p.text_selected;
+        }
         style
     }
 
@@ -973,6 +988,13 @@ impl BrowserWindowView {
         self.state = next;
         self.applied_revision = self.applied_revision.max(revision);
         self.forget_viewport_focus_if_active_changed();
+        let active_now = self
+            .state
+            .active_tab(self.window_id.as_str())
+            .map(|tab| &tab.id);
+        if previous_page.as_ref().map(|(id, _)| id) != active_now {
+            self.sync_rename_style(cx);
+        }
         if changed {
             self.fresh_tab = self
                 .fresh_tab

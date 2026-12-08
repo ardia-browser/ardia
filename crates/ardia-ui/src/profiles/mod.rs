@@ -82,6 +82,7 @@ pub const PROFILE_SYMBOLS: &[PickerSymbol] = &[
 pub fn unused_profile_color(state: &BrowserState) -> ProfileColor {
     ProfileColor::NEW_PROFILE_CYCLE
         .into_iter()
+        .chain([ProfileColor::Green])
         .find(|color| {
             !state
                 .profiles
@@ -265,6 +266,18 @@ mod tests {
     }
 
     #[test]
+    fn the_creation_sheet_offers_green_before_repeating_a_colour() {
+        use std::sync::Arc;
+        let mut state = BrowserState::default();
+        for color in ProfileColor::NEW_PROFILE_CYCLE {
+            let id = ProfileId::new(color.key());
+            let profile = Profile::new(id.clone(), color.key(), color, Default::default());
+            Arc::make_mut(&mut state.profiles).insert(id, Arc::new(profile));
+        }
+        assert_eq!(unused_profile_color(&state), ProfileColor::Green);
+    }
+
+    #[test]
     fn unused_color_and_data_groups() {
         use std::sync::Arc;
         let mut state = BrowserState::default();
@@ -276,7 +289,7 @@ mod tests {
         Arc::make_mut(&mut state.profiles).insert(a.clone(), Arc::new(pa));
         Arc::make_mut(&mut state.profiles).insert(b.clone(), Arc::new(pb));
         state.profile_order = Arc::new(vec![a.clone(), b.clone()]);
-        assert_eq!(unused_profile_color(&state), ProfileColor::Orange);
+        assert_eq!(unused_profile_color(&state), ProfileColor::Plum);
         let groups = data_groups(&state);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].profile_ids, vec![a.clone(), b.clone()]);

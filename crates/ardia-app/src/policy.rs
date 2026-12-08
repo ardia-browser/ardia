@@ -648,7 +648,7 @@ impl AppCoordinator {
             "closeTab" | "duplicateTab" | "togglePin" | "togglePinnedRow" | "reload"
             | "forceReload" | "stop" | "copyUrl" | "copyUrlAsMarkdown" | "share" | "toggleMute"
             | "findInPage" | "zoomIn" | "zoomOut" | "zoomReset" | "devTools" | "toggleDevTools"
-            | "viewSource" | "print" | "savePage" => tab.is_some(),
+            | "viewSource" | "print" | "savePage" | "installApp" => tab.is_some(),
             "capture" | "captureVisiblePage" | "captureFullPage" => tab.is_some_and(|t| {
                 crate::capture::captures_page(&t.url) && self.engine_tab(&t.id).is_some()
             }),

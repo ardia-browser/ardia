@@ -22,7 +22,7 @@ pub fn home(command: Command) -> CommandHome {
     match command {
         Quit | ReopenClosedWindow | RestoreClosed | CopyDiagnostics | CopyLastFreeze
         | VideoTour | ReleaseNotes | TaskManager | CaretBrowsing | EmailPageLocation
-        | MinimizeAll | ArrangeInFront | CaptureVisiblePage | CaptureFullPage => CommandHome::App,
+        | InstallApp | MinimizeAll | ArrangeInFront | CaptureVisiblePage | CaptureFullPage => CommandHome::App,
         Undo | Redo if !cfg!(target_os = "macos") => CommandHome::App,
         Undo | Redo | Cut | Copy | Paste | PasteAndMatchStyle | SelectAll => CommandHome::Platform,
         NewTab

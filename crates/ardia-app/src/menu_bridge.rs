@@ -998,6 +998,9 @@ impl AppCoordinator {
             BridgeCommand::App(Command::EmailPageLocation) => {
                 self.email_page_location(&need_tab()?)
             }
+            BridgeCommand::App(Command::InstallApp) => {
+                self.install_page_as_app(&need_tab()?, run_window)
+            }
             BridgeCommand::App(Command::TaskManager) => {
                 self.chrome_command(run_window, IDC_TASK_MANAGER)
             }

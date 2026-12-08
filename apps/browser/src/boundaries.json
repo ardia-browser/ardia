@@ -508,6 +508,16 @@
       "detected": false
     },
     {
+      "id": "deep-link:ardia-app-launch",
+      "source": "other-app",
+      "guard": "ardia-app://open links only: at most 8 KiB, host open, a url that admitIncomingUrl admits and that is http or https, a profile that names an existing non-private profile or else the default; anything else is refused and counted as a refused incoming link; the launcher an installed app runs holds only a percent-encoded link and the host's bundle identifier, which is checked against a letters, digits, dot and hyphen set before it is written",
+      "checks": [
+        "crates/ardia-app/src/web_apps.rs#parse_launch_link",
+        "crates/ardia-app/src/web_apps.rs#install"
+      ],
+      "detected": false
+    },
+    {
       "id": "search-engine:customEngineFrom",
       "source": "sync",
       "guard": "Custom engines are rebuilt from their four declared fields; templates must be http(s) with %s; suggestion requests bound to the live extension registry",

@@ -377,7 +377,7 @@ fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
         && text.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
 }
 
-fn is_web_url(url: &str) -> bool {
+pub fn is_web_url(url: &str) -> bool {
     ["http://", "https://"].iter().any(|scheme| {
         starts_with_ignore_case(url, scheme)
             && url[scheme.len()..]

@@ -1608,6 +1608,7 @@ impl BrowserWindowView {
             | Command::TaskManager
             | Command::CaretBrowsing
             | Command::EmailPageLocation
+            | Command::InstallApp
             | Command::MinimizeAll
             | Command::CaptureVisiblePage
             | Command::CaptureFullPage

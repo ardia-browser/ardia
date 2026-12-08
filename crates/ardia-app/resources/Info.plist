@@ -58,6 +58,14 @@
 		</dict>
 		<dict>
 			<key>CFBundleURLName</key>
+			<string>Installed web app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>ardia-app</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
 			<string>Local file URL</string>
 			<key>CFBundleURLSchemes</key>
 			<array>

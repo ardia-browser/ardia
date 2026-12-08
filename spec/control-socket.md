@@ -791,7 +791,7 @@ refuses them before any window is resolved (never `no_window`), with "<command> 
 every instance. They are `openFile`, `exportBookmarks`, `savePage`, `print`, `printWithSystemDialog`, `newProfile`,
 `clearBrowsingData` (its dialog), `importBrowserData` (the import wizard), `cast` (the device picker), `pinExtensions`
 (its dialog), `autofill` (the suggestions picker), `share` (the share picker or a compose sheet), `emailPageLocation`
-(a Mail compose window), `tabSwitcher`, `openProfileMenu`, `hideElement` (the element picker), `toolTour`,
+(a Mail compose window), `installApp` (a name prompt), `tabSwitcher`, `openProfileMenu`, `hideElement` (the element picker), `toolTour`,
 `showOnboarding`, `reportProblem`, `changeTabIcon` (the icon picker), `caretBrowsing` (its confirmation), `bookmarkAllTabs`
 (its dialog creates the bookmarks only when the person finishes it) and `renameTab` (a pinned tile's rename is a native
 prompt; the socket renames tabs with `apply`'s `tab.rename` op). Checked and

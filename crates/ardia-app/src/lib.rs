@@ -209,6 +209,8 @@ pub mod theme_preset_counts;
 pub mod translate;
 pub mod typed_redirects;
 pub mod undo_reopen;
+pub mod web_app_icon;
+pub mod web_apps;
 pub mod webkit;
 pub mod webui_pages;
 #[cfg(test)]

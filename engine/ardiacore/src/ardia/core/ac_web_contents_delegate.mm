@@ -202,6 +202,10 @@ void ACWebContentsDelegate::RunFileChooser(
     content::RenderFrameHost* render_frame_host,
     scoped_refptr<content::FileSelectListener> listener,
     const blink::mojom::FileChooserParams& params) {
+  if (g_ardia_agent_file_chooser &&
+      g_ardia_agent_file_chooser(render_frame_host, &listener, params)) {
+    return;
+  }
   if (AnswerFileChooserFromHost(render_frame_host, listener, params)) {
     return;
   }
@@ -294,6 +298,17 @@ void ACWebContentsDelegate::CloseContents(content::WebContents* source) {
     return;
   }
   DeleteTabClosedByHost(source);
+}
+
+void ACWebContentsDelegate::LoadingStateChanged(content::WebContents* source,
+                                                bool should_show_loading_ui) {
+  BrowserWebContentsDelegate::LoadingStateChanged(source, should_show_loading_ui);
+  TabBridge* bridge = source ? TabBridge::FromWebContents(source) : nullptr;
+  if (!bridge) {
+    return;
+  }
+  ScopedNotifying notifying(ScopedNotifying::Kind::kNavigation);
+  bridge->SyncLoadingUi();
 }
 
 }

@@ -74,6 +74,7 @@ ARDIACORE_EXPORT
 + (void)closeCastDialog:(int)dialogId;
 + (void)terminateCastRoute:(NSString*)routeId;
 + (void)setAutoPictureInPicture:(BOOL)enabled;
++ (void)setPictureInPictureClosePausesVideo:(BOOL)pauses;
 + (void)setVideoUpscaling:(BOOL)enabled;
 + (void)setVideoUpscalingTestConditions:(NSDictionary<NSString*, NSNumber*>*)conditions;
 @property(class, readonly) NSDictionary<NSString*, id>* videoUpscalingState;
@@ -259,6 +260,7 @@ ARDIACORE_EXPORT
 - (void)tabDidChangeZoom:(ArdiaCoreTab*)tab;
 - (void)tab:(ArdiaCoreTab*)tab didBlockPopup:(NSDictionary<NSString*, NSString*>*)popup;
 - (void)tab:(ArdiaCoreTab*)tab preferredSizeDidChange:(NSSize)size;
+- (void)tab:(ArdiaCoreTab*)tab resizeAcknowledgedAfter:(double)milliseconds;
 - (void)tab:(ArdiaCoreTab*)tab externalAppRequest:(NSDictionary<NSString*, id>*)request;
 - (void)tab:(ArdiaCoreTab*)tab requestsActivation:(NSString*)reason;
 - (void)tab:(ArdiaCoreTab*)tab didChangePictureInPicture:(NSDictionary<NSString*, id>*)state;
@@ -272,6 +274,7 @@ ARDIACORE_EXPORT
     contextMenuCommand:(NSString*)itemId
                   text:(NSString*)selection
              modifiers:(NSDictionary<NSString*, NSNumber*>*)modifiers;
+- (nullable NSString*)tab:(ArdiaCoreTab*)tab linkToCopy:(NSString*)url;
 - (void)tab:(ArdiaCoreTab*)tab shareFromContextMenu:(NSDictionary<NSString*, id>*)share;
 - (void)tab:(ArdiaCoreTab*)tab didShowContextMenu:(NSArray<NSDictionary*>*)items;
 - (nullable NSDictionary<NSString*, id>*)tab:(ArdiaCoreTab*)tab

@@ -6,7 +6,7 @@ vendor="$(cd "$(dirname "$0")/.." && pwd)/vendor"
 UBO_VERSION="1.77.4"
 UBO_SHA256="fe5c6ed9c6edfaf0dce1cff875b2629f647be40b8ac571c1a5f8fece8d22e5c4"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAv1MPdIgJjIsN4Y0N/20GDNPfN4J//aknk5dsH8Y1LBxSnz3Jp/BT187Gub5cv6lee5CUVDmVBa3Yiqow8GMna5KwX+ZP+yc1pt/ewzyNxm2BzoQPgWz+1DgZaahz56/szi1EEtWVYxd3wNxFN4wPDqwV6aqlnV4R3RnxlF1ocw1kDgJ+8BxR1EY+MB+H8bymdef+xB3TNifBZIVmZt81cC3UMOG6KWRTU1wtIXsW+ZqSv5zaeFHLkjG4MPB7EfcMGrvO80ElJBZZLdrTmYOL4uUPsz2Wy6GiPWzpDmzzI9RfsZm11sLiJo63blcPF0Cz3sM0wQfxJPPcQuqkZDReswIDAQAB"
-UBO_PATCH="34"
+UBO_PATCH="35"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 installed() { [ -f "$ubo/.version" ] && [ "$(cat "$ubo/.version")" = "$stamp" ]; }
@@ -179,7 +179,7 @@ patch("js/storage.js",
       "            if ( langs.size !== 0 ) {\n"
       "                re = new RegExp('\\\\b(?:' + Array.from(langs).join('|') + ')\\\\b');")
 patch("js/background.js", "        compiledMagic: 72,", "        compiledMagic: 174,")
-patch("js/background.js", "        selfieMagic: 72,", "        selfieMagic: 173,")
+patch("js/background.js", "        selfieMagic: 72,", "        selfieMagic: 175,")
 for engine in ("Main", "ExtFilteringEngine", "NetFilteringEngine"):
     for call in ("toCache", "fromCache"):
         patch("js/storage.js", f"io.{call}('selfie/static{engine}'", f"io.{call}('selfie/staticArdia2{engine}'")
@@ -420,6 +420,26 @@ patch("js/storage.js",
       "        rawText = µb.ardiaCleanHidingRules(rawText).text;\n"
       "    }\n"
       "    rawText = µb.ardiaWithUnbreakFilters(rawText, details.assetKey);\n")
+list_fixes = r'''
+const ardiaListFixes = new Map([
+    [ 'ublock-filters', [
+        'gumtree.com##html > ins[style*="left:-9999px"][style*="top:-9999px"]:style(display: block !important; visibility: visible !important; height: 250px !important;)',
+        'gumtree.com##+js(nostif, /isConnected.*offsetHeight/)',
+    ] ],
+]);
+
+µb.ardiaWithListFixes = function(rawText, assetKey) {
+    const fixes = ardiaListFixes.get(assetKey);
+    if ( fixes === undefined || typeof rawText !== 'string' ) { return rawText; }
+    return `${rawText}\n${fixes.join('\n')}\n`;
+};
+'''
+patch("js/storage.js",
+      "µb.compileFilters = function(rawText, details = {}) {\n",
+      list_fixes.lstrip("\n") +
+      "\n"
+      "µb.compileFilters = function(rawText, details = {}) {\n"
+      "    rawText = µb.ardiaWithListFixes(rawText, details.assetKey);\n")
 patch("js/start.js",
       "    // Prime the filtering engines before first use.\n",
       "    await µb.ardiaRemoveSplitHidingRules();\n"

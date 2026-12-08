@@ -10,7 +10,7 @@ function bundledUnbreak() {
   const storage = readFileSync(new URL("js/storage.js", VENDOR_EXT), "utf8");
   const code = /^const ardiaUnbreakFilters = [\s\S]*?^µb\.ardiaWithUnbreakFilters = .*$/m.exec(storage)?.[0];
   assert.ok(code, "the bundled storage.js defines the unbreak filters");
-  assert.match(storage, /µb\.compileFilters = function\(rawText, details = \{\}\) \{\n(?:.*\n){0,3}\s+rawText = µb\.ardiaWithUnbreakFilters\(rawText, details\.assetKey\);/);
+  assert.match(storage, /µb\.compileFilters = function\(rawText, details = \{\}\) \{\n(?:.*\n){0,4}\s+rawText = µb\.ardiaWithUnbreakFilters\(rawText, details\.assetKey\);/);
   const ctx = vm.createContext({ µb: {} });
   vm.runInContext(code, ctx);
   return ctx.µb.ardiaWithUnbreakFilters;

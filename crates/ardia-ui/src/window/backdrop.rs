@@ -1,8 +1,13 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{BackdropGradient, BackdropGradients, BackdropLayerSpec, Pixels, Point, Rgba, Window};
+use gpui::{
+    BackdropGradient, BackdropGradients, BackdropLayerSpec, IntoElement, Pixels, Point,
+    RenderImage, Rgba, Window,
+};
 
 use crate::primitives::theme_bridge::blend_backdrops;
+use crate::window::backdrop_fallback::{FallbackBackdrop, GrainKey, GrainPaint};
 use crate::window::motion::Curve;
 
 pub const CROSS_FADE: Duration = Duration::from_millis(ardia_theme::motion::PROFILE_SETTLE_MS);
@@ -18,6 +23,14 @@ pub struct BackdropDriver {
     gradients_shown: Option<BackdropGradients>,
     gradient_fade: Option<(BackdropGradients, Instant)>,
     gradient_override: Option<BackdropGradients>,
+    raster: Option<(FallbackRaster, Arc<RenderImage>)>,
+    grain: Option<(GrainKey, Arc<RenderImage>)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FallbackRaster {
+    backdrop: FallbackBackdrop,
+    size: [u32; 2],
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -53,7 +66,7 @@ fn faded(gradient: &BackdropGradient, alpha: f32) -> BackdropGradient {
     )
 }
 
-fn sample_gradient(gradient: &BackdropGradient, position: f32) -> Rgba {
+pub(crate) fn sample_gradient(gradient: &BackdropGradient, position: f32) -> Rgba {
     let stops = gradient.locations();
     let colors = gradient.colors();
     let upper = stops.partition_point(|&stop| stop < position);
@@ -272,6 +285,100 @@ impl BackdropDriver {
     pub fn lights(&self) -> Option<Point<Pixels>> {
         self.lights
     }
+
+    pub fn fallback_backdrop(&self, window: &Window) -> Option<FallbackBackdrop> {
+        if window.composites_visual_effects() {
+            return None;
+        }
+        Some(FallbackBackdrop {
+            spec: self.shown.or(self.target)?,
+            gradients: self.gradients_shown.unwrap_or(self.gradients),
+            active: crate::window::looks_active(window),
+        })
+    }
+
+    pub fn fallback_image(&self) -> Option<&Arc<RenderImage>> {
+        self.raster.as_ref().map(|(_, image)| image)
+    }
+
+    pub fn fallback_grain(&self) -> Option<(GrainKey, &Arc<RenderImage>)> {
+        self.grain.as_ref().map(|(key, image)| (*key, image))
+    }
+
+    pub fn fallback(&mut self, window: &mut Window) -> Option<impl IntoElement + use<>> {
+        let Some(backdrop) = self.fallback_backdrop(window) else {
+            self.retire_raster(None, window);
+            self.retire_grain(None, window);
+            return None;
+        };
+        let viewport = window.viewport_size();
+        let size = [f32::from(viewport.width), f32::from(viewport.height)]
+            .map(|side| side.round().max(1.0));
+        let key = FallbackRaster {
+            backdrop,
+            size: size.map(|side| side as u32),
+        };
+        let image = match &self.raster {
+            Some((shown, image)) if *shown == key => Arc::clone(image),
+            _ => {
+                let image = backdrop.image(size);
+                self.retire_raster(Some((key, Arc::clone(&image))), window);
+                image
+            }
+        };
+        let grain = self.grain_paint(&backdrop, window);
+        Some(crate::window::backdrop_fallback::element(image, grain))
+    }
+
+    fn grain_paint(
+        &mut self,
+        backdrop: &FallbackBackdrop,
+        window: &mut Window,
+    ) -> Option<GrainPaint> {
+        let Some(key) = backdrop.grain_key(window.scale_factor()) else {
+            self.retire_grain(None, window);
+            return None;
+        };
+        let image = match &self.grain {
+            Some((shown, image)) if *shown == key => Arc::clone(image),
+            _ => {
+                let image = crate::window::backdrop_fallback::grain_image(key);
+                self.retire_grain(Some((key, Arc::clone(&image))), window);
+                image
+            }
+        };
+        Some(GrainPaint {
+            image,
+            points: key.texture.points(),
+            opacity: backdrop.grain_opacity(),
+        })
+    }
+
+    fn retire_raster(
+        &mut self,
+        next: Option<(FallbackRaster, Arc<RenderImage>)>,
+        window: &mut Window,
+    ) {
+        let Some((_, stale)) = std::mem::replace(&mut self.raster, next) else {
+            return;
+        };
+        drop_next_frame(stale, window);
+    }
+
+    fn retire_grain(&mut self, next: Option<(GrainKey, Arc<RenderImage>)>, window: &mut Window) {
+        let Some((_, stale)) = std::mem::replace(&mut self.grain, next) else {
+            return;
+        };
+        drop_next_frame(stale, window);
+    }
+}
+
+fn drop_next_frame(stale: Arc<RenderImage>, window: &mut Window) {
+    window.on_next_frame(move |window, _| {
+        if let Err(error) = window.drop_image(stale) {
+            log::warn!("the old window backdrop could not be freed: {error:#}");
+        }
+    });
 }
 
 #[cfg(test)]

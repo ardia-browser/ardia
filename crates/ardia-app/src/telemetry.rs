@@ -206,6 +206,7 @@ pub fn start(data_dir: &Path, scratch: bool, has_saved_session: bool) {
     ardia_telemetry::consent::on_period_change(|| {
         crate::webkit::telemetry::set_allowed(crate::counted::current_period().is_some());
         share_native_consent();
+        ardia_profile::notify_consent_change();
     });
     warm_off_main();
     let mut launch_props = launch_props(recorded_engine_match().as_deref());
@@ -688,8 +689,7 @@ pub(crate) mod test_client {
                 at_ns: 1,
                 us: 600_000,
                 culprit: span.name(),
-                input_wait_us: 0,
-                action_in_flight: "none",
+                ..ardia_profile::Hang::default()
             };
             let raw =
                 ardia_profile::report::freeze_event(&hang, std::time::Duration::from_secs(10));
@@ -706,8 +706,7 @@ pub(crate) mod test_client {
                 at_ns: 1,
                 us: 600_000,
                 culprit: name,
-                input_wait_us: 0,
-                action_in_flight: "none",
+                ..ardia_profile::Hang::default()
             };
             let raw =
                 ardia_profile::report::freeze_event(&hang, std::time::Duration::from_secs(10));

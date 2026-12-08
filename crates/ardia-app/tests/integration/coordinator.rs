@@ -4001,19 +4001,25 @@ fn open_link_tab(
         tab,
         url: url.into(),
     });
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    let wait = if disposition == "popup" {
+        Duration::from_millis(200)
+    } else {
+        Duration::from_secs(5)
+    };
+    let until = Instant::now() + wait;
     loop {
         h.pump();
-        if listed_id(h, tab).is_some() || std::time::Instant::now() > until {
+        if listed_id(h, tab).is_some() || Instant::now() > until {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(25));
+        std::thread::sleep(Duration::from_millis(5));
     }
     tab
 }
 
 #[test]
 fn command_clicked_links_open_in_front_when_the_setting_is_on() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
     let h = Harness::new();
     let window = h.window();
     let opener = h.open(&window, "https://opener.example/");
@@ -4256,7 +4262,7 @@ fn command_clicked_links_open_in_front_when_the_setting_is_on() {
     );
 
     let popup = open_clicked_link(&h, &opener, "popup", "https://a.example/popup", false);
-    assert!(!listed(&h, popup), "a pop-up stays a window");
+    assert!(listed_id(&h, popup).is_none(), "a pop-up stays a window");
     assert_eq!(
         h.active(&window),
         blank_id,

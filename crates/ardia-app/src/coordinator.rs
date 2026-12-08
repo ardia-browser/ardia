@@ -535,6 +535,7 @@ pub struct AppCoordinator {
     #[cfg(any(unix, windows))]
     control_socket_start: Mutex<()>,
     pub(crate) file_arms: Arc<crate::file_arms::FileArms>,
+    pub(crate) native_menu_open: AtomicBool,
     pub(crate) retiring_owner: u64,
 }
 
@@ -666,6 +667,7 @@ impl AppCoordinator {
             #[cfg(any(unix, windows))]
             control_socket_start: Mutex::new(()),
             file_arms: Arc::default(),
+            native_menu_open: AtomicBool::new(false),
         });
         coordinator.bridge.lock().launch_cards = launch_cards(&coordinator.store.snapshot());
         coordinator.watch_control_writes();
@@ -5889,6 +5891,10 @@ impl UiHost for AppCoordinator {
             .pages_to_refocus
             .remove(window)
             .unwrap_or_default()
+    }
+
+    fn native_menu_open(&self) -> bool {
+        self.native_menu_open.load(Ordering::Acquire)
     }
 
     fn set_page_inert(&self, window: WindowId, inert: bool) {

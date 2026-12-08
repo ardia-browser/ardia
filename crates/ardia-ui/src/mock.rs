@@ -372,6 +372,7 @@ struct Recorded {
     settings_replies: Vec<(String, Result<serde_json::Value, String>)>,
     menu_pick: Option<Option<String>>,
     held_menus: Option<Vec<futures::channel::oneshot::Sender<Option<String>>>>,
+    native_menu_open: bool,
     prompt_answer: Option<Option<String>>,
     arc_themes: Vec<crate::host::ArcThemeChoice>,
     open_when_done: Vec<String>,
@@ -531,8 +532,15 @@ impl MockUiHost {
     }
 
     pub fn close_menu(&self, keys_up: bool) {
-        self.recorded.lock().switcher_keys_up = keys_up;
+        let mut recorded = self.recorded.lock();
+        recorded.switcher_keys_up = keys_up;
+        recorded.native_menu_open = false;
+        drop(recorded);
         self.signal.emit(HostTopics::MENU_CLOSED);
+    }
+
+    pub fn set_native_menu_open(&self, open: bool) {
+        self.recorded.lock().native_menu_open = open;
     }
 
     pub fn note_launch(&self) {
@@ -2408,6 +2416,15 @@ impl UiHost for MockUiHost {
     fn native_menus(&self) -> bool {
         let recorded = self.recorded.lock();
         recorded.menu_pick.is_some() || recorded.held_menus.is_some()
+    }
+
+    fn native_menu_open(&self) -> bool {
+        let recorded = self.recorded.lock();
+        recorded.native_menu_open
+            || recorded
+                .held_menus
+                .as_ref()
+                .is_some_and(|held| !held.is_empty())
     }
 
     fn prompt_in_window(

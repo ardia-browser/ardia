@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use ardia_ui::host_data::HostTopics;
 
@@ -6,8 +7,15 @@ use crate::coordinator::AppCoordinator;
 
 pub fn install(coordinator: &Arc<AppCoordinator>) {
     let weak = Arc::downgrade(coordinator);
-    observe(move || {
+    observe("NSMenuDidBeginTrackingNotification", move || {
         if let Some(coordinator) = weak.upgrade() {
+            coordinator.native_menu_open.store(true, Ordering::Release);
+        }
+    });
+    let weak = Arc::downgrade(coordinator);
+    observe("NSMenuDidEndTrackingNotification", move || {
+        if let Some(coordinator) = weak.upgrade() {
+            coordinator.native_menu_open.store(false, Ordering::Release);
             coordinator.signal.emit(HostTopics::MENU_CLOSED);
         }
     });
@@ -31,7 +39,7 @@ pub fn switcher_keys_held(_binding: ardia_state::shortcuts::Modifiers) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn observe(closed: impl Fn() + 'static) {
+fn observe(notification: &str, handler: impl Fn() + 'static) {
     use std::ptr::NonNull;
 
     use block2::RcBlock;
@@ -47,8 +55,8 @@ fn observe(closed: impl Fn() + 'static) {
         let (Some(center), Some(queue)) = (center, queue) else {
             return;
         };
-        let block = RcBlock::new(move |_: NonNull<AnyObject>| closed());
-        let name = NSString::from_str("NSMenuDidEndTrackingNotification");
+        let block = RcBlock::new(move |_: NonNull<AnyObject>| handler());
+        let name = NSString::from_str(notification);
         let nothing: *const AnyObject = std::ptr::null();
         let observer: Option<Retained<AnyObject>> = msg_send![
             &*center,
@@ -63,4 +71,4 @@ fn observe(closed: impl Fn() + 'static) {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn observe(_closed: impl Fn() + 'static) {}
+fn observe(_notification: &str, _handler: impl Fn() + 'static) {}

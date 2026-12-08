@@ -111,9 +111,12 @@ pub fn show_native(
     let Some(reply) = host.show_menu(items) else {
         return false;
     };
+    let hold = crate::window::hover_hold::native_menu_hold(window.window_handle().window_id());
     window
         .spawn(cx, async move |cx| {
-            let Ok(Some(id)) = reply.await else {
+            let answer = reply.await;
+            drop(hold);
+            let Ok(Some(id)) = answer else {
                 return;
             };
             let Some(index) = picked_index(&id, &ids) else {

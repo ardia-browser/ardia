@@ -680,6 +680,7 @@ pub struct PillButton {
     height: Option<f32>,
     glyph: Option<Icon>,
     disabled: bool,
+    keyboard: bool,
     p: Palette,
     on_click: Option<ClickHandler>,
 }
@@ -695,9 +696,15 @@ impl PillButton {
             height: None,
             glyph: None,
             disabled: false,
+            keyboard: false,
             p: *p,
             on_click: None,
         }
+    }
+
+    pub fn keyboard(mut self) -> Self {
+        self.keyboard = true;
+        self
     }
 
     pub fn chip(mut self) -> Self {
@@ -759,6 +766,10 @@ impl RenderOnce for PillButton {
         let chip = self.tone == PillTone::Chip;
         let enabled = chip || !self.disabled;
         let (height, corner) = self.metrics();
+        let focus = self
+            .keyboard
+            .then(|| keyboard_focus(&self.id, enabled, window, cx));
+        let ring = focus.as_ref().is_some_and(|focus| focus.is_focused(window));
         let (element, shown) = interactive(
             self.id,
             Some(CONTROL_PRESS_SCALE),
@@ -808,10 +819,22 @@ impl RenderOnce for PillButton {
             clicks(element, self.on_click.filter(|_| enabled), Some(self.title)),
             enabled,
         )
+        .when_some(focus, |this, focus| {
+            this.track_focus(&focus)
+                .on_key_down(|event: &gpui::KeyDownEvent, _, cx| {
+                    if presses_focused_button(&event.keystroke) {
+                        cx.stop_propagation();
+                    }
+                })
+        })
         .aria_disabled(!enabled)
         .flex_none()
+        .relative()
         .when(!enabled, |this| this.opacity(DISABLED_OPACITY))
         .child(press_scaled(body, shown.scale))
+        .when(ring, |this| {
+            this.child(focus_ring(self.p.form_accent, corner, false))
+        })
     }
 }
 

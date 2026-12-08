@@ -1291,7 +1291,7 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
             .text_size(px(crate::primitives::tokens::type_size::large()))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.text)
-            .child("This tab needs to reload"),
+            .child(crate::i18n::t("This tab needs to reload")),
     )
     .child(
         div()
@@ -1300,7 +1300,9 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
             .text_size(px(crate::primitives::tokens::type_size::body()))
             .text_center()
             .text_color(p.text_secondary)
-            .child("Something went wrong with this tab. Reloading often fixes it."),
+            .child(crate::i18n::t(
+                "Something went wrong with this tab. Reloading often fixes it.",
+            )),
     )
     .child(
         PushButton::new("sad-tab-reload", "Reload", p)
@@ -1559,14 +1561,16 @@ fn unresponsive_dialog(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {
                         .text_size(px(crate::primitives::tokens::type_size::title()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
-                        .child("Page Unresponsive"),
+                        .child(crate::i18n::t("Page Unresponsive")),
                 )
                 .child(
                     div()
                         .mt(px(space::S))
                         .text_size(px(crate::primitives::tokens::type_size::small()))
                         .text_color(p.text_secondary)
-                        .child("You can wait for it to become responsive or exit the page."),
+                        .child(crate::i18n::t(
+                            "You can wait for it to become responsive or exit the page.",
+                        )),
                 )
                 .child(
                     div()

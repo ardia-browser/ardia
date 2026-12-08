@@ -332,6 +332,7 @@ struct Recorded {
     calls: Vec<HostCall>,
     report: Option<Arc<crate::report::state::ReportView>>,
     official_plugins: Option<Vec<crate::host::OfficialPlugin>>,
+    official_plugins_calls: usize,
     updater: Option<crate::host::UpdaterState>,
     pending_update: Option<crate::host::PendingUpdate>,
     staged: Staged,
@@ -385,6 +386,7 @@ struct Recorded {
     settings_replies: Vec<(String, Result<serde_json::Value, String>)>,
     menu_pick: Option<Option<String>>,
     held_menus: Option<Vec<futures::channel::oneshot::Sender<Option<String>>>>,
+    native_menu_open: bool,
     prompt_answer: Option<Option<String>>,
     arc_themes: Vec<crate::host::ArcThemeChoice>,
     open_when_done: Vec<String>,
@@ -544,8 +546,15 @@ impl MockUiHost {
     }
 
     pub fn close_menu(&self, keys_up: bool) {
-        self.recorded.lock().switcher_keys_up = keys_up;
+        let mut recorded = self.recorded.lock();
+        recorded.switcher_keys_up = keys_up;
+        recorded.native_menu_open = false;
+        drop(recorded);
         self.signal.emit(HostTopics::MENU_CLOSED);
+    }
+
+    pub fn set_native_menu_open(&self, open: bool) {
+        self.recorded.lock().native_menu_open = open;
     }
 
     pub fn note_launch(&self) {
@@ -739,9 +748,20 @@ impl MockUiHost {
         plugins: Option<Vec<crate::host::OfficialPlugin>>,
         failure: Option<String>,
     ) {
-        let mut recorded = self.recorded.lock();
-        recorded.official_plugins = plugins;
-        recorded.official_failure = failure;
+        {
+            let mut recorded = self.recorded.lock();
+            recorded.official_plugins = plugins;
+            recorded.official_failure = failure;
+        }
+        self.signal.emit(crate::host_data::HostTopics::PLUGINS);
+    }
+
+    pub fn official_plugins_calls(&self) -> usize {
+        self.recorded.lock().official_plugins_calls
+    }
+
+    pub fn reset_official_plugins_calls(&self) {
+        self.recorded.lock().official_plugins_calls = 0;
     }
 
     pub fn fresh() -> Arc<Self> {
@@ -1046,12 +1066,21 @@ impl MockUiHost {
     }
 
     pub fn resolve_menu(&self, pick: Option<String>) -> bool {
-        let sender = self
-            .recorded
-            .lock()
-            .held_menus
-            .as_mut()
-            .and_then(|held| (!held.is_empty()).then(|| held.remove(0)));
+        let sender = {
+            let mut recorded = self.recorded.lock();
+            let sender = recorded
+                .held_menus
+                .as_mut()
+                .and_then(|held| (!held.is_empty()).then(|| held.remove(0)));
+            if recorded
+                .held_menus
+                .as_ref()
+                .is_none_or(|held| held.is_empty())
+            {
+                recorded.native_menu_open = false;
+            }
+            sender
+        };
         if let Some(sender) = sender {
             let _ = sender.send(pick);
             true
@@ -1411,7 +1440,9 @@ impl UiHost for MockUiHost {
     }
 
     fn official_plugins(&self) -> Option<Vec<crate::host::OfficialPlugin>> {
-        self.recorded.lock().official_plugins.clone()
+        let mut recorded = self.recorded.lock();
+        recorded.official_plugins_calls += 1;
+        recorded.official_plugins.clone()
     }
 
     fn install_official_plugin(
@@ -1419,21 +1450,26 @@ impl UiHost for MockUiHost {
         name: String,
     ) -> Option<futures::channel::oneshot::Receiver<Result<(), String>>> {
         let (answer, reply) = futures::channel::oneshot::channel();
-        let mut recorded = self.recorded.lock();
-        let result = match recorded.official_failure.clone() {
-            Some(reason) => Err(reason),
-            None => {
-                if let Some(plugin) = recorded
-                    .official_plugins
-                    .iter_mut()
-                    .flatten()
-                    .find(|p| p.name == name)
-                {
-                    plugin.state = crate::host::OfficialPluginState::Installed;
+        let result = {
+            let mut recorded = self.recorded.lock();
+            match recorded.official_failure.clone() {
+                Some(reason) => Err(reason),
+                None => {
+                    if let Some(plugin) = recorded
+                        .official_plugins
+                        .iter_mut()
+                        .flatten()
+                        .find(|p| p.name == name)
+                    {
+                        plugin.state = crate::host::OfficialPluginState::Installed;
+                    }
+                    Ok(())
                 }
-                Ok(())
             }
         };
+        if result.is_ok() {
+            self.signal.emit(crate::host_data::HostTopics::PLUGINS);
+        }
         let _ = answer.send(result);
         Some(reply)
     }
@@ -2436,6 +2472,7 @@ impl UiHost for MockUiHost {
         let mut recorded = self.recorded.lock();
         if let Some(held) = recorded.held_menus.as_mut() {
             held.push(answer);
+            recorded.native_menu_open = true;
             recorded.calls.push(HostCall::ShowMenu(items));
             return Some(reply);
         }
@@ -2448,6 +2485,10 @@ impl UiHost for MockUiHost {
     fn native_menus(&self) -> bool {
         let recorded = self.recorded.lock();
         recorded.menu_pick.is_some() || recorded.held_menus.is_some()
+    }
+
+    fn native_menu_open(&self) -> bool {
+        self.recorded.lock().native_menu_open
     }
 
     fn prompt_in_window(

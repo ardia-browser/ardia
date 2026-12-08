@@ -5756,6 +5756,10 @@ impl UiHost for AppCoordinator {
         self.reader_status_of(tab_id)
     }
 
+    fn installed_app(&self, tab_id: &TabId) -> Option<String> {
+        self.installed_app_for(tab_id).map(|app| app.name)
+    }
+
     fn toggle_reader(&self, tab_id: TabId) {
         self.toggle_reader_in(&tab_id);
     }

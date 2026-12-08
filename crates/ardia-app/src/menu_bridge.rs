@@ -21,6 +21,7 @@ pub const IDC_EMAIL_PAGE_LOCATION: i32 = 35006;
 pub const IDC_BASIC_PRINT: i32 = 35007;
 pub const IDC_TASK_MANAGER: i32 = 40006;
 pub const IDC_INSTALL_PWA: i32 = 40254;
+pub const IDC_OPEN_IN_PWA_WINDOW: i32 = 34055;
 pub const IDC_CARET_BROWSING_TOGGLE: i32 = 40260;
 
 pub const RELEASE_NOTES_URL: &str = "https://ardia.dev/release-notes";

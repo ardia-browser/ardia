@@ -10,7 +10,8 @@ use ardia_ui::PageCommand;
 
 use crate::coordinator::AppCoordinator;
 use crate::menu_bridge::{
-    IDC_BASIC_PRINT, IDC_INSTALL_PWA, IDC_PRINT, IDC_SAVE_PAGE, IDC_VIEW_SOURCE, focused_window,
+    IDC_BASIC_PRINT, IDC_INSTALL_PWA, IDC_OPEN_IN_PWA_WINDOW, IDC_PRINT, IDC_SAVE_PAGE,
+    IDC_VIEW_SOURCE, focused_window,
 };
 use crate::webkit::page_file;
 
@@ -82,6 +83,7 @@ pub fn chrome_command_for(command: PageCommand) -> i32 {
         PageCommand::PrintWithSystemDialog => IDC_BASIC_PRINT,
         PageCommand::SavePage => IDC_SAVE_PAGE,
         PageCommand::InstallPageAsApp => IDC_INSTALL_PWA,
+        PageCommand::OpenInApp => IDC_OPEN_IN_PWA_WINDOW,
         PageCommand::ViewSource => IDC_VIEW_SOURCE,
     }
 }
@@ -105,6 +107,36 @@ impl AppCoordinator {
             {
                 return Err("incognito pages can't be installed as apps".into());
             }
+        }
+        if command == PageCommand::OpenInApp {
+            ardia_telemetry::counts::count("open_in_app");
+            if self.internal_page_of(tab).is_some() {
+                return Err("Ardia's own pages don't support this command".into());
+            }
+            if self.runs_in_webkit(tab) {
+                return self.run_webkit_page_command(tab, command);
+            }
+            let (Some(engine), Some(engine_tab)) = (self.engine(), self.engine_tab(tab)) else {
+                return Err("the page isn't open in the engine".into());
+            };
+            let reparented = match engine.tab_action(
+                engine_tab,
+                TabAction::ExecuteChromeCommand {
+                    command: IDC_OPEN_IN_PWA_WINDOW,
+                },
+            ) {
+                Ok(reparented) => reparented,
+                Err(EngineError::Unsupported(_)) => false,
+                Err(problem) => return Err(problem.to_string()),
+            };
+            if reparented {
+                return Ok(());
+            }
+            if let Some(app) = self.installed_app_for(tab) {
+                self.open_installed_app(&app);
+                return Ok(());
+            }
+            return Err("the page isn't an installed app".into());
         }
         if self.internal_page_of(tab).is_some() {
             return Err("Ardia's own pages don't support this command".into());
@@ -139,10 +171,14 @@ impl AppCoordinator {
             PageCommand::ViewSource => return self.open_source_url(tab),
             PageCommand::Print | PageCommand::PrintWithSystemDialog => page_file::print(tab),
             PageCommand::SavePage => self.save_webkit_page(tab)?,
-            PageCommand::InstallPageAsApp => {
+            PageCommand::OpenInApp | PageCommand::InstallPageAsApp => {
                 self.show_page_command_toast(
                     tab,
-                    "This page can't be installed as an app",
+                    if command == PageCommand::OpenInApp {
+                        "This page can't open in an app"
+                    } else {
+                        "This page can't be installed as an app"
+                    },
                     ToastKind::Error,
                 );
                 return Ok(());

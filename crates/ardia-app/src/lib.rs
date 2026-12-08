@@ -81,6 +81,7 @@ pub mod import_apply;
 pub mod import_clash;
 pub mod import_readers;
 pub mod import_run;
+pub mod installed_apps;
 pub mod instance;
 pub mod internal_pages;
 pub mod intro_music;

@@ -818,6 +818,11 @@ pub trait UiHost: Send + Sync + 'static {
         ReaderStatus::default()
     }
 
+    fn installed_app(&self, tab_id: &TabId) -> Option<String> {
+        let _ = tab_id;
+        None
+    }
+
     fn toggle_reader(&self, tab_id: TabId) {
         let _ = tab_id;
     }
@@ -1645,6 +1650,7 @@ pub enum PageCommand {
     PrintWithSystemDialog,
     SavePage,
     InstallPageAsApp,
+    OpenInApp,
     ViewSource,
 }
 

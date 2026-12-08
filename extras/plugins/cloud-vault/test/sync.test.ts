@@ -360,18 +360,37 @@ test("deleting a login while its first upload is in flight deletes it on the ser
   assert.equal(b.vault.items.has(item.id), false);
 });
 
-test("pull stops after MAX_PULL_PAGES even when a hostile server streams endless damaged revisions", async () => {
+test("rejected replies never advance the cursor, and pull still stops at MAX_PULL_PAGES", async () => {
   const { a, item, user } = await synced("endless@example.com");
   const base = user.items.get(item.id)!;
-  let calls = 0;
-  a.api.pull = async (since) => {
-    calls++;
+  const start = a.vault.state.cursor;
+  let damagedCalls = 0;
+  const honest = a.api.pull.bind(a.api);
+  a.api.pull = async () => {
+    damagedCalls++;
     return {
-      items: [{ ...base, id: `forged-${String(calls).padStart(12, "0")}`, version: 1, revision: since + 1, data: tamper(base.data) }],
+      items: [{ ...base, id: "forged-000000000001", version: 1, revision: Number.MAX_SAFE_INTEGER, data: tamper(base.data) }],
+      nextRevision: Number.MAX_SAFE_INTEGER,
+      hasMore: true,
+    };
+  };
+  await pull(a.vault, a.api);
+  assert.equal(damagedCalls, 1);
+  assert.equal(a.vault.state.cursor, start);
+  a.api.pull = honest;
+  const fresh = await a.vault.save("note", { title: "After", body: "ok" });
+  await syncNow(a.vault, a.api);
+  assert.equal(a.vault.items.has(fresh.id), true);
+
+  let validCalls = 0;
+  a.api.pull = async (since) => {
+    validCalls++;
+    return {
+      items: [{ ...base, revision: since + 1 }],
       nextRevision: since + 1,
       hasMore: true,
     };
   };
   await pull(a.vault, a.api);
-  assert.equal(calls, MAX_PULL_PAGES);
+  assert.equal(validCalls, MAX_PULL_PAGES);
 });

@@ -8,7 +8,7 @@ export class SyncProtocolError extends Error {
   }
 }
 
-export type CheckedPage = { items: unknown[]; cursor: number; hasMore: boolean };
+export type CheckedPage = { items: unknown[]; hasMore: boolean };
 
 function positive(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 1;
@@ -21,9 +21,8 @@ export function wellFormed(value: unknown): value is Envelope {
   return positive(envelope.version) && positive(envelope.revision);
 }
 
-export function checkedPage(raw: unknown, since: number): CheckedPage {
+export function checkedPage(raw: unknown): CheckedPage {
   const page = (raw ?? {}) as Record<string, unknown>;
   if (!Array.isArray(page.items) || typeof page.hasMore !== "boolean") throw new SyncProtocolError("the server sent a sync page Cloud Vault can't read");
-  const cursor = page.items.reduce<number>((top, item) => (wellFormed(item) ? Math.max(top, item.revision) : top), since);
-  return { items: page.items, cursor, hasMore: page.hasMore };
+  return { items: page.items, hasMore: page.hasMore };
 }

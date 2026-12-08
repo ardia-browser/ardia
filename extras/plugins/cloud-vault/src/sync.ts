@@ -85,14 +85,25 @@ function behind(pending: Pending | undefined, envelope: Envelope): boolean {
   return !!pending && envelope.version > pending.baseVersion;
 }
 
-export async function apply(vault: Vault, txn: Txn, envelopes: unknown[], resolutions: Resolution[]): Promise<number> {
+export type ApplyResult = { changed: number; cursor: number };
+
+export async function apply(vault: Vault, txn: Txn, envelopes: unknown[], resolutions: Resolution[], since = txn.state.cursor): Promise<ApplyResult> {
   let changed = 0;
+  let cursor = since;
+  let rejected = false;
   for (const raw of envelopes) {
-    if (!raw || typeof raw !== "object") continue;
+    if (!raw || typeof raw !== "object") {
+      rejected = true;
+      continue;
+    }
     const pending = wellFormed(raw) ? txn.state.pending[raw.id] : undefined;
-    if (wellFormed(raw) && checkRollback(txn.state, raw) === "same" && !behind(pending, raw)) continue;
+    if (wellFormed(raw) && checkRollback(txn.state, raw) === "same" && !behind(pending, raw)) {
+      if (!rejected) cursor = Math.max(cursor, raw.revision);
+      continue;
+    }
     const checked = await check(vault, raw);
     if (!checked.ok || !wellFormed(raw)) {
+      rejected = true;
       reject(vault, txn, raw);
       continue;
     }
@@ -108,13 +119,14 @@ export async function apply(vault: Vault, txn: Txn, envelopes: unknown[], resolu
     }
     txn.state.envelopes[envelope.id] = envelope;
     changed++;
+    if (!rejected) cursor = Math.max(cursor, envelope.revision);
     const settled = !txn.state.pending[envelope.id];
     txn.after.push(() => {
       vault.rejected.delete(envelope.id);
       if (settled) vault.show(envelope, checked.payload);
     });
   }
-  return changed;
+  return { changed, cursor };
 }
 
 export const MAX_PULL_PAGES = 100;
@@ -123,13 +135,14 @@ export async function pull(vault: Vault, api: VaultApi, resolutions: Resolution[
   let pulled = 0;
   for (let pages = 0; pages < MAX_PULL_PAGES; pages++) {
     const since = vault.state.cursor;
-    const page = checkedPage(await api.pull(since, PULL_PAGE), since);
-    pulled += await vault.transact(async (txn) => {
-      const changed = await apply(vault, txn, page.items, resolutions);
-      txn.state.cursor = Math.max(txn.state.cursor, page.cursor);
-      return changed;
+    const page = checkedPage(await api.pull(since, PULL_PAGE));
+    const applied = await vault.transact(async (txn) => {
+      const done = await apply(vault, txn, page.items, resolutions, since);
+      txn.state.cursor = Math.max(txn.state.cursor, done.cursor);
+      return done;
     });
-    if (!page.hasMore || page.cursor <= since) return pulled;
+    pulled += applied.changed;
+    if (!page.hasMore || applied.cursor <= since) return pulled;
   }
   return pulled;
 }
@@ -214,12 +227,12 @@ export async function push(vault: Vault, api: VaultApi, resolutions: Resolution[
     const since = vault.state.cursor;
     try {
       const result = await api.sync(since, batch);
-      const page = checkedPage(result, since);
+      const page = checkedPage(result);
       const applied = Array.isArray(result.applied) ? result.applied.filter((envelope) => wellFormed(envelope) && sent.has(envelope.id)) : [];
       await vault.transact(async (txn) => {
-        await apply(vault, txn, applied, resolutions);
-        await apply(vault, txn, page.items, resolutions);
-        txn.state.cursor = Math.max(txn.state.cursor, page.cursor);
+        const own = await apply(vault, txn, applied, resolutions, since);
+        const remote = await apply(vault, txn, page.items, resolutions, own.cursor);
+        txn.state.cursor = Math.max(txn.state.cursor, remote.cursor);
       });
       if (page.hasMore) await pull(vault, api, resolutions);
       const count = batch.filter((change) => landed(vault.state, change)).length;

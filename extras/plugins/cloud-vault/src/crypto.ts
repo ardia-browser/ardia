@@ -1,3 +1,4 @@
+import type { Kdf } from "../../../../apps/vault/src/auth.ts";
 import type { CryptoBackend } from "./backend.ts";
 import { concat, fromBase64, fromUtf8, toBase64Url, utf8, wipe } from "./bytes.ts";
 
@@ -14,7 +15,7 @@ export const MAX_KDF_ITERATIONS = 10_000_000;
 export const PAD_BLOCK = 256;
 export const MAX_ITEM_PLAINTEXT = 48 * 1024;
 
-export type KdfParams = { algorithm: "pbkdf2-sha256"; iterations: number; salt: string };
+export type KdfParams = Kdf;
 
 export type AccountKeys = { authKey: Uint8Array; wrapKey: Uint8Array };
 

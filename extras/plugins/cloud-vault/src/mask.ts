@@ -5,10 +5,15 @@ export function masked(secret: string): string {
 }
 
 export function maskedEdit(secret: string, shown: string): string {
-  let kept = 0;
-  while (kept < shown.length && shown[kept] === BULLET) kept++;
-  const typed = shown.slice(kept).split(BULLET).join("");
-  return secret.slice(0, Math.min(kept, secret.length)) + typed;
+  let head = 0;
+  while (head < shown.length && shown[head] === BULLET) head++;
+  if (head === shown.length) return secret.slice(0, Math.min(head, secret.length));
+  let tail = 0;
+  while (tail < shown.length - head && shown[shown.length - 1 - tail] === BULLET) tail++;
+  const typed = shown.slice(head, shown.length - tail).split(BULLET).join("");
+  const keptHead = Math.min(head, secret.length);
+  const keptTail = Math.min(tail, secret.length - keptHead);
+  return secret.slice(0, keptHead) + typed + (keptTail > 0 ? secret.slice(secret.length - keptTail) : "");
 }
 
 export function hostLabel(url: string | null | undefined): string {

@@ -70,6 +70,8 @@ public final class WebTab: DiscardablePage, Identifiable {
     didSet { if failure == nil { failureReason = nil } }
   }
   public private(set) var failureReason: PageNetworkReason?
+  @ObservationIgnored private var failedAddress: URL?
+  @ObservationIgnored private var refusedSite: UntrustedSite?
   public private(set) var pageZoom = 1.0
   public private(set) var isFindingInPage = false
   public private(set) var navigationGeneration = 0
@@ -227,11 +229,35 @@ public final class WebTab: DiscardablePage, Identifiable {
     processRecovery.reloadStarted()
   }
 
+  public var canVisitDespiteCertificate: Bool { failure != nil && refusedSite != nil }
+
+  @discardableResult
+  public func visitDespiteCertificate() -> Bool {
+    guard failure != nil, let site = refusedSite, let address = failedAddress, let webView else { return false }
+    engine?.certificateExceptions.allow(site, isPrivate: isPrivate)
+    failure = nil
+    navigationGeneration += 1
+    webView.load(URLRequest(url: address))
+    return true
+  }
+
+  nonisolated static func leafCertificate(of trust: Any?) -> Data? {
+    guard let trust, CFGetTypeID(trust as CFTypeRef) == SecTrustGetTypeID() else { return nil }
+    let chain = SecTrustCopyCertificateChain(trust as! SecTrust) as? [SecCertificate]
+    return chain?.first.map { SecCertificateCopyData($0) as Data }
+  }
+
   public func reload() {
+    let retrying = failure == nil ? nil : failedAddress
     failure = nil
     processRecovery.personReloaded()
     guard let webView else {
       reviveForPerson()
+      return
+    }
+    if let retrying {
+      navigationGeneration += 1
+      webView.load(URLRequest(url: retrying))
       return
     }
     restartAfterProcessEnded(in: webView)
@@ -557,7 +583,7 @@ public final class WebTab: DiscardablePage, Identifiable {
   private func securityChanged(_ webView: WKWebView) {
     let next: PageSecurity
     switch webView.url?.scheme?.lowercased() {
-    case "https": next = webView.hasOnlySecureContent ? .secure : .mixed
+    case "https": next = engine?.certificateExceptions.covers(webView.url, isPrivate: isPrivate) == true ? .insecure : webView.hasOnlySecureContent ? .secure : .mixed
     case "http": next = .insecure
     default: next = .none
     }
@@ -595,18 +621,33 @@ public final class WebTab: DiscardablePage, Identifiable {
     return .allow
   }
 
-  fileprivate func decidePolicy(for response: WKNavigationResponse) -> WKNavigationResponsePolicy {
+  fileprivate func decidePolicy(for response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
     let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
     let wanted = ResponseDownload.wanted(
       canShow: response.canShowMIMEType, mainFrame: response.isForMainFrame, disposition: disposition, response: response.response.url, page: webView?.url
     )
-    return wanted ? .download : .allow
+    guard wanted else { return .allow }
+    let canView = response.canShowMIMEType && response.isForMainFrame
+    let name = ResponseDownload.shownName(suggested: response.response.suggestedFilename, url: response.response.url)
+    let source = BrowserURL.host(of: response.response.url?.absoluteString ?? "") ?? host ?? ""
+    switch await askToDownload(name, canView: canView, from: source) {
+    case .accepted: return .download
+    default: return canView ? .allow : .cancel
+    }
+  }
+
+  fileprivate func askToDownload(_ name: String, canView: Bool, from source: String) async -> PageRequest.Answer {
+    await withCheckedContinuation { continuation in
+      handle(PageRequest(kind: .download(fileName: name, canView: canView), host: source) { continuation.resume(returning: $0) })
+    }
   }
 
   fileprivate func didStartNavigation() {
     passwordDocumentFailed = false
     navigationGeneration += 1
     failure = nil
+    failedAddress = nil
+    refusedSite = nil
     snapshotTask?.cancel()
     snapshotTask = nil
     engine?.snapshots.invalidateCapture(for: id)
@@ -691,10 +732,12 @@ public final class WebTab: DiscardablePage, Identifiable {
     if error.domain == WKError.errorDomain && error.code == 102 { return }
     if error.domain == "WebKitErrorDomain" && (error.code == 102 || error.code == 204) { return }
     passwordDocumentFailed = true
-    guard provisional else { return }
     processRecovery.loadFailed()
-    failure = .network(title: String(localized: "This Webpage Couldn’t Load"), message: Self.message(for: error))
-    failureReason = PageNetworkReason(error)
+    let reason = PageNetworkReason(error)
+    failedAddress = FailedLoad.address(of: error, provisional: provisional, committed: webView?.url)
+    refusedSite = reason == .notPrivate && provisional ? UntrustedSite(url: failedAddress, certificate: Self.leafCertificate(of: error.userInfo[NSURLErrorFailingURLPeerTrustErrorKey])) : nil
+    failure = .network(title: Self.title(for: reason), message: Self.message(for: error, host: BrowserURL.host(of: failedAddress?.absoluteString ?? "")))
+    failureReason = reason
   }
 
   fileprivate func processTerminated() {
@@ -712,6 +755,7 @@ public final class WebTab: DiscardablePage, Identifiable {
     case .reload:
       if let webView { restartAfterProcessEnded(in: webView) }
     case .showFailure:
+      failedAddress = nil
       failure = .crashed
       engine?.onPageProcess?(id, .failed, isPrivate)
     case .wait:
@@ -789,7 +833,14 @@ public final class WebTab: DiscardablePage, Identifiable {
     return string.firstIndex(of: "#").map { String(string[..<$0]) } ?? string
   }
 
-  static func message(for error: NSError) -> String {
+  static func title(for reason: PageNetworkReason) -> String {
+    reason == .notPrivate ? String(localized: "This Connection Is Not Private") : String(localized: "This Webpage Couldn’t Load")
+  }
+
+  static func message(for error: NSError, host: String? = nil) -> String {
+    if PageNetworkReason(error) == .notPrivate, let host, !host.isEmpty {
+      return String(localized: "This website may be impersonating “\(host)” to steal your personal or financial information. You should go back to the previous page.")
+    }
     guard error.domain == NSURLErrorDomain else { return String(localized: "Something went wrong while loading this page. Try again.") }
     switch error.code {
     case NSURLErrorNotConnectedToInternet, NSURLErrorDataNotAllowed:
@@ -802,7 +853,7 @@ public final class WebTab: DiscardablePage, Identifiable {
       return String(localized: "The server stopped responding. Try again later.")
     case NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateNotYetValid,
          NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorSecureConnectionFailed, NSURLErrorClientCertificateRejected:
-      return String(localized: "This connection isn’t private, so the page wasn’t opened.")
+      return String(localized: "This website may be impersonating the site you asked for to steal your personal or financial information. You should go back to the previous page.")
     case NSURLErrorAppTransportSecurityRequiresSecureConnection:
       return String(localized: "This page needs a secure connection, and the site doesn’t offer one.")
     default:
@@ -831,11 +882,19 @@ final class WebTabCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, UIS
       return (.cancel, preferences)
     }
     guard current(webView) === tab else { return (.cancel, preferences) }
+    if navigationAction.shouldPerformDownload, let target = navigationAction.request.url {
+      let name = ResponseDownload.shownName(suggested: nil, url: target)
+      let answer = await tab.askToDownload(name, canView: false, from: BrowserURL.host(of: target.absoluteString) ?? tab.host ?? "")
+      guard current(webView) === tab, case .accepted = answer else { return (.cancel, preferences) }
+      return (.download, preferences)
+    }
     return (tab.decidePolicy(for: navigationAction, preferences: preferences), preferences)
   }
 
   func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-    current(webView)?.decidePolicy(for: navigationResponse) ?? .cancel
+    guard let tab = current(webView) else { return .cancel }
+    let policy = await tab.decidePolicy(for: navigationResponse)
+    return current(webView) === tab ? policy : .cancel
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -872,6 +931,13 @@ final class WebTabCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, UIS
 
   func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
     let method = challenge.protectionSpace.authenticationMethod
+    if method == NSURLAuthenticationMethodServerTrust {
+      let space = challenge.protectionSpace
+      guard let tab = current(webView), let trust = space.serverTrust,
+            tab.engine?.certificateExceptions.allows(host: space.host, port: space.port, certificate: WebTab.leafCertificate(of: trust), isPrivate: tab.isPrivate) == true
+      else { return (.performDefaultHandling, nil) }
+      return (.useCredential, URLCredential(trust: trust))
+    }
     guard let tab = current(webView), [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM].contains(method) else {
       return (.performDefaultHandling, nil)
     }
@@ -973,7 +1039,14 @@ final class WebTabCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, UIS
   func webView(_ webView: WKWebView, contextMenuConfigurationFor elementInfo: WKContextMenuElementInfo) async -> UIContextMenuConfiguration? {
     guard let tab = current(webView), let engine = tab.engine, let link = elementInfo.linkURL, ExternalLinks.route(link) == .web else { return nil }
     let tabID = tab.id
-    return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak engine] suggested in
+    let dataStore = webView.configuration.websiteDataStore
+    let isPrivate = tab.isPrivate
+    let preview: UIContextMenuContentPreviewProvider = { [weak engine] in
+      LinkPreviewController(link: link, dataStore: dataStore) { controller in
+        engine?.blocker.prepareNavigation(of: controller, toHost: BrowserURL.host(of: link.absoluteString), isPrivate: isPrivate)
+      }
+    }
+    return UIContextMenuConfiguration(identifier: link as NSURL, previewProvider: preview) { [weak engine] suggested in
       let open = UIMenu(options: .displayInline, children: [
         UIAction(title: String(localized: "Open in New Tab"), image: UIImage(systemName: "plus.square.on.square")) { _ in
           engine?.openLink(link, from: tabID, inBackground: false)
@@ -999,6 +1072,15 @@ final class WebTabCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, UIS
         return !duplicates.contains { title.hasPrefix($0) || title.contains("reading list") }
       }
       return UIMenu(children: [open, share] + (extra.isEmpty ? [] : [UIMenu(options: .displayInline, children: extra)]))
+    }
+  }
+
+  func webView(_ webView: WKWebView, contextMenuForElement elementInfo: WKContextMenuElementInfo, willCommitWithAnimator animator: any UIContextMenuInteractionCommitAnimating) {
+    guard let link = elementInfo.linkURL, ExternalLinks.route(link) == .web else { return }
+    animator.preferredCommitStyle = .pop
+    animator.addCompletion { [weak self] in
+      guard let tab = self?.current(webView) else { return }
+      tab.load(link)
     }
   }
 

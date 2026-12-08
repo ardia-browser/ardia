@@ -32,6 +32,9 @@ On iPhone, missing on Android:
 |---|---|
 | Sync with the Mac: synced tabs, Spaces, Send to Your Mac, the Mac's tabs widget (#5710) | built, but off in release builds (`SyncOffer.kt`, lab builds only) |
 | Search opening from the address bar morphs the bar's pill into the panel (#7240) | the panel springs up from 36pt below at 94% scale, like the unanchored open, without growing out of the pill |
+| Downloads ask first (`Download “name”?` with View or Cancel, and Download) | Android still starts a page's download straight away |
+| A certificate error offers Show Details and Visit Website, which lets that host, port and certificate through for the session | Android cancels every certificate error and shows only Try Again |
+| A long press on a link shows a live preview of the page above the menu | Android shows the menu only |
 
 On Android, missing on iPhone:
 

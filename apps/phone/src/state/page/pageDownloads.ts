@@ -1,4 +1,4 @@
-import { AccessibilityInfo, Platform } from "react-native";
+import { AccessibilityInfo, AppState, Platform } from "react-native";
 import { downloads, type DownloadEvent, type DownloadProgress } from "../../platform/downloads";
 import { pages, type PageEngineEvent } from "../../platform/pages";
 import { loadDownloads, openLibrary, useLibrary } from "../library/store";
@@ -10,6 +10,7 @@ import { currentTabs, useTabs } from "../tabs/store";
 import { findTab } from "../tabs/tabsState";
 import { countUsage } from "../telemetry/telemetry";
 import { downloadFailureWhy, downloadRetries } from "./pagePrompts";
+import { notificationAsk } from "../downloads/notificationAsk";
 
 type PageDownload = Extract<PageEngineEvent, { name: "page.download" }>;
 type Finished = Extract<DownloadEvent, { name: "downloads.finished" }>;
@@ -31,7 +32,6 @@ const retrying = new Map<string, string>();
 const retries = new Map<string, Retry>();
 const KEEP_RETRIES = 32;
 let refusals = 0;
-let askedForNotifications = false;
 
 const retryKey = (pageId: string, url: string) => `${pageId} ${url}`;
 
@@ -118,11 +118,15 @@ export function useFailedCanRetry(entry: FailedDownload) {
   return useTabs((tabs) => failedCanRetry(entry, tabs));
 }
 
-function askForNotificationsOnce() {
-  if (askedForNotifications) return;
-  askedForNotifications = true;
-  quietly(() => downloads.askForDownloadNotifications());
-}
+const notificationsAsk = notificationAsk(
+  (id) => tracked.has(id),
+  () => AppState.currentState === "active",
+  () => quietly(() => downloads.askForDownloadNotifications()),
+  (run, ms) => {
+    const timer = setTimeout(run, ms);
+    return () => clearTimeout(timer);
+  },
+);
 
 export async function refreshRunningDownloads() {
   const reported = await settled(() => downloads.active(), []);
@@ -169,7 +173,7 @@ export function downloadStarted(event: PageDownload) {
     total: event.contentLength !== null && event.contentLength > 0 ? event.contentLength : null,
   };
   tracked.set(id, download);
-  askForNotificationsOnce();
+  notificationsAsk.started(id);
   noteDownloadStarted(id, download.fileName, download.isPrivate, download.total);
 }
 
@@ -233,7 +237,7 @@ export function forgetPageDownloads() {
   retrying.clear();
   retries.clear();
   refusals = 0;
-  askedForNotifications = false;
+  notificationsAsk.forget();
   announced = null;
   forgetDownloadOutcomes();
 }

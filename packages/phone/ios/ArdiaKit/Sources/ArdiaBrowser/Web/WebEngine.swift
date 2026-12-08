@@ -14,6 +14,7 @@ public final class WebEngine {
   public let downloads: DownloadManager
   public let snapshots: TabSnapshotStore
   public var shareRequest: URL?
+  @ObservationIgnored var certificateExceptions = CertificateExceptions()
   public var isInspectable = false
   @ObservationIgnored public var openExternalURL: (@MainActor (URL) -> Void)?
   @ObservationIgnored public var canMakeWebViews: @MainActor () -> Bool = { true }
@@ -196,6 +197,7 @@ public final class WebEngine {
   private func endPrivateBrowsing() {
     preferences.endPrivateBrowsing()
     blocker.settings.endPrivateBrowsing()
+    certificateExceptions.forgetPrivate()
     onPrivateBrowsingEnded?()
     guard let store = sharedPrivateDataStore else { return }
     sharedPrivateDataStore = nil

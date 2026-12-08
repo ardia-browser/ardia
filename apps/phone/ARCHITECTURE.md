@@ -3005,9 +3005,9 @@ every look (#4721, from the owner's approved mockup):
   - cancelled: removed;
   - Incognito: the lock screen shows only "Incognito download" (`VISIBILITY_PRIVATE` with a public version), the site is
     never shown, and every notification of a private download goes when its private session ends.
-  Permission: Android 13's notification permission is asked once per install, when the first download starts, the way
-  the app update asks when its download starts; denied or turned off, downloads work exactly as before with no
-  notifications.
+  Permission: Android 13's notification permission is asked once per install, in context: the first time a download
+  is still running 8 s after it started with Ardia in front (`notificationAsk.ts`), never as a download starts, so a
+  quick download never asks; denied or turned off, downloads work exactly as before with no notifications.
 - **Download notifications (iPhone).** iPhone has no progress bar in a notification, so a running download is a Live
   Activity and its outcome a notification (`DownloadNotifications.swift` from `PhonePages`, the wording and attributes in
   ArdiaBrowser's `DownloadNotices.swift`, the views in the widget extension's `DownloadActivityWidget.swift`):
@@ -3032,8 +3032,8 @@ every look (#4721, from the owner's approved mockup):
     ("Downloading…" when the size is unknown) and ends with the download or the private session. A private download
     posts no notification: iOS has no redacted version of a notification for the Lock Screen, as Android's public
     version is, so its outcome stays inside Ardia (the address bar and Downloads).
-  Notifications are quiet (`.passive`, and only listed while Ardia is open). The permission is asked once, when the
-  first download starts, as on Android. Live Activities need no permission and can be turned off in Settings › Ardia.
+  Notifications are quiet (`.passive`, and only listed while Ardia is open). The permission is asked once, the first
+  time a download is still running 8 s after it started with Ardia in front, as on Android. Live Activities need no permission and can be turned off in Settings › Ardia.
   With notifications off (or still being asked about), a finished or failed Live Activity stays on the Lock Screen with
   its outcome and the file name instead of ending at once, until the next download starts; with both off, downloads
   and the in-app controls work as before. Live Activities left over from a launch that ended are ended at the next
@@ -4383,6 +4383,26 @@ Not audited at all: Compose's `SyncSetupContent` internals inside onboarding.
     `--ez ArdiaDemo true`, lab and debug builds) hold the wash at that share, with no trickle, for captures.
   - Watch `usage_counts.bar_load_washes` (never for Incognito tabs). The motion still needs a device capture on both
     phones; `lib/loadWash.test.ts` checks each rule.
+
+- Page errors, downloads and link previews on iPhone (the browsing overhaul, PR 3; Luke: "it doesn't really feel like
+  a proper web browser"):
+  - **Try Again** loads the address that failed. A load that fails before it commits leaves WebKit's current item on
+    the page before it, so `reload()` used to reload that page, and the automatic retry when the phone came back
+    online did the same. The failing address comes from the error (`FailedLoad`) and is kept until the next load
+    starts.
+  - **Failures after commit** show the failure view too, where they were ignored and left a half-drawn page with no
+    message (a connection that drops mid-page). Try Again reloads the committed page.
+  - **Certificate errors** read as Safari's: "This Connection Is Not Private", and "This website may be impersonating
+    “host” to steal your personal or financial information. You should go back to the previous page." Show Details
+    adds why it happens and Visit Website, which asks first and then lets that exact host, port and certificate
+    through for the session (`CertificateExceptions`, memory only, Incognito kept apart and forgotten with its
+    session). The page then reads Not Secure.
+  - **Downloads ask first**, as Safari does: `Download “name”?`, with View and Download when the page could show the
+    file itself, and Cancel and Download otherwise. The name is cleaned of control and format characters and
+    shortened to 80 characters (`ResponseDownload.shownName`). Download Linked File from a link's menu doesn't ask.
+  - **Link previews:** a long press on a link shows the page live above its menu, in a separate web view on the tab's
+    own data store with the content blocker, no dialogs, no touches, no sound and no other apps. Tapping the preview
+    opens the link in the tab.
 
 - Collapse Bottom Bar on Android is enabled when no valid saved choice exists. Explicit on and off values,
   including imported values, win. iPhone keeps its existing default and spring. Android keeps the 30 dp host pill

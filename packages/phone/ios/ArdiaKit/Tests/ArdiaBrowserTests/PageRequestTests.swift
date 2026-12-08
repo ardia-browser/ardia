@@ -24,4 +24,10 @@ import Testing
       #expect(signIn(realm: "Staff", failedBefore: true, isSecure: isSecure).message == "The user name or password you entered isn’t correct. Try again.")
     }
   }
+
+  @Test func aDownloadAsksWithTheFileName() {
+    let request = PageRequest(kind: .download(fileName: "a.zip", canView: false), host: "files.example") { _ in }
+    #expect(request.title == "Download “a.zip”?")
+    #expect(request.message == nil)
+  }
 }

@@ -1341,6 +1341,39 @@
       "detected": false
     },
     {
+      "id": "phone-page:downloadPrompt",
+      "source": "page",
+      "guard": "iPhone's download prompt (Download \u201cname\u201d?) shows a file name the server or the link chose. The name is cut of whitespace, line breaks and every Unicode control and format character (Cc and Cf, so a right-to-left override can't disguise an extension), falls back to the link's last path part and then its host, and is shortened to 80 characters keeping a short extension (ResponseDownload.shownName). It is shown only as dialog text; the file itself is still named by WKDownload and DownloadManager. View is offered only for a main-frame response the page can show, and nothing downloads until the person taps Download; a superseded navigation's answer is dropped.",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/ResponseDownload.swift#static func shownName",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#fileprivate func askToDownload",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/ResponseDownloadTests.swift#a site can't put line breaks, control characters or a right-to-left override in the prompt"
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-page:linkPreview",
+      "source": "page",
+      "guard": "iPhone's link preview (a long press on a page link) loads the link in a separate WKWebView with the pressing tab's own data store, so an Incognito preview stays in the Incognito store, and the content blocker prepared for the link's host. It has no UI delegate (no alerts, prompts or new windows), takes no touches, plays no media without a tap, offers no Picture in Picture or AirPlay, refuses downloads, and allows only web routes (ExternalLinks.route), so a preview can't open another app. Opening the preview loads the same checked web link in the tab.",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/LinkPreview.swift#final class LinkPreviewController",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/LinkPreview.swift#ExternalLinks.route(target"
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-page:certificateException",
+      "source": "page",
+      "guard": "iPhone's Visit Website on a This Connection Is Not Private page. It is offered only after a main-frame https load failed provisionally with a certificate error and WebKit handed over the server's trust, and only after Show Details and a confirmation. The exception is kept in memory only (never written to disk), for that exact host, port and leaf certificate, and for the tab's side (normal or Incognito); Incognito exceptions end with the Incognito session. A server-trust challenge is answered with the server's own trust only when all of those match; any other certificate, host or port gets WebKit's default handling. While a page is on an excepted host and port its security reads insecure (Not Secure), never secure.",
+      "checks": [
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/CertificateExceptions.swift#public func allows",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#public func visitDespiteCertificate",
+        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#if method == NSURLAuthenticationMethodServerTrust",
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/CertificateExceptionsTests.swift#a site is let through only with the certificate it was refused with"
+      ],
+      "detected": false
+    },
+    {
       "id": "phone-page:ardiaBlob",
       "source": "frame",
       "guard": "Android's page downloads that a page builds itself (blob: and data: addresses). Bridge messages from any frame are read only with the ardiaBlob: prefix, under a total length cap checked before anything is split, and in their exact shape with every field's length checked as it is scanned (PageMadeDownloads.parse): request tokens are 128-bit SecureRandom hex made per download, sizes and chunk indexes are bounded digits, a chunk is at most 262,144 base64 characters decoded strictly to at most 192 KiB, MIME types are cleaned to type/subtype tokens and names go through DownloadRules.safeFileName, which also drops bidi, zero-width, separator and lone-surrogate characters. A frame with an opaque origin is never asked; a request goes only to frames whose origin is the blob's own origin, the first that answers is bound and every later chunk must come from that frame for the index native asked for, a frame leaving says bye and is forgotten, a name or type field native cannot read leaves the download without it instead of stopping it, the frame cache holds 128 and evicts the least recently heard iframe of the most crowded origin first, so an origin loses its last frame only once 128 origins are known, the top frame is never evicted, and an evicted frame that sends any message is registered again, and each request queues at most 4 pieces with only its first ending kept, so nothing queues up; a frame that says missing counts once; a blob over 512 MiB, more bytes than declared, a malformed chunk, the frame failing or going away, the tab closing and 5 s without a first answer, 15 s without a chunk or 10 minutes in all end the download as Failed. A file name announced from a page is taken for a blob only from the blob's origin and for a data address only from the top frame, and kept 30 s. Data addresses are decoded natively (DataUrls.parse), with a 1,024-character header and the same size cap. The shared hostile list runs through every guard in PageMadeDownloadsTest",

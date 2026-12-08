@@ -439,6 +439,8 @@ export const menuReload = () => {
 
 export const retryPage = (tabId: string) => void pageHandle(tabId)?.reload();
 
+export const visitDespiteCertificate = (tabId: string) => quietly(() => pages.visitDespiteCertificate(tabId));
+
 export function retryWhenOnline(tabId: string): () => void {
   const subscription = addOnlineAgainListener(() => {
     if (!findTab(currentTabs(), tabId)?.isPrivate) countUsage("pages_reloaded_online");

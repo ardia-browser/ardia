@@ -659,7 +659,7 @@ pub struct Seen {
 #[derive(Default)]
 struct Book {
     seen: HashMap<TabId, Seen>,
-    open: HashSet<TabId>,
+    open: HashMap<TabId, usize>,
     watching: bool,
     probing: HashSet<TabId>,
     owners: u64,
@@ -713,16 +713,18 @@ pub fn record(tab: &TabId, found: &Found) {
                 book.seen.remove(tab);
             }
         }
-        let open = row.is_some() && !found.solved;
-        let was = book.open.contains(tab);
-        if open && !was {
-            book.open.insert(tab.clone());
-            Some(SHOWN)
-        } else if !open && was {
-            book.open.remove(tab);
-            Some(CLEARED)
-        } else {
-            None
+        let open = found.row.filter(|_| !found.solved);
+        let was = book.open.get(tab).copied();
+        match (open, was) {
+            (Some(now), was) if was != Some(now) => {
+                book.open.insert(tab.clone(), now);
+                Some(SHOWN)
+            }
+            (None, Some(_)) => {
+                book.open.remove(tab);
+                Some(CLEARED)
+            }
+            _ => None,
         }
     });
     let Some(name) = transition else {
@@ -743,7 +745,7 @@ pub fn record(tab: &TabId, found: &Found) {
 pub fn forget_closed(state: &ardia_state::BrowserState) {
     with_book(|book| {
         book.seen.retain(|tab, _| state.tab(tab.as_str()).is_some());
-        book.open.retain(|tab| state.tab(tab.as_str()).is_some());
+        book.open.retain(|tab, _| state.tab(tab.as_str()).is_some());
     });
 }
 
@@ -1009,7 +1011,7 @@ mod tests {
             row: Some(row_of("hcaptcha", "checkbox")),
             ..Found::default()
         };
-        let shown = |tab: &TabId| with_book(|book| book.open.contains(tab));
+        let shown = |tab: &TabId| with_book(|book| book.open.contains_key(tab));
         record(&tab, &open);
         assert!(shown(&tab));
         assert_eq!(seen(tab.as_str()).map(|s| s.provider), Some("hcaptcha"));
@@ -1030,5 +1032,31 @@ mod tests {
         record(&tab, &Found::default());
         assert!(!shown(&tab));
         assert_eq!(seen_row(tab.as_str()), Value::Null);
+    }
+
+    #[test]
+    fn a_different_challenge_on_the_next_page_is_announced_again() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let tab = TabId::new("t-next-challenge");
+        let recaptcha = Found {
+            row: Some(row_of("recaptcha", "checkbox")),
+            ..Found::default()
+        };
+        let hcaptcha = Found {
+            row: Some(row_of("hcaptcha", "checkbox")),
+            ..Found::default()
+        };
+        let announced = |tab: &TabId| with_book(|book| book.open.get(tab).copied());
+        record(&tab, &recaptcha);
+        assert_eq!(announced(&tab), recaptcha.row);
+        navigated(&tab);
+        record(&tab, &hcaptcha);
+        assert_eq!(
+            announced(&tab),
+            hcaptcha.row,
+            "the new challenge is the announced one"
+        );
+        record(&tab, &hcaptcha);
+        assert_eq!(announced(&tab), hcaptcha.row);
     }
 }

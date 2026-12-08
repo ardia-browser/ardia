@@ -8,7 +8,6 @@ pub mod keyword_phrases;
 pub(crate) mod memo;
 pub mod mini_window;
 pub mod panes;
-pub mod plugin_values;
 pub mod profiles;
 pub mod rows;
 pub mod section_telemetry;
@@ -186,6 +185,19 @@ pub fn request_plugin_page(name: &str, cx: &mut App) {
     request(SettingsDestination::plugin(name), cx);
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SiteSheet {
+    #[default]
+    Closed,
+    Open(Option<&'static str>),
+}
+
+impl SiteSheet {
+    pub(crate) fn is_open(self) -> bool {
+        matches!(self, Self::Open(_))
+    }
+}
+
 pub struct SettingsWindowView {
     pub(crate) host: Arc<dyn UiHost>,
     pub(crate) state: Arc<BrowserState>,
@@ -202,6 +214,14 @@ pub struct SettingsWindowView {
     pub(crate) sync_status: SyncStatus,
     pub(crate) sync: sync_sheets::SyncUi,
     pub(crate) scale_menu: bool,
+    pub(crate) menu_viewport: gpui::Size<gpui::Pixels>,
+    pub(crate) menu_anchors: std::rc::Rc<
+        std::cell::RefCell<std::collections::HashMap<SharedString, gpui::Bounds<gpui::Pixels>>>,
+    >,
+    pub(crate) menu_focus: FocusHandle,
+    pub(crate) menu_scroll: gpui::ScrollHandle,
+    pub(crate) menu_active: Option<usize>,
+    menu_return: Option<FocusHandle>,
     pub(crate) system: rows::System,
     app_icons: std::cell::OnceCell<Vec<crate::host::AppIconChoice>>,
     pub(crate) login: Option<crate::host::LoginItemState>,
@@ -229,7 +249,7 @@ pub struct SettingsWindowView {
     pub(crate) sheet_amount: Entity<TextInput>,
     pub(crate) site_input: Entity<TextInput>,
     pub(crate) site_typed: String,
-    pub(crate) site_sheet: Option<Option<&'static str>>,
+    pub(crate) site_sheet: SiteSheet,
     pub(crate) clean_up_sheet: Option<(&'static str, bool)>,
     pub(crate) automations: automations::Automations,
     pub(crate) extras: extras::Extras,
@@ -247,6 +267,7 @@ pub struct SettingsWindowView {
     restoring_scroll: Option<(gpui::Pixels, Option<ardia_telemetry::Consent>)>,
     pub(crate) backdrop: BackdropDriver,
     window_active: bool,
+    away: bool,
     holding_theme_key_look: bool,
     interceptor: Option<Subscription>,
     _store: StoreLink,
@@ -266,13 +287,17 @@ impl SettingsWindowView {
         crate::scale::sync(&state, cx);
         crate::look::note_window_glass(window);
         let look = Look::new(&state, "", window.appearance());
-        let search = cx.new(|cx| TextInput::new("Search", cx));
-        let shortcut_search = cx.new(|cx| TextInput::new("Search menu commands", cx));
-        let profile_name = cx.new(|cx| TextInput::new("", cx).labelled("Name"));
-        let sheet_amount = cx.new(|cx| TextInput::new("", cx).labelled("Close unused tabs after"));
-        let new_tab_url = cx.new(|cx| TextInput::new("New Tab page", cx));
-        let rename_input = cx.new(|cx| TextInput::new("Profile name", cx));
-        let site_input = cx.new(|cx| TextInput::new("youtube.com", cx));
+        let search = cx.new(|cx| TextInput::new("Search", cx).tab_to_next());
+        let shortcut_search = cx.new(|cx| TextInput::new("Search menu commands", cx).tab_to_next());
+        let profile_name = cx.new(|cx| TextInput::new("", cx).tab_to_next().labelled("Name"));
+        let sheet_amount = cx.new(|cx| {
+            TextInput::new("", cx)
+                .tab_to_next()
+                .labelled("Close unused tabs after")
+        });
+        let new_tab_url = cx.new(|cx| TextInput::new("New Tab page", cx).tab_to_next());
+        let rename_input = cx.new(|cx| TextInput::new("Profile name", cx).tab_to_next());
+        let site_input = cx.new(|cx| TextInput::new("youtube.com", cx).tab_to_next());
         let style = Self::input_style(&look);
         search.update(cx, |input, cx| input.set_style(style, cx));
         shortcut_search.update(cx, |input, cx| input.set_style(style, cx));
@@ -320,6 +345,12 @@ impl SettingsWindowView {
             cx.observe_window_activation(window, |this, window, cx| {
                 this.report_pane(window.is_window_active());
                 this.window_active = crate::window::looks_active(window);
+                if window.is_window_active() && this.pane == Pane::Automations {
+                    crate::settings::automations::live_folders::check_github_session(this);
+                }
+                if !window.is_window_active() {
+                    this.away = true;
+                }
                 this.sync_theme_key_look(cx);
                 if !window.is_window_active() {
                     this.stop_recording(cx);
@@ -358,7 +389,7 @@ impl SettingsWindowView {
             cx,
             Self::on_host_data,
         );
-        host.refresh_sync_status();
+        host.sync_command(crate::host::SyncCommand::Refresh);
         let sync_status = host.sync_status();
         let mut view = SettingsWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
@@ -376,6 +407,12 @@ impl SettingsWindowView {
             sync_status,
             sync: sync_sheets::SyncUi::default(),
             scale_menu: false,
+            menu_viewport: gpui::size(px(SETTINGS_SIZE[0]), px(SETTINGS_SIZE[1])),
+            menu_anchors: Default::default(),
+            menu_focus: cx.focus_handle(),
+            menu_scroll: gpui::ScrollHandle::new(),
+            menu_active: None,
+            menu_return: None,
             system: rows::System::default(),
             app_icons: std::cell::OnceCell::new(),
             login: None,
@@ -403,7 +440,7 @@ impl SettingsWindowView {
             sheet_amount,
             site_input,
             site_typed: String::new(),
-            site_sheet: None,
+            site_sheet: SiteSheet::Closed,
             clean_up_sheet: None,
             automations,
             extras,
@@ -421,6 +458,7 @@ impl SettingsWindowView {
             restoring_scroll: None,
             backdrop: BackdropDriver::default(),
             window_active: crate::window::looks_active(window),
+            away: false,
             holding_theme_key_look: false,
             interceptor: None,
             _store: store,
@@ -460,12 +498,15 @@ impl SettingsWindowView {
         cx: &mut Context<Self>,
     ) {
         self.stop_recording(cx);
-        self.drop_search(cx);
+        if !self.query.trim().is_empty() {
+            ardia_telemetry::counts::count("settings_searches_dropped");
+        }
+        self.drop_searches(cx);
         if self.automations.has_sheet() {
             automations::close_sheet(self, cx);
             window.focus(&self.focus, cx);
         }
-        if self.rename_sheet.is_some() || self.site_sheet.is_some() || self.clean_up_sheet.is_some()
+        if self.rename_sheet.is_some() || self.site_sheet.is_open() || self.clean_up_sheet.is_some()
         {
             self.close_sheets(window, cx);
         }
@@ -477,7 +518,7 @@ impl SettingsWindowView {
         let place_changed = destination.pane != self.pane || destination.detail != self.sub.detail;
         if place_changed || profile_changed {
             if destination.pane == Pane::General && self.pane != Pane::General {
-                self.host.refresh_sync_status();
+                self.host.sync_command(crate::host::SyncCommand::Refresh);
             }
             self.save_new_tab_edit();
             self.history.visit(
@@ -505,6 +546,9 @@ impl SettingsWindowView {
         }
         if let Some(row) = destination.reveal {
             self.reveal(row, cx);
+        }
+        if destination.pane == Pane::Automations && (place_changed || profile_changed) {
+            crate::settings::automations::live_folders::check_github_session(self);
         }
         self.sync_theme_key_look(cx);
         cx.notify();
@@ -534,6 +578,14 @@ impl SettingsWindowView {
         &self.state
     }
 
+    pub fn search_text<'a>(&self, cx: &'a App) -> &'a str {
+        self.search.read(cx).text()
+    }
+
+    pub fn shortcut_search_text<'a>(&self, cx: &'a App) -> &'a str {
+        self.shortcut_search.read(cx).text()
+    }
+
     pub fn recording(&self) -> Option<&SharedString> {
         self.recording.as_ref()
     }
@@ -552,19 +604,37 @@ impl SettingsWindowView {
         self.blocker_outage_noted = outage;
     }
 
-    fn drop_search(&mut self, cx: &mut Context<Self>) {
+    pub fn reopen(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let in_use = window.is_window_active() && !std::mem::take(&mut self.away);
+        if !in_use && self.drop_searches(cx) {
+            ardia_telemetry::counts::count("settings_reopens_cleared_search");
+            cx.notify();
+        }
+    }
+
+    fn drop_searches(&mut self, cx: &mut Context<Self>) -> bool {
+        let settings = self.drop_search(cx);
+        let shortcuts = self.drop_shortcut_search(cx);
+        let detail = subpages::drop_search(self, cx);
+        settings || shortcuts || detail
+    }
+
+    fn drop_shortcut_search(&mut self, cx: &mut Context<Self>) -> bool {
+        self.keyword_settle = None;
+        self.shortcut_search.update(cx, |input, cx| input.clear(cx));
+        !std::mem::take(&mut self.shortcut_query).is_empty()
+    }
+
+    fn drop_search(&mut self, cx: &mut Context<Self>) -> bool {
+        self.search.update(cx, |input, cx| input.clear(cx));
         if self.query.is_empty() {
-            return;
+            return false;
         }
-        if !self.query.trim().is_empty() {
-            ardia_telemetry::counts::count("settings_searches_dropped");
-        }
-        self.search
-            .update(cx, |input, cx| input.set_text("", false, cx));
         self.query.clear();
         self.selected_result = 0;
         self.previewing = false;
         self.preview_task = None;
+        true
     }
 
     fn report_pane(&mut self, active: bool) {
@@ -577,7 +647,7 @@ impl SettingsWindowView {
 
     pub fn go_to(&mut self, pane: Pane, cx: &mut Context<Self>) {
         if pane == Pane::General && self.pane != Pane::General {
-            self.host.refresh_sync_status();
+            self.host.sync_command(crate::host::SyncCommand::Refresh);
         }
         if pane != self.pane || self.sub.detail.is_some() {
             self.save_new_tab_edit();
@@ -594,6 +664,9 @@ impl SettingsWindowView {
             self.scroll.set_offset(gpui::point(px(0.), px(0.)));
         }
         self.pane = pane;
+        if pane == Pane::Automations {
+            crate::settings::automations::live_folders::check_github_session(self);
+        }
         self.sync_theme_key_look(cx);
         cx.notify();
     }
@@ -621,11 +694,14 @@ impl SettingsWindowView {
         }) = target
         {
             if pane == Pane::General {
-                self.host.refresh_sync_status();
+                self.host.sync_command(crate::host::SyncCommand::Refresh);
             }
             self.pane = pane;
             if let Some(profile) = profile.filter(|id| self.state.profile(id.as_str()).is_some()) {
                 self.profile = Some(profile);
+            }
+            if pane == Pane::Automations {
+                crate::settings::automations::live_folders::check_github_session(self);
             }
             subpages::prepare_detail(self, detail.as_ref(), window, cx);
             self.sub.detail = detail;
@@ -804,7 +880,7 @@ impl SettingsWindowView {
         self.site_input
             .update(cx, |input, cx| input.set_style(style, cx));
         self.automations.set_style(style, cx);
-        self.extras.set_style(style, field_style, cx);
+        self.extras.set_style(style, cx);
         self.sub.set_style(field_style, cx);
         self.sync.set_style(field_style, cx);
     }
@@ -845,7 +921,7 @@ impl SettingsWindowView {
         }
         let answer = self
             .host
-            .confirm_attached(window, delete_profile_question(&name));
+            .confirm_attached(window, cx, delete_profile_question(&name));
         let host = self.host.clone();
         cx.spawn(async move |_, _| {
             if answer.await.unwrap_or(false) {
@@ -879,10 +955,8 @@ impl SettingsWindowView {
         });
         let host = self.host.clone();
         cx.spawn_in(window, async move |_, _| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(folder) = paths.into_iter().next() else {
+            let Some(folder) = crate::file_prompt::chosen_path(paths, "downloads folder").await
+            else {
                 return;
             };
             host.set_download_settings(targets, Some(folder.to_string_lossy().into_owned()), None);
@@ -916,10 +990,12 @@ impl SettingsWindowView {
 
     pub(crate) fn refresh_system(&mut self) {
         self.login = self.host.open_at_login();
+        let official = self.host.official_plugins();
         self.system = rows::System {
             default_browser: self.host.default_browser(),
             login_items: self.login.is_some(),
             app_icons: self.host.app_icon_count() >= 2,
+            calendar_source: self.host.offers_calendar(),
             calendar: self
                 .host
                 .calendar()
@@ -927,15 +1003,16 @@ impl SettingsWindowView {
             sync_on: self.sync_status.enabled,
             webkit: self.host.offers_engine_choice(),
             updater: self.host.updater().is_some(),
-            official_plugins: self
-                .host
-                .official_plugins()
-                .is_some_and(|plugins| extras::official_in_settings(&plugins)),
-            official_ai: self.host.official_plugins().is_some_and(|plugins| {
-                plugins.iter().any(|p| {
-                    p.name == "ai" && p.state != crate::host::OfficialPluginState::Unsupported
-                })
-            }),
+            official_plugins: official
+                .as_deref()
+                .is_some_and(extras::official_in_settings),
+            official_cli: official
+                .as_deref()
+                .is_some_and(|plugins| extras::official_offered(plugins, "cli")),
+            official_ai: official
+                .as_deref()
+                .is_some_and(|plugins| extras::official_offered(plugins, "ai")),
+            global_shortcut: self.host.offers_global_shortcut(),
             top_tabs: Some(self.shows_top_tabs()),
         };
     }
@@ -947,6 +1024,7 @@ impl SettingsWindowView {
     fn sync(&mut self, topics: Topics, window: &mut Window, cx: &mut Context<Self>) {
         let shown_before = panes::selected_profile(self);
         self.state = self.host.store().snapshot();
+        crate::settings::general_subpages::follow_filters_profile(self, cx);
         if topics.intersects(Topics::FOCUS)
             && shown_before.is_some()
             && panes::selected_profile(self) != shown_before
@@ -977,6 +1055,7 @@ impl SettingsWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.away = false;
         match event {
             InputEvent::Changed { .. } => {
                 let started = self.query.trim().is_empty();
@@ -1031,7 +1110,7 @@ impl SettingsWindowView {
                     self.reveal(row.id, cx);
                 }
             }
-            _ => {}
+            InputEvent::Tab => {}
         }
     }
 
@@ -1047,7 +1126,7 @@ impl SettingsWindowView {
             InputEvent::Cancel => self.dismiss_top(window, cx),
             InputEvent::Changed { .. } => {
                 self.site_typed = input.read(cx).text().to_owned();
-                if let Some(error) = self.site_sheet.as_mut() {
+                if let SiteSheet::Open(error) = &mut self.site_sheet {
                     *error = None;
                 }
                 cx.notify();
@@ -1057,7 +1136,7 @@ impl SettingsWindowView {
     }
 
     pub fn open_kept_site_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.site_sheet = Some(None);
+        self.site_sheet = SiteSheet::Open(None);
         self.site_typed.clear();
         self.site_input
             .update(cx, |input, cx| input.set_text("", false, cx));
@@ -1068,12 +1147,12 @@ impl SettingsWindowView {
     }
 
     fn add_kept_site(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.site_sheet.is_none() || self.site_typed.trim().is_empty() {
+        if !self.site_sheet.is_open() || self.site_typed.trim().is_empty() {
             return;
         }
         let site = rows::keep_active_site_of(&self.site_typed);
         if !rows::keep_active_site_valid(&site) {
-            self.site_sheet = Some(Some("Enter a site, like youtube.com."));
+            self.site_sheet = SiteSheet::Open(Some("Enter a site, like youtube.com."));
             cx.notify();
             return;
         }
@@ -1090,7 +1169,7 @@ impl SettingsWindowView {
 
     fn close_sheets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.rename_sheet = None;
-        self.site_sheet = None;
+        self.site_sheet = SiteSheet::Closed;
         self.clean_up_sheet = None;
         window.focus(&self.focus, cx);
         cx.notify();
@@ -1472,6 +1551,7 @@ impl SettingsWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.away = false;
         match event {
             InputEvent::Changed { .. } => {
                 self.shortcut_query = input.read(cx).text().to_owned();
@@ -1524,6 +1604,15 @@ impl SettingsWindowView {
             Msg::CloseOverlays => {
                 self.scale_menu = false;
                 self.menu = None;
+                self.menu_active = None;
+                if self.menu_focus.is_focused(window) {
+                    let back = self
+                        .menu_return
+                        .take()
+                        .unwrap_or_else(|| self.focus.clone());
+                    window.focus(&back, cx);
+                }
+                self.menu_return = None;
                 self.recording = None;
                 self.interceptor = None;
                 cx.notify();
@@ -1665,6 +1754,23 @@ impl SettingsWindowView {
         cx.notify();
     }
 
+    fn focus_fitted_menu(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu_active = None;
+        if open {
+            if !self.menu_focus.is_focused(window) {
+                self.menu_return = window.focused(cx);
+            }
+            window.focus(&self.menu_focus, cx);
+        } else if self.menu_focus.is_focused(window) {
+            let back = self
+                .menu_return
+                .take()
+                .unwrap_or_else(|| self.focus.clone());
+            window.focus(&back, cx);
+        }
+        cx.notify();
+    }
+
     fn run_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
             other if other.starts_with(sync_sheets::PREFIX) => {
@@ -1672,15 +1778,35 @@ impl SettingsWindowView {
             }
             "settings:interfaceSizeMenu" => {
                 self.scale_menu = !self.scale_menu;
-                cx.notify();
+                self.menu = None;
+                self.focus_fitted_menu(self.scale_menu, window, cx);
+            }
+            other if panes::fitted_menu_of(other).is_some() => {
+                let menu = panes::fitted_menu_of(other).map(|id| SharedString::from(id.to_owned()));
+                self.menu = if self.menu == menu { None } else { menu };
+                self.scale_menu = false;
+                self.focus_fitted_menu(self.menu.is_some(), window, cx);
+            }
+            other if other.starts_with(panes::MENU_ACTIVE_COMMAND) => {
+                if let Ok(index) = other[panes::MENU_ACTIVE_COMMAND.len()..].parse::<usize>() {
+                    self.menu_active = Some(index);
+                    self.menu_scroll.scroll_to_item(index);
+                    cx.notify();
+                }
             }
             other if other.starts_with("settings:syncType:") => {
                 if let Some((kind, on)) = other["settings:syncType:".len()..].rsplit_once(':') {
-                    self.host.set_sync_type(kind.to_owned(), on == "true");
+                    self.host.sync_command(crate::host::SyncCommand::SetType {
+                        data_type: kind.to_owned(),
+                        on: on == "true",
+                    });
                 }
             }
             other if other.starts_with("settings:syncAllTabs:") => {
-                self.host.set_open_tabs_synced(other.ends_with(":true"));
+                self.host
+                    .sync_command(crate::host::SyncCommand::SetOpenTabs(
+                        other.ends_with(":true"),
+                    ));
             }
             "std:closeWindow:" | "closeWindow" | "closeTab" => {
                 if !self.query.trim().is_empty() {
@@ -1845,13 +1971,11 @@ impl SettingsWindowView {
             }
             "settings:keySearch" => self.search_by_keys(window, cx),
             other if other.starts_with("settings:relinkPrograms:") => {
-                if let Some(plugins) = self.host.plugins() {
-                    let plugin = &other["settings:relinkPrograms:".len()..];
-                    if let Err(problem) = plugins.relink_programs(plugin) {
-                        log::debug!("programs for {plugin} weren't relinked: {problem}");
-                    }
-                    cx.notify();
+                let plugin = &other["settings:relinkPrograms:".len()..];
+                if let Err(problem) = self.host.relink_programs(plugin) {
+                    log::debug!("programs for {plugin} weren't relinked: {problem}");
                 }
+                cx.notify();
             }
             "settings:showPluginsFolder" => {
                 if let Some(folder) = self.host.plugin_folder() {
@@ -1946,6 +2070,8 @@ impl SettingsWindowView {
                 {
                     ardia_telemetry::counts::count(destination.count_name());
                     self.arrive(destination, window, cx);
+                } else {
+                    self.reopen(window, cx);
                 }
                 window.focus(&self.focus, cx);
             }
@@ -2038,6 +2164,33 @@ impl SettingsWindowView {
         self.run_command(&action.id, window, cx);
     }
 
+    fn tab_through(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(back) = crate::primitives::sheets::sheet_tab_back(&event.keystroke) else {
+            return;
+        };
+        if self.recording.is_some() {
+            return;
+        }
+        let on_a_stop = window
+            .focused(cx)
+            .is_none_or(|focused| focused == self.focus || focused.tab_stop);
+        if !on_a_stop {
+            return;
+        }
+        cx.stop_propagation();
+        ardia_telemetry::counts::count("settings_tab_moves");
+        if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+    }
+
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_top(window, cx);
     }
@@ -2061,7 +2214,7 @@ impl SettingsWindowView {
         } else if self.automations.has_sheet() && self.menu.is_none() && !self.scale_menu {
             automations::close_sheet(self, cx);
         } else if (self.clean_up_sheet.is_some()
-            || self.site_sheet.is_some()
+            || self.site_sheet.is_open()
             || self.rename_sheet.is_some())
             && self.menu.is_none()
             && !self.scale_menu
@@ -2322,6 +2475,14 @@ impl SettingsWindowView {
             .chain(&hit_listed.items)
             .nth(self.selected_result)
             .map(|item| item.key.clone());
+        let revision = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            key_listed.revision.hash(&mut hasher);
+            hit_listed.revision.hash(&mut hasher);
+            hasher.finish()
+        };
+        let count = key_listed.items.len() + hit_listed.items.len();
         div()
             .id("settings-results")
             .flex_1()
@@ -2336,7 +2497,13 @@ impl SettingsWindowView {
             .gap(px(2.))
             .child(
                 crate::primitives::virtual_list::virtual_list(RESULTS_LIST, &handle)
-                    .items(key_listed.items.iter().chain(&hit_listed.items).cloned())
+                    .items_with(revision, count, |index| {
+                        if index < key_listed.items.len() {
+                            key_listed.items[index].clone()
+                        } else {
+                            hit_listed.items[index - key_listed.items.len()].clone()
+                        }
+                    })
                     .gap(2.)
                     .keep(selected)
                     .render(|index, _| match key_hits.get(index) {
@@ -2389,11 +2556,7 @@ impl SettingsWindowView {
             .items_center()
             .gap(px(2.))
             .on_mouse_down(MouseButton::Left, |event, window, _| {
-                if event.click_count >= 2 {
-                    window.titlebar_double_click();
-                } else {
-                    crate::sidebar::header::move_window_natively(window);
-                }
+                crate::sidebar::header::titlebar_press(event, window)
             })
             .child(
                 div().debug_selector(|| "settings-back".into()).child(
@@ -2475,23 +2638,32 @@ impl SettingsWindowView {
             });
         }
         let p = self.look.p;
-        let plugin_consent = crate::plugins::consent::settings_consent(&self.host, p, window, cx);
         self.sync_profile_name(cx);
         self.sync_new_tab_url(cx);
-        plugin_values::sync(self, window, cx);
         self.sub.memo.frame = Default::default();
         self.note_blocker_outage();
+        self.menu_viewport = window.viewport_size();
         let blocks = panes::content(self);
         div()
             .id("settings-window")
             .children(self.backdrop.fallback(window))
             .key_context("ArdiaWindow SettingsWindow")
             .track_focus(&self.focus)
+            .capture_any_mouse_down(cx.listener(|view, _: &gpui::MouseDownEvent, _, _| {
+                view.away = false;
+            }))
+            .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, _| {
+                let held = event.keystroke.modifiers;
+                if !(held.platform || held.control) {
+                    view.away = false;
+                }
+            }))
             .size_full()
             .relative()
             .flex()
             .font_family(ui_font())
             .text_color(p.text)
+            .on_key_down(cx.listener(Self::tab_through))
             .on_action(cx.listener(Self::on_run_command))
             .on_action(cx.listener(Self::on_reserved_command))
             .on_action(cx.listener(Self::on_dismiss))
@@ -2516,14 +2688,9 @@ impl SettingsWindowView {
                     .w(px(NAV_WIDTH))
                     .h(px(TITLEBAR))
                     .on_mouse_down(MouseButton::Left, |event, window, _| {
-                        if event.click_count >= 2 {
-                            window.titlebar_double_click();
-                        } else {
-                            crate::sidebar::header::move_window_natively(window);
-                        }
+                        crate::sidebar::header::titlebar_press(event, window)
                     }),
             )
-            .children(plugin_consent)
             .child(self.nav())
             .child(
                 div()
@@ -2566,8 +2733,9 @@ impl SettingsWindowView {
             .when_some(self.clean_up_sheet, |this, (unit, invalid)| {
                 this.child(panes::clean_up_sheet(self, unit, invalid))
             })
-            .when_some(self.site_sheet, |this, error| {
-                this.child(panes::kept_site_sheet(self, error))
+            .when(self.site_sheet.is_open(), |this| match self.site_sheet {
+                SiteSheet::Open(error) => this.child(panes::kept_site_sheet(self, error)),
+                SiteSheet::Closed => this,
             })
             .children(automations::sheet(self, cx))
             .when(self.rename_sheet.is_some(), |this| {
@@ -2576,7 +2744,7 @@ impl SettingsWindowView {
             .children(crate::window::caption_buttons::caption_buttons(
                 ardia_theme::layout::lights::SETTINGS_CENTER,
                 &p,
-                ardia_state::shortcuts::Platform::current(),
+                crate::window::caption_buttons::platform(),
                 window.is_maximized(),
                 window.is_fullscreen(),
                 crate::window::caption_buttons::removes_the_window(),

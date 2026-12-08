@@ -127,12 +127,13 @@ mod mac {
 
     use block2::RcBlock;
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, Bool};
+    use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
     use objc2_foundation::{MainThreadMarker, NSString};
 
     use super::{Chord, wanted};
     use crate::coordinator::AppCoordinator;
+    use crate::main_thread::mac::app_active;
     use ardia_state::shortcuts::ShiftLayer;
 
     #[repr(C)]
@@ -220,6 +221,11 @@ mod mac {
     }
 
     static TEXT_INPUT_SOURCES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static SHIFT_LAYER_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+    pub fn shift_layer_epoch() -> u64 {
+        SHIFT_LAYER_EPOCH.load(std::sync::atomic::Ordering::Acquire)
+    }
 
     pub fn shift_layer() -> ShiftLayer {
         SHIFT_LAYER.with(|layer| {
@@ -337,17 +343,6 @@ mod mac {
         0
     }
 
-    pub fn app_active() -> bool {
-        unsafe {
-            let app: Option<Retained<AnyObject>> =
-                msg_send![class!(NSApplication), sharedApplication];
-            app.is_some_and(|app| {
-                let active: Bool = msg_send![&*app, isActive];
-                active.as_bool()
-            })
-        }
-    }
-
     fn unregister(hot_key: &mut HotKey) {
         if let Some((_, reference)) = hot_key.registered.take() {
             unsafe {
@@ -411,6 +406,7 @@ mod mac {
                     if layout_changed {
                         HOT_KEY.with(|h| h.borrow_mut().layout = None);
                         SHIFT_LAYER.with(|layer| layer.borrow_mut().take());
+                        SHIFT_LAYER_EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         let coordinator = HOT_KEY.with(|h| h.borrow().coordinator.upgrade());
                         if let Some(coordinator) = coordinator {
                             coordinator.effect(crate::coordinator::ShellEffect::InstallMenu);
@@ -559,6 +555,8 @@ impl AppCoordinator {
     }
 }
 
+pub const WORKS_FROM_OTHER_APPS: bool = cfg!(target_os = "macos");
+
 pub fn landed(keyed: bool, app_in_front: bool) -> bool {
     keyed && app_in_front
 }
@@ -569,8 +567,13 @@ pub fn live_shift_layer() -> ardia_state::shortcuts::ShiftLayer {
 }
 
 #[cfg(target_os = "macos")]
+pub fn shift_layer_epoch() -> u64 {
+    mac::shift_layer_epoch()
+}
+
+#[cfg(target_os = "macos")]
 fn app_in_front() -> bool {
-    mac::app_active()
+    crate::main_thread::mac::app_active()
 }
 
 #[cfg(not(target_os = "macos"))]

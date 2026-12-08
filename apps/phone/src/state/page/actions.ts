@@ -2,6 +2,7 @@ import { blocking } from "../../platform/blocking";
 import { returnToMediaTab, startMediaSettings, takeMediaEvent, webVideoCount } from "../media/store";
 import { downloads, type DownloadEvent } from "../../platform/downloads";
 import { pages, type PageEngineEvent, type PageRequestAnswer } from "../../platform/pages";
+import { whileAwayForPage } from "../privacy/pageTrips";
 
 export type { ReadableContent } from "../../platform/pages";
 import { cleanLinkTitle, cleanUrl } from "@ardia/core/src/cleanUrl.ts";
@@ -303,6 +304,7 @@ async function shareFrom(tab: BrowserTab) {
   }
   const activity = await sharePageWithPrint(tab.id, cleanUrl(tab.url), cleanLinkTitle(tab.title, tab.url));
   if (activity === PRINT_ACTIVITY && !tab.isPrivate) countUsage("pages_printed");
+  if (activity === HOME_SCREEN_ACTIVITY && !tab.isPrivate) countUsage("pages_added_to_home_screen");
 }
 
 export function canPrintPages(): boolean {
@@ -495,6 +497,7 @@ export function showTitleFeedback(text: string) {
 }
 
 const PRINT_ACTIVITY = "com.apple.UIKit.activity.Print";
+const HOME_SCREEN_ACTIVITY = "com.apple.UIKit.activity.AddToHomeScreen";
 
 export function shareOffersPrint(): boolean {
   try {
@@ -698,7 +701,7 @@ export function setBlockersOn(on: boolean) {
 
 export function answerRequest(pageId: string, request: Request, answer: PageRequestAnswer) {
   storeRequest(pageId, null);
-  quietly(() => pages.answerRequest(pageId, request.id, answer));
+  quietly(() => whileAwayForPage(request, answer, () => pages.answerRequest(pageId, request.id, answer)));
 }
 
 export const dismissPress = () => usePageUi.setState({ press: null });

@@ -14,7 +14,6 @@ use gpui::{
 use crate::host::UiHost;
 use crate::look::Look;
 use crate::msg::Emit;
-use crate::plugins::model::PageBarMatch;
 use crate::primitives::text_input::TextInput;
 use crate::scale::px;
 use crate::sidebar::model::Sections;
@@ -33,6 +32,32 @@ pub struct ChromeProps {
     rename_input: Entity<TextInput>,
     sections: Rc<Sections>,
     toast_focus: Option<[FocusHandle; 2]>,
+}
+
+type PageDetailsVerdict = (Arc<BrowserState>, Arc<BrowserState>, bool);
+
+thread_local! {
+    static PAGE_DETAILS_ONLY: RefCell<Option<PageDetailsVerdict>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn page_details_only(before: &Arc<BrowserState>, after: &Arc<BrowserState>) -> bool {
+    if Arc::ptr_eq(before, after) {
+        return true;
+    }
+    let known = PAGE_DETAILS_ONLY.with_borrow(|verdict| {
+        verdict.as_ref().and_then(|(old, new, same)| {
+            (Arc::ptr_eq(old, before) && Arc::ptr_eq(new, after)).then_some(*same)
+        })
+    });
+    if let Some(same) = known {
+        return same;
+    }
+    let same = before.same_apart_from_library_and_tabs(after)
+        && before.tabs_differ_only_in_page_details(after);
+    PAGE_DETAILS_ONLY.with_borrow_mut(|verdict| {
+        *verdict = Some((Arc::clone(before), Arc::clone(after), same));
+    });
+    same
 }
 
 pub struct ChromeSource<'a> {
@@ -73,6 +98,29 @@ impl ChromeProps {
                 _ => false,
             }
             && self.look.same(c.look)
+    }
+
+    pub(crate) fn same_for_tab_keyed_parts(&self, other: &ChromeProps) -> bool {
+        Arc::ptr_eq(&self.window, &other.window)
+            && self.layout == other.layout
+            && self.ui == other.ui
+            && self.active.as_ref().map(|tab| &tab.id) == other.active.as_ref().map(|tab| &tab.id)
+            && self.look.same(&other.look)
+            && page_details_only(&self.state, &other.state)
+    }
+
+    pub(crate) fn same_for_parts(&self, other: &ChromeProps) -> bool {
+        Arc::ptr_eq(&self.window, &other.window)
+            && Rc::ptr_eq(&self.sections, &other.sections)
+            && self.layout == other.layout
+            && self.ui == other.ui
+            && match (&self.active, &other.active) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+            && self.look.same(&other.look)
+            && self.state.same_apart_from_library(&other.state)
     }
 
     pub fn chrome(&self) -> Chrome<'_> {
@@ -270,6 +318,11 @@ impl<S: PaneSpec> PaneSlot<S> {
         self.entity.entity_id()
     }
 
+    pub fn redraw_keeping_parts(&mut self, cx: &mut App) {
+        self.notified = true;
+        cx.notify(self.entity.entity_id());
+    }
+
     pub fn invalidate(&mut self, cx: &mut App) {
         self.notified = true;
         crate::window::parts::invalidate(self.entity.entity_id(), cx);
@@ -406,7 +459,6 @@ pub struct CardSpec {
     pub bookmarks_bar: f32,
     pub share_bar: f32,
     pub developer_bar: bool,
-    pub page_bar: Option<PageBarMatch>,
     pub collapsed_toolbar: bool,
     pub share_tab: Option<TabId>,
 }
@@ -427,11 +479,10 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
         .rounded(px(c.layout.frame.radius))
         .map(|this| crate::content::split_view::card_fill(this, c, card, c.p.card))
         .when(toolbar_row > 0.0 && !spec.collapsed_toolbar, |this| {
-            this.child(match (c.active, &spec.page_bar) {
-                (Some(tab), _) if spec.developer_bar => {
+            this.child(match c.active {
+                Some(tab) if spec.developer_bar => {
                     crate::content::developer_bar::developer_bar(c, tab, card.w)
                 }
-                (Some(tab), Some(bar)) => crate::plugins::page_bar::page_bar(c, tab, bar, card.w),
                 _ => crate::content::toolbar::toolbar(c, card, None),
             })
         })

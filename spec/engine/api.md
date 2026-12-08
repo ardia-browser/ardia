@@ -53,14 +53,21 @@ exports live in `crates/ardia-app-host` (#5494), a cdylib over `ardia-app`, whic
   of `postTask`, `watchFd` and `unwatchFd` (a Linux engine without them is refused, as is one drawing on Wayland or on
   another X display). It then boots the coordinator the way the Mac's hosted path does (`boot::hosted_coordinator`,
   `ShellMode::Hosted`, `run_embedded`) and returns. A start that fails undoes what it set up before it returns.
-  GPUI runs with `QuitMode::Explicit`, as on the Mac: closing the last window never quits the app, because quitting
-  is the engine's flow. Before the coordinator opens the profile, `hosted_desktop::prepare_profile` refuses a data
+  GPUI runs with `QuitMode::Explicit`, as on the Mac: GPUI never quits by itself, because quitting is the engine's
+  flow. On Windows and Linux, closing the last window asks Ardia's own quit once no GPUI window is left, no download
+  runs and the instance isn't `ARDIA_BACKGROUND` (`last_window::QUITS_WITH_LAST_WINDOW`); the Mac keeps running for
+  its dock. A later launch reaches the running Windows engine as a `relaunch` event, which `deliver_relaunch` decodes
+  to `EngineEvent::OpenUrls` when it carries links and to `EngineEvent::WindowRequested` when it carries none; the Linux
+  engine sends the matching `openUrls` or `openWindow` bridge event itself. Before the coordinator opens the profile, `hosted_desktop::prepare_profile` refuses a data
   folder another app holds and takes the first-start backup (`adopt::take_for_start`, which asks nothing on desktop
   yet). A refusal becomes a nonzero start with its reason in `ArdiaAppStartFailureText`. When #5565 lands, its
   GPUI-drawn refusal dialog (`adopt::take_for_start_in`) replaces that call, answered from the launch callback.
-- **Windows come from the app.** `create_window` stays unsupported on desktop: the coordinator opens a GPUI window
-  first, then `attachWindow`s its `HWND` or XID (`BrowserEngine::attach_app_window`), and that handle is the
-  `windowHandle` of every later call. Closing a window `detachWindow`s it before the GPUI window goes. Until the web
+- **Windows come from the app.** The coordinator opens a GPUI window first, then `attachWindow`s its `HWND` or XID
+  (`BrowserEngine::attach_app_window`), and that handle is the `windowHandle` of every later call. `create_window`
+  makes only hidden page windows, never one a person sees (the content blocker's uBlock Origin page, offscreen pages,
+  live sessions): on Windows the app makes an invisible, non-activating `WS_POPUP` and attaches it; on Linux the host's
+  `window.hidden` verb mints a hidden parent that `tab.create` accepts on X11 and Wayland and never maps, and
+  `window.op close` force-closes its pages and releases it. Other desktop engines refuse `create_window`. Closing a window `detachWindow`s it before the GPUI window goes. Until the web
   slot reports where the page goes, a tab shown without a frame of its own fills the window's content area.
 - **Stop** drains the profile writers (the same 10 s budget as a Mac quit), detaches every window, closes the GPUI
   windows and drops the app, then removes the event sink, cancels every host and service reply still waiting, and
@@ -438,6 +445,7 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | `tab.create` | `{key, url?, profile?, background?}` or `{key, adopt}`; window = parent | `{tab}`, the Chromium tab id as an int32 | `open_tab`, `adopt_tab`, `adopt_offer` | `window_call {op:"openTab"}` / `{op:"adoptTab"}` | Win |
 | `tab.show` | `{key, visible, x?, y?, width?, height?, unit?, radius?, holes?}`; frame in the window's DIPs unless `unit:"px"`; `radius` rounds the page's corners; `holes` is a list of `[x, y, width, height, radius?]` in the same units, cut out of the page so app content over it shows through | `{ok: true}` | `show_tab`, `NoteShown`, `ActivateTab`, `PlaceTab` | the tab's view is placed by the app on the Mac | Win |
 | `tab.close` | `{key}` | `{ok}` | `Close`, `CloseNow`, `WindowCommand::Close` | `tab_call {op:"close"}` | Win |
+| `window.hidden` | `{}` | `{window}`, a decimal string in `[2^62, 2^63)` | `create_window` on Linux: a host-side hidden parent that `tab.create` accepts on X11 and Wayland and that is never mapped; `window.op {op:"setInternal"}` answers `{ok}` for it and `window.op {op:"close"}` force-closes the pages it still owns and releases it | an engine window the app never shows | Linux |
 | `tab.discard` | `{adopt}` | `{ok}` | `refuse_offer`, a failed adopt | refusing a `windowCreatedByEngine` tab | Win |
 | `tab.offerHeard` | `{adopt}` | `{ok}` | marks an offer as seen so the engine doesn't fall back | none | Win |
 | `tab.hitTest` | `{key, x, y}` | `{hit, appHit}` | app drag regions over page content | `ardia_bridge_tab_at` | Win |
@@ -511,7 +519,7 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 | `offTheRecord` | `profile.op` | none | `{profile}`: the private profile's name, `@<original>` as `profiles.cc` names it; any other name is a bad reply | `off_the_record_profile` |
 | `delete` | `profile.op` | none | `{deleted}` | `delete_profile` |
 | `info` | `profile.op` | none | `ProfileInfo` | `profile_info` |
-| `loadComponentExtension` | `profile.op` | `path` | `{id}` or null | `load_component_extension` |
+| `loadComponentExtension` | `profile.op` | `path` | `{id}` or null | `load_component_extension`; the one op also sent to a v1 engine, and the Windows host serves it ahead of v2 (`profile_ops.cc`), loading only a folder under the launcher's `Resources\Extensions`; the Linux host loads only a folder whose canonical path sits under the launcher's `Resources/Extensions` (`ac_linux_app_host.cc`, `ac_linux_component_extension_policy.h`), hands Chromium the manifest it checked, and answers `{id}` only once that id is enabled from that folder |
 | `sleepIdleProfile` | `profile.op` | `tabs` (keys) | reason or null | `sleep_idle_profile` |
 | `unloadIdleProfile` | `profile.op` | none | outcome string | `unload_idle_profile` |
 | `fetchIcon` | `profile.op` | `url, maxBytes` | `{bytes}` with base64 `data` | `fetch_icon` |
@@ -556,7 +564,7 @@ the DevTools layout, secret services, the file chooser and the terminate hook). 
 |---|---|---|
 | Served by v1 verbs or app state today | 25 (5 only in part) | `run_with_args`, `is_started`, `quit`, `query` (part), `default_profile`, `load_profile`, `profile_info`, `profile_command` (part), `window_info`, `native_window_handle`, `window_host_view`, `window_command` (part), `open_tab`, `adopt_tab`, `can_adopt_tab`, `tabs_for_profile`, `tab_info`, `navigation_entries`, `security_info`, `tab_command` (part), `tab_action` (part), `sleep_if_hidden`, `evaluate_js`, `call_service`, `call_service_secret` |
 | Served by the new `op` verbs | 32, and they complete the 5 partial ones | `set_page_script`, `global`, `begin_tracing`, `end_tracing`, `hold_tabs_for_cli`, `off_the_record_profile`, `delete_profile`, `load_component_extension`, `sleep_idle_profile`, `unload_idle_profile`, `fetch_icon`, `clear_browsing_data`, `open_extension_view`, `restore_tab`, `duplicate_tab`, `chrome_window_id`, `execute_chrome_command`, `native_view_handle`, `devtools_view_handle`, `password_prompt`, `autofill_prompt`, `sleep_if_unused`, `wake_if_sleeping`, `execute_extension_action`, `extension_action_states`, `side_panel_url`, `ask_before_leaving`, `enter_pip`, `cover_page`, `uncover_page`, `devtools_call`, `devtools_layout` |
-| App-side, no verb | 2 | `create_window` (the app makes a GPUI window and calls `attachWindow`), `choose_files_to_open` (GPUI's platform dialog) |
+| App-side, no verb | 2 | `create_window` (a hidden page window: on Windows the app makes an invisible `WS_POPUP` and attaches it; on Linux it asks the host's `window.hidden` verb for a hidden parent; a visible window is a GPUI window the app `attachWindow`s), `choose_files_to_open` (GPUI's platform dialog) |
 
 Outside the 62, `set_policy` is app state: `DesktopEngine` keeps the policy and its question handler (wired with the
 `op` verbs) answers every [question](#questions) from it, the way `answer_question` does on the Mac.
@@ -571,7 +579,7 @@ Outside the 62, `set_policy` is app state: `DesktopEngine` keeps the policy and 
 | `tab` | `{key, name, data}` | `DesktopShared::deliver_tab` (tab state the app tracks itself) | Win |
 | `tab.opened` | `{adopt, url, foreground, window, profile, opener, popup?, parent, fromClick, point?}` | `deliver_offer` → `EngineEvent::TabOffered` | Win |
 | `engine` | `{topic, payload}`: an `ac_*` service event, `profile` as a directory name | `abi::decode_service_event` (downloads, `ServiceEvent`) | Win |
-| `relaunch` | `{urls}` | `ServiceEvent` (`relaunch`) → the app opens them | Win |
+| `relaunch` | `{urls}` | `deliver_relaunch` → `EngineEvent::OpenUrls` with links, `EngineEvent::WindowRequested` with none (Linux sends bridge `openUrls`/`openWindow` instead) | Win |
 | `bridge` | a Mac bridge event: `{event, ...}` with `key`, `windowHandle` and `profile` in desktop form | `deliver_bridge` → `bridge_event::decode_bridge_value`, the Mac's own decoder | new (Rust side done) |
 
 ### Why a `bridge` topic
@@ -599,12 +607,9 @@ changes:
 - **Prompts.** A prompt-carrying event (`permissionRequest`, `extensionInstallPrompt`, `deviceChooser`,
   `castDialog`, `passwordPrompt`, `autofillPrompt`, `externalApp`, `confirmCloseWithDownloads`) over
   `MAX_PROMPT_EVENT_BYTES` (64 KiB) is dropped, and so is a `tab.opened` offer over `MAX_OFFER_EVENT_BYTES`
-  (2 MiB, Chromium's URL limit, plus 64 KiB). Both limits apply before the payload is copied: the sink trampoline
-  measures the C string without copying it, and for a large `bridge` event it reads the top-level `event` name
-  with a byte scan that skips nested objects and string contents (`admits`). A `bridge` event over 64 KiB gets the
-  4 MiB limit only when that scan finds a plain name that isn't a prompt (the last top-level `event`, as the decoder
-  reads it) and no top-level key is escaped, so an oversized prompt is never copied or parsed, however its name is
-  written. The prompts the ledger can replay (permissions, extension installs,
+  (2 MiB, Chromium's URL limit, plus 64 KiB). The sink trampoline measures the C string without copying it and
+  drops an offer over its limit there; a prompt is dropped once its parsed `event` name says it is one.
+  The prompts the ledger can replay (permissions, extension installs,
   device choosers, cast dialogs, offers) count toward each subscriber's byte budget; they are never dropped one at a
   time, but a queue whose bytes pass four times its budget drops everything and resyncs, and the resync replays
   them from the ledger. Password and autofill prompts have no ledger entry; they count toward the budget like
@@ -623,15 +628,10 @@ changes:
   the app keeps it on screen to answer again. An engine that can't answer leaves the prompt as it was. Password and autofill prompts are never dropped one at a time
   by the soft byte budget, only by the hard limit, whose resync re-reads them. The ledger itself holds at most `OPEN_PROMPT_BYTES` (16 MiB) of prompts, evicting the
   oldest evictable ones past it.
-- **Unanswered confirmations.** At most `PENDING_CONFIRMATION_LIMIT` (16) `confirmCloseWithDownloads` requests wait
-  for an answer at once. A new request past that waits, in arrival order, and is published as soon as a slot frees (an answer the host
-  accepts, or a closed window; a hard drop keeps the ledger, so a replayed confirmation holds its slot until it is
-  answered); an update to a request already open still arrives, and one to a
-  request still waiting replaces it. A waiting request whose window closes is never published and frees its waiting place at once. At most
-  `WAITING_CONFIRMATION_LIMIT` (256) requests for open windows wait; past that a new one is dropped and counted. That
-  limit is the input bound against a host that floods requests: a request dropped there gets no answer from the app.
+- **Unanswered confirmations.** Each `confirmCloseWithDownloads` request is published as it arrives and held in the
+  prompt ledger until it is answered or its window closes.
   Answering one (`resolve_close_with_downloads`, sent as `engine.op resolveCloseWithDownloads` with `request` as a
-  decimal string, inline) frees its slot once the host answers `{"ok": true, ...}`; a refusal keeps the request
+  decimal string, inline) settles it once the host answers `{"ok": true, ...}`; a refusal keeps the request
   open in the ledger. The app then shows the question again, through the shell rather than on the same stack, when
   a person chose the answer (not a dialog that closed unanswered or a fallback with no window) and the ledger still
   holds the request; an automatic answer (a hidden instance, or a
@@ -639,12 +639,11 @@ changes:
   on screen (an update or a resync's replay) never opens a second dialog, so a replaced dialog can't answer for it,
   and a request the engine already took an answer for (an update queued behind it) is never asked again: the app
   keeps the last 64 answered request ids, since the ledger can't say (it may not hold a request at its bound). An answer to a
-  request that isn't open is not sent. A host numbers each request once per engine instance and never reuses a
-  number: `DesktopEngine` keeps the last 64 answered request numbers too and drops a request that repeats one (a
-  request sent again after its answer), counted as refused host input. Under that, the event bus's
+  request that isn't open, already answered or for a closed window, is not sent and is counted as refused host
+  input. A host numbers each request once per engine instance and never reuses a number. The event bus's
   prompt ledger holds at most `OPEN_PROMPT_LIMIT` (256) open prompts plus the open quit on every platform: it evicts the oldest prompt
   that may be asked again, and when only confirmations are left it doesn't hold a new confirmation for a resync
-  instead of growing. The open quit is always held.
+  instead of growing, so that confirmation's answer is not sent. The open quit is always held.
 
 Every message dropped by these checks, and every answer to a quit or confirmation that already ended, is counted:
 per engine (`DesktopEngine::rejected_host_input`) and in the `usage_counts.engine_host_input_rejected` telemetry
@@ -708,7 +707,7 @@ Everything `decode_bridge_value` decodes except `TAB_TOPIC_EVENTS` and `MAC_ONLY
 | Picture in picture | `pip`, `pipActivity` | `PipChanged`, `PipActivity` |
 | Page | `pageMessage`, `appUrl`, `preferredSize`, `activation`, `blockedRequests` | `PageMessage`, `AppUrlRequested`, `PreferredSizeChanged`, `ActivationRequested`, `RequestsBlocked` |
 | Context menu | `contextMenuCommand`, `contextMenuShown`, `shareFromContextMenu` | the same names |
-| App | `openUrls`, `continueActivity`, `reopen`, `menuCommand` | `OpenUrls`, `ContinuedActivity`, `DockReopen`, `MenuCommand` |
+| App | `openUrls`, `openWindow`, `continueActivity`, `reopen`, `menuCommand` | `OpenUrls`, `WindowRequested`, `ContinuedActivity`, `DockReopen`, `MenuCommand` |
 
 ## Questions
 

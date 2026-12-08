@@ -1038,13 +1038,32 @@ impl RenderOnce for CloseButton {
                     .size(px(HUD_CLOSE_BOX))
                     .rounded(px(corner))
                     .overflow_hidden()
-                    .child(material_layer(
-                        gpui::VisualEffectMaterial::HudWindow,
-                        corner,
-                        0.0,
-                        p.surface_dark,
-                    ))
-                    .child(fill_layer(fill, corner))
+                    .when(p.glass, |this| {
+                        this.child(
+                            gpui::liquid_glass()
+                                .id(crate::primitives::glass::PANEL_GLASS_ID)
+                                .absolute()
+                                .inset_0()
+                                .rounded(px(corner))
+                                .style(gpui::LiquidGlassStyle::Regular)
+                                .tint(gpui::Rgba::from(p.glass_panel_tint)),
+                        )
+                        .when(shown.hovered, |this| this.child(fill_layer(fill, corner)))
+                    })
+                    .when(!p.glass, |this| {
+                        this.child(material_layer(
+                            gpui::VisualEffectMaterial::HudWindow,
+                            corner,
+                            0.0,
+                            p.surface_dark,
+                        ))
+                        .child(fill_layer(fill, corner))
+                        .child(border_layer(
+                            p.hud_close_border,
+                            1.0,
+                            corner,
+                        ))
+                    })
                     .child(div().relative().child(scaled_glyph(
                         Icon::XMark,
                         HUD_CLOSE_GLYPH,
@@ -1053,7 +1072,6 @@ impl RenderOnce for CloseButton {
                         shown.scale,
                         SymbolWeight::Medium,
                     )))
-                    .child(border_layer(p.hud_close_border, 1.0, corner))
             }
         }
     }
@@ -1380,7 +1398,6 @@ pub struct PushButton {
     glyph: Option<Icon>,
     height: f32,
     disabled: bool,
-    handles_keyboard: bool,
     p: Palette,
     on_click: Option<ClickHandler>,
 }
@@ -1394,7 +1411,6 @@ impl PushButton {
             glyph: None,
             height: PUSH_HEIGHT,
             disabled: false,
-            handles_keyboard: true,
             p: *p,
             on_click: None,
         }
@@ -1420,11 +1436,6 @@ impl PushButton {
         self
     }
 
-    pub(crate) fn keyboard_managed_by_parent(mut self) -> Self {
-        self.handles_keyboard = false;
-        self
-    }
-
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -1441,10 +1452,8 @@ impl RenderOnce for PushButton {
         let look = push_look(&self.p, kind);
         let link = kind == ButtonKind::Link;
         let swaps = look.border;
-        let focus = self
-            .handles_keyboard
-            .then(|| keyboard_focus(&self.id, enabled, window, cx));
-        let ring = focus.as_ref().is_some_and(|focus| focus.is_focused(window));
+        let focus = keyboard_focus(&self.id, enabled, window, cx);
+        let ring = focus.is_focused(window);
         let (element, shown) = interactive(
             self.id,
             enabled.then_some(CONTROL_PRESS_SCALE),
@@ -1515,13 +1524,11 @@ impl RenderOnce for PushButton {
                 })
             });
         block_disabled_mouse(clicks(element, on_click, Some(self.label)), enabled)
-            .when_some(focus, |this, focus| {
-                this.track_focus(&focus)
-                    .on_key_down(|event: &gpui::KeyDownEvent, _, cx| {
-                        if presses_focused_button(&event.keystroke) {
-                            cx.stop_propagation();
-                        }
-                    })
+            .track_focus(&focus)
+            .on_key_down(|event: &gpui::KeyDownEvent, _, cx| {
+                if presses_focused_button(&event.keystroke) {
+                    cx.stop_propagation();
+                }
             })
             .aria_disabled(!enabled)
             .flex_none()

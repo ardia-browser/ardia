@@ -3,7 +3,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 
 use super::*;
 use crate::plugins::programs::tests::{plugin_folder, programs_of, scratch};
-use crate::plugins::programs::{CURRENT, install_adopting, link_target};
+use crate::plugins::programs::{CURRENT, LEASES, install_adopting, link_target};
 use crate::plugins::records::approval_hash;
 
 fn old_home(root: &Path, versions: &[&str], current: Option<&str>) -> LegacyInstall {
@@ -52,6 +52,7 @@ fn install_cli(
         &programs_of(&["ardia"]),
         &s.places,
         Some(entry),
+        None,
     )
     .unwrap()
 }
@@ -117,7 +118,7 @@ fn a_lock_a_forked_child_still_shares_is_waited_for_not_reported_busy() {
     let s = scratch();
     let entry = old_home(&s.root, &["0.6.0"], Some("0.6.0"));
     let root = os::open_root(&entry).unwrap();
-    let LockState::Acquired(lock) = os::lock_exclusive(&root) else {
+    let LockState::Acquired(lock) = lock_exclusive(&root) else {
         panic!("the first lock is free");
     };
     let mut ends = [0; 2];
@@ -145,7 +146,7 @@ fn a_lock_a_forked_child_still_shares_is_waited_for_not_reported_busy() {
         1
     );
     drop(lock);
-    let again = os::lock_exclusive(&root);
+    let again = lock_exclusive(&root);
     spawner.join().unwrap();
     assert!(matches!(again, LockState::Acquired(_)));
 }
@@ -271,10 +272,7 @@ fn each_platform_adopts_the_folder_its_old_installer_used() {
             "Library/Application Support/Ardia/CLI".to_owned()
         ))
     );
-    assert_eq!(
-        legacy_root_for("windows", Some(home), None),
-        Some((home.to_path_buf(), "AppData/Local/Ardia/CLI".to_owned()))
-    );
+    assert_eq!(legacy_root_for("windows", Some(home), None), None);
     assert_eq!(
         legacy_root_for("linux", Some(home), None),
         Some((home.to_path_buf(), ".local/share/ardia/cli".to_owned()))

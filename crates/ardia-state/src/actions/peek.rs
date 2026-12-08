@@ -79,6 +79,9 @@ impl Tx<'_> {
         if w.kind == WindowKind::LittleArdia {
             return Err(ActionError::Invalid("Little Ardia doesn't peek"));
         }
+        if !w.kind.has_tabs() {
+            return Err(ActionError::Invalid("this window doesn't hold tabs"));
+        }
         let source = source.or_else(|| w.active_tab().cloned());
         if let Some(source) = &source
             && !w.tab_ids.contains(source)
@@ -98,6 +101,7 @@ impl Tx<'_> {
             .map_or_else(|| w.profile_id.clone(), |t| t.profile_id.clone());
         let id = self.ids.tab();
         let mut tab = Tab::new(id.clone(), window.clone(), profile, url, self.now);
+        tab.zoom = self.s.settings.page_zoom();
         tab.live.peek = true;
         tab.opener_id = source.clone();
         Arc::make_mut(&mut self.s.tabs).insert(id.clone(), Arc::new(tab));
@@ -151,6 +155,7 @@ impl Tx<'_> {
             .and_then(|id| self.shown_top_app(id));
         if let Some(t) = self.tab_mut(&peek.tab_id) {
             t.live.peek = false;
+            t.link_opener_id = t.opener_id.clone();
             t.unseen = behind;
             t.close_return_to = shown_top_app;
         }

@@ -1,4 +1,4 @@
-use super::canon::{canonical, js_json, utf16_len};
+use super::canon::{canonical, js_json, utf16_len, utf16_order};
 use super::hlc::{Clock, Hlc, hlc_wall, is_hlc};
 use crate::json::Fields;
 use crate::model::Millis;
@@ -1161,7 +1161,7 @@ pub fn ingest_snapshot(
     state.see(&file.device, file.at);
     let mut held_below: BTreeMap<String, u64> = BTreeMap::new();
     for (key, record) in &file.records {
-        if !state.records.contains_key(key) && is_applied(state, (&record.o.0, record.o.1)) {
+        if is_applied(state, (&record.o.0, record.o.1)) {
             continue;
         }
         match merge_remote(state, key, record.clone(), clock) {
@@ -1710,6 +1710,24 @@ pub fn pull_settled(state: &ScopeState) -> bool {
         && !state.files.values().any(|f| f.k == FileKind::Bad)
 }
 
+fn vv_total(vv: &BTreeMap<String, u64>) -> u128 {
+    vv.values().map(|seq| u128::from(*seq)).sum()
+}
+
+fn ingest_order(a: &(String, SyncFile, u64), b: &(String, SyncFile, u64)) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (&a.1, &b.1) {
+        (SyncFile::Snapshot(x), SyncFile::Snapshot(y)) => vv_total(&x.vv)
+            .cmp(&vv_total(&y.vv))
+            .then(x.at.cmp(&y.at))
+            .then_with(|| utf16_order(&x.device, &y.device))
+            .then_with(|| utf16_order(&a.0, &b.0)),
+        (SyncFile::Snapshot(_), SyncFile::Log(_)) => Ordering::Less,
+        (SyncFile::Log(_), SyncFile::Snapshot(_)) => Ordering::Greater,
+        (SyncFile::Log(_), SyncFile::Log(_)) => Ordering::Equal,
+    }
+}
+
 pub fn pull(
     state: &mut ScopeState,
     transport: &dyn Transport,
@@ -1737,10 +1755,7 @@ pub fn pull(
             None => unreadable.push(id.clone()),
         }
     }
-    parsed.sort_by_key(|(_, file, _)| match file {
-        SyncFile::Snapshot(_) => 0,
-        SyncFile::Log(_) => 1,
-    });
+    parsed.sort_by(ingest_order);
     for (id, file, b) in &parsed {
         match file {
             SyncFile::Snapshot(snapshot) => {
@@ -1927,7 +1942,7 @@ pub fn compact(
                 .is_some_and(|expired| expired(key, &record.v, now))
         };
         if drop {
-            dropped.push(key.clone());
+            dropped.push((key.clone(), record.h.clone()));
         } else {
             records.insert(key.clone(), record.clone());
         }
@@ -1949,10 +1964,12 @@ pub fn compact(
     {
         return Ok(false);
     }
-    for key in dropped {
-        state.drop_record(&key);
-    }
     let id = transport.write(scope, &payload)?;
+    for (key, h) in dropped {
+        if state.records.get(&key).is_some_and(|record| record.h == h) {
+            state.drop_record(&key);
+        }
+    }
     state.files.insert(
         id.clone(),
         FileMeta {
@@ -2405,5 +2422,53 @@ mod rest_value_tests {
             super::super::apply_batches::rest_with_applying(&state, map);
         }
         assert_eq!(state.rest_value(), expected);
+    }
+
+    struct FailingWriteTransport;
+
+    impl Transport for FailingWriteTransport {
+        fn write(&self, _scope: &str, _payload: &str) -> Result<String, TransportError> {
+            Err(TransportError::Failed("disk full".into()))
+        }
+
+        fn read(&self, _scope: &str, _known: &[String]) -> Result<Listing, TransportError> {
+            Ok(Listing {
+                files: Vec::new(),
+                pending: Vec::new(),
+                damaged: Vec::new(),
+                present: Vec::new(),
+            })
+        }
+
+        fn remove(&self, _scope: &str, _ids: &[String]) -> Result<(), TransportError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn failed_snapshot_write_during_compact_keeps_expired_tombstones() {
+        let mut state = ScopeState::default();
+        let old = 1_000_000;
+        let now = old + 40 * 86_400_000;
+        state.put_record(
+            "t:dead",
+            SyncRecord {
+                h: format!("{old:015}:0000:dev-a"),
+                v: Value::Null,
+                o: ("dev-a".into(), 1),
+            },
+        );
+        let mut options = ScopeOptions::default();
+        let result = compact(
+            &mut state,
+            &FailingWriteTransport,
+            "s",
+            "dev-a",
+            now,
+            &mut options,
+            true,
+        );
+        assert!(result.is_err());
+        assert!(state.records.get("t:dead").is_some_and(|r| r.v.is_null()));
     }
 }

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { nightShadeDefaultChanged } from "../page/actions";
-import type { InterfaceStyleChoice, SchemeChoice } from "../../lib/appearance";
+import type { BarTint, InterfaceStyleChoice, SchemeChoice } from "../../lib/appearance";
 import { appVersion } from "../../platform/appInfo";
 import { haptics } from "../app/haptics";
 import { blocking, type BlockingCategory, type BlockingState } from "../../platform/blocking";
@@ -91,7 +91,7 @@ export function setBarMatchesPage(on: boolean) {
   setPreference("barMatchesPage", on);
   countUsage(on ? "bar_matches_page_turned_on" : "bar_matches_page_turned_off");
 }
-export const setTintsNewTabButton = (on: boolean) => setPreference("tintsNewTabButton", on);
+export const setBarTint = (choice: BarTint) => setPreference("barTint", choice);
 export const setInterfaceStyle = (choice: InterfaceStyleChoice) => setPreference("interfaceStyle", choice);
 export const setSchemeChoice = (choice: SchemeChoice) => setPreference("schemeChoice", choice);
 export const setPageBorder = (on: boolean) => setPreference("pageBorder", on);

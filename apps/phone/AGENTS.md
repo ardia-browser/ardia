@@ -34,6 +34,7 @@ On iPhone, missing on Android:
 | Search opening from the address bar morphs the bar's pill into the panel (#7240) | the panel springs up from 36pt below at 94% scale, like the unanchored open, without growing out of the pill |
 | Search opened with + grows out of the + button and folds back into it on every cancel, reopening from wherever the fold is | the same unanchored open; the + only lifts on touch-down. The shape can ship in Reanimated in `TrayLayer` (a childless glass backdrop springing `left`, `top`, `width`, `height` and `borderRadius` from the measured + to the panel), no Kotlin |
 | The search field's Incognito eyes close with a blink when Incognito turns on and open again when it turns off, with a light haptic as they close | `IncognitoMark` swaps to its closed state with no animation and no haptic. An AnimatedVectorDrawable from the open to the closed mark would match |
+| Bar Tint: Whole Bar, New Tab Button or None decides which bar controls take the Space's color | the drawn glass bar (and the deck bar) keeps the Space tint on the address, tabs and deck controls whatever the choice; only None clears it from +. The rule is `barTintFor` in `barGlassRules.ts`: pass its `glass` (null when untinted) as `glassTint` in `BarGlass` and `ChromeGlass` on the drawn path |
 
 On Android, missing on iPhone:
 

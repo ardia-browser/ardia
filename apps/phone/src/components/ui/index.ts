@@ -47,8 +47,8 @@ export { screenReaderActions, type ScreenReaderAction } from "./screenReaderActi
 export { PageView, type PageNavigationState, type PageTone, type PageViewHandle } from "./Page";
 export { PressInPlace } from "./PressInPlace";
 export { Symbol } from "./Symbol";
-export { PlatePlusGlyph, PlateSymbol, PlateSystemGlyph, PlateText, type PlateRole } from "./PlateGlyphs";
-export { backdropColors, backdropShade, PlateInk, SurfaceInkProvider, surfaceInkFor, useBackdropDark, useOnPlate, useSurfaceInk, type BackdropKind, type SurfaceInk } from "./surfaceInk";
+export { BarInkSymbol, PlatePlusGlyph, PlateSymbol, PlateSystemGlyph, PlateText, type PlateRole } from "./PlateGlyphs";
+export { backdropColors, backdropShade, BarGlyphTintProvider, PlateInk, SurfaceInkProvider, surfaceInkFor, useBackdropDark, useBarGlyphTint, useOnPlate, useSurfaceInk, type BackdropKind, type SurfaceInk } from "./surfaceInk";
 export { IncognitoSpecs } from "./IncognitoSpecs";
 export { SystemGlyph, systemGlyphsAvailable, type SystemGlyphWeight } from "./SystemGlyph";
 export { placeholderTint, TabFace, tabFill } from "./TabFace";

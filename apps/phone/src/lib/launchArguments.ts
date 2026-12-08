@@ -29,7 +29,7 @@ export type LaunchArguments = {
   collapseBar: boolean;
   color: string | null;
   interfaceStyle: string | null;
-  tintNewTabButton: string | null;
+  barTint: string | null;
   colorScheme: string | null;
   glassClarity: string | null;
   toast: string | null;
@@ -117,7 +117,7 @@ export function parseLaunchArguments(values: Record<string, LaunchValue>): Launc
     collapseBar: flag(values, "ArdiaCollapseBar"),
     color: text(values, "ArdiaColor"),
     interfaceStyle: text(values, "ArdiaInterfaceStyle"),
-    tintNewTabButton: text(values, "ArdiaTintNewTabButton"),
+    barTint: text(values, "ArdiaBarTint"),
     colorScheme: text(values, "ArdiaColorScheme"),
     glassClarity: text(values, "ArdiaGlassClarity"),
     toast: text(values, "ArdiaToast"),

@@ -2,8 +2,9 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
 import { usePreferences } from "../../state/settings/store";
 import { GlassGroup, glassGroupIsNative, SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
-import { barUsesSystemGlass, inkOnGlass, plusTint, type PlusTint } from "./barGlassRules";
-import { ChromeSurface, floatingBarLayout, SurfaceInkProvider, useDesign, useProfileLook, useTheme } from "../ui";
+import { barUsesSystemGlass, inkOnGlass, type PlusTint } from "./barGlassRules";
+import { BarGlyphTintProvider, useBarTint, useBarTintScope } from "./barTint";
+import { ChromeSurface, floatingBarLayout, SurfaceInkProvider, useDesign, useTheme } from "../ui";
 
 export const BAR_GLASS_MERGE = 12;
 
@@ -16,17 +17,7 @@ export function useBarSystemGlass() {
   return barUsesSystemGlass(systemGlassIsNative(), useDesign(), usePreferences((p) => p.interfaceStyle));
 }
 
-const UNTINTED: PlusTint = { glass: null, glyph: null };
-
-export function usePlusTint(incognito: boolean): PlusTint {
-  const look = useProfileLook();
-  const theme = useTheme();
-  const native = useBarSystemGlass();
-  const enabled = usePreferences((p) => p.tintsNewTabButton);
-  const tint = plusTint(enabled, look.isNeutral, look.tint, theme.dark);
-  if (incognito) return UNTINTED;
-  return native ? tint : { glass: tint.glass, glyph: null };
-}
+export const usePlusTint = (incognito: boolean): PlusTint => useBarTint("plus", incognito);
 
 type BarGlassProps = Omit<ComponentProps<typeof ChromeSurface>, "children" | "glassTint"> & { tint?: string | null; children?: ReactNode };
 
@@ -34,8 +25,11 @@ export function BarGlass({ tint, ...props }: BarGlassProps) {
   const theme = useTheme();
   const native = useBarSystemGlass();
   const [glassDark, setGlassDark] = useState<boolean | null>(null);
-  if (!native) return <ChromeSurface {...props} glassTint={tint === null ? null : undefined} />;
   const incognito = props.incognito ?? false;
+  const side = useBarTint("side", incognito);
+  const untinted = useBarTintScope() === "untinted";
+  const glassTint = tint === undefined ? side.glass : tint;
+  if (!native) return <ChromeSurface {...props} glassTint={untinted || tint === null ? null : undefined} />;
   return (
     <SystemGlass
       testID={props.testID}
@@ -43,12 +37,14 @@ export function BarGlass({ tint, ...props }: BarGlassProps) {
       style={props.style}
       interactive={props.interactive ?? true}
       incognito={incognito}
-      tint={incognito ? undefined : (tint ?? undefined)}
+      tint={incognito ? undefined : (glassTint ?? undefined)}
       shown={props.shown ?? true}
       shownMs={props.shownMs ?? 0}
       onInkChange={(event) => setGlassDark(event.nativeEvent.dark)}
     >
-      <SurfaceInkProvider dark={inkOnGlass(incognito, glassDark, theme.dark)}>{props.children}</SurfaceInkProvider>
+      <SurfaceInkProvider dark={inkOnGlass(incognito, glassDark, theme.dark)}>
+        <BarGlyphTintProvider color={tint === undefined ? side.glyph : null}>{props.children}</BarGlyphTintProvider>
+      </SurfaceInkProvider>
     </SystemGlass>
   );
 }

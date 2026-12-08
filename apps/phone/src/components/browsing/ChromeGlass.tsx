@@ -4,6 +4,7 @@ import Animated, { Easing, runOnJS, useAnimatedStyle, useReducedMotion, useShare
 import { usePreferences } from "../../state/settings/store";
 import { SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
 import { inkOnGlass } from "./barGlassRules";
+import { BarGlyphTintProvider, useBarTint, useBarTintScope } from "./barTint";
 import { carriedFadeMs, carriedTravel, chromeUsesSystemGlass, systemGlassRadius } from "./chromeGlassRules";
 import { ChromeSurface, SurfaceInkProvider, useDesign, useTheme } from "../ui";
 import type { ChromeStyle } from "../../lib/appearance";
@@ -20,10 +21,17 @@ export function ChromeGlass({ tint, nativeID, ...props }: ChromeGlassProps) {
   const theme = useTheme();
   const native = useChromeSystemGlass(props.surface);
   const [glassDark, setGlassDark] = useState<boolean | null>(null);
-  if (!native) return <ChromeSurface {...props} glassTint={tint === null ? null : undefined} />;
   const incognito = props.incognito ?? false;
+  const side = useBarTint("side", incognito);
+  const barTint = useBarTintScope() === "bar";
+  if (!native) return <ChromeSurface {...props} glassTint={tint === null ? null : undefined} />;
+  const glassTint = barTint && tint === undefined ? side.glass : tint;
   const carries = props.carriesContent === true && props.shown !== undefined;
-  const ink = <SurfaceInkProvider dark={inkOnGlass(incognito, glassDark, theme.dark)}>{props.children}</SurfaceInkProvider>;
+  const ink = (
+    <SurfaceInkProvider dark={inkOnGlass(incognito, glassDark, theme.dark)}>
+      <BarGlyphTintProvider color={barTint ? side.glyph : null}>{props.children}</BarGlyphTintProvider>
+    </SurfaceInkProvider>
+  );
   const glass = (
     <SystemGlass
       testID={props.testID}
@@ -32,7 +40,7 @@ export function ChromeGlass({ tint, nativeID, ...props }: ChromeGlassProps) {
       style={props.style}
       interactive={props.interactive ?? true}
       incognito={incognito}
-      tint={incognito ? undefined : (tint ?? undefined)}
+      tint={incognito ? undefined : (glassTint ?? undefined)}
       radius={systemGlassRadius(props.shape, props.cornerRadius)}
       shown={props.shown ?? true}
       shownMs={props.shownMs ?? 0}

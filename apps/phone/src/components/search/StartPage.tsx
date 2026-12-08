@@ -12,6 +12,7 @@ import { useHasTabs, useIncognito } from "../../state/tabs/hooks";
 import { actionWords, destinationWords } from "../../lib/sharedWords";
 import { chromeLayout, controlSize, floatingBarLayout, FrostSource, GlassSource, iPhoneOr, space, START_FROST, startLayout, startMotion, tabsCurve, tabsLayout, useBackdropDark, useReduceMotion, type SymbolName } from "../ui";
 import { BarGlassGroup, useBarSystemGlass } from "../browsing/BarGlass";
+import { UntintedBar } from "../browsing/barTint";
 import { StartCircleButton } from "./StartBarButtons";
 import { useUpdateDot } from "../../state/appUpdate/store";
 import { PlusMenuButton } from "../tabs/ChromeButtons";
@@ -61,6 +62,7 @@ export function StartPage() {
     />
   );
   return (
+    <UntintedBar>
     <View testID="startPage" style={StyleSheet.absoluteFill}>
       <FrostSource name={START_FROST} style={StyleSheet.absoluteFill} pointerEvents="box-none" collapsable={false}>
         <StartSpaces geometry={geometry} dark={dark} incognito={incognito} interactive={!trayUp} />
@@ -88,6 +90,7 @@ export function StartPage() {
       ) : null}
       </GlassSource>
     </View>
+    </UntintedBar>
   );
 }
 

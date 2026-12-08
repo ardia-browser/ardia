@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::coordinator::AppCoordinator;
 
 pub const SEARCH_ITEM: &str = "search";
+pub const SEARCH_IMAGE_ITEM: &str = "searchImage";
 const CHROME_SEARCH: &str = "search";
 const LABEL_LIMIT: usize = 50;
 const LABEL_MIN_WORD_CUT: usize = 25;
@@ -39,6 +40,18 @@ pub fn selection_items(state: &BrowserState, target: &ContextMenuTarget) -> Vec<
             ),
             replaces: Some(CHROME_SEARCH.to_owned()),
         }],
+        ContextMenuTarget::Image(image) => {
+            let engine = state.default_search_engine();
+            engine
+                .image_search_url(image)
+                .map(|_| ContextMenuItem {
+                    id: SEARCH_IMAGE_ITEM.to_owned(),
+                    title: format!("Search {} for Image", engine.name),
+                    replaces: None,
+                })
+                .into_iter()
+                .collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -55,7 +68,9 @@ impl AppCoordinator {
     ) -> Vec<ContextMenuItem> {
         match target {
             ContextMenuTarget::Page(_) => self.page_menu_items(tab),
-            ContextMenuTarget::Selection(_) => selection_items(&self.store().snapshot(), target),
+            ContextMenuTarget::Selection(_) | ContextMenuTarget::Image(_) => {
+                selection_items(&self.store().snapshot(), target)
+            }
         }
     }
 
@@ -84,30 +99,35 @@ impl AppCoordinator {
         {
             return;
         }
-        if item != SEARCH_ITEM {
-            return;
-        }
-        let query = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if query.is_empty() {
-            return;
-        }
+        let engine = self.store().snapshot().default_search_engine();
+        let (url, count) = match item {
+            SEARCH_ITEM => {
+                let query = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                if query.is_empty() {
+                    return;
+                }
+                (engine.search_url(&query), "context_menu_selection_searches")
+            }
+            SEARCH_IMAGE_ITEM => {
+                let Some(url) = engine.image_search_url(text.trim()) else {
+                    return;
+                };
+                (url, "context_menu_image_searches")
+            }
+            _ => return,
+        };
         let Some(tab) = self.state_tab(tab) else {
             return;
         };
         let Some(window) = self.window_of(&tab) else {
             return;
         };
-        let url = self
-            .store()
-            .snapshot()
-            .default_search_engine()
-            .search_url(&query);
         let mode = ardia_ui::site::selection_open_mode(
             flag(modifiers, "metaKey"),
             flag(modifiers, "shiftKey"),
             flag(modifiers, "altKey"),
         );
-        ardia_telemetry::counts::count("context_menu_selection_searches");
+        ardia_telemetry::counts::count(count);
         if let Some(me) = self.weak().upgrade() {
             let host: Arc<dyn UiHost> = me;
             ardia_ui::pages::bookmarks::open::open_url(&host, &window, &url, mode);

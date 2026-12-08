@@ -937,6 +937,7 @@ pub struct ContextMenuItem {
 pub enum ContextMenuTarget {
     Selection(String),
     Page(String),
+    Image(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

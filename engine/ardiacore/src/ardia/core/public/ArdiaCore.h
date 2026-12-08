@@ -270,6 +270,8 @@ ARDIACORE_EXPORT
                          contextMenuItemsForSelection:(NSString*)text;
 - (NSArray<NSDictionary<NSString*, NSString*>*>*)tab:(ArdiaCoreTab*)tab
                               contextMenuItemsForPage:(NSString*)url;
+- (NSArray<NSDictionary<NSString*, NSString*>*>*)tab:(ArdiaCoreTab*)tab
+                             contextMenuItemsForImage:(NSString*)url;
 - (void)tab:(ArdiaCoreTab*)tab
     contextMenuCommand:(NSString*)itemId
                   text:(NSString*)selection

@@ -361,6 +361,22 @@ impl SearchEngine {
         search_url_for(&self.url, query)
     }
 
+    pub fn image_search_url(&self, image: &str) -> Option<String> {
+        if self.custom
+            || self.extension.is_some()
+            || !(image.starts_with("https://") || image.starts_with("http://"))
+        {
+            return None;
+        }
+        let template = match self.id.as_str() {
+            "google" => "https://lens.google.com/uploadbyurl?url=%s",
+            "bing" => "https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:%s",
+            "yandex" => "https://yandex.com/images/search?rpt=imageview&url=%s",
+            _ => return None,
+        };
+        Some(search_url_for(template, image))
+    }
+
     pub fn host(&self) -> String {
         template_host(&self.url)
     }
@@ -475,6 +491,38 @@ pub fn validate_engine_with_color(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_engines_with_reverse_image_search_offer_an_image_search_url() {
+        let engines = built_in_engines();
+        let image = "https://example.com/a b.jpg?x=1&y=2";
+        let url_for = |id: &str| engine_by_id(&engines, id).image_search_url(image);
+        assert_eq!(
+            url_for("google").as_deref(),
+            Some(
+                "https://lens.google.com/uploadbyurl?url=https%3A%2F%2Fexample.com%2Fa%20b.jpg%3Fx%3D1%26y%3D2"
+            )
+        );
+        assert!(
+            url_for("bing")
+                .unwrap()
+                .starts_with("https://www.bing.com/images/search?")
+        );
+        assert!(
+            url_for("yandex")
+                .unwrap()
+                .starts_with("https://yandex.com/images/search?")
+        );
+        for id in ["duckduckgo", "brave", "ecosia", "kagi", "perplexity"] {
+            assert_eq!(url_for(id), None, "{id} has no search by image");
+        }
+        let mut lookalike = engine_by_id(&engines, "google");
+        lookalike.custom = true;
+        assert_eq!(lookalike.image_search_url(image), None);
+        let google = engine_by_id(&engines, "google");
+        assert_eq!(google.image_search_url("data:image/png;base64,AAAA"), None);
+        assert_eq!(google.image_search_url("blob:https://example.com/1"), None);
+    }
 
     #[test]
     fn built_ins_and_custom_engines_resolve() {

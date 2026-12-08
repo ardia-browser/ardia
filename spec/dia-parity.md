@@ -868,10 +868,15 @@ reproduced.
    from every page menu Ardia shows, not only a tab's: an installed web app's window, a popup and a side panel kept
    Chrome's stock menu and its submenu, `ac_context_menu.mm` `RemoveOpenLinkInProfile`, #1333, wired by
    `packages/ardiacore/tests/context-menu-open-link-profile.test.mjs`); an image shows Open
-   Image in New Tab, Save Image As…, Copy Image, Copy Image Address — Inspect. Not yet as Dia: no "Translate to
-   <language>" (#189; Helium shows Chrome's Translate only with a translate script URL, Google's service, which we
-   don't set, and our own translator isn't in this menu), and no "Search <engine> for Image" (Chrome offers it only
-   for an engine with image search; our engine name lives app-side).
+   Image in New Tab, Save Image As…, Copy Image, Copy Image Address, Search <engine> for Image — Inspect. Search
+   <engine> for Image is ours, not Chrome's (Chrome's sits on Google Lens, which needs a side panel, and on Chromium's
+   own default engine rather than ours): ArdiaCore asks the app for an http(s) image's items
+   (`contextMenuItemsForImage:`), and the app offers it only when the default engine searches by image (Google through
+   Lens, Bing, Yandex), opening the engine's search-by-address page in a new tab; DuckDuckGo, Brave, Ecosia, Kagi,
+   Perplexity and custom engines show nothing, as Chrome shows nothing for an engine without image search. A `data:`
+   or `blob:` image, or one behind a login, isn't offered (Chrome uploads the pixels instead). Not yet as Dia: no
+   "Translate to <language>" (#189; Helium shows Chrome's Translate only with a translate script URL, Google's
+   service, which we don't set, and our own translator isn't in this menu).
 3. **Fixed (R1).** ArdiaSwipe sits in front of Chrome's responder delegate and forwards everything but the scroll events
    Chrome's history swiper would act on; spelling and speech validate again.
 4. **Fixed (R1).** Sleeping is Chrome's in-place discard (`WebContentsDiscard`), and every discard of a hosted tab,

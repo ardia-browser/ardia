@@ -280,6 +280,7 @@
     "usage_counts.command_bar_swipes_through": "Trackpad scroll gestures (any direction) that began over the window while the command bar was open and were let through to what is underneath, such as the sidebar or address field swipes",
     "usage_counts.config_settings_kept_your_choice": "Config folder changes that left a setting chosen in Settings alone because config.json's settings hadn't changed since they were last applied",
     "usage_counts.content_blocker_windows_closed": "Hidden windows of the content blocker that the engine reported closed after Ardia asked",
+    "usage_counts.context_menu_image_searches": "Searches run from an image's context menu item Search <default engine> for Image, offered only when the default engine is Google, Bing or Yandex",
     "usage_counts.context_menu_selection_searches": "Searches run from the page context menu's Search <default engine> for <selection> item, which now names and uses the default search engine",
     "usage_counts.ctrl_tab_keys_restored": "Clicks on Use \u2303Tab in Settings \u203a Appearance that gave \u2303Tab back to the tab switcher after Shortcuts had set it to something else",
     "usage_counts.ctrl_tab_keys_shown": "Clicks on Show in Shortcuts in Settings \u203a Appearance while \u2303Tab was set to something else",

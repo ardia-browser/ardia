@@ -12,6 +12,7 @@ pub const APP_MENU_COMMANDS: &[&str] = &[
     "checkForUpdates",
     "toggleKeepOnTop",
     "undo",
+    "redo",
     "quit",
     "closeWindow",
 ];
@@ -21,7 +22,8 @@ pub fn home(command: Command) -> CommandHome {
     match command {
         Quit | ReopenClosedWindow | RestoreClosed | CopyDiagnostics | CopyLastFreeze
         | VideoTour | ReleaseNotes | TaskManager | CaretBrowsing | EmailPageLocation
-        | MinimizeAll | ArrangeInFront => CommandHome::App,
+        | MinimizeAll | ArrangeInFront | CaptureVisiblePage | CaptureFullPage => CommandHome::App,
+        Undo | Redo if !cfg!(target_os = "macos") => CommandHome::App,
         Undo | Redo | Cut | Copy | Paste | PasteAndMatchStyle | SelectAll => CommandHome::Platform,
         NewTab
         | NewWindow
@@ -42,6 +44,7 @@ pub fn home(command: Command) -> CommandHome {
         | FindPrevious
         | HideElement
         | ShowHiddenElements
+        | Capture
         | SetAppearance
         | Reload
         | ForceReload
@@ -129,9 +132,11 @@ pub fn home(command: Command) -> CommandHome {
         | ManageExtensions
         | PinExtensions
         | ManagePlugins
+        | PluginInspector
         | Autofill
         | OpenFile
         | SavePage
+        | InstallPageAsApp
         | PrintWithSystemDialog
         | Stop
         | MoveTabDown

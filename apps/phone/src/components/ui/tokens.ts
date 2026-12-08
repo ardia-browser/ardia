@@ -727,6 +727,10 @@ export const browseLayout = {
   traySurfaceInset: 8,
 } as const;
 
+export const loadingLineLayout = {
+  thickness: 8 / 3,
+} as const;
+
 export const loadWashLayout = {
   feather: 28,
   accentAlpha: { light: 0.16, dark: 0.24 },

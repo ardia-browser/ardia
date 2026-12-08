@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { cancelAnimation, defineAnimation, runOnJS, useSharedValue, type AnimationObject, type SharedValue } from "react-native-reanimated";
-import { IDLE_WASH, IDLE_WASH_INPUT, stepWash, washRests, type WashInput, type WashState } from "../../lib/loadWash";
+import { IDLE_WASH, IDLE_WASH_INPUT, LOAD_WASH, stepWash, washRests, type WashInput, type WashState } from "../../lib/loadWash";
 import { launchArguments } from "../../state/app/launchFlags";
 import { watchPageLoad } from "../../state/browse/hooks";
 import { countUsage } from "../../state/telemetry/telemetry";
-import { useReduceMotion, type LoadWashValues, type LoadWatch } from "../ui";
+import { loadingLineIsNative, useReduceMotion, type LoadWashValues, type LoadWatch } from "../ui";
 
 export function pageLoadWatch(tabId: string): LoadWatch {
   const loadFreeze = launchArguments().loadFreeze;
@@ -41,7 +41,8 @@ function washFrames(generation: number, drive: WashDrive): number {
   }) as unknown as number;
 }
 
-export function useBarLoadWash(tabId: string, isPrivate: boolean, enabled: boolean): LoadWashValues | null {
+export function useBarLoadWash(tabId: string, isPrivate: boolean, shown: boolean): LoadWashValues | null {
+  const enabled = shown && !loadingLineIsNative();
   const reduced = useReduceMotion();
   const fill = useSharedValue(0);
   const alpha = useSharedValue(0);
@@ -65,6 +66,21 @@ export function useBarLoadWash(tabId: string, isPrivate: boolean, enabled: boole
   const reducedNow = useRef(reduced);
   reducedNow.current = reduced;
   useEffect(() => {
+    if (!shown || enabled) return;
+    let startedAt: number | null = null;
+    let joined = true;
+    return watchPageLoad(tabId, (_, loading) => {
+      const joinedMidLoad = joined;
+      joined = false;
+      if (loading) {
+        if (!joinedMidLoad) startedAt ??= Date.now();
+        return;
+      }
+      if (startedAt !== null && Date.now() - startedAt >= LOAD_WASH.revealDelayMs) revealed();
+      startedAt = null;
+    });
+  }, [shown, enabled, tabId, revealed]);
+  useEffect(() => {
     if (!enabled) return;
     const trickles = launchArguments().loadFreeze === null;
     snap.current += 1;
@@ -85,5 +101,6 @@ export function useBarLoadWash(tabId: string, isPrivate: boolean, enabled: boole
     alpha.value = 0;
   }, [enabled]);
   useEffect(() => () => cancelAnimation(frames), []);
-  return enabled ? { fill, alpha } : null;
+  const values = useMemo(() => ({ pageId: tabId, fill, alpha }), [tabId]);
+  return shown ? values : null;
 }

@@ -32,6 +32,7 @@ On iPhone, missing on Android:
 |---|---|
 | Sync with the Mac: synced tabs, Spaces, Send to Your Mac, the Mac's tabs widget (#5710) | built, but off in release builds (`SyncOffer.kt`, lab builds only) |
 | Search opening from the address bar morphs the bar's pill into the panel (#7240) | the panel springs up from 36pt below at 94% scale, like the unanchored open, without growing out of the pill |
+| The page loading line in the address capsule is driven natively from the web view, so it starts and finishes on time while JavaScript is busy | the same line is drawn on the UI thread, but its start and finish reach it through the JS thread's page state, so under JS load they can land late |
 
 On Android, missing on iPhone:
 

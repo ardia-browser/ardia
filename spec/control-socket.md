@@ -682,26 +682,13 @@ looked at on its own.
 Telemetry (counts only): `cli_challenge_probes`, `cli_challenge_found`, `cli_challenge_policy` (for explicit
 `tabs.challenge` calls), `cli_challenge_shown` and `cli_challenge_cleared`.
 
-### Solving a challenge yourself
+### When a challenge shows
 
-`tabs.challenge` only reports; the agent decides what to click. The loop is: call `tabs.challenge`, take
-`tabs.screenshot` (the image can be larger than the page: divide image pixels by the factor between the image width and
-`tabs.snapshot`'s `viewport` width, or pass `scale: 0.5` on a 2x display, before using `tabs.click`'s CSS units), act
-with `tabs.click` at a point or at a `tabs.snapshot` ref, then call `tabs.challenge` again. Stop when `state` is
-`solved`. `tabs.click` reaches widgets inside cross-site frames because it sends CDP input the browser routes; the
-`tabs.input` mouse actions only reach as far as the main frame's own hit test, so they are for in-page widgets.
+When `tabs.challenge` (or `challenge.shown`) reports an open challenge, the agent calls `tabs.handoff` on that tab and
+waits: the person is then the only one who acts, and their outcome is the reply. An agent doesn't click, drag, screenshot
+or reload its way through a challenge, through `tabs.click`, `tabs.input` or CDP input over `devtools.attach`.
 
-A slider drag is CDP input too: `devtools.attach` the tab, then send `Input.dispatchMouseEvent` with `mousePressed`,
-several `mouseMoved` steps and `mouseReleased`, and `devtools.detach` when done. That routes into child frames, where
-`tabs.input` cannot. No engine change is involved.
-
-Keep the loop to three rounds. A probe can reset a widget that watches for an attached debugger, so take a screenshot
-first and probe only between actions. A frame URL that carries `auto_timeout`, or a widget that resets
-after a probe, earns one page reload, and the reload counts as one of the three rounds. When the rounds run out, call
-`tabs.handoff`: the person is then the only one who acts, and their outcome is the reply.
-
-Ardia itself never reads or answers a challenge. There is no OCR, no bundled model and no token forging; the calling
-agent's own eyes on `tabs.screenshot` are the solver.
+Ardia itself never reads or answers a challenge. There is no OCR, no bundled model and no token forging.
 
 ### Window geometry
 

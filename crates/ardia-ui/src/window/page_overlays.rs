@@ -1399,6 +1399,7 @@ fn handoff_card(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
             div()
                 .mt(px(space::L))
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(space::M))
                 .child(
@@ -1406,13 +1407,20 @@ fn handoff_card(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
                         .debug_selector(|| "handoff-take-over".into())
                         .child(take_over),
                 )
-                .child(div().flex_1())
                 .child(
                     div()
-                        .debug_selector(|| "handoff-cancel".into())
-                        .child(cancel),
-                )
-                .child(div().debug_selector(|| "handoff-done".into()).child(done)),
+                        .ml_auto()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(space::M))
+                        .child(
+                            div()
+                                .debug_selector(|| "handoff-cancel".into())
+                                .child(cancel),
+                        )
+                        .child(div().debug_selector(|| "handoff-done".into()).child(done)),
+                ),
         )
         .into_any_element()
 }
@@ -1493,23 +1501,26 @@ fn handoff_pill(c: &Chrome, page: Rect, tab: &TabId, card: &HandoffCard) -> AnyE
 }
 
 fn agent_edge(c: &Chrome, page: Rect) -> AnyElement {
-    pane_corners(
-        div()
-            .absolute()
-            .left(px(page.x))
-            .top(px(page.y))
-            .w(px(page.w))
-            .h(px(page.h))
-            .border(px(AGENT_EDGE))
-            .border_color(c.p.accent.opacity(0.45))
-            .child(edge_hole().top_0().left_0().w_full().h(px(AGENT_EDGE)))
-            .child(edge_hole().bottom_0().left_0().w_full().h(px(AGENT_EDGE)))
-            .child(edge_hole().top_0().left_0().h_full().w(px(AGENT_EDGE)))
-            .child(edge_hole().top_0().right_0().h_full().w(px(AGENT_EDGE))),
-        c,
-    )
-    .debug_selector(|| "agent-edge".into())
-    .into_any_element()
+    div()
+        .debug_selector(|| "agent-edge".into())
+        .absolute()
+        .left(px(page.x))
+        .top(px(page.y))
+        .w(px(page.w))
+        .h(px(page.h))
+        .child(pane_corners(
+            div()
+                .absolute()
+                .inset_0()
+                .border(px(AGENT_EDGE))
+                .border_color(c.p.accent.opacity(0.45)),
+            c,
+        ))
+        .child(edge_hole().top_0().left_0().w_full().h(px(AGENT_EDGE)))
+        .child(edge_hole().bottom_0().left_0().w_full().h(px(AGENT_EDGE)))
+        .child(edge_hole().top_0().left_0().h_full().w(px(AGENT_EDGE)))
+        .child(edge_hole().top_0().right_0().h_full().w(px(AGENT_EDGE)))
+        .into_any_element()
 }
 
 fn edge_hole() -> gpui::Div {
@@ -1521,18 +1532,20 @@ fn edge_hole() -> gpui::Div {
 fn agent_cursor(c: &Chrome, page: Rect, point: (i32, i32)) -> AnyElement {
     let x = (point.0 as f32).clamp(0.0, page.w.max(0.0));
     let y = (point.1 as f32).clamp(0.0, page.h.max(0.0));
-    div()
-        .debug_selector(|| "agent-cursor".into())
-        .absolute()
-        .left(px(page.x + x - AGENT_CURSOR / 2.0))
-        .top(px(page.y + y - AGENT_CURSOR / 2.0))
-        .size(px(AGENT_CURSOR))
-        .rounded_full()
-        .border(px(AGENT_EDGE))
-        .border_color(c.p.accent)
-        .bg(c.p.accent.opacity(0.25))
-        .child(crate::content::web_slot::page_hole(AGENT_CURSOR / 2.0))
-        .into_any_element()
+    crate::content::web_slot::page_hole_shell(
+        div()
+            .debug_selector(|| "agent-cursor".into())
+            .absolute()
+            .left(px(page.x + x - AGENT_CURSOR / 2.0))
+            .top(px(page.y + y - AGENT_CURSOR / 2.0))
+            .size(px(AGENT_CURSOR))
+            .rounded_full()
+            .border(px(AGENT_EDGE))
+            .border_color(c.p.accent)
+            .bg(c.p.accent.opacity(0.25)),
+        AGENT_CURSOR / 2.0,
+    )
+    .into_any_element()
 }
 
 fn unresponsive_dialog(c: &Chrome, page: Rect, tab: &TabId) -> AnyElement {

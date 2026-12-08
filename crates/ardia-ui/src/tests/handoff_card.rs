@@ -57,21 +57,30 @@ fn a_handoff_card_keeps_its_buttons_inside_a_narrow_pane(cx: &mut TestAppContext
     let browser = Browser::open(cx);
     let tab = browser.active();
     browser.host.set_page_overlay(tab, card("h1"));
-    VisualTestContext::from_window(browser.handle.into(), cx)
-        .simulate_resize(size(px(520.0), px(600.0)));
-    browser.redraw(cx);
-    let window = browser
-        .handle
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("the window is open");
-    let card = browser.bounds(cx, "handoff-card").expect("the card shows");
-    let done = browser.bounds(cx, "handoff-done").expect("done");
-    assert!(card.left() >= px(0.0), "the card starts inside the pane");
-    assert!(
-        card.right() <= window.width,
-        "the card ends inside the pane: {card:?} in {window:?}"
-    );
-    assert!(done.right() <= card.right(), "Done stays inside the card");
+    for width in [520.0, 440.0] {
+        VisualTestContext::from_window(browser.handle.into(), cx)
+            .simulate_resize(size(px(width), px(600.0)));
+        browser.redraw(cx);
+        let window = browser
+            .handle
+            .update(cx, |_, window, _| window.viewport_size())
+            .expect("the window is open");
+        let card = browser.bounds(cx, "handoff-card").expect("the card shows");
+        assert!(card.left() >= px(0.0), "the card starts inside the pane");
+        assert!(
+            card.right() <= window.width,
+            "the card ends inside the pane: {card:?} in {window:?}"
+        );
+        for name in ["handoff-take-over", "handoff-cancel", "handoff-done"] {
+            let button = browser.bounds(cx, name).expect(name);
+            assert!(
+                button.left() >= card.left()
+                    && button.right() <= card.right()
+                    && button.bottom() <= card.bottom(),
+                "{name} stays inside the card at width {width}: {button:?} in {card:?}"
+            );
+        }
+    }
 }
 
 fn collapsed(id: &str) -> PageOverlay {
@@ -294,5 +303,17 @@ fn handoff_and_agent_overlays_cut_holes_in_a_native_page(cx: &mut TestAppContext
             .iter()
             .all(|hole| hole.frame.width.min(hole.frame.height) <= 32.0),
         "the edge and cursor cut only narrow holes: {holes:?}"
+    );
+    assert!(
+        holes
+            .iter()
+            .any(|hole| (hole.frame.y - page.y).abs() < 0.5 && hole.frame.width > page.width / 2.0),
+        "the top strip starts at the page's own top edge, under the painted border: {holes:?} in {page:?}"
+    );
+    assert!(
+        holes.iter().any(
+            |hole| (hole.frame.x - page.x).abs() < 0.5 && hole.frame.height > page.height / 2.0
+        ),
+        "the left strip starts at the page's own left edge: {holes:?} in {page:?}"
     );
 }

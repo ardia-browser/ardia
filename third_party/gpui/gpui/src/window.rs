@@ -363,6 +363,10 @@ thread_local! {
     static MOUSE_DOWN_SERIAL: Cell<u64> = const { Cell::new(0) };
 }
 
+fn advance_mouse_down_serial() {
+    MOUSE_DOWN_SERIAL.with(|serial| serial.set(serial.get().wrapping_add(1)));
+}
+
 #[allow(missing_docs)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PressMark {
@@ -8507,7 +8511,7 @@ impl Window {
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
         if matches!(event, PlatformInput::MouseDown(_)) {
-            MOUSE_DOWN_SERIAL.with(|serial| serial.set(serial.get().wrapping_add(1)));
+            advance_mouse_down_serial();
         }
         if let Some(result) = crate::fast::beyond_window::outside_press::dispatch(self, &event, cx)
         {
@@ -8864,6 +8868,7 @@ impl Window {
                 self.dispatch_mouse_event(&scroll_wheel, cx);
             }
             RecognizedTouchGesture::Tap { down, up } => {
+                advance_mouse_down_serial();
                 self.track_pointer(up.position);
                 cx.propagate_event = true;
                 self.dispatch_mouse_event(&down, cx);
@@ -15220,6 +15225,424 @@ mod pointer_exit_tests {
             assert!(hitbox.is_hovered(window), "the drag keeps its pointer");
             window.release_pointer();
             assert!(!hitbox.is_hovered(window));
+        })
+        .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod press_serial_tests {
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        time::Duration,
+    };
+
+    use crate::{
+        AppContext as _, Context, DispatchPhase, InputEvent as _, InteractiveElement as _,
+        IntoElement, LongPressEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+        ParentElement, Pixels, PlatformInput, Point, PressMark, Render, ScrollEvent, Styled,
+        TestAppContext, TouchDragEvent, TouchEvent, TouchId, TouchPhase, Window, canvas, div,
+        point, px,
+    };
+
+    #[derive(Clone, Default)]
+    struct RecordedPresses {
+        downs: Rc<RefCell<Vec<(usize, u64, Option<PressMark>)>>>,
+        ups: Rc<RefCell<Vec<(usize, u64)>>>,
+        scrolls: Rc<Cell<usize>>,
+        touch_drag_phases: Rc<RefCell<Vec<TouchPhase>>>,
+        long_press_phases: Rc<RefCell<Vec<TouchPhase>>>,
+    }
+
+    struct PressTargetView {
+        recorded: RecordedPresses,
+        claim_touch_drag: bool,
+        claim_long_press: bool,
+    }
+
+    impl Render for PressTargetView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let downs = self.recorded.downs.clone();
+            let ups = self.recorded.ups.clone();
+            let scrolls = self.recorded.scrolls.clone();
+            let touch_drag_phases = self.recorded.touch_drag_phases.clone();
+            let long_press_phases = self.recorded.long_press_phases.clone();
+            let claim_touch_drag = self.claim_touch_drag;
+            let claim_long_press = self.claim_long_press;
+            div()
+                .size(px(100.))
+                .on_mouse_down(MouseButton::Left, move |event, window, _| {
+                    let previous = window.mark_press("titlebar", event.click_count);
+                    downs.borrow_mut().push((
+                        event.click_count,
+                        window.mouse_down_serial(),
+                        previous,
+                    ));
+                })
+                .on_mouse_up(MouseButton::Left, move |event, window, _| {
+                    ups.borrow_mut()
+                        .push((event.click_count, window.mouse_down_serial()));
+                })
+                .on_scroll(move |_: &ScrollEvent, _, _| {
+                    scrolls.set(scrolls.get() + 1);
+                })
+                .child(
+                    canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            if claim_touch_drag {
+                                let phases = touch_drag_phases.clone();
+                                window.on_mouse_event(
+                                    move |event: &TouchDragEvent, phase, window, _| {
+                                        if phase != DispatchPhase::Bubble {
+                                            return;
+                                        }
+                                        phases.borrow_mut().push(event.phase);
+                                        if event.phase == TouchPhase::Started {
+                                            window.prevent_default();
+                                        }
+                                    },
+                                );
+                            }
+                            if claim_long_press {
+                                let phases = long_press_phases.clone();
+                                window.on_mouse_event(
+                                    move |event: &LongPressEvent, phase, window, _| {
+                                        if phase != DispatchPhase::Bubble {
+                                            return;
+                                        }
+                                        phases.borrow_mut().push(event.phase);
+                                        if event.phase == TouchPhase::Started {
+                                            window.prevent_default();
+                                        }
+                                    },
+                                );
+                            }
+                        },
+                    )
+                    .size_full(),
+                )
+        }
+    }
+
+    fn touch_input(id: TouchId, phase: TouchPhase, position: Point<Pixels>) -> PlatformInput {
+        TouchEvent {
+            id,
+            phase,
+            position,
+            predicted_position: None,
+            force: None,
+        }
+        .to_platform_input()
+    }
+
+    fn mouse_down_input(position: Point<Pixels>, click_count: usize) -> PlatformInput {
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        }
+        .to_platform_input()
+    }
+
+    fn mouse_up_input(position: Point<Pixels>, click_count: usize) -> PlatformInput {
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::none(),
+            click_count,
+        }
+        .to_platform_input()
+    }
+
+    #[gpui::test]
+    fn synthesized_touch_taps_increment_press_serial_once_per_tap(cx: &mut TestAppContext) {
+        let recorded = RecordedPresses::default();
+        let window = cx.add_window({
+            let recorded = recorded.clone();
+            move |_, _| PressTargetView {
+                recorded,
+                claim_touch_drag: false,
+                claim_long_press: false,
+            }
+        });
+        let target = point(px(20.), px(20.));
+
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let start_serial = window.mouse_down_serial();
+
+            window.dispatch_event(touch_input(TouchId(1), TouchPhase::Started, target), cx);
+            assert_eq!(window.mouse_down_serial(), start_serial);
+            assert!(recorded.downs.borrow().is_empty());
+
+            window.dispatch_event(
+                touch_input(TouchId(1), TouchPhase::Moved, point(px(22.), px(20.))),
+                cx,
+            );
+            assert_eq!(window.mouse_down_serial(), start_serial);
+            assert!(recorded.downs.borrow().is_empty());
+
+            window.dispatch_event(
+                touch_input(TouchId(1), TouchPhase::Ended, point(px(22.), px(20.))),
+                cx,
+            );
+            assert_eq!(window.mouse_down_serial(), start_serial.wrapping_add(1));
+
+            window.dispatch_event(touch_input(TouchId(2), TouchPhase::Started, target), cx);
+            assert_eq!(window.mouse_down_serial(), start_serial.wrapping_add(1));
+
+            window.dispatch_event(touch_input(TouchId(2), TouchPhase::Ended, target), cx);
+            assert_eq!(window.mouse_down_serial(), start_serial.wrapping_add(2));
+
+            let downs = recorded.downs.borrow();
+            assert_eq!(
+                downs.as_slice(),
+                &[
+                    (1, start_serial.wrapping_add(1), None),
+                    (
+                        2,
+                        start_serial.wrapping_add(2),
+                        Some(PressMark {
+                            serial: start_serial.wrapping_add(1),
+                            clicks: 1,
+                            target: "titlebar",
+                        }),
+                    ),
+                ]
+            );
+            let ups = recorded.ups.borrow();
+            assert_eq!(
+                ups.as_slice(),
+                &[
+                    (1, start_serial.wrapping_add(1)),
+                    (2, start_serial.wrapping_add(2)),
+                ]
+            );
+        })
+        .unwrap();
+    }
+
+    #[gpui::test]
+    fn intervening_press_splits_consecutive_touch_tap_serials(cx: &mut TestAppContext) {
+        let recorded = RecordedPresses::default();
+        let window = cx.add_window({
+            let recorded = recorded.clone();
+            move |_, _| PressTargetView {
+                recorded,
+                claim_touch_drag: false,
+                claim_long_press: false,
+            }
+        });
+        let target = point(px(20.), px(20.));
+        let elsewhere = point(px(150.), px(150.));
+
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let start_serial = window.mouse_down_serial();
+
+            window.dispatch_event(touch_input(TouchId(1), TouchPhase::Started, target), cx);
+            window.dispatch_event(touch_input(TouchId(1), TouchPhase::Ended, target), cx);
+            window.dispatch_event(mouse_down_input(elsewhere, 1), cx);
+            window.dispatch_event(mouse_up_input(elsewhere, 1), cx);
+            window.dispatch_event(touch_input(TouchId(2), TouchPhase::Started, target), cx);
+            window.dispatch_event(touch_input(TouchId(2), TouchPhase::Ended, target), cx);
+
+            assert_eq!(window.mouse_down_serial(), start_serial.wrapping_add(3));
+            let downs = recorded.downs.borrow();
+            assert_eq!(
+                downs.as_slice(),
+                &[
+                    (1, start_serial.wrapping_add(1), None),
+                    (
+                        2,
+                        start_serial.wrapping_add(3),
+                        Some(PressMark {
+                            serial: start_serial.wrapping_add(1),
+                            clicks: 1,
+                            target: "titlebar",
+                        }),
+                    ),
+                ]
+            );
+        })
+        .unwrap();
+    }
+
+    #[gpui::test]
+    fn ordinary_mouse_downs_increment_press_serial_once_without_double_counting(
+        cx: &mut TestAppContext,
+    ) {
+        let recorded = RecordedPresses::default();
+        let window = cx.add_window({
+            let recorded = recorded.clone();
+            move |_, _| PressTargetView {
+                recorded,
+                claim_touch_drag: false,
+                claim_long_press: false,
+            }
+        });
+        let target = point(px(20.), px(20.));
+
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let start_serial = window.mouse_down_serial();
+
+            window.dispatch_event(mouse_down_input(target, 1), cx);
+            assert_eq!(window.mouse_down_serial(), start_serial.wrapping_add(1));
+            window.dispatch_event(mouse_up_input(target, 1), cx);
+            assert_eq!(window.mouse_down_serial(), start_serial.wrapping_add(1));
+
+            window.dispatch_event(mouse_down_input(target, 2), cx);
+            assert_eq!(window.mouse_down_serial(), start_serial.wrapping_add(2));
+            window.dispatch_event(mouse_up_input(target, 2), cx);
+            assert_eq!(window.mouse_down_serial(), start_serial.wrapping_add(2));
+
+            window.dispatch_event(crate::fast::beyond_window::outside_press::input(), cx);
+            assert_eq!(window.mouse_down_serial(), start_serial.wrapping_add(3));
+
+            let downs = recorded.downs.borrow();
+            assert_eq!(
+                downs.as_slice(),
+                &[
+                    (1, start_serial.wrapping_add(1), None),
+                    (
+                        2,
+                        start_serial.wrapping_add(2),
+                        Some(PressMark {
+                            serial: start_serial.wrapping_add(1),
+                            clicks: 1,
+                            target: "titlebar",
+                        }),
+                    ),
+                ]
+            );
+            let ups = recorded.ups.borrow();
+            assert_eq!(
+                ups.as_slice(),
+                &[
+                    (1, start_serial.wrapping_add(1)),
+                    (2, start_serial.wrapping_add(2)),
+                ]
+            );
+        })
+        .unwrap();
+    }
+
+    #[gpui::test]
+    fn non_tap_touch_events_do_not_increment_press_serial(cx: &mut TestAppContext) {
+        let target = point(px(20.), px(20.));
+
+        let scroll_recorded = RecordedPresses::default();
+        let scroll_window = cx.add_window({
+            let recorded = scroll_recorded.clone();
+            move |_, _| PressTargetView {
+                recorded,
+                claim_touch_drag: false,
+                claim_long_press: false,
+            }
+        });
+        cx.update_window(scroll_window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let start_serial = window.mouse_down_serial();
+
+            window.dispatch_event(touch_input(TouchId(1), TouchPhase::Started, target), cx);
+            window.dispatch_event(
+                touch_input(TouchId(1), TouchPhase::Moved, point(px(20.), px(60.))),
+                cx,
+            );
+            window.dispatch_event(
+                touch_input(TouchId(1), TouchPhase::Ended, point(px(20.), px(60.))),
+                cx,
+            );
+            assert_eq!(window.mouse_down_serial(), start_serial);
+            assert!(scroll_recorded.scrolls.get() >= 2);
+            assert!(scroll_recorded.downs.borrow().is_empty());
+
+            window.dispatch_event(touch_input(TouchId(2), TouchPhase::Started, target), cx);
+            window.dispatch_event(touch_input(TouchId(2), TouchPhase::Cancelled, target), cx);
+            window.dispatch_event(touch_input(TouchId(3), TouchPhase::Started, target), cx);
+            window.dispatch_event(
+                touch_input(TouchId(3), TouchPhase::Moved, point(px(22.), px(20.))),
+                cx,
+            );
+            window.dispatch_event(
+                touch_input(TouchId(3), TouchPhase::Cancelled, point(px(22.), px(20.))),
+                cx,
+            );
+            assert_eq!(window.mouse_down_serial(), start_serial);
+            assert!(scroll_recorded.downs.borrow().is_empty());
+        })
+        .unwrap();
+
+        let drag_recorded = RecordedPresses::default();
+        let drag_window = cx.add_window({
+            let recorded = drag_recorded.clone();
+            move |_, _| PressTargetView {
+                recorded,
+                claim_touch_drag: true,
+                claim_long_press: false,
+            }
+        });
+        cx.update_window(drag_window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let start_serial = window.mouse_down_serial();
+
+            window.dispatch_event(touch_input(TouchId(4), TouchPhase::Started, target), cx);
+            window.dispatch_event(
+                touch_input(TouchId(4), TouchPhase::Moved, point(px(22.), px(20.))),
+                cx,
+            );
+            window.dispatch_event(
+                touch_input(TouchId(4), TouchPhase::Ended, point(px(22.), px(20.))),
+                cx,
+            );
+            assert_eq!(window.mouse_down_serial(), start_serial);
+            assert_eq!(
+                drag_recorded.touch_drag_phases.borrow().as_slice(),
+                &[TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended]
+            );
+            assert!(drag_recorded.downs.borrow().is_empty());
+        })
+        .unwrap();
+
+        let long_press_recorded = RecordedPresses::default();
+        let long_press_window = cx.add_window({
+            let recorded = long_press_recorded.clone();
+            move |_, _| PressTargetView {
+                recorded,
+                claim_touch_drag: false,
+                claim_long_press: true,
+            }
+        });
+        let start_serial = cx
+            .update_window(long_press_window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                let serial = window.mouse_down_serial();
+                window.dispatch_event(touch_input(TouchId(5), TouchPhase::Started, target), cx);
+                serial
+            })
+            .unwrap();
+        cx.executor().advance_clock(Duration::from_millis(501));
+        cx.executor().run_until_parked();
+        cx.update_window(long_press_window.into(), |_, window, cx| {
+            window.dispatch_event(
+                touch_input(TouchId(5), TouchPhase::Moved, point(px(22.), px(20.))),
+                cx,
+            );
+            window.dispatch_event(
+                touch_input(TouchId(5), TouchPhase::Ended, point(px(22.), px(20.))),
+                cx,
+            );
+            assert_eq!(window.mouse_down_serial(), start_serial);
+            assert_eq!(
+                long_press_recorded.long_press_phases.borrow().as_slice(),
+                &[TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended]
+            );
+            assert!(long_press_recorded.downs.borrow().is_empty());
         })
         .unwrap();
     }

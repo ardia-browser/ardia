@@ -325,7 +325,7 @@ function NavigationBar({ tabId, model, large, topRadius }: { tabId: string; mode
   const feedback = useTitleFeedback();
   const shown = feedback ?? address;
   const titleButton = (
-    <AddressButton testID="pageMenuTitle" label={shown} hint="Edits the search" onPress={editPageQuery} pressKind="text" style={large ? styles.titleBelow : styles.title} lineHeight={font.subheadline.lineHeight} lines={large ? pageMenuCards.addressLinesBelow : pageMenuCards.addressLines}>
+    <AddressButton testID="pageMenuTitle" label={shown} hint="Edits the search" onPress={editPageQuery} pressKind="text" style={large ? styles.titleBelow : styles.title} lineHeight={feedback ? font.body.lineHeight : font.subheadline.lineHeight} lines={feedback ? pageMenuCards.feedbackLines : large ? pageMenuCards.addressLinesBelow : pageMenuCards.addressLines}>
       <LayoutAnimationConfig skipEntering>
         <Animated.Text
           key={shown}

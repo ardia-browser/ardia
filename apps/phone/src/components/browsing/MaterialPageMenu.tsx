@@ -167,7 +167,7 @@ function MenuHeader({ tabId, model }: { tabId: string; model: MenuModel }) {
         ripple={ripple}
         onPress={editPageQuery}
         style={styles.titleRow}
-        lineHeight={materialType.bodyMedium.lineHeight}
+        lineHeight={feedback ? materialType.titleMedium.lineHeight : materialType.bodyMedium.lineHeight}
         lines={pageMenuCards.addressLines}
         leading={address?.pageUrl && !address.isPrivate ? (
           <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={materialSize.icon} />

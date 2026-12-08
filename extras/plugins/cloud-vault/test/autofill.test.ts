@@ -374,4 +374,29 @@ test("in-form type=button and form-less JS logins capture after trusted password
 
   spa.clickNode(aBtn);
   assert.deepEqual(structuredClone(spa.sent[1]), { type: "capture", username: "alice", password: "alice-pass" });
+
+  const nested = new Page(ORIGIN);
+  const cardA = nested.group();
+  const cardAUser = nested.input(cardA, "email");
+  const cardAPw = nested.input(cardA, "password");
+  cardAUser.value = "other@example.com";
+  nested.typeInput(cardAPw, "other-pass");
+
+  const cardB = nested.group();
+  const cardBUser = nested.input(cardB, "email");
+  const pwRow = nested.group(cardB);
+  const cardBPw = nested.input(pwRow, "password");
+  const cardBBtn = nested.button(pwRow, "button");
+  cardBUser.value = "nested@example.com";
+  nested.typeInput(cardBPw, "nested-pass");
+  nested.clickNode(cardBBtn);
+  assert.deepEqual(structuredClone(nested.sent), [{ type: "capture", username: "nested@example.com", password: "nested-pass" }]);
+
+  const pwOnly = nested.group();
+  const soloRow = nested.group(pwOnly);
+  const soloPw = nested.input(soloRow, "password");
+  const soloBtn = nested.button(soloRow, "button");
+  nested.typeInput(soloPw, "solo-pass");
+  nested.clickNode(soloBtn);
+  assert.deepEqual(structuredClone(nested.sent[1]), { type: "capture", username: "", password: "solo-pass" });
 });

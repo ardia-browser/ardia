@@ -28,7 +28,7 @@
   const passwordsIn = (scope) => [...scope.querySelectorAll("input[type=password]")].filter(visible);
 
   const usernameFor = (password, scope = password.form || document) => {
-    const inputs = [...scope.querySelectorAll("input")].filter((input) => visible(input));
+    const inputs = [...scope.querySelectorAll("input")].filter((input) => visible(input) && (password.form ? input.form === password.form : !input.form));
     const at = inputs.indexOf(password);
     for (let index = at - 1; index >= 0; index--) {
       const input = inputs[index];
@@ -177,19 +177,36 @@
     return null;
   };
 
+  const formlessUsername = (password, startScope) => {
+    let node = startScope;
+    while (node) {
+      const found = usernameFor(password, node);
+      if (found) return found;
+      if (node === document.body || node === document.documentElement) return null;
+      const parent = node.parentElement;
+      if (!parent) return null;
+      const others = passwordsIn(parent).filter(
+        (input) => !input.form && input !== password && !(edited.has(input) && input.value === password.value),
+      );
+      if (others.length > 0) return null;
+      node = parent;
+    }
+    return null;
+  };
+
   const capture = (form, target = null) => {
-    let scope = form;
     let password = null;
+    let username = null;
     if (form) {
       password = passwordsIn(form).find((input) => input.value && edited.has(input)) || null;
+      username = password ? usernameFor(password, form) : null;
     } else {
       const group = formlessGroup(target);
       if (!group) return;
-      scope = group.scope;
       password = group.password;
+      username = formlessUsername(password, group.scope);
     }
     if (!password) return;
-    const username = usernameFor(password, scope);
     const user = username ? username.value : "";
     const key = `${user}\0${password.value}`;
     if (key === lastCaptured) return;

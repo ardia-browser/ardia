@@ -1132,6 +1132,7 @@ mod mac {
             if let Some(tab) = self.ivars().tab.borrow().as_ref() {
                 crate::webkit::services::forget_frames(tab);
                 drop_capture_requests(tab);
+                crate::control_ops::challenge::navigated(tab);
             }
             committed(self, web);
             self.emit(WebKitEvent::Committed {

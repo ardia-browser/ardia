@@ -130,11 +130,11 @@ def solve(data: Path, tab: str, out: Path, wait: int):
                 reloads = 1
                 time.sleep(3)
                 continue
+        snapshot = client.send("tabs.snapshot", {"tab": tab})
         shot = client.send("tabs.screenshot", {"tab": tab})
         if shot.get("data"):
             image = base64.b64decode(shot["data"])
             (out / f"page-{round_number}.jpg").write_bytes(image)
-            snapshot = client.send("tabs.snapshot", {"tab": tab})
             width = image_width(image)
             viewport = (snapshot.get("viewport") or [0])[0]
             (out / f"page-{round_number}.json").write_text(

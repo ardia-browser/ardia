@@ -210,6 +210,27 @@ fn rows_page_sections_and_stacks() {
     assert_eq!((stack.position, stack.size), (1, 2));
     let rows = folder_rows(&folder, &stacked, &BTreeMap::new(), PAGE_SIZE);
     assert!(matches!(&rows[0], FolderRow::Stack { items, .. } if items.len() == 2));
+
+    let mut base = pr("base-r", "r/r", "b1", "main", 1);
+    base.section = Some(PullRequestSection::Review);
+    let mut upper = pr("top-t", "r/r", "b2", "b1", 2);
+    upper.section = Some(PullRequestSection::Team);
+    let cross = with_stacks(vec![base, upper]);
+    let cross_rows = folder_rows(&folder, &cross, &BTreeMap::new(), PAGE_SIZE);
+    let stack_rows: Vec<&FolderRow> = cross_rows
+        .iter()
+        .filter(|row| matches!(row, FolderRow::Stack { .. }))
+        .collect();
+    assert_eq!(stack_rows.len(), 1);
+    assert!(matches!(
+        &cross_rows[0],
+        FolderRow::Header { key, .. } if key == "h:review"
+    ));
+    assert!(matches!(
+        stack_rows[0],
+        FolderRow::Stack { items, .. }
+            if items.len() == 2 && items[0].id == "base-r" && items[1].id == "top-t"
+    ));
 }
 
 #[test]

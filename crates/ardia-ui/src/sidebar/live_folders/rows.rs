@@ -227,12 +227,36 @@ pub fn folder_rows(folder: &Folder, items: &[Item], show_all: &HashSet<Section>)
         FolderKind::PullRequests => vec![Section::Authored, Section::Review, Section::Team],
         FolderKind::Documents => vec![Section::Documents],
     };
+    let mut stack_section: HashMap<&str, (u32, Section)> = HashMap::new();
+    if folder.group_stacks && folder.kind == FolderKind::PullRequests {
+        for it in items {
+            if let Some(stack) = it.pr.as_ref().and_then(|pr| pr.stack.as_ref()) {
+                let sec = it.section.unwrap_or(Section::Authored);
+                stack_section
+                    .entry(stack.id.as_str())
+                    .and_modify(|(pos, chosen)| {
+                        if stack.position < *pos {
+                            *pos = stack.position;
+                            *chosen = sec;
+                        }
+                    })
+                    .or_insert((stack.position, sec));
+            }
+        }
+    }
     let mut rows = Vec::new();
     for section in sections {
         let members: Vec<&Item> = items
             .iter()
             .filter(|it| {
-                section == Section::Documents || it.section.unwrap_or(Section::Authored) == section
+                section == Section::Documents
+                    || it
+                        .pr
+                        .as_ref()
+                        .and_then(|pr| pr.stack.as_ref())
+                        .and_then(|stack| stack_section.get(stack.id.as_str()).map(|(_, s)| *s))
+                        .unwrap_or_else(|| it.section.unwrap_or(Section::Authored))
+                        == section
             })
             .collect();
         if members.is_empty() {
@@ -619,6 +643,61 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_stack_spanning_multiple_sections_shows_once_in_its_bottom_prs_section() {
+        let items = vec![
+            pr("bottom", Section::Review, Some(("s:1", 1))),
+            pr("mid", Section::Team, Some(("s:1", 2))),
+            pr("top", Section::Team, Some(("s:1", 3))),
+            pr("solo-team", Section::Team, None),
+        ];
+        let rows = folder_rows(&folder(FolderKind::PullRequests), &items, &HashSet::new());
+        let stacks: Vec<(&str, Vec<&str>)> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Stack { id, items, .. } => {
+                    Some((id.as_str(), items.iter().map(|i| i.id.as_str()).collect()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stacks, vec![("s:1", vec!["bottom", "mid", "top"])]);
+        assert!(matches!(
+            rows[0],
+            Row::Header {
+                section: Section::Review,
+                ..
+            }
+        ));
+        assert!(matches!(rows[1], Row::Stack { .. }));
+        assert!(matches!(
+            rows[2],
+            Row::Header {
+                section: Section::Team,
+                ..
+            }
+        ));
+        assert!(matches!(&rows[3], Row::Item(item) if item.id == "solo-team"));
+
+        let mut ungrouped = folder(FolderKind::PullRequests);
+        ungrouped.group_stacks = false;
+        let flat = folder_rows(&ungrouped, &items, &HashSet::new());
+        assert_eq!(
+            flat.iter()
+                .filter(|r| matches!(r, Row::Stack { .. }))
+                .count(),
+            0
+        );
+        assert!(matches!(
+            flat[2],
+            Row::Header {
+                section: Section::Team,
+                ..
+            }
+        ));
+        assert_eq!(flat.len(), 6);
     }
 
     #[test]

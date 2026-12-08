@@ -570,6 +570,23 @@ pub fn folder_rows(
     show_all: &BTreeMap<String, bool>,
     page: usize,
 ) -> Vec<FolderRow> {
+    let mut stack_section: HashMap<&str, (u32, PullRequestSection)> = HashMap::new();
+    if folder.group_stacks && folder.kind == LiveFolderKind::PullRequests {
+        for it in items {
+            if let Some(stack) = it.pr.as_ref().and_then(|p| p.stack.as_ref()) {
+                let sec = it.section_or_authored();
+                stack_section
+                    .entry(stack.id.as_str())
+                    .and_modify(|(pos, chosen)| {
+                        if stack.position < *pos {
+                            *pos = stack.position;
+                            *chosen = sec;
+                        }
+                    })
+                    .or_insert((stack.position, sec));
+            }
+        }
+    }
     let sections: Vec<(&str, Option<&str>, Vec<&LiveItem>)> = match folder.kind {
         LiveFolderKind::PullRequests => [
             PullRequestSection::Authored,
@@ -583,7 +600,14 @@ pub fn folder_rows(
                 s.title(),
                 items
                     .iter()
-                    .filter(|it| it.section_or_authored() == s)
+                    .filter(|it| {
+                        it.pr
+                            .as_ref()
+                            .and_then(|p| p.stack.as_ref())
+                            .and_then(|stack| stack_section.get(stack.id.as_str()).map(|(_, c)| *c))
+                            .unwrap_or_else(|| it.section_or_authored())
+                            == s
+                    })
                     .collect(),
             )
         })

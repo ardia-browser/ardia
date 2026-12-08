@@ -4344,6 +4344,8 @@ impl BrowserWindowView {
             float: self.float_morph.value(now),
             peek: self.float_peek.value(now),
         };
+        let peek = self.peek.value(now);
+        let page_clears_peek = self.sidebar_edge.empty.clears_page(peek > 0.0);
         let computed = chrome_layout_morphing(
             LayoutInput {
                 width,
@@ -4353,7 +4355,7 @@ impl BrowserWindowView {
                 sidebar_width,
                 trailing: self.state.sidebar_side(id) == SidebarSide::Right,
                 dock: self.dock.value(now),
-                peek: self.peek.value(now),
+                peek,
                 compact: self.state.settings.compact_toolbar,
                 full_screen: self.window_full_screen(window),
                 titled_by_desktop: crate::window::caption_buttons::titled_by_desktop(window),
@@ -4372,7 +4374,7 @@ impl BrowserWindowView {
                 ),
                 window_radius: corner.windowed,
                 window_edge_radius: corner.current,
-                page_clears_peek: self.sidebar_edge.empty.shown,
+                page_clears_peek,
             },
             morph,
         );
@@ -5405,13 +5407,6 @@ impl BrowserWindowView {
             ardia_telemetry::counts::count("full_screen_menu_bar_frames_kept");
         }
         self.frame_removed_in_full_screen = removed;
-        self.sidebar_edge.empty.note_new_tab_room(
-            is_new_tab_page(
-                state
-                    .active_tab(self.window_id.as_str())
-                    .map(|t| t.as_ref()),
-            ) && crate::ntp::moves_for_peek(&layout),
-        );
         self.sidebar_field = layout.sidebar_field;
         if layout.layout != EffectiveLayout::TopStrip {
             crate::sidebar::strip_modes::forget(&self.window_id);
@@ -5515,6 +5510,12 @@ impl BrowserWindowView {
             now,
             side_panel.is_some() && panel_motion.moving,
             window,
+        );
+        self.sidebar_edge.empty.note_new_tab_room(
+            state
+                .active_tab(self.window_id.as_str())
+                .is_some_and(|tab| draws_new_tab_page(&state, tab))
+                && crate::ntp::moves_for_peek(&layout),
         );
         self.pager_tint(window, cx, now);
         let strip_cover = layout.strip_cover(strip_reveal.slide);
@@ -6818,4 +6819,10 @@ pub(crate) fn drop_tab_actions(
     if before.as_ref() != Some(&tab) {
         move_to_before(dispatch);
     }
+}
+
+fn draws_new_tab_page(state: &BrowserState, tab: &Tab) -> bool {
+    is_new_tab_page(Some(tab))
+        && !shows_empty_card(state, tab)
+        && state.split_of(tab.id.as_str()).is_none()
 }

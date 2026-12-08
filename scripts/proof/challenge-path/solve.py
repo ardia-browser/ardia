@@ -108,8 +108,11 @@ def apply(client, tab, actions):
 
 
 def solve(data: Path, tab: str, out: Path, wait: int):
-    client = Client(data)
     out.mkdir(parents=True, exist_ok=True)
+    stale = sorted(path.name for path in out.glob("actions-*.json"))
+    if stale:
+        raise SystemExit(f"{out} already holds action files from an earlier run ({', '.join(stale)}); pass a fresh --out")
+    client = Client(data)
     reloads = 0
     for round_number in range(ROUNDS):
         found = client.send("tabs.challenge", {"tab": tab})

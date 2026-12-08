@@ -2453,7 +2453,14 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
                             id,
                         ))
                     },
-                );
+                )
+                .when(c.host.agent_holds(id), |this| {
+                    this.child(crate::sidebar::tab_row::agent_mark(
+                        c,
+                        id,
+                        pinned_face_radius(),
+                    ))
+                });
             let face =
                 press_handlers_in(c, tab, face, Some((index, cells))).on_drop(folder_cell_drop(c));
             Some(dock_slot(

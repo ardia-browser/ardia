@@ -1225,12 +1225,16 @@ pub const GROUP_GLYPH: f32 = 13.0;
 pub const GROUP_LIFT: (f32, f32, f32) = (0.16, 1.0, 6.0);
 
 fn agent_row_mark(c: &Chrome, tab: &TabId) -> AnyElement {
+    agent_mark(c, tab, row_look::chrome_radius())
+}
+
+pub(crate) fn agent_mark(c: &Chrome, tab: &TabId, radius: f32) -> AnyElement {
     let id = tab.clone();
     div()
         .absolute()
         .inset_0()
         .debug_selector(move || format!("agent-row:{}", id.as_str()))
-        .rounded(px(row_look::chrome_radius()))
+        .rounded(px(radius))
         .border(px(GROUP_RING_WIDTH))
         .border_color(c.p.accent.opacity(0.45))
         .into_any_element()

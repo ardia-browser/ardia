@@ -228,6 +228,32 @@ fn every_held_tab_row_is_marked_and_a_release_unmarks_only_its_own(cx: &mut Test
 }
 
 #[gpui::test]
+fn a_held_pinned_tile_carries_the_agent_mark(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let pinned = browser.new_tab(cx, "https://pinned.example/");
+    browser.act(
+        cx,
+        ardia_state::actions::Action::SetPin {
+            tab: pinned.clone(),
+            pin: Some(ardia_state::model::TabPin::TILE),
+        },
+    );
+    browser.redraw(cx);
+    let tile: &'static str = Box::leak(format!("tile:{pinned}").into_boxed_str());
+    assert!(
+        browser.bounds(cx, tile).is_some(),
+        "the tab shows as a tile"
+    );
+    assert!(browser.bounds(cx, agent_row(&pinned)).is_none());
+    browser.host.set_agent_holds(pinned.clone(), true);
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, agent_row(&pinned)).is_some(),
+        "a held tile is marked like a held row"
+    );
+}
+
+#[gpui::test]
 fn handoff_and_agent_overlays_cut_holes_in_a_native_page(cx: &mut TestAppContext) {
     let browser = Browser::open_with(cx, |host| host.enable_page_slots());
     browser.redraw(cx);

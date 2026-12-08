@@ -421,6 +421,7 @@ pub struct TextInput {
     free_scroll: bool,
     drag_pointer: Option<Point<Pixels>>,
     edge_scrolling: bool,
+    word_drag_anchor: Option<Range<usize>>,
     words: Option<std::sync::Arc<dyn editing::TextFieldServices>>,
     max_len: Option<usize>,
     refused_long: bool,
@@ -876,6 +877,7 @@ impl TextInput {
             free_scroll: false,
             drag_pointer: None,
             edge_scrolling: false,
+            word_drag_anchor: None,
             words: TextServices::get(cx),
             max_len: None,
             refused_long: false,
@@ -2603,14 +2605,17 @@ impl TextInput {
             2 => {
                 let word = self.word_around(self.character_at(event.position));
                 self.history.break_typing();
-                self.selection = word;
+                self.selection = word.clone();
                 self.reversed = false;
                 self.completion = false;
                 self.word_granular = true;
+                self.word_drag_anchor = Some(word);
+                self.dragging = true;
                 cx.notify();
             }
             3.. => self.select_all_text(cx),
             _ => {
+                self.word_drag_anchor = None;
                 self.dragging = true;
                 if event.modifiers.shift {
                     self.select_to(index, cx);
@@ -2623,6 +2628,7 @@ impl TextInput {
 
     fn on_mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.dragging = false;
+        self.word_drag_anchor = None;
         let Some(drag) = self.text_drag.take() else {
             return;
         };
@@ -2984,7 +2990,7 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) {
         let Some(bounds) = self.bounds else {
-            self.select_to(self.index_for_position(position), cx);
+            self.extend_drag_to(position, cx);
             return;
         };
         if self.wraps() {
@@ -2993,12 +2999,12 @@ impl TextInput {
                 position.x.clamp(bounds.left(), bounds.right()),
                 position.y.clamp(bounds.top(), last_row_y),
             );
-            self.select_to(self.index_for_position(inside), cx);
+            self.extend_drag_to(inside, cx);
             return;
         }
         self.drag_pointer = Some(position);
         let inside = point(position.x.clamp(bounds.left(), bounds.right()), position.y);
-        self.select_to(self.index_for_position(inside), cx);
+        self.extend_drag_to(inside, cx);
         let step = edge_scroll_step(position.x, bounds.left(), bounds.right());
         if step == px(0.) || self.edge_scrolling {
             return;
@@ -3046,8 +3052,25 @@ impl TextInput {
         } else {
             bounds.right()
         };
-        self.select_to(self.index_for_position(point(edge, pointer.y)), cx);
+        self.extend_drag_to(point(edge, pointer.y), cx);
         true
+    }
+
+    fn extend_drag_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(anchor) = self.word_drag_anchor.clone() else {
+            self.select_to(self.index_for_position(position), cx);
+            return;
+        };
+        let word = self.word_around(self.character_at(position));
+        let selection = anchor.start.min(word.start)..anchor.end.max(word.end);
+        let reversed = word.start < anchor.start;
+        if selection == self.selection && reversed == self.reversed {
+            return;
+        }
+        self.selection = selection;
+        self.reversed = reversed;
+        self.reveal_caret = true;
+        cx.notify();
     }
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -4734,6 +4757,82 @@ mod tests {
         hold_for_ticks(cx, 60);
         let back = input.read_with(cx, |i, _| i.selection());
         assert_eq!(back.start, 0, "{back:?}");
+        assert_eq!(input.read_with(cx, |i, _| i.scroll), px(0.));
+    }
+
+    fn char_point(
+        input: &Entity<TextInput>,
+        cx: &mut VisualTestContext,
+        ix: usize,
+    ) -> Point<Pixels> {
+        input.read_with(cx, |i, _| {
+            let bounds = i.bounds.expect("the field painted");
+            let x = i.caret_point(ix).map_or(px(0.), |(x, _)| x) - i.scroll;
+            point(bounds.left() + x + px(2.), bounds.center().y)
+        })
+    }
+
+    fn double_click_and_hold(cx: &mut VisualTestContext, at: Point<Pixels>) {
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.simulate_event(MouseDownEvent {
+            position: at,
+            button: MouseButton::Left,
+            modifiers: gpui::Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+    }
+
+    #[gpui::test]
+    fn dragging_after_a_double_click_extends_the_selection_by_whole_words(cx: &mut TestAppContext) {
+        let (input, cx) = field(cx, false);
+        cx.simulate_input("ab cd ef");
+        input.update(cx, |i, cx| i.move_to(0, cx));
+        cx.run_until_parked();
+        let at: Vec<_> = (0..8).map(|ix| char_point(&input, cx, ix)).collect();
+        let left = gpui::Modifiers::none();
+
+        double_click_and_hold(cx, at[4]);
+        assert_eq!(selection_of(&input, cx), 3..5);
+
+        cx.simulate_mouse_move(at[7], MouseButton::Left, left);
+        assert_eq!(selection_of(&input, cx), 3..8);
+
+        cx.simulate_mouse_move(at[1], MouseButton::Left, left);
+        assert_eq!(selection_of(&input, cx), 0..5);
+        assert!(input.read_with(cx, |i, _| i.reversed));
+
+        cx.simulate_mouse_move(at[4], MouseButton::Left, left);
+        assert_eq!(selection_of(&input, cx), 3..5);
+
+        let release = at[7];
+        cx.simulate_mouse_move(release, MouseButton::Left, left);
+        cx.simulate_mouse_up(release, MouseButton::Left, left);
+        cx.simulate_mouse_move(at[1], MouseButton::Left, left);
+        assert_eq!(selection_of(&input, cx), 3..8);
+    }
+
+    #[gpui::test]
+    #[cfg(target_os = "macos")]
+    fn a_word_drag_past_an_edge_scrolls_and_keeps_whole_words(cx: &mut TestAppContext) {
+        let (input, cx) = field(cx, false);
+        cx.simulate_input(LONG_LINE);
+        cx.run_until_parked();
+        let bounds = field_bounds(&input, cx);
+        let y = bounds.center().y;
+        let last_word = LONG_LINE.rfind(' ').unwrap_or(0) + 1;
+
+        let in_last_word = char_point(&input, cx, last_word + 1);
+        double_click_and_hold(cx, in_last_word);
+        assert_eq!(selection_of(&input, cx), last_word..LONG_LINE.len());
+
+        cx.simulate_mouse_move(
+            point(bounds.left() - px(40.), y),
+            MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        hold_for_ticks(cx, 60);
+        assert_eq!(selection_of(&input, cx), 0..LONG_LINE.len());
         assert_eq!(input.read_with(cx, |i, _| i.scroll), px(0.));
     }
 

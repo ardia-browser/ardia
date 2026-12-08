@@ -439,17 +439,26 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, c
 export function GridGrowingTile({ tab, geometry: g }: { tab: BrowserTab | null; geometry: DeckGeometry }) {
   const theme = useTheme();
   const id = tab?.id ?? "";
-  const style = useAnimatedStyle(() => {
+  const growingPose = () => {
+    "worklet";
     const target: PullTarget | null = deckPull.target.value;
     const growing = deckPull.stage.value === PULL_STAGE.growing && deckPull.id.value === id && !deckPull.pageLive.value && !deckPull.steady.value;
-    if (!target || !growing || target.id !== id) return { opacity: 0, transform: [{ translateX: 0 }, { translateY: 0 }, { scale: 1 }], borderRadius: 0 };
+    if (!target || !growing || target.id !== id) return null;
     const pose = pullPagePose(target, deckPull.shrink.value);
-    const scale = Math.max(pose.scale, 0.01);
-    return { opacity: 1, transform: [{ translateX: pose.x - g.width / 2 }, { translateY: pose.y - g.height / 2 }, { scale }], borderRadius: pose.corner / scale };
+    return { pose, scale: Math.max(pose.scale, 0.01) };
+  };
+  const style = useAnimatedStyle(() => {
+    const grown = growingPose();
+    if (!grown) return { opacity: 0, transform: [{ translateX: 0 }, { translateY: 0 }, { scale: 1 }] };
+    return { opacity: 1, transform: [{ translateX: grown.pose.x - g.width / 2 }, { translateY: grown.pose.y - g.height / 2 }, { scale: grown.scale }] };
   }, [id, g.width, g.height]);
+  const corner = useAnimatedStyle(() => {
+    const grown = growingPose();
+    return { borderRadius: grown ? grown.pose.corner / grown.scale : 0 };
+  }, [id]);
   if (!tab) return null;
   return (
-    <Animated.View testID="tabGridGrowing" pointerEvents="none" style={[styles.growing, { width: g.width, height: g.height, backgroundColor: theme.canvas }, style]}>
+    <Animated.View testID="tabGridGrowing" pointerEvents="none" style={[styles.growing, { width: g.width, height: g.height, backgroundColor: theme.canvas }, style, corner]}>
       <GrowingFace tab={tab} />
     </Animated.View>
   );

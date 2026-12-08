@@ -129,3 +129,26 @@ test("Clear data on exit is off by default on every phone and saved under its ow
   assert.equal(serializePreference<"clearsDataOnExit">(true), "true");
   assert.equal(acceptsPreference("clearsDataOnExit", "false"), true);
 });
+
+test("page swipes default to the screen edges on both phones, so a horizontal carousel in the page scrolls freely", () => {
+  for (const platform of [undefined, "ios", "android"]) {
+    assert.equal(defaultPreferences(platform).swipeNavigation, "screenEdges");
+    assert.equal(parsePreferences({}, platform).swipeNavigation, "screenEdges");
+    assert.equal(parsePreferences({ "browsing.swipeNavigation": "sideways" }, platform).swipeNavigation, "screenEdges");
+  }
+});
+
+test("an install that never picked a swipe moves to edges, and one that picked Anywhere or Off keeps it", () => {
+  assert.equal(parsePreferences({ "settings.finishedOnboarding": "true" }, "ios").swipeNavigation, "screenEdges");
+  assert.equal(parsePreferences({ "browsing.swipeNavigation": "anywhere" }, "ios").swipeNavigation, "anywhere");
+  assert.equal(parsePreferences({ "browsing.swipeNavigation": "disabled" }, "ios").swipeNavigation, "disabled");
+  assert.equal(parsePreferences({ "browsing.swipeNavigation": "screenEdges" }, "ios").swipeNavigation, "screenEdges");
+});
+
+test("the old Android app's swipe choices survive the import, including Off", () => {
+  for (const [saved, kept] of [["anywhere", "anywhere"], ["edges", "screenEdges"], ["off", "disabled"], ["screenEdges", "screenEdges"]] as const) {
+    const imported = importPreferences({ "browsing.swipeNavigation": saved });
+    assert.deepEqual(imported.excluded, {});
+    assert.equal(parsePreferences(imported.values, "android").swipeNavigation, kept);
+  }
+});

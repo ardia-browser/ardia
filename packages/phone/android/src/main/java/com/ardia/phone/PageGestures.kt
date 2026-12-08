@@ -39,7 +39,7 @@ enum class SwipeMode(val raw: String) {
     Off("off");
 
     companion object {
-        fun of(raw: String?): SwipeMode = entries.firstOrNull { it.raw == raw } ?: Off
+        fun of(raw: String?): SwipeMode = entries.firstOrNull { it.raw == raw } ?: Edges
     }
 }
 
@@ -107,7 +107,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
     private val indicator = RefreshIndicator(context)
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    var mode: SwipeMode = SwipeMode.Off
+    var mode: SwipeMode = SwipeMode.Edges
     var pullToRefresh: Boolean = false
     var page: Page? = null
     var closesPastBack: Boolean = false

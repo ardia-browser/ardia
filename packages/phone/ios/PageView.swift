@@ -36,7 +36,7 @@ final class PageView: ExpoView {
   var parked = false {
     didSet { if parked != oldValue { MainActor.assumeIsolated { parkedChanged() } } }
   }
-  var swipeNavigation: PageGestures.Swipe = .anywhere
+  var swipeNavigation: PageGestures.Swipe = .edges
   var closesOnSwipeBack = false
   var reopensOnSwipeForward = false
   var pullToRefresh = true

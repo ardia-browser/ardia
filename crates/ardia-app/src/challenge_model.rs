@@ -14,7 +14,8 @@ pub const LICENSE: &str = "Apache-2.0";
 pub const BYTES: u64 = 509_241_600;
 pub const PASSING: bool = false;
 
-const BASE: &str = "https://github.com/mvanhorn/ardia-challenge-model/releases/download/challenge-model-0.8b-v1";
+const BASE: &str =
+    "https://github.com/mvanhorn/ardia-challenge-model/releases/download/challenge-model-0.8b-v1";
 const FILES: &[&str] = &[
     "config.json",
     "chat_template.jinja",
@@ -116,8 +117,6 @@ async fn fetch_all(dir: &Path, c: &AppCoordinator) -> Result<(), String> {
         .timeout(Duration::from_secs(600))
         .build()
         .map_err(|problem| problem.to_string())?;
-    // The weights live in a private repository until the model clears the gate,
-    // so a build can carry a read token while the release stays closed.
     let token = std::env::var("ARDIA_CHALLENGE_MODEL_TOKEN")
         .ok()
         .filter(|value| !value.is_empty());
@@ -136,7 +135,8 @@ async fn fetch_all(dir: &Path, c: &AppCoordinator) -> Result<(), String> {
         if let Some(token) = token.as_deref() {
             request = request.bearer_auth(token);
         }
-        let reply = request.send()
+        let reply = request
+            .send()
             .await
             .map_err(|problem| format!("{file}: {problem}"))?;
         if !reply.status().is_success() {

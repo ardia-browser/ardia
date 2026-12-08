@@ -6,9 +6,9 @@ import { contrastBetween } from "../../lib/color";
 import { linearGradientCss } from "../../lib/gradient";
 import { wallpaperColorsEnabled } from "../../lib/material/schemePick";
 import { rainbow } from "../../lib/themeEditor";
-import { ANDROID_INTERFACE_STYLES, androidInterfaceStyleChange, androidInterfaceStylesStack, appearanceColorSection, BAR_MATCH_WORDS, BAR_TINT_NAMES, BAR_TINT_WORDS, BAR_TINTS, barMatchOffered, INTERFACE_STYLE_NAMES, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES, selectedAndroidInterfaceStyle, type AndroidInterfaceStyle } from "../../lib/appearance";
+import { ANDROID_INTERFACE_STYLES, androidInterfaceStyleChange, androidInterfaceStylesStack, appearanceColorSection, BAR_MATCH_WORDS, BAR_TINT_NAMES, BAR_TINT_WORDS, BAR_TINTS, barMatchOffered, PLUS_MENU_TINT_WORDS, INTERFACE_STYLE_NAMES, offeredScheme, SCHEME_CHOICES, SCHEME_NAMES, selectedAndroidInterfaceStyle, type AndroidInterfaceStyle } from "../../lib/appearance";
 import { syncOffered } from "../../state/sync/offer";
-import { setBarMatchesPage, setColorChoice, setDynamicColors, setGlassClarity, setInterfaceStyle, setBarTint, setSchemeChoice, settleGlassClarity } from "../../state/settings/actions";
+import { setBarMatchesPage, setColorChoice, setDynamicColors, setGlassClarity, setInterfaceStyle, setBarTint, setSchemeChoice, setTintsNewTabMenu, settleGlassClarity } from "../../state/settings/actions";
 import { useAppearanceSummary } from "../../state/settings/appearance";
 import { chooseCustomTheme, resetPresetTheme } from "../../state/settings/customTheme";
 import { selectedSwatch } from "../../state/settings/themeDraft";
@@ -140,9 +140,11 @@ const BAR_TINT_OPTIONS = BAR_TINTS.map((id) => ({ id, title: BAR_TINT_NAMES[id] 
 
 function BarTintGroup() {
   const choice = usePreferences((p) => p.barTint);
+  const tintsMenu = usePreferences((p) => p.tintsNewTabMenu);
   return (
     <Group footer={BAR_TINT_WORDS.footer}>
-      <PickerRow title={BAR_TINT_WORDS.title} options={BAR_TINT_OPTIONS} selected={choice} onSelect={setBarTint} />
+      <PickerRow title={BAR_TINT_WORDS.title} options={BAR_TINT_OPTIONS} selected={choice} divider onSelect={setBarTint} />
+      <ToggleRow title={PLUS_MENU_TINT_WORDS.title} value={tintsMenu} onChange={setTintsNewTabMenu} />
     </Group>
   );
 }

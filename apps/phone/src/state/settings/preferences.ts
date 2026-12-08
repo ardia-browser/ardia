@@ -30,6 +30,7 @@ export type Preferences = {
   materialYou: boolean;
   barMatchesPage: boolean;
   barTint: BarTint;
+  tintsNewTabMenu: boolean;
   interfaceStyle: InterfaceStyleChoice;
   schemeChoice: SchemeChoice;
   readerStep: number;
@@ -81,6 +82,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   materialYou: false,
   barMatchesPage: true,
   barTint: "plus",
+  tintsNewTabMenu: false,
   interfaceStyle: "glass",
   schemeChoice: "matchMac",
   readerStep: 2,
@@ -117,6 +119,7 @@ export const PREFERENCE_KEYS: Record<keyof Preferences, string> = {
   materialYou: "settings.materialYou",
   barMatchesPage: "settings.barMatchesPage",
   barTint: "settings.barTint",
+  tintsNewTabMenu: "settings.tintNewTabMenu",
   interfaceStyle: "settings.interfaceStyle",
   schemeChoice: "settings.schemeChoice",
   readerStep: "reader.sizeStep",
@@ -185,6 +188,7 @@ const PARSERS: { [K in keyof Preferences]: (raw: string) => Preferences[K] | und
   materialYou: flag,
   barMatchesPage: flag,
   barTint: oneOf<BarTint>(BAR_TINTS),
+  tintsNewTabMenu: flag,
   interfaceStyle: oneOf<InterfaceStyleChoice>(["glass", "classic"]),
   schemeChoice: oneOf<SchemeChoice>(["matchMac", "system", "light", "dark"]),
   readerStep: (raw) => (/^\d$/.test(raw) && Number(raw) <= 6 ? Number(raw) : undefined),

@@ -11,6 +11,7 @@ import { PressedGlyph } from "../ui/PressInPlace";
 import { ChromeGlass } from "../browsing/ChromeGlass";
 import { PlusSurface } from "../browsing/PlusSurface";
 import { usePlusTint } from "../browsing/BarGlass";
+import { usePlusMenuSpace } from "../browsing/barTint";
 
 const CIRCLE_SYSTEM_NAMES: Partial<Record<SymbolName, string>> = {
   ellipsis: "ellipsis",
@@ -87,9 +88,10 @@ export function PlusMenuButton({ width, label, testID, dark, incognito = false, 
   const tabIncognito = useIncognito();
   const canReopen = useCanReopen();
   const tint = usePlusTint(incognito);
+  const menuSpace = usePlusMenuSpace(incognito);
   const size = { width, height: controlSize.bar };
   return (
-    <MenuTrigger items={plusMenu(tabIncognito, canReopen, onCloseAll)} trigger="longPress" haptic={menuOpenedHaptic} disabled={!menusShown} frost={frost} onOpen={() => onMenu?.(true)} onClose={() => onMenu?.(false)} previewRadius={capsule(size.height)} place={place} drawn={drawn} style={size}>
+    <MenuTrigger items={plusMenu(tabIncognito, canReopen, onCloseAll)} trigger="longPress" haptic={menuOpenedHaptic} disabled={!menusShown} frost={frost} onOpen={() => onMenu?.(true)} onClose={() => onMenu?.(false)} previewRadius={capsule(size.height)} spaceTint={menuSpace} place={place} drawn={drawn} style={size}>
       {({ onLongPress }) => (
         <PressInPlace label={label} hint={PLUS_HINT} onPress={onPlus} onLongPress={onLongPress ?? noop} onPressIn={haptics.barPress} dims="glyph" round style={size}>
           <View nativeID={morphIds?.anchor} style={size}>

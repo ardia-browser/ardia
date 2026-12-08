@@ -150,3 +150,10 @@ test("the old Tint New Tab Button switch carries over: on tints the New Tab Butt
   assert.equal(parsePreferences({ [LEGACY_PLUS_TINT_KEY]: "true", "settings.barTint": "none" }).barTint, "none");
   assert.equal(parsePreferences({ [LEGACY_PLUS_TINT_KEY]: "false", "settings.barTint": "junk" }).barTint, "none");
 });
+
+test("Tint New Tab Menu is off by default and is saved under its own key", () => {
+  for (const platform of [undefined, "ios", "android"]) assert.equal(parsePreferences({}, platform).tintsNewTabMenu, false);
+  assert.equal(PREFERENCE_KEYS.tintsNewTabMenu, "settings.tintNewTabMenu");
+  assert.equal(parsePreferences({ "settings.tintNewTabMenu": "true" }).tintsNewTabMenu, true);
+  for (const junk of ["", "on", "1", "TRUE"]) assert.equal(parsePreferences({ "settings.tintNewTabMenu": junk }).tintsNewTabMenu, false, junk);
+});

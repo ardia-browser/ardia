@@ -2,6 +2,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import { usePreferences } from "../../state/settings/store";
 import { systemGlassIsNative } from "../../platform/systemGlass";
 import { barTintFor, barUsesSystemGlass, UNTINTED, type BarTintPart, type PlusTint } from "./barGlassRules";
+import { plusMenuSpace } from "../../lib/menuTint";
 import { useDesign, useProfileLook, useTheme } from "../ui";
 
 export { BarGlyphTintProvider, useBarGlyphTint } from "../ui";
@@ -19,6 +20,12 @@ export function TintedBar({ children }: { children: ReactNode }) {
 }
 
 export const useBarTintScope = () => useContext(BarTintScopeContext);
+
+export function usePlusMenuSpace(incognito: boolean): string | null {
+  const on = usePreferences((p) => p.tintsNewTabMenu);
+  const look = useProfileLook();
+  return plusMenuSpace(on, incognito, look.swatch);
+}
 
 export function useBarTint(part: BarTintPart, incognito: boolean): PlusTint {
   const look = useProfileLook();

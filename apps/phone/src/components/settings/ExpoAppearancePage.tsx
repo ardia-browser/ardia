@@ -5,9 +5,9 @@ import { Button, Form, HStack, LabeledContent, NavigationLink, Picker, RNHostVie
 import { accessibilityAddTraits, accessibilityHidden, accessibilityLabel, accessibilityValue, buttonStyle, disabled, font, foregroundStyle, frame, monospacedDigit, navigationBarTitleDisplayMode, navigationTitle, padding, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
 import { actionWords } from "../../lib/sharedWords";
 import { rainbow } from "../../lib/themeEditor";
-import { BAR_MATCH_WORDS, BAR_TINT_NAMES, BAR_TINT_WORDS, BAR_TINTS, barMatchOffered, offeredScheme, type BarTint, SCHEME_CHOICES, SCHEME_NAMES } from "../../lib/appearance";
+import { BAR_MATCH_WORDS, BAR_TINT_NAMES, BAR_TINT_WORDS, BAR_TINTS, barMatchOffered, PLUS_MENU_TINT_WORDS, offeredScheme, type BarTint, SCHEME_CHOICES, SCHEME_NAMES } from "../../lib/appearance";
 import { useScreenLayout } from "../../state/app/screenLayout";
-import { beginGlassClarityDrag, setBarMatchesPage, setColorChoice, setGlassClarity, setPageBorder, setPageCornerRadius, setBarTint, setSchemeChoice, settleGlassClarity } from "../../state/settings/actions";
+import { beginGlassClarityDrag, setBarMatchesPage, setColorChoice, setGlassClarity, setPageBorder, setPageCornerRadius, setBarTint, setSchemeChoice, setTintsNewTabMenu, settleGlassClarity } from "../../state/settings/actions";
 import { usePreferences } from "../../state/settings/hooks";
 import { chooseCustomTheme, resetPresetTheme } from "../../state/settings/customTheme";
 import { selectedSwatch } from "../../state/settings/themeDraft";
@@ -136,6 +136,7 @@ function BarMatchSection() {
 
 function BarTintSection() {
   const choice = usePreferences((p) => p.barTint);
+  const tintsMenu = usePreferences((p) => p.tintsNewTabMenu);
   return (
     <Section footer={<Text>{BAR_TINT_WORDS.footer}</Text>}>
       <Picker label={BAR_TINT_WORDS.title} selection={choice} onSelectionChange={(next: BarTint) => setBarTint(next)} modifiers={[pickerStyle("menu"), tint("secondary")]}>
@@ -145,6 +146,9 @@ function BarTintSection() {
           </Text>
         ))}
       </Picker>
+      <Toggle isOn={tintsMenu} onIsOnChange={setTintsNewTabMenu} modifiers={modifierList(settingsSwitchStyle())}>
+        <Text>{PLUS_MENU_TINT_WORDS.title}</Text>
+      </Toggle>
     </Section>
   );
 }

@@ -92,6 +92,7 @@ export function setBarMatchesPage(on: boolean) {
   countUsage(on ? "bar_matches_page_turned_on" : "bar_matches_page_turned_off");
 }
 export const setBarTint = (choice: BarTint) => setPreference("barTint", choice);
+export const setTintsNewTabMenu = (on: boolean) => setPreference("tintsNewTabMenu", on);
 export const setInterfaceStyle = (choice: InterfaceStyleChoice) => setPreference("interfaceStyle", choice);
 export const setSchemeChoice = (choice: SchemeChoice) => setPreference("schemeChoice", choice);
 export const setPageBorder = (on: boolean) => setPreference("pageBorder", on);

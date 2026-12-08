@@ -4,6 +4,7 @@ import { lookIsNative } from "@ardia/phone-native";
 import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { withAlpha } from "../../lib/color";
+import { menuTint } from "../../lib/menuTint";
 import { insetRect, keepAbove, MENU_MARGIN, menuAt, menuHeight, menuOnTrigger, menuShrink, roomAbove, type MenuAlign, type MenuLimits, type Point, type Rect } from "../../lib/menuPlace";
 import { useReduceMotion } from "./contrast";
 import { focusForScreenReader } from "./coverFocus";
@@ -78,7 +79,7 @@ const CHECK_TRAILING = menuLook.checkSide === "trailing";
 const SCRIM_ACCESSIBILITY = Platform.OS === "android" ? ({ accessible: false, importantForAccessibility: "no" } as const) : ({ accessibilityLabel: "Dismiss" } as const);
 const CHECK_SHIFT = CHECK_TRAILING ? 0 : menuLook.labelInsetChecked - menuLook.labelInset;
 
-type Props = { items: MenuItem[]; place?: ViewStyle; placer?: MenuPlacer; onDismiss: (chosen?: boolean) => void; dimmed?: boolean; origin?: string; frost?: string | null; glassSource?: string; shown?: boolean; privately?: boolean };
+type Props = { items: MenuItem[]; place?: ViewStyle; placer?: MenuPlacer; onDismiss: (chosen?: boolean) => void; dimmed?: boolean; origin?: string; frost?: string | null; glassSource?: string; shown?: boolean; privately?: boolean; spaceTint?: string | null };
 
 const menuDot = { width: startLayout.pageDot, height: startLayout.pageDot, borderRadius: startLayout.pageDot / 2 } as const;
 
@@ -242,10 +243,12 @@ function MaterialMenu({ items, place, placer, onDismiss, origin = "top", shown =
   );
 }
 
-function ClassicMenu({ items, place, placer, onDismiss, dimmed = false, origin = "top", frost, glassSource, shown = true, privately = false }: Props) {
+function ClassicMenu({ items, place, placer, onDismiss, dimmed = false, origin = "top", frost, glassSource, shown = true, privately = false, spaceTint }: Props) {
   const theme = useTheme();
   const menuDark = theme.dark;
-  const paint = menuDark ? menuInk.dark : menuInk.light;
+  const tint = spaceTint && !privately ? menuTint(spaceTint, menuDark) : null;
+  const basePaint = menuDark ? menuInk.dark : menuInk.light;
+  const paint = tint ? { ...basePaint, icon: tint.accent } : basePaint;
   const reduceMotion = useReduceMotion();
   const frostAround = useMenuFrost();
   const frostSource = frost === undefined ? frostAround : frost;
@@ -418,6 +421,7 @@ function ClassicMenu({ items, place, placer, onDismiss, dimmed = false, origin =
       >
         <MenuMaterial source={source} glass={glassFace} privately={privately} dark={menuDark} fill={paint.fill} solid={paint.solid} radius={concentricRadius(menuLook.radius, menuLook.rim)} style={[styles.material, spot.maxHeight === undefined ? null : { maxHeight: spot.maxHeight - 2 * menuLook.rim }]}>
           {MATERIAL || glassFace ? null : <View pointerEvents="none" style={[styles.specular, { backgroundColor: paint.specular }]} />}
+          {tint ? <View testID="drawnMenuTint" pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tint.wash }]} /> : null}
           <ScrollView testID="drawnMenuRows" keyboardShouldPersistTaps="handled" style={styles.scroll} contentContainerStyle={styles.rows} bounces={false} overScrollMode="never" onContentSizeChange={(_width, height) => setContent(height + 2 * menuLook.rim)}>
           <Animated.View style={rowsFade}>
           {page ? (
@@ -501,7 +505,7 @@ const widthOf = (place: ViewStyle) => (typeof place.width === "number" ? place.w
 
 type FloatingProps = Omit<Props, "shown" | "origin" | "placer" | "place"> & { place?: ViewStyle; anchor?: RefObject<ViewInstance | null>; anchorShift?: number; at?: Point | null; align?: MenuAlign; floor?: number | null };
 
-export function FloatingMenu({ items, place = {}, onDismiss, anchor, anchorShift = 0, at, align, floor, dimmed, frost, privately }: FloatingProps) {
+export function FloatingMenu({ items, place = {}, onDismiss, anchor, anchorShift = 0, at, align, floor, dimmed, frost, privately, spaceTint }: FloatingProps) {
   const material = useDesign() === "material";
   const hostFrame = useOverlayFrame();
   const insets = useSafeAreaInsets();
@@ -524,7 +528,7 @@ export function FloatingMenu({ items, place = {}, onDismiss, anchor, anchorShift
   const placer = point ? (anchor && !measured ? undefined : pointPlacer(point, screen, insets, width, { control: measured?.row, floor })) : measured ? (measured.row ? triggerPlacer(measured.row, measured.host, insets, width, align, material, floor) : fixedPlacer(place, measured.host, insets, width)) : undefined;
   return (
     <Portal exitMs={menuExitMs(dimmed)}>
-      <Menu items={items} place={{ ...place, width }} placer={placer} shown={placer !== undefined} dimmed={dimmed} privately={privately} frost={frost === undefined ? frostAround : frost} onDismiss={onDismiss} />
+      <Menu items={items} place={{ ...place, width }} placer={placer} shown={placer !== undefined} dimmed={dimmed} privately={privately} spaceTint={spaceTint} frost={frost === undefined ? frostAround : frost} onDismiss={onDismiss} />
     </Portal>
   );
 }

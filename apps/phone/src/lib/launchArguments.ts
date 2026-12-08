@@ -30,6 +30,7 @@ export type LaunchArguments = {
   color: string | null;
   interfaceStyle: string | null;
   barTint: string | null;
+  tintNewTabMenu: string | null;
   colorScheme: string | null;
   glassClarity: string | null;
   toast: string | null;
@@ -118,6 +119,7 @@ export function parseLaunchArguments(values: Record<string, LaunchValue>): Launc
     color: text(values, "ArdiaColor"),
     interfaceStyle: text(values, "ArdiaInterfaceStyle"),
     barTint: text(values, "ArdiaBarTint"),
+    tintNewTabMenu: text(values, "ArdiaTintNewTabMenu"),
     colorScheme: text(values, "ArdiaColorScheme"),
     glassClarity: text(values, "ArdiaGlassClarity"),
     toast: text(values, "ArdiaToast"),

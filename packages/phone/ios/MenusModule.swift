@@ -16,6 +16,8 @@ struct MenuItemRecord: Record {
 
 struct MenuAppearanceRecord: Record {
   @Field var dark: Bool? = nil
+  @Field var accent: UIColor? = nil
+  @Field var wash: UIColor? = nil
 }
 
 struct ActionSheetActionRecord: Record {
@@ -33,8 +35,14 @@ struct ActionSheetRecord: Record {
 }
 
 enum MenuBuilder {
-  static func menu(_ items: [MenuItemRecord], select: @escaping (String) -> Void) -> UIMenu {
-    UIMenu(children: items.map { element($0, select: select) })
+  static func menu(_ items: [MenuItemRecord], accent: UIColor? = nil, select: @escaping (String) -> Void) -> UIMenu {
+    UIMenu(children: items.map { element($0, accent: accent, select: select) })
+  }
+
+  static func icon(_ item: MenuItemRecord, accent: UIColor?) -> UIImage? {
+    let image = item.systemImage.flatMap { UIImage(systemName: $0) }
+    guard let accent, !item.destructive, !item.disabled else { return image }
+    return image?.withTintColor(accent, renderingMode: .alwaysOriginal)
   }
 
   static func style(_ dark: Bool?) -> UIUserInterfaceStyle {
@@ -45,12 +53,12 @@ enum MenuBuilder {
     }
   }
 
-  private static func element(_ item: MenuItemRecord, select: @escaping (String) -> Void) -> UIMenuElement {
-    let image = item.systemImage.flatMap { UIImage(systemName: $0) }
+  private static func element(_ item: MenuItemRecord, accent: UIColor?, select: @escaping (String) -> Void) -> UIMenuElement {
+    let image = icon(item, accent: accent)
     if let children = item.children {
       var options: UIMenu.Options = item.inline ? [.displayInline] : []
       if item.destructive { options.insert(.destructive) }
-      let submenu = UIMenu(title: item.title, image: image, identifier: nil, options: options, children: children.map { element($0, select: select) })
+      let submenu = UIMenu(title: item.title, image: image, identifier: nil, options: options, children: children.map { element($0, accent: accent, select: select) })
       submenu.subtitle = item.subtitle
       return submenu
     }
@@ -97,6 +105,8 @@ final class ContextMenuView: ExpoView, UIContextMenuInteractionDelegate {
   var dark: Bool? { didSet { applyStyle() } }
   var trigger = "longPress" { didSet { if trigger != oldValue { applyTrigger() } } }
   var previewRadius: CGFloat?
+  var accent: UIColor? { didSet { refreshMenu() } }
+  var wash: UIColor?
 
   private var interaction: UIContextMenuInteraction?
   private var tapButton: MenuButton?
@@ -155,7 +165,7 @@ final class ContextMenuView: ExpoView, UIContextMenuInteractionDelegate {
 
   private func refreshMenu() {
     guard let tapButton else { return }
-    tapButton.menu = MenuBuilder.menu(items) { [weak self] id in self?.select(id) }
+    tapButton.menu = MenuBuilder.menu(items, accent: accent) { [weak self] id in self?.select(id) }
     tapButton.preferredMenuElementOrder = fixedOrder ? .fixed : .automatic
   }
 
@@ -163,7 +173,7 @@ final class ContextMenuView: ExpoView, UIContextMenuInteractionDelegate {
     guard !items.isEmpty else { return nil }
     let configuration = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
       guard let self else { return nil }
-      return MenuBuilder.menu(self.items) { [weak self] id in self?.select(id) }
+      return MenuBuilder.menu(self.items, accent: self.accent) { [weak self] id in self?.select(id) }
     }
     configuration.preferredMenuElementOrder = fixedOrder ? .fixed : .automatic
     return configuration
@@ -190,7 +200,7 @@ final class ContextMenuView: ExpoView, UIContextMenuInteractionDelegate {
     let parameters = UIPreviewParameters()
     let radius = MenuPreviewShape.radius(given: previewRadius, own: layer.cornerRadius, child: subviews.first(where: { $0 !== tapButton })?.layer.cornerRadius ?? 0, size: bounds.size)
     parameters.visiblePath = UIBezierPath(roundedRect: bounds, cornerRadius: radius)
-    parameters.backgroundColor = .clear
+    parameters.backgroundColor = wash ?? .clear
     return UITargetedPreview(view: self, parameters: parameters)
   }
 }
@@ -250,6 +260,8 @@ public final class MenusModule: Module {
 
       Prop("appearance") { (view: ContextMenuView, value: MenuAppearanceRecord?) in
         view.dark = value?.dark
+        view.wash = value?.wash
+        view.accent = value?.accent
       }
 
       Prop("previewRadius") { (view: ContextMenuView, value: Double?) in

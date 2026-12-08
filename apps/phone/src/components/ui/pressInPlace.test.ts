@@ -540,6 +540,7 @@ test("all glass bar button consumers wire round={true} to PressInPlace and activ
     "../browsing/ChromeGlass": { ChromeGlass: Stub("ChromeGlass") },
     "../browsing/PlusSurface": { PlusSurface: Stub("PlusSurface") },
     "../browsing/BarGlass": { usePlusTint: () => ({ glass: null, glyph: null }) },
+    "../browsing/barTint": { usePlusMenuSpace: () => null },
   };
 
   const glassCircleButtons = renderComponent(

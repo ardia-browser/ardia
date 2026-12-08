@@ -245,7 +245,8 @@ pub struct ScopeChanges {
 pub struct TokenProfiles {
     asked: Option<Option<Vec<String>>>,
     applied: Option<Option<Vec<String>>>,
-    cut_for: Option<Vec<String>>,
+    issued: u64,
+    cut_at: Option<u64>,
 }
 
 impl AppCoordinator {
@@ -273,6 +274,21 @@ impl AppCoordinator {
 
     pub(crate) fn profile_scope_mark(&self) -> u64 {
         self.profile_scope.changes.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn note_token_issued(&self) {
+        self.bridge.lock().token_profiles.issued += 1;
+    }
+
+    pub(crate) fn tab_scope_refusal(&self, mark: u64, tab: &str) -> Option<ControlError> {
+        if let Some(changed) = self.changed_scope_refusal(mark) {
+            return Some(changed);
+        }
+        let state = self.store().snapshot();
+        let outside = state
+            .tab(tab)
+            .is_some_and(|t| !t.profile_id.is_incognito() && !reaches(&state, &t.profile_id));
+        outside.then(|| refusal(format_args!("Tab {tab}")))
     }
 
     pub(crate) fn changed_scope_refusal(&self, mark: u64) -> Option<ControlError> {
@@ -331,13 +347,11 @@ impl AppCoordinator {
                 }
                 book.asked = None;
                 book.applied = None;
-                match wanted {
-                    Some(folders) if book.cut_for.as_ref() != Some(&folders) => {
-                        book.cut_for = Some(folders);
-                        true
-                    }
-                    _ => false,
+                let uncut = wanted.is_some() && book.cut_at != Some(book.issued);
+                if uncut {
+                    book.cut_at = Some(book.issued);
                 }
+                uncut
             };
             if cut {
                 coordinator.cut_tokens_the_engine_cannot_limit();

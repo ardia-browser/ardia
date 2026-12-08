@@ -1292,7 +1292,7 @@ impl AppCoordinator {
                         .plugins_v3()
                         .is_some_and(|plugins| plugins.route_cdp(&service.payload));
                     if !for_a_plugin {
-                        crate::control_ops::devtools::route(&service.payload);
+                        crate::control_ops::devtools::route(self, &service.payload);
                     }
                 }
                 ardia_engine::ServiceTopic::EngineCounts => {

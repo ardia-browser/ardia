@@ -466,6 +466,8 @@ impl AppCoordinator {
                 crate::control_methods::SERVER_OFF,
             )));
         };
+        let scope_mark = self.profile_scope_mark();
+        self.note_token_issued();
         let secret = engine.call_service_secret(
             DEVTOOLS_ENDPOINT_CALL,
             "",
@@ -510,6 +512,13 @@ impl AppCoordinator {
                     coordinator.revoke_devtools_grant(id);
                 }
                 return done(Err(problem));
+            }
+            if let Some(refusal) = coordinator.changed_scope_refusal(scope_mark) {
+                if let Some(id) = granted {
+                    coordinator.revoke_devtools_grant(id);
+                }
+                coordinator.sync_token_profiles();
+                return done(Err(refusal));
             }
             done(read.map_err(|problem| ControlError::new("failed", problem)));
         });

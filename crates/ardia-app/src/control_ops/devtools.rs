@@ -248,6 +248,8 @@ fn attach(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let owner = owner_of(connection);
     let started_in = epoch();
     let losses_seen = losses();
+    let scope_mark = c.profile_scope_mark();
+    let weak = c.weak();
     let serving = Serving::new(c, connection, "devtools.attach");
     let args = json!({ "tab": target.chrome_tab, "owner": owner, "scope": "full" });
     let reply = engine.call_service("ac_cli_devtools_open", &target.profile, &args.to_string());
@@ -277,6 +279,15 @@ fn attach(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         }
         if !alive {
             return done(Err(ended_as_it_opened(&tab)));
+        }
+        let lost = match weak.upgrade() {
+            Some(c) => c.tab_scope_refusal(scope_mark, tab.as_str()),
+            None => Some(ControlError::new("failed", STOPPED)),
+        };
+        if let Some(problem) = lost {
+            let close = json!({ "session": session, "owner": owner });
+            drop(engine.call_service("ac_cli_devtools_close", &target.profile, &close.to_string()));
+            return done(Err(problem));
         }
         with_sessions(|sessions| {
             sessions.insert(
@@ -657,7 +668,18 @@ pub fn forget_inspection(session: i64) {
     with_inspecting(|book| book.remove(&session));
 }
 
-pub fn route(payload: &Value) {
+pub fn route(c: &AppCoordinator, payload: &Value) {
+    let reachable = |owned: &Owned| {
+        if !outside_profiles(&c.store().snapshot(), owned) {
+            return true;
+        }
+        end_outside_profile_scope(c);
+        false
+    };
+    route_reachable(payload, reachable);
+}
+
+fn route_reachable(payload: &Value, reachable: impl FnOnce(&Owned) -> bool) {
     let Some(session) = payload.get("session").and_then(Value::as_i64) else {
         return;
     };
@@ -710,6 +732,9 @@ pub fn route(payload: &Value) {
     let Some(owned) = with_sessions(|sessions| sessions.get(&session).cloned()) else {
         return;
     };
+    if !reachable(&owned) {
+        return;
+    }
     let mut data = Map::new();
     data.insert("session".into(), json!(session));
     data.insert("method".into(), json!(method));
@@ -934,10 +959,15 @@ mod tests {
         let _scope = crate::control_scope::ControlScope::isolated();
         let before = losses();
         for session in 1..=CLOSED_UNSEEN_KEPT as i64 {
-            route(&json!({ "session": session, "closed": "tab-closed" }));
+            route_reachable(
+                &json!({ "session": session, "closed": "tab-closed" }),
+                |_| true,
+            );
         }
         assert_eq!(losses(), before, "64 early closes are all remembered");
-        route(&json!({ "session": 1_000, "closed": "tab-closed" }));
+        route_reachable(&json!({ "session": 1_000, "closed": "tab-closed" }), |_| {
+            true
+        });
         assert_eq!(
             losses(),
             before + 1,

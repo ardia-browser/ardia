@@ -288,6 +288,7 @@ async fn held_for(
     c: &AppCoordinator,
     connection: u64,
     tab: &TabId,
+    scope_mark: u64,
 ) -> Result<Rc<Held>, ControlError> {
     let key: Key = (connection, tab.to_string());
     let waited = std::time::Instant::now();
@@ -327,6 +328,11 @@ async fn held_for(
             absorb(&held)
         }
         .await;
+        let prepared =
+            prepared.and_then(|()| match c.tab_scope_refusal(scope_mark, tab.as_str()) {
+                Some(lost) => Err(lost),
+                None => Ok(()),
+            });
         if let Err(problem) = prepared {
             held.book.lock().discard();
             held.inspection.close();
@@ -351,6 +357,7 @@ fn held_count(connection: u64) -> usize {
 
 struct Request {
     connection: u64,
+    scope_mark: u64,
     tab: TabId,
     url: String,
     line: i64,
@@ -380,12 +387,20 @@ async fn set_logpoint(
     }
     with_reserved(|r| *r.entry(request.connection).or_default() += 1);
     let key: Key = (request.connection, request.tab.to_string());
-    let held = held_for(c, request.connection, &request.tab).await;
+    let held = held_for(c, request.connection, &request.tab, request.scope_mark).await;
     let outcome = match &held {
         Err(problem) => Err(problem.clone()),
         Ok(held) => {
             held.pending.fetch_add(1, Ordering::AcqRel);
-            let placed = place(held, &request, &expression, condition.as_deref(), serving).await;
+            let placed = place(
+                c,
+                held,
+                &request,
+                &expression,
+                condition.as_deref(),
+                serving,
+            )
+            .await;
             if placed.is_err() && !serving.serving() {
                 release(&key, held);
             }
@@ -411,6 +426,7 @@ async fn set_logpoint(
 }
 
 async fn place(
+    c: &AppCoordinator,
     held: &Held,
     request: &Request,
     expression: &str,
@@ -480,6 +496,10 @@ async fn place(
     if held.inspection.is_closed() {
         return Err(ControlError::new("failed", SESSION_ENDED));
     }
+    if let Some(lost) = c.tab_scope_refusal(request.scope_mark, &logpoint.tab) {
+        held.inspection.close();
+        return Err(lost);
+    }
     held.logpoints.lock().push(logpoint.clone());
     if !serving.serving() {
         return Err(ControlError::new("failed", STOPPED));
@@ -513,6 +533,7 @@ fn logpoint(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         )));
     };
     let serving = Serving::new(c, connection, "devtools.logpoint");
+    let scope_mark = c.profile_scope_mark();
     let owns = engine.call_service(
         "ac_cli_owns_tab",
         &target.profile,
@@ -551,6 +572,7 @@ fn logpoint(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         };
         let request = Request {
             connection,
+            scope_mark,
             tab,
             url,
             line: params.get("line").and_then(Value::as_i64).unwrap_or(1),

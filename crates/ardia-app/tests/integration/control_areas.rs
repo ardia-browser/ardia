@@ -2232,3 +2232,261 @@ fn an_answer_that_waited_through_a_change_of_profiles_is_dropped() {
     );
     assert_eq!(still["result"]["value"], "read before the change");
 }
+
+#[test]
+fn a_devtools_attach_that_finishes_after_its_profile_is_taken_away_leaves_nothing_open() {
+    let mut s = scoped();
+    s.rig
+        .engine
+        .set_service_handler("ac_cli_devtools_open", |_, _| {
+            Ok(json!({ "session": 1902, "targetId": "WORK_TARGET" }))
+        });
+    let engine = s.rig.engine.clone();
+    let gate = engine.gate();
+    gate.hold_services(&["ac_cli_devtools_open"]);
+    s.rig.next_id += 1;
+    let request = json!({
+        "id": s.rig.next_id,
+        "method": "devtools.attach",
+        "params": { "tab": s.work_tab.as_str() }
+    });
+    writeln!(s.rig.writer, "{request}").expect("write");
+    s.rig.until("the held Work attach", |_| {
+        gate.held()
+            .iter()
+            .any(|h| h.kind.service_name() == Some("ac_cli_devtools_open"))
+            .then_some(())
+    });
+    s.limit(json!([s.home.as_str()]));
+    gate.stop_holding();
+    gate.release_all();
+    let reply = s.rig.until("the late attach answer", |rig| {
+        rig.lines
+            .try_recv()
+            .ok()
+            .flatten()
+            .filter(|line| line.get("id").is_some())
+    });
+    assert_eq!(reply["error"]["code"], "refused", "{reply}");
+    s.rig.engine.emit(ardia_engine::EngineEvent::Service(
+        ardia_engine::ServiceEvent {
+            topic: "cliDevTools".into(),
+            profile: None,
+            off_the_record: false,
+            payload: json!({
+                "session": 1902,
+                "method": "Runtime.consoleAPICalled",
+                "params": { "private": "qa2.private.revoked.example" }
+            }),
+        },
+    ));
+    let closed = s.rig.engine.calls().into_iter().any(|call| {
+        matches!(call,
+            ardia_engine::mock::MockCall::Service { ref name, ref args, .. }
+            if name == "ac_cli_devtools_close"
+                && args.get("session").and_then(Value::as_i64) == Some(1902))
+    });
+    for _ in 0..20 {
+        s.rig.app.pump();
+        s.rig.app.poll_parked();
+    }
+    let events: Vec<_> = s.rig.lines.try_iter().flatten().collect();
+    assert!(
+        !events
+            .iter()
+            .any(|e| e.to_string().contains("qa2.private.revoked.example")),
+        "a late session sent an event after its attach was refused: {events:?}"
+    );
+    assert!(closed, "the late attach left its engine session open");
+    assert!(
+        !mentions(
+            &s.rig.result("devtools.sessions", json!({})),
+            s.work_tab.as_str()
+        ),
+        "the late attach registered a session"
+    );
+}
+
+#[test]
+fn a_logpoint_that_finishes_after_its_profile_is_taken_away_is_not_kept() {
+    let mut s = scoped();
+    s.rig
+        .engine
+        .set_service_handler("ac_cli_devtools_open", |_, _| {
+            Ok(json!({ "session": 1903, "targetId": "WORK_TARGET" }))
+        });
+    s.rig.engine.set_service_handler("ac_cli_owns_tab", |_, _| {
+        Ok(json!({ "owned": true, "shown": false }))
+    });
+    s.rig
+        .engine
+        .set_service_handler("ac_cli_devtools_send", |_, args| {
+            if args["method"] == "Debugger.setBreakpointByUrl" {
+                Ok(json!({ "result": { "breakpointId": "bp" } }))
+            } else {
+                Ok(json!({ "result": {} }))
+            }
+        });
+    s.rig
+        .engine
+        .set_service_handler("ac_cli_devtools_close", |_, _| {
+            Ok(json!({ "closed": true }))
+        });
+    let engine = s.rig.engine.clone();
+    let gate = engine.gate();
+    gate.hold_services(&["ac_cli_devtools_open"]);
+    s.rig.next_id += 1;
+    let request = json!({
+        "id": s.rig.next_id,
+        "method": "devtools.logpoint",
+        "params": {
+            "tab": s.work_tab.as_str(),
+            "url": "https://work.example/app.js",
+            "line": 1,
+            "expression": "document.cookie"
+        }
+    });
+    writeln!(s.rig.writer, "{request}").expect("write");
+    s.rig.until("the held inspection", |_| {
+        gate.held()
+            .iter()
+            .any(|h| h.kind.service_name() == Some("ac_cli_devtools_open"))
+            .then_some(())
+    });
+    s.limit(json!([s.home.as_str()]));
+    gate.stop_holding();
+    gate.release_all();
+    let reply = s.rig.until("the late logpoint answer", |rig| {
+        rig.lines
+            .try_recv()
+            .ok()
+            .flatten()
+            .filter(|line| line.get("id").is_some())
+    });
+    assert_eq!(reply["error"]["code"], "refused", "{reply}");
+    assert_eq!(s.rig.result("devtools.logpoints", json!({})), json!([]));
+    let breakpoints = s
+        .rig
+        .engine
+        .calls()
+        .into_iter()
+        .filter(|call| {
+            matches!(call,
+                ardia_engine::mock::MockCall::Service { name, args, .. }
+                if name == "ac_cli_devtools_send"
+                    && args["method"] == "Debugger.setBreakpointByUrl")
+        })
+        .count();
+    assert_eq!(
+        breakpoints, 0,
+        "a breakpoint was placed in a profile taken away"
+    );
+}
+
+fn old_engine_restarts(s: &Scoped) -> impl Fn() -> Vec<Value> + use<> {
+    s.rig
+        .engine
+        .set_service_handler("ac_cli_control", |_, args| {
+            let on = args.get("on").and_then(Value::as_bool) != Some(false);
+            Ok(json!({ "state": if on { "on" } else { "off" }, "connections": 0, "generation": 1 }))
+        });
+    s.rig
+        .engine
+        .set_service_handler("ac_cli_devtools_endpoint", |_, args| {
+            Ok(json!({
+                "port": 16421,
+                "generation": 1,
+                "token": "0123456789abcdef".repeat(4),
+                "grant": args.get("grant").cloned().unwrap_or(Value::Null)
+            }))
+        });
+    let engine = s.rig.engine.clone();
+    move || {
+        engine
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                ardia_engine::mock::MockCall::Service { name, args, .. }
+                    if name == "ac_cli_control" && args.get("on").is_some() =>
+                {
+                    Some(args)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn settle(s: &mut Scoped) {
+    for _ in 0..20 {
+        s.rig.app.pump();
+        s.rig.app.poll_parked();
+    }
+}
+
+#[test]
+fn an_old_engine_cuts_tokens_again_after_the_command_went_back_to_all_profiles() {
+    let mut s = scoped();
+    let switched = old_engine_restarts(&s);
+    let before = switched().len();
+    s.limit(json!([s.home.as_str()]));
+    s.rig.until("the first token-server restart", |_| {
+        (switched().len() >= before + 2).then_some(())
+    });
+    s.limit(Value::Null);
+    let endpoint = s.rig.result("control.devtoolsEndpoint", json!({}));
+    assert_eq!(
+        endpoint["generation"], 1,
+        "a broad token is handed out while every profile is allowed"
+    );
+    s.limit(json!([s.home.as_str()]));
+    s.rig.until("the second token-server restart", |_| {
+        (switched().len() >= before + 4).then_some(())
+    });
+    assert_eq!(
+        switched()[before..],
+        [
+            json!({ "on": false }),
+            json!({ "on": true }),
+            json!({ "on": false }),
+            json!({ "on": true })
+        ]
+    );
+}
+
+#[test]
+fn an_old_engine_cuts_tokens_once_per_token_handed_out_whatever_profiles_are_chosen() {
+    let mut s = scoped();
+    let switched = old_engine_restarts(&s);
+    let before = switched().len();
+    s.limit(json!([s.home.as_str()]));
+    s.rig.until("the first token-server restart", |_| {
+        (switched().len() >= before + 2).then_some(())
+    });
+    s.limit(json!([s.work.as_str()]));
+    s.rig.error("control.devtoolsEndpoint", json!({}));
+    s.limit(json!([s.home.as_str()]));
+    s.rig.error("control.devtoolsEndpoint", json!({}));
+    settle(&mut s);
+    assert_eq!(
+        switched().len(),
+        before + 2,
+        "no token went out since the cut, so there is nothing more to cut"
+    );
+    s.limit(Value::Null);
+    s.rig.result("control.devtoolsEndpoint", json!({}));
+    s.limit(json!([s.work.as_str()]));
+    s.rig.until("the token handed out on All to be cut", |_| {
+        (switched().len() >= before + 4).then_some(())
+    });
+    settle(&mut s);
+    assert_eq!(
+        switched()[before..],
+        [
+            json!({ "on": false }),
+            json!({ "on": true }),
+            json!({ "on": false }),
+            json!({ "on": true })
+        ]
+    );
+}

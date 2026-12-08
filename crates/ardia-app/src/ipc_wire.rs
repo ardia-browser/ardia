@@ -275,8 +275,8 @@ fn answer_parsed(
         .upgrade()
         .and_then(|c| c.changed_scope_refusal(scope_mark))
     {
-        Some(refusal) if answer.is_ok() => Err(refusal),
-        _ => answer,
+        Some(refusal) => Err(refusal),
+        None => answer,
     };
     note_socket_call(socket_family, &answer);
     reply(id, answer)

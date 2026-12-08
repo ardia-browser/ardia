@@ -275,8 +275,14 @@ pub fn collapsed_bar(
                 .top_0()
                 .w_full()
                 .h(px(height + if peek { 0.0 } else { trail }))
-                .rounded_t(px(c.layout.frame.radius))
-                .when_some(ink.fill, |this, fill| this.bg(fill))
+                .children(ink.fill.map(|fill| {
+                    crate::content::toolbar::top_rounded_fill(
+                        c.layout.frame.radius,
+                        c.layout.frame.radius,
+                        c.layout.frame.rounds_window_corner(),
+                        fill,
+                    )
+                }))
                 .child(
                     div()
                         .absolute()
@@ -377,18 +383,22 @@ pub fn collapsed_bar(
                     .when_else(
                         peek,
                         |this| {
-                            this.rounded_t(px(c.layout.frame.radius))
-                                .bg(ink.fill.unwrap_or_else(|| c.p.card.alpha(1.0)))
-                                .occlude()
-                                .on_hover(move |hovered, window, _| {
-                                    with_motion(&leave, |m| {
-                                        if m.peek {
-                                            m.leave_at =
-                                                (!*hovered).then(crate::sidebar::motion_clock::now);
-                                        }
-                                    });
-                                    window.refresh();
-                                })
+                            this.child(crate::content::toolbar::top_rounded_fill(
+                                c.layout.frame.radius,
+                                c.layout.frame.radius,
+                                c.layout.frame.rounds_window_corner(),
+                                ink.fill.unwrap_or_else(|| c.p.card.alpha(1.0)),
+                            ))
+                            .occlude()
+                            .on_hover(move |hovered, window, _| {
+                                with_motion(&leave, |m| {
+                                    if m.peek {
+                                        m.leave_at =
+                                            (!*hovered).then(crate::sidebar::motion_clock::now);
+                                    }
+                                });
+                                window.refresh();
+                            })
                         },
                         |this| this.opacity(controls_fade(p)).overflow_hidden(),
                     )

@@ -856,7 +856,7 @@ mod mac {
 
             #[unsafe(method(ardiaSaveHistory))]
             fn save_history(&self) {
-                save_history_now(self);
+                run_scheduled_history_save(self);
             }
 
             #[unsafe(method(ardiaLoadUrl:))]
@@ -1004,10 +1004,12 @@ mod mac {
                     if let Some(web) = self.web() {
                         let state: isize = unsafe { msg_send![&*web, fullscreenState] };
                         let on = matches!(state, 1 | 2);
-                        if let Some(moved) = ardia_ui::window::native_views::set_held_elsewhere(
-                            handle_of(&web),
-                            state != 0,
-                        ) {
+                        if let ardia_ui::window::native_views::HeldRelease::Deferred(moved) =
+                            ardia_ui::window::native_views::set_held_elsewhere(
+                                handle_of(&web),
+                                state != 0,
+                            )
+                        {
                             crate::webkit::telemetry::note_webkit_count_for(
                                 moved.as_ref(),
                                 "fullscreenMovedWithTab",
@@ -1344,6 +1346,12 @@ mod mac {
     struct Page {
         web: Retained<WKWebView>,
         delegate: Retained<PageDelegate>,
+    }
+
+    impl Drop for Page {
+        fn drop(&mut self) {
+            self.delegate.unwatch(&self.web);
+        }
     }
 
     struct PopupDecision {
@@ -1755,6 +1763,7 @@ mod mac {
                 &NSString::from_str("ardia"),
             );
             crate::webkit::content_rules::attach(&controller);
+            crate::webkit::plugin_scripts::attach(&controller, private);
             crate::webkit::services::install(&controller);
             config.setUserContentController(&controller);
             config.setApplicationNameForUserAgent(Some(&NSString::from_str(&application_name(
@@ -1786,6 +1795,7 @@ mod mac {
             }
         }
         delegate.watch(web);
+        crate::webkit::plugin_scripts::attach_view(web);
         stamp_history(delegate);
     }
 
@@ -3666,7 +3676,8 @@ pub use stub::*;
 #[cfg(target_os = "macos")]
 pub use mac::{
     capture_history, close_main_pump, copy_history, flush_history, forget_external_asks,
-    history_saved_by, keep_copied_history, open_blocked, resolve_external, set_history_dir,
+    history_save_scheduled, history_saved_by, keep_copied_history, open_blocked, resolve_external,
+    set_history_dir,
 };
 
 #[cfg(all(test, target_os = "macos"))]
@@ -3702,6 +3713,11 @@ pub fn keep_copied_history(_: impl Fn(&TabId) -> bool) {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn close_main_pump() {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn history_save_scheduled(_: &TabId) -> bool {
+    false
+}
 
 #[cfg(not(target_os = "macos"))]
 pub fn history_saved_by(_: std::time::Instant) -> ardia_state::settled::Settled {

@@ -10,6 +10,7 @@
 #include <string>
 
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/values.h"
@@ -31,6 +32,9 @@ struct SettleArgs {
   int max_inflight = 0;
   bool idle = true;
   bool frame = true;
+  bool allow_file_pages = true;
+  base::OnceClosure on_armed;
+  base::OnceCallback<void(base::TimeDelta)>* release_out = nullptr;
 };
 
 struct SettleSummary {
@@ -50,6 +54,7 @@ struct SettleSummary {
   std::optional<int64_t> quiet_at_ms;
   int64_t idle_ms = 0;
   int64_t frame_ms = 0;
+  bool allow_file_pages = true;
 };
 
 inline constexpr size_t kMaxSettleRequests = 1024;
@@ -112,8 +117,14 @@ const char* SettleWaitingOn(bool settled,
                             bool network_busy,
                             bool idle_phase,
                             bool frame_phase);
+using SettleDone =
+    base::OnceCallback<void(base::expected<base::DictValue, std::string>)>;
+
 std::string SettleFrameToken(content::WebContents* contents);
 void StartSettleOp(content::WebContents* contents, SettleArgs args, Reply out);
+base::ScopedClosureRunner StartSettleOpCallback(content::WebContents* contents,
+                                                SettleArgs args,
+                                                SettleDone done);
 
 }
 

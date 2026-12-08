@@ -5,6 +5,7 @@ use crate::control_scope::PerScope;
 use futures::StreamExt as _;
 use serde_json::{Map, Value, json};
 
+use super::source_maps::safe_whole;
 use super::tab_engine::{engine_failure, engine_tab};
 use super::table::{Done, Run, SocketMethod};
 use super::targets::{STOPPED, Serving, tab_of};
@@ -27,7 +28,7 @@ enum BatchFailure {
     TooLarge,
 }
 
-pub(super) fn size_refusal(reply: &Value) -> Option<String> {
+pub(crate) fn size_refusal(reply: &Value) -> Option<String> {
     (reply.get("refused").and_then(Value::as_str) == Some(REPLY_TOO_LARGE)).then(|| {
         reply
             .get("message")
@@ -252,6 +253,10 @@ struct Command {
     session_id: Option<String>,
 }
 
+fn normalized_timeout_ms(value: &Value) -> Value {
+    safe_whole(Some(value)).map_or_else(|| value.clone(), |n| json!(n))
+}
+
 fn send_args(connection: u64, session: i64, command: &Command, timeout: Option<&Value>) -> Value {
     let mut args = Map::new();
     args.insert("session".into(), json!(session));
@@ -264,7 +269,7 @@ fn send_args(connection: u64, session: i64, command: &Command, timeout: Option<&
         args.insert("sessionId".into(), json!(child));
     }
     if let Some(timeout) = timeout {
-        args.insert("timeoutMs".into(), timeout.clone());
+        args.insert("timeoutMs".into(), normalized_timeout_ms(timeout));
     }
     Value::Object(args)
 }
@@ -965,6 +970,14 @@ mod tests {
                 .map(|e| e.code),
             Some("bad_request")
         );
+        let cmd = Command {
+            method: "Page.captureScreenshot".into(),
+            params: None,
+            session_id: None,
+        };
+        let args = send_args(7, 42, &cmd, Some(&json!(1.0)));
+        assert_eq!(args["timeoutMs"], json!(1));
+        assert!(args["timeoutMs"].is_i64());
     }
 
     #[test]

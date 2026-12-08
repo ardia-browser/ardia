@@ -186,6 +186,19 @@ pub fn request_plugin_page(name: &str, cx: &mut App) {
     request(SettingsDestination::plugin(name), cx);
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SiteSheet {
+    #[default]
+    Closed,
+    Open(Option<&'static str>),
+}
+
+impl SiteSheet {
+    pub(crate) fn is_open(self) -> bool {
+        matches!(self, Self::Open(_))
+    }
+}
+
 pub struct SettingsWindowView {
     pub(crate) host: Arc<dyn UiHost>,
     pub(crate) state: Arc<BrowserState>,
@@ -237,7 +250,7 @@ pub struct SettingsWindowView {
     pub(crate) sheet_amount: Entity<TextInput>,
     pub(crate) site_input: Entity<TextInput>,
     pub(crate) site_typed: String,
-    pub(crate) site_sheet: Option<Option<&'static str>>,
+    pub(crate) site_sheet: SiteSheet,
     pub(crate) clean_up_sheet: Option<(&'static str, bool)>,
     pub(crate) automations: automations::Automations,
     pub(crate) extras: extras::Extras,
@@ -333,6 +346,9 @@ impl SettingsWindowView {
             cx.observe_window_activation(window, |this, window, cx| {
                 this.report_pane(window.is_window_active());
                 this.window_active = crate::window::looks_active(window);
+                if window.is_window_active() && this.pane == Pane::Automations {
+                    crate::settings::automations::live_folders::check_github_session(this);
+                }
                 if !window.is_window_active() {
                     this.away = true;
                 }
@@ -374,7 +390,7 @@ impl SettingsWindowView {
             cx,
             Self::on_host_data,
         );
-        host.refresh_sync_status();
+        host.sync_command(crate::host::SyncCommand::Refresh);
         let sync_status = host.sync_status();
         let mut view = SettingsWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
@@ -425,7 +441,7 @@ impl SettingsWindowView {
             sheet_amount,
             site_input,
             site_typed: String::new(),
-            site_sheet: None,
+            site_sheet: SiteSheet::Closed,
             clean_up_sheet: None,
             automations,
             extras,
@@ -491,7 +507,7 @@ impl SettingsWindowView {
             automations::close_sheet(self, cx);
             window.focus(&self.focus, cx);
         }
-        if self.rename_sheet.is_some() || self.site_sheet.is_some() || self.clean_up_sheet.is_some()
+        if self.rename_sheet.is_some() || self.site_sheet.is_open() || self.clean_up_sheet.is_some()
         {
             self.close_sheets(window, cx);
         }
@@ -503,7 +519,7 @@ impl SettingsWindowView {
         let place_changed = destination.pane != self.pane || destination.detail != self.sub.detail;
         if place_changed || profile_changed {
             if destination.pane == Pane::General && self.pane != Pane::General {
-                self.host.refresh_sync_status();
+                self.host.sync_command(crate::host::SyncCommand::Refresh);
             }
             self.save_new_tab_edit();
             self.history.visit(
@@ -531,6 +547,9 @@ impl SettingsWindowView {
         }
         if let Some(row) = destination.reveal {
             self.reveal(row, cx);
+        }
+        if destination.pane == Pane::Automations && (place_changed || profile_changed) {
+            crate::settings::automations::live_folders::check_github_session(self);
         }
         self.sync_theme_key_look(cx);
         cx.notify();
@@ -629,7 +648,7 @@ impl SettingsWindowView {
 
     pub fn go_to(&mut self, pane: Pane, cx: &mut Context<Self>) {
         if pane == Pane::General && self.pane != Pane::General {
-            self.host.refresh_sync_status();
+            self.host.sync_command(crate::host::SyncCommand::Refresh);
         }
         if pane != self.pane || self.sub.detail.is_some() {
             self.save_new_tab_edit();
@@ -646,6 +665,9 @@ impl SettingsWindowView {
             self.scroll.set_offset(gpui::point(px(0.), px(0.)));
         }
         self.pane = pane;
+        if pane == Pane::Automations {
+            crate::settings::automations::live_folders::check_github_session(self);
+        }
         self.sync_theme_key_look(cx);
         cx.notify();
     }
@@ -673,11 +695,14 @@ impl SettingsWindowView {
         }) = target
         {
             if pane == Pane::General {
-                self.host.refresh_sync_status();
+                self.host.sync_command(crate::host::SyncCommand::Refresh);
             }
             self.pane = pane;
             if let Some(profile) = profile.filter(|id| self.state.profile(id.as_str()).is_some()) {
                 self.profile = Some(profile);
+            }
+            if pane == Pane::Automations {
+                crate::settings::automations::live_folders::check_github_session(self);
             }
             subpages::prepare_detail(self, detail.as_ref(), window, cx);
             self.sub.detail = detail;
@@ -897,7 +922,7 @@ impl SettingsWindowView {
         }
         let answer = self
             .host
-            .confirm_attached(window, delete_profile_question(&name));
+            .confirm_attached(window, cx, delete_profile_question(&name));
         let host = self.host.clone();
         cx.spawn(async move |_, _| {
             if answer.await.unwrap_or(false) {
@@ -931,10 +956,8 @@ impl SettingsWindowView {
         });
         let host = self.host.clone();
         cx.spawn_in(window, async move |_, _| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(folder) = paths.into_iter().next() else {
+            let Some(folder) = crate::file_prompt::chosen_path(paths, "downloads folder").await
+            else {
                 return;
             };
             host.set_download_settings(targets, Some(folder.to_string_lossy().into_owned()), None);
@@ -968,10 +991,12 @@ impl SettingsWindowView {
 
     pub(crate) fn refresh_system(&mut self) {
         self.login = self.host.open_at_login();
+        let official = self.host.official_plugins();
         self.system = rows::System {
             default_browser: self.host.default_browser(),
             login_items: self.login.is_some(),
             app_icons: self.host.app_icon_count() >= 2,
+            calendar_source: self.host.offers_calendar(),
             calendar: self
                 .host
                 .calendar()
@@ -979,15 +1004,16 @@ impl SettingsWindowView {
             sync_on: self.sync_status.enabled,
             webkit: self.host.offers_engine_choice(),
             updater: self.host.updater().is_some(),
-            official_plugins: self
-                .host
-                .official_plugins()
-                .is_some_and(|plugins| extras::official_in_settings(&plugins)),
-            official_ai: self.host.official_plugins().is_some_and(|plugins| {
-                plugins.iter().any(|p| {
-                    p.name == "ai" && p.state != crate::host::OfficialPluginState::Unsupported
-                })
-            }),
+            official_plugins: official
+                .as_deref()
+                .is_some_and(extras::official_in_settings),
+            official_cli: official
+                .as_deref()
+                .is_some_and(|plugins| extras::official_offered(plugins, "cli")),
+            official_ai: official
+                .as_deref()
+                .is_some_and(|plugins| extras::official_offered(plugins, "ai")),
+            global_shortcut: self.host.offers_global_shortcut(),
             top_tabs: Some(self.shows_top_tabs()),
         };
     }
@@ -1085,7 +1111,7 @@ impl SettingsWindowView {
                     self.reveal(row.id, cx);
                 }
             }
-            _ => {}
+            InputEvent::Tab => {}
         }
     }
 
@@ -1101,7 +1127,7 @@ impl SettingsWindowView {
             InputEvent::Cancel => self.dismiss_top(window, cx),
             InputEvent::Changed { .. } => {
                 self.site_typed = input.read(cx).text().to_owned();
-                if let Some(error) = self.site_sheet.as_mut() {
+                if let SiteSheet::Open(error) = &mut self.site_sheet {
                     *error = None;
                 }
                 cx.notify();
@@ -1111,7 +1137,7 @@ impl SettingsWindowView {
     }
 
     pub fn open_kept_site_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.site_sheet = Some(None);
+        self.site_sheet = SiteSheet::Open(None);
         self.site_typed.clear();
         self.site_input
             .update(cx, |input, cx| input.set_text("", false, cx));
@@ -1122,12 +1148,12 @@ impl SettingsWindowView {
     }
 
     fn add_kept_site(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.site_sheet.is_none() || self.site_typed.trim().is_empty() {
+        if !self.site_sheet.is_open() || self.site_typed.trim().is_empty() {
             return;
         }
         let site = rows::keep_active_site_of(&self.site_typed);
         if !rows::keep_active_site_valid(&site) {
-            self.site_sheet = Some(Some("Enter a site, like youtube.com."));
+            self.site_sheet = SiteSheet::Open(Some("Enter a site, like youtube.com."));
             cx.notify();
             return;
         }
@@ -1144,7 +1170,7 @@ impl SettingsWindowView {
 
     fn close_sheets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.rename_sheet = None;
-        self.site_sheet = None;
+        self.site_sheet = SiteSheet::Closed;
         self.clean_up_sheet = None;
         window.focus(&self.focus, cx);
         cx.notify();
@@ -1779,11 +1805,17 @@ impl SettingsWindowView {
             }
             other if other.starts_with("settings:syncType:") => {
                 if let Some((kind, on)) = other["settings:syncType:".len()..].rsplit_once(':') {
-                    self.host.set_sync_type(kind.to_owned(), on == "true");
+                    self.host.sync_command(crate::host::SyncCommand::SetType {
+                        data_type: kind.to_owned(),
+                        on: on == "true",
+                    });
                 }
             }
             other if other.starts_with("settings:syncAllTabs:") => {
-                self.host.set_open_tabs_synced(other.ends_with(":true"));
+                self.host
+                    .sync_command(crate::host::SyncCommand::SetOpenTabs(
+                        other.ends_with(":true"),
+                    ));
             }
             "std:closeWindow:" | "closeWindow" | "closeTab" => {
                 if !self.query.trim().is_empty() {
@@ -1948,13 +1980,11 @@ impl SettingsWindowView {
             }
             "settings:keySearch" => self.search_by_keys(window, cx),
             other if other.starts_with("settings:relinkPrograms:") => {
-                if let Some(plugins) = self.host.plugins() {
-                    let plugin = &other["settings:relinkPrograms:".len()..];
-                    if let Err(problem) = plugins.relink_programs(plugin) {
-                        log::debug!("programs for {plugin} weren't relinked: {problem}");
-                    }
-                    cx.notify();
+                let plugin = &other["settings:relinkPrograms:".len()..];
+                if let Err(problem) = self.host.relink_programs(plugin) {
+                    log::debug!("programs for {plugin} weren't relinked: {problem}");
                 }
+                cx.notify();
             }
             "settings:showPluginsFolder" => {
                 if let Some(folder) = self.host.plugin_folder() {
@@ -2193,7 +2223,7 @@ impl SettingsWindowView {
         } else if self.automations.has_sheet() && self.menu.is_none() && !self.scale_menu {
             automations::close_sheet(self, cx);
         } else if (self.clean_up_sheet.is_some()
-            || self.site_sheet.is_some()
+            || self.site_sheet.is_open()
             || self.rename_sheet.is_some())
             && self.menu.is_none()
             && !self.scale_menu
@@ -2535,11 +2565,7 @@ impl SettingsWindowView {
             .items_center()
             .gap(px(2.))
             .on_mouse_down(MouseButton::Left, |event, window, _| {
-                if event.click_count >= 2 {
-                    window.titlebar_double_click();
-                } else {
-                    crate::sidebar::header::move_window_natively(window);
-                }
+                crate::sidebar::header::titlebar_press(event, window)
             })
             .child(
                 div().debug_selector(|| "settings-back".into()).child(
@@ -2673,11 +2699,7 @@ impl SettingsWindowView {
                     .w(px(NAV_WIDTH))
                     .h(px(TITLEBAR))
                     .on_mouse_down(MouseButton::Left, |event, window, _| {
-                        if event.click_count >= 2 {
-                            window.titlebar_double_click();
-                        } else {
-                            crate::sidebar::header::move_window_natively(window);
-                        }
+                        crate::sidebar::header::titlebar_press(event, window)
                     }),
             )
             .children(plugin_consent)
@@ -2723,8 +2745,9 @@ impl SettingsWindowView {
             .when_some(self.clean_up_sheet, |this, (unit, invalid)| {
                 this.child(panes::clean_up_sheet(self, unit, invalid))
             })
-            .when_some(self.site_sheet, |this, error| {
-                this.child(panes::kept_site_sheet(self, error))
+            .when(self.site_sheet.is_open(), |this| match self.site_sheet {
+                SiteSheet::Open(error) => this.child(panes::kept_site_sheet(self, error)),
+                SiteSheet::Closed => this,
             })
             .children(automations::sheet(self, cx))
             .when(self.rename_sheet.is_some(), |this| {
@@ -2733,7 +2756,7 @@ impl SettingsWindowView {
             .children(crate::window::caption_buttons::caption_buttons(
                 ardia_theme::layout::lights::SETTINGS_CENTER,
                 &p,
-                ardia_state::shortcuts::Platform::current(),
+                crate::window::caption_buttons::platform(),
                 window.is_maximized(),
                 window.is_fullscreen(),
                 crate::window::caption_buttons::removes_the_window(),

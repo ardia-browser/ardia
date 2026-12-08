@@ -297,9 +297,9 @@ pub fn prompt_popover(
     width: f32,
     body: AnyElement,
     close: Option<Click>,
-) -> gpui::Stateful<gpui::Div> {
+) -> crate::primitives::controls::PagePanel {
     let p = c.p;
-    glass_panel(id, false, panel::RADIUS, p)
+    glass_panel(id, p.glass, panel::RADIUS, p)
         .w(px(width))
         .relative()
         .text_color(p.text)
@@ -507,6 +507,10 @@ impl PanelRow {
         let click = self.on_click.filter(|_| pressable);
         div()
             .id(ElementId::Name(self.id))
+            .when(pressable, |this| {
+                this.a11y_button(self.title.clone())
+                    .aria_selected(self.selected)
+            })
             .debug_selector(move || selector)
             .min_h(px(panel::ROW_HEIGHT))
             .mx(px(panel::ROW_INSET))

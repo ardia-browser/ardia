@@ -46,6 +46,7 @@ pub struct PinEntry {
     pub reserved_programs: Vec<String>,
     pub example: Option<String>,
     pub legacy_install: Option<super::legacy_install::LegacySpec>,
+    pub v3: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,6 +211,7 @@ pub fn parse_pin(text: &str) -> Vec<PinEntry> {
                 example: short_text(plugin.get("example"), 200),
                 reserved_programs,
                 legacy_install,
+                v3: plugin.get("manifest").and_then(Value::as_i64) == Some(3),
             })
         })
         .collect()
@@ -676,6 +678,9 @@ impl PluginFolders {
                 continue;
             }
             let folder = self.user_root().join(&name);
+            if super::v3::discovery::is_v3_folder(&folder) {
+                continue;
+            }
             let canonical = std::fs::canonicalize(&folder).unwrap_or(folder);
             let Ok(opened) = Folder::open_read_only(&canonical) else {
                 continue;

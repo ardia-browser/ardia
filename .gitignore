@@ -68,3 +68,4 @@ apps/browser/sim-out/
 training/gpu/sft*/
 training/gpu/student-lora*/
 training/gpu/
+report.*.json

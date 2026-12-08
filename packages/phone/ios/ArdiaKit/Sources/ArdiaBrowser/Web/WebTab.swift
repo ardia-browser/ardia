@@ -729,7 +729,8 @@ public final class WebTab: DiscardablePage, Identifiable {
     let atTop = offset <= 1
     if atTop != isScrolledToTop { isScrolledToTop = atTop }
     guard scrollView.isTracking || scrollView.isDecelerating || Self.labScrollCountsAsTouch else { return }
-    if let next = scrollTracker.offer(offset: offset, contentHeight: scrollView.contentSize.height, viewportHeight: scrollView.bounds.height - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom) {
+    let velocity = scrollView.isTracking ? -scrollView.panGestureRecognizer.velocity(in: scrollView).y : 0
+    if let next = scrollTracker.offer(offset: offset, contentHeight: scrollView.contentSize.height, viewportHeight: scrollView.bounds.height - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom, velocity: velocity) {
       scrollDirection = next
     }
   }

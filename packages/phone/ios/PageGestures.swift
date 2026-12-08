@@ -26,6 +26,11 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   static let parallax = -Layout.swipeParallax
   static let refreshDeadline: Duration = .seconds(8)
   static let edgeWidth: CGFloat = 24
+  static let decideDistance: CGFloat = 10
+  static let maxSettleVelocity: CGFloat = 6
+  static let snapshotFade = 0.2
+  static let snapshotHoldLimit: Duration = .milliseconds(600)
+  static let firstPaintGrace: Duration = .milliseconds(50)
 
   var swipe: Swipe = .anywhere {
     didSet { if swipe != oldValue { apply() } }
@@ -56,9 +61,11 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   private var state: SwipeState?
   private var animator: UIViewPropertyAnimator?
   private var fadingTarget: UIView?
+  private var commitWatch: Task<Void, Never>? {
+    didSet { oldValue?.cancel() }
+  }
   private var refreshTimeout: Task<Void, Never>?
   private lazy var refreshFeedback = UIImpactFeedbackGenerator(style: .light, view: container ?? UIView())
-  private lazy var swipeFeedback = UIImpactFeedbackGenerator(style: .medium, view: container ?? UIView())
 
   init(container: UIView) {
     self.container = container
@@ -127,21 +134,38 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
   }
 
   func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-    guard recognizer === pan, let page, wantsSwipe(on: page) else { return false }
-    guard !isSettling else {
+    guard recognizer === pan, let page else { return false }
+    if isSettling {
       if !page.isPrivate { PendingCounts.add(PendingCounts.pageSwipesOverlapped) }
-      return false
+      settleNow()
     }
-    return true
+    return wantsSwipe(on: page)
+  }
+
+  private func swipeVector() -> CGPoint {
+    guard let container else { return .zero }
+    let moved = pan.translation(in: container)
+    return hypot(moved.x, moved.y) >= Self.decideDistance ? moved : pan.velocity(in: container)
+  }
+
+  private func settleNow() {
+    if let animator, animator.state == .active {
+      animator.stopAnimation(false)
+      animator.finishAnimation(at: .end)
+    }
+    fadingTarget?.layer.removeAllAnimations()
+    fadingTarget?.removeFromSuperview()
+    fadingTarget = nil
+    commitWatch = nil
   }
 
   private var isSettling: Bool { animator != nil || state != nil || fadingTarget != nil }
 
   private func wantsSwipe(on page: WebTab) -> Bool {
     guard swipe != .off, let container, let webView, webView.superview === container else { return false }
-    let velocity = pan.velocity(in: container)
-    guard abs(velocity.x) > abs(velocity.y) * 1.6, abs(velocity.x) > 120 else { return false }
-    let back = velocity.x > 0
+    let vector = swipeVector()
+    guard abs(vector.x) > abs(vector.y) * 1.6, vector.x != 0 else { return false }
+    let back = vector.x > 0
     let hasHistory = back ? page.canGoBack : page.canGoForward
     let passesHistory = !hasHistory && (back ? closesPastBack : reopensPastForward)
     if swipe == .edges {
@@ -174,7 +198,7 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     let width = container.bounds.width
     switch recognizer.state {
     case .began:
-      let direction: SwipeNavigationDirection = recognizer.velocity(in: container).x > 0 ? .back : .forward
+      let direction: SwipeNavigationDirection = swipeVector().x > 0 ? .back : .forward
       let isPastHistory = direction == .back ? !page.canGoBack : !page.canGoForward
       let scrollPan = webView.scrollView.panGestureRecognizer
       scrollPan.isEnabled = false
@@ -213,7 +237,6 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
       webView.layer.shadowRadius = 12
       webView.layer.shadowPath = UIBezierPath(rect: webView.bounds).cgPath
       state = SwipeState(direction: direction, isPastHistory: isPastHistory, target: target, shade: shade)
-      swipeFeedback.prepare()
     case .changed:
       guard var state else { return }
       let raw = recognizer.translation(in: container).x
@@ -231,7 +254,7 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
       let signed = state.direction == .back ? raw : -raw
       let signedVelocity = state.direction == .back ? velocity : -velocity
       let commits = recognizer.state == .ended && (signed > Self.commitDistance && signedVelocity > -50 || signed > Self.flickDistance && signedVelocity > 600)
-      finish(state, commit: commits, velocity: abs(velocity))
+      finish(state, commit: commits, velocity: abs(velocity), progress: progress(raw, state.direction))
     default:
       break
     }
@@ -256,10 +279,10 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
     }
   }
 
-  private func finish(_ state: SwipeState, commit: Bool, velocity: CGFloat) {
-    if commit { swipeFeedback.impactOccurred(intensity: 0.6) }
-    let distance = max(container?.bounds.width ?? 1, 1)
-    let initial = min(velocity / distance, 6)
+  private func finish(_ state: SwipeState, commit: Bool, velocity: CGFloat, progress: CGFloat) {
+    let width = max(container?.bounds.width ?? 1, 1)
+    let remaining = max((commit ? 1 - progress : progress) * width, 1)
+    let initial = min(velocity / remaining, Self.maxSettleVelocity)
     let animator = UIViewPropertyAnimator(duration: 0.22, timingParameters: UISpringTimingParameters(dampingRatio: 1, initialVelocity: CGVector(dx: initial, dy: 0)))
     animator.addAnimations { [self] in layout(state, progress: commit ? 1 : 0) }
     let origin = page
@@ -290,20 +313,41 @@ final class PageGestures: NSObject, UIGestureRecognizerDelegate {
       } else {
         page.goForward()
       }
-      UIView.animate(withDuration: 0.2, delay: 0.25, options: [.curveEaseOut, .allowUserInteraction]) {
-        state.target.alpha = 0
-      } completion: { [weak self] _ in
-        state.target.removeFromSuperview()
-        if self?.fadingTarget === state.target { self?.fadingTarget = nil }
-      }
+      self.fadeWhenDrawn(state.target, page: page)
     }
     self.animator = animator
     animator.startAnimation()
   }
 
+  private func fadeWhenDrawn(_ target: UIView, page: WebTab) {
+    let committed = page.committedDocuments
+    let address = page.url
+    let fade = { [weak self, weak target] in
+      guard let self, let target, self.fadingTarget === target else { return }
+      self.commitWatch = nil
+      UIView.animate(withDuration: Self.snapshotFade, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+        target.alpha = 0
+      } completion: { [weak self] _ in
+        target.removeFromSuperview()
+        if self?.fadingTarget === target { self?.fadingTarget = nil }
+      }
+    }
+    commitWatch = Task { @MainActor [weak page] in
+      let deadline = ContinuousClock.now + Self.snapshotHoldLimit
+      while ContinuousClock.now < deadline, !Task.isCancelled, let page, page.committedDocuments == committed, page.url == address {
+        try? await Task.sleep(for: .milliseconds(16))
+      }
+      guard !Task.isCancelled else { return }
+      try? await Task.sleep(for: Self.firstPaintGrace)
+      guard !Task.isCancelled else { return }
+      fade()
+    }
+  }
+
   func cancel() {
     animator?.stopAnimation(true)
     animator = nil
+    commitWatch = nil
     fadingTarget?.removeFromSuperview()
     fadingTarget = nil
     guard let state else { return }

@@ -277,4 +277,22 @@ final class FakePage: DiscardablePage {
     #expect(tracker.offer(offset: 360, contentHeight: 3000, viewportHeight: 800) == .up)
     #expect(tracker.offer(offset: 0, contentHeight: 3000, viewportHeight: 800) == nil)
   }
+
+  @Test func reachingTheBottomOfAPageBringsTheBarBack() {
+    var tracker = ScrollDirectionTracker()
+    #expect(tracker.offer(offset: 400, contentHeight: 3000, viewportHeight: 800) == .down)
+    #expect(tracker.offer(offset: 2200, contentHeight: 3000, viewportHeight: 800) == .up)
+    #expect(tracker.offer(offset: 2150, contentHeight: 3000, viewportHeight: 800) == nil)
+  }
+
+  @Test func aFlingFlipsOnItsFirstFrame() {
+    var tracker = ScrollDirectionTracker()
+    #expect(tracker.offer(offset: 4, contentHeight: 3000, viewportHeight: 800) == nil)
+    #expect(tracker.offer(offset: 8, contentHeight: 3000, viewportHeight: 800, velocity: 1500) == .down)
+  }
+
+  @Test func aPageThatDoesNotScrollNeverFolds() {
+    var tracker = ScrollDirectionTracker()
+    #expect(tracker.offer(offset: 0, contentHeight: 700, viewportHeight: 800, velocity: 1500) == nil)
+  }
 }

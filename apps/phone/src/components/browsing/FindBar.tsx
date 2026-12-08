@@ -1,17 +1,33 @@
 import { useEffect, useRef } from "react";
 import { StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
-import { useBottomLift } from "../search/useKeyboardHeight";
+import Animated, { Easing, FadeIn, useAnimatedKeyboard, useAnimatedStyle, withTiming } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { closeFind, findNext, findPrevious, typeFind } from "../../state/page/actions";
 import { useFindQuery, useFindResult } from "../../state/page/hooks";
 import { findCount, findHasMatches } from "../../state/page/pagePrompts";
-import { browseLayout, font, pageInk, space, Symbol, useTheme, type SymbolName, Tappable, slopToReach, controlRadius, smoothCorners } from "../ui";
+import { browseLayout, font, pageInk, space, Symbol, useReduceMotion, useTheme, type SymbolName, Tappable, slopToReach, controlRadius, smoothCorners } from "../ui";
 import { dismissWords } from "../../lib/sharedWords";
 
 const FIELD_HEIGHT = 40;
 
+export const findBarEntrance = { rise: 8, ms: 220, curve: [0.23, 1, 0.32, 1] as const } as const;
+
+const riseIn = () => {
+  "worklet";
+  const [x1, y1, x2, y2] = findBarEntrance.curve;
+  const easing = Easing.bezier(x1, y1, x2, y2);
+  return {
+    initialValues: { opacity: 0, transform: [{ translateY: findBarEntrance.rise }] },
+    animations: { opacity: withTiming(1, { duration: findBarEntrance.ms, easing }), transform: [{ translateY: withTiming(0, { duration: findBarEntrance.ms, easing }) }] },
+  };
+};
+
 export function FindBar({ tabId }: { tabId: string }) {
   const theme = useTheme();
-  const { lift } = useBottomLift();
+  const keyboard = useAnimatedKeyboard();
+  const bottomInset = useSafeAreaInsets().bottom;
+  const reduced = useReduceMotion();
+  const ride = useAnimatedStyle(() => ({ transform: [{ translateY: -Math.max(keyboard.height.value - bottomInset, 0) }] }));
   const query = useFindQuery();
   const result = useFindResult(tabId);
   const input = useRef<TextInputInstance>(null);
@@ -22,7 +38,7 @@ export function FindBar({ tabId }: { tabId: string }) {
   const count = findCount(result, query);
   const matches = findHasMatches(result, query);
   return (
-    <View style={[styles.bar, { bottom: 0, paddingBottom: lift, backgroundColor: theme.canvas }]}>
+    <Animated.View entering={reduced ? FadeIn.duration(findBarEntrance.ms) : riseIn} style={[styles.bar, { bottom: 0, paddingBottom: bottomInset, backgroundColor: theme.canvas }, ride]}>
       <View style={[styles.divider, { backgroundColor: theme.separator }]} />
       <View style={styles.row}>
         <View style={[styles.field, { backgroundColor: theme.fieldFill, borderColor: theme.fieldStroke, borderRadius: controlRadius(FIELD_HEIGHT) }, smoothCorners]}>
@@ -59,7 +75,7 @@ export function FindBar({ tabId }: { tabId: string }) {
           <Text style={[font.body, styles.bold, { color: theme.spaceAccentInk }]}>{dismissWords.done}</Text>
         </Tappable>
       </View>
-    </View>
+    </Animated.View>
   );
 }
 

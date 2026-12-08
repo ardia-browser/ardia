@@ -32,6 +32,8 @@ On iPhone, missing on Android:
 |---|---|
 | Sync with the Mac: synced tabs, Spaces, Send to Your Mac, the Mac's tabs widget (#5710) | built, but off in release builds (`SyncOffer.kt`, lab builds only) |
 | Search opening from the address bar morphs the bar's pill into the panel (#7240) | the panel springs up from 36pt below at 94% scale, like the unanchored open, without growing out of the pill |
+| The bar unfolds at the bottom of a page and folds on the first frame of a fling | Android's tracker keeps the bar folded at the end of a page and has no fling projection |
+| A page swipe that starts while the last one settles is taken, so two quick back swipes go back twice | Android's `busy` still refuses it |
 
 On Android, missing on iPhone:
 

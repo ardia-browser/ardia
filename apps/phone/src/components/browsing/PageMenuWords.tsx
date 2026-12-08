@@ -332,7 +332,8 @@ function NavigationBar({ tabId, model, large, topRadius }: { tabId: string; mode
           entering={TITLE_IN}
           exiting={TITLE_OUT}
           style={[feedback ? font.body : font.subheadline, large && !feedback ? styles.leading : styles.centered, feedback ? styles.feedback : null, { color: feedback ? theme.spaceAccentInk : theme.label }]}
-          numberOfLines={feedback ? pageMenuCards.feedbackLines : undefined}
+          numberOfLines={feedback ? pageMenuCards.feedbackLines : pageMenuCards.addressLines}
+          ellipsizeMode="tail"
         >
           {shown}
         </Animated.Text>

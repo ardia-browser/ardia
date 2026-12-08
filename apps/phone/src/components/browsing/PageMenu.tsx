@@ -270,7 +270,7 @@ function DockedMainPageMenuBar({ tab, model, spread }: { tab: BrowserTab; model:
       <View style={styles.dockedTitleSlot}>
         <Animated.View testID="dockedPageMenuTitleSlot" style={[StyleSheet.absoluteFill, expandedStyle]}>
           <AddressButton testID="dockedPageMenuTitle" label={address.isPrivate ? `${feedback ?? title}, Incognito` : feedback ?? title} hint="Edits the search" ripple={ripple} onPress={Platform.OS === "android" ? editDockedPageQuery : editPageQuery} style={styles.dockedTitleButton} lineHeight={materialType.bodyMedium.lineHeight} lines={pageMenuCards.dockedAddressLines} leading={address.isPrivate ? <Symbol name="eyes" size={materialSize.icon} color={iconColor} /> : undefined}>
-            <Text numberOfLines={feedback ? 1 : undefined} style={[feedback ? materialType.bodyLarge : materialType.bodyMedium, styles.centered, { color: feedback && !address.isPrivate ? scheme.primary : labelColor }]}>{feedback ?? title}</Text>
+            <Text numberOfLines={1} ellipsizeMode="tail" style={[feedback ? materialType.bodyLarge : materialType.bodyMedium, styles.centered, { color: feedback && !address.isPrivate ? scheme.primary : labelColor }]}>{feedback ?? title}</Text>
           </AddressButton>
         </Animated.View>
       </View>
@@ -386,7 +386,8 @@ function NavigationCapsule({ tabId }: { tabId: string }) {
         entering={TITLE_IN}
         exiting={TITLE_OUT}
         style={[feedback ? font.body : font.subheadline, styles.centered, feedback ? styles.feedback : null, { color: feedback ? theme.spaceAccentInk : theme.label }]}
-        numberOfLines={feedback ? pageMenuCards.feedbackLines : undefined}
+        numberOfLines={feedback ? pageMenuCards.feedbackLines : pageMenuCards.addressLines}
+        ellipsizeMode="tail"
       >
         {shown}
       </Animated.Text>

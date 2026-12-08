@@ -175,7 +175,7 @@ function MenuHeader({ tabId, model }: { tabId: string; model: MenuModel }) {
           <Symbol name={address?.isPrivate ? "eyes" : "magnifyingglass"} size={materialSize.icon} color={scheme.onSurfaceVariant} />
         )}
       >
-        <Animated.Text key={shown} entering={TITLE_IN} exiting={TITLE_OUT} numberOfLines={feedback ? 1 : undefined} style={[feedback ? materialType.titleMedium : materialType.bodyMedium, { color: feedback ? scheme.primary : scheme.onSurface }]}>
+        <Animated.Text key={shown} entering={TITLE_IN} exiting={TITLE_OUT} numberOfLines={1} ellipsizeMode="tail" style={[feedback ? materialType.titleMedium : materialType.bodyMedium, { color: feedback ? scheme.primary : scheme.onSurface }]}>
           {shown}
         </Animated.Text>
       </AddressButton>

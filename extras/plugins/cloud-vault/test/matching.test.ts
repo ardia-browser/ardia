@@ -140,6 +140,7 @@ test("items normalize, validate and summarize without exposing secrets", () => {
   assert.equal(login.updatedAt, 5);
   assert.throws(() => normalizePayload("login", { title: "x", urls: ["javascript:alert(1)"] }, 1), /http or https/);
   assert.throws(() => normalizePayload("login", { title: "x", totp: "otpauth://hotp/x?secret=AAAA" }, 1), /time-based/);
+  assert.throws(() => normalizePayload("login", { title: "x", totp: "JBSWY3DP" }, 1), /too short/);
   assert.throws(() => normalizePayload("login", { username: "x" }, 1), /title is required/);
   const card = normalizePayload("card", { title: "Visa", number: "4111 1111 1111 1111", expiry: "12/29", code: "123" }, 1);
   assert.throws(() => normalizePayload("card", { title: "Visa", number: "4111", expiry: "12/29" }, 1), /12 to 19/);

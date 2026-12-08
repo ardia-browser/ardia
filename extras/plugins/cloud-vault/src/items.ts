@@ -91,7 +91,7 @@ export function normalizePayload(kind: Kind, value: unknown, now: number): Paylo
   const updatedAt = stamp(fields, now);
   if (kind === "login") {
     const totp = text(fields, "totp", false, 2048);
-    if (totp) parseTotp(totp);
+    if (totp) parseTotp(totp, true);
     const match = fields.match === "site" ? "site" : undefined;
     const lastUsedAt = typeof fields.lastUsedAt === "number" ? fields.lastUsedAt : undefined;
     const login: Login = { title, username: text(fields, "username", false) ?? "", password: text(fields, "password", false) ?? "", urls: urlsOf(fields), updatedAt };

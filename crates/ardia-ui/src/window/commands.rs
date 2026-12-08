@@ -1547,11 +1547,12 @@ impl BrowserWindowView {
                 }
             }
             Command::OpenInApp => {
-                if let Some(tab) = arg
-                    .map(ardia_state::TabId::new)
-                    .filter(|tab| self.state.tab(tab.as_str()).is_some())
-                    .or(tab)
-                {
+                let target = match arg {
+                    Some(asked) => Some(ardia_state::TabId::new(asked))
+                        .filter(|asked| self.state.tab(asked.as_str()).is_some()),
+                    None => tab,
+                };
+                if let Some(tab) = target {
                     self.host.page_command(tab, PageCommand::OpenInApp);
                 }
             }

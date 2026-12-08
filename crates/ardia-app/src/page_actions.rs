@@ -16,6 +16,7 @@ use crate::menu_bridge::{
 use crate::webkit::page_file;
 
 pub const MAX_FILES_OPENED_AT_ONCE: usize = 20;
+pub const OPEN_IN_APP_FAILED: &str = "This page couldn't open in its app";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SavePageFailure {
@@ -116,35 +117,11 @@ impl AppCoordinator {
             if self.runs_in_webkit(tab) {
                 return self.run_webkit_page_command(tab, command);
             }
-            let (Some(engine), Some(engine_tab)) = (self.engine(), self.engine_tab(tab)) else {
-                return Err("the page isn't open in the engine".into());
-            };
-            let reparented = match engine.tab_action(
-                engine_tab,
-                TabAction::ExecuteChromeCommand {
-                    command: IDC_OPEN_IN_PWA_WINDOW,
-                },
-            ) {
-                Ok(reparented) => reparented,
-                Err(EngineError::Unsupported(_)) => false,
-                Err(problem) => {
-                    if let Some(app) = self.installed_app_for(tab)
-                        && self.open_installed_app(&app)
-                    {
-                        return Ok(());
-                    }
-                    return Err(format!("{problem}; the page isn't an installed app either"));
-                }
-            };
-            if reparented {
-                return Ok(());
+            let opened = self.open_in_app(tab);
+            if opened.is_err() {
+                self.show_page_command_toast(tab, OPEN_IN_APP_FAILED, ToastKind::Error);
             }
-            if let Some(app) = self.installed_app_for(tab)
-                && self.open_installed_app(&app)
-            {
-                return Ok(());
-            }
-            return Err("the page isn't an installed app".into());
+            return opened;
         }
         if self.internal_page_of(tab).is_some() {
             return Err("Ardia's own pages don't support this command".into());
@@ -167,6 +144,31 @@ impl AppCoordinator {
                 self.open_source_url(tab)
             }
             Err(problem) => Err(problem.to_string()),
+        }
+    }
+
+    fn open_in_app(&self, tab: &TabId) -> Result<(), String> {
+        let reparented = match (self.engine(), self.engine_tab(tab)) {
+            (Some(engine), Some(engine_tab)) => engine.tab_action(
+                engine_tab,
+                TabAction::ExecuteChromeCommand {
+                    command: IDC_OPEN_IN_PWA_WINDOW,
+                },
+            ),
+            _ => Ok(false),
+        };
+        match reparented {
+            Ok(true) => return Ok(()),
+            Ok(false) | Err(EngineError::Unsupported(_)) => {}
+            Err(problem) => log::debug!("open in app wasn't reparented: {problem}"),
+        }
+        let app = self
+            .installed_app_for(tab)
+            .ok_or("the page isn't an installed app")?;
+        if self.open_installed_app(&app) {
+            Ok(())
+        } else {
+            Err(format!("{} didn't open", app.name))
         }
     }
 
@@ -604,6 +606,22 @@ mod tests {
             app.store().snapshot().windows[&window].chrome.toasts.len(),
             toasts_before
         );
+    }
+
+    #[test]
+    fn open_in_app_that_finds_no_app_says_so() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, window, tab) = save_test_app("open-in-app-no-app");
+        let toasts_before = app.store().snapshot().windows[&window].chrome.toasts.len();
+
+        assert!(app.run_page_command(&tab, PageCommand::OpenInApp).is_err());
+
+        let state = app.store().snapshot();
+        let toasts = &state.windows[&window].chrome.toasts;
+        assert_eq!(toasts.len(), toasts_before + 1);
+        let toast = toasts.back().expect("an open in app failure toast");
+        assert_eq!(toast.kind, ToastKind::Error);
+        assert_eq!(toast.message, OPEN_IN_APP_FAILED);
     }
 
     #[cfg(target_os = "macos")]

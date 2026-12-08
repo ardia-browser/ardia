@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
-use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, px, size};
+use gpui::{AppContext as _, Bounds, Pixels, TestAppContext, VisualTestContext, px, size};
 
 use super::support::Browser;
 use crate::UiHost as _;
@@ -68,10 +68,21 @@ fn resize(browser: &Browser, cx: &mut TestAppContext, (width, height): (f32, f32
 }
 
 fn new_tab_window(cx: &mut TestAppContext, window: (f32, f32), side: &str) -> Browser {
-    let settings = SettingsPatch::new()
-        .set("addressBar", "sidebar")
-        .set("autoHideTabs", true)
-        .set("sidebarSide", side);
+    new_tab_window_with(cx, window, side, |settings| settings)
+}
+
+fn new_tab_window_with(
+    cx: &mut TestAppContext,
+    window: (f32, f32),
+    side: &str,
+    more: impl FnOnce(SettingsPatch) -> SettingsPatch,
+) -> Browser {
+    let settings = more(
+        SettingsPatch::new()
+            .set("addressBar", "sidebar")
+            .set("autoHideTabs", true)
+            .set("sidebarSide", side),
+    );
     let browser = Browser::open_on(
         cx,
         |host| {
@@ -142,12 +153,26 @@ fn assert_clear_of(peek: Rect, item: Bounds<Pixels>, trailing: bool, what: &str)
 }
 
 fn floats_out_over_a_narrow_new_tab_window(cx: &mut TestAppContext, trailing: bool) {
-    let sharing = sharing_on(if trailing {
-        "ntp-beside-right-peek"
-    } else {
-        "ntp-beside-left-peek"
-    });
-    let browser = new_tab_window(cx, NARROW, if trailing { "right" } else { "left" });
+    floats_out_over_a_narrow_new_tab_window_with(
+        cx,
+        trailing,
+        if trailing {
+            "ntp-beside-right-peek"
+        } else {
+            "ntp-beside-left-peek"
+        },
+        |settings| settings,
+    );
+}
+
+fn floats_out_over_a_narrow_new_tab_window_with(
+    cx: &mut TestAppContext,
+    trailing: bool,
+    tag: &str,
+    more: impl FnOnce(SettingsPatch) -> SettingsPatch,
+) {
+    let sharing = sharing_on(tag);
+    let browser = new_tab_window_with(cx, NARROW, if trailing { "right" } else { "left" }, more);
     let mut sampled = 0;
     for _ in 0..40 {
         frame(&browser, cx);
@@ -271,4 +296,170 @@ fn a_hover_peek_over_a_new_tab_in_a_busy_window_leaves_the_bar_where_it_was(
     assert_eq!(left(after), left(before));
     assert_eq!(after.size.width, before.size.width);
     assert_eq!(taken(&sharing, MOVES), 0);
+}
+
+#[gpui::test]
+fn the_new_tab_bar_makes_room_for_a_sidebar_floating_out_over_a_frameless_page(
+    cx: &mut TestAppContext,
+) {
+    floats_out_over_a_narrow_new_tab_window_with(cx, false, "ntp-beside-frameless-peek", |s| {
+        s.set("pageFrame", 0)
+    });
+}
+
+#[gpui::test]
+fn the_new_tab_bar_makes_room_for_a_right_sidebar_floating_out_over_a_frameless_page(
+    cx: &mut TestAppContext,
+) {
+    floats_out_over_a_narrow_new_tab_window_with(
+        cx,
+        true,
+        "ntp-beside-frameless-right-peek",
+        |s| s.set("pageFrame", 0),
+    );
+}
+
+#[gpui::test]
+fn the_move_is_counted_when_a_dock_narrows_the_page_under_the_bar(cx: &mut TestAppContext) {
+    const DOCKED: (f32, f32) = (1300.0, 900.0);
+    let sharing = sharing_on("ntp-beside-dock-peek");
+    let browser = new_tab_window(cx, DOCKED, "left");
+    settle(&browser, cx);
+    let (centred, _) = bar_and_mark(&browser, cx);
+    assert_eq!(f32::from(centred.size.width), 652.0);
+    let undocked = browser
+        .bounds(cx, "new-tab-page")
+        .expect("the New Tab page");
+    assert_eq!(
+        taken(&sharing, MOVES),
+        0,
+        "the bar sits clear of the sidebar before the dock opens"
+    );
+    let dock = cx.update(|cx| {
+        crate::chrome_slots::register_dock_panel(
+            ardia_state::docks::DockEdge::Right,
+            crate::chrome_slots::DockPanel {
+                id: "files".into(),
+                title: "Files".into(),
+                owner: "p".into(),
+                view: cx.new(|_| gpui::EmptyView).into(),
+            },
+            cx,
+        )
+    });
+    settle(&browser, cx);
+    let peek = peek(&browser, cx).expect("the empty window holds the sidebar out");
+    let page = browser
+        .bounds(cx, "new-tab-page")
+        .expect("the New Tab page");
+    let (bar, mark) = bar_and_mark(&browser, cx);
+    assert!(
+        right(page) + 100.0 < right(undocked),
+        "the dock never narrowed the page, so this checks nothing: {page:?}"
+    );
+    assert!(
+        centre(bar) > centre(page) + 2.0,
+        "the bar stayed centred in the narrowed page, so this checks nothing: {bar:?} in {page:?}"
+    );
+    assert_clear_of(peek, bar, false, "bar");
+    assert_clear_of(peek, mark, false, "mark");
+    assert_eq!(taken(&sharing, MOVES), 1);
+    cx.update(|cx| dock.dispose(cx));
+}
+
+#[gpui::test]
+fn an_empty_card_under_the_command_bar_counts_no_new_tab_move(cx: &mut TestAppContext) {
+    let sharing = sharing_on("ntp-beside-command-bar-peek");
+    let browser = new_tab_window_with(cx, NARROW, "left", |s| s.set("newTabOpens", "commandBar"));
+    settle(&browser, cx);
+    assert!(
+        peek(&browser, cx).is_some(),
+        "the empty window holds the sidebar out"
+    );
+    assert!(
+        browser.bounds(cx, "ntp-bar").is_none(),
+        "the Command Bar setting draws no New Tab bar"
+    );
+    assert_eq!(taken(&sharing, MOVES), 0);
+}
+
+fn assert_bar_clear_while_the_sidebar_leaves(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    drawn: &'static str,
+) -> usize {
+    let mut sampled = 0;
+    for _ in 0..40 {
+        frame(browser, cx);
+        let (Some(peek), Some(_)) = (peek(browser, cx), browser.bounds(cx, drawn)) else {
+            continue;
+        };
+        let (bar, mark) = bar_and_mark(browser, cx);
+        assert_clear_of(peek, bar, false, "bar");
+        assert_clear_of(peek, mark, false, "mark");
+        sampled += 1;
+    }
+    sampled
+}
+
+#[gpui::test]
+fn the_bar_stays_clear_while_the_sidebar_slides_away_from_a_window_no_longer_empty(
+    cx: &mut TestAppContext,
+) {
+    let browser = new_tab_window(cx, NARROW, "left");
+    settle(&browser, cx);
+    assert!(peek(&browser, cx).is_some());
+    browser
+        .host
+        .store()
+        .dispatch(Action::NewTab {
+            window: browser.window.clone(),
+            tab: ardia_state::NewTab {
+                url: Some("https://example.com/next".into()),
+                background: true,
+                ..ardia_state::NewTab::default()
+            },
+        })
+        .expect("a background tab");
+    let sampled = assert_bar_clear_while_the_sidebar_leaves(&browser, cx, "new-tab-page");
+    assert!(
+        sampled > 0,
+        "the sidebar went away in one frame, so this checks nothing"
+    );
+    assert!(
+        peek(&browser, cx).is_none(),
+        "the sidebar stayed out over a window that is no longer empty"
+    );
+}
+
+#[gpui::test]
+fn the_lingering_new_tab_keeps_its_bar_clear_of_the_sidebar_sliding_away(cx: &mut TestAppContext) {
+    let browser = new_tab_window(cx, NARROW, "left");
+    settle(&browser, cx);
+    assert!(peek(&browser, cx).is_some());
+    let opened = browser
+        .host
+        .store()
+        .dispatch(Action::NewTab {
+            window: browser.window.clone(),
+            tab: ardia_state::NewTab {
+                url: Some("https://example.com/next".into()),
+                ..ardia_state::NewTab::default()
+            },
+        })
+        .expect("a new tab")
+        .tab
+        .expect("a tab id");
+    browser.host.set_native_views(
+        opened,
+        Some(ardia_engine::NativeViewHandle(
+            std::ptr::NonNull::<u8>::dangling().as_ptr().cast(),
+        )),
+        None,
+    );
+    let sampled = assert_bar_clear_while_the_sidebar_leaves(&browser, cx, "new-tab-linger");
+    assert!(
+        sampled > 0,
+        "the New Tab page never lingered under the leaving sidebar, so this checks nothing"
+    );
 }

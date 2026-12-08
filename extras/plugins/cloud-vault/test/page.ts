@@ -25,6 +25,14 @@ export class FakeNode {
     this.tagName = tagName.toUpperCase();
   }
 
+  get parentElement(): FakeNode | null {
+    return this.parent;
+  }
+
+  querySelectorAll(selector: string): FakeInput[] {
+    return this.page.select(selector, this);
+  }
+
   get isConnected(): boolean {
     let node: FakeNode | null = this;
     while (node) {
@@ -191,6 +199,12 @@ export class Page {
     if (selector === "input[type=password]") return inputs.filter((input) => input.type === "password");
     if (selector === 'input[autocomplete="one-time-code"]') return inputs.filter((input) => input.autocomplete === "one-time-code");
     throw new Error(`the fake page doesn't know ${selector}`);
+  }
+
+  group(parent: FakeNode = this.root): FakeNode {
+    const div = new FakeNode(this, "div");
+    parent.append(div);
+    return div;
   }
 
   form(): FakeForm {

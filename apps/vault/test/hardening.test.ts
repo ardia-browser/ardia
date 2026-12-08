@@ -117,8 +117,14 @@ test("postgres: a lost key-creation race reads the winner on the transaction's o
   await real.end();
 });
 
-test("concurrent slow request bodies hit the shared in-flight byte and concurrency caps and release them afterwards", async () => {
-  const h = await harness("memory", { maxInflightBodyBytes: 120, maxInflightBodies: 2 });
+test("per-client concurrency, per-client bytes, global caps, and body-read deadlines isolate clients and release reservations", async () => {
+  const h = await harness("memory", {
+    maxInflightBodyBytes: 120,
+    maxInflightClientBytes: 90,
+    maxInflightBodies: 3,
+    maxInflightPerClient: 2,
+    bodyReadTimeoutMs: 5000,
+  });
   const slowStream = (chunkBytes: number) => {
     let ctrl!: ReadableStreamDefaultController<Uint8Array>;
     let sent = false;
@@ -137,36 +143,57 @@ test("concurrent slow request bodies hit the shared in-flight byte and concurren
     });
     return { stream, ctrl, consumed };
   };
-  const postStream = (stream: ReadableStream<Uint8Array>) =>
-    h.fetch(new Request(`${BASE}/api/auth/sign-in/email`, { method: "POST", headers: { "content-type": "application/json" }, body: stream, duplex: "half" } as RequestInit));
+  const postStream = (stream: ReadableStream<Uint8Array>, ip: string) =>
+    h.fetch(Object.assign(new Request(`${BASE}/api/auth/sign-in/email`, { method: "POST", headers: { "content-type": "application/json" }, body: stream, duplex: "half" } as RequestInit), { ip }));
 
-  const first = slowStream(80);
-  const req1 = postStream(first.stream);
-  await first.consumed;
+  const a1 = slowStream(50);
+  const reqA1 = postStream(a1.stream, "198.51.100.1");
+  await a1.consumed;
 
-  const second = slowStream(80);
-  const overBytes = await postStream(second.stream);
-  assert.equal(overBytes.status, 503);
-  assert.equal(overBytes.headers.get("retry-after"), "1");
+  const aOverBytes = await postStream(slowStream(50).stream, "198.51.100.1");
+  assert.equal(aOverBytes.status, 429);
+  assert.equal(aOverBytes.headers.get("retry-after"), "1");
 
-  const third = slowStream(10);
-  const req3 = postStream(third.stream);
-  await third.consumed;
+  const a2 = slowStream(10);
+  const reqA2 = postStream(a2.stream, "198.51.100.1");
+  await a2.consumed;
 
-  const fourth = slowStream(10);
-  const overActive = await postStream(fourth.stream);
-  assert.equal(overActive.status, 503);
+  const aOverSlots = await postStream(slowStream(1).stream, "198.51.100.1");
+  assert.equal(aOverSlots.status, 429);
 
-  first.ctrl.error(new Error("client dropped"));
-  const interrupted = await req1;
-  assert.equal(interrupted.status, 400);
+  const b1 = slowStream(10);
+  const reqB1 = postStream(b1.stream, "198.51.100.2");
+  await b1.consumed;
 
-  third.ctrl.close();
-  await req3;
+  const cOverGlobalSlots = await postStream(slowStream(1).stream, "198.51.100.3");
+  assert.equal(cOverGlobalSlots.status, 503);
 
-  const after = await call(h, "POST", "/api/auth/sign-in/email", { email: "nobody@example.com", password: "x".repeat(43) });
+  b1.ctrl.close();
+  await reqB1;
+
+  const bOverGlobalBytes = await postStream(slowStream(70).stream, "198.51.100.2");
+  assert.equal(bOverGlobalBytes.status, 503);
+
+  a1.ctrl.error(new Error("client dropped"));
+  assert.equal((await reqA1).status, 400);
+  a2.ctrl.close();
+  await reqA2;
+
+  const after = await call(h, "POST", "/api/auth/sign-in/email", { email: "nobody@example.com", password: "x".repeat(43) }, undefined, {}, "198.51.100.1");
+  assert.notEqual(after.status, 429);
   assert.notEqual(after.status, 503);
   await h.close();
+
+  const fastTimeout = await harness("memory", { maxInflightPerClient: 1, bodyReadTimeoutMs: 40 });
+  const stalled = new ReadableStream<Uint8Array>({ start() {} });
+  const timedOut = await fastTimeout.fetch(
+    Object.assign(new Request(`${BASE}/api/auth/sign-in/email`, { method: "POST", headers: { "content-type": "application/json" }, body: stalled, duplex: "half" } as RequestInit), { ip: "198.51.100.9" }),
+  );
+  assert.equal(timedOut.status, 408);
+  const recovered = await call(fastTimeout, "POST", "/api/auth/sign-in/email", { email: "nobody@example.com", password: "x".repeat(43) }, undefined, {}, "198.51.100.9");
+  assert.notEqual(recovered.status, 408);
+  assert.notEqual(recovered.status, 429);
+  await fastTimeout.close();
 });
 
 test("service code and tests never bypass the type checker with double casts", () => {

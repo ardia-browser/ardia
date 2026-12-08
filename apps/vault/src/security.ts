@@ -3,35 +3,82 @@ import type { ServerRequest } from "srvx";
 
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
 export const MAX_INFLIGHT_BODY_BYTES = 16 * 1024 * 1024;
+export const MAX_INFLIGHT_CLIENT_BYTES = 4 * 1024 * 1024;
 export const MAX_INFLIGHT_BODIES = 64;
+export const MAX_INFLIGHT_PER_CLIENT = 8;
+export const MAX_BODY_READ_MS = 10_000;
 export const MAX_RATE_KEYS = 50_000;
+
+export type BodyBudgetOptions = {
+  maxBytes?: number;
+  maxClientBytes?: number;
+  maxActive?: number;
+  maxPerClient?: number;
+};
 
 export class BodyBudget {
   readonly maxBytes: number;
+  readonly maxClientBytes: number;
   readonly maxActive: number;
+  readonly maxPerClient: number;
   used = 0;
   active = 0;
+  private clients = new Map<string, { active: number; bytes: number }>();
 
-  constructor(maxBytes = MAX_INFLIGHT_BODY_BYTES, maxActive = MAX_INFLIGHT_BODIES) {
-    this.maxBytes = maxBytes;
-    this.maxActive = maxActive;
+  constructor(options: BodyBudgetOptions = {}) {
+    this.maxBytes = options.maxBytes ?? MAX_INFLIGHT_BODY_BYTES;
+    this.maxClientBytes = options.maxClientBytes ?? Math.min(MAX_INFLIGHT_CLIENT_BYTES, this.maxBytes);
+    this.maxActive = options.maxActive ?? MAX_INFLIGHT_BODIES;
+    this.maxPerClient = options.maxPerClient ?? Math.min(MAX_INFLIGHT_PER_CLIENT, this.maxActive);
   }
 
-  enter(): boolean {
-    if (this.active >= this.maxActive) return false;
+  canFit(bytes: number, client?: string): "ok" | "client" | "global" {
+    if (bytes < 0) return "global";
+    if (client !== undefined) {
+      const current = this.clients.get(client)?.bytes ?? 0;
+      if (current + bytes > this.maxClientBytes) return "client";
+    }
+    if (this.used + bytes > this.maxBytes) return "global";
+    return "ok";
+  }
+
+  enter(client?: string): "ok" | "client" | "global" {
+    if (client !== undefined) {
+      const current = this.clients.get(client)?.active ?? 0;
+      if (current >= this.maxPerClient) return "client";
+    }
+    if (this.active >= this.maxActive) return "global";
     this.active += 1;
-    return true;
+    if (client !== undefined) {
+      const entry = this.clients.get(client);
+      if (entry) entry.active += 1;
+      else this.clients.set(client, { active: 1, bytes: 0 });
+    }
+    return "ok";
   }
 
-  reserve(bytes: number): boolean {
-    if (bytes < 0 || this.used + bytes > this.maxBytes) return false;
+  reserve(bytes: number, client?: string): "ok" | "client" | "global" {
+    const fit = this.canFit(bytes, client);
+    if (fit !== "ok") return fit;
     this.used += bytes;
-    return true;
+    if (client !== undefined) {
+      const entry = this.clients.get(client);
+      if (entry) entry.bytes += bytes;
+    }
+    return "ok";
   }
 
-  leave(bytes: number): void {
+  leave(bytes: number, client?: string): void {
     this.active = Math.max(0, this.active - 1);
     this.used = Math.max(0, this.used - bytes);
+    if (client !== undefined) {
+      const entry = this.clients.get(client);
+      if (entry) {
+        entry.active = Math.max(0, entry.active - 1);
+        entry.bytes = Math.max(0, entry.bytes - bytes);
+        if (entry.active === 0 && entry.bytes === 0) this.clients.delete(client);
+      }
+    }
   }
 }
 
@@ -128,52 +175,95 @@ export function secured(response: Response, extra: Record<string, string> | null
 
 export type BoundedResult =
   | { ok: true; request: Request; release: () => void }
-  | { ok: false; status: 413 | 503 };
+  | { ok: false; status: 408 | 413 | 429 | 503 };
+
+export type BoundedOptions = {
+  max?: number;
+  budget?: BodyBudget;
+  client?: string;
+  timeoutMs?: number;
+};
 
 const NOOP = () => {};
 
 export async function bounded(
   request: Request,
   headers: Headers = request.headers,
-  max = MAX_BODY_BYTES,
-  budget?: BodyBudget,
+  options: BoundedOptions = {},
 ): Promise<BoundedResult> {
   if (request.method === "GET" || request.method === "HEAD" || !request.body) {
     return { ok: true, request: new Request(request.url, { method: request.method, headers }), release: NOOP };
   }
+  const max = options.max ?? MAX_BODY_BYTES;
+  const budget = options.budget;
+  const client = options.client;
+  const timeoutMs = options.timeoutMs ?? MAX_BODY_READ_MS;
   const declared = Number(request.headers.get("content-length") ?? "NaN");
   if (Number.isFinite(declared) && declared > max) {
     await request.body.cancel().catch(() => {});
     return { ok: false, status: 413 };
   }
-  if (budget && ((Number.isFinite(declared) && declared > 0 && budget.used + declared > budget.maxBytes) || !budget.enter())) {
-    await request.body.cancel().catch(() => {});
-    return { ok: false, status: 503 };
+  if (budget) {
+    if (Number.isFinite(declared) && declared > 0) {
+      const fit = budget.canFit(declared, client);
+      if (fit !== "ok") {
+        await request.body.cancel().catch(() => {});
+        return { ok: false, status: fit === "client" ? 429 : 503 };
+      }
+    }
+    const entered = budget.enter(client);
+    if (entered !== "ok") {
+      await request.body.cancel().catch(() => {});
+      return { ok: false, status: entered === "client" ? 429 : 503 };
+    }
   }
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
   let reserved = 0;
   let released = false;
+  let timedOut = false;
   const release = () => {
     if (released) return;
     released = true;
-    if (budget) budget.leave(reserved);
+    if (budget) budget.leave(reserved, client);
   };
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise =
+    timeoutMs > 0
+      ? new Promise<{ done: true; value: undefined; timedOut: true }>((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            resolve({ done: true, value: undefined, timedOut: true });
+          }, timeoutMs);
+          timer.unref?.();
+        })
+      : null;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
+      const read = reader.read();
+      const next = timeoutPromise ? await Promise.race([read, timeoutPromise]) : await read;
+      if ("timedOut" in next && next.timedOut) {
+        read.catch(() => {});
+        await reader.cancel().catch(() => {});
+        release();
+        return { ok: false, status: 408 };
+      }
+      if (next.done) break;
+      const value = next.value;
       size += value.byteLength;
       if (size > max) {
         await reader.cancel().catch(() => {});
         release();
         return { ok: false, status: 413 };
       }
-      if (budget && !budget.reserve(value.byteLength)) {
-        await reader.cancel().catch(() => {});
-        release();
-        return { ok: false, status: 503 };
+      if (budget) {
+        const fit = budget.reserve(value.byteLength, client);
+        if (fit !== "ok") {
+          await reader.cancel().catch(() => {});
+          release();
+          return { ok: false, status: fit === "client" ? 429 : 503 };
+        }
       }
       reserved += value.byteLength;
       chunks.push(value);
@@ -188,6 +278,9 @@ export async function bounded(
   } catch (error) {
     await reader.cancel().catch(() => {});
     release();
+    if (timedOut) return { ok: false, status: 408 };
     throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }

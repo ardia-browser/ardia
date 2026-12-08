@@ -349,11 +349,29 @@ test("in-form type=button and form-less JS logins capture after trusted password
   assert.deepEqual(structuredClone(page.sent[1]), { type: "capture", username: "octo", password: "typed-2" });
 
   const spa = new Page(ORIGIN);
-  const spaUser = spa.input(spa.root, "text");
-  const spaPass = spa.input(spa.root, "password");
-  const spaButton = spa.button(spa.root, "button");
-  spaUser.value = "spa";
-  spa.typeInput(spaPass, "spa-pass");
-  spa.clickNode(spaButton);
-  assert.deepEqual(structuredClone(spa.sent), [{ type: "capture", username: "spa", password: "spa-pass" }]);
+  const groupA = spa.group();
+  const aUser = spa.input(groupA, "text");
+  const aPass = spa.input(groupA, "password");
+  const aBtn = spa.button(groupA, "button");
+  const groupB = spa.group();
+  const bUser = spa.input(groupB, "text");
+  const bPass = spa.input(groupB, "password");
+  const bActions = spa.group(groupB);
+  const bBtn = spa.button(bActions, "button");
+  const toolbar = spa.group();
+  const helpBtn = spa.button(toolbar, "button");
+
+  aUser.value = "alice";
+  spa.typeInput(aPass, "alice-pass");
+  bUser.value = "bob";
+  spa.typeInput(bPass, "bob-pass");
+
+  spa.clickNode(helpBtn);
+  assert.deepEqual(structuredClone(spa.sent), []);
+
+  spa.clickNode(bBtn);
+  assert.deepEqual(structuredClone(spa.sent), [{ type: "capture", username: "bob", password: "bob-pass" }]);
+
+  spa.clickNode(aBtn);
+  assert.deepEqual(structuredClone(spa.sent[1]), { type: "capture", username: "alice", password: "alice-pass" });
 });

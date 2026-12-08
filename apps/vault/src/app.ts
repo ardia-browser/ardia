@@ -53,7 +53,10 @@ export type AppOptions = {
   perUserPerMinute?: number;
   perIpPerMinute?: number;
   maxInflightBodyBytes?: number;
+  maxInflightClientBytes?: number;
   maxInflightBodies?: number;
+  maxInflightPerClient?: number;
+  bodyReadTimeoutMs?: number;
   requireEmailVerification?: boolean;
   now?: () => number;
 };
@@ -64,7 +67,12 @@ export function createApp(options: AppOptions) {
   const perIp = new RateLimiter(options.perIpPerMinute ?? 600, 60_000, now);
   const resends = new RateLimiter(RESENDS_PER_WINDOW, RESEND_WINDOW_MS, now);
   const signUps = new RateLimiter(SIGN_UPS_PER_WINDOW, SIGN_UP_WINDOW_MS, now);
-  const bodyBudget = new BodyBudget(options.maxInflightBodyBytes, options.maxInflightBodies);
+  const bodyBudget = new BodyBudget({
+    maxBytes: options.maxInflightBodyBytes,
+    maxClientBytes: options.maxInflightClientBytes,
+    maxActive: options.maxInflightBodies,
+    maxPerClient: options.maxInflightPerClient,
+  });
   const allowed = new Set(options.allowedOrigins);
   const https = options.baseURL.startsWith("https://");
   const reclaim = options.requireEmailVerification ?? false;
@@ -90,18 +98,24 @@ export function createApp(options: AppOptions) {
     if (resend && !resend.ok) return secured(json(429, { error: "too many requests" }, { "retry-after": String(resend.retryAfter) }), cors, https);
     let checked: Awaited<ReturnType<typeof bounded>>;
     try {
-      checked = await bounded(request, forwardedHeaders(request.headers, ip), undefined, bodyBudget);
+      checked = await bounded(request, forwardedHeaders(request.headers, ip), {
+        budget: bodyBudget,
+        client: ip ?? "unknown",
+        timeoutMs: options.bodyReadTimeoutMs,
+      });
     } catch {
       return secured(json(400, { error: "the request body was interrupted" }), cors, https);
     }
     if (!checked.ok) {
-      return secured(
+      const errorResponse =
         checked.status === 413
           ? json(413, { error: "the request is too large" })
-          : json(503, { error: "the vault server is busy" }, { "retry-after": "1" }),
-        cors,
-        https,
-      );
+          : checked.status === 408
+            ? json(408, { error: "the request took too long" })
+            : checked.status === 429
+              ? json(429, { error: "too many concurrent requests" }, { "retry-after": "1" })
+              : json(503, { error: "the vault server is busy" }, { "retry-after": "1" });
+      return secured(errorResponse, cors, https);
     }
     let response: Response;
     try {

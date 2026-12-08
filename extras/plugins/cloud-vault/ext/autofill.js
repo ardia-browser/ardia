@@ -27,8 +27,7 @@
 
   const passwordsIn = (scope) => [...scope.querySelectorAll("input[type=password]")].filter(visible);
 
-  const usernameFor = (password) => {
-    const scope = password.form || document;
+  const usernameFor = (password, scope = password.form || document) => {
     const inputs = [...scope.querySelectorAll("input")].filter((input) => visible(input));
     const at = inputs.indexOf(password);
     for (let index = at - 1; index >= 0; index--) {
@@ -162,11 +161,35 @@
     true,
   );
 
-  const capture = (form) => {
-    const scope = form || document;
-    const password = passwordsIn(scope).find((input) => input.value && edited.has(input) && (form !== null || !input.form));
+  const formlessGroup = (target) => {
+    let node = target ? target.parentElement : null;
+    while (node) {
+      const atRoot = node === document.body || node === document.documentElement;
+      const matches = passwordsIn(node).filter(
+        (input) => input.value && edited.has(input) && !input.form && (!atRoot || input.parentElement === node),
+      );
+      if (matches.length === 1 || (matches.length > 1 && matches.every((input) => input.value === matches[0].value))) {
+        return { scope: node, password: matches[0] };
+      }
+      if (matches.length > 1 || atRoot) return null;
+      node = node.parentElement;
+    }
+    return null;
+  };
+
+  const capture = (form, target = null) => {
+    let scope = form;
+    let password = null;
+    if (form) {
+      password = passwordsIn(form).find((input) => input.value && edited.has(input)) || null;
+    } else {
+      const group = formlessGroup(target);
+      if (!group) return;
+      scope = group.scope;
+      password = group.password;
+    }
     if (!password) return;
-    const username = usernameFor(password);
+    const username = usernameFor(password, scope);
     const user = username ? username.value : "";
     const key = `${user}\0${password.value}`;
     if (key === lastCaptured) return;
@@ -187,7 +210,7 @@
     (event) => {
       const target = event.target instanceof Element ? event.target.closest('button,input[type="submit"],input[type="button"]') : null;
       if (!event.isTrusted || !target || target.type === "reset") return;
-      capture(target.form || target.closest("form"));
+      capture(target.form || target.closest("form"), target);
     },
     true,
   );

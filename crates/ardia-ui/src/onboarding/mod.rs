@@ -128,6 +128,7 @@ pub struct OnboardingWindowView {
     pub(crate) intro_skipped: Option<Instant>,
     pub(crate) look_baseline: Option<LookBaseline>,
     pub(crate) plugins_step: plugins_step::PluginsStep,
+    pub(crate) official: Option<Vec<crate::host::OfficialPlugin>>,
     pager: SectionPager,
     before_height: Rc<std::cell::Cell<f32>>,
     active_height: Rc<std::cell::Cell<f32>>,
@@ -195,6 +196,7 @@ impl OnboardingWindowView {
         })
         .detach();
         let system = host.onboarding_system();
+        let official = host.official_plugins();
         let mut view = OnboardingWindowView {
             host,
             state,
@@ -228,6 +230,7 @@ impl OnboardingWindowView {
             intro_skipped: None,
             look_baseline: None,
             plugins_step: plugins_step::PluginsStep::default(),
+            official,
             pager: SectionPager::default(),
             before_height: Rc::new(std::cell::Cell::new(0.0)),
             active_height: Rc::new(std::cell::Cell::new(0.0)),
@@ -276,7 +279,7 @@ impl OnboardingWindowView {
     pub(crate) fn context(&self) -> FlowContext {
         let mut cx = FlowContext::of(&self.state, self.target.as_ref().map(WindowId::as_str));
         cx.glass = crate::look::liquid_glass_available();
-        cx.plugins_offered = plugins_step::shown(self.host.official_plugins().as_deref());
+        cx.plugins_offered = plugins_step::shown(self.official.as_deref());
         cx
     }
 
@@ -792,6 +795,9 @@ impl OnboardingWindowView {
     ) {
         if !cfg!(target_os = "macos") && topics.contains(crate::host_data::HostTopics::IMPORT) {
             self.refresh_tiles();
+        }
+        if topics.contains(crate::host_data::HostTopics::PLUGINS) {
+            self.official = self.host.official_plugins();
         }
         cx.notify();
     }

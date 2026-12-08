@@ -217,7 +217,7 @@ impl PluginsStep {
 
 impl OnboardingWindowView {
     pub(crate) fn official_plugins(&self) -> Vec<OfficialPlugin> {
-        offered(&self.host.official_plugins().unwrap_or_default())
+        offered(self.official.as_deref().unwrap_or_default())
     }
 
     fn install_queue(
@@ -243,6 +243,8 @@ impl OnboardingWindowView {
                 None => Err("Plugins aren't available here".to_owned()),
             };
             let _ = this.update_in(cx, |this, window, cx| {
+                this.official = this.host.official_plugins();
+                cx.notify();
                 if this.plugins_step.run != run {
                     return;
                 }

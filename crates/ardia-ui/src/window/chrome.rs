@@ -94,6 +94,15 @@ impl<'a> Chrome<'a> {
         matches!(&self.ui.rename, Some(RenameTarget::Tab(id)) if id == tab)
     }
 
+    pub fn pinned_favicon(&self, tab: &Tab) -> Favicon {
+        crate::primitives::favicon::pinned_tab_favicon(
+            tab,
+            self.favicon(tab),
+            self.p.dark,
+            self.host.as_ref(),
+        )
+    }
+
     pub fn favicon(&self, tab: &Tab) -> Favicon {
         let favicon = crate::primitives::favicon::tab_favicon_of(tab);
         let resolved = crate::primitives::favicon::resolve_tab_favicon(

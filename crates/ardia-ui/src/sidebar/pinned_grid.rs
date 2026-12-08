@@ -466,7 +466,7 @@ fn tile(
             look
         }
     });
-    let favicon = c.favicon(tab);
+    let favicon = c.pinned_favicon(tab);
     let blurred_ring = c.state.settings.shown_selected_top_app() == SelectedTopApp::Ring
         && matches!(theme, IconTheme::Blur { .. });
     if blurred_ring && !active && !quiet {

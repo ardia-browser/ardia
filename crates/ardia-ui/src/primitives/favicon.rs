@@ -534,6 +534,71 @@ thread_local! {
         ));
 }
 
+const MAX_PINNED_HOME_FAVICONS: usize = 512;
+
+struct PinnedHomeFavicon {
+    home: String,
+    dark: bool,
+    shown: Favicon,
+}
+
+thread_local! {
+    static PINNED_HOME_FAVICONS: RefCell<std::collections::HashMap<ardia_state::TabId, PinnedHomeFavicon>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+fn remember_pinned_home_favicon(tab: &ardia_state::TabId, home: &str, dark: bool, shown: &Favicon) {
+    PINNED_HOME_FAVICONS.with(|memo| {
+        let mut memo = memo.borrow_mut();
+        if memo.len() >= MAX_PINNED_HOME_FAVICONS && !memo.contains_key(tab) {
+            memo.clear();
+        }
+        memo.insert(
+            tab.clone(),
+            PinnedHomeFavicon {
+                home: home.to_owned(),
+                dark,
+                shown: shown.clone(),
+            },
+        );
+    });
+}
+
+fn pinned_home_favicon(tab: &ardia_state::TabId, home: &str, dark: bool) -> Option<Favicon> {
+    PINNED_HOME_FAVICONS.with(|memo| {
+        memo.borrow()
+            .get(tab)
+            .filter(|kept| kept.home == home && kept.dark == dark)
+            .map(|kept| kept.shown.clone())
+    })
+}
+
+pub fn pinned_tab_favicon(
+    tab: &ardia_state::tabs::Tab,
+    live: Favicon,
+    dark: bool,
+    host: &dyn UiHost,
+) -> Favicon {
+    let Some(home) = tab
+        .pinned_url
+        .as_deref()
+        .filter(|_| tab.custom_icon.is_none())
+    else {
+        return live;
+    };
+    let artwork = matches!(live, Favicon::Image(_) | Favicon::Template { .. });
+    if ardia_state::engines::site_of(home) == ardia_state::engines::site_of(&tab.url) {
+        if artwork && !tab.live.loading {
+            remember_pinned_home_favicon(&tab.id, home, dark, &live);
+            return live;
+        }
+        return pinned_home_favicon(&tab.id, home, dark).unwrap_or(live);
+    }
+    pinned_home_favicon(&tab.id, home, dark)
+        .or_else(|| page_favicon_of(host, &tab.profile_id, home))
+        .unwrap_or(live)
+}
+
 pub fn tab_favicon_of(tab: &ardia_state::tabs::Tab) -> Favicon {
     let favicon = tab.favicon.as_deref();
     let custom_icon = tab.custom_icon.as_deref();
@@ -1295,6 +1360,58 @@ mod tests {
         assert_eq!(
             resolve_page_favicon(bare, page, host.as_ref(), &profile),
             Favicon::Image(stored)
+        );
+    }
+
+    #[test]
+    fn a_pinned_tab_keeps_its_own_site_icon_while_it_visits_another_site() {
+        let host = crate::mock::MockUiHost::fresh();
+        let home = "https://calendar.example/week";
+        let sign_in = "https://accounts.example/signin";
+        let mut tab = ardia_state::tabs::Tab::new(
+            ardia_state::TabId::from("pinned-home-icon"),
+            ardia_state::WindowId::from("win-1"),
+            ProfileId::default_profile(),
+            sign_in,
+            0,
+        );
+        tab.pinned_url = Some(home.to_owned());
+        let own = Favicon::Image(Arc::new(Image::from_bytes(ImageFormat::Png, vec![1])));
+        let other = Favicon::Image(Arc::new(Image::from_bytes(ImageFormat::Png, vec![2])));
+        assert_eq!(
+            pinned_tab_favicon(&tab, other.clone(), false, host.as_ref()),
+            other,
+            "nothing is known about the pinned site yet"
+        );
+        let stored = Arc::new(Image::from_bytes(ImageFormat::Png, vec![3]));
+        host.set_page_favicon(home, Arc::clone(&stored));
+        assert_eq!(
+            pinned_tab_favicon(&tab, other.clone(), false, host.as_ref()),
+            Favicon::Image(stored),
+            "the stored icon of the pinned page stands in after a restart"
+        );
+        tab.url = home.to_owned();
+        assert_eq!(
+            pinned_tab_favicon(&tab, own.clone(), false, host.as_ref()),
+            own
+        );
+        tab.url = sign_in.to_owned();
+        assert_eq!(
+            pinned_tab_favicon(&tab, other.clone(), false, host.as_ref()),
+            own,
+            "the icon shown at the pinned site survives the redirect"
+        );
+        tab.custom_icon = Some("symbol:house.fill".to_owned());
+        assert_eq!(
+            pinned_tab_favicon(&tab, other.clone(), false, host.as_ref()),
+            other,
+            "a chosen icon is never replaced"
+        );
+        tab.custom_icon = None;
+        tab.pinned_url = None;
+        assert_eq!(
+            pinned_tab_favicon(&tab, other.clone(), false, host.as_ref()),
+            other
         );
     }
 

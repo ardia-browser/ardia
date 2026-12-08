@@ -1135,7 +1135,10 @@ fn address(
                         });
                         let msgs = activate
                             .into_iter()
-                            .chain([Msg::command("openInApp")])
+                            .chain([Msg::Command(SharedString::from(format!(
+                                "openInApp:{}",
+                                tab.id
+                            )))])
                             .collect::<Vec<_>>();
                         this.child(
                             IconButton::new("url-open-in-app", Icon::ArrowUpRight, c.p)

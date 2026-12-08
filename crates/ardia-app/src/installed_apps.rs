@@ -54,9 +54,9 @@ impl AppCoordinator {
         installed_app_matching(&folder, &url)
     }
 
-    pub(crate) fn open_installed_app(&self, app: &InstalledApp) {
+    pub(crate) fn open_installed_app(&self, app: &InstalledApp) -> bool {
         let path = app.path.to_string_lossy().to_string();
-        self.open_file_path(&path);
+        self.open_file_path(&path)
     }
 }
 
@@ -104,7 +104,7 @@ fn scan(folder: &ShimsFolder) -> Vec<ShimApp> {
         else {
             continue;
         };
-        if !user_data_dir.starts_with(chromium_prefix.to_string_lossy().as_ref()) {
+        if !Path::new(&user_data_dir).starts_with(&chromium_prefix) {
             continue;
         }
         apps.push(ShimApp {
@@ -146,37 +146,15 @@ fn unescape(text: &str) -> String {
 }
 
 pub(crate) fn origin_of(url: &str) -> Option<String> {
-    let trimmed = url.trim();
-    let scheme = if trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("https://") {
-        "https"
-    } else if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("http://") {
-        "http"
-    } else {
-        return None;
-    };
-    let rest = &trimmed[scheme.len() + 3..];
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let authority = authority.rsplit('@').next()?;
-    if authority.is_empty() {
+    let parsed = url::Url::parse(url.trim()).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
         return None;
     }
-    let port = authority
-        .rsplit_once(':')
-        .filter(|(_, port)| !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()))
-        .map(|(_, port)| port);
-    let host = match port {
-        Some(_) => &authority[..authority.len() - port.unwrap().len() - 1],
-        None => authority,
-    };
-    if host.is_empty() {
-        return None;
+    let host = parsed.host_str()?;
+    match parsed.port() {
+        Some(port) => Some(format!("{}://{host}:{port}", parsed.scheme())),
+        None => Some(format!("{}://{host}", parsed.scheme())),
     }
-    Some(
-        match port.filter(|port| !matches!((scheme, *port), ("https", "443") | ("http", "80"))) {
-            Some(port) => format!("{scheme}://{}:{port}", host.to_lowercase()),
-            None => format!("{scheme}://{}", host.to_lowercase()),
-        },
-    )
 }
 
 #[cfg(test)]
@@ -188,15 +166,16 @@ pub(crate) fn clear_injected_shims() {
 mod tests {
     use super::*;
 
-    fn write_shim(dir: &Path, name: &str, start_url: &str, data_dir: &str) {
+    fn write_shim(dir: &Path, name: &str, start_url: &str, data_dir: &Path) {
         let app = dir.join(format!("{name}.app/Contents"));
         std::fs::create_dir_all(&app).unwrap();
         let plist = format!(
             "<plist><dict>\
              <key>CrAppModeShortcutName</key><string>{name}</string>\
              <key>CrAppModeShortcutURL</key><string>{start_url}</string>\
-             <key>CrAppModeUserDataDir</key><string>{data_dir}</string>\
-             </dict></plist>"
+             <key>CrAppModeUserDataDir</key><string>{}</string>\
+             </dict></plist>",
+            data_dir.to_string_lossy()
         );
         std::fs::write(app.join("Info.plist"), plist).unwrap();
     }
@@ -204,7 +183,7 @@ mod tests {
     fn folder(dir: &Path) -> ShimsFolder {
         ShimsFolder {
             dir: dir.to_path_buf(),
-            data_dir: PathBuf::from("/Users/me/Ardia"),
+            data_dir: PathBuf::from("/Users/me").join("Ardia"),
         }
     }
 
@@ -215,7 +194,10 @@ mod tests {
             scratch.path(),
             "Notes",
             "https://notes.example/?a=1&b=2",
-            "/Users/me/Ardia/Chromium/-/Web Applications/_crx_1",
+            &Path::new("/Users/me/Ardia/Chromium")
+                .join("-")
+                .join("Web Applications")
+                .join("_crx_1"),
         );
         let app = scratch.path().join("Notes.app");
         let (name, data_dir, url) = read_shim_plist(&app.join("Contents/Info.plist")).unwrap();
@@ -223,7 +205,11 @@ mod tests {
         assert_eq!(url, "https://notes.example/?a=1&b=2");
         assert_eq!(
             data_dir,
-            "/Users/me/Ardia/Chromium/-/Web Applications/_crx_1"
+            Path::new("/Users/me/Ardia/Chromium")
+                .join("-")
+                .join("Web Applications")
+                .join("_crx_1")
+                .to_string_lossy()
         );
         assert!(read_shim_plist(Path::new("/no/such/plist")).is_none());
         let keyless = scratch.path().join("Keyless.app/Contents");
@@ -249,8 +235,12 @@ mod tests {
         assert_eq!(origin_of("about:blank"), None);
         assert_eq!(origin_of("file:///tmp/a.html"), None);
         assert_eq!(
-            origin_of("https://user@host.test/"),
+            origin_of("https://user:pass@host.test/"),
             Some("https://host.test".into())
+        );
+        assert_eq!(
+            origin_of("https://example.com:443/"),
+            Some("https://example.com".into())
         );
         assert_eq!(origin_of("https://"), None);
     }
@@ -259,23 +249,27 @@ mod tests {
     fn matching_uses_the_start_url_origin_and_skips_other_data_dirs() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let scratch = tempfile::tempdir().unwrap();
+        let ardia_chromium = folder(scratch.path()).data_dir.join("Chromium");
+        let web_apps = ardia_chromium.join("-").join("Web Applications");
         write_shim(
             scratch.path(),
             "YouTube",
             "https://www.youtube.com/?feature=ytca",
-            "/Users/me/Ardia/Chromium/-/Web Applications/_crx_1",
+            &web_apps.join("_crx_1"),
         );
         write_shim(
             scratch.path(),
             "Chrome",
             "https://www.youtube.com/",
-            "/Users/me/Library/Application Support/Google/Chrome/Chromium/other",
+            &Path::new("/Users/me/Library/Application Support/Google/Chrome")
+                .join("Chromium")
+                .join("other"),
         );
         write_shim(
             scratch.path(),
             "Notes",
             "https://notes.test/app",
-            "/Users/me/Ardia/Chromium/-/Web Applications/_crx_2",
+            &web_apps.join("_crx_2"),
         );
         let f = folder(scratch.path());
         clear_injected_shims();
@@ -289,5 +283,29 @@ mod tests {
         assert!(installed_app_matching(&f, "https://elsewhere.test/").is_none());
         assert!(installed_app_matching(&f, "about:blank").is_none());
         clear_injected_shims();
+    }
+
+    #[test]
+    fn a_sibling_of_the_chromium_dir_is_skipped() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let scratch = tempfile::tempdir().unwrap();
+        let f = folder(scratch.path());
+        write_shim(
+            scratch.path(),
+            "Other",
+            "https://www.youtube.com/",
+            &f.data_dir.join("ChromiumOther"),
+        );
+        clear_injected_shims();
+        assert!(installed_app_matching(&f, "https://www.youtube.com/").is_none());
+        clear_injected_shims();
+    }
+
+    #[test]
+    fn a_non_ascii_host_does_not_panic() {
+        assert_eq!(
+            origin_of("http://é.example/"),
+            Some("http://xn--9ca.example".into())
+        );
     }
 }

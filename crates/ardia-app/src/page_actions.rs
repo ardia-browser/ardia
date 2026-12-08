@@ -127,13 +127,21 @@ impl AppCoordinator {
             ) {
                 Ok(reparented) => reparented,
                 Err(EngineError::Unsupported(_)) => false,
-                Err(problem) => return Err(problem.to_string()),
+                Err(problem) => {
+                    if let Some(app) = self.installed_app_for(tab)
+                        && self.open_installed_app(&app)
+                    {
+                        return Ok(());
+                    }
+                    return Err(format!("{problem}; the page isn't an installed app either"));
+                }
             };
             if reparented {
                 return Ok(());
             }
-            if let Some(app) = self.installed_app_for(tab) {
-                self.open_installed_app(&app);
+            if let Some(app) = self.installed_app_for(tab)
+                && self.open_installed_app(&app)
+            {
                 return Ok(());
             }
             return Err("the page isn't an installed app".into());

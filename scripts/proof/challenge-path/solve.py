@@ -69,10 +69,10 @@ def image_width(data: bytes):
 def drag(client, session, start, end, steps):
     x0, y0 = start
     x1, y1 = end
-    press = {"type": "mousePressed", "x": x0, "y": y0, "button": "left", "clickCount": 1}
+    press = {"type": "mousePressed", "x": x0, "y": y0, "button": "left", "buttons": 1, "clickCount": 1}
     client.send("devtools.send", {"session": session, "method": "Input.dispatchMouseEvent", "params": press})
     for step in range(1, steps + 1):
-        point = {"type": "mouseMoved", "x": x0 + (x1 - x0) * step / steps, "y": y0 + (y1 - y0) * step / steps}
+        point = {"type": "mouseMoved", "x": x0 + (x1 - x0) * step / steps, "y": y0 + (y1 - y0) * step / steps, "button": "left", "buttons": 1}
         client.send("devtools.send", {"session": session, "method": "Input.dispatchMouseEvent", "params": point})
     release = {"type": "mouseReleased", "x": x1, "y": y1, "button": "left", "clickCount": 1}
     client.send("devtools.send", {"session": session, "method": "Input.dispatchMouseEvent", "params": release})

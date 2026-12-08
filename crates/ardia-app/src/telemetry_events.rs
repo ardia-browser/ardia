@@ -392,7 +392,9 @@ pub fn freeze_context(fields: &mut Map<String, Value>) {
         .and_then(Value::as_str)
         .unwrap_or("main")
         .to_owned();
-    fields.insert("signature".into(), json!(format!("none_{thread}")));
+    fields
+        .entry("signature")
+        .or_insert_with(|| json!(format!("none_{thread}")));
 }
 
 pub fn note_sync_status(was: (bool, bool), now: (bool, bool)) {
@@ -578,6 +580,20 @@ pub struct LaunchInput {
     pub session: ardia_telemetry::ClientSession,
     pub load_1m: Option<f64>,
     pub launched_hidden: bool,
+    pub update_prewarm: Option<PrewarmRecord>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrewarmRecord {
+    pub status: i64,
+    pub at_ms: i64,
+    pub ms: i64,
+}
+
+impl PrewarmRecord {
+    pub fn label(self) -> &'static str {
+        if self.status == 0 { "done" } else { "failed" }
+    }
 }
 
 pub fn launch_mark_ms(t0: i64, at: Option<i64>) -> Option<i64> {
@@ -647,9 +663,21 @@ pub fn launch_properties(input: &LaunchInput) -> Map<String, Value> {
     );
     props.insert(
         "update_prewarm".into(),
-        json!(session.first_of_version.then_some("none")),
+        json!(
+            session
+                .first_of_version
+                .then(|| { input.update_prewarm.map_or("none", PrewarmRecord::label) })
+        ),
     );
-    props.insert("update_prewarm_ago".into(), Value::Null);
+    props.insert(
+        "update_prewarm_ago".into(),
+        json!(
+            input
+                .update_prewarm
+                .filter(|record| session.first_of_version && record.at_ms > 0 && record.at_ms <= t0)
+                .map(|record| ago(t0 - record.at_ms))
+        ),
+    );
     let since_quit = match (session.last_quit_at, session.last_launch_at) {
         (Some(quit), last) if last.is_none_or(|last| quit >= last) => ago(t0 - quit),
         (_, Some(_)) => "unclean",
@@ -756,6 +784,10 @@ fn send_launch(consent: Option<&Consent>) -> bool {
         session,
         load_1m: load_average(),
         launched_hidden: coordinator.as_ref().is_some_and(|c| c.config().background),
+        #[cfg(target_os = "macos")]
+        update_prewarm: crate::update_prewarm::last_run_for_current_build(),
+        #[cfg(not(target_os = "macos"))]
+        update_prewarm: None,
     };
     let mut props = launch_properties(&input);
     props.extend(crate::launch_journey::launch_mark_properties(
@@ -1587,6 +1619,7 @@ mod tests {
             session: session(),
             load_1m: Some(1.25),
             launched_hidden: true,
+            update_prewarm: None,
         });
         assert_eq!(props["main_ms"], 40);
         assert_eq!(props["engine_ms"], 400);
@@ -1621,7 +1654,58 @@ mod tests {
             session: session(),
             load_1m: None,
             launched_hidden: false,
+            update_prewarm: Some(PrewarmRecord {
+                status: 0,
+                at_ms: t0 - 30_000,
+                ms: 1_200,
+            }),
         });
+        assert_eq!(props["update_prewarm"], "done");
+        assert_eq!(props["update_prewarm_ago"], "<1m");
+        let future = launch_properties(&LaunchInput {
+            t0,
+            main: None,
+            engine: None,
+            first_window: None,
+            tabs: 1,
+            windows: 1,
+            history: 0,
+            oldest_visit: None,
+            boot_time: None,
+            session: session(),
+            load_1m: None,
+            launched_hidden: false,
+            update_prewarm: Some(PrewarmRecord {
+                status: 0,
+                at_ms: t0 + 1_000,
+                ms: 1_200,
+            }),
+        });
+        assert_eq!(future["update_prewarm_ago"], Value::Null);
+        let repeat = launch_properties(&LaunchInput {
+            t0,
+            main: None,
+            engine: None,
+            first_window: None,
+            tabs: 1,
+            windows: 1,
+            history: 0,
+            oldest_visit: None,
+            boot_time: None,
+            session: ClientSession {
+                first_of_version: false,
+                ..session()
+            },
+            load_1m: None,
+            launched_hidden: false,
+            update_prewarm: Some(PrewarmRecord {
+                status: 0,
+                at_ms: t0 - 30_000,
+                ms: 1_200,
+            }),
+        });
+        assert_eq!(repeat["update_prewarm"], Value::Null);
+        assert_eq!(repeat["update_prewarm_ago"], Value::Null);
         let journey = crate::launch_journey::LaunchJourney::default();
         props.extend(crate::launch_journey::launch_mark_properties(
             &journey,
@@ -1731,6 +1815,19 @@ mod tests {
         assert_eq!(suggest_outcome(429, true), 1);
         assert_eq!(suggest_outcome(500, false), 2);
         assert!(running_image_uuid().is_some_and(|id| id.len() == 36));
+    }
+
+    #[test]
+    fn a_freeze_keeps_the_signature_its_stack_gave_and_names_none_without_one() {
+        let mut sampled = Map::from_iter([
+            ("freeze_thread".to_owned(), json!("main")),
+            ("signature".to_owned(), json!("sig_0123abcd")),
+        ]);
+        freeze_context(&mut sampled);
+        assert_eq!(sampled["signature"], "sig_0123abcd");
+        let mut unsampled = Map::from_iter([("freeze_thread".to_owned(), json!("main"))]);
+        freeze_context(&mut unsampled);
+        assert_eq!(unsampled["signature"], "none_main");
     }
 
     #[test]

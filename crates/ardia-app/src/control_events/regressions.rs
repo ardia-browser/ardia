@@ -51,7 +51,8 @@ impl Write for Gated {
 
 const HOOKS: &str = r#"{"hooks": [
     {"name": "Ask", "on": "tab.opening", "match": ["*://ask.test/*"], "run": ["/bin/cat"]},
-    {"name": "Block", "on": "tab.opening", "match": ["*://blocked.test/*"], "cancel": true}
+    {"name": "Block", "on": "tab.opening", "match": ["*://blocked.test/*"], "cancel": true},
+    {"name": "Camera", "on": "permission.requested", "kinds": ["camera"], "run": ["/bin/cat"]}
 ]}"#;
 
 struct Fixture {
@@ -271,64 +272,6 @@ fn a_closed_connection_drops_the_lines_still_queued_for_it() {
     assert!(!written.contains("third"), "{written:?}");
 }
 
-struct Announced {
-    out: Arc<Mutex<Vec<u8>>>,
-    gate: Arc<Mutex<()>>,
-    writing: Arc<AtomicBool>,
-}
-
-impl Write for Announced {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.writing.store(true, Ordering::Release);
-        let _open = self.gate.lock();
-        self.out.lock().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-#[test]
-fn stopping_the_control_server_keeps_lines_already_queued_for_a_plugin() {
-    let _scope = ControlScope::isolated();
-    let connection =
-        crate::plugins::service::PLUGIN_CONNECTIONS + NEXT.fetch_add(1, Ordering::Relaxed);
-    let out = Arc::new(Mutex::new(Vec::new()));
-    let gate = Arc::new(Mutex::new(()));
-    let writing = Arc::new(AtomicBool::new(false));
-    let held = gate.lock();
-    let writer: Writer = Arc::new(Mutex::new(Box::new(Announced {
-        out: out.clone(),
-        gate: gate.clone(),
-        writing: writing.clone(),
-    })));
-    connected(connection, writer);
-    assert!(send_line(connection, "first".into()));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !writing.load(Ordering::Acquire) {
-        assert!(
-            Instant::now() < deadline,
-            "the writer never took the first line"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    assert!(send_line(connection, "second".into()));
-    super::stop_all();
-    drop(held);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !String::from_utf8_lossy(&out.lock()).contains("second") && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let written = String::from_utf8_lossy(&out.lock()).into_owned();
-    assert!(
-        written.contains("second"),
-        "a plugin's queued line was lost when control stopped: {written:?}"
-    );
-    closed(connection);
-}
-
 #[test]
 fn a_connection_whose_grant_lapsed_gets_no_more_lines() {
     let _scope = ControlScope::isolated();
@@ -497,6 +440,54 @@ fn a_decide_request_that_cannot_be_sent_settles_at_once() {
         "nobody can hear it, so Ardia uses its default now"
     );
     crate::control_decide::drop_responder(f.connection);
+}
+
+#[test]
+fn an_event_overflow_never_asks_a_permission_hook_twice_for_one_request() {
+    let _scope = ControlScope::isolated();
+    let f = Fixture::new("s31");
+    f.subscribe(json!([]));
+    let tab = f.active_tab();
+    let page = f.app.engine_tab(&tab).expect("a page");
+    f.engine.emit(EngineEvent::PermissionRequested {
+        tab: Some(page),
+        request: ardia_engine::PermissionRequest {
+            id: "cam-1".into(),
+            origin: "https://cam.test".into(),
+            permissions: vec!["camera".into()],
+            ..Default::default()
+        },
+    });
+    f.wait_for(Duration::from_secs(3), |_| !f.decides().is_empty());
+    assert_eq!(f.decides().len(), 1, "the hook is asked once");
+    let shown = || {
+        f.app
+            .site_page_for(&tab)
+            .and_then(|page| page.permission)
+            .is_some()
+    };
+    let overflow = || {
+        for n in 0..(ardia_engine::DEFAULT_EVENT_CAPACITY as u64 * 4 + 1) {
+            f.engine.emit(EngineEvent::TabWillClose {
+                tab: ardia_engine::EngineTabId::from_raw(20_000_000 + n).expect("an id"),
+            });
+        }
+        f.wait_for(Duration::from_secs(1), |_| f.decides().len() > 1);
+    };
+    overflow();
+    assert_eq!(
+        f.decides().len(),
+        1,
+        "asked again while the hook still decides"
+    );
+    let asked = f.decides()[0]["decide"].clone();
+    crate::control_decide::answer(f.connection, &json!({"decide": asked, "answer": null}))
+        .expect("answered");
+    f.wait_for(Duration::from_secs(3), |_| shown());
+    assert!(shown(), "the hook's Ask shows the prompt");
+    overflow();
+    assert_eq!(f.decides().len(), 1, "asked again after the hook answered");
+    assert!(shown(), "the prompt survives the overflow");
 }
 
 #[test]

@@ -6,8 +6,10 @@ pub mod devtools_inspect;
 pub mod downloads;
 pub mod extensions;
 pub mod favicons;
+pub mod features;
 pub mod files;
 pub mod history;
+pub mod interceptors;
 pub mod issues;
 pub mod kit;
 pub mod live;
@@ -16,6 +18,7 @@ pub mod media;
 pub mod menus;
 pub mod offscreen;
 pub mod old;
+pub mod page_window_drag;
 #[cfg(test)]
 mod parity;
 pub mod peek;
@@ -395,7 +398,7 @@ pub fn openable_url(value: &str) -> Result<String, String> {
     if url == "about:blank" || internal_page(&url) {
         return Ok(url);
     }
-    if url == "ardia://newtab" || url == "ardia://newtab/" {
+    if ardia_state::tabs::is_new_tab_address(&url) {
         return Ok(String::new());
     }
     match crate::control_decide::url_parts(&url) {
@@ -742,6 +745,10 @@ pub(crate) mod tests {
             "data:text/html,<p>ardia fixture</p>",
             "data:text/html;base64,PHA+YXJkaWEgZml4dHVyZTwvcD4=",
             "chrome://settings",
+            "chrome://settings/cookies",
+            "ardia://settings/cookies",
+            "ardia://flags",
+            "chrome://extensions/shortcuts",
             "chrome-untrusted://ardia-fixture",
             "chrome-extension://abcdefghijklmnopabcdefghijklmnop/page.html",
             "devtools://devtools/bundled/inspector.html",

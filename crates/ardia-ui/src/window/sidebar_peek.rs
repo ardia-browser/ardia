@@ -74,6 +74,7 @@ pub(crate) struct EmptyWindowPeek {
     pub(crate) shown: bool,
     asked: bool,
     new_tab_room: bool,
+    clears_page: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +109,11 @@ impl EmptyWindowPeek {
 
     pub(crate) fn by_hand(&mut self) {
         self.asked = false;
+    }
+
+    pub(crate) fn clears_page(&mut self, peek_out: bool) -> bool {
+        self.clears_page = self.shown || (self.clears_page && peek_out);
+        self.clears_page
     }
 
     pub(crate) fn note_new_tab_room(&mut self, moved: bool) {

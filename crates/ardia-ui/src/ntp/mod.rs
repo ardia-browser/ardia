@@ -162,11 +162,22 @@ pub fn geometry(page: Rect) -> NtpGeometry {
 }
 
 pub fn room_for_peek(layout: &ChromeLayout) -> PeekOverlaps {
-    if !layout.page_clears_peek {
+    let Some(peek) = layout.peek.filter(|_| layout.page_clears_peek) else {
         return PeekOverlaps::default();
-    }
+    };
     let page = layout.page();
-    extras::peek_overlaps(layout.peek.map(|r| (r.x, r.right())), page.x, page.w)
+    let covered = |width: f32| width.clamp(0.0, page.w);
+    if layout.trailing {
+        PeekOverlaps {
+            left: 0.0,
+            right: covered(page.right() - peek.x),
+        }
+    } else {
+        PeekOverlaps {
+            left: covered(peek.right() - page.x),
+            right: 0.0,
+        }
+    }
 }
 
 pub fn moves_for_peek(layout: &ChromeLayout) -> bool {

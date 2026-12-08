@@ -91,20 +91,16 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             .tab(id.as_str())
             .is_some_and(|shown| shown.window_id == window)
     };
-    let tab = if in_window(&tab) {
-        tab
-    } else {
-        match pin_holder {
-            Some(holder)
-                if in_window(&holder)
-                    && state
-                        .active_tab(window.as_str())
-                        .is_some_and(|shown| shown.id == holder) =>
-            {
-                holder
-            }
-            _ => return done(Err(refused("That tab just closed."))),
-        }
+    let swapped_to = pin_holder.filter(|holder| {
+        in_window(holder)
+            && state
+                .active_tab(window.as_str())
+                .is_some_and(|shown| shown.id == *holder)
+    });
+    let tab = match swapped_to {
+        Some(holder) => holder,
+        None if in_window(&tab) => tab,
+        None => return done(Err(refused("That tab just closed."))),
     };
     let id = crate::handoff::next_id();
     let card = HandoffCard {

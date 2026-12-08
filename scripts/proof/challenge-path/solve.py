@@ -153,6 +153,9 @@ def solve(data: Path, tab: str, out: Path, wait: int):
         time.sleep(3)
     found = client.send("tabs.challenge", {"tab": tab})
     (out / "probe-final.json").write_text(json.dumps(found, indent=2))
+    if found.get("state") == "solved":
+        print("solved", flush=True)
+        return 0
     print("not solved", found.get("state"), flush=True)
     return 1
 

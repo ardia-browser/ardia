@@ -268,6 +268,7 @@ pub(crate) fn call_json_with(
     unwrap_value(answer)
 }
 
+#[track_caller]
 pub(crate) fn submit_async<T: Send + 'static>(
     submit: impl FnOnce(*const c_char, u64) -> ffi::Status,
     request: &impl Serialize,

@@ -29,7 +29,8 @@ pub use record::{
     input_waited, keystroke_began, keystroke_handled, latency_band, main_busy_for,
     mark_main_thread, note_input, note_window_input, now_ns, recent_hangs, record,
     record_input_latency, record_latency_since, record_since, set_action_in_flight, span,
-    static_bytes, window_frame_counts, window_frame_mark, window_frames_since, window_opening,
+    static_bytes, trace_named_since, window_frame_counts, window_frame_mark, window_frames_since,
+    window_opening,
 };
 
 pub const ENV: &str = "ARDIA_PROFILE";

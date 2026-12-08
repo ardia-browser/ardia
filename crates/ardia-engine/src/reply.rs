@@ -197,6 +197,21 @@ struct Entry {
     fallback: Option<Waiter>,
     abandoned: bool,
     started: std::time::Instant,
+    origin: &'static std::panic::Location<'static>,
+}
+
+const SLOW_REPLY: std::time::Duration = std::time::Duration::from_millis(100);
+
+fn slow_reply_name(origin: &'static std::panic::Location<'static>) -> &'static str {
+    static NAMES: std::sync::OnceLock<Mutex<HashMap<(&'static str, u32), &'static str>>> =
+        std::sync::OnceLock::new();
+    let mut names = NAMES.get_or_init(|| Mutex::new(HashMap::new())).lock();
+    names
+        .entry((origin.file(), origin.line()))
+        .or_insert_with(|| {
+            let file = origin.file().rsplit('/').next().unwrap_or(origin.file());
+            Box::leak(format!("engine.slow {file}:{}", origin.line()).into_boxed_str())
+        })
 }
 
 pub struct PendingRequests {
@@ -239,6 +254,7 @@ impl PendingRequests {
         self.register_owned(0, Box::new(waiter), None)
     }
 
+    #[track_caller]
     pub fn register_owned(&self, owner: u64, waiter: Waiter, fallback: Option<Waiter>) -> u64 {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         self.waiting.lock().insert(
@@ -249,11 +265,13 @@ impl PendingRequests {
                 fallback,
                 abandoned: false,
                 started: std::time::Instant::now(),
+                origin: std::panic::Location::caller(),
             },
         );
         id
     }
 
+    #[track_caller]
     pub fn register_reply<T: Send + 'static>(
         &'static self,
         decode: impl FnOnce(Completion) -> EngineResult<T> + Send + 'static,
@@ -261,6 +279,7 @@ impl PendingRequests {
         self.register_owned_reply(0, decode)
     }
 
+    #[track_caller]
     pub fn register_owned_reply<T: Send + 'static>(
         &'static self,
         owner: u64,
@@ -285,6 +304,9 @@ impl PendingRequests {
         match entry {
             Some(entry) => {
                 ardia_profile::record_since(ardia_profile::Span::EngineReply, entry.started);
+                if entry.started.elapsed() >= SLOW_REPLY {
+                    ardia_profile::trace_named_since(slow_reply_name(entry.origin), entry.started);
+                }
                 (entry.waiter)(completion());
                 true
             }
@@ -324,6 +346,7 @@ impl PendingRequests {
                                 fallback: None,
                                 abandoned: true,
                                 started: entry.started,
+                                origin: entry.origin,
                             },
                         );
                     }
@@ -413,6 +436,19 @@ mod tests {
     use super::*;
     use futures::executor::block_on;
     use serde_json::json;
+
+    #[test]
+    fn a_slow_reply_is_named_after_the_call_site_that_asked() {
+        let here = std::panic::Location::caller();
+        let name = slow_reply_name(here);
+        assert_eq!(name, format!("engine.slow reply.rs:{}", here.line()));
+        assert!(std::ptr::eq(name, slow_reply_name(here)));
+        let pending = PendingRequests::new();
+        let asked = std::panic::Location::caller().line() + 1;
+        let id = pending.register_owned(0, Box::new(|_| {}), None);
+        let origin = pending.waiting.lock().get(&id).map(|entry| entry.origin);
+        assert_eq!(origin.map(std::panic::Location::line), Some(asked));
+    }
 
     #[test]
     fn ready_replies_resolve_once() {

@@ -467,6 +467,7 @@ struct Read {
     facts: Vec<Value>,
     skipped: Vec<&'static str>,
     policy: bool,
+    blind: bool,
 }
 
 impl Read {
@@ -494,6 +495,9 @@ async fn read_session(
     let tree = match session.send("Page.getFrameTree", json!({}), child).await {
         Ok(tree) => tree,
         Err(problem) => {
+            if child.is_none() && matches!(refusal(&problem), Refusal::Other) {
+                read.blind = true;
+            }
             read.note(&problem);
             return None;
         }
@@ -603,6 +607,13 @@ async fn read_all(session: &Session, expression: &str) -> Found {
         .and_then(|tree| loader_of(&tree));
     let mut found = merged(&read.facts);
     found.skipped = read.skipped;
+    if read.blind && !found.present() {
+        return Found {
+            skipped: found.skipped,
+            frames: found.frames,
+            ..Found::because("failed")
+        };
+    }
     if before.is_some() && after.is_some() && before != after {
         return Found {
             stale: true,
@@ -1058,6 +1069,8 @@ mod tests {
         );
         record(&tab, &Found::because("timeout"));
         assert!(shown(&tab), "a probe that didn't finish changes nothing");
+        record(&tab, &Found::because("failed"));
+        assert!(shown(&tab), "a read that couldn't see the page changes nothing");
         record(&tab, &Found::default());
         assert!(!shown(&tab));
         assert_eq!(seen_row(tab.as_str()), Value::Null);

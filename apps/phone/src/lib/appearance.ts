@@ -17,7 +17,7 @@ export const INTERFACE_STYLE_NAMES: Record<InterfaceStyleChoice, string> = { gla
 export const SCHEME_NAMES: Record<SchemeChoice, string> = { matchMac: "Match My Mac", system: "System", light: "Light", dark: "Dark" };
 export const BAR_MATCH_WORDS = { title: "Match Bar to Page", footer: "When off, the bar stays light or dark with the app." } as const;
 
-export const BAR_TINT_WORDS = { title: "Bar Tint", footer: "Uses the current Space's color. The start page stays clear, since its background already has the color." } as const;
+export const BAR_TINT_WORDS = { title: "Bar Tint", footer: "Gives the bar's glass the current Space's color. The start page stays clear, since its background already has the color." } as const;
 export const PLUS_MENU_TINT_WORDS = { title: "Tint New Tab Menu" } as const;
 export const BAR_TINT_NAMES: Record<BarTint, string> = { bar: "Whole Bar", plus: "New Tab Button", none: "None" };
 

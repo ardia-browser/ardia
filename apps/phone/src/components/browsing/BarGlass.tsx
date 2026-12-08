@@ -3,7 +3,7 @@ import type { StyleProp, ViewStyle } from "react-native";
 import { usePreferences } from "../../state/settings/store";
 import { GlassGroup, glassGroupIsNative, SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
 import { barUsesSystemGlass, inkOnGlass, type PlusTint } from "./barGlassRules";
-import { BarGlyphTintProvider, useBarTint, useBarTintScope } from "./barTint";
+import { useBarTint, useBarTintScope } from "./barTint";
 import { ChromeSurface, floatingBarLayout, SurfaceInkProvider, useDesign, useTheme } from "../ui";
 
 export const BAR_GLASS_MERGE = 12;
@@ -42,9 +42,7 @@ export function BarGlass({ tint, ...props }: BarGlassProps) {
       shownMs={props.shownMs ?? 0}
       onInkChange={(event) => setGlassDark(event.nativeEvent.dark)}
     >
-      <SurfaceInkProvider dark={inkOnGlass(incognito, glassDark, theme.dark)}>
-        <BarGlyphTintProvider color={tint === undefined ? side.glyph : null}>{props.children}</BarGlyphTintProvider>
-      </SurfaceInkProvider>
+      <SurfaceInkProvider dark={inkOnGlass(incognito, glassDark, theme.dark)}>{props.children}</SurfaceInkProvider>
     </SystemGlass>
   );
 }

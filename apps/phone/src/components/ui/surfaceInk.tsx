@@ -50,14 +50,6 @@ export function useSurfaceInk(): SurfaceInk {
 
 export const useOnPlate = () => useContext(SurfaceInkContext) !== null;
 
-const BarGlyphTintContext = createContext<string | null>(null);
-
-export function BarGlyphTintProvider({ color, children }: { color: string | null; children?: ReactNode }) {
-  return <BarGlyphTintContext.Provider value={color}>{children}</BarGlyphTintContext.Provider>;
-}
-
-export const useBarGlyphTint = () => useContext(BarGlyphTintContext);
-
 export function PlateInk({ children }: { children: (ink: SurfaceInk) => ReactNode }) {
   return <>{children(useSurfaceInk())}</>;
 }

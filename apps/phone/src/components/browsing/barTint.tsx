@@ -1,11 +1,8 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { usePreferences } from "../../state/settings/store";
-import { systemGlassIsNative } from "../../platform/systemGlass";
-import { barTintFor, barUsesSystemGlass, UNTINTED, type BarTintPart, type PlusTint } from "./barGlassRules";
+import { barTintFor, UNTINTED, type BarTintPart, type PlusTint } from "./barGlassRules";
 import { plusMenuSpace } from "../../lib/menuTint";
-import { useDesign, useProfileLook, useTheme } from "../ui";
-
-export { BarGlyphTintProvider, useBarGlyphTint } from "../ui";
+import { useProfileLook, useTheme } from "../ui";
 
 type BarTintScope = "bar" | "untinted" | null;
 
@@ -30,9 +27,8 @@ export function usePlusMenuSpace(incognito: boolean): string | null {
 export function useBarTint(part: BarTintPart, incognito: boolean): PlusTint {
   const look = useProfileLook();
   const theme = useTheme();
-  const systemGlass = barUsesSystemGlass(systemGlassIsNative(), useDesign(), usePreferences((p) => p.interfaceStyle));
   const choice = usePreferences((p) => p.barTint);
   const scope = useBarTintScope();
   if (incognito || scope === "untinted") return UNTINTED;
-  return barTintFor(choice, part, look.isNeutral, look.tint, theme.dark, systemGlass);
+  return barTintFor(choice, part, look.isNeutral, look.tint, theme.dark);
 }

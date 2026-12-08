@@ -55,6 +55,8 @@ function washOf(space: Oklch, dark: boolean): string {
   return `${solid}${toHex([band.alpha * 255]).slice(1)}`;
 }
 
+export const spaceWash = (space: string, dark: boolean) => washOf(toOklch(space), dark);
+
 export function menuTint(space: string, dark: boolean): MenuTint {
   const color = toOklch(space);
   return { accent: readableAccent(color, dark), wash: washOf(color, dark) };

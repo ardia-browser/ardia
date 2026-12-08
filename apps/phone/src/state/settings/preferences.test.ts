@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { importPreferences } from "../legacy/importRules.ts";
-import { acceptsPreference, clampGlassClarity, clampPageCornerRadius, defaultPreferences, GLASS_CLARITY_STANDARD, LEGACY_PLUS_TINT_KEY, PAGE_CORNER_RADIUS, parsePreferences, PREFERENCE_KEYS, serializePreference } from "./preferences.ts";
+import { acceptsPreference, clampGlassClarity, clampPageCornerRadius, defaultPreferences, GLASS_CLARITY_STANDARD, PAGE_CORNER_RADIUS, parsePreferences, PREFERENCE_KEYS, serializePreference } from "./preferences.ts";
 
 test("both phones default to folding the bottom bar into the pill on scroll, including missing or invalid saved values", () => {
   for (const platform of [undefined, "ios", "android"]) {
@@ -130,25 +130,21 @@ test("Clear data on exit is off by default on every phone and saved under its ow
   assert.equal(acceptsPreference("clearsDataOnExit", "false"), true);
 });
 
-test("Bar Tint tints the New Tab Button by default, on existing installs too, and is saved under its own key", () => {
-  for (const platform of [undefined, "ios", "android"]) assert.equal(parsePreferences({}, platform).barTint, "plus");
-  assert.equal(defaultPreferences().barTint, "plus");
+test("Bar Tint tints nothing by default, on existing installs too, and is saved under its own key", () => {
+  for (const platform of [undefined, "ios", "android"]) assert.equal(parsePreferences({}, platform).barTint, "none");
+  assert.equal(defaultPreferences().barTint, "none");
   assert.equal(PREFERENCE_KEYS.barTint, "settings.barTint");
   assert.equal(serializePreference<"barTint">("bar"), "bar");
   for (const choice of ["bar", "plus", "none"] as const) assert.equal(parsePreferences({ "settings.barTint": choice }).barTint, choice);
-  for (const junk of ["", "whole", "true", "Bar"]) assert.equal(parsePreferences({ "settings.barTint": junk }).barTint, "plus", junk);
+  for (const junk of ["", "whole", "true", "Bar"]) assert.equal(parsePreferences({ "settings.barTint": junk }).barTint, "none", junk);
   assert.equal(acceptsPreference("barTint", "none"), true);
   assert.equal(acceptsPreference("barTint", "false"), false);
 });
 
-test("the old Tint New Tab Button switch carries over: on tints the New Tab Button, off tints nothing, and a saved Bar Tint wins", () => {
-  assert.equal(LEGACY_PLUS_TINT_KEY, "settings.tintNewTabButton");
-  assert.equal(parsePreferences({ [LEGACY_PLUS_TINT_KEY]: "true" }).barTint, "plus");
-  assert.equal(parsePreferences({ [LEGACY_PLUS_TINT_KEY]: "false" }).barTint, "none");
-  for (const junk of ["", "off", "0", "FALSE"]) assert.equal(parsePreferences({ [LEGACY_PLUS_TINT_KEY]: junk }).barTint, "plus", junk);
-  assert.equal(parsePreferences({ [LEGACY_PLUS_TINT_KEY]: "false", "settings.barTint": "bar" }).barTint, "bar");
-  assert.equal(parsePreferences({ [LEGACY_PLUS_TINT_KEY]: "true", "settings.barTint": "none" }).barTint, "none");
-  assert.equal(parsePreferences({ [LEGACY_PLUS_TINT_KEY]: "false", "settings.barTint": "junk" }).barTint, "none");
+test("the old Tint New Tab Button switch was on by default, so a stored value of either kind leaves Bar Tint at None", () => {
+  for (const legacy of ["true", "false", "", "junk"]) assert.equal(parsePreferences({ "settings.tintNewTabButton": legacy }).barTint, "none", legacy);
+  assert.equal(parsePreferences({ "settings.tintNewTabButton": "true", "settings.barTint": "plus" }).barTint, "plus");
+  assert.equal(parsePreferences({ "settings.tintNewTabButton": "false", "settings.barTint": "bar" }).barTint, "bar");
 });
 
 test("Tint New Tab Menu is off by default and is saved under its own key", () => {

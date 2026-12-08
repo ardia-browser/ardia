@@ -81,7 +81,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   dynamicColors: null,
   materialYou: false,
   barMatchesPage: true,
-  barTint: "plus",
+  barTint: "none",
   tintsNewTabMenu: false,
   interfaceStyle: "glass",
   schemeChoice: "matchMac",
@@ -165,7 +165,6 @@ function storedPresetThemes(raw: string): PresetThemes | undefined {
   }
 }
 
-export const LEGACY_PLUS_TINT_KEY = "settings.tintNewTabButton";
 
 const flag = (raw: string) => (raw === "true" ? true : raw === "false" ? false : undefined);
 
@@ -217,10 +216,6 @@ export function parsePreferences(stored: Record<string, string>, platform?: stri
     if (raw === undefined) continue;
     const value = PARSERS[name](raw);
     if (value !== undefined) out[name] = value;
-  }
-  if (PARSERS.barTint(stored[PREFERENCE_KEYS.barTint] ?? "") === undefined) {
-    const tintedPlus = flag(stored[LEGACY_PLUS_TINT_KEY] ?? "");
-    if (tintedPlus !== undefined) out.barTint = tintedPlus ? "plus" : "none";
   }
   return out as Preferences;
 }

@@ -23,7 +23,7 @@ import { TabsMenuTrigger } from "./tabsMenu";
 import { AddressMenuTrigger, BrowsingPlusMenuTrigger } from "./addressMenu";
 import { display } from "../../state/search/omnibox";
 import type { BrowserTab } from "../../state/tabs/tabModels";
-import { BarInkSymbol, BarPlusGlyph, capsule, chromeLayout, floatingBarLayout, LoadWash, PlateInk, PressInPlace, Symbol, useReduceMotion, useWashTint, type ColorRoles, type LoadWashValues } from "../ui";
+import { BarPlusGlyph, capsule, chromeLayout, floatingBarLayout, LoadWash, PlateInk, PressInPlace, Symbol, useReduceMotion, useWashTint, type ColorRoles, type LoadWashValues } from "../ui";
 import { newTabLabel } from "./barWords";
 import { openPageMenuFrom } from "./pageMenuOpener";
 import { privateMark } from "../ui/IncognitoSpecs";
@@ -341,7 +341,7 @@ export function FloatingBar({ tab, preview = null, standsIn = false, privateLook
         {squeezed ? null : <DownloadIndicator testID="floatingBarDownloads" />}
         <PressInPlace ref={menuButton} label={squeezed ? `Page Menu, ${spokenAddress(address)}` : "Page Menu"} busy={squeezed ? squeezedBusy : undefined} onPress={() => openPageMenuFrom(() => menuButton.current, onMore)} onPressIn={haptics.barPress} round style={styles.menu}>
           <Animated.View style={[styles.menuGlyph, dotsFade]}>
-            <BarInkSymbol name="ellipsis" size={floatingBarLayout.menuSymbol} />
+            <PlateInk>{(plate) => <Symbol name="ellipsis" size={floatingBarLayout.menuSymbol} color={plate.chrome.foreground} />}</PlateInk>
           </Animated.View>
           {squeeze && address.insecure ? (
             <Animated.View style={[styles.menuGlyph, styles.menuLock, lockFade]}>
@@ -597,7 +597,7 @@ export function FloatingPlusButton({ tab, dark, testID, glass, glyphs, fold = nu
               <Animated.View collapsable={false} style={foldGlyphs}>
                 <PressedGlyph>
                   <Animated.View testID={`${testID}Glyphs`} nativeID={faceId} collapsable={false} pointerEvents="none" style={[glyphs, liftedGlyph]}>
-                    <PlateInk>{(plate) => <BarPlusGlyph testID={`${testID}Glyph`} color={plusTint.glyph ?? plate.chrome.foreground} />}</PlateInk>
+                    <PlateInk>{(plate) => <BarPlusGlyph testID={`${testID}Glyph`} color={plate.chrome.foreground} />}</PlateInk>
                   </Animated.View>
                 </PressedGlyph>
               </Animated.View>

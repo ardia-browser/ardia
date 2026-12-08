@@ -4,7 +4,7 @@ import Animated, { Easing, runOnJS, useAnimatedStyle, useReducedMotion, useShare
 import { usePreferences } from "../../state/settings/store";
 import { SystemGlass, systemGlassIsNative } from "../../platform/systemGlass";
 import { inkOnGlass } from "./barGlassRules";
-import { BarGlyphTintProvider, useBarTint, useBarTintScope } from "./barTint";
+import { useBarTint, useBarTintScope } from "./barTint";
 import { carriedFadeMs, carriedTravel, chromeUsesSystemGlass, systemGlassRadius } from "./chromeGlassRules";
 import { ChromeSurface, SurfaceInkProvider, useDesign, useTheme } from "../ui";
 import type { ChromeStyle } from "../../lib/appearance";
@@ -28,9 +28,7 @@ export function ChromeGlass({ tint, nativeID, ...props }: ChromeGlassProps) {
   const glassTint = barTint && tint === undefined ? side.glass : tint;
   const carries = props.carriesContent === true && props.shown !== undefined;
   const ink = (
-    <SurfaceInkProvider dark={inkOnGlass(incognito, glassDark, theme.dark)}>
-      <BarGlyphTintProvider color={barTint ? side.glyph : null}>{props.children}</BarGlyphTintProvider>
-    </SurfaceInkProvider>
+    <SurfaceInkProvider dark={inkOnGlass(incognito, glassDark, theme.dark)}>{props.children}</SurfaceInkProvider>
   );
   const glass = (
     <SystemGlass

@@ -97,7 +97,7 @@ export function PlusMenuButton({ width, label, testID, dark, incognito = false, 
           <View nativeID={morphIds?.anchor} style={size}>
           <PlusSurface testID={testID} shape={width === size.height ? "circle" : "capsule"} cornerRadius={capsule(size.height)} incognito={incognito} dark={dark} shown={glassShown} shownMs={glassShownMs} tint={tint.glass} style={[styles.centered, size]}>
             <PressedFadingGlyphs testID={`${testID}Glyph`} nativeID={morphIds?.face} collapsable={false} pointerEvents="none" fade={glyphFade}>
-              <PlateInk>{(plate) => <BarPlusGlyph color={tint.glyph ?? plate.roles.label} />}</PlateInk>
+              <PlateInk>{(plate) => <BarPlusGlyph color={plate.roles.label} />}</PlateInk>
             </PressedFadingGlyphs>
           </PlusSurface>
           </View>

@@ -654,9 +654,10 @@ unreadable value reads as no profile at all). Private profiles stay out as befor
 
 - **Lists leave the others out.** `windows`, `tabs.list`, `workspace` (its spaces, profiles, groups and tabs), `apply`'s
   refs, `profiles.list` (and `sharesDataWith`), `history`, `pins.*`, splits, Peek and `media.*` see only tabs, groups
-  and windows of chosen profiles; a window showing another profile is left out whole. Events follow: no tab, window,
-  Peek, `profile.changed` or `profile.switched` event about another profile, and no `download.changed` or
-  `bookmarks.changed` at all.
+  and windows of chosen profiles; a window showing another profile is left out whole, but a chosen profile's tab in it
+  stays reachable by id (a tab is judged by its own profile). Events follow: no tab, window, Peek, `profile.changed`
+  or `profile.switched` event about another profile, no `download.changed` or `bookmarks.changed` at all, and the
+  `app.launched` replay lists only windows the command can use now.
 - **Acting on another profile answers `refused`** "Tab t1 is outside the profiles the ardia command can use (Settings ›
   Advanced › Profiles the ardia command can use)." for a tab, group, window or profile id: `tabs.*`, `windows.*`,
   `devtools.*`, `apply` (including `tab.move`/`group.move` into another profile), `windows.switchProfile`,
@@ -669,8 +670,17 @@ unreadable value reads as no profile at all). Private profiles stay out as befor
   plugin methods) answers `refused` "… is off while the command is limited to some profiles", and so does a method
   added later until it is listed. `run` refuses `newWindow`, `newLittleArdia`, `reopenClosedWindow`,
   `clearRecentlyClosed`, `mergeAllWindows`, `nextProfile` and `previousProfile`.
+- **Changing the choice ends work for profiles taken away.** A request whose answer arrives after the choice changed
+  answers `refused` "The profiles the ardia command can use changed while this request ran, so its answer was dropped;
+  ask again", whatever it waited on. `devtools.*` sessions and logpoints on a tab now outside end at once
+  (`devtools.detached` with reason `outsideProfiles`, and the engine session is closed); `history.search` checks its
+  profile again when the engine answers.
+- **`link.opening` hooks of the command aren't asked** while some profiles are chosen, since the profile a link opens
+  in isn't known when the hook would see it; local rules and plugins still decide.
 - **The DevTools token follows** (› The DevTools token). The app tells the engine which profile folders are chosen
   (`ac_cli_token_profiles {profiles: [folder…] | null}`); a folder shared by a chosen and an unchosen profile stays out.
+  An engine that can't take the limit (one older than `ac_cli_token_profiles`) has its control server restarted once
+  per refused choice, which cuts every token it already gave out, and then hands out none.
   Plugins inside Ardia (connection 0) skip the method list but get the same filtered lists and refusals.
 
 ## Plugin sessions

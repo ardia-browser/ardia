@@ -1115,6 +1115,7 @@ impl AppCoordinator {
         let hook = match found {
             None | Some(Found::Verdict(None)) => return then(self, None),
             Some(Found::Verdict(verdict)) => return then(self, verdict),
+            Some(Found::Program(_)) if profile_scope::limited(&state) => return then(self, None),
             Some(Found::Program(hook)) => hook,
         };
         let data = program_data(&hook, shown);
@@ -2026,6 +2027,44 @@ mod tests {
             drop_responder(connection);
         }
         crate::control_events::closed(9001);
+    }
+
+    #[test]
+    fn a_limited_ardia_command_is_never_asked_where_a_link_opens() {
+        let _serial = serial();
+        let doc = json!({"hooks": [{"name": "Links", "on": "link.opening", "run": ["/bin/cat"]}]});
+        let (_dir, app) = crate::automation_rules::tests::coordinator_with_hooks(&doc.to_string());
+        let (loaded, _) = app.active_decide_hooks();
+        assert_eq!(loaded.len(), 1);
+        if let Some(rule) = approval_for(&loaded[0]) {
+            app.approve_rule(&rule.key);
+        }
+        listening(9501);
+        serve_hooks(9501, Some(&doc["hooks"]), &loaded).expect("served");
+        let pending = || with_desk(|desk| desk.pending.len());
+        let before = pending();
+        let ask = |app: &AppCoordinator| {
+            app.decide_link_then("https://a.test/".into(), LinkSource::default(), |_, _| {});
+        };
+        ask(&app);
+        assert_eq!(
+            pending(),
+            before + 1,
+            "with every profile the hook is asked"
+        );
+        app.dispatch_action(ardia_state::actions::Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("cliProfiles", ["nobody"]),
+            from_sync: false,
+        })
+        .expect("limited");
+        ask(&app);
+        assert_eq!(
+            pending(),
+            before + 1,
+            "a limited ardia command was asked about a link that may open in another profile"
+        );
+        drop_responder(9501);
+        crate::control_events::closed(9501);
     }
 
     #[test]

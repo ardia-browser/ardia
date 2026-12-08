@@ -121,6 +121,9 @@ impl Rig {
                         self.app.store().snapshot().settings.cli_control
                     )
                 });
+                if reply.get("event").is_some() && reply.get("id").is_none() {
+                    continue;
+                }
                 assert_eq!(reply["id"], json!(self.next_id));
                 return reply;
             }
@@ -172,6 +175,9 @@ impl Rig {
                         self.app.store().snapshot().settings.cli_control
                     )
                 });
+                if reply.get("event").is_some() && reply.get("id").is_none() {
+                    continue;
+                }
                 assert_eq!(reply["id"], json!(self.next_id));
                 return reply;
             }
@@ -2021,4 +2027,208 @@ fn the_devtools_token_waits_until_the_engine_holds_the_profile_limit() {
     s.rig.until("the engine to lift the limit", |_| {
         (told.lock().last() == Some(&json!({ "profiles": null }))).then_some(())
     });
+}
+
+#[test]
+fn a_devtools_session_ends_when_its_profile_is_taken_away() {
+    let mut s = scoped();
+    s.rig
+        .engine
+        .set_service_handler("ac_cli_devtools_open", |_, _| {
+            Ok(json!({ "session": 901, "targetId": "WORK_TARGET" }))
+        });
+    s.rig
+        .engine
+        .set_service_handler("ac_cli_devtools_send", |_, _| {
+            Ok(json!({ "result": { "value": "synthetic private data" } }))
+        });
+    let attached = s
+        .rig
+        .result("devtools.attach", json!({ "tab": s.work_tab.as_str() }));
+    assert_eq!(attached["session"], 901);
+    s.limit(json!([s.home.as_str()]));
+    let listed = s.rig.result("devtools.sessions", json!({}));
+    let response = s.rig.reply(
+        "devtools.send",
+        json!({
+            "session": 901,
+            "method": "Runtime.evaluate",
+            "params": { "expression": "document.title" }
+        }),
+    );
+    assert!(
+        response.get("error").is_some(),
+        "the ended session still answered Runtime.evaluate: {response}"
+    );
+    assert!(
+        !response.to_string().contains("synthetic private data"),
+        "{response}"
+    );
+    assert!(
+        !mentions(&listed, s.work_tab.as_str()),
+        "the ended session is still listed: {listed}"
+    );
+}
+
+#[test]
+fn a_chosen_profiles_tab_stays_reachable_while_its_window_shows_another_profile() {
+    let mut s = scoped();
+    s.limit(json!([s.home.as_str()]));
+    s.rig
+        .app
+        .dispatch_action(Action::SwitchProfile {
+            window: s.rig.window(),
+            profile: s.work.clone(),
+        })
+        .expect("switch");
+    let reply = s
+        .rig
+        .reply("tabs.get", json!({ "tab": s.home_tab.as_str() }));
+    assert!(
+        reply.get("result").is_some(),
+        "the chosen profile's tab was refused after its window switched profiles: {reply}"
+    );
+}
+
+#[test]
+fn a_history_search_checks_the_profile_again_once_the_engine_answers() {
+    let mut s = scoped();
+    s.rig
+        .engine
+        .set_service_handler("ac_history_query", |_, _| {
+            Ok(json!({ "entries": [{
+                "u": "https://work.private.example/",
+                "t": "synthetic private title",
+                "v": [1.0],
+                "n": 1
+            }] }))
+        });
+    let engine = s.rig.engine.clone();
+    let gate = engine.gate();
+    gate.hold_services(&["ac_history_query"]);
+    s.rig.next_id += 1;
+    let request = json!({
+        "id": s.rig.next_id,
+        "method": "history.search",
+        "params": { "profile": s.work.as_str() }
+    });
+    writeln!(s.rig.writer, "{request}").expect("write");
+    s.rig.until("the held history query", |_| {
+        gate.held()
+            .iter()
+            .any(|held| held.kind.service_name() == Some("ac_history_query"))
+            .then_some(())
+    });
+    s.limit(json!([s.home.as_str()]));
+    gate.stop_holding();
+    gate.release_all();
+    let reply = s.rig.until("the history reply", |rig| {
+        rig.lines.try_recv().ok().flatten()
+    });
+    assert!(
+        !reply.to_string().contains("work.private.example"),
+        "the excluded profile's history was returned: {reply}"
+    );
+    assert_eq!(reply["error"]["code"], "refused", "{reply}");
+}
+
+#[test]
+fn an_engine_that_cannot_limit_the_token_has_its_open_tokens_cut_once() {
+    let mut s = scoped();
+    s.rig
+        .engine
+        .set_service_handler("ac_cli_control", |_, args| {
+            let on = args.get("on").and_then(Value::as_bool) != Some(false);
+            Ok(json!({ "state": if on { "on" } else { "off" }, "connections": 0, "generation": 1 }))
+        });
+    let engine = s.rig.engine.clone();
+    let switched = move || -> Vec<Value> {
+        engine
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                ardia_engine::mock::MockCall::Service { name, args, .. }
+                    if name == "ac_cli_control" && args.get("on").is_some() =>
+                {
+                    Some(args)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let before = switched().len();
+    s.limit(json!([s.home.as_str()]));
+    s.rig.until("the token server to restart", |_| {
+        (switched().len() >= before + 2).then_some(())
+    });
+    assert_eq!(
+        switched()[before..],
+        [json!({ "on": false }), json!({ "on": true })],
+        "a limit the engine couldn't confirm must cut the tokens it already gave out"
+    );
+    s.rig.error("control.devtoolsEndpoint", json!({}));
+    for _ in 0..20 {
+        s.rig.app.pump();
+        s.rig.app.poll_parked();
+    }
+    assert_eq!(
+        switched().len(),
+        before + 2,
+        "the same refused limit restarted the token server again"
+    );
+}
+
+#[test]
+fn an_answer_that_waited_through_a_change_of_profiles_is_dropped() {
+    let mut s = scoped();
+    s.rig
+        .engine
+        .set_service_handler("ac_cli_devtools_open", |_, _| {
+            Ok(json!({ "session": 902, "targetId": "HOME_TARGET" }))
+        });
+    s.rig
+        .engine
+        .set_service_handler("ac_cli_devtools_send", |_, _| {
+            Ok(json!({ "result": { "value": "read before the change" } }))
+        });
+    s.rig
+        .result("devtools.attach", json!({ "tab": s.home_tab.as_str() }));
+    let engine = s.rig.engine.clone();
+    let gate = engine.gate();
+    gate.hold_services(&["ac_cli_devtools_send"]);
+    s.rig.next_id += 1;
+    let request = json!({
+        "id": s.rig.next_id,
+        "method": "devtools.send",
+        "params": { "session": 902, "method": "Runtime.evaluate", "params": {} }
+    });
+    writeln!(s.rig.writer, "{request}").expect("write");
+    s.rig.until("the held DevTools message", |_| {
+        gate.held()
+            .iter()
+            .any(|held| held.kind.service_name() == Some("ac_cli_devtools_send"))
+            .then_some(())
+    });
+    s.limit(json!([s.home.as_str()]));
+    gate.stop_holding();
+    gate.release_all();
+    let reply = s.rig.until("the DevTools reply", |rig| {
+        rig.lines
+            .try_recv()
+            .ok()
+            .flatten()
+            .filter(|line| line.get("id").is_some())
+    });
+    assert_eq!(reply["error"]["code"], "refused", "{reply}");
+    assert!(
+        reply["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("changed while this request ran")),
+        "{reply}"
+    );
+    let still = s.rig.result(
+        "devtools.send",
+        json!({ "session": 902, "method": "Runtime.evaluate", "params": {} }),
+    );
+    assert_eq!(still["result"]["value"], "read before the change");
 }

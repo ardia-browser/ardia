@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ardia_state::{BrowserState, ProfileId, WindowId};
 
@@ -234,13 +235,61 @@ pub fn engine_folders(state: &BrowserState) -> Option<Vec<String>> {
     )
 }
 
+#[derive(Default)]
+pub struct ScopeChanges {
+    changes: AtomicU64,
+    seen: parking_lot::Mutex<Option<Vec<String>>>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TokenProfiles {
     asked: Option<Option<Vec<String>>>,
     applied: Option<Option<Vec<String>>>,
+    cut_for: Option<Vec<String>>,
 }
 
 impl AppCoordinator {
+    pub(crate) fn note_profile_scope(&self, update: &ardia_state::Update) {
+        use ardia_state::Topics;
+        let topics = update.changes.topics;
+        if topics.intersects(Topics::SETTINGS) {
+            let now = update.state.settings.cli_profiles.clone();
+            let changed = {
+                let mut seen = self.profile_scope.seen.lock();
+                let changed = *seen != now;
+                *seen = now;
+                changed
+            };
+            if changed {
+                self.profile_scope.changes.fetch_add(1, Ordering::AcqRel);
+                self.post(|coordinator| coordinator.end_work_outside_profile_scope());
+                return;
+            }
+        }
+        if limited(&update.state) && topics.intersects(Topics::TABS | Topics::PROFILES) {
+            self.post(|coordinator| coordinator.end_work_outside_profile_scope());
+        }
+    }
+
+    pub(crate) fn profile_scope_mark(&self) -> u64 {
+        self.profile_scope.changes.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn changed_scope_refusal(&self, mark: u64) -> Option<ControlError> {
+        (self.profile_scope_mark() != mark && limited(&self.store().snapshot())).then(|| {
+            ControlError::new(
+                "refused",
+                format!(
+                    "The profiles the ardia command can use changed while this request ran, so its answer was dropped; ask again ({SETTING})."
+                ),
+            )
+        })
+    }
+
+    pub(crate) fn end_work_outside_profile_scope(&self) {
+        crate::control_ops::devtools::end_outside_profile_scope(self);
+    }
+
     pub(crate) fn sync_token_profiles(&self) {
         if !self.on_main_thread() {
             self.post(|coordinator| coordinator.sync_token_profiles());
@@ -270,17 +319,42 @@ impl AppCoordinator {
             let Some(coordinator) = weak.upgrade() else {
                 return;
             };
-            let mut bridge = coordinator.bridge.lock();
-            let book = &mut bridge.token_profiles;
-            if book.asked.as_ref() != Some(&wanted) {
-                return;
-            }
-            if applied {
-                book.applied = Some(wanted);
-            } else {
+            let cut = {
+                let mut bridge = coordinator.bridge.lock();
+                let book = &mut bridge.token_profiles;
+                if book.asked.as_ref() != Some(&wanted) {
+                    return;
+                }
+                if applied {
+                    book.applied = Some(wanted);
+                    return;
+                }
                 book.asked = None;
+                book.applied = None;
+                match wanted {
+                    Some(folders) if book.cut_for.as_ref() != Some(&folders) => {
+                        book.cut_for = Some(folders);
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if cut {
+                coordinator.cut_tokens_the_engine_cannot_limit();
             }
         });
+    }
+
+    fn cut_tokens_the_engine_cannot_limit(&self) {
+        if !self.program_control_on() {
+            return;
+        }
+        ardia_telemetry::counts::count("cli_token_profiles_unconfirmed_restarts");
+        self.with_program_control(|book| {
+            book.want(false, None);
+            book.want(true, None);
+        });
+        self.sync_control_server();
     }
 
     pub(crate) fn token_profiles_refusal(&self) -> Option<ControlError> {

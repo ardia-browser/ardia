@@ -536,6 +536,7 @@ pub struct AppCoordinator {
     #[cfg(any(unix, windows))]
     control_socket_start: Mutex<()>,
     pub(crate) file_arms: Arc<crate::file_arms::FileArms>,
+    pub(crate) profile_scope: crate::control_profile_scope::ScopeChanges,
     pub(crate) retiring_owner: u64,
 }
 
@@ -667,6 +668,7 @@ impl AppCoordinator {
             #[cfg(any(unix, windows))]
             control_socket_start: Mutex::new(()),
             file_arms: Arc::default(),
+            profile_scope: Default::default(),
         });
         coordinator.bridge.lock().launch_cards = launch_cards(&coordinator.store.snapshot());
         coordinator.watch_control_writes();
@@ -1351,6 +1353,7 @@ impl AppCoordinator {
         {
             self.post(|coordinator| coordinator.sync_token_profiles());
         }
+        self.note_profile_scope(update);
         if update.changes.topics.intersects(Topics::SETTINGS) {
             self.post(|coordinator| coordinator.sync_control_server());
             self.post(|coordinator| coordinator.note_lifecycle_settings());

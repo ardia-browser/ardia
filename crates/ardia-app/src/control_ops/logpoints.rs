@@ -664,6 +664,23 @@ pub fn inspection_ended(session: i64) {
     }
 }
 
+pub fn drop_outside_profile_scope(state: &ardia_state::BrowserState) {
+    let entries: Vec<(Key, Rc<Held>)> = with_held(|held| {
+        held.iter()
+            .filter(|((_, tab), _)| {
+                state.tab(tab).is_some_and(|t| {
+                    !t.profile_id.is_incognito()
+                        && !crate::control_profile_scope::reaches(state, &t.profile_id)
+                })
+            })
+            .map(|(k, h)| (k.clone(), h.clone()))
+            .collect()
+    });
+    for (key, entry) in entries {
+        release(&key, &entry);
+    }
+}
+
 pub fn drop_for(connection: u64) {
     let entries: Vec<(Key, Rc<Held>)> = with_held(|held| {
         held.iter()

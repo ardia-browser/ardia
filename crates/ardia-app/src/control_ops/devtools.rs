@@ -171,6 +171,58 @@ pub fn owned_session(connection: u64, session: i64) -> Result<Owned, ControlErro
         })
 }
 
+pub const OUTSIDE_PROFILES: &str = "outsideProfiles";
+
+fn outside_profiles(state: &ardia_state::BrowserState, owned: &Owned) -> bool {
+    state.tab(&owned.tab).is_some_and(|t| {
+        !t.profile_id.is_incognito() && !crate::control_profile_scope::reaches(state, &t.profile_id)
+    })
+}
+
+fn outside_refusal(c: &AppCoordinator, session: i64, owned: &Owned) -> Option<ControlError> {
+    if !outside_profiles(&c.store().snapshot(), owned) {
+        return None;
+    }
+    end_outside_profile_scope(c);
+    Some(crate::control_profile_scope::refusal(format_args!(
+        "DevTools session {session} on tab {}",
+        owned.tab
+    )))
+}
+
+fn usable_session(
+    c: &AppCoordinator,
+    connection: u64,
+    session: i64,
+) -> Result<Owned, ControlError> {
+    let owned = owned_session(connection, session)?;
+    match outside_refusal(c, session, &owned) {
+        Some(refusal) => Err(refusal),
+        None => Ok(owned),
+    }
+}
+
+pub fn end_outside_profile_scope(c: &AppCoordinator) {
+    let state = c.store().snapshot();
+    let outside: Vec<(i64, Owned)> = with_sessions(|sessions| {
+        sessions
+            .iter()
+            .filter(|(_, owned)| outside_profiles(&state, owned))
+            .map(|(session, owned)| (*session, owned.clone()))
+            .collect()
+    });
+    for (session, owned) in outside {
+        if !end(session, Some(&owned), json!(OUTSIDE_PROFILES)) {
+            continue;
+        }
+        if let Some(engine) = c.engine() {
+            let close = json!({ "session": session, "owner": owner_of(owned.connection) });
+            drop(engine.call_service("ac_cli_devtools_close", &owned.profile, &close.to_string()));
+        }
+    }
+    super::logpoints::drop_outside_profile_scope(&state);
+}
+
 fn session_of(params: &Value) -> i64 {
     params.get("session").and_then(Value::as_i64).unwrap_or(0)
 }
@@ -281,7 +333,7 @@ fn devtools_send(
 
 fn send(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let session = session_of(&params);
-    let owned = match owned_session(connection, session) {
+    let owned = match usable_session(c, connection, session) {
         Ok(owned) => owned,
         Err(problem) => return done(Err(problem)),
     };
@@ -429,6 +481,11 @@ fn batch(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         Ok(mode) => mode,
         Err(problem) => return done(Err(problem)),
     };
+    if let Ok(owned) = owned_session(connection, session)
+        && let Some(refusal) = outside_refusal(c, session, &owned)
+    {
+        return done(Err(refusal));
+    }
     let Some(engine) = c.engine() else {
         return done(Err(ControlError::new("failed", STOPPED)));
     };
@@ -530,11 +587,13 @@ fn detach(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     });
 }
 
-fn sessions(_c: &AppCoordinator, connection: u64, _params: &Value) -> Result<Value, ControlError> {
+fn sessions(c: &AppCoordinator, connection: u64, _params: &Value) -> Result<Value, ControlError> {
+    let state = c.store().snapshot();
     let mut rows: Vec<(i64, Owned)> = with_sessions(|sessions| {
         sessions
             .iter()
             .filter(|(_, owned)| owned.connection == connection)
+            .filter(|(_, owned)| !outside_profiles(&state, owned))
             .map(|(session, owned)| (*session, owned.clone()))
             .collect()
     });

@@ -233,6 +233,11 @@ fn search(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
                 "The connection closed or control went off before the search finished, so it was dropped.",
             )));
         }
+        if !crate::control_profile_scope::reaches(&c.store().snapshot(), &profile) {
+            return done(Err(crate::control_profile_scope::refusal(format_args!(
+                "Profile {profile}'s history"
+            ))));
+        }
         let scanned: Vec<&Visited> = read.rows.iter().take(HISTORY_SCAN).collect();
         let hits: Vec<&Visited> = if filtered {
             scanned

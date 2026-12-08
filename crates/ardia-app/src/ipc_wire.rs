@@ -133,6 +133,7 @@ fn answer_parsed(
         );
     };
     let _span = ardia_profile::span(ardia_profile::Span::ControlRequest);
+    let scope_mark = coordinator.profile_scope_mark();
     let socket_family = socket_call_field(&method);
     if method == crate::control_protocol::OPEN_QUEUED {
         let answer = coordinator
@@ -269,6 +270,13 @@ fn answer_parsed(
                 ));
             }
         }
+    };
+    let answer = match gate
+        .upgrade()
+        .and_then(|c| c.changed_scope_refusal(scope_mark))
+    {
+        Some(refusal) if answer.is_ok() => Err(refusal),
+        _ => answer,
     };
     note_socket_call(socket_family, &answer);
     reply(id, answer)

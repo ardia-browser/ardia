@@ -225,7 +225,10 @@ pub(crate) fn eligible_tab(state: &BrowserState, tab: &str) -> bool {
         !t.is_incognito()
             && !t.live.peek
             && profile_scope::reaches(state, &t.profile_id)
-            && eligible_kind(state, t.window_id.as_str()).is_some()
+            && state
+                .window(t.window_id.as_str())
+                .and_then(|w| controllable_kind(w))
+                .is_some()
     })
 }
 

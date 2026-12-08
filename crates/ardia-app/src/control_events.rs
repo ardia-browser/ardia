@@ -285,6 +285,23 @@ pub fn record_launch(state: &BrowserState) {
     });
 }
 
+fn launch_seen_now(state: &BrowserState, data: &Value) -> Value {
+    let usable = |w: &&Value| {
+        w.as_str()
+            .is_some_and(|w| eligible_kind(state, w).is_some())
+    };
+    let mut seen = data.clone();
+    if let Some(windows) = data.get("windows").and_then(Value::as_array) {
+        seen["windows"] = Value::Array(windows.iter().filter(usable).cloned().collect());
+    }
+    if let Some(focused) = data.get("focusedWindowId").filter(|w| !w.is_null())
+        && !usable(&focused)
+    {
+        seen["focusedWindowId"] = Value::Null;
+    }
+    seen
+}
+
 fn radix36(mut n: u64) -> String {
     const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
     let mut out = Vec::new();
@@ -1746,7 +1763,7 @@ impl AppCoordinator {
                 book.launch_sent.insert(connection);
                 replay.push((
                     "app.launched",
-                    merged(data.clone(), json!({ "__time": time })),
+                    merged(launch_seen_now(&state, data), json!({ "__time": time })),
                 ));
             }
             if !replay.is_empty() && !abandoned {
@@ -2942,6 +2959,70 @@ mod tests {
             note_document_commit(&state, &TabId::new(text), text, Some(404), None);
             note_url_change(&state, &TabId::new(text), text, None);
         }
+    }
+
+    #[test]
+    fn the_launch_replay_leaves_out_windows_the_ardia_command_lost_since_launch() {
+        use ardia_state::actions::Action;
+        use ardia_state::settings::SettingsPatch;
+        let store = ardia_state::BrowserStore::in_memory(
+            BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(
+                    ardia_state::persistence::session::LoadOptions::default(),
+                ),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("replay"),
+        );
+        let open = |profile| {
+            store
+                .dispatch(Action::OpenWindow {
+                    kind: ardia_state::windows::WindowKind::Main,
+                    profile,
+                    url: None,
+                    frame: None,
+                })
+                .expect("window")
+                .window
+                .expect("window id")
+        };
+        let home_window = open(None);
+        let home = store
+            .snapshot()
+            .window(home_window.as_str())
+            .expect("window")
+            .profile_id
+            .clone();
+        let work = store
+            .dispatch(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .expect("work")
+            .profile
+            .expect("work id");
+        let work_window = open(Some(work));
+        let cached = json!({
+            "windows": [home_window.as_str(), work_window.as_str()],
+            "focusedWindowId": work_window.as_str(),
+            "version": "1"
+        });
+        assert_eq!(launch_seen_now(&store.snapshot(), &cached), cached);
+        store
+            .dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("cliProfiles", [home.as_str()]),
+                from_sync: false,
+            })
+            .expect("limited");
+        assert_eq!(
+            launch_seen_now(&store.snapshot(), &cached),
+            json!({
+                "windows": [home_window.as_str()],
+                "focusedWindowId": null,
+                "version": "1"
+            })
+        );
     }
 
     #[test]

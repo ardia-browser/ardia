@@ -119,6 +119,14 @@ impl PeopleLayer {
         self.rename.as_ref().map(|r| &r.profile)
     }
 
+    #[cfg(test)]
+    pub(crate) fn active_input(&self) -> Option<&Entity<TextInput>> {
+        self.create
+            .as_ref()
+            .map(|sheet| &sheet.input)
+            .or_else(|| self.rename.as_ref().map(|sheet| &sheet.input))
+    }
+
     pub fn picking_for(&self) -> Option<&ProfileId> {
         self.picker.as_ref().map(|p| &p.profile)
     }
@@ -696,6 +704,7 @@ fn sheet_frame(
         .items_center()
         .justify_center()
         .occlude()
+        .child(crate::content::web_slot::page_cover())
         .on_click(cx.listener(|layer, _, _, cx| layer.close(cx)))
         .child(
             crate::primitives::sheets::SheetFocus::new(
@@ -752,6 +761,16 @@ impl Render for PeopleLayer {
             self.rename = None;
         }
         let p = self.look(window).p;
+        if let Some(sheet) = &self.create {
+            sheet
+                .input
+                .update(cx, |input, cx| input.set_style(field_style(&p), cx));
+        }
+        if let Some(sheet) = &self.rename {
+            sheet
+                .input
+                .update(cx, |input, cx| input.set_style(field_style(&p), cx));
+        }
         if let Some(picker) = &self.picker {
             picker.view.update(cx, |view, cx| view.set_palette(p, cx));
         }

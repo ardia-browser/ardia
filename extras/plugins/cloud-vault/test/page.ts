@@ -16,6 +16,8 @@ export class FakeNode {
   shadow: FakeNode | null = null;
   listeners = new Map<string, Listener[]>();
   style: Record<string, string> = {};
+  type = "";
+  form: FakeForm | null = null;
   private text = "";
 
   constructor(page: Page, tagName: string) {
@@ -75,6 +77,22 @@ export class FakeNode {
 
   click(): void {
     for (const listener of this.listeners.get("click") ?? []) listener({ isTrusted: true, preventDefault: () => {}, stopPropagation: () => {} });
+  }
+
+  closest(selector: string): FakeNode | null {
+    const match = (node: FakeNode): boolean => {
+      if (selector === "form") return node instanceof FakeForm;
+      if (selector === 'button,input[type="submit"],input[type="button"]') {
+        return node.tagName === "BUTTON" || (node.tagName === "INPUT" && (node.type === "submit" || node.type === "button"));
+      }
+      return false;
+    };
+    let current: FakeNode | null = this;
+    while (current) {
+      if (match(current)) return current;
+      current = current.parent;
+    }
+    return null;
   }
 
   descendants(): FakeNode[] {
@@ -181,10 +199,31 @@ export class Page {
     return form;
   }
 
-  input(form: FakeForm, type: string): FakeInput {
-    const input = new FakeInput(this, type, form);
-    form.append(input);
+  input(parent: FakeNode, type: string): FakeInput {
+    const input = new FakeInput(this, type, parent instanceof FakeForm ? parent : null);
+    parent.append(input);
     return input;
+  }
+
+  button(parent: FakeNode, type = "submit"): FakeNode {
+    const button = new FakeNode(this, "button");
+    button.type = type;
+    button.form = parent instanceof FakeForm ? parent : null;
+    parent.append(button);
+    return button;
+  }
+
+  typeInput(input: FakeInput, value: string, trusted = true): void {
+    input.value = value;
+    for (const listener of this.documentListeners.get("input") ?? []) listener({ target: input, isTrusted: trusted });
+  }
+
+  clickNode(node: FakeNode, trusted = true): void {
+    for (const listener of this.documentListeners.get("click") ?? []) listener({ target: node, isTrusted: trusted });
+  }
+
+  submitForm(form: FakeForm, trusted = true): void {
+    for (const listener of this.documentListeners.get("submit") ?? []) listener({ target: form, isTrusted: trusted });
   }
 
   focus(node: FakeNode): void {

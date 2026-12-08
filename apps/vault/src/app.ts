@@ -4,7 +4,7 @@ import { VERIFICATION_HOURS, parseKdf } from "./auth.ts";
 import type { Auth } from "./auth.ts";
 import type { VaultRepository } from "./repository.ts";
 import { vaultRoutes } from "./routes.ts";
-import { RateLimiter, bounded, clientIp, corsHeaders, forwardedHeaders, json, secured } from "./security.ts";
+import { BodyBudget, RateLimiter, bounded, clientIp, corsHeaders, forwardedHeaders, json, secured } from "./security.ts";
 
 const HEALTH_PATH = "/healthz";
 const AUTH_PREFIX = "/api/auth/";
@@ -52,6 +52,8 @@ export type AppOptions = {
   clientIpHeader?: string;
   perUserPerMinute?: number;
   perIpPerMinute?: number;
+  maxInflightBodyBytes?: number;
+  maxInflightBodies?: number;
   requireEmailVerification?: boolean;
   now?: () => number;
 };
@@ -62,6 +64,7 @@ export function createApp(options: AppOptions) {
   const perIp = new RateLimiter(options.perIpPerMinute ?? 600, 60_000, now);
   const resends = new RateLimiter(RESENDS_PER_WINDOW, RESEND_WINDOW_MS, now);
   const signUps = new RateLimiter(SIGN_UPS_PER_WINDOW, SIGN_UP_WINDOW_MS, now);
+  const bodyBudget = new BodyBudget(options.maxInflightBodyBytes, options.maxInflightBodies);
   const allowed = new Set(options.allowedOrigins);
   const https = options.baseURL.startsWith("https://");
   const reclaim = options.requireEmailVerification ?? false;
@@ -85,19 +88,34 @@ export function createApp(options: AppOptions) {
     if (isAuth && !authRouteAllowed(request.method, pathname)) return secured(json(404, { error: "not found" }), cors, https);
     const resend = isAuth && pathname === RESEND_PATH ? resends.take(ip ?? "unknown") : null;
     if (resend && !resend.ok) return secured(json(429, { error: "too many requests" }, { "retry-after": String(resend.retryAfter) }), cors, https);
-    const checked = await bounded(request, forwardedHeaders(request.headers, ip));
-    if (!checked) return secured(json(413, { error: "the request is too large" }), cors, https);
+    let checked: Awaited<ReturnType<typeof bounded>>;
+    try {
+      checked = await bounded(request, forwardedHeaders(request.headers, ip), undefined, bodyBudget);
+    } catch {
+      return secured(json(400, { error: "the request body was interrupted" }), cors, https);
+    }
+    if (!checked.ok) {
+      return secured(
+        checked.status === 413
+          ? json(413, { error: "the request is too large" })
+          : json(503, { error: "the vault server is busy" }, { "retry-after": "1" }),
+        cors,
+        https,
+      );
+    }
     let response: Response;
     try {
-      const email = reclaim && pathname === SIGN_UP_PATH ? await validSignUpEmail(checked) : null;
+      const email = reclaim && pathname === SIGN_UP_PATH ? await validSignUpEmail(checked.request) : null;
       if (email) {
         const signUpLimit = signUps.take(ip ?? "unknown");
         if (!signUpLimit.ok) return secured(json(429, { error: "too many requests" }, { "retry-after": String(signUpLimit.retryAfter) }), cors, https);
         await options.repo.reclaimUnverified(email, new Date(now() - UNVERIFIED_RECLAIM_MS));
       }
-      response = isAuth ? await options.auth.handler(checked) : await app.handle(checked);
+      response = isAuth ? await options.auth.handler(checked.request) : await app.handle(checked.request);
     } catch {
       response = json(500, { error: "the vault server hit a problem" });
+    } finally {
+      checked.release();
     }
     return secured(response, cors, https);
   };

@@ -315,3 +315,45 @@ test("a fill whose code is still being made is refused if the vault locks or the
   finish("654321");
   assert.deepEqual(await fine, { ok: true, username: "octo", password: "gh-pass", totp: "654321" });
 });
+
+test("in-form type=button and form-less JS logins capture after trusted password input, while unrelated or unedited fields do not", () => {
+  const page = new Page(ORIGIN);
+  const form = page.form();
+  const user = page.input(form, "email");
+  const pass = page.input(form, "password");
+  const jsButton = page.button(form, "button");
+  const resetButton = page.button(form, "reset");
+  const submitButton = page.button(form, "submit");
+  const outsideButton = page.button(page.root, "button");
+
+  user.value = "octo";
+  pass.value = "script-set";
+  page.clickNode(jsButton);
+  page.submitForm(form);
+  assert.deepEqual(page.sent, []);
+
+  page.typeInput(pass, "typed-1");
+  page.clickNode(outsideButton);
+  page.clickNode(resetButton);
+  assert.deepEqual(page.sent, []);
+
+  page.clickNode(jsButton);
+  assert.deepEqual(structuredClone(page.sent), [{ type: "capture", username: "octo", password: "typed-1" }]);
+
+  page.clickNode(submitButton);
+  page.submitForm(form);
+  assert.equal(page.sent.length, 1);
+
+  page.typeInput(pass, "typed-2");
+  page.clickNode(jsButton);
+  assert.deepEqual(structuredClone(page.sent[1]), { type: "capture", username: "octo", password: "typed-2" });
+
+  const spa = new Page(ORIGIN);
+  const spaUser = spa.input(spa.root, "text");
+  const spaPass = spa.input(spa.root, "password");
+  const spaButton = spa.button(spa.root, "button");
+  spaUser.value = "spa";
+  spa.typeInput(spaPass, "spa-pass");
+  spa.clickNode(spaButton);
+  assert.deepEqual(structuredClone(spa.sent), [{ type: "capture", username: "spa", password: "spa-pass" }]);
+});

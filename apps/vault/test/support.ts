@@ -82,6 +82,8 @@ export type Harness = {
 export type HarnessOptions = {
   perUserPerMinute?: number;
   perIpPerMinute?: number;
+  maxInflightBodyBytes?: number;
+  maxInflightBodies?: number;
   allowedOrigins?: string[];
   authRateLimit?: boolean;
   clientIpHeader?: string;
@@ -107,7 +109,7 @@ export async function harness(store: Store, options: HarnessOptions = {}): Promi
   }
   const allowedOrigins = options.allowedOrigins ?? ["https://allowed.example"];
   const auth = createAuth({ database, secret: SECRET, baseURL: BASE, trustedOrigins: allowedOrigins, rateLimit: options.authRateLimit ?? false, rateLimitStorage: "memory", sendVerificationEmail: options.sendVerificationEmail });
-  const { fetch } = createApp({ auth, repo, secret: SECRET, baseURL: BASE, allowedOrigins, now, perUserPerMinute: options.perUserPerMinute, perIpPerMinute: options.perIpPerMinute, clientIpHeader: options.clientIpHeader, requireEmailVerification: options.requireEmailVerification });
+  const { fetch } = createApp({ auth, repo, secret: SECRET, baseURL: BASE, allowedOrigins, now, perUserPerMinute: options.perUserPerMinute, perIpPerMinute: options.perIpPerMinute, maxInflightBodyBytes: options.maxInflightBodyBytes, maxInflightBodies: options.maxInflightBodies, clientIpHeader: options.clientIpHeader, requireEmailVerification: options.requireEmailVerification });
   return { store, fetch, repo, auth, pool, clock, close: async () => pool?.end() };
 }
 

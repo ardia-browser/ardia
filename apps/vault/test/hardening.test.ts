@@ -117,6 +117,58 @@ test("postgres: a lost key-creation race reads the winner on the transaction's o
   await real.end();
 });
 
+test("concurrent slow request bodies hit the shared in-flight byte and concurrency caps and release them afterwards", async () => {
+  const h = await harness("memory", { maxInflightBodyBytes: 120, maxInflightBodies: 2 });
+  const slowStream = (chunkBytes: number) => {
+    let ctrl!: ReadableStreamDefaultController<Uint8Array>;
+    let sent = false;
+    let markRead!: () => void;
+    const consumed = new Promise<void>((done) => { markRead = done; });
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) { ctrl = controller; },
+      pull(controller) {
+        if (!sent) {
+          sent = true;
+          controller.enqueue(new Uint8Array(chunkBytes).fill(32));
+          return;
+        }
+        markRead();
+      },
+    });
+    return { stream, ctrl, consumed };
+  };
+  const postStream = (stream: ReadableStream<Uint8Array>) =>
+    h.fetch(new Request(`${BASE}/api/auth/sign-in/email`, { method: "POST", headers: { "content-type": "application/json" }, body: stream, duplex: "half" } as RequestInit));
+
+  const first = slowStream(80);
+  const req1 = postStream(first.stream);
+  await first.consumed;
+
+  const second = slowStream(80);
+  const overBytes = await postStream(second.stream);
+  assert.equal(overBytes.status, 503);
+  assert.equal(overBytes.headers.get("retry-after"), "1");
+
+  const third = slowStream(10);
+  const req3 = postStream(third.stream);
+  await third.consumed;
+
+  const fourth = slowStream(10);
+  const overActive = await postStream(fourth.stream);
+  assert.equal(overActive.status, 503);
+
+  first.ctrl.error(new Error("client dropped"));
+  const interrupted = await req1;
+  assert.equal(interrupted.status, 400);
+
+  third.ctrl.close();
+  await req3;
+
+  const after = await call(h, "POST", "/api/auth/sign-in/email", { email: "nobody@example.com", password: "x".repeat(43) });
+  assert.notEqual(after.status, 503);
+  await h.close();
+});
+
 test("service code and tests never bypass the type checker with double casts", () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const bypass = new RegExp(`as ${"unknown"} as|as ${"never"}\\b`);

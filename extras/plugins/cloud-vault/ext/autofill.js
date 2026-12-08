@@ -9,7 +9,7 @@
   let host = null;
   let root = null;
   let anchor = null;
-  let captured = false;
+  let lastCaptured = "";
   let generation = 0;
   let offers = 0;
   let offer = null;
@@ -163,12 +163,15 @@
   );
 
   const capture = (form) => {
-    if (captured) return;
-    const password = passwordsIn(form || document).find((input) => input.value && edited.has(input));
+    const scope = form || document;
+    const password = passwordsIn(scope).find((input) => input.value && edited.has(input) && (form !== null || !input.form));
     if (!password) return;
-    captured = true;
     const username = usernameFor(password);
-    ask({ type: "capture", username: username ? username.value : "", password: password.value });
+    const user = username ? username.value : "";
+    const key = `${user}\0${password.value}`;
+    if (key === lastCaptured) return;
+    lastCaptured = key;
+    ask({ type: "capture", username: user, password: password.value });
   };
 
   document.addEventListener(
@@ -182,8 +185,9 @@
   document.addEventListener(
     "click",
     (event) => {
-      const target = event.target instanceof Element ? event.target.closest('button,input[type="submit"]') : null;
-      if (event.isTrusted && target && target.type === "submit") capture(target.closest("form"));
+      const target = event.target instanceof Element ? event.target.closest('button,input[type="submit"],input[type="button"]') : null;
+      if (!event.isTrusted || !target || target.type === "reset") return;
+      capture(target.form || target.closest("form"));
     },
     true,
   );

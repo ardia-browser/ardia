@@ -2,7 +2,38 @@ import { isIP } from "node:net";
 import type { ServerRequest } from "srvx";
 
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
+export const MAX_INFLIGHT_BODY_BYTES = 16 * 1024 * 1024;
+export const MAX_INFLIGHT_BODIES = 64;
 export const MAX_RATE_KEYS = 50_000;
+
+export class BodyBudget {
+  readonly maxBytes: number;
+  readonly maxActive: number;
+  used = 0;
+  active = 0;
+
+  constructor(maxBytes = MAX_INFLIGHT_BODY_BYTES, maxActive = MAX_INFLIGHT_BODIES) {
+    this.maxBytes = maxBytes;
+    this.maxActive = maxActive;
+  }
+
+  enter(): boolean {
+    if (this.active >= this.maxActive) return false;
+    this.active += 1;
+    return true;
+  }
+
+  reserve(bytes: number): boolean {
+    if (bytes < 0 || this.used + bytes > this.maxBytes) return false;
+    this.used += bytes;
+    return true;
+  }
+
+  leave(bytes: number): void {
+    this.active = Math.max(0, this.active - 1);
+    this.used = Math.max(0, this.used - bytes);
+  }
+}
 
 export const SECURITY_HEADERS: Record<string, string> = {
   "cache-control": "no-store",
@@ -95,28 +126,68 @@ export function secured(response: Response, extra: Record<string, string> | null
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-export async function bounded(request: Request, headers: Headers = request.headers, max = MAX_BODY_BYTES): Promise<Request | null> {
-  if (request.method === "GET" || request.method === "HEAD" || !request.body) return new Request(request.url, { method: request.method, headers });
+export type BoundedResult =
+  | { ok: true; request: Request; release: () => void }
+  | { ok: false; status: 413 | 503 };
+
+const NOOP = () => {};
+
+export async function bounded(
+  request: Request,
+  headers: Headers = request.headers,
+  max = MAX_BODY_BYTES,
+  budget?: BodyBudget,
+): Promise<BoundedResult> {
+  if (request.method === "GET" || request.method === "HEAD" || !request.body) {
+    return { ok: true, request: new Request(request.url, { method: request.method, headers }), release: NOOP };
+  }
   const declared = Number(request.headers.get("content-length") ?? "NaN");
-  if (Number.isFinite(declared) && declared > max) return null;
+  if (Number.isFinite(declared) && declared > max) {
+    await request.body.cancel().catch(() => {});
+    return { ok: false, status: 413 };
+  }
+  if (budget && ((Number.isFinite(declared) && declared > 0 && budget.used + declared > budget.maxBytes) || !budget.enter())) {
+    await request.body.cancel().catch(() => {});
+    return { ok: false, status: 503 };
+  }
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > max) {
-      await reader.cancel();
-      return null;
+  let reserved = 0;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    if (budget) budget.leave(reserved);
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > max) {
+        await reader.cancel().catch(() => {});
+        release();
+        return { ok: false, status: 413 };
+      }
+      if (budget && !budget.reserve(value.byteLength)) {
+        await reader.cancel().catch(() => {});
+        release();
+        return { ok: false, status: 503 };
+      }
+      reserved += value.byteLength;
+      chunks.push(value);
     }
-    chunks.push(value);
+    const body = new Uint8Array(size);
+    let at = 0;
+    for (const chunk of chunks) {
+      body.set(chunk, at);
+      at += chunk.byteLength;
+    }
+    return { ok: true, request: new Request(request.url, { method: request.method, headers, body }), release };
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    release();
+    throw error;
   }
-  const body = new Uint8Array(size);
-  let at = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, at);
-    at += chunk.byteLength;
-  }
-  return new Request(request.url, { method: request.method, headers, body });
 }

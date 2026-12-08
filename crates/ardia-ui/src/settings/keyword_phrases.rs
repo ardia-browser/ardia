@@ -2063,6 +2063,26 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "advanced.cliProfiles",
+        &[
+            "profiles",
+            "limit",
+            "restrict",
+            "keep out",
+            "agent",
+            "cli",
+            "ardia command",
+            "browse",
+            "devtools",
+            "scope",
+            "work",
+            "personal",
+            "which profiles",
+            "chosen profiles",
+            "all profiles",
+        ],
+    ),
+    (
         "advanced.allowedPrograms",
         &[
             "control",

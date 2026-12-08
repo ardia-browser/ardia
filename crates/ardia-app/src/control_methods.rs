@@ -6,6 +6,7 @@ use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, EntryId, TabId, WindowId};
 use serde_json::{Map, Value, json};
 
+use crate::control_profile_scope as profile_scope;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::{ControlError, control_window};
 
@@ -203,8 +204,7 @@ pub fn decision(command: Command) -> Decision {
     listed
 }
 
-pub(crate) fn eligible_kind(state: &BrowserState, window: &str) -> Option<&'static str> {
-    let w = state.window(window)?;
+fn controllable_kind(w: &ardia_state::windows::BrowserWindow) -> Option<&'static str> {
     if w.profile_id.is_incognito() {
         return None;
     }
@@ -215,10 +215,63 @@ pub(crate) fn eligible_kind(state: &BrowserState, window: &str) -> Option<&'stat
     }
 }
 
+pub(crate) fn eligible_kind(state: &BrowserState, window: &str) -> Option<&'static str> {
+    let w = state.window(window)?;
+    controllable_kind(w).filter(|_| profile_scope::reaches(state, &w.profile_id))
+}
+
 pub(crate) fn eligible_tab(state: &BrowserState, tab: &str) -> bool {
     state.tab(tab).is_some_and(|t| {
-        !t.is_incognito() && !t.live.peek && eligible_kind(state, t.window_id.as_str()).is_some()
+        !t.is_incognito()
+            && !t.live.peek
+            && profile_scope::reaches(state, &t.profile_id)
+            && eligible_kind(state, t.window_id.as_str()).is_some()
     })
+}
+
+pub(crate) fn window_out_of_scope(state: &BrowserState, window: &str) -> bool {
+    state.window(window).is_some_and(|w| {
+        controllable_kind(w).is_some() && !profile_scope::reaches(state, &w.profile_id)
+    })
+}
+
+pub(crate) fn tab_out_of_scope(state: &BrowserState, tab: &str) -> bool {
+    state.tab(tab).is_some_and(|t| {
+        !t.is_incognito()
+            && !t.live.peek
+            && state
+                .window(t.window_id.as_str())
+                .is_some_and(|w| controllable_kind(w).is_some())
+            && !eligible_tab(state, tab)
+    })
+}
+
+pub(crate) fn no_tab(
+    state: &BrowserState,
+    id: &str,
+    shown: impl std::fmt::Display,
+) -> ControlError {
+    if tab_out_of_scope(state, id) {
+        return profile_scope::refusal(format_args!("Tab {shown}"));
+    }
+    ControlError::new(
+        "no_window",
+        format!("There's no tab {shown} the ardia command can use."),
+    )
+}
+
+pub(crate) fn no_window(
+    state: &BrowserState,
+    id: &str,
+    shown: impl std::fmt::Display,
+) -> ControlError {
+    if window_out_of_scope(state, id) {
+        return profile_scope::refusal(format_args!("Window {shown}"));
+    }
+    ControlError::new(
+        "no_window",
+        format!("There's no window {shown} the ardia command can use."),
+    )
 }
 
 pub(crate) fn last_focused_eligible(state: &BrowserState) -> Option<WindowId> {
@@ -306,6 +359,9 @@ pub fn plan_run(state: &BrowserState, params: &Value) -> Result<RunPlan, Control
         }
     };
     let command = runnable_command(command_id)?;
+    if let Some(refusal) = profile_scope::command_refusal(state, command_id) {
+        return Err(refusal);
+    }
     let variants: Vec<&str> = command.spec().variants.iter().map(|v| v.arg).collect();
     let arg = match params.get("arg") {
         None | Some(Value::Null) => None,
@@ -327,10 +383,7 @@ pub fn plan_run(state: &BrowserState, params: &Value) -> Result<RunPlan, Control
     if let Some(tab) = params.get("tab").filter(|v| !v.is_null()) {
         let shown = tab.as_str().map_or_else(|| tab.to_string(), str::to_owned);
         let Some(tab) = tab.as_str().filter(|id| eligible_tab(state, id)) else {
-            return Err(ControlError::new(
-                "no_window",
-                format!("There's no tab {shown} the ardia command can use."),
-            ));
+            return Err(no_tab(state, tab.as_str().unwrap_or_default(), shown));
         };
         if command.spec().scope != Scope::Page && !TAB_COMMANDS.contains(&command_id) {
             return Err(ControlError::new(
@@ -377,10 +430,7 @@ pub fn plan_run(state: &BrowserState, params: &Value) -> Result<RunPlan, Control
             .as_str()
             .filter(|id| eligible_kind(state, id).is_some())
         else {
-            return Err(ControlError::new(
-                "no_window",
-                format!("There's no window {shown} the ardia command can use."),
-            ));
+            return Err(no_window(state, window.as_str().unwrap_or_default(), shown));
         };
         return Ok(RunPlan {
             command,
@@ -562,10 +612,7 @@ impl AppCoordinator {
                 Some(WindowId::new(window))
             }
             Some(window) => {
-                return Err(ControlError::new(
-                    "no_window",
-                    format!("There's no window {window} the ardia command can use."),
-                ));
+                return Err(no_window(&before, window, window));
             }
             None => None,
         };

@@ -4,7 +4,10 @@ use std::time::Duration;
 use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
 use serde_json::Value;
 
-use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible};
+use crate::control_methods::{
+    eligible_kind, eligible_tab, last_focused_eligible, no_tab, no_window,
+};
+use crate::control_profile_scope as profile_scope;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
@@ -27,10 +30,7 @@ fn shown_id(id: Option<&Value>) -> String {
 pub fn tab_of(state: &BrowserState, id: Option<&Value>) -> Result<TabId, ControlError> {
     match id.and_then(Value::as_str) {
         Some(found) if eligible_tab(state, found) => Ok(TabId::new(found)),
-        _ => Err(ControlError::new(
-            "no_window",
-            format!("There's no tab {} the ardia command can use.", shown_id(id)),
-        )),
+        named => Err(no_tab(state, named.unwrap_or_default(), shown_id(id))),
     }
 }
 
@@ -43,13 +43,7 @@ pub fn window_of(
         Some(found) if eligible_kind(state, found).is_some_and(|kind| kinds.contains(&kind)) => {
             Ok(WindowId::new(found))
         }
-        _ => Err(ControlError::new(
-            "no_window",
-            format!(
-                "There's no window {} the ardia command can use.",
-                shown_id(id)
-            ),
-        )),
+        named => Err(no_window(state, named.unwrap_or_default(), shown_id(id))),
     }
 }
 
@@ -77,11 +71,15 @@ pub fn window_or_focused(
 
 pub fn profile_arg(state: &BrowserState, id: Option<&Value>) -> Result<ProfileId, ControlError> {
     match id {
-        None | Some(Value::Null) => Ok(ProfileId::new(&state.settings.default_profile_id)),
+        None | Some(Value::Null) => profile_scope::default_profile(state),
         Some(Value::String(found))
             if state.profile(found).is_some() && !ProfileId::new(found).is_incognito() =>
         {
-            Ok(ProfileId::new(found))
+            let profile = ProfileId::new(found);
+            if !profile_scope::reaches(state, &profile) {
+                return Err(profile_scope::refusal(format_args!("Profile {found}")));
+            }
+            Ok(profile)
         }
         Some(other) => Err(ControlError::new(
             "no_window",

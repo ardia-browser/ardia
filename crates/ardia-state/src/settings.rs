@@ -105,8 +105,9 @@ pub const DEFAULT_PAGE_ZOOM_STOPS: [(u16, f64); 11] = [
 pub const MAX_LAUNCH_ACTIONS: usize = 20;
 pub const COMMAND_BAR_START_MAX_TABS: u64 = 50;
 
-const LOCAL_ONLY_KEYS: [&str; 18] = [
+const LOCAL_ONLY_KEYS: [&str; 19] = [
     "cliControl",
+    "cliProfiles",
     "allowJavaScriptFromAppleEvents",
     "extensionSearchEngines",
     "defaultProfileId",
@@ -448,6 +449,7 @@ settings! {
     show_full_url: "showFullUrl" => bool = false, any, true;
     allow_javascript_from_apple_events: "allowJavaScriptFromAppleEvents" => bool = false, any, false;
     cli_control: "cliControl" => bool = false, any, false;
+    cli_profiles: "cliProfiles" => Option<Vec<String>> = None, any, false;
     show_cli_pill: "showCliPill" => bool = true, any, true;
     compact_cli_pill: "compactCliPill" => bool = false, any, true;
     show_bookmarks: "showBookmarks" => bool = true, any, true;
@@ -619,6 +621,12 @@ impl Settings {
         SETTINGS.iter().find(|s| s.key == key)
     }
 
+    pub fn cli_may_use_profile(&self, profile: &str) -> bool {
+        self.cli_profiles
+            .as_ref()
+            .is_none_or(|allowed| allowed.iter().any(|id| id == profile))
+    }
+
     pub fn from_value(raw: Option<&Value>) -> Settings {
         let mut settings = Settings::default();
         let Some(fields) = raw.and_then(Value::as_object) else {
@@ -637,6 +645,11 @@ impl Settings {
         settings.custom_search_engines = custom_engines_from(&settings.custom_search_engines);
         settings.custom_site_searches = custom_site_searches_from(&settings.custom_site_searches);
         settings.keep_site_shortcuts_off_engines();
+        if settings.cli_profiles.is_none()
+            && fields.get("cliProfiles").is_some_and(|v| !v.is_null())
+        {
+            settings.cli_profiles = Some(Vec::new());
+        }
         if fields.get("hideBookmarksBarImport") == Some(&Value::Bool(true)) {
             settings.bookmarks_import_dismissed = true;
         }
@@ -902,8 +915,8 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 144);
-        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
+        assert_eq!(SETTINGS.len(), 145);
+        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 
     #[test]
@@ -1351,5 +1364,37 @@ mod tests {
         assert!(Settings::info("tabLayout").unwrap().synced);
         assert!(!Settings::info("sidebarWidth").unwrap().synced);
         assert_eq!(Settings::info("nope"), None);
+    }
+
+    #[test]
+    fn the_ardia_command_reaches_every_profile_until_some_are_chosen() {
+        assert!(!Settings::info("cliProfiles").unwrap().config_file);
+        assert!(!Settings::info("cliProfiles").unwrap().synced);
+        let all = Settings::default();
+        assert_eq!(all.cli_profiles, None);
+        assert!(all.cli_may_use_profile("default"));
+        assert!(all.cli_may_use_profile("never-seen"));
+        let chosen = Settings::from_value(Some(&json!({"cliProfiles": ["agents"]})));
+        assert!(chosen.cli_may_use_profile("agents"));
+        assert!(!chosen.cli_may_use_profile("default"));
+        assert!(!chosen.cli_may_use_profile("created-later"));
+        let none = Settings::from_value(Some(&json!({"cliProfiles": []})));
+        assert!(!none.cli_may_use_profile("default"));
+        let back = Settings::from_value(Some(&json!({"cliProfiles": null})));
+        assert!(back.cli_may_use_profile("default"));
+    }
+
+    #[test]
+    fn an_unreadable_profile_choice_lets_the_ardia_command_reach_no_profile() {
+        for broken in [
+            json!("agents"),
+            json!([1, 2]),
+            json!({"agents": true}),
+            json!(true),
+        ] {
+            let settings = Settings::from_value(Some(&json!({ "cliProfiles": broken })));
+            assert_eq!(settings.cli_profiles, Some(Vec::new()), "{broken}");
+            assert!(!settings.cli_may_use_profile("default"), "{broken}");
+        }
     }
 }

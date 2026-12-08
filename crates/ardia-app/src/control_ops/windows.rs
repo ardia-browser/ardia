@@ -234,6 +234,7 @@ fn open_little(
 ) -> Result<Value, ControlError> {
     let state = c.store().snapshot();
     let profile = match params.get("profile") {
+        None if crate::control_profile_scope::limited(&state) => Some(profile_arg(&state, None)?),
         None => None,
         given => Some(profile_arg(&state, given)?),
     };
@@ -302,6 +303,9 @@ fn close_in(
         Ok(w) => w,
         Err(problem) => return done(Err(problem)),
     };
+    if let Some(refusal) = crate::control_profile_scope::holds_other_profiles(&state, &w) {
+        return done(Err(refusal));
+    }
     let busy = c
         .engine_window(&w)
         .is_some_and(|engine| c.bridge.lock().closing_windows.contains_key(&engine));

@@ -6,7 +6,9 @@ use ardia_state::model::{PageKind, TabPin};
 use ardia_state::{BrowserState, EntryId, TabId, WindowId};
 use serde_json::{Map, Value, json};
 
-use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible, shown_page};
+use crate::control_methods::{
+    eligible_kind, eligible_tab, last_focused_eligible, no_tab, no_window, shown_page,
+};
 use crate::control_scope::PerScope;
 use crate::control_workspace::window_active;
 use crate::coordinator::AppCoordinator;
@@ -365,14 +367,13 @@ pub fn tab_row(state: &BrowserState, id: &str) -> Value {
 }
 
 fn tab_of(state: &BrowserState, id: Option<&Value>) -> Result<TabId, ControlError> {
-    match id.and_then(Value::as_str) {
+    let named = id.and_then(Value::as_str);
+    match named {
         Some(id) if eligible_tab(state, id) => Ok(TabId::new(id)),
-        _ => Err(ControlError::new(
-            "no_window",
-            format!(
-                "There's no tab {} the ardia command can use.",
-                id.and_then(Value::as_str).unwrap_or("undefined")
-            ),
+        _ => Err(no_tab(
+            state,
+            named.unwrap_or_default(),
+            named.unwrap_or("undefined"),
         )),
     }
 }
@@ -380,10 +381,7 @@ fn tab_of(state: &BrowserState, id: Option<&Value>) -> Result<TabId, ControlErro
 fn window_of(state: &BrowserState, id: &str, kinds: &[&str]) -> Result<WindowId, ControlError> {
     match eligible_kind(state, id) {
         Some(kind) if kinds.contains(&kind) => Ok(WindowId::new(id)),
-        _ => Err(ControlError::new(
-            "no_window",
-            format!("There's no window {id} the ardia command can use."),
-        )),
+        _ => Err(no_window(state, id, id)),
     }
 }
 

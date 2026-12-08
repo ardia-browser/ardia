@@ -346,6 +346,7 @@ pub struct Bridge {
     pub settings_data: crate::settings_data::SettingsData,
     pub settings_services: crate::settings_services::SettingsServices,
     pub program_control: crate::program_control::ProgramControlBook,
+    pub token_profiles: crate::control_profile_scope::TokenProfiles,
     pub control_gate: Arc<crate::control_doorbell::ControlGate>,
     pub prompts: PromptBook,
     pub site: crate::site::SiteBook,
@@ -1343,6 +1344,13 @@ impl AppCoordinator {
         {
             self.note_menu_change();
         }
+        if update
+            .changes
+            .topics
+            .intersects(Topics::SETTINGS | Topics::PROFILES)
+        {
+            self.post(|coordinator| coordinator.sync_token_profiles());
+        }
         if update.changes.topics.intersects(Topics::SETTINGS) {
             self.post(|coordinator| coordinator.sync_control_server());
             self.post(|coordinator| coordinator.note_lifecycle_settings());
@@ -1405,6 +1413,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn boot_session(&self) {
+        self.sync_token_profiles();
         self.sync_control_server();
         self.prewarm_automation_rules();
         self.recover_download_moves_at_launch();

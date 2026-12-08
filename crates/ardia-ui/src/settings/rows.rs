@@ -191,6 +191,7 @@ pub enum Custom {
     ExportBookmarks,
     BlockCategory,
     AllowedPrograms,
+    CliProfiles,
     SearchControlled,
     EngineMode,
     PageEngine,
@@ -1229,6 +1230,9 @@ pub const ROWS: &[Row] = &[
     row("advanced.programControl", Advanced, "Command line and automation", "Let programs control Ardia", Toggle("cliControl"))
         .explains("Programs like the ardia command can act in your signed-in pages.")
         .keys("control cli automation agent stop turn control back on devtools remote debugging control pill let the ardia command control ardia programs you run open read logins ardia command"),
+    row("advanced.cliProfiles", Advanced, "Command line and automation", "Profiles the ardia command can use", Control::Custom(C::CliProfiles))
+        .explains("Programs see and act only in the profiles you tick. A profile you add later stays out until you tick it.")
+        .keys("profiles limit restrict keep out agent cli ardia command browse devtools scope work personal which profiles chosen profiles all profiles"),
     row("advanced.allowedPrograms", Advanced, "Command line and automation", "Programs you let in", Control::Custom(C::AllowedPrograms))
         .explains("A program that isn't part of Ardia asks before it can control Ardia. The ones you allowed for 30 minutes or always are listed here.")
         .keys("control socket allow always allow doorbell revoke programs agent script python cli permission"),

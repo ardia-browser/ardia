@@ -27,6 +27,7 @@
 #include "chrome/browser/ardia/ac_cli_page_signals.h"
 #include "chrome/browser/ardia/ac_cli_token_command.h"
 #include "chrome/browser/ardia/ac_cli_token_policy_internal.h"
+#include "chrome/browser/ardia/ac_cli_token_profiles.h"
 #include "chrome/browser/devtools/devtools_availability_checker.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/browser_context.h"
@@ -89,6 +90,18 @@ uint64_t& ClosedTotal() {
 
 bool OffTheRecord(content::BrowserContext* context) {
   return !context || context->IsOffTheRecord();
+}
+
+TokenProfiles& ReachableProfiles() {
+  static base::NoDestructor<TokenProfiles> profiles;
+  return *profiles;
+}
+
+bool OutsideReachableProfiles(content::BrowserContext* context) {
+  const TokenProfiles& profiles = ReachableProfiles();
+  return !profiles.all() &&
+         (!context ||
+          !profiles.Allows(context->GetPath().BaseName().AsUTF8Unsafe()));
 }
 
 namespace {
@@ -223,6 +236,9 @@ std::optional<std::string_view> TokenClient::Refusal(
   }
   if (params && params->Find("browserContextId")) {
     return "with browserContextId";
+  }
+  if (method == "Target.createTarget" && !ReachableProfiles().all()) {
+    return "while the ardia command is limited to some profiles";
   }
   if (params && params->Find("targetId") &&
       TargetIdRefused(params->FindString("targetId"))) {
@@ -439,7 +455,9 @@ bool TokenRefusedUrl(const GURL& url) {
 
 bool TokenFrameRefused(content::RenderFrameHost* frame) {
   using cli_token_policy_internal::OffTheRecord;
+  using cli_token_policy_internal::OutsideReachableProfiles;
   if (!frame || OffTheRecord(frame->GetBrowserContext()) ||
+      OutsideReachableProfiles(frame->GetBrowserContext()) ||
       frame->GetWebUI() || TokenRefusedUrl(frame->GetLastCommittedURL())) {
     return true;
   }
@@ -449,8 +467,11 @@ bool TokenFrameRefused(content::RenderFrameHost* frame) {
 
 bool TokenContentsRefused(content::WebContents* contents) {
   using cli_token_policy_internal::OffTheRecord;
+  using cli_token_policy_internal::OutsideReachableProfiles;
   if (!contents || contents->IsBeingDestroyed() ||
-      OffTheRecord(contents->GetBrowserContext()) || contents->GetWebUI() ||
+      OffTheRecord(contents->GetBrowserContext()) ||
+      OutsideReachableProfiles(contents->GetBrowserContext()) ||
+      contents->GetWebUI() ||
       TokenRefusedUrl(contents->GetLastCommittedURL()) ||
       TokenRefusedUrl(contents->GetVisibleURL())) {
     return true;
@@ -471,6 +492,8 @@ bool TokenTargetRefused(content::DevToolsAgentHost* host) {
     return TokenContentsRefused(contents);
   }
   return OffTheRecord(host->GetBrowserContext()) ||
+         cli_token_policy_internal::OutsideReachableProfiles(
+             host->GetBrowserContext()) ||
          TokenRefusedUrl(host->GetURL());
 }
 
@@ -495,6 +518,29 @@ std::unique_ptr<ArdiaDevToolsTokenClient> CreateTokenClient(
 
 bool IsTokenClient(content::DevToolsAgentHostClient* root_client) {
   return cli_token_policy_internal::Registry().contains(root_client);
+}
+
+std::optional<int> SetReachableProfiles(
+    std::optional<std::vector<std::string>> folders) {
+  std::optional<bool> changed =
+      cli_token_policy_internal::ReachableProfiles().Set(std::move(folders));
+  if (!changed) {
+    return std::nullopt;
+  }
+  if (!*changed) {
+    return 0;
+  }
+  std::vector<cli_token_policy_internal::TokenClient*> closing;
+  for (const auto& [client, token_client] :
+       cli_token_policy_internal::Registry()) {
+    if (!token_client->closed()) {
+      closing.push_back(token_client);
+    }
+  }
+  for (cli_token_policy_internal::TokenClient* token_client : closing) {
+    token_client->Close();
+  }
+  return static_cast<int>(closing.size());
 }
 
 int CloseTokenClientsOf(std::string_view grant) {

@@ -72,6 +72,8 @@ The `ardia` command drives the Ardia you're running from your terminal, shell sc
 
 The command only reaches Ardia while **Settings › Advanced › Command line and automation › Let programs control Ardia** is on. With it off, commands that talk to Ardia exit with code `2` and say that Ardia can't be reached. Commands that only work on files (`ardia config`, `ardia theme`, `ardia plugins check`) work either way.
 
+To keep programs out of some profiles, set **Settings › Advanced › Command line and automation › Profiles the ardia command can use** to **Chosen profiles** and tick the ones they may use. The command then doesn't see or act on the others' windows, tabs and history, `ardia browse` can't attach to their pages, and anything that would reach every profile at once (downloads, bookmarks, sync) is refused. A profile you add later stays out until you tick it.
+
 <Callout type="warning">
   While control is on, any program you run can fully control Ardia: every tab and page, your signed-in sites and their cookies, and uploads and downloads of any file on your computer. Turn it off when you don't need it.
 </Callout>

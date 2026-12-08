@@ -11,6 +11,7 @@ use futures::channel::oneshot;
 use serde_json::{Map, Value, json};
 
 use crate::control_methods::{eligible_kind, eligible_tab};
+use crate::control_profile_scope as profile_scope;
 use crate::control_scope::{ControlScope, PerScope};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -726,7 +727,10 @@ pub fn opening_eligible(
     window: Option<&WindowId>,
     profile: Option<&ProfileId>,
 ) -> bool {
-    if profile.is_some_and(ProfileId::is_incognito) {
+    if profile.is_some_and(|p| p.is_incognito() || !profile_scope::reaches(state, p)) {
+        return false;
+    }
+    if profile.is_none() && window.is_none() && profile_scope::limited(state) {
         return false;
     }
     window.is_none_or(|w| {
@@ -766,7 +770,7 @@ pub fn profile_named(state: &BrowserState, given: &str) -> Option<ProfileId> {
             })
             .cloned()
     };
-    found.filter(|p| !p.is_incognito())
+    found.filter(|p| !p.is_incognito() && profile_scope::reaches(state, p))
 }
 
 fn open_named(text: &str) -> Option<OpenAs> {
@@ -1322,10 +1326,11 @@ impl AppCoordinator {
         approved: Vec<String>,
         then: impl FnOnce(&AppCoordinator, Option<String>) + 'static,
     ) {
-        if ask
-            .profile
-            .as_deref()
-            .is_some_and(|p| ProfileId::new(p).is_incognito())
+        if profile_scope::limited(&self.store().snapshot())
+            || ask
+                .profile
+                .as_deref()
+                .is_some_and(|p| ProfileId::new(p).is_incognito())
         {
             return then(self, None);
         }

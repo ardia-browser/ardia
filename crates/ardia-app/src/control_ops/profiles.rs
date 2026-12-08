@@ -20,7 +20,11 @@ fn row(s: &BrowserState, id: &ProfileId) -> Value {
     let shares: Vec<&ProfileId> = s
         .profile_order
         .iter()
-        .filter(|other| *other != id && s.engine_profile(other) == engine)
+        .filter(|other| {
+            *other != id
+                && s.engine_profile(other) == engine
+                && crate::control_profile_scope::reaches(s, other)
+        })
         .collect();
     json!({
         "id": id,
@@ -40,7 +44,11 @@ fn row(s: &BrowserState, id: &ProfileId) -> Value {
 fn rows(s: &BrowserState) -> Vec<Value> {
     s.profile_order
         .iter()
-        .filter(|id| s.profiles.contains_key(*id) && !id.is_incognito())
+        .filter(|id| {
+            s.profiles.contains_key(*id)
+                && !id.is_incognito()
+                && crate::control_profile_scope::reaches(s, id)
+        })
         .map(|id| row(s, id))
         .collect()
 }

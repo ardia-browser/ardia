@@ -1724,3 +1724,301 @@ fn turning_control_off_clears_every_file_arm_and_its_copies() {
     );
     assert_eq!(rig.chooser_in(&tab, None), ArmedPanel::NotArmed);
 }
+
+struct Scoped {
+    rig: Rig,
+    home: ardia_state::ProfileId,
+    work: ardia_state::ProfileId,
+    home_tab: TabId,
+    work_window: WindowId,
+    work_tab: TabId,
+}
+
+const OUTSIDE: &str = "outside the profiles the ardia command can use";
+const OFF_WHILE_LIMITED: &str = "off while the command is limited to some profiles";
+
+fn scoped() -> Scoped {
+    let rig = Rig::new();
+    let home = rig
+        .app
+        .store()
+        .snapshot()
+        .window(rig.window().as_str())
+        .expect("the first window")
+        .profile_id
+        .clone();
+    let home_tab = rig.open("https://home.example/");
+    let work = rig
+        .app
+        .dispatch_action(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .expect("profile")
+        .profile
+        .expect("work");
+    let work_window = rig
+        .app
+        .dispatch_action(Action::OpenWindow {
+            kind: ardia_state::windows::WindowKind::Main,
+            profile: Some(work.clone()),
+            url: Some("https://work.example/".into()),
+            frame: None,
+        })
+        .expect("window")
+        .window
+        .expect("work window");
+    for _ in 0..4 {
+        rig.app.pump();
+    }
+    let state = rig.app.store().snapshot();
+    let work_tab = state
+        .window(work_window.as_str())
+        .expect("work window")
+        .tab_ids
+        .iter()
+        .find(|t| state.tab(t.as_str()).is_some_and(|t| t.profile_id == work))
+        .cloned()
+        .expect("work tab");
+    Scoped {
+        rig,
+        home,
+        work,
+        home_tab,
+        work_window,
+        work_tab,
+    }
+}
+
+impl Scoped {
+    fn limit(&self, profiles: Value) {
+        self.rig
+            .app
+            .dispatch_action(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("cliProfiles", profiles),
+                from_sync: false,
+            })
+            .expect("settings");
+        for _ in 0..4 {
+            self.rig.app.pump();
+        }
+    }
+
+    fn refused(&mut self, method: &str, params: Value, why: &str) {
+        let (code, message) = self.rig.error(method, params);
+        assert_eq!(code, "refused", "{method}: {message}");
+        assert!(message.contains(why), "{method}: {message}");
+    }
+
+    fn listed_tabs(&mut self) -> Vec<String> {
+        ids(&self.rig.result("tabs.list", json!({})))
+    }
+
+    fn listed_windows(&mut self) -> Vec<String> {
+        ids(&self.rig.result("windows", json!({})))
+    }
+
+    fn listed_profiles(&mut self) -> Vec<String> {
+        ids(&self.rig.result("profiles.list", json!({})))
+    }
+}
+
+fn ids(rows: &Value) -> Vec<String> {
+    rows.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn mentions(tree: &Value, id: &str) -> bool {
+    match tree {
+        Value::String(text) => text == id,
+        Value::Array(items) => items.iter().any(|item| mentions(item, id)),
+        Value::Object(map) => map.values().any(|value| mentions(value, id)),
+        _ => false,
+    }
+}
+
+#[test]
+fn the_ardia_command_reaches_every_profile_while_its_setting_is_all() {
+    let mut s = scoped();
+    assert!(s.rig.app.store().snapshot().settings.cli_profiles.is_none());
+    let tabs = s.listed_tabs();
+    assert!(tabs.contains(&s.home_tab.to_string()) && tabs.contains(&s.work_tab.to_string()));
+    assert!(s.listed_windows().contains(&s.work_window.to_string()));
+    assert_eq!(s.listed_profiles().len(), 2);
+    let workspace = s.rig.result("workspace", json!({}));
+    assert!(mentions(&workspace, s.work_tab.as_str()));
+    let work_tab = s.work_tab.to_string();
+    assert_eq!(
+        s.rig.result("tabs.get", json!({ "tab": work_tab }))["id"],
+        json!(work_tab)
+    );
+    s.rig.result("downloads.list", json!({}));
+    let main = s.rig.window().to_string();
+    let switched = s.rig.result(
+        "windows.switchProfile",
+        json!({ "window": main, "profile": s.work.as_str() }),
+    );
+    assert_eq!(switched["profile"], json!(s.work.as_str()));
+}
+
+#[test]
+fn a_limited_ardia_command_sees_only_the_profiles_it_was_given() {
+    let mut s = scoped();
+    s.limit(json!([s.home.as_str()]));
+    let tabs = s.listed_tabs();
+    assert!(tabs.contains(&s.home_tab.to_string()), "{tabs:?}");
+    assert!(!tabs.contains(&s.work_tab.to_string()), "{tabs:?}");
+    let windows = s.rig.result("windows", json!({}));
+    assert!(!ids(&windows).contains(&s.work_window.to_string()));
+    assert!(!mentions(&windows, s.work_tab.as_str()));
+    assert!(!mentions(&windows, s.work.as_str()));
+    let workspace = s.rig.result("workspace", json!({}));
+    assert!(!mentions(&workspace, s.work_tab.as_str()));
+    assert!(!mentions(&workspace, s.work.as_str()));
+    assert_eq!(s.listed_profiles(), vec![s.home.to_string()]);
+}
+
+#[test]
+fn a_limited_ardia_command_is_refused_another_profiles_tabs_windows_and_profiles() {
+    let mut s = scoped();
+    s.limit(json!([s.home.as_str()]));
+    let work_tab = s.work_tab.to_string();
+    let work_window = s.work_window.to_string();
+    let main = s.rig.window().to_string();
+    let work = s.work.to_string();
+    s.refused("tabs.get", json!({ "tab": work_tab }), OUTSIDE);
+    s.refused(
+        "tabs.navigate",
+        json!({ "tab": work_tab, "url": "https://elsewhere.example/" }),
+        OUTSIDE,
+    );
+    s.refused("windows.get", json!({ "window": work_window }), OUTSIDE);
+    s.refused("windows.close", json!({ "window": work_window }), OUTSIDE);
+    s.refused(
+        "windows.switchProfile",
+        json!({ "window": main, "profile": work }),
+        OUTSIDE,
+    );
+    s.refused("windows.create", json!({ "profile": work }), OUTSIDE);
+    s.refused(
+        "profiles.update",
+        json!({ "profile": work, "name": "Mine" }),
+        OUTSIDE,
+    );
+    s.refused(
+        "profiles.create",
+        json!({ "name": "Sneaky" }),
+        OFF_WHILE_LIMITED,
+    );
+    s.refused("downloads.list", json!({}), OFF_WHILE_LIMITED);
+    s.refused("bookmarks.list", json!({}), OFF_WHILE_LIMITED);
+    s.refused(
+        "windows.merge",
+        json!({ "window": main }),
+        OFF_WHILE_LIMITED,
+    );
+    s.refused("list_tabs", json!({}), OFF_WHILE_LIMITED);
+    s.refused(
+        "run",
+        json!({ "command": "nextProfile" }),
+        OFF_WHILE_LIMITED,
+    );
+    let home_tab = s.home_tab.to_string();
+    let moved = s.rig.reply(
+        "apply",
+        json!({ "ops": [{ "op": "tab.move", "tabs": [home_tab], "profile": work }] }),
+    );
+    assert!(moved.to_string().contains(OUTSIDE), "{moved}");
+    let state = s.rig.app.store().snapshot();
+    assert_eq!(
+        state.tab(s.home_tab.as_str()).expect("home tab").profile_id,
+        s.home
+    );
+    assert_eq!(
+        state
+            .window(s.rig.window().as_str())
+            .expect("main")
+            .profile_id,
+        s.home
+    );
+    assert_eq!(state.profiles.len(), 2);
+    assert_eq!(
+        s.rig.result("tabs.get", json!({ "tab": home_tab }))["id"],
+        json!(home_tab)
+    );
+}
+
+#[test]
+fn a_limited_ardia_command_leaves_out_profiles_it_was_never_given() {
+    let mut s = scoped();
+    s.limit(json!([s.home.as_str()]));
+    s.rig
+        .app
+        .dispatch_action(Action::CreateProfile {
+            name: "Later".into(),
+            color: None,
+            icon: None,
+        })
+        .expect("profile");
+    s.rig.app.pump();
+    assert_eq!(s.listed_profiles(), vec![s.home.to_string()]);
+    for nobody in [json!([]), json!(["deleted-profile"])] {
+        s.limit(nobody);
+        assert!(s.listed_profiles().is_empty());
+        assert!(s.listed_tabs().is_empty());
+        assert!(s.listed_windows().is_empty());
+        s.refused("windows.create", json!({}), "can't use any profile");
+    }
+    s.refused(
+        "settings.set",
+        json!({ "values": { "cliProfiles": null } }),
+        "cliProfiles isn't a setting",
+    );
+    s.refused(
+        "settings.reset",
+        json!({ "keys": ["cliProfiles"] }),
+        "cliProfiles isn't a setting",
+    );
+    assert!(s.rig.app.store().snapshot().settings.cli_profiles.is_some());
+}
+
+#[test]
+fn the_devtools_token_waits_until_the_engine_holds_the_profile_limit() {
+    let mut s = scoped();
+    s.limit(json!([s.home.as_str()]));
+    let (code, message) = s.rig.error("control.devtoolsEndpoint", json!({}));
+    assert_eq!(code, "failed");
+    assert!(
+        message.contains("hasn't limited the DevTools token"),
+        "{message}"
+    );
+    let told = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let heard = told.clone();
+    s.rig
+        .engine
+        .set_service_handler("ac_cli_token_profiles", move |_, args| {
+            heard.lock().push(args.clone());
+            Ok(json!({ "limited": true, "closed": 0 }))
+        });
+    s.rig.error("control.devtoolsEndpoint", json!({}));
+    s.rig.until("the engine to take the limit", |_| {
+        (!told.lock().is_empty()).then_some(())
+    });
+    assert_eq!(
+        told.lock().last(),
+        Some(&json!({ "profiles": ["Default"] }))
+    );
+    let (_, message) = s.rig.error("control.devtoolsEndpoint", json!({}));
+    assert!(
+        !message.contains("hasn't limited the DevTools token"),
+        "{message}"
+    );
+    s.limit(Value::Null);
+    s.rig.until("the engine to lift the limit", |_| {
+        (told.lock().last() == Some(&json!({ "profiles": null }))).then_some(())
+    });
+}

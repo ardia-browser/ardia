@@ -25,15 +25,11 @@ pub fn now(c: &AppCoordinator) -> Arc<BrowserState> {
 }
 
 pub fn tab_of(state: &BrowserState, id: Option<&Value>) -> Result<Arc<Tab>, ControlError> {
-    id.and_then(Value::as_str)
+    let named = id.and_then(Value::as_str);
+    named
         .filter(|id| eligible_tab(state, id))
         .and_then(|id| state.tab(id).cloned())
-        .ok_or_else(|| {
-            ControlError::new(
-                "no_window",
-                format!("There's no tab {} the ardia command can use.", shown(id)),
-            )
-        })
+        .ok_or_else(|| crate::control_methods::no_tab(state, named.unwrap_or_default(), shown(id)))
 }
 
 pub fn window_of(
@@ -41,14 +37,12 @@ pub fn window_of(
     id: Option<&Value>,
     kinds: &[&str],
 ) -> Result<Arc<BrowserWindow>, ControlError> {
-    id.and_then(Value::as_str)
+    let named = id.and_then(Value::as_str);
+    named
         .filter(|id| eligible_kind(state, id).is_some_and(|k| kinds.contains(&k)))
         .and_then(|id| state.window(id).cloned())
         .ok_or_else(|| {
-            ControlError::new(
-                "no_window",
-                format!("There's no window {} the ardia command can use.", shown(id)),
-            )
+            crate::control_methods::no_window(state, named.unwrap_or_default(), shown(id))
         })
 }
 
@@ -114,11 +108,10 @@ pub fn profile_arg(
     id: Option<&Value>,
 ) -> Result<ardia_state::ProfileId, ControlError> {
     let Some(id) = id.filter(|v| !v.is_null()) else {
-        return Ok(ardia_state::ProfileId::new(
-            state.settings.default_profile_id.as_str(),
-        ));
+        return crate::control_profile_scope::default_profile(state);
     };
-    id.as_str()
+    let profile = id
+        .as_str()
         .map(ardia_state::ProfileId::new)
         .filter(|p| state.profiles.contains_key(p) && !p.is_incognito())
         .ok_or_else(|| {
@@ -126,7 +119,13 @@ pub fn profile_arg(
                 "no_window",
                 format!("There's no profile {}.", shown(Some(id))),
             )
-        })
+        })?;
+    if !crate::control_profile_scope::reaches(state, &profile) {
+        return Err(crate::control_profile_scope::refusal(format_args!(
+            "Profile {profile}"
+        )));
+    }
+    Ok(profile)
 }
 
 pub const PAGE_BYTE_BUDGET: usize = 512 * 1024;

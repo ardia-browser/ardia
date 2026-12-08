@@ -396,6 +396,11 @@ fn remove(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
         }
     }
     for (profile, engine, _) in &groups {
+        if !crate::control_profile_scope::reaches(&s, profile) {
+            return done(Err(crate::control_profile_scope::refusal(format_args!(
+                "Profile {profile}'s history"
+            ))));
+        }
         if !s.profiles.contains_key(profile) || s.engine_profile(profile) != *engine {
             return done(Err(bad(format!(
                 "Profile {profile}'s history moved since that search; search again."

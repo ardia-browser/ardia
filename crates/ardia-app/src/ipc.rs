@@ -388,11 +388,18 @@ impl AppCoordinator {
                 crate::launch_open::LAUNCH_ONLY_REFUSAL,
             ));
         }
-        let answers_while_off = (crate::launch_open::opens_launch_links(method)
-            && self.control_connection_instance(connection))
+        let forwarded_launch = crate::launch_open::opens_launch_links(method)
+            && self.control_connection_instance(connection);
+        let answers_while_off = forwarded_launch
             || (matches!(method, "input" | "profile") && crate::synthetic_input::enabled());
         if !self.program_control_on() && !answers_while_off {
             return Err(ControlError::new("failed", CONTROL_OFF));
+        }
+        if !forwarded_launch
+            && let Some(refusal) =
+                crate::control_profile_scope::method_refusal(&self.store().snapshot(), method)
+        {
+            return Err(refusal);
         }
         Ok(())
     }
@@ -446,6 +453,9 @@ impl AppCoordinator {
         };
         if let Err(problem) = crate::request_ticket::check_write(ticket.as_ref()) {
             return done(Err(problem));
+        }
+        if let Some(refusal) = self.token_profiles_refusal() {
+            return done(Err(refusal));
         }
         let Some(scope) = self.claim_control_token_scope(connection) else {
             return done(Err(ControlError::new("failed", LEFT)));

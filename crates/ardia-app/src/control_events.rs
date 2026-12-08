@@ -1094,7 +1094,10 @@ fn peek_of(state: &BrowserState, window: &WindowId) -> Option<(TabId, Option<Tab
 
 fn peek_data(state: &BrowserState, tab: &TabId, source: Option<&TabId>) -> Option<Value> {
     let t = state.tab(tab.as_str())?;
-    if eligible_kind(state, t.window_id.as_str()).is_none() || t.profile_id.is_incognito() {
+    if eligible_kind(state, t.window_id.as_str()).is_none()
+        || t.profile_id.is_incognito()
+        || !crate::control_profile_scope::reaches(state, &t.profile_id)
+    {
         return None;
     }
     let (url, title) = shown_page(t);
@@ -1325,7 +1328,8 @@ pub fn diff(
             send("settings.changed", json!({ "keys": keys }));
         }
     }
-    if !Arc::ptr_eq(&prev.downloads, &next.downloads) {
+    let limited = crate::control_profile_scope::limited(next);
+    if !limited && !Arc::ptr_eq(&prev.downloads, &next.downloads) {
         let was: HashMap<&str, &ardia_state::downloads::Download> = prev
             .downloads
             .items()
@@ -1357,7 +1361,7 @@ pub fn diff(
     }
     if !Arc::ptr_eq(&prev.profiles, &next.profiles) {
         for (id, p) in next.profiles.iter() {
-            if id.is_incognito() {
+            if id.is_incognito() || !crate::control_profile_scope::reaches(next, id) {
                 continue;
             }
             match prev.profiles.get(id) {
@@ -1382,7 +1386,10 @@ pub fn diff(
             }
         }
         for (id, p) in prev.profiles.iter() {
-            if !id.is_incognito() && !next.profiles.contains_key(id) {
+            if !id.is_incognito()
+                && !next.profiles.contains_key(id)
+                && crate::control_profile_scope::reaches(next, id)
+            {
                 send(
                     "profile.changed",
                     json!({ "profile": id.as_str(), "change": "removed", "name": p.name }),
@@ -1390,7 +1397,7 @@ pub fn diff(
             }
         }
     }
-    if !Arc::ptr_eq(&prev.bookmarks, &next.bookmarks) {
+    if !limited && !Arc::ptr_eq(&prev.bookmarks, &next.bookmarks) {
         for data in bookmark_changes(prev, next) {
             send("bookmarks.changed", data);
         }
@@ -2935,6 +2942,80 @@ mod tests {
             note_document_commit(&state, &TabId::new(text), text, Some(404), None);
             note_url_change(&state, &TabId::new(text), text, None);
         }
+    }
+
+    #[test]
+    fn a_limited_ardia_command_hears_nothing_of_other_profiles() {
+        use ardia_state::actions::{Action, NewTab};
+        use ardia_state::settings::SettingsPatch;
+        let store = ardia_state::BrowserStore::in_memory(
+            BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(
+                    ardia_state::persistence::session::LoadOptions::default(),
+                ),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("heard"),
+        );
+        let first = store
+            .dispatch(Action::OpenWindow {
+                kind: ardia_state::windows::WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .expect("home window")
+            .window
+            .expect("home window id");
+        let home = store
+            .snapshot()
+            .window(first.as_str())
+            .expect("window")
+            .profile_id
+            .clone();
+        store
+            .dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("cliProfiles", [home.as_str()]),
+                from_sync: false,
+            })
+            .expect("limited");
+        let prev = store.snapshot();
+        let work = store
+            .dispatch(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .expect("work")
+            .profile
+            .expect("work id");
+        let work_window = store
+            .dispatch(Action::OpenWindow {
+                kind: ardia_state::windows::WindowKind::Main,
+                profile: Some(work.clone()),
+                url: Some("https://work.example/".into()),
+                frame: None,
+            })
+            .expect("work window")
+            .window
+            .expect("work window id");
+        let home_tab = store
+            .dispatch(Action::NewTab {
+                window: first,
+                tab: NewTab {
+                    url: Some("https://home.example/".into()),
+                    ..NewTab::default()
+                },
+            })
+            .expect("home tab")
+            .tab
+            .expect("home tab id");
+        let next = store.snapshot();
+        let heard = serde_json::to_string(&diff(&prev, &next, &|_| true)).expect("events");
+        assert!(heard.contains(home_tab.as_str()), "{heard}");
+        assert!(!heard.contains(work.as_str()), "{heard}");
+        assert!(!heard.contains(work_window.as_str()), "{heard}");
+        assert!(!heard.contains("work.example"), "{heard}");
     }
 
     #[test]

@@ -1269,7 +1269,7 @@ fn setting_toggle(view: &SettingsWindowView, key: &'static str) -> AnyElement {
 
 fn checklist(
     view: &SettingsWindowView,
-    items: Vec<(&'static str, SharedString, bool, Msg)>,
+    items: Vec<(SharedString, SharedString, bool, Msg)>,
 ) -> AnyElement {
     let p = view.look.p;
     div()
@@ -1279,8 +1279,9 @@ fn checklist(
         .gap(px(6.))
         .children(items.into_iter().map(|(key, label, on, msg)| {
             let emit = view.emit.clone();
+            let selector = key.clone();
             div()
-                .debug_selector(move || format!("check:{key}"))
+                .debug_selector(move || format!("check:{selector}"))
                 .line_height(px(crate::primitives::tokens::line_height::body()))
                 .child(
                     Checkbox::new(SharedString::from(format!("check:{key}")), on, label, &p)
@@ -3349,6 +3350,7 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
         | Custom::PluginList
         | Custom::AppIcon
         | Custom::AllowedPrograms
+        | Custom::CliProfiles
         | Custom::SearchControlled
         | Custom::InstalledExtensions => div().into_any_element(),
         Custom::ExportBookmarks => crate::settings::subpages::export_bookmarks_control(view),
@@ -3356,6 +3358,88 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
             crate::settings::general_subpages::content_blocking_control(view, id)
         }
     }
+}
+
+pub const CLI_PROFILES_ALL: &str = "all";
+pub const CLI_PROFILES_CHOSEN: &str = "chosen";
+
+pub fn cli_profiles_choices() -> Vec<(String, String)> {
+    vec![
+        (CLI_PROFILES_ALL.to_owned(), "All profiles".to_owned()),
+        (CLI_PROFILES_CHOSEN.to_owned(), "Chosen profiles".to_owned()),
+    ]
+}
+
+pub fn cli_profiles_listed(view: &SettingsWindowView) -> Vec<ProfileId> {
+    view.state
+        .profile_order
+        .iter()
+        .filter(|id| !id.is_incognito() && view.state.profile(id.as_str()).is_some())
+        .cloned()
+        .collect()
+}
+
+pub fn cli_profiles_picked(
+    chosen: Option<&[String]>,
+    listed: &[ProfileId],
+    pick: &str,
+) -> Option<Vec<String>> {
+    match (pick, chosen) {
+        (CLI_PROFILES_ALL, _) => None,
+        (_, Some(chosen)) => Some(chosen.to_vec()),
+        (_, None) => Some(listed.iter().map(ToString::to_string).collect()),
+    }
+}
+
+pub fn cli_profiles_ticked(chosen: &[String], profile: &str) -> Vec<String> {
+    if chosen.iter().any(|id| id == profile) {
+        chosen.iter().filter(|id| *id != profile).cloned().collect()
+    } else {
+        chosen.iter().cloned().chain([profile.to_owned()]).collect()
+    }
+}
+
+fn cli_profiles_control(view: &SettingsWindowView) -> (AnyElement, Option<AnyElement>) {
+    let chosen = view.state.settings.cli_profiles.clone();
+    let listed = cli_profiles_listed(view);
+    let current = if chosen.is_some() {
+        CLI_PROFILES_CHOSEN
+    } else {
+        CLI_PROFILES_ALL
+    };
+    let choice = choice_popup(
+        view,
+        "advanced.cliProfiles",
+        current,
+        cli_profiles_choices(),
+        150.,
+        false,
+        |pick| {
+            vec![set(
+                "cliProfiles",
+                cli_profiles_picked(chosen.as_deref(), &listed, pick),
+            )]
+        },
+    );
+    let ticks = chosen.as_ref().map(|chosen| {
+        let items = listed
+            .iter()
+            .filter_map(|id| view.state.profile(id.as_str()))
+            .map(|profile| {
+                let id = profile.id.to_string();
+                let on = chosen.contains(&id);
+                let msg = set("cliProfiles", cli_profiles_ticked(chosen, &id));
+                (
+                    SharedString::from(format!("cliProfiles:{id}")),
+                    SharedString::from(profile.name.clone()),
+                    on,
+                    msg,
+                )
+            })
+            .collect();
+        checklist(view, items)
+    });
+    (choice, ticks)
 }
 
 fn buttons_checklist(view: &SettingsWindowView) -> AnyElement {
@@ -3679,7 +3763,12 @@ fn inline_row(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
                 .iter()
                 .map(|(key, label)| {
                     let on = bool_value(settings, key);
-                    (*key, rows::shown_keys(label), on, set(key, !on))
+                    (
+                        SharedString::from(*key),
+                        rows::shown_keys(label),
+                        on,
+                        set(key, !on),
+                    )
                 })
                 .collect();
             row_shell(view, row, None, Some(checklist(view, items)), None)
@@ -3719,6 +3808,10 @@ fn inline_row(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
                         }),
                 )
                 .into_any_element()
+        }
+        Control::Custom(Custom::CliProfiles) => {
+            let (choice, chosen) = cli_profiles_control(view);
+            row_shell(view, row, Some(choice), chosen, None)
         }
         Control::Custom(Custom::InstalledExtensions) => {
             let shell = row_shell(view, row, None, None, None);
@@ -4343,6 +4436,32 @@ pub fn sync_section(view: &SettingsWindowView) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn choosing_profiles_starts_from_every_profile_and_ticks_one_at_a_time() {
+        let listed = [
+            ardia_state::ProfileId::new("default"),
+            ardia_state::ProfileId::new("work"),
+        ];
+        assert_eq!(
+            super::cli_profiles_picked(None, &listed, super::CLI_PROFILES_CHOSEN),
+            Some(vec!["default".to_owned(), "work".to_owned()])
+        );
+        let chosen = vec!["work".to_owned()];
+        assert_eq!(
+            super::cli_profiles_picked(Some(&chosen), &listed, super::CLI_PROFILES_CHOSEN),
+            Some(chosen.clone())
+        );
+        assert_eq!(
+            super::cli_profiles_picked(Some(&chosen), &listed, super::CLI_PROFILES_ALL),
+            None
+        );
+        assert_eq!(
+            super::cli_profiles_ticked(&chosen, "default"),
+            vec!["work".to_owned(), "default".to_owned()]
+        );
+        assert!(super::cli_profiles_ticked(&chosen, "work").is_empty());
+    }
+
     #[test]
     fn a_switch_names_its_shortcut_the_way_its_platform_writes_it() {
         use ardia_state::shortcuts::Platform;

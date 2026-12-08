@@ -4,8 +4,10 @@
 #define CHROME_BROWSER_ARDIA_AC_CLI_TOKEN_POLICY_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "ardia/core/ac_content_hooks.h"
 #include "base/functional/callback_forward.h"
@@ -32,6 +34,9 @@ std::unique_ptr<ArdiaDevToolsTokenClient> CreateTokenClient(
 bool IsTokenClient(content::DevToolsAgentHostClient* root_client);
 
 int CloseTokenClientsOf(std::string_view grant);
+
+std::optional<int> SetReachableProfiles(
+    std::optional<std::vector<std::string>> folders);
 
 bool TokenRefusedUrl(const GURL& url);
 

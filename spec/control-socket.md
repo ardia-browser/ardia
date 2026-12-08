@@ -642,6 +642,37 @@ The method took an `origin` before and silently cleared more than that origin; i
 (an origin filter in place of the site filter), which can't ship in this app-only change; if it's wanted, it comes as
 `sites.clearOriginData {origin}` with the next engine.
 
+## Profiles the ardia command can use
+
+**Settings › Advanced › Command line and automation › Profiles the ardia command can use** (`cliProfiles`, GPUI app,
+#1636) is All profiles (`null`, the default: everything below is exactly as without it) or Chosen profiles, a list of
+profile ids. It is local only: not synced, not in `config.json`, and not a key `settings.*` knows, so the command can't
+widen its own limit (`settings.set`/`settings.reset` answer "cliProfiles isn't a setting"). Choosing profiles ticks
+every profile there is; a profile made later, a deleted one and an unreadable value are outside until ticked (an
+unreadable value reads as no profile at all). Private profiles stay out as before. While some profiles are chosen
+(`crates/ardia-app/src/control_profile_scope.rs`):
+
+- **Lists leave the others out.** `windows`, `tabs.list`, `workspace` (its spaces, profiles, groups and tabs), `apply`'s
+  refs, `profiles.list` (and `sharesDataWith`), `history`, `pins.*`, splits, Peek and `media.*` see only tabs, groups
+  and windows of chosen profiles; a window showing another profile is left out whole. Events follow: no tab, window,
+  Peek, `profile.changed` or `profile.switched` event about another profile, and no `download.changed` or
+  `bookmarks.changed` at all.
+- **Acting on another profile answers `refused`** "Tab t1 is outside the profiles the ardia command can use (Settings ›
+  Advanced › Profiles the ardia command can use)." for a tab, group, window or profile id: `tabs.*`, `windows.*`,
+  `devtools.*`, `apply` (including `tab.move`/`group.move` into another profile), `windows.switchProfile`,
+  `windows.create {profile}`, `profiles.update`/`setLook`/`setDefault`/`delete`, `history.remove`. A window holding
+  tabs of another profile can't be closed. With no `profile`, a new window opens in the default profile if it is
+  chosen, else the first chosen one, else `refused` "The ardia command can't use any profile".
+- **Methods that reach every profile are off.** Only the methods in `SERVED_WHILE_LIMITED` answer; every other one
+  (downloads, bookmarks, live and shared folders, sync, spaces and tab groups across profiles, `closed.*`, `files.*`,
+  saved logins, extensions, site data, `profiles.create`/`reorder`, `windows.merge`, the old `list_tabs`-style methods,
+  plugin methods) answers `refused` "… is off while the command is limited to some profiles", and so does a method
+  added later until it is listed. `run` refuses `newWindow`, `newLittleArdia`, `reopenClosedWindow`,
+  `clearRecentlyClosed`, `mergeAllWindows`, `nextProfile` and `previousProfile`.
+- **The DevTools token follows** (› The DevTools token). The app tells the engine which profile folders are chosen
+  (`ac_cli_token_profiles {profiles: [folder…] | null}`); a folder shared by a chosen and an unchosen profile stays out.
+  Plugins inside Ardia (connection 0) skip the method list but get the same filtered lists and refusals.
+
 ## Plugin sessions
 
 Plugins must never reach these store methods: a plugin acts through the mediated browse verbs, each of which asks the
@@ -682,6 +713,15 @@ generation it was given and asks again when a connection is refused.
   from then on, checks liveness synchronously on every CDP command and event, and closes every DevTools connection
   opened with it. A granted connection never falls back to `ArdiaControl.json`. The file still holds the server token
   until #3928 moves it off disk, so a program that reads the file isn't held by this.
+- **Chosen profiles only** (#1636). While Settings › Advanced › Profiles the ardia command can use names some
+  profiles, the token is handed out only after the engine confirmed the same profile folders
+  (`ac_cli_token_profiles`); until then `control.devtoolsEndpoint` answers `failed` "Ardia's engine hasn't limited the
+  DevTools token to the profiles the ardia command can use yet, …" and the app asks the engine again. The engine then
+  refuses every token client a target in another profile's browser context: attach, `Target.getTargets`,
+  `getTargetInfo`, the target events and any command naming its `targetId` leave it out, as for private profiles
+  (`TokenContentsRefused`, `TokenFrameRefused`, `TokenTargetRefused`), and `Target.createTarget` is refused, because
+  the engine picks its profile. Changing the chosen profiles closes every open token connection, so none keeps an
+  attachment made under the old choice. With All profiles the engine is never asked and nothing changes.
 - **Control off** answers `failed` "Control is off.", when the request arrives and again when the read comes back.
   Turning it off first cuts native off, synchronously and before the rest of the stop (`ArdiaAutomation.cutOff`): from
   then on native writes no line that hasn't started, hands out no token and admits no connection, until the socket

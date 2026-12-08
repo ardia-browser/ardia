@@ -7,12 +7,17 @@ use ardia_state::model::TabPin;
 use ardia_state::{BrowserState, GroupId, ProfileId, TabId, WindowId};
 use serde_json::{Map, Value, json};
 
-use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible};
+use crate::control_methods::{
+    eligible_kind, eligible_tab, last_focused_eligible, no_tab, no_window, tab_out_of_scope,
+};
 use crate::control_ops::{NO_GROUP_ICON, NO_ROW_ICON, Op, result_ref};
+use crate::control_profile_scope as profile_scope;
 use crate::control_workspace::{
-    group_fields, group_label, icon_name, is_eligible_group, tab_node, window_active,
+    group_fields, group_label, group_out_of_scope, icon_name, is_eligible_group, tab_node,
+    window_active,
 };
 use crate::coordinator::AppCoordinator;
+use crate::ipc::ControlError;
 
 pub const SHARED_GROUPS_SIDEBAR_ONLY: &str = "shared folder groups change only from the sidebar";
 
@@ -52,6 +57,10 @@ fn err(code: &'static str, message: impl Into<String>) -> OpError {
         message: message.into(),
         changed: None,
     }
+}
+
+fn op_error(problem: ControlError) -> OpError {
+    err(problem.code, problem.message)
 }
 
 fn fail(message: impl std::fmt::Display) -> OpError {
@@ -401,10 +410,7 @@ impl<'a> Runner<'a> {
         }
         let state = self.s();
         if let Some(id) = ids.iter().find(|id| !eligible_tab(&state, id.as_str())) {
-            return Err(err(
-                "no_window",
-                format!("There's no tab {id} the ardia command can use."),
-            ));
+            return Err(op_error(no_tab(&state, id.as_str(), id)));
         }
         let mut seen = HashSet::new();
         ids.retain(|id| seen.insert(id.clone()));
@@ -515,6 +521,11 @@ impl<'a> Runner<'a> {
                 };
                 if let Some(id) = id {
                     if !is_eligible_group(&state, &id) {
+                        if group_out_of_scope(&state, &id) {
+                            return Err(op_error(profile_scope::refusal(format_args!(
+                                "Group {id}"
+                            ))));
+                        }
                         return Err(err(
                             "no_window",
                             format!("There's no group {id} the ardia command can use."),
@@ -578,19 +589,23 @@ impl<'a> Runner<'a> {
     }
 
     fn normal_window(&self, id: &str) -> Done<WindowId> {
-        if eligible_kind(&self.s(), id) != Some("normal") {
-            return Err(err(
-                "no_window",
-                format!("There's no window {id} the ardia command can use."),
-            ));
+        let state = self.s();
+        if eligible_kind(&state, id) != Some("normal") {
+            return Err(op_error(no_window(&state, id, id)));
         }
         Ok(WindowId::new(id))
     }
 
     fn profile_of(&self, id: &str) -> Done<ProfileId> {
+        let state = self.s();
         let profile = ProfileId::new(id);
-        if self.s().profile(id).is_none() || profile.is_incognito() {
+        if state.profile(id).is_none() || profile.is_incognito() {
             return Err(err("no_window", format!("There's no profile {id}.")));
+        }
+        if !profile_scope::reaches(&state, &profile) {
+            return Err(op_error(profile_scope::refusal(format_args!(
+                "Profile {id}"
+            ))));
         }
         Ok(profile)
     }
@@ -872,6 +887,11 @@ impl<'a> Runner<'a> {
         let state = self.s();
         let all = split_partners(&state, ids);
         if let Some(id) = all.iter().find(|id| !eligible_tab(&state, id.as_str())) {
+            if tab_out_of_scope(&state, id.as_str()) {
+                return Err(op_error(profile_scope::refusal(format_args!(
+                    "Tab {id}, in a split with the tabs named,"
+                ))));
+            }
             return Err(err(
                 "no_window",
                 format!(

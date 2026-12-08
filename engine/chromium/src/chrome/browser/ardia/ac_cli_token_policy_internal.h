@@ -31,6 +31,9 @@ class RenderFrameHost;
 }
 
 namespace ardia {
+
+class TokenProfiles;
+
 namespace cli_token_policy_internal {
 
 inline constexpr int kInvalidRequest = -32600;
@@ -47,6 +50,8 @@ uint64_t PrivateProfileEpoch();
 uint64_t& RefusedTotal();
 uint64_t& ClosedTotal();
 bool OffTheRecord(content::BrowserContext* context);
+TokenProfiles& ReachableProfiles();
+bool OutsideReachableProfiles(content::BrowserContext* context);
 bool IsOffscreenTarget(const std::string* target_id);
 void CountCommand(std::string_view method);
 

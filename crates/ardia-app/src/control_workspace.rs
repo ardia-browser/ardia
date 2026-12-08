@@ -6,8 +6,11 @@ use ardia_state::tabs::Tab;
 use ardia_state::{BrowserState, GroupId, ProfileId, TabId, WindowId};
 use serde_json::{Map, Value, json};
 
-use crate::control_methods::{eligible_kind, eligible_tab, shown_page};
+use crate::control_methods::{
+    eligible_kind, eligible_tab, no_window, shown_page, window_out_of_scope,
+};
 use crate::control_ops::{NO_GROUP_ICON, NO_ROW_ICON};
+use crate::control_profile_scope as profile_scope;
 use crate::ipc::ControlError;
 
 pub fn icon_name(icon: Option<&str>) -> Value {
@@ -28,7 +31,17 @@ pub fn group_label(state: &BrowserState, group: &TabGroup) -> String {
 
 pub fn is_eligible_group(state: &BrowserState, id: &str) -> bool {
     state.group(id).is_some_and(|g| {
-        eligible_kind(state, g.window_id.as_str()) == Some("normal") && !g.profile_id.is_incognito()
+        eligible_kind(state, g.window_id.as_str()) == Some("normal")
+            && !g.profile_id.is_incognito()
+            && profile_scope::reaches(state, &g.profile_id)
+    })
+}
+
+pub fn group_out_of_scope(state: &BrowserState, id: &str) -> bool {
+    state.group(id).is_some_and(|g| {
+        !g.profile_id.is_incognito()
+            && (!profile_scope::reaches(state, &g.profile_id)
+                || window_out_of_scope(state, g.window_id.as_str()))
     })
 }
 
@@ -244,7 +257,7 @@ pub fn workspace(state: &BrowserState, window: Option<&str>, profile: Option<&st
     let profiles: Vec<Value> = state
         .profile_order
         .iter()
-        .filter(|id| !id.is_incognito())
+        .filter(|id| !id.is_incognito() && profile_scope::reaches(state, id))
         .filter_map(|id| state.profile(id.as_str()))
         .map(|p| json!({ "id": p.id.as_str(), "name": p.name }))
         .collect();
@@ -279,7 +292,11 @@ pub fn workspace(state: &BrowserState, window: Option<&str>, profile: Option<&st
             );
             let spaces: Vec<Value> = order
                 .iter()
-                .filter(|p| !p.is_incognito() && profile.is_none_or(|want| want == p.as_str()))
+                .filter(|p| {
+                    !p.is_incognito()
+                        && profile_scope::reaches(state, p)
+                        && profile.is_none_or(|want| want == p.as_str())
+                })
                 .map(|p| build_space(state, id, p, p == &w.profile_id))
                 .collect();
             if profile.is_some() && spaces.is_empty() {
@@ -347,10 +364,7 @@ pub fn workspace_ask(state: &BrowserState, params: &Value) -> Result<WorkspaceAs
     if let Some(window) = window
         && eligible_kind(state, window).is_none()
     {
-        return Err(ControlError::new(
-            "no_window",
-            format!("There's no window {window} the ardia command can use."),
-        ));
+        return Err(no_window(state, window, window));
     }
     if let Some(profile) = profile
         && (state.profile(profile).is_none() || ProfileId::new(profile).is_incognito())
@@ -359,6 +373,11 @@ pub fn workspace_ask(state: &BrowserState, params: &Value) -> Result<WorkspaceAs
             "no_window",
             format!("There's no profile {profile}."),
         ));
+    }
+    if let Some(profile) = profile
+        && !profile_scope::reaches(state, &ProfileId::new(profile))
+    {
+        return Err(profile_scope::refusal(format_args!("Profile {profile}")));
     }
     Ok(WorkspaceAsk {
         window: window.map(str::to_owned),

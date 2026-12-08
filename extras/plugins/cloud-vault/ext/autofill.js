@@ -151,9 +151,20 @@
     true,
   );
 
+  const edited = new WeakSet();
+  document.addEventListener(
+    "input",
+    (event) => {
+      if (event.isTrusted && event.target instanceof HTMLInputElement && event.target.type === "password") {
+        edited.add(event.target);
+      }
+    },
+    true,
+  );
+
   const capture = (form) => {
     if (captured) return;
-    const password = passwordsIn(form || document).find((input) => input.value);
+    const password = passwordsIn(form || document).find((input) => input.value && edited.has(input));
     if (!password) return;
     captured = true;
     const username = usernameFor(password);
@@ -172,7 +183,7 @@
     "click",
     (event) => {
       const target = event.target instanceof Element ? event.target.closest('button,input[type="submit"]') : null;
-      if (event.isTrusted && target && (target.type === "submit" || target.closest("form"))) capture(target.closest("form"));
+      if (event.isTrusted && target && target.type === "submit") capture(target.closest("form"));
     },
     true,
   );

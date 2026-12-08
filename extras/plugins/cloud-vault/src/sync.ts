@@ -90,20 +90,15 @@ export type ApplyResult = { changed: number; cursor: number };
 export async function apply(vault: Vault, txn: Txn, envelopes: unknown[], resolutions: Resolution[], since = txn.state.cursor): Promise<ApplyResult> {
   let changed = 0;
   let cursor = since;
-  let rejected = false;
   for (const raw of envelopes) {
-    if (!raw || typeof raw !== "object") {
-      rejected = true;
-      continue;
-    }
+    if (!raw || typeof raw !== "object") continue;
     const pending = wellFormed(raw) ? txn.state.pending[raw.id] : undefined;
     if (wellFormed(raw) && checkRollback(txn.state, raw) === "same" && !behind(pending, raw)) {
-      if (!rejected) cursor = Math.max(cursor, raw.revision);
+      cursor = Math.max(cursor, raw.revision);
       continue;
     }
     const checked = await check(vault, raw);
     if (!checked.ok || !wellFormed(raw)) {
-      rejected = true;
       reject(vault, txn, raw);
       continue;
     }
@@ -119,7 +114,7 @@ export async function apply(vault: Vault, txn: Txn, envelopes: unknown[], resolu
     }
     txn.state.envelopes[envelope.id] = envelope;
     changed++;
-    if (!rejected) cursor = Math.max(cursor, envelope.revision);
+    cursor = Math.max(cursor, envelope.revision);
     const settled = !txn.state.pending[envelope.id];
     txn.after.push(() => {
       vault.rejected.delete(envelope.id);
@@ -230,8 +225,8 @@ export async function push(vault: Vault, api: VaultApi, resolutions: Resolution[
       const page = checkedPage(result);
       const applied = Array.isArray(result.applied) ? result.applied.filter((envelope) => wellFormed(envelope) && sent.has(envelope.id)) : [];
       await vault.transact(async (txn) => {
-        const own = await apply(vault, txn, applied, resolutions, since);
-        const remote = await apply(vault, txn, page.items, resolutions, own.cursor);
+        await apply(vault, txn, applied, resolutions, since);
+        const remote = await apply(vault, txn, page.items, resolutions, since);
         txn.state.cursor = Math.max(txn.state.cursor, remote.cursor);
       });
       if (page.hasMore) await pull(vault, api, resolutions);

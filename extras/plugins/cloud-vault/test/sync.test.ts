@@ -6,7 +6,7 @@ import { AuthClient, SESSION_SECRET } from "../src/auth.ts";
 import { fromBase64, toBase64Url } from "../src/bytes.ts";
 import type { Login } from "../src/items.ts";
 import { SyncProtocolError } from "../src/pages.ts";
-import { MAX_PULL_PAGES, pull, syncNow } from "../src/sync.ts";
+import { MAX_PULL_PAGES, pull, push, syncNow } from "../src/sync.ts";
 import { RollbackError, STATE_KEY } from "../src/vault.ts";
 import { PASSWORD, SERVER, device, holdReply, login, synced, tamper } from "./devices.ts";
 import { FakeServer, SERVER_MAX_RESPONSE } from "./fakeServer.ts";
@@ -393,4 +393,52 @@ test("rejected replies never advance the cursor, and pull still stops at MAX_PUL
   };
   await pull(a.vault, a.api);
   assert.equal(validCalls, MAX_PULL_PAGES);
+});
+
+test("a damaged item on an early page never traps later healthy pages, and push acknowledgements never skip remote pages", async () => {
+  const { server, a } = await synced("paging@example.com");
+  const damaged = await a.vault.save("note", { title: "Damaged", body: "bad" });
+  const healthy1 = await a.vault.save("note", { title: "Healthy 1", body: "ok1" });
+  const healthy2 = await a.vault.save("note", { title: "Healthy 2", body: "ok2" });
+  await syncNow(a.vault, a.api);
+  const user = server.user("paging@example.com");
+  const bad = user.items.get(damaged.id)!;
+  const h1 = user.items.get(healthy1.id)!;
+  const h2 = user.items.get(healthy2.id)!;
+  user.items.set(damaged.id, { ...bad, data: tamper(bad.data) });
+
+  const b = await device(server, "paging@example.com", false);
+  const honestPull = b.api.pull.bind(b.api);
+  let pulls = 0;
+  b.api.pull = async (since) => {
+    pulls++;
+    if (since < h1.revision) return { items: [user.items.get(damaged.id)!, h1], nextRevision: h1.revision, hasMore: true };
+    return { items: [h2], nextRevision: h2.revision, hasMore: false };
+  };
+  await pull(b.vault, b.api);
+  assert.equal(pulls, 2);
+  assert.equal(b.vault.items.has(healthy1.id), true);
+  assert.equal(b.vault.items.has(healthy2.id), true);
+  assert.equal(b.vault.damaged.has(damaged.id), true);
+
+  b.api.pull = honestPull;
+  const r1 = await a.vault.save("note", { title: "Remote 1", body: "r1" });
+  const r2 = await a.vault.save("note", { title: "Remote 2", body: "r2" });
+  await syncNow(a.vault, a.api);
+  const remote1 = user.items.get(r1.id)!;
+  const remote2 = user.items.get(r2.id)!;
+  const local = await b.vault.save("note", { title: "Local", body: "mine" });
+  const honestSync = b.api.sync.bind(b.api);
+  b.api.sync = async (since, changes) => {
+    const res = await honestSync(since, changes);
+    return { applied: res.applied, items: [remote1], nextRevision: remote1.revision, hasMore: true };
+  };
+  b.api.pull = async (since) => {
+    assert.ok(since < remote2.revision, `cursor ${since} skipped remote2 ${remote2.revision}`);
+    return { items: [remote2], nextRevision: remote2.revision, hasMore: false };
+  };
+  await push(b.vault, b.api);
+  assert.equal(b.vault.items.has(local.id), true);
+  assert.equal(b.vault.items.has(r1.id), true);
+  assert.equal(b.vault.items.has(r2.id), true);
 });

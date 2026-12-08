@@ -399,4 +399,16 @@ test("in-form type=button and form-less JS logins capture after trusted password
   nested.typeInput(soloPw, "solo-pass");
   nested.clickNode(soloBtn);
   assert.deepEqual(structuredClone(nested.sent[1]), { type: "capture", username: "", password: "solo-pass" });
+
+  const searchPage = new Page(ORIGIN);
+  const appShell = searchPage.group();
+  const searchBar = searchPage.group(appShell);
+  const searchInput = searchPage.input(searchBar, "text");
+  searchInput.value = "my search query";
+  const unlockCard = searchPage.group(appShell);
+  const unlockPw = searchPage.input(unlockCard, "password");
+  const unlockBtn = searchPage.button(unlockCard, "button");
+  searchPage.typeInput(unlockPw, "unlock-secret");
+  searchPage.clickNode(unlockBtn);
+  assert.deepEqual(structuredClone(searchPage.sent), [{ type: "capture", username: "", password: "unlock-secret" }]);
 });

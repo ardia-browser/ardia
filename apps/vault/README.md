@@ -10,7 +10,7 @@ Elysia routes, Better Auth sessions and PostgreSQL. It stores only ciphertext; t
 | --- | --- |
 | `GET /healthz` | `{ ok: true }` liveness; never touches Postgres |
 | `/api/auth/*` | Better Auth, allow-listed to `POST sign-up/email`, `POST sign-in/email`, `POST sign-out`, `GET verify-email` and `POST send-verification-email` (3 per address per 10 minutes); every other path is `404` (bearer tokens in `set-auth-token`) |
-| `GET /api/v1/prelogin?email=` | The account's KDF settings, or a stable decoy for an unknown email |
+| `POST /api/v1/prelogin` | The account's KDF settings, or a stable decoy for an unknown email |
 | `GET /api/v1/vault/session` | `{ userId, email, sessionId, expiresAt }` for the bearer session |
 | `GET`, `PUT /api/v1/vault/key` | The wrapped vault key; write-once: `PUT {expectedKeyVersion: 0}` creates version 1, and any later write answers `409` with the stored key |
 | `GET /api/v1/vault/items?since=&limit=` | Envelopes and tombstones after a revision, with `nextRevision` and `hasMore`; a page stops at about 2 MiB (always at least one item), so keep pulling from `nextRevision` while `hasMore` |

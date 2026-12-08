@@ -5,7 +5,8 @@ import { RateLimiter, clientIp } from "../src/security.ts";
 import { call, harness, password, signUp } from "./support.ts";
 
 const ENV = { BETTER_AUTH_SECRET: "s".repeat(32), BETTER_AUTH_URL: "https://vault.example", DATABASE_URL: "postgres://x" };
-const PRELOGIN = "/api/v1/prelogin?email=someone%40example.com";
+const PRELOGIN_PATH = "/api/v1/prelogin";
+const PRELOGIN_BODY = { email: "someone@example.com" };
 
 function from(ip: string | undefined, headers: Record<string, string>) {
   return Object.assign(new Request("http://x/", { headers }), { ip });
@@ -41,28 +42,28 @@ test("the rate limiter never holds more buckets than its cap", () => {
 test("an unproxied server ignores spoofed forwarded addresses, so a fresh header per request can't dodge the per-address limit", async () => {
   const h = await harness("memory", { perIpPerMinute: 2 });
   const spoof = (n: number) => ({ "x-forwarded-for": `10.0.0.${n}`, "fly-client-ip": `10.1.0.${n}` });
-  assert.equal((await call(h, "GET", PRELOGIN, undefined, undefined, spoof(1), "203.0.113.9")).status, 200);
-  assert.equal((await call(h, "GET", PRELOGIN, undefined, undefined, spoof(2), "203.0.113.9")).status, 200);
-  assert.equal((await call(h, "GET", PRELOGIN, undefined, undefined, spoof(3), "203.0.113.9")).status, 429);
-  assert.equal((await call(h, "GET", PRELOGIN, undefined, undefined, spoof(3), "203.0.113.10")).status, 200);
+  assert.equal((await call(h, "POST", PRELOGIN_PATH, PRELOGIN_BODY, undefined, spoof(1), "203.0.113.9")).status, 200);
+  assert.equal((await call(h, "POST", PRELOGIN_PATH, PRELOGIN_BODY, undefined, spoof(2), "203.0.113.9")).status, 200);
+  assert.equal((await call(h, "POST", PRELOGIN_PATH, PRELOGIN_BODY, undefined, spoof(3), "203.0.113.9")).status, 429);
+  assert.equal((await call(h, "POST", PRELOGIN_PATH, PRELOGIN_BODY, undefined, spoof(3), "203.0.113.10")).status, 200);
   await h.close();
 });
 
 test("a proxied server keys on its configured header and ignores a spoofed x-forwarded-for", async () => {
   const h = await harness("memory", { perIpPerMinute: 2, clientIpHeader: "fly-client-ip" });
   const via = (client: string, n: number) => ({ "fly-client-ip": client, "x-forwarded-for": `10.0.0.${n}` });
-  assert.equal((await call(h, "GET", PRELOGIN, undefined, undefined, via("198.51.100.1", 1), "172.16.0.1")).status, 200);
-  assert.equal((await call(h, "GET", PRELOGIN, undefined, undefined, via("198.51.100.1", 2), "172.16.0.1")).status, 200);
-  assert.equal((await call(h, "GET", PRELOGIN, undefined, undefined, via("198.51.100.1", 3), "172.16.0.1")).status, 429);
-  assert.equal((await call(h, "GET", PRELOGIN, undefined, undefined, via("198.51.100.2", 3), "172.16.0.1")).status, 200);
+  assert.equal((await call(h, "POST", PRELOGIN_PATH, PRELOGIN_BODY, undefined, via("198.51.100.1", 1), "172.16.0.1")).status, 200);
+  assert.equal((await call(h, "POST", PRELOGIN_PATH, PRELOGIN_BODY, undefined, via("198.51.100.1", 2), "172.16.0.1")).status, 200);
+  assert.equal((await call(h, "POST", PRELOGIN_PATH, PRELOGIN_BODY, undefined, via("198.51.100.1", 3), "172.16.0.1")).status, 429);
+  assert.equal((await call(h, "POST", PRELOGIN_PATH, PRELOGIN_BODY, undefined, via("198.51.100.2", 3), "172.16.0.1")).status, 200);
   await h.close();
 });
 
 test("health checks answer even after an address, or every unknown address, has used up its limit", async () => {
   const h = await harness("memory", { perIpPerMinute: 1 });
   for (const ip of ["203.0.113.9", undefined]) {
-    assert.equal((await call(h, "GET", PRELOGIN, undefined, undefined, {}, ip)).status, 200);
-    assert.equal((await call(h, "GET", PRELOGIN, undefined, undefined, {}, ip)).status, 429);
+    assert.equal((await call(h, "POST", PRELOGIN_PATH, PRELOGIN_BODY, undefined, {}, ip)).status, 200);
+    assert.equal((await call(h, "POST", PRELOGIN_PATH, PRELOGIN_BODY, undefined, {}, ip)).status, 429);
     for (let n = 0; n < 5; n++) assert.equal((await call(h, "GET", "/healthz", undefined, undefined, {}, ip)).status, 200);
   }
   await h.close();

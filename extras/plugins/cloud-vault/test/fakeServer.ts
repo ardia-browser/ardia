@@ -81,8 +81,8 @@ export class FakeServer {
       this.resent.push(input.email);
       return reply(200, { status: true });
     }
-    if (path === "/api/v1/prelogin") {
-      const found = this.users.get(url.searchParams.get("email") ?? "");
+    if (path === "/api/v1/prelogin" && request.method === "POST") {
+      const found = this.users.get(String(input.email ?? "").trim().toLowerCase());
       return reply(200, { kdf: found?.kdf ?? { algorithm: "pbkdf2-sha256", iterations: 600000, salt: "ZGVjb3lkZWNveWRlY295ZA" } });
     }
     if (!user) return reply(401, { error: "sign in first" });

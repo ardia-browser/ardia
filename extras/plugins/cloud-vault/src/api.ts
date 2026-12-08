@@ -99,7 +99,7 @@ export class VaultApi {
   }
 
   async prelogin(email: string): Promise<KdfParams> {
-    const { body } = await this.request("GET", `/api/v1/prelogin?email=${encodeURIComponent(email)}`);
+    const { body } = await this.request("POST", "/api/v1/prelogin", { email });
     return (body as { kdf: KdfParams }).kdf;
   }
 

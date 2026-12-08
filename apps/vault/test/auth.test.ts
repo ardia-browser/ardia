@@ -44,10 +44,11 @@ for (const store of STORES) {
   test(`${store}: prelogin returns the stored kdf, and a stable decoy for unknown emails`, async () => {
     const h = await harness(store);
     await signUp(h, "known@example.com");
-    const known = await call(h, "GET", "/api/v1/prelogin?email=Known%40Example.com");
+    assert.equal((await call(h, "GET", "/api/v1/prelogin?email=known%40example.com")).status, 404);
+    const known = await call(h, "POST", "/api/v1/prelogin", { email: "Known@Example.com" });
     assert.deepEqual(known.body.kdf, JSON.parse(KDF));
-    const first = await call(h, "GET", "/api/v1/prelogin?email=ghost%40example.com");
-    const again = await call(h, "GET", "/api/v1/prelogin?email=ghost%40example.com");
+    const first = await call(h, "POST", "/api/v1/prelogin", { email: "ghost@example.com" });
+    const again = await call(h, "POST", "/api/v1/prelogin", { email: "ghost@example.com" });
     assert.deepEqual(first.body.kdf, again.body.kdf);
     assert.deepEqual(first.body.kdf, decoyKdf(SECRET, "ghost@example.com"));
     assert.equal(first.body.kdf.iterations, 600000);

@@ -56,14 +56,14 @@ export function vaultRoutes(deps: RouteDeps) {
   const signedIn = async (request: Request): Promise<SignedIn | null> => (await auth.api.getSession({ headers: request.headers })) ?? null;
 
   return new Elysia({ prefix: "/api/v1", normalize: false })
-    .get(
+    .post(
       "/prelogin",
-      async ({ query }) => {
-        const email = query.email.trim().toLowerCase();
+      async ({ body }) => {
+        const email = body.email.trim().toLowerCase();
         const kdf = parseKdf(await repo.kdfForEmail(email)) ?? decoyKdf(deps.secret, email);
         return { kdf };
       },
-      { query: t.Object({ email: t.String({ minLength: 3, maxLength: 320 }) }) },
+      { body: t.Object({ email: t.String({ minLength: 3, maxLength: 320 }) }) },
     )
     .group("/vault", (app) =>
       app

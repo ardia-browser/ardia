@@ -30,7 +30,7 @@ for (const store of STORES) {
       assert.equal(answer.status, 404, `${method} ${path}`);
       assert.doesNotMatch(JSON.stringify(answer.body), new RegExp(token.split(".")[0]));
     }
-    const prelogin = await call(h, "GET", "/api/v1/prelogin?email=allow%40example.com");
+    const prelogin = await call(h, "POST", "/api/v1/prelogin", { email: "allow@example.com" });
     assert.deepEqual(prelogin.body.kdf, JSON.parse(KDF));
     assert.equal((await call(h, "POST", "/api/auth/sign-out", {}, token)).status, 200);
     await h.close();

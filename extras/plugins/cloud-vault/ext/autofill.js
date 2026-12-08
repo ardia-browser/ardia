@@ -5,6 +5,7 @@
   const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
   const ORIGIN = location.origin;
   const USER_TYPES = new Set(["text", "email", "tel", ""]);
+  const USERNAME_HINT = /\b(user(?:name)?|email|login|account|identifier)\b/i;
   const FIELD_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
   let host = null;
   let root = null;
@@ -177,18 +178,27 @@
     return null;
   };
 
+  const isClearUsername = (input) => {
+    if (input.type === "email") return true;
+    const ac = (input.autocomplete || "").toLowerCase();
+    if (ac === "username" || ac === "email") return true;
+    const hint = `${input.name || ""} ${input.id || ""} ${input.placeholder || ""} ${(typeof input.getAttribute === "function" && input.getAttribute("aria-label")) || ""}`;
+    return USERNAME_HINT.test(hint);
+  };
+
   const formlessUsername = (password, startScope) => {
+    const direct = usernameFor(password, startScope);
+    if (direct) return direct;
     let node = startScope;
-    while (node) {
-      const found = usernameFor(password, node);
-      if (found) return found;
-      if (node === document.body || node === document.documentElement) return null;
+    while (node && node !== document.body && node !== document.documentElement) {
       const parent = node.parentElement;
-      if (!parent) return null;
+      if (!parent || parent === document.body || parent === document.documentElement) return null;
       const others = passwordsIn(parent).filter(
         (input) => !input.form && input !== password && !(edited.has(input) && input.value === password.value),
       );
       if (others.length > 0) return null;
+      const found = usernameFor(password, parent);
+      if (found) return isClearUsername(found) ? found : null;
       node = parent;
     }
     return null;

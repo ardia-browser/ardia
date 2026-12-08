@@ -362,7 +362,7 @@ struct Session {
 }
 
 impl Session {
-    async fn open(c: &AppCoordinator, tab: &TabId) -> Result<Self, Box<Found>> {
+    async fn open(c: &AppCoordinator, tab: &TabId, deadline: Instant) -> Result<Self, Box<Found>> {
         let (Some(engine), Some(target)) = (c.engine(), engine_tab(c, tab)) else {
             return Err(Box::new(Found::because("nopage")));
         };
@@ -371,7 +371,8 @@ impl Session {
         let open = json!({ "tab": target.chrome_tab, "owner": owner, "scope": "full" });
         let opening =
             engine.call_service("ac_cli_devtools_open", &target.profile, &open.to_string());
-        let opened = match futures::future::select(opening, timer(BUDGET)).await {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let opened = match futures::future::select(opening, timer(left)).await {
             Either::Left((Ok(opened), _)) => opened,
             Either::Left((Err(problem), _)) => {
                 return Err(Box::new(match refusal(&problem) {
@@ -390,17 +391,22 @@ impl Session {
             owner,
             session,
         };
-        if !super::devtools::opened_alive(
+        let alive = Box::pin(super::devtools::opened_alive(
             held.engine.as_ref(),
             session,
             &held.owner,
             &held.profile,
             losses_seen,
-        )
-        .await
-        {
+        ));
+        let left = deadline.saturating_duration_since(Instant::now());
+        let lost = match futures::future::select(alive, timer(left)).await {
+            Either::Left((true, _)) => None,
+            Either::Left((false, _)) => Some("closed"),
+            Either::Right(_) => Some("timeout"),
+        };
+        if let Some(reason) = lost {
             held.close();
-            return Err(Box::new(Found::because("closed")));
+            return Err(Box::new(Found::because(reason)));
         }
         Ok(held)
     }
@@ -626,10 +632,10 @@ async fn read_all(session: &Session, expression: &str) -> Found {
 }
 
 pub async fn look(c: &AppCoordinator, tab: &TabId) -> Found {
-    look_with(c, tab, true).await
+    look_with(c, tab, true, Instant::now() + BUDGET).await
 }
 
-async fn look_with(c: &AppCoordinator, tab: &TabId, count_probe: bool) -> Found {
+async fn look_with(c: &AppCoordinator, tab: &TabId, count_probe: bool, deadline: Instant) -> Found {
     let state = now(c);
     let Some(listed) = state.tab(tab.as_str()) else {
         return Found::because("closed");
@@ -638,12 +644,11 @@ async fn look_with(c: &AppCoordinator, tab: &TabId, count_probe: bool) -> Found 
         return Found::own_page();
     }
     let url_before = listed.url.clone();
-    let started = Instant::now();
-    let session = match Session::open(c, tab).await {
+    let session = match Session::open(c, tab, deadline).await {
         Ok(session) => session,
         Err(found) => return *found,
     };
-    let left = BUDGET.saturating_sub(started.elapsed());
+    let left = deadline.saturating_duration_since(Instant::now());
     let expression = probe_expression();
     let reading = Box::pin(read_all(&session, &expression));
     let mut found = match futures::future::select(reading, timer(left)).await {
@@ -841,7 +846,7 @@ pub fn watch(c: &AppCoordinator) {
                 let Some(_probe) = try_claim_probe(&tab) else {
                     continue;
                 };
-                let found = look_with(&c, &tab, false).await;
+                let found = look_with(&c, &tab, false, Instant::now() + BUDGET).await;
                 drop(_probe);
                 record(&tab, &found);
             }
@@ -859,11 +864,12 @@ fn challenge(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let weak = c.weak();
     c.spawn(async move {
         let started = Instant::now();
+        let deadline = started + BUDGET;
         let probe = loop {
             if let Some(guard) = try_claim_probe(&tab) {
                 break Some(guard);
             }
-            if started.elapsed() >= BUDGET {
+            if Instant::now() >= deadline {
                 break None;
             }
             let _ = timer(Duration::from_millis(50)).await;
@@ -877,7 +883,7 @@ fn challenge(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         let Some(coordinator) = weak.upgrade() else {
             return done(Err(ControlError::new("failed", STOPPED)));
         };
-        let found = look_with(&coordinator, &tab, true).await;
+        let found = look_with(&coordinator, &tab, true, deadline).await;
         drop(_probe);
         drop(coordinator);
         record(&tab, &found);
@@ -1070,7 +1076,10 @@ mod tests {
         record(&tab, &Found::because("timeout"));
         assert!(shown(&tab), "a probe that didn't finish changes nothing");
         record(&tab, &Found::because("failed"));
-        assert!(shown(&tab), "a read that couldn't see the page changes nothing");
+        assert!(
+            shown(&tab),
+            "a read that couldn't see the page changes nothing"
+        );
         record(&tab, &Found::default());
         assert!(!shown(&tab));
         assert_eq!(seen_row(tab.as_str()), Value::Null);

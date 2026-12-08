@@ -56,3 +56,12 @@ test("nginx caches and throttles the exact GPUI demo WASM before contacting GitH
   const astroConfig = readFileSync(new URL("astro.config.mjs", site), "utf8");
   assert.match(astroConfig, /demoWasmProxy/);
 });
+
+test("Showcase renders only the interactive demo with no walkthrough video toggle", () => {
+  const showcase = readFileSync(new URL("src/components/Showcase.astro", site), "utf8");
+  const script = readFileSync(new URL("src/scripts/demo.ts", site), "utf8");
+  assert.doesNotMatch(showcase, /Watch walkthrough|data-demo-video|data-demo-play/i);
+  assert.doesNotMatch(script, /Watch walkthrough|data-demo-video|data-demo-play/i);
+  assert.match(showcase, /class="demo-frame"/);
+  assert.match(showcase, /Open full screen/);
+});

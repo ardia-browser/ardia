@@ -68,9 +68,11 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     if let Err(problem) = c.handoff_room(&tab) {
         return done(Err(refused(problem)));
     }
-    if let Some(holder) = ardia_state::pin_share::holder_of(&state, &tab)
-        && holder.id != tab
-        && let Err(problem) = c.handoff_room(&holder.id)
+    let pin_holder = ardia_state::pin_share::holder_of(&state, &tab)
+        .map(|holder| holder.id.clone())
+        .filter(|holder| *holder != tab);
+    if let Some(holder) = &pin_holder
+        && let Err(problem) = c.handoff_room(holder)
     {
         return done(Err(refused(problem)));
     }
@@ -83,21 +85,26 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         return done(Err(refused("No time is left to wait for the person.")));
     }
     c.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
-    if focus {
-        c.dispatch_quietly(Action::FocusWindow {
-            window: window.clone(),
-        });
-        c.effect(ShellEffect::FocusWindow {
-            window: window.clone(),
-        });
-    }
     let state = now(c);
-    let tab = match state.tab(tab.as_str()) {
-        Some(asked) if asked.window_id == window => tab,
-        _ => match state.active_tab(window.as_str()) {
-            Some(shown) => shown.id.clone(),
-            None => return done(Err(refused("That tab just closed."))),
-        },
+    let in_window = |id: &ardia_state::TabId| {
+        state
+            .tab(id.as_str())
+            .is_some_and(|shown| shown.window_id == window)
+    };
+    let tab = if in_window(&tab) {
+        tab
+    } else {
+        match pin_holder {
+            Some(holder)
+                if in_window(&holder)
+                    && state
+                        .active_tab(window.as_str())
+                        .is_some_and(|shown| shown.id == holder) =>
+            {
+                holder
+            }
+            _ => return done(Err(refused("That tab just closed."))),
+        }
     };
     let id = crate::handoff::next_id();
     let card = HandoffCard {
@@ -121,6 +128,14 @@ fn handoff(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     };
     if let Err(problem) = c.begin_handoff(tab.clone(), pending) {
         return done(Err(refused(problem)));
+    }
+    if focus {
+        c.dispatch_quietly(Action::FocusWindow {
+            window: window.clone(),
+        });
+        c.effect(ShellEffect::FocusWindow {
+            window: window.clone(),
+        });
     }
     c.notice_handoff(&tab, &window, &id);
     let started = Instant::now();

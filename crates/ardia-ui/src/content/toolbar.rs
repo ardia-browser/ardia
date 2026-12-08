@@ -838,6 +838,7 @@ fn address(
     );
     let reader = c.host.reader_status(&tab.id);
     let translate = c.host.translate_view(&tab.id);
+    let installed_app = c.host.installed_app(&tab.id);
     let shown = field_buttons(&FieldInputs {
         mode: c.state.settings.address_bar_buttons,
         hovered,
@@ -849,7 +850,7 @@ fn address(
         zoomed: (tab.zoom - c.state.settings.page_zoom()).abs() > 0.001,
         zoom_open: popover_is(c, &Popover::Zoom),
         popups: tab.live.blocked_popups.len(),
-        installed_app: c.host.installed_app(&tab.id).map(SharedString::from),
+        installed_app: installed_app.clone().map(SharedString::from),
         insecure,
     });
     let developer = crate::content::developer_bar::developer_mode_shown(c.state, &tab.url);
@@ -1121,38 +1122,32 @@ fn address(
                         focus_first(Msg::TogglePopover(Popover::BlockedPopups)),
                     ))
                 })
-                .when_some(
-                    shown
-                        .open_in_app
-                        .then(|| c.host.installed_app(&tab.id))
-                        .flatten(),
-                    |this, app| {
-                        let title = format!("Open in {app}");
-                        let activate = (!c.is_active(&tab.id)).then(|| {
-                            Msg::Store(ardia_state::Action::ActivateTab {
-                                tab: tab.id.clone(),
-                            })
-                        });
-                        let msgs = activate
-                            .into_iter()
-                            .chain([Msg::Command(SharedString::from(format!(
-                                "openInApp:{}",
-                                tab.id
-                            )))])
-                            .collect::<Vec<_>>();
-                        this.child(
-                            IconButton::new("url-open-in-app", Icon::ArrowUpRight, c.p)
-                                .selector("toolbar-open-in-app")
-                                .square(row.field_button, row.field_button_radius)
-                                .glyph(FIELD_GLYPH)
-                                .color(ink.icon)
-                                .fills(ink.hover, ink.pressed)
-                                .tooltip(title.clone(), c.p)
-                                .label(title)
-                                .on_click(send_all(c.emit, msgs)),
-                        )
-                    },
-                ),
+                .when_some(installed_app.filter(|_| shown.open_in_app), |this, app| {
+                    let title = crate::i18n::tf("Open in {app}", &[("app", &app)]);
+                    let activate = (!c.is_active(&tab.id)).then(|| {
+                        Msg::Store(ardia_state::Action::ActivateTab {
+                            tab: tab.id.clone(),
+                        })
+                    });
+                    let msgs = activate
+                        .into_iter()
+                        .chain([Msg::Command(SharedString::from(format!(
+                            "openInApp:{}",
+                            tab.id
+                        )))])
+                        .collect::<Vec<_>>();
+                    this.child(
+                        IconButton::new("url-open-in-app", Icon::ArrowUpRight, c.p)
+                            .selector("toolbar-open-in-app")
+                            .square(row.field_button, row.field_button_radius)
+                            .glyph(FIELD_GLYPH)
+                            .color(ink.icon)
+                            .fills(ink.hover, ink.pressed)
+                            .tooltip(title.clone(), c.p)
+                            .label(title)
+                            .on_click(send_all(c.emit, msgs)),
+                    )
+                }),
         )
         .into_any_element()
 }

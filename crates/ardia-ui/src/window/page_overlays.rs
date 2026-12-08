@@ -1510,8 +1510,6 @@ fn agent_edge(c: &Chrome, page: Rect) -> AnyElement {
     .into_any_element()
 }
 
-/// A strip along one side of the agent edge. Only the strip is cut out of a
-/// native page, so the page under the edge stays visible and clickable.
 fn edge_hole() -> gpui::Div {
     div()
         .absolute()

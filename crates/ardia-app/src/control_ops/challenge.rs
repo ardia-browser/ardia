@@ -262,6 +262,8 @@ pub fn merged(frames: &[Value]) -> Found {
         ..Found::default()
     };
     let mut solved: HashSet<(&'static str, String)> = HashSet::new();
+    let mut inside: HashMap<(&'static str, String), usize> = HashMap::new();
+    let mut open_inside: HashSet<(&'static str, String)> = HashSet::new();
     let mut best: Option<(usize, Option<String>, Option<Value>)> = None;
     for facts in frames {
         let here: HashSet<usize> = facts["solved"]
@@ -280,8 +282,17 @@ pub fn merged(frames: &[Value]) -> Found {
             };
             let frame = hit["frame"].as_str().map(str::to_owned);
             let marked = hit["solved"].as_bool() == Some(true) || here.contains(&row);
-            if let Some(frame) = frame.as_ref().filter(|_| marked) {
-                solved.insert((PROVIDERS[row].provider, frame.clone()));
+            if let Some(frame) = frame.as_ref() {
+                let key = (PROVIDERS[row].provider, frame.clone());
+                if facts["url"].as_str() == Some(frame.as_str()) {
+                    *inside.entry(key.clone()).or_default() += 1;
+                    if !marked {
+                        open_inside.insert(key.clone());
+                    }
+                }
+                if marked {
+                    solved.insert(key);
+                }
             }
             let area = hit.get("box").filter(|b| b.is_object()).cloned();
             best = match best {
@@ -306,9 +317,11 @@ pub fn merged(frames: &[Value]) -> Found {
     }
     if let Some((row, frame, area)) = best {
         found.row = Some(row);
-        found.solved = frame
-            .as_ref()
-            .is_some_and(|frame| solved.contains(&(PROVIDERS[row].provider, frame.clone())));
+        found.solved = frame.as_ref().is_some_and(|frame| {
+            let key = (PROVIDERS[row].provider, frame.clone());
+            let shared = inside.get(&key).is_some_and(|count| *count > 1);
+            solved.contains(&key) && !(shared && open_inside.contains(&key))
+        });
         found.frame = frame;
         found.area = area;
     }
@@ -979,6 +992,22 @@ mod tests {
             json!({ "url": "https://a.test/", "hits": [{ "row": checkbox, "box": { "x": 0, "y": 0, "width": 304, "height": 78 }, "frame": "https://www.google.com/recaptcha/api2/anchor?k=1", "solved": true }], "solved": [] }),
         ]);
         assert_eq!(scoped.state(), Some("solved"));
+        let anchor = "https://www.google.com/recaptcha/api2/anchor?k=1";
+        let twins = merged(&[
+            json!({ "url": "https://a.test/", "hits": [{ "row": checkbox, "box": { "x": 0, "y": 0, "width": 304, "height": 78 }, "frame": anchor, "solved": false }], "solved": [] }),
+            json!({ "url": anchor, "hits": [{ "row": checkbox, "box": null, "frame": anchor, "solved": true }], "solved": [checkbox] }),
+            json!({ "url": anchor, "hits": [{ "row": checkbox, "box": null, "frame": anchor, "solved": false }], "solved": [] }),
+        ]);
+        assert_eq!(
+            twins.state(),
+            Some("open"),
+            "two widgets behind the same frame address, one still open, can't be told apart"
+        );
+        let both_done = merged(&[
+            json!({ "url": anchor, "hits": [{ "row": checkbox, "box": null, "frame": anchor, "solved": true }], "solved": [checkbox] }),
+            json!({ "url": anchor, "hits": [{ "row": checkbox, "box": null, "frame": anchor, "solved": true }], "solved": [checkbox] }),
+        ]);
+        assert_eq!(both_done.state(), Some("solved"));
     }
 
     #[test]

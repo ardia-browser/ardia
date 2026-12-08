@@ -148,8 +148,9 @@ pub const PROVIDERS: &[Provider] = &[
 ];
 
 const PROBE: &str = "((rows) => {\
+const faded = (el) => { for (let up = el; up; up = up.parentElement) { if (Number(getComputedStyle(up).opacity) <= 0) { return true; } } return false; };\
 const seen = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); \
-return r.width > 1 && r.height > 1 && r.bottom > 0 && r.right > 0 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0; };\
+return r.width > 1 && r.height > 1 && r.bottom > 0 && r.right > 0 && s.visibility !== 'hidden' && s.display !== 'none' && !faded(el); };\
 const full = (el) => typeof el.value === 'string' && el.value.trim().length > 0;\
 const all = (scope, sels) => { const out = []; sels.forEach((sel) => scope.querySelectorAll(sel).forEach((el) => { if (!out.includes(el)) { out.push(el); } })); return out; };\
 const roots = (sels) => { const found = all(document, sels); return found.filter((el) => !found.some((other) => other !== el && other.contains(el))); };\
@@ -305,7 +306,9 @@ pub fn merged(frames: &[Value]) -> Found {
                     ))
                 }
                 Some((kept, kept_frame, kept_area)) if kept == row => {
-                    Some((kept, kept_frame.or(frame), kept_area.or(area)))
+                    let same_widget = kept_frame.is_none() || kept_frame == frame;
+                    let area = kept_area.or(if same_widget { area } else { None });
+                    Some((kept, kept_frame.or(frame), area))
                 }
                 Some((kept, _, kept_area)) => {
                     let fill = PROVIDERS[kept].provider == PROVIDERS[row].provider;
@@ -631,11 +634,7 @@ async fn read_all(session: &Session, expression: &str) -> Found {
     found
 }
 
-pub async fn look(c: &AppCoordinator, tab: &TabId) -> Found {
-    look_with(c, tab, true, Instant::now() + BUDGET).await
-}
-
-async fn look_with(c: &AppCoordinator, tab: &TabId, count_probe: bool, deadline: Instant) -> Found {
+async fn look_with(c: &AppCoordinator, tab: &TabId, deadline: Instant) -> Found {
     let state = now(c);
     let Some(listed) = state.tab(tab.as_str()) else {
         return Found::because("closed");
@@ -657,7 +656,8 @@ async fn look_with(c: &AppCoordinator, tab: &TabId, count_probe: bool, deadline:
     };
     session.close();
     let url_after = now(c).tab(tab.as_str()).map(|t| t.url.clone());
-    if url_after.as_deref() != Some(url_before.as_str()) && !found.stale {
+    let moved = url_after.as_deref() != Some(url_before.as_str()) || committed_while_probing(tab);
+    if moved && !found.stale {
         found = Found {
             stale: true,
             reason: Some("navigated"),
@@ -665,16 +665,17 @@ async fn look_with(c: &AppCoordinator, tab: &TabId, count_probe: bool, deadline:
             ..Found::default()
         };
     }
-    if count_probe {
-        ardia_telemetry::counts::count("cli_challenge_probes");
-        if found.present() {
-            ardia_telemetry::counts::count("cli_challenge_found");
-        }
-        if found.reason == Some("policy") {
-            ardia_telemetry::counts::count("cli_challenge_policy");
-        }
-    }
     found
+}
+
+fn count_explicit(found: &Found) {
+    ardia_telemetry::counts::count("cli_challenge_probes");
+    if found.present() {
+        ardia_telemetry::counts::count("cli_challenge_found");
+    }
+    if found.reason == Some("policy") {
+        ardia_telemetry::counts::count("cli_challenge_policy");
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -691,6 +692,7 @@ struct Book {
     open: HashMap<TabId, usize>,
     watching: bool,
     probing: HashSet<TabId>,
+    committed: HashSet<TabId>,
     owners: u64,
 }
 
@@ -717,7 +719,16 @@ pub fn seen_row(tab: &str) -> Value {
 }
 
 pub fn navigated(tab: &TabId) {
-    with_book(|book| book.seen.remove(tab));
+    with_book(|book| {
+        book.seen.remove(tab);
+        if book.probing.contains(tab) {
+            book.committed.insert(tab.clone());
+        }
+    });
+}
+
+fn committed_while_probing(tab: &TabId) -> bool {
+    with_book(|book| book.committed.contains(tab))
 }
 
 pub fn record(tab: &TabId, found: &Found) {
@@ -812,12 +823,20 @@ impl Drop for ProbeGuard {
     fn drop(&mut self) {
         with_book(|book| {
             book.probing.remove(&self.0);
+            book.committed.remove(&self.0);
         });
     }
 }
 
 fn try_claim_probe(tab: &TabId) -> Option<ProbeGuard> {
-    with_book(|book| book.probing.insert(tab.clone())).then(|| ProbeGuard(tab.clone()))
+    with_book(|book| {
+        let claimed = book.probing.insert(tab.clone());
+        if claimed {
+            book.committed.remove(tab);
+        }
+        claimed
+    })
+    .then(|| ProbeGuard(tab.clone()))
 }
 
 pub fn watch(c: &AppCoordinator) {
@@ -840,13 +859,16 @@ pub fn watch(c: &AppCoordinator) {
             }
             forget_closed(&now(&c));
             for tab in watched_tabs(&c) {
+                if !watched_tabs(&c).contains(&tab) {
+                    continue;
+                }
                 if c.handoff_card(&tab).is_some_and(|card| !card.collapsed) {
                     continue;
                 }
                 let Some(_probe) = try_claim_probe(&tab) else {
                     continue;
                 };
-                let found = look_with(&c, &tab, false, Instant::now() + BUDGET).await;
+                let found = look_with(&c, &tab, Instant::now() + BUDGET).await;
                 drop(_probe);
                 record(&tab, &found);
             }
@@ -878,15 +900,19 @@ fn challenge(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             }
         };
         let Some(_probe) = probe else {
-            return done(Ok(Found::because("timeout").answer(&tab, started.elapsed())));
+            let found = Found::because("timeout");
+            count_explicit(&found);
+            return done(Ok(found.answer(&tab, started.elapsed())));
         };
         let Some(coordinator) = weak.upgrade() else {
             return done(Err(ControlError::new("failed", STOPPED)));
         };
-        let found = look_with(&coordinator, &tab, true, deadline).await;
+        let found = look_with(&coordinator, &tab, deadline).await;
         drop(_probe);
-        drop(coordinator);
+        count_explicit(&found);
         record(&tab, &found);
+        forget_closed(&now(&coordinator));
+        drop(coordinator);
         if let Err(problem) = serving.still() {
             return done(Err(problem));
         }
@@ -1038,6 +1064,51 @@ mod tests {
         assert_eq!(
             found.area.as_ref().map(|b| b["width"].clone()),
             Some(json!(304))
+        );
+    }
+
+    #[test]
+    fn a_frame_without_a_box_never_borrows_another_widgets_box() {
+        let checkbox = row_of("recaptcha", "checkbox");
+        let first = "https://www.google.com/recaptcha/api2/anchor?k=1";
+        let second = "https://www.google.com/recaptcha/api2/anchor?k=2";
+        let found = merged(&[
+            json!({ "url": first, "hits": [{ "row": checkbox, "box": null, "frame": first }], "solved": [] }),
+            json!({ "url": "https://a.test/", "hits": [{ "row": checkbox, "box": { "x": 0, "y": 400, "width": 304, "height": 78 }, "frame": second }], "solved": [] }),
+        ]);
+        assert_eq!(found.frame.as_deref(), Some(first));
+        assert_eq!(
+            found.area, None,
+            "the second widget's box isn't the first one's"
+        );
+        let same = merged(&[
+            json!({ "url": first, "hits": [{ "row": checkbox, "box": null, "frame": first }], "solved": [] }),
+            json!({ "url": "https://a.test/", "hits": [{ "row": checkbox, "box": { "x": 0, "y": 0, "width": 304, "height": 78 }, "frame": first }], "solved": [] }),
+        ]);
+        assert_eq!(
+            same.area.as_ref().map(|b| b["width"].clone()),
+            Some(json!(304)),
+            "the host's box for the same frame fills it"
+        );
+    }
+
+    #[test]
+    fn a_commit_counts_only_while_its_tab_is_being_probed() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let tab = TabId::new("t-commit");
+        navigated(&tab);
+        let probe = try_claim_probe(&tab).expect("a free tab");
+        assert!(
+            !committed_while_probing(&tab),
+            "a commit before the probe began isn't one during it"
+        );
+        navigated(&tab);
+        assert!(committed_while_probing(&tab));
+        drop(probe);
+        assert!(!committed_while_probing(&tab));
+        assert!(
+            with_book(|book| book.committed.is_empty()),
+            "nothing is kept once the probe ends"
         );
     }
 

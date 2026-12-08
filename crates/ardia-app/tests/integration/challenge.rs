@@ -10,7 +10,9 @@ use ardia_app::control_peer::Policy;
 use ardia_app::control_scope::{ControlScope, Entered};
 use ardia_app::ipc::socket::ControlServer;
 use ardia_app::{AppCoordinator, CoordinatorConfig};
-use ardia_engine::{BrowserEngine, EngineError, EngineEvent, MockBrowserEngine, ServiceEvent};
+use ardia_engine::{
+    BrowserEngine, EngineError, EngineEvent, EngineTabId, MockBrowserEngine, ServiceEvent,
+};
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::ids::IdGen;
 use ardia_state::persistence::session::{LoadOptions, SessionData};
@@ -33,6 +35,7 @@ struct Page {
     next_session: i64,
     contexts: HashMap<i64, Value>,
     refuse_open: Option<String>,
+    commit_on_open: Option<EngineTabId>,
 }
 
 fn row(provider: &str, kind: &str) -> usize {
@@ -274,6 +277,7 @@ impl Rig {
 
 fn serve_page(engine: &Arc<MockBrowserEngine>, page: &Arc<Mutex<Page>>) {
     let opening = page.clone();
+    let reloading = Arc::downgrade(engine);
     engine.set_service_handler("ac_cli_devtools_open", move |_, _| {
         let mut page = opening.lock();
         if let Some(message) = page.refuse_open.clone() {
@@ -281,6 +285,9 @@ fn serve_page(engine: &Arc<MockBrowserEngine>, page: &Arc<Mutex<Page>>) {
                 service: "ac_cli_devtools_open".into(),
                 message,
             });
+        }
+        if let (Some(tab), Some(engine)) = (page.commit_on_open.take(), reloading.upgrade()) {
+            engine.emit(EngineEvent::DocumentCommitted { tab });
         }
         page.opened += 1;
         page.next_session += 1;
@@ -543,6 +550,62 @@ fn a_navigation_while_probing_answers_stale_and_never_the_old_provider() {
     let read = rig.result("tabs.get", json!({ "tab": tab.as_str() }));
     assert_eq!(read["challenge"], Value::Null, "a stale probe isn't cached");
     assert_eq!(rig.sessions_left(), 0);
+}
+
+#[test]
+fn a_reload_of_the_same_url_while_the_session_opens_answers_stale() {
+    let mut rig = Rig::new();
+    let tab = rig.open("https://reload.example/");
+    let page = rig.app.engine_tab(&tab).expect("an engine tab");
+    {
+        let mut served = rig.page.lock();
+        served.main = facts(
+            "https://reload.example/",
+            widget("hcaptcha", "checkbox", "https://reload.example/"),
+            json!([]),
+        );
+        served.commit_on_open = Some(page);
+    }
+    let found = rig.challenge(&tab);
+    assert_eq!(found["stale"], true, "{found}");
+    assert_eq!(found["reason"], "navigated");
+    assert_eq!(found["provider"], Value::Null);
+    let again = rig.challenge(&tab);
+    assert_eq!(
+        again["stale"], false,
+        "a probe with no commit answers: {again}"
+    );
+    assert_eq!(again["provider"], "hcaptcha");
+}
+
+#[test]
+fn an_explicit_probe_forgets_closed_tabs_without_a_subscription() {
+    let mut rig = Rig::new();
+    let closing = rig.open("https://closing.example/");
+    rig.page.lock().main = facts(
+        "https://closing.example/",
+        widget("turnstile", "checkbox", "https://closing.example/"),
+        json!([]),
+    );
+    rig.challenge(&closing);
+    assert!(ardia_app::control_ops::challenge::seen(closing.as_str()).is_some());
+    rig.app
+        .dispatch_action(Action::CloseTabs {
+            tabs: vec![closing.clone()],
+            last_closes_window: false,
+        })
+        .expect("closed");
+    for _ in 0..4 {
+        rig.app.pump();
+    }
+    let other = rig.open("https://other.example/");
+    rig.page.lock().main = nothing("https://other.example/");
+    rig.challenge(&other);
+    assert_eq!(
+        ardia_app::control_ops::challenge::seen(closing.as_str()),
+        None,
+        "a closed tab's challenge is forgotten"
+    );
 }
 
 #[test]

@@ -1,13 +1,13 @@
 use std::time::Duration;
 
 use ardia_state::windows::Popover;
-use ardia_state::{Action, NewTab};
+use ardia_state::{Action, NewTab, TabId};
 use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 
 use super::support::Browser;
 use super::usage_sharing::sharing_on;
 use crate::UiHost;
-use crate::msg::Msg;
+use crate::msg::{MenuTarget, Msg};
 
 fn peeking(browser: &Browser) -> bool {
     browser
@@ -375,6 +375,382 @@ fn an_empty_window_floats_the_hidden_sidebar_out_and_holds_it(cx: &mut TestAppCo
     assert!(
         !peeking(&browser),
         "the peek stayed after the window got a page"
+    );
+}
+
+fn empty_the_window(browser: &Browser, cx: &mut TestAppContext) -> TabId {
+    let blank = browser
+        .host
+        .store()
+        .dispatch(Action::NewTab {
+            window: browser.window.clone(),
+            tab: NewTab::default(),
+        })
+        .expect("a new tab")
+        .tab
+        .expect("a tab id");
+    let pages = browser
+        .state()
+        .view_tabs(browser.window.as_str(), None)
+        .iter()
+        .filter(|t| t.id != blank)
+        .map(|t| t.id.clone())
+        .collect();
+    browser.act(
+        cx,
+        Action::CloseTabs {
+            tabs: pages,
+            last_closes_window: false,
+        },
+    );
+    settles(browser, cx);
+    blank
+}
+
+fn empty_window_holding_its_peek(cx: &mut TestAppContext) -> (Browser, TabId) {
+    let browser = Browser::open(cx);
+    hide_sidebar(&browser, cx);
+    let blank = empty_the_window(&browser, cx);
+    assert!(
+        peeking(&browser),
+        "an empty window did not show the sidebar"
+    );
+    browser
+        .handle
+        .update(cx, |view, _, _| view.peek.snap(1.0))
+        .expect("open");
+    browser.redraw(cx);
+    (browser, blank)
+}
+
+fn empty_peek_held(browser: &Browser, cx: &mut TestAppContext) -> bool {
+    browser.view(cx, |view| view.sidebar_edge.empty.shown)
+}
+
+fn page_background(browser: &Browser, cx: &mut TestAppContext) -> gpui::Point<gpui::Pixels> {
+    let page = browser
+        .bounds(cx, "new-tab-page")
+        .expect("the New Tab page");
+    let at = point(page.right() - px(60.), page.center().y);
+    let hero = browser.bounds(cx, "ntp-bar").expect("the hero search box");
+    let sidebar = browser
+        .bounds(cx, "peek-sidebar")
+        .expect("the floating sidebar");
+    assert!(
+        !hero.contains(&at) && !sidebar.contains(&at),
+        "the press lands on the bare page: {at:?} {hero:?} {sidebar:?}"
+    );
+    at
+}
+
+fn press_in_place(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<gpui::Pixels>) {
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_click(at, Modifiers::none());
+    visual.run_until_parked();
+}
+
+fn press(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<gpui::Pixels>) {
+    move_to(browser, cx, at);
+    press_in_place(browser, cx, at);
+}
+
+#[gpui::test]
+fn pressing_the_page_puts_an_empty_windows_peek_away_until_it_empties_again(
+    cx: &mut TestAppContext,
+) {
+    let sharing = sharing_on("empty-peek-press-page");
+    let (browser, blank) = empty_window_holding_its_peek(cx);
+    let at = page_background(&browser, cx);
+    press(&browser, cx, at);
+    assert!(
+        !peeking(&browser),
+        "a press on the page left the empty window's peek out"
+    );
+    assert_eq!(
+        sharing.take_one("sidebar_empty_window_peek_press_closes"),
+        1
+    );
+    settles(&browser, cx);
+    press(&browser, cx, at);
+    settles(&browser, cx);
+    assert!(!peeking(&browser), "the peek came back on its own");
+    assert!(!empty_peek_held(&browser, cx));
+    assert_eq!(
+        sharing.take_one("sidebar_empty_window_peek_press_closes"),
+        0,
+        "a press with the peek away counts nothing"
+    );
+
+    peek_then_leave(&browser, cx, |_, _| {});
+    assert!(
+        !peeking(&browser),
+        "a hover peek after the press never closed"
+    );
+
+    browser.act(
+        cx,
+        Action::Navigate {
+            tab: blank,
+            input: "https://example.com/next".into(),
+        },
+    );
+    settles(&browser, cx);
+    assert!(!peeking(&browser));
+    empty_the_window(&browser, cx);
+    assert!(
+        peeking(&browser),
+        "the window emptied again and did not show the sidebar"
+    );
+    assert!(empty_peek_held(&browser, cx));
+}
+
+#[gpui::test]
+fn pressing_the_hero_search_box_puts_an_empty_windows_peek_away(cx: &mut TestAppContext) {
+    let (browser, _) = empty_window_holding_its_peek(cx);
+    let hero = browser.bounds(cx, "ntp-bar").expect("the hero search box");
+    let sidebar = browser
+        .bounds(cx, "peek-sidebar")
+        .expect("the floating sidebar");
+    assert!(
+        !sidebar.contains(&hero.center()),
+        "the hero's middle is clear of the floating sidebar"
+    );
+    press(&browser, cx, hero.center());
+    assert!(
+        !peeking(&browser),
+        "a press on the hero search box left the empty window's peek out"
+    );
+    settles(&browser, cx);
+    assert!(!peeking(&browser));
+}
+
+#[gpui::test]
+fn pressing_the_floating_sidebar_keeps_an_empty_windows_peek(cx: &mut TestAppContext) {
+    let sharing = sharing_on("empty-peek-press-sidebar");
+    let (browser, _) = empty_window_holding_its_peek(cx);
+    let sidebar = browser
+        .bounds(cx, "peek-sidebar")
+        .expect("the floating sidebar");
+    press_in_place(
+        &browser,
+        cx,
+        point(sidebar.center().x, sidebar.bottom() - px(40.)),
+    );
+    settles(&browser, cx);
+    assert!(
+        peeking(&browser),
+        "a press inside the floating sidebar closed it"
+    );
+    assert!(empty_peek_held(&browser, cx));
+    let handle = browser
+        .bounds(cx, "sidebar-resize")
+        .expect("the floating sidebar has a resize edge");
+    press_in_place(
+        &browser,
+        cx,
+        point(handle.right() - px(1.), handle.center().y),
+    );
+    settles(&browser, cx);
+    assert!(
+        peeking(&browser),
+        "a press on the floating sidebar's resize edge closed it"
+    );
+    assert!(empty_peek_held(&browser, cx));
+    assert_eq!(
+        sharing.take_one("sidebar_empty_window_peek_press_closes"),
+        0
+    );
+}
+
+#[gpui::test]
+fn a_press_that_closes_a_sidebar_menu_keeps_an_empty_windows_peek(cx: &mut TestAppContext) {
+    let (browser, blank) = empty_window_holding_its_peek(cx);
+    let at = page_background(&browser, cx);
+    browser
+        .handle
+        .update(cx, |view, window, cx| {
+            view.handle(
+                Msg::Menu(Some((MenuTarget::Tab(blank), point(px(60.), px(80.))))),
+                window,
+                cx,
+            )
+        })
+        .expect("open");
+    browser.redraw(cx);
+    assert!(browser.view(cx, |view| view.peek_holders().menu));
+    press(&browser, cx, at);
+    settles(&browser, cx);
+    assert!(
+        !browser.view(cx, |view| view.peek_holders().menu),
+        "the press closed the menu"
+    );
+    assert!(
+        peeking(&browser),
+        "the press that closed the menu closed the peek too"
+    );
+    assert!(empty_peek_held(&browser, cx));
+    press(&browser, cx, at);
+    assert!(!peeking(&browser), "the next press on the page kept it");
+}
+
+#[gpui::test]
+fn a_press_that_closes_downloads_keeps_an_empty_windows_peek(cx: &mut TestAppContext) {
+    let (browser, _) = empty_window_holding_its_peek(cx);
+    let at = page_background(&browser, cx);
+    browser.act(
+        cx,
+        Action::SetPopover {
+            window: browser.window.clone(),
+            popover: Some(Popover::Downloads),
+        },
+    );
+    browser.redraw(cx);
+    assert!(browser.view(cx, |view| view.peek_holders().downloads));
+    press(&browser, cx, at);
+    settles(&browser, cx);
+    assert!(
+        !browser.view(cx, |view| view.peek_holders().downloads),
+        "the press closed Downloads"
+    );
+    assert!(
+        peeking(&browser),
+        "the press that closed Downloads closed the peek too"
+    );
+    assert!(empty_peek_held(&browser, cx));
+    press(&browser, cx, at);
+    assert!(!peeking(&browser), "the next press on the page kept it");
+}
+
+#[gpui::test]
+fn the_click_that_brings_the_window_forward_keeps_an_empty_windows_peek(cx: &mut TestAppContext) {
+    let (browser, _) = empty_window_holding_its_peek(cx);
+    let at = page_background(&browser, cx);
+    move_to(&browser, cx, at);
+    let down = |first_mouse| gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse,
+    };
+    VisualTestContext::from_window(browser.handle.into(), cx).simulate_event(down(true));
+    settles(&browser, cx);
+    assert!(
+        peeking(&browser),
+        "the click that brought the window forward closed the peek"
+    );
+    assert!(empty_peek_held(&browser, cx));
+    VisualTestContext::from_window(browser.handle.into(), cx).simulate_event(down(false));
+    assert!(!peeking(&browser));
+}
+
+#[gpui::test]
+fn a_press_beside_the_floating_sidebar_closes_it_once_the_pointer_leaves(cx: &mut TestAppContext) {
+    let sharing = sharing_on("empty-peek-press-beside");
+    let (browser, _) = empty_window_holding_its_peek(cx);
+    let far = page_background(&browser, cx);
+    let sidebar = browser
+        .bounds(cx, "peek-sidebar")
+        .expect("the floating sidebar");
+    let beside = point(sidebar.right() + px(20.), sidebar.center().y);
+    move_to(&browser, cx, far);
+    move_to(&browser, cx, beside);
+    assert!(
+        browser.view(cx, |view| view.sidebar_edge.peek.pointer_at_edge()),
+        "the pointer rests in the column that holds the peek"
+    );
+    press_in_place(&browser, cx, beside);
+    settles(&browser, cx);
+    assert!(
+        peeking(&browser),
+        "the peek closed under a pointer still beside it"
+    );
+    assert!(
+        !empty_peek_held(&browser, cx),
+        "the press let go of the empty window's hold"
+    );
+    assert_eq!(
+        sharing.take_one("sidebar_empty_window_peek_press_closes"),
+        0,
+        "a press that left the peek out counts nothing"
+    );
+    move_to(&browser, cx, far);
+    settles(&browser, cx);
+    assert!(
+        !peeking(&browser),
+        "the peek stayed after the pointer left it"
+    );
+    assert!(!empty_peek_held(&browser, cx));
+}
+
+#[gpui::test]
+fn a_press_in_the_hold_column_without_a_move_keeps_the_peek_until_leave(cx: &mut TestAppContext) {
+    let sharing = sharing_on("empty-peek-press-beside-no-move");
+    let (browser, _) = empty_window_holding_its_peek(cx);
+    let far = page_background(&browser, cx);
+    let sidebar = browser
+        .bounds(cx, "peek-sidebar")
+        .expect("the floating sidebar");
+    let beside = point(sidebar.right() + px(20.), sidebar.center().y);
+    move_to(&browser, cx, far);
+    assert!(
+        !browser.view(cx, |view| view.sidebar_edge.peek.pointer_at_edge()),
+        "the pointer starts outside the hold column"
+    );
+    press_in_place(&browser, cx, beside);
+    settles(&browser, cx);
+    assert!(
+        peeking(&browser),
+        "a press inside the hold column closed the peek without waiting for leave"
+    );
+    assert!(
+        !empty_peek_held(&browser, cx),
+        "the press let go of the empty window's hold"
+    );
+    assert_eq!(
+        sharing.take_one("sidebar_empty_window_peek_press_closes"),
+        0,
+        "a press that left the peek out counts nothing"
+    );
+    move_to(&browser, cx, far);
+    settles(&browser, cx);
+    assert!(
+        !peeking(&browser),
+        "the peek stayed after the pointer left the hold column"
+    );
+}
+
+#[gpui::test]
+fn a_press_far_from_a_hovered_floating_sidebar_closes_it_at_once(cx: &mut TestAppContext) {
+    let sharing = sharing_on("empty-peek-press-after-hover");
+    let (browser, _) = empty_window_holding_its_peek(cx);
+    let far = page_background(&browser, cx);
+    let inside = browser
+        .bounds(cx, "peek-sidebar")
+        .expect("the floating sidebar")
+        .center();
+    move_to(&browser, cx, far);
+    move_to(&browser, cx, inside);
+    browser.redraw(cx);
+    assert!(
+        peek_hovered(&browser, cx),
+        "the pointer rests on the sidebar"
+    );
+    assert!(
+        browser.view(cx, |view| view.sidebar_edge.peek.strip_over),
+        "the pointer rests in the column that holds the peek"
+    );
+    press_in_place(&browser, cx, far);
+    assert!(
+        !peeking(&browser),
+        "a press on the far page right after hovering the sidebar left it out"
+    );
+    assert!(!empty_peek_held(&browser, cx));
+    assert!(!peek_hovered(&browser, cx));
+    assert!(!browser.view(cx, |view| view.sidebar_edge.peek.pointer_at_edge()));
+    assert_eq!(
+        sharing.take_one("sidebar_empty_window_peek_press_closes"),
+        1
     );
 }
 

@@ -40,6 +40,24 @@ Current desktop benchmarks live in `scripts/benchmarks/desktop/`. The table also
 | `ratchet-app.js`, `ops.mjs` | ratchet | The `launch` scenario the ratchet adds to js-bench, and the builtin-call counter micro-bench uses. |
 | `median.mjs`, `processes.mjs` | shared | The median the app benches and the gate report (session-save-bench keeps its own upper-middle sample), and the process-table helpers (a launched app's process tree, Chromium process kinds) the benches and the gate share. |
 
+## Additional desktop measurements
+
+These cases use `native-bench.mjs`, its hidden app copies, local fixture server, process-tree probes, and `results.json` output. Run them on a Mac with a Release GPUI app, Node 24 or newer, Swift and Clang available. Each invocation writes individual samples to `results.json` and prints medians, sample counts, and ranges. Keep each case in a separate output directory so its results stay intact.
+
+```sh
+node scripts/benchmarks/desktop/native-bench.mjs --app <Ardia.app> --out /tmp/ardia-five-url --only launch-five --launch-runs 5
+node scripts/benchmarks/desktop/native-bench.mjs --app <Ardia.app> --out /tmp/ardia-sleep-wake --only sleepwake --runs 5
+node scripts/benchmarks/desktop/native-bench.mjs --app <Ardia.app> --out /tmp/ardia-synthetic --only synthetic --runs 5
+```
+
+`launch-five` restores five deterministic `127.0.0.1` fixture pages and switches through each one to capture its first contentful paint. It records launch to first window, memory, and the number of processes in the same process tree used for the memory total.
+
+`sleepwake` opens 20 fixture tabs, measures memory and process count, applies Ardia's `tab.sleep` action to the 19 background tabs, and checks that all 19 report `asleep` before taking the second measurement. It then selects a sleeping tab and measures through its first contentful paint. Runs that fail the state check stop instead of reporting a sleep result.
+
+`synthetic` reports two engine smoke checks separately from real-world browser measurements: building a 10,000-element DOM fragment and running a fixed JavaScript loop. Each run collects five samples for each case. The stdout sample line and `results.json` retain every duration alongside the median summary.
+
+The regular `session` phase also reports process counts next to memory at 1, 10 and 20 tabs, and after closing back to one tab. The official benchmark page and its published data are not part of this workflow.
+
 Every bench that runs a copy of the app (js-bench, render-bench, census, native-bench, tab-actions) makes it with
 `prepareApp` in `scripts/lib/app-copy.mjs`: an APFS clone with the bundle swapped in, re-signed with the original's identity
 and entitlements only when something changed (the bundle, or the dyld and library-validation entitlements the injected

@@ -238,6 +238,7 @@ const { values: opt } = parseArgs({
 if (opt.help) {
   const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1);
   console.log(lines.slice(0, lines.findIndex((l) => !l.startsWith("//"))).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  console.log("\nAdditional phases:\n  launch-five  cold launch with five local fixture URLs\n  sleepwake    20 tabs, Ardia sleep state, memory, processes and wake paint\n  synthetic    DOM and JavaScript engine smoke checks, five samples each");
   process.exit(0);
 }
 
@@ -458,6 +459,16 @@ class Cdp {
   close() {
     for (const s of this.sockets.values()) s.close();
     this.sockets.clear();
+  }
+  async detachPages() {
+    const sockets = [...this.sockets.values()];
+    this.sockets.clear();
+    await Promise.all(sockets.map((socket) => new Promise((resolve, reject) => {
+      if (socket.readyState === WebSocket.CLOSED) return resolve();
+      const timer = setTimeout(() => reject(new Error("timed out detaching a DevTools page socket")), 3000);
+      socket.addEventListener("close", () => { clearTimeout(timer); resolve(); }, { once: true });
+      socket.close();
+    })));
   }
 }
 
@@ -811,9 +822,20 @@ async function launchRun(side, i) {
   if (opt["trace-startup"]) {
     app.env.push(`ARDIA_INSTANCE=chromiumSwitches=--trace-startup=${opt["trace-startup"]} --trace-startup-file=${traceFile} --trace-startup-duration=4 --trace-startup-format=json`);
   }
+  if (only.has("launch-five")) {
+    const files = buildSeed(base(), "", { tabs: 5 });
+    const session = files["session.json"];
+    session.tabs = session.tabs.slice(0, 5);
+    session.windows[0].tabIds = session.tabs.map((tab) => tab.id);
+    session.windows[0].activeTabIds = { default: session.tabs[0].id };
+    session.groups = [];
+    for (const [index, tab] of session.tabs.entries()) tab.url = `${base()}/static?id=launch${index}`;
+    writeFileSync(join(app.dataDir, "session.json"), JSON.stringify(session));
+    if (side.gpui) readyForGpui(app.dataDir);
+  }
   try {
     await app.launch();
-    const page = await app.pageState("id=seed", 30_000, (s) => s.fcp);
+    const page = await app.pageState(only.has("launch-five") ? "id=launch0" : "id=seed", 30_000, (s) => s.fcp);
     const contentMarks = () => {
       const marks = app.marks();
       const content = marks.find((m) => m.content >= app.t0);
@@ -829,6 +851,20 @@ async function launchRun(side, i) {
       firstFrame: (page?.frame ?? NaN) - app.t0,
       load: Math.round(loadavg()[0] * 10) / 10,
     };
+    if (only.has("launch-five")) {
+      r.t0 = app.t0;
+      r.urls = [];
+      const fixtureTabs = await ops.tabIds(app);
+      for (let k = 0; k < 5; k++) {
+        const fixture = fixtureTabs.find(([, url]) => url.includes(`id=launch${k}`));
+        if (!fixture) throw new Error(`the launch session did not restore fixture ${k + 1}`);
+        await ops.switchTo(app, fixture[0]);
+        const painted = await app.pageState(`id=launch${k}`, 30_000, (s) => s.fcp);
+        if (!painted?.fcp) throw new Error(`fixture ${k + 1} did not reach first contentful paint`);
+        r.urls.push({ url: `${base()}/static?id=launch${k}`, fcp: painted.fcp });
+      }
+      r.memory = footprint(usage(app.pid));
+    }
     if (opt.seed) r.pageTargets = (await app.cdp.targets()).length;
     if (opt["trace-startup"]) {
       const trace = await app.waitFile("startup-trace.json", 15_000, (v) => Array.isArray(v.traceEvents));
@@ -845,6 +881,76 @@ async function launchRun(side, i) {
     if (copy) rmSync(copy, { recursive: true, force: true });
   }
   await sleep(3000);
+}
+
+async function sleepWakeRun(side, i) {
+  if (!side.gpui) throw new Error("the sleep/wake phase needs the GPUI control socket to verify Ardia's sleeping state");
+  const app = new Instance(side, freshDir(side, `sleepwake-${i}`));
+  const r = { tabs: 20 };
+  try {
+    await app.launch();
+    const seedPaint = await app.pageState("id=seed", 30_000, (s) => s.fcp);
+    if (!seedPaint?.fcp) throw new Error("the seed fixture did not reach first contentful paint");
+    const seed = await gpuiOps.focusedWindow(app.ctl);
+    for (let k = 1; k < 20; k++) {
+      await ops.newTab(app, `${base()}/static?id=sleep${k}`);
+      const painted = await app.pageState(`id=sleep${k}`, 30_000, (s) => s.fcp);
+      if (!painted?.fcp) throw new Error(`fixture ${k + 1} did not reach first contentful paint`);
+    }
+    const window = await gpuiOps.focusedWindow(app.ctl);
+    const tabs = window.tabs;
+    if (tabs.length !== 20) throw new Error(`expected 20 fixture tabs, found ${tabs.length}`);
+    const active = seed.tabs.find((tab) => tab.active);
+    if (!active) throw new Error("the seed fixture has no active tab");
+    await app.ctl.must("activate_tab", { tab: active.id });
+    const sleepers = tabs.filter((tab) => tab.id !== active.id);
+    await app.cdp.detachPages();
+    const before = footprint(usage(app.pid));
+    r.before = before;
+    r.sleep = await app.ctl.must("apply", { ops: sleepers.map((tab) => ({ op: "tab.sleep", tabs: [tab.id] })) });
+    const afterSleep = await gpuiOps.focusedWindow(app.ctl);
+    const workspace = await app.ctl.must("workspace", { window: afterSleep.id });
+    const stateTabs = workspace.windows.flatMap((item) => item.spaces.flatMap((space) => space.tabs));
+    const asleep = stateTabs.filter((tab) => tab.asleep);
+    const sleepingIds = new Set(asleep.map((tab) => tab.id));
+    if (asleep.length !== 19 || !sleepers.every((tab) => sleepingIds.has(tab.id))) throw new Error(`expected the 19 background fixture tabs to be asleep, found ${asleep.length} sleeping tabs`);
+    r.asleep = asleep.length;
+    r.after = footprint(usage(app.pid));
+    const wake = asleep[0];
+    const start = Date.now();
+    await app.ctl.must("activate_tab", { tab: wake.id });
+    const paint = await app.pageState(wake.url.split("id=")[1], 30_000, (s) => s.fcp);
+    if (!paint?.fcp || paint.fcp < start) throw new Error("the selected sleeping tab did not reach a new first contentful paint");
+    r.wakeToFcp = paint.fcp - start;
+  } finally {
+    await app.done();
+  }
+  side.results.sleepwake.push(r);
+  log(`${side.tag}sleep/wake ${i}:`, JSON.stringify(r));
+}
+
+async function syntheticRun(side, i) {
+  if (!side.gpui) throw new Error("the synthetic engine checks need the GPUI control socket");
+  const app = new Instance(side, freshDir(side, `synthetic-${i}`));
+  const r = { dom: [], javascript: [] };
+  try {
+    await app.launch();
+    const page = await app.pageState("id=seed", 30_000, (s) => s.fcp);
+    const target = await app.cdp.find("id=seed");
+    if (!target || !page?.fcp) throw new Error("the local synthetic fixture did not paint");
+    for (let k = 0; k < 5; k++) {
+      const dom = await app.cdp.send(target, "Runtime.evaluate", { expression: `(() => { const t = performance.now(); const d = document.implementation.createHTMLDocument('dom'); const f = d.createDocumentFragment(); for (let i = 0; i < 10000; i++) { const e = d.createElement('div'); e.textContent = String(i); f.append(e); } d.body.append(f); return performance.now() - t; })()`, returnByValue: true });
+      const javascript = await app.cdp.send(target, "Runtime.evaluate", { expression: `(() => { const t = performance.now(); let n = 0; for (let i = 0; i < 10000000; i++) n = (n + i) | 0; globalThis.__acSynthetic = n; return performance.now() - t; })()`, returnByValue: true });
+      const domMs = dom?.result?.value;
+      const javascriptMs = javascript?.result?.value;
+      if (!Number.isFinite(domMs) || !Number.isFinite(javascriptMs)) throw new Error("a synthetic engine check returned no duration");
+      r.dom.push(domMs);
+      r.javascript.push(javascriptMs);
+    }
+  } finally {
+    await app.done();
+  }
+  side.results.synthetic.push(r);
 }
 
 async function idleWindow(app, secs) {
@@ -1555,7 +1661,7 @@ const fail = (message) => {
 if (!opt.app) fail("usage: native-bench.mjs --app <Ardia.app> [--control <app>] [--out dir] [--only phases] … (--help)");
 const JOURNEY_PHASES = ["newtabkey", "navigate"];
 const FRAME_PHASES = ["frames", "framecounts"];
-const PHASES = ["energy", "quick", "launch", "session", ...SESSION_PARTS, ...JOURNEY_PHASES, ...FRAME_PHASES, "profiles", "windows", "throttle", "churn", "loading", "sample", "prepare"];
+const PHASES = ["energy", "quick", "launch", "launch-five", "sleepwake", "synthetic", "session", ...SESSION_PARTS, ...JOURNEY_PHASES, ...FRAME_PHASES, "profiles", "windows", "throttle", "churn", "loading", "sample", "prepare"];
 if (opt.quick) {
   if (!process.argv.some((a) => a === "--only" || a.startsWith("--only="))) opt.only = "launch,quick,energy";
   if (!process.argv.some((a) => a === "--launch-runs" || a.startsWith("--launch-runs="))) opt["launch-runs"] = "4";
@@ -1563,10 +1669,11 @@ if (opt.quick) {
 }
 const only = new Set(opt.only.split(",").map((p) => p.trim()).filter(Boolean));
 for (const p of only) if (!PHASES.includes(p)) fail(`--only: no phase "${p}"; phases: ${PHASES.join(", ")}`);
+if (only.has("launch") && only.has("launch-five")) fail("run --only launch and --only launch-five separately so the launch sessions stay distinct");
 if (only.has("frames") || only.has("framecounts")) opt.seed ??= "big";
 if (opt.seed && opt.seed !== "big") fail(`--seed: only "big" exists, got "${opt.seed}"`);
-if (opt["fresh-copy"] && ![...only].every((p) => p === "launch" || p === "prepare")) fail("--fresh-copy works with --only launch");
-if (opt["trace-startup"] && ![...only].every((p) => p === "launch")) fail("--trace-startup works with --only launch");
+if (opt["fresh-copy"] && ![...only].every((p) => p === "launch" || p === "launch-five" || p === "prepare")) fail("--fresh-copy works with --only launch or launch-five");
+if (opt["trace-startup"] && ![...only].every((p) => p === "launch" || p === "launch-five")) fail("--trace-startup works with --only launch or launch-five");
 if (opt.seed && ![...only].every((p) => p === "launch" || p === "prepare" || JOURNEY_PHASES.includes(p) || FRAME_PHASES.includes(p))) fail("--seed big works with --only launch, newtabkey, navigate, frames and framecounts (the other phases measure a one-tab session)");
 for (const e of opt.env) if (!/^[A-Za-z_]\w*=/.test(e)) fail(`--env wants K=V, got "${e}"`);
 if (!(+opt.hold >= 0)) fail(`--hold wants seconds, got "${opt.hold}"`);
@@ -1587,7 +1694,7 @@ function makeSide(app, label, role) {
   const dir = join(opt.out, label);
   mkdirSync(dir, { recursive: true });
   return { role, label, tag: "", src: resolve(app), gpui: isGpuiApp(resolve(app)), dir, template: join(dir, "template"), app: null, bundle: null,
-    results: { meta: {}, profiles: [], launch: [], session: [], quick: [], energy: [], windows: [], journeys: [], frames: [], throttle: [], loading: [], sample: [] } };
+    results: { meta: {}, profiles: [], launch: [], session: [], sleepwake: [], synthetic: [], quick: [], energy: [], windows: [], journeys: [], frames: [], throttle: [], loading: [], sample: [] } };
 }
 const candidate = makeSide(opt.app, opt.label ?? labelOf(opt.app), "candidate");
 let control = null;
@@ -1659,7 +1766,9 @@ try {
     process.exit(0);
   }
   if (only.has("profiles")) await interleaved(+opt.runs, profilesRun);
-  if (only.has("launch")) await interleaved(+opt["launch-runs"], launchRun);
+  if (only.has("launch") || only.has("launch-five")) await interleaved(+opt["launch-runs"], launchRun);
+  if (only.has("sleepwake")) await interleaved(+opt.runs, sleepWakeRun);
+  if (only.has("synthetic")) await interleaved(+opt.runs, syntheticRun);
   const parts = new Set(SESSION_PARTS.filter((p) => only.has("session") || only.has(p)));
   if (parts.size) await interleaved(+opt.runs, (side, i) => sessionRun(side, i, parts));
   const framesCtx = { Instance, freshDir, acperf, sleep, log, WINDOW, base, opt, toolDir, loadavg, out: opt.out };
@@ -1682,6 +1791,10 @@ try {
     if (results.throttle.length) console.log(`\n${tag}Hidden tabs:`, JSON.stringify(results.throttle[0].tabs));
     if (results.churn) console.log(`\n${tag}Browser process after each open/close-10-tabs round (MB):`, results.churn.map((r) => Math.round(r.browserMB)).join(" → "));
     if (results.sample.length) console.log(`${tag}Main thread samples:`, JSON.stringify(results.sample[0]));
+    if (results.synthetic.length) console.log(`${tag}Synthetic samples (ms):`, JSON.stringify(results.synthetic.map(({ dom, javascript }) => ({ dom, javascript }))));
+    const five = results.launch.filter((r) => r.urls);
+    if (five.length) console.log(`${tag}Five-URL launch samples:`, JSON.stringify(five.map((r) => ({ window: r.window, firstPaint: r.firstPaint, memory: r.memory, urls: r.urls }))));
+    if (results.sleepwake.length) console.log(`${tag}Sleep/wake samples:`, JSON.stringify(results.sleepwake.map((r) => ({ before: r.before, after: r.after, wakeToFcp: r.wakeToFcp }))));
   }
   if (sides.some((x) => x.results.frames.length)) console.log(`\n${frameTable(Object.fromEntries(sides.map((x) => [x.label, x.results])))}`);
   if (control) console.log(`\nresults: ${join(candidate.dir, "results.json")}, ${join(control.dir, "results.json")}`);

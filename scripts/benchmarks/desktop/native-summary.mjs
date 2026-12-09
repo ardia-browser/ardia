@@ -31,6 +31,14 @@ export function summary(res) {
   add("launch → JS running", res.launch.map((r) => r.js), "ms");
   add("launch → first page painted", res.launch.map((r) => r.firstPaint), "ms");
   add("launch → first page's first frame", res.launch.map((r) => r.firstFrame), "ms");
+  const fiveLaunches = res.launch.filter((r) => r.urls);
+  if (fiveLaunches.length) {
+    add("five local URLs: launch → first window", fiveLaunches.map((r) => r.window), "ms");
+    add("five local URLs: launch → first page painted", fiveLaunches.map((r) => r.firstPaint), "ms");
+    add("five local URLs: memory (phys_footprint)", fiveLaunches.map((r) => r.memory?.totalMB), "MB");
+    add("five local URLs: process count", fiveLaunches.map((r) => r.memory?.processes), "");
+    for (let i = 0; i < 5; i++) add(`five local URLs: fixture ${i + 1} first contentful paint`, fiveLaunches.map((r) => r.urls[i]?.fcp ? r.urls[i].fcp - r.t0 : NaN), "ms");
+  }
   const P = res.profiles ?? [];
   if (P.length) {
     const of = `${P[0].profiles} profiles, ${P[0].visits} opened`;
@@ -68,9 +76,21 @@ export function summary(res) {
     add("active tab loading: 1-minute load average (start and end of each run)", L.flatMap((r) => r.load), "", 1);
   }
   for (const m of ["tabs1", "tabs10", "tabs20", "closed"]) add(`memory (phys_footprint), ${m === "closed" ? "after closing back to 1 tab" : m.slice(4) + " tab(s)"}`, S.map((r) => r.memory[m]?.totalMB), "MB");
+  for (const m of ["tabs1", "tabs10", "tabs20", "closed"]) add(`processes, ${m === "closed" ? "after closing back to 1 tab" : m.slice(4) + " tab(s)"}`, S.map((r) => r.memory[m]?.processes), "");
   add("memory, browser process, 10 tabs", S.map((r) => r.memory.tabs10?.kinds.browser), "MB");
   add("memory, browser process, 20 tabs", S.map((r) => r.memory.tabs20?.kinds.browser), "MB");
   add("memory, browser process, after closing", S.map((r) => r.memory.closed?.kinds.browser), "MB");
+  const SW = res.sleepwake ?? [];
+  add("sleep 19 of 20 tabs: memory before (phys_footprint)", SW.map((r) => r.before?.totalMB), "MB");
+  add("sleep 19 of 20 tabs: memory after Ardia reports them asleep (phys_footprint)", SW.map((r) => r.after?.totalMB), "MB");
+  add("sleep 19 of 20 tabs: processes before", SW.map((r) => r.before?.processes), "");
+  add("sleep 19 of 20 tabs: processes after Ardia reports them asleep", SW.map((r) => r.after?.processes), "");
+  add("select sleeping tab → first contentful paint", SW.map((r) => r.wakeToFcp), "ms");
+  const Y = res.synthetic ?? [];
+  const domSamples = Y.flatMap((r) => r.dom).filter(Number.isFinite);
+  const jsSamples = Y.flatMap((r) => r.javascript).filter(Number.isFinite);
+  if (domSamples.length) add("synthetic: construct 10,000 DOM elements", domSamples, "ms");
+  if (jsSamples.length) add("synthetic: fixed JavaScript loop", jsSamples, "ms");
   for (const m of ["tabs1", "tabs10", "tabs20", "closed"]) {
     const at = m === "closed" ? "after closing" : `${m.slice(4)} tab(s)`;
     add(`JS heap (Hermes), ${at}`, S.map((r) => r.heap?.[m]?.heapMB), "MB", 1);

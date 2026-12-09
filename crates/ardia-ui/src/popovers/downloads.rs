@@ -737,6 +737,38 @@ pub fn flight_frame(start: (f32, f32), target: (f32, f32), t: f32) -> (f32, f32,
     (x, y, opacity, scale)
 }
 
+pub(crate) fn flight_target_in(
+    layout: &crate::window::layout::ChromeLayout,
+    right: bool,
+    footer: bool,
+    compact: bool,
+) -> (f32, f32) {
+    if let Some(b) = button_rect_in(layout, footer, compact) {
+        return (b.x + b.w / 2.0, b.y + b.h / 2.0);
+    }
+    let (w, h) = (layout.width, layout.height);
+    if layout.strip.is_none() && footer {
+        let inset = crate::sidebar::header::footer_downloads_inset()
+            + crate::sidebar::header::DOWNLOADS_SIZE / 2.0;
+        return (
+            if right { w - inset } else { inset },
+            (h - inset).max(inset),
+        );
+    }
+    (if right { w - 24.0 } else { 24.0 }, 24.0)
+}
+
+pub(crate) fn flight_target(c: &Chrome) -> (f32, f32) {
+    let right =
+        c.state.sidebar_side(c.window.id.as_str()) == ardia_state::model::SidebarSide::Right;
+    flight_target_in(
+        c.layout,
+        right,
+        crate::sidebar::header::downloads_in_footer(c),
+        c.state.settings.compact_toolbar,
+    )
+}
+
 pub fn flight(c: &Chrome, motion: &Motion, now: Instant) -> Option<AnyElement> {
     let t = motion.flight_progress(now)?;
     let flight = motion.flight.as_ref()?;
@@ -752,9 +784,7 @@ pub fn flight(c: &Chrome, motion: &Motion, now: Instant) -> Option<AnyElement> {
         if right { 0.0 } else { sidebar } + (w - sidebar) / 2.0,
         h * FLIGHT_START_SHARE,
     );
-    let target = button_rect(c).map_or((if right { w - 24.0 } else { 24.0 }, 24.0), |b| {
-        (b.x + b.w / 2.0, b.y + b.h / 2.0)
-    });
+    let target = flight_target(c);
     let (x, y, opacity, scale) = flight_frame(start, target, t);
     let side = FLIGHT_ICON * scale;
     let glyph: AnyElement = match c.host.file_icon(&flight.path, FLIGHT_ICON) {
@@ -1404,6 +1434,55 @@ mod tests {
         assert!((x - 200.0).abs() < 1e-3 && (y - 24.0).abs() < 1e-3);
         assert_eq!(opacity, 0.0);
         assert!((scale - 0.3).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_flight_targets_the_bottom_downloads_button_in_arc_sidebar() {
+        use ardia_state::model::EffectiveLayout;
+        let layout_of = |layout, trailing, dock, peek| {
+            crate::window::layout::chrome_layout(crate::window::layout::LayoutInput {
+                width: 1360.0,
+                height: 860.0,
+                layout,
+                inset: 8.0,
+                sidebar_width: 220.0,
+                trailing,
+                dock,
+                peek,
+                compact: false,
+                full_screen: false,
+                page_full_screen: false,
+                has_sidebar: true,
+                field_hidden: false,
+                window_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
+                window_edge_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
+            })
+        };
+        let docked_left = layout_of(EffectiveLayout::ArcSidebar, false, 1.0, 0.0);
+        let t = flight_target_in(&docked_left, false, true, false);
+        assert!(t.0 < 60.0 && t.1 > 800.0, "docked left ArcSidebar: {t:?}");
+
+        let docked_right = layout_of(EffectiveLayout::ArcSidebar, true, 1.0, 0.0);
+        let t = flight_target_in(&docked_right, true, true, false);
+        assert!(
+            t.0 > 1360.0 - 220.0 && t.1 > 800.0,
+            "docked right ArcSidebar: {t:?}"
+        );
+
+        let hidden_left = layout_of(EffectiveLayout::ArcSidebar, false, 0.0, 0.0);
+        let t = flight_target_in(&hidden_left, false, true, false);
+        assert!(t.0 < 60.0 && t.1 > 800.0, "hidden left ArcSidebar: {t:?}");
+
+        let hidden_right = layout_of(EffectiveLayout::ArcSidebar, true, 0.0, 0.0);
+        let t = flight_target_in(&hidden_right, true, true, false);
+        assert!(
+            t.0 > 1300.0 && t.1 > 800.0,
+            "hidden right ArcSidebar: {t:?}"
+        );
+
+        let dia_hidden_right = layout_of(EffectiveLayout::Sidebar, true, 0.0, 0.0);
+        let t = flight_target_in(&dia_hidden_right, true, false, false);
+        assert!(t.0 > 1300.0 && t.1 < 60.0, "hidden right Dia: {t:?}");
     }
 
     #[test]

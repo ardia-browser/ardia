@@ -12,6 +12,7 @@ members = [
   "crates/ardia-shell",
   "crates/ardia-sync-merge",
   "crates/ardia-omnibox",
+  "crates/ardia-mobile-sync",
   "crates/ardia-mobile-store",
   "third_party/gpui/gpui",
   "third_party/gpui/gpui_macos",

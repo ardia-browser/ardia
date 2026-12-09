@@ -108,11 +108,14 @@ pub type LeaveHook = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 thread_local! {
     static CARDS: RefCell<HashMap<String, CardState>> = RefCell::new(HashMap::new());
     static LEAVE_HOOKS: RefCell<HashMap<String, (TabId, LeaveHook)>> = RefCell::new(HashMap::new());
+    static PENDING_LEAVES: RefCell<HashMap<String, LeaveHook>> = RefCell::new(HashMap::new());
 }
 
 pub(crate) fn forget_window(window: &str) {
     CARDS.with(|cards| crate::window::forget::drop_window_keys(&mut cards.borrow_mut(), window));
     LEAVE_HOOKS
+        .with(|hooks| crate::window::forget::drop_window_keys(&mut hooks.borrow_mut(), window));
+    PENDING_LEAVES
         .with(|hooks| crate::window::forget::drop_window_keys(&mut hooks.borrow_mut(), window));
 }
 
@@ -126,6 +129,11 @@ pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
         (
             "hover_card::LEAVE_HOOKS",
             LEAVE_HOOKS
+                .with(|hooks| crate::window::forget::count_window_keys(&hooks.borrow(), window)),
+        ),
+        (
+            "hover_card::PENDING_LEAVES",
+            PENDING_LEAVES
                 .with(|hooks| crate::window::forget::count_window_keys(&hooks.borrow(), window)),
         ),
     ]
@@ -240,7 +248,7 @@ fn refresh_after(
         .detach();
 }
 
-pub(crate) fn interrupt_state(window_key: &str) -> (bool, Option<LeaveHook>) {
+fn interrupt_state(window_key: &str) -> (bool, Option<LeaveHook>) {
     let had = with_state(window_key, |s| {
         let had = s.pending.is_some() || s.shown.is_some() || s.leaving.is_some();
         s.pending = None;
@@ -264,7 +272,32 @@ pub(crate) fn interrupt_state(window_key: &str) -> (bool, Option<LeaveHook>) {
     (had, hook)
 }
 
+pub(crate) fn interrupt_deferred(window_key: &str) -> bool {
+    let (had, hook) = interrupt_state(window_key);
+    if let Some(hook) = hook {
+        PENDING_LEAVES.with(|hooks| hooks.borrow_mut().insert(window_key.to_owned(), hook));
+    }
+    had
+}
+
+#[cfg(test)]
+pub(crate) fn set_leave_hook(window_key: &str, tab: TabId, hook: LeaveHook) {
+    LEAVE_HOOKS.with(|hooks| {
+        hooks
+            .borrow_mut()
+            .insert(window_key.to_owned(), (tab, hook))
+    });
+}
+
+pub fn run_pending_leave(window_key: &str, window: &mut Window, cx: &mut App) {
+    let hook = PENDING_LEAVES.with(|hooks| hooks.borrow_mut().remove(window_key));
+    if let Some(hook) = hook {
+        hook(window, cx);
+    }
+}
+
 pub fn interrupt_now(window_key: &str, window: &mut Window, cx: &mut App) -> bool {
+    run_pending_leave(window_key, window, cx);
     let (had, hook) = interrupt_state(window_key);
     if let Some(hook) = hook {
         hook(window, cx);

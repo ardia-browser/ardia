@@ -162,8 +162,15 @@ impl ProfilePager {
             self.horizontal = Some(dx.abs() > dy.abs());
         }
         if self.horizontal != Some(true) {
+            let resolved = self.horizontal == Some(false) || phase == TouchPhase::Ended;
             if phase == TouchPhase::Ended {
                 self.tracking = false;
+            }
+            if resolved && self.settle.is_none() && self.offset.abs() > f32::EPSILON {
+                let mut settle = Motion::rest(self.offset);
+                settle.go(0.0, PAGER_SETTLE, Curve::EaseOut, now);
+                self.settle = Some(settle);
+                return PagerOutcome::Moved;
             }
             return PagerOutcome::None;
         }

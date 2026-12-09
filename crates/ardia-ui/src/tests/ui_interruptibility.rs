@@ -477,6 +477,35 @@ fn sibling_context_transitions_interrupt_hover_cards_immediately(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn sidebar_scroll_interrupt_still_runs_the_hover_card_leave_hook(cx: &mut TestAppContext) {
+    let (browser, tab, _home, _work) = two_profile_browser(cx);
+    let left = std::rc::Rc::new(std::cell::Cell::new(0));
+
+    let (_, _) = hover_row_until_card(&browser, cx, &tab);
+    let seen = left.clone();
+    hover_card::set_leave_hook(
+        browser.window.as_str(),
+        tab.clone(),
+        std::rc::Rc::new(move |_, _| seen.set(seen.get() + 1)),
+    );
+    scroll_hold::note_scrolled(browser.window.as_str(), Instant::now());
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "tab-hover-card").is_none());
+    assert_eq!(
+        left.get(),
+        1,
+        "a scroll that drops the card must still return focus through its leave hook"
+    );
+    browser.redraw(cx);
+    assert_eq!(left.get(), 1, "the leave hook runs exactly once");
+    assert!(
+        hover_card::kept_for(browser.window.as_str())
+            .iter()
+            .all(|(name, count)| *name != "hover_card::PENDING_LEAVES" || *count == 0)
+    );
+}
+
+#[gpui::test]
 fn strip_hover_is_interrupted_immediately_by_profile_switch_and_popover(cx: &mut TestAppContext) {
     let (browser, _tab, _home, work) = two_profile_browser(cx);
     let first = browser.active();
@@ -643,6 +672,37 @@ fn unit_interruptibility_of_group_box_selected_pill_scroll_edge_profile_pager_pl
     assert!(
         (after - before).abs() < 1e-3,
         "catching mid-settle must preserve offset {before}, got {after}"
+    );
+
+    let mut pager = ProfilePager::default();
+    pager.begin(&state, &home, 200.0, t0);
+    let _ = pager.precise(gpui::TouchPhase::Moved, -80.0, 0.0, 200.0, ms(10));
+    let _ = pager.precise(gpui::TouchPhase::Ended, 0.0, 0.0, 200.0, ms(20));
+    let caught = pager.offset(ms(50));
+    assert!(caught.abs() > 0.05, "still settling at 50ms: {caught}");
+    pager.begin(&state, &home, 200.0, ms(50));
+    let _ = pager.precise(gpui::TouchPhase::Moved, 0.0, -30.0, 200.0, ms(60));
+    let _ = pager.precise(gpui::TouchPhase::Ended, 0.0, 0.0, 200.0, ms(70));
+    let after = ms(70) + crate::window::profile_pager::PAGER_SETTLE;
+    pager.settled(after);
+    assert!(
+        pager.offset(after).abs() < 1e-4,
+        "a caught settle that turns into a vertical scroll must still settle home, got {}",
+        pager.offset(after)
+    );
+    assert!(!pager.running(after));
+
+    let mut pager = ProfilePager::default();
+    pager.begin(&state, &home, 200.0, t0);
+    let _ = pager.precise(gpui::TouchPhase::Moved, -80.0, 0.0, 200.0, ms(10));
+    let _ = pager.precise(gpui::TouchPhase::Ended, 0.0, 0.0, 200.0, ms(20));
+    pager.begin(&state, &home, 200.0, ms(50));
+    let _ = pager.precise(gpui::TouchPhase::Ended, 0.0, 0.0, 200.0, ms(55));
+    let after = ms(55) + crate::window::profile_pager::PAGER_SETTLE;
+    pager.settled(after);
+    assert!(
+        pager.offset(after).abs() < 1e-4,
+        "a caught settle released without moving must settle home"
     );
 
     let mut stack = ToastStack::default();

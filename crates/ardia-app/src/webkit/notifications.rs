@@ -1166,7 +1166,12 @@ impl AppCoordinator {
         true
     }
 
-    fn web_notifier(&self) -> &dyn Notifier {
+    #[doc(hidden)]
+    pub fn use_notifier(&self, notifier: Arc<dyn Notifier>) -> bool {
+        self.web_notifier.set(notifier).is_ok()
+    }
+
+    pub(crate) fn web_notifier(&self) -> &dyn Notifier {
         self.web_notifier
             .get_or_init(|| {
                 crate::notifications::system(
@@ -1445,6 +1450,11 @@ impl AppCoordinator {
             activate(&response.action);
             return true;
         }
+        if response.id == crate::handoff::NOTICE_ID {
+            activate(&response.action);
+            self.open_handoff_notice(response);
+            return true;
+        }
         if response.id == super::notification_hub::ENGINE_RESPONSE_ID {
             activate(&response.action);
             ardia_telemetry::counts::count("worker_notification_responses");
@@ -1486,6 +1496,37 @@ impl AppCoordinator {
             self.act_on_web_notification(engine, &response.action);
         }
         true
+    }
+
+    fn open_handoff_notice(&self, response: &NotificationResponse) {
+        if response.action != "click" {
+            return;
+        }
+        let expected = response
+            .info
+            .iter()
+            .find(|(key, _)| key == "handoff")
+            .map(|(_, id)| id.as_str());
+        let state = self.store().snapshot();
+        let Some((tab, window)) = response
+            .info
+            .iter()
+            .find(|(key, _)| key == "tabId")
+            .and_then(|(_, tab)| state.tab(tab))
+            .filter(|tab| match expected {
+                Some(id) => self.handoff_card(&tab.id).is_some_and(|card| card.id == id),
+                None => self.handoff_held(&tab.id),
+            })
+            .map(|tab| (tab.id.clone(), tab.window_id.clone()))
+        else {
+            return;
+        };
+        ardia_telemetry::counts::count("cli_handoff_notice_clicks");
+        self.dispatch_quietly(Action::ActivateTab { tab });
+        self.effect(ShellEffect::ActivateNotification {
+            window,
+            token: response.activation_token.clone(),
+        });
     }
 
     pub(crate) fn act_on_web_notification(&self, wire: &str, action: &str) {

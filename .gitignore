@@ -64,5 +64,8 @@ apps/browser/sim-out/
 /target
 
 *.db
+training/gpu/sft*/
+training/gpu/student-lora*/
+training/gpu/
 report.*.json
 apps/site/public/demo/*.wasm

@@ -347,6 +347,7 @@ pub struct Bridge {
     pub settings_data: crate::settings_data::SettingsData,
     pub settings_services: crate::settings_services::SettingsServices,
     pub program_control: crate::program_control::ProgramControlBook,
+    pub handoffs: crate::handoff::HandoffBook,
     pub control_gate: Arc<crate::control_doorbell::ControlGate>,
     pub prompts: PromptBook,
     pub site: crate::site::SiteBook,
@@ -1304,7 +1305,7 @@ impl AppCoordinator {
         self.touched.lock().insert(window);
     }
 
-    fn note_store_update(&self, update: &Update) {
+    pub(crate) fn note_store_update(&self, update: &Update) {
         for &id in &update.changes.closed_cast_dialogs {
             if self.side.is_owner() {
                 self.close_cast_dialog(id);
@@ -1374,6 +1375,7 @@ impl AppCoordinator {
         }
         if update.changes.topics.intersects(Topics::TABS) {
             self.note_tabs_for_file_arms(&update.state);
+            self.end_closed_handoffs();
         }
         self.wake();
     }
@@ -6067,6 +6069,42 @@ impl UiHost for AppCoordinator {
 
     fn dismiss_control_pill(&self) {
         self.dismiss_control_pill_now();
+    }
+
+    fn answer_handoff(&self, tab: TabId, id: String, done: bool) {
+        self.answer_handoff_now(&tab, &id, done);
+    }
+
+    fn take_over_handoff(&self, tab: TabId, id: String) {
+        self.take_over_handoff_now(&tab, &id);
+    }
+
+    fn challenge_model(&self) -> serde_json::Value {
+        let card = crate::challenge_model::card();
+        let status = crate::challenge_model::status(self);
+        let status = match status {
+            crate::challenge_model::Status::Absent => serde_json::json!({ "state": "absent" }),
+            crate::challenge_model::Status::Downloading { done } => {
+                serde_json::json!({ "state": "downloading", "done": done })
+            }
+            crate::challenge_model::Status::Ready => serde_json::json!({ "state": "ready" }),
+            crate::challenge_model::Status::Failed(problem) => {
+                serde_json::json!({ "state": "failed", "reason": problem })
+            }
+        };
+        serde_json::json!({ "card": card, "status": status })
+    }
+
+    fn challenge_model_download(&self) {
+        crate::challenge_model::download(self);
+    }
+
+    fn challenge_model_remove(&self) {
+        crate::challenge_model::remove(self);
+    }
+
+    fn agent_holds(&self, tab_id: &TabId) -> bool {
+        self.agent_marks(tab_id)
     }
 
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {

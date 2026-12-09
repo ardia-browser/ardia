@@ -305,7 +305,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 
 | Area | Read | Write |
 | --- | --- | --- |
-| tabs | `tabs.list {window?, profile?}`, `tabs.get {tab}` | `tabs.navigate {tab, url}`, `tabs.reload`, `tabs.back`, `tabs.forward`, `tabs.duplicate`, `tabs.setPinnedUrl {tab, url?}`, `tabs.returnToPinnedUrl`, `tabs.hold {session, tabs, seconds?}` → `{held, gone, seconds, engineKeeps?}` and `tabs.release {session}`: a session keeps the tabs it drives loaded (Memory Saver's `cliSession` veto, and their profile isn't unloaded) and in the engine it attached to: a held tab that lands on a site routed to the other engine (a WebKit rule, protected video in WebKit) stays where it is, so the command's session isn't detached by the move (#2336; counted as `usage_counts.engine_site_moves_kept_for_cli`), and the site's engine applies again on the first navigation after the hold ends. Hold a tab before navigating it, or its first page can move before the hold lands. On macOS Chromium's own discards keep them too: the app hands the engine each held tab with the wall-clock time its hold ends (`until`, in ms), which the engine turns into its own deadline when the update arrives (so time an update spends queued never lengthens a hold; at most 300 s), on every change and every 10 s while any hold lasts (`engine.setCliHeldTabs {tabs: [{tabId, until}]}`, an empty list when the socket stops), `tabs.hold` answers only once the engine has them and `tabs.release` only once the engine has let them go, with `engineKeeps: true` only when the engine marked every held tab and the hold is still running when the answer goes out (false when it didn't answer within 3 s, refused, found no page for a tab, or the hold had already ended) (only Ardia's own budget keeps the tabs then; macOS only), and the engine's discard veto keeps a tab with kept-by code 103 until that deadline (so a hold the app forgets, for example across a JS reload, still ends) through Memory Saver's timer, urgent and frozen-memory discards and a queued idle-profile unload, while the tab menu's Sleep Tab still puts one to sleep. On Linux and Windows Chromium keeps them only while a debugger is attached. Each call replaces that session's list and lasts at most 300 s on the app's own clock, so the session renews while it works. One session's release never ends another's hold, at most 4 sessions hold at once, a hold nobody renews runs out, and the socket stopping ends them all. `tabs.hold {…, untilDisconnect: true}` ties the hold to the connection that sent it instead of a timer: it needs no renewing (`seconds` answers null), the app renews the engine's 300 s deadline itself every 10 s, and it ends the moment that connection closes, whatever ended the command (a crash or SIGKILL closes the socket too), or at `tabs.release` from that connection; it belongs to the connection as well as the session name, so another connection using the same name keeps its own holds and can neither replace nor release this one, a caller with no connection of its own is refused, and a timed hold still outlives the one-shot connection that sent it. `live: true` (macOS) also keeps the held tabs drawing and laying out in the background, so screenshots, hover and hit tests work without showing them: the engine raises the tab's capturer count with `stay_hidden` false while the hold lasts (`engine.setCliHeldTabs {tabs: [{tabId, until, live}]}`) and drops it when the hold ends, the tab is released, or its own deadline passes. `tabs.consoleDelta {tab, after?, generation?, limit?}` → `{entries, generation, reset, next, last, dropped, withheld, errors, more}` (macOS) reads the console warnings, errors and uncaught exceptions the engine has kept for the tab since it joined a tab strip (the last 200, text cut to 2048 bytes): pass the reply's `next` as `after` and its `generation` as `generation` (a replaced ring or a watermark past its end starts over with `reset: true`), `dropped` counts entries that left the ring unread, `withheld` those from frames Chrome's DevTools policy keeps from inspection, a tab the policy keeps from inspection is refused, and each entry has `seq`, `level`, `exception`, `mainFrame`, `text`, `source`, `line` and `time`. `tabs.diagnostics` and `tabs.input` (macOS, below) read a tab's console and network log and send it trusted input with no debugger attached |
+| tabs | `tabs.list {window?, profile?}`, `tabs.get {tab}` | `tabs.navigate {tab, url}`, `tabs.reload`, `tabs.back`, `tabs.forward`, `tabs.duplicate`, `tabs.setPinnedUrl {tab, url?}`, `tabs.returnToPinnedUrl`, `tabs.hold {session, tabs, seconds?}` → `{held, gone, seconds, engineKeeps?}` and `tabs.release {session}`: a session keeps the tabs it drives loaded (Memory Saver's `cliSession` veto, and their profile isn't unloaded) and in the engine it attached to: a held tab that lands on a site routed to the other engine (a WebKit rule, protected video in WebKit) stays where it is, so the command's session isn't detached by the move (#2336; counted as `usage_counts.engine_site_moves_kept_for_cli`), and the site's engine applies again on the first navigation after the hold ends. Hold a tab before navigating it, or its first page can move before the hold lands. On macOS Chromium's own discards keep them too: the app hands the engine each held tab with the wall-clock time its hold ends (`until`, in ms), which the engine turns into its own deadline when the update arrives (so time an update spends queued never lengthens a hold; at most 300 s), on every change and every 10 s while any hold lasts (`engine.setCliHeldTabs {tabs: [{tabId, until}]}`, an empty list when the socket stops), `tabs.hold` answers only once the engine has them and `tabs.release` only once the engine has let them go, with `engineKeeps: true` only when the engine marked every held tab and the hold is still running when the answer goes out (false when it didn't answer within 3 s, refused, found no page for a tab, or the hold had already ended) (only Ardia's own budget keeps the tabs then; macOS only), and the engine's discard veto keeps a tab with kept-by code 103 until that deadline (so a hold the app forgets, for example across a JS reload, still ends) through Memory Saver's timer, urgent and frozen-memory discards and a queued idle-profile unload, while the tab menu's Sleep Tab still puts one to sleep. On Linux and Windows Chromium keeps them only while a debugger is attached. Each call replaces that session's list and lasts at most 300 s on the app's own clock, so the session renews while it works. One session's release never ends another's hold, at most 4 sessions hold at once, a hold nobody renews runs out, and the socket stopping ends them all. `tabs.hold {…, untilDisconnect: true}` ties the hold to the connection that sent it instead of a timer: it needs no renewing (`seconds` answers null), the app renews the engine's 300 s deadline itself every 10 s, and it ends the moment that connection closes, whatever ended the command (a crash or SIGKILL closes the socket too), or at `tabs.release` from that connection; it belongs to the connection as well as the session name, so another connection using the same name keeps its own holds and can neither replace nor release this one, a caller with no connection of its own is refused, and a timed hold still outlives the one-shot connection that sent it. `live: true` (macOS) also keeps the held tabs drawing and laying out in the background, so screenshots, hover and hit tests work without showing them: the engine raises the tab's capturer count with `stay_hidden` false while the hold lasts (`engine.setCliHeldTabs {tabs: [{tabId, until, live}]}`) and drops it when the hold ends, the tab is released, or its own deadline passes. `tabs.consoleDelta {tab, after?, generation?, limit?}` → `{entries, generation, reset, next, last, dropped, withheld, errors, more}` (macOS) reads the console warnings, errors and uncaught exceptions the engine has kept for the tab since it joined a tab strip (the last 200, text cut to 2048 bytes): pass the reply's `next` as `after` and its `generation` as `generation` (a replaced ring or a watermark past its end starts over with `reset: true`), `dropped` counts entries that left the ring unread, `withheld` those from frames Chrome's DevTools policy keeps from inspection, a tab the policy keeps from inspection is refused, and each entry has `seq`, `level`, `exception`, `mainFrame`, `text`, `source`, `line` and `time`. `tabs.diagnostics` and `tabs.input` (macOS, below) read a tab's console and network log and send it trusted input with no debugger attached. `tabs.handoff {tab, reason, doneHint?, seconds?, focus?}` → `{tab, outcome, waitedMs, url, title}` hands the tab to the person for a step only they can do (a CAPTCHA, a passkey, a one-time code, a site's sign-in approval): Ardia shows the tab, raises its window (unless `focus: false`) and puts a card over the page with the reason, the hint, Cancel and Done, and the reply waits for them, from 1 to 600 seconds (default 300): `done`, `cancelled`, `timeout`, or `closed` when the tab or the connection goes. A background instance, a tab outside a browser window, a tab already handed over and a fifth waiting tab are refused; the card goes with the answer, when the tab closes, when the connection ends and when control turns off (see › Handing a tab to the person). `tabs.challenge {tab}` → `{tab, present, provider, kind, state, frame, box, frames, skipped, stale, reason, tookMs}` names a bot challenge on the tab without changing the page (see › Seeing a bot challenge). `challenges.read {image, rows?, cols?, target?}` → `{answer, tookMs}` asks the local challenge helper what to click for a crop saved from `tabs.screenshot` (see › Solving a challenge yourself). |
 | windows | `windows.get {window}`, `windows.geometry {window}` | `windows.create {profile?, url?, layout?}`, `windows.close`, `windows.focus`, `windows.setLayout {window, layout?, tabsShown?}`, `windows.switchProfile`, `windows.merge`, `windows.setFrame {window, frame}`, `windows.setMaximized {window, on}`, `windows.setFullScreen {window, on}` |
 | closed | `closed.list {window?}` | `closed.restore {id, window?}`, `closed.clear {window?}` → `{cleared}`; both act on the window's profile, the last focused main window when `window` is left out, and answer `no_window` when there's none |
 | profiles | `profiles.list` | `profiles.create`, `profiles.update`, `profiles.setLook`, `profiles.reorder`, `profiles.setDefault`, `profiles.delete {profile}` (Ardia asks the user first) |
@@ -599,6 +599,118 @@ DevTools session, raises the debugger infobar, shows the tab, focuses its window
   only. `packages/ardiacore/scripts/tab-tools-check.mjs <app built with --bundle>` checks both end to end in a hidden
   instance with no DevTools port.
 
+### Handing a tab to the person
+
+`tabs.handoff {tab, reason, doneHint?, seconds?, focus?}` → `{tab, outcome, waitedMs, url, title}` is for the step a
+model won't take and a person can: a CAPTCHA, a passkey, a one-time code, a site's sign-in approval. Ardia brings the
+tab into view, raises its window (unless `focus: false`) and shows a card over the page reading "Your turn in <host>"
+with the `reason` (one line, 200 characters at most, control and bidi-override characters dropped), the `doneHint`
+under it, and Cancel and Done. The host is read from the tab's address each time the card draws, so a sign-in that
+redirects to another site names that site, and a page with no host reads "this page", never the page's own title.
+The reply waits for the person: `done`, `cancelled`, `timeout` (after `seconds`, 1 to 600, default 300, and always
+before the socket gives up on the request), or `closed` when the tab closes, and carries the tab's `url` and `title`
+at that moment (`null` when it closed). The card goes with the answer.
+
+The card belongs to the tab, not the page: a CAPTCHA that reloads, or a page Ardia rebuilds under the same tab, keeps
+it. A frozen copy of a pinned tab hands over the live page it swaps in, and the reply's `tab` names that page.
+
+Only a person in front of Ardia can answer, so a background instance refuses (`refused`, "A handoff needs the person
+in front of Ardia"), as do a tab in Little Ardia or any window other than a browser window, a tab already handed over
+and a fifth tab waiting at once; a refused call doesn't move the person. A test instance launched with `ARDIA_TEST
+controlHandoff=shown` shows the card in the background, so a hidden run can film it and answer it with `input`. The card belongs to the connection that
+asked: when that connection closes the card goes. Turning control off takes every card away and closes the program's
+connections, so a client waiting then sees its connection end rather than a `closed` reply. It solves nothing itself:
+no OCR, no bot-detection bypass; the person's own click is the answer.
+
+The card also has Take over. Take over, or the person's first click or keystroke in the page (the engine's
+`tab.pagePress`, or a mouse press or key the WebKit page hands on), folds the card into a small pill at the top of the
+page with the site, Cancel and Done, so it stops covering the challenge;
+the call keeps waiting, and the pill's Done and Cancel answer exactly as the card's. A press or key that lands within
+a second of the agent's own `tabs.click` or `tabs.input` on that tab is the agent's echo and never folds the card.
+
+When Ardia isn't the active app or the handoff's window isn't the focused one, Ardia posts one system notification,
+"Your turn in <host>" with the reason (re-checking active and focused state after the permission check, so a window
+that came forward meanwhile posts nothing). Every handoff uses the same notification id, so when multiple handoffs wait
+at once a second handoff replaces the earlier one's text instead of stacking, and the notification goes when the handoff
+it speaks for ends. A click on it shows the tab
+first and then brings Ardia forward. A handoff never asks for notification permission: without it nothing is posted
+and the card still works.
+
+While a connection holds tabs (`tabs.hold`), each held tab that the command can use draws a quiet accent ring on its
+sidebar row and around its page, so the person can tell which tabs an agent is driving; private tabs never do, and the
+ring goes when the hold ends or the connection closes. A `tabs.click` (by `ref` or `x` and `y`) that lands, or a
+`tabs.input` with `x` and `y` that is accepted on a held tab, also draws a small dot at that point for two seconds; a
+refused click or input draws nothing, and a disconnect clears it at once.
+
+Telemetry (counts only): `cli_handoffs`, and `cli_handoff_done`, `cli_handoff_cancelled`, `cli_handoff_timeout` and
+`cli_handoff_closed` for how each one ended; `cli_handoff_take_overs` and `cli_handoff_page_collapses` for each way the
+card folds, `cli_handoff_notices` for each notification posted, `cli_handoff_notices_blocked` for one held back
+without permission, and `cli_handoff_notice_clicks` for a click that showed its tab.
+
+### Seeing a bot challenge
+
+`tabs.challenge {tab}` → `{tab, present, provider, kind, state, frame, box, frames, skipped, stale, reason, tookMs}`
+tells an agent that a page is showing a bot challenge, so it hands the tab to the person with `tabs.handoff` instead of
+clicking into it. It is a read and never solves anything. Ardia opens a full DevTools session on the tab (the one
+`devtools.attach` uses, under an owner of its own for this one call), auto-attaches to its cross-site iframes, reads every
+frame in an isolated world the page's scripts can't see or change, and closes the session before it answers, within
+1.5 s. What it looks for is one table in `crates/ardia-app/src/control_ops/challenge.rs`: widget selectors and frame
+addresses for reCAPTCHA (`checkbox`, `image`), hCaptcha (`checkbox`, `image`), Cloudflare Turnstile (`turnstile`,
+`checkbox`), Cloudflare's managed interstitial (`cloudflare`, `interstitial`), GeeTest (`slider`) and Arkose
+(`puzzle`), with each provider's answer token. A visible widget decides `present`; a filled token or a ticked box only
+turns `state` from `open` to `solved`, so a page that fills a token by itself is no challenge. `frame` is the
+widget's own frame address and `box` its rectangle in the frame that shows it. An unknown challenge answers
+`present: false` rather than a guess.
+
+`present: false` comes with a `reason` when Ardia couldn't look: `policy` when an administrator turned DevTools off,
+`webui` (and `skipped: ["webui"]`) for Ardia's own and `chrome://` pages, `nopage` for a tab with no Chromium page
+(including WebKit tabs), `timeout`,
+`closed` or `failed`. Detection inspects the main frame and its direct cross-site iframes (nested cross-site iframes
+inside another cross-site iframe are not recursively attached, so a solved token inside a nested frame isn't read). A
+navigation while it looks answers `stale: true` with reason `navigated`, never the old
+document's provider. Private tabs, Peek tabs and Little Ardia's tabs are `no_window` like every tab method.
+
+The last answer rides on `tabs.get` and `tabs.list` as `challenge: {provider, kind, state, seenAt}` (null before a
+probe, after one that found nothing, and after the tab's next document commits). `subscribe` takes
+`challenge.shown` and `challenge.cleared` (`{windowId, tabId, profile, url, title, provider, kind, state}`, URLs
+redacted like other tab events): `shown` once when an open challenge appears on a tab, `cleared` once when it is
+solved or gone, never again for the same one. While a connection subscribes to either, Ardia looks every 2 s at the
+tabs held with `tabs.hold` and the tabs with a `devtools.attach` session (skipping any tab whose handoff card is still
+expanded so background attaches don't disturb the widget before Take over); a tab nobody holds or inspects is never
+looked at on its own.
+
+Telemetry (counts only): `cli_challenge_probes`, `cli_challenge_found`, `cli_challenge_policy` (for explicit
+`tabs.challenge` calls), `cli_challenge_shown` and `cli_challenge_cleared`.
+
+### The local challenge helper
+
+`challengeSolver` is a setting with `off` (the default), `helper` and `auto`. `auto` is labelled experimental until the model manifest says passing; it reads, clicks and re-probes up to three rounds, then hands the tab to the person. `off` changes nothing. In `helper`,
+`challenges.read` runs a helper binary named by `ARDIA_CHALLENGE_HELPER` with `--image`, `--rows`, `--cols` and
+`--target`, and returns its JSON untouched as `answer`; without the helper the method refuses and the agent keeps the
+handoff. In `auto`, a held tab's challenge is solved by the same helper before the card appears. The helper reads the
+image; Ardia itself never does, and the image goes only to the local process.
+
+### Solving a challenge yourself
+
+`tabs.challenge` only reports; the agent decides what to click. The loop is: call `tabs.challenge`, take
+`tabs.screenshot` (the image can be larger than the page: divide image pixels by the factor between the image width and
+`tabs.snapshot`'s `viewport` width, or pass `scale: 0.5` on a 2x display, before using `tabs.click`'s CSS units), act
+with `tabs.click` at a point or at a `tabs.snapshot` ref, then call `tabs.challenge` again. Stop when `state` is
+`solved`. `tabs.click` reaches widgets inside cross-site frames because it sends CDP input the browser routes; the
+`tabs.input` mouse actions only reach as far as the main frame's own hit test, so they are for in-page widgets.
+
+A slider drag is CDP input too: `devtools.attach` the tab, then send `Input.dispatchMouseEvent` with `mousePressed`,
+several `mouseMoved` steps and `mouseReleased`, and `devtools.detach` when done. That routes into child frames, where
+`tabs.input` cannot. No engine change is involved.
+
+Keep the loop to three rounds. A probe can reset a widget that watches for an attached debugger, so take a screenshot
+first and probe only between actions. A frame URL that carries `auto_timeout`, or a widget that resets
+after a probe, earns one page reload, and the reload counts as one of the three rounds. When the rounds run out, call
+`tabs.handoff`: the person is then the only one who acts, and their outcome is the reply.
+
+Ardia itself never reads or answers a challenge. There is no OCR, no bundled model and no token forging; the calling
+agent's own eyes on `tabs.screenshot` are the solver.
+
 ### Window geometry
 
 `windows.geometry`, `windows.setFrame`, `windows.setMaximized` and `windows.setFullScreen` call four public
@@ -780,7 +892,7 @@ answered as described below.
 | `menus.runBar {path, ref, window?}` | yes | Runs a row of `menus.bar`, found by its `ref` (its `path` must match). A `dynamic` row, a submenu or a separator doesn't run. An Ardia command goes straight to `runMethod`, exactly as `run`: it first refuses everything in a background Ardia (#2811), then applies the command policy (`needsPerson` and the rest) before it resolves the named window, and then runs against that window's store state, with no menu validation (`validateMenuItem` and the cached menu state never decide), so the automation policy applies (`automationCommands.ts`: no Quit, no engine switch, no Allow JavaScript from Apple Events, no command that needs the person, the settings `config.json` can't set). **In a background Ardia `menus.runBar` runs nothing**: `run` refuses every command there (#2811), and every native item is refused too. Any other item is a native one, dispatched with no validation step to an explicit target the catalog recorded: the named window itself when it is the key window, or, for Minimize All and Arrange in Front, the app or the item's own `MenuTarget` handler; the target's own handler decides. With no key window every native item is refused; an item that only works along the responder chain (Undo, Copy, Paste, Select All, spelling and substitutions, Keep Window on Top) is refused, and so is everything off the `MenuBarAction` allowlist (Quit, Hide, Close Window, Check for Updates, system input, Check Document Now, Show Substitutions…). Everything is refused while any private window is open, checked in JS right before `run` with no await in between and natively in the turn that dispatches |
 
 **Events:** `permission.prompted` (`{id, windowId, tabId, origin, permissions, queued}`), `password.prompted`
-(`{id, windowId, tabId, origin, state, username, usernames, usernameCount}`, the same capped list; named only, not in `"*"`), `menu.opened` (`{id, kind, windowId, tabId, items}`, `items` being a count). There is no close event: a captured menu never shows on screen, and its drop sends nothing. None of
+(`{id, windowId, tabId, origin, state, username, usernames, usernameCount}`, the same capped list; named only, not in `"*"`), `menu.opened` (`{id, kind, windowId, tabId, items}`, `items` being a count), `challenge.shown` and `challenge.cleared` (`{windowId, tabId, profile, url, title, provider, kind, state}`, see › Seeing a bot challenge). There is no close event: a captured menu never shows on screen, and its drop sends nothing. None of
 them reach plugins.
 
 **Commands that need the person.** `run` never starts a command that opens a picker, dialog, wizard or sheet only the

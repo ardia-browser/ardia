@@ -1,0 +1,3 @@
+{"image_sha256": "d45a406d8e19ccbd4f7b657984bb73a803466bb872537cd7a243f091e12c8ff5", "image": "grid-a.jpg", "instruction": "Select all squares with crosswalks", "rows": 4, "cols": 4, "cells": [13, 14], "worker": "human", "confidence": 1.0}
+{"image_sha256": "a5150913d4f046836f1dd0e359ab0728e55dc2b00f8611c4399ddc026c21c180", "image": "grid-b.jpg", "instruction": "Select all squares with motorcycles", "rows": 4, "cols": 4, "cells": [8, 12], "worker": "human", "confidence": 1.0}
+{"image_sha256": "93f8e3b90ed03815033fe2239264da697a909f32ce7692ae57f592da9a5c9209", "image": "grid-c.jpg", "instruction": "Select all squares with buses", "rows": 3, "cols": 3, "cells": [1, 3], "worker": "human", "confidence": 1.0}

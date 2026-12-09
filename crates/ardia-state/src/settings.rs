@@ -1,7 +1,7 @@
 use crate::ids::DEFAULT_PROFILE_ID;
 use crate::json::Fields;
 use crate::macros::string_enum;
-use crate::model::{PageEngine, SidebarSide, TabLayout};
+use crate::model::{ChallengeSolver, PageEngine, SidebarSide, TabLayout};
 use crate::omnibox::engines::{CustomSearchEngine, ExtensionSearchEngine, custom_engines_from};
 use crate::omnibox::site_search::{
     CustomSiteSearch, custom_site_searches_from, without_engine_shortcuts,
@@ -484,6 +484,7 @@ settings! {
     little_ardia_size: "littleArdiaSize" => [f64; 2] = [900.0, 640.0], little_size, false;
     engine_mode: "engineMode" => EngineMode = EngineMode::Automatic, any, false;
     page_engine: "pageEngine" => PageEngine = PageEngine::Chromium, any, false;
+    challenge_solver: "challengeSolver" => ChallengeSolver = ChallengeSolver::Off, any, false;
     website_engines: "websiteEngines" => IndexMap<String, PageEngine> = IndexMap::new(), any, false;
     protected_video_in_webkit: "protectedVideoInWebKit" => bool = true, any, false;
     offer_webkit_for_protected_video: "offerWebKitForProtectedVideo" => bool = true, any, false;

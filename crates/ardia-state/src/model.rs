@@ -66,6 +66,7 @@ string_enum!(PageEngine { Chromium = "chromium", Webkit = "webkit" } default Chr
 string_enum!(TabLayout { Sidebar = "sidebar", Top = "top" } default Sidebar);
 string_enum!(SidebarSide { Left = "left", Right = "right" } default Left);
 string_enum!(Orientation { Horizontal = "horizontal", Vertical = "vertical" } default Horizontal);
+string_enum!(ChallengeSolver { Off = "off", Helper = "helper", Auto = "auto" } default Off);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EffectiveLayout {

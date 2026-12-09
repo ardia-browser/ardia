@@ -1,0 +1,4 @@
+{"id":"crosswalks","image":"crosswalks.jpg","rows":4,"cols":4,"target":"crosswalks","cells":[13,14]}
+{"id":"motorcycles","image":"motorcycles.jpg","rows":4,"cols":4,"target":"motorcycles","cells":[8,12]}
+{"id":"buses","image":"buses.jpg","rows":3,"cols":3,"target":"buses","cells":[1,3]}
+{"id":"animals","image":"animals.jpg","rows":3,"cols":3,"target":"one rooster, one lion, one koala and one crocodile","cells":[0,2,4,8]}

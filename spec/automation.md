@@ -493,10 +493,11 @@ the data dir (`air-traffic.json`, version 2: an ordered `rules` list and a `fall
   id (`null` is the profile used last) and `open` (`tab`, `window`, `littleArdia`). Profiles are stored by id, so a
   rename keeps the rule; a rule or fallback whose profile was deleted, or is private, doesn't apply and the link
   goes on down the list.
-- **Patterns.** A pattern with `://` (or `<all_urls>`) is a userscript match pattern. One without is a wildcard, case
-  blind, where `*` is any run of characters: with no `/` it matches the link's host (`*git*`, `*.github.com`), with one
-  it matches host, path and query (`github.com/ardia/*`), and one with no `*` matches anywhere in that text (`github`
-  is `*github*`). Spaces are refused.
+- **Patterns.** A pattern with `://` (or `<all_urls>`) is a userscript match pattern. Other patterns match the whole
+  normalized URL, including its path, query and fragment. Matching is case insensitive, and `*` matches any run of
+  characters. A pattern with no `*` matches anywhere, so `git` works like `*git*`. These patterns also match the host
+  alone when they have no `/` (`*.code.example.test`), or the host, path and query together when they have one
+  (`code.example.test/docs/*`). Spaces are refused.
 - **A tab group.** A rule (or Everything Else) that opens a profile as a tab may name one of that profile's tab groups
   (`groupKey`: the group's pin key, or its id when it has none, so a pinned group keeps its key when its window closes
   and comes back). The link opens as a tab in the group's copy in the window shown last, or in a new window of that

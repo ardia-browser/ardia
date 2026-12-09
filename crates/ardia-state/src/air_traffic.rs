@@ -510,14 +510,17 @@ fn wildcard_matches(pattern: &str, href: &str) -> bool {
     let Ok(url) = url::Url::parse(href) else {
         return false;
     };
-    let Some(host) = url.host_str().filter(|h| !h.is_empty()) else {
-        return false;
-    };
     let lower = pattern.to_lowercase();
     let glob = if lower.contains('*') {
         lower
     } else {
         format!("*{lower}*")
+    };
+    if glob_matches(&glob, &url.as_str().to_lowercase()) {
+        return true;
+    }
+    let Some(host) = url.host_str().filter(|h| !h.is_empty()) else {
+        return false;
     };
     let rest = if glob.contains('/') {
         format!(

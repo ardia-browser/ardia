@@ -3,6 +3,7 @@ mod common;
 use ardia_state::actions::Action;
 use ardia_state::air_traffic::{AirTrafficConfig, LinkSource, OpenAs, RoutedBy};
 use ardia_state::ids::ProfileId;
+use ardia_state::link_routing::preview_link;
 use ardia_state::persistence::DataDir;
 use ardia_state::persistence::session::LoadOptions;
 use ardia_state::settings::SettingsPatch;
@@ -134,6 +135,59 @@ fn rules_pick_the_profile_and_keep_groups_only_when_they_exist() {
         docs.profile_id, work,
         "a rule without a profile uses the last active one"
     );
+}
+
+#[test]
+fn schemeless_globs_route_by_the_whole_url() {
+    let mut w = World::new();
+    w.open();
+    w.act(Action::SetAirTraffic {
+        config: AirTrafficConfig::from_value(&json!({
+            "version": 2,
+            "rules": [
+                {"id": "r-git", "enabled": true, "from": null, "when": {"kind": "pattern", "pattern": "*git*"}, "profileId": null, "open": "window"},
+                {"id": "r-host", "enabled": true, "from": null, "when": {"kind": "pattern", "pattern": "files.example.test*"}, "profileId": null, "open": "window"},
+                {"id": "r-path", "enabled": true, "from": null, "when": {"kind": "pattern", "pattern": "portal.example.test/docs/*"}, "profileId": null, "open": "window"}
+            ]
+        })),
+    });
+    let source = mail();
+    for (href, rule) in [
+        ("https://git.example.test/", Some("r-git")),
+        ("https://portal.example.test/topics/Git", Some("r-git")),
+        ("https://portal.example.test/search?q=git", Some("r-git")),
+        ("https://portal.example.test/topics#git", Some("r-git")),
+        ("file:///tmp/git-notes.html", Some("r-git")),
+        ("https://files.example.test/archive", Some("r-host")),
+        ("https://portal.example.test/docs/start", Some("r-path")),
+        ("https://portal.example.test/search?q=svn", None),
+        ("file:///tmp/notes.html", None),
+    ] {
+        assert_eq!(
+            w.state.route_link(href, &source).by,
+            rule.map(|id| RoutedBy::Rule(ardia_state::ids::RuleId::new(id))),
+            "{href}"
+        );
+    }
+}
+
+#[test]
+fn schemeless_globs_route_using_the_same_url_as_preview() {
+    let mut w = World::new();
+    w.open();
+    w.act(Action::SetAirTraffic {
+        config: AirTrafficConfig::from_value(&json!({
+            "version": 2,
+            "rules": [
+                {"id": "r-archive", "enabled": true, "from": null, "when": {"kind": "pattern", "pattern": "*archive*"}, "profileId": null, "open": "window"}
+            ]
+        })),
+    });
+    let href = "https://portal.example.test/archive/../topics";
+    let source = mail();
+    let preview = preview_link(&w.state, href, &source).expect("a preview");
+    assert_eq!(preview.title, "No rule catches it");
+    assert_eq!(w.state.route_link(href, &source).by, None);
 }
 
 #[test]

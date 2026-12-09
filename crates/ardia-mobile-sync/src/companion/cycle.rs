@@ -497,7 +497,6 @@ impl Companion {
         now: Millis,
     ) -> Result<CycleOutput, CompanionError> {
         let now = input.now.unwrap_or(now);
-        let _pinned = clock::pin_now(now);
         let c = self.state_mut()?;
         let history_removed = removals_of(c);
         let visits_due = due_of(c);
@@ -518,7 +517,7 @@ impl Companion {
         }
         let mut run = Run {
             host,
-            clock: clock::clock(&c.device, c.clock.as_deref()),
+            clock: clock::clock(&c.device, c.clock.as_deref(), now),
             device: c.device.clone(),
             now,
             retiring: input.retiring,

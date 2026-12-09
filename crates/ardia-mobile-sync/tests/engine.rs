@@ -800,8 +800,7 @@ fn typescript_style_merge(
     let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(CollectAll {
         records: Arc::clone(&records),
     })];
-    let _pinned = ardia_mobile_sync::clock::pin_now(now);
-    let mut clock: Clock = ardia_mobile_sync::clock::clock("verifieraaaaaaaaaaaaaaaaaa", None);
+    let mut clock: Clock = ardia_mobile_sync::clock::clock("verifieraaaaaaaaaaaaaaaaaa", None, now);
     let now_fn = move || now;
     sync_scope(SyncScopeArgs {
         scope,

@@ -346,8 +346,7 @@ impl Companion {
                 });
             }
         }
-        let _pinned = clock::pin_now(now);
-        let mut clock = clock::clock(&input.device, state.clock.as_deref());
+        let mut clock = clock::clock(&input.device, state.clock.as_deref(), now);
         let mut restored = false;
         for (scope, batches) in input.journal.iter().flatten() {
             let mine: Vec<LogFile> = batches
@@ -422,9 +421,8 @@ impl Companion {
         host: &dyn Host,
         now: Millis,
     ) -> Result<Saved, CompanionError> {
-        let _pinned = clock::pin_now(now);
         let previous = self.loaded.clone().ok_or(CompanionError::NotLoaded)?;
-        let mut clock = clock::clock(&previous.device, previous.clock.as_deref());
+        let mut clock = clock::clock(&previous.device, previous.clock.as_deref(), now);
         let mut scopes = IndexMap::new();
         for (name, old) in &previous.scopes {
             let mut state = ScopeState::default();

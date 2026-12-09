@@ -1,4 +1,5 @@
 use crate::Millis;
+use std::sync::Arc;
 
 pub type Hlc = String;
 
@@ -69,12 +70,24 @@ pub fn hlc_wall(h: &str) -> Millis {
     parse36(&h[..end]) as Millis
 }
 
-#[derive(Clone, Debug)]
+pub type NowSource = Arc<dyn Fn() -> Millis + Send + Sync>;
+
+#[derive(Clone)]
 pub struct Clock {
     wall: u64,
     counter: u64,
     device: String,
-    now: fn() -> Millis,
+    now: NowSource,
+}
+
+impl std::fmt::Debug for Clock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Clock")
+            .field("wall", &self.wall)
+            .field("counter", &self.counter)
+            .field("device", &self.device)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Clock {
@@ -83,6 +96,10 @@ impl Clock {
     }
 
     pub fn with_now(device: &str, last: Option<&str>, now: fn() -> Millis) -> Clock {
+        Clock::with_clock(device, last, Arc::new(now))
+    }
+
+    pub fn with_clock(device: &str, last: Option<&str>, now: NowSource) -> Clock {
         let mut clock = Clock {
             wall: 0,
             counter: 0,

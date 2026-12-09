@@ -7,12 +7,15 @@
 
 mod common;
 
-use ardia_mobile_sync::clock::{clock, pin_now};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+
 use ardia_mobile_sync::companion::adapters::{day_of, is_web_url};
 use ardia_mobile_sync::companion::legacy::from_legacy_url;
 use ardia_mobile_sync::companion::logins::{escaped_bytes, fillable_origin};
 use ardia_mobile_sync::companion::theme::theme_of;
 use ardia_mobile_sync::companion::view::data_owner;
+use ardia_sync_merge::Clock;
 use ardia_sync_merge::scope::{SyncFile, parse_sync_file};
 use ardia_sync_merge::{ScopeState, SyncRecord, assign_positions, canonical, hlc_wall};
 use common::{difference, load};
@@ -54,14 +57,19 @@ fn canonical_json_matches() {
 #[test]
 fn hybrid_clock_matches() {
     let mut now = cases("hlc")[0]["now"].as_i64().unwrap();
-    let pinned = pin_now(now);
-    let mut c = clock("devaaaaaaaaaaaaaaaaaaaaaaa", None);
+    let time = Arc::new(AtomicI64::new(now));
+    let source = Arc::clone(&time);
+    let mut c = Clock::with_clock(
+        "devaaaaaaaaaaaaaaaaaaaaaaa",
+        None,
+        Arc::new(move || source.load(Ordering::SeqCst)),
+    );
     let mut first_at = true;
     for case in cases("hlc") {
         if let Some(at) = case["now"].as_i64() {
             now = at;
         }
-        let _step = pin_now(now);
+        time.store(now, Ordering::SeqCst);
         let out = match case["op"].as_str().unwrap() {
             "tick" => c.tick(),
             "at" => {
@@ -77,7 +85,6 @@ fn hybrid_clock_matches() {
         };
         assert_eq!(out, case["out"].as_str().unwrap(), "{case}");
     }
-    drop(pinned);
 }
 
 #[test]

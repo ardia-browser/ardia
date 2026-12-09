@@ -117,7 +117,9 @@ pub struct Manager {
     official_transport: Mutex<Option<Arc<dyn crate::plugins::official::Download>>>,
     intact_cache: Mutex<BTreeMap<String, IntactCacheEntry>>,
     #[cfg(test)]
-    intact_hash_passes: AtomicUsize,
+    tree_hashes_before: AtomicUsize,
+    #[cfg(test)]
+    hashes_during_discovery: AtomicUsize,
 }
 
 struct WorkGuard(Arc<Manager>);
@@ -156,6 +158,10 @@ impl Manager {
             &config.data_dir,
             config.persist_grants,
         ));
+        #[cfg(test)]
+        let tree_hashes_before = crate::plugins::official::tree_hashes_beneath(
+            &discovery::roots(&config.data_dir, &config.config_dir)[1].0,
+        );
         let manager = Arc::new(Manager {
             config,
             env,
@@ -186,7 +192,9 @@ impl Manager {
             official_transport: Mutex::new(official_transport),
             intact_cache: Mutex::new(BTreeMap::new()),
             #[cfg(test)]
-            intact_hash_passes: AtomicUsize::new(0),
+            tree_hashes_before: AtomicUsize::new(tree_hashes_before),
+            #[cfg(test)]
+            hashes_during_discovery: AtomicUsize::new(0),
         });
         manager.start_journal_watch();
         manager
@@ -199,12 +207,21 @@ impl Manager {
 
     #[cfg(test)]
     pub fn intact_hash_passes(&self) -> usize {
-        self.intact_hash_passes.load(Ordering::Acquire)
+        crate::plugins::official::tree_hashes_beneath(&self.official_root())
+            - self.tree_hashes_before.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub fn intact_hash_passes_during_discovery(&self) -> usize {
+        self.hashes_during_discovery.load(Ordering::Acquire)
     }
 
     #[cfg(test)]
     pub fn reset_intact_hash_passes(&self) {
-        self.intact_hash_passes.store(0, Ordering::Release);
+        self.tree_hashes_before.store(
+            crate::plugins::official::tree_hashes_beneath(&self.official_root()),
+            Ordering::Release,
+        );
     }
 
     #[cfg(test)]
@@ -234,9 +251,11 @@ impl Manager {
         let started = Instant::now();
         self.start_journal_watch();
         self.discover();
-        self.warm_intact_cache();
         self.recover_parked();
         telemetry::took(Timing::Discovery, started.elapsed());
+        #[cfg(test)]
+        self.hashes_during_discovery
+            .store(self.intact_hash_passes(), Ordering::Release);
         let keep: BTreeSet<String> = self
             .ids()
             .into_iter()
@@ -245,6 +264,12 @@ impl Manager {
                     .is_some_and(|effective| effective.enabled)
             })
             .collect();
+        let launching = if self.refuses_in_safe_mode() {
+            BTreeSet::new()
+        } else {
+            keep.clone()
+        };
+        self.warm_intact_cache_except(&launching);
         self.pillar_shared.reconcile_orphans(keep);
         self.pillar_shared.set_safe(self.refuses_in_safe_mode());
         self.reconcile_programs_at_start();
@@ -261,6 +286,7 @@ impl Manager {
         }
         self.watch_folders();
         self.start_hot_reload();
+        self.warm_intact_cache();
         self.env.changed();
         self.upgrade_legacy_officials();
     }
@@ -475,7 +501,7 @@ impl Manager {
                 .map_err(|problems| problems.join("; "))?;
             (entry.found.dir.clone(), entry.found.source, manifest)
         };
-        let manifest = self.runtime_manifest(id, &dir, manifest)?;
+        let (manifest, launch_pin) = self.runtime_manifest(id, &dir, manifest)?;
         let effective = {
             let book = self.book.lock();
             let grants = book
@@ -634,7 +660,7 @@ impl Manager {
             pillars.start();
         }
         self.refresh_hot();
-        self.link_programs(id);
+        self.link_programs(id, launch_pin);
         telemetry::note(Event::Enabled);
         telemetry::took(Timing::Enable, started.elapsed());
         Ok(())

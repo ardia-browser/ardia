@@ -58,7 +58,7 @@ writeFileSync(join(fakeBin, "cargo"), '#!/bin/sh\necho "cargo $*" >> "${FAKE_CAR
 chmodSync(join(fakeBin, "cargo"), 0o755);
 
 export function quietEnv(extra = {}) {
-  const env = { ...process.env, ...extra };
+  const env = { ...process.env, GPUI_CHECKS_RUNTIME_SHADERS: "0", ...extra };
   for (const [name, value] of Object.entries(extra)) if (value === undefined) delete env[name];
   for (const name of ["ARDIA_SKIP_PUSH_CHECKS", "ARDIA_GUARD_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "CI"]) {
     if (!(name in extra)) delete env[name];

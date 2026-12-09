@@ -94,6 +94,7 @@ chromium chromium-extension-installed-bubble.patch
 chromium chromium-pip-overlay-window.patch
 chromium chromium-tab-sharing-capturer.patch
 chromium chromium-desktop-capture-window-audio.patch
+chromium chromium-desktop-capture-native-picker.patch mac
 chromium chromium-video-super-resolution.patch mac,win
 chromium chromium-keep-old-frame-on-swap.patch mac
 chromium chromium-keep-compositor-on-occlusion.patch mac

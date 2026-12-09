@@ -394,6 +394,7 @@ a Windows build needs.
 | `chromium-pip-overlay-window.patch` | applies | OS-neutral | Windows doesn't build `chrome/browser/ardia/pip/` yet, so `VideoOverlayWindowViews::Create` keeps Chrome's own window there (`#if BUILDFLAG(IS_WIN)`); the methods it makes virtual are only overridden on the Mac and Linux |
 | `chromium-tab-sharing-capturer.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
 | `chromium-desktop-capture-window-audio.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-desktop-capture-native-picker.patch` | left out (`mac`) | Mac only | The changed check is inside `#if BUILDFLAG(IS_MAC)`, and only macOS has `SCContentSharingPicker` |
 | `chromium-video-super-resolution.patch` | applies (`mac,win`) | Mac and shared | Its compositor hunks are Mac only; a Windows version would sit in viz's Windows output surface |
 | `chromium-keep-old-frame-on-swap.patch` | left out (`mac`) | Mac only | Retains the displayed frame in the Mac browser compositor during tab swaps |
 | `chromium-keep-compositor-on-occlusion.patch` | left out (`mac`) | Mac only | Keeps the Mac browser compositor attached while its window is occluded |

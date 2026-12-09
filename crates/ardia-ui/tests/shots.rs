@@ -1113,6 +1113,71 @@ mod mac {
         shot
     }
 
+    fn shoot_the_save_passwords_note_in_settings() {
+        use ardia_ui::settings::data::SettingsQuery;
+        use ardia_ui::settings::rows::Pane;
+        for appearance in ["light", "dark"] {
+            let platform = gpui_platform::current_platform(true);
+            let mut cx = HeadlessAppContext::with_platform(
+                platform.text_system(),
+                Arc::new(()),
+                gpui_platform::current_headless_renderer,
+            );
+            cx.update(bind_global_keybindings);
+            let host = MockUiHost::fresh();
+            host.open_window(WindowKind::Main, Some("https://example.com/docs/start"))
+                .expect("a window");
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("appearance", appearance),
+                from_sync: false,
+            });
+            let profile = ardia_state::ProfileId::from(
+                host.store().snapshot().settings.default_profile_id.clone(),
+            );
+            host.set_profile_flags(
+                profile.clone(),
+                ardia_ui::ProfileFlags {
+                    passwords_offered: false,
+                    ..ardia_ui::ProfileFlags::default()
+                },
+            );
+            host.set_settings_value(
+                SettingsQuery::Extensions(profile),
+                serde_json::json!({"extensions": [{"id": "icloud", "name": "iCloud Passwords",
+                    "enabled": true, "permissions": [
+                        "Communicate with cooperating native applications",
+                        ardia_state::extension_rules::PRIVACY_WARNING],
+                    "apis": ["nativeMessaging", "privacy"]}]}),
+            );
+            let shared: Arc<dyn UiHost> = host.clone();
+            let handle = cx
+                .update(|cx| {
+                    ardia_ui::settings::request_pane(Pane::Profiles, cx);
+                    ardia_ui::open_settings_window(shared, cx)
+                })
+                .expect("settings open");
+            let mut shot = Shot {
+                cx,
+                host,
+                window: WindowId::new("settings"),
+                handle,
+            };
+            shot.settle();
+            shot.cx
+                .update_window(shot.handle, |root, _, cx| {
+                    let view = root
+                        .downcast::<ardia_ui::settings::SettingsWindowView>()
+                        .expect("the settings view");
+                    view.update(cx, |view, cx| {
+                        view.reveal("profiles.offerToSavePasswords", cx)
+                    });
+                })
+                .expect("the window is open");
+            shot.settle();
+            shot.save(&format!("settings-save-passwords-{appearance}"), 0, 2000);
+        }
+    }
+
     fn shoot_settings_in_each_language() {
         use ardia_ui::settings::rows::Pane;
         for (language, query) in [("en", "downloads"), ("zh-Hans", "下载")] {
@@ -1337,6 +1402,57 @@ mod mac {
         shot.settle();
     }
 
+    fn shoot_the_share_sheet_with_and_without_the_native_picker() {
+        for look in ["light", "dark"] {
+            for native in [false, true] {
+                for (index, segment) in [(1usize, "windows"), (2usize, "screen")] {
+                    let mut tabs: Vec<TabId> = Vec::new();
+                    let mut shot = Shot::open(|host, window| {
+                        tabs = titled_tabs(host, window, 1);
+                        host.dispatch(Action::UpdateSettings {
+                            patch: SettingsPatch::new().set("appearance", look),
+                            from_sync: false,
+                        });
+                        host.set_native_display_picker(native);
+                    });
+                    shot.host.set_display_request(
+                        &tabs[0],
+                        ardia_ui::media::share::DisplayRequest {
+                            id: format!("shot-{look}-{native}-{segment}"),
+                            origin: "https://meet.example".into(),
+                            frame_origin: "https://meet.example".into(),
+                            audio: Some(ardia_ui::media::share::AudioOffer {
+                                tab: true,
+                                screen: true,
+                                window: Some("application".into()),
+                            }),
+                            controller: false,
+                        },
+                    );
+                    for _ in 0..10 {
+                        shot.cx.advance_clock(std::time::Duration::from_millis(100));
+                        shot.settle();
+                    }
+                    let strip = bounds_of(&mut shot, "share-segments");
+                    let third = strip.size.width / 3.0;
+                    press(
+                        &mut shot,
+                        gpui::point(
+                            strip.origin.x + third * (index as f32 + 0.5),
+                            strip.center().y,
+                        ),
+                    );
+                    let state = if native { "native" } else { "notice" };
+                    save_around(
+                        &mut shot,
+                        &format!("share-{segment}-{state}-{look}"),
+                        &["share-picker"],
+                    );
+                }
+            }
+        }
+    }
+
     fn shoot_tab_speakers() {
         for (look, surface) in [
             ("light", "row"),
@@ -1534,6 +1650,109 @@ mod mac {
         shot.save("plugin-chrome-restored", 0, 820);
     }
 
+    struct FooterChip;
+
+    impl gpui::Render for FooterChip {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::{ParentElement, Styled};
+            gpui::div()
+                .h(gpui::px(30.0))
+                .mt(gpui::px(5.0))
+                .px(gpui::px(10.0))
+                .flex()
+                .items_center()
+                .gap(gpui::px(8.0))
+                .rounded(gpui::px(8.0))
+                .bg(gpui::hsla(0.0, 0.0, 0.5, 0.14))
+                .text_size(gpui::px(12.0))
+                .child(
+                    gpui::div()
+                        .size(gpui::px(8.0))
+                        .rounded_full()
+                        .bg(gpui::hsla(0.36, 0.65, 0.48, 1.0)),
+                )
+                .child("Focus timer · 24:59")
+        }
+    }
+
+    fn save_sidebar_bottom(shot: &mut Shot, name: &str) {
+        let image = shot
+            .cx
+            .capture_screenshot(shot.handle)
+            .expect("an offscreen render");
+        let viewport = shot
+            .cx
+            .update_window(shot.handle, |_, window, _| window.viewport_size())
+            .expect("the window is open");
+        let scale = image.width() as f32 / f32::from(viewport.width);
+        let band = 240.0_f32.min(f32::from(viewport.height));
+        let w = ((300.0 * scale) as u32).min(image.width());
+        let h = ((band * scale) as u32).min(image.height());
+        let y = image.height() - h;
+        let crop = image::imageops::crop_imm(&image, 0, y, w, h).to_image();
+        let dir = PathBuf::from(
+            std::env::var("ARDIA_SHOTS").unwrap_or_else(|_| "/tmp/ardia-shots".into()),
+        );
+        std::fs::create_dir_all(&dir).expect("the shots folder");
+        let label = std::env::var("ARDIA_SHOT_LABEL").unwrap_or_else(|_| "now".into());
+        let path = dir.join(format!("{name}-{label}.png"));
+        crop.save(&path).expect("the png is written");
+        eprintln!("wrote {}", path.display());
+    }
+
+    fn shoot_a_plugin_in_the_sidebar_footer() {
+        use ardia_ui::chrome_slots::{self, Composition, SlotId, view_contribution};
+        use gpui::AppContext;
+        for (name, color) in [
+            ("plugin-sidebar-footer-default", None),
+            (
+                "plugin-sidebar-footer-green",
+                Some(ardia_theme::ProfileColor::Green),
+            ),
+        ] {
+            let mut shot = Shot::open(|host, window| {
+                titled_tabs(host, window, 4);
+                if let Some(color) = color {
+                    let profile = host
+                        .store()
+                        .snapshot()
+                        .window(window.as_str())
+                        .map(|w| w.profile_id.clone())
+                        .expect("the window's profile");
+                    host.dispatch(Action::UpdateProfile {
+                        profile,
+                        patch: ardia_state::ProfilePatch {
+                            color: Some(color),
+                            ..Default::default()
+                        },
+                    });
+                }
+            });
+            let mount = shot.cx.update(|cx| {
+                let chip = cx.new(|_| FooterChip);
+                chrome_slots::register(
+                    view_contribution(
+                        "shots",
+                        SlotId::SidebarFooter,
+                        Composition::Append,
+                        chip.into(),
+                    ),
+                    cx,
+                )
+            });
+            shot.settle();
+            save_sidebar_bottom(&mut shot, name);
+            shot.cx.update(|cx| {
+                mount.dispose(cx);
+            });
+            shot.settle();
+        }
+    }
+
     fn save_around(shot: &mut Shot, name: &str, selectors: &[&str]) {
         for _ in 0..10 {
             shot.cx.advance_clock(std::time::Duration::from_millis(100));
@@ -1722,6 +1941,72 @@ mod mac {
         }
     }
 
+    struct HiddenFieldLook;
+
+    impl HiddenFieldLook {
+        fn wear() -> Self {
+            let doc = serde_json::json!({"layout": {"hide": ["addressField"]}});
+            let mut problems = Vec::new();
+            let look = ardia_theme::theme_look::parse_look(
+                "hidden-field.json",
+                doc.as_object().expect("an object"),
+                &mut problems,
+            );
+            assert!(problems.is_empty(), "{problems:?}");
+            ardia_theme::theme_look::set_thread_look(
+                ardia_theme::theme_look::ThreadLook::from_override(look),
+            );
+            HiddenFieldLook
+        }
+    }
+
+    impl Drop for HiddenFieldLook {
+        fn drop(&mut self) {
+            ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+        }
+    }
+
+    fn shoot_a_scrolled_arc_sidebar_with_its_field_hidden() {
+        for (name, minimalism) in [
+            ("arc-scrolled-minimalism", true),
+            ("arc-scrolled-theme-hidden-field", false),
+        ] {
+            let _look = (!minimalism).then(HiddenFieldLook::wear);
+            let mut shot = Shot::open(|host, window| {
+                titled_tabs(host, window, 40);
+                let patch = if minimalism {
+                    SettingsPatch::new().set("minimalismMode", true)
+                } else {
+                    SettingsPatch::new().set("addressBar", "sidebar")
+                };
+                host.dispatch(Action::UpdateSettings {
+                    patch,
+                    from_sync: false,
+                });
+            });
+            shot.cx
+                .update_window(shot.handle, |_, window, cx| {
+                    window.dispatch_event(
+                        PlatformInput::Scroll(gpui::ScrollEvent {
+                            position: Point {
+                                x: Pixels::from(110.0),
+                                y: Pixels::from(400.0),
+                            },
+                            delta: gpui::ScrollDelta::Pixels(Point {
+                                x: Pixels::from(0.0),
+                                y: Pixels::from(-240.0),
+                            }),
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                })
+                .expect("the window is open");
+            shot.settle();
+            shot.film_frame(name, 0, 300, 200);
+        }
+    }
+
     pub fn main() {
         if std::env::var_os("ARDIA_SHOTS").is_none() {
             eprintln!("shots: set ARDIA_SHOTS=<dir> and ARDIA_SHOT_LABEL=<label> to render them");
@@ -1739,14 +2024,26 @@ mod mac {
             ),
             ("plugin-chrome", shoot_plugin_chrome_slots_and_docks),
             (
+                "plugin-sidebar-footer",
+                shoot_a_plugin_in_the_sidebar_footer,
+            ),
+            (
                 "site-auto-pip",
                 shoot_automatic_picture_in_picture_in_site_controls,
             ),
             ("sleeping-tabs", shoot_sleeping_and_live_tabs_side_by_side),
             ("tab-speakers", shoot_tab_speakers),
             (
+                "share-native-picker",
+                shoot_the_share_sheet_with_and_without_the_native_picker,
+            ),
+            (
                 "settings-auto-hide",
                 shoot_the_auto_hide_tabs_row_in_settings,
+            ),
+            (
+                "settings-save-passwords",
+                shoot_the_save_passwords_note_in_settings,
             ),
             (
                 "settings-theme-hex",
@@ -1799,6 +2096,10 @@ mod mac {
             (
                 "sidebar-theme-width-reset",
                 shoot_the_sidebar_edge_double_clicked_under_a_theme_width,
+            ),
+            (
+                "arc-scrolled-hidden-field",
+                shoot_a_scrolled_arc_sidebar_with_its_field_hidden,
             ),
         ];
         if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {

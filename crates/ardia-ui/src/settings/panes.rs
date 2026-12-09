@@ -525,6 +525,7 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
         "profiles.offerToSavePasswords" => {
             let profile = selected_profile(view).unwrap_or_else(|| default_profile(view));
             crate::settings::extras::handed_over(view, &profile)
+                .or_else(|| crate::settings::extras::passwords_kept_off_note(view, &profile))
         }
         "tabs.newTabPosition"
             if ardia_state::strip_mode::new_tabs_beside_by_genius(
@@ -1315,6 +1316,7 @@ fn picture_card(view: &SettingsWindowView, card: Card) -> AnyElement {
     let caption = crate::i18n::shared(caption);
     let p = view.look.p;
     let selector = id.clone();
+    let picture_selector = id.clone();
     let group_name = SharedString::from(format!("picture:{id}"));
     div()
         .id(id)
@@ -1333,6 +1335,7 @@ fn picture_card(view: &SettingsWindowView, card: Card) -> AnyElement {
         .child(
             div()
                 .id("picture")
+                .debug_selector(move || format!("{picture_selector}:picture"))
                 .w_full()
                 .h(px(height))
                 .rounded(px(GROUP_RADIUS))
@@ -1347,7 +1350,9 @@ fn picture_card(view: &SettingsWindowView, card: Card) -> AnyElement {
                 .when(!selected, |this| {
                     this.group_hover(group_name.clone(), move |style| style.bg(hover_fill))
                 })
-                .group_active(group_name, |style| style.scale(PICTURE_PRESS_SCALE))
+                .when(!crate::sidebar::motion_clock::still(), |this| {
+                    this.group_active(group_name, |style| style.scale(PICTURE_PRESS_SCALE))
+                })
                 .child(picture),
         )
         .child(

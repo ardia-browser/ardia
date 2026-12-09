@@ -98,6 +98,23 @@ Styles.
 | `ardia/shortcuts` | `register(command, keys, { when })`, `unregister`; event `fired`. Chords must start with Cmd, Ctrl, Alt or a function key. |
 | `ardia/chrome` | `registerSlot`, `registerDock`, `unregister`, `commands`, `notify`; event `command`. |
 
+## Chrome slots that render
+
+A slot entry must name its `slot`; `mode` defaults to `append`. These slots are composed into a
+window today:
+
+- `window.root`, `content.overlay`, and `dock.left`, `dock.right`, `dock.top`, `dock.bottom`.
+- `sidebar.tabRow`, once per tab row in the vertical sidebar.
+- `sidebar.footer`, at the bottom of the vertical sidebar, docked or floating, with or without the
+  Arc address field. While a contribution is shown, the footer grows by one 41 pt band and the tab
+  list shrinks to match. `prepend` and `append` views sit above or below the profile switcher,
+  `wrap` and `replace` get the stock footer as their inner element, and anything taller than the
+  footer is clipped: a view cannot paint outside the footer, while the profile switcher's name
+  tooltips still draw whole above it. With no contribution the footer is unchanged.
+- `sidebar.root` and `tabStrip.root`, as `NativeSlot` portals inside a replaced `window.root`.
+
+The other declared slots are accepted but not rendered yet (#8079).
+
 ## Runtime, timers, media and widgets
 
 - Main VMs run with a 256 MB heap and 500 ms turn budget; workers run with 512 MB and 10 s.

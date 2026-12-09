@@ -490,7 +490,7 @@ pub fn drop_hover_fade(window_key: &str, item: &str) {
 
 pub fn clear_hovered(window_key: &str) {
     HOVERED.with(|cell| {
-        cell.borrow_mut().remove(window_key);
+        crate::window::forget::drop_window_keys(&mut cell.borrow_mut(), window_key);
     });
 }
 

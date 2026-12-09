@@ -6487,6 +6487,9 @@ impl BrowserWindowView {
                         .with_priority(3),
                 )
             });
+        if crate::sidebar::hover_card::has_pending_leave(self.window_id.as_str()) {
+            window.request_animation_frame();
+        }
         body.into_any_element()
     }
 }

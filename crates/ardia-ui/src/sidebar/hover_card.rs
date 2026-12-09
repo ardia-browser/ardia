@@ -289,6 +289,10 @@ pub(crate) fn set_leave_hook(window_key: &str, tab: TabId, hook: LeaveHook) {
     });
 }
 
+pub fn has_pending_leave(window_key: &str) -> bool {
+    PENDING_LEAVES.with(|hooks| hooks.borrow().contains_key(window_key))
+}
+
 pub fn run_pending_leave(window_key: &str, window: &mut Window, cx: &mut App) {
     let hook = PENDING_LEAVES.with(|hooks| hooks.borrow_mut().remove(window_key));
     if let Some(hook) = hook {

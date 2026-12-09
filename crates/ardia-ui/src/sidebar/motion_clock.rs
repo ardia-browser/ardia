@@ -81,8 +81,10 @@ pub(crate) fn production_code(text: &str) -> String {
         if item.trim_end().ends_with(';') || item.trim_end().ends_with('}') {
             continue;
         }
+        let indent = item.len() - item.trim_start().len();
         for inner in lines.by_ref() {
-            if inner == "}" {
+            let inner_indent = inner.len() - inner.trim_start().len();
+            if inner_indent == indent && inner.trim_start().starts_with('}') {
                 break;
             }
         }
@@ -108,11 +110,13 @@ mod tests {
 
     #[test]
     fn the_guard_reads_production_code_after_a_test_only_helper() {
-        let text = "fn a() {}\n#[cfg(test)]\nuse std::x;\n#[cfg(test)]\nfn helper() {\n    Instant::now();\n}\n\nfn motion() {\n    wall();\n}\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n";
+        let text = "fn a() {}\n#[cfg(test)]\nuse std::x;\n#[cfg(test)]\nfn helper() {\n    Instant::now();\n}\n\nimpl Foo {\n    #[cfg(test)]\n    fn test_only() {\n        Instant::now();\n    }\n    fn prod_method() {\n        wall();\n    }\n}\n\nfn motion() {\n    wall();\n}\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n";
         let kept = production_code(text);
         assert!(kept.contains("fn motion()"));
+        assert!(kept.contains("fn prod_method()"));
         assert!(kept.contains("wall();"));
         assert!(!kept.contains("helper"));
+        assert!(!kept.contains("test_only"));
         assert!(!kept.contains("Instant::now()"));
         assert!(!kept.contains("mod tests"));
     }

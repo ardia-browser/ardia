@@ -1891,6 +1891,7 @@ pub(crate) fn swipe_handler(
             gpui::ScrollPhase::None => match (event.delta, event.touch_phase) {
                 (ScrollDelta::Pixels(_), TouchPhase::Started) => Some(Phase::Started),
                 (ScrollDelta::Pixels(_), TouchPhase::Ended) => Some(Phase::Ended),
+                (ScrollDelta::Pixels(_), TouchPhase::Cancelled) => Some(Phase::Cancelled),
                 (ScrollDelta::Pixels(_), TouchPhase::Moved)
                     if with_pager(window_id.as_str(), |pager| pager.tracking()) =>
                 {

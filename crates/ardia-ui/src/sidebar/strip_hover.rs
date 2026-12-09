@@ -458,6 +458,7 @@ pub fn anchor_probe(window_key: &str, tab: &TabId) -> AnyElement {
                 }
                 let waiting =
                     s.show_when_placed == Some(s.ticket) && s.pointed.as_ref() == Some(&tab);
+                let was_shown = s.shown.is_some();
                 let from = if s.leaving.is_some() {
                     s.current_alpha(now, still)
                 } else {
@@ -465,7 +466,9 @@ pub fn anchor_probe(window_key: &str, tab: &TabId) -> AnyElement {
                 };
                 let shown = waiting && s.show(Some(s.ticket), held);
                 if shown {
-                    s.start_enter(from, now, still);
+                    if !was_shown {
+                        s.start_enter(from, now, still);
+                    }
                     note_shown(s.pointed_other_profile);
                 }
                 shown

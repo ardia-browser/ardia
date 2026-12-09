@@ -897,7 +897,7 @@ fn toast_card(
         opacity: base_pose.opacity.min(recovery.opacity).clamp(0.0, 1.0),
         dy: base_pose.dy + recovery.dy,
     };
-    let hoverable = holds_on_hover(toast);
+    let hoverable = holds_on_hover(toast) && leave_start.is_none();
     let lines = title_lines(toast);
     let (title, detail) = match toast.message.split_once('\n') {
         Some((title, detail)) => (

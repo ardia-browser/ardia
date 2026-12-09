@@ -1083,6 +1083,8 @@ impl BrowserWindowView {
         let target = if shown { 1.0 } else { 0.0 };
         if (self.dock.target() - target).abs() > f32::EPSILON {
             crate::sidebar::hover_card::interrupt(self.window_id.as_str(), window, cx);
+            crate::sidebar::strip_hover::interrupt(self.window_id.as_str(), window);
+            crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
             let arc =
                 self.state.effective_layout(self.window_id.as_str()) == EffectiveLayout::ArcSidebar;
             let (duration, curve) = match dock_move(

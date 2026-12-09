@@ -462,6 +462,9 @@ fn row_hovered(
             true
         });
         if resumed {
+            if !crate::sidebar::group_list::is_group_panel_key(tab) {
+                crate::press_telemetry::note_hover_card_shown();
+            }
             window.refresh();
             return;
         }
@@ -798,7 +801,6 @@ pub fn attach(
     let host = Arc::clone(c.host);
     if !c.state.settings.show_tab_hover_menu {
         let row_key = id.as_str().to_owned();
-        let allow_tooltip = !blocked(&key);
         return row
             .on_hover(crate::sidebar::scroll_hold::held_hover(
                 key.clone(),
@@ -810,12 +812,10 @@ pub fn attach(
                     row_look::set_hovered(&key, id.as_str(), *hovered, redraw, window, cx)
                 },
             ))
-            .when(allow_tooltip, |row| {
-                row.tooltip(crate::primitives::controls::tooltip(
-                    row_look::plain_tooltip(tab).into(),
-                    c.p,
-                ))
-            });
+            .tooltip(crate::primitives::controls::tooltip(
+                row_look::plain_tooltip(tab).into(),
+                c.p,
+            ));
     }
     let side = c.state.settings.sidebar_side;
     let calendar_preview = crate::live::views::calendar_tab(tab)

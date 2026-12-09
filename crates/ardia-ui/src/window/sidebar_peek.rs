@@ -464,6 +464,8 @@ impl BrowserWindowView {
         if wanted != (self.peek.target() > 0.5) {
             if !wanted {
                 crate::sidebar::hover_card::interrupt(self.window_id.as_str(), window, cx);
+                crate::sidebar::strip_hover::interrupt(self.window_id.as_str(), window);
+                crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
             }
             let reduce = self.reduce_motion(cx);
             let arc =

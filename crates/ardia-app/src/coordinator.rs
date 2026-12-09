@@ -2023,22 +2023,27 @@ impl AppCoordinator {
                 })
                 .collect()
         };
-        let still_asking = {
+        let (prompting, still_asking) = {
             let bridge = self.bridge.lock();
-            live.iter().find_map(
-                |(tab, engine_tab)| match bridge.leave_states.get(engine_tab) {
-                    Some(LeaveState::Asking) => Some((tab.clone(), false)),
-                    Some(LeaveState::Prompting) => Some((tab.clone(), true)),
-                    _ => None,
-                },
+            let state_of = |engine_tab: &EngineTabId| bridge.leave_states.get(engine_tab).copied();
+            (
+                live.iter()
+                    .find(|(_, engine_tab)| state_of(engine_tab) == Some(LeaveState::Prompting))
+                    .map(|(tab, _)| tab.clone()),
+                live.iter().any(|(_, engine_tab)| {
+                    matches!(
+                        state_of(engine_tab),
+                        Some(LeaveState::Asking | LeaveState::Prompting)
+                    )
+                }),
             )
         };
-        if let Some((tab, prompting)) = still_asking {
-            if prompting {
-                log::info!("{tab} is still asking before it closes, so it comes forward");
-                self.dispatch_quietly(Action::ActivateTab { tab });
-                self.mark_dirty();
-            }
+        if let Some(tab) = prompting {
+            log::info!("{tab} is still asking before it closes, so it comes forward");
+            self.dispatch_quietly(Action::ActivateTab { tab });
+            self.mark_dirty();
+        }
+        if still_asking {
             return true;
         }
         let asking: Vec<(TabId, EngineTabId)> = live

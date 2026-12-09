@@ -374,6 +374,81 @@ fn a_real_beforeunload_dialog_activates_the_tab_and_restores_the_front_tab_on_le
 }
 
 #[test]
+fn closing_both_again_brings_forward_the_tab_whose_dialog_is_open_not_a_silent_one() {
+    let h = Harness::new();
+    let window = h.window();
+    let front = h.open(&window, "https://browsing.example/");
+    let open_background = |url: &str| {
+        h.app
+            .dispatch_action(Action::NewTab {
+                window: window.clone(),
+                tab: NewTab {
+                    url: Some(url.into()),
+                    background: true,
+                    ..NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap()
+    };
+    let mut pair = [
+        open_background("https://one.example/"),
+        open_background("https://two.example/"),
+    ];
+    pair.sort();
+    let [silent, draft] = pair;
+    h.app
+        .dispatch_action(Action::ActivateTab { tab: front.clone() })
+        .unwrap();
+    h.pump();
+    let silent_live = h.live(&silent);
+    let draft_live = h.live(&draft);
+    h.engine.set_asks_before_leaving(silent_live, true).unwrap();
+    h.engine.set_asks_before_leaving(draft_live, true).unwrap();
+
+    h.close(&silent);
+    h.close(&draft);
+    let mut asked = h.engine.leave_prompts();
+    asked.sort();
+    let mut expected = vec![silent_live, draft_live];
+    expected.sort();
+    assert_eq!(asked, expected);
+    h.engine.emit(EngineEvent::ActivationRequested {
+        tab: draft_live,
+        reason: "page".into(),
+        from_other_app: false,
+    });
+    h.pump();
+    h.app
+        .dispatch_action(Action::ActivateTab { tab: front.clone() })
+        .unwrap();
+    h.pump();
+    h.app
+        .dispatch_action(Action::CloseTabs {
+            tabs: vec![silent.clone(), draft.clone()],
+            last_closes_window: false,
+        })
+        .unwrap();
+    h.pump();
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(draft.clone()),
+        "the tab with the open dialog comes forward, not a silent tab still being asked"
+    );
+
+    assert!(h.engine.answer_leave_prompt(silent_live, true));
+    assert!(h.engine.answer_leave_prompt(draft_live, true));
+    h.pump();
+    assert!(h.state().tab(silent.as_str()).is_none());
+    assert!(h.state().tab(draft.as_str()).is_none());
+    assert_eq!(
+        h.state().active_tab(window.as_str()).map(|t| t.id.clone()),
+        Some(front)
+    );
+}
+
+#[test]
 fn a_window_with_tabs_stays_open_while_its_warning_is_unanswered() {
     let h = Harness::new();
     let first = h.window();

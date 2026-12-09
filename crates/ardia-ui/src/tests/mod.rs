@@ -72,6 +72,7 @@ mod peek_expand_back;
 mod peek_fade;
 mod peek_folder_panel;
 mod peek_glass;
+mod peek_over_page_input;
 mod peek_split_find;
 mod people;
 mod pin_boundary;

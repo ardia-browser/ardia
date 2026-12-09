@@ -1905,15 +1905,20 @@ mod tests {
         );
     }
 
+    #[derive(Clone)]
     struct SurfaceTree {
         surfaces: std::collections::HashSet<u32>,
         regions: std::collections::HashSet<u32>,
         regions_with_area: std::collections::HashSet<u32>,
         subsurfaces: HashMap<u32, u32>,
         input: HashMap<u32, u32>,
+        region_ops: HashMap<u32, Vec<RegionOp>>,
+        input_ops: HashMap<u32, Vec<RegionOp>>,
         attached: HashMap<u32, bool>,
         stack: Vec<u32>,
     }
+
+    type RegionOp = (bool, [i32; 4]);
 
     impl SurfaceTree {
         fn replay(
@@ -1928,6 +1933,8 @@ mod tests {
                 regions_with_area: std::collections::HashSet::new(),
                 subsurfaces: HashMap::new(),
                 input: HashMap::new(),
+                region_ops: HashMap::new(),
+                input_ops: HashMap::new(),
                 attached: HashMap::new(),
                 stack: vec![parent],
             };
@@ -1937,11 +1944,19 @@ mod tests {
                     tree.surfaces.insert(args[0]);
                 } else if object == compositor && opcode == 1 {
                     tree.regions.insert(args[0]);
+                    tree.region_ops.insert(args[0], Vec::new());
                 } else if object == subcompositor && opcode == 1 {
                     tree.subsurfaces.insert(args[0], args[1]);
                     tree.stack.push(args[1]);
-                } else if tree.regions.contains(&object) && opcode == 1 {
-                    tree.regions_with_area.insert(object);
+                } else if tree.regions.contains(&object) && (opcode == 1 || opcode == 2) {
+                    if opcode == 1 {
+                        tree.regions_with_area.insert(object);
+                    }
+                    let rect = [args[0], args[1], args[2], args[3]].map(|word| word as i32);
+                    tree.region_ops
+                        .entry(object)
+                        .or_default()
+                        .push((opcode == 1, rect));
                 } else if let Some(&surface) = tree.subsurfaces.get(&object) {
                     match opcode {
                         0 => tree.stack.retain(|stacked| *stacked != surface),
@@ -1963,9 +1978,12 @@ mod tests {
                         }
                         5 if args[0] == 0 => {
                             tree.input.remove(&object);
+                            tree.input_ops.remove(&object);
                         }
                         5 => {
                             tree.input.insert(object, args[0]);
+                            let ops = tree.region_ops.get(&args[0]).cloned().unwrap_or_default();
+                            tree.input_ops.insert(object, ops);
                         }
                         _ => {}
                     }
@@ -2074,6 +2092,9 @@ mod tests {
         compositor: u32,
         subcompositor: u32,
         parent: u32,
+        parent_surface: wl_surface::WlSurface,
+        compositor_proxy: wl_compositor::WlCompositor,
+        qh: QueueHandle<WaylandClientStatePtr>,
         pages: Vec<(NativeViewId, u32)>,
         requests: Vec<(u32, u32, Vec<u32>)>,
         _attachments: Vec<Box<dyn Any>>,
@@ -2105,7 +2126,7 @@ mod tests {
                 connection.clone(),
                 parent.clone(),
                 Some(subcompositor.clone()),
-                qh,
+                qh.clone(),
                 None,
                 Some(BackdropGlobals {
                     compositor: compositor.clone(),
@@ -2132,6 +2153,9 @@ mod tests {
                 compositor: compositor.id().protocol_id(),
                 subcompositor: subcompositor.id().protocol_id(),
                 parent: parent.id().protocol_id(),
+                parent_surface: parent,
+                compositor_proxy: compositor,
+                qh,
                 pages,
                 requests: Vec::new(),
                 _attachments: attachments,
@@ -2152,6 +2176,24 @@ mod tests {
     }
 
     impl SurfaceTree {
+        fn input_region_holds(&self, surface: u32, x: f32, y: f32) -> bool {
+            let Some(ops) = self.input_ops.get(&surface) else {
+                return true;
+            };
+            ops.iter()
+                .fold(false, |inside, &(add, [left, top, width, height])| {
+                    let within = x >= left as f32
+                        && x < (left + width) as f32
+                        && y >= top as f32
+                        && y < (top + height) as f32;
+                    if within { add } else { inside }
+                })
+        }
+
+        fn smithay_surface_at(&self, parent: u32, drawn: &[u32], x: f32, y: f32) -> Option<u32> {
+            self.smithay_surface_under(parent, drawn, self.input_region_holds(parent, x, y))
+        }
+
         fn input_stop_right_below(&self, parent: u32, pages: &[u32]) -> bool {
             let [.., below_window, window] = self.stack[..] else {
                 return false;
@@ -2228,6 +2270,254 @@ mod tests {
             vec![parent],
             "closing the window destroys the stop with the backdrop and the pages"
         );
+    }
+
+    const PEEK_WINDOW: [f32; 2] = [800., 600.];
+    const PEEK_INSET: f32 = 9.;
+    const PEEK_WIDTH: f32 = 190.;
+    const PEEK_TRAVEL: f32 = PEEK_WIDTH + 12.;
+    const PEEK_FRAMES: u32 = 9;
+
+    struct SidebarPeekingOverPage {
+        page: Option<gpui::NativeView>,
+        sidebar_left: f32,
+        sidebar_hitbox: bool,
+    }
+
+    impl gpui::Render for SidebarPeekingOverPage {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::prelude::FluentBuilder as _;
+            use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, px};
+            let page = self.page.get_or_insert_with(|| {
+                unsafe { gpui::NativeView::new(std::ptr::NonNull::dangling(), window, cx) }
+                    .expect("the test platform attaches native views")
+            });
+            let [width, height] = PEEK_WINDOW;
+            gpui::div()
+                .w(px(width))
+                .h(px(height))
+                .relative()
+                .child(
+                    gpui::div()
+                        .absolute()
+                        .left(px(PEEK_INSET))
+                        .top(px(PEEK_INSET))
+                        .w(px(width - 2. * PEEK_INSET))
+                        .h(px(height - 2. * PEEK_INSET))
+                        .child(page.clone()),
+                )
+                .child(
+                    gpui::div()
+                        .id("peek-sidebar")
+                        .absolute()
+                        .left(px(self.sidebar_left))
+                        .top(px(PEEK_INSET))
+                        .w(px(PEEK_WIDTH))
+                        .h(px(height - 2. * PEEK_INSET))
+                        .rounded(px(7.))
+                        .when(self.sidebar_hitbox, |this| this.occlude()),
+                )
+        }
+    }
+
+    fn sidebar_left_at(trailing: bool, frame: u32) -> f32 {
+        let hidden = 1. - frame as f32 / PEEK_FRAMES as f32;
+        if trailing {
+            PEEK_WINDOW[0] - PEEK_INSET - PEEK_WIDTH + hidden * PEEK_TRAVEL
+        } else {
+            PEEK_INSET - hidden * PEEK_TRAVEL
+        }
+    }
+
+    struct PeekSample {
+        case: String,
+        part: &'static str,
+        at: [f32; 2],
+        on_sidebar: bool,
+        over_page: bool,
+        under: Option<u32>,
+        under_without_stop: Option<u32>,
+    }
+
+    fn surface_under_a_peeking_sidebar(
+        cx: &mut gpui::TestAppContext,
+        trailing: bool,
+        sidebar_hitbox: bool,
+    ) -> (u32, u32, Vec<PeekSample>) {
+        use gpui::AppContext as _;
+        let mut recorded = RecordedWindow::with_pages(1);
+        let parent = recorded.parent;
+        let [(page_id, page_surface)] = recorded.pages[..] else {
+            unreachable!()
+        };
+        let [width, height] = PEEK_WINDOW;
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |_, cx| {
+                cx.new(|_| SidebarPeekingOverPage {
+                    page: None,
+                    sidebar_left: sidebar_left_at(trailing, 0),
+                    sidebar_hitbox,
+                })
+            })
+            .unwrap()
+        });
+        let page_frame = rect(
+            PEEK_INSET as i32,
+            PEEK_INSET as i32,
+            (width - 2. * PEEK_INSET) as i32,
+            (height - 2. * PEEK_INSET) as i32,
+        );
+        let over_page = |[x, y]: [f32; 2]| {
+            x >= PEEK_INSET && x < width - PEEK_INSET && y >= PEEK_INSET && y < height - PEEK_INSET
+        };
+        let side = if trailing { "right" } else { "left" };
+        let mut samples = Vec::new();
+        for frame in 1..=PEEK_FRAMES {
+            let left = sidebar_left_at(trailing, frame);
+            window
+                .update(cx, |view, _, cx| {
+                    view.sidebar_left = left;
+                    cx.notify();
+                })
+                .unwrap();
+            let steps = cx
+                .update(|cx| {
+                    cx.update_window(window.into(), |_, window, cx| {
+                        window.draw(cx).clear(cx);
+                        window.native_view_input_steps_for_test()
+                    })
+                })
+                .unwrap();
+            crate::linux::wayland::window::apply_input_region(
+                &recorded.parent_surface,
+                &recorded.compositor_proxy,
+                &recorded.qh,
+                Some(&steps),
+            );
+            recorded.views.place_pages(vec![(
+                page_id,
+                page(page_frame, page_frame),
+                Hsla::default(),
+            )]);
+            let tree = recorded.tree();
+            assert!(
+                tree.input_stop_right_below(parent, &[page_surface]),
+                "{side} sidebar, slide frame {frame}: the input stop sits right below the window"
+            );
+            let mut without_stop = tree.clone();
+            let stop = without_stop.stack[without_stop.stack.len() - 2];
+            without_stop.stack.retain(|surface| *surface != stop);
+            let shown_left = left.max(0.);
+            let shown_right = (left + PEEK_WIDTH).min(width);
+            let (top, bottom) = (PEEK_INSET, height - PEEK_INSET);
+            let middle = (top + bottom) / 2.;
+            let mut points = Vec::new();
+            if shown_right - shown_left >= 1. {
+                let centre = (shown_left + shown_right) / 2.;
+                points.extend([
+                    ("header", [centre, top + 12.], true),
+                    ("tab rows", [centre, top + 120.], true),
+                    ("dead space", [centre, middle], true),
+                    ("footer", [centre, bottom - 12.], true),
+                    ("top corner", [shown_left + 0.5, top + 0.5], true),
+                    ("bottom corner", [shown_right - 0.5, bottom - 0.5], true),
+                ]);
+                let far = if trailing {
+                    shown_left + 0.5
+                } else {
+                    shown_right - 0.5
+                };
+                let mut x = if trailing { width - 0.5 } else { 0.5 };
+                while if trailing { x >= far } else { x <= far } {
+                    points.push(("path in from the window edge", [x, middle], true));
+                    x += if trailing { -2. } else { 2. };
+                }
+            }
+            let past = if trailing {
+                shown_left - 60.
+            } else {
+                shown_right + 60.
+            };
+            points.push(("page beside the sidebar", [past, middle], false));
+            for (part, [x, y], on_sidebar) in points {
+                samples.push(PeekSample {
+                    case: format!("{side} sidebar, slide frame {frame}"),
+                    part,
+                    at: [x, y],
+                    on_sidebar,
+                    over_page: over_page([x, y]),
+                    under: tree.smithay_surface_at(parent, &[page_surface], x, y),
+                    under_without_stop: without_stop.smithay_surface_at(
+                        parent,
+                        &[page_surface],
+                        x,
+                        y,
+                    ),
+                });
+            }
+        }
+        (parent, page_surface, samples)
+    }
+
+    #[gpui::test]
+    fn a_sidebar_peeking_over_a_page_keeps_the_pointer_from_the_edge_in_on_niri(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for trailing in [false, true] {
+            let (parent, page, samples) = surface_under_a_peeking_sidebar(cx, trailing, true);
+            assert!(
+                samples
+                    .iter()
+                    .any(|sample| sample.on_sidebar && sample.over_page)
+            );
+            for sample in samples {
+                let PeekSample { case, part, at, .. } = &sample;
+                let expected = if sample.on_sidebar { parent } else { page };
+                assert_eq!(
+                    sample.under,
+                    Some(expected),
+                    "{case}: smithay gives the pointer at the {part} {at:?} to the wrong \
+                     surface; a page taking it sends the window wl_pointer.leave and the \
+                     peeked sidebar hides"
+                );
+                if sample.on_sidebar && sample.over_page {
+                    assert_eq!(
+                        sample.under_without_stop,
+                        Some(page),
+                        "{case}: without the input stop the walk falls through to the page at \
+                         the {part} {at:?}, the #8098 bug the stop prevents"
+                    );
+                }
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn without_its_hitbox_a_peeking_sidebar_loses_the_pointer_to_the_page(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for trailing in [false, true] {
+            let (parent, page, samples) = surface_under_a_peeking_sidebar(cx, trailing, false);
+            assert!(
+                samples
+                    .iter()
+                    .any(|sample| sample.on_sidebar && sample.over_page)
+            );
+            for sample in samples.iter().filter(|sample| sample.on_sidebar) {
+                let PeekSample { case, part, at, .. } = sample;
+                let expected = if sample.over_page { page } else { parent };
+                assert_eq!(
+                    sample.under,
+                    Some(expected),
+                    "{case}: the walk reads the input region, so a sidebar the region leaves \
+                     out gives its {part} {at:?} to whatever lies under it"
+                );
+            }
+        }
     }
 
     #[test]

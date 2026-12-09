@@ -155,6 +155,7 @@ export function TextField({
         style={{
           height: multiline ? MULTILINE_HEIGHT : 24,
           borderRadius: radius.control,
+          overflow: "hidden",
           justifyContent: multiline ? "flex-start" : "center",
           paddingHorizontal: space.m,
           paddingVertical: multiline ? space.m : 0,

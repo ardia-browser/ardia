@@ -114,6 +114,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "slidingTabHighlight",
     "commandBarPlacement",
     "spacesFollowAppearance",
+    "spacesKeepLightColors",
     "adaptTextToColor",
     "showProfileDots",
     "mouseButtonsSwitchProfiles",

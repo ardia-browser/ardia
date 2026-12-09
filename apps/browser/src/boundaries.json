@@ -3283,7 +3283,9 @@
         "crates/ardia-app/src/plugins/v3/manager_safe.rs#pub fn enter_safe_mode(",
         "crates/ardia-app/src/plugins/v3/suspension.rs#pub fn suspend("
       ],
-      "detected": false,
+      "detected": false
+    },
+    {
       "id": "phone-links:ardiaScheme",
       "source": "phone-other-app",
       "detected": false,

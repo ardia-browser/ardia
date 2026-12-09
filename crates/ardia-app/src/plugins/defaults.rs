@@ -93,6 +93,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "showFullUrl",
     "showBookmarks",
     "bookmarksBar",
+    "showUntitledBookmarkUrls",
     "bookmarksImportDismissed",
     "appearance",
     "pageScrollBars",

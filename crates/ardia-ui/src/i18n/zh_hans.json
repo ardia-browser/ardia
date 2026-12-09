@@ -2282,5 +2282,8 @@
  "⌘Z reopens closed tabs": "⌘Z 重新打开已关闭的标签页",
  "⌥-click": "按住 ⌥ 点按",
  "⌥⇧-click": "按住 ⌥⇧ 点按",
- "⌥⇧-click opens tab in group": "按住 ⌥⇧ 点按可在标签页组中打开标签页"
+ "⌥⇧-click opens tab in group": "按住 ⌥⇧ 点按可在标签页组中打开标签页",
+ "Off shows only the icon for a bookmark with no name.": "关闭后，没有名称的书签仅显示图标。",
+ "Show URLs for unnamed bookmarks": "显示未命名书签的网址",
+ "Turn on the bookmarks bar to use this": "启用书签栏以使用此功能"
 }

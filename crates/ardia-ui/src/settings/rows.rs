@@ -225,6 +225,7 @@ pub enum When {
     ToolbarAddress,
     CentredCommandBar,
     Minimalism,
+    BookmarksShown,
     Framed,
     NewTabPage,
     NeverCleansUp,
@@ -334,6 +335,7 @@ impl Row {
             | When::ToolbarAddress
             | When::CentredCommandBar
             | When::Minimalism
+            | When::BookmarksShown
             | When::Framed
             | When::NewTabPage
             | When::NeverCleansUp
@@ -384,6 +386,7 @@ impl Row {
             When::ToolbarAddress => top || settings.address_bar == AddressBar::Toolbar,
             When::CentredCommandBar => settings.command_bar_placement != CommandBarPlacement::Field,
             When::Minimalism => settings.minimalism_mode,
+            When::BookmarksShown => settings.show_bookmarks,
             When::Framed => !settings.borderless_mode,
             When::NewTabPage => {
                 settings.new_tab_opens == NewTabOpens::Page && !settings.minimalism_mode
@@ -1061,6 +1064,10 @@ pub const ROWS: &[Row] = &[
     row("appearance.bookmarksBar", Appearance, "Toolbar", "Bookmarks bar", Control::Custom(C::BookmarksBar))
         .says("Below the toolbar. ⇧⌘B toggles it.")
         .keys("bookmarks bar favorites bar favourites bar toolbar hide bookmarks show bookmarks show bookmarks bar bookmark button star bookmarks menu copy url arc no bookmarks"),
+    row("appearance.showUntitledBookmarkUrls", Appearance, "Toolbar", "Show URLs for unnamed bookmarks", Toggle("showUntitledBookmarkUrls"))
+        .explains("Off shows only the icon for a bookmark with no name.")
+        .keys("unnamed bookmarks untitled bookmarks untitled url address link empty name no name no title icon only favicon only hide url bookmarks bar")
+        .when(When::BookmarksShown, "Turn on the bookmarks bar to use this"),
     row("appearance.pageFrame", Appearance, "Page frame", "Frame around the page", Control::Custom(C::PageFrame))
         .says("0 is borderless.")
         .keys("border borderless edge to edge margin inset padding rounded corners corner radius frame gap full bleed arc compact no borders frameless borderless mode"),

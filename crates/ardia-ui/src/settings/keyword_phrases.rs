@@ -1496,6 +1496,19 @@ pub const PHRASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "appearance.showUntitledBookmarkUrls",
+        &[
+            "unnamed bookmarks",
+            "untitled bookmarks",
+            "untitled",
+            "icon only",
+            "favicon only",
+            "empty title",
+            "no name",
+            "hide url",
+        ],
+    ),
+    (
         "appearance.pageFrame",
         &[
             "border",

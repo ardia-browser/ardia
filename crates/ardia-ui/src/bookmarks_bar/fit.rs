@@ -80,9 +80,16 @@ pub fn bar_fit(widths: &[f32], room: f32, chevron: f32, gap: f32) -> (Fit, Vec<f
     (Fit { mounted, shown }, starts)
 }
 
+pub fn chip_title(title: &str, url: Option<&str>, show_url: bool) -> String {
+    match url {
+        Some(url) if show_url && title.trim().is_empty() => url.to_owned(),
+        _ => title.trim().to_owned(),
+    }
+}
+
 pub fn chip_tip(title: &str, url: Option<&str>) -> String {
     match url {
-        Some(url) if !title.is_empty() => format!("{title}\n{url}"),
+        Some(url) if !title.is_empty() && title != url => format!("{title}\n{url}"),
         Some(url) => url.to_owned(),
         None => title.to_owned(),
     }
@@ -357,6 +364,17 @@ mod tests {
             "Solo\nhttps://solo.example/"
         );
         assert_eq!(chip_tip("Work", None), "Work");
+    }
+
+    #[test]
+    fn unnamed_chips_show_their_address_only_when_asked() {
+        let url = "https://solo.example/";
+        assert_eq!(chip_title("", Some(url), true), url);
+        assert_eq!(chip_title("  ", Some(url), true), url);
+        assert_eq!(chip_title("", Some(url), false), "");
+        assert_eq!(chip_title("Solo", Some(url), true), "Solo");
+        assert_eq!(chip_title("", None, true), "");
+        assert_eq!(chip_tip(url, Some(url)), url);
     }
 
     #[test]

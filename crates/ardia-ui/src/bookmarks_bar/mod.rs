@@ -970,6 +970,7 @@ pub struct BarView {
     width: f32,
     ink: ToolbarInk,
     import_dismissed: bool,
+    show_untitled_urls: bool,
     window_handle: AnyWindowHandle,
 }
 
@@ -980,6 +981,7 @@ pub fn bookmarks_bar(c: &Chrome, width: f32, window: &Window, cx: &mut App) -> A
     BarView {
         tree: c.state.bookmarks_of(&ctx.profile).cloned(),
         import_dismissed: c.state.settings.bookmarks_import_dismissed,
+        show_untitled_urls: c.state.settings.show_untitled_bookmark_urls,
         ink: ink(c),
         width,
         window_handle: window.window_handle(),
@@ -992,6 +994,7 @@ impl RenderOnce for BarView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let ctx = self.ctx.clone();
         let ink = self.ink;
+        let show_untitled_urls = self.show_untitled_urls;
         let p = ctx.p;
         let Some(tree) = self.tree.clone() else {
             return div().into_any_element();
@@ -1048,7 +1051,7 @@ impl RenderOnce for BarView {
             let title = if folder {
                 label.clone()
             } else {
-                node.title().trim().to_owned()
+                fit::chip_title(node.title(), url.as_deref(), show_untitled_urls)
             };
             let icon_width = if folder { fit::ICON_BOX } else { fit::FAVICON };
             let width = fit::chip_width(

@@ -2347,6 +2347,10 @@ test("fullscreen containers select their playing video before a paused preview a
     const report = () => one.sent.filter((body) => body.type === "media").at(-1);
     const selected = report().element;
     assert.equal(report().state, "playing");
+    assert.equal(report().isFullscreen, true);
+    preview.play();
+    one.flush();
+    assert.equal(report().element, selected);
     video.pause();
     one.flush();
     assert.equal(report().element, selected);

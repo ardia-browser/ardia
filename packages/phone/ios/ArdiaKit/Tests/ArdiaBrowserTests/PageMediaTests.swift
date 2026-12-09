@@ -27,6 +27,19 @@ struct PageMediaReportTests {
     #expect(report.plays == 2)
   }
 
+  @Test func playbackGenerationsReachFullscreenCommands() throws {
+    for playback in [7, Int(Int32.max)] {
+      let report = try #require(PageMediaReport.parse(Self.playing.merging(["playback": playback]) { _, value in value }))
+      #expect(report.playback == playback)
+      let script = try #require(PageMediaCommand.pause.script(token: report.token, seconds: nil, stamp: report.playback, clock: 900, fullscreen: true))
+      #expect(script.contains("\"fullscreen:pause\", 0, \(playback), 900)"))
+    }
+    #expect(PageMediaReport.parse(Self.playing)?.playback == 0)
+    for invalid: Any in [0, -1, 1.5, 2_147_483_648, Double.infinity, Double.nan, true, "7"] {
+      #expect(PageMediaReport.parse(Self.playing.merging(["playback": invalid]) { _, value in value })?.playback == 0)
+    }
+  }
+
   @Test func refusesReportsWithoutAKnownShape() {
     #expect(PageMediaReport.parse(nil) == nil)
     #expect(PageMediaReport.parse("media") == nil)

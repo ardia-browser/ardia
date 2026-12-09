@@ -16,11 +16,15 @@
   let closingFloat = null;
   let floatScope = 0;
   let fullscreenVideo = null;
+  let fullscreenSelection = null;
   const fullscreen = () => {
     const shown = document.fullscreenElement || document.webkitFullscreenElement;
     const last = fullscreenVideo && fullscreenVideo.deref();
     const videos = [last, current, ...recent.slice().reverse(), shown, ...document.querySelectorAll("video")].filter((one) => one instanceof HTMLVideoElement && attached(one) && (shown ? shown === one || shown.contains(one) : one.webkitDisplayingFullscreen === true || one.webkitPresentationMode === "fullscreen" || one === last));
-    return videos.find(isPlaying) || videos[0] || null;
+    const selected = fullscreenSelection && fullscreenSelection.deref();
+    const chosen = videos.includes(selected) ? selected : videos.find(isPlaying) || videos[0] || null;
+    fullscreenSelection = chosen ? new WeakRef(chosen) : null;
+    return chosen;
   };
   const freshPlayback = (element) => { sequence = sequence >= 2147483646 ? 1 : sequence + 1; playbackIds.set(element, sequence); return sequence; };
   const playbackOf = (element) => !element ? 0 : playbackIds.get(element) || freshPlayback(element);

@@ -847,6 +847,7 @@ mod tests {
                 tabs: Vec::new(),
                 windows: Vec::new(),
                 profiles: Vec::new(),
+                history_deleted_profiles: Vec::new(),
                 groups: Vec::new(),
                 closed_cast_dialogs: Vec::new(),
                 splits: Vec::new(),

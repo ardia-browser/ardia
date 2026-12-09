@@ -1151,6 +1151,9 @@ pub const ROWS: &[Row] = &[
     row("shortcuts.undoReopensClosedTab", Shortcuts, "Keyboard", "⌘Z undoes closing and moving tabs", Toggle("undoReopensClosedTab"))
         .says("Outside text fields, ⌘Z also undoes moving, pinning and filing tabs, and ⇧⌘Z redoes. In a text field, ⌘Z still undoes typing.")
         .keys("undo undo close tab reopen restore tab arc cmd z"),
+    row("shortcuts.numberKeysSkipCollapsedFolders", Shortcuts, "Keyboard", "⌘1–⌘9 skip collapsed folders", Toggle("numberKeysSkipCollapsedFolders"))
+        .explains("A collapsed folder takes no number. A tab still shown under its header keeps one.")
+        .keys("cmd 1 cmd 9 number keys select tab collapsed folder group skip"),
     row("shortcuts.extensionShortcuts", Shortcuts, "Keyboard", "Extension commands", Button("Edit…", Act::Url("chrome://extensions/shortcuts")))
         .says("Shortcuts that extensions add.")
         .keys("hotkeys extension shortcuts"),

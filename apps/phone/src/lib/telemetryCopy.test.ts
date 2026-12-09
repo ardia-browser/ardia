@@ -66,3 +66,12 @@ test("What’s Sent is written in US spelling with typographic apostrophes, as t
   assert.deepEqual(copy.filter((text) => /colour/i.test(text)), []);
   assert.deepEqual(copy.filter((text) => text.includes("'")), []);
 });
+
+test("What’s Sent describes assistant usage without media identity or adjustment values", () => {
+  const item = PHONE_WHATS_SENT.flatMap((section) => section.items).find((entry) => entry.fields.includes("video_assistant_opened"))!;
+  assert.deepEqual(item.fields, ["video_assistant_opened", "video_assistant_gestures", "video_assistant_controls"]);
+  assert.match(item.text, /full-screen video gestures became available/);
+  assert.match(item.text, /completed/);
+  assert.match(item.text, /never which video or page, playback positions, brightness or volume levels/);
+  assert.match(item.text, /never while browsing privately/);
+});

@@ -108,6 +108,7 @@ svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:2.1;stroke-linecap
 
   const hide = () => {
     shown = false;
+    target = null;
     clearTimeout(hideTimer);
     if (!host) return;
     host.style.setProperty("opacity", "0", "important");
@@ -170,6 +171,8 @@ svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:2.1;stroke-linecap
     return null;
   };
 
+  new MutationObserver(() => { if (target && !target.isConnected) hide(); }).observe(document, { childList: true, subtree: true });
+  window.addEventListener("pagehide", hide, true);
   window.addEventListener("playing", (event) => show(event.target), true);
   window.addEventListener("pointerdown", (event) => {
     if (host && event.composedPath && event.composedPath().includes(host)) return;

@@ -155,6 +155,11 @@ class PageMediaPublisher<R : Any>(
         return post(order.reply, order.message)
     }
 
+    fun fullscreenCommand(name: String, seconds: Double?): Boolean {
+        val frame = intake.frames.best() ?: return false
+        return command(name, seconds, frame.report.playback, frame.report.token)
+    }
+
     fun videoClock(): VideoClock? {
         val frame = intake.frames.best() ?: return null
         val report = frame.report

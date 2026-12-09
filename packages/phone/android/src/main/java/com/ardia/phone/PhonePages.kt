@@ -72,7 +72,11 @@ object PhonePages {
 
     @Synchronized
     fun downloadNotices(context: Context): DownloadNotifications = notices ?: DownloadNotifications(context.applicationContext ?: context).also { notices = it }
-    val fullscreen = FullscreenHost()
+    val fullscreen = FullscreenHost().apply {
+        onUsage = { pageId, action ->
+            pageSink?.invoke(mapOf("name" to "pages.videoAssistant", "action" to action, "isPrivate" to (page(pageId)?.isPrivate != false)))
+        }
+    }
 
     var pageSink: EventSink? = null
     var downloadSink: EventSink? = null

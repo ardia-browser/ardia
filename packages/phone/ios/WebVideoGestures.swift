@@ -84,8 +84,14 @@ final class WebVideoGestures: NSObject, UIGestureRecognizerDelegate {
     }?.view
   }
 
+  private func used(_ action: String) {
+    guard let pageID else { return }
+    media?.videoAssistant(action, pageID: pageID)
+  }
+
   private func attach(to view: UIView) {
     surface = view
+    used("opened")
     let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
     pan.maximumNumberOfTouches = 1
     pan.delegate = self
@@ -243,6 +249,7 @@ final class WebVideoGestures: NSObject, UIGestureRecognizerDelegate {
   }
 
   @objc private func rotateTapped() {
+    used("control")
     guard let scene = screenScene else { return }
     let landscape = scene.effectiveGeometry.interfaceOrientation.isLandscape
     let next: UIInterfaceOrientationMask = landscape ? .portrait : .landscapeRight
@@ -252,6 +259,7 @@ final class WebVideoGestures: NSObject, UIGestureRecognizerDelegate {
   }
 
   @objc private func lockTapped() {
+    used("control")
     guard let surface, shield == nil else { return }
     let shield = UIView(frame: surface.bounds)
     shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -286,6 +294,7 @@ final class WebVideoGestures: NSObject, UIGestureRecognizerDelegate {
   }
 
   @objc private func unlockTapped() {
+    used("control")
     shield?.removeFromSuperview()
     shield = nil
     unlockButton = nil
@@ -303,7 +312,7 @@ final class WebVideoGestures: NSObject, UIGestureRecognizerDelegate {
       hideTask?.cancel()
       moved(mode, travelled: travelled, in: surface.bounds.size)
     case .ended:
-      if mode == .seek { commitSeek() }
+      if mode == .seek { commitSeek() } else { used("gesture") }
       finish()
     case .cancelled, .failed:
       finish()
@@ -344,6 +353,7 @@ final class WebVideoGestures: NSObject, UIGestureRecognizerDelegate {
     let target = seekTarget
     Task { @MainActor in
       let sent = await media.command(pageID, PageMediaCommand.seek.rawValue, seconds: target)
+      if sent { media.videoAssistant("gesture", pageID: pageID) }
       WebMedia.trace("video gesture seek \(Int(target.rounded())) sent=\(sent)")
     }
   }
@@ -362,6 +372,7 @@ final class WebVideoGestures: NSObject, UIGestureRecognizerDelegate {
     lingerThenHide()
     Task { @MainActor in
       let sent = await media.command(pageID, PageMediaCommand.skip.rawValue, seconds: Double(forward ? skip : -skip))
+      if sent { media.videoAssistant("gesture", pageID: pageID) }
       WebMedia.trace("video gesture skip \(forward ? "+" : "-")\(skip) sent=\(sent)")
     }
   }

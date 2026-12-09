@@ -140,7 +140,8 @@ class PageMediaFrames<R : Any>(private val isTop: (R) -> Boolean = { false }) {
     }
 
     fun best(): Frame<R>? = frames.values.maxWithOrNull(
-        compareBy<Frame<R>> { it.report.state == PageMediaState.Playing }
+        compareBy<Frame<R>> { it.report.isFullscreen && it.report.hasVideo }
+            .thenBy { it.report.state == PageMediaState.Playing }
             .thenBy { if (it.report.state == PageMediaState.Playing) it.startedAt else it.updatedAt }
             .thenBy { isTop(it.reply) },
     )

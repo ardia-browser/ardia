@@ -139,7 +139,7 @@ private fun GestureHud(state: GestureHudState) {
     }
 }
 
-internal class FullscreenGestures(private val activity: Activity, private val frame: FrameLayout, private val playback: FullscreenPlayback?) {
+internal class FullscreenGestures(private val activity: Activity, private val frame: FrameLayout, private val playback: FullscreenPlayback?, private val used: () -> Unit = {}) {
     private enum class Mode { Brightness, Volume, Seek }
 
     private val density = activity.resources.displayMetrics.density
@@ -159,6 +159,7 @@ internal class FullscreenGestures(private val activity: Activity, private val fr
     private var startLevel = 0f
     private var seekFrom: VideoClock? = null
     private var seekTarget = 0.0
+    private var tapping = false
     private val taps = GestureDetector(activity, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDoubleTap(event: MotionEvent): Boolean {
             doubleTapped(event.x)
@@ -167,7 +168,16 @@ internal class FullscreenGestures(private val activity: Activity, private val fr
     })
 
     fun observe(event: MotionEvent) {
-        if (enabled && mode == null) taps.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) tapping = enabled && !nearEdge(event.x, event.y) && blocked?.invoke(event.x, event.y) != true
+        if (!enabled || !tapping || mode != null || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            tapping = false
+            val cancel = MotionEvent.obtain(event)
+            cancel.action = MotionEvent.ACTION_CANCEL
+            taps.onTouchEvent(cancel)
+            cancel.recycle()
+            return
+        }
+        taps.onTouchEvent(event)
     }
 
     fun intercepts(event: MotionEvent): Boolean {
@@ -207,7 +217,7 @@ internal class FullscreenGestures(private val activity: Activity, private val fr
             }
             MotionEvent.ACTION_POINTER_DOWN -> if (mode == null) tracking = false
             MotionEvent.ACTION_UP -> {
-                if (mode == Mode.Seek) commitSeek()
+                if (mode == Mode.Seek) commitSeek() else if (mode != null) used()
                 finish()
             }
             MotionEvent.ACTION_CANCEL -> finish()
@@ -269,6 +279,7 @@ internal class FullscreenGestures(private val activity: Activity, private val fr
 
     private fun commitSeek() {
         val sent = playback?.seek(seekTarget) == true
+        if (sent) used()
         lab("seek ${seekTarget.roundToInt()} sent=$sent")
     }
 
@@ -281,7 +292,10 @@ internal class FullscreenGestures(private val activity: Activity, private val fr
         }
         val sent = playback?.skip(if (forward) skip else -skip) == true
         lab("skip ${if (forward) "+" else "-"}${skip.roundToInt()} sent=$sent")
-        if (sent) announceSkip(forward, skip.roundToInt())
+        if (sent) {
+            used()
+            announceSkip(forward, skip.roundToInt())
+        }
     }
 
     private fun show(line: GestureHudLine) {

@@ -14,13 +14,13 @@ internal fun heldFullscreenVideo(web: WebView?, view: View, playback: Fullscreen
 internal class PageMediaFullscreenPlayback(private val media: PageMedia, private val pageTitle: () -> String) : FullscreenPlayback {
     override fun clock(): VideoClock? = media.videoClock()?.let { clock -> if (clock.title.isBlank()) clock.copy(title = pageTitle()) else clock }
 
-    override fun seek(seconds: Double): Boolean = media.command("seek", seconds)
+    override fun seek(seconds: Double): Boolean = media.fullscreenCommand("seek", seconds)
 
-    override fun skip(seconds: Double): Boolean = media.command("skip", seconds)
+    override fun skip(seconds: Double): Boolean = media.fullscreenCommand("skip", seconds)
 
-    override fun play(): Boolean = media.command("play", null)
+    override fun play(): Boolean = media.fullscreenCommand("play", null)
 
-    override fun pause(): Boolean = media.command("pause", null)
+    override fun pause(): Boolean = media.fullscreenCommand("pause", null)
 
-    override fun setRate(rate: Double): Boolean = media.command("rate", rate)
+    override fun setRate(rate: Double): Boolean = media.fullscreenCommand("rate", rate)
 }

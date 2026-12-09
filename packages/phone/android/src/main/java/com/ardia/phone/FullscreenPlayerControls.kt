@@ -136,10 +136,9 @@ internal class FullscreenPlayer(
     private val playback: FullscreenPlayback,
     private val gestures: FullscreenGestures?,
     private val float: (() -> Boolean)?,
+    private val used: () -> Unit = {},
 ) : VideoPlayerActions {
     private val state = VideoPlayerState()
-    private val orientationBefore = activity.requestedOrientation
-    private var turned = false
     val view: ComposeView = ComposeView(activity).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
         setContent {
@@ -167,7 +166,6 @@ internal class FullscreenPlayer(
         video.scaleY = 1f
         gestures?.enabled = true
         gestures?.blocked = null
-        if (turned) activity.requestedOrientation = orientationBefore
         (view.parent as? FrameLayout)?.removeView(view)
     }
 
@@ -182,6 +180,7 @@ internal class FullscreenPlayer(
     }
 
     override fun toggle() {
+        used()
         val sent = if (state.playing) playback.pause() else playback.play()
         if (sent) state.playing = !state.playing
         lab("toggle playing=${state.playing} sent=$sent")
@@ -189,12 +188,14 @@ internal class FullscreenPlayer(
     }
 
     override fun skip(direction: Int) {
+        used()
         val seconds = PageMediaSessionHub.skipSeconds.toDouble() * direction
         if (playback.skip(seconds)) gestures?.announceSkip(direction > 0, seconds.roundToInt().let(Math::abs))
         keepShown()
     }
 
     override fun speed() {
+        used()
         val next = PlayerMath.nextSpeed(state.clock?.rate ?: 1.0)
         val sent = playback.setRate(next)
         if (sent) state.clock = state.clock?.copy(rate = next)
@@ -203,6 +204,7 @@ internal class FullscreenPlayer(
     }
 
     override fun zoom() {
+        used()
         state.filled = !state.filled
         applyZoom()
         lab("zoom ${if (state.filled) "fill" else "fit"}")
@@ -210,14 +212,15 @@ internal class FullscreenPlayer(
     }
 
     override fun rotate() {
+        used()
         val landscape = activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         activity.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        turned = true
         lab("rotate to ${if (landscape) "portrait" else "landscape"}")
         keepShown()
     }
 
     override fun lock() {
+        used()
         state.locked = true
         state.unlockShown = true
         state.unlockAt = SystemClock.uptimeMillis()
@@ -226,6 +229,7 @@ internal class FullscreenPlayer(
     }
 
     override fun unlock() {
+        used()
         state.locked = false
         state.unlockShown = false
         gestures?.enabled = true
@@ -235,11 +239,13 @@ internal class FullscreenPlayer(
     }
 
     override fun float() {
+        used()
         val sent = float?.invoke() == true
         lab("float sent=$sent")
     }
 
     override fun seek(fraction: Float) {
+        used()
         val duration = state.clock?.duration ?: return
         playback.seek(duration * fraction)
         state.scrub = null
@@ -454,6 +460,7 @@ internal class FullscreenPlayerWatch(
     private val playback: FullscreenPlayback?,
     private val gestures: FullscreenGestures?,
     private val float: (() -> Boolean)?,
+    private val used: () -> Unit = {},
 ) {
     private var player: FullscreenPlayer? = null
     private var floated = false
@@ -462,7 +469,7 @@ internal class FullscreenPlayerWatch(
         override fun run() {
             val clock = playback?.clock()
             if (player == null && playback != null && clock?.inPlayer == true) {
-                player = FullscreenPlayer(activity, frame, video, playback, gestures, float).also { frame.addView(it.view, frame.indexOfChild(video) + 1) }
+                player = FullscreenPlayer(activity, frame, video, playback, gestures, float, used).also { frame.addView(it.view, frame.indexOfChild(video) + 1) }
             }
             if (!floated && clock?.popOut == true && float != null) floated = float.invoke()
             looks += 1

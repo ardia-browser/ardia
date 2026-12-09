@@ -280,6 +280,10 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         os: "android",
       },
       {
+        text: "In the same daily counts: how often full-screen video gestures became available, how many brightness, volume, seek or double-tap skip gestures you completed, and how often you used Ardia’s full-screen video controls. Counts only, never which video or page, playback positions, brightness or volume levels, and never while browsing privately",
+        fields: ["video_assistant_opened", "video_assistant_gestures", "video_assistant_controls"],
+      },
+      {
         text: "In the same daily counts: how often the mini player appeared for a tab playing off screen (once each time something starts playing), and how often you tapped it to go back to the tab, closed it or used its buttons. Counts only, never which video, song or page, and never while browsing privately",
         fields: ["mini_player_shown", "mini_player_returned", "mini_player_closed", "mini_player_controls_used"],
       },

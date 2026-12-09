@@ -96,7 +96,7 @@ final class WebMedia {
   var scripts: [WKUserScript] {
     [
       WKUserScript(source: PageMediaScript.source(keepsPlaying: settings.keepsPlaying), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page),
-      WKUserScript(source: PageVideoButtonScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient),
+      WKUserScript(source: PageVideoButtonScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page),
     ]
   }
 
@@ -202,6 +202,8 @@ final class WebMedia {
 
   func best(_ pageID: String) -> Frame? {
     frames[pageID]?.values.max { a, b in
+      let aFullscreen = a.report.isFullscreen && a.report.hasVideo, bFullscreen = b.report.isFullscreen && b.report.hasVideo
+      if aFullscreen != bFullscreen { return !aFullscreen }
       let aPlaying = a.report.state == .playing, bPlaying = b.report.state == .playing
       if aPlaying != bPlaying { return !aPlaying }
       return aPlaying ? a.startedAt < b.startedAt : a.updatedAt < b.updatedAt
@@ -453,6 +455,10 @@ final class WebMedia {
   private func returnToTab(_ pageID: String) {
     report(.returnedToTab, pageID: pageID)
     host.send(["name": "pages.mediaReturn", "pageId": pageID])
+  }
+
+  func videoAssistant(_ action: String, pageID: String) {
+    host.send(["name": "pages.videoAssistant", "action": action, "isPrivate": host.isPrivate(pageID)])
   }
 
   private func report(_ outcome: Outcome, pageID: String?) {

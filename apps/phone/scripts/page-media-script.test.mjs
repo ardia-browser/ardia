@@ -122,7 +122,7 @@ function page({ keepsPlaying = true, android = false, sound = false } = {}) {
       return this.finished === true;
     }
     get muted() {
-      return false;
+      return this.isMuted === true;
     }
     get volume() {
       return 1;
@@ -243,7 +243,7 @@ function page({ keepsPlaying = true, android = false, sound = false } = {}) {
   const leave = () => {
     window.dispatchEvent(new Event("pagehide"));
   };
-  return { restore: () => window.dispatchEvent(new Event("pageshow", { persisted: true })), Media, Video, Event, flush, sent, posted, deliver, deliverRaw, command, now: () => clock, wait, mediaSession, show, hide, leave, tap: (name = "pointerdown", isTrusted = true, target) => window.dispatchEvent(new Event(name, { isTrusted, target })), remove: (element, removedNode = element) => { element.isConnected = false; mutationObservers.forEach((one) => one.callback([{ removedNodes: [removedNode] }])); }, observers: () => mutationObservers.length, pendingTimers: () => timers.length };
+  return { fullscreen: (video, webkit = false) => { if (webkit) { video.webkitDisplayingFullscreen = true; video.dispatchEvent(new Event("webkitbeginfullscreen")); document.dispatchEvent(new Event("webkitbeginfullscreen", { target: video })); } else { Media.fullscreen = video; document.dispatchEvent(new Event("fullscreenchange")); } }, endFullscreen: (video, webkit = false) => { Media.fullscreen = null; video.webkitDisplayingFullscreen = false; if (webkit) video.dispatchEvent(new Event("webkitendfullscreen")); else document.dispatchEvent(new Event("fullscreenchange")); }, restore: () => window.dispatchEvent(new Event("pageshow", { persisted: true })), Media, Video, Event, flush, sent, posted, deliver, deliverRaw, command, now: () => clock, wait, mediaSession, show, hide, leave, tap: (name = "pointerdown", isTrusted = true, target) => window.dispatchEvent(new Event(name, { isTrusted, target })), remove: (element, removedNode = element) => { element.isConnected = false; mutationObservers.forEach((one) => one.callback([{ removedNodes: [removedNode] }])); }, observers: () => mutationObservers.length, pendingTimers: () => timers.length };
 }
 
 async function retained(refs) {
@@ -2274,4 +2274,61 @@ test("track controls reach the session handler only for the currently selected p
   assert.deepEqual(seen, []);
   for (const name of ["next", "previous"]) one.order(name, 2);
   assert.deepEqual(seen, ["nexttrack", "previoustrack"]);
+});
+
+
+test("fullscreen video reports and controls stay on the video while another audio element starts", () => {
+  for (const android of [false, true]) for (const webkit of [false, true]) {
+    const one = page({ android });
+    const video = new one.Video();
+    video.videoWidth = 640;
+    video.audioTracks = { length: 1 };
+    video.play();
+    one.fullscreen(video, webkit);
+    one.flush();
+    const report = () => one.sent.filter((body) => body.type === "media").at(-1);
+    const element = report().element;
+    const audio = new one.Media();
+    audio.play();
+    one.flush();
+    assert.equal(report().isFullscreen, true);
+    assert.equal(report().element, element);
+    video.pause();
+    one.flush();
+    assert.equal(report().element, element);
+    assert.equal(report().state, "paused");
+    if (android) one.deliver({ token: report().token, name: "seek", seconds: 42, stamp: report().playback });
+    else assert.equal(one.command("seek", 42, report().playback), true);
+    assert.equal(video.currentTime, 42);
+    assert.equal(audio.currentTime, 0);
+    one.endFullscreen(video, webkit);
+    one.flush();
+    assert.equal(report().hasVideo, false);
+    assert.equal(report().isFullscreen, false);
+  }
+});
+
+test("fullscreen selects muted, silent, short and never-played videos without audible eligibility", () => {
+  for (const android of [false, true]) for (const webkit of [false, true]) for (const kind of ["muted", "silent", "short", "paused"]) {
+    const one = page({ android });
+    const video = new one.Video(kind === "short" ? 3 : 120);
+    video.videoWidth = 640;
+    video.isMuted = kind === "muted";
+    if (kind !== "silent") video.audioTracks = { length: 1 };
+    video[Symbol.for("ardia.videoPlayer")] = true;
+    if (kind !== "paused") video.play();
+    one.fullscreen(video, webkit);
+    one.flush();
+    const report = one.sent.filter((body) => body.type === "media").at(-1);
+    assert.notEqual(report.state, "none", kind);
+    assert.equal(report.isFullscreen, true, kind);
+    assert.equal(report.inPlayer, true, kind);
+    const to = kind === "short" ? 1 : 42;
+    if (android) one.deliver({ token: report.token, name: "seek", seconds: to, stamp: report.playback });
+    else assert.equal(one.command("seek", to, report.playback), true, kind);
+    assert.equal(video.currentTime, to, kind);
+    one.remove(video);
+    one.flush(4000);
+    assert.equal(one.sent.filter((body) => body.type === "media").at(-1).state, "none", kind);
+  }
 });

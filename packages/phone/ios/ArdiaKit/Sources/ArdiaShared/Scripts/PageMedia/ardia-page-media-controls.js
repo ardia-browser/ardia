@@ -15,6 +15,13 @@
   let floating = null;
   let closingFloat = null;
   let floatScope = 0;
+  let fullscreenVideo = null;
+  const fullscreen = () => {
+    const shown = document.fullscreenElement || document.webkitFullscreenElement;
+    const last = fullscreenVideo && fullscreenVideo.deref();
+    const videos = [last, shown, ...document.querySelectorAll("video")];
+    return videos.find((one) => one instanceof HTMLVideoElement && attached(one) && (shown ? shown === one || shown.contains(one) : one.webkitDisplayingFullscreen === true || one.webkitPresentationMode === "fullscreen" || one === last)) || null;
+  };
   const freshPlayback = (element) => { sequence = sequence >= 2147483646 ? 1 : sequence + 1; playbackIds.set(element, sequence); return sequence; };
   const playbackOf = (element) => !element ? 0 : playbackIds.get(element) || freshPlayback(element);
   const attached = (element) => !!element && element.ownerDocument === document && (element.isConnected !== false || (!(element instanceof HTMLVideoElement) && !attachedOnce.has(element)));
@@ -47,7 +54,7 @@
       if (run && run.element === element && run.playback === body.playback) body.systemPlay = run.request;
       body.canPictureInPicture = canPictureInPicture(element);
       body.inPictureInPicture = inPictureInPicture(element);
-      body.isFullscreen = element.webkitDisplayingFullscreen === true || fullscreenHolds(element);
+      body.isFullscreen = element === fullscreen();
       if (body.isFullscreen) { try { body.inPlayer = element[Symbol.for("ardia.videoPlayer")] === true; body.popOut = element[Symbol.for("ardia.videoPopOut")] === true; } catch (_) { body.inPlayer = false; body.popOut = false; } } if (body.hasVideo) { try { body.aspect = Number(element.videoWidth) / Number(element.videoHeight) || 0; } catch (_) { body.aspect = 0; } }
       body.ended = isEnded(element);
     }
@@ -103,6 +110,8 @@
     if (run && (playing || run.element === element)) cancel();
   };
   const changed = (element, kind) => {
+    if (kind === "webkitbeginfullscreen" && element instanceof HTMLVideoElement) fullscreenVideo = new WeakRef(element);
+    if (kind === "webkitendfullscreen" && fullscreenVideo && fullscreenVideo.deref() === element) fullscreenVideo = null;
     if (element.isConnected !== false) attachedOnce.add(element);
     if (["pause", "ended", "emptied", "error"].includes(kind)) independent.delete(element);
     const late = cancelled.get(element);
@@ -277,5 +286,5 @@
     const pending = run && run.element === element ? run : cancelled.get(element);
     return !!pending && pending.target === generationOf(stamp) && pending.playback === playbackOf(element);
   };
-  return { adjust, documentGone: () => { reset(); if (rollback) command(null, "cancelSystem", rollback.target, rollback.request); floating = null; closingFloat = null; }, floatingCommand, intentionalPause, canTakeOver, snapshot, attached, resolve, reset, command, changed, interrupted, clearPause, cancel, valid, playbackOf, settleHold, emptied: (element) => playbackIds.delete(element), interacted: (element) => { if (cancelled.delete(element)) freshPlayback(element); }, otherPlayback: (element, stamp) => generationOf(stamp) > 0 && generationOf(stamp) !== playbackOf(element), get pause() { return pause; }, handles: (name) => ["confirmSystem", "cancelSystem", "systemPause", "systemPlay"].includes(name) };
+  return { fullscreen, adjust, documentGone: () => { reset(); if (rollback) command(null, "cancelSystem", rollback.target, rollback.request); floating = null; closingFloat = null; }, floatingCommand, intentionalPause, canTakeOver, snapshot, attached, resolve, reset, command, changed, interrupted, clearPause, cancel, valid, playbackOf, settleHold, emptied: (element) => playbackIds.delete(element), interacted: (element) => { if (cancelled.delete(element)) freshPlayback(element); }, otherPlayback: (element, stamp) => generationOf(stamp) > 0 && generationOf(stamp) !== playbackOf(element), get pause() { return pause; }, handles: (name) => ["confirmSystem", "cancelSystem", "systemPause", "systemPlay"].includes(name) };
 })()

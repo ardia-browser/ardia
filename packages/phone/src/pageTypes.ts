@@ -232,6 +232,7 @@ export type PageEngineEvent =
   | { name: "page.desktop"; pageId: string; line: string }
   | { name: "pages.privateSessionEnded" }
   | { name: "pages.dark"; dark: boolean }
+  | { name: "pages.videoAssistant"; action: "opened" | "gesture" | "control"; isPrivate: boolean }
   | { name: "pages.webVideo"; outcome: WebVideoOutcome; isPrivate: boolean }
   | PageMediaEvent
   | { name: "pages.mediaReturn"; pageId: string }

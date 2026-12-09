@@ -16,6 +16,17 @@ class PageMediaFramesTest {
         frames.order(command, seconds)?.let { it.reply to JSONObject(it.message.removePrefix(PageMediaScript.PREFIX)) }
 
     @Test
+    fun fullscreenVideoKeepsCommandsAndStateWhenAnotherFrameStartsAudio() {
+        val frames = PageMediaFrames<String>()
+        heard(frames, "video", """{"type":"media","token":"aaaaaaaa","state":"paused","hasVideo":true,"isFullscreen":true,"duration":3,"playback":1}""", 1)
+        heard(frames, "audio", """{"type":"media","token":"bbbbbbbb","state":"playing","duration":120,"playback":2}""", 2)
+        assertEquals("video", frames.best()!!.reply)
+        assertEquals("video", order(frames, "seek", 1.0)!!.first)
+        heard(frames, "video", """{"type":"media","token":"aaaaaaaa","state":"paused","hasVideo":true,"isFullscreen":false,"duration":3,"playback":1}""", 3)
+        assertEquals("audio", frames.best()!!.reply)
+    }
+
+    @Test
     fun commandsGoToTheFrameWhoseMediaThePageShows() {
         val frames = PageMediaFrames<String>()
         heard(frames, "top", """{"type":"hello","token":"aaaaaaaa"}""", 1)

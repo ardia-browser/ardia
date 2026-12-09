@@ -46,6 +46,8 @@ internal class PageMedia(
 
     fun invalidateControls() = publisher.invalidateControls()
 
+    fun fullscreenCommand(name: String, seconds: Double?): Boolean = publisher.fullscreenCommand(name, seconds)
+
     fun videoClock(): VideoClock? = publisher.videoClock()
 
     fun floatingCommand(frame: String, element: Int, scope: Int, action: String, seconds: Double?): Boolean = publisher.floatingCommand(frame, element, scope, action, seconds)

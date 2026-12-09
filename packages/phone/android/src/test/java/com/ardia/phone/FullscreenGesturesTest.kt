@@ -1,7 +1,9 @@
 package com.ardia.phone
 
 import android.app.Activity
+import android.view.MotionEvent
 import android.view.View
+import android.widget.FrameLayout
 import com.ardia.browser.FullscreenPlayback
 import com.ardia.browser.FullscreenVideo
 import com.ardia.browser.VideoClock
@@ -16,6 +18,32 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class FullscreenGesturesTest {
+    @Test
+    fun doubleTapSeekRequiresBothTouchesToStartOutsideEdgesAndControls() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        for ((first, second) in listOf(800f to 800f, 5f to 5f, 50f to 5f, 5f to 50f, 780f to 780f, 800f to 780f, 780f to 800f)) {
+            val frame = FrameLayout(activity).apply { layout(0, 0, 1000, 1000) }
+            val skips = mutableListOf<Double>()
+            val playback = object : FullscreenPlayback {
+                override fun clock() = VideoClock(10.0, 100.0, true)
+                override fun seek(seconds: Double) = true
+                override fun skip(seconds: Double): Boolean { skips.add(seconds); return false }
+            }
+            val gestures = FullscreenGestures(activity, frame, playback)
+            gestures.blocked = { x, _ -> x == 780f }
+            for ((index, x) in listOf(first, second).withIndex()) {
+                val down = 100L + index * 100L
+                for ((action, at) in listOf(MotionEvent.ACTION_DOWN to down, MotionEvent.ACTION_UP to down + 30)) {
+                    val event = MotionEvent.obtain(down, at, action, x, 500f, 0)
+                    gestures.observe(event)
+                    event.recycle()
+                }
+            }
+            assertEquals("$first then $second", if (first == 800f && second == 800f) 1 else 0, skips.size)
+            gestures.release()
+        }
+    }
+
     @Test
     fun theLeftAndRightFifthsAreSidesAndTheMiddleIsNeither() {
         assertEquals(VideoGestureMath.Side.Start, VideoGestureMath.side(100f, 1000))

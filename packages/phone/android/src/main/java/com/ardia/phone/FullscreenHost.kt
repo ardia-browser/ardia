@@ -48,6 +48,7 @@ class FullscreenHost {
 
     var onLayout: (() -> Unit)? = null
     var onChanged: ((String, Boolean) -> Unit)? = null
+    var onUsage: ((String, String) -> Unit)? = null
     var onFloat: ((String) -> Boolean)? = null
 
     val isShowing: Boolean get() = shown != null
@@ -65,9 +66,10 @@ class FullscreenHost {
         holder.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> onLayout?.invoke() }
         (video.view.parent as? ViewGroup)?.removeView(video.view)
         holder.addView(video.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        holder.gestures = FullscreenGestures(activity, holder, video.playback)
+        val usage: (String) -> Unit = { action -> pageId?.let { onUsage?.invoke(it, action) } }
+        holder.gestures = FullscreenGestures(activity, holder, video.playback) { usage("gesture") }
         val float = pageId?.let { id -> { onFloat?.invoke(id) == true } }
-        holder.player = FullscreenPlayerWatch(activity, holder, video.view, video.playback, holder.gestures, float)
+        holder.player = FullscreenPlayerWatch(activity, holder, video.view, video.playback, holder.gestures, float) { usage("control") }
         decor.addView(holder, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         InsetHold.fullscreenStarts()
         bars(activity, holder).run {
@@ -79,10 +81,11 @@ class FullscreenHost {
         frame = holder
         video.watchHeld(holder::hold)
         this.activity = activity
+        heldOrientation = activity.requestedOrientation
         FullscreenRotation.whileShowing(activity.requestedOrientation)?.let { turning ->
-            heldOrientation = activity.requestedOrientation
             activity.requestedOrientation = turning
         }
+        if (video.playback != null) usage("opened")
         pageId?.let { onChanged?.invoke(it, true) }
         if (PhoneLab.isOn) android.util.Log.i("PAGELAB", "PAGELAB fullscreen starts, in ${if (activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) "landscape" else "portrait"}")
     }
@@ -98,10 +101,10 @@ class FullscreenHost {
         frame = null
         this.activity = null
         heldOrientation = null
-        if (activity != null && held != null) activity.requestedOrientation = held
         holder ?: return
         holder.player?.release()
         holder.player = null
+        if (activity != null && held != null) activity.requestedOrientation = held
         holder.gestures?.release()
         holder.gestures = null
         if (PhoneLab.isOn) {
